@@ -68,8 +68,11 @@ pub const FEATURE_LIVE_HOST_CAPS: u16 = 1 << 9;
 /// Fill with a [`ScreenAsk`], and shows the [`ScreenState`] it gets back. It
 /// also answers a call over its cable with a [`CallWish`].
 pub const FEATURE_SCREEN_CONTROLS: u16 = 1 << 10;
+/// The device says how its own settings are with a [`DeviceState`], and
+/// changes them when the computer asks with a [`DeviceAsk`].
+pub const FEATURE_DEVICE_SETTINGS: u16 = 1 << 11;
 /// The device can show buttons that act on the computer, and talks about
-/// them in [`Talk`]. Bit 11 is taken by another change in review.
+/// them in [`Talk`].
 pub const FEATURE_DECK: u16 = 1 << 12;
 /// The device shows only its buttons in this session, no picture: the host
 /// sends it none and adds no second screen for it. Only with
@@ -116,9 +119,12 @@ pub const HOSTCAP_MAC: u16 = 1 << 10;
 /// The host takes a [`ScreenAsk`] and sends a [`ScreenState`]. Set only for a
 /// device with [`FEATURE_SCREEN_CONTROLS`].
 pub const HOSTCAP_SCREEN_CONTROLS: u16 = 1 << 11;
+/// The host shows the device's settings and can ask to change them. Set only
+/// for a device with [`FEATURE_DEVICE_SETTINGS`].
+pub const HOSTCAP_DEVICE_SETTINGS: u16 = 1 << 12;
 /// The host has buttons for the device and takes its presses. Set only for a
-/// paired device with [`FEATURE_DECK`]. Bits 12 and 13 are taken by other
-/// changes in review.
+/// paired device with [`FEATURE_DECK`]. Bit 13 is taken by another change in
+/// review.
 pub const HOSTCAP_DECK: u16 = 1 << 14;
 /// The smallest media datagram an iPad may ask for: the IPv4 minimum
 /// reassembly size, also the smallest packet size the PC's own setting takes.
@@ -784,6 +790,98 @@ pub struct ScreenState {
     pub fit: u8,
 }
 
+/// The version of the device settings below. A later one adds kinds; the
+/// layout stays, and each side skips what it doesn't know.
+pub const DEVICE_SETTINGS_VERSION: u8 = 1;
+
+/// What a [`DeviceSetting`] is. On and off are [`DEVICE_ON`] and
+/// [`DEVICE_OFF`], one byte.
+pub const DEVICE_TOUCH: u8 = 1;
+pub const DEVICE_SCREEN_ON: u8 = 2;
+/// With the pencil or a finger on the graphics tablet: `DRAW_*`.
+pub const DEVICE_DRAW_WITH: u8 = 3;
+/// The part of the device the graphics tablet uses, in percent, one byte.
+pub const DEVICE_DRAWING_AREA: u8 = 4;
+/// Pictures a second, one byte. 0 is automatic.
+pub const DEVICE_FRAME_RATE: u8 = 5;
+pub const DEVICE_LIVE_NUMBERS: u8 = 6;
+/// What ⌘ on a keyboard at the device is: `COMMAND_*`.
+pub const DEVICE_COMMAND_KEY: u8 = 7;
+/// The pencil draws in the computer's apps over the picture.
+pub const DEVICE_DRAWING_MODE: u8 = 8;
+/// The device's name, as HELLO2 has it, by the rule in [`crate::name`].
+pub const DEVICE_NAME: u8 = 9;
+
+pub const DEVICE_OFF: u8 = 0;
+pub const DEVICE_ON: u8 = 1;
+pub const DRAW_PENCIL: u8 = 1;
+pub const DRAW_FINGER: u8 = 2;
+pub const COMMAND_CONTROL: u8 = 1;
+pub const COMMAND_WINDOWS: u8 = 2;
+
+/// The most settings one message carries, and the longest value.
+pub const MAX_DEVICE_SETTINGS: usize = 32;
+pub const MAX_DEVICE_VALUE: usize = MAX_NAME_LEN;
+
+/// One change someone wants on the device, from the computer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceWish {
+    /// As [`Wish::number`].
+    pub number: u32,
+    /// The [`DeviceState::revision`] it was chosen from. The device keeps
+    /// what its own user changed after that.
+    pub revision: u32,
+    /// `DEVICE_TOUCH` and so on.
+    pub kind: u8,
+    pub value: Vec<u8>,
+}
+
+/// Host → client: what is wanted of the device's settings. As a
+/// [`ScreenAsk`], it repeats every wish until [`DeviceState::handled`] covers
+/// it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceAsk {
+    /// The host's [`DEVICE_SETTINGS_VERSION`].
+    pub version: u8,
+    /// 1 to [`MAX_DEVICE_SETTINGS`].
+    pub wishes: Vec<DeviceWish>,
+}
+
+/// One of the device's settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceSetting {
+    pub kind: u8,
+    /// It can be changed now.
+    pub can: bool,
+    pub value: Vec<u8>,
+}
+
+/// The computer may change the device's settings: it is paired with it.
+pub const DEVICE_ALLOWS: u8 = 1 << 0;
+/// The device sends input in this session, whatever its HELLO2 said.
+pub const DEVICE_SENDS_INPUT: u8 = 1 << 1;
+
+/// Client → host: the device's settings, which it keeps and which are true.
+/// Latest wins by `msg_seq`. Sent when the session starts, when something
+/// changes, to answer a [`DeviceAsk`], and every second or so.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DeviceState {
+    /// The device's [`DEVICE_SETTINGS_VERSION`].
+    pub version: u8,
+    /// `DEVICE_ALLOWS`, `DEVICE_SENDS_INPUT`.
+    pub flags: u8,
+    /// As [`Hello2::preferred_fps`], and it replaces that.
+    pub preferred_fps: u8,
+    /// The newest wish of this session the device has read. A wish up to it
+    /// that isn't true was not possible, or the device's user decided
+    /// otherwise.
+    pub handled: u32,
+    /// Goes up in a session with each change made on the device.
+    pub revision: u32,
+    /// One the device doesn't have isn't there.
+    pub settings: Vec<DeviceSetting>,
+}
+
 /// Values of [`Computer::kind`]. A device shows any other as unknown.
 pub const COMPUTER_WINDOWS: u8 = 1;
 pub const COMPUTER_MAC: u8 = 2;
@@ -855,6 +953,8 @@ pub enum ControlMessage {
     ScreenAsk(ScreenAsk),
     ScreenState(ScreenState),
     Call(CallWish),
+    DeviceAsk(DeviceAsk),
+    DeviceState(DeviceState),
     Talk(Talk),
     Computer(Computer),
 }
@@ -880,6 +980,8 @@ impl ControlMessage {
             Self::ScreenAsk(_) => PacketType::ScreenAsk,
             Self::ScreenState(_) => PacketType::ScreenState,
             Self::Call(_) => PacketType::Call,
+            Self::DeviceAsk(_) => PacketType::DeviceAsk,
+            Self::DeviceState(_) => PacketType::DeviceState,
             Self::Talk(_) => PacketType::Talk,
             Self::Computer(_) => PacketType::Computer,
         }
@@ -1085,6 +1187,27 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
             ]);
         }
         ControlMessage::Call(wish) => body.push(*wish as u8),
+        ControlMessage::DeviceAsk(ask) => {
+            let count = ask.wishes.len().min(MAX_DEVICE_SETTINGS);
+            body.extend_from_slice(&[ask.version, count as u8]);
+            for wish in &ask.wishes[..count] {
+                body.extend_from_slice(&wish.number.to_le_bytes());
+                body.extend_from_slice(&wish.revision.to_le_bytes());
+                body.push(wish.kind);
+                push_value(&mut body, &wish.value);
+            }
+        }
+        ControlMessage::DeviceState(s) => {
+            let count = s.settings.len().min(MAX_DEVICE_SETTINGS);
+            body.extend_from_slice(&[s.version, s.flags, s.preferred_fps]);
+            body.extend_from_slice(&s.handled.to_le_bytes());
+            body.extend_from_slice(&s.revision.to_le_bytes());
+            body.push(count as u8);
+            for setting in &s.settings[..count] {
+                body.extend_from_slice(&[setting.kind, u8::from(setting.can)]);
+                push_value(&mut body, &setting.value);
+            }
+        }
         ControlMessage::Talk(talk) => {
             body.extend_from_slice(&talk.got.to_le_bytes());
             match &talk.piece {
@@ -1114,6 +1237,13 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
     datagram[12..16].copy_from_slice(&msg_seq.to_le_bytes());
     datagram[CONTROL_HEADER_SIZE..].copy_from_slice(&body);
     datagram
+}
+
+/// One byte of length, then the value.
+fn push_value(body: &mut Vec<u8>, value: &[u8]) {
+    let value = &value[..value.len().min(MAX_DEVICE_VALUE)];
+    body.push(value.len() as u8);
+    body.extend_from_slice(value);
 }
 
 /// Parses one control datagram. Enforces the length invariant
@@ -1434,6 +1564,47 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
         PacketType::Call => ControlMessage::Call(
             CallWish::from_u8(r.u8()?).ok_or(WireError::InvalidField("call_wish"))?,
         ),
+        PacketType::DeviceAsk => {
+            let version = r.u8()?;
+            let count = usize::from(r.u8()?);
+            if !(1..=MAX_DEVICE_SETTINGS).contains(&count) {
+                return Err(WireError::InvalidField("wish_count"));
+            }
+            let mut wishes = Vec::with_capacity(count);
+            for _ in 0..count {
+                wishes.push(DeviceWish {
+                    number: r.u32()?,
+                    revision: r.u32()?,
+                    kind: r.u8()?,
+                    value: r.device_value()?,
+                });
+            }
+            ControlMessage::DeviceAsk(DeviceAsk { version, wishes })
+        }
+        PacketType::DeviceState => {
+            let (version, flags, preferred_fps) = (r.u8()?, r.u8()?, r.u8()?);
+            let (handled, revision) = (r.u32()?, r.u32()?);
+            let count = usize::from(r.u8()?);
+            if count > MAX_DEVICE_SETTINGS {
+                return Err(WireError::InvalidField("setting_count"));
+            }
+            let mut settings = Vec::with_capacity(count);
+            for _ in 0..count {
+                settings.push(DeviceSetting {
+                    kind: r.u8()?,
+                    can: r.u8()? & 1 != 0,
+                    value: r.device_value()?,
+                });
+            }
+            ControlMessage::DeviceState(DeviceState {
+                version,
+                flags,
+                preferred_fps,
+                handled,
+                revision,
+                settings,
+            })
+        }
         PacketType::Talk => {
             let got = r.u32()?;
             let flags = r.u8()?;
@@ -1539,6 +1710,14 @@ impl<'a> Reader<'a> {
         Ok(u64::from_le_bytes([
             b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
         ]))
+    }
+
+    fn device_value(&mut self) -> Result<Vec<u8>, WireError> {
+        let len = usize::from(self.u8()?);
+        if len > MAX_DEVICE_VALUE {
+            return Err(WireError::InvalidField("value_len"));
+        }
+        Ok(self.take(len)?.to_vec())
     }
 
     /// Length-prefixed UTF-8 string of at most `max` bytes.
@@ -1824,6 +2003,42 @@ mod tests {
                 fit: FIT_FILL,
             }),
             ControlMessage::Call(CallWish::Connect),
+            ControlMessage::DeviceAsk(DeviceAsk {
+                version: DEVICE_SETTINGS_VERSION,
+                wishes: vec![
+                    DeviceWish {
+                        number: 3,
+                        revision: 2,
+                        kind: DEVICE_TOUCH,
+                        value: vec![DEVICE_ON],
+                    },
+                    DeviceWish {
+                        number: 4,
+                        revision: 2,
+                        kind: DEVICE_NAME,
+                        value: "Küche 🎨".into(),
+                    },
+                ],
+            }),
+            ControlMessage::DeviceState(DeviceState {
+                version: DEVICE_SETTINGS_VERSION,
+                flags: DEVICE_ALLOWS | DEVICE_SENDS_INPUT,
+                preferred_fps: 60,
+                handled: 4,
+                revision: 3,
+                settings: vec![
+                    DeviceSetting {
+                        kind: DEVICE_TOUCH,
+                        can: true,
+                        value: vec![DEVICE_ON],
+                    },
+                    DeviceSetting {
+                        kind: DEVICE_DRAWING_AREA,
+                        can: false,
+                        value: vec![70],
+                    },
+                ],
+            }),
             ControlMessage::Computer(Computer {
                 kind: COMPUTER_MAC,
                 name: "Living room".to_string(),
@@ -2050,6 +2265,72 @@ mod tests {
         assert!(!newer_wish(1, 2));
         assert!(newer_wish(0, u32::MAX));
         assert!(!newer_wish(u32::MAX, 0));
+    }
+
+    /// Counts and lengths are checked before anything is read by them. What
+    /// this version doesn't know still parses, whatever its value is.
+    #[test]
+    fn device_settings_are_bounded_and_unknown_ones_are_skippable() {
+        let unknown = ControlMessage::DeviceState(DeviceState {
+            version: 9,
+            settings: vec![DeviceSetting {
+                kind: 200,
+                can: true,
+                value: vec![7; MAX_DEVICE_VALUE],
+            }],
+            ..Default::default()
+        });
+        let mut datagram = encode_control(1, 1, &unknown);
+        assert_eq!(parse_control(&datagram).unwrap().1, unknown);
+        // The value's length, after the kind and its flags.
+        let length = datagram.len() - MAX_DEVICE_VALUE - 1;
+        datagram[length] += 1;
+        assert_eq!(
+            parse_control(&datagram),
+            Err(WireError::InvalidField("value_len"))
+        );
+        datagram[length] = 1;
+        datagram[CONTROL_HEADER_SIZE + 11] = MAX_DEVICE_SETTINGS as u8 + 1;
+        assert_eq!(
+            parse_control(&datagram),
+            Err(WireError::InvalidField("setting_count"))
+        );
+
+        let wish = DeviceWish {
+            number: 1,
+            revision: 0,
+            kind: DEVICE_SCREEN_ON,
+            value: vec![DEVICE_OFF],
+        };
+        let mut datagram = encode_control(
+            1,
+            1,
+            &ControlMessage::DeviceAsk(DeviceAsk {
+                version: DEVICE_SETTINGS_VERSION,
+                wishes: vec![wish],
+            }),
+        );
+        for count in [0, MAX_DEVICE_SETTINGS as u8 + 1, u8::MAX] {
+            datagram[CONTROL_HEADER_SIZE + 1] = count;
+            assert_eq!(
+                parse_control(&datagram),
+                Err(WireError::InvalidField("wish_count")),
+                "{count}"
+            );
+        }
+        // Every setting at its longest still fits one datagram.
+        let most = ControlMessage::DeviceState(DeviceState {
+            settings: vec![
+                DeviceSetting {
+                    kind: DEVICE_NAME,
+                    can: true,
+                    value: vec![b'x'; 4],
+                };
+                MAX_DEVICE_SETTINGS
+            ],
+            ..Default::default()
+        });
+        assert!(encode_control(1, 1, &most).len() < 576);
     }
 
     #[test]

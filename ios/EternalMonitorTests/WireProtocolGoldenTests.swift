@@ -35,7 +35,7 @@ final class WireProtocolGoldenTests: XCTestCase {
 
     func testGoldenFileIsBundledAndComplete() throws {
         XCTAssertEqual(
-            Self.vectors.count, 63,
+            Self.vectors.count, 65,
             "golden vector count drifted — update both test suites together"
         )
     }
@@ -643,6 +643,36 @@ final class WireProtocolGoldenTests: XCTestCase {
         XCTAssertEqual(Wire.parseControl(Wire.encodeControl(sessionId: 1, msgSeq: 1, message: newer))?.message, newer)
     }
 
+    /// This device's own settings: what the PC asks for, and how they are.
+    func testDeviceSettingVectors() throws {
+        let values: [(UInt8, Data)] = [(1, Data([1])), (2, Data([0])), (3, Data([2])), (4, Data([70])), (5, Data([60])),
+                                       (6, Data([1])), (7, Data([2])), (8, Data([0])), (9, Data("Küche 🎨".utf8))]
+        for (name, expected) in [
+            ("device_ask", .deviceAsk(DeviceAsk(wishes: values.enumerated().map {
+                DeviceWish(number: 0x0102_0304 + UInt32($0.offset), revision: 0x0A0B_0C0D, kind: $0.element.0, value: $0.element.1)
+            }))),
+            ("device_state", .deviceState(DeviceState(
+                flags: DeviceState.allows | DeviceState.sendsInput, preferredFPS: 60, handled: 0x0102_030C, revision: 0x0A0B_0C0E,
+                settings: values.map { DeviceSetting(kind: $0.0, can: $0.0 != 1, value: $0.1) }))),
+        ] as [(String, ControlMessage)] {
+            let data = try vector(name)
+            let (header, message) = try XCTUnwrap(Wire.parseControl(data), name)
+            XCTAssertEqual(message, expected, name)
+            XCTAssertEqual(Wire.encodeControl(sessionId: header.sessionId, msgSeq: header.msgSeq, message: message), data, name)
+        }
+        XCTAssertEqual(Hello2.featureDeviceSettings, 1 << 11)
+        XCTAssertEqual(HelloAck.hostCapDeviceSettings, 1 << 12)
+        // None, too many, and a value longer than any may be.
+        var ask = try vector("device_ask")
+        for count in [0, 33, 255] as [UInt8] {
+            ask[17] = count
+            XCTAssertNil(Wire.parseControl(ask), "\(count)")
+        }
+        var long = try vector("device_ask")
+        long[27] = 65
+        XCTAssertNil(Wire.parseControl(long))
+    }
+
     /// The name a computer's owner gave it, and what it is.
     func testComputerVector() throws {
         let data = try vector("computer")
@@ -816,7 +846,7 @@ final class WireProtocolGoldenTests: XCTestCase {
     )
 }
 
-private extension Data {
+extension Data {
     init(hex: String) {
         self.init(capacity: hex.count / 2)
         var iterator = hex.unicodeScalars.makeIterator()

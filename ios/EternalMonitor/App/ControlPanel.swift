@@ -9,7 +9,7 @@ struct ControlPanel: View, Equatable {
     /// Everything that can be pressed, also what the keyboard moves between.
     enum Action: Hashable {
         case mode(ScreenControls.Mode), side(ScreenControls.Side), text(ScreenControls.TextSize)
-        case turn, position, sound, keyboard, fit, stayAwake
+        case turn, position, sound, keyboard, fit, stayAwake, touch, drawingMode
         case tool, area, dim, moveOnly, matchDisplay, resetArea
         case slider(Slider)
         case settings, disconnect, done
@@ -44,6 +44,10 @@ struct ControlPanel: View, Equatable {
         /// screen is left over.
         var hasBars = false
         var staysAwake = true
+        /// Touch controls the PC. None where it can't be switched now.
+        var touch: Bool?
+        /// Drawing mode, while it is on: it controls the PC too.
+        var drawingMode: Bool?
         var failure: ScreenControls.Failure?
         // Graphics tablet.
         var tool = TabletTool.pencil
@@ -156,7 +160,7 @@ struct ControlPanel: View, Equatable {
                             .panelItem(.mode(mode), frames)
                     }
                 }
-                if !mac, !screen.offers(.tablet) {
+                if !mac, !screen.offers(.tablet), facts.touch == nil {
                     note(L("Graphics tablet needs input. In Settings on this iPad, turn on \"Touch controls the PC\", then reconnect."), "info.circle")
                 }
             }
@@ -168,6 +172,16 @@ struct ControlPanel: View, Equatable {
                 }
             }
             if screen.mode == .secondScreen, turnComes || screen.can(.text) { textRow }
+            if let touch = facts.touch {
+                switchRow(.touch, mac ? L("Touch controls your Mac") : L("Touch controls your PC"), touch ? L("Tap to click, drag to move") : L("Off. You can only look"),
+                          on: touch, id: "display.touch")
+            }
+            if let drawing = facts.drawingMode {
+                switchRow(.drawingMode, L("Drawing mode"),
+                          mac ? L("While it's on, your fingers do nothing on the picture and the Mac's sound is off.")
+                              : L("While it's on, your fingers do nothing on the picture and the PC's sound is off."),
+                          on: drawing, id: "display.drawingMode")
+            }
             if facts.pcDecides {
                 note(L("To change the mode or the text size, use EternalMonitor on your PC."), "info.circle")
             }
@@ -306,6 +320,34 @@ struct ControlPanel: View, Equatable {
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.surfaceRaised))
+    }
+
+    private func switchRow(_ action: Action, _ title: String, _ detail: String, on: Bool, id: String) -> some View {
+        Button { act(action) } label: {
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.app(15, .medium, relativeTo: .subheadline)).foregroundStyle(Theme.text)
+                    Text(detail)
+                        .font(.app(13.5, relativeTo: .footnote)).foregroundStyle(Theme.textMuted)
+                }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                // The whole row switches it.
+                Toggle("", isOn: .constant(on)).labelsHidden().allowsHitTesting(false)
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 12)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, minHeight: 62)
+        }
+        .buttonStyle(PanelButtonStyle(fill: Theme.surfaceRaised, focused: focus == action))
+        .accessibilityRepresentation {
+            Toggle(isOn: .init { on } set: { _ in act(action) }) { Text(title) }
+                .accessibilityHint(detail)
+                .accessibilityIdentifier(id)
+        }
+        .panelItem(action, frames)
     }
 
     private func note(_ text: String, _ symbol: String, _ color: Color = Theme.textMuted) -> some View {

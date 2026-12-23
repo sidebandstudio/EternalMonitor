@@ -9,10 +9,24 @@ const SETTINGS_FILE_NAME: &str = "settings.json";
 const APP_FOLDER: &str = "EternalMonitor";
 
 /// An iPad as it calls itself, with the id it sends when it connects.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnownIpad {
     pub id: u64,
     pub name: String,
+    /// When it was connected last, in seconds since 1970.
+    #[serde(default)]
+    pub last_seen: Option<u64>,
+    /// Its own settings as it said them last, to show while it is away.
+    #[serde(default, deserialize_with = "read_known_settings")]
+    pub settings: Vec<KnownSetting>,
+}
+
+/// One of an iPad's own settings, as the wire has it (`DEVICE_TOUCH` and the
+/// others).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownSetting {
+    pub kind: u8,
+    pub value: Vec<u8>,
 }
 
 /// Whether an iPad fills its screen in Mirror, by the id it sends when it
@@ -234,10 +248,23 @@ fn read_last_ipad<'de, D: Deserializer<'de>>(d: D) -> Result<Option<KnownIpad>, 
 
 /// An iPad whose entry can't be read is left out, and the others stay.
 fn read_ipad_fit<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<IpadFit>, D::Error> {
-    let saved: Vec<serde_json::Value> = enum_or_default(d, "ipad_fit")?;
+    readable(d, "ipad_fit")
+}
+
+/// The same for the settings an iPad said last: the iPad itself stays.
+fn read_known_settings<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<KnownSetting>, D::Error> {
+    readable(d, "last_ipad.settings")
+}
+
+fn readable<'de, D, T>(d: D, setting: &'static str) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let saved: Vec<serde_json::Value> = enum_or_default(d, setting)?;
     Ok(saved
         .into_iter()
-        .filter_map(|fit| serde_json::from_value(fit).ok())
+        .filter_map(|one| serde_json::from_value(one).ok())
         .collect())
 }
 
@@ -798,6 +825,13 @@ mod tests {
             last_ipad: Some(KnownIpad {
                 id: 1,
                 name: "iPad".into(),
+                last_seen: Some(1),
+                settings: [1, 2]
+                    .map(|kind| KnownSetting {
+                        kind,
+                        value: vec![1],
+                    })
+                    .into(),
             }),
             ipad_fit: [1, 2].map(|ipad| IpadFit { ipad, fill: true }).into(),
             ..Default::default()
@@ -838,6 +872,13 @@ mod tests {
         check("/fix_resume/stage", |s| s.fix_resume = None);
         check("/last_ipad", |s| s.last_ipad = None);
         check("/last_ipad/id", |s| s.last_ipad = None);
+        // The iPad stays, without the setting that can't be read.
+        check("/last_ipad/settings", |s| {
+            s.last_ipad.as_mut().unwrap().settings.clear();
+        });
+        check("/last_ipad/settings/0/value", |s| {
+            s.last_ipad.as_mut().unwrap().settings.remove(0);
+        });
         check("/ipad_fit", |s| s.ipad_fit.clear());
         // The other iPad's choice stays.
         check("/ipad_fit/0/fill", |s| {

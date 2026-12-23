@@ -1,0 +1,691 @@
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use eternal_wire::camera::wire::{
+    write_piece, Doing, Missing, Report, Side, Wanted, MISSING, REPORT,
+};
+use eternal_wire::v2::media::MediaHeader;
+use ffmpeg_next::codec::{encoder, Context, Id};
+use ffmpeg_next::format::Pixel;
+use ffmpeg_next::picture::Type;
+use ffmpeg_next::{Dictionary, Packet, Rational};
+
+use super::*;
+
+const PIECE_BYTES: usize = 1200;
+const PICTURE_TIME: Duration = Duration::from_millis(33);
+const PATIENCE: Duration = Duration::from_secs(30);
+
+/// A device's camera: pictures of one light each, encoded and cut in pieces.
+struct TestCamera {
+    encoder: encoder::video::Encoder,
+    size: (u32, u32),
+    epoch: u32,
+    picture: u32,
+    needs_whole: bool,
+    /// The pieces sent, for those asked for again.
+    sent: BTreeMap<u32, Vec<Vec<u8>>>,
+}
+
+impl TestCamera {
+    fn new((width, height): (u32, u32), epoch: u32) -> Self {
+        ffmpeg_next::init().unwrap();
+        let codec = encoder::find(Id::H264).expect("an H.264 encoder");
+        let mut video = Context::new_with_codec(codec).encoder().video().unwrap();
+        video.set_width(width);
+        video.set_height(height);
+        video.set_format(Pixel::YUV420P);
+        video.set_time_base(Rational(1, 30));
+        video.set_bit_rate(4_000_000);
+        video.set_gop(u32::MAX >> 1);
+        video.set_max_b_frames(0);
+        let mut options = Dictionary::new();
+        options.set("preset", "ultrafast");
+        options.set("tune", "zerolatency");
+        options.set("forced-idr", "1");
+        Self {
+            encoder: video.open_with(options).unwrap(),
+            size: (width, height),
+            epoch,
+            picture: 0,
+            needs_whole: true,
+            sent: BTreeMap::new(),
+        }
+    }
+
+    /// The next picture's pieces.
+    fn next(&mut self, light: u8) -> Vec<Vec<u8>> {
+        let (width, height) = self.size;
+        let mut frame = Video::new(Pixel::YUV420P, width, height);
+        frame.data_mut(0).fill(light);
+        // Noise that no encoder can leave out, so that there are pieces to
+        // lose. It is as light as the rest on the whole.
+        for (at, dot) in frame.data_mut(0).iter_mut().enumerate() {
+            let noise = (at as u32).wrapping_mul(2_654_435_761 ^ self.picture) >> 29;
+            *dot = dot.wrapping_add(noise as u8).wrapping_sub(3);
+        }
+        frame.data_mut(1).fill(128);
+        frame.data_mut(2).fill(128);
+        frame.set_pts(Some(i64::from(self.picture)));
+        frame.set_kind(if std::mem::take(&mut self.needs_whole) {
+            Type::I
+        } else {
+            Type::None
+        });
+        self.encoder.send_frame(&frame).unwrap();
+        let mut packet = Packet::empty();
+        self.encoder.receive_packet(&mut packet).unwrap();
+        self.picture += 1;
+
+        let pieces: Vec<_> = packet.data().unwrap().chunks(PIECE_BYTES).collect();
+        let header = |index: usize| MediaHeader {
+            session_id: 1,
+            stream_epoch: self.epoch,
+            frame_seq: self.picture,
+            frag_index: index as u16,
+            frag_count: pieces.len() as u16,
+            is_keyframe: packet.is_key(),
+            is_retransmit: false,
+            capture_ts_us: u64::from(self.picture) * 33_333,
+            payload_len: 0,
+        };
+        let pieces: Vec<_> = pieces
+            .iter()
+            .enumerate()
+            .map(|(index, piece)| write_piece(&header(index), piece))
+            .collect();
+        self.sent.insert(self.picture, pieces.clone());
+        pieces
+    }
+
+    /// What the device sends after a message from the PC.
+    fn hears(&mut self, kind: u8, body: &[u8]) -> Vec<Vec<u8>> {
+        match kind {
+            MISSING => {
+                let missing = Missing::read(body).unwrap();
+                assert_eq!(missing.epoch, self.epoch);
+                let sent = &self.sent[&missing.picture];
+                if missing.pieces == 0 {
+                    return sent.clone();
+                }
+                assert_eq!(usize::from(missing.pieces), sent.len());
+                let again = |piece: &u16| {
+                    let mut body = sent[usize::from(*piece)].clone();
+                    body[0] |= eternal_wire::v2::media::MEDIA_FLAG_RETRANSMIT;
+                    body
+                };
+                missing.missing.iter().map(again).collect()
+            }
+            REPORT => {
+                self.needs_whole |= Report::read(body).unwrap().needs_whole_picture;
+                Vec::new()
+            }
+            other => panic!("the camera can't use {other:#x}"),
+        }
+    }
+}
+
+/// A network with a delay, on a clock of its own.
+struct Network {
+    now: Instant,
+    /// By arrival, then by order.
+    to_pc: BTreeMap<(Instant, u64), Vec<u8>>,
+    to_device: BTreeMap<(Instant, u64), (u8, Vec<u8>)>,
+    order: u64,
+}
+
+struct Outcome {
+    /// The light of each picture shown.
+    shown: Vec<u8>,
+    /// The longest time without a new one.
+    longest: Duration,
+    /// All pieces sent, with those sent again.
+    pieces: u64,
+    lost: u64,
+    again: u64,
+    whole_asked: usize,
+    round_trip: Duration,
+}
+
+const DELAY: Duration = Duration::from_millis(3);
+/// A short wait lasts this long on Windows.
+const WAIT: Duration = Duration::from_millis(16);
+
+/// Sends `pictures` through a network that loses what `lost` names, by a
+/// piece's order of sending.
+fn send_through(pictures: u32, mut lost: impl FnMut(u64) -> bool) -> Outcome {
+    let camera = TestCamera::new((640, 480), 1);
+    send_from(camera, pictures, |piece, now| {
+        (!lost(piece)).then_some(now + DELAY)
+    })
+}
+
+/// `arrives` says when a piece sent now is there, if it arrives.
+fn send_from(
+    mut camera: TestCamera,
+    pictures: u32,
+    mut arrives: impl FnMut(u64, Instant) -> Option<Instant>,
+) -> Outcome {
+    let start = Instant::now();
+    let mut network = Network {
+        now: start,
+        to_pc: BTreeMap::new(),
+        to_device: BTreeMap::new(),
+        order: 0,
+    };
+    let mut receiver = Receiver::new(1, start).unwrap();
+    let mut picture = Video::empty();
+    let mut outcome = Outcome {
+        shown: Vec::new(),
+        longest: Duration::ZERO,
+        pieces: 0,
+        lost: 0,
+        again: 0,
+        whole_asked: 0,
+        round_trip: Duration::ZERO,
+    };
+    let mut shown_at: Option<Instant> = None;
+    let mut show = |picture: &Video, now: Instant, outcome: &mut Outcome| {
+        outcome.shown.push(light(picture));
+        let since = shown_at.replace(now).map_or(Duration::ZERO, |at| now - at);
+        outcome.longest = outcome.longest.max(since);
+    };
+    let mut next_picture = start;
+    let mut tick_at = start;
+    let mut made = 0;
+    let (mut sent, mut lost, mut again) = (0, 0, 0);
+    let mut send = |network: &mut Network, pieces: Vec<Vec<u8>>| {
+        for piece in pieces {
+            network.order += 1;
+            sent += 1;
+            if let Some(at) = arrives(network.order, network.now) {
+                network.to_pc.insert((at, network.order), piece);
+            } else {
+                lost += 1;
+            }
+        }
+    };
+    // Half a second after the last picture, everything has arrived or never
+    // will.
+    while made < pictures || network.now < next_picture + Duration::from_millis(500) {
+        network.now += Duration::from_millis(1);
+        let now = network.now;
+        if made < pictures && now >= next_picture {
+            next_picture += PICTURE_TIME;
+            made += 1;
+            let pieces = camera.next(light_of(made));
+            send(&mut network, pieces);
+        }
+        while let Some((&(at, order), _)) = network.to_device.first_key_value() {
+            if at > now {
+                break;
+            }
+            let (kind, body) = network.to_device.remove(&(at, order)).unwrap();
+            let pieces = camera.hears(kind, &body);
+            again += pieces.len() as u64;
+            send(&mut network, pieces);
+        }
+        let mut shown = false;
+        if now >= tick_at {
+            tick_at = now + WAIT;
+            shown = receiver.tick(now, &mut picture);
+        }
+        while let Some((&(at, order), _)) = network.to_pc.first_key_value() {
+            if at > now {
+                break;
+            }
+            let body = network.to_pc.remove(&(at, order)).unwrap();
+            shown |= receiver.piece(&body, now, &mut picture);
+            if std::mem::take(&mut shown) {
+                show(&picture, now, &mut outcome);
+            }
+        }
+        if shown {
+            show(&picture, now, &mut outcome);
+        }
+        for (kind, body) in receiver.messages() {
+            if kind == REPORT && Report::read(&body).unwrap().needs_whole_picture {
+                outcome.whole_asked += 1;
+            }
+            network.order += 1;
+            let at = (now + DELAY, network.order);
+            network.to_device.insert(at, (kind, body));
+        }
+    }
+    outcome.round_trip = receiver.round_trip();
+    (outcome.pieces, outcome.lost, outcome.again) = (sent, lost, again);
+    outcome
+}
+
+/// Each picture is a little lighter than the one before.
+fn light_of(picture: u32) -> u8 {
+    40 + (picture % 160) as u8
+}
+
+fn light(picture: &Video) -> u8 {
+    let (width, stride) = (picture.width() as usize, picture.stride(0));
+    let rows = picture
+        .data(0)
+        .chunks(stride)
+        .take(picture.height() as usize);
+    let sum: u64 = rows
+        .flat_map(|row| &row[..width])
+        .map(|dot| u64::from(*dot))
+        .sum();
+    (sum / (width as u64 * u64::from(picture.height()))) as u8
+}
+
+/// Which of the pictures sent were shown, by their light.
+fn numbers(shown: &[u8], pictures: u32) -> Vec<u32> {
+    let mut from = 1;
+    shown
+        .iter()
+        .map(|light| {
+            let found = (from..=pictures)
+                .find(|picture| light_of(*picture).abs_diff(*light) <= 1)
+                .unwrap_or_else(|| panic!("{light} after picture {from} is none of those sent"));
+            from = found;
+            found
+        })
+        .collect()
+}
+
+#[test]
+fn every_picture_arrives_when_nothing_is_lost() {
+    let outcome = send_through(60, |_| false);
+    assert_eq!(outcome.shown.len(), 60);
+    let shown = numbers(&outcome.shown, 60);
+    assert!(shown.last() >= Some(&59), "{shown:?}");
+    // Only because the first picture was still on its way.
+    assert!(outcome.whole_asked <= 1, "{}", outcome.whole_asked);
+}
+
+#[test]
+fn a_lost_piece_is_sent_again_in_time() {
+    // Every twentieth piece, also of those sent again.
+    let outcome = send_through(90, |piece| piece % 20 == 0);
+    // Without a picture's last piece, it comes together with the next one, and
+    // only the newer of the two is shown.
+    assert!(outcome.shown.len() >= 80, "{}", outcome.shown.len());
+    // The next picture shows that the last piece is lost; then two waits.
+    assert!(outcome.longest <= 3 * PICTURE_TIME, "{:?}", outcome.longest);
+    let shown = numbers(&outcome.shown, 90);
+    assert!(shown.last() >= Some(&89), "{shown:?}");
+    assert!(outcome.whole_asked <= 1, "{}", outcome.whole_asked);
+    // Three there, three back, and the millisecond this clock counts in.
+    let round_trip = outcome.round_trip.as_millis();
+    assert!((5..=12).contains(&round_trip), "{round_trip}");
+}
+
+#[test]
+fn a_piece_out_of_order_is_not_sent_again() {
+    let camera = TestCamera::new((640, 480), 1);
+    let outcome = send_from(camera, 90, |piece, now| {
+        Some(now + DELAY + Duration::from_millis(piece * 7 % 5))
+    });
+    assert_eq!(outcome.shown.len(), 90);
+    assert_eq!(outcome.again, 0);
+}
+
+#[test]
+fn a_picture_of_which_nothing_came_is_sent_again() {
+    // At this rate a picture is 11 pieces or so: some are gone as a whole.
+    let outcome = send_through(90, |piece| (300..316).contains(&piece));
+    assert_eq!(outcome.shown.len(), 90);
+    assert!(outcome.whole_asked <= 1, "{}", outcome.whole_asked);
+}
+
+#[test]
+fn after_a_gap_it_goes_on_with_a_whole_picture() {
+    let outcome = send_through(90, |piece| (400..700).contains(&piece));
+    assert!(outcome.whole_asked >= 1);
+    assert!(outcome.shown.len() >= 45, "{}", outcome.shown.len());
+    // No picture that builds on a lost one: each is as light as it was sent.
+    let shown = numbers(&outcome.shown, 90);
+    assert!(shown.last() >= Some(&89), "{shown:?}");
+}
+
+#[test]
+fn pictures_from_before_and_from_nowhere_are_nothing() {
+    let now = Instant::now();
+    let mut receiver = Receiver::new(2, now).unwrap();
+    let mut picture = Video::empty();
+    let mut old = TestCamera::new((640, 480), 1);
+    for piece in old.next(90) {
+        assert!(!receiver.piece(&piece, now, &mut picture));
+    }
+    assert!(!receiver.piece(&[], now, &mut picture));
+    assert!(!receiver.piece(&[7; 300], now, &mut picture));
+    // The device turned: the same camera, with another shape.
+    for (epoch, size) in [(2, (640, 480)), (3, (480, 640))] {
+        let pieces = TestCamera::new(size, epoch).next(90);
+        let shown = pieces
+            .iter()
+            .filter(|piece| receiver.piece(piece, now, &mut picture))
+            .count();
+        assert_eq!(shown, 1);
+        assert_eq!((picture.width(), picture.height()), size);
+    }
+}
+
+/// The pieces of six pictures, from the app in the iPad simulator: red on the
+/// left, a little lighter each time, and blue on the right.
+#[test]
+fn pictures_of_an_ipad_arrive_with_their_colours() {
+    let now = Instant::now();
+    let mut receiver = Receiver::new(1, now).unwrap();
+    let (mut picture, mut fit) = (Video::empty(), Fit::default());
+    let size = SIZES[1];
+    let mut to = vec![0; size.bytes()];
+    let mut shown = 0;
+    for piece in include_str!("../../tests/fixtures/ipad_camera.txt").lines() {
+        let byte = |at| u8::from_str_radix(&piece[at..at + 2], 16).unwrap();
+        let piece: Vec<_> = (0..piece.len()).step_by(2).map(byte).collect();
+        if !receiver.piece(&piece, now, &mut picture) {
+            continue;
+        }
+        fit.draw(&picture, size, &mut to).unwrap();
+        let (width, rows) = (size.width as usize, size.height as usize);
+        let near = |at: usize, expected: [u8; 3]| {
+            let colour = (rows + rows / 4) * width + at;
+            let seen = [to[rows / 2 * width + at], to[colour], to[colour + 1]];
+            let close = seen.iter().zip(expected).all(|(a, b)| a.abs_diff(b) <= 4);
+            assert!(close, "picture {shown}: {seen:?}, not {expected:?}");
+        };
+        near(width / 4, [63 + shown * 10, 102, 240]);
+        near(width * 3 / 4, [32, 240, 118]);
+        shown += 1;
+    }
+    assert_eq!(shown, 6);
+}
+
+/// What is left of a camera on a bad network, and what it costs this PC.
+#[test]
+#[ignore = "measures; cargo test -p eternal-host --lib camera::tests::measure -- --ignored --nocapture"]
+fn measure_what_arrives() {
+    println!("1920x1080, 30 pictures a second, 20 s");
+    let every = |share: u64| move |random: u64| random % 1000 < share;
+    let shares = [0, 5, 10, 20, 50, 100];
+    for (in_order, share) in [true, false].iter().flat_map(|o| shares.map(|s| (*o, s))) {
+        if share == 0 {
+            println!("in order: {in_order}");
+            println!("lost  shown of 600  longest gap  whole asked  pieces   lost  again");
+        }
+        let mut random = 7_u64;
+        let lost = every(share);
+        let mut last = Instant::now();
+        let outcome = send_from(TestCamera::new((1920, 1080), 1), 600, |_, now| {
+            // xorshift
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            if lost(random >> 20) {
+                return None;
+            }
+            // Wi-Fi delivers unevenly: up to 5 ms more.
+            let at = now + DELAY + Duration::from_micros(random % 5000);
+            last = if in_order { at.max(last) } else { at };
+            Some(last)
+        });
+        println!(
+            "{:>3.1} %  {:>12}  {:>8} ms  {:>11}  {:>6}  {:>5}  {:>5}",
+            share as f64 / 10.0,
+            outcome.shown.len(),
+            outcome.longest.as_millis(),
+            outcome.whole_asked,
+            outcome.pieces,
+            outcome.lost,
+            outcome.again,
+        );
+    }
+
+    let mut camera = TestCamera::new((1920, 1080), 1);
+    let pieces: Vec<_> = (1..=300).map(|n| camera.next(light_of(n))).collect();
+    let mut receiver = Receiver::new(1, Instant::now()).unwrap();
+    let (mut picture, mut fit) = (Video::empty(), Fit::default());
+    for (size, pieces) in SIZES.into_iter().zip(pieces.chunks(100)) {
+        let mut to = vec![0; size.bytes()];
+        let started = Instant::now();
+        let mut times = 0;
+        for piece in pieces.iter().flatten() {
+            if receiver.piece(piece, Instant::now(), &mut picture) {
+                fit.draw(&picture, size, &mut to).unwrap();
+                times += 1;
+            }
+        }
+        println!("{size:?}: {:?} a picture", started.elapsed() / times.max(1));
+    }
+}
+
+/// A program's side: what it takes, and what it sees.
+#[derive(Clone, Default)]
+struct TestPrograms(Arc<Mutex<Seen>>);
+
+#[derive(Default)]
+struct Seen {
+    takes: Option<usize>,
+    /// The middle of the last picture; `None` for the still one.
+    light: Option<u8>,
+    pictures: usize,
+}
+
+impl Programs for TestPrograms {
+    fn wanted(&self) -> Option<usize> {
+        lock(&self.0).takes
+    }
+
+    fn show(&mut self, size: usize, draw: &mut dyn FnMut(&mut [u8])) {
+        let mut picture = vec![0; SIZES[size].bytes()];
+        draw(&mut picture);
+        let middle = SIZES[size].width * SIZES[size].height / 2 + SIZES[size].width / 2;
+        let mut seen = lock(&self.0);
+        seen.light = Some(picture[middle as usize]);
+        seen.pictures += 1;
+    }
+
+    fn clear(&mut self) {
+        lock(&self.0).light = None;
+    }
+}
+
+/// A connected device, as the person in front of it decides.
+struct TestDevice {
+    number: Device,
+    camera: Camera,
+    inbox: std::sync::mpsc::Receiver<(u8, Vec<u8>)>,
+    /// The last wish heard.
+    wanted: Wanted,
+    films: Option<TestCamera>,
+}
+
+impl TestDevice {
+    fn connect(camera: &Camera, name: &str) -> Self {
+        static NUMBER: AtomicU64 = AtomicU64::new(1);
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let (send, inbox) = std::sync::mpsc::channel();
+        camera.came(
+            number,
+            name.into(),
+            Box::new(move |kind, body| {
+                let _ = send.send((kind, body.to_vec()));
+            }),
+        );
+        Self {
+            number,
+            camera: camera.clone(),
+            inbox,
+            wanted: Wanted { wish: 0, height: 0 },
+            films: None,
+        }
+    }
+
+    fn hear(&mut self) {
+        while let Ok((kind, body)) = self.inbox.try_recv() {
+            if kind == WANTED {
+                self.wanted = Wanted::read(&body).unwrap();
+            } else if let Some(films) = &mut self.films {
+                for piece in films.hears(kind, &body) {
+                    self.camera.heard(self.number, PIECE, &piece);
+                }
+            }
+        }
+    }
+
+    fn until(&mut self, what: &str, mut done: impl FnMut(&Self) -> bool) {
+        let end = Instant::now() + PATIENCE;
+        loop {
+            self.hear();
+            if done(self) {
+                return;
+            }
+            assert!(Instant::now() < end, "waited for {what}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn says(&self, doing: Doing) {
+        let state = State {
+            wish: self.wanted.wish,
+            doing,
+            side: Side::Front,
+            epoch: self.films.as_ref().map_or(0, |films| films.epoch),
+        };
+        self.camera.heard(self.number, STATE, &state.write());
+    }
+
+    fn starts(&mut self, epoch: u32) {
+        self.films = Some(TestCamera::new((640, 480), epoch));
+        self.says(Doing::On);
+    }
+
+    /// Films until the program sees this light.
+    fn is_seen(&mut self, programs: &TestPrograms, light: u8) {
+        let end = Instant::now() + PATIENCE;
+        while lock(&programs.0)
+            .light
+            .is_none_or(|seen| seen.abs_diff(light) > 6)
+        {
+            assert!(Instant::now() < end, "the program never saw the camera");
+            for piece in self.films.as_mut().unwrap().next(light) {
+                self.camera.heard(self.number, PIECE, &piece);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            self.hear();
+        }
+    }
+}
+
+fn started() -> (Camera, TestPrograms) {
+    let programs = TestPrograms::default();
+    let theirs = programs.clone();
+    let camera = Camera::start(move || Ok(theirs.clone())).unwrap();
+    (camera, programs)
+}
+
+fn takes(programs: &TestPrograms, size: Option<usize>) {
+    lock(&programs.0).takes = size;
+}
+
+fn is_dark(programs: &TestPrograms) -> bool {
+    lock(&programs.0).light.is_none()
+}
+
+#[test]
+fn a_program_gets_the_camera_only_after_a_yes() {
+    let (camera, programs) = started();
+    let mut device = TestDevice::connect(&camera, "iPad");
+    device.until("no wish at first", |_| {
+        camera.shown().status == Status::Idle
+    });
+
+    takes(&programs, Some(1));
+    device.until("the wish", |device| device.wanted.height == 720);
+    assert_eq!(camera.shown().status, Status::Asking);
+
+    // Pictures without a yes are nothing.
+    let mut early = TestCamera::new((640, 480), 1);
+    for piece in early.next(90) {
+        camera.heard(device.number, PIECE, &piece);
+    }
+    device.says(Doing::Asking);
+    device.starts(2);
+    device.until("the yes", |_| {
+        matches!(camera.shown().status, Status::On { .. })
+    });
+    assert!(is_dark(&programs));
+    device.is_seen(&programs, 90);
+    device.is_seen(&programs, 170);
+
+    // Stopped on the device: the still picture, at once.
+    device.films = None;
+    device.says(Doing::Off);
+    device.until("the still picture", |_| is_dark(&programs));
+    assert_eq!(camera.shown().status, Status::Off);
+    device.starts(3);
+    device.is_seen(&programs, 120);
+
+    // The call ends.
+    takes(&programs, None);
+    device.until("the end", |device| device.wanted.wish == 0);
+    assert_eq!(camera.shown().status, Status::Idle);
+    assert!(is_dark(&programs));
+}
+
+#[test]
+fn stop_and_a_lost_connection_end_the_picture() {
+    let (camera, programs) = started();
+    let mut device = TestDevice::connect(&camera, "iPhone");
+    takes(&programs, Some(2));
+    device.until("the wish", |device| device.wanted.wish > 0);
+    device.starts(1);
+    device.is_seen(&programs, 90);
+
+    camera.stop();
+    device.until("the stop", |device| device.wanted.wish == 0);
+    assert!(is_dark(&programs));
+    assert_eq!(camera.shown().status, Status::Off);
+
+    camera.ask_again();
+    device.until("the new wish", |device| device.wanted.wish > 0);
+    device.starts(2);
+    device.is_seen(&programs, 150);
+
+    camera.left(device.number);
+    device.until("the still picture", |_| is_dark(&programs));
+    assert_eq!(camera.shown().status, Status::NoDevice);
+
+    let answered = device.wanted.wish;
+    let mut again = TestDevice::connect(&camera, "iPhone");
+    again.until("the question again", |device| device.wanted.wish > 0);
+    assert_ne!(again.wanted.wish, answered);
+    assert_eq!(camera.shown().status, Status::Asking);
+}
+
+#[test]
+fn a_program_that_lets_go_for_a_moment_keeps_the_camera() {
+    let (camera, programs) = started();
+    let mut device = TestDevice::connect(&camera, "iPad");
+    takes(&programs, Some(2));
+    device.until("the wish", |device| device.wanted.wish > 0);
+    let wish = device.wanted.wish;
+    device.starts(1);
+    device.is_seen(&programs, 90);
+
+    // Shorter than `LET_GO_AFTER`, longer than several looks.
+    takes(&programs, None);
+    std::thread::sleep(LOOK_EVERY * 4);
+    takes(&programs, Some(1));
+    device.until("the other size", |device| device.wanted.height == 720);
+    assert_eq!(device.wanted.wish, wish);
+    device.is_seen(&programs, 170);
+}
+
+#[test]
+fn a_pc_without_the_camera_asks_nobody() {
+    let camera = Camera::start(|| Err::<TestPrograms, _>(Problem::NotHere)).unwrap();
+    let mut device = TestDevice::connect(&camera, "iPad");
+    device.until("the reason", |_| {
+        camera.shown().problem == Some(Problem::NotHere)
+    });
+    assert_eq!(device.wanted.wish, 0);
+}

@@ -72,9 +72,10 @@ struct Computer: Codable, Equatable {
 
     /// `name` as one line of at most `maxCharacters`, without anything that
     /// would change the text around it, or nil if nothing of it could be
-    /// seen. One that is too long ends in "…". The computer has the same rule
-    /// (`eternal_wire::name`), but what comes over the network can be anything.
-    static func clean(_ name: String?) -> String? {
+    /// seen. One that is too long, or of more than `maxBytes`, ends in "…".
+    /// The computer has the same rule (`eternal_wire::name`), but what comes
+    /// over the network can be anything.
+    static func clean(_ name: String?, maxBytes: Int = .max) -> String? {
         guard let name else { return nil }
         let kept = String(String.UnicodeScalarView(name.unicodeScalars.map { scalar -> Unicode.Scalar in
             scalar.properties.generalCategory == .control || scalar.properties.isWhitespace ? " " : scalar
@@ -87,8 +88,9 @@ struct Computer: Codable, Equatable {
         // By scalars, as the computer counts.
         let line = kept.unicodeScalars.split(separator: " ").map(String.init).joined(separator: " ")
         if line.unicodeScalars.allSatisfy({ $0 == " " || isInvisible($0) }) { return nil }
-        guard line.unicodeScalars.count > maxCharacters else { return line }
+        guard line.unicodeScalars.count > maxCharacters || line.utf8.count > maxBytes else { return line }
         var start = line.unicodeScalars.prefix(maxCharacters - 1)
+        while String(start).utf8.count > maxBytes - "…".utf8.count, !start.isEmpty { start.removeLast() }
         // Nor does it end in a joiner that waits for the rest of an emoji.
         while let last = start.last, last == " " || last == "\u{200D}" { start.removeLast() }
         return String(start) + "…"

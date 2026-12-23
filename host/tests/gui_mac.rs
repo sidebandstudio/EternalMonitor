@@ -27,6 +27,7 @@ use eternal_host::control::{GuiControl, SharedControl, SupervisorCommand};
 use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::input::InputBlocked;
 use eternal_host::pairing::Pairing;
+use eternal_host::screen_controls::Asker;
 use eternal_host::settings::{KnownIpad, SettingsFile};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::supervisor::{StreamStatus, CURRENT_GENERATION};
@@ -34,11 +35,14 @@ use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
 use eternal_host::virtual_display::SecondScreenStatus;
 use eternal_wire::v2::control::{
-    ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES,
-    FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE, MODE_MIRROR,
-    MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE, SCREEN_TEXT,
-    SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_RIGHT, TEXT_BIGGER, TEXT_NORMAL, TOUR_DONE, TOUR_ON,
-    TURN_UPRIGHT,
+    ControlMessage, DeviceSetting, DeviceState, Hello2, ReceiverReport, StreamConfig,
+    COMMAND_CONTROL, DEVICE_ALLOWS, DEVICE_COMMAND_KEY, DEVICE_DRAWING_AREA, DEVICE_DRAWING_MODE,
+    DEVICE_DRAW_WITH, DEVICE_FRAME_RATE, DEVICE_LIVE_NUMBERS, DEVICE_OFF, DEVICE_ON,
+    DEVICE_SCREEN_ON, DEVICE_SETTINGS_VERSION, DEVICE_TOUCH, DRAW_PENCIL, FEATURE_CHECKS_UPDATES,
+    FEATURE_DEVICE_SETTINGS, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE,
+    MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE,
+    SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_RIGHT, TEXT_BIGGER, TEXT_NORMAL,
+    TOUR_DONE, TOUR_ON, TURN_UPRIGHT,
 };
 
 #[path = "support/window.rs"]
@@ -130,6 +134,7 @@ fn known_device() -> SettingsFile {
         last_ipad: Some(KnownIpad {
             id: DEVICE_ID,
             name: DEVICE.into(),
+            ..Default::default()
         }),
         ..settings()
     }
@@ -335,6 +340,7 @@ fn the_mac_window_offers_what_the_mac_host_does_and_nothing_else() {
     what_is_in_the_way_has_one_button(&mac, &mut results);
     a_known_device_is_waited_for_by_name(&mac, &mut results);
     the_other_pages_speak_of_a_mac(&mac, &mut results);
+    the_devices_page_has_what_a_mac_has(&mac, &mut results);
     the_page_for_ai_agents_speaks_of_a_mac(&mac, &mut results);
     home_fits_in_every_language(&mac, &mut results);
     every_quit_saves_and_cleans_up(&mac);
@@ -696,6 +702,7 @@ fn each_permission_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     assert!(!shows(&home, "Test iPhone is your second screen"));
     assert!(home.query_by_role_and_label(Role::Slider, SIDE).is_none());
     assert_eq!(buttons(&home, open), 1);
+    assert_eq!(buttons(&home, "Device settings"), 1);
     snapshot(&mut home, "mac-screen-recording-off-connected");
 
     *shared.capture_block.lock() = None;
@@ -704,6 +711,7 @@ fn each_permission_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     home.run_steps(8);
     assert!(shows(&home, "Test iPhone is your second screen"));
     assert!(shows(&home, ASK_CONTROL) && !shows(&home, ASK_PICTURE));
+    assert_eq!(buttons(&home, "Device settings"), 1);
     snapshot(&mut home, "mac-accessibility-off-connected");
 
     *shared.input_blocked.lock() = Some(InputBlocked::ScreenLocked);
@@ -1012,6 +1020,117 @@ fn the_other_pages_speak_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
     mac.afresh();
 }
 
+/// The device says its settings to this Mac, or that it isn't allowed to
+/// change them (`flags`).
+fn says_its_settings(shared: &SharedControl, flags: u8) {
+    let settings = [
+        (DEVICE_TOUCH, DEVICE_ON),
+        (DEVICE_SCREEN_ON, DEVICE_ON),
+        (DEVICE_DRAW_WITH, DRAW_PENCIL),
+        (DEVICE_DRAWING_AREA, 100),
+        (DEVICE_FRAME_RATE, 0),
+        (DEVICE_LIVE_NUMBERS, DEVICE_OFF),
+        (DEVICE_COMMAND_KEY, COMMAND_CONTROL),
+        (DEVICE_DRAWING_MODE, DEVICE_OFF),
+    ];
+    let setting = |(kind, value)| DeviceSetting {
+        kind,
+        can: true,
+        value: vec![value],
+    };
+    let asker = Asker {
+        session: shared.session.lock().session_id().unwrap(),
+        device: DEVICE_ID,
+        after: None,
+    };
+    let said = DeviceState {
+        version: DEVICE_SETTINGS_VERSION,
+        flags,
+        preferred_fps: 120,
+        handled: 0,
+        revision: 0,
+        settings: settings.map(setting).to_vec(),
+    };
+    shared.device_settings.hear(asker, said);
+}
+
+/// The device's own settings, without those for drawing in Windows apps and
+/// for the Windows key, in words that fit a Mac.
+fn the_devices_page_has_what_a_mac_has(mac: &Mac, results: &mut SnapshotResults) {
+    use eternal_host::i18n::Lang;
+    let open = |shared: &SharedControl, size, label: &str| {
+        let mut page = window(shared, size);
+        press(&mut page, label);
+        page
+    };
+    let has_settings = |shared: &SharedControl| {
+        let ControlMessage::Hello2(mut hello) = hello(13, TOKEN) else {
+            unreachable!()
+        };
+        hello.feature_caps |= FEATURE_DEVICE_SETTINGS;
+        let hello = ControlMessage::Hello2(hello);
+        let mut session = shared.session.lock();
+        session.handle_control(cable(), 0, hello, &Fixture(shared), Instant::now());
+        drop(session);
+        picture(shared, cable());
+    };
+    let everything = vec2(OPENS.x, 720.0);
+
+    known_device().save().unwrap();
+    let shared = shared();
+    let mut page = open(&shared, everything, "Device settings");
+    page.get_by_label("Open EternalMonitor on your device to see its settings here");
+    no_windows_wording(&mut page, "the device's page, away");
+
+    // An app from before this page.
+    live(&shared, cable());
+    page.run_steps(4);
+    page.get_by_label("Update EternalMonitor on your device to change more here");
+    page.get_by_label("Until then, touch is in its own Settings.");
+    no_windows_wording(&mut page, "the device's page, older app");
+
+    has_settings(&shared);
+    says_its_settings(&shared, 0);
+    page.run_steps(4);
+    page.get_by_label("Touch is in this device's own Settings");
+    page.get_by_label("To change it here, turn on \"Ask new devices for a code\" in Settings on this Mac. Then connect your device again.");
+    no_windows_wording(&mut page, "the device's page, not paired");
+
+    says_its_settings(&shared, DEVICE_ALLOWS);
+    page.run_steps(4);
+    press(&mut page, "Advanced");
+    page.run_steps(8);
+    for row in ["Touch controls this Mac", "Keep the screen on"] {
+        page.get_by_role_and_label(Role::CheckBox, row);
+    }
+    page.get_by_role_and_label(Role::CheckBox, "Show live numbers");
+    page.get_by_label("While you use this Mac.");
+    for windows_only in ["Drawing", "Drawing mode", "Draw with", "⌘ key acts as"] {
+        assert!(!shows(&page, windows_only), "{windows_only}");
+    }
+    snapshot(&mut page, "mac-device");
+    results.extend_harness(&mut page);
+
+    for lang in Lang::ALL {
+        SettingsFile {
+            language: Some(lang.code().into()),
+            ..known_device()
+        }
+        .save()
+        .unwrap();
+        eternal_host::i18n::activate(lang);
+        let shown = eternal_host::i18n::tr("Device settings");
+        let written = eternal_host::i18n::logical(shown).unwrap_or(shown);
+        let mut page = open(&shared, vec2(SMALLEST.x, 1100.0), written);
+        says_its_settings(&shared, DEVICE_ALLOWS);
+        page.run_steps(4);
+        nothing_is_covered(&page, SMALLEST.x, &format!("{}, the device", lang.code()));
+        results.extend_harness(&mut page);
+    }
+    eternal_host::i18n::activate(Lang::En);
+    mac.afresh();
+}
+
 /// "Fix it" repairs what goes wrong on a PC, so a Mac doesn't offer it.
 fn a_picture_that_stops_offers_no_repair(mac: &Mac) {
     let shared = shared();
@@ -1280,7 +1399,12 @@ fn windows_only_parts_are_left_out(shared: &SharedControl, results: &mut Snapsho
     );
     press(&mut window, "Settings");
     open_advanced(&mut window);
-    for label in ["Frame rate", "Quality limit", "Video format", "Listen on"] {
+    for label in [
+        "Frame rate limit",
+        "Quality limit",
+        "Video format",
+        "Listen on",
+    ] {
         window.get_by_role_and_label(Role::ComboBox, label);
     }
     absent(
