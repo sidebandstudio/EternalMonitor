@@ -84,6 +84,18 @@ pub mod probe {
 
     static SENT: Mutex<BTreeMap<SocketAddr, u64>> = Mutex::new(BTreeMap::new());
     static TAKEN: Mutex<BTreeMap<SocketAddr, u64>> = Mutex::new(BTreeMap::new());
+    static TURNS: Mutex<BTreeMap<u16, u64>> = Mutex::new(BTreeMap::new());
+
+    /// The loop of the transport on `port` goes around once more.
+    pub(crate) fn turned(port: u16) {
+        *TURNS.lock().entry(port).or_default() += 1;
+    }
+
+    /// How often the loop on `port` went around. One that finds something
+    /// due and does nothing about it goes around thousands of times a second.
+    pub fn turns(port: u16) -> u64 {
+        TURNS.lock().get(&port).copied().unwrap_or(0)
+    }
 
     pub(crate) fn sent(addr: SocketAddr) {
         *SENT.lock().entry(addr).or_default() += 1;
@@ -683,6 +695,10 @@ pub async fn start_sender(
             ));
             state.pointer.repeat_due(budget)
         };
+        let talking = shared.session.lock().deck_session();
+        let deck_due = shared.deck.due(talking);
+        #[cfg(feature = "test-hooks")]
+        probe::turned(local_addr.port());
         beat.mark(Phase::Waiting);
         tokio::select! {
             // Service timers and queued control before another paced frame.
@@ -716,6 +732,12 @@ pub async fn start_sender(
                 beat.mark(Phase::Tick);
                 let actions = shared.session.lock().tick(&config, false, now());
                 act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+            }
+            // A press has to be quick, and its answer as well.
+            _ = shared.deck.changed() => {}
+            _ = tokio::time::sleep_until(deck_due.unwrap_or_else(Instant::now).into()), if deck_due.is_some() => {
+                beat.mark(Phase::Tick);
+                send_talk(&links, &shared).await;
             }
             // The iPad's wish was carried out, or something changed on the PC.
             _ = shared.screen_controls.changed() => {
@@ -813,6 +835,9 @@ pub async fn start_sender(
                     video_open = false;
                     continue;
                 };
+                if shared.session.lock().only_deck() {
+                    continue;
+                }
                 let Some(session_id) = shared.session.lock().session_id() else { continue; };
                 let target_addr = *shared.target_addr.lock();
                 if target_addr.link == LinkId::Udp && target_addr.addr.is_none_or(|a| a.ip().is_unspecified() || a.port() == 0) {
@@ -1058,6 +1083,8 @@ pub async fn start_sender(
     // Every way out of the loop comes here, before the links close: an update
     // or a Stop that just stopped the stream must still tell the iPad.
     beat.mark(Phase::Actions);
+    let talking = shared.session.lock().deck_session();
+    shared.deck.due(talking);
     let goodbye = shared.session.lock().take_goodbye();
     if let Some(goodbye) = goodbye {
         say_goodbye(&links, goodbye).await;
@@ -1420,6 +1447,11 @@ async fn act(
         shared.screen_controls.ask(asker, &ask);
         send_screen_state(links, shared).await;
     }
+    if let Some((session, talk)) = actions.talk.take() {
+        shared.deck.hear(session, talk, now(), |at_us| {
+            shared.session.lock().lateness(at_us, now())
+        });
+    }
     if shared.tablet_mode {
         execute_actions(actions, links, shared, supervisor).await;
         if started {
@@ -1521,6 +1553,19 @@ async fn send_screen_state(links: &TransportLinks, shared: &SharedControl) {
     let datagram = shared.session.lock().encode_for_client(&message);
     if let Some((peer, datagram)) = datagram {
         let _ = links.send_to(&datagram, peer).await;
+    }
+}
+
+/// Sends the device what it should hear about its buttons.
+async fn send_talk(links: &TransportLinks, shared: &SharedControl) {
+    let session = shared.session.lock().deck_session();
+    let Some(session) = session else { return };
+    while let Some(talk) = shared.deck.next(session, now()) {
+        let message = ControlMessage::Talk(talk);
+        let datagram = shared.session.lock().encode_for_client(&message);
+        if let Some((peer, datagram)) = datagram {
+            let _ = links.send_to(&datagram, peer).await;
+        }
     }
 }
 
@@ -2383,12 +2428,16 @@ mod tests {
     // takes it.
     #[allow(clippy::await_holding_lock)]
     async fn a_connected_ipad_hears_what_the_pc_is_called() {
-        use eternal_wire::v2::control::{parse_control, FEATURE_COMPUTER};
+        use eternal_wire::v2::control::{
+            parse_control, FEATURE_COMPUTER, FEATURE_DECK, FEATURE_ONLY_DECK,
+        };
         let _slot = crate::diagnostics::tests::FALLBACK_SLOT.lock();
-        for features in [FEATURE_COMPUTER, 0] {
+        let buttons = FEATURE_COMPUTER | FEATURE_DECK | FEATURE_ONLY_DECK;
+        for features in [FEATURE_COMPUTER, buttons, 0] {
             let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
             let shared = SharedControl::new(socket.local_addr().unwrap().port(), 15_000_000);
-            shared.pairing.lock().required = false;
+            // Buttons are only for a paired device.
+            let token = shared.pairing.lock().token();
             shared.computer.choose("Main PC");
             let config = SharedConfigSource {
                 shared: &shared,
@@ -2416,7 +2465,7 @@ mod tests {
                 device_name: "name test".into(),
                 device_id: 0,
                 preferred_fps: 0,
-                auth_token: [0; 16],
+                auth_token: token,
                 pairing_code: 0,
             });
             let actions = shared

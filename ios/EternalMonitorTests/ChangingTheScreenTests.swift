@@ -126,6 +126,21 @@ final class ChangingTheScreenTests: XCTestCase {
         XCTAssertEqual(manager.state, .connected)
     }
 
+    /// The PC forgot this device while it was a graphics tablet.
+    func testATabletsButtonsGoWhenThePCForgetsIt() async throws {
+        let host = FakeUDPHost()
+        let without = Self.caps | HelloAck.hostCapTablet
+        let manager = try await stream(host, caps: without | HelloAck.hostCapDeck)
+        defer { manager.cancel() }
+        XCTAssertTrue(manager.sessionHasDeck)
+        XCTAssertTrue(manager.deck.isConnected)
+        host.sendHeartbeat(framesSent: 0, hostCaps: without)
+        try await until("no buttons") { !manager.sessionHasDeck }
+        XCTAssertFalse(manager.deck.isConnected)
+        XCTAssertTrue(manager.sessionTabletMode)
+        XCTAssertEqual(manager.state, .connected)
+    }
+
     func testAChangeThePCCouldNotMakeSaysSoForAMoment() async throws {
         let host = FakeUDPHost()
         let manager = try await stream(host)

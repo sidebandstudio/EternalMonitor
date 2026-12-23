@@ -215,7 +215,8 @@ impl AnalyzerApp {
         client
             .info
             .as_ref()
-            .is_some_and(|info| self.home.is_live(info))
+            // One that shows only buttons has no screen to try.
+            .is_some_and(|info| self.home.is_live(info) && !info.only_deck())
             // A Mac's screen isn't shown before that.
             && client.permission != Some(Permission::ScreenRecording)
             && (self.screen_mode() != ScreenMode::Second || self.second_screen_problem().is_none())
