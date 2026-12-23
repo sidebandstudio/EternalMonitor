@@ -13,9 +13,12 @@ config never blocks or degrades a PC or iPad that works.** It may only
 - choose how the PC's window draws (DX12 or Vulkan, on its own graphics
   card) on a named graphics vendor and driver range, from the next launch,
   below the user's own choice and the PC's memory of renderers that crashed,
-- send the USB cable through Apple Devices again, from the next launch,
-  should the PC's own way to the iPad stop working. The cable then works as
-  it did before 0.4, and the PC offers to install Apple Devices.
+- send the USB cable through Apple Devices again, should the PC's own way to
+  the iPad stop working. The cable then works as it did before 0.4, and the PC
+  offers to install Apple Devices. This is the one setting that a running app
+  follows as soon as it reads it, at its daily update check: from then on it
+  takes no iPad its own way, and a picture that runs goes on until its cable
+  ends. Back to its own way it goes with its next launch.
 
 It has no minimum version, no forced update or downgrade, and nothing else
 that is turned off for everyone. Every field is optional.
@@ -222,7 +225,8 @@ gets out by choosing another backend in Settings > Advanced > Window
 drawing, which no rule overrides.
 
 The PC saves the manifest's values in `remote-config.json` after each check
-and applies them at the next launch for up to 14 days; with automatic
+and applies them at the next launch for up to 14 days, all but
+`cable_uses_apple_devices: true`, which a running app follows at once. With automatic
 checks off, or offline for longer, it returns to the defaults.
 
 ## Optional Beta suggestions

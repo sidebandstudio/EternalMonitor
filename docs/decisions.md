@@ -688,11 +688,14 @@ which few people knew. Now the PC reaches the iPad by itself
   ready; the clock stands still while Windows sets it up and while the iPad is
   locked or waits for Trust. After that one window offers Apple Devices.
 - **Which iPads.** One that has used our app over a cable on this PC, or any while
-  someone has our window open to connect. When an iPad is connected over Wi-Fi and
-  only one is on a cable, that one is tried too, and let go without a word if our
-  app doesn't answer. Every other iPad stays as Windows has it. The known ones are
-  kept in `cable.json` beside the settings, not by their serial numbers but by what
-  those become with a secret of this PC. "Forget all iPads" deletes that file.
+  someone has our window open, on whatever page, and no iPad is connected. A device
+  that only shows the buttons doesn't count as one. When an iPad is connected over
+  Wi-Fi and only one is on a cable, that one is tried too, and let go without a word
+  if our app doesn't answer within 15 seconds, or if nobody unlocks it and taps Trust
+  within a minute. Every other iPad stays as Windows has it. The known ones are kept
+  in `cable.json` beside the settings, not by their serial numbers but by what those
+  become with a secret of this PC. "Forget all iPads" deletes that file, and lasts
+  until an iPad connects over a cable the next time.
 - **What it changes for others.** Windows has one event for all Apple devices.
   While we hold it, an iPhone or a second iPad that is plugged in shows its second
   interface too, and its photos are gone from Windows for 5 to 15 seconds. Letting
@@ -712,8 +715,12 @@ which few people knew. Now the PC reaches the iPad by itself
   speaking for two seconds and answers nothing is awake and hears nothing any more:
   its interface is opened again. One that says nothing at all may only be locked, so
   its connection stays, the log says so, and our window says to unlock it. An iPad
-  that doesn't come back with its second interface is tried three times. Unplugging
-  the cable and plugging it in again starts everything from the beginning.
+  that doesn't come back with its second interface is tried three times. When
+  Windows' driver itself hangs, the window says to unplug the cable, because Apple
+  Devices can't have the iPad then either. Unplugging the cable and plugging it in
+  again starts everything from the beginning. Only an iPad that is missing for a
+  moment after the PC slept, and is back in the same socket within ten seconds,
+  wasn't plugged in: one that somebody disconnected stays disconnected.
 - **One write at a time.** The driver takes several at once, but then the iPad soon
   hears nothing more until its interface is opened again. The empty write that ends
   a full packet counts too. The stand-in in the tests refuses a second one.
@@ -722,7 +729,8 @@ which few people knew. Now the PC reaches the iPad by itself
   of that interface from `Microsoft.Management.Deployment.winmd` next to the app
   (from microsoft/winget-cli, MIT; its license ships beside it).
 - **A switch for everybody**: `cable_uses_apple_devices` in `docs/remote-config.md`
-  turns our own way off without an update.
+  turns our own way off without an update, also in an app that runs. Turning it back
+  on needs a restart of the app.
 - Older iPad apps say that Apple Devices is missing when a PC doesn't offer
   `HOSTCAP_USB`. A PC with its own way always offers it.
 

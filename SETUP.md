@@ -147,6 +147,8 @@ takes over by itself, and the iPad says **Now using the cable**.
   installs Apple's free app Apple Devices from the Microsoft Store and connects
   through it. If you have it already, the button says **Use Apple Devices**.
   Apple Devices needs Windows 10 version 22H2 (build 19045) or Windows 11.
+- **Unplug the cable and plug it in again.** Windows itself doesn't get through
+  to your iPad any more, and nothing else helps.
 - **Apple Devices can't see your iPad.** It can't while your iPad is your second
   screen. To use Apple Devices, click **Let Apple Devices use it**.
 
