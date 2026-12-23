@@ -17,6 +17,7 @@ struct SettingsView: View {
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject private var updates = UpdateChecker.shared
     @AppStorage(DiagnosticsUpload.enabledKey) private var sharesDetails = true
+    @AppStorage(Tour.waitsKey) private var tourWaits = false
     @State private var showsAdvanced = false
     /// Where the sheet ends on the page, and how long the page stays at
     /// least, so that closing Advanced moves nothing.
@@ -101,6 +102,17 @@ struct SettingsView: View {
                 }
                 .buttonStyle(SettingsButtonStyle())
                 .accessibilityIdentifier("settings.help")
+            }
+            SettingsLine()
+            SettingsRow(title: L("Show the short tour"),
+                        detail: tourWaits ? L("It comes with the next picture") : L("A few things worth trying")) {
+                Button(L("Show")) {
+                    tourWaits = true
+                    if connectionManager.state == .connected { dismiss() }
+                }
+                .buttonStyle(SettingsButtonStyle())
+                .disabled(tourWaits)
+                .accessibilityIdentifier("settings.tour")
             }
             SettingsLine()
             SettingsSwitch(title: L("Share technical details"), detail: L("Never what is on your screen"),

@@ -6,6 +6,8 @@ import Foundation
 struct ScreenControls: Equatable {
     enum Kind: UInt8, CaseIterable {
         case mode = 1, side, turn, text, fit
+        /// How this device's short tour is getting on. The PC only listens.
+        case tour
         var bit: UInt8 { 1 << rawValue }
     }
 
@@ -15,6 +17,7 @@ struct ScreenControls: Equatable {
     enum Turn: UInt8 { case sideways = 1, upright }
     enum TextSize: UInt8, CaseIterable { case moreRoom = 1, normal, bigger }
     enum Fit: UInt8 { case wholePicture = 1, fill }
+    enum Tour: UInt8 { case on = 1, done, brokenOff }
 
     private struct Choice: Equatable {
         var value: UInt8
@@ -139,10 +142,10 @@ struct ScreenControls: Equatable {
             let read = choice.wasRead || choice.number.map { stateSeq != nil && !Self.newer($0, than: state.handled) } == true
             choices[kind]?.wasRead = read
             if read, !isBusy(kind) {
-                if self[kind] != choice.value { failed.append(Failure(kind: kind, value: choice.value)) }
+                if kind != .tour, self[kind] != choice.value { failed.append(Failure(kind: kind, value: choice.value)) }
                 choices[kind] = nil
             } else if now - choice.since > (isBusy(kind) ? Self.secondsWhileBusy : Self.secondsToChange) {
-                failed.append(Failure(kind: kind, value: choice.value))
+                if kind != .tour { failed.append(Failure(kind: kind, value: choice.value)) }
                 choices[kind] = nil
             }
         }
@@ -166,6 +169,7 @@ struct ScreenControls: Equatable {
         case .turn: value = state.turn
         case .text: value = state.text
         case .fit: value = state.fit
+        case .tour: return nil
         }
         return value == 0 ? nil : value
     }
