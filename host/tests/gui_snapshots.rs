@@ -1434,6 +1434,7 @@ fn an_ipad_that_cannot_be_a_tablet_ends_that_mode(shared: &SharedControl) {
         assert!(window.query_by_label(why).is_none());
         assert!(!SettingsFile::load().tablet_mode);
     }
+    disconnect_ipad(shared);
     before.save().unwrap();
 }
 
