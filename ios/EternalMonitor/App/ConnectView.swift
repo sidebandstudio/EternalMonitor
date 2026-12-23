@@ -184,7 +184,7 @@ struct ConnectView: View {
                            known: manager.attemptPCKnown || manager.lostPC != nil, comesBack: manager.comesBack(after: problem),
                            tryAgain: manager.needsTryAgain,
                            cable: manager.transportMode == "USB", again: manager.noPictureAgain,
-                           privacy: manager.attemptPCPrivacy)
+                           isPrivate: !manager.attemptPrivatePCs.isEmpty)
         case .refusal?:
             return manager.versionMismatch.map { Trouble($0, pc: manager.attemptComputer) } ?? manager.connectionError.map(Trouble.init(message:))
         case nil: return nil

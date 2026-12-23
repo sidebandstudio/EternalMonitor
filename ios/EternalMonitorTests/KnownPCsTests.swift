@@ -17,28 +17,29 @@ final class KnownPCsTests: XCTestCase {
     }
 
     /// As the app sees it, `now` or later.
-    private func known(oldKeys: [Data] = [], names: Set<String> = [], recents: [RecentConnection] = [], now: Date = .now) -> KnownPCs {
+    private func known(oldKeys: [Data: Set<String>] = [:], names: Set<String> = [], recents: [RecentConnection] = [], now: Date = .now) -> KnownPCs {
         KnownPCs(pairings: (privateNames: [], oldKeys: oldKeys, names: names), recents: recents, now: now)
     }
 
     // MARK: - Who it is
 
     func testAPCIsKnownByItsKeyAndItsNamesNeverByItsAddress() {
-        let known = KnownPCs(privateNames: ["STUDIO-PC", "Main PC"], allowedNames: ["OLD-PC"], oldKeys: [key])
+        let known = KnownPCs(privateNames: ["STUDIO-PC", "Main PC"], allowedNames: ["OLD-PC"], oldKeys: [key: ["OLD-PC"]])
         XCTAssertEqual(known.kind(of: PC(names: ["studio-pc"])), .isPrivate)
         XCTAssertEqual(known.kind(of: PC(names: ["DESKTOP-1", "Main PC"])), .isPrivate, "by the name it is shown with")
         XCTAssertEqual(known.kind(of: PC(names: ["DESKTOP-1"], key: PairingStore.reference(host))), .isPrivate)
         XCTAssertEqual(known.kind(of: PC(names: ["DESKTOP-1"], key: key)), .older)
         XCTAssertEqual(known.kind(of: PC(names: ["STUDIO-PC"], key: key)), .isPrivate, "a private PC's name comes first")
         XCTAssertEqual(known.kind(of: PC(names: ["OLD-PC"])), .allowed)
-        for unknown in [PC(names: ["DESKTOP-1"]), PC(), PC(address: Data([192, 0, 2, 1]), port: 9876)] {
+        for unknown in [PC(names: ["DESKTOP-1"]), PC()] {
             XCTAssertEqual(known.kind(of: unknown), .unknown)
         }
     }
 
     /// Two names are the same if they look it, or Bonjour numbered one.
     func testNamesAreComparedAsTheyLook() {
-        for name in ["STUDIO-PC", "studio-pc", "Studio-PC (2)", "  STUDIO-PC ", "STUDIO\u{200E}-PC", "ＳＴＵＤＩＯ-PC"] {
+        for name in ["STUDIO-PC", "studio-pc", "Studio-PC (2)", "  STUDIO-PC ", "STUDIO\u{200E}-PC", "ＳＴＵＤＩＯ-PC",
+                     "STUDIO\u{200B}-PC", "\u{2060}STUDIO-PC", "STUDIO-PC\u{FE0F}", "STU\u{00AD}DIO-PC\u{E0061} (2)", "STUDIO-PC (2) ", "STUDIO-PC (2) \u{200B}"] {
             XCTAssertTrue(KnownPCs(privateNames: ["STUDIO-PC"]).isPrivate([name]), name)
         }
         for name in ["STUDIO-PC2", "STUDIO", "", "\u{200E}", "STUDIO-PC (x)"] {
@@ -46,65 +47,69 @@ final class KnownPCsTests: XCTestCase {
         }
     }
 
-    /// Only a sealed connection will do for both; the screen says whether it
-    /// may be another PC.
-    func testANumberMayMeanAnotherPC() {
-        let known = KnownPCs(privateNames: ["STUDIO-PC"])
-        XCTAssertEqual(known.privacy(of: PC(names: ["STUDIO-PC"])), .itself)
-        XCTAssertEqual(known.privacy(of: PC(names: ["STUDIO-PC (2)"])), .namesake)
-        XCTAssertEqual(known.privacy(of: PC(names: ["DESKTOP-1", "Studio-PC"])), .namesake)
-        XCTAssertEqual(known.privacy(of: PC(names: ["DESKTOP-1"])), .none)
-        XCTAssertEqual(known.privacy(of: PC(key: PairingStore.reference(host))), .itself)
-    }
-
     // MARK: - When it may go unsealed
 
     /// Every kind of PC that opens a session unsealed: what it is called, the
     /// key it shows, how the iPad got there, and what comes of it.
     func testWhenASessionMayGoUnsealed() {
-        let known = KnownPCs(privateNames: ["STUDIO-PC"], allowedNames: ["OPEN-PC"], oldKeys: [key])
-        let older = PC(names: ["OLD-PC"], key: key), unknown = PC(names: ["NEW-PC"])
-        typealias Way = (name: String, shown: Data?, to: PC, isUSB: Bool, yes: Bool, proves: Bool)
+        // The laptop's key is one that this iPad has as well.
+        let known = KnownPCs(privateNames: ["STUDIO-PC"], allowedNames: ["OPEN-PC"], oldKeys: [key: ["OLD-PC", "Its first name"], otherKey: ["LAPTOP"]])
+        let older = PC(names: ["OLD-PC"], key: key), unknown = PC(names: ["NEW-PC"]), anyKey = Data(33...48)
+        typealias Way = (name: String, shown: Data?, to: PC, isUSB: Bool, yes: Bool)
         let ways: [(String, Way, KnownPCs.Opening)] = [
-            ("an older PC takes this iPad's key", ("OLD-PC", nil, older, false, false, false), .goesOn),
-            ("or shows it", ("OLD-PC", key, older, false, false, false), .goesOn),
-            ("another key than the iPad's", ("OLD-PC", otherKey, older, false, false, false), .needsYes),
-            ("an unknown PC", ("NEW-PC", nil, unknown, false, false, false), .needsYes),
-            ("an unknown PC that gives a key", ("NEW-PC", otherKey, unknown, false, false, false), .needsYes),
-            ("once the person said yes", ("NEW-PC", nil, unknown, false, true, false), .goesOn),
-            ("once the person typed its code", ("NEW-PC", otherKey, unknown, false, true, false), .goesOn),
-            ("an allowed PC", ("OPEN-PC", nil, unknown, false, false, false), .goesOn),
-            ("a private PC's name", ("STUDIO-PC", nil, unknown, false, false, false), .never),
-            ("whatever the person said", ("STUDIO-PC", nil, unknown, false, true, false), .never),
-            ("whatever it was asked for", ("studio-pc (2)", nil, older, false, false, false), .never),
-            ("whatever it shows over Wi-Fi", ("STUDIO-PC", key, older, false, false, false), .never),
-            ("unless it proved a key of its own", ("STUDIO-PC", nil, older, false, false, true), .goesOn),
-            ("the cable: it shows a key this iPad has", ("OLD-PC", key, PC(), true, false, false), .goesOn),
-            ("the cable: another key", ("OLD-PC", otherKey, PC(), true, false, false), .needsYes),
-            ("the cable: no key", ("OLD-PC", nil, PC(), true, false, false), .needsYes),
-            ("the cable: no key, whichever it's taken for", ("OLD-PC", nil, older, true, false, false), .needsYes),
-            ("the cable: an allowed PC", ("OPEN-PC", nil, PC(), true, false, false), .goesOn),
-            ("the cable: a private PC's name", ("STUDIO-PC", otherKey, PC(), true, true, false), .never),
-            ("the cable: another PC of that name, with its key", ("STUDIO-PC", key, PC(), true, false, false), .goesOn),
+            ("an older PC takes this iPad's key", ("OLD-PC", nil, older, false, false), .goesOn),
+            ("or shows it", ("OLD-PC", key, older, false, false), .goesOn),
+            ("by any name it was saved with", ("its first name", key, older, false, false), .goesOn),
+            ("another key than the iPad's", ("OLD-PC", anyKey, older, false, false), .needsYes),
+            ("another PC's key", ("OLD-PC", otherKey, older, false, false), .needsYes),
+            ("its key by another name", ("NEW-PC", key, older, false, false), .needsYes),
+            ("another name takes its key", ("NEW-PC", nil, older, false, false), .needsYes),
+            ("once the person said yes to that", ("NEW-PC", nil, older, false, true), .goesOn),
+            ("an unknown PC", ("NEW-PC", nil, unknown, false, false), .needsYes),
+            ("an unknown PC that gives a key", ("NEW-PC", anyKey, unknown, false, false), .needsYes),
+            ("or one that this iPad has", ("NEW-PC", key, unknown, false, false), .needsYes),
+            ("once the person said yes", ("NEW-PC", nil, unknown, false, true), .goesOn),
+            ("once the person typed its code", ("NEW-PC", anyKey, unknown, false, true), .goesOn),
+            ("an allowed PC", ("OPEN-PC", nil, unknown, false, false), .goesOn),
+            ("a private PC's name", ("STUDIO-PC", nil, unknown, false, false), .never),
+            ("whatever the person said", ("STUDIO-PC", nil, unknown, false, true), .never),
+            ("whatever it was asked for", ("studio-pc (2)", nil, older, false, false), .never),
+            ("whatever it shows", ("STUDIO-PC", key, older, false, false), .never),
+            ("the cable: it shows a key this iPad has", ("OLD-PC", key, PC(), true, false), .goesOn),
+            ("the cable: that key by another name", ("NEW-PC", key, PC(), true, false), .needsYes),
+            ("the cable: another key", ("OLD-PC", anyKey, PC(), true, false), .needsYes),
+            ("the cable: no key", ("OLD-PC", nil, PC(), true, false), .needsYes),
+            ("the cable: no key, whichever it's taken for", ("OLD-PC", nil, older, true, false), .needsYes),
+            ("the cable: an allowed PC", ("OPEN-PC", nil, PC(), true, false), .goesOn),
+            ("the cable: a private PC's name", ("STUDIO-PC", anyKey, PC(), true, true), .never),
+            ("the cable: a private PC's name, whatever it shows", ("STUDIO-PC", key, PC(), true, true), .never),
         ]
         for (what, way, comes) in ways {
-            XCTAssertEqual(known.opening(by: way.name, shown: way.shown, to: way.to, isUSB: way.isUSB, yes: way.yes, provesKey: way.proves), comes, what)
+            XCTAssertEqual(known.opening(by: way.name, shown: way.shown, to: way.to, isUSB: way.isUSB, yes: way.yes), comes, what)
+        }
+        // One that the private PC has kept says no more.
+        let both = KnownPCs(privateNames: ["STUDIO-PC"], oldKeys: [key: ["STUDIO-PC"]])
+        for isUSB in [false, true] {
+            XCTAssertEqual(both.opening(by: "STUDIO-PC", shown: key, to: PC(key: key), isUSB: isUSB, yes: true), .never)
         }
     }
 
     func testAKeyIsOneOfItsOwnOnlyWhole() {
-        let known = KnownPCs(oldKeys: [key, otherKey])
-        XCTAssertTrue(known.isOldKey(key))
-        XCTAssertTrue(known.isOldKey(otherKey))
-        for wrong in [key.prefix(15), key + [0], Data(), Data(count: 16)] { XCTAssertFalse(known.isOldKey(Data(wrong))) }
+        let known = KnownPCs(oldKeys: [key: ["PC"], otherKey: ["PC", "Laptop"]])
+        XCTAssertTrue(known.isOldKey(key, of: "pc"))
+        XCTAssertTrue(known.isOldKey(otherKey, of: "PC"))
+        XCTAssertTrue(known.isOldKey(otherKey, of: "Laptop"))
+        XCTAssertFalse(known.isOldKey(key, of: "Laptop"))
+        for name in ["", "\u{200B}"] { XCTAssertFalse(KnownPCs(oldKeys: [key: [name]]).isOldKey(key, of: name)) }
+        for wrong in [key.prefix(15), key + [0], Data(), Data(count: 16)] { XCTAssertFalse(known.isOldKey(Data(wrong), of: "PC")) }
         for place in 0..<16 {
             for bits: UInt8 in 1...255 {
                 var near = key
                 near[place] ^= bits
-                XCTAssertFalse(known.isOldKey(near), "\(place) \(bits)")
+                XCTAssertFalse(known.isOldKey(near, of: "PC"), "\(place) \(bits)")
             }
         }
-        XCTAssertFalse(KnownPCs().isOldKey(Data()))
+        XCTAssertFalse(KnownPCs().isOldKey(Data(), of: "PC"))
     }
 
     /// The first connection to a PC with an older version waits this long,
@@ -154,6 +159,8 @@ final class KnownPCsTests: XCTestCase {
         XCTAssertTrue(known(now: .distantFuture).isPrivate(["Main PC"]), "however long ago")
         XCTAssertEqual(KnownPCs.privatePCs(called: ["main pc"]), [host])
         XCTAssertEqual(KnownPCs.privatePCs(called: ["NEW-PC"]), [])
+        XCTAssertEqual(KnownPCs.names(of: host), ["STUDIO-PC", "Main PC"])
+        XCTAssertEqual(KnownPCs.names(of: id16(0xB2)), [])
         KnownPCs.forget([host], names: ["STUDIO-PC"])
         XCTAssertFalse(known().isPrivate(["STUDIO-PC", "Main PC"]))
         XCTAssertTrue(known().isPrivate(["LAPTOP"]))
@@ -177,41 +184,55 @@ final class KnownPCsTests: XCTestCase {
     func testThePCsOf039AreTakenOverOnce() throws {
         let recents = try JSONDecoder().decode([RecentConnection].self, from: savedBy039)
         XCTAssertEqual(recents.count, 4)
-        let updated = known(oldKeys: [key], names: ["STUDIO-PC"], recents: recents)
+        let updated = known(oldKeys: [key: ["STUDIO-PC"]], names: ["STUDIO-PC"], recents: recents)
         XCTAssertEqual(updated.kind(of: PC(names: ["STUDIO-PC"], key: key)), .older)
         XCTAssertEqual(updated.allowedNames, ["open-pc", "cable-pc"], "not the one with a key, nor an address")
         XCTAssertEqual(updated.opening(by: "OPEN-PC", shown: nil, to: PC(names: ["OPEN-PC"]), isUSB: false), .goesOn)
         XCTAssertEqual(updated.opening(by: "CABLE-PC", shown: nil, to: PC(), isUSB: true), .goesOn)
         // What is saved later is no PC of 0.3.9.
         let later = recents + [RecentConnection(host: "192.0.2.30", port: 9876, lastUsed: .now, isUSB: false, name: "LATER-PC")]
-        XCTAssertEqual(known(oldKeys: [key], names: ["STUDIO-PC"], recents: later).allowedNames, ["open-pc", "cable-pc"])
-        // Nor does what the person forgot come back.
-        KnownPCs.forgetAll()
-        XCTAssertEqual(known(recents: recents).allowedNames, [])
+        XCTAssertEqual(known(oldKeys: [key: ["STUDIO-PC"]], names: ["STUDIO-PC"], recents: later).allowedNames, ["open-pc", "cable-pc"])
     }
 
-    // MARK: - The two words for an older key
+    /// An iPad without a single key may have lost them, as after a backup came
+    /// back: it asks about each PC once, and that is how it stays.
+    func testWithoutAnyKeyNoneIsTakenOver() throws {
+        let recents = try JSONDecoder().decode([RecentConnection].self, from: savedBy039)
+        XCTAssertEqual(known(recents: recents).allowedNames, [])
+        let opening = known(recents: recents).opening(by: "OPEN-PC", shown: nil, to: PC(names: ["OPEN-PC"]), isUSB: false)
+        XCTAssertEqual(opening, .needsYes)
+        XCTAssertEqual(known(oldKeys: [key: ["NEW-PC"]], names: ["NEW-PC"], recents: recents).allowedNames, [], "nor later")
+        KnownPCs.connectedWithoutKey("OPEN-PC")
+        XCTAssertEqual(known(recents: recents).allowedNames, ["open-pc"], "but once the person said yes")
+    }
 
-    /// Known answers, the same as on the PC (`pairing.rs`).
-    func testTheWordsForAKeyAreTheSharedKnownAnswers() throws {
+    /// What the person forgot doesn't come back, also if private connections
+    /// were off then.
+    func testForgettingAllEndsTheTakeOver() throws {
+        let recents = try JSONDecoder().decode([RecentConnection].self, from: savedBy039)
+        for isOn in [true, false] {
+            UserDefaults.standard.removeObject(forKey: "allowedPCs")
+            UserDefaults.standard.set(isOn, forKey: "privateConnection")
+            KnownPCs.forgetAll()
+            UserDefaults.standard.set(true, forKey: "privateConnection")
+            XCTAssertEqual(known(oldKeys: [key: ["STUDIO-PC"]], names: ["STUDIO-PC"], recents: recents).allowedNames, [], "\(isOn)")
+        }
+    }
+
+    // MARK: - An older key over the cable
+
+    /// A known answer, the same as on the PC (`pairing.rs`).
+    func testTheWordForAKeyIsTheSharedKnownAnswer() {
         func hex(_ data: some Sequence<UInt8>) -> String { data.map { String(format: "%02x", $0) }.joined() }
         XCTAssertEqual(hex(ProofQuestion.cableWord(key, clientNonce: 0x0102_0304)), "e3011644f6af5e115755013a345c3432")
         XCTAssertNotEqual(ProofQuestion.cableWord(key, clientNonce: 1), ProofQuestion.cableWord(key, clientNonce: 2))
-        func mark(_ random: Data) -> Data {
-            Data(HMAC<SHA256>.authenticationCode(for: Data("EM v3 older".utf8) + random, using: SymmetricKey(data: key)).prefix(8))
-        }
-        XCTAssertEqual(hex(mark(Data(0xA0...0xA7))), "7f8a7c726e1305d6")
-        guard case .identify(let ask)? = EternalMonitor.Wire.parseControl(ProofQuestion(olderPC: key).datagram)?.message else {
-            return XCTFail("no question")
-        }
-        XCTAssertNil(ask.devId)
-        XCTAssertEqual(Data(ask.nonce.suffix(8)), mark(Data(ask.nonce.prefix(8))))
     }
 
     /// One question over the cable for every key: it says how many there are
     /// to nobody, and only an answer that names no place counts.
     func testTheQuestionOverTheCable() throws {
-        let questions = ProofQuestion.overCable([key, otherKey])
+        let all = ProofQuestion.overCable([key, otherKey]), questions = all.map(\.asks)
+        XCTAssertEqual(all.map(\.key), [key, otherKey])
         XCTAssertEqual(questions[0].datagram, questions[1].datagram)
         guard case .identify(let ask)? = EternalMonitor.Wire.parseControl(questions[0].datagram)?.message else { return XCTFail("no question") }
         func answer(_ token: Data, port: UInt16 = 0, addresses: [Data] = []) -> Data {

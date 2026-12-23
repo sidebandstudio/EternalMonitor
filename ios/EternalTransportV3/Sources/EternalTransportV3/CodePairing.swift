@@ -43,6 +43,9 @@ public struct CodeConfig: Sendable {
     /// The same without a code: nothing else goes on meanwhile.
     public var askWindow: Duration = .seconds(5)
     public var shareWindow: Duration = .seconds(5)
+    /// Without a code: how long a PC that the iPad has a key for may still
+    /// answer after another one did. Anyone can answer.
+    public var betterWindow: Duration = .milliseconds(300)
 
     public init() {}
 }
@@ -69,6 +72,8 @@ public final class CodeExchange {
     private var lastSent: Duration
     /// Something turned the question down. The PC itself may still answer.
     private var refusal: CodeRefusal?
+    /// The first PC that answered, one without a key here, and since when.
+    private var found: (hostId: Id16, at: Duration)?
 
     /// Send `message`, then feed it datagrams and `poll`. Without a code this
     /// only asks for the PC, which then shows its own.
@@ -89,8 +94,9 @@ public final class CodeExchange {
     public var message: [UInt8] { ask }
 
     /// `slotId` is the iPad's place on the PC with that id (`KeyRing.slotId`),
-    /// nil if the keys can't be read.
-    public func handleDatagram(now: Duration, datagram: [UInt8], slotId: (Id16) -> Id16?) -> [CodeOutput] {
+    /// nil if the keys can't be read. `hasKey` says whether the iPad has a key
+    /// for that PC.
+    public func handleDatagram(now: Duration, datagram: [UInt8], hasKey: (Id16) -> Bool = { _ in false }, slotId: (Id16) -> Id16?) -> [CodeOutput] {
         guard let answer = try? CodeWire.Answer.parse(datagram, nonce: nonce) else { return [] }
         switch (answer, step) {
         case (_, .over):
@@ -102,6 +108,10 @@ public final class CodeExchange {
             step = .over
             return [.refused(why)]
         case (.here(let hostId, _, _), .finding) where code == nil:
+            guard hasKey(hostId) else {
+                found = found ?? (hostId, now)
+                return []
+            }
             step = .over
             return [.found(hostId)]
         case (.here(let hostId, let cookie, let hostVersion), .finding):
@@ -136,15 +146,19 @@ public final class CodeExchange {
 
     /// Runs the retries. Call it every 10-50 ms.
     public func poll(now: Duration) -> [CodeOutput] {
-        let window: Duration, found: Bool
+        if let found, case .finding = step, elapsed(now, since: found.at) >= config.betterWindow {
+            step = .over
+            return [.found(found.hostId)]
+        }
+        let window: Duration, isThere: Bool
         switch step {
-        case .finding: (window, found) = (code == nil ? config.askWindow : config.findWindow, false)
-        case .sharing: (window, found) = (config.shareWindow, true)
+        case .finding: (window, isThere) = (code == nil ? config.askWindow : config.findWindow, false)
+        case .sharing: (window, isThere) = (config.shareWindow, true)
         case .agreed, .over: return []
         }
-        if elapsed(now, since: started) >= window {
+        if elapsed(now, since: started) >= window, found == nil {
             step = .over
-            return [refusal.map(CodeOutput.refused) ?? .unanswered(found: found)]
+            return [refusal.map(CodeOutput.refused) ?? .unanswered(found: isThere)]
         }
         guard elapsed(now, since: lastSent) >= config.retryInterval else { return [] }
         lastSent = now

@@ -128,33 +128,28 @@ final class PairingStore: ObservableObject {
         revision += 1
     }
 
-    /// The PC that has the pairing `old` has shown that it holds the keys
-    /// `new` stands for: it has that one at every address now. A name shows
-    /// nothing: two PCs may have the same.
-    func moveOver(from old: Data, to new: Data) throws {
-        for record in try storage.records() where record.token == old {
-            try storage.save(account: record.account, token: new)
+    /// The PC of this name is private now: its older keys count no more, and
+    /// what they were saved for goes with `pairing`. Another PC of that name
+    /// needs a name of its own.
+    func moveOver(name: String, to pairing: Data) throws {
+        let names = KnownPCs.forms(name)
+        for record in try storage.records() where Self.valid(record.token) && Self.privateHost(record.token) == nil
+            && !names.isDisjoint(with: KnownPCs.forms(Self.name(record))) {
+            try storage.save(account: record.account, token: pairing)
         }
         revision += 1
     }
 
     /// The PCs this iPad is paired with, for `KnownPCs`.
-    func known() throws -> (privateNames: Set<String>, oldKeys: [Data], names: Set<String>) {
+    func known() throws -> (privateNames: Set<String>, oldKeys: [Data: Set<String>], names: Set<String>) {
         let records = try storage.records().filter { Self.valid($0.token) }
         let sealed = records.filter { Self.privateHost($0.token) != nil }
-        return (Set(sealed.map(Self.name)), Array(Set(records.map(\.token).filter { Self.privateHost($0) == nil })), Set(records.map(Self.name)))
+        let older = records.filter { Self.privateHost($0.token) == nil }
+        return (Set(sealed.map(Self.name)), Dictionary(grouping: older, by: \.token).mapValues { Set($0.map(Self.name)) }, Set(records.map(Self.name)))
     }
 
     private static func name(_ record: PairingRecord) -> String {
         record.account.split(separator: "|", omittingEmptySubsequences: false).dropLast().joined(separator: "|")
-    }
-
-    /// The keys from before sealed connections that PCs of these names have.
-    func oldKeys(names: [String]) throws -> Set<Data> {
-        let names = Set(names.flatMap(KnownPCs.forms))
-        return Set(try storage.records().filter {
-            Self.valid($0.token) && Self.privateHost($0.token) == nil && !names.isDisjoint(with: KnownPCs.forms(Self.name($0)))
-        }.map(\.token))
     }
 
     /// The private PCs that were paired by one of these names.

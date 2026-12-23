@@ -30,8 +30,10 @@ import Foundation
 ///   (`codeIsOpen`).
 ///
 /// What anyone could have sent never ends the wait for the PC's own answer:
-/// the iPad goes on asking, and only what comes of that decides. An answer
-/// that doesn't carry its question's number is none.
+/// the iPad goes on asking, and only what comes of that decides. It makes no
+/// PC a private one either. An unknown PC that says that it has v3 and then
+/// doesn't show it is met as an older one. An answer that doesn't carry its
+/// question's number is none.
 ///
 /// The first message to a PC can be read later by who holds the key by then;
 /// everything after it can't. A move from an older pairing trusts the network
@@ -86,6 +88,8 @@ final class PrivateConnection {
     /// How long the PC's own answer is waited for after a word that anyone
     /// could have sent. A PC that is there has been asked a few times by then.
     static let patience: Duration = .milliseconds(750)
+    /// How long a PC that isn't known as a private one has to show that it is.
+    static let proofWait: Duration = .seconds(1)
     private static let askAgain: Duration = .milliseconds(200)
 
     /// The PC, once it is known.
@@ -151,6 +155,9 @@ final class PrivateConnection {
     /// Since when something says that the PC lacks a key. Anyone could have
     /// sent that.
     private var doubtedAt: Duration?
+    /// Since when a PC that wasn't known as private is asked for the key this
+    /// iPad has for the one it says it is.
+    private var claimedAt: Duration?
     private var decision: Decision
     private let known: KnownPCs
     private let pc: KnownPCs.PC
@@ -160,11 +167,6 @@ final class PrivateConnection {
     /// this iPad has for it.
     private var asksWho: Bool
     private var timesAsked = 0
-    /// Goes beside that to one with a private PC's name, which may be another
-    /// PC, with an older version and a key of its own.
-    private var olderQuestion: ProofQuestion?
-    private var olderAskedAt: Duration = .zero
-    private var provesKey = false
     /// An unsealed answer that waits until the PC had time to say who it is.
     private var heldAnswer: Data?
     /// The app speaks to the PC itself: there was no offer yet, or this is as
@@ -173,8 +175,10 @@ final class PrivateConnection {
     private var takesOffer: Bool
     /// Over the cable, one for each key from before v3, and the one that the
     /// PC there proved.
-    private var cableQuestions: [ProofQuestion] = []
+    private var cableQuestions: [(key: Data, asks: ProofQuestion)] = []
     private var cableKey: Data?
+    /// What the PC said before it heard that this iPad has the key.
+    private var hasLeftAnswer = false
 
     /// The app's session; 0 before one.
     private var sessionId: UInt32 = 0
@@ -197,7 +201,6 @@ final class PrivateConnection {
         isPrivate = hostId != nil || !isUSB && (pairsAgain || kind == .isPrivate)
         self.decision = decision
         asksWho = pairsAgain || !isUSB && hostId == nil && (isPrivate || kind == .unknown && decision == .none)
-        olderQuestion = asksWho && !pairsAgain && kind == .isPrivate ? pc.key.map(ProofQuestion.init(olderPC:)) : nil
         speaksV2 = hostId == nil && !asksWho
         takesOffer = speaksV2 && (decision == .none || isUSB)
         self.scan = scan
@@ -217,10 +220,8 @@ final class PrivateConnection {
     private(set) var showsNoCode = false
     /// The PC wants its code and doesn't seal it, and the app has to say so.
     private(set) var codeIsOpen = false
-    /// The PC on the cable whose unsealed session was turned down.
+    /// The PC whose unsealed session was turned down.
     private(set) var turnedDown: String?
-    /// The key from before v3 that a pairing over the cable took the place of.
-    private(set) var replacedKey: Data?
     /// Set when the app hears of it, as a refusal.
     private(set) var stopReason: Stop?
     /// The PC answered at an address without a pairing, or with one from
@@ -291,12 +292,13 @@ final class PrivateConnection {
     /// proves or shows its own first.
     private func sendHello() {
         guard var hello else { return }
-        if !codeIsOpen { hello.pairingCode = 0 }
+        // Nor does one go out that was typed before the screen said so.
+        if !codeIsOpen || hello.clientNonce == codeNonce { hello.pairingCode = 0 }
         if takesOffer { hello.protoMax = V3.protocolVersion }
         if isUSB {
             if cableQuestions.isEmpty, !known.oldKeys.isEmpty {
-                cableQuestions = ProofQuestion.overCable(known.oldKeys)
-                send(cableQuestions[0].datagram)
+                cableQuestions = ProofQuestion.overCable(Array(known.oldKeys.keys))
+                send(cableQuestions[0].asks.datagram)
             }
             hello.authToken = cableKey.map { ProofQuestion.cableWord($0, clientNonce: hello.clientNonce) } ?? Data(count: 16)
         }
@@ -308,10 +310,12 @@ final class PrivateConnection {
         begin(code: nil)
     }
 
-    /// Nobody answered the sealed question. The person takes the next step,
-    /// if this iPad doesn't know the PC.
+    /// Nobody showed that they have v3. The person takes the next step,
+    /// if this iPad doesn't know the PC. Over the cable the PC may still offer
+    /// a sealed connection.
     private func goUnsealed() {
-        (asksWho, speaksV2, takesOffer) = (false, true, false)
+        (asksWho, speaksV2, takesOffer) = (false, true, isUSB)
+        (needsPairing, showsNoCode, hostId, ring) = (false, false, nil, nil)
         timer?.cancel()
         timer = nil
         guard let heldAnswer else { return sendHello() }
@@ -322,18 +326,19 @@ final class PrivateConnection {
     /// The PC's answer to the HELLO2.
     private func hearUnsealed(_ datagram: Data) {
         guard case .helloAck(let ack)? = Wire.parseControl(datagram)?.message, ack.clientNonce == hello?.clientNonce else { return }
+        if isUSB, ack.status == .failed, ack.reason == "locked", waitsForLockedPC(datagram) { return }
         let isRefusal = ack.status == .unauthorized || ack.status == .rateLimited
         let takesOnlySealed = ack.status == .versionUnsupported && ack.acceptedVersion == V3.protocolVersion
         guard ack.status == .ok || isRefusal || takesOnlySealed else { return deliver(datagram) }
-        let hasTyped = codeIsOpen && hello?.pairingCode != 0
+        let hasTyped = codeIsOpen && hello?.pairingCode != 0 && ack.clientNonce != codeNonce
         let yes = pc.isScanned || hasTyped || decision == .openly(ack.hostName)
         let shown = PairingStore.valid(ack.authToken) ? ack.authToken : nil
-        let opening = known.opening(by: ack.hostName, shown: shown, to: pc, isUSB: isUSB, yes: yes, provesKey: provesKey)
-        if !isUSB, opening == .never || takesOnlySealed && timesAsked > 0 {
+        let opening = known.opening(by: ack.hostName, shown: shown, to: pc, isUSB: isUSB, yes: yes)
+        if !isUSB, opening == .never {
             // Whatever it is: sealed, or not at all.
             goodbye(ack)
+            turnedDown = ack.hostName
             (isPrivate, asksWho, speaksV2, takesOffer) = (true, true, false, false)
-            olderQuestion = pc.key.map(ProofQuestion.init(olderPC:))
             return askWho()
         }
         // It asks for a code, or says that it can do better: so it is asked
@@ -346,7 +351,8 @@ final class PrivateConnection {
             (asksWho, speaksV2, takesOffer) = (true, false, false)
             return askWho()
         }
-        if takesOnlySealed { return answer(.error) }
+        // Over Wi-Fi an older PC's own answer may still come.
+        if takesOnlySealed { return isUSB ? answer(.error) : () }
         if isRefusal {
             codeIsOpen = !isUSB
         } else if opening != .goesOn {
@@ -358,6 +364,20 @@ final class PrivateConnection {
             takesOffer = false
         }
         deliver(datagram)
+    }
+
+    /// A locked PC on the cable takes only the iPads it knows. This may be one:
+    /// then it goes on with its key. The PC is asked who it is for that.
+    private func waitsForLockedPC(_ answer: Data) -> Bool {
+        if cableKey != nil, !hasLeftAnswer {
+            // The next answer is to the HELLO2 with the word for the key.
+            hasLeftAnswer = true
+            return true
+        }
+        guard timesAsked == 0, !decision.pairsAgain else { return false }
+        heldAnswer = answer
+        askWho()
+        return true
     }
 
     /// The PC hears that nobody is there.
@@ -381,23 +401,26 @@ final class PrivateConnection {
             return
         }
         let bytes = [UInt8](datagram)
-        if let olderQuestion, exchange != nil, olderQuestion.isProof(datagram, address: pc.address, port: pc.port) {
-            onDiagnostic?("Another PC of that name, with an older version")
-            (self.olderQuestion, exchange, isPrivate, provesKey) = (nil, nil, false, true)
-            return goUnsealed()
+        if let exchange {
+            act(exchange.handleDatagram(now: now, datagram: bytes, hasKey: { self.decision.pairsAgain || self.hasKey(for: $0) },
+                                        slotId: { self.slot(on: $0) }))
         }
-        if let exchange { act(exchange.handleDatagram(now: now, datagram: bytes) { self.slot(on: $0) }) }
         if let pairing { act(pairing.handleDatagram(now: now, datagram: bytes)) }
         if let asks = question?.asks, let isProof = asks.isProof(datagram) {
             if isProof {
                 question?.isProven = true
+                isTheOne()
             } else {
                 question?.isDoubted = true
                 doubtedAt = doubtedAt ?? now
             }
             return
         }
-        if let client { act(client.handleDatagram(now: now, datagram: bytes, clockUs: clockUs)) }
+        if let client {
+            let outputs = client.handleDatagram(now: now, datagram: bytes, clockUs: clockUs)
+            if client.isConfirming { isTheOne() }
+            act(outputs)
+        }
     }
 
     private static func type(of datagram: Data) -> Wire.PacketType? {
@@ -408,14 +431,15 @@ final class PrivateConnection {
     /// one that has the key can use the offer it makes then.
     private func hearCableProof(_ datagram: Data) {
         guard cableKey == nil, takesOffer,
-              let index = cableQuestions.firstIndex(where: { $0.isProof(datagram, address: nil, port: 0) }) else { return }
-        cableKey = known.oldKeys[index]
+              let proven = cableQuestions.first(where: { $0.asks.isProof(datagram, address: nil, port: 0) }) else { return }
+        cableKey = proven.key
         sendHello()
     }
 
     /// Nothing better came after what anyone could have said.
     private func stopWaiting() {
         guard !hasSession, stopReason == nil, exchange == nil, pairing == nil, question?.isProven != true, client?.isConfirming != true else { return }
+        if let claimedAt, now - claimedAt >= Self.proofWait { return isNotTheOne() }
         guard let question, question.isDoubted, let doubtedAt, now - doubtedAt >= Self.patience else { return }
         // The key stays on this iPad: that a PC lacks it proves nothing.
         onDiagnostic?("The PC doesn't have this iPad's key")
@@ -466,7 +490,6 @@ final class PrivateConnection {
             if let pairing = self.pairing { self.act(pairing.poll(now: self.now)) }
             if let client = self.client { self.act(client.poll(now: self.now, clockUs: self.clockUs)) }
             self.askForProof()
-            self.askOlder()
             self.stopWaiting()
         }
         self.timer = timer
@@ -478,12 +501,6 @@ final class PrivateConnection {
               now - question.sentAt >= Self.askAgain else { return }
         self.question?.sentAt = now
         send(question.asks.datagram)
-    }
-
-    private func askOlder() {
-        guard let olderQuestion, exchange != nil, now - olderAskedAt >= Self.askAgain else { return }
-        olderAskedAt = now
-        send(olderQuestion.datagram)
     }
 
     /// Sends what goes out in the clear, or sealed already.
@@ -504,7 +521,6 @@ final class PrivateConnection {
     /// The user typed the code on the PC's screen.
     private func enter(_ hello: Hello2) {
         codeNonce = hello.clientNonce
-        olderQuestion = nil
         showsNoCode = false
         begin(code: hello.pairingCode)
     }
@@ -517,7 +533,7 @@ final class PrivateConnection {
         pairing = nil
         do {
             var config = CodeConfig()
-            if !isPrivate { config.askWindow = KnownPCs.questionWait }
+            if !isPrivate { (config.askWindow, config.shareWindow) = (KnownPCs.questionWait, Self.proofWait) }
             let exchange = try CodeExchange(now: now, code: code, version: Self.version, config: config)
             self.exchange = exchange
             speaksV2 = false
@@ -546,17 +562,18 @@ final class PrivateConnection {
                 guard let hello else { return }
                 pair(invitation, hello)
             case .found(let hostId):
-                (exchange, heldAnswer, olderQuestion) = (nil, nil, nil)
-                if !decision.pairsAgain {
-                    if meets(hostId) { return }
-                    needsPairing = true
-                }
+                exchange = nil
+                if !decision.pairsAgain, meets(hostId) { return }
+                // The cable has no code: there the PC says itself what to do.
+                if isUSB { return goUnsealed() }
+                heldAnswer = nil
+                needsPairing = !decision.pairsAgain
                 answer(.unauthorized)
             case .refused(let why):
                 onDiagnostic?("The PC turned the code down (\(why))")
                 exchange = nil
                 pairing = nil
-                if why == .closed, codeNonce == 0, !isPrivate { return goUnsealed() }
+                if why == .closed, !isPrivate { return goUnsealed() }
                 switch why {
                 case .wrong: answer(.unauthorized)
                 case .paused: answer(.rateLimited)
@@ -565,12 +582,12 @@ final class PrivateConnection {
                     showsNoCode = true
                     answer(.unauthorized)
                 }
-            case .unanswered(let found):
+            case .unanswered:
                 onDiagnostic?("The PC didn't answer the sealed question")
                 exchange = nil
                 pairing = nil
                 if ringIsUnreadable { return halt(.unreadable) }
-                if codeNonce == 0, !found, !isPrivate { goUnsealed() } else { halt(.unanswered) }
+                if isPrivate { halt(.unanswered) } else { goUnsealed() }
             }
         }
     }
@@ -591,10 +608,32 @@ final class PrivateConnection {
             return false
         }
         hadKey = true
+        heldAnswer = nil
         asksWho = false
-        isPrivate = true
+        // Over the cable nobody else can say so.
+        if isUSB { isPrivate = true }
+        if !isPrivate { claimedAt = now }
         connect()
         return true
+    }
+
+    /// Keys that can't be read are some, too.
+    private func hasKey(for hostId: Id16) -> Bool {
+        do { return try keys.load(hostId: hostId)?.keys.isEmpty == false } catch { return true }
+    }
+
+    /// The PC showed that it is the one this iPad has a key for.
+    private func isTheOne() {
+        guard claimedAt != nil else { return }
+        (claimedAt, isPrivate) = (nil, true)
+    }
+
+    /// It didn't, so that was anybody's word.
+    private func isNotTheOne() {
+        onDiagnostic?("The PC didn't show that it is the one it says")
+        (claimedAt, question, client, hadKey) = (nil, nil, nil, false)
+        spent = []
+        goUnsealed()
     }
 
     // MARK: - Pairing
@@ -629,7 +668,6 @@ final class PrivateConnection {
                 onDiagnostic?("Paired with the PC")
                 pairing = nil
                 hasPaired = true
-                if invitation?.method == .offer { replacedKey = cableKey }
                 change { $0.apply(status) }
                 connect()
             case .refused(let reason):
@@ -640,7 +678,14 @@ final class PrivateConnection {
             case .unanswered(let stored):
                 onDiagnostic?(stored ? "The PC didn't confirm the pairing: connecting to find out" : "The PC didn't answer the pairing")
                 pairing = nil
-                if stored { connect() } else if offer != nil { fail() }
+                if stored {
+                    connect()
+                } else if offer != nil {
+                    fail()
+                } else if !isPrivate {
+                    exchange = nil
+                    goUnsealed()
+                }
             }
         }
     }
@@ -668,6 +713,14 @@ final class PrivateConnection {
                 act(pairing.couldNotStore())
                 self.pairing = nil
                 return halt(.newPC(hostId, hostName))
+            }
+            // An older key says nothing about the name of a private PC. This
+            // one shows its code first.
+            if invitation?.method == .offer, invitation?.vouchesForHost == true, known.isPrivate([hostName]) {
+                onDiagnostic?("Another PC has the name of a private one")
+                act(pairing.couldNotStore())
+                self.pairing = nil
+                return halt(isUSB ? .newPC(hostId, hostName) : .notRecognized(hostId))
             }
             guard next.add(key) == .added else { throw KeyStoreError.corrupt }
             try keys.save(next)
@@ -700,6 +753,7 @@ final class PrivateConnection {
             return pair(usableOffer, hello)
         }
         guard let key else {
+            if claimedAt != nil { return isNotTheOne() }
             onDiagnostic?("This iPad has no key the PC takes")
             if hasPaired { return halt(.notPaired) }
             return usableOffer == nil ? halt(.notRecognized(hostId)) : fail()
@@ -755,14 +809,17 @@ final class PrivateConnection {
             case .status(_, let status):
                 change { $0.apply(status) }
             case .refused(_, let status):
+                isTheOne()
                 change { $0.apply(status) }
                 tryNext = true
             case .pairAgain(let devId):
+                isTheOne()
                 spent.insert(devId)
                 tryNext = true
             case .attemptFailed:
                 tryNext = true
             case .declined(_, let declined):
+                isTheOne()
                 answer(HelloStatus(rawValue: declined.status) ?? .error, reason: declined.reason)
             case .closed(_, .hostBye(let reason)):
                 sayBye(ByeReason(rawValue: reason) ?? .error)

@@ -310,20 +310,11 @@ struct ProofQuestion {
     /// A pairing from before v3.
     init(token: Data) { self.init(token: token, nonce: Self.random(16)) }
 
-    /// The same, but a PC that seals its connections says nothing: it reads
-    /// in the number that an older one is looked for. Only who has the token
-    /// can make or read that.
-    init(olderPC token: Data) {
-        let random = Self.random(8)
-        self.init(token: token, nonce: random + HMAC<SHA256>.authenticationCode(for: Data("EM v3 older".utf8) + random,
-                                                                                using: SymmetricKey(data: token)).prefix(8))
-    }
-
     /// The question to a PC on the cable, one for each of `tokens`: they all
     /// are the same datagram.
-    static func overCable(_ tokens: [Data]) -> [ProofQuestion] {
+    static func overCable(_ tokens: [Data]) -> [(key: Data, asks: ProofQuestion)] {
         let nonce = random(16)
-        return tokens.map { ProofQuestion(token: $0, nonce: nonce) }
+        return tokens.map { ($0, ProofQuestion(token: $0, nonce: nonce)) }
     }
 
     private init(token: Data, nonce: Data) {
