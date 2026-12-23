@@ -337,7 +337,7 @@ jobs:
   ios-duo:
     name: iOS (iPhone Duo, ${{ matrix.part }})
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:

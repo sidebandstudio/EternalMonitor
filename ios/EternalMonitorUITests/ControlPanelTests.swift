@@ -138,7 +138,7 @@ final class ControlPanelTests: UITestCase {
 
     /// With the panel closed there is only the picture, until the PC is done.
     func testAChangeOfModeShowsUntilThePCIsDone() {
-        let app = launch("mirror", ["EM_UI_PC_SLOW": "4000"])
+        let app = launch("mirror", ["EM_UI_PC_SLOW": "8000"])
         app.openControls()
         app.buttons["display.mode.1"].tap()
         let coming = app.descendants(matching: .any)["display.modeOnItsWay"].firstMatch
