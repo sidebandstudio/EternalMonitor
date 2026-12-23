@@ -39,7 +39,8 @@ waiting for a first frame and keeps its media receiver closed.
 ## Clip Studio Paint setup
 
 1. Install matching host and iPad builds with Pencil support.
-2. Enable **Drawing mode** in the iPad settings, under **Apple Pencil**, then reconnect. Connect the
+2. Enable **Drawing mode** under **iPad settings** in the PC window. With an older app on one side it is
+   in the iPad's own Settings, under **Apple Pencil**, and needs a reconnect. Connect the
    iPad to the PC with a data-capable USB cable and confirm the stream says USB.
 3. Set the PC's frame-rate limit to 60 or 120 fps as supported by the display,
    encoder and iPad. Drawing mode requests the iPad's highest refresh rate over

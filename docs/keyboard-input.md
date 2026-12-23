@@ -1,6 +1,6 @@
 # Keyboard and pointer controls
 
-Turn on **Touch controls the PC** in the iPad settings. A connected host that supports keyboard input shows a **Keyboard** button beside the stream settings. The button opens the iPad keyboard and a row of PC keys. Done, Hide keyboard, and the iPad keyboard's own dismiss button close it.
+Turn on **Touch controls this PC** under **iPad settings** in the PC window. With an older app on one side, it is **Touch controls the PC** in the iPad's own Settings. A connected host that supports keyboard input shows a **Keyboard** button beside the stream settings. The button opens the iPad keyboard and a row of PC keys. Done, Hide keyboard, and the iPad keyboard's own dismiss button close it.
 
 The accessory row has Esc, Tab, Ctrl, Alt, Win, arrows, Home, End and Delete. Ctrl, Alt and Win stay selected for one key, then release. Tap a selected modifier again to cancel it. On narrow screens the keys scroll horizontally; Done stays visible. Text goes directly to the focused application on the PC. EternalMonitor does not keep a local text field.
 
