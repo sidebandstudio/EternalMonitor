@@ -9,7 +9,8 @@ final class PairingFlowTests: UITestCase {
         XCTAssertEqual(code.count, 6)
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "NO", "-playPCaudio", "NO",
-                               "-pictureFit", "fit"]
+                               "-pictureFit", "fit",
+                               "-privateConnection", environment["EM_PRIVATE"] == "1" ? "YES" : "NO"]
         app.launchEnvironment["EM_AUTOCONNECT"] = host
         app.launchEnvironment["EM_E2E_LOG"] = "1"
         launchCleanly(app)

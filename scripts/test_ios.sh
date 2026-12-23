@@ -61,7 +61,7 @@ fi
 if [ "$NEED_STREAM" = 1 ] || [ "$NEED_PAIRING" = 1 ]; then
     export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:-/opt/homebrew/opt/ffmpeg@7/lib/pkgconfig}"
     # usb-direct: the USB tests point the host at usb_proxy.py.
-    (cd "$ROOT" && cargo build -q --release -p eternal-host --features usb-direct --locked)
+    (cd "$ROOT" && cargo build -q --release -p eternal-host --features usb-direct,test-hooks --locked)
     python3 - "$ROOT" <<'PYSETTINGS'
 import json,pathlib,sys
 for name in ['ui-state', 'ui-usb-state']:
@@ -91,11 +91,14 @@ PYSETTINGS
     fi
     if [ "$NEED_PAIRING" = 1 ] && [ -z "${EM_PAIRING_HOST:-}" ]; then
         mkdir -p "$ROOT/build/ui-pairing-state/EternalMonitor"
-        python3 - "$ROOT/build/ui-pairing-state/EternalMonitor/settings.json" <<'PYPAIR'
+        python3 - "$ROOT/build/ui-pairing-state/EternalMonitor/settings.json" "${EM_PRIVATE:-0}" <<'PYPAIR'
 import json,pathlib,sys
-pathlib.Path(sys.argv[1]).write_text(json.dumps(dict(bitrate_mbps=15,target_fps=60,start_on_boot=False,require_pairing=True)))
+pathlib.Path(sys.argv[1]).write_text(json.dumps(dict(bitrate_mbps=15,target_fps=60,start_on_boot=False,require_pairing=True,
+                                                         transport_v3=sys.argv[2]=="1")))
 PYPAIR
-        APPDATA="$ROOT/build/ui-pairing-state" ETERNAL_HEADLESS=1 ETERNAL_CAPTURE=synthetic \
+        # The pairings of an earlier run: their keys went with it.
+        rm -rf "$ROOT/build/ui-pairing-state/EternalMonitor/credentials"
+        APPDATA="$ROOT/build/ui-pairing-state" ETERNAL_KEYRING_IN_MEMORY=1 ETERNAL_HEADLESS=1 ETERNAL_CAPTURE=synthetic \
             ETERNAL_SYNTH_SIZE=640x360 ETERNAL_ENCODER=libx264 ETERNAL_FPS=60 \
             "$ROOT/target/release/eternal-host" 19878 > "$PAIR_HOST_LOG" 2>&1 &
         PAIR_HOST_PID=$!
@@ -109,7 +112,7 @@ products=pathlib.Path(sys.argv[1])
 runfile=max(products.glob('*.xctestrun'),key=lambda p:p.stat().st_mtime)
 data=plistlib.loads(runfile.read_bytes())
 env=data['EternalMonitorUITests'].setdefault('EnvironmentVariables',{})
-for key in ['EM_PAIRING_CODE','EM_PAIRING_HOST','EM_INPUT_HOST_LOG','EM_INPUT_HOST','EM_LIFECYCLE_DIR','EM_INPUT_WIDTH','EM_INPUT_HEIGHT']:
+for key in ['EM_PAIRING_CODE','EM_PAIRING_HOST','EM_PRIVATE','EM_INPUT_HOST_LOG','EM_INPUT_HOST','EM_LIFECYCLE_DIR','EM_INPUT_WIDTH','EM_INPUT_HEIGHT']:
     env.pop(key,None)
 for key in ['EM_INPUT_WIDTH','EM_INPUT_HEIGHT']:
     if os.environ.get(key): env[key]=os.environ[key]
@@ -127,7 +130,8 @@ if sys.argv[5]=='1':
         if match: code=match[1]
         else: time.sleep(.1)
     if not code: sys.exit('No pairing code in the host log')
-    env.update(EM_PAIRING_CODE=code, EM_PAIRING_HOST=os.environ.get('EM_PAIRING_HOST','127.0.0.1:19878'))
+    env.update(EM_PAIRING_CODE=code, EM_PAIRING_HOST=os.environ.get('EM_PAIRING_HOST','127.0.0.1:19878'),
+               EM_PRIVATE=os.environ.get('EM_PRIVATE','0'))
 runfile.write_bytes(plistlib.dumps(data))
 print(runfile)
 PYRUN
