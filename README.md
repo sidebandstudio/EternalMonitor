@@ -275,7 +275,7 @@ streaming system test on every pull request.
 | [ARCHITECTURE.md](ARCHITECTURE.md) | The pipeline, protocol v2 and each component |
 | [docs/decisions.md](docs/decisions.md) | Why things are the way they are, with measurements |
 | [docs/pencil-drawing.md](docs/pencil-drawing.md) | Apple Pencil, Windows Ink and Clip Studio Paint |
-| [docs/pairing.md](docs/pairing.md), [docs/keyboard-input.md](docs/keyboard-input.md), [docs/host-settings.md](docs/host-settings.md), [docs/audio-codec.md](docs/audio-codec.md) | Feature details |
+| [docs/pairing.md](docs/pairing.md), [docs/keyboard-input.md](docs/keyboard-input.md), [docs/host-settings.md](docs/host-settings.md), [docs/audio-codec.md](docs/audio-codec.md), [docs/ai-agents.md](docs/ai-agents.md) | Feature details |
 | [docs/hardware-verification.md](docs/hardware-verification.md) | The release test record and the hands-on checklist |
 | [Release testing](docs/beta-testing.md) | Shipping a build through TestFlight: signing and what to test |
 | [docs/design.md](docs/design.md) | The shared look of the apps and the website |
