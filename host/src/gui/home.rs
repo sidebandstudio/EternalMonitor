@@ -230,6 +230,7 @@ impl AnalyzerApp {
         self.notices(ui, snap);
         self.ipad_update_notice(ui, client);
         self.feedback_ask_card(ui, client);
+        self.camera_card(ui);
 
         let now = ui.input(|input| input.time);
         let stage = self.stage(client, now);
@@ -1299,7 +1300,7 @@ pub(super) fn split(
     });
 }
 
-fn raised_card(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
+pub(super) fn raised_card(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
     let shown = widgets::appear(ui, ui.id().with(id), 0.24);
     ui.add_space((1.0 - shown) * 8.0);
     ui.scope(|ui| {

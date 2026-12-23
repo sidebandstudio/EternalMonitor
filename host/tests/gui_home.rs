@@ -11,6 +11,8 @@ use eframe::egui::{self, accesskit::Role, vec2, Key, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotResults};
 use eternal_host::arrangement::{Screen, Side};
+use eternal_host::camera::pc_camera::Problem;
+use eternal_host::camera::{Camera, Programs};
 use eternal_host::control::{
     CaptureTarget, GuiControl, SharedControl, SupervisorCommand, TabletLeft, VddStatus,
     CAPTURE_VIRTUAL_SENTINEL,
@@ -24,6 +26,7 @@ use eternal_host::supervisor::CURRENT_GENERATION;
 use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
 use eternal_host::vdd_settings::Orientation;
+use eternal_wire::camera::wire::{self, Doing, State, Wanted};
 use eternal_wire::v2::control::{
     ControlMessage, Hello2, ReceiverReport, ScreenAsk, ScreenState, StreamConfig, Wish,
     FEATURE_CHECKS_UPDATES, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE,
@@ -291,6 +294,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     a_cable_goes_unused(&pc, &mut results);
     a_known_ipad_is_waited_for_by_name(&pc, &mut results);
     a_code_nobody_here_asked_for_is_replaced(&pc);
+    a_program_wants_the_camera(&pc, &mut results);
     std::fs::remove_dir_all(&pc.dir).unwrap();
     results.unwrap();
 }
@@ -1297,6 +1301,86 @@ fn a_code_nobody_here_asked_for_is_replaced(pc: &Pc) {
 /// Every state at the default size, the smallest and twice the scale, and
 /// the two movements frame by frame, for review.
 /// `EM_UI_REVIEW_DIR=/tmp/review cargo test -p eternal-host --test gui_home -- --ignored`
+/// A program that takes pictures of 1280 by 720 all the time.
+struct Taking;
+
+impl Programs for Taking {
+    fn wanted(&self) -> Option<usize> {
+        Some(1)
+    }
+    fn show(&mut self, _: usize, _: &mut dyn FnMut(&mut [u8])) {}
+    fn clear(&mut self) {}
+}
+
+/// Draws until the page says it: the camera has a thread of its own.
+fn comes(harness: &mut Harness<'_, AnalyzerApp>, text: &str) {
+    let until = Instant::now() + Duration::from_secs(20);
+    while !shows(harness, text) {
+        assert!(Instant::now() < until, "never said: {text}");
+        std::thread::sleep(Duration::from_millis(10));
+        harness.run_steps(1);
+    }
+}
+
+fn a_program_wants_the_camera(pc: &Pc, results: &mut SnapshotResults) {
+    const WANTS: &str = "A program wants the camera";
+    pc.afresh();
+    let shared = shared();
+    live(&shared, wifi());
+    let (mut harness, _commands) = window(&shared, OPENS, 1.0);
+    assert!(!shows(&harness, WANTS), "nobody runs the camera");
+
+    let camera = Camera::start(|| Ok(Taking)).unwrap();
+    assert!(shared.camera.set(camera.clone()).is_ok());
+    comes(
+        &mut harness,
+        "Open EternalMonitor on your iPad and choose a camera there.",
+    );
+    let (tell, told) = std::sync::mpsc::channel();
+    camera.came(
+        IPAD_ID,
+        IPAD.into(),
+        Box::new(move |kind, body| {
+            assert_eq!(kind, wire::WANTED);
+            let _ = tell.send(Wanted::read(body).unwrap().wish);
+        }),
+    );
+    comes(
+        &mut harness,
+        "Choose a camera on your iPad. It stays off until then.",
+    );
+    snapshot(&mut harness, "home-camera-asks");
+
+    let answer = |doing| {
+        let state = State {
+            wish: told.try_iter().last().unwrap(),
+            doing,
+            side: wire::Side::Front,
+            epoch: 1,
+        };
+        camera.heard(IPAD_ID, wire::STATE, &state.write());
+    };
+    answer(Doing::On);
+    comes(&mut harness, "The camera of Test iPad is on");
+    snapshot(&mut harness, "home-camera-on");
+    press(&mut harness, "Stop the camera");
+    comes(&mut harness, "The camera is off");
+    press(&mut harness, "Ask again");
+    comes(&mut harness, WANTS);
+    answer(Doing::NotAllowed);
+    comes(&mut harness, "Test iPad can't use its camera");
+    results.extend_harness(&mut harness);
+
+    // Another start, with camera access off in Windows.
+    let shared = self::shared();
+    let camera = Camera::start(|| Err::<Taking, _>(Problem::AccessOff)).unwrap();
+    assert!(shared.camera.set(camera).is_ok());
+    let (mut harness, _commands) = window(&shared, OPENS, 1.0);
+    comes(&mut harness, "Camera access is turned off in Windows.");
+    snapshot(&mut harness, "home-camera-access-off");
+    results.extend_harness(&mut harness);
+}
+
 #[test]
 #[ignore = "writes review images; run explicitly"]
 fn review_home() {

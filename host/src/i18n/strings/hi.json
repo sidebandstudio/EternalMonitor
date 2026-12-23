@@ -729,5 +729,19 @@
   "It may have been blocking your iPad": "शायद यह आपके iPad को रोक रहा था",
   "Windows Firewall lets your iPad in now": "Windows फ़ायरवॉल अब आपके iPad को आने देता है",
   "Not possible on this PC": "इस PC पर संभव नहीं",
-  "Putting it back": "पहले जैसा किया जा रहा है"
+  "Putting it back": "पहले जैसा किया जा रहा है",
+  "Programs can't use your iPad's camera": "प्रोग्राम आपके iPad का कैमरा इस्तेमाल नहीं कर सकते",
+  "Camera access is turned off in Windows.": "Windows में कैमरा ऐक्सेस बंद है।",
+  "A program wants the camera": "किसी प्रोग्राम को कैमरा चाहिए",
+  "Open EternalMonitor on your iPad and choose a camera there.": "अपने iPad पर EternalMonitor खोलें और वहाँ कैमरा चुनें।",
+  "Choose a camera on your iPad. It stays off until then.": "अपने iPad पर कैमरा चुनें। तब तक यह बंद रहेगा।",
+  "The camera is off": "कैमरा बंद है",
+  "A program would still like to use it.": "कोई प्रोग्राम इसे अब भी इस्तेमाल करना चाहता है।",
+  "{device} can't use its camera": "{device} अपना कैमरा इस्तेमाल नहीं कर सकता",
+  "Allow the camera for EternalMonitor in the iPad's Settings, then ask again.": "iPad की सेटिंग्स में EternalMonitor को कैमरे की अनुमति दें, फिर दोबारा पूछें।",
+  "The camera of {device} is on": "{device} का कैमरा चालू है",
+  "Programs on this PC see it as EternalMonitor. No sound is sent.": "इस PC के प्रोग्राम इसे EternalMonitor के नाम से देखते हैं। आवाज़ नहीं भेजी जाती।",
+  "Stop the camera": "कैमरा बंद करें",
+  "Ask again": "दोबारा पूछें",
+  "Open Windows Settings": "Windows सेटिंग्स खोलें"
 }

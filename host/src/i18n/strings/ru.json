@@ -729,5 +729,19 @@
   "It may have been blocking your iPad": "Возможно, он блокировал ваш iPad",
   "Windows Firewall lets your iPad in now": "Брандмауэр Windows теперь пропускает ваш iPad",
   "Not possible on this PC": "На этом ПК невозможно",
-  "Putting it back": "Возвращаем как было"
+  "Putting it back": "Возвращаем как было",
+  "Programs can't use your iPad's camera": "Программы не могут использовать камеру вашего iPad",
+  "Camera access is turned off in Windows.": "Доступ к камере отключён в Windows.",
+  "A program wants the camera": "Программа просит камеру",
+  "Open EternalMonitor on your iPad and choose a camera there.": "Откройте EternalMonitor на iPad и выберите камеру там.",
+  "Choose a camera on your iPad. It stays off until then.": "Выберите камеру на iPad. До этого она выключена.",
+  "The camera is off": "Камера выключена",
+  "A program would still like to use it.": "Программа всё ещё хочет её использовать.",
+  "{device} can't use its camera": "{device} не может использовать свою камеру",
+  "Allow the camera for EternalMonitor in the iPad's Settings, then ask again.": "Разрешите EternalMonitor доступ к камере в Настройках iPad и спросите снова.",
+  "The camera of {device} is on": "Камера {device} включена",
+  "Programs on this PC see it as EternalMonitor. No sound is sent.": "Программы на этом ПК видят её как EternalMonitor. Звук не передаётся.",
+  "Stop the camera": "Выключить камеру",
+  "Ask again": "Спросить снова",
+  "Open Windows Settings": "Открыть параметры Windows"
 }

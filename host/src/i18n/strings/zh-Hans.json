@@ -729,5 +729,19 @@
   "It may have been blocking your iPad": "它之前可能阻止了你的 iPad",
   "Windows Firewall lets your iPad in now": "Windows 防火墙现在允许你的 iPad 连接",
   "Not possible on this PC": "这台电脑不支持",
-  "Putting it back": "正在恢复原样"
+  "Putting it back": "正在恢复原样",
+  "Programs can't use your iPad's camera": "程序无法使用你 iPad 的摄像头",
+  "Camera access is turned off in Windows.": "Windows 中已关闭摄像头访问权限。",
+  "A program wants the camera": "有程序想使用摄像头",
+  "Open EternalMonitor on your iPad and choose a camera there.": "请在 iPad 上打开 EternalMonitor，并在那里选择摄像头。",
+  "Choose a camera on your iPad. It stays off until then.": "请在 iPad 上选择摄像头。在此之前它保持关闭。",
+  "The camera is off": "摄像头已关闭",
+  "A program would still like to use it.": "有程序仍想使用它。",
+  "{device} can't use its camera": "{device} 无法使用摄像头",
+  "Allow the camera for EternalMonitor in the iPad's Settings, then ask again.": "请在 iPad 的“设置”中允许 EternalMonitor 使用摄像头，然后再次询问。",
+  "The camera of {device} is on": "{device} 的摄像头已开启",
+  "Programs on this PC see it as EternalMonitor. No sound is sent.": "这台电脑上的程序会把它显示为 EternalMonitor。不会发送声音。",
+  "Stop the camera": "停止摄像头",
+  "Ask again": "再次询问",
+  "Open Windows Settings": "打开 Windows 设置"
 }
