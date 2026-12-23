@@ -515,8 +515,10 @@ final class PrivateConnectionTests: XCTestCase {
         let key = clientKey(1, 2)
         try hold(key)
         // Also where this iPad has never been, and before it knows the name.
-        for known in [asPrivate, KnownPCs()] {
-            open(to: nil, pc: KnownPCs.PC(names: ["PC"]), known: known)
+        // And whatever the person said about it when it wasn't known yet.
+        let ways: [(KnownPCs, PrivateConnection.Decision)] = [(asPrivate, .none), (KnownPCs(), .none), (asPrivate, .openly("PC"))]
+        for (known, decision) in ways {
+            open(to: nil, pc: KnownPCs.PC(names: ["PC"]), known: known, decision: decision)
             queue.sync { connection.sendFromApp(hello()) }
             let who = try who()
             queue.sync { connection.receive(here(who)) }

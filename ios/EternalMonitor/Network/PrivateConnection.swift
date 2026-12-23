@@ -51,6 +51,8 @@ final class PrivateConnection {
         case pair(Id16?)
         /// Connect without encryption to the PC of this name.
         case openly(String)
+
+        var pairsAgain: Bool { if case .pair = self { true } else { false } }
     }
 
     /// Why nothing goes on here until the person decides.
@@ -190,11 +192,9 @@ final class PrivateConnection {
         self.pc = pc
         self.known = known
         // The cable has no code: there the PC's offer pairs.
-        let pairsAgain = if case .pair = decision { !isUSB } else { false }
+        let pairsAgain = decision.pairsAgain && !isUSB
         let kind = known.kind(of: pc)
         isPrivate = hostId != nil || !isUSB && (pairsAgain || kind == .isPrivate)
-        var decision = decision
-        if isPrivate, case .openly = decision { decision = .none }
         self.decision = decision
         asksWho = pairsAgain || !isUSB && hostId == nil && (isPrivate || kind == .unknown && decision == .none)
         olderQuestion = asksWho && !pairsAgain && kind == .isPrivate ? pc.key.map(ProofQuestion.init(olderPC:)) : nil
@@ -547,7 +547,7 @@ final class PrivateConnection {
                 pair(invitation, hello)
             case .found(let hostId):
                 (exchange, heldAnswer, olderQuestion) = (nil, nil, nil)
-                if decision == .none {
+                if !decision.pairsAgain {
                     if meets(hostId) { return }
                     needsPairing = true
                 }
