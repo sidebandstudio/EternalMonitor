@@ -1352,7 +1352,8 @@ fn the_short_tour_is_done_in_the_window(pc: &Pc, results: &mut SnapshotResults) 
     snapshot(&mut home, "home-tour-side");
 
     home.get_by_role_and_label(Role::Slider, SIDE).focus();
-    home.run_steps(1);
+    // Then the arrow keys are its own.
+    home.run_steps(2);
     home.key_press(Key::ArrowLeft);
     home.run_steps(1);
     assert!(shows(&home, TOUR_SIDE), "the iPad gets there first");
