@@ -82,6 +82,7 @@ final class KnownPCsTests: XCTestCase {
             ("the cable: it shows a key this iPad has", ("OLD-PC", key, PC(), true, false, false), .goesOn),
             ("the cable: another key", ("OLD-PC", otherKey, PC(), true, false, false), .needsYes),
             ("the cable: no key", ("OLD-PC", nil, PC(), true, false, false), .needsYes),
+            ("the cable: no key, whichever it's taken for", ("OLD-PC", nil, older, true, false, false), .needsYes),
             ("the cable: an allowed PC", ("OPEN-PC", nil, PC(), true, false, false), .goesOn),
             ("the cable: a private PC's name", ("STUDIO-PC", otherKey, PC(), true, true, false), .never),
             ("the cable: another PC of that name, with its key", ("STUDIO-PC", key, PC(), true, false, false), .goesOn),

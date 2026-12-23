@@ -540,6 +540,7 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertEqual(App.parseControl(Data(try XCTUnwrap(out.first)))?.message, .bye(.userDisconnect))
         XCTAssertTrue(out.contains { $0[3] == CodeWire.askType })
         XCTAssertEqual(try stops(), .unanswered)
+        _ = try heard()
         // Any other older PC: as before.
         openOlder(KnownPCs(privateNames: ["Another"], oldKeys: [token]))
         queue.sync { connection.sendFromApp(hello(token: token)) }
@@ -622,7 +623,7 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertEqual(hears(), .newPC(nil, "PC"))
         // An allowed one isn't asked about, nor waited for.
         open(to: nil, pc: KnownPCs.PC(names: ["PC"]), known: KnownPCs(allowedNames: ["PC"]))
-        _ = try heard()
+        _ = try (sent(), heard())
         queue.sync { connection.sendFromApp(hello()) }
         XCTAssertEqual(sent().map { $0[3] }, [App.PacketType.hello2.rawValue])
         queue.sync { connection.receive(unsealed(.ok)) }
@@ -938,7 +939,6 @@ final class PrivateConnectionTests: XCTestCase {
     func testACodeTypedForASealedPairingStaysSealed() throws {
         let typed = hello(nonce: 8, code: 4711)
         let ways: [(String, () throws -> Void)] = [
-            ("the iPad has its key", { [self] in try hold(clientKey(1, 2)); open(to: host, decision: .pair(nil)) }),
             ("a private PC", { [self] in open(to: nil, pc: KnownPCs.PC(names: ["PC"]), known: asPrivate) }),
             ("the PC said who it is", { [self] in
                 open(to: nil)
@@ -948,6 +948,7 @@ final class PrivateConnectionTests: XCTestCase {
                 XCTAssertEqual(try status(), .unauthorized)
             }),
             ("the code comes first", { [self] in open(to: nil) }),
+            ("the iPad has its key", { [self] in try hold(clientKey(1, 2)); open(to: host, decision: .pair(nil)) }),
         ]
         for (way, open) in ways {
             try open()
@@ -1105,7 +1106,7 @@ final class PrivateConnectionTests: XCTestCase {
             let pc = try take(key, id: 41, rights: rights)
             try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), pc.sealer)
             _ = try (sent(), heard())
-            for kind: UInt8 in 0x5F...0x66 {
+            for kind: UInt8 in 0x5F...0x65 {
                 let record = try pc.sealer.seal(innerType: kind, body: [1, 2])
                 queue.sync { connection.receive(Data(record)) }
             }

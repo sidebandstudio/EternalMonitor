@@ -196,7 +196,7 @@ final class PrivateConnection {
         var decision = decision
         if isPrivate, case .openly = decision { decision = .none }
         self.decision = decision
-        asksWho = !isUSB && hostId == nil && (isPrivate || kind == .unknown && decision == .none)
+        asksWho = pairsAgain || !isUSB && hostId == nil && (isPrivate || kind == .unknown && decision == .none)
         olderQuestion = asksWho && !pairsAgain && kind == .isPrivate ? pc.key.map(ProofQuestion.init(olderPC:)) : nil
         speaksV2 = hostId == nil && !asksWho
         takesOffer = speaksV2 && (decision == .none || isUSB)

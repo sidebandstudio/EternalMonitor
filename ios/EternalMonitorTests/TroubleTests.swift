@@ -44,7 +44,8 @@ final class TroubleTests: XCTestCase {
             .pcNotStreaming(.stopped), .pcNotStreaming(.restarting), .pcNotStreaming(.failed("")), .pcGraphicsCard(.screen),
             .pcNotStreaming(.failed("locked")), .notRecognized,
         ]
-        for problem in Self.problems {
+        // These two bring the name of the PC that answered.
+        for problem in Self.problems where ![.newPC("Den"), .notPrivate("Den")].contains(problem) {
             let trouble = Trouble(problem, pc: studio)
             XCTAssertFalse(trouble.title.english.contains("Studio"), "\(problem)")
             XCTAssertEqual(trouble.shownTitle.contains("Studio"), trouble.pc != nil, "\(problem)")
@@ -61,6 +62,8 @@ final class TroubleTests: XCTestCase {
         XCTAssertEqual(new.shownTitle, "Pair with Den?")
         XCTAssertFalse(new.title.english.contains("Den"))
         XCTAssertEqual(Trouble(.newPC("")).shownTitle, "Pair with this PC?")
+        XCTAssertEqual(Trouble(.notPrivate("Den"), pc: studio).shownTitle, "Connect to Den?")
+        XCTAssertEqual(Trouble(.notPrivate("")).shownTitle, "Connect to this PC?")
     }
 
     /// Only an iPad that is still watching for the PC says it will connect

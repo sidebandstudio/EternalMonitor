@@ -85,8 +85,9 @@ struct KnownPCs {
         let hasKey = shown.map(isOldKey)
         if isPrivate([name]) && !provesKey && !(isUSB && hasKey == true) { return .never }
         if yes || hasKey == true || isAllowed(name) { return .goesOn }
-        // One that takes this iPad's key doesn't give it another.
-        return hasKey == nil && pc.key != nil ? .goesOn : .needsYes
+        // One that takes this iPad's key doesn't give it another. Over the
+        // cable the key never went out.
+        return !isUSB && hasKey == nil && pc.key != nil ? .goesOn : .needsYes
     }
 
     /// Takes as long for any key.
