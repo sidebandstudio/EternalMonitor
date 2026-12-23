@@ -46,8 +46,9 @@ struct HelpSheet: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
+        // Not as the presentation's own background: on iOS 17 that, the corners
+        // and a sheet over this one keep SwiftUI in a loop, and the app hangs.
         .background(Color(hex: 0x0F0F11).ignoresSafeArea())
-        .presentationBackground(Color(hex: 0x0F0F11))
         .presentationCornerRadius(28)
         .tint(Theme.accent)
         .task(id: leavesOutNames) {
