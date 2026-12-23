@@ -219,7 +219,7 @@ pub(crate) fn system_tag() -> Option<String> {
 
 /// What an iPhone's owner reads where a text is about every device that may
 /// connect: an iPad may be among them.
-const EVERY_DEVICE: [(&str, &str); 9] = [
+const EVERY_DEVICE: [(&str, &str); 17] = [
     (
         "Forget all iPads",
         "Forget all devices",
@@ -255,6 +255,38 @@ const EVERY_DEVICE: [(&str, &str); 9] = [
     (
         "The network iPads connect over. A cable always works.",
         "The network your devices connect over. A cable always works.",
+    ),
+    (
+        "This PC can't read its list of iPads",
+        "This PC can't read its list of devices",
+    ),
+    (
+        "Start over, then pair each iPad again. Your settings stay as they are.",
+        "Start over, then pair each device again. Your settings stay as they are.",
+    ),
+    (
+        "Let older iPad apps connect",
+        "Let older app versions connect",
+    ),
+    (
+        "They can't connect privately yet. This turns off by itself once all your iPads have a newer app.",
+        "They can't connect privately yet. This turns off by itself once all your devices have a newer app.",
+    ),
+    (
+        "They can't connect privately. Update EternalMonitor on the iPad, then it connects.",
+        "They can't connect privately. Update EternalMonitor on that device, then it connects.",
+    ),
+    (
+        "Older iPad apps share one key. iPads that will ask for the code once more: {number}",
+        "Older app versions share one key. Devices that will ask for the code once more: {number}",
+    ),
+    (
+        "Older iPad apps can't connect any more",
+        "Older app versions can't connect any more",
+    ),
+    (
+        "Update EternalMonitor on the iPad, then it connects. Settings can let older apps in for 30 more days.",
+        "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.",
     ),
 ];
 

@@ -1234,5 +1234,12 @@
   "Show the code": "कोड दिखाएँ",
   "A new device on Wi-Fi types it once.": "Wi-Fi पर नया डिवाइस इसे एक ही बार डालता है।",
   "A smaller size makes everything larger. Each device keeps its own.": "छोटा आकार चुनने से सब कुछ बड़ा दिखता है। हर डिवाइस का अपना आकार रहता है।",
-  "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "अब आपके नेटवर्क का कोई भी डिवाइस कनेक्ट होकर इस PC का माउस और कीबोर्ड इस्तेमाल कर सकता है। अगर नेटवर्क के सभी डिवाइस आपके नहीं हैं, तो इसे चालू करें।"
+  "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "अब आपके नेटवर्क का कोई भी डिवाइस कनेक्ट होकर इस PC का माउस और कीबोर्ड इस्तेमाल कर सकता है। अगर नेटवर्क के सभी डिवाइस आपके नहीं हैं, तो इसे चालू करें।",
+  "This PC can't read its list of devices": "यह PC अपनी डिवाइस सूची नहीं पढ़ पा रहा",
+  "Let older app versions connect": "ऐप के पुराने वर्शन को कनेक्ट होने दें",
+  "They can't connect privately yet. This turns off by itself once all your devices have a newer app.": "वे अभी निजी तौर पर कनेक्ट नहीं हो सकते। आपके सभी डिवाइस पर नया ऐप आते ही यह अपने-आप बंद हो जाएगा।",
+  "They can't connect privately. Update EternalMonitor on that device, then it connects.": "वे निजी तौर पर कनेक्ट नहीं हो सकते। उस डिवाइस पर EternalMonitor अपडेट करें, फिर वह कनेक्ट हो जाएगा।",
+  "Older app versions share one key. Devices that will ask for the code once more: {number}": "ऐप के पुराने वर्शन एक ही कुंजी इस्तेमाल करते हैं। एक बार और कोड माँगने वाले डिवाइस: {number}",
+  "Older app versions can't connect any more": "ऐप के पुराने वर्शन अब कनेक्ट नहीं हो सकते",
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "उस डिवाइस पर EternalMonitor अपडेट करें, फिर वह कनेक्ट हो जाएगा। सेटिंग्स में पुराने ऐप को 30 दिन और कनेक्ट होने दिया जा सकता है।"
 }

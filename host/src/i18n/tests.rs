@@ -545,6 +545,10 @@ fn an_iphones_owner_reads_no_ipad_in_any_language() {
     for_iphone(true);
     assert_eq!(tr("Ready for your iPad"), "Ready for your iPhone");
     assert_eq!(tr("Forget all iPads"), "Forget all devices");
+    assert_eq!(
+        tr("Older iPad apps can't connect any more"),
+        "Older app versions can't connect any more"
+    );
     for_iphone(false);
     assert_eq!(tr("Ready for your iPad"), "Ready for your iPad");
 }
