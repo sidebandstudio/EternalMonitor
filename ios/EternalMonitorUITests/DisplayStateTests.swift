@@ -29,6 +29,8 @@ final class DisplayStateTests: UITestCase {
         /// A run that stopped halfway leaves its choices saved.
         func set(_ tile: String, to value: String) {
             app.openControls()
+            // Where a finger is all there is, nothing offers to change it.
+            if tile == "tablet.tool", !deviceTakesPencil { return XCTAssertFalse(app.buttons[tile].exists) }
             let tile = app.buttons[tile]
             if tile.value as? String != value { tile.tap() }
             let expected = NSPredicate(format: "value == %@", value)
@@ -44,11 +46,13 @@ final class DisplayStateTests: UITestCase {
         set("tablet.moveOnly", to: "Off")
         set("tablet.tool", to: "Apple Pencil")
         app.closeControls()
-        let fingerHint = NSPredicate(format: "label CONTAINS %@", "To draw with a finger, tap the bar at the top.")
-        XCTAssertTrue(app.descendants(matching: .any).matching(fingerHint).firstMatch.waitForExistence(timeout: 5))
-        capture("graphics-tablet")
-        center.tap()
-        checkPresses(0)
+        if deviceTakesPencil {
+            let fingerHint = NSPredicate(format: "label CONTAINS %@", "To draw with a finger, tap the bar at the top.")
+            XCTAssertTrue(app.descendants(matching: .any).matching(fingerHint).firstMatch.waitForExistence(timeout: 5))
+            capture("graphics-tablet")
+            center.tap()
+            checkPresses(0)
+        }
         set("tablet.tool", to: "Finger")
         app.buttons["tablet.area"].tap()
         let slider = app.sliders["Size"]

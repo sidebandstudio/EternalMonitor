@@ -44,6 +44,9 @@ struct TabletLayout: Equatable {
 enum TabletTool: String, CaseIterable {
     case pencil, finger
 
+    /// What a new graphics tablet starts with.
+    static let first = DeviceNoun.takesPencil ? pencil : finger
+
     /// Native Pencil carries pressure, tilt and hover. A finger, or a PC
     /// without pen support, gets absolute mouse input without a drag delay.
     /// `moveOnly`: a contact moves the pointer and never presses, for a Pencil

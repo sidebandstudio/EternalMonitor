@@ -7,6 +7,8 @@ import Foundation
 enum DeviceNoun {
     static let current = noun(forModel: Feedback.Context.modelIdentifier())
     static var isPhone: Bool { current == "iPhone" }
+    /// Every iPad takes some Apple Pencil. Of the iPhones only the Duo does.
+    static let takesPencil = takesPencil(model: Feedback.Context.modelIdentifier())
     static let system = isPhone ? "iOS" : "iPadOS"
 
     /// A translated text for this device; `L` applies it. The catalog holds
@@ -19,6 +21,10 @@ enum DeviceNoun {
             text = text.replacingOccurrences(of: "iPad" + after, with: "iPhone" + instead)
         }
         return text.replacingOccurrences(of: "iPad", with: "iPhone")
+    }
+
+    static func takesPencil(model: String) -> Bool {
+        noun(forModel: model) == "iPad" || model == "iPhone19,4"
     }
 
     /// From the hardware identifier, such as iPhone14,4, which any thread can

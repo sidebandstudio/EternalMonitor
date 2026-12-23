@@ -1,5 +1,8 @@
 import XCTest
 
+/// Every iPad takes an Apple Pencil, and of the iPhones only the Duo.
+var deviceTakesPencil: Bool { MainActor.assumeIsolated { UIDevice.current.userInterfaceIdiom == .pad } || EMHingeAvailable() }
+
 extension XCUIApplication {
     /// The bar at the top edge that opens the panel. It shows exactly while
     /// there is a session and the panel is closed.

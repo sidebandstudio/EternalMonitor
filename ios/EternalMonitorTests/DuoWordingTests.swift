@@ -16,6 +16,14 @@ final class DuoWordingTests: XCTestCase {
         XCTAssertEqual(DeviceNoun.current, simulated.hasPrefix("iPhone") ? "iPhone" : "iPad")
     }
 
+    /// Every iPad takes an Apple Pencil, and of the iPhones only the Duo.
+    func testWhichDevicesTakeAnApplePencil() {
+        for (model, takes) in [("iPad16,3", true), ("iPad7,5", true), ("iPhone19,4", true), ("iPhone18,2", false), ("iPhone12,8", false)] {
+            XCTAssertEqual(DeviceNoun.takesPencil(model: model), takes, model)
+        }
+        XCTAssertEqual(TabletTool.first, DeviceNoun.takesPencil ? .pencil : .finger)
+    }
+
     func testFeedbackFromIPhoneDuoNamesTheDevice() {
         let duo = Feedback.Context(appVersion: "0.3.2", build: "7", systemVersion: "27.2", model: "iPhone19,4",
                                    pcVersion: "0.3.2", connection: "Wi-Fi")

@@ -241,7 +241,8 @@ final class SettingsTests: UITestCase {
     }
 
     /// Drawing needs the cable, so it turns the cable on.
-    func testDrawingModeTurnsTheCableOn() {
+    func testDrawingModeTurnsTheCableOn() throws {
+        try XCTSkipUnless(deviceTakesPencil, "No Apple Pencil page without an Apple Pencil")
         // Saved, not an argument, which would win over the switch.
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES"]

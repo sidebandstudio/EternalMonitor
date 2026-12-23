@@ -14,6 +14,10 @@ struct EternalMonitorApp: App {
             UserDefaults.standard.removePersistentDomain(forName: id)
         }
         #endif
+        // A backup of an iPad or a Duo can be put on another iPhone.
+        if !DeviceNoun.takesPencil {
+            for key in ["tablet.tool", "drawingMode"] { UserDefaults.standard.removeObject(forKey: key) }
+        }
         FontRegistry.shared.registerBundledFonts()
         SupportDiagnostics.shared.recordDeviceSnapshot()
         SupportDiagnostics.shared.record("info", "update",

@@ -35,12 +35,14 @@ struct SettingsView: View {
             SettingsPage(title: L("Settings"), first: true, done: { dismiss() }) {
                 VStack(spacing: 14) {
                     everyday
-                    SettingsCard {
-                        NavigationLink { PencilSettings(done: { dismiss() }) } label: {
-                            SettingsAction(title: "Apple Pencil", detail: DeviceNoun.isPhone ? L("Draw with tilt") : L("Draw with pressure and tilt"))
+                    if DeviceNoun.takesPencil {
+                        SettingsCard {
+                            NavigationLink { PencilSettings(done: { dismiss() }) } label: {
+                                SettingsAction(title: "Apple Pencil", detail: DeviceNoun.isPhone ? L("Draw with tilt") : L("Draw with pressure and tilt"))
+                            }
+                            .buttonStyle(RowButtonStyle())
+                            .accessibilityIdentifier("settings.pencil")
                         }
-                        .buttonStyle(RowButtonStyle())
-                        .accessibilityIdentifier("settings.pencil")
                     }
                     help
                     advanced

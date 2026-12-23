@@ -159,7 +159,7 @@ final class ControlPanelTests: UITestCase {
         let app = launch("draw", [:], ["-tablet.tool", "finger", "-tablet.moveOnly", "YES", "-tablet.matchDisplay", "NO",
                                        "-tablet.scale", "0.54", "-tablet.horizontal", "0.82", "-tablet.vertical", "0.21"])
         app.openControls()
-        XCTAssertEqual(app.buttons["tablet.tool"].value as? String, "Finger")
+        if deviceTakesPencil { XCTAssertEqual(app.buttons["tablet.tool"].value as? String, "Finger") }
         XCTAssertEqual(app.buttons["tablet.moveOnly"].value as? String, "On")
         app.buttons["tablet.area"].tap()
         XCTAssertTrue(app.sliders.firstMatch.waitForExistence(timeout: 5))

@@ -166,8 +166,10 @@ struct ControlPanel: View, Equatable {
     }
 
     @ViewBuilder private var tabletTiles: some View {
-        tile(.tool, L("Draw with"), facts.tool == .pencil ? L("Apple Pencil") : L("Finger"),
-             facts.tool == .pencil ? "applepencil" : "hand.point.up.left", lit: true, id: "tablet.tool")
+        if DeviceNoun.takesPencil {
+            tile(.tool, L("Draw with"), facts.tool == .pencil ? L("Apple Pencil") : L("Finger"),
+                 facts.tool == .pencil ? "applepencil" : "hand.point.up.left", lit: true, id: "tablet.tool")
+        }
         tile(.area, L("Drawing area"), facts.area == TabletLayout() ? L("Whole iPad") : L("Changed"), "crop",
              id: "tablet.area")
         tile(.dim, L("Dim screen"), facts.dimmed ? L("On") : L("Off"), "moon", on: facts.dimmed, enabled: facts.canDim, id: "tablet.blank")

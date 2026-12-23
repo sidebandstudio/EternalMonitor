@@ -82,7 +82,7 @@ struct StreamControls: View {
     @AppStorage("tablet.horizontal") private var horizontal = 0.5
     @AppStorage("tablet.vertical") private var vertical = 0.5
     @AppStorage("tablet.matchDisplay") private var matchDisplay = true
-    @AppStorage("tablet.tool") private var tool = TabletTool.pencil
+    @AppStorage("tablet.tool") private var tool = TabletTool.first
     @AppStorage("tablet.moveOnly") private var moveOnly = false
     @State private var frames = PanelFrames()
     /// Where the open panel ends, and how much the words about a change of
