@@ -94,6 +94,8 @@ final class PrivateConnection {
     /// A new session goes on under the app's. For the PC, what the two said
     /// about the buttons begins again.
     var onRenewed: (() -> Void)?
+    /// What the PC says about the camera, its type and body.
+    var onCamera: CameraFeed.Send?
     var onDiagnostic: ((String) -> Void)?
 
     private let queue: DispatchQueue
@@ -177,6 +179,8 @@ final class PrivateConnection {
     /// Added to a record's counter for the number the app sees.
     private var firstSeq: UInt32 = 0
     private var lastSeq: UInt32 = 0
+    /// The PC gave this iPad the right to be its camera.
+    private var carriesCamera = false
 
     /// `hostId`: the PC, if this iPad has a key for it or scanned its code.
     init(hostId: Id16?, scan: Invitation?, isUSB: Bool, pc: KnownPCs.PC = .init(), known: KnownPCs = .init(), decision: Decision = .none,
@@ -245,6 +249,20 @@ final class PrivateConnection {
         guard !speaksV2 else { return send(datagram) }
         let bytes = [UInt8](datagram)
         guard let record = client?.seal(now: now, innerType: bytes[3], body: Array(bytes[ControlHeader.size...])) else { return }
+        send(Data(record))
+    }
+
+    /// The way the camera's messages take to the PC, or nil if this session may
+    /// not carry them.
+    var cameraWay: CameraFeed.Send? {
+        guard carriesCamera else { return nil }
+        return { [weak self] kind, body in
+            self?.queue.async { [weak self] in self?.sendFromCamera(kind, body) }
+        }
+    }
+
+    private func sendFromCamera(_ kind: UInt8, _ body: Data) {
+        guard !stopped, carriesCamera, let record = client?.seal(now: now, innerType: kind, body: [UInt8](body)) else { return }
         send(Data(record))
     }
 
@@ -725,6 +743,10 @@ final class PrivateConnection {
                 let isMedia = innerType == V2.mediaType || innerType == V2.audioType
                 // An older session's last messages would come out of order.
                 guard isMedia || !draining else { break }
+                if (CameraMessage.piece...CameraMessage.spare).contains(innerType) {
+                    if carriesCamera { onCamera?(innerType, Data(body)) }
+                    break
+                }
                 let seq = firstSeq &+ UInt32(truncatingIfNeeded: counter)
                 if Int32(bitPattern: seq &- lastSeq) > 0 { lastSeq = seq }
                 if let datagram = EternalTransportV3.Wire.v2Datagram(innerType: innerType, body: body, sessionId: sessionId, msgSeq: seq) {
@@ -757,6 +779,7 @@ final class PrivateConnection {
 
     private func goLive(_ id: UInt32, _ accept: Accept) {
         firstSeq = lastSeq &+ 1
+        carriesCamera = accept.rights.contains(.camera)
         guard sessionId == 0 else {
             onDiagnostic?("Session \(id) goes on from session \(sessionId)")
             onRenewed?()

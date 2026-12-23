@@ -61,6 +61,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eternal_credstore::{CredentialSnapshot, Finalize, StoreError};
+use eternal_wire::camera::wire::{PIECE, SPARE};
 use eternal_wire::v2::control::{
     parse_control, ByeReason, ControlHeader, ControlMessage, FailedReason, Hello2, HelloStatus,
     Offer, Pong, CONTROL_HEADER_SIZE, FEATURE_DECK, FEATURE_DEVICE_SETTINGS,
@@ -493,6 +494,8 @@ pub struct V3Host {
     companion: Option<Live>,
     /// Jobs for the writer, oldest first.
     outbox: VecDeque<StoreJob>,
+    /// What devices said about their camera, for [`on_datagram`] to hand on.
+    from_camera: Vec<CameraMessage>,
     /// QR pairing: the window and the pairing in flight.
     pairing: PairingHost<PeerId>,
     /// The QR shown before this one, for a scan just before it changed.
@@ -598,6 +601,7 @@ impl V3Host {
             streaming: None,
             companion: None,
             outbox: VecDeque::new(),
+            from_camera: Vec::new(),
             pairing: pairing(PairMethod::Qr),
             pairing_before: pairing(PairMethod::Qr),
             qr: None,
@@ -1206,6 +1210,12 @@ impl V3Host {
                     if self.streaming != Some(from) {
                         continue;
                     }
+                    if (PIECE..=SPARE).contains(&inner_type) {
+                        if self.may_carry_camera(session_id) {
+                            self.from_camera.push((session_id, inner_type, body));
+                        }
+                        continue;
+                    }
                     let Some(source) = self.sessions.live_peer(&dev_id).copied() else {
                         continue;
                     };
@@ -1724,6 +1734,15 @@ impl V3Host {
         }
     }
 
+    /// Whether this session may carry the camera: only the one that shows the
+    /// screen, of a device that has the right to it.
+    fn may_carry_camera(&self, session_id: u32) -> bool {
+        self.streaming.is_some_and(|streaming| {
+            streaming.session_id == session_id
+                && self.creds.rights(&streaming.dev_id) & RIGHT_CAMERA != 0
+        })
+    }
+
     /// The live session with this id.
     fn live(&self, session_id: u32) -> Option<Live> {
         [self.streaming, self.companion]
@@ -1879,6 +1898,12 @@ impl Writer {
     }
 }
 
+/// A message about the camera ([`eternal_wire::camera::wire`]): its session, type and body.
+type CameraMessage = (u32, u8, Vec<u8>);
+
+/// How many of them wait for the transport. Any may get lost.
+const CAMERA_WAITING: usize = 64;
+
 /// v3 on this host: the session table and its store's writer. Lives in
 /// `SharedControl::v3` across pipeline restarts, as [`Session`] does.
 pub struct V3Runtime {
@@ -1892,6 +1917,12 @@ pub struct V3Runtime {
     /// Results for jobs no writer will run (it's gone, or there never was
     /// one): each comes back closed, as from a store that can't reopen.
     dead: Vec<JobDone>,
+    /// What the camera's service says to its device, until the transport
+    /// wakes and seals it.
+    camera: (
+        std::sync::mpsc::SyncSender<CameraMessage>,
+        std::sync::mpsc::Receiver<CameraMessage>,
+    ),
 }
 
 /// The result of a job no store ran: the store is closed.
@@ -1912,6 +1943,7 @@ impl V3Runtime {
             removes: Vec::new(),
             sent: VecDeque::new(),
             dead: Vec::new(),
+            camera: std::sync::mpsc::sync_channel(CAMERA_WAITING),
         }
     }
 
@@ -1921,7 +1953,37 @@ impl V3Runtime {
         self.sent.len() + self.dead.len()
     }
 
-    /// Wakes the transport when a job finished.
+    /// The way the camera's messages take to the device of this session, or
+    /// `None` if it may not carry them.
+    pub fn camera_way(&self, session_id: u32) -> Option<crate::camera::SendTo> {
+        let wake = self.notify()?;
+        let waiting = self.camera.0.clone();
+        self.host.may_carry_camera(session_id).then(|| {
+            Box::new(move |kind, body: &[u8]| {
+                if waiting.try_send((session_id, kind, body.to_vec())).is_ok() {
+                    wake.notify_one();
+                }
+            }) as crate::camera::SendTo
+        })
+    }
+
+    /// Seals what waits for a device that may still have it.
+    fn seal_camera(&mut self, now: Instant, actions: &mut Actions) {
+        let at = self.host.at(now);
+        for (session_id, kind, body) in self.camera.1.try_iter() {
+            if !self.host.may_carry_camera(session_id) {
+                continue;
+            }
+            let sealed = self
+                .host
+                .live(session_id)
+                .and_then(|live| self.host.sessions.seal(at, &live.dev_id, kind, &body));
+            actions.replies.extend(sealed);
+        }
+    }
+
+    /// Wakes the transport when a job finished, or the camera has something
+    /// to say.
     pub fn notify(&self) -> Option<Arc<tokio::sync::Notify>> {
         self.writer.as_ref().map(|w| Arc::clone(&w.notify))
     }
@@ -1989,6 +2051,13 @@ pub fn on_datagram(
             .handle_datagram(&mut session, source, datagram, config, now)
     };
     runtime.flush();
+    let from_camera = std::mem::take(&mut runtime.host.from_camera);
+    drop(v3);
+    if let Some(camera) = shared.camera.get() {
+        for (session_id, kind, body) in from_camera {
+            camera.heard(session_id.into(), kind, &body);
+        }
+    }
     actions
 }
 
@@ -2073,7 +2142,8 @@ fn tick_with(
     actions
 }
 
-/// Feeds every finished store job back, in v3 mode.
+/// Feeds every finished store job back and says what the camera has to say, in
+/// v3 mode.
 pub fn on_jobs_done(
     shared: &crate::control::SharedControl,
     config: &impl ConfigSource,
@@ -2089,6 +2159,7 @@ pub fn on_jobs_done(
     }
     drop(session);
     runtime.flush();
+    runtime.seal_camera(now, &mut actions);
     Some(actions)
 }
 

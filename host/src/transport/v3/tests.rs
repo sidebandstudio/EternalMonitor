@@ -3192,6 +3192,31 @@ fn a_device_gets_only_the_session_it_has_the_right_to() {
     assert!(send_input(&mut rig, &mut pad, 7).is_none());
 }
 
+/// What a device without the right says about its camera goes nowhere, nor
+/// does it from beside the screen.
+#[test]
+fn only_a_device_with_the_right_talks_about_the_camera() {
+    use eternal_wire::camera::wire::{PIECE, SPARE};
+    for (mut pad, dev, may) in [
+        (Pad::new(50_000), 0xB1, false),
+        (Pad::new(50_000), 0x21, true),
+        (companion(50_000), 0x21, false),
+    ] {
+        let mut rig = both(&[(dev, 2, None, true, 0)]);
+        connect(&mut rig, &mut pad, dev);
+        let session_id = pad.live().expect("live");
+        assert_eq!(rig.host.may_carry_camera(session_id), may);
+        for kind in PIECE - 1..=SPARE + 1 {
+            let record = pad.client.seal(rig.now, kind, b"camera").expect("live");
+            rig.receive(pad.addr, &record);
+            let heard = std::mem::take(&mut rig.host.from_camera);
+            let is_camera = may && (PIECE..=SPARE).contains(&kind);
+            let one = (session_id, kind, b"camera".to_vec());
+            assert_eq!(heard, Vec::from_iter(is_camera.then_some(one)), "{kind:#x}");
+        }
+    }
+}
+
 /// Everything there was before the camera is everything still.
 #[test]
 fn a_device_from_before_the_camera_has_the_right_to_it() {

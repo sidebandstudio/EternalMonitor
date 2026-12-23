@@ -1494,3 +1494,126 @@ fn start_again(list: Ipads, start: &dyn Fn(bool) -> Ipads) -> Ipads {
     assert!(again.takes_older());
     again
 }
+
+/// A program that wants the camera all the time.
+struct WantsCamera;
+
+impl crate::camera::Programs for WantsCamera {
+    fn wanted(&mut self) -> Option<crate::camera::Taken> {
+        Some(crate::camera::Taken {
+            size: 0,
+            at: Instant::now(),
+            program: crate::camera::Program {
+                id: "call".into(),
+                name: None,
+            },
+        })
+    }
+    fn show(&mut self, _: usize, _: &mut dyn FnMut(&mut [u8])) {}
+    fn say(&mut self, _: usize, _: &'static str) {}
+    fn clear(&mut self) {}
+}
+
+impl Pc {
+    /// What the PC says about the camera next, as this iPad reads it.
+    fn camera_says(&self, pad: &mut Pad) -> Option<(u8, Vec<u8>)> {
+        let wake = self.shared.v3.lock().as_ref().unwrap().notify().unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < end {
+            // Only what wakes the transport gets out.
+            let woken =
+                async { tokio::time::timeout(Duration::from_millis(500), wake.notified()).await };
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build();
+            if runtime.unwrap().block_on(woken).is_err() {
+                return None;
+            }
+            let actions = on_jobs_done(&self.shared, &Config(self), self.now).unwrap();
+            for (to, datagram) in actions.replies {
+                assert_eq!(to.addr, Some(pad.addr));
+                assert_eq!(datagram[3], eternal_wire::v3::SEALED_TYPE);
+                for output in pad
+                    .client
+                    .handle_datagram(Duration::ZERO, &datagram, wall_us())
+                {
+                    if let ClientOutput::Deliver {
+                        inner_type, body, ..
+                    } = output
+                    {
+                        return Some((inner_type, body));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn camera_way(&self, session_id: u32) -> Option<crate::camera::SendTo> {
+        let v3 = self.shared.v3.lock();
+        v3.as_ref().unwrap().camera_way(session_id)
+    }
+}
+
+/// Both ways, sealed, once it wakes the transport by itself.
+#[test]
+fn a_private_session_carries_the_camera() {
+    use crate::camera::wishes::Status;
+    use eternal_wire::camera::wire::{Doing, Side, State, Wanted, STATE, WANTED};
+    let pc = Pc::new("camera");
+    let camera = crate::camera::Camera::start(true, |on| Ok(on.then_some(WantsCamera)));
+    assert!(pc.shared.camera.set(camera.unwrap()).is_ok());
+    let camera = pc.shared.camera.get().unwrap();
+    let key = pc.move_over(wifi(5), 77, 2);
+    let mut pad = pc.connect(5, 50_000, 77, &key).unwrap();
+    let session = pad.live().unwrap();
+
+    // The right alone asks nobody.
+    assert_eq!(pc.camera_says(&mut pad), None);
+    assert!(pc.camera_way(session + 1).is_none());
+    camera.came(
+        session.into(),
+        "iPad".into(),
+        pc.camera_way(session).unwrap(),
+    );
+    let (kind, body) = pc.camera_says(&mut pad).expect("the question");
+    assert_eq!(kind, WANTED);
+    let answer = State {
+        wish: Wanted::read(&body).unwrap().wish,
+        doing: Doing::NotNow,
+        side: Side::Front,
+        epoch: 0,
+    };
+    let record = pad.client.seal(Duration::ZERO, STATE, &answer.write());
+    pc.say(PeerId::udp(pad.addr), &record.unwrap());
+    let end = Instant::now() + Duration::from_secs(20);
+    while camera.shown().status != Status::Off {
+        assert!(Instant::now() < end, "{:?}", camera.shown());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Nothing goes to a device once its session is over, and a new one has a way
+/// of its own.
+#[test]
+fn the_cameras_way_ends_with_its_session() {
+    let pc = Pc::new("camera-over");
+    let key = pc.move_over(wifi(5), 77, 2);
+    let mut pad = pc.connect(5, 50_000, 77, &key).unwrap();
+    let first = pad.live().unwrap();
+    let way = pc.camera_way(first).unwrap();
+    way(0x61, b"one");
+    assert_eq!(pc.camera_says(&mut pad), Some((0x61, b"one".to_vec())));
+
+    let mut again = pc.connect(5, 50_001, 77, &key).unwrap();
+    let second = again.live().unwrap();
+    assert_ne!(first, second);
+    assert!(pc.camera_way(first).is_none());
+    way(0x61, b"two");
+    assert_eq!(pc.camera_says(&mut again), None);
+    pc.camera_way(second).unwrap()(0x61, b"three");
+    assert_eq!(pc.camera_says(&mut again), Some((0x61, b"three".to_vec())));
+
+    pc.remove(Some(id(2)));
+    assert!(pc.camera_way(second).is_none());
+}

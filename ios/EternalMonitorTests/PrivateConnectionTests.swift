@@ -105,8 +105,9 @@ final class PrivateConnectionTests: XCTestCase {
         }
     }
 
-    private func accept(_ id: UInt32) -> Accept {
+    private func accept(_ id: UInt32, rights: DeviceRights = []) -> Accept {
         var accept = Accept()
+        accept.rights = rights
         accept.sessionId = id
         accept.heartbeatIntervalMs = 1000
         accept.reportIntervalMs = 500
@@ -119,11 +120,11 @@ final class PrivateConnectionTests: XCTestCase {
     }
 
     /// The PC takes `msg1`, or the one that went out last, as session `id`.
-    private func take(_ key: ClientKey, id: UInt32, msg1: [UInt8]? = nil) throws
+    private func take(_ key: ClientKey, id: UInt32, msg1: [UInt8]? = nil, rights: DeviceRights = []) throws
         -> (hello: HelloPayload, sealer: Sealer, opener: Opener) {
         let msg1 = try XCTUnwrap(msg1 ?? sent().last)
         let pc = try TestResponder(msg1: msg1, kDev: key.kDev, hostId: host)
-        let (msg2, session) = pc.writeMsg2(.accept(accept(id)))
+        let (msg2, session) = pc.writeMsg2(.accept(accept(id, rights: rights)))
         let (sealer, opener) = try XCTUnwrap(session).responder(sessionId: id)
         queue.sync { connection.receive(Data(msg2)) }
         let confirm = try opener.open(XCTUnwrap(sent().last))
@@ -1091,6 +1092,41 @@ final class PrivateConnectionTests: XCTestCase {
 
     /// A PC that lost the session, with a new one before the app gives up:
     /// the app's session goes on.
+    /// Sealed, both ways, and only with a PC that gave this iPad the right.
+    func testAPrivateSessionCarriesTheCamera() throws {
+        let key = clientKey(1, 2)
+        try hold(key)
+        for (rights, carries) in [([.screen, .controls, .camera], true), ([.screen, .controls], false)] as [(DeviceRights, Bool)] {
+            open()
+            var said: [[UInt8]] = []
+            connection.onCamera = { said.append([$0] + $1) }
+            queue.sync { connection.sendFromApp(hello()) }
+            XCTAssertNil(queue.sync { connection.cameraWay })
+            let pc = try take(key, id: 41, rights: rights)
+            try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), pc.sealer)
+            _ = try (sent(), heard())
+            for kind: UInt8 in 0x5F...0x66 {
+                let record = try pc.sealer.seal(innerType: kind, body: [1, 2])
+                queue.sync { connection.receive(Data(record)) }
+            }
+            XCTAssertEqual(queue.sync { said }, carries ? (0x60...0x65).map { [$0, 1, 2] } : [])
+            XCTAssertEqual(try heard(), [], "it is nothing else")
+
+            let way = queue.sync { connection.cameraWay }
+            XCTAssertEqual(way != nil, carries)
+            way?(CameraMessage.state, Data([7, 8]))
+            let out = sent()
+            XCTAssertEqual(out.count, carries ? 1 : 0)
+            for record in try out.map(pc.opener.open) {
+                XCTAssertEqual(record.innerType, CameraMessage.state)
+                XCTAssertEqual(record.body, [7, 8])
+            }
+            connection.stop()
+            way?(CameraMessage.state, Data([9]))
+            XCTAssertEqual(sent().count, 0)
+        }
+    }
+
     func testANewSessionGoesOnUnderTheOldOnesName() throws {
         let key = clientKey(1, 2)
         try hold(key)
