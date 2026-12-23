@@ -17,7 +17,7 @@ use super::widgets::{self, Tone, GAP};
 use super::{AnalyzerApp, Page};
 use crate::deck::book::{Change, COLUMNS, ROWS};
 use crate::deck::obs::Stage;
-use crate::deck::source::{Do, Face, Form, Group, Look, Picture, Words, SYMBOLS};
+use crate::deck::source::{symbol_name, Do, Face, Form, Group, Look, Picture, Words, SYMBOLS};
 use crate::deck::{self, ButtonView, PageView, View};
 use crate::i18n::{self, tr, trf};
 
@@ -82,6 +82,11 @@ impl AnalyzerApp {
                 let heading = ui.label(title(tr("Buttons")));
                 widgets::automation_id(&heading, tr("Buttons"));
                 widgets::wrapped(ui, subtitle(&view), muted);
+                if view.unsaved {
+                    widgets::wrapped(ui, &deck::not_saved().shown(), |text| {
+                        muted(text).color(WARNING)
+                    });
+                }
             });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let undo = widgets::button_ex(
@@ -647,7 +652,8 @@ fn pictures(ui: &mut Ui, button: &ButtonView) -> Option<Option<String>> {
             let (rect, response) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::click());
             let chosen = button.picture.is_none() && button.symbol == symbol;
             response.widget_info(|| {
-                WidgetInfo::selected(WidgetType::RadioButton, true, chosen, symbol)
+                let name = symbol_name(symbol).shown();
+                WidgetInfo::selected(WidgetType::RadioButton, true, chosen, name)
             });
             if chosen || response.hovered() {
                 ui.painter().rect_filled(rect, 7.0, SURFACE_HOVER);
