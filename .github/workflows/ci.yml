@@ -286,7 +286,7 @@ jobs:
           - part: connecting
             tests: EternalMonitorTests EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests EternalMonitorUITests/PairingLandscapeTests
           - part: controls
-            tests: EternalMonitorUITests/SettingsTests EternalMonitorUITests/ControlPanelTests EternalMonitorUITests/LowScreenTests
+            tests: EternalMonitorUITests/SettingsTests EternalMonitorUITests/ControlPanelTests EternalMonitorUITests/TourTests EternalMonitorUITests/LowScreenTests
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
