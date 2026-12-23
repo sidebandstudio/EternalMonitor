@@ -113,6 +113,9 @@ pub struct Grant {
     /// gets the token in the ACK. An iPad that presented the token already
     /// has it.
     pub new_pairing: bool,
+    /// It presented the token, the code or the QR code, or is on the cable.
+    /// With pairing off, any iPad gets in, and this tells who would have.
+    pub paired: bool,
 }
 
 impl Pairing {
@@ -250,6 +253,7 @@ impl Pairing {
                 used_code: false,
                 used_qr: false,
                 new_pairing: false,
+                paired: peer.link.is_usb() || bool::from(hello.auth_token.ct_eq(&self.token)),
             });
         }
         if bool::from(hello.auth_token.ct_eq(&self.token)) {
@@ -258,6 +262,7 @@ impl Pairing {
                 used_code: false,
                 used_qr: false,
                 new_pairing: false,
+                paired: true,
             });
         }
         // An iPad with the QR code goes on while typed codes are paused.
@@ -269,6 +274,7 @@ impl Pairing {
                 used_code: false,
                 used_qr: shown,
                 new_pairing: true,
+                paired: true,
             });
         }
         let usb = peer.link.is_usb();
@@ -290,6 +296,7 @@ impl Pairing {
                 used_code: true,
                 used_qr: false,
                 new_pairing: true,
+                paired: true,
             });
         }
         if usb {
@@ -298,6 +305,7 @@ impl Pairing {
                 used_code: false,
                 used_qr: false,
                 new_pairing: true,
+                paired: true,
             });
         }
         let mut limited = false;

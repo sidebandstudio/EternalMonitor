@@ -33,6 +33,8 @@ pub const TALK_WINDOW: u32 = 16;
 /// The least time between two pieces, so that a page of pictures never holds
 /// up the video: about 5 Mbps.
 const PACE: Duration = Duration::from_millis(2);
+/// A timer that wakes late, as on Windows, may catch up by this much.
+const CATCH_UP: Duration = Duration::from_millis(16);
 /// When a piece without an answer is sent again, twice as long each time.
 const AGAIN: Duration = Duration::from_millis(250);
 const AGAIN_MOST: Duration = Duration::from_secs(2);
@@ -97,9 +99,9 @@ impl TalkEnd {
         }
     }
 
-    /// Everything said has arrived.
-    pub fn is_quiet(&self) -> bool {
-        self.waiting.is_empty()
+    /// How many pieces have not arrived yet, as far as this side knows.
+    pub fn waiting(&self) -> usize {
+        self.waiting.len()
     }
 
     /// Takes in what the other side sent and returns the messages it
@@ -163,7 +165,8 @@ impl TalkEnd {
                 waiting.piece.clone()
             });
         if piece.is_some() {
-            self.paced = Some(now + PACE);
+            let on_time = now.checked_sub(CATCH_UP).unwrap_or(now);
+            self.paced = Some(self.paced.map_or(on_time, |at| at.max(on_time)) + PACE);
         } else {
             self.owes?;
         }
@@ -237,7 +240,7 @@ mod tests {
             let (heard, _) = converse(&mut ends, now, |n| lost(n) % 100 < percent);
             assert_eq!(heard[1], said, "{percent}% lost");
             assert_eq!(heard[0], [b"both ways"]);
-            assert!(ends.iter().all(TalkEnd::is_quiet));
+            assert!(ends.iter().all(|end| end.waiting() == 0));
         }
     }
 
