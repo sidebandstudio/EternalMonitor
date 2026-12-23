@@ -539,7 +539,7 @@ mod tests {
         let desk = Fake::with(&[("headphones", SPEAKERS)]);
         desk.0.lock().mute_after = 3;
         let mut silencer = Silencer::new(desk.clone(), LONG);
-        assert!(silencer.look().unwrap().contains("is silent"));
+        assert!(silencer.look().unwrap().starts_with("this Mac is silent"));
         let muted = Output {
             muted: true,
             ..SPEAKERS
@@ -564,7 +564,7 @@ mod tests {
                 desk.0.lock().mute_after = usize::MAX;
                 let mut silencer = Silencer::new(desk.clone(), Duration::ZERO);
                 let what = silencer.look().unwrap();
-                assert_eq!(what.contains("is silent: "), before.has_volume, "{what}");
+                assert_eq!(what.starts_with("this Mac is"), before.has_volume, "{what}");
                 assert_eq!(desk.get("airplay").volume == 0.0, before.has_volume);
                 let land = || {
                     let late = std::mem::take(&mut desk.0.lock().late);
