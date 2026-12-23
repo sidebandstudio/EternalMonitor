@@ -329,7 +329,7 @@ impl Link {
                     }
                 }
             };
-            let stage = match self.visit(port, password, forgotten) {
+            let stage = match self.visit(port, password.as_ref(), forgotten) {
                 Ok(stage) => stage,
                 Err(error) => {
                     debug!(%error, "OBS doesn't answer");
@@ -342,7 +342,8 @@ impl Link {
             // Whoever still waits hears that it is gone.
             state.asked.clear();
             let unused = state.password.is_none() && !state.setting_up;
-            if matches!(stage, Stage::Asks { .. }) {
+            // One typed during this visit is still to be tried.
+            if matches!(stage, Stage::Asks { .. }) && state.typed == password {
                 state.typed = None;
             }
             state.seen = Seen {
@@ -358,7 +359,7 @@ impl Link {
     }
 
     /// Talks with OBS until one of them has enough. Says why it is over.
-    fn visit(&self, port: u16, password: Option<String>, forgotten: u32) -> io::Result<Stage> {
+    fn visit(&self, port: u16, password: Option<&String>, forgotten: u32) -> io::Result<Stage> {
         let mut socket = Socket::connect(port)?;
         let sender = socket.sender();
         let hello = match socket.next()? {
@@ -371,7 +372,7 @@ impl Link {
         let mut about_us = json!({ "rpcVersion": 1, "eventSubscriptions": EVENTS });
         let lock = &hello["d"]["authentication"];
         if let (Some(challenge), Some(salt)) = (lock["challenge"].as_str(), lock["salt"].as_str()) {
-            let Some(password) = &password else {
+            let Some(password) = password else {
                 sender.close();
                 return Ok(Stage::Asks { wrong: false });
             };
@@ -401,7 +402,7 @@ impl Link {
                 Some(2) => {
                     info!(version = %hello["d"]["obsWebSocketVersion"], "OBS is connected");
                     socket.wait_for_ever()?;
-                    state.keep(password.clone().unwrap_or_default());
+                    state.keep(password.cloned().unwrap_or_default());
                     state.socket = Some(sender.clone());
                     state.seen = Seen {
                         stage: Stage::Connected,

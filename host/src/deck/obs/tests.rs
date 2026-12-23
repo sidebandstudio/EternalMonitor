@@ -352,6 +352,28 @@ fn a_question_obs_does_not_answer_is_not_called_undone() {
     assert_eq!(asked, Err(no_answer()));
 }
 
+/// The first try has no password, and can still be under way then.
+#[test]
+fn a_password_typed_during_a_try_is_the_next_one() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let link = Link::on(listener.local_addr().unwrap().port());
+    link.set_up(true);
+    let mut peer = Peer::accept(listener.accept().unwrap().0);
+    link.try_password(PASSWORD);
+    let hello = r#"{"op":0,"d":{"obsWebSocketVersion":"5.5.2","rpcVersion":1,"authentication":{
+        "challenge":"a","salt":"b"}}}"#;
+    peer.text(hello);
+    assert_eq!(peer.hear(), None);
+    listener.set_nonblocking(true).unwrap();
+    let stream = until(|| listener.accept().ok()).0;
+    stream.set_nonblocking(false).unwrap();
+    let mut peer = Peer::accept(stream);
+    peer.text(hello);
+    let about: Value = serde_json::from_str(&peer.hear().unwrap()).unwrap();
+    assert!(about["d"]["authentication"].is_string());
+    link.end();
+}
+
 /// The answer to the last try can come after someone disconnected it.
 #[test]
 fn obs_stays_disconnected() {
