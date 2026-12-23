@@ -37,7 +37,7 @@ mod windows_impl {
     };
     use windows::Win32::Foundation::{
         CloseHandle, GetLastError, LocalFree, BOOL, ERROR_ALREADY_EXISTS, ERROR_INVALID_PARAMETER,
-        ERROR_NOT_SUPPORTED, E_ACCESSDENIED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE,
+        ERROR_NOT_SUPPORTED, E_ACCESSDENIED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, STILL_ACTIVE,
     };
     use windows::Win32::Media::MediaFoundation::{
         IMFSensorActivitiesReport, IMFSensorActivitiesReportCallback,
@@ -71,7 +71,7 @@ mod windows_impl {
         GetTickCount64, IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE_ARM64,
     };
     use windows::Win32::System::Threading::{
-        GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
+        GetCurrentProcess, GetCurrentProcessId, GetExitCodeProcess, OpenProcess, OpenProcessToken,
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
@@ -420,14 +420,20 @@ mod windows_impl {
     /// administrator: on this user's desktop it is theirs. Without a desktop,
     /// in session 0, it is not known, and so not theirs.
     fn belongs_to(program: u32, user: &str) -> Option<bool> {
+        let mut state = STILL_ACTIVE.0 as u32;
         // SAFETY: a handle of our own, closed after its use.
         let owner = unsafe {
             OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, program).and_then(|process| {
+                let _ = GetExitCodeProcess(process, &mut state);
                 let owner = user_of(process);
                 let _ = CloseHandle(process);
                 owner
             })
         };
+        // Others may still hold on to one that has ended.
+        if state != STILL_ACTIVE.0 as u32 {
+            return None;
+        }
         match owner {
             Ok(owner) => Some(owner == user),
             Err(error) if error.code() == ERROR_INVALID_PARAMETER.to_hresult() => None,
@@ -872,7 +878,7 @@ mod windows_impl {
         #[test]
         fn until_windows_reports_the_program_that_opened_it_all_of_them_count() {
             let _alone = lock(&ONE);
-            let ((mut camera, joined), another) = (camera(), Another::new());
+            let ((mut camera, joined), mut another) = (camera(), Another::new());
             let (me, other) = (std::process::id(), another.0.id());
             joined.heard(using(&[other]));
             assert_eq!(taken(&mut camera, other).unwrap().len(), 1);
@@ -886,7 +892,9 @@ mod windows_impl {
             // Its report came first, and there is no other.
             assert_eq!(taken(&mut camera, other).unwrap().len(), 2);
             assert_eq!(taken(&mut camera, other).unwrap().len(), 2);
-            drop(another);
+            // It has ended, though this test still holds on to it.
+            another.0.kill().unwrap();
+            another.0.wait().unwrap();
             let goes_on = taken(&mut camera, other).unwrap();
             assert_eq!((goes_on.len(), &goes_on[0].id), (1, &one[0].id));
         }
