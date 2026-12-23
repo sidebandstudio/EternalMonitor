@@ -186,7 +186,11 @@ fn suggestion(lang: Lang, owner: &Owner) -> String {
     } else {
         "{name}'s PC"
     };
-    clean(&i18n::text_in(lang, text, &[("name", name)]))
+    let text = clean(&i18n::text_in(lang, text, &[("name", name)]));
+    if lang == Lang::Fr && name.starts_with(|c| "AEIOUÀÂÄÉÈÊËÎÏÔÖÙÛÜ".contains(c)) {
+        return text.replacen(&format!("de {name}"), &format!("d’{name}"), 1);
+    }
+    text
 }
 
 /// Whose computer this is, and what to call it.
@@ -219,14 +223,15 @@ const NOBODY: &str = "
     defaultuser defaultaccount wdagutilityaccount default windows microsoft hp dell
     lenovo asus acer msi samsung medion user users admin administrator owner guest
     account home house family office work school pc computer laptop desktop test gaming
-    gamer team company corp corporation inc ltd llc co group service support reception
-    and usuario usuária usuário administrador administradora propietario propietaria
+    gamer student localadmin team company corp corporation inc ltd llc co group service
+    support reception and usuario usuária usuário administrador administradora propietario propietaria
     proprietário proprietária invitado invitada convidado convidada cuenta conta casa
     familia família oficina escritório trabajo trabalho escuela escola ordenador
     computadora computador equipo empresa sa ltda utilisateur utilisatrice
     administrateur propriétaire invité invitée compte maison famille bureau travail
     école ordinateur entreprise sarl benutzer nutzer anwender besitzer gast konto
-    zuhause familie büro arbeit schule rechner firma gmbh ag kg ug verein und
+    zuhause familie büro praxis kanzlei arbeit schule rechner firma gmbh ag kg ug verein
+    und
     пользователь юзер админ администратор владелец гость дом семья офис работа школа пк
     компьютер ноутбук ооо مستخدم المستخدم مسؤول المسؤول مدير المدير مالك المالك ضيف
     الضيف عائلة منزل البيت مكتب المكتب شركة كمبيوتر حاسوب उपयोगकर्ता यूज़र यूजर एडमिन
@@ -234,9 +239,9 @@ const NOBODY: &str = "
 
 /// Said before a person's name.
 const TITLES: &str = "
-    dr prof professor mr mrs ms miss mx sir jr phd sr sra srta dra mme mlle monsieur
-    madame herr frau dipl ing г-н г-жа д-р доктор профессор د دكتور الدكتور الدكتورة
-    السيد السيدة أستاذ الأستاذ श्री श्रीमती सुश्री डॉ";
+    dr prof professor mr mrs ms miss mx sir jr phd sr sra srta dra señor
+    señora lic mme mlle monsieur madame herr frau dipl ing med mag г-н г-жа д-р доктор
+    профессор د دكتور الدكتور الدكتورة السيد السيدة أستاذ الأستاذ श्री श्रीमती सुश्री डॉ";
 
 /// A name that begins with one of these is another kind, or a first name of
 /// more than one word.
@@ -276,12 +281,33 @@ fn first_name(account: &str, family_first: bool) -> Option<String> {
     let only_family = !named_so && given.len() < before && given.len() == 1;
     // One letter stands for a name.
     let initial = first.chars().filter(|c| c.is_alphabetic()).count() < 2;
-    if only_family || initial || is_in(first, NOT_FIRST) {
+    if only_family
+        || initial
+        || is_in(first, NOT_FIRST)
+        || (!named_so && begins_with_family(&given))
+    {
         return None;
     }
     let mut letters = first.chars();
     let initial = letters.next()?;
     Some(initial.to_uppercase().chain(letters).collect())
+}
+
+/// Whether a name is written as "Петров Иван Сергеевич", with the father's name
+/// last, or as "MARTIN Jean".
+fn begins_with_family(words: &[String]) -> bool {
+    let capitals = |word: &str| word.chars().all(|c| !c.is_alphabetic() || c.is_uppercase());
+    match words {
+        [_, _, last]
+            if ["вич", "вна", "ична"]
+                .iter()
+                .any(|end| last.to_lowercase().ends_with(end)) =>
+        {
+            true
+        }
+        [first, next, ..] => capitals(first) && !capitals(next),
+        _ => false,
+    }
 }
 
 /// Chinese, Japanese and Korean write the family name first, often without a
@@ -407,6 +433,14 @@ mod tests {
             suggestion(Lang::De, &owner(Some("Sam"), false)),
             "PC von Sam"
         );
+        for (name, pc, laptop) in [
+            ("Sam", "PC de Sam", "PC portable de Sam"),
+            ("Antoine", "PC d’Antoine", "PC portable d’Antoine"),
+            ("Élodie", "PC d’Élodie", "PC portable d’Élodie"),
+        ] {
+            assert_eq!(suggestion(Lang::Fr, &owner(Some(name), false)), pc);
+            assert_eq!(suggestion(Lang::Fr, &owner(Some(name), true)), laptop);
+        }
         for laptop in [true, false] {
             assert_eq!(suggestion(Lang::En, &owner(None, laptop)), network_name());
         }
@@ -429,6 +463,14 @@ mod tests {
             ("سامي حداد", "سامي"),
             ("श्री राम शर्मा", "राम"),
             ("Иван Петров", "Иван"),
+            ("Иван Сергеевич Петров", "Иван"),
+            ("Петров, Иван Сергеевич", "Иван"),
+            ("Dr. med. Anna Weber", "Anna"),
+            ("Mag. Karin Huber", "Karin"),
+            ("Lic. Ana Torres", "Ana"),
+            ("Señora Ana García", "Ana"),
+            ("MARTIN, Jean", "Jean"),
+            ("SAM MILLER", "SAM"),
         ] {
             assert_eq!(first_name(account, false).as_deref(), Some(name));
         }
@@ -450,11 +492,13 @@ mod tests {
             来宾 | 사용자 | 관리자";
         // More than one person, or none.
         let others = "The Miller Family | The Boss | Familie Weber | Familia García | Acme Corp | \
-            Weber GmbH | Sam & Kim | My Laptop | Sam+Kim";
+            Weber GmbH | Sam & Kim | My Laptop | Sam+Kim | Praxis Dr. Weber | Kanzlei Huber | \
+            Student | LocalAdmin | Señora García";
         // Its first word is no name.
         let compound = "عبد الله حداد";
         // Family name and first name can't be told apart.
-        let family_first = "王小明 | 김민수 | 山田 太郎 | やまだ たろう";
+        let family_first = "王小明 | 김민수 | 山田 太郎 | やまだ たろう | Петров Иван Сергеевич | \
+            Петрова Анна Сергеевна | Петрова Анна Ильинична | MARTIN Jean | Dr. MARTIN Jean Luc";
         for nobodies in [accounts, others, compound, family_first] {
             for nobody in nobodies.split(" | ") {
                 assert_eq!(first_name(nobody, false), None, "{nobody:?}");
