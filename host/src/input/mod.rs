@@ -147,6 +147,9 @@ pub enum PenPhase {
     Move,
     Up,
     Cancel,
+    /// Ends the contact so that it leaves nothing behind: Windows takes
+    /// `Cancel` for a lift.
+    Forget,
     Hover,
     Leave,
 }
@@ -719,7 +722,7 @@ impl HeldInputs {
                         }
                         !late
                     }
-                    PenPhase::Up | PenPhase::Cancel | PenPhase::Leave => {
+                    PenPhase::Up | PenPhase::Cancel | PenPhase::Forget | PenPhase::Leave => {
                         let stroke_dropped = std::mem::take(&mut dropped.pen);
                         match self.pen {
                             Some(held) if late => {
@@ -743,7 +746,7 @@ impl HeldInputs {
                 Injection::Pen(sample) => {
                     self.pen = if matches!(
                         sample.phase,
-                        PenPhase::Up | PenPhase::Leave | PenPhase::Cancel
+                        PenPhase::Up | PenPhase::Leave | PenPhase::Cancel | PenPhase::Forget
                     ) {
                         None
                     } else {
@@ -911,9 +914,11 @@ impl InputRelay {
 
     /// Release keys/buttons when a session ends, expires, or is superseded.
     pub fn reset(&mut self) {
-        if let Some(output) = self.output {
-            for event in self.pen_taps.let_go() {
-                self.land(&event, output, false);
+        if !self.forget_tap() {
+            if let Some(output) = self.output {
+                for event in self.pen_taps.let_go() {
+                    self.land(&event, output, false);
+                }
             }
         }
         let releases = self.held.release();
@@ -1068,6 +1073,9 @@ impl InputRelay {
         if event.kind != KIND_PENCIL {
             return self.land(event, output, late);
         }
+        if event.phase == PHASE_CANCELLED && event.buttons & 1 != 0 && self.forget_tap() {
+            return;
+        }
         let moves = if self.clean_taps && !late {
             self.pen_taps
                 .take(*event, output, std::time::Instant::now())
@@ -1079,6 +1087,26 @@ impl InputRelay {
         for moved in moves {
             self.land(&moved, output, late && moved.event_id == event.event_id);
         }
+    }
+
+    /// The Pencil's contact ends without a lift. If the tip is still where it
+    /// came down, and nobody draws, it leaves nothing behind: no click, and no
+    /// menu for a tip that rested. Otherwise false, and it ends where it is.
+    fn forget_tap(&mut self) -> bool {
+        if !self.clean_taps || !self.pen_taps.forget() {
+            return false;
+        }
+        if let Some(mut sample) = self
+            .held
+            .pen
+            .filter(|pen| matches!(pen.phase, PenPhase::Down | PenPhase::Move))
+        {
+            (sample.phase, sample.pressure) = (PenPhase::Forget, 0);
+            let injections = [Injection::Pen(sample)];
+            self.held.record(&injections);
+            self.inject(&injections);
+        }
+        true
     }
 
     /// Map and inject one event.
@@ -2213,7 +2241,10 @@ mod tests {
                 })
                 .collect()
         };
-        begin().reset();
+        // Somebody draws by then: nothing is left out.
+        let mut relay = begin();
+        relay.clean_taps = false;
+        relay.reset();
         assert_eq!(phases(), [PenPhase::Move, PenPhase::Cancel]);
         let mut relay = begin();
         std::thread::sleep(std::time::Duration::from_millis(155));
@@ -2323,6 +2354,76 @@ mod tests {
         }
     }
 
+    /// What lands of a contact that ends without a lift, after `rests` with a
+    /// tip that ends up `away` from where it came down, and then a tap.
+    #[cfg(not(windows))]
+    fn unlifted(clean_taps: bool, rests: u64, away: u16, end: Option<u8>) -> Vec<(PenPhase, i32)> {
+        recorder::take();
+        let output = rect(0, 0, 2420, 1668);
+        let mut relay = InputRelay::default();
+        relay.clean_taps = clean_taps;
+        let mut number = 0;
+        let mut send = |relay: &mut InputRelay, phase, x, at_ms: u64| {
+            number += 1;
+            let mut e = event(KIND_PENCIL, phase, x, 100);
+            (e.input_ver, e.event_id, e.client_time_us) = (2, number, at_ms * 1000);
+            relay.relay(1, &e, output);
+        };
+        send(&mut relay, PHASE_BEGAN, 30_000, 1000);
+        send(&mut relay, PHASE_MOVED, 30_000 + away, 1010);
+        if rests > 0 {
+            send(&mut relay, PHASE_MOVED, 30_000 + away, 1010 + rests);
+        }
+        match end {
+            Some(phase) => send(&mut relay, phase, 30_000 + away, 1020 + rests),
+            // The connection is gone.
+            None => relay.reset(),
+        }
+        // Nothing of it comes later.
+        std::thread::sleep(std::time::Duration::from_millis(155));
+        relay.keep_pen_alive(Some(output));
+        send(&mut relay, PHASE_BEGAN, 40_000, 9000);
+        send(&mut relay, PHASE_ENDED, 40_000, 9050);
+        let landed = recorder::take().into_iter();
+        landed
+            .map(|landed| match landed {
+                Injection::Pen(pen) => (pen.phase, pen.x),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect()
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_tip_that_ends_where_it_came_down_without_a_lift_leaves_nothing() {
+        use PenPhase::{Cancel, Down, Forget, Move, Up};
+        let next = [(Down, 1476), (Up, 1476)];
+        let landed = |clean, rests, away, end, first: &[(PenPhase, i32)]| {
+            let what = format!("clean {clean}, rests {rests} ms, {away} away, ends {end:?}");
+            let expected = [first, &next].concat();
+            assert_eq!(unlifted(clean, rests, away, end), expected, "{what}");
+        };
+        for end in [None, Some(PHASE_CANCELLED)] {
+            // A tap. Its move still waited, and goes with it.
+            landed(true, 0, 60, end, &[(Down, 1107), (Forget, 1107)]);
+            // A tip that rested, which would open a menu.
+            let rested = [(Down, 1107), (Move, 1109), (Move, 1109), (Forget, 1109)];
+            landed(true, 2000, 60, end, &rested);
+            // It has left: a stroke, which ends where it is.
+            let stroke = [(Down, 1107), (Move, 1144), (Cancel, 1144)];
+            landed(true, 0, 1000, end, &stroke);
+            // Somebody draws.
+            let dot = [(Down, 1107), (Move, 1109), (Cancel, 1109)];
+            landed(false, 0, 60, end, &dot);
+        }
+        // The lift was lost, but it was one.
+        let lost = [(Down, 1107), (Move, 1109), (Cancel, 1109)];
+        // The second one is refreshed while it rests, and its lift is lost too.
+        let second = [(Down, 1109), (Move, 1109), (Cancel, 1109)];
+        let lost = [lost, second].concat();
+        landed(true, 0, 60, Some(PHASE_BEGAN), &lost);
+    }
+
     #[cfg(not(windows))]
     #[test]
     fn mapping_is_logged_per_session_and_on_geometry_change() {
@@ -2390,6 +2491,11 @@ mod tests {
 
         fn recreate(&mut self) {
             self.recreated += 1;
+        }
+
+        fn replace(&mut self) -> bool {
+            self.recreated += 1;
+            true
         }
 
         fn give_up(&mut self) {

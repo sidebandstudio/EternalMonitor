@@ -372,7 +372,7 @@ impl MacInput {
                 }
             }
             InputIntent::Pen(pen) => match pen.phase {
-                PenPhase::Up | PenPhase::Cancel | PenPhase::Leave => {
+                PenPhase::Up | PenPhase::Cancel | PenPhase::Forget | PenPhase::Leave => {
                     self.pen.skip_stroke = false;
                     self.end_pen(out);
                 }
@@ -686,7 +686,7 @@ impl MacInput {
                     self.end_pen(out);
                 }
             }
-            PenPhase::Cancel | PenPhase::Leave => self.end_pen(out),
+            PenPhase::Cancel | PenPhase::Forget | PenPhase::Leave => self.end_pen(out),
         }
     }
 

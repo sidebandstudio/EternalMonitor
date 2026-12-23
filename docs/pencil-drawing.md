@@ -102,6 +102,14 @@ than that size loses its shape, which is why the rule is off in Drawing mode, on
 a graphics tablet, and with an iPad app that doesn't say whether Drawing mode is
 on.
 
+A tip that never left that place and ends without a lift, because iPadOS took
+the touch away or the connection is gone, leaves nothing behind. Windows ignores
+that a contact is marked as cancelled. It takes the end for a lift, which clicks
+or, after a tip that rested, opens a menu. So the host creates a new pen device
+and destroys the old one, whose contact goes with it. If Windows gives no new
+device, the contact ends as it does everywhere else: marked as cancelled, where
+Windows last had it.
+
 A second tap is not moved onto the first: that would move the dots and short
 lines of handwriting too. Windows itself takes it as a double-tap up to 6 pixels
 away. On the reference PC that was the same at 100, 150 and 200 %, and it is
