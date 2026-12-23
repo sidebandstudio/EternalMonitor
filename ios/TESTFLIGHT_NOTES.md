@@ -14,6 +14,13 @@ parts.
 - Click the icon near the clock for a small window with the most important
   switches.
 
+### Every computer has a name
+
+- Give your PC a name of its own, like "Main PC": click the pencil under its
+  picture. Your iPad shows it wherever it is about that PC.
+- The iPad also shows whether it is a Windows PC or a Mac, and offers another
+  computer when one doesn't answer.
+
 ### Controls on the iPad
 
 - Tap the small handle at the top of the picture. Change the mode, the
