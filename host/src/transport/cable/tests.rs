@@ -141,23 +141,20 @@ async fn a_pulled_cable_ends_every_stream() {
 async fn one_write_is_on_its_way_at_a_time() {
     let two = StandIn::new(Manners::default());
     two.write(Vec::new()).unwrap();
-    two.write(Vec::new()).unwrap();
-    assert!(two.deaf(), "the stand-in notices");
+    assert!(two.write(Vec::new()).is_err(), "the stand-in notices");
 
-    let ipad = Arc::new(StandIn::new(Manners::default()));
-    let mux = Mux::start(ipad.clone(), PATIENCE).unwrap();
+    let mux = mux(Manners::default());
     let mut echo = mux.connect(ECHO).await.unwrap();
-    // With what is in front of the data, the first fills its USB packets.
+    // With what is in front of the data, the first fills its USB packet.
     for len in [512 - 36, 1, 200_000] {
         let sent = vec![7; len];
-        let (mut reader, mut writer) = tokio::io::split(&mut echo);
         let mut got = vec![0; len];
+        let (mut reader, mut writer) = tokio::io::split(&mut echo);
         let both = async { tokio::try_join!(writer.write_all(&sent), reader.read_exact(&mut got)) };
-        let done = tokio::time::timeout(PATIENCE, both).await;
-        assert!(!ipad.deaf(), "two writes at once, at {len} bytes");
-        done.unwrap().unwrap();
+        both.await.unwrap();
         assert!(got == sent);
     }
+    assert_eq!(mux.dead(), None);
 }
 
 /// A stalled app must show at once, as over the other tunnels: the link

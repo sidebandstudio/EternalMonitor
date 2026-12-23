@@ -696,7 +696,7 @@ which few people knew. Now the PC reaches the iPad by itself
   doesn't answer: opening, reading and writing have threads of their own.
 - **One write at a time.** The driver takes several at once, but then the iPad soon
   hears nothing more until its interface is opened again. The empty write that ends
-  a full packet counts too. The stand-in in the tests goes deaf the same way.
+  a full packet counts too. The stand-in in the tests refuses a second one.
 - **Apple Devices from the Microsoft Store** goes through the interface of winget,
   after a click on Install beside the Store's terms. Windows reads the description
   of that interface from `Microsoft.Management.Deployment.winmd` next to the app
