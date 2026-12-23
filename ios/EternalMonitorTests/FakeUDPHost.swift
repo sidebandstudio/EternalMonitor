@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Network
 @testable import EternalMonitor
 
 /// A fake PC on a loopback UDP socket: accepts the HELLO2, then collects
@@ -28,7 +29,20 @@ final class FakeUDPHost: @unchecked Sendable {
     /// A HELLO2 came before the identify request was answered.
     private(set) var helloBeforeIdentify = false
 
+    /// The first network connection of a process can take over 6 s in an
+    /// older iOS simulator on a slow computer, every later one far less than
+    /// 1 s. So it is opened before the time of a test runs.
+    private static let firstConnection: Void = {
+        let ready = DispatchSemaphore(value: 0)
+        let connection = NWConnection(host: "127.0.0.1", port: 9, using: .udp)
+        connection.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
+        connection.start(queue: DispatchQueue(label: "first connection"))
+        _ = ready.wait(timeout: .now() + 60)
+        connection.cancel()
+    }()
+
     init() {
+        _ = Self.firstConnection
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)

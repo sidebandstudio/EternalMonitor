@@ -122,11 +122,11 @@ fn the_app_never_answers_for_this_macs_name() {
     let _ = std::fs::remove_dir_all(&dir);
 
     // A rename reaches whoever looks at the service, which stays.
-    let service = eternal_host::bonjour::Announcement::start(port, "Studio").unwrap();
+    let service = eternal_host::bonjour::Announcement::start(port, "Studio", "2").unwrap();
     line_with(&listed, &[" Add ", &instance]);
     let (_resolver, resolved) = dns_sd(&["-L", &instance, "_eternaldisplay._udp", "local"]);
     line_with(&resolved, &["platform=macos", "name=Studio"]);
-    service.rename("Attic");
+    service.rename("Attic", "2");
     line_with(&resolved, &["platform=macos", "name=Attic"]);
     let gone = |line: String| line.contains(" Rmv ");
     assert!(!listed.try_iter().any(gone), "the service was gone");

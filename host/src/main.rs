@@ -212,6 +212,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     shared
         .computer
         .suggest(eternal_host::i18n::resolve(persisted.language.as_deref()));
+    if persisted.transport_v3 {
+        if let Some(dir) = eternal_host::settings::app_data_dir() {
+            shared.pairing.lock().ipads = eternal_host::ipads::Ipads::open(
+                dir.join(eternal_host::ipads::RECORD),
+                eternal_host::settings::fresh_install(),
+                eternal_host::ipads::now_s(),
+            );
+        }
+        eternal_host::transport::v3::enable(&shared);
+        if !std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1") {
+            shared.pairing.lock().has_window();
+        }
+    }
     // Each Troubleshooting knob: an environment variable (developers, CI)
     // wins, then the saved setting, then Automatic.
     let overrides = eternal_host::troubleshooting::Overrides::from_process(&persisted)
@@ -520,6 +533,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let log_e2e = std::env::var("ETERNAL_E2E_LOG").is_ok_and(|v| v == "1");
         let mut last_sample = std::time::Instant::now();
+        let mut last_link = None;
         while !SHUTDOWN_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(250));
             eternal_host::capture::second_screen::retry_saving(&gui_control.shared);
@@ -537,6 +551,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     retransmits = sample.transport_retransmits,
                     "E2E_HOST_STATS"
                 );
+                // The QR code the window would show, on stdout alone: it
+                // pairs an iPad, so no log keeps it.
+                let link = eternal_host::transport::v3::qr_link(
+                    &gui_control.shared,
+                    &sample.listen_addr,
+                    None,
+                );
+                if link != last_link {
+                    if let Some(link) = &link {
+                        println!("E2E_QR {}", link.as_str());
+                    }
+                    last_link = link;
+                }
             }
         }
         info!("Termination signal received — shutting down cleanly");

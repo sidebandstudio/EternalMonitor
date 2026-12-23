@@ -80,6 +80,9 @@ final class MediaDatagrams {
     var onDatagramReceived: ((Int) -> Void)?
     var onDatagramIgnored: ((String) -> Void)?
     var onAudioPacket: ((AudioHeader, Data) -> Void)?
+    /// Takes every datagram first, for a sealed connection. What it opens
+    /// goes on to `deliver`.
+    var privateConnection: PrivateConnection?
     private let acceptedSessionId = OSAllocatedUnfairLock<UInt32>(initialState: 0)
     private let unknownDatagramCount = OSAllocatedUnfairLock<Int>(initialState: 0)
     /// Media for another session was reported for this one. A PC streaming
@@ -99,6 +102,10 @@ final class MediaDatagrams {
     }
 
     func handle(_ data: Data) {
+        if let privateConnection { privateConnection.receive(data) } else { deliver(data) }
+    }
+
+    func deliver(_ data: Data) {
         switch Wire.classify(data) {
         case .media:
             onDatagramReceived?(data.count)

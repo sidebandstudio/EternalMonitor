@@ -49,22 +49,23 @@ if [ "$MODE" = --real ]; then
 
 else
     skip=0
-    scenarios=(h264-udp hevc-udp h264-udp-loss3 h264-udp-burst h264-udp-burst-bsd h264-usb usb-takeover h264-udp-audio h264-usb-audio pairing keyboard reconnect background-resume stream-ui)
+    scenarios=(h264-udp hevc-udp h264-udp-loss3 h264-udp-burst h264-udp-burst-bsd h264-usb usb-takeover h264-udp-audio h264-usb-audio private-udp-loss3 private-usb private-usb-takeover pairing private-pairing keyboard reconnect background-resume stream-ui)
     if [ "$MODE" = --ci ]; then
         # The full local gate also compares both socket paths and USB audio.
-        scenarios=(h264-udp hevc-udp h264-udp-loss3 h264-udp-burst usb-takeover h264-udp-audio pairing keyboard reconnect background-resume stream-ui)
+        scenarios=(h264-udp hevc-udp h264-udp-loss3 h264-udp-burst usb-takeover h264-udp-audio private-udp-loss3 private-usb-takeover pairing private-pairing keyboard reconnect background-resume stream-ui)
     fi
     for scenario in "${scenarios[@]}"; do
-        runner=""
+        runner=""; private=0
         case "$scenario" in
             pairing|keyboard) runner="e2e_$scenario.sh" ;;
+            private-pairing) runner=e2e_pairing.sh; private=1 ;;
             reconnect|background-resume) runner=e2e_lifecycle.sh ;;
             stream-ui) runner=e2e_stream_ui.sh ;;
         esac
         if [ -n "$runner" ]; then
             rows+=("$OUT/$scenario/result.json")
             echo "==> $scenario"
-            if ! EM_SCENARIO="$scenario" EM_OUTPUT_DIR="$OUT/$scenario" \
+            if ! EM_SCENARIO="$scenario" EM_OUTPUT_DIR="$OUT/$scenario" EM_PRIVATE="$private" \
                 "$ROOT/scripts/$runner" > "$OUT/$scenario-run.log" 2>&1; then failed=1; fi
             tail -5 "$OUT/$scenario-run.log"
             continue
@@ -79,6 +80,9 @@ else
             usb-takeover) transport=takeover ;;
             h264-udp-audio) audio=1 ;;
             h264-usb-audio) transport=usb; audio=1 ;;
+            private-udp-loss3) private=1; drop=0.03; reorder=0.01; duration=20; repairs=1 ;;
+            private-usb) private=1; transport=usb; audio=1 ;;
+            private-usb-takeover) private=1; transport=takeover ;;
         esac
         [ "$scenario" != h264-udp-burst-bsd ] || backend=bsd
         rows+=("$OUT/$scenario/result.json")
@@ -86,7 +90,7 @@ else
         if ! EM_CODEC="$codec" EM_SCENARIO="$scenario" EM_SKIP_BUILD="$skip" \
              EM_OUTPUT_DIR="$OUT/$scenario" EM_SIZE="$size" EM_BITRATE_MBPS="$bitrate" \
              EM_UDP_BACKEND="$backend" EM_DURATION="$duration" EM_REQUIRE_REPAIRS="$repairs" \
-             EM_TRANSPORT="$transport" EM_AUDIO="$audio" \
+             EM_TRANSPORT="$transport" EM_AUDIO="$audio" EM_PRIVATE="$private" \
              ETERNAL_ABR="$abr" ETERNAL_DROP="$drop" ETERNAL_REORDER="$reorder" ETERNAL_FORCE_IDR_PERIOD="$idr" \
              "$ROOT/scripts/e2e_ios.sh" > "$OUT/$scenario-run.log" 2>&1; then
             failed=1

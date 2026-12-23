@@ -179,6 +179,10 @@ pub struct SettingsFile {
     /// when the installer's choice applies (see `i18n::resolve`).
     #[serde(default)]
     pub language: Option<String>,
+    /// The v3 transport, for testing it. Off by default, and not written
+    /// while off, so the file stays as it was.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub transport_v3: bool,
     /// What the user calls this computer on their iPads, or none for the
     /// suggestion (see `computer_name`).
     #[serde(default)]
@@ -431,6 +435,7 @@ impl Default for SettingsFile {
             gpu_switch: None,
             fix_resume: None,
             language: None,
+            transport_v3: false,
             computer_name: None,
         }
     }
@@ -561,14 +566,7 @@ impl SettingsFile {
                 // Atomic tmp+rename: a crash mid-write must never leave a
                 // truncated settings.json (load() would silently reset every
                 // preference to defaults).
-                #[cfg(target_os = "macos")]
-                let result = replace_file(path, &text);
-                #[cfg(not(target_os = "macos"))]
-                let result = {
-                    let tmp = path.with_extension("json.tmp");
-                    fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, path))
-                };
-                if let Err(error) = result {
+                if let Err(error) = replace_file(path, &text) {
                     warn!(
                         path = %path.display(),
                         error = %error,
@@ -592,7 +590,6 @@ impl SettingsFile {
 /// and is renamed over `path`; then, on macOS and Linux, the directory is
 /// synced so the rename survives a power loss. A failed write removes its
 /// temporary file and leaves `path` as it was.
-#[cfg(any(target_os = "macos", test))]
 pub(crate) fn replace_file(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
     use std::io::Write;
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -704,6 +701,30 @@ mod tests {
         let old: SettingsFile = serde_json::from_str(old).unwrap();
         assert_eq!(old.capture_display, None);
         assert!(!old.ask_start_on_boot && !old.tour_due && !old.new_ipads_normal_text);
+    }
+
+    #[test]
+    fn the_v3_setting_is_off_by_default_and_unwritten_while_off() {
+        let default = SettingsFile::default();
+        assert!(!default.transport_v3);
+        let json = serde_json::to_string(&default).unwrap();
+        assert!(
+            !json.contains("transport_v3"),
+            "today's file, byte for byte"
+        );
+        let on = SettingsFile {
+            transport_v3: true,
+            ..Default::default()
+        };
+        let parsed: SettingsFile =
+            serde_json::from_str(&serde_json::to_string(&on).unwrap()).unwrap();
+        assert!(parsed.transport_v3);
+        let old = r#"{"bitrate_mbps":15,"target_fps":60,"start_on_boot":false}"#;
+        assert!(
+            !serde_json::from_str::<SettingsFile>(old)
+                .unwrap()
+                .transport_v3
+        );
     }
 
     #[test]

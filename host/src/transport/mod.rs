@@ -20,6 +20,7 @@ pub mod standby;
 mod tablet;
 pub mod usb;
 pub mod usbmuxd;
+pub mod v3;
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
@@ -323,6 +324,10 @@ impl ConfigSource for SharedConfigSource<'_> {
 
     fn stream_epoch(&self) -> u32 {
         self.stream_epoch
+    }
+
+    fn locked(&self) -> bool {
+        crate::power::locked()
     }
 
     fn tablet_mode(&self) -> bool {
@@ -647,6 +652,8 @@ pub async fn start_sender(
         abr,
         pointer: Default::default(),
     };
+    // Wakes the loop when the credential store finished a job (v3 only).
+    let mut v3_jobs = shared.v3.lock().as_ref().and_then(|v3| v3.notify());
     let mut audio_sender = audio::AudioSender::default();
     let pacing_clock = PacingClock::new()?;
 
@@ -725,16 +732,23 @@ pub async fn start_sender(
             _ = heartbeat.tick() => {
                 state.pointer.refresh(now());
                 beat.mark(Phase::Tick);
-                let actions = shared.session.lock().tick(&config, true, now());
+                let actions = v3::tick(&shared, &config, true, now());
                 act(actions, &mut state, &links, &shared, &config, &supervisor).await;
                 send_screen_state(&links, &shared).await;
                 send_computer(&links, &shared).await;
+            }
+            // The credential store finished a job (v3 only).
+            _ = async { match &v3_jobs { Some(jobs) => jobs.notified().await, None => std::future::pending().await } } => {
+                beat.mark(Phase::Tick);
+                if let Some(actions) = v3::on_jobs_done(&shared, &config, now()) {
+                    act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+                }
             }
             // The PC is going down and left a goodbye: send it now, not at
             // the next liveness tick, while Windows still waits.
             _ = shared.power.woken() => {
                 beat.mark(Phase::Tick);
-                let actions = shared.session.lock().tick(&config, false, now());
+                let actions = v3::tick(&shared, &config, false, now());
                 act(actions, &mut state, &links, &shared, &config, &supervisor).await;
             }
             // A press has to be quick, and its answer as well.
@@ -763,6 +777,8 @@ pub async fn start_sender(
                 links.congestion.lock().settle(now());
                 call_ipads(&links, &shared).await;
                 follow_camera(&shared);
+                // Another store may have taken its place ([`v3::start_over`]).
+                v3_jobs = shared.v3.lock().as_ref().and_then(|v3| v3.notify());
                 ask_device(&links, &shared).await;
                 if shared.tablet_mode {
                     state.update_tablet_mapping(&shared);
@@ -773,7 +789,7 @@ pub async fn start_sender(
                     info!("Transport loop stopping on running=false");
                     break;
                 }
-                let actions = shared.session.lock().tick(&config, false, now());
+                let actions = v3::tick(&shared, &config, false, now());
                 act(actions, &mut state, &links, &shared, &config, &supervisor).await;
             }
 
@@ -790,12 +806,21 @@ pub async fn start_sender(
                             probe::taken(addr);
                         }
                         let datagram = datagram.as_slice();
-                        match classify(datagram) {
+                        let classified = classify(datagram);
+                        // A browser's link is encrypted by the browser viewer.
+                        if !matches!(src.link, LinkId::Browser { .. }) && !matches!(classified, Classified::LegacyHello) {
+                            if let Some(actions) = v3::on_datagram(&shared, src, datagram, &config, now()) {
+                                act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+                                continue;
+                            }
+                        }
+                        match classified {
                             Classified::Control(_) => {
                                 match eternal_wire::v2::control::parse_control(datagram) {
                                     Ok((_, ControlMessage::Call(wish))) => heard_call(&links, &shared, src, wish).await,
                                     Ok((header, message)) => {
-                                        let actions = shared.session.lock().handle_datagram(
+                                        let actions = v3::handle_v2(
+                                            &shared,
                                             src,
                                             &header,
                                             message,
@@ -888,11 +913,13 @@ pub async fn start_sender(
                     shared.max_dgram.load(Ordering::SeqCst),
                     |asked| shared.max_dgram.load(Ordering::SeqCst).min(u32::from(asked)),
                 );
-                let payload_size = media_payload_size(max_dgram as usize).unwrap_or(MAX_MEDIA_PAYLOAD);
+                let extra = v3::media_extra(session_id);
+                let payload_size =
+                    media_payload_size(max_dgram as usize).unwrap_or(MAX_MEDIA_PAYLOAD) - extra;
                 let frag_count_usize = payload.len().div_ceil(payload_size).max(1);
                 // Held back until the client answers; the frames after it
                 // wait for the keyframe its answer asks for.
-                let wire_bytes = payload.len() + frag_count_usize * MEDIA_HEADER_SIZE;
+                let wire_bytes = payload.len() + frag_count_usize * (MEDIA_HEADER_SIZE + extra);
                 if !shared.session.lock().may_send_media(session_id, wire_bytes, now()) {
                     awaiting_keyframe = true;
                     continue;
@@ -1096,7 +1123,7 @@ pub async fn start_sender(
     beat.mark(Phase::Actions);
     let talking = shared.session.lock().deck_session();
     shared.deck.due(talking);
-    let goodbye = shared.session.lock().take_goodbye();
+    let goodbye = v3::take_goodbye(&shared, now());
     if let Some(goodbye) = goodbye {
         say_goodbye(&links, goodbye).await;
         shared.power.said();
@@ -1323,13 +1350,25 @@ async fn repair_while_pacing(
             _ = &mut timer => break,
             received = links.udp.receive_into(&mut bytes) => {
                 let Ok((len, peer)) = received else { break; };
-                if let Ok((header, message @ ControlMessage::Nack(_))) = parse_control(&bytes[..len]) {
+                let nack = if v3::is_nack(shared, &bytes[..len]) {
+                    v3::on_datagram(shared, peer, &bytes[..len], config, now())
+                } else {
+                    match parse_control(&bytes[..len]) {
+                        Ok((header, message @ ControlMessage::Nack(_)))
+                            if header.session_id & eternal_wire::v3::SESSION_ID_FLAG == 0 =>
+                        {
+                            Some(shared.session.lock().handle_datagram(
+                                peer, &header, message, len, config, now(),
+                            ))
+                        }
+                        _ => None,
+                    }
+                };
+                if let Some(actions) = nack {
                     #[cfg(feature = "test-hooks")]
                     if let Some(addr) = peer.addr {
                         probe::taken(addr);
                     }
-                    let actions = shared.session.lock().handle_datagram(peer, &header,
-                        message, len, config, now());
                     act(actions, state, links, shared, config, supervisor).await;
                     continue;
                 }

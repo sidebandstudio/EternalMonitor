@@ -10,8 +10,8 @@ use crate::camera::{Camera, SendTo};
 /// its messages take to the device, or `None`.
 ///
 /// Only a private connection may, or the cable, and only with a device that
-/// was given the right to it. There is no private connection yet, and the
-/// messages have no form that could be sent without one. So none may.
+/// was given the right to it. The messages aren't connected to the private
+/// connection yet, and have no form that could be sent without it. So none may.
 pub fn way(_session_id: u32) -> Option<SendTo> {
     None
 }
