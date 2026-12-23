@@ -18,12 +18,13 @@ struct ConnectView: View {
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject private var updates = UpdateChecker.shared
     @ObservedObject private var oldPC = OldPCPrompt.shared
+    @ObservedObject private var computers = ComputerNames.shared
 
     /// The welcome screen was passed, or this is an upgrade.
     @AppStorage("didSeeOnboarding") private var didSeeOnboarding = false
     /// The user opened the screen for an address.
     @State private var typesAddress = false
-    /// The PCs shown when "My PC isn't here" was tapped. A new one brings
+    /// The PCs shown when "It isn't here" was tapped. A new one brings
     /// the list back.
     @State private var notMine: Set<String>?
     @State private var address = AddressEntry()
@@ -138,16 +139,16 @@ struct ConnectView: View {
         case .cable: cableScreen
         case .pairing:
             if let model = connectionManager.pairingPrompt {
-                PairingScreen(model: model, pc: connectionManager.attemptPCName,
+                PairingScreen(model: model, pc: connectionManager.attemptComputer,
                               submit: connectionManager.submitPairing, cancel: connectionManager.cancel)
             }
         case .returning:
-            ReturningScreen(pc: connectionManager.attemptPCName, status: connectingStatus, cancel: connectionManager.cancel)
+            ReturningScreen(pc: connectionManager.attemptComputer, status: connectingStatus, cancel: connectionManager.cancel)
         case .connecting:
-            ConnectingScreen(pc: connectionManager.attemptPCName, found: connectionManager.pcSeen,
+            ConnectingScreen(pc: connectionManager.attemptComputer, found: connectionManager.pcSeen,
                              answered: connectionManager.hostInfo != nil, note: slowNote, cancel: connectionManager.cancel)
         case .checking:
-            CheckingScreen(lost: connectionManager.lostPC ?? LostPC(), stop: connectionManager.cancel)
+            CheckingScreen(pc: connectionManager.attemptComputer, lost: connectionManager.lostPC ?? LostPC(), stop: connectionManager.cancel)
         case .trouble:
             if let trouble { troubleScreen(trouble) }
         }
@@ -158,12 +159,12 @@ struct ConnectView: View {
         let manager = connectionManager
         switch facts.obstacle {
         case .problem(let problem)?:
-            return Trouble(problem, help: manager.connectionHelp, pc: manager.attemptPCName,
+            return Trouble(problem, help: manager.connectionHelp, pc: manager.attemptComputer,
                            known: manager.attemptPCKnown || manager.lostPC != nil, comesBack: manager.comesBack(after: problem),
                            tryAgain: manager.needsTryAgain,
                            cable: manager.transportMode == "USB", again: manager.noPictureAgain)
         case .refusal?:
-            return manager.versionMismatch.map(Trouble.init) ?? manager.connectionError.map(Trouble.init(message:))
+            return manager.versionMismatch.map { Trouble($0, pc: manager.attemptComputer) } ?? manager.connectionError.map(Trouble.init(message:))
         case nil: return nil
         }
     }
@@ -188,9 +189,10 @@ struct ConnectView: View {
     /// them: Bonjour can miss it, as over a VPN.
     private var pcs: [HomePC] {
         let listed = scanner.hosts.map { host in
-            HomePC(id: host.id, name: host.pcName, host: host.address, port: host.port, service: host.name,
+            HomePC(id: host.id, name: host.pcName, computer: computers.computer(host.pcName), host: host.address, port: host.port, service: host.name,
                    finding: host.finding,
-                   outdated: updates.pcNeedsUpdate(PCVersions.version(address: host.address, name: host.name)))
+                   outdated: updates.pcNeedsUpdate(PCVersions.version(address: host.address, name: host.name)),
+                   lastUsed: recents.connections.first { !$0.isUSB && ($0.name == host.pcName || $0.host == host.address) }?.lastUsed)
         }
         guard let last = saved.first, !listed.contains(where: { $0.name == last.name }) else { return listed }
         return [last] + listed
@@ -199,7 +201,8 @@ struct ConnectView: View {
     /// PCs used before over Wi-Fi that the search doesn't list, latest first.
     private var saved: [HomePC] {
         RecentConnection.unlisted(recents.connections, discovered: scanner.hosts).filter { !$0.isUSB }.map {
-            HomePC(id: $0.id, name: $0.name ?? $0.host, host: $0.host, port: $0.port)
+            HomePC(id: $0.id, name: $0.name ?? $0.host, computer: computers.computer($0.name ?? $0.host), host: $0.host, port: $0.port,
+                   lastUsed: $0.lastUsed)
         }
     }
 
@@ -264,7 +267,15 @@ struct ConnectView: View {
     // MARK: - Trouble
 
     private func troubleScreen(_ trouble: Trouble) -> some View {
-        TroubleScreen(trouble: trouble, act: act, useCable: useCable, help: getHelp)
+        TroubleScreen(trouble: trouble, other: otherPC, connect: { pc in
+            goHome()
+            connect(to: pc)
+        }, act: act, useCable: useCable, help: getHelp)
+    }
+
+    /// A PC on this Wi-Fi that is ready, other than the one in trouble.
+    private var otherPC: HomePC? {
+        pcs.first { $0.service != nil && $0.host != nil && $0.name != connectionManager.attemptPCName }
     }
 
     private func getHelp() {

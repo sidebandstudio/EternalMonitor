@@ -22,21 +22,39 @@ struct DiscoveredHost: Identifiable, Equatable {
     var finding = false
     /// The `version` this service's own TXT record announced.
     var version: String?
+    /// The name its owner gave it, and what it is. Announced from 0.4 on;
+    /// older ones say only what they are.
+    var givenName: String?
+    var kind: Computer.Kind?
 
-    init(name: String, address: String?, port: UInt16, finding: Bool = false, version: String? = nil) {
+    init(name: String, address: String?, port: UInt16, finding: Bool = false, version: String? = nil,
+         givenName: String? = nil, kind: Computer.Kind? = nil) {
         self.name = name
         self.address = address
         self.port = port
         self.finding = finding
         self.version = version
+        self.givenName = givenName
+        self.kind = kind
+    }
+
+    /// Takes in the service's TXT record.
+    mutating func read(txt data: Data?) {
+        guard let data else { return }
+        let entries = NetService.dictionary(fromTXTRecord: data).compactMapValues { String(data: $0, encoding: .utf8) }
+        version = PCVersions.version(fromTXT: data)
+        givenName = entries["name"]
+        kind = Computer.Kind(platform: entries["platform"])
     }
 
     /// The service as far as it has resolved: its first usable IPv4 address, or a
     /// PC still being found when only IPv6 (or nothing usable) came back.
-    static func resolved(name: String, port: Int, addresses: [Data], version: String? = nil) -> DiscoveredHost {
+    static func resolved(name: String, port: Int, addresses: [Data], txt: Data? = nil) -> DiscoveredHost {
         let port = port > 0 ? UInt16(clamping: port) : 9876
         let ipv4 = addresses.lazy.compactMap { NetworkScanner.pcAddress(from: $0) }.first
-        return DiscoveredHost(name: name, address: ipv4, port: port, finding: ipv4 == nil, version: version)
+        var host = DiscoveredHost(name: name, address: ipv4, port: port, finding: ipv4 == nil)
+        host.read(txt: txt)
+        return host
     }
 }
 
@@ -68,6 +86,8 @@ final class NetworkScanner: NSObject, ObservableObject {
 
     private let browser = NetServiceBrowser()
     private var resolvingServices: [String: NetService] = [:]
+    /// Services that have their address, watched for a new name.
+    private var watchedServices: [String: NetService] = [:]
     /// Every service name this search heard of, until it leaves.
     @Published private(set) var serviceNames = Set<String>()
     /// Services whose IPv4 address is being looked up by host name, each
@@ -89,7 +109,10 @@ final class NetworkScanner: NSObject, ObservableObject {
     /// Keep searching until `stopScan`, for a watch rather than a lookup.
     var searchesUntilStopped = false
 
-    override init() {
+    private let computers: ComputerNames
+
+    init(computers: ComputerNames? = nil) {
+        self.computers = computers ?? .shared
         super.init()
         browser.delegate = self
     }
@@ -105,6 +128,7 @@ final class NetworkScanner: NSObject, ObservableObject {
         searchProblem = nil
         hosts = []
         resolvingServices.removeAll()
+        stopWatching()
         serviceNames.removeAll()
         ipv4Lookups.removeAll()
         foundNone = false
@@ -155,6 +179,7 @@ final class NetworkScanner: NSObject, ObservableObject {
             service.delegate = nil
         }
         resolvingServices.removeAll()
+        stopWatching()
         scanTask?.cancel()
         scanTask = nil
         isScanning = false
@@ -190,6 +215,7 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
         Task { @MainActor in
             let key = Self.serviceKey(service)
             serviceNames.insert(service.name)
+            stopWatching(key)
             guard resolvingServices[key] == nil else { return }
 
             service.delegate = self
@@ -210,6 +236,7 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
                 resolving.delegate = nil
                 resolving.stop()
             }
+            stopWatching(key)
             ipv4Lookups.removeValue(forKey: service.name)
             serviceNames.remove(service.name)
             hosts.removeAll { $0.name == service.name }
@@ -234,25 +261,60 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
         Task { @MainActor in
             let key = Self.serviceKey(sender)
             guard isCurrent(sender), sender.addresses?.isEmpty == false else { return }
-            let version = PCVersions.version(fromTXT: sender.txtRecordData())
             let host = DiscoveredHost.resolved(name: sender.name, port: sender.port, addresses: sender.addresses ?? [],
-                                               version: version)
+                                               txt: sender.txtRecordData())
             // discovery diagnostic — surface every resolved host so we
             // can tell whether mDNS is finding the right machine.
             print("[mDNS] Found: \(host.name) at \(host.address ?? "no IPv4 yet"):\(host.port)")
-            if let version {
+            if let version = host.version {
                 PCVersions.record(version, name: host.name, address: host.address)
             }
             merge(host)
             if host.address != nil {
                 resolvingServices.removeValue(forKey: key)
                 sender.stop()
+                if searchesUntilStopped { watch(sender, key) }
             } else if let hostName = sender.hostName {
                 // No usable IPv4 yet. Keep the resolve running for more answers,
                 // and ask for the name's IPv4 address directly as well.
                 lookUpIPv4(hostName: hostName, service: host)
             }
         }
+    }
+
+    /// Bonjour tells when the service's TXT record changes: the computer has
+    /// a new name.
+    private func watch(_ service: NetService, _ key: String) {
+        watchedServices[key] = service
+        service.delegate = self
+        service.startMonitoring()
+    }
+
+    private func stopWatching(_ key: String) {
+        guard let service = watchedServices.removeValue(forKey: key) else { return }
+        service.delegate = nil
+        service.stopMonitoring()
+    }
+
+    private func stopWatching() { watchedServices.keys.forEach(stopWatching) }
+
+    nonisolated func netService(_ sender: NetService, didUpdateTXTRecord data: Data) {
+        Task { @MainActor in
+            guard watchedServices[Self.serviceKey(sender)] === sender,
+                  let index = hosts.firstIndex(where: { $0.name == sender.name }) else { return }
+            var host = hosts[index]
+            host.read(txt: data)
+            guard host != hosts[index] else { return }
+            hosts[index] = host
+            remember(host)
+        }
+    }
+
+    /// Keeps what the computer says about itself, for the times it isn't
+    /// there.
+    private func remember(_ host: DiscoveredHost) {
+        guard host.kind != nil || host.givenName != nil else { return }
+        computers.heard(host.pcName, name: host.givenName, kind: host.kind)
     }
 
     /// Adds or updates one PC. A PC still being found never replaces one
@@ -267,6 +329,7 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
             $0.name == host.name || (host.address != nil && $0.address == host.address && $0.port == host.port)
         }
         hosts.append(host)
+        remember(host)
         // Resolve the local subnet ONCE per sort — the old comparator called
         // getifaddrs() for every comparison, a syscall storm on the MainActor.
         let subnet = Self.primaryIPv4Subnet()
@@ -285,7 +348,8 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
                 guard self.ipv4Lookups[service.name] == lookup else { return }
                 self.ipv4Lookups.removeValue(forKey: service.name)
                 if let address {
-                    self.merge(DiscoveredHost(name: service.name, address: address, port: service.port, version: service.version))
+                    self.merge(DiscoveredHost(name: service.name, address: address, port: service.port, version: service.version,
+                                              givenName: service.givenName, kind: service.kind))
                 } else if !self.isScanning, let index = self.hosts.firstIndex(where: { $0.name == service.name && $0.address == nil }) {
                     self.hosts[index].finding = false
                 }

@@ -8,11 +8,15 @@ final class ConnectScreenTests: UITestCase {
     private let arguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-checkForUpdates", "<false/>",
                              "-feedbackLongSessions", "0"]
 
-    private func launch(_ mode: String = "", _ more: [String] = [], cable: Bool = false) -> XCUIApplication {
+    private func launch(_ mode: String = "", _ more: [String] = [], cable: Bool = false, given: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = (cable ? arguments.map { $0 == "NO" ? "YES" : $0 } : arguments) + more
         app.launchEnvironment["EM_UI_PREVIEW"] = mode
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
+        if let given {
+            app.launchEnvironment["EM_UI_GIVEN_NAME"] = given
+            app.launchEnvironment["EM_UI_PLATFORM"] = "macos"
+        }
         launchCleanly(app)
         return app
     }
@@ -59,7 +63,7 @@ final class ConnectScreenTests: UITestCase {
         }
     }
 
-    /// One PC is one large button; several are one each. "My PC isn't here"
+    /// One PC is one large button; several are one each. "It isn't here"
     /// opens the other ways, and Back returns.
     func testThePCsAreTheButtons() {
         var app = launch("found")
@@ -76,6 +80,42 @@ final class ConnectScreenTests: UITestCase {
         app = launch("two")
         XCTAssertTrue(app.buttons["connect.pc"].firstMatch.waitForExistence(timeout: 12))
         XCTAssertEqual(app.buttons.matching(identifier: "connect.pc").count, 2)
+    }
+
+    /// Every screen about a computer says which one, by the name its owner
+    /// gave it and by what it is.
+    func testEachScreenSaysWhichComputer() {
+        var app = launch("names")
+        let pcs = app.buttons.matching(identifier: "connect.pc")
+        XCTAssertTrue(pcs.firstMatch.waitForExistence(timeout: 12))
+        XCTAssertEqual(pcs.allElementsBoundByIndex.map(\.label).sorted(), ["Main PC. Windows PC", "Sam's MacBook Pro. Mac"])
+        capture("names", app)
+        app = launch("names-alike")
+        XCTAssertTrue(pcs.firstMatch.waitForExistence(timeout: 12))
+        XCTAssertEqual(pcs.allElementsBoundByIndex.map(\.label).sorted(),
+                       ["Sam's PC. Windows PC, new here", "Sam's PC. Windows PC, used today"])
+        capture("names-alike", app)
+        for (mode, title) in [("returning", nil), ("connecting", "Connecting to Main Mac"), ("checking", "Lost Main Mac. Checking why"),
+                              ("silent", "Main Mac isn't answering"), ("stopped-on-pc", "It was stopped on Main Mac"),
+                              ("pairing", "Type the code on Main Mac")] as [(String, String?)] {
+            app = launch(mode, given: "Main Mac")
+            XCTAssertTrue(app.staticTexts[title ?? "Main Mac"].waitForExistence(timeout: 12), mode)
+            XCTAssertTrue(app.staticTexts["Mac"].exists, mode)
+            capture("which-\(mode)", app)
+        }
+        app = launch("stopped-on-pc", given: "Main Mac")
+        let other = app.buttons["connect.other"]
+        XCTAssertTrue(other.waitForExistence(timeout: 12), "the other computer is there to use")
+        XCTAssertEqual(other.label, "Connect to Sam's MacBook Pro")
+    }
+
+    /// While a picture is held, the way to another computer is one tap away.
+    func testReconnectingLetsAnotherComputerBeUsed() {
+        let app = launch("reconnecting", given: "Main Mac")
+        XCTAssertTrue(app.staticTexts["Reconnecting to Main Mac"].waitForExistence(timeout: 12))
+        capture("which-reconnecting", app)
+        app.buttons["display.useAnother"].tap()
+        XCTAssertTrue(app.buttons["connect.pc"].waitForExistence(timeout: 8))
     }
 
     /// A PC used before is offered though the search doesn't list it.

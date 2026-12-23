@@ -77,6 +77,7 @@ struct StreamControls: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var model: StreamControlsModel
     @ObservedObject private var language = LanguageStore.shared
+    @ObservedObject private var computers = ComputerNames.shared
     @AppStorage(StreamControlsModel.foundKey) private var found = false
     @AppStorage("tablet.scale") private var scale = 1.0
     @AppStorage("tablet.horizontal") private var horizontal = 0.5
@@ -184,7 +185,7 @@ struct StreamControls: View {
             screen: connection.screen,
             pcDecides: connection.state == .connected && !connection.sessionChangesScreen,
             isTablet: connection.sessionTabletMode,
-            pc: connection.hostInfo?.hostName,
+            pc: connection.hostInfo.map { computers.computer($0.hostName) },
             link: connection.modeOnItsWay != nil ? .changing
                 : connection.state != .connected || connection.signalLost ? .lost
                 : connection.transportMode == "USB" ? .cable : .wifi(bars: connection.stats.bars),

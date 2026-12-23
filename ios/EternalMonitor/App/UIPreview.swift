@@ -8,11 +8,15 @@ import SwiftUI
 /// |pairing|pairing-wrong|returning|connecting|connecting-found|connecting-answered|connecting-slow|checking|silent|silent-old
 /// |went-to-sleep|other-network|cable-out|stopped-on-pc|stopped-on-pc-cable|looking-cable|found-cable|none-cable|help-back|feedback-back
 /// |error|error-visible|error-network|error-no-picture|error-no-picture-again|error-pairing-code|error-router|error-updating
-/// |error-wifi-off|not-streaming|mismatch|old-pc|help|feedback`; for the rest: `display|quality|restoring
+/// |error-wifi-off|not-streaming|mismatch|old-pc|help|feedback`; for the rest: `display|quality|restoring|reconnecting
 /// |locked|no-display|needs-windows-11|cable-notice|settings|settings-back`.
 /// `second|mirror|draw` show a PC in that mode which answers the panel;
 /// `display` is one that is too old for it. `EM_UI_PANEL=tiles|position|area`
 /// opens the panel at once.
+/// `names|names-alike|names-long|names-arabic` list computers with the names
+/// their owners gave them, and `names-older` one without such a name.
+/// `EM_UI_GIVEN_NAME` gives the PC of every other mode one, and
+/// `EM_UI_PLATFORM=macos` makes it a Mac; a second computer is there then.
 /// Use `EM_UI_PREVIEW=tablet` for an input-only session or `tablet-missing`
 /// while the mapped monitor is disconnected.
 /// Launch with `-feedbackLongSessions 3` to show the one-time feedback card.
@@ -21,7 +25,7 @@ import SwiftUI
 /// listens on a free port.
 enum UIPreview {
     static let mode = ProcessInfo.processInfo.environment["EM_UI_PREVIEW"] ?? ""
-    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" || mode == "second" || mode == "mirror" }
+    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" || mode == "second" || mode == "mirror" || mode == "reconnecting" }
     /// The PC does what the panel asks.
     static var answers: Bool { ["second", "mirror", "draw"].contains(mode) }
     static var panel: ControlPanel.Page? {
@@ -44,7 +48,18 @@ enum UIPreview {
         let all = ["STUDIO-PC", "LIVING-ROOM", "WORKSHOP"].enumerated().map {
             DiscoveredHost(name: "EternalMonitor (\($0.element))", address: "192.0.2.\($0.offset + 20)", port: 9876)
         }
+        func named(_ network: String, _ name: String?, _ kind: Computer.Kind, _ last: Int) -> DiscoveredHost {
+            DiscoveredHost(name: "EternalMonitor (\(network))", address: "192.0.2.\(last)", port: 9876, version: "0.4.0",
+                           givenName: name, kind: kind)
+        }
+        let mac = named("MacBook-Pro", "Sam's MacBook Pro", .mac, 40)
         switch mode {
+        case "names": return [named("DESKTOP-7Q2", "Main PC", .windows, 20), mac]
+        case "names-alike": return [named("DESKTOP-7Q2", "Sam's PC", .windows, 20), named("DESKTOP-K41", "Sam's PC", .windows, 21)]
+        case "names-long": return [named("DESKTOP-7Q2", "Samuel's old gaming PC in the study", .windows, 20), mac]
+        case "names-arabic": return [named("DESKTOP-7Q2", "كمبيوتر سامي", .windows, 20), mac]
+        case "names-older": return [named("DESKTOP-7Q2", nil, .windows, 20), mac]
+        case _ where givenName != nil && !["found", "two", "three", ""].contains(mode): return [mac]
         case "found", "found-cable": return Array(all.prefix(1))
         case "two": return Array(all.prefix(2))
         case "three": return all
@@ -52,6 +67,7 @@ enum UIPreview {
         default: return showsBackdrop ? nil : []
         }
     }
+    static let givenName = ProcessInfo.processInfo.environment["EM_UI_GIVEN_NAME"]
     static var findsNoPC: Bool { mode == "none" || mode == "none-cable" || mode == "old-pc" }
     /// `EM_FEEDBACK_PREPARE_MS` stretches the wait before the feedback sheet,
     /// as collecting diagnostics for Mail can on a real iPad.
@@ -70,7 +86,16 @@ enum UIPreview {
     }
 
     @MainActor static func apply(to manager: ConnectionManager) {
+        if !mode.isEmpty { ComputerNames.shared.forgetAll() }
+        if let givenName {
+            let platform = ProcessInfo.processInfo.environment["EM_UI_PLATFORM"] ?? "windows"
+            ComputerNames.shared.heard("STUDIO-PC", name: givenName, kind: Computer.Kind(platform: platform))
+        }
         switch mode {
+        case "names-alike":
+            RecentConnectionStore.shared.connections = [
+                RecentConnection(host: "192.0.2.20", port: 9876, lastUsed: .now, isUSB: false, name: "DESKTOP-7Q2", found: true)]
+        case "reconnecting": manager.preview(.connected, answered: true, signalLost: true)
         case "tablet", "tablet-missing":
             manager.previewTablet(display: mode == "tablet" ? StreamConfig(width: 2560, height: 1440) : .init())
         case "second": manager.previewScreen(.secondScreen)

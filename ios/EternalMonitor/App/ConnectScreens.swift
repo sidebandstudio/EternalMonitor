@@ -102,7 +102,10 @@ struct UseCableButton: View {
 /// A PC this iPad can connect to.
 struct HomePC: Identifiable, Equatable {
     let id: String
+    /// Its network name, which it is found and connected to by.
     let name: String
+    /// How it is shown.
+    let computer: Computer
     /// Its address, or nil while Bonjour is still getting it.
     var host: String?
     var port: UInt16
@@ -110,6 +113,31 @@ struct HomePC: Identifiable, Equatable {
     var service: String?
     var finding = false
     var outdated = false
+    /// When this iPad last had its picture, over Wi-Fi.
+    var lastUsed: Date?
+
+    /// The kind, and for one of two with the same name and kind, which of
+    /// them it is: used today or new here, or else the network name. nil
+    /// when the kind alone will do.
+    func kindToTell(from others: [HomePC], now: Date = .now) -> String? {
+        guard let kind = computer.kind else { return nil }
+        let twins = others.filter { $0.id != id && $0.computer == computer }
+        guard !twins.isEmpty else { return nil }
+        let use = use(now: now)
+        if twins.contains(where: { $0.use(now: now) == use }) { return "\(kind.inText), \(name)" }
+        return switch use {
+        case .today: L("\(kind.inText), used today")
+        case .before: L("\(kind.inText), used before")
+        case .never: L("\(kind.inText), new here")
+        }
+    }
+
+    private enum Use { case today, before, never }
+
+    private func use(now: Date) -> Use {
+        guard let lastUsed else { return .never }
+        return Calendar.current.isDate(lastUsed, inSameDayAs: now) ? .today : .before
+    }
 }
 
 /// The PCs: one as one large button, several side by side.
@@ -123,37 +151,57 @@ struct PCsScreen<Notices: View>: View {
     var cable: (() -> Void)?
 
     var body: some View {
+        GeometryReader { geometry in page(rows: geometry.size.width < 600) }
+    }
+
+    private func page(rows: Bool) -> some View {
         let listed = pcs.filter { $0.service != nil }.count
-        ConnectPage(glows: true) {
+        return ConnectPage(glows: true) {
             VStack(spacing: 12) { notices }
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: 560)
                 .padding(.bottom, 24)
             if pcs.count == 1, let pc = pcs.first {
-                ConnectTitle(text: pc.service == nil ? L("Welcome back") : L("Is this your PC?"))
-                PCCard(name: pc.name, note: note(pc), ready: pc.host != nil) { connect(pc) }
+                ConnectTitle(text: pc.lastUsed != nil ? L("Welcome back") : L("Is this your computer?"))
+                PCCard(computer: pc.computer, note: note(pc), ready: pc.host != nil) { connect(pc) }
                     .frame(maxWidth: 540)
                     .padding(.top, 30)
             } else {
-                ConnectTitle(text: L("Which PC?"))
+                ConnectTitle(text: L("Which computer?"))
                 if listed == pcs.count {
-                    ConnectText(text: L("These PCs on your Wi-Fi have EternalMonitor open."))
+                    ConnectText(text: L("These have EternalMonitor open on your Wi-Fi."))
                 }
-                // Two by two, or one under the other on a narrow window.
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 351), spacing: 18, alignment: .top)], spacing: 18) {
-                    ForEach(pcs) { pc in
-                        PCCard(name: pc.name, note: note(pc), pictureWidth: 200, prominent: false, ready: pc.host != nil) { connect(pc) }
+                let kinds = pcs.map { $0.kindToTell(from: pcs) }
+                Group {
+                    // One under the other on a narrow window, or side by side.
+                    if rows {
+                        VStack(spacing: 10) {
+                            ForEach(Array(zip(pcs, kinds)), id: \.0.id) { pc, kind in
+                                PCRow(computer: pc.computer, kind: kind, note: note(pc), ready: pc.host != nil) { connect(pc) }
+                            }
+                        }
+                    } else {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 260, maximum: 351), spacing: 18)], spacing: 18) {
+                            ForEach(Array(zip(pcs, kinds)), id: \.0.id) { pc, kind in
+                                PCCard(computer: pc.computer, kind: kind, note: note(pc), pictureWidth: 200, prominent: false,
+                                       ready: pc.host != nil) { connect(pc) }
+                                    .frame(maxHeight: .infinity)
+                            }
+                        }
                     }
                 }
                 .frame(maxWidth: pcs.count == 2 ? 720 : 1090)
                 .padding(.top, 30)
+                if kinds.contains(where: { $0 != nil }) {
+                    ConnectText(text: L("Two have the same name. You can change it on either computer."))
+                }
             }
             ConnectButtons {
                 if let cable { UseCableButton(kind: .secondary, action: cable) }
                 Button(action: scan) { Label(L("Scan the code"), systemImage: "qrcode.viewfinder") }
                     .buttonStyle(ConnectButtonStyle(kind: .quiet))
                     .accessibilityIdentifier("connect.qr")
-                Button(action: notHere) { Text(L("My PC isn't here")) }
+                Button(action: notHere) { Text(L("It isn't here")) }
                     .buttonStyle(ConnectButtonStyle(kind: .quiet))
                     .accessibilityIdentifier("connect.notHere")
             }
@@ -203,7 +251,8 @@ struct NoPCScreen<Notices: View>: View {
                 ForEach(saved) { pc in
                     divider
                     Button { connect(pc) } label: {
-                        tip("clock.arrow.circlepath", L("Connect to \(pc.name)"), L("You used this PC before"), opens: true)
+                        tip(pc.computer.kind?.symbol ?? "clock.arrow.circlepath", L("Connect to \(pc.computer.inText)"),
+                            pc.computer.kind.map { L("\($0.inText), used before") } ?? L("You used this PC before"), opens: true)
                     }
                     .buttonStyle(RowButtonStyle())
                     .accessibilityIdentifier("connect.saved")
@@ -427,21 +476,20 @@ struct CableScreen: View {
 
 /// The app opened again, or came back: the PC as it was left.
 struct ReturningScreen: View {
-    let pc: String?
+    let pc: Computer?
     let status: String
     let cancel: () -> Void
 
     var body: some View {
         ConnectPage(glows: true) {
             ConnectTitle(text: L("Welcome back"))
-            ConnectText(text: L("Your PC's screen, the way you left it."))
             VStack(spacing: 15) {
-                PCPicture().padding(.bottom, 4)
+                PCPicture(kind: pc?.kind).padding(.bottom, 4)
                 if let pc {
-                    Text(pc)
-                        .font(.app(22, .semibold, relativeTo: .title3))
-                        .foregroundStyle(Theme.text)
-                        .fixedSize(horizontal: false, vertical: true)
+                    VStack(spacing: 4) {
+                        ComputerNameText(name: pc.name)
+                        KindLine(kind: pc.kind)
+                    }
                 }
                 ConnectProgress(text: status).frame(minHeight: 54)
             }
@@ -455,7 +503,7 @@ struct ReturningScreen: View {
 
 /// How far the attempt got, one step a row.
 struct ConnectingScreen: View {
-    let pc: String?
+    let pc: Computer?
     let found: Bool
     let answered: Bool
     let note: String?
@@ -463,7 +511,8 @@ struct ConnectingScreen: View {
 
     var body: some View {
         ConnectPage {
-            ConnectTitle(text: answered ? L("Almost there") : pc.map { L("Connecting to \($0)") } ?? L("Connecting to your PC"))
+            ConnectTitle(text: answered ? L("Almost there") : name.map { L("Connecting to \($0)") } ?? L("Connecting to your PC"))
+            KindLine(kind: pc?.kind).padding(.top, 10)
             ConnectSteps(steps: steps).padding(.top, 24)
             if let note {
                 ConnectText(text: note)
@@ -481,27 +530,31 @@ struct ConnectingScreen: View {
         }
     }
 
+    private var name: String? { pc?.inText }
+
     private var steps: [ConnectSteps.Step] {
         let found = found || answered
         return [
-            .init(id: 0, text: found ? pc.map { L("Found \($0)") } ?? L("Found your PC")
-                : pc.map { L("Looking for \($0)") } ?? L("Looking for your PC"), state: found ? .done : .current),
-            .init(id: 1, text: answered ? pc.map { L("\($0) answered") } ?? L("Your PC answered")
-                : pc.map { L("Waiting for \($0) to answer") } ?? L("Waiting for your PC to answer"),
+            .init(id: 0, text: found ? name.map { L("Found \($0)") } ?? L("Found your PC")
+                : name.map { L("Looking for \($0)") } ?? L("Looking for your PC"), state: found ? .done : .current),
+            .init(id: 1, text: answered ? name.map { L("\($0) answered") } ?? L("Your PC answered")
+                : name.map { L("Waiting for \($0) to answer") } ?? L("Waiting for your PC to answer"),
                   state: answered ? .done : found ? .current : .waiting),
-            .init(id: 2, text: L("Windows is getting your screen ready"), state: answered ? .current : .waiting),
+            .init(id: 2, text: L("Getting your screen ready"), state: answered ? .current : .waiting),
         ]
     }
 }
 
 /// The picture stopped. What this iPad is checking, before it says anything.
 struct CheckingScreen: View {
+    let pc: Computer?
     let lost: LostPC
     let stop: () -> Void
 
     var body: some View {
         ConnectPage {
-            ConnectTitle(text: L("Lost your PC. Checking why"))
+            ConnectTitle(text: pc.map { L("Lost \($0.inText). Checking why") } ?? L("Lost your PC. Checking why"))
+            KindLine(kind: pc?.kind).padding(.top, 10)
             ConnectSteps(steps: [
                 .init(id: 0, text: network, state: lost.onNetwork == nil ? .current : lost.onNetwork == true ? .done : .failed),
                 .init(id: 1, text: lost.isAtHome ? L("Your PC is on the same Wi-Fi") : L("Waiting for your PC to answer"),
@@ -530,18 +583,26 @@ struct CheckingScreen: View {
 /// What happened, one thing to do, and two other ways on: the cable and help.
 struct TroubleScreen: View {
     let trouble: Trouble
+    /// Another PC that could be used now.
+    let other: HomePC?
+    let connect: (HomePC) -> Void
     let act: (Trouble.Action) -> Void
     let useCable: () -> Void
     let help: () -> Void
 
     var body: some View {
         ConnectPage {
-            Image(systemName: trouble.symbol)
-                .font(.system(size: 48, weight: .light))
-                .foregroundStyle(Theme.warning)
-                .frame(height: 52)
-                .accessibilityHidden(true)
-            ConnectTitle(text: trouble.title.text).padding(.top, 14)
+            if let pc = trouble.pc {
+                PCPicture(kind: pc.kind, width: 170).overlay(alignment: .topTrailing) { badge }
+            } else {
+                Image(systemName: trouble.symbol)
+                    .font(.system(size: 48, weight: .light))
+                    .foregroundStyle(Theme.warning)
+                    .frame(height: 52)
+                    .accessibilityHidden(true)
+            }
+            ConnectTitle(text: trouble.shownTitle).padding(.top, 14)
+            KindLine(kind: trouble.pc?.kind).padding(.top, 10)
             ConnectText(text: trouble.detail.text)
             if let waiting = trouble.waiting { ConnectProgress(text: waiting.text).padding(.top, 22) }
             ConnectButtons {
@@ -558,11 +619,47 @@ struct TroubleScreen: View {
                     .accessibilityIdentifier("connect.help")
             }
             .padding(.top, 28)
+            if trouble.pc != nil, let other { otherPC(other).padding(.top, 26) }
         }
         .onAppear { AccessibilityNotification.ScreenChanged().post() }
-        .onChange(of: [trouble.title.text, trouble.detail.text]) { _, words in
+        .onChange(of: [trouble.shownTitle, trouble.detail.text]) { _, words in
             AccessibilityNotification.Announcement(words.joined(separator: ". ")).post()
         }
+    }
+
+    /// What is wrong, on the corner of the PC's picture.
+    private var badge: some View {
+        Image(systemName: trouble.badge)
+            .font(.system(size: 17, weight: .medium))
+            .foregroundStyle(Theme.warning)
+            .frame(width: 38, height: 38)
+            .background(Circle().fill(Color(hex: 0x2A2213)))
+            .overlay(Circle().strokeBorder(Theme.warning, lineWidth: 1.5))
+            .offset(x: 13, y: -13)
+            .accessibilityHidden(true)
+    }
+
+    private func otherPC(_ pc: HomePC) -> some View {
+        HStack(spacing: 14) {
+            PCPicture(kind: pc.computer.kind, width: 64)
+            VStack(alignment: .leading, spacing: 3) {
+                ComputerNameText(name: pc.computer.name, size: 17)
+                KindLine(kind: pc.computer.kind, text: pc.computer.kind.map { L("\($0.inText), is ready") }, size: 14.5)
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .combine)
+            Button(L("Connect")) { connect(pc) }
+                .buttonStyle(PillButtonStyle())
+                .accessibilityLabel(L("Connect to \(pc.computer.inText)"))
+                .accessibilityIdentifier("connect.other")
+        }
+        .padding(.leading, 16)
+        .padding(.trailing, 14)
+        .padding(.vertical, 12)
+        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+        .frame(maxWidth: 500)
     }
 
     private func title(_ action: Trouble.Action) -> String {

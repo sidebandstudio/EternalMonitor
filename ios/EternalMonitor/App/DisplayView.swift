@@ -4,6 +4,7 @@ struct DisplayView: View {
     @EnvironmentObject var connectionManager: ConnectionManager
     @EnvironmentObject var controls: StreamControlsModel
     @ObservedObject private var language = LanguageStore.shared
+    @ObservedObject private var computers = ComputerNames.shared
     // The picture fades in once the view is on screen.
     @State private var appeared = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -35,9 +36,9 @@ struct DisplayView: View {
             .streamSurfaceDirection()
 
             if connectionManager.signalLost {
+                Color(hex: 0x0A0A0B).opacity(0.66).ignoresSafeArea().allowsHitTesting(false).transition(.opacity)
                 reconnectingCard
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                    .allowsHitTesting(false)
             } else if connectionManager.pcLocked {
                 pcLockedPill
                     .transition(.opacity)
@@ -94,18 +95,32 @@ struct DisplayView: View {
 
     private var reconnectingCard: some View {
         VStack(spacing: 12) {
-            PulseRings(color: Theme.warning, size: 56)
-            Text(L("Reconnecting to your PC"))
-                .font(.app(18, .semibold, relativeTo: .headline))
-                .foregroundStyle(Theme.text)
-            Text(L("The picture comes back as soon as the PC answers. If the PC went to sleep, wake it."))
-                .font(.app(14, relativeTo: .callout))
-                .foregroundStyle(Theme.textMuted)
-                .multilineTextAlignment(.center)
+            let pc = connectionManager.attemptComputer
+            PCPicture(kind: pc?.kind, width: 130)
+            VStack(spacing: 6) {
+                Text(pc.map { L("Reconnecting to \($0.inText)") } ?? L("Reconnecting to your PC"))
+                    .font(.app(21, .semibold, relativeTo: .headline))
+                    .foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("display.reconnecting")
+                KindLine(kind: pc?.kind)
+                Text(L("The picture comes back as soon as it answers."))
+                    .font(.app(15.5, relativeTo: .callout))
+                    .foregroundStyle(Theme.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 4)
+            }
+            .multilineTextAlignment(.center)
+            ProgressView().tint(Theme.accent).padding(.top, 4).accessibilityHidden(true)
+            Button(L("Use another computer"), action: connectionManager.cancel)
+                .buttonStyle(ConnectButtonStyle(kind: .quiet))
+                .accessibilityIdentifier("display.useAnother")
         }
-        .padding(.horizontal, 28)
-        .padding(.vertical, 24)
-        .frame(maxWidth: 360)
+        .padding(.horizontal, 26)
+        .padding(.top, 24)
+        .padding(.bottom, 12)
+        .frame(maxWidth: 400)
+        .padding(.horizontal, 20)
         .background(glass(RoundedRectangle(cornerRadius: 22, style: .continuous)))
     }
 

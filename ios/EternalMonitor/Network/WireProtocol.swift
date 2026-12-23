@@ -35,6 +35,7 @@ enum Wire {
         case screenState = 0x1F
         case inputEvent = 0x20
         case call = 0x21
+        case computer = 0x25
         case identify = 0x1A
         case identity = 0x1B
         case error = 0x7F
@@ -285,6 +286,9 @@ struct Hello2: Equatable {
     /// the screen (`ScreenAsk`), and answers for itself on a cable
     /// (`CallWish`). Bit 9 is taken by the Mac app.
     static let featureScreenControls: UInt16 = 1 << 10
+    /// This app shows the name its owner gave the computer, and whether it
+    /// is a Windows PC or a Mac (`WireComputer`).
+    static let featureComputer: UInt16 = 1 << 14
     static let maxNameLength = 64
 
     var protoMin: UInt8 = 2
@@ -595,6 +599,17 @@ struct WireIdentity: Equatable {
     }
 }
 
+/// PC → iPad: the computer as its owner knows it. The name is only for
+/// showing; `HelloAck.hostName` stays the one to find and pair it by.
+struct WireComputer: Equatable {
+    static let windows: UInt8 = 1
+    static let mac: UInt8 = 2
+    static let maxNameLength = 160
+
+    var kind: UInt8
+    var name: String
+}
+
 struct WireInputEvent: Equatable {
     var inputVer: UInt8 = 1
     var kind: UInt8
@@ -632,6 +647,7 @@ enum ControlMessage: Equatable {
     case screenAsk(ScreenAsk)
     case screenState(ScreenState)
     case call(CallWish)
+    case computer(WireComputer)
 
     var packetType: Wire.PacketType {
         switch self {
@@ -653,6 +669,7 @@ enum ControlMessage: Equatable {
         case .screenAsk: return .screenAsk
         case .screenState: return .screenState
         case .call: return .call
+        case .computer: return .computer
         }
     }
 }
@@ -789,6 +806,11 @@ extension Wire {
             body.append(contentsOf: [s.can, s.busy, s.modes, s.mode, s.side, s.turn, s.text, s.fit])
         case .call(let wish):
             body.append(wish.rawValue)
+        case .computer(let computer):
+            let name = Data(computer.name.utf8).prefixOnCharBoundary(computer.name, max: WireComputer.maxNameLength)
+            body.append(computer.kind)
+            body.append(UInt8(name.count))
+            body.append(name)
         case .inputEvent(let e):
             body.append(e.inputVer)
             body.append(e.kind)
@@ -947,6 +969,9 @@ extension Wire {
         case .call:
             guard let raw = r.readU8(), let wish = CallWish(rawValue: raw) else { return nil }
             message = .call(wish)
+        case .computer:
+            guard let kind = r.readU8(), let name = r.readName(max: WireComputer.maxNameLength) else { return nil }
+            message = .computer(WireComputer(kind: kind, name: name))
         case .media, .mediaFec, .audio, .error:
             return nil
         }
@@ -1137,9 +1162,9 @@ private struct WireReader {
         return UInt64(low) | (UInt64(high) << 32)
     }
 
-    /// Length-prefixed UTF-8 string, max 64 bytes.
-    mutating func readName() -> String? {
-        guard let len = readU8(), Int(len) <= Hello2.maxNameLength,
+    /// Length-prefixed UTF-8 string of at most `max` bytes.
+    mutating func readName(max: Int = Hello2.maxNameLength) -> String? {
+        guard let len = readU8(), Int(len) <= max,
               let slice = take(Int(len))
         else { return nil }
         return String(bytes: slice, encoding: .utf8)

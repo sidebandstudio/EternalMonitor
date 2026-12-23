@@ -18,30 +18,46 @@ struct Trouble: Equatable {
     }
 
     let symbol: String
+    /// Without the PC's name, as a report says it.
     let title: Phrase
     let detail: Phrase
     /// What this iPad is waiting for, while it connects by itself.
     var waiting: Phrase?
     /// The one main button. None while nothing but waiting helps.
     var action: Action?
+    /// The PC this is about, and the title with its name.
+    private(set) var pc: Computer?
+    private var named: Phrase?
 
+    var shownTitle: String { (named ?? title).text }
+
+    /// The symbol without a PC of its own, for the corner of the PC's picture.
+    var badge: String { symbol == Self.noAnswer ? "exclamationmark.triangle" : symbol }
+    private static let noAnswer = "desktopcomputer.trianglebadge.exclamationmark"
+
+    /// `named`: the title with the name of the PC it is about.
     private init(_ symbol: String, _ title: String.LocalizationValue, _ detail: String.LocalizationValue,
-                 waiting: String.LocalizationValue? = nil, action: Action? = .retry) {
+                 waiting: String.LocalizationValue? = nil, action: Action? = .retry,
+                 pc: Computer? = nil, named: ((String) -> String.LocalizationValue)? = nil) {
         self.symbol = symbol
         self.title = Phrase(title)
         self.detail = Phrase(detail)
         self.waiting = waiting.map(Phrase.init)
         self.action = action
+        if let pc, let named {
+            self.pc = pc
+            self.named = Phrase(named(pc.inText))
+        }
     }
 
     /// `help`: what this iPad found out about a PC that didn't answer. `pc`:
-    /// its name. `known`: it was used before. `comesBack`: this iPad
+    /// the PC, if this iPad knows it. `known`: it was used before. `comesBack`: this iPad
     /// connects by itself once the PC is there. No Try again is needed then,
     /// unless nothing asks the PC meanwhile (`tryAgain`). `cable`: the PC was
     /// on the cable. `again`: it sent no picture before either.
-    init(_ problem: ConnectionProblem, help: ConnectionHelp? = nil, pc: String? = nil, known: Bool = true,
+    init(_ problem: ConnectionProblem, help: ConnectionHelp? = nil, pc: Computer? = nil, known: Bool = true,
          comesBack: Bool = false, tryAgain: Bool = false, cable: Bool = false, again: Bool = false) {
-        let waiting: String.LocalizationValue? = !comesBack ? nil : pc.map { "Waiting for \($0)" } ?? "Waiting for your PC"
+        let waiting: String.LocalizationValue? = !comesBack ? nil : pc.map { "Waiting for \($0.inText)" } ?? "Waiting for your PC"
         let retry: Action? = comesBack && !tryAgain ? nil : .retry
         switch problem {
         case .noReply(usb: false) where help == .otherNetwork, .otherNetwork:
@@ -51,24 +67,28 @@ struct Trouble: Equatable {
             self.init("wifi.slash", "This iPad isn't on Wi-Fi", "Join the Wi-Fi your PC is on. Then come back here.",
                       waiting: waiting, action: .openSettings)
         case .noReply(usb: false) where help == .visible, .noReplyAtNewAddress:
-            self.init("desktopcomputer.trianglebadge.exclamationmark", "Your PC is on, but it isn't answering",
+            self.init(Self.noAnswer, "Your PC is on, but it isn't answering",
                       "Look at EternalMonitor on your PC. If it warns about the firewall, choose Fix it.",
-                      waiting: waiting, action: retry)
+                      waiting: waiting, action: retry,
+                      pc: pc, named: { "\($0) is on, but it isn't answering" })
         case .noReply(usb: false) where !known:
-            self.init("desktopcomputer.trianglebadge.exclamationmark", "We can't reach that PC",
+            self.init(Self.noAnswer, "We can't reach that PC",
                       "Check the address, and that EternalMonitor is open on the PC.", waiting: waiting, action: .editAddress)
         case .noReply(usb: false), .lost(.pcStoppedResponding), .reconnectFailed, .reconnecting:
-            self.init("desktopcomputer.trianglebadge.exclamationmark", "Your PC isn't answering",
-                      "Wake it up, and check that EternalMonitor is open.", waiting: waiting, action: retry)
+            self.init(Self.noAnswer, "Your PC isn't answering",
+                      "Wake it up, and check that EternalMonitor is open.", waiting: waiting, action: retry,
+                      pc: pc, named: { "\($0) isn't answering" })
         case .pcAsleep:
             self.init("moon.zzz", "Your PC went to sleep",
                       comesBack ? "Press a key on it. We'll connect as soon as it wakes." : "Press a key on it, then try again.",
-                      waiting: waiting, action: retry)
+                      waiting: waiting, action: retry,
+                      pc: pc, named: { "\($0) went to sleep" })
         case .pcPoweringOff:
             self.init("power", "Your PC is shutting down",
                       comesBack ? "We'll connect once it's back and EternalMonitor is open."
                           : "Turn it on and open EternalMonitor, then try again.",
-                      waiting: waiting, action: retry)
+                      waiting: waiting, action: retry,
+                      pc: pc, named: { "\($0) is shutting down" })
         case .localNetworkBlocked:
             self.init("gearshape", "One switch is off",
                       "In Settings, turn on Local Network for EternalMonitor. Then come back here.", action: .openSettings)
@@ -84,14 +104,17 @@ struct Trouble: Equatable {
                       waiting: waiting, action: retry)
         case .noPicture where again:
             self.init("rectangle.slash", "Your PC answered, but no picture came",
-                      "Close EternalMonitor on your PC and open it again. Then try again.")
+                      "Close EternalMonitor on your PC and open it again. Then try again.",
+                      pc: pc, named: { "\($0) answered, but no picture came" })
         case .noPicture:
             self.init("rectangle.slash", "Your PC answered, but no picture came",
-                      "On your PC, open EternalMonitor and choose Mirror. Then try again.")
+                      "On your PC, open EternalMonitor and choose Mirror. Then try again.",
+                      pc: pc, named: { "\($0) answered, but no picture came" })
         case .pcGraphicsCard(.screen):
             self.init("rectangle.slash", "Your PC can't share its screen yet",
                       "Windows won't share it from this graphics card. EternalMonitor on the PC shows how to change it.",
-                      waiting: waiting, action: retry)
+                      waiting: waiting, action: retry,
+                      pc: pc, named: { "\($0) can't share its screen yet" })
         case .pcGraphicsCard(.secondScreen):
             self.init("rectangle.slash", "The second screen didn't start",
                       "Windows won't share the PC's screen from this graphics card. EternalMonitor on the PC shows how to change it.",
@@ -114,49 +137,60 @@ struct Trouble: Equatable {
         case .pcEndedSession where cable:
             // The PC leaves a cable alone from here on.
             self.init("stop.circle", "It was stopped on your PC",
-                      "To carry on, connect again on your PC, or unplug the cable and plug it in again.")
+                      "To carry on, connect again on your PC, or unplug the cable and plug it in again.",
+                      pc: pc, named: { "It was stopped on \($0)" })
         case .pcEndedSession:
-            self.init("stop.circle", "It was stopped on your PC", "Try again when you want your screen back.")
+            self.init("stop.circle", "It was stopped on your PC", "Try again when you want your screen back.",
+                      pc: pc, named: { "It was stopped on \($0)" })
         case .pcEndedSessionOnError:
             self.init("exclamationmark.triangle", "The connection ended", "Try again to carry on where you were.")
         case .pcBusy:
             self.init("rectangle.on.rectangle", "Your PC is busy with another screen",
-                      "Disconnect that one first, then try again.")
+                      "Disconnect that one first, then try again.",
+                      pc: pc, named: { "\($0) is busy with another screen" })
         case .pcUpdating(.reconnecting) where comesBack:
             self.init("arrow.triangle.2.circlepath", "Your PC is updating EternalMonitor",
-                      "We'll connect as soon as it's back.", waiting: waiting, action: retry)
+                      "We'll connect as soon as it's back.", waiting: waiting, action: retry,
+                      pc: pc, named: { "\($0) is updating EternalMonitor" })
         case .pcUpdating(.reconnecting), .pcUpdating(.manual):
             self.init("arrow.triangle.2.circlepath", "Your PC is updating EternalMonitor",
-                      "Try again once EternalMonitor is open on it.")
+                      "Try again once EternalMonitor is open on it.",
+                      pc: pc, named: { "\($0) is updating EternalMonitor" })
         case .pcUpdating(.notBack):
             self.init("arrow.triangle.2.circlepath", "Your PC isn't back from its update yet",
-                      "See if the PC is asking you to allow it, then try again.", waiting: waiting)
+                      "See if the PC is asking you to allow it, then try again.", waiting: waiting,
+                      pc: pc, named: { "\($0) isn't back from its update yet" })
         case .pcNotStreaming(.stopped):
             self.init("play.circle", "Your PC isn't sharing its screen",
-                      "Start it again in EternalMonitor on the PC. We'll connect as soon as it does.", waiting: waiting, action: retry)
+                      "Start it again in EternalMonitor on the PC. We'll connect as soon as it does.", waiting: waiting, action: retry,
+                      pc: pc, named: { "\($0) isn't sharing its screen" })
         case .pcNotStreaming(.restarting):
             self.init("arrow.triangle.2.circlepath", "Your PC is starting again",
-                      "We'll connect as soon as it's back.", waiting: waiting, action: retry)
+                      "We'll connect as soon as it's back.", waiting: waiting, action: retry,
+                      pc: pc, named: { "\($0) is starting again" })
         case .pcNotStreaming(.failed(let token)):
             let reason = ConnectionProblem.StreamWait.failedReason(token).map { L($0) }
             self.init("exclamationmark.triangle", "Your PC had to stop sharing its screen",
                       reason.map { "\($0) Start it again in EternalMonitor on the PC." }
                           ?? "Start it again in EternalMonitor on the PC. We'll connect as soon as it does.",
-                      waiting: waiting, action: retry)
+                      waiting: waiting, action: retry,
+                      pc: pc, named: { "\($0) had to stop sharing its screen" })
         }
     }
 
     /// The PC and this app are different versions.
-    init(_ mismatch: VersionMismatch) {
+    init(_ mismatch: VersionMismatch, pc: Computer? = nil) {
         switch mismatch {
         case .iPadOlder:
             self.init("arrow.up.circle", "This app needs an update", "Update it here, then connect again.", action: .updateThisApp)
         case .pcOlder:
             self.init("arrow.up.circle", "Your PC needs an update",
-                      "Click Update now in EternalMonitor on the PC. You can also get it from eternalmonitor.dev.")
+                      "Click Update now in EternalMonitor on the PC. You can also get it from eternalmonitor.dev.",
+                      pc: pc, named: { "\($0) needs an update" })
         case .pcLegacy:
             self.init("arrow.up.circle", "Your PC needs an update",
-                      "On the PC, download the new version from eternalmonitor.dev.")
+                      "On the PC, download the new version from eternalmonitor.dev.",
+                      pc: pc, named: { "\($0) needs an update" })
         }
     }
 

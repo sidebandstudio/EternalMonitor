@@ -99,6 +99,8 @@ final class ConnectionManager: ObservableObject {
     /// What the connect screens say about the attempt, from what really
     /// happened: the PC's name, once this iPad knows it, and how far it got.
     @Published private(set) var attemptPCName: String?
+    /// The same computer as its owner knows it, for showing.
+    var attemptComputer: Computer? { attemptPCName.map(computers.computer) }
     /// The PC was used or paired before, so it is worth waiting for.
     @Published private(set) var attemptPCKnown = false
     @Published private(set) var pcSeen = false
@@ -140,6 +142,7 @@ final class ConnectionManager: ObservableObject {
         (wantsInput ? Hello2.featureWantsInput : 0) | (wantsAudio ? Hello2.featureWantsAudio : 0)
             | (isUSB ? 0 : Hello2.featureSupportsNack | Hello2.featureMediaSize) | Hello2.featureChecksUpdates
             | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureTablet | Hello2.featureScreenControls
+            | Hello2.featureComputer
             | (E2E.drawsPointer ? Hello2.featureDrawsPointer : 0)
     }
     private var awaitingPairing = false
@@ -151,6 +154,7 @@ final class ConnectionManager: ObservableObject {
     /// As long as a PC shows one QR code.
     private static let scanSeconds = 600.0
     private let pairingStore: PairingStore
+    private let computers: ComputerNames
     @Published private(set) var diagnostics: [DiagnosticEntry] = []
     /// Live stream health for the HUD, recomputed at the 4 Hz flush.
     @Published private(set) var stats = StreamStats()
@@ -473,10 +477,11 @@ final class ConnectionManager: ObservableObject {
     private var startingPCReturnTry = false
 
     init(timing: Timing = Timing(), udpReceiver: @escaping (UInt16) -> any MediaLink = { UDPReceiver(port: $0) },
-         pairingStore: PairingStore? = nil) {
+         pairingStore: PairingStore? = nil, computers: ComputerNames? = nil) {
         self.timing = timing
         self.makeUDPLink = udpReceiver
         self.pairingStore = pairingStore ?? .shared
+        self.computers = computers ?? .shared
     }
 
     func refreshUSBAvailability() {
@@ -1190,6 +1195,7 @@ final class ConnectionManager: ObservableObject {
         NoVideoPaths.forgetAll()
         NoVideoSizes.forgetAll()
         ProvenPCs.forgetAll()
+        computers.forgetAll()
         do { try pairingStore.forgetAll() } catch { return false }
         return true
     }
@@ -1892,6 +1898,12 @@ final class ConnectionManager: ObservableObject {
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
                 self.hearScreen(state, seq: seq)
+            }
+        }
+        channel.onComputer = { [weak self] computer in
+            Task { @MainActor in
+                guard let self, self.currentAttempt.withLock({ $0 == connectionID }), let host = self.hostInfo?.hostName else { return }
+                self.computers.heard(host, name: computer.name, kind: Computer.Kind(computer.kind))
             }
         }
         channel.onStreamConfig = { [weak self, weak assembler] config in
@@ -2923,7 +2935,8 @@ final class ConnectionManager: ObservableObject {
     func preview(_ state: ConnectionState = .disconnected, pc: String? = "STUDIO-PC", seen: Bool = false, answered: Bool = false,
                  slow: Bool = false, returning: Bool = false, lost: LostPC? = nil, problem: ConnectionProblem? = nil,
                  watching: Bool = false, cable: Bool = false, cableIsIn: Bool = false, cableWait: CableWait? = nil,
-                 noPictures: Int = 0) {
+                 noPictures: Int = 0, signalLost: Bool = false) {
+        self.signalLost = signalLost
         attemptPCName = pc
         attemptPCKnown = pc != nil
         attemptPCProves = watching || lost != nil
