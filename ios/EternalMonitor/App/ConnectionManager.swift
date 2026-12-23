@@ -2028,7 +2028,9 @@ final class ConnectionManager: ObservableObject {
                                               at: isUSB ? nil : "\(normalizedHost):\(port)")
                 self.livenessTimeoutUs = UInt64(info.livenessTimeoutMs) * 1000
                 self.hostInfo = info
-                if let send = self.cameraWay(in: info) { self.camera.connected(to: info.hostName, send: send) }
+                if let send = self.cameraWay(in: info) {
+                    self.camera.connected(to: self.sessionComputer?.fullInText ?? info.hostName, send: send)
+                }
                 self.notPrivate = pairing != nil || !PrivateConnection.isOn ? nil : NotPrivate(info)
                 let changesScreen = info.hostCaps & HelloAck.hostCapScreenControls != 0
                 self.screen.sessionStarted(supported: changesScreen, with: .init(
