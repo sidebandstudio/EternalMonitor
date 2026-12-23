@@ -3364,6 +3364,84 @@ fn a_device_with_nothing_but_buttons_has_a_sealed_session() {
     TABLET.set(false);
 }
 
+/// While a frame is being sent, a sealed packet is opened only when it comes
+/// from the connected device's address. The device's own from another one
+/// waits, and is handled after the frame.
+#[tokio::test]
+async fn only_the_devices_own_packets_are_opened_while_a_frame_is_being_sent() {
+    use crate::transport::{tests::loop_state, *};
+    use eternal_wire::v2::control::{Nack, FEATURE_SUPPORTS_NACK};
+    let mut link = Connected::with_features(FEATURE_SUPPORTS_NACK).await;
+    let mut state = loop_state();
+    let nack = |frame_seq| {
+        ControlMessage::Nack(Nack {
+            stream_epoch: 1,
+            frame_seq,
+            frag_count: 1,
+            missing: vec![0],
+        })
+    };
+    for frame_seq in [9, 10] {
+        let mut original = vec![0xAB; MEDIA_HEADER_SIZE + 1];
+        MediaHeader {
+            session_id: link.session_id,
+            stream_epoch: 1,
+            frame_seq,
+            frag_index: 0,
+            frag_count: 1,
+            is_keyframe: false,
+            is_retransmit: false,
+            capture_ts_us: 1234,
+            payload_len: 1,
+        }
+        .encode_into(&mut original);
+        state.retransmit_ring.insert(1, frame_seq, vec![original]);
+    }
+    let elsewhere = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let body = encode_control(0, 0, &nack(9))[CONTROL_HEADER_SIZE..].to_vec();
+    let moved = link
+        .pad
+        .client
+        .seal(Duration::ZERO, PacketType::Nack as u8, &body)
+        .unwrap();
+    elsewhere.send_to(&moved, link.host).await.unwrap();
+    link.send(PacketType::Nack, &nack(10)).await;
+
+    let (supervisor_tx, _supervisor_rx) = std_mpsc::channel();
+    let supervisor = StreamSupervisor {
+        tx: supervisor_tx,
+        generation: 1,
+    };
+    let mut waiting = WaitingControl::default();
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let links = std::mem::replace(&mut link.links, TransportLinks::new(socket, &link.shared));
+    let shared = link.shared.clone();
+    let repaired = async {
+        let datagram = link.next().await;
+        let (header, _) = MediaHeader::decode(&datagram).unwrap();
+        assert!(header.is_retransmit && header.frame_seq == 10);
+    };
+    repair_while_pacing(
+        &links,
+        &mut state,
+        &shared,
+        &TestConfig,
+        &supervisor,
+        repaired,
+        &mut waiting,
+    )
+    .await;
+
+    assert!(waiting.client.is_empty() && waiting.others.is_empty());
+    let Some(Ok(LinkEvent::Datagram(from, record))) = waiting.next() else {
+        panic!("the one from another address waits");
+    };
+    assert_eq!(from.addr, elsewhere.local_addr().ok());
+    assert_eq!(record, moved);
+    let asked = on_datagram(&shared, from, &record, &TestConfig, Instant::now()).unwrap();
+    assert_eq!(asked.retransmit.map(|nack| nack.frame_seq), Some(9));
+}
+
 /// More packets of others than may wait.
 async fn many_others(other: &tokio::net::UdpSocket, host: SocketAddr) {
     for _ in 0..20 {
