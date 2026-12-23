@@ -2531,7 +2531,8 @@ final class ConnectionManager: ObservableObject {
         guard hostId != nil || PrivateConnection.isOn, let known = knownPCs() else { return nil }
         let connection = PrivateConnection(hostId: hostId, scan: scan, isUSB: link.isUSB, pc: pc, known: known,
                                            decision: decision, keys: privateKeys, queue: link.controlQueue, send: send,
-                                           deliver: { [weak datagrams = link.datagrams] in datagrams?.deliver($0) })
+                                           deliver: { [weak datagrams = link.datagrams] in datagrams?.deliver($0) },
+                                           hasRoom: { [weak link] in link?.hasRoom ?? false })
         connection.onPaired = { [weak self, weak connection] hostName in
             guard let hostId, connection?.hostId == hostId else { return }
             Task { @MainActor in

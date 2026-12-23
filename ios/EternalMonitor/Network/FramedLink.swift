@@ -24,6 +24,8 @@ final class FramedLink: MediaLink {
     private var started = false
     private var bufferedPackets: [Data] = []
     private var pendingSends: [Data] = []
+    /// With more waiting, the cable has stopped.
+    private static let mostWaiting = 64
     private var sending = false
     private let record: (_ level: String, _ category: String, _ message: String) -> Void
 
@@ -99,10 +101,13 @@ final class FramedLink: MediaLink {
         }
     }
 
+    /// The camera's pictures leave the other half to what must arrive.
+    var hasRoom: Bool { pendingSends.count < Self.mostWaiting / 2 }
+
     func send(_ data: Data) {
         let write = { [self] in
             guard connection != nil else { return }
-            guard pendingSends.count < 64 else { fail(LinkError(.timeout, "USB connection stopped responding.")); return }
+            guard pendingSends.count < Self.mostWaiting else { fail(LinkError(.timeout, "USB connection stopped responding.")); return }
             do { pendingSends.append(try EMLinkFramer.encode(data)) }
             catch { fail(LinkError(.protocolMismatch, "Invalid USB packet.")); return }
             sendNext()

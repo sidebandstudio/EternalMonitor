@@ -13,6 +13,7 @@ final class PrivateConnectionTests: XCTestCase {
     private let keys = InMemoryKeyStore()
     private let host = id16(0xB0)
     private var toPC: [[UInt8]] = []
+    private var linkHasRoom = true
     private var toApp: [Data] = []
     private var pairedWith: String?
     private var connection: PrivateConnection!
@@ -26,7 +27,8 @@ final class PrivateConnectionTests: XCTestCase {
         connection?.stop()
         connection = PrivateConnection(hostId: hostId, scan: scan, isUSB: isUSB, pc: pc, known: known, decision: decision, keys: keys, queue: queue,
                                        send: { [unowned self] in toPC.append([UInt8]($0)) },
-                                       deliver: { [unowned self] in toApp.append($0) })
+                                       deliver: { [unowned self] in toApp.append($0) },
+                                       hasRoom: { [unowned self] in linkHasRoom })
         connection.onPaired = { [unowned self] in pairedWith = $0 }
     }
 
@@ -1122,6 +1124,13 @@ final class PrivateConnectionTests: XCTestCase {
                 XCTAssertEqual(record.innerType, CameraMessage.state)
                 XCTAssertEqual(record.body, [7, 8])
             }
+            // While the link is full, only the pictures stay out.
+            queue.sync { linkHasRoom = false }
+            for kind in [CameraMessage.piece, CameraMessage.spare, CameraMessage.state] { way?(kind, Data([7])) }
+            XCTAssertEqual(try sent().map { try pc.opener.open($0).innerType }, carries ? [CameraMessage.state] : [])
+            queue.sync { linkHasRoom = true }
+            way?(CameraMessage.piece, Data([7]))
+            XCTAssertEqual(sent().count, carries ? 1 : 0)
             connection.stop()
             way?(CameraMessage.state, Data([9]))
             XCTAssertEqual(sent().count, 0)

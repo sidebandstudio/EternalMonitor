@@ -103,6 +103,8 @@ final class PrivateConnection {
     /// Out over the link, and in to the app.
     private let send: (Data) -> Void
     private let deliver: (Data) -> Void
+    /// Whether the link takes a piece of the camera's picture now.
+    private let hasRoom: () -> Bool
     private let keys: any KeyStore
     private var ring: KeyRing?
     /// A scanned code pairs first; an offer, once no key is left to try.
@@ -184,7 +186,8 @@ final class PrivateConnection {
 
     /// `hostId`: the PC, if this iPad has a key for it or scanned its code.
     init(hostId: Id16?, scan: Invitation?, isUSB: Bool, pc: KnownPCs.PC = .init(), known: KnownPCs = .init(), decision: Decision = .none,
-         keys: any KeyStore, queue: DispatchQueue, send: @escaping (Data) -> Void, deliver: @escaping (Data) -> Void) {
+         keys: any KeyStore, queue: DispatchQueue, send: @escaping (Data) -> Void, deliver: @escaping (Data) -> Void,
+         hasRoom: @escaping () -> Bool = { true }) {
         self.hostId = hostId
         self.isUSB = isUSB
         self.pc = pc
@@ -205,6 +208,7 @@ final class PrivateConnection {
         self.queue = queue
         self.send = send
         self.deliver = deliver
+        self.hasRoom = hasRoom
     }
 
     deinit { timer?.cancel() }
@@ -262,7 +266,10 @@ final class PrivateConnection {
     }
 
     private func sendFromCamera(_ kind: UInt8, _ body: Data) {
-        guard !stopped, carriesCamera, let record = client?.seal(now: now, innerType: kind, body: [UInt8](body)) else { return }
+        // A lost piece is asked for again.
+        let mayGetLost = kind == CameraMessage.piece || kind == CameraMessage.spare
+        guard !stopped, carriesCamera, !mayGetLost || hasRoom(),
+              let record = client?.seal(now: now, innerType: kind, body: [UInt8](body)) else { return }
         send(Data(record))
     }
 
