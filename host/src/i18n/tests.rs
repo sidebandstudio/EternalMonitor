@@ -93,8 +93,9 @@ fn the_source_and_the_english_file_agree() {
     let literal = regex::Regex::new(r#""((?:[^"\\]|\\.)*)""#).unwrap();
     // A quote that starts or ends no ordinary text.
     let other = regex::Regex::new(r#"\br"[^"]*"|'"'"#).unwrap();
-    // `tr(TITLE)`, and what TITLE says.
-    let named = regex::Regex::new(r"\btrf?\(\s*(?:\w+::)*([A-Z][A-Z_0-9]+)\s*[,)]").unwrap();
+    // `tr(TITLE)` or `text(lang, TITLE)`, and what TITLE says.
+    let named = regex::Regex::new(r"\b(?:trf?\(|text\(lang,)\s*(?:\w+::)*([A-Z][A-Z_0-9]+)\s*[,)]")
+        .unwrap();
     let constant =
         regex::Regex::new(r#"const ([A-Z_0-9]+): &str =\s*"((?:[^"\\]|\\.)*)""#).unwrap();
     let (mut names, mut constants) = (BTreeSet::new(), BTreeMap::new());

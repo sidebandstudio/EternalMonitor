@@ -103,6 +103,29 @@ final class ChangingTheScreenTests: XCTestCase {
         XCTAssertEqual(more, [], "a wish that was read goes out no more")
     }
 
+    /// The panel follows what each heartbeat says works, not only the start.
+    func testThePanelFollowsTheHeartbeats() async throws {
+        let host = FakeUDPHost()
+        let without = HelloAck.hostCapMac, with = without | Self.caps
+        let manager = try await stream(host, caps: without)
+        defer { manager.cancel() }
+        XCTAssertFalse(manager.sessionChangesScreen)
+        XCTAssertTrue(manager.screen.isMac)
+        host.sendHeartbeat(framesSent: 1, hostCaps: with)
+        try await until("the panel") { manager.sessionChangesScreen }
+        host.sendScreen(Self.state(.secondScreen), seq: 10)
+        try await until("the Mac's screen") { manager.screen.side == .right }
+        manager.choose(.side, Controls.Side.above.rawValue)
+        let asked = await wishes(host)
+        XCTAssertEqual(asked, [Wish(number: 1, kind: 2, value: 3)])
+
+        host.sendHeartbeat(framesSent: 2, hostCaps: without)
+        try await until("no panel") { !manager.sessionChangesScreen }
+        XCTAssertFalse(manager.screen.isSupported)
+        XCTAssertNil(manager.modeOnItsWay)
+        XCTAssertEqual(manager.state, .connected)
+    }
+
     func testAChangeThePCCouldNotMakeSaysSoForAMoment() async throws {
         let host = FakeUDPHost()
         let manager = try await stream(host)

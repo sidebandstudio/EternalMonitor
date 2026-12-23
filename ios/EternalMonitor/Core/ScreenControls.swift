@@ -36,6 +36,7 @@ struct ScreenControls: Equatable {
         let name: String
         /// Empty when the PC doesn't send the pairing again.
         let pairing: Data
+        var isMac = false
 
         func isAnother(than pc: PC) -> Bool {
             if !pairing.isEmpty, !pc.pairing.isEmpty { return pairing != pc.pairing }
@@ -45,6 +46,7 @@ struct ScreenControls: Equatable {
 
     /// Whom the choices were made for.
     private var pc: PC?
+    var isMac: Bool { pc?.isMac == true }
 
     /// The last thing the PC said, in this session or the one before. Nil
     /// with a PC that doesn't have these messages.

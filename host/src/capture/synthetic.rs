@@ -185,6 +185,8 @@ pub fn run_capture_loop(
                 width,
                 height,
                 cached,
+                #[cfg(target_os = "macos")]
+                surface: None,
             });
             if !std::mem::replace(&mut resumed, true) {
                 super::recovery::note_capture_resumed(publisher);

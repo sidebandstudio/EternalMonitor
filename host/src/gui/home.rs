@@ -16,11 +16,13 @@ use tracing::warn;
 use super::connection_check::{Action, InTheWay};
 use super::desk::{self, Desk, Mark, Shows};
 use super::icons::{self, Icon};
+use super::mac_permission::Permission;
 use super::notices::{apple_devices_action, INSTALLER_URL};
 use super::theme::*;
 use super::widgets::{self, Card, CardKind, Dot, Tone};
 use super::{
-    open_windows_page, AnalyzerApp, ClientSnapshot, Copied, ScreenMode, StatsSnapshot, StreamState,
+    open_system_settings, open_windows_page, AnalyzerApp, ClientSnapshot, Copied, Platform,
+    ScreenMode, StatsSnapshot, StreamState,
 };
 use crate::arrangement::Failed;
 use crate::control::{SharedControl, VddStatus};
@@ -208,20 +210,35 @@ fn link(address: &str, shared: &SharedControl) -> Result<String, getrandom::Erro
 
 /// Why Mirror leaves bars, or what Fill trims, from the shapes of both
 /// screens.
-fn mirror_text(pc: (u32, u32), ipad: (u16, u16), fills: bool) -> &'static str {
+fn mirror_text(platform: Platform, pc: (u32, u32), ipad: (u16, u16), fills: bool) -> &'static str {
     let long = f32::from(ipad.0.max(ipad.1)).max(1.0);
     let short = f32::from(ipad.0.min(ipad.1)).max(1.0);
     let wider = pc.0.max(1) as f32 / pc.1.max(1) as f32 / (long / short);
     if fills && wider > 1.02 {
-        tr("It fills the iPad, so the left and right edges are trimmed.")
+        platform.says(
+            tr("It fills the iPad, so the left and right edges are trimmed."),
+            tr("It fills your device, so the left and right edges are trimmed."),
+        )
     } else if fills && wider < 0.98 {
-        tr("It fills the iPad, so the top and bottom edges are trimmed.")
+        platform.says(
+            tr("It fills the iPad, so the top and bottom edges are trimmed."),
+            tr("It fills your device, so the top and bottom edges are trimmed."),
+        )
     } else if wider > 1.02 {
-        tr("Your PC screen is wider than the iPad, so there are bars above and below.")
+        platform.says(
+            tr("Your PC screen is wider than the iPad, so there are bars above and below."),
+            tr("Your Mac's screen is wider than your device, so there are bars above and below."),
+        )
     } else if wider < 0.98 {
-        tr("Your PC screen is taller than the iPad, so there are bars on both sides.")
+        platform.says(
+            tr("Your PC screen is taller than the iPad, so there are bars on both sides."),
+            tr("Your Mac's screen is taller than your device, so there are bars on both sides."),
+        )
     } else {
-        tr("The iPad shows the same picture as your PC.")
+        platform.says(
+            tr("The iPad shows the same picture as your PC."),
+            tr("Your device shows the same picture as your Mac."),
+        )
     }
 }
 
@@ -244,9 +261,13 @@ impl AnalyzerApp {
         let stage = self.stage(client, now);
 
         // The desk leaves room for what is under it in a low window.
+        // A Mac's permission card takes more of it.
+        let asks =
+            self.platform == Platform::Mac && stage == Stage::Live && client.permission.is_some();
+        let (under, least) = if asks { (392.0, 0.65) } else { (372.0, 0.8) };
         let scale = (ui.available_width() / (desk::CANVAS.x + 2.0))
-            .min((window.y - 372.0) / desk::CANVAS.y)
-            .clamp(0.8, 1.25);
+            .min((window.y - under) / desk::CANVAS.y)
+            .clamp(least, 1.25);
         let way = self.in_the_way(snap, client);
         self.draw_desk(ui, snap, client, &stage, way.as_ref(), scale);
         ui.add_space(6.0);
@@ -279,7 +300,10 @@ impl AnalyzerApp {
             self.home.desk_read = Some(now);
             crate::arrangement::refresh(&self.control.shared);
         }
-        let picture = self.tablet_mode()
+        // The device shows a sentence about it instead of this Mac's screen.
+        let denied = client.permission == Some(Permission::ScreenRecording);
+        let picture = denied
+            || self.tablet_mode()
             || client
                 .report
                 .as_ref()
@@ -291,8 +315,9 @@ impl AnalyzerApp {
             .lock()
             .asking_for_code(Instant::now())
             .map(str::to_string);
-        let ready = self.screen_mode() != ScreenMode::Second
-            || *self.control.shared.vdd_status.lock() == VddStatus::Active
+        let ready = denied
+            || self.screen_mode() != ScreenMode::Second
+            || self.second_screen_is_up()
             || self.second_screen_problem().is_some();
         let stage = self.home.stage(
             client.info.as_ref().map(|info| Connected {
@@ -334,6 +359,19 @@ impl AnalyzerApp {
                 && self.second_screen_problem().is_some()
     }
 
+    fn second_screen_is_up(&self) -> bool {
+        let shared = &self.control.shared;
+        #[cfg(target_os = "macos")]
+        if self.platform == Platform::Mac {
+            use crate::virtual_display::SecondScreenStatus;
+            return matches!(
+                *shared.mac_second_screen.lock(),
+                SecondScreenStatus::Active(_)
+            );
+        }
+        *shared.vdd_status.lock() == VddStatus::Active
+    }
+
     fn remember_ipad(&mut self, info: &ClientInfo) {
         let ipad = KnownIpad {
             id: info.device_id,
@@ -362,15 +400,21 @@ impl AnalyzerApp {
         scale: f32,
     ) {
         let shared = self.control.shared.clone();
+        let platform = self.platform;
         let mode = self.screen_mode();
-        let failed = mode == ScreenMode::Second && self.second_screen_problem().is_some();
-        let extended = mode == ScreenMode::Second && !failed;
+        let denied = client
+            .permission
+            .filter(|&p| p == Permission::ScreenRecording);
+        let failed = denied.is_none()
+            && mode == ScreenMode::Second
+            && self.second_screen_problem().is_some();
+        let extended = denied.is_none() && mode == ScreenMode::Second && !failed;
         let expected = self.expected_ipad().cloned();
         let disconnected = *stage == Stage::Waiting && self.disconnected(snap);
         let small = scale == desk::SMALL_DESK;
         // Too small a code to scan.
         let outline = expected.is_some() || disconnected || small;
-        let blocked = way.filter(|way| !way.cable_only);
+        let blocked = way.filter(|way| !way.still_connects);
         if *stage == Stage::Waiting && blocked.is_none() && !outline {
             self.encode_qr(snap);
         }
@@ -382,6 +426,7 @@ impl AnalyzerApp {
             Stage::Waiting if blocked.is_some() => Shows::Dark,
             Stage::Waiting => Shows::Code(self.home.qr.as_ref().map(|(_, code)| code)),
             Stage::Pairing(_) | Stage::Starting(..) => Shows::Dark,
+            Stage::Live if denied.is_some() => Shows::Dark,
             Stage::Live if mode == ScreenMode::Tablet => Shows::Drawing,
             Stage::Live if extended => Shows::Second {
                 zoom: crate::capture::vdd_resolution_menu(&shared).map_or(1.0, |menu| {
@@ -397,8 +442,12 @@ impl AnalyzerApp {
             (Stage::Pairing(name), ..) => name.clone(),
             (_, Some(info), _) => info.device_name.clone(),
             (_, _, Some(known)) => known.name.clone(),
-            _ if blocked.is_some() || disconnected => tr("Your iPad").to_string(),
-            _ => tr("Your iPad goes here").to_string(),
+            _ if blocked.is_some() || disconnected => platform
+                .says(tr("Your iPad"), tr("Your device"))
+                .to_string(),
+            _ => platform
+                .says(tr("Your iPad goes here"), tr("Your device goes here"))
+                .to_string(),
         };
         let id = connected
             .map(|info| info.device_id)
@@ -417,8 +466,10 @@ impl AnalyzerApp {
         });
 
         let state = StreamState::of(snap, client);
-        let freezing = self.fix.freezes().is_some();
+        // "Fix it" can do something about it on a PC.
+        let freezing = platform == Platform::Windows && self.fix.freezes().is_some();
         let (status, status_color, status_dot) = match stage {
+            Stage::Live if denied.is_some() => (tr("Screen Recording is off"), WARNING, Dot::Idle),
             Stage::Live if failed => (tr("Mirroring for now"), WARNING, Dot::Idle),
             Stage::Live if state == StreamState::Paused => (tr("Paused"), WARNING, Dot::Idle),
             Stage::Live if freezing => (tr("Picture keeps freezing"), WARNING, Dot::Idle),
@@ -431,14 +482,22 @@ impl AnalyzerApp {
                 Some(way) => (way.status, WARNING, Dot::Idle),
                 None if disconnected => (tr("Disconnected"), TEXT_MUTED, Dot::Idle),
                 None if state != StreamState::Ready => (tr("Starting"), WARNING, Dot::Idle),
-                None => (tr("Ready for your iPad"), ACCENT, Dot::Ready),
+                None => (
+                    platform.says(
+                        tr("Ready for your iPad"),
+                        tr("Ready for your iPhone or iPad"),
+                    ),
+                    ACCENT,
+                    Dot::Ready,
+                ),
             },
         };
         let screens = shared.desk.screens();
-        let pc = crate::discovery::hostname().unwrap_or_else(|| tr("This PC").to_string());
+        let pc = this_computer(platform);
         let put = desk::show(
             ui,
             &Desk {
+                platform,
                 screens: &screens,
                 pc: &pc,
                 ipad: &ipad,
@@ -452,14 +511,14 @@ impl AnalyzerApp {
                 status_dot,
                 mark: match stage {
                     Stage::Waiting if blocked.is_some() => Some(Mark::Between),
-                    Stage::Live if failed || freezing => Some(Mark::OnIpad),
+                    Stage::Live if failed || denied.is_some() || freezing => Some(Mark::OnIpad),
                     _ => None,
                 },
             },
             scale,
         );
         if let Some(side) = put {
-            crate::capture::second_screen::put_ipad(&shared, side);
+            self.put_ipad(side);
         }
     }
 
@@ -520,7 +579,8 @@ impl AnalyzerApp {
     }
 
     fn waiting(&mut self, ui: &mut Ui, snap: &StatsSnapshot, way: Option<&InTheWay>) {
-        let blocked = way.is_some_and(|way| !way.cable_only);
+        let platform = self.platform;
+        let blocked = way.is_some_and(|way| !way.still_connects);
         let disconnected = self.disconnected(snap);
         if let Some(way) = way {
             ui.add_space(8.0);
@@ -559,7 +619,9 @@ impl AnalyzerApp {
         }
         let expected = self.expected_ipad().map(|known| known.name.clone());
         if disconnected && !blocked {
-            let device = expected.as_deref().unwrap_or(tr("Your iPad"));
+            let device = expected
+                .as_deref()
+                .unwrap_or(platform.says(tr("Your iPad"), tr("Your device")));
             headline(
                 ui,
                 &trf("{device} is disconnected", &[("device", device)]),
@@ -574,13 +636,21 @@ impl AnalyzerApp {
                 let (title, body) = match &expected {
                     Some(name) => (
                         tr("Ready when you are").to_string(),
-                        trf(
-                            "Open EternalMonitor on {device}. Tap this PC there if it doesn't connect by itself.",
-                            &[("device", name)],
-                        ),
+                        match platform {
+                            Platform::Windows => trf(
+                                "Open EternalMonitor on {device}. Tap this PC there if it doesn't connect by itself.",
+                                &[("device", name)],
+                            ),
+                            Platform::Mac => trf(
+                                "Open EternalMonitor on {device}. Tap this Mac there if it doesn't connect by itself.",
+                                &[("device", name)],
+                            ),
+                        },
                     ),
                     None if self.last_ipad.is_some() => (
-                        tr("Connect another iPad").to_string(),
+                        platform
+                            .says(tr("Connect another iPad"), tr("Connect another device"))
+                            .to_string(),
                         tr("Pick whichever is easiest. This window waits for you.").to_string(),
                     ),
                     None if self.windows_10() => (
@@ -588,18 +658,26 @@ impl AnalyzerApp {
                         tr("Pick whichever is easiest. This window waits for you.").to_string(),
                     ),
                     None => (
-                        tr("Turn your iPad into a second screen").to_string(),
+                        platform
+                            .says(
+                                tr("Turn your iPad into a second screen"),
+                                tr("Turn your iPhone or iPad into a second screen"),
+                            )
+                            .to_string(),
                         tr("Pick whichever is easiest. This window waits for you.").to_string(),
                     ),
                 };
                 headline(ui, &title, &body);
             }
             if expected.is_none() {
-                ways_to_connect(ui);
+                ways_to_connect(ui, platform);
             }
         }
         self.foot(ui, |app, ui| {
-            if widgets::quiet_link(ui, tr("My iPad can't find this PC")).clicked() {
+            // It repairs Windows Firewall, Apple Devices and the driver.
+            if platform == Platform::Windows
+                && widgets::quiet_link(ui, tr("My iPad can't find this PC")).clicked()
+            {
                 app.fix_a_problem(Some(Problem::Reach));
             }
             if app.home.another {
@@ -613,7 +691,11 @@ impl AnalyzerApp {
                 }
             } else if (disconnected || app.last_ipad.is_some())
                 && !blocked
-                && widgets::quiet_link(ui, tr("Connect another iPad")).clicked()
+                && widgets::quiet_link(
+                    ui,
+                    platform.says(tr("Connect another iPad"), tr("Connect another device")),
+                )
+                .clicked()
             {
                 app.home.another = true;
             }
@@ -621,6 +703,9 @@ impl AnalyzerApp {
     }
 
     fn windows_10(&self) -> bool {
+        if self.platform == Platform::Mac {
+            return false;
+        }
         #[cfg(debug_assertions)]
         if std::env::var("ETERNAL_SIMULATE_PROBLEM").is_ok_and(|name| name == "windows-10") {
             return true;
@@ -665,7 +750,10 @@ impl AnalyzerApp {
                 );
             }
             ui.add_space(8.0);
-            not_mine = widgets::button(ui, Tone::Ghost, None, tr("That's not my iPad")).clicked();
+            let label = self
+                .platform
+                .says(tr("That's not my iPad"), tr("That's not my device"));
+            not_mine = widgets::button(ui, Tone::Ghost, None, label).clicked();
             if self.home.code_failed {
                 ui.add_space(6.0);
                 widgets::wrapped(ui, tr("There is no new code yet. Try again."), warning);
@@ -704,9 +792,10 @@ impl AnalyzerApp {
                 (Pace::Waits, _) => tr(
                     "Your screens changed a moment ago. Your PC waits a few seconds before it changes them again.",
                 ),
-                (Pace::Slow, _) => {
-                    tr("Windows is taking its time. Nothing is wrong yet, this keeps trying.")
-                }
+                (Pace::Slow, _) => self.platform.says(
+                    tr("Windows is taking its time. Nothing is wrong yet, this keeps trying."),
+                    tr("macOS is taking its time. Nothing is wrong yet, this keeps trying."),
+                ),
                 (Pace::Usual, ScreenMode::Second) => {
                     tr("Your screen may blink once. That's normal.")
                 }
@@ -734,9 +823,16 @@ impl AnalyzerApp {
         now: f64,
     ) {
         let mode = self.screen_mode();
-        if mode == ScreenMode::Second && self.second_screen_problem().is_some() {
+        if client.permission == Some(Permission::ScreenRecording) {
+            // Nothing is shown yet, so there is nothing to say about how.
+            ui.add_space(8.0);
+        } else if mode == ScreenMode::Second && self.second_screen_problem().is_some() {
             self.second_screen_card(ui);
-        } else if let Some(stops) = self.fix.freezes() {
+        } else if let Some(stops) = self
+            .fix
+            .freezes()
+            .filter(|_| self.platform == Platform::Windows)
+        {
             ui.add_space(8.0);
             let mut fix = false;
             problem_card(
@@ -766,6 +862,7 @@ impl AnalyzerApp {
                 ScreenMode::Mirror => (
                     trf("{device} shows this screen", &device),
                     mirror_text(
+                        self.platform,
                         snap.capture_resolution,
                         info.screen_px,
                         self.fills(info.device_id) == Some(true),
@@ -783,6 +880,13 @@ impl AnalyzerApp {
             };
             headline(ui, &title, body);
         }
+        if let Some(permission) = client.permission {
+            let way = permission.in_the_way(self.sent_for_screen_recording);
+            problem_card(ui, &way.title, &way.body, |ui| {
+                self.action_button(ui, way.action, snap)
+            });
+            ui.add_space(12.0);
+        }
         self.mode_cards(ui, mode, snap.pipeline_running);
         ui.add_space(12.0);
 
@@ -790,11 +894,13 @@ impl AnalyzerApp {
             // Already on: nothing to ask.
             self.answer_start_on_boot(false);
         }
+        // The Mac host can't open by itself yet.
+        let ask = self.ask_start_on_boot && self.platform == Platform::Windows;
         let wait = ASK_AFTER - self.home.live_for(now);
-        if self.ask_start_on_boot && wait <= 0.0 {
+        if ask && wait <= 0.0 {
             self.start_on_boot_question(ui);
             ui.add_space(12.0);
-        } else if self.ask_start_on_boot {
+        } else if ask {
             ui.ctx()
                 .request_repaint_after(Duration::from_secs_f64(wait.max(0.05)));
         }
@@ -820,7 +926,10 @@ impl AnalyzerApp {
             card(
                 ScreenMode::Mirror,
                 tr("Mirror"),
-                tr("Same picture as your PC"),
+                self.platform.says(
+                    tr("Same picture as your PC"),
+                    tr("Same picture as your Mac"),
+                ),
             ),
             card(
                 ScreenMode::Tablet,
@@ -828,9 +937,17 @@ impl AnalyzerApp {
                 tr("Draw here, watch your PC"),
             ),
         ];
-        let responses = widgets::card_row(ui, [1.0; 3], 30.0, cards, |painter, n, at, color| {
-            paint_mode(painter, modes[n], at, color)
-        });
+        let paint = |painter: &Painter, n: usize, at, color| {
+            paint_mode(painter, modes[n], at, color);
+        };
+        let responses = match self.platform {
+            Platform::Windows => widgets::card_row(ui, [1.0; 3], 30.0, cards, paint).to_vec(),
+            // The Mac host has no graphics tablet mode yet.
+            Platform::Mac => {
+                let [second, mirror, _] = cards;
+                widgets::card_row(ui, [1.0; 2], 30.0, [second, mirror], paint).to_vec()
+            }
+        };
         for (response, chosen) in responses.iter().zip(modes) {
             if response.clicked() {
                 self.home.explain = false;
@@ -885,16 +1002,23 @@ impl AnalyzerApp {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
             let (icon, label) = match (sound, silent) {
-                (true, true) => (Icon::Warning, tr("No sound on iPad")),
-                (true, false) => (Icon::Speaker, tr("Sound on iPad")),
-                (false, _) => (Icon::Speaker, tr("Sound on PC")),
+                (true, true) => (Icon::Warning, no_sound_on(self.platform, info)),
+                (true, false) => (Icon::Speaker, sound_on(self.platform, info)),
+                (false, _) => (
+                    Icon::Speaker,
+                    self.platform.says(tr("Sound on PC"), tr("Sound on Mac")),
+                ),
             };
             let hears = mode != ScreenMode::Tablet;
+            // The Mac host's second screen always lies on its side.
+            let mac = self.platform == Platform::Mac;
             if widgets::button_ex(ui, Tone::Secondary, Some(icon), label, hears, 0.0).clicked() {
                 self.set_stream_audio(!sound);
             }
             if mode == ScreenMode::Mirror {
                 self.fill_button(ui, info);
+            }
+            if mode == ScreenMode::Mirror {
                 return;
             }
             let label = if upright {
@@ -902,8 +1026,9 @@ impl AnalyzerApp {
             } else {
                 tr("Turn upright")
             };
-            if widgets::button_ex(ui, Tone::Secondary, Some(Icon::Turn), label, shapes, 0.0)
-                .clicked()
+            if !mac
+                && widgets::button_ex(ui, Tone::Secondary, Some(Icon::Turn), label, shapes, 0.0)
+                    .clicked()
             {
                 self.set_vdd_orientation(if upright {
                     Orientation::Landscape
@@ -939,7 +1064,8 @@ impl AnalyzerApp {
         let label = if fills {
             tr("Show everything")
         } else {
-            tr("Fill the iPad")
+            self.platform
+                .says(tr("Fill the iPad"), tr("Fill your device"))
         };
         if widgets::button(ui, Tone::Secondary, Some(Icon::Fit), label).clicked() {
             self.set_fills(info.device_id, !fills);
@@ -960,20 +1086,32 @@ impl AnalyzerApp {
         let unused = self.home.cable_since.is_some() && !arriving;
         let failed = self.control.shared.desk.failed();
         if let Some(failed) = failed.filter(|_| mode == ScreenMode::Second) {
-            self.foot(ui, |_, ui| {
+            self.foot(ui, |app, ui| {
+                let platform = app.platform;
                 foot_text(
                     ui,
                     match failed {
-                        Failed::Move => {
-                            tr("Windows didn't move the screen, so it stays where it was.")
-                        }
+                        Failed::Move => platform.says(
+                            tr("Windows didn't move the screen, so it stays where it was."),
+                            tr("macOS didn't move the screen, so it stays where it was."),
+                        ),
+                        // A Mac's second screen comes back at another size.
                         Failed::Size => {
                             tr("Windows didn't change the screen, so it stays as it was.")
                         }
                     },
                 );
-                if widgets::quiet_link(ui, tr("Arrange it in Windows")).clicked() {
-                    open_windows_page("ms-settings:display");
+                let link = platform.says(
+                    tr("Arrange it in Windows"),
+                    tr("Arrange it in System Settings"),
+                );
+                if widgets::quiet_link(ui, link).clicked() {
+                    match app.platform {
+                        Platform::Windows => open_windows_page("ms-settings:display"),
+                        Platform::Mac => {
+                            open_system_settings("com.apple.Displays-Settings.extension")
+                        }
+                    }
                 }
             });
         } else if let Some(why) = silence(snap, self.stream_audio(mode)) {
@@ -988,7 +1126,9 @@ impl AnalyzerApp {
                     ui,
                     tr("The cable is plugged in, but you're still on Wi-Fi."),
                 );
-                if snap.usb_service_reachable {
+                if app.platform == Platform::Mac {
+                    // The device decides: its app offers the cable.
+                } else if snap.usb_service_reachable {
                     if widgets::quiet_link(ui, tr("Use the cable")).clicked() {
                         app.check_connection(snap);
                     }
@@ -1074,9 +1214,13 @@ impl AnalyzerApp {
         problem_card(
             ui,
             tr("The second screen didn't start"),
-            tr("Your iPad shows your main screen until this is fixed."),
+            self.platform.says(
+                tr("Your iPad shows your main screen until this is fixed."),
+                tr("Your device shows your main screen until this is fixed."),
+            ),
             |ui| {
-                if warned {
+                // A Mac has no "Fix it".
+                if warned || self.platform == Platform::Mac && notice.retry {
                     retry = widgets::button(ui, Tone::Primary, None, tr("Try again")).clicked();
                 } else if notice.retry || notice.installer {
                     fix = widgets::button(ui, Tone::Primary, None, tr("Fix it")).clicked();
@@ -1110,6 +1254,12 @@ impl AnalyzerApp {
         self.home.explain |= explain;
         if retry {
             self.home.explain = false;
+            #[cfg(target_os = "macos")]
+            if self.platform == Platform::Mac {
+                // The main screen's picture goes on meanwhile.
+                crate::capture::try_second_screen_again(&self.control.shared);
+                return;
+            }
             self.restart_stream();
         }
         if fix {
@@ -1156,6 +1306,34 @@ pub(super) fn code_pairing_paused_text(left: Duration, cable_works: bool) -> Str
     }
 }
 
+/// The sound's button names the device: a Mac's is an iPhone as often. A name
+/// the user gave it may say neither.
+fn sound_on(platform: Platform, info: &ClientInfo) -> &'static str {
+    match device_kind(platform, info) {
+        "iPad" => tr("Sound on iPad"),
+        "iPhone" => tr("Sound on iPhone"),
+        _ => tr("Sound on your device"),
+    }
+}
+
+fn no_sound_on(platform: Platform, info: &ClientInfo) -> &'static str {
+    match device_kind(platform, info) {
+        "iPad" => tr("No sound on iPad"),
+        "iPhone" => tr("No sound on iPhone"),
+        _ => tr("No sound on your device"),
+    }
+}
+
+fn device_kind(platform: Platform, info: &ClientInfo) -> &'static str {
+    if platform == Platform::Windows {
+        return "iPad";
+    }
+    ["iPhone", "iPad"]
+        .into_iter()
+        .find(|kind| info.device_name.contains(kind))
+        .unwrap_or("")
+}
+
 /// Why the iPad plays no sound though it should (`wanted`), if something
 /// keeps it from that.
 fn silence(snap: &StatsSnapshot, wanted: bool) -> Option<&'static str> {
@@ -1195,14 +1373,18 @@ fn headline(ui: &mut Ui, text: &str, body: &str) {
     ui.add_space(13.0);
 }
 
-fn ways_to_connect(ui: &mut Ui) {
-    let open = trf(
-        "Tap {pc} on your iPad.",
-        &[(
-            "pc",
-            &crate::discovery::hostname().unwrap_or_else(|| tr("This PC").to_string()),
-        )],
-    );
+/// This computer's name, as iPads list it.
+fn this_computer(platform: Platform) -> String {
+    crate::discovery::hostname()
+        .unwrap_or_else(|| platform.says(tr("This PC"), tr("This Mac")).to_string())
+}
+
+fn ways_to_connect(ui: &mut Ui, platform: Platform) {
+    let name = this_computer(platform);
+    let open = match platform {
+        Platform::Windows => trf("Tap {pc} on your iPad.", &[("pc", &name)]),
+        Platform::Mac => trf("Tap {mac} on your iPhone or iPad.", &[("mac", &name)]),
+    };
     let icons = [Icon::Scan, Icon::Tablet, Icon::Plug];
     let card = |first, title, body| Card {
         kind: CardKind::Note(first),
@@ -1217,9 +1399,16 @@ fn ways_to_connect(ui: &mut Ui) {
             card(
                 true,
                 tr("Scan the code"),
-                tr("Open EternalMonitor on your iPad and tap Scan the code."),
+                platform.says(
+                    tr("Open EternalMonitor on your iPad and tap Scan the code."),
+                    tr("Open EternalMonitor on your iPhone or iPad and tap Scan the code."),
+                ),
             ),
-            card(false, tr("Tap this PC"), &open),
+            card(
+                false,
+                platform.says(tr("Tap this PC"), tr("Tap this Mac")),
+                &open,
+            ),
             card(false, tr("Plug in a cable"), tr("No Wi-Fi or code needed.")),
         ],
         |painter, n, at, color| {
@@ -1514,14 +1703,14 @@ mod tests {
     #[test]
     fn mirror_says_where_the_bars_are() {
         let ipad = (2420, 1668);
-        let bars = |pc, ipad| mirror_text(pc, ipad, false);
+        let bars = |pc, ipad| mirror_text(Platform::Windows, pc, ipad, false);
         assert!(bars((1920, 1080), ipad).contains("above and below"));
         assert!(bars((1280, 1024), ipad).contains("both sides"));
         assert!(!bars((2420, 1668), ipad).contains("bars"));
         // The iPad says its size the way it is held.
         assert!(bars((1920, 1080), (1668, 2420)).contains("above and below"));
 
-        let trims = |pc, ipad| mirror_text(pc, ipad, true);
+        let trims = |pc, ipad| mirror_text(Platform::Windows, pc, ipad, true);
         assert!(trims((1920, 1080), ipad).contains("left and right"));
         assert!(trims((1280, 1024), ipad).contains("top and bottom"));
         assert_eq!(trims((2420, 1668), ipad), bars((2420, 1668), ipad));

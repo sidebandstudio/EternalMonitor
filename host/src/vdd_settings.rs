@@ -24,6 +24,18 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+/// The Duo's inner screen, landscape.
+pub const DUO_INNER: (u32, u32) = (2670, 1878);
+/// The Duo's outer screen, portrait-native as the client reports it.
+pub const DUO_OUTER: (u32, u32) = (1398, 2034);
+
+/// Whether a reported screen is either of the Duo's, in either orientation.
+pub fn is_duo_screen((w, h): (u32, u32)) -> bool {
+    [DUO_INNER, DUO_OUTER]
+        .iter()
+        .any(|&(a, b)| (w, h) == (a, b) || (w, h) == (b, a))
+}
+
 /// A display mode for the virtual display's mode list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VddMode {
@@ -359,6 +371,9 @@ pub struct ResolutionMemory {
     /// An iPad with no choice starts at Normal text ([`text_sizes`]), not at
     /// its own size (`settings::SettingsFile::new_ipads_normal_text`).
     pub normal_text: bool,
+    /// A Duo with no choice starts at Bigger text: at Normal the menu bar and
+    /// the pointer of a Mac are hard to see on a screen that small.
+    pub duo_bigger_text: bool,
     pub path: Option<std::path::PathBuf>,
     pub saver: std::sync::Arc<RecordSaver>,
 }
@@ -385,7 +400,13 @@ impl ResolutionMemory {
         if !self.normal_text || device == 0 {
             return None;
         }
-        text_sizes(&sizes(modes)).map(|[_, normal, _]| normal)
+        text_sizes(&sizes(modes)).map(|[own, normal, bigger]| {
+            if self.duo_bigger_text && is_duo_screen(own) {
+                bigger
+            } else {
+                normal
+            }
+        })
     }
 
     /// Chosen in the app for the iPad `device` among its `modes`. The size
@@ -400,6 +421,18 @@ impl ResolutionMemory {
         }
         if self.starts_at(device, modes).or(offered.first().copied()) == Some(size) {
             return self.choices.0.remove(&device).is_some();
+        }
+        let (width, height) = size;
+        self.choices.0.insert(device, Size { width, height });
+        true
+    }
+
+    /// Chosen for the device `device` in macOS' display settings, which can
+    /// list sizes of its own. Whether anything changed.
+    #[cfg(target_os = "macos")]
+    pub fn keep(&mut self, device: u64, modes: &[VddMode], size: (u32, u32)) -> bool {
+        if device == 0 || !usable_size(size) || self.size_for(device, modes) == Some(size) {
+            return false;
         }
         let (width, height) = size;
         self.choices.0.insert(device, Size { width, height });
@@ -2188,6 +2221,26 @@ mod tests {
             assert_eq!(memory.choices.chosen(7), saved);
         }
         assert_eq!(memory.size_for(8, &mini), Some(normal), "another iPad");
+    }
+
+    #[test]
+    fn a_duo_starts_at_bigger_text_on_a_mac_and_keeps_what_was_chosen() {
+        let duo = modes_for_client(2670, 1878, 60);
+        let [own, normal, bigger] = text_sizes(&sizes(&duo)).unwrap();
+        let mut memory = ResolutionMemory {
+            normal_text: true,
+            ..Default::default()
+        };
+        assert_eq!(memory.size_for(7, &duo), Some(normal), "on a PC");
+        assert!(memory.choose(7, &duo, own));
+        memory.duo_bigger_text = true;
+        assert_eq!(memory.size_for(7, &duo), Some(own), "chosen before");
+        assert_eq!(memory.size_for(8, &duo), Some(bigger));
+        assert!(memory.choose(8, &duo, normal));
+        assert_eq!(memory.size_for(8, &duo), Some(normal));
+        let ipad = modes_for_client(2420, 1668, 60);
+        let [_, normal, _] = text_sizes(&sizes(&ipad)).unwrap();
+        assert_eq!(memory.size_for(9, &ipad), Some(normal), "an iPad");
     }
 
     #[test]

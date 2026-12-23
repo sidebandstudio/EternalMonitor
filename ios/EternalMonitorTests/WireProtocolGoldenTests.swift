@@ -35,7 +35,7 @@ final class WireProtocolGoldenTests: XCTestCase {
 
     func testGoldenFileIsBundledAndComplete() throws {
         XCTAssertEqual(
-            Self.vectors.count, 60,
+            Self.vectors.count, 61,
             "golden vector count drifted — update both test suites together"
         )
     }
@@ -572,6 +572,22 @@ final class WireProtocolGoldenTests: XCTestCase {
         XCTAssertEqual(noDisplay.framesSent, 77)
         XCTAssertEqual(Array(both.dropFirst(plain.count)), [Heartbeat.noticeNoDisplay, 77, 0, 0, 0])
         XCTAssertEqual(Wire.encodeControl(sessionId: 0x1234_5678, msgSeq: bothHeader.msgSeq, message: bothMessage), both)
+    }
+
+    /// What works right now comes after the frame count, only to an iPad
+    /// that follows it.
+    func testLiveHostCapsVector() throws {
+        let data = try vector("heartbeat_live_host_caps")
+        let (header, message) = try XCTUnwrap(Wire.parseControl(data))
+        guard case .heartbeat(let hb) = message else { return XCTFail("wrong type") }
+        XCTAssertEqual(hb.framesSent, 1234)
+        XCTAssertEqual(hb.hostCaps, HelloAck.hostCapMac | HelloAck.hostCapKeyboard)
+        XCTAssertEqual(Wire.encodeControl(sessionId: 0x1234_5678, msgSeq: header.msgSeq, message: message), data)
+        XCTAssertEqual(data.count, try vector("heartbeat_frames_sent").count + 2)
+        guard case .heartbeat(let without) = try XCTUnwrap(Wire.parseControl(vector("heartbeat_frames_sent"))).message else {
+            return XCTFail("wrong type")
+        }
+        XCTAssertNil(without.hostCaps)
     }
 
     func testByeVector() throws {

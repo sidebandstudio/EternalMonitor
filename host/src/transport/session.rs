@@ -13,10 +13,10 @@ use super::link::{LinkId, PeerId};
 use eternal_wire::v2::control::{
     ByeReason, ControlHeader, ControlMessage, FailedReason, Hello2, HelloAck, HelloStatus,
     InputEvent, KeyframeRequest, Nack, ReceiverReport, ScreenAsk, ScreenState, StreamConfig,
-    FEATURE_MEDIA_SIZE, FEATURE_POWER_BYE, FEATURE_SCREEN_CONTROLS, FEATURE_STANDBY_STATUS,
-    FEATURE_SUPPORTS_NACK, FEATURE_TABLET, FEATURE_WANTS_INPUT, HOSTCAP_KEYFRAME_PER_LOSS,
-    HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK, HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET, HOSTCAP_V3,
-    MIN_MEDIA_DGRAM,
+    FEATURE_LIVE_HOST_CAPS, FEATURE_MEDIA_SIZE, FEATURE_POWER_BYE, FEATURE_SCREEN_CONTROLS,
+    FEATURE_STANDBY_STATUS, FEATURE_SUPPORTS_NACK, FEATURE_TABLET, FEATURE_WANTS_INPUT,
+    HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK, HOSTCAP_SCREEN_CONTROLS,
+    HOSTCAP_TABLET, HOSTCAP_V3, MIN_MEDIA_DGRAM,
 };
 use eternal_wire::v3::wire::{Declined, HelloPayload};
 use tracing::{info, warn};
@@ -2153,8 +2153,11 @@ impl Session {
         if send_heartbeat {
             let peer = session.peer;
             let session_id = session.session_id;
-            let frames_sent = (session.info.feature_caps & FEATURE_MEDIA_SIZE != 0)
-                .then_some(session.frames_sent);
+            let features = session.info.feature_caps;
+            let live_caps = features & FEATURE_LIVE_HOST_CAPS != 0;
+            let media_size = features & FEATURE_MEDIA_SIZE != 0;
+            // The capabilities come after the frame count, so they bring it.
+            let frames_sent = (media_size || live_caps).then_some(session.frames_sent);
             // Held through a restart, until the first new frame: an iPad
             // that understands it says the picture comes back by itself,
             // unless the capture has more to say (a locked PC, no display).
@@ -2187,6 +2190,10 @@ impl Session {
                 stream_config,
                 notice,
                 frames_sent,
+                // Between two streams nobody can ask what works: no pen is
+                // held then. Left out, the iPad keeps what it last heard.
+                host_caps: (live_caps && self.not_streaming.is_none())
+                    .then(|| self.session_caps(config, features)),
             });
             actions.replies.push((
                 peer,
@@ -2502,24 +2509,11 @@ impl Session {
         // Only the client that asks hears that the host takes smaller media
         // datagrams, or changes to its screen; older iPads get the reply
         // they always did.
-        let accepts = |feature| {
-            status == HelloStatus::Ok
-                && self.active.as_ref().is_some_and(|session| {
-                    session.session_id == session_id && session.info.feature_caps & feature != 0
-                })
-        };
-        let media_size = accepts(FEATURE_MEDIA_SIZE);
-        let host_caps = config.host_caps()
-            & if accepts(FEATURE_SCREEN_CONTROLS) {
-                u16::MAX
-            } else {
-                !HOSTCAP_SCREEN_CONTROLS
-            };
-        let v3 = if status == HelloStatus::Ok && self.connections == Connections::Both {
-            HOSTCAP_V3
-        } else {
-            0
-        };
+        let features = self
+            .active
+            .as_ref()
+            .filter(|session| status == HelloStatus::Ok && session.session_id == session_id)
+            .map_or(0, |session| session.info.feature_caps);
         HelloAck {
             status,
             accepted_version: if self.connections == Connections::V3 {
@@ -2535,21 +2529,38 @@ impl Session {
             stream_config: self.negotiated_config(config),
             host_name: config.host_name(),
             auth_token,
-            host_caps: if config.tablet_mode() {
-                if status == HelloStatus::Ok {
-                    host_caps | v3 | HOSTCAP_TABLET
-                } else {
-                    0
-                }
+            host_caps: if config.tablet_mode() && status != HelloStatus::Ok {
+                0
             } else {
-                HOSTCAP_NACK
-                    | HOSTCAP_KEYFRAME_PER_LOSS
-                    | host_caps
-                    | v3
-                    | if media_size { HOSTCAP_MEDIA_SIZE } else { 0 }
+                self.session_caps(config, features)
             },
             reason: reason.to_string(),
         }
+    }
+
+    /// What the host does right now for an accepted session whose device has
+    /// these `features`.
+    fn session_caps(&self, config: &impl ConfigSource, features: u16) -> u16 {
+        let mut host_caps = config.host_caps();
+        if features & FEATURE_SCREEN_CONTROLS == 0 {
+            host_caps &= !HOSTCAP_SCREEN_CONTROLS;
+        }
+        // Only a v2 iPad doesn't know yet.
+        let v2 = self
+            .active
+            .as_ref()
+            .is_some_and(|s| s.session_id & eternal_wire::v3::SESSION_ID_FLAG == 0);
+        if v2 && self.connections == Connections::Both {
+            host_caps |= HOSTCAP_V3;
+        }
+        if config.tablet_mode() {
+            return host_caps | HOSTCAP_TABLET;
+        }
+        let media_size = features & FEATURE_MEDIA_SIZE != 0;
+        HOSTCAP_NACK
+            | HOSTCAP_KEYFRAME_PER_LOSS
+            | host_caps
+            | if media_size { HOSTCAP_MEDIA_SIZE } else { 0 }
     }
 
     fn negotiated_config(&self, source: &impl ConfigSource) -> StreamConfig {
@@ -4396,6 +4407,63 @@ mod tests {
         let ack = parse_ack(&refused.replies[0].1);
         assert_eq!(ack.status, HelloStatus::Busy);
         assert_eq!(ack.host_caps & HOSTCAP_MEDIA_SIZE, 0);
+    }
+
+    /// An iPad that follows them gets what works now in every heartbeat, on
+    /// USB too, where no smaller size is offered. An older one, which reads
+    /// them in the reply alone, gets the heartbeat it always did. The screen
+    /// controls stay with an iPad that has them.
+    #[test]
+    fn heartbeats_carry_what_works_now_to_an_ipad_that_follows_it() {
+        struct Changing(std::cell::Cell<u16>);
+        impl ConfigSource for Changing {
+            fn stream_config(&self) -> StreamConfig {
+                TestConfig.stream_config()
+            }
+            fn host_name(&self) -> String {
+                TestConfig.host_name()
+            }
+            fn host_caps(&self) -> u16 {
+                self.0.get()
+            }
+        }
+        use eternal_wire::v2::control::{HOSTCAP_KEYBOARD, HOSTCAP_MAC};
+        let peer = addr([10, 0, 0, 5], 50000);
+        for (feature_caps, follows, sized, controls) in [
+            (FEATURE_LIVE_HOST_CAPS, true, false, false),
+            (
+                FEATURE_LIVE_HOST_CAPS | FEATURE_SCREEN_CONTROLS,
+                true,
+                false,
+                true,
+            ),
+            (
+                FEATURE_LIVE_HOST_CAPS | FEATURE_MEDIA_SIZE,
+                true,
+                true,
+                false,
+            ),
+            (FEATURE_MEDIA_SIZE, false, true, false),
+            (0, false, false, false),
+        ] {
+            let mut now = Instant::now();
+            let mut session = Session::new(1234);
+            let config = Changing(std::cell::Cell::new(HOSTCAP_MAC | HOSTCAP_SCREEN_CONTROLS));
+            let accepted =
+                session.handle_control(peer, 0, media_size_hello(1, feature_caps), &config, now);
+            let mut caps = parse_ack(&accepted.replies[0].1).host_caps;
+            assert_eq!(caps & (HOSTCAP_MAC | HOSTCAP_KEYBOARD), HOSTCAP_MAC);
+            assert_eq!(caps & HOSTCAP_MEDIA_SIZE != 0, sized);
+            assert_eq!(caps & HOSTCAP_SCREEN_CONTROLS != 0, controls);
+            for now_works in [HOSTCAP_MAC | HOSTCAP_KEYBOARD, HOSTCAP_MAC] {
+                config.0.set(now_works | HOSTCAP_SCREEN_CONTROLS);
+                caps = caps & !HOSTCAP_KEYBOARD | now_works;
+                now += Duration::from_millis(100);
+                let heartbeat = heartbeat_of(&session.tick(&config, true, now));
+                assert_eq!(heartbeat.host_caps, follows.then_some(caps));
+                assert_eq!(heartbeat.frames_sent.is_some(), follows || sized);
+            }
+        }
     }
 
     /// A smaller size restarts the picture at once, inside the keyframe
@@ -7455,6 +7523,56 @@ mod tests {
             );
         }
         assert_eq!(session.session_id(), Some(id));
+    }
+
+    /// Between two streams the PC can't tell what works. It says nothing of
+    /// it, instead of taking the Pencil, keyboard or sound away until the
+    /// next stream runs, and says it again from then on.
+    #[test]
+    fn a_restart_takes_nothing_away_from_an_ipad_that_follows_what_works() {
+        use eternal_wire::v2::control::{HOSTCAP_AUDIO, HOSTCAP_KEYBOARD, HOSTCAP_PEN};
+        struct Running;
+        impl ConfigSource for Running {
+            fn stream_config(&self) -> StreamConfig {
+                TestConfig.stream_config()
+            }
+            fn host_name(&self) -> String {
+                TestConfig.host_name()
+            }
+            fn host_caps(&self) -> u16 {
+                HOSTCAP_PEN | HOSTCAP_KEYBOARD | HOSTCAP_AUDIO
+            }
+        }
+        let peer = addr([10, 0, 0, 5], 50000);
+        let mut now = Instant::now();
+        let mut session = Session::new(1234);
+        let hello = media_size_hello(1, FEATURE_LIVE_HOST_CAPS);
+        let accepted = session.handle_control(peer, 0, hello, &Running, now);
+        let caps = parse_ack(&accepted.replies[0].1).host_caps;
+        assert_eq!(caps & Running.host_caps(), Running.host_caps());
+        session.handle_control_authed(peer, report(10), &Running, now);
+        assert_eq!(
+            heartbeat_of(&session.tick(&Running, true, now)).host_caps,
+            Some(caps)
+        );
+
+        session.set_not_streaming(Some(NotStreaming::Restarting));
+        assert_eq!(RestartConfig.host_caps() & HOSTCAP_PEN, 0);
+        for _ in 0..3 {
+            now += Duration::from_secs(1);
+            session.handle_control_authed(peer, report(10), &RestartConfig, now);
+            let heartbeat = heartbeat_of(&session.restart_tick(&RestartConfig, now));
+            assert_eq!(heartbeat.host_caps, None);
+            assert!(heartbeat.frames_sent.is_some(), "the rest still comes");
+        }
+
+        session.set_not_streaming(None);
+        session.transport_resumed(now, false);
+        now += Duration::from_secs(1);
+        assert_eq!(
+            heartbeat_of(&session.tick(&Running, true, now)).host_caps,
+            Some(caps)
+        );
     }
 
     /// Only an iPad that answered its session gets them, and only while the
