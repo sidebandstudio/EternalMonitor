@@ -12,7 +12,11 @@
 //! only while someone does. Each device has a talk of its own ([`talks`]).
 
 pub mod book;
+#[cfg(any(windows, target_os = "macos"))]
+mod explorer;
 mod keys;
+#[cfg(target_os = "macos")]
+mod mac;
 pub(crate) mod messages;
 mod music;
 pub(crate) mod obs;
@@ -20,6 +24,8 @@ mod open;
 mod sample;
 mod sound;
 pub mod source;
+#[cfg(any(windows, target_os = "macos", test))]
+mod speakers;
 mod talks;
 #[cfg(test)]
 mod tests;
@@ -29,6 +35,7 @@ mod work;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
@@ -38,15 +45,20 @@ use tracing::debug;
 
 use crate::i18n::{self, Lang};
 use book::{Book, Change, Refused, Shelf};
+use sound::Card;
 use source::{say, say_with, Do, Face, Form, Group, Look, Now, Offer, Part, Picture, Press, Words};
 use talks::Conversation;
 pub(crate) use work::Computer;
 use work::Helper;
 
 pub use keys::checked as shortcut;
+#[cfg(test)]
+pub(crate) use keys::written as written_keys;
 pub use open::web as web_page;
 
 const UNDO_STEPS: usize = 20;
+/// Longest that whoever quits waits for the computer's sound.
+const SOUND_ANSWERS: Duration = Duration::from_millis(1500);
 
 /// Whether the computer takes presses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -65,6 +77,8 @@ impl Ready {
 
 type Meet = Box<dyn Fn() -> Computer + Send + Sync>;
 type Wake = Box<dyn Fn() + Send + Sync>;
+/// Makes what turned microphones off here, if anything did.
+type Microphones = Arc<dyn Fn() -> Option<Box<dyn Card>> + Send + Sync>;
 
 #[derive(Default)]
 struct State {
@@ -131,22 +145,15 @@ pub struct Deck {
     /// The device should hear something.
     changed: tokio::sync::Notify,
     meet: Meet,
+    microphones: Microphones,
 }
 
 impl Default for Deck {
     fn default() -> Self {
         #[cfg(windows)]
-        return Self::with(windows::computer);
+        return Self::with(windows::computer).turning_off(windows::microphones);
         #[cfg(target_os = "macos")]
-        return Self::with(|| {
-            Computer::new(|| {
-                if crate::input::mac::cg::screen_locked() {
-                    Ready::Locked
-                } else {
-                    Ready::Yes
-                }
-            })
-        });
+        return Self::with(|| Computer::new(mac::ready));
         #[cfg(not(any(windows, target_os = "macos")))]
         Self::with(|| Computer::new(Ready::default))
     }
@@ -160,7 +167,23 @@ impl Deck {
             obs: Arc::default(),
             changed: tokio::sync::Notify::new(),
             meet: Box::new(meet),
+            microphones: Arc::new(|| None),
         }
+    }
+
+    fn turning_off(
+        mut self,
+        microphones: impl Fn() -> Option<Box<dyn Card>> + Send + Sync + 'static,
+    ) -> Self {
+        self.microphones = Arc::new(microphones);
+        self
+    }
+
+    /// The buttons of this Mac. Only `main` makes them, so nothing built on
+    /// this library changes its sound, opens or presses anything by itself.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn of_this_mac() -> Self {
+        Self::with(mac::computer).turning_off(mac::microphones)
     }
 
     /// The buttons of a computer that is always the same.
@@ -169,6 +192,15 @@ impl Deck {
         let deck = Self::with(sample::computer);
         deck.obs.pretend(sample::obs());
         deck
+    }
+
+    /// [`Self::sample`], whose button turned the microphone off. `stuck`: it
+    /// can't be turned on.
+    #[doc(hidden)]
+    pub fn sample_with_the_microphone_off(stuck: bool) -> Self {
+        let off = Arc::new(AtomicBool::new(true));
+        let microphone = move || Some(sample::microphone(Arc::clone(&off), stuck));
+        Self::sample().turning_off(microphone)
     }
 
     /// OBS of [`Self::sample`] wants its password.
@@ -276,6 +308,36 @@ impl Deck {
     /// OBS is among the programs here.
     pub(crate) fn has_obs(&self) -> bool {
         self.state.lock().program_of_obs().is_some()
+    }
+
+    /// Whether a microphone is off because of a button, now that the program
+    /// ends. If the computer doesn't say, it is as noted.
+    pub fn keeps_a_microphone_off(&self) -> bool {
+        self.ask_microphones(|card| card.is_some_and(Card::keeps_off))
+            .unwrap_or(true)
+    }
+
+    /// Turns on the microphones a button turned off, and no other.
+    pub fn turn_microphones_on(&self) -> bool {
+        self.ask_microphones(|card| card.is_none_or(|card| card.mute_mic(false)))
+            .unwrap_or(false)
+    }
+
+    /// On a thread of its own, which nobody waits for if it gets stuck.
+    fn ask_microphones(
+        &self,
+        ask: impl FnOnce(Option<&mut dyn Card>) -> bool + Send + 'static,
+    ) -> Option<bool> {
+        let microphones = Arc::clone(&self.microphones);
+        let (tell, told) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("deck microphones".into())
+            .spawn(move || {
+                let mut card = microphones();
+                let _ = tell.send(ask(card.as_deref_mut().map(|card| card as &mut dyn Card)));
+            })
+            .ok()?;
+        told.recv_timeout(SOUND_ANSWERS).ok()
     }
 
     // ── The device ─────────────────────────────────────────────────────────

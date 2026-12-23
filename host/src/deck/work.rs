@@ -79,7 +79,8 @@ pub(super) enum Ask {
 }
 
 impl Helper {
-    /// Its thread ends with the deck, so it is always there to hear this.
+    /// Its thread ends with the deck or the program, so it hears this as long
+    /// as it matters.
     pub fn ask(&self, ask: Ask) {
         let _ = self.ask.send(ask);
     }
@@ -186,14 +187,16 @@ fn help(
         let Some(deck) = deck.upgrade() else { return };
         // What piled up meanwhile is done in order, then looked at once.
         for ask in ask.into_iter().chain(asks.try_iter()) {
-            if let Ask::Press {
-                what,
-                press,
-                answer,
-            } = ask
-            {
-                deck.busy(by, Some(Instant::now()));
-                deck.carry_out(&mut *source, &what, &press, answer, ready);
+            match ask {
+                Ask::Look => {}
+                Ask::Press {
+                    what,
+                    press,
+                    answer,
+                } => {
+                    deck.busy(by, Some(Instant::now()));
+                    deck.carry_out(&mut *source, &what, &press, answer, ready);
+                }
             }
         }
         deck.busy(by, Some(Instant::now()));

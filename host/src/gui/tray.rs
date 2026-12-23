@@ -243,7 +243,7 @@ mod imp {
             ICON_USED.store(true, Ordering::Relaxed);
         }
 
-        pub(super) fn open(&self) {
+        pub(in crate::gui) fn open(&self) {
             self.post(OPEN_WINDOW);
         }
 

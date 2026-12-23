@@ -46,6 +46,8 @@ mod fonts;
 mod home;
 mod icons;
 mod mac_permission;
+#[cfg(target_os = "macos")]
+mod mac_quit;
 mod name_box;
 mod notices;
 mod page_agents;
@@ -56,6 +58,7 @@ mod page_obs;
 mod page_performance;
 mod page_settings;
 mod port_notice;
+mod quit_ask;
 pub(crate) mod renderer;
 mod screen_asks;
 mod settings_advanced;
@@ -541,6 +544,7 @@ pub struct AnalyzerApp {
     /// update a restart refused, while what refused it hands over.
     restart_refused: Option<Reason>,
     update_refused: bool,
+    quit_ask: quit_ask::QuitAsk,
     history: History,
     quality: QualityMeter,
     /// The logo for a scale and the window renderer's device it was made
@@ -785,6 +789,7 @@ impl AnalyzerApp {
             gpu_error: None,
             restart,
             restart_refused: None,
+            quit_ask: Default::default(),
             sent_for_screen_recording: false,
             #[cfg(target_os = "macos")]
             quit: None,
@@ -1712,6 +1717,7 @@ impl eframe::App for AnalyzerApp {
         self.update_popup(&ctx, &client);
         self.draw_feedback_panel(&ctx, &client);
         self.tour(&ctx, &client);
+        self.quit_question(&ctx);
         self.finish_sign_in_pass(&ctx);
     }
 
@@ -1765,7 +1771,7 @@ impl eframe::App for AnalyzerApp {
         }
         // The new copy runs: this one leaves.
         if self.restart.poll() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.close_without_asking(ctx);
         }
         if self.restart.busy() {
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -1781,6 +1787,7 @@ impl eframe::App for AnalyzerApp {
             trim_working_set();
         }
         self.sign_in_logic(ctx);
+        self.ask_before_quitting(ctx);
     }
 }
 
@@ -2524,6 +2531,8 @@ pub fn run_gui(
             #[cfg(unix)]
             close_when_requested(cc.egui_ctx.clone(), quit.clone());
             let app = AnalyzerApp::new(cc, control);
+            #[cfg(target_os = "macos")]
+            app.quits_through_the_window(&cc.egui_ctx);
             #[cfg(target_os = "macos")]
             let app = app.quitting_with(move || {
                 hide_windows();

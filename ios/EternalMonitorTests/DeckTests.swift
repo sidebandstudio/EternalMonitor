@@ -61,6 +61,20 @@ final class DeckTests: XCTestCase {
         return model
     }
 
+    /// As `NAMED` and `Mod` in `host/src/deck/keys.rs` have them: without
+    /// Command on a PC, and without Print Screen on a Mac.
+    func testTheKeysAreTheComputers() {
+        XCTAssertEqual(OwnKeys.holds(mac: false).map(\.id), ["ctrl", "alt", "shift"])
+        XCTAssertEqual(OwnKeys.holds(mac: true).map(\.id), ["ctrl", "alt", "shift", "cmd"])
+        let (pc, mac) = (OwnKeys.names(mac: false).map(\.id), OwnKeys.names(mac: true).map(\.id))
+        XCTAssertEqual(pc.filter { !mac.contains($0) }, ["print"])
+        XCTAssertTrue(mac.allSatisfy(pc.contains))
+        let model = model()
+        XCTAssertFalse(model.isMac)
+        model.start(with: "Studio Mac", isMac: true, language: .en) { _ in }
+        XCTAssertTrue(model.isMac)
+    }
+
     /// The same lines as in `host/src/deck/messages.rs`.
     func testThePCIsUnderstoodAndUnderstands() {
         let model = model()

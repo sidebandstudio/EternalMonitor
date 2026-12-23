@@ -1,0 +1,379 @@
+//! What the buttons act on, on a Mac.
+//!
+//! None of it asks for a permission. Keys and the media keys need the one
+//! for Accessibility, which the window asks for when a device is to control
+//! the Mac. Without it their buttons say so.
+
+mod programs;
+mod sound;
+
+use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType};
+use objc2_core_foundation::CGPoint;
+use objc2_core_graphics::{CGEvent, CGEventTapLocation};
+
+use super::explorer::Explorer;
+use super::keys::{Keyboard, Keys, Mod, Shortcuts};
+use super::music::{Music, Order, Player, Playing};
+use super::open::Open;
+use super::sound::{Card, Sound};
+use super::source::{say, Words};
+use super::speakers::{self, Speakers};
+use super::{Computer, Ready};
+use crate::input::mac::cg::{self, CgPoster};
+use crate::input::mac::current_layout::CurrentLayout;
+use crate::input::mac::keys::{hid_to_kvk, ModifierState};
+use crate::input::mac::layout::{us_character, Held, KeyLayout};
+use crate::input::mac::{MacEvent, MacInjector};
+use crate::input::InputBlocked;
+
+pub(super) fn computer() -> Computer {
+    let layout = CurrentLayout::follow();
+    Computer::new(ready)
+        .with("sound", || Sound::new(Speakers::noting(sound::CoreAudio)))
+        .with("music", || Music::new(MediaKeys))
+        .with("open", || Open::new(Explorer::<programs::Mac>::new()))
+        .with("keys", || Shortcuts(PostKeys(CgPoster::new(layout))))
+}
+
+pub(super) fn microphones() -> Option<Box<dyn Card>> {
+    speakers::noted(|| sound::CoreAudio)
+}
+
+pub(super) fn ready() -> Ready {
+    if cg::screen_locked() {
+        Ready::Locked
+    } else {
+        Ready::Yes
+    }
+}
+
+/// Reads the permission, and never asks for it.
+fn no_permission() -> Option<Words> {
+    (cg::blocked() == Some(InputBlocked::NoPermission)).then(|| say("Accessibility is off"))
+}
+
+fn how_to_allow() -> Option<Words> {
+    no_permission().map(|_| {
+        say("Turn on Accessibility for EternalMonitor so your device can control this Mac.")
+    })
+}
+
+/// The keys every keyboard of a Mac has for the program that plays. macOS
+/// tells other programs what plays only through a private interface, so
+/// there is no title.
+struct MediaKeys;
+
+/// `NX_KEYTYPE_*` in `IOKit/hidsystem/ev_keymap.h`.
+fn key_type(order: &Order) -> isize {
+    match order {
+        Order::PlayOrPause => 16,
+        Order::Next => 17,
+        Order::Back => 18,
+    }
+}
+
+/// The event of one of these keys going down or up: subtype 8 of a system
+/// event, with the key and its state in the first number.
+fn media_event(order: &Order, down: bool) -> Option<objc2::rc::Retained<NSEvent>> {
+    let state = if down { 0xA } else { 0xB };
+    NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+        NSEventType::SystemDefined,
+        CGPoint { x: 0.0, y: 0.0 },
+        NSEventModifierFlags(state << 8),
+        0.0,
+        0,
+        None,
+        8,
+        key_type(order) << 16 | (state as isize) << 8,
+        -1,
+    )
+}
+
+impl Player for MediaKeys {
+    fn playing(&mut self) -> Option<Playing> {
+        None
+    }
+
+    fn knows(&self) -> bool {
+        false
+    }
+
+    fn blocked(&self) -> Option<Words> {
+        no_permission()
+    }
+
+    fn note(&self) -> Option<Words> {
+        how_to_allow()
+    }
+
+    fn order(&mut self, order: Order) -> Option<bool> {
+        let event = |down| media_event(&order, down)?.CGEvent();
+        let (Some(down), Some(up)) = (event(true), event(false)) else {
+            return Some(false);
+        };
+        for event in [down, up] {
+            CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
+        }
+        Some(true)
+    }
+}
+
+struct PostKeys(CgPoster);
+
+impl Keyboard for PostKeys {
+    fn press(&mut self, keys: &Keys) -> bool {
+        let layout = self.0.layout();
+        let Some(events) = events(keys, layout.as_deref()) else {
+            return false;
+        };
+        for event in &events {
+            self.0.post(event);
+        }
+        true
+    }
+
+    fn blocked(&self) -> Option<Words> {
+        no_permission()
+    }
+
+    fn note(&self) -> Option<Words> {
+        how_to_allow()
+    }
+}
+
+/// The keys going down in order and up again the other way round. None when
+/// this keyboard has no such key, or has it only on another shortcut.
+fn events(keys: &Keys, layout: Option<&KeyLayout>) -> Option<Vec<MacEvent>> {
+    let (key, shift) = key_of(keys, layout)?;
+    // With Shift and Command these take a picture of the screen, whatever
+    // they type: 3, 4, 6 and 5.
+    let adds_shift = shift && !keys.mods.contains(&Mod::Shift);
+    if adds_shift && keys.mods.contains(&Mod::Cmd) && (0x14..=0x17).contains(&key) {
+        return None;
+    }
+    let held = [
+        (Mod::Ctrl, 0xe0),
+        (Mod::Alt, 0xe2),
+        (Mod::Shift, 0xe1),
+        (Mod::Cmd, 0xe3),
+    ];
+    let held: Vec<_> = held
+        .into_iter()
+        .filter(|(held, _)| keys.mods.contains(held) || shift && *held == Mod::Shift)
+        .filter_map(|(_, usage)| hid_to_kvk(usage))
+        .collect();
+    let mut state = ModifierState::default();
+    let mut events = Vec::new();
+    let mut edge = |kvk, down| {
+        let held = state.update(kvk, down);
+        let flags = state.flags_for(kvk);
+        events.push(if held {
+            MacEvent::FlagsChanged { kvk, down, flags }
+        } else {
+            MacEvent::Key { kvk, down, flags }
+        });
+    };
+    held.iter().for_each(|kvk| edge(*kvk, true));
+    edge(key, true);
+    edge(key, false);
+    held.iter().rev().for_each(|kvk| edge(*kvk, false));
+    Some(events)
+}
+
+/// The key, and whether its character needs Shift on this keyboard.
+fn key_of(keys: &Keys, layout: Option<&KeyLayout>) -> Option<(u16, bool)> {
+    if let Some(number) = keys.function() {
+        // Above F12 they have no order of their own.
+        const REST: [u16; 8] = [0x69, 0x6b, 0x71, 0x6a, 0x40, 0x4f, 0x50, 0x5a];
+        let kvk = match number {
+            1..=12 => hid_to_kvk(0x3a + u16::from(number) - 1),
+            _ => REST.get(usize::from(number) - 13).copied(),
+        };
+        return kvk.map(|kvk| (kvk, false));
+    }
+    let character = match keys.key.as_str() {
+        "plus" => '+',
+        "minus" => '-',
+        named => {
+            let usage = match named {
+                "enter" => 0x28,
+                "esc" => 0x29,
+                "backspace" => 0x2a,
+                "tab" => 0x2b,
+                "space" => 0x2c,
+                "home" => 0x4a,
+                "page_up" => 0x4b,
+                "delete" => 0x4c,
+                "end" => 0x4d,
+                "page_down" => 0x4e,
+                "right" => 0x4f,
+                "left" => 0x50,
+                "down" => 0x51,
+                "up" => 0x52,
+                _ => 0,
+            };
+            if let Some(kvk) = hid_to_kvk(usage) {
+                return Some((kvk, false));
+            }
+            keys.character()?.to_lowercase().next()?
+        }
+    };
+    let command = keys.mods.contains(&Mod::Cmd);
+    let found = layout.and_then(|layout| layout.shortcut(character, command));
+    if let Some((kvk, shift)) = found {
+        return Some((kvk, shift == Some(true)));
+    }
+    // Where no key types it, macOS has shortcuts on the keys of a US
+    // keyboard, unless that key is one for another sign here.
+    let (kvk, shift) = [false, true].into_iter().find_map(|shift| {
+        let mut usages = 0x04..=0x38;
+        let usage = usages.find(|usage| us_character(*usage, shift) == Some(character))?;
+        Some((hid_to_kvk(usage)?, shift))
+    })?;
+    let typed = layout.and_then(|layout| layout.typed(kvk, Held { shift, command }));
+    let another = typed.is_some_and(|typed| typed.is_ascii_graphic());
+    (!another).then_some((kvk, shift))
+}
+
+#[cfg(test)]
+mod tests {
+    //! Nothing here is posted, opened or changed.
+    use objc2_core_graphics::CGEventType;
+
+    use super::*;
+    use crate::input::mac::keys::{FLAG_COMMAND, FLAG_CONTROL, FLAG_SHIFT};
+
+    fn keys(mods: &[Mod], key: &str) -> Keys {
+        Keys {
+            mods: mods.into(),
+            key: key.into(),
+        }
+    }
+
+    /// The keys that go down.
+    fn pressed(keys: &Keys, layout: Option<&KeyLayout>) -> Vec<u16> {
+        let events = events(keys, layout).unwrap();
+        let down = events.iter().filter_map(|event| match event {
+            MacEvent::Key {
+                kvk, down: true, ..
+            }
+            | MacEvent::FlagsChanged {
+                kvk, down: true, ..
+            } => Some(*kvk),
+            _ => None,
+        });
+        down.collect()
+    }
+
+    #[test]
+    fn everything_that_goes_down_comes_up_again() {
+        let events = events(&keys(&[Mod::Shift, Mod::Cmd], "S"), None).unwrap();
+        let (shift, command) = (FLAG_SHIFT | 0x0002, FLAG_COMMAND | 0x0008);
+        let held = |kvk, down, flags| MacEvent::FlagsChanged { kvk, down, flags };
+        let key = |down| MacEvent::Key {
+            kvk: 0x01,
+            down,
+            flags: shift | command,
+        };
+        assert_eq!(
+            events,
+            [
+                held(0x38, true, shift),
+                held(0x37, true, shift | command),
+                key(true),
+                key(false),
+                held(0x37, false, shift),
+                held(0x38, false, 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn named_keys_are_the_macs() {
+        for (id, _) in crate::deck::keys::NAMED {
+            assert!(events(&keys(&[Mod::Cmd], id), None).is_some(), "{id}");
+        }
+        for (key, kvk) in [
+            ("home", 0x73),
+            ("delete", 0x75),
+            ("left", 0x7b),
+            ("f1", 0x7a),
+        ] {
+            assert_eq!(pressed(&keys(&[], key), None), [kvk], "{key}");
+        }
+        assert_eq!(pressed(&keys(&[Mod::Ctrl], "f13"), None), [0x3b, 0x69]);
+        assert_eq!(events(&keys(&[], "f24"), None), None);
+        assert_ne!(FLAG_CONTROL, 0);
+    }
+
+    /// A German keyboard has Z where a US one has Y, and + without Shift.
+    #[test]
+    fn a_shortcut_is_where_the_keyboard_has_it() {
+        let german = KeyLayout::new(|kvk, held| match (kvk, held.shift) {
+            (0x10, false) => Some('z'),
+            (0x06, false) => Some('y'),
+            (0x1e, false) => Some('+'),
+            _ => None,
+        });
+        let undo = keys(&[Mod::Cmd], "Z");
+        assert_eq!(pressed(&undo, None), [0x37, 0x06]);
+        assert_eq!(pressed(&undo, Some(&german)), [0x37, 0x10]);
+        let larger = keys(&[Mod::Cmd], "plus");
+        assert_eq!(pressed(&larger, None), [0x38, 0x37, 0x18]);
+        assert_eq!(pressed(&larger, Some(&german)), [0x37, 0x1e]);
+        // A Russian one has no C at all without Command.
+        let empty = KeyLayout::new(|_, _| None);
+        let copy = keys(&[Mod::Ctrl], "C");
+        assert_eq!(pressed(&copy, Some(&empty)), [0x3b, 0x08]);
+    }
+
+    /// Digits need Shift on a French keyboard, and with Shift and Command 3,
+    /// 4 and 5 take a picture of the screen.
+    #[test]
+    fn a_shortcut_never_becomes_a_picture_of_the_screen() {
+        let french = crate::input::mac::layout::tests::french();
+        for (digit, kvk) in [("3", 0x14), ("4", 0x15), ("5", 0x17), ("6", 0x16)] {
+            for layout in [None, Some(&french)] {
+                let press = |mods| pressed(&keys(mods, digit), layout);
+                assert_eq!(press(&[Mod::Cmd]), [0x37, kvk]);
+                assert_eq!(press(&[Mod::Ctrl]), [0x3b, kvk]);
+                // Unless that is what it is for.
+                assert_eq!(press(&[Mod::Shift, Mod::Cmd]), [0x38, 0x37, kvk]);
+            }
+        }
+        // A US keyboard has these only there.
+        for sign in ["#", "$", "%", "^"] {
+            assert_eq!(events(&keys(&[Mod::Cmd], sign), None), None, "{sign}");
+            assert!(events(&keys(&[Mod::Ctrl], sign), None).is_some(), "{sign}");
+        }
+    }
+
+    /// A French keyboard has no ~, and another sign where a US one has it.
+    #[test]
+    fn a_shortcut_never_becomes_another_one() {
+        use crate::input::mac::layout::tests::{french, russian};
+        for (sign, layout) in [("~", french()), ("[", french())] {
+            assert_eq!(events(&keys(&[Mod::Cmd], sign), Some(&layout)), None);
+        }
+        // Russian letters are no shortcut of their own.
+        let copy = keys(&[Mod::Ctrl], "C");
+        assert_eq!(pressed(&copy, Some(&russian())), [0x3b, 0x08]);
+    }
+
+    #[test]
+    fn a_media_key_is_the_one_on_the_keyboard() {
+        for (order, key) in [
+            (Order::PlayOrPause, 16),
+            (Order::Next, 17),
+            (Order::Back, 18),
+        ] {
+            for (down, state) in [(true, 0xA), (false, 0xB)] {
+                let event = media_event(&order, down).unwrap();
+                assert_eq!(event.subtype().0, 8);
+                assert_eq!(event.data1(), key << 16 | state << 8);
+                let event = event.CGEvent().unwrap();
+                assert_eq!(CGEvent::r#type(Some(&event)), CGEventType(14));
+            }
+        }
+    }
+}
