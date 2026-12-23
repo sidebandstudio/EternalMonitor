@@ -136,10 +136,16 @@ final class ConnectionManager: ObservableObject {
     /// so the PC tells only older iPad apps to update, and that it
     /// understands why a PC isn't streaming and why it went down. It draws
     /// the PC's pointer itself, so pointer motion needs no video frame.
-    nonisolated static func featureCaps(wantsInput: Bool, wantsAudio: Bool, isUSB: Bool) -> UInt16 {
-        (wantsInput ? Hello2.featureWantsInput : 0) | (wantsAudio ? Hello2.featureWantsAudio : 0)
+    /// A device that shows only its buttons asks for nothing else.
+    nonisolated static func featureCaps(wantsInput: Bool, wantsAudio: Bool, isUSB: Bool, onlyDeck: Bool = false) -> UInt16 {
+        if onlyDeck {
+            return Hello2.featureDeck | Hello2.featureOnlyDeck | Hello2.featureChecksUpdates
+                | Hello2.featureStandbyStatus | Hello2.featurePowerBye
+        }
+        return (wantsInput ? Hello2.featureWantsInput : 0) | (wantsAudio ? Hello2.featureWantsAudio : 0)
             | (isUSB ? 0 : Hello2.featureSupportsNack | Hello2.featureMediaSize) | Hello2.featureChecksUpdates
             | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureTablet | Hello2.featureScreenControls
+            | Hello2.featureDeck
             | (E2E.drawsPointer ? Hello2.featureDrawsPointer : 0)
     }
     private var awaitingPairing = false
@@ -204,6 +210,8 @@ final class ConnectionManager: ObservableObject {
     /// toggle, latched at HELLO2 time — mid-session flips need a reconnect).
     @Published private(set) var sessionWantsInput = false
     @Published private(set) var sessionDrawingMode = false
+    /// This session was asked for the buttons alone, without a picture.
+    @Published private(set) var sessionWantsOnlyDeck = false
     /// The chosen frame rate the PC heard of when this session started.
     @Published private(set) var sessionFrameRate = UserDefaults.standard.frameRatePreference()
     @Published private(set) var sessionWantsAudio = false
@@ -292,6 +300,8 @@ final class ConnectionManager: ObservableObject {
     /// The latest nonces that have their summary.
     private var summarizedNonces: [UInt32] = []
 
+    /// The buttons this device shows for the computer.
+    let deck = DeckModel()
     let frameSlot = FrameSlot()
     /// The PC's pointer, drawn by `MetalView` when the PC sends it apart.
     let pointerOverlay = PointerOverlay()
@@ -749,6 +759,24 @@ final class ConnectionManager: ObservableObject {
         state = .connected
     }
 
+    /// Buttons that do nothing, in every state they have. `EM_UI_DECK` is
+    /// `asleep`, `locked` or `lost`.
+    func previewDeck(only: Bool) {
+        previewScreen(.mirror)
+        sessionWantsOnlyDeck = only
+        hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: "STUDIO-PC",
+            heartbeatIntervalMs: 1000, reportIntervalMs: 500, livenessTimeoutMs: 3000, streamConfig: .init(),
+            hostCaps: HelloAck.hostCapDeck | HelloAck.hostCapScreenControls | HelloAck.hostCapKeyboard, authToken: Data())
+        let trouble = ProcessInfo.processInfo.environment["EM_UI_DECK"]
+        if trouble == "asleep" || trouble == "lost" {
+            state = .disconnected
+            watchingForPC = true
+            problem = trouble == "asleep" ? .pcAsleep : .reconnecting(attempt: 1, of: 6)
+        }
+        deck.previewPages(notReady: trouble == "locked" ? "Locked. Unlock it to use the buttons." : nil,
+                          connected: state == .connected)
+    }
+
     private static func previewState(_ mode: ScreenControls.Mode, side: UInt8 = 2, turn: UInt8 = 1, text: UInt8 = 2,
                                      fit: UInt8 = 1) -> ScreenState {
         let kinds: [ScreenControls.Kind] = mode == .secondScreen ? [.mode, .side, .turn, .text] : mode == .mirror ? [.mode, .fit] : [.mode]
@@ -785,6 +813,30 @@ final class ConnectionManager: ObservableObject {
     var sessionTabletMode: Bool {
         (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapTablet != 0
     }
+    /// The computer has buttons for this device.
+    var sessionHasDeck: Bool {
+        (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapDeck != 0
+    }
+    var sessionOnlyDeck: Bool { sessionWantsOnlyDeck && sessionHasDeck }
+
+    /// Buttons are all this device shows, also while it waits for the computer
+    /// to come back. Everything that needs an answer has its own screen.
+    var showsOnlyDeck: Bool {
+        if state == .connected { return sessionOnlyDeck }
+        guard sessionWantsOnlyDeck, deck.deck.pages != nil, pairingPrompt == nil, versionMismatch == nil else { return false }
+        return lostPC != nil && lostPC?.reason == nil || isReturning || watchingForPC || reconnectAttempt > 0 || problem.map(comesBack) == true
+    }
+    /// Buttons were asked for, and this computer has none.
+    var missesDeck: Bool { state == .connected && sessionWantsOnlyDeck && !sessionHasDeck }
+
+    /// What this device is: nothing but buttons, or a screen.
+    static let onlyDeckKey = "onlyDeck"
+
+    func beOnlyDeck(_ only: Bool) {
+        UserDefaults.standard.set(only, forKey: Self.onlyDeckKey)
+        reconnectToApply()
+    }
+
     var sessionHasKeyboard: Bool {
         sessionWantsInput && (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapKeyboard != 0
     }
@@ -1375,10 +1427,12 @@ final class ConnectionManager: ObservableObject {
         videoSize = .zero
         let drawing = DrawingProfile(enabled: UserDefaults.standard.bool(forKey: "drawingMode"), isUSB: isUSB)
         sessionDrawingMode = drawing.enabled
-        let wantsInput = drawing.enabled || UserDefaults.standard.flag(forKey: "controlPC")
+        let onlyDeck = UserDefaults.standard.bool(forKey: Self.onlyDeckKey)
+        sessionWantsOnlyDeck = onlyDeck
+        let wantsInput = !onlyDeck && drawing.enabled || !onlyDeck && UserDefaults.standard.flag(forKey: "controlPC")
         sessionWantsInput = wantsInput
         sessionFrameRate = UserDefaults.standard.frameRatePreference()
-        let wantsAudio = !drawing.enabled && (audioPreference ?? UserDefaults.standard.flag(forKey: "playPCaudio"))
+        let wantsAudio = !onlyDeck && !drawing.enabled && (audioPreference ?? UserDefaults.standard.flag(forKey: "playPCaudio"))
         sessionWantsAudio = wantsAudio
         audioStats = AudioStats()
         debugState = ConnectionDebugState(host: normalizedHost, port: port)
@@ -1578,7 +1632,9 @@ final class ConnectionManager: ObservableObject {
         }
         channel.onSessionEstablished = { [weak self, weak receiver, weak assembler, weak decoder] info in
             let tablet = info.hostCaps & HelloAck.hostCapTablet != 0
-            if tablet {
+            let hasDeck = info.hostCaps & HelloAck.hostCapDeck != 0
+            let noPicture = tablet || onlyDeck && hasDeck
+            if noPicture {
                 // Only the media demultiplexer checks this id. Leave it closed
                 // for video AND audio, even if a stale packet gets through.
                 receiver?.setAcceptedSessionId(0)
@@ -1614,7 +1670,7 @@ final class ConnectionManager: ObservableObject {
                 self.sessionAcceptedAt = acceptedAt
                 if case .pcNotStreaming = self.lostPC?.reason { self.lostPC?.reason = nil }
                 if !info.hostName.isEmpty { self.attemptPCName = info.hostName }
-                self.noVideoFallback = !tablet && !isUSB && info.hostCaps & HelloAck.hostCapMediaSize != 0
+                self.noVideoFallback = !noPicture && !isUSB && info.hostCaps & HelloAck.hostCapMediaSize != 0
                     ? NoVideoFallback(wait: self.timing.noVideoStepSeconds) : nil
                 let sessionToken = PairingStore.valid(info.authToken) ? info.authToken : pairingToken
                 if self.noVideoFallback != nil, PairingStore.valid(sessionToken) {
@@ -1660,7 +1716,8 @@ final class ConnectionManager: ObservableObject {
                     self.cableBusyInARow = 0
                 }
                 self.hostStreamConfig = info.streamConfig
-                if tablet {
+                if hasDeck { self.deck.start(with: info.hostName) { [weak channel] in channel?.sendDeck($0) } }
+                if noPicture {
                     self.audioPlayer?.stop()
                     self.audioPlayer = nil
                     self.sessionWantsAudio = false
@@ -1894,6 +1951,12 @@ final class ConnectionManager: ObservableObject {
                 self.hearScreen(state, seq: seq)
             }
         }
+        channel.onDeck = { [weak self] message in
+            Task { @MainActor in
+                guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
+                self.deck.hear(message)
+            }
+        }
         channel.onStreamConfig = { [weak self, weak assembler] config in
             assembler?.framePeriodUs = 1_000_000 / UInt64(max(1, config.fps))
             Task { @MainActor in
@@ -1916,7 +1979,7 @@ final class ConnectionManager: ObservableObject {
             screenPtH: UInt16(clamping: Int(screen.bounds.height)),
             refreshHz: UInt8(clamping: maximumFPS(screen)),
             decoderCaps: Hello2.capDecodeH264 | Hello2.capDecodeHEVC,
-            featureCaps: Self.featureCaps(wantsInput: wantsInput, wantsAudio: wantsAudio, isUSB: isUSB),
+            featureCaps: Self.featureCaps(wantsInput: wantsInput, wantsAudio: wantsAudio, isUSB: isUSB, onlyDeck: onlyDeck),
             deviceId: DeviceIdentity.load(),
             preferredFPS: drawing.preferredFPS(sessionFrameRate, maximum: maximumFPS(screen)),
             authToken: pairingToken
@@ -3299,6 +3362,7 @@ final class ConnectionManager: ObservableObject {
         frameAssembler?.reset()
         _ = streamCounters.drain()
 
+        deck.stop()
         controlChannel = nil
         controlChannelBox.value = nil
         mediaLink = nil

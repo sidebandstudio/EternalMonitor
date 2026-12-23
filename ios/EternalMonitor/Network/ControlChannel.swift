@@ -39,6 +39,8 @@ final class ControlChannel {
     /// How the screen is, from a PC with `HelloAck.hostCapScreenControls`,
     /// and the message's number.
     var onScreenState: ((ScreenState, UInt32) -> Void)?
+    /// A message about the buttons, from a PC with `HelloAck.hostCapDeck`.
+    var onDeck: ((Data) -> Void)?
     var onDiagnostic: ((String) -> Void)?
     /// Snapshot provider for periodic receiver reports.
     var reportProvider: (() -> ReceiverReport)?
@@ -64,6 +66,8 @@ final class ControlChannel {
     private var pingTimer: DispatchSourceTimer?
     private var burstPingsRemaining = 0
     private var estimator = ClockEstimator()
+    private var talk = TalkEnd()
+    private var talkTimer: DispatchWorkItem?
 
     /// Client clock (µs) of the last host heartbeat; 0 = none yet. Read by the
     /// ConnectionManager's watchdog.
@@ -262,6 +266,12 @@ final class ControlChannel {
             guard header.sessionId == sessionId, sessionId != 0,
                   hostCaps & HelloAck.hostCapScreenControls != 0 else { return }
             onScreenState?(state, header.msgSeq)
+        case .talk(let heard):
+            guard header.sessionId == sessionId, sessionId != 0,
+                  hostCaps & HelloAck.hostCapDeck != 0 else { return }
+            let messages = talk.hear(heard, at: Self.uptime)
+            sendTalk()
+            for message in messages { onDeck?(message) }
         default:
             break
         }
@@ -314,6 +324,7 @@ final class ControlChannel {
 
         sessionId = ack.sessionId
         hostCaps = ack.hostCaps
+        talk = TalkEnd()
         pointer?.reset()
         SupportDiagnostics.notePCName(ack.hostName)
         onDiagnostic?("Session \(ack.sessionId) established with \(ack.hostName)")
@@ -345,6 +356,30 @@ final class ControlChannel {
         queue.async { [self] in
             guard sessionId != 0, hostCaps & HelloAck.hostCapScreenControls != 0 else { return }
             sendMessage(.screenAsk(ask))
+        }
+    }
+
+    /// Says something about the buttons. It arrives once, or never if the
+    /// session ends first.
+    func sendDeck(_ message: Data) {
+        queue.async { [self] in
+            guard sessionId != 0, hostCaps & HelloAck.hostCapDeck != 0 else { return }
+            talk.say(message, at: Self.uptime)
+            sendTalk()
+        }
+    }
+
+    private static var uptime: TimeInterval { Double(clientNowUs()) / 1_000_000 }
+
+    /// Sends what is due, and comes back for the rest.
+    private func sendTalk() {
+        guard sessionId != 0 else { return }
+        while let next = talk.next(at: Self.uptime) { sendMessage(.talk(next)) }
+        talkTimer?.cancel()
+        talkTimer = talk.due.map { due in
+            let timer = DispatchWorkItem { [weak self] in self?.sendTalk() }
+            queue.asyncAfter(deadline: .now() + max(0, due - Self.uptime), execute: timer)
+            return timer
         }
     }
 
@@ -460,6 +495,8 @@ final class ControlChannel {
             reportTimer = nil
             pingTimer?.cancel()
             pingTimer = nil
+            talkTimer?.cancel()
+            talkTimer = nil
             helloTemplate = nil
             helloBytes = Data()
             clientNonce = 0

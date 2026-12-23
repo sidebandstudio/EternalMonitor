@@ -1,0 +1,327 @@
+import SwiftUI
+
+/// Everything that changes the buttons, over whichever view shows them: the
+/// list of what can be added, the name, the picture, and undo.
+struct DeckEditing<Content: View>: View {
+    @ObservedObject var model: DeckModel
+    @EnvironmentObject private var controls: StreamControlsModel
+    var isOn = false
+    @ViewBuilder let content: (DeckEditor) -> Content
+
+    @State private var name = ""
+
+    var body: some View {
+        content(DeckEditor(isOn: isOn, edit: { edit in
+            if case .name(let button) = edit { name = button.name }
+            controls.deckEdit = edit
+        }, change: change))
+            .overlay(alignment: .bottom) { note }
+            .sheet(isPresented: shows { if case .name = $0 { false } else { true } }) {
+                switch controls.deckEdit {
+                case .add(let page): DeckAdd(model: model, page: page, change: change).appLanguage()
+                case .picture(let button): DeckPictures(button: button) { change(.picture(button.id, $0)) }.appLanguage()
+                case .name, nil: EmptyView()
+                }
+            }
+            .alert(L("Name"), isPresented: shows { if case .name = $0 { true } else { false } }) {
+                TextField(L("Name"), text: $name)
+                Button(L("Cancel"), role: .cancel) {}
+                if case .name(let button) = controls.deckEdit {
+                    // Without one it has its own again.
+                    Button(L("Save")) { change(.name(button.id, name.isEmpty ? nil : name)) }
+                }
+            }
+    }
+
+    private func shows(_ kind: @escaping (DeckEdit) -> Bool) -> Binding<Bool> {
+        Binding { controls.deckEdit.map(kind) ?? false } set: { if !$0 { controls.deckEdit = nil } }
+    }
+
+    private func change(_ change: DeckSaid.Change) { withAnimation(Motion.gentle) { model.change(change) } }
+
+    private var note: some View {
+        ZStack {
+            if let failure = model.changeFailure {
+                pill { Text(failure).foregroundStyle(Theme.warning) }
+                    .onAppear { AccessibilityNotification.Announcement(failure).post() }
+            } else if model.offersUndo, model.deck.canUndo {
+                Button { change(.undo) } label: {
+                    pill { Label(L("Undo"), systemImage: "arrow.uturn.backward").foregroundStyle(Theme.text) }
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("deck.undo")
+            }
+        }
+        .animation(Motion.fade, value: model.offersUndo && model.deck.canUndo)
+        .animation(Motion.fade, value: model.changeFailure)
+        .padding(.bottom, 8)
+    }
+
+    private func pill(@ViewBuilder _ text: () -> some View) -> some View {
+        text()
+            .font(.app(15, .medium, relativeTo: .callout))
+            .padding(.horizontal, 18)
+            .frame(minHeight: 44)
+            .background(Capsule().fill(Color(hex: 0x26262A)))
+            .overlay(Capsule().strokeBorder(Theme.borderStrong, lineWidth: 1))
+            .transition(.opacity)
+    }
+}
+
+/// What can go on a button. The computer says what there is.
+private struct DeckAdd: View {
+    @ObservedObject var model: DeckModel
+    let page: UInt32
+    let change: (DeckSaid.Change) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+    @State private var added: Set<String> = []
+    @State private var own: Own?
+
+    private enum Own: Identifiable { case keys, web; var id: Self { self } }
+
+    private var groups: [Deck.Group] {
+        guard !search.isEmpty else { return model.deck.groups }
+        return model.deck.groups.map { group in
+            var found = group
+            found.offers = group.offers.filter { $0.name.localizedStandardContains(search) }
+            return found
+        }.filter { !$0.offers.isEmpty }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if model.isFinding { ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear) }
+                if search.isEmpty {
+                    Section {
+                        row(L("Web page"), "globe", "deck.own.web") { own = .web }
+                        row(L("Shortcut of your own"), "keyboard", "deck.own.keys") { own = .keys }
+                    }
+                }
+                ForEach(groups) { group in
+                    Section {
+                        ForEach(group.offers) { offer in OfferRow(model: model, offer: offer, added: added.contains(offer.id)) { add(offer) } }
+                    } header: {
+                        HStack {
+                            Text(group.name)
+                            if group.searching { ProgressView().controlSize(.mini) }
+                        }
+                    } footer: {
+                        if let note = group.note { Text(note) }
+                    }
+                }
+            }
+            .scrollContentBackground(.hidden)
+            .background(Theme.canvas)
+            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(L("Search")))
+            .navigationTitle(L("Add a button"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L("Done")) { dismiss() }.accessibilityIdentifier("deck.add.done")
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if let failure = model.changeFailure {
+                    Text(failure).font(.app(15, .medium)).foregroundStyle(Theme.warning).padding(12)
+                        .frame(maxWidth: .infinity).background(Theme.surface)
+                }
+            }
+            .navigationDestination(item: $own) { own in
+                switch own {
+                case .keys: OwnKeys { put(.keys(mods: $0, key: $1)) }
+                case .web: OwnPage { put(.web($0)) }
+                }
+            }
+        }
+        .tint(Theme.accent)
+        .onAppear { model.find() }
+    }
+
+    private func row(_ title: String, _ symbol: String, _ id: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol).font(.system(size: 19)).foregroundStyle(Theme.text).frame(width: 34)
+                Text(title).font(.app(16, relativeTo: .body)).foregroundStyle(Theme.text)
+                Spacer()
+                Image(systemName: "chevron.forward").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textFaint)
+            }
+        }
+        .listRowBackground(Theme.surface)
+        .accessibilityIdentifier(id)
+    }
+
+    /// At the end of the page. The list stays open for the next one.
+    private func put(_ new: DeckSaid.New) { change(.add(new, page: page, at: 1_000)) }
+
+    private func add(_ offer: Deck.Offer) {
+        put(.offer(offer.id))
+        added.insert(offer.id)
+    }
+}
+
+private struct OfferRow: View {
+    @ObservedObject var model: DeckModel
+    let offer: Deck.Offer
+    let added: Bool
+    let add: () -> Void
+
+    var body: some View {
+        Button(action: add) {
+            HStack(spacing: 14) {
+                DeckPicture(model: model, picture: offer.picture, symbol: offer.symbol, size: 19).frame(width: 34)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(offer.name).font(.app(16, relativeTo: .body)).foregroundStyle(Theme.text)
+                    if !offer.does.isEmpty {
+                        Text(offer.does).font(.app(13, relativeTo: .footnote)).foregroundStyle(Theme.textMuted)
+                    }
+                }
+                Spacer()
+                Image(systemName: added ? "checkmark" : "plus")
+                    .foregroundStyle(added ? Theme.accent : Theme.textMuted)
+            }
+        }
+        .listRowBackground(Theme.surface)
+        .accessibilityLabel(offer.name)
+        .accessibilityHint(offer.does)
+        .accessibilityValue(added ? L("Added") : "")
+        .accessibilityIdentifier("deck.offer.\(offer.id)")
+        // Only the pictures someone sees are fetched.
+        .onAppear { model.fetch([offer.picture].compactMap { $0 }) }
+    }
+}
+
+private struct OwnPage: View {
+    let add: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var address = ""
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("example.com", text: $address)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .accessibilityLabel(L("Address"))
+                    .accessibilityIdentifier("deck.web.address")
+                    .onSubmit(finish)
+            } footer: {
+                Text(L("It opens in the browser on your PC."))
+            }
+            .listRowBackground(Theme.surface)
+        }
+        .scrollContentBackground(.hidden)
+        .background(Theme.canvas)
+        .navigationTitle(L("Web page"))
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("Add"), action: finish).disabled(address.isEmpty) } }
+    }
+
+    private func finish() {
+        guard !address.isEmpty else { return }
+        add(address)
+        dismiss()
+    }
+}
+
+private struct OwnKeys: View {
+    let add: ([String], String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var mods: Set<String> = ["ctrl"]
+    @State private var character = ""
+    @State private var named = ""
+
+    /// In the computer's spelling, and as they are written on the keys.
+    private static let holds = [("ctrl", "Ctrl"), ("alt", "Alt"), ("shift", "Shift")]
+    private static let names = [("enter", "Enter"), ("esc", "Esc"), ("tab", "Tab"), ("space", "Space"), ("backspace", "Backspace"),
+                                ("delete", "Delete"), ("home", "Home"), ("end", "End"), ("page_up", "Page Up"), ("page_down", "Page Down"),
+                                ("left", "←"), ("right", "→"), ("up", "↑"), ("down", "↓"), ("print", "Print Screen")]
+        + (1...12).map { ("f\($0)", "F\($0)") }
+
+    private var key: String { named.isEmpty ? character : named }
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(Self.holds, id: \.0) { id, name in
+                    Toggle(isOn: .init { mods.contains(id) } set: { if $0 { mods.insert(id) } else { mods.remove(id) } }) { Text(verbatim: name) }
+                        .accessibilityIdentifier("deck.keys.\(id)")
+                }
+            } header: { Text(L("Hold")) }
+            .listRowBackground(Theme.surface)
+            Section {
+                TextField(L("Letter or number"), text: $character)
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("deck.keys.character")
+                    .onChange(of: character) { _, typed in
+                        // The last one typed counts.
+                        if typed.count > 1 { character = String(typed.suffix(1)) }
+                        if !typed.isEmpty { named = "" }
+                    }
+                Picker(L("Other key"), selection: $named) {
+                    Text(L("None")).tag("")
+                    ForEach(Self.names, id: \.0) { id, name in Text(verbatim: name).tag(id) }
+                }
+            } header: { Text(L("Press")) }
+            .listRowBackground(Theme.surface)
+        }
+        .scrollContentBackground(.hidden)
+        .background(Theme.canvas)
+        .navigationTitle(L("Shortcut of your own"))
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button(L("Add")) {
+                    add(Self.holds.map(\.0).filter(mods.contains), key)
+                    dismiss()
+                }
+                .disabled(key.isEmpty)
+            }
+        }
+    }
+}
+
+/// Another picture for a button, or its own again.
+private struct DeckPictures: View {
+    let button: Deck.Button
+    let choose: (String?) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 60), spacing: 12)], spacing: 12) {
+                    ForEach(DeckSymbol.all, id: \.name) { name, symbol in
+                        Button {
+                            choose(name)
+                            dismiss()
+                        } label: {
+                            Image(systemName: symbol)
+                                .font(.system(size: 24))
+                                .foregroundStyle(Theme.text)
+                                .frame(maxWidth: .infinity, minHeight: 60)
+                        }
+                        .buttonStyle(PanelButtonStyle(fill: Theme.surfaceRaised, radius: 14))
+                    }
+                }
+                .padding(18)
+            }
+            .background(Theme.canvas)
+            .navigationTitle(L("Picture"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(L("Cancel")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L("Use its own")) {
+                        choose(nil)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .tint(Theme.accent)
+        .presentationDetents([.medium, .large])
+    }
+}

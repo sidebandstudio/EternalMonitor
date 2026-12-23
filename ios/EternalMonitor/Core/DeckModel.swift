@@ -1,0 +1,268 @@
+import SwiftUI
+
+/// The buttons on this device: what the computer said about them, and what is
+/// on its way to it. A press goes out once. When its answer doesn't come in
+/// time, or the connection ends first, the button says that it wasn't sent,
+/// and nothing presses it again but a finger.
+@MainActor
+final class DeckModel: ObservableObject {
+    /// What a button says about its last press, besides what the computer
+    /// says about it.
+    enum Press: Equatable {
+        case waiting
+        /// Why it didn't work.
+        case failed(String)
+    }
+
+    @Published private(set) var deck = Deck()
+    @Published private(set) var presses: [UInt32: Press] = [:]
+    @Published private(set) var pictures: [String: UIImage] = [:]
+    /// The computer has buttons for this device and is there.
+    @Published private(set) var isConnected = false
+    /// Why the last change to the buttons didn't work, for a moment.
+    @Published private(set) var changeFailure: String?
+    /// Undo is offered for a moment after a change made here.
+    @Published private(set) var offersUndo = false
+    /// The computer's list is asked for and not here yet.
+    @Published private(set) var isFinding = false
+
+    private var send: ((Data) -> Void)?
+    /// Whose buttons these are.
+    private var computer: String?
+    private var isSeen = false
+    private var number: UInt32 = 0
+    private var sent: [UInt32: UInt32] = [:]
+    private var asked: Set<String> = []
+    private var clearing: [UInt32: Task<Void, Never>] = [:]
+    private var failureTask: Task<Void, Never>?
+    private var undoTask: Task<Void, Never>?
+    private let clock: () -> UInt64
+
+    /// A press that takes longer says so on its button.
+    static let secondsToWait = 0.4
+    static let secondsToAnswer = 2.5
+    static let secondsToTell = 3.0
+    static let secondsToUndo = 6.0
+
+    init(clock: @escaping () -> UInt64 = ControlChannel.clientNowUs) {
+        self.clock = clock
+    }
+
+    // MARK: - The connection
+
+    /// The session with a computer that has buttons for this device.
+    func start(with computer: String, language: AppLanguage = LanguageStore.shared.current, send: @escaping (Data) -> Void) {
+        if computer != self.computer { forget() }
+        self.computer = computer
+        self.send = send
+        isConnected = true
+        say(.hello(language: language.rawValue))
+    }
+
+    /// The session is over. The buttons stay as they were, to see and not to
+    /// press, until the computer is back.
+    func stop() {
+        guard isConnected else { return }
+        isConnected = false
+        send = nil
+        isFinding = false
+        for button in Set(sent.values) { fail(button, L("Not sent")) }
+        sent = [:]
+        asked = asked.filter { pictures[$0] != nil }
+    }
+
+    /// Another computer has other buttons.
+    private func forget() {
+        stop()
+        deck = Deck()
+        presses = [:]
+        pictures = [:]
+        asked = []
+    }
+
+    /// Someone sees the buttons, or no longer: only then does the computer
+    /// say what changes.
+    func look(_ on: Bool) {
+        guard on != isSeen else { return }
+        isSeen = on
+        say(.look(on))
+    }
+
+    func changeLanguage(_ language: AppLanguage) {
+        if isConnected { say(.hello(language: language.rawValue)) }
+    }
+
+    private func say(_ said: DeckSaid) { send?(said.data) }
+
+    func hear(_ message: Data) {
+        switch DeckHeard(message) {
+        case .pages(let computer, let pages, let canUndo):
+            var new = deck
+            (new.computer, new.pages, new.canUndo) = (computer, pages, canUndo)
+            let there = Set(pages.flatMap(\.buttons).map(\.id))
+            new.now = new.now.filter { there.contains($0.key) }
+            deck = new
+            fetch(pages.flatMap(\.buttons).compactMap(\.picture))
+            // They are here for when someone opens them.
+            if !isSeen { say(.look(false)) }
+        case .state(let states):
+            deck.now.merge(states) { $1 }
+            fetch(states.values.compactMap(\.picture))
+        case .computer(let notReady): deck.notReady = notReady
+        case .done(let n, let says, let ok): done(n, ok ? nil : says ?? L("That didn't work."))
+        case .offers(_, let groups):
+            deck.groups = groups
+            isFinding = false
+        case .picture(let id, let data): pictures[id] = UIImage(data: data)
+        case nil: break
+        }
+    }
+
+    // MARK: - Presses
+
+    /// Whether a press can be sent now.
+    var takesPresses: Bool { isConnected && deck.notReady == nil }
+
+    func press(_ button: UInt32, _ part: Deck.Part = .middle) {
+        guard takesPresses else { return }
+        number &+= 1
+        let n = number
+        sent[n] = button
+        if case .failed = presses[button] { presses[button] = nil }
+        say(.press(n: n, button: button, part: part, atUs: clock()))
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.secondsToWait))
+            guard let self, self.sent[n] != nil else { return }
+            self.presses[button] = .waiting
+            try? await Task.sleep(for: .seconds(Self.secondsToAnswer - Self.secondsToWait))
+            guard self.sent.removeValue(forKey: n) != nil else { return }
+            self.fail(button, L("Not sent"))
+        }
+    }
+
+    private func done(_ n: UInt32, _ failure: String?) {
+        guard let button = sent.removeValue(forKey: n) else {
+            // The answer to a change.
+            if let failure { tell(failure) }
+            return
+        }
+        if let failure {
+            fail(button, failure)
+        } else if presses[button] == .waiting, !sent.values.contains(button) {
+            presses[button] = nil
+        }
+    }
+
+    private func fail(_ button: UInt32, _ why: String) {
+        presses[button] = .failed(why)
+        clearing[button]?.cancel()
+        clearing[button] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.secondsToTell))
+            guard !Task.isCancelled else { return }
+            self?.presses[button] = nil
+        }
+    }
+
+    // MARK: - Changes
+
+    func change(_ change: DeckSaid.Change) {
+        guard isConnected else { return }
+        number &+= 1
+        say(.change(n: number, change))
+        showAtOnce(change)
+        // What was added is taken away like any other button.
+        undoTask?.cancel()
+        switch change {
+        case .add, .addPage, .undo: offersUndo = false
+        case .move, .remove, .name, .picture, .removePage:
+            offersUndo = true
+            undoTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(Self.secondsToUndo))
+                if !Task.isCancelled { self?.offersUndo = false }
+            }
+        }
+    }
+
+    /// Moving and removing show under the finger. The computer says what is
+    /// so right after.
+    private func showAtOnce(_ change: DeckSaid.Change) {
+        guard var pages = deck.pages else { return }
+        func take(_ id: UInt32) -> Deck.Button? {
+            for page in pages.indices {
+                if let at = pages[page].buttons.firstIndex(where: { $0.id == id }) { return pages[page].buttons.remove(at: at) }
+            }
+            return nil
+        }
+        switch change {
+        case .remove(let id): _ = take(id)
+        case .move(let id, let page, let at):
+            guard let to = pages.firstIndex(where: { $0.id == page }), let button = take(id) else { return }
+            pages[to].buttons.insert(button, at: min(at, pages[to].buttons.count))
+        default: return
+        }
+        deck.pages = pages
+    }
+
+    private func tell(_ failure: String) {
+        changeFailure = failure
+        failureTask?.cancel()
+        failureTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.secondsToTell))
+            guard !Task.isCancelled else { return }
+            self?.changeFailure = nil
+        }
+    }
+
+    /// Asks the computer what can go on a button.
+    func find() {
+        guard isConnected else { return }
+        number &+= 1
+        isFinding = deck.groups.isEmpty
+        say(.find(n: number))
+    }
+
+    /// Asks once for each picture that isn't here.
+    func fetch(_ ids: [String]) {
+        let missing = Set(ids).subtracting(asked).sorted()
+        guard isConnected, !missing.isEmpty else { return }
+        asked.formUnion(missing)
+        say(.want(missing))
+    }
+
+    #if DEBUG
+    func previewPages(notReady: String?, connected: Bool) {
+        func button(_ id: UInt32, _ form: Deck.Form, _ name: String, _ symbol: String, _ picture: String? = nil) -> Deck.Button {
+            .init(id: id, form: form, name: name, symbol: symbol, picture: picture)
+        }
+        for (name, symbol, color) in [("browser", "globe", UIColor.systemBlue), ("notes", "note.text", .systemYellow), ("paint", "paintbrush", .systemPink)] {
+            let size = CGSize(width: 96, height: 96)
+            pictures[name] = UIGraphicsImageRenderer(size: size).image { _ in
+                color.setFill()
+                UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 24).fill()
+                UIImage(systemName: symbol)?.withTintColor(.white).draw(in: CGRect(x: 22, y: 22, width: 52, height: 52))
+            }
+        }
+        deck = Deck(computer: "STUDIO-PC", pages: [
+            .init(id: 1, buttons: [button(1, .level, "Volume", "volume"), button(2, .button, "Microphone", "microphone"),
+                                   button(3, .player, "Music", "music"), button(4, .button, "Browser", "web", "browser"),
+                                   button(5, .button, "Notes", "program", "notes"), button(6, .button, "Paint", "program", "paint")]),
+            .init(id: 2, buttons: [button(7, .button, "Go live", "live"), button(8, .button, "Record", "record"),
+                                   button(9, .button, "Old program", "program")]),
+        ], now: [
+            1: .init(says: "60%", level: 60), 2: .init(look: .muted, says: "Muted"),
+            3: .init(look: .on, says: "Night coast", more: "The Harbour"),
+            7: .init(look: .ask, says: "Tap again to start"), 8: .init(look: .hot, says: "Recording 1:02"), 9: .init(look: .gone, says: "Not on this PC"),
+        ], notReady: notReady, canUndo: true, groups: [
+            .init(id: "programs", name: "Programs", searching: false, offers: [
+                .init(id: "a", name: "Browser", symbol: "web", picture: "browser", does: "Opens Browser"),
+                .init(id: "b", name: "Notes", symbol: "program", picture: "notes", does: "Opens Notes")]),
+            .init(id: "sound", name: "Sound", searching: false, offers: [
+                .init(id: "c", form: .level, name: "Volume", symbol: "volume", does: "Louder, quieter, off and on")]),
+            .init(id: "obs", name: "OBS", searching: false,
+                  note: "Scenes, recording and going live. Connect it on your computer first.", offers: []),
+        ])
+        isConnected = connected
+        presses[4] = connected ? .failed("Not sent") : nil
+    }
+    #endif
+}

@@ -35,6 +35,7 @@ enum Wire {
         case screenState = 0x1F
         case inputEvent = 0x20
         case call = 0x21
+        case talk = 0x24
         case identify = 0x1A
         case identity = 0x1B
         case error = 0x7F
@@ -285,6 +286,10 @@ struct Hello2: Equatable {
     /// the screen (`ScreenAsk`), and answers for itself on a cable
     /// (`CallWish`). Bit 9 is taken by the Mac app.
     static let featureScreenControls: UInt16 = 1 << 10
+    /// This app can show buttons that act on the computer (`Talk`).
+    static let featureDeck: UInt16 = 1 << 12
+    /// Only the buttons in this session, no picture.
+    static let featureOnlyDeck: UInt16 = 1 << 13
     static let maxNameLength = 64
 
     var protoMin: UInt8 = 2
@@ -350,6 +355,8 @@ struct HelloAck: Equatable {
     /// The PC takes `ScreenAsk` and says how the screen is (`ScreenState`).
     /// Bit 10 is taken by the Mac app.
     static let hostCapScreenControls: UInt16 = 1 << 11
+    /// The computer has buttons for this device, which is paired with it.
+    static let hostCapDeck: UInt16 = 1 << 14
     var status: HelloStatus
     var acceptedVersion: UInt8
     var clientNonce: UInt32
@@ -632,6 +639,7 @@ enum ControlMessage: Equatable {
     case screenAsk(ScreenAsk)
     case screenState(ScreenState)
     case call(CallWish)
+    case talk(Talk)
 
     var packetType: Wire.PacketType {
         switch self {
@@ -653,6 +661,7 @@ enum ControlMessage: Equatable {
         case .screenAsk: return .screenAsk
         case .screenState: return .screenState
         case .call: return .call
+        case .talk: return .talk
         }
     }
 }
@@ -789,6 +798,13 @@ extension Wire {
             body.append(contentsOf: [s.can, s.busy, s.modes, s.mode, s.side, s.turn, s.text, s.fit])
         case .call(let wish):
             body.append(wish.rawValue)
+        case .talk(let talk):
+            body.appendLE(talk.got)
+            body.append(talk.piece.map { $0.last ? 3 : 1 } ?? 0)
+            if let piece = talk.piece {
+                body.appendLE(piece.number)
+                body.append(piece.data)
+            }
         case .inputEvent(let e):
             body.append(e.inputVer)
             body.append(e.kind)
@@ -947,6 +963,14 @@ extension Wire {
         case .call:
             guard let raw = r.readU8(), let wish = CallWish(rawValue: raw) else { return nil }
             message = .call(wish)
+        case .talk:
+            guard let got = r.readU32(), let flags = r.readU8() else { return nil }
+            var talk = Talk(got: got)
+            if flags & 1 != 0 {
+                guard let number = r.readU32(), let data = r.take(r.remaining) else { return nil }
+                talk.piece = .init(number: number, last: flags & 2 != 0, data: Data(data))
+            }
+            message = .talk(talk)
         case .media, .mediaFec, .audio, .error:
             return nil
         }

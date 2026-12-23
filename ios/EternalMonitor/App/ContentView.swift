@@ -3,15 +3,30 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var connectionManager: ConnectionManager
     @StateObject private var controls = StreamControlsModel()
+    @ObservedObject private var language = LanguageStore.shared
+    /// Whether this device shows only buttons. Nil until someone chose.
+    @AppStorage(ConnectionManager.onlyDeckKey) private var onlyDeck: Bool?
 
     /// Also between two sessions, while the PC changes its mode.
     private var showsControls: Bool {
-        connectionManager.state == .connected || connectionManager.modeOnItsWay != nil
+        !connectionManager.showsOnlyDeck && !connectionManager.missesDeck
+            && (connectionManager.state == .connected || connectionManager.modeOnItsWay != nil)
+    }
+
+    private var pc: String { connectionManager.hostInfo?.hostName ?? L("Your PC") }
+
+    /// A phone is asked once what it is to be.
+    private var asksForRole: Bool {
+        onlyDeck == nil && UIDevice.current.userInterfaceIdiom == .phone
+            && connectionManager.state == .connected && connectionManager.sessionHasDeck
     }
 
     var body: some View {
         Group {
-            switch connectionManager.state {
+            // It stays while the connection comes back.
+            if connectionManager.showsOnlyDeck {
+                DeckScreen(model: connectionManager.deck)
+            } else { switch connectionManager.state {
             case .disconnected, .connecting:
                 if connectionManager.modeOnItsWay != nil {
                     // The picture is on its way. The page for connecting
@@ -24,16 +39,28 @@ struct ContentView: View {
                     ConnectView(help: $controls.help, feedback: $controls.feedback)
                 }
             case .connected:
-                if connectionManager.sessionTabletMode {
+                if connectionManager.missesDeck {
+                    DeckMissing(pc: pc, showScreen: { connectionManager.beOnlyDeck(false) }, disconnect: connectionManager.cancel)
+                } else if connectionManager.sessionTabletMode {
                     TabletView()
                 } else {
                     DisplayView()
                 }
-            }
+            } }
         }
         // The panel and a change of mode are all there is to hear.
         .accessibilityHidden(showsControls && (controls.isOpen || connectionManager.modeOnItsWay != nil))
         .overlay { if showsControls { StreamControls() } }
+        .overlay {
+            if asksForRole {
+                RoleChoice(pc: pc) { only in
+                    if only { connectionManager.beOnlyDeck(true) } else { onlyDeck = false }
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(Motion.fade, value: asksForRole)
+        .onChange(of: language.current) { _, language in connectionManager.deck.changeLanguage(language) }
         .environmentObject(controls)
         .onChange(of: showsControls) { _, shown in if !shown { controls.reset() } }
         .environment(\.openHelp) { controls.help = HelpRequest(problem: nil, context: connectionManager.feedbackContext) }

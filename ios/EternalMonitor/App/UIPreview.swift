@@ -15,13 +15,15 @@ import SwiftUI
 /// opens the panel at once.
 /// Use `EM_UI_PREVIEW=tablet` for an input-only session or `tablet-missing`
 /// while the mapped monitor is disconnected.
+/// `deck` shows nothing but buttons, `deck-panel` has them in the panel
+/// (`EM_UI_PANEL=deck`), and `role` asks what an iPhone is to be.
 /// Launch with `-feedbackLongSessions 3` to show the one-time feedback card.
 /// Launch with `-allowUSB NO` to keep the USB listener off. For the modes
 /// with `cable` in their name, use `-allowUSB YES` and `EM_USB_PORT=0` so it
 /// listens on a free port.
 enum UIPreview {
     static let mode = ProcessInfo.processInfo.environment["EM_UI_PREVIEW"] ?? ""
-    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" || mode == "second" || mode == "mirror" }
+    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" || mode == "second" || mode == "mirror" || mode == "deck-panel" || mode == "role" }
     /// The PC does what the panel asks.
     static var answers: Bool { ["second", "mirror", "draw"].contains(mode) }
     static var panel: ControlPanel.Page? {
@@ -29,6 +31,7 @@ enum UIPreview {
         case "tiles": .tiles
         case "position": .position
         case "area": .area
+        case "deck": .deck
         default: nil
         }
     }
@@ -75,6 +78,7 @@ enum UIPreview {
             manager.previewTablet(display: mode == "tablet" ? StreamConfig(width: 2560, height: 1440) : .init())
         case "second": manager.previewScreen(.secondScreen)
         case "mirror": manager.previewScreen(.mirror)
+        case "deck", "deck-panel", "role": manager.previewDeck(only: mode == "deck")
         case "draw": manager.previewScreen(.tablet)
         case "display", "quality":
             manager.fps = 60

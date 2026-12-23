@@ -14,6 +14,8 @@ final class StreamControlsModel: ObservableObject {
     /// the picture comes back or goes away.
     @Published var help: HelpRequest?
     @Published var feedback: FeedbackRequest?
+    /// What is being changed on the buttons.
+    @Published var deckEdit: DeckEdit?
     /// Graphics tablet: a black screen while drawing.
     @Published var dimmed = false
     /// Someone draws or drags: the handle is out of the way.
@@ -21,13 +23,13 @@ final class StreamControlsModel: ObservableObject {
     private var handleTask: Task<Void, Never>?
 
     /// A sheet with its own keys is over the picture.
-    var hasSheet: Bool { settings || help != nil || feedback != nil }
+    var hasSheet: Bool { settings || help != nil || feedback != nil || deckEdit != nil }
     /// Nothing else gets the touches and keys.
     var takesInput: Bool { isOpen || hasSheet }
 
     func open() {
         guard !isOpen else { return }
-        page = .tiles
+        page = UserDefaults.standard.bool(forKey: Self.deckKey) ? .deck : .tiles
         focus = nil
         withAnimation(Motion.screen) { isOpen = true }
         UserDefaults.standard.set(true, forKey: Self.foundKey)
@@ -39,6 +41,10 @@ final class StreamControlsModel: ObservableObject {
     }
 
     func toggle() { isOpen ? close() : open() }
+
+    /// The panel opens where it was closed: on the buttons, or on the screen's
+    /// own controls.
+    static let deckKey = "controlsShowDeck"
 
     /// The panel was opened before, so nobody needs to be told where it is.
     static let foundKey = "controlsFound"
@@ -62,6 +68,7 @@ final class StreamControlsModel: ObservableObject {
         isOpen = false
         keyboard = false
         settings = false
+        deckEdit = nil
         dimmed = false
         handleAway = false
     }
@@ -126,7 +133,7 @@ struct StreamControls: View {
 
             GeometryReader { geometry in
                 if model.isOpen {
-                    ControlPanel(facts: facts(in: geometry), page: model.page, focus: model.focus,
+                    ControlPanel(facts: facts(in: geometry), deck: connection.deck, page: model.page, focus: model.focus,
                                  width: min(620, geometry.size.width - 28), frames: frames, act: act, slide: slide)
                         .equatable()
                         .coordinateSpace(name: PanelFrames.space)
@@ -163,6 +170,10 @@ struct StreamControls: View {
         .onChange(of: connection.screen.fit, initial: true) { _, fit in
             if let fit { settings.pictureFit = fit == .fill ? .fill : .fit }
         }
+        .onChange(of: connection.sessionHasDeck, initial: true) { _, has in
+            // Between two sessions the buttons stay in place.
+            if !has, connection.state == .connected, model.page == .deck { model.page = .tiles }
+        }
         .onChange(of: settings.keepScreenAwake) { _, keepAwake in
             UIApplication.shared.isIdleTimerDisabled = keepAwake
         }
@@ -184,6 +195,7 @@ struct StreamControls: View {
             screen: connection.screen,
             pcDecides: connection.state == .connected && !connection.sessionChangesScreen,
             isTablet: connection.sessionTabletMode,
+            hasDeck: connection.sessionHasDeck,
             pc: connection.hostInfo?.hostName,
             link: connection.modeOnItsWay != nil ? .changing
                 : connection.state != .connected || connection.signalLost ? .lost
@@ -218,6 +230,15 @@ struct StreamControls: View {
         case .position: show(.position)
         case .area: show(.area)
         case .done: show(.tiles)
+        case .tab(let page):
+            UserDefaults.standard.set(page == .deck, forKey: StreamControlsModel.deckKey)
+            withAnimation(Motion.fade) { model.page = page }
+        case .deck(let button, let part): connection.deck.press(button, part)
+        case .deckAdd(let page): model.deckEdit = .add(page)
+        case .deckPage(let page): UserDefaults.standard.set(page, forKey: DeckPanel.pageKey)
+        case .onlyDeck:
+            model.close()
+            connection.beOnlyDeck(true)
         case .tool: tool = tool == .pencil ? .finger : .pencil
         case .dim: model.dimmed.toggle()
         case .moveOnly: moveOnly.toggle()

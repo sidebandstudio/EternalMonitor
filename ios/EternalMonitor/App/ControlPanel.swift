@@ -4,7 +4,7 @@ import SwiftUI
 /// belong to it, text size, and how the device is connected. It knows nothing
 /// of the connection. It shows `facts` and says what was pressed.
 struct ControlPanel: View, Equatable {
-    enum Page { case tiles, position, area }
+    enum Page { case tiles, position, area, deck }
 
     /// Everything that can be pressed, also what the keyboard moves between.
     enum Action: Hashable {
@@ -13,6 +13,7 @@ struct ControlPanel: View, Equatable {
         case tool, area, dim, moveOnly, matchDisplay, resetArea
         case slider(Slider)
         case settings, disconnect, done
+        case tab(Page), deck(UInt32, Deck.Part), deckAdd(UInt32), deckPage(Int), onlyDeck
     }
 
     enum Slider: CaseIterable {
@@ -27,6 +28,8 @@ struct ControlPanel: View, Equatable {
         /// The PC is too old to change its screen from here.
         var pcDecides = false
         var isTablet = false
+        /// The PC has buttons for this device.
+        var hasDeck = false
         var pc: String?
         var link = Link.wifi(bars: 4)
         var soundHere = true
@@ -49,6 +52,7 @@ struct ControlPanel: View, Equatable {
     }
 
     let facts: Facts
+    let deck: DeckModel
     let page: Page
     /// The control the hardware keyboard is on.
     let focus: Action?
@@ -72,11 +76,15 @@ struct ControlPanel: View, Equatable {
     var body: some View {
         FitOrScroll {
             ScrollView {
-                Group {
+                VStack(spacing: 12) {
+                    if facts.hasDeck, page == .tiles || page == .deck { tabs }
                     switch page {
                     case .tiles: tiles
                     case .position: position
                     case .area: area
+                    case .deck:
+                        DeckPanel(model: deck, width: width - 36, focus: focus, frames: frames, act: act)
+                        foot.padding(.top, 2)
                     }
                 }
                 .padding(18)
@@ -95,6 +103,25 @@ struct ControlPanel: View, Equatable {
     }
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 26, style: .continuous) }
+
+    private var tabs: some View {
+        HStack(spacing: 4) {
+            ForEach([Page.tiles, .deck], id: \.self) { tab in
+                Button { act(.tab(tab)) } label: {
+                    Label(tab == .deck ? L("Deck") : L("Screen"), systemImage: tab == .deck ? "square.grid.2x2" : "display")
+                        .font(.app(15, .medium, relativeTo: .subheadline))
+                        .foregroundStyle(page == tab ? Theme.text : Theme.textMuted)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(PanelButtonStyle(fill: page == tab ? Color(hex: 0x303036) : .clear, radius: 11, focused: focus == .tab(tab)))
+                .accessibilityAddTraits(page == tab ? .isSelected : [])
+                .accessibilityIdentifier(tab == .deck ? "display.tab.deck" : "display.tab.screen")
+                .panelItem(.tab(tab), frames)
+            }
+        }
+        .padding(3)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(hex: 0x0A0A0B)))
+    }
 
     // MARK: - Tiles
 
@@ -672,7 +699,7 @@ struct EqualColumns: Layout {
     }
 }
 
-private extension View {
+extension View {
     /// Tells the hardware keyboard where `action` is on the screen.
     func panelItem(_ action: ControlPanel.Action, _ frames: PanelFrames) -> some View {
         modifier(PanelItem(action: action, frames: frames))
