@@ -88,7 +88,7 @@
   "download.win10.note": "Nutzt du Windows 10? Die Bildschirmspiegelung funktioniert ohne Einschränkungen. Der Modus „Zweiter Bildschirm“ nutzt einen Anzeigetreiber, der für Windows 11 entwickelt wurde. Unter Windows 10 funktioniert der Modus deshalb nur auf manchen PCs und auch dort nicht jedes Mal. Du kannst ihn trotzdem ausprobieren. Falls er nicht startet, spiegelt EternalMonitor automatisch deinen Bildschirm. Wenn der zweite Bildschirm bei dir nicht funktioniert, schreib uns per <0>E-Mail</0> oder auf <1>Discord</1>. Wir helfen dir, so gut wir können.",
   "download.releaseNotes": "Versionshinweise",
   "common.copy": "Kopieren",
-  "download.signed": "Signiert von <0>ali younes</0>, dem Entwickler hinter Sideband Studio. <1>Der Computer wurde durch Windows geschützt</1> kann noch eine Weile erscheinen: Klicke auf <2>Weitere Informationen</2> und dann auf <3>Trotzdem ausführen</3>. Mit dem SHA-256 oben kannst du die Datei prüfen.",
+  "download.signed": "Signiert von <0>Ali Younes</0>, dem Entwickler hinter Sideband Studio. <1>Der Computer wurde durch Windows geschützt</1> kann noch eine Weile erscheinen: Klicke auf <2>Weitere Informationen</2> und dann auf <3>Trotzdem ausführen</3>. Mit dem SHA-256 oben kannst du die Datei prüfen.",
   "download.ipad.badge": "TestFlight-Beta",
   "download.ipad.req": "Ein iPad mit iPadOS 17 oder neuer",
   "download.ipad.pc": "EternalMonitor auf deinem Windows-PC",

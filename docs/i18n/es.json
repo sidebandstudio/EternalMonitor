@@ -88,7 +88,7 @@
   "download.win10.note": "¿Usas Windows 10? La duplicación de pantalla funciona sin limitaciones. La segunda pantalla usa un controlador de pantalla diseñado para Windows 11. Por eso, en Windows 10 solo funciona en algunos equipos, y ni siquiera en esos funciona siempre. Aun así, puedes probarla. Si no se inicia, EternalMonitor duplica tu pantalla automáticamente. Si la segunda pantalla no te funciona, escríbenos por <0>correo electrónico</0> o por <1>Discord</1>. Te ayudaremos en lo que podamos.",
   "download.releaseNotes": "Notas de la versión",
   "common.copy": "Copiar",
-  "download.signed": "Firmado por <0>ali younes</0>, el desarrollador de Sideband Studio. <1>Windows protegió su PC</1> puede seguir apareciendo durante un tiempo: haz clic en <2>Más información</2> y luego en <3>Ejecutar de todas formas</3>. El SHA-256 de arriba te permite comprobar el archivo.",
+  "download.signed": "Firmado por <0>Ali Younes</0>, el desarrollador de Sideband Studio. <1>Windows protegió su PC</1> puede seguir apareciendo durante un tiempo: haz clic en <2>Más información</2> y luego en <3>Ejecutar de todas formas</3>. El SHA-256 de arriba te permite comprobar el archivo.",
   "download.ipad.badge": "Beta de TestFlight",
   "download.ipad.req": "Un iPad con iPadOS 17 o posterior",
   "download.ipad.pc": "EternalMonitor en tu PC con Windows",

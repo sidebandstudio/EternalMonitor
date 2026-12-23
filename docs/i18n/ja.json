@@ -88,7 +88,7 @@
   "download.win10.note": "Windows 10 をお使いですか？ミラーリングは制限なく使えます。セカンドスクリーンは Windows 11 向けのディスプレイドライバーを使うため、Windows 10 では一部の PC でしか動作せず、動作する PC でも毎回使えるとは限りません。お使いの PC でも試せます。セカンドスクリーンを起動できない場合は、EternalMonitor が自動で画面をミラーリングします。セカンドスクリーンがうまく動かない場合は、<0>メール</0>または <1>Discord</1> でご連絡ください。できる限りお手伝いします。",
   "download.releaseNotes": "リリースノート",
   "common.copy": "コピー",
-  "download.signed": "Sideband Studio の開発者 <0>ali younes</0> が署名しています。しばらくは <1>Windows によって PC が保護されました</1>と表示されることがあります。その場合は<2>詳細情報</2>、<3>実行</3>の順にクリックしてください。上の SHA-256 でファイルを確認できます。",
+  "download.signed": "Sideband Studio の開発者 <0>Ali Younes</0> が署名しています。しばらくは <1>Windows によって PC が保護されました</1>と表示されることがあります。その場合は<2>詳細情報</2>、<3>実行</3>の順にクリックしてください。上の SHA-256 でファイルを確認できます。",
   "download.ipad.badge": "TestFlight ベータ",
   "download.ipad.req": "iPadOS 17 以降の iPad",
   "download.ipad.pc": "Windows PC にインストールした EternalMonitor",

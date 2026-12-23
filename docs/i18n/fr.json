@@ -88,7 +88,7 @@
   "download.win10.note": "Vous utilisez Windows 10 ? La recopie d'écran fonctionne sans restriction. Le mode Second écran utilise un pilote d'affichage conçu pour Windows 11. Sous Windows 10, il fonctionne donc sur certains PC seulement, et pas à chaque fois. Vous pouvez quand même l'essayer. S'il ne démarre pas, EternalMonitor recopie automatiquement votre écran. Si vous n'arrivez pas à utiliser le mode Second écran, écrivez-nous par <0>e-mail</0> ou sur <1>Discord</1>. Nous ferons de notre mieux pour vous aider.",
   "download.releaseNotes": "Notes de version",
   "common.copy": "Copier",
-  "download.signed": "Signé par <0>ali younes</0>, le développeur de Sideband Studio. <1>Windows a protégé votre ordinateur</1> peut encore apparaître pendant un certain temps : cliquez sur <2>Informations complémentaires</2>, puis sur <3>Exécuter quand même</3>. Le SHA-256 ci-dessus permet de vérifier le fichier.",
+  "download.signed": "Signé par <0>Ali Younes</0>, le développeur de Sideband Studio. <1>Windows a protégé votre ordinateur</1> peut encore apparaître pendant un certain temps : cliquez sur <2>Informations complémentaires</2>, puis sur <3>Exécuter quand même</3>. Le SHA-256 ci-dessus permet de vérifier le fichier.",
   "download.ipad.badge": "Bêta TestFlight",
   "download.ipad.req": "Un iPad sous iPadOS 17 ou version ultérieure",
   "download.ipad.pc": "EternalMonitor sur votre PC Windows",

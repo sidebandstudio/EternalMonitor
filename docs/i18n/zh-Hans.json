@@ -88,7 +88,7 @@
   "download.win10.note": "你用的是 Windows 10 吗？镜像功能可以照常使用。第二屏幕使用为 Windows 11 开发的显示驱动程序，所以在 Windows 10 上只有部分电脑能用，而且在这些电脑上也不一定每次都能启动。你还是可以试试。如果第二屏幕无法启动，EternalMonitor 会自动切换到镜像模式。如果你用不了第二屏幕，可以通过<0>邮件</0>或在 <1>Discord</1> 上联系我们，我们会尽力帮你。",
   "download.releaseNotes": "发行说明",
   "common.copy": "复制",
-  "download.signed": "由 Sideband Studio 的开发者 <0>ali younes</0> 签名。一段时间内仍可能出现 <1>Windows 已保护你的电脑</1> 提示：点击 <2>更多信息</2>，然后点击 <3>仍要运行</3>。可用上方的 SHA-256 校验文件。",
+  "download.signed": "由 Sideband Studio 的开发者 <0>Ali Younes</0> 签名。一段时间内仍可能出现 <1>Windows 已保护你的电脑</1> 提示：点击 <2>更多信息</2>，然后点击 <3>仍要运行</3>。可用上方的 SHA-256 校验文件。",
   "download.ipad.badge": "TestFlight 测试版",
   "download.ipad.req": "运行 iPadOS 17 或更高版本的 iPad",
   "download.ipad.pc": "已在 Windows 电脑上安装 EternalMonitor",

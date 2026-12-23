@@ -136,7 +136,7 @@
   "download.releaseNotes": "Release notes",
   "download.term.stable": "Or paste this into PowerShell. It downloads the installer and starts it only if the SHA-256 matches.",
   "common.copy": "Copy",
-  "download.signed": "Signed by <0>ali younes</0>, the developer behind Sideband Studio. <1>Windows protected your PC</1> can still appear for a while: click <2>More info</2>, then <3>Run anyway</3>. The SHA-256 above lets you check the file.",
+  "download.signed": "Signed by <0>Ali Younes</0>, the developer behind Sideband Studio. <1>Windows protected your PC</1> can still appear for a while: click <2>More info</2>, then <3>Run anyway</3>. The SHA-256 above lets you check the file.",
   "download.beta.badge": "Beta",
   "download.beta.note": "Beta: the newest fixes, built every night. For testing; you can go back to Stable anytime.",
   "download.beta.download": "Download Beta for Windows",

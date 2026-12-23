@@ -31,7 +31,7 @@ Knowing these limits helps you judge whether a finding is new.
 - The Windows host runs as the signed-in user. It turns the virtual display on and
   off through two scheduled tasks that the installer registers to run as SYSTEM.
 - From 0.3.9 on, the installer, the app and its update helper are code-signed by
-  `ali younes`. The installer's SHA-256 is on the release page.
+  Ali Younes. The installer's SHA-256 is on the release page.
 - In-app updates (Windows) trust the network for nothing: the host fetches over
   HTTPS from an allowlist of GitHub hosts, and the installer must match the
   SHA-256 in both eternalmonitor.dev/latest.json and the GitHub release. A Beta

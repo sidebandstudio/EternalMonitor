@@ -36,7 +36,7 @@ These versions work together even when their version numbers differ.
    Your browser saves **EternalMonitor-Setup.exe**.
 2. Open **EternalMonitor-Setup.exe**.
 3. If a blue **Windows protected your PC** window appears, click
-   **More info**, then **Run anyway**. The installer is signed by **ali younes**,
+   **More info**, then **Run anyway**. The installer is signed by **Ali Younes**,
    but the window can still appear for a while, until Windows knows the signature.
 4. Windows asks **Do you want to allow this app to make changes to your
    device?** Click **Yes**.
