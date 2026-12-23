@@ -88,6 +88,57 @@ final class TourTests: UITestCase {
         ends(app, saying: true)
     }
 
+    /// The second tap was meant for the step that is done.
+    func testADoubleTapOnNextSkipsNothing() {
+        let app = launch("second")
+        app.openControls()
+        says(app, "Too small to read?")
+        app.buttons["tour.next"].doubleTap()
+        says(app, "Is your iPad on another side?")
+        XCTAssertFalse(app.staticTexts["tour.ending"].waitForExistence(timeout: 1.5))
+        XCTAssertTrue(app.controlPanel.exists)
+        // A moment later it counts.
+        app.buttons["tour.next"].tap()
+        ends(app, saying: true)
+    }
+
+    /// What the PC couldn't do is said for as long as without the tour.
+    func testWhatWentWrongIsSaidInsteadOfTheTour() {
+        let app = launch("second", ["EM_UI_PC_REFUSES": "1"])
+        let sentence = app.descendants(matching: .any)["display.screenFailure"].firstMatch
+        app.openControls()
+        says(app, "Too small to read?")
+        app.buttons["display.text.3"].tap()
+        XCTAssertTrue(sentence.waitForExistence(timeout: 4))
+        ends(app, saying: false)
+        capture("refused", app)
+        XCTAssertFalse(sentence.waitForNonExistence(timeout: 3), "gone before anyone can read it")
+        // The panel is closed by then: the last step was done.
+        let again = launch("second", ["EM_UI_PC_REFUSES": "1", "EM_UI_PC_SLOW": "1500"])
+        again.openControls()
+        says(again, "Too small to read?")
+        again.buttons["display.position"].tap()
+        says(again, "Tap the side it really sits on")
+        again.buttons["display.side.1"].tap()
+        XCTAssertTrue(again.staticTexts["Your PC couldn't move this screen."].waitForExistence(timeout: 5))
+        XCTAssertTrue(again.staticTexts["tour.ending"].waitForNonExistence(timeout: 1.5), "both at once")
+        XCTAssertTrue(again.staticTexts["Your PC couldn't move this screen."].exists)
+        XCTAssertFalse(again.controlPanel.exists)
+        capture("refused, closed", again)
+    }
+
+    func testOnlyWhatIsTrueWithAMac() {
+        let app = launch("mac")
+        says(app, "Tap this small bar")
+        XCTAssertTrue(app.staticTexts["1 of 2"].exists)
+        app.touch(app.controlsHandle)
+        says(app, "Is your iPad on another side?")
+        app.buttons["display.position"].tap()
+        says(app, "Tap the side it really sits on")
+        app.buttons["display.side.1"].tap()
+        ends(app, saying: true)
+    }
+
     func testSkipIsThereFromTheFirstMoment() {
         let app = launch("second")
         XCTAssertTrue(app.buttons["tour.skip"].waitForExistence(timeout: 6))
@@ -112,6 +163,11 @@ final class TourTests: UITestCase {
         app.typeKey(.space, modifierFlags: [])
         ends(app, saying: true)
         XCTAssertTrue(app.controlPanel.exists)
+        // The button is gone, and so is the keyboard's place on it.
+        let ending = app.staticTexts["tour.ending"]
+        XCTAssertTrue(ending.waitForNonExistence(timeout: 6))
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertFalse(ending.waitForExistence(timeout: 1.5))
     }
 
     func testOnlyWhatIsTrueInMirrorAndOnTheTablet() {

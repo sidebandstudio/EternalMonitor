@@ -24,6 +24,8 @@ final class StreamControlsModel: ObservableObject {
     /// It just ended by itself or with Skip, and says so for a moment.
     @Published private(set) var tourEnding: Tour.Ending?
     private var tourTask: Task<Void, Never>?
+    /// When the bubble got the words of its next step.
+    private var tourWentOn: Date?
 
     /// A sheet with its own keys is over the picture.
     var hasSheet: Bool { settings || help != nil || feedback != nil }
@@ -82,7 +84,11 @@ final class StreamControlsModel: ObservableObject {
         tourTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             guard let self, !Task.isCancelled, self.tour == tour else { return }
-            if !tour.isLast { self.tour?.goOn(); return }
+            if !tour.isLast {
+                self.tour?.goOn()
+                self.tourWentOn = .now
+                return
+            }
             // In one go, so the leaving bubble keeps its words.
             withAnimation(Motion.leave) {
                 self.isOpen = false
@@ -91,10 +97,20 @@ final class StreamControlsModel: ObservableObject {
         }
     }
 
+    /// Next or Skip in the bubble. The second tap of a double tap is still
+    /// meant for the step before.
+    func pressTour(_ press: () -> Void) {
+        if let tourWentOn, Date.now.timeIntervalSince(tourWentOn) < 0.5 { return }
+        press()
+    }
+
     /// Without an `ending` something came in between, and it only goes away.
     func endTour(_ ending: Tour.Ending? = nil) {
         tourTask?.cancel()
         tour = nil
+        tourWentOn = nil
+        // Its buttons are gone, and the next key must not press them again.
+        if focus == .tourNext || focus == .tourSkip { focus = nil }
         tourEnding = ending
         guard let ending else { return }
         // Skipped before the panel was ever open: no other hint either.
@@ -330,8 +346,8 @@ struct StreamControls: View {
         case .matchDisplay: matchDisplay.toggle()
         case .resetArea: (scale, horizontal, vertical, matchDisplay) = (1, 0.5, 0.5, true)
         case .slider: break
-        case .tourNext: (model.tour?.step).map { model.tourGoesOn(from: $0) }
-        case .tourSkip: model.endTour(.skipped)
+        case .tourNext: model.pressTour { (model.tour?.step).map { model.tourGoesOn(from: $0) } }
+        case .tourSkip: model.pressTour { model.endTour(.skipped) }
         case .settings:
             model.close()
             model.keyboard = false
