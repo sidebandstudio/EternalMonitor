@@ -85,6 +85,37 @@ final class PCNoticeTests: XCTestCase {
         XCTAssertFalse(manager.macNeedsScreenRecording, "the next session starts without it")
     }
 
+    /// While its stream restarts, a PC doesn't say what works: the Pencil,
+    /// keyboard and sound stay, and a stroke's end still goes out.
+    func testARestartTakesNothingAway() async throws {
+        let manager = ConnectionManager()
+        addTeardownBlock { await MainActor.run { manager.cancel() } }
+        let host = FakeUDPHost()
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let caps = HelloAck.hostCapMac | HelloAck.hostCapKeyboard | HelloAck.hostCapPen | HelloAck.hostCapAudio
+        let accepted = await Task.detached { host.acceptSession(hostCaps: caps) }.value
+        XCTAssertTrue(accepted, "the iPad never sent HELLO2")
+        try await until("accepted") { manager.hostInfo?.hostCaps == caps }
+        var pencil = PencilRelayMachine()
+        let tip = PencilReading(point: .init(x: 100, y: 100), force: 1, maximumForce: 4,
+                                altitude: 1, azimuth: 0, timeUs: 1)
+        manager.sendInputs(pencil.began(tip))
+
+        host.sendHeartbeat(notice: Heartbeat.noticeRestarting, framesSent: 1)
+        host.sendHeartbeat(notice: Heartbeat.noticePCLocked, framesSent: 1)
+        try await until("both heard") { manager.pcLocked }
+        XCTAssertEqual(manager.hostInfo?.hostCaps, caps)
+        XCTAssertTrue(manager.sessionHasPen && manager.sessionHasKeyboard && manager.sessionHasAudio)
+        manager.sendInputs(pencil.ended(nil, cancelled: false))
+        let phases = await Task.detached {
+            host.receivedMessages(within: 1).compactMap { message -> UInt8? in
+                if case .inputEvent(let event) = message, event.inputVer == 2 { event.phase } else { nil }
+            }
+        }.value
+        XCTAssertEqual(phases.first, 0, "the tip went down")
+        XCTAssertEqual(phases.last, 2, "and came up")
+    }
+
     /// A PC never says it is a Mac: touch works whatever else it can do.
     func testAPCKeepsTouchWithoutAKeyboard() async throws {
         let manager = ConnectionManager()

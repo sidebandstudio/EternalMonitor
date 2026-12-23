@@ -1932,7 +1932,10 @@ impl Session {
                 stream_config,
                 notice,
                 frames_sent,
-                host_caps: live_caps.then(|| self.session_caps(config, features)),
+                // Between two streams nobody can ask what works: no pen is
+                // held then. Left out, the iPad keeps what it last heard.
+                host_caps: (live_caps && self.not_streaming.is_none())
+                    .then(|| self.session_caps(config, features)),
             });
             actions.replies.push((
                 peer,
@@ -7238,6 +7241,56 @@ mod tests {
             );
         }
         assert_eq!(session.session_id(), Some(id));
+    }
+
+    /// Between two streams the PC can't tell what works. It says nothing of
+    /// it, instead of taking the Pencil, keyboard or sound away until the
+    /// next stream runs, and says it again from then on.
+    #[test]
+    fn a_restart_takes_nothing_away_from_an_ipad_that_follows_what_works() {
+        use eternal_wire::v2::control::{HOSTCAP_AUDIO, HOSTCAP_KEYBOARD, HOSTCAP_PEN};
+        struct Running;
+        impl ConfigSource for Running {
+            fn stream_config(&self) -> StreamConfig {
+                TestConfig.stream_config()
+            }
+            fn host_name(&self) -> String {
+                TestConfig.host_name()
+            }
+            fn host_caps(&self) -> u16 {
+                HOSTCAP_PEN | HOSTCAP_KEYBOARD | HOSTCAP_AUDIO
+            }
+        }
+        let peer = addr([10, 0, 0, 5], 50000);
+        let mut now = Instant::now();
+        let mut session = Session::new(1234);
+        let hello = media_size_hello(1, FEATURE_LIVE_HOST_CAPS);
+        let accepted = session.handle_control(peer, 0, hello, &Running, now);
+        let caps = parse_ack(&accepted.replies[0].1).host_caps;
+        assert_eq!(caps & Running.host_caps(), Running.host_caps());
+        session.handle_control_authed(peer, report(10), &Running, now);
+        assert_eq!(
+            heartbeat_of(&session.tick(&Running, true, now)).host_caps,
+            Some(caps)
+        );
+
+        session.set_not_streaming(Some(NotStreaming::Restarting));
+        assert_eq!(RestartConfig.host_caps() & HOSTCAP_PEN, 0);
+        for _ in 0..3 {
+            now += Duration::from_secs(1);
+            session.handle_control_authed(peer, report(10), &RestartConfig, now);
+            let heartbeat = heartbeat_of(&session.restart_tick(&RestartConfig, now));
+            assert_eq!(heartbeat.host_caps, None);
+            assert!(heartbeat.frames_sent.is_some(), "the rest still comes");
+        }
+
+        session.set_not_streaming(None);
+        session.transport_resumed(now, false);
+        now += Duration::from_secs(1);
+        assert_eq!(
+            heartbeat_of(&session.tick(&Running, true, now)).host_caps,
+            Some(caps)
+        );
     }
 
     /// Only an iPad that answered its session gets them, and only while the
