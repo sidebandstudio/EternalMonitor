@@ -574,6 +574,12 @@ impl AnalyzerApp {
                         tr("Connect another iPad").to_string(),
                         tr("Pick whichever is easiest. This window waits for you.").to_string(),
                     ),
+                    // An iPad that reads no pairing token can't be known by
+                    // name, but one has been here.
+                    None if self.feedback_ask.long_sessions > 0 => (
+                        tr("Ready when you are").to_string(),
+                        tr("Open EternalMonitor on your iPad. Tap this PC there if it doesn't connect by itself.").to_string(),
+                    ),
                     None if self.windows_10() => (
                         tr("Use your iPad as a screen for this PC").to_string(),
                         tr("Pick whichever is easiest. This window waits for you.").to_string(),

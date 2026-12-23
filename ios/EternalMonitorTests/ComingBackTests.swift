@@ -551,10 +551,14 @@ final class ComingBackTests: XCTestCase {
         UserDefaults.standard.set("127.0.0.1", forKey: "lastHost")
         UserDefaults.standard.set(Int(host.port), forKey: "lastPort")
         UserDefaults.standard.set(true, forKey: "returnToLastPC")
-        for key in ["autoReconnect", "autoResumeOnForeground"] {
-            UserDefaults.standard.set(false, forKey: key)
-            XCTAssertEqual(try reopened(host).state, .disconnected, key)
-            UserDefaults.standard.set(true, forKey: key)
+        // As the switch "Connect by itself" shows it: on while one part is.
+        for (reconnect, resume) in [(false, false), (true, false), (false, true)] {
+            UserDefaults.standard.set(reconnect, forKey: "autoReconnect")
+            UserDefaults.standard.set(resume, forKey: "autoResumeOnForeground")
+            let manager = try reopened(host)
+            defer { manager.cancel() }
+            XCTAssertEqual(AppSettings().connectsByItself, reconnect || resume)
+            XCTAssertEqual(manager.state != .disconnected, reconnect || resume, "\(reconnect) \(resume)")
         }
         // A tapped PC isn't a return.
         let tapped = try manager(for: host)

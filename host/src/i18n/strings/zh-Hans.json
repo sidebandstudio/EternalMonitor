@@ -729,5 +729,6 @@
   "It may have been blocking your iPad": "它之前可能阻止了你的 iPad",
   "Windows Firewall lets your iPad in now": "Windows 防火墙现在允许你的 iPad 连接",
   "Not possible on this PC": "这台电脑不支持",
-  "Putting it back": "正在恢复原样"
+  "Putting it back": "正在恢复原样",
+  "Open EternalMonitor on your iPad. Tap this PC there if it doesn't connect by itself.": "在 iPad 上打开 EternalMonitor。如果没有自动连接，请在那里轻点这台电脑。"
 }

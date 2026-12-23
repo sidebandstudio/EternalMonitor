@@ -1280,6 +1280,20 @@ fn a_known_ipad_is_waited_for_by_name(pc: &Pc, results: &mut SnapshotResults) {
     assert!(code(&home));
     assert_eq!(pc.saved().last_ipad, None);
     results.extend_harness(&mut home);
+
+    // One that can't be known by name has been here: not as on the first day.
+    pc.save(SettingsFile {
+        feedback_sessions: 1,
+        ..second_screen()
+    });
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "Ready when you are"));
+    assert!(shows(
+        &home,
+        "Open EternalMonitor on your iPad. Tap this PC there if it doesn't connect by itself."
+    ));
+    assert!(code(&home));
+    results.extend_harness(&mut home);
     pc.afresh();
 }
 

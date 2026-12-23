@@ -729,5 +729,6 @@
   "It may have been blocking your iPad": "iPadをブロックしていた可能性があります",
   "Windows Firewall lets your iPad in now": "WindowsファイアウォールがiPadの接続を許可しました",
   "Not possible on this PC": "このPCではできません",
-  "Putting it back": "元に戻しています"
+  "Putting it back": "元に戻しています",
+  "Open EternalMonitor on your iPad. Tap this PC there if it doesn't connect by itself.": "iPadでEternalMonitorを開きます。自動で接続しないときは、そこでこのPCをタップしてください。"
 }

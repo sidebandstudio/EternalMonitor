@@ -1381,6 +1381,17 @@ impl Session {
         {
             Some(Ok(grant)) => grant,
             Some(Err(status)) => {
+                // No code lets it in while another iPad is connected, and the
+                // PC shows none then. A wrong code still counts.
+                let asks = status == HelloStatus::Unauthorized || hello.pairing_code == 0;
+                let taken = self.active.as_ref().is_some_and(|session| {
+                    !session.same_device(source, hello.device_id) && session.held_since.is_none()
+                });
+                let status = if asks && taken {
+                    HelloStatus::Busy
+                } else {
+                    status
+                };
                 return self.refuse(source, status, &hello, hello_len, config, now);
             }
             None => crate::pairing::Grant {
@@ -4946,6 +4957,58 @@ mod tests {
             session.last_end(),
             Some((pair_ack(&reconnected).session_id, EndReason::Revoked))
         );
+    }
+
+    /// Only one iPad fits. A new one is told so at once, instead of being
+    /// asked for a code that lets nobody in now.
+    #[test]
+    fn a_new_ipad_is_told_that_another_one_is_connected() {
+        let config = pair_config(true);
+        let mut session = Session::new(10);
+        let now = Instant::now();
+        let mut hello = pair_hello(1);
+        hello.auth_token = [7; 16];
+        pair_send(
+            &mut session,
+            &config,
+            addr([192, 0, 2, 1], 50000),
+            hello,
+            now,
+        );
+        assert!(session.is_active());
+
+        let peer = addr([192, 0, 2, 2], 50000);
+        let wrong = (config.0.lock().code() + 1) % 1_000_000;
+        // However often it tries: that is no guess.
+        for nonce in 2..=20 {
+            let mut new = pair_hello(nonce);
+            new.device_id = 18;
+            let answer = pair_ack(&pair_send(&mut session, &config, peer, new, now));
+            assert_eq!(answer.status, HelloStatus::Busy, "{nonce}");
+        }
+        assert_eq!(session.asking_for_code(now), None);
+
+        // Codes are still counted, and run out.
+        let other = addr([192, 0, 2, 3], 50000);
+        let answers: Vec<_> = (30..=40)
+            .map(|nonce| {
+                let mut guess = pair_hello(nonce);
+                guess.device_id = 19;
+                guess.pairing_code = wrong;
+                pair_ack(&pair_send(&mut session, &config, other, guess, now)).status
+            })
+            .collect();
+        assert_eq!(answers[0], HelloStatus::Busy);
+        assert_eq!(answers[10], HelloStatus::RateLimited);
+
+        // Once the first one is gone, it is asked for the code.
+        assert!(session.link_lost(LinkId::Udp).client_lost);
+        let mut new = pair_hello(50);
+        new.device_id = 20;
+        let free = addr([192, 0, 2, 4], 50000);
+        let answer = pair_ack(&pair_send(&mut session, &config, free, new, now));
+        assert_eq!(answer.status, HelloStatus::Unauthorized);
+        assert!(session.asking_for_code(now).is_some());
     }
 
     #[test]

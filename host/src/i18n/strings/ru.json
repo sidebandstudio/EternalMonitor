@@ -729,5 +729,6 @@
   "It may have been blocking your iPad": "Возможно, он блокировал ваш iPad",
   "Windows Firewall lets your iPad in now": "Брандмауэр Windows теперь пропускает ваш iPad",
   "Not possible on this PC": "На этом ПК невозможно",
-  "Putting it back": "Возвращаем как было"
+  "Putting it back": "Возвращаем как было",
+  "Open EternalMonitor on your iPad. Tap this PC there if it doesn't connect by itself.": "Откройте EternalMonitor на своём iPad. Если он не подключится сам, выберите там этот ПК."
 }
