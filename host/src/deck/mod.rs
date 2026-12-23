@@ -341,7 +341,7 @@ impl Deck {
 
 impl State {
     fn groups(&self) -> impl Iterator<Item = &Group> {
-        self.helpers.iter().flat_map(|helper| &helper.groups)
+        self.helpers.iter().flat_map(|helper| helper.groups.iter())
     }
 
     fn offers(&self) -> impl Iterator<Item = &Offer> {
