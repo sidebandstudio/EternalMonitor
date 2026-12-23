@@ -13,7 +13,7 @@ use crate::control::VddStatus;
 use crate::i18n::{self, tr, trf, Lang};
 use crate::pairing::NewPairing;
 use crate::picture::{Instead, Picture};
-use crate::transport::session::ClientInfo;
+use crate::transport::session::{ClientInfo, Connections};
 use crate::transport::v3::NoList;
 
 impl AnalyzerApp {
@@ -173,6 +173,33 @@ impl AnalyzerApp {
     fn ipad_rows(&mut self, ui: &mut Ui) {
         self.paired_rows(ui);
         let platform = self.platform;
+        self.ask_for_a_code_row(ui);
+        self.older_ipads_row(ui);
+        let forget = tr("Forget");
+        let mut clicked = false;
+        widgets::setting_row(
+            ui,
+            platform.says(tr("Forget all iPads"), tr("Forget all devices")),
+            tr("Each one types a new code next time."),
+            widgets::button_width(ui, None, forget),
+            |ui| {
+                clicked = widgets::button(ui, Tone::Secondary, None, forget).clicked();
+            },
+        );
+        if clicked {
+            self.forget_all_ipads();
+        }
+        if let Some(error) = &self.pairing_error {
+            widgets::row_note(ui, error, DANGER);
+        }
+    }
+
+    /// Without older apps every device needs one, whatever this says.
+    fn ask_for_a_code_row(&mut self, ui: &mut Ui) {
+        if self.control.shared.session.lock().connections() == Connections::V3 {
+            return;
+        }
+        let platform = self.platform;
         let required = self.control.shared.pairing.lock().required;
         let mut ask = required;
         let label = platform.says(
@@ -196,24 +223,6 @@ impl AnalyzerApp {
             widgets::row_note(ui, warning, WARNING);
         }
         widgets::rule(ui);
-        self.older_ipads_row(ui);
-        let forget = tr("Forget");
-        let mut clicked = false;
-        widgets::setting_row(
-            ui,
-            platform.says(tr("Forget all iPads"), tr("Forget all devices")),
-            tr("Each one types a new code next time."),
-            widgets::button_width(ui, None, forget),
-            |ui| {
-                clicked = widgets::button(ui, Tone::Secondary, None, forget).clicked();
-            },
-        );
-        if clicked {
-            self.forget_all_ipads();
-        }
-        if let Some(error) = &self.pairing_error {
-            widgets::row_note(ui, error, DANGER);
-        }
     }
 
     /// Each iPad with keys of its own. One that connects as before has none.
