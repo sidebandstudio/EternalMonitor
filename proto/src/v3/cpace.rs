@@ -75,8 +75,8 @@ impl Fe {
             l[3] >> 39 | l[4] << 12,
         ];
         let mut out = [0u8; 32];
-        for (bytes, word) in out.chunks_exact_mut(8).zip(words) {
-            bytes.copy_from_slice(&word.to_le_bytes());
+        for (i, word) in words.iter().enumerate() {
+            out[8 * i..][..8].copy_from_slice(&word.to_le_bytes());
         }
         out
     }
