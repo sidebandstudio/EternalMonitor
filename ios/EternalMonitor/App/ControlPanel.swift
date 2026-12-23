@@ -561,17 +561,17 @@ private struct ModeCard: View {
 
     var body: some View {
         Button(action: action) {
-            let layout = wide ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-            // One long word gets a little smaller before it breaks.
-            let word = brief && !mode.title.contains(" ")
+            let layout = wide ? AnyLayout(HStackLayout(spacing: brief ? 10 : 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            // A long word gets a little smaller before it breaks.
+            let lines = brief ? mode.title.split(separator: " ").count : nil
             layout {
                 ModePicture(mode: mode, on: selected)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(mode.title)
                         .font(.app(16, .semibold, relativeTo: .headline))
                         .foregroundStyle(Theme.text)
-                        .lineLimit(word ? 1 : nil)
-                        .minimumScaleFactor(word ? 0.7 : 1)
+                        .lineLimit(lines)
+                        .minimumScaleFactor(brief ? 0.65 : 1)
                     if !brief {
                         Text(mode.detail)
                             .font(.app(14, relativeTo: .subheadline))
@@ -581,7 +581,7 @@ private struct ModeCard: View {
                 .fixedSize(horizontal: false, vertical: true)
             }
             .multilineTextAlignment(.leading)
-            .padding(.horizontal, 15)
+            .padding(.horizontal, brief ? 11 : 15)
             .padding(.vertical, brief ? 9 : 13)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: brief ? .leading : .topLeading)
         }
