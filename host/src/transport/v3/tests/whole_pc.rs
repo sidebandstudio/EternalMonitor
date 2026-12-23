@@ -374,6 +374,33 @@ fn a_pairing_that_had_begun_ends_with_forget() {
     assert_eq!(pc.list(), []);
 }
 
+/// Its key may be on the way to the disk just then.
+#[test]
+fn a_pairing_that_is_being_saved_ends_with_forget() {
+    let pc = Pc::new("saving");
+    let offered = offer(&pc.hello(wifi(5), 77, TOKEN, 0)).unwrap();
+    let mut ipad = PairingClient::start_from(
+        &Invitation::from_offer(&offered, &TOKEN),
+        &id(2),
+        "0.4.0",
+        &asking("New iPad"),
+        50_000,
+        &mut SeededRandom::new(1),
+    )
+    .unwrap();
+    let msg2 = pc.say(wifi(5), ipad.msg1());
+    let accept = ipad.read_msg2(&msg2[0]).unwrap();
+    let key = ClientKey {
+        dev_id: accept.dev_id,
+        k_dev: *accept.k_new,
+    };
+    let confirm = ipad.confirm(None).unwrap();
+    on_datagram(&pc.shared, wifi(5), &confirm, &Config(&pc), pc.now).unwrap();
+    pc.remove(None);
+    assert_eq!(pc.list(), []);
+    assert!(pc.connect(5, 50_000, 77, &key).is_none());
+}
+
 /// Removed while its session runs: nothing it sends counts any more, and its
 /// key is in no file.
 #[test]
@@ -675,6 +702,14 @@ fn a_damaged_list_lets_nobody_in_who_was_turned_away() {
         clean();
         std::fs::write(&path, damaged).unwrap();
         assert!(start(false).takes_older(), "nothing private to protect");
+        // Nor is it known that every iPad has moved.
+        clean();
+        std::fs::write(&path, damaged).unwrap();
+        let mut list = Ipads::open(path.clone(), true, now);
+        assert!(!list.close_if_all_moved(true, now));
+        for saver in list.savers() {
+            assert!(saver.flush(Duration::from_secs(20)));
+        }
     }
 
     // A clock that ran ahead.
