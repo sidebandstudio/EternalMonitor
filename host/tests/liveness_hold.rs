@@ -453,6 +453,12 @@ impl Sim {
             for ipad in &mut self.ipads {
                 ipad.drain_all(now).await;
             }
+            // Input lands on a thread of its own, which this clock doesn't
+            // wait for: on a busy machine a release counted some steps late.
+            assert!(
+                self.shared.input.wait_idle(LOOPBACK_LIMIT),
+                "input still waits after {LOOPBACK_LIMIT:?}"
+            );
             self.injected.extend(
                 recorder::take()
                     .into_iter()
