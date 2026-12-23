@@ -18,7 +18,7 @@ use neutral::{Button, InputIntent, NormPoint};
 
 mod injector;
 #[cfg(test)]
-pub(crate) use injector::Sink;
+pub(crate) use injector::{tests::Taps, Sink};
 pub use injector::{Injector, InputThread};
 
 #[cfg(windows)]
@@ -28,6 +28,7 @@ pub mod windows_inject;
 mod pen_contact;
 #[cfg(any(windows, test))]
 mod pen_device;
+mod pen_taps;
 #[cfg(any(windows, test))]
 mod probe_guard;
 
@@ -574,6 +575,9 @@ pub struct InputRelay {
     held: HeldInputs,
     dropped: DroppedPresses,
     pen_sequence: Option<u32>,
+    /// Whether a tap of the Pencil stays where it began: nobody draws.
+    clean_taps: bool,
+    pen_taps: pen_taps::PenTaps,
     last_pen_input: Option<std::time::Instant>,
     /// The capture rect the last batch was mapped onto.
     output: Option<CaptureGeometry>,
@@ -769,8 +773,12 @@ impl InputRelay {
     }
 
     /// Whether the transport's refresh tick has pen work: a native device to
-    /// keep alive, or mouse fallback input Windows refused.
+    /// keep alive, mouse fallback input Windows refused, or moves that wait
+    /// for the end of a tap.
     pub fn pen_tick_needed(&self) -> bool {
+        if self.pen_taps.wait() {
+            return true;
+        }
         #[cfg(windows)]
         {
             self.pen_device.available() || self.pen_device.mouse_waiting()
@@ -829,6 +837,11 @@ impl InputRelay {
 
     /// Release keys/buttons when a session ends, expires, or is superseded.
     pub fn reset(&mut self) {
+        if let Some(output) = self.output {
+            for event in self.pen_taps.let_go() {
+                self.land(&event, output, false);
+            }
+        }
         let releases = self.held.release();
         // The pen device ends only the pointer Windows holds, natively or on
         // the mouse fallback, and drops samples Windows never received,
@@ -898,6 +911,9 @@ impl InputRelay {
         let Some(output) = output else {
             return;
         };
+        for event in self.pen_taps.due(std::time::Instant::now()) {
+            self.land(&event, output, false);
+        }
         if let Some(refresh) = self.pen_refresh(std::time::Instant::now(), output) {
             let screen = current_virtual_screen(output);
             if let Some((session_id, _)) = self.session {
@@ -974,8 +990,28 @@ impl InputRelay {
         if !deduper.accept(event) {
             return;
         }
+        if event.kind != KIND_PENCIL {
+            return self.land(event, output, late);
+        }
+        let moves = if self.clean_taps && !late {
+            self.pen_taps
+                .take(*event, output, std::time::Instant::now())
+        } else {
+            let mut moves = self.pen_taps.let_go();
+            moves.push(*event);
+            moves
+        };
+        for moved in moves {
+            self.land(&moved, output, late && moved.event_id == event.event_id);
+        }
+    }
+
+    /// Map and inject one event.
+    fn land(&mut self, event: &InputEvent, output: CaptureGeometry, late: bool) {
         let screen = current_virtual_screen(output);
-        self.log_mapping(session_id, output, screen);
+        if let Some((session_id, _)) = self.session {
+            self.log_mapping(session_id, output, screen);
+        }
         self.output = Some(output);
         let mut injections = resolve(event, output, screen);
         let resolved = injections.len();
@@ -2026,6 +2062,89 @@ mod tests {
             })
             .collect();
         assert_eq!(phases, [(PenPhase::Up, -1920, 0)]);
+    }
+
+    /// A tap that drifts by some pixels, sample by sample.
+    #[cfg(not(windows))]
+    fn drifting_tap(clean_taps: bool, late: bool) -> (InputRelay, Vec<(PenPhase, i32)>) {
+        recorder::take();
+        let mut relay = InputRelay::default();
+        relay.clean_taps = clean_taps;
+        let mut landed = Vec::new();
+        for (id, phase) in [PHASE_BEGAN, PHASE_MOVED, PHASE_MOVED, PHASE_ENDED]
+            .into_iter()
+            .enumerate()
+        {
+            let mut e = event(KIND_PENCIL, phase, 30_000 + 40 * id as u16, 100);
+            e.input_ver = 2;
+            e.event_id = id as u32 + 1;
+            relay.relay_event(1, &e, rect(0, 0, 2420, 1668), late && phase == PHASE_ENDED);
+            // The copy sent against loss.
+            relay.relay_event(1, &e, rect(0, 0, 2420, 1668), false);
+            landed.extend(recorder::take().into_iter().map(|landed| match landed {
+                Injection::Pen(pen) => (pen.phase, pen.x),
+                other => panic!("unexpected {other:?}"),
+            }));
+        }
+        (relay, landed)
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_tap_stays_where_it_began_only_while_nobody_draws() {
+        use PenPhase::{Down, Move, Up};
+        let stays = [(Down, 1107), (Move, 1107), (Move, 1107), (Up, 1107)];
+        assert_eq!(drifting_tap(true, false).1, stays);
+        let drifts = [(Down, 1107), (Move, 1108), (Move, 1110), (Move, 1111)];
+        let mut drifts = drifts.to_vec();
+        drifts.push((Up, 1111));
+        assert_eq!(drifting_tap(false, false).1, drifts);
+    }
+
+    /// A lift that comes late only ends what the PC holds, after the moves
+    /// that waited.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_late_lift_ends_a_tap_whose_moves_waited() {
+        use PenPhase::{Down, Move, Up};
+        let landed = [(Down, 1107), (Move, 1108), (Move, 1110), (Up, 1110)];
+        assert_eq!(drifting_tap(true, true).1, landed);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn moves_that_wait_land_before_the_session_ends_and_when_their_time_is_over() {
+        recorder::take();
+        let output = rect(0, 0, 2420, 1668);
+        let begin = || {
+            let mut relay = InputRelay::default();
+            relay.clean_taps = true;
+            for (id, phase) in [(1, PHASE_BEGAN), (2, PHASE_MOVED)] {
+                let mut e = event(KIND_PENCIL, phase, 30_000 + 40 * id, 100);
+                e.input_ver = 2;
+                e.event_id = u32::from(id);
+                relay.relay(1, &e, output);
+            }
+            assert_eq!(recorder::take().len(), 1);
+            assert!(relay.pen_tick_needed());
+            relay
+        };
+        let phases = || -> Vec<PenPhase> {
+            let landed = recorder::take().into_iter();
+            landed
+                .map(|landed| match landed {
+                    Injection::Pen(pen) => pen.phase,
+                    other => panic!("unexpected {other:?}"),
+                })
+                .collect()
+        };
+        begin().reset();
+        assert_eq!(phases(), [PenPhase::Move, PenPhase::Cancel]);
+        let mut relay = begin();
+        std::thread::sleep(std::time::Duration::from_millis(155));
+        relay.keep_pen_alive(Some(output));
+        assert_eq!(phases()[0], PenPhase::Move);
+        assert!(!relay.pen_tick_needed());
     }
 
     #[cfg(not(windows))]
