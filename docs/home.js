@@ -856,7 +856,9 @@
     };
     var demo = function () {
       scan.classList.remove('is-paired');
-      return go({ x: CODE.x - W / 2, y: CODE.y - H / 2 }, 1300).then(function (ok) { return ok && wait(900); }).then(function (ok) { if (ok !== false && !base) return go(REST, 900); });
+      return go({ x: CODE.x - W / 2, y: CODE.y - H / 2 }, 1300).then(function (ok) { return ok && wait(900); }).then(function (ok) { return ok !== false && !base && go(REST, 900); })
+        // Shown on arrival, the code comes back for the visitor to scan.
+        .then(function (ok) { return ok && !me.touched && wait(1600); }).then(function () { if (!me.touched) scan.classList.remove('is-paired'); });
     };
     view.appendChild($('.dv-mon', scan).cloneNode(true));
     var me = toy(scan, demo, 1);
