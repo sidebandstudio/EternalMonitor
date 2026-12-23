@@ -550,9 +550,10 @@ final class ComingBackTests: XCTestCase {
         let host = FakeUDPHost()
         UserDefaults.standard.set("127.0.0.1", forKey: "lastHost")
         UserDefaults.standard.set(Int(host.port), forKey: "lastPort")
-        UserDefaults.standard.set(true, forKey: "returnToLastPC")
         // As the switch "Connect by itself" shows it: on while one part is.
         for (reconnect, resume) in [(false, false), (true, false), (false, true)] {
+            // `cancel` is a Disconnect, which ends the return.
+            UserDefaults.standard.set(true, forKey: "returnToLastPC")
             UserDefaults.standard.set(reconnect, forKey: "autoReconnect")
             UserDefaults.standard.set(resume, forKey: "autoResumeOnForeground")
             let manager = try reopened(host)
