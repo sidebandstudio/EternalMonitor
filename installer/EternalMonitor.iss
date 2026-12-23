@@ -17,6 +17,13 @@
   #define AppVersion "0.0.0"
 #endif
 
+; The camera for the programs on this PC (camera\ in the source). Windows' camera
+; service holds the DLL for up to a minute after its last use, so a new version
+; gets a new name, from its contents, and never has to replace one in use.
+#define CameraSource StagingDir + "\camera\EternalMonitor-camera.dll"
+#define CameraDll "EternalMonitor-camera-" + Copy(GetSHA256OfFile(CameraSource), 1, 12) + ".dll"
+#define CameraClass "SOFTWARE\Classes\CLSID\{2F1D86A4-93C5-4B0E-8F27-C46A5E0B7D13}"
+
 ; Setup and Uninstall must also work when Windows PowerShell is missing from PATH.
 #define WindowsPowerShell "{sys}\WindowsPowerShell\v1.0\powershell.exe"
 
@@ -46,6 +53,8 @@ OutputBaseFilename=EternalMonitor-Setup
 ; ends its second process, which has no window, when told to use force, and
 ; without that closes neither. The app itself is asked first and ends as always.
 CloseApplications=force
+; The camera service serves every camera of the PC and is never closed.
+CloseApplicationsFilterExcludes=EternalMonitor-camera-*.dll
 Compression=lzma2/max
 SolidCompression=yes
 ; --- Branding (see docs/design.md) --------------------------------------------
@@ -181,6 +190,7 @@ Source: "{#StagingDir}\EternalMonitor-host.exe"; DestDir: "{app}"; Flags: ignore
 ; In-app updates run a copy of this helper from the user's update folder.
 Source: "{#StagingDir}\EternalMonitor-updater.exe"; DestDir: "{app}"; Flags: ignoreversion sign
 Source: "{#StagingDir}\*.dll";                   DestDir: "{app}"; Flags: ignoreversion
+Source: "{#CameraSource}"; DestDir: "{app}"; DestName: "{#CameraDll}"; Flags: onlyifdoesntexist uninsneveruninstall sign; Check: IsWindows11
 Source: "{#StagingDir}\ffmpeg.exe";              DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\README.md";               DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\LICENSE";                 DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
@@ -202,6 +212,11 @@ Source: "scripts\vdd-driver-repair.ps1"; DestDir: "{app}\scripts"; Flags: ignore
 Source: "scripts\vdd-toggle.ps1";       DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\display-guard.ps1";    DestDir: "{app}\scripts"; Flags: ignoreversion
 #endif
+
+[Registry]
+; Only registers the DLL. The app makes the camera, for its user.
+Root: HKLM64; Subkey: "{#StringChange(CameraClass, "{", "{{")}\InprocServer32"; ValueType: string; ValueName: ""; ValueData: "{app}\{#CameraDll}"; Check: IsWindows11
+Root: HKLM64; Subkey: "{#StringChange(CameraClass, "{", "{{")}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Both"; Check: IsWindows11
 
 [Icons]
 Name: "{group}\EternalMonitor";            Filename: "{app}\EternalMonitor-host.exe"
@@ -281,6 +296,56 @@ begin
 end;
 
 const
+  FirstWindows11Build = 22000;
+
+function IsWindows11: Boolean;
+var
+  Windows: TWindowsVersion;
+begin
+  GetWindowsVersionEx(Windows);
+  Result := Windows.Build >= FirstWindows11Build;
+end;
+
+{ Removes every camera DLL but the current one. The camera service may still hold
+  one: Windows moves it, and deletes it when the PC next starts. }
+procedure RemoveCameraFiles(const Current: String);
+var
+  Found: TFindRec;
+  Path, Aside: String;
+begin
+  if not FindFirst(ExpandConstant('{app}\EternalMonitor-camera-*.dll'), Found) then
+    Exit;
+  try
+    repeat
+      Path := ExpandConstant('{app}\') + Found.Name;
+      if (CompareText(Found.Name, Current) <> 0) and not DeleteFile(Path) then begin
+        Aside := GenerateUniqueName(ExpandConstant('{win}\Temp'), '.dll');
+        if RenameFile(Path, Aside) then
+          RestartReplace(Aside, '')
+        else
+          Log('Could not remove ' + Path);
+      end;
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+{ First the camera, then what Windows needs for it. }
+procedure RemoveCamera;
+var
+  ExitCode: Integer;
+begin
+  if not RegKeyExists(HKLM64, '{#CameraClass}') then
+    Exit;
+  if not Exec(ExpandConstant('{app}\EternalMonitor-host.exe'), '--remove-camera', '', SW_HIDE,
+      ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
+    Log('Could not remove the camera');
+  RegDeleteKeyIncludingSubkeys(HKLM64, '{#CameraClass}');
+  RemoveCameraFiles('');
+end;
+
+const
   GpuPreferencesKey = 'Software\Microsoft\DirectX\UserGpuPreferences';
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -293,6 +358,8 @@ begin
     if not SaveStringToFile(ExpandConstant('{app}\language.txt'),
         ExpandConstant('{cm:AppLanguageCode}'), False) then
       Log('Could not save the language choice');
+  if CurStep = ssPostInstall then
+    RemoveCameraFiles('{#CameraDll}');
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -300,8 +367,10 @@ begin
   // The app's own graphics card choice, which it writes only when its user
   // asks (Windows Settings > Display > Graphics writes the same value). The
   // key and every other app's value stay. HKCU is the user who uninstalls.
-  if CurUninstallStep = usUninstall then
+  if CurUninstallStep = usUninstall then begin
     RegDeleteValue(HKEY_CURRENT_USER, GpuPreferencesKey, ExpandConstant('{app}\EternalMonitor-host.exe'));
+    RemoveCamera;
+  end;
 end;
 
 #ifdef IncludeDriver
@@ -325,21 +394,10 @@ begin
   Result := Result and (Directory <> '') and (Version <> '');
 end;
 
-const
-  FirstWindows11Build = 22000;
-
 { Setup installs the bundled driver on Windows 10 and 11. Windows 11 adds its
   screen. On Windows 10 Windows adds it on some PCs only, and not every time:
   the app tries Second screen there and shows the mirror when it doesn't start
   (second_screen in the host). }
-function IsWindows11: Boolean;
-var
-  Windows: TWindowsVersion;
-begin
-  GetWindowsVersionEx(Windows);
-  Result := Windows.Build >= FirstWindows11Build;
-end;
-
 function NeedsVddInstall: Boolean;
 var
   Directory, Version: String;
