@@ -1009,7 +1009,7 @@ fn the_other_pages_speak_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
     press(&mut window, "Back");
     press(&mut window, "Back");
     press(&mut window, "Help");
-    // They are about Windows Firewall, Apple Devices and the display driver.
+    // They are about Windows Firewall, the cable and the display driver.
     for windows_only in ["Check connection", "Fix a problem"] {
         assert!(!shows(&window, windows_only), "{windows_only}");
     }
