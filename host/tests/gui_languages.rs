@@ -153,7 +153,7 @@ fn settings_in_each_language(shared: &SharedControl, results: &mut SnapshotResul
         nothing_is_covered(&settings, &format!("{code}, Settings"));
         // Every id below stays English whatever the window shows. The
         // language menu has its row's title as its id.
-        for label in ["Everyday", "Frame rate", "Address", "Quality limit"] {
+        for label in ["Everyday", "Frame rate limit", "Address", "Quality limit"] {
             let named = settings.query_all(id(label).role(Role::Label)).count();
             assert_ne!(named, 0, "{code}: {label}");
         }

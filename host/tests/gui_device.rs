@@ -10,11 +10,14 @@ use eframe::egui::{self, accesskit::Role, vec2, Key, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotResults};
 use eternal_host::arrangement::Screen;
-use eternal_host::control::{CaptureTarget, GuiControl, SharedControl, CAPTURE_VIRTUAL_SENTINEL};
+use eternal_host::control::{
+    CaptureTarget, GuiControl, SharedControl, VddStatus, CAPTURE_VIRTUAL_SENTINEL,
+};
 use eternal_host::gui::AnalyzerApp;
 use eternal_host::pairing::Pairing;
+use eternal_host::picture::Picture;
 use eternal_host::screen_controls::Asker;
-use eternal_host::settings::SettingsFile;
+use eternal_host::settings::{KnownIpad, SettingsFile};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
@@ -26,6 +29,7 @@ const TOKEN: [u8; 16] = [0x22; 16];
 const IPAD: &str = "Test iPad";
 const TOUCH: &str = "Touch controls this PC";
 const CHANGED: &str = "Changed since last time, not on this PC";
+const FAILED: &str = "That change didn't work";
 const FEATURES: u16 =
     FEATURE_CHECKS_UPDATES | FEATURE_TABLET | FEATURE_SCREEN_CONTROLS | FEATURE_DEVICE_SETTINGS;
 
@@ -268,6 +272,14 @@ impl Ipad {
         self.said.revision += 1;
     }
 
+    /// The answer to what this PC asked is lost, and a new session starts.
+    fn is_back(&mut self) {
+        self.session = connect(&self.shared, FEATURES);
+        self.said.handled = 0;
+        self.said.revision = 0;
+        self.say();
+    }
+
     fn leave(&self) {
         self.shared.session.lock().disconnect(Instant::now());
         self.shared.device_settings.ask(None);
@@ -294,6 +306,26 @@ fn switch(harness: &Harness<'_, AnalyzerApp>, name: &str) -> bool {
     node.accesskit_node().toggled() == Some(Toggled::True)
 }
 
+fn disabled(harness: &Harness<'_, AnalyzerApp>, role: Role, name: &str) -> bool {
+    let node = harness.get_by_role_and_label(role, name);
+    node.accesskit_node().is_disabled()
+}
+
+fn known(app: &Pc, kind: u8) -> Option<Vec<u8>> {
+    let settings = app.saved().last_ipad?.settings;
+    let setting = settings.into_iter().find(|setting| setting.kind == kind);
+    setting.map(|setting| setting.value)
+}
+
+/// `seconds` go by while the window is open.
+fn wait(app: &mut Harness<'_, AnalyzerApp>, seconds: f32) {
+    let started = Instant::now();
+    while started.elapsed().as_secs_f32() < seconds {
+        std::thread::sleep(Duration::from_millis(100));
+        app.run_steps(1);
+    }
+}
+
 fn click(harness: &mut Harness<'_, AnalyzerApp>, role: Role, name: &str) {
     harness.get_by_role_and_label(role, name).click();
     harness.run_steps(4);
@@ -308,9 +340,14 @@ fn the_ipads_settings_from_the_home_page() {
     a_name_is_typed_here(&pc, &mut results);
     an_ipad_that_is_away_can_only_be_read(&pc, &mut results);
     what_changed_meanwhile_is_marked(&pc, &mut results);
-    an_ipad_that_leaves_halfway_changed_nothing(&pc, &mut results);
+    an_ipad_that_leaves_halfway_is_shown_as_it_last_was(&pc);
+    an_answer_that_got_lost_is_no_failure(&pc);
+    an_empty_name_is_the_first_one(&pc);
+    a_name_is_never_cut_without_a_word(&pc);
+    the_way_to_the_page_is_always_there(&pc);
+    an_ipad_without_settings_still_has_its_picture(&pc, &mut results);
     an_older_app_has_its_own_settings(&pc, &mut results);
-    an_ipad_that_is_not_paired_has_no_page(&pc);
+    an_ipad_that_is_not_paired_keeps_its_settings(&pc, &mut results);
     std::fs::remove_dir_all(&pc.dir).unwrap();
 }
 
@@ -326,7 +363,10 @@ fn a_change_shows_at_once_and_the_ipad_has_the_last_word(pc: &Pc, results: &mut 
 
     assert!(!switch(&app, TOUCH));
     click(&mut app, Role::CheckBox, TOUCH);
-    assert!(switch(&app, TOUCH), "before the iPad answers");
+    assert!(switch(&app, TOUCH), "it is on its way");
+    wait(&mut app, 1.5);
+    let touch = known(pc, DEVICE_TOUCH);
+    assert_eq!(touch, Some(vec![DEVICE_OFF]), "saved as the iPad said it");
     assert_eq!(ipad.answer(), [(DEVICE_TOUCH, vec![DEVICE_ON])]);
     app.run_steps(2);
     assert!(switch(&app, TOUCH));
@@ -346,8 +386,13 @@ fn a_change_shows_at_once_and_the_ipad_has_the_last_word(pc: &Pc, results: &mut 
     ipad.say();
     app.run_steps(2);
     assert!(switch(&app, "Keep the screen on"));
-    assert!(shows(&app, "That change didn't work"));
+    assert!(shows(&app, FAILED));
     assert!(shows(&app, "Test iPad stays as it was."));
+    // Unless it does it after all.
+    ipad.set(DEVICE_SCREEN_ON, vec![DEVICE_OFF]);
+    ipad.say();
+    app.run_steps(2);
+    assert!(!shows(&app, FAILED));
 
     // Everything under Advanced.
     app.get_by_role_and_label(Role::Button, "Advanced")
@@ -358,9 +403,8 @@ fn a_change_shows_at_once_and_the_ipad_has_the_last_word(pc: &Pc, results: &mut 
     app.get_by_label("Win").scroll_to_me();
     app.run_steps(4);
     snapshot(&mut app, "device-advanced");
-    // The first press takes the note above away, which moves the page.
     app.get_by_label("Win").click();
-    app.run_steps(8);
+    app.run_steps(4);
     app.get_by_label("60").click();
     app.run_steps(4);
     let mut asked = ipad.answer();
@@ -440,8 +484,9 @@ fn an_ipad_that_is_away_can_only_be_read(pc: &Pc, results: &mut SnapshotResults)
     let mut app = window(&shared, OPENS, 1.0);
     press(&mut app, "iPad settings");
     assert!(shows(&app, "Not connected"));
-    let touch = app.get_by_role_and_label(Role::CheckBox, TOUCH);
-    assert!(touch.accesskit_node().is_disabled());
+    assert!(disabled(&app, Role::CheckBox, TOUCH));
+    // This PC's own.
+    assert!(!disabled(&app, Role::Button, "Sharper"));
     assert!(app
         .query_by_role_and_label(Role::Button, "Rename")
         .is_none());
@@ -470,21 +515,163 @@ fn what_changed_meanwhile_is_marked(pc: &Pc, results: &mut SnapshotResults) {
     results.extend_harness(&mut app);
 }
 
-fn an_ipad_that_leaves_halfway_changed_nothing(pc: &Pc, results: &mut SnapshotResults) {
+fn an_ipad_that_leaves_halfway_is_shown_as_it_last_was(pc: &Pc) {
     pc.afresh();
     let shared = shared();
     let ipad = Ipad::new(&shared);
     let mut app = window(&shared, OPENS, 1.0);
     press(&mut app, "iPad settings");
     click(&mut app, Role::CheckBox, TOUCH);
+    assert!(switch(&app, TOUCH));
     ipad.leave();
     app.run_steps(4);
-    assert!(shows(&app, "Touch was not turned on"));
+    // Nobody here knows whether it still did it.
+    assert!(!switch(&app, TOUCH));
+    assert!(!shows(&app, "Touch was not turned on"));
+    // In the seconds in which it may come back there is nobody to ask either.
+    assert!(disabled(&app, Role::CheckBox, TOUCH));
+    assert!(!shows(&app, "Connected over Wi-Fi"));
+    click(&mut app, Role::CheckBox, TOUCH);
+    assert!(!switch(&app, TOUCH));
+    wait(&mut app, 5.0);
+    assert!(app
+        .query_by_label_contains("This is how they were last time.")
+        .is_some());
+    assert!(!switch(&app, TOUCH));
+    assert_eq!(known(pc, DEVICE_TOUCH), Some(vec![DEVICE_OFF]));
+}
+
+/// Drawing mode ends the session at once, and the one answer can be lost.
+fn an_answer_that_got_lost_is_no_failure(pc: &Pc) {
+    for (is, shown) in [(DEVICE_ON, true), (DEVICE_OFF, false)] {
+        pc.afresh();
+        let shared = shared();
+        let mut ipad = Ipad::new(&shared);
+        let mut app = window(&shared, vec2(820.0, 1100.0), 1.0);
+        press(&mut app, "iPad settings");
+        click(&mut app, Role::CheckBox, "Drawing mode");
+        assert!(shared.device_settings.ask(Some(ipad.asker())).is_some());
+        ipad.leave();
+        app.run_steps(2);
+        assert!(!shows(&app, FAILED));
+        ipad.set(DEVICE_DRAWING_MODE, vec![is]);
+        ipad.is_back();
+        app.run_steps(4);
+        assert_eq!(switch(&app, "Drawing mode"), shown);
+        assert!(!shows(&app, FAILED));
+        assert!(!shows(&app, CHANGED), "it was chosen here");
+        assert!(ipad.answer().is_empty(), "nothing waits for the iPad");
+    }
+}
+
+fn an_empty_name_is_the_first_one(pc: &Pc) {
+    pc.afresh();
+    let shared = shared();
+    let mut ipad = Ipad::new(&shared);
+    let mut app = window(&shared, OPENS, 1.0);
+    press(&mut app, "iPad settings");
+    press(&mut app, "Rename");
+    app.key_press_modifiers(egui::Modifiers::COMMAND, Key::A);
+    app.key_press(Key::Backspace);
+    app.key_press(Key::Enter);
+    app.run_steps(4);
+    assert!(shows(&app, IPAD), "until the iPad says its name");
+    let ask = shared.device_settings.ask(Some(ipad.asker())).unwrap();
+    assert_eq!(
+        (ask.wishes[0].kind, &ask.wishes[0].value[..]),
+        (DEVICE_NAME, &b""[..])
+    );
+    ipad.said.handled = ask.wishes[0].number;
+    ipad.set(DEVICE_NAME, b"iPad".to_vec());
+    ipad.say();
+    app.run_steps(4);
+    assert!(shows(&app, "iPad"));
+    assert!(!shows(&app, FAILED));
+}
+
+fn a_name_is_never_cut_without_a_word(pc: &Pc) {
+    const FULL: &str = "It can't be longer than this.";
+    for letter in ["a", "\u{645}", "\u{1f3a8}"] {
+        pc.afresh();
+        let shared = shared();
+        let mut ipad = Ipad::new(&shared);
+        let mut app = window(&shared, OPENS, 1.0);
+        press(&mut app, "iPad settings");
+        press(&mut app, "Rename");
+        app.key_press_modifiers(egui::Modifiers::COMMAND, Key::A);
+        for _ in 0..50 {
+            app.event(egui::Event::Text(letter.into()));
+            app.run_steps(1);
+        }
+        app.run_steps(1);
+        assert!(shows(&app, FULL), "{letter}");
+        let field = app.get_by_role_and_label(Role::TextInput, "Name of this iPad");
+        let typed = field.accesskit_node().value().unwrap();
+        app.key_press(Key::Enter);
+        app.run_steps(4);
+        // What stood in the field is what the iPad is asked for.
+        assert_eq!(ipad.answer(), [(DEVICE_NAME, typed.into_bytes())]);
+        app.run_steps(4);
+        assert!(!shows(&app, FULL));
+    }
+}
+
+fn the_way_to_the_page_is_always_there(pc: &Pc) {
+    let way = |app: &mut Harness<'_, AnalyzerApp>, when: &str| {
+        let button = app.query_by_role_and_label(Role::Button, "iPad settings");
+        assert!(button.is_some(), "{when}");
+        press(app, "iPad settings");
+        assert!(shows(app, "Sharper"), "{when}");
+        press(app, "Back");
+    };
+    pc.afresh();
+    let shared = shared();
+    let mut app = window(&shared, OPENS, 1.0);
+    let button = app.query_by_role_and_label(Role::Button, "iPad settings");
+    assert!(button.is_none(), "no iPad was ever here");
+    let ipad = Ipad::new(&shared);
+    app.run_steps(4);
+    way(&mut app, "connected");
+
+    *shared.vdd_status.lock() = VddStatus::Failed;
+    app.run_steps(4);
+    assert!(shows(&app, "The second screen didn't start"));
+    way(&mut app, "under the card about the second screen");
+
+    ipad.leave();
+    app.run_steps(4);
+    way(&mut app, "away");
+    PIPELINE_STATS.lock().pipeline_running = false;
+    app.run_steps(4);
+    way(&mut app, "under the card about the stream");
+    PIPELINE_STATS.lock().pipeline_running = true;
+    app.run_steps(4);
+    press(&mut app, "Connect another iPad");
+    way(&mut app, "while another iPad is awaited");
+}
+
+/// From before an update of this app: only its name is known.
+fn an_ipad_without_settings_still_has_its_picture(pc: &Pc, results: &mut SnapshotResults) {
+    pc.afresh();
+    pc.save(SettingsFile {
+        last_ipad: Some(KnownIpad {
+            id: 7,
+            name: IPAD.into(),
+            ..Default::default()
+        }),
+        ..second_screen()
+    });
+    let mut app = window(&shared(), SMALLEST, 1.0);
+    press(&mut app, "iPad settings");
     assert!(shows(
         &app,
-        "Test iPad went away first. Nothing changed on it."
+        "Open EternalMonitor on your iPad to see its settings here"
     ));
-    assert!(!switch(&app, TOUCH));
+    assert!(!shows(&app, TOUCH));
+    app.get_by_role_and_label(Role::Button, "Smoother").click();
+    app.run_steps(4);
+    assert_eq!(pc.saved().picture, Some(Picture::Smoother));
+    snapshot(&mut app, "device-unknown");
     results.extend_harness(&mut app);
 }
 
@@ -504,15 +691,38 @@ fn an_older_app_has_its_own_settings(pc: &Pc, results: &mut SnapshotResults) {
     results.extend_harness(&mut app);
 }
 
-fn an_ipad_that_is_not_paired_has_no_page(pc: &Pc) {
+fn an_ipad_that_is_not_paired_keeps_its_settings(pc: &Pc, results: &mut SnapshotResults) {
     pc.afresh();
     let shared = shared();
+    shared.pairing.lock().configure(false, TOKEN);
     let mut ipad = Ipad::new(&shared);
     ipad.said.flags = 0;
+    ipad.said.preferred_fps = 60;
     ipad.said.settings.clear();
     ipad.say();
-    let app = window(&shared, OPENS, 1.0);
-    assert!(app
-        .query_by_role_and_label(Role::Button, "iPad settings")
-        .is_none());
+    let mut app = window(&shared, OPENS, 1.0);
+    press(&mut app, "iPad settings");
+    assert!(shows(
+        &app,
+        "Touch and drawing are in this iPad's own Settings"
+    ));
+    assert!(!shows(&app, TOUCH));
+    // The hint leads to where the setting is.
+    app.get_by_role_and_label(Role::Button, "Smoother").click();
+    app.run_steps(4);
+    let on_the_ipad =
+        "On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120.";
+    assert!(shows(&app, on_the_ipad));
+    snapshot(&mut app, "device-not-paired");
+    results.extend_harness(&mut app);
+
+    // With the iPad's frame rate on the page, it is under Advanced.
+    ipad.leave();
+    let mut ipad = Ipad::new(&shared);
+    ipad.said.preferred_fps = 60;
+    ipad.set(DEVICE_FRAME_RATE, vec![60]);
+    ipad.say();
+    app.run_steps(4);
+    let here = "Under Advanced, set Frame rate to Automatic or 120.";
+    assert!(shows(&app, here));
 }

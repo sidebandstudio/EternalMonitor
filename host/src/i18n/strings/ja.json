@@ -520,7 +520,7 @@
   "Your iPads": "登録したiPad",
   "Your laptop's built-in screen turned off when the second screen started, and Windows only turns it back on after a restart. Until then your desktop is on the iPad: save your work there, then restart the PC. On this PC the second screen can turn the built-in screen off again, so the iPad shows your main screen until you click Try again or choose Second screen again.": "セカンドスクリーンが始まったときにノートPCの内蔵ディスプレイが消え、Windowsは再起動するまで元に戻しません。それまではデスクトップがiPadにあります。iPadで作業を保存してから、PCを再起動してください。このPCではセカンドスクリーンがまた内蔵ディスプレイを消すことがあるため、「再試行」をクリックするか「セカンドスクリーン」を選び直すまで、iPadにはメイン画面が表示されます。",
   "Your message is long, so the email has a shortened version. The full text is on your clipboard to paste in.": "メッセージが長いため、メールには短くしたものが入ります。全文はクリップボードにあるので、貼り付けてください。",
-  "Your own settings, from Advanced. Choosing one here replaces them.": "「詳細」で選んだ設定です。ここで選ぶと置き換わります。",
+  "Your own settings, from Advanced in Settings. Choosing one here replaces them.": "「設定」の「詳細」で選んだ設定です。ここで選ぶと置き換わります。",
   "Your screen is connected to the {card}. Open Windows Settings > System > Display > Graphics, choose EternalMonitor, and pick the {card}. Then quit EternalMonitor and open it again.": "画面は {card} につながっています。Windowsの「設定」>「システム」>「ディスプレイ」>「グラフィック」を開き、EternalMonitorを選んで {card} を選んでください。そのあとEternalMonitorを終了し、もう一度開いてください。",
   "Your screen is connected to the {screen_card}, but EternalMonitor is running on the {app_card}. Click the button and EternalMonitor restarts on the right card. You can change this later in Settings > Advanced.": "画面は {screen_card} につながっていますが、EternalMonitorは {app_card} で動いています。ボタンをクリックすると、EternalMonitorが正しいカードで再起動します。あとで「設定」>「詳細」で変更できます。",
   "{choice} didn't start last time, so EternalMonitor chose by itself.": "前回 {choice} で起動しなかったため、EternalMonitorが自動で選びました。",
@@ -765,7 +765,7 @@
   "Not connected. Last seen today, {time}": "接続されていません。前回の接続：今日 {time}",
   "Not connected. Last seen on {date}": "接続されていません。前回の接続：{date}",
   "Open EternalMonitor on your iPad to change these": "変更するには、iPadでEternalMonitorを開いてください",
-  "This is how they were last time.": "前回の状態を表示しています。",
+  "This is how they were last time. You can change the picture at any time.": "前回の状態を表示しています。映像はいつでも変更できます。",
   "Update EternalMonitor on your iPad to change more here": "ここでさらに変更するには、iPadのEternalMonitorをアップデートしてください",
   "Until then, touch and drawing are in its own Settings.": "それまでは、タッチと描画はiPad側の「設定」にあります。",
   "Your iPad keeps these settings, so they are the same on every computer you use it with. Language, help and how it connects stay on the iPad.": "この設定はiPadに保存されるので、どのコンピュータで使っても同じです。言語、ヘルプ、接続方法はiPadで設定します。",
@@ -774,6 +774,11 @@
   "{device} stays as it was.": "{device}は元のままです。",
   "Touch was not turned on": "タッチはオンになりませんでした",
   "Touch was not turned off": "タッチはオフになりませんでした",
-  "{device} went away first. Nothing changed on it.": "先に{device}の接続が切れました。iPadでは何も変わっていません。",
-  "Under iPad settings, Advanced, set Frame rate to Automatic or 120.": "「iPadの設定」の「詳細」で、「フレームレート」を「自動」か120にしてください。"
+  "Under Advanced, set Frame rate to Automatic or 120.": "「詳細」で、「フレームレート」を「自動」か120にしてください。",
+  "You can change the picture at any time.": "映像はいつでも変更できます。",
+  "Open EternalMonitor on your iPad to see its settings here": "iPadの設定をここに表示するには、iPadでEternalMonitorを開いてください",
+  "Touch and drawing are in this iPad's own Settings": "タッチと描画はこのiPad側の「設定」にあります",
+  "To change them here, turn on \"{setting}\" in Settings on this PC. Then connect the iPad again.": "ここで変更するには、このPCの「設定」で「{setting}」をオンにしてから、iPadを接続し直してください。",
+  "Frame rate limit": "フレームレートの上限",
+  "It can't be longer than this.": "これより長くはできません。"
 }

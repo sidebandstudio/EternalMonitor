@@ -537,7 +537,7 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     show(&mut harness, "Settings");
     snapshot(&mut harness, &shared, "settings");
     fold(&mut harness);
-    pick(&mut harness, "Frame rate", "120 fps");
+    pick(&mut harness, "Frame rate limit", "120 fps");
     assert_eq!(shared.target_fps.load(Ordering::SeqCst), 120);
     pick(&mut harness, "Encoder input", "BGRA");
     assert_eq!(

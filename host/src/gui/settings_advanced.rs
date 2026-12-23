@@ -153,7 +153,7 @@ impl AnalyzerApp {
         };
         let picked = choice_row(
             ui,
-            tr("Frame rate"),
+            tr("Frame rate limit"),
             &env_or(fixed, tr("Pictures per second. The iPad can ask for less.")),
             fixed.is_none(),
             current,

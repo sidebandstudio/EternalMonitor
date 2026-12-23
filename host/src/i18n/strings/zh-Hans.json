@@ -520,7 +520,7 @@
   "Your iPads": "你的所有 iPad",
   "Your laptop's built-in screen turned off when the second screen started, and Windows only turns it back on after a restart. Until then your desktop is on the iPad: save your work there, then restart the PC. On this PC the second screen can turn the built-in screen off again, so the iPad shows your main screen until you click Try again or choose Second screen again.": "第二屏幕启动时，笔记本电脑的内置屏幕关闭了，Windows 只有在重启后才会重新打开它。在此之前，你的桌面在 iPad 上：请在那里保存工作，然后重启电脑。在这台电脑上，第二屏幕可能会再次关闭内置屏幕，所以在你点击“重试”或再次选择“第二屏幕”之前，iPad 会显示主屏幕。",
   "Your message is long, so the email has a shortened version. The full text is on your clipboard to paste in.": "你的消息很长，所以邮件中是缩短的版本。完整文字已在剪贴板中，可以粘贴。",
-  "Your own settings, from Advanced. Choosing one here replaces them.": "你自己在“高级”中的设置。在此选择会替换它们。",
+  "Your own settings, from Advanced in Settings. Choosing one here replaces them.": "你自己在“设置”的“高级”中的设置。在此选择会替换它们。",
   "Your screen is connected to the {card}. Open Windows Settings > System > Display > Graphics, choose EternalMonitor, and pick the {card}. Then quit EternalMonitor and open it again.": "你的屏幕连接到 {card}。请打开 Windows 的“设置 > 系统 > 屏幕 > 显示卡”，选择 EternalMonitor，然后选择 {card}。然后退出 EternalMonitor 并重新打开。",
   "Your screen is connected to the {screen_card}, but EternalMonitor is running on the {app_card}. Click the button and EternalMonitor restarts on the right card. You can change this later in Settings > Advanced.": "你的屏幕连接到 {screen_card}，但 EternalMonitor 在 {app_card} 上运行。点击按钮，EternalMonitor 会在正确的显卡上重启。以后可以在“设置 > 高级”中更改。",
   "{choice} didn't start last time, so EternalMonitor chose by itself.": "{choice} 上次没有启动，所以 EternalMonitor 自行选择了。",
@@ -765,7 +765,7 @@
   "Not connected. Last seen today, {time}": "未连接。上次连接：今天 {time}",
   "Not connected. Last seen on {date}": "未连接。上次连接：{date}",
   "Open EternalMonitor on your iPad to change these": "要更改这些设置，请在 iPad 上打开 EternalMonitor",
-  "This is how they were last time.": "这是上次的状态。",
+  "This is how they were last time. You can change the picture at any time.": "这是上次的状态。画面可以随时更改。",
   "Update EternalMonitor on your iPad to change more here": "在 iPad 上更新 EternalMonitor，即可在这里更改更多设置",
   "Until then, touch and drawing are in its own Settings.": "在此之前，触控和绘画在 iPad 自己的“设置”中。",
   "Your iPad keeps these settings, so they are the same on every computer you use it with. Language, help and how it connects stay on the iPad.": "这些设置保存在 iPad 上，所以无论搭配哪台电脑都一样。语言、帮助和连接方式仍在 iPad 上设置。",
@@ -774,6 +774,11 @@
   "{device} stays as it was.": "{device} 保持原样。",
   "Touch was not turned on": "触控未开启",
   "Touch was not turned off": "触控未关闭",
-  "{device} went away first. Nothing changed on it.": "{device} 先断开了连接。它上面没有任何更改。",
-  "Under iPad settings, Advanced, set Frame rate to Automatic or 120.": "在“iPad 设置”的“高级”中，将“帧率”设为“自动”或 120。"
+  "Under Advanced, set Frame rate to Automatic or 120.": "在“高级”中，将“帧率”设为“自动”或 120。",
+  "You can change the picture at any time.": "画面可以随时更改。",
+  "Open EternalMonitor on your iPad to see its settings here": "要在这里查看 iPad 的设置，请在 iPad 上打开 EternalMonitor",
+  "Touch and drawing are in this iPad's own Settings": "触控和绘画在这台 iPad 自己的“设置”中",
+  "To change them here, turn on \"{setting}\" in Settings on this PC. Then connect the iPad again.": "要在这里更改，请在这台电脑的“设置”中打开“{setting}”，然后重新连接 iPad。",
+  "Frame rate limit": "帧率上限",
+  "It can't be longer than this.": "不能再长了。"
 }

@@ -520,7 +520,7 @@
   "Your iPads": "Seus iPads",
   "Your laptop's built-in screen turned off when the second screen started, and Windows only turns it back on after a restart. Until then your desktop is on the iPad: save your work there, then restart the PC. On this PC the second screen can turn the built-in screen off again, so the iPad shows your main screen until you click Try again or choose Second screen again.": "A tela integrada do seu notebook desligou quando a segunda tela iniciou, e o Windows só a liga de novo depois de reiniciar. Até lá, sua área de trabalho está no iPad: salve seu trabalho nele e reinicie o PC. Neste PC a segunda tela pode desligar a integrada de novo, então o iPad mostra sua tela principal até você clicar em “Tentar novamente” ou escolher Segunda tela outra vez.",
   "Your message is long, so the email has a shortened version. The full text is on your clipboard to paste in.": "Sua mensagem é longa, então o e-mail tem uma versão mais curta. O texto completo está na área de transferência para você colar.",
-  "Your own settings, from Advanced. Choosing one here replaces them.": "Suas próprias opções, de Avançado. Escolher uma aqui as substitui.",
+  "Your own settings, from Advanced in Settings. Choosing one here replaces them.": "Suas próprias opções, de Avançado nas Configurações. Escolher uma aqui as substitui.",
   "Your screen is connected to the {card}. Open Windows Settings > System > Display > Graphics, choose EternalMonitor, and pick the {card}. Then quit EternalMonitor and open it again.": "Sua tela está conectada à {card}. Abra Configurações do Windows > Sistema > Tela > Elementos gráficos, escolha o EternalMonitor e selecione a {card}. Depois saia do EternalMonitor e abra-o de novo.",
   "Your screen is connected to the {screen_card}, but EternalMonitor is running on the {app_card}. Click the button and EternalMonitor restarts on the right card. You can change this later in Settings > Advanced.": "Sua tela está conectada à {screen_card}, mas o EternalMonitor usa a {app_card}. Clique no botão e o EternalMonitor reinicia na placa certa. Você pode mudar isso depois em Configurações > Avançado.",
   "{choice} didn't start last time, so EternalMonitor chose by itself.": "{choice} não iniciou da última vez, então o EternalMonitor escolheu sozinho.",
@@ -765,7 +765,7 @@
   "Not connected. Last seen today, {time}": "Não conectado. Última vez: hoje, {time}",
   "Not connected. Last seen on {date}": "Não conectado. Última vez: {date}",
   "Open EternalMonitor on your iPad to change these": "Abra o EternalMonitor no seu iPad para mudar isto",
-  "This is how they were last time.": "É assim que estava da última vez.",
+  "This is how they were last time. You can change the picture at any time.": "É assim que estava da última vez. A imagem pode ser mudada a qualquer momento.",
   "Update EternalMonitor on your iPad to change more here": "Atualize o EternalMonitor no seu iPad para mudar mais coisas aqui",
   "Until then, touch and drawing are in its own Settings.": "Até lá, o toque e o desenho ficam nas Configurações dele.",
   "Your iPad keeps these settings, so they are the same on every computer you use it with. Language, help and how it connects stay on the iPad.": "Seu iPad guarda estas configurações, então elas são as mesmas em qualquer computador que você use com ele. Idioma, ajuda e a forma de conectar ficam no iPad.",
@@ -774,6 +774,11 @@
   "{device} stays as it was.": "{device} continua como estava.",
   "Touch was not turned on": "O toque não foi ativado",
   "Touch was not turned off": "O toque não foi desativado",
-  "{device} went away first. Nothing changed on it.": "{device} se desconectou antes. Nada mudou nele.",
-  "Under iPad settings, Advanced, set Frame rate to Automatic or 120.": "Em Configurações do iPad, Avançado, defina Taxa de quadros como Automático ou 120."
+  "Under Advanced, set Frame rate to Automatic or 120.": "Em Avançado, defina Taxa de quadros como Automático ou 120.",
+  "You can change the picture at any time.": "A imagem pode ser mudada a qualquer momento.",
+  "Open EternalMonitor on your iPad to see its settings here": "Abra o EternalMonitor no seu iPad para ver as configurações dele aqui",
+  "Touch and drawing are in this iPad's own Settings": "O toque e o desenho ficam nas Configurações deste iPad",
+  "To change them here, turn on \"{setting}\" in Settings on this PC. Then connect the iPad again.": "Para mudá-los aqui, ative “{setting}” nas Configurações deste PC. Depois conecte o iPad de novo.",
+  "Frame rate limit": "Limite de quadros",
+  "It can't be longer than this.": "Não pode ser mais longo que isso."
 }

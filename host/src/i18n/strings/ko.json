@@ -520,7 +520,7 @@
   "Your iPads": "내 iPad 목록",
   "Your laptop's built-in screen turned off when the second screen started, and Windows only turns it back on after a restart. Until then your desktop is on the iPad: save your work there, then restart the PC. On this PC the second screen can turn the built-in screen off again, so the iPad shows your main screen until you click Try again or choose Second screen again.": "두 번째 화면이 시작될 때 노트북의 내장 화면이 꺼졌고, Windows는 다시 시작해야만 내장 화면을 켭니다. 그때까지 바탕 화면은 iPad에 있습니다. iPad에서 작업을 저장한 다음 PC를 다시 시작하세요. 이 PC에서는 두 번째 화면이 내장 화면을 다시 끌 수 있으므로, [다시 시도]를 클릭하거나 [두 번째 화면]을 다시 선택할 때까지 iPad에 기본 화면이 표시됩니다.",
   "Your message is long, so the email has a shortened version. The full text is on your clipboard to paste in.": "메시지가 길어서 이메일에는 짧은 버전이 들어갑니다. 전체 내용은 클립보드에 있으니 붙여 넣으세요.",
-  "Your own settings, from Advanced. Choosing one here replaces them.": "고급에서 직접 고른 설정입니다. 여기서 고르면 바뀝니다.",
+  "Your own settings, from Advanced in Settings. Choosing one here replaces them.": "설정의 고급에서 직접 고른 설정입니다. 여기서 고르면 바뀝니다.",
   "Your screen is connected to the {card}. Open Windows Settings > System > Display > Graphics, choose EternalMonitor, and pick the {card}. Then quit EternalMonitor and open it again.": "화면이 {card}에 연결되어 있습니다. Windows 설정 > 시스템 > 디스플레이 > 그래픽을 열고 EternalMonitor를 선택한 다음 {card}를 고르세요. 그런 다음 EternalMonitor를 종료하고 다시 여세요.",
   "Your screen is connected to the {screen_card}, but EternalMonitor is running on the {app_card}. Click the button and EternalMonitor restarts on the right card. You can change this later in Settings > Advanced.": "화면은 {screen_card}에 연결되어 있지만 EternalMonitor는 {app_card}에서 실행 중입니다. 버튼을 클릭하면 EternalMonitor가 맞는 카드에서 다시 시작됩니다. 나중에 설정 > 고급에서 바꿀 수 있습니다.",
   "{choice} didn't start last time, so EternalMonitor chose by itself.": "지난번에 {choice}(으)로 시작되지 않아서 EternalMonitor가 직접 골랐습니다.",
@@ -765,7 +765,7 @@
   "Not connected. Last seen today, {time}": "연결되지 않음. 마지막 연결: 오늘 {time}",
   "Not connected. Last seen on {date}": "연결되지 않음. 마지막 연결: {date}",
   "Open EternalMonitor on your iPad to change these": "변경하려면 iPad에서 EternalMonitor를 여세요",
-  "This is how they were last time.": "지난번 상태입니다.",
+  "This is how they were last time. You can change the picture at any time.": "지난번 상태입니다. 화면은 언제든지 바꿀 수 있습니다.",
   "Update EternalMonitor on your iPad to change more here": "여기서 더 많이 변경하려면 iPad에서 EternalMonitor를 업데이트하세요",
   "Until then, touch and drawing are in its own Settings.": "그때까지 터치와 그리기는 iPad의 설정에 있습니다.",
   "Your iPad keeps these settings, so they are the same on every computer you use it with. Language, help and how it connects stay on the iPad.": "이 설정은 iPad에 저장되므로 어느 컴퓨터에서 사용해도 같습니다. 언어, 도움말, 연결 방법은 iPad에 있습니다.",
@@ -774,6 +774,11 @@
   "{device} stays as it was.": "{device}: 이전 상태 그대로입니다.",
   "Touch was not turned on": "터치가 켜지지 않았습니다",
   "Touch was not turned off": "터치가 꺼지지 않았습니다",
-  "{device} went away first. Nothing changed on it.": "{device}: 먼저 연결이 끊겼습니다. 바뀐 것은 없습니다.",
-  "Under iPad settings, Advanced, set Frame rate to Automatic or 120.": "[iPad 설정]의 [고급]에서 [프레임 레이트]를 [자동] 또는 120으로 설정하세요."
+  "Under Advanced, set Frame rate to Automatic or 120.": "[고급]에서 [프레임 레이트]를 [자동] 또는 120으로 설정하세요.",
+  "You can change the picture at any time.": "화면은 언제든지 바꿀 수 있습니다.",
+  "Open EternalMonitor on your iPad to see its settings here": "iPad의 설정을 여기서 보려면 iPad에서 EternalMonitor를 여세요",
+  "Touch and drawing are in this iPad's own Settings": "터치와 그리기는 이 iPad의 설정에 있습니다",
+  "To change them here, turn on \"{setting}\" in Settings on this PC. Then connect the iPad again.": "여기서 바꾸려면 이 PC의 설정에서 [{setting}]을 켜세요. 그런 다음 iPad를 다시 연결하세요.",
+  "Frame rate limit": "프레임 레이트 한도",
+  "It can't be longer than this.": "이보다 길게 쓸 수 없습니다."
 }

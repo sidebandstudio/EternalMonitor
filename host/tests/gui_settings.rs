@@ -1,6 +1,6 @@
 #![cfg(target_os = "macos")]
-//! Settings: the plain choices, Picture, and Advanced opening under them,
-//! driven through AccessKit.
+//! Settings: the plain choices and Advanced opening under them, and Picture
+//! on the iPad's page, driven through AccessKit.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -17,7 +17,7 @@ use eternal_host::control::{
 use eternal_host::gui::AnalyzerApp;
 use eternal_host::pairing::Pairing;
 use eternal_host::picture::{Instead, Picture};
-use eternal_host::settings::SettingsFile;
+use eternal_host::settings::{KnownIpad, SettingsFile};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
@@ -75,6 +75,27 @@ fn quiet() -> SettingsFile {
 /// The app started with `settings`, at Settings.
 fn settings(saved: SettingsFile, size: Vec2) -> (SharedControl, Harness<'static, AnalyzerApp>) {
     settings_at(saved, size, 1.0, 1.0 / 4.0)
+}
+
+/// The app started with `settings`, at the page of an iPad that is away.
+fn ipad_page(saved: SettingsFile) -> (SharedControl, Harness<'static, AnalyzerApp>) {
+    let known = KnownIpad {
+        id: 7,
+        name: "Test iPad".into(),
+        ..Default::default()
+    };
+    let saved = SettingsFile {
+        last_ipad: Some(known),
+        ..saved
+    };
+    let (shared, mut window) = settings(saved, vec2(820.0, 3000.0));
+    to_the_ipad(&mut window);
+    (shared, window)
+}
+
+fn to_the_ipad(window: &mut Harness<'_, AnalyzerApp>) {
+    press(window, "Back");
+    press(window, "iPad settings");
 }
 
 /// As [`settings`], `scale` times as large, each step `dt` seconds after the
@@ -239,15 +260,12 @@ fn the_plain_choices_come_first_and_the_numbers_stay_folded() {
         .map(|heading| top(&window, heading).unwrap_or_else(|| panic!("no {heading}")))
         .collect();
     assert!(order.windows(2).all(|pair| pair[0] < pair[1]), "{order:?}");
-    let picture = window
-        .get_by_role_and_label(Role::Button, "Sharper")
-        .rect()
-        .top();
-    assert!(order[0] < picture && picture < order[1]);
+    // It is on the iPad's page, and only there.
+    assert!(top(&window, "Sharper").is_none());
 
     // Everything there was before has a place, most of it under Advanced.
     let advanced = [
-        "Frame rate",
+        "Frame rate limit",
         "Quality limit",
         "Second screen size",
         "Orientation",
@@ -298,7 +316,8 @@ fn the_plain_choices_come_first_and_the_numbers_stay_folded() {
 }
 
 fn a_picture_sets_its_two_numbers() {
-    let (shared, mut window) = settings(quiet(), OPENS);
+    // This PC's own, so the iPad needn't be there.
+    let (shared, mut window) = ipad_page(quiet());
     assert_eq!(chosen(&window), ["Automatic"]);
     for (name, picture, fps, limit) in [
         ("Sharper", Picture::Sharper, 60, 30),
@@ -321,44 +340,56 @@ fn a_picture_sets_its_two_numbers() {
     }
     // It is still there at the next start.
     choose(&mut window, "Smoother");
-    let (_, window) = settings(SettingsFile::load(), OPENS);
+    let (_, window) = ipad_page(SettingsFile::load());
     assert_eq!(chosen(&window), ["Smoother"]);
 }
 
 fn numbers_of_your_own_are_kept_until_a_picture_is_chosen() {
-    let own = "Your own settings, from Advanced. Choosing one here replaces them.";
+    let own = "Your own settings, from Advanced in Settings. Choosing one here replaces them.";
     // As saved by a version without Picture.
-    let (shared, mut window) = settings(
-        SettingsFile {
-            target_fps: 90,
-            bitrate_mbps: 42.0,
-            ..quiet()
-        },
-        vec2(820.0, 3000.0),
-    );
+    let (shared, mut window) = ipad_page(SettingsFile {
+        target_fps: 90,
+        bitrate_mbps: 42.0,
+        ..quiet()
+    });
     assert_eq!(chosen(&window), [""; 0]);
     window.get_by_label(own);
     assert_eq!(shared.target_fps.load(Ordering::SeqCst), 90);
+    to_settings(&mut window);
     fold(&mut window);
-    window.get(menu("Frame rate").value("90 fps"));
+    window.get(menu("Frame rate limit").value("90 fps"));
     window.get(menu("Quality limit").value("42 Mbps"));
     let saved = SettingsFile::load();
     assert_eq!((saved.target_fps, saved.bitrate_mbps), (90, 42.0));
 
+    to_the_ipad(&mut window);
     choose(&mut window, "Sharper");
     assert_eq!(chosen(&window), ["Sharper"]);
-    window.get(menu("Frame rate").value("Automatic (60 fps)"));
+    to_settings(&mut window);
+    window.get(menu("Frame rate limit").value("Automatic (60 fps)"));
     window.get(menu("Quality limit").value("30 Mbps"));
     // One number changed under Advanced makes them the user's own again.
     pick(&mut window, "Quality limit", "20 Mbps");
+    to_the_ipad(&mut window);
     assert_eq!(chosen(&window), [""; 0]);
     window.get_by_label(own);
     assert_eq!(SettingsFile::load().picture, None);
     assert_eq!(SettingsFile::load().bitrate_mbps, 20.0);
     // Reset is Automatic.
-    window.get_by_role_and_label(Role::Button, "Reset").click();
+    to_settings(&mut window);
+    window
+        .get_by_role_and_label(Role::Button, "Reset")
+        .scroll_to_me();
     window.run_steps(4);
+    press(&mut window, "Reset");
+    to_the_ipad(&mut window);
     assert_eq!(chosen(&window), ["Automatic"]);
+}
+
+fn to_settings(window: &mut Harness<'_, AnalyzerApp>) {
+    press(window, "Back");
+    press(window, "Settings");
+    window.run_steps(20);
 }
 
 fn a_picture_says_what_keeps_the_ipad_from_showing_it() {
@@ -380,7 +411,7 @@ fn a_picture_says_what_keeps_the_ipad_from_showing_it() {
             "On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120.",
         ),
     ] {
-        let (shared, mut window) = settings(smoother.clone(), OPENS);
+        let (shared, mut window) = ipad_page(smoother.clone());
         window.get_by_label("Steadier movement for video and games.");
         connect(&shared, hz, asks);
         window.run_steps(4);
@@ -388,7 +419,7 @@ fn a_picture_says_what_keeps_the_ipad_from_showing_it() {
     }
 
     // The monitor gives less than Smoother asks for.
-    let (shared, mut window) = settings(quiet(), OPENS);
+    let (shared, mut window) = ipad_page(quiet());
     connect(&shared, 120, 120);
     shared.picture.lock().screen_shows(60);
     choose(&mut window, "Smoother");

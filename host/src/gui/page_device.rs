@@ -1,7 +1,9 @@
-//! The connected iPad's page: its own settings, shown and changed from here.
+//! The iPad's page: its own settings, shown and changed from here, and how
+//! this PC's picture looks on it.
 //!
-//! The iPad keeps them ([`crate::device_settings`]). While it is away the page
-//! shows how they were, and nothing on it can be changed.
+//! The iPad keeps its settings ([`crate::device_settings`]), so the page shows
+//! and saves what the iPad said. While it is away they can only be read. The
+//! picture is this PC's own and can be changed at any time.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -13,6 +15,7 @@ use eternal_wire::v2::control::{
     clean_name, COMMAND_CONTROL, COMMAND_WINDOWS, DEVICE_COMMAND_KEY, DEVICE_DRAWING_AREA,
     DEVICE_DRAWING_MODE, DEVICE_DRAW_WITH, DEVICE_FRAME_RATE, DEVICE_LIVE_NUMBERS, DEVICE_NAME,
     DEVICE_ON, DEVICE_SCREEN_ON, DEVICE_TOUCH, DRAW_FINGER, DRAW_PENCIL, FEATURE_DEVICE_SETTINGS,
+    MAX_NAME_LEN,
 };
 
 use super::desk::{self, Shows};
@@ -21,15 +24,20 @@ use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Dot, GAP, ROW_INSET};
 use super::{AnalyzerApp, ClientSnapshot, ScreenMode};
-use crate::device_settings::{value_of, Failure, Why};
+use crate::control::VddStatus;
+use crate::device_settings::Failure;
 use crate::i18n::{tr, trf};
+use crate::picture::{Instead, Picture};
 use crate::settings::KnownSetting;
+use crate::transport::session::ClientInfo;
 
 /// A change of mode, or of Drawing mode, ends the session and starts another:
 /// the iPad is still there.
 const SAME_VISIT: Duration = Duration::from_secs(4);
 /// A row changed on the iPad lights up for this long.
 const LIT: Duration = Duration::from_millis(1600);
+/// A change that is on its way for longer than this looks like it.
+const ON_ITS_WAY: Duration = Duration::from_millis(400);
 /// What the iPad itself lets one choose, in percent.
 const AREAS: std::ops::RangeInclusive<u8> = 20..=100;
 /// Longer names don't fit anywhere they are shown.
@@ -46,6 +54,8 @@ pub(super) struct DevicePage {
     changed: BTreeSet<u8>,
     /// Changed on the iPad just now.
     lit: BTreeMap<u8, Instant>,
+    /// What was chosen here last, so that it is no news when the iPad has it.
+    chosen: BTreeMap<u8, Vec<u8>>,
     failure: Option<Failure>,
     /// The new name, while it is typed.
     naming: Option<String>,
@@ -66,7 +76,12 @@ impl DevicePage {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stands {
     Live,
+    /// It says its settings in a moment, or it left a moment ago: a change of
+    /// Drawing mode starts a new session.
+    Between,
     Away,
+    /// This PC isn't paired with it.
+    NotPaired,
     /// Its app is from before this page.
     Older,
 }
@@ -75,22 +90,44 @@ enum Stands {
 pub(super) struct Device {
     name: String,
     stands: Stands,
+    /// What it said last.
     settings: Vec<KnownSetting>,
+    /// What it is asked for now, and since when.
+    wishes: BTreeMap<u8, (Vec<u8>, Instant)>,
     last_seen: Option<u64>,
 }
 
 impl Device {
+    /// What its control shows: what is on its way there, else what it said.
     fn value(&self, kind: u8) -> Option<u8> {
+        if let Some((value, _)) = self.wishes.get(&kind) {
+            return value.first().copied();
+        }
         let setting = self.settings.iter().find(|setting| setting.kind == kind)?;
         setting.value.first().copied()
     }
 
-    fn on(&self, kind: u8) -> bool {
-        self.value(kind) == Some(DEVICE_ON)
+    /// The iPad said that it is on.
+    fn is_on(&self, kind: u8) -> bool {
+        let mut settings = self.settings.iter();
+        settings.any(|setting| setting.kind == kind && setting.value == [DEVICE_ON])
+    }
+
+    /// A control whose change takes the iPad long looks like it.
+    fn dim_on_its_way(&self, ui: &mut Ui, kind: u8) {
+        let wish = self.wishes.get(&kind);
+        if wish.is_some_and(|(_, since)| since.elapsed() > ON_ITS_WAY) {
+            ui.multiply_opacity(0.5);
+        }
     }
 
     fn live(&self) -> bool {
         self.stands == Stands::Live
+    }
+
+    /// There are settings of its own to show.
+    fn has_settings(&self) -> bool {
+        !self.settings.is_empty() && !matches!(self.stands, Stands::Older | Stands::NotPaired)
     }
 }
 
@@ -103,44 +140,28 @@ fn now_unix() -> u64 {
 impl AnalyzerApp {
     /// Keeps what the connected iPad says, whichever page is open.
     pub(super) fn follow_device(&mut self, client: &ClientSnapshot) {
-        let shared = self.control.shared.clone();
-        let mut went = false;
-        let mut failures = shared.device_settings.take_failures();
-        // What was clicked isn't so.
-        for failure in &failures {
-            if let Some(is) = &failure.is {
-                self.note_setting(failure.kind, is);
-            }
+        if let Some(info) = &client.info {
+            self.remember_ipad(info);
         }
-        if let Some(failure) = failures.pop() {
-            went = failure.why == Why::Left;
+        let shared = self.control.shared.clone();
+        if let Some(failure) = shared.device_settings.take_failures().pop() {
             // Of several the last is the one that was just clicked.
             self.device.failure = (self.page == super::Page::Device).then_some(failure);
         }
         let said = client
             .session_id
-            .zip(client.info.as_ref())
-            .and_then(|(session, info)| {
-                let settings = shared.device_settings.shown(session)?;
-                Some((session, info, settings))
-            });
-        let Some((session, info, settings)) = said else {
+            .filter(|_| client.info.is_some())
+            .and_then(|session| Some((session, shared.device_settings.said(session)?)));
+        let Some((session, said)) = said.filter(|(_, said)| said.allows) else {
             if self.device.session.take().is_some() {
                 self.device.left = Some(Instant::now());
                 self.seen_now();
             }
-            if went {
-                self.device.left = None;
-            }
             return;
         };
-        self.remember_ipad(info);
         let first = self.device.session.replace(session) != Some(session);
-        let again = self
-            .device
-            .left
-            .take()
-            .is_some_and(|left| left.elapsed() < SAME_VISIT);
+        let left = self.device.left.take();
+        let again = left.is_some_and(|left| left.elapsed() < SAME_VISIT);
         if first && !again {
             self.device.changed.clear();
             self.seen_now();
@@ -148,29 +169,41 @@ impl AnalyzerApp {
         let Some(known) = &mut self.last_ipad else {
             return;
         };
-        let settings: Vec<_> = settings
+        let settings: Vec<_> = said
+            .settings
             .into_iter()
             .map(|setting| KnownSetting {
                 kind: setting.kind,
                 value: setting.value,
             })
             .collect();
-        if known.settings == settings {
-            return;
-        }
         for setting in &settings {
-            let before = known.settings.iter().find(|old| old.kind == setting.kind);
-            if before.is_none_or(|before| before.value == setting.value) {
+            let KnownSetting { kind, value } = setting;
+            // It came about after all.
+            let failure = self.device.failure.as_ref();
+            if failure.is_some_and(|failure| (failure.kind, &failure.value) == (*kind, value)) {
+                self.device.failure = None;
+            }
+            if said.wishes.contains_key(kind) {
+                continue;
+            }
+            // The iPad writes a name its own way.
+            let chosen = self.device.chosen.remove(kind);
+            let ours = chosen.is_some_and(|chosen| chosen == *value || *kind == DEVICE_NAME);
+            let before = known.settings.iter().find(|old| old.kind == *kind);
+            if ours || before.is_none_or(|before| before.value == *value) {
                 continue;
             }
             if first && !again {
-                self.device.changed.insert(setting.kind);
+                self.device.changed.insert(*kind);
             } else {
-                self.device.lit.insert(setting.kind, Instant::now());
+                self.device.lit.insert(*kind, Instant::now());
             }
         }
-        known.settings = settings;
-        self.settings_dirty_at = Some(Instant::now());
+        if known.settings != settings {
+            known.settings = settings;
+            self.settings_dirty_at = Some(Instant::now());
+        }
     }
 
     fn seen_now(&mut self) {
@@ -180,41 +213,31 @@ impl AnalyzerApp {
         }
     }
 
-    /// The iPad that has a page now, connected or not. One that isn't paired
-    /// has none.
-    pub(super) fn device(&self, client: &ClientSnapshot) -> Option<Device> {
+    /// The iPad that has a page: the one that was here last.
+    fn device(&self, client: &ClientSnapshot) -> Option<Device> {
         let known = self.last_ipad.as_ref()?;
-        let shown = client
+        let said = client
             .session_id
-            .and_then(|session| self.control.shared.device_settings.shown(session));
-        let stands = match &client.info {
-            Some(_) if shown.is_some() => Stands::Live,
-            Some(info) if info.feature_caps & FEATURE_DEVICE_SETTINGS == 0 => Stands::Older,
-            _ if known.settings.is_empty() => return None,
-            _ if self
-                .device
-                .left
-                .is_some_and(|left| left.elapsed() < SAME_VISIT) =>
-            {
-                Stands::Live
-            }
-            // It says its settings in a moment, or this PC may not have them.
-            Some(info) if info.connected_at.elapsed() >= SAME_VISIT => return None,
-            _ => Stands::Away,
+            .and_then(|session| self.control.shared.device_settings.said(session));
+        let left = self.device.left;
+        let stands = match (&client.info, &said) {
+            (Some(_), Some(said)) if said.allows => Stands::Live,
+            (Some(_), Some(_)) => Stands::NotPaired,
+            (Some(info), None) if info.feature_caps & FEATURE_DEVICE_SETTINGS == 0 => Stands::Older,
+            (Some(_), None) => Stands::Between,
+            (None, _) if left.is_some_and(|left| left.elapsed() < SAME_VISIT) => Stands::Between,
+            (None, _) => Stands::Away,
         };
-        // A new one shows before the iPad has answered.
-        let chosen = shown
-            .as_deref()
-            .and_then(|settings| value_of(settings, DEVICE_NAME))
-            .and_then(|name| String::from_utf8(name.clone()).ok())
+        let wishes = said.map_or_else(BTreeMap::new, |said| said.wishes);
+        let named = wishes
+            .get(&DEVICE_NAME)
+            .and_then(|(name, _)| String::from_utf8(name.clone()).ok())
             .filter(|name| !name.is_empty());
         Some(Device {
-            name: match &client.info {
-                Some(info) if stands == Stands::Older => info.device_name.clone(),
-                _ => chosen.unwrap_or_else(|| known.name.clone()),
-            },
+            name: named.unwrap_or_else(|| known.name.clone()),
             stands,
             settings: known.settings.clone(),
+            wishes,
             last_seen: known.last_seen,
         })
     }
@@ -222,23 +245,13 @@ impl AnalyzerApp {
     fn want(&mut self, kind: u8, value: Vec<u8>) {
         self.device.failure = None;
         self.device.changed.remove(&kind);
-        // This window's own change isn't news.
-        self.note_setting(kind, &value);
+        self.device.chosen.insert(kind, value.clone());
         self.control.shared.device_settings.choose(kind, value);
-    }
-
-    fn note_setting(&mut self, kind: u8, value: &[u8]) {
-        let known = self.last_ipad.as_mut();
-        let setting = known.and_then(|known| known.settings.iter_mut().find(|s| s.kind == kind));
-        if let Some(setting) = setting {
-            setting.value = value.to_vec();
-            self.settings_dirty_at = Some(Instant::now());
-        }
     }
 
     pub(super) fn device_page(&mut self, ui: &mut Ui, client: &ClientSnapshot) {
         let Some(device) = self.device(client) else {
-            // Forgotten, or another one connected.
+            // Forgotten.
             self.page = super::Page::Home;
             self.device.close();
             ui.ctx().request_repaint();
@@ -246,27 +259,32 @@ impl AnalyzerApp {
         };
         self.device_head(ui, client, &device);
         self.device_card(ui, &device);
-        ui.add_enabled_ui(device.stands != Stands::Away, |ui| {
-            ui.spacing_mut().item_spacing.y = 10.0;
-            if device.stands != Stands::Older {
+        let own = device.has_settings();
+        if own {
+            ui.add_enabled_ui(device.live(), |ui| {
                 widgets::group(ui, tr("Everyday"), |ui| self.device_everyday(ui, &device));
-            }
-            widgets::group(ui, tr("Picture"), |ui| self.device_picture(ui, client));
-            if device.stands != Stands::Older {
+            });
+        }
+        widgets::group(ui, tr("Picture"), |ui| {
+            self.device_picture(ui, client, &device)
+        });
+        if own {
+            ui.add_enabled_ui(device.live(), |ui| {
+                ui.spacing_mut().item_spacing.y = 10.0;
                 widgets::group(ui, tr("Drawing"), |ui| self.device_drawing(ui, &device));
                 ui.add_space(GAP);
                 self.device_advanced(ui, &device);
-            }
-        });
+            });
+        }
         ui.add_space(4.0);
-        let foot = if device.stands == Stands::Older {
-            tr("Language, help and how it connects stay on the iPad.")
-        } else {
+        let foot = if own {
             tr("Your iPad keeps these settings, so they are the same on every computer you use it with. Language, help and how it connects stay on the iPad.")
+        } else {
+            tr("Language, help and how it connects stay on the iPad.")
         };
         widgets::wrapped(ui, foot, faint);
         ui.add_space(8.0);
-        if device.live() {
+        if matches!(device.stands, Stands::Live | Stands::Between) {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
     }
@@ -274,7 +292,7 @@ impl AnalyzerApp {
     // ── Its name, and how it is connected ───────────────────────────────────
 
     fn device_head(&mut self, ui: &mut Ui, client: &ClientSnapshot, device: &Device) {
-        let away = device.stands == Stands::Away;
+        let away = client.info.is_none();
         let screens = self.control.shared.desk.screens();
         let shows = match self.screen_mode() {
             _ if away => Shows::Outline,
@@ -300,6 +318,11 @@ impl AnalyzerApp {
                     } else {
                         (ACCENT, Dot::Live, tr("Connected over Wi-Fi").to_owned())
                     };
+                    let typed = self.device.naming.as_ref().filter(|_| device.live());
+                    if typed.is_some_and(|name| is_full(name)) {
+                        widgets::wrapped(ui, tr("It can't be longer than this."), muted);
+                        return;
+                    }
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         let (at, _) = ui.allocate_exact_size(vec2(8.0, 18.0), Sense::hover());
@@ -313,7 +336,9 @@ impl AnalyzerApp {
 
     fn device_name(&mut self, ui: &mut Ui, device: &Device) {
         let can = device.live() && device.settings.iter().any(|s| s.kind == DEVICE_NAME);
-        let Some(mut typed) = self.device.naming.take().filter(|_| can) else {
+        // A name half typed waits while the iPad is gone for a moment.
+        let naming = if can { self.device.naming.take() } else { None };
+        let Some(mut typed) = naming else {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let room = ui.available_width() - 40.0;
@@ -330,7 +355,10 @@ impl AnalyzerApp {
         };
         let focus = std::mem::take(&mut self.device.naming_starts);
         match widgets::name_field(ui, &mut typed, tr("Name of this iPad"), NAME_LENGTH, focus) {
-            None => self.device.naming = Some(typed),
+            None => {
+                typed.truncate(typed.floor_char_boundary(MAX_NAME_LEN));
+                self.device.naming = Some(typed);
+            }
             Some(false) => {}
             Some(true) => {
                 let name = clean_name(&typed);
@@ -351,20 +379,30 @@ impl AnalyzerApp {
                 (DEVICE_TOUCH, _) => tr("Touch was not turned off"),
                 _ => tr("That change didn't work"),
             };
-            let body = match failure.why {
-                Why::Left => trf("{device} went away first. Nothing changed on it.", &named),
-                Why::Kept => trf("{device} stays as it was.", &named),
-            };
+            let body = trf("{device} stays as it was.", &named);
             ui.add_space(6.0);
             problem_card(ui, heading, &body, |_| {});
         }
         match device.stands {
-            Stands::Live => {}
-            Stands::Away => info_card(
+            Stands::Live | Stands::Between => {}
+            Stands::Away if device.has_settings() => info_card(
                 ui,
                 tr("Open EternalMonitor on your iPad to change these"),
-                tr("This is how they were last time."),
+                tr("This is how they were last time. You can change the picture at any time."),
             ),
+            Stands::Away => info_card(
+                ui,
+                tr("Open EternalMonitor on your iPad to see its settings here"),
+                tr("You can change the picture at any time."),
+            ),
+            Stands::NotPaired => {
+                let setting = [("setting", tr("Ask new iPads for a code"))];
+                info_card(
+                    ui,
+                    tr("Touch and drawing are in this iPad's own Settings"),
+                    &trf("To change them here, turn on \"{setting}\" in Settings on this PC. Then connect the iPad again.", &setting),
+                );
+            }
             Stands::Older => info_card(
                 ui,
                 tr("Update EternalMonitor on your iPad to change more here"),
@@ -409,9 +447,10 @@ impl AnalyzerApp {
     }
 
     fn device_switch(&mut self, ui: &mut Ui, device: &Device, kind: u8, name: &str, text: &str) {
-        let before = device.on(kind);
+        let before = device.value(kind) == Some(DEVICE_ON);
         let mut on = before;
         self.device_row(ui, kind, name, text, 64.0, |ui| {
+            device.dim_on_its_way(ui, kind);
             widgets::toggle(ui, &mut on, name);
         });
         if on != before {
@@ -433,6 +472,7 @@ impl AnalyzerApp {
         let labels: Vec<_> = options.iter().map(|(_, label)| *label).collect();
         let width = widgets::segmented_width(ui, &labels);
         self.device_row(ui, kind, name, text, width, |ui| {
+            device.dim_on_its_way(ui, kind);
             widgets::segmented(ui, ("device", kind), &mut chosen, options);
         });
         if chosen != before {
@@ -445,7 +485,7 @@ impl AnalyzerApp {
         // The graphics tablet and Drawing mode are made of it.
         let reason = if self.tablet_mode() {
             Some(tr("Graphics tablet needs it."))
-        } else if device.on(DEVICE_DRAWING_MODE) {
+        } else if device.is_on(DEVICE_DRAWING_MODE) {
             Some(tr(
                 "Drawing mode is on, so your fingers do nothing on the picture.",
             ))
@@ -461,8 +501,32 @@ impl AnalyzerApp {
         self.device_switch(ui, device, DEVICE_SCREEN_ON, tr("Keep the screen on"), text);
     }
 
-    fn device_picture(&mut self, ui: &mut Ui, client: &ClientSnapshot) {
-        self.picture_row(ui, client);
+    fn picture_row(&mut self, ui: &mut Ui, client: &ClientSnapshot, device: &Device) {
+        let fixed = self.overrides.target_fps.env();
+        let current = self.picture().filter(|_| fixed.is_none());
+        let instead = self.control.shared.picture.lock().instead();
+        let second = *self.control.shared.vdd_status.lock() == VddStatus::Active;
+        let ipad = client.info.as_ref();
+        let text = picture_text(current, ipad, device.live(), instead, second);
+        let options = [
+            (Some(Picture::Automatic), tr("Automatic")),
+            (Some(Picture::Sharper), tr("Sharper")),
+            (Some(Picture::Smoother), tr("Smoother")),
+        ];
+        let width = widgets::segmented_width(ui, &options.map(|(_, label)| label));
+        let mut picked = current;
+        widgets::setting_row(ui, tr("Picture"), &text, width, |ui| {
+            ui.add_enabled_ui(fixed.is_none(), |ui| {
+                widgets::segmented(ui, "picture", &mut picked, &options);
+            });
+        });
+        if let Some(picture) = picked.filter(|_| picked != current) {
+            self.set_picture(picture);
+        }
+    }
+
+    fn device_picture(&mut self, ui: &mut Ui, client: &ClientSnapshot, device: &Device) {
+        self.picture_row(ui, client, device);
         let shared = self.control.shared.clone();
         let sizes = (client.info.is_some() && self.second_screen_shapes())
             .then(|| crate::capture::vdd_resolution_menu(&shared))
@@ -509,7 +573,7 @@ impl AnalyzerApp {
         let name = tr("Drawing mode");
         let text = tr("Draw in Windows apps, with pressure and tilt.");
         self.device_switch(ui, device, DEVICE_DRAWING_MODE, name, text);
-        if device.on(DEVICE_DRAWING_MODE) {
+        if device.is_on(DEVICE_DRAWING_MODE) {
             let note = tr("The PC's sound is off meanwhile. In Clip Studio Paint, choose Preferences > Tablet > Tablet PC.");
             widgets::row_note(ui, note, TEXT_MUTED);
         }
@@ -525,6 +589,7 @@ impl AnalyzerApp {
             tr("Smaller, so your hand moves less.")
         };
         self.device_row(ui, DEVICE_DRAWING_AREA, name, text, 190.0, |ui| {
+            device.dim_on_its_way(ui, DEVICE_DRAWING_AREA);
             ui.spacing_mut().slider_width = 118.0;
             ui.spacing_mut().item_spacing.x = 16.0;
             let slider = ui
@@ -649,4 +714,66 @@ fn not_connected(last_seen: Option<u64>) -> String {
     } else {
         trf("Not connected. Last seen on {date}", &[("date", &date)])
     }
+}
+
+/// The name has as many letters as it can have, or as much of a message.
+fn is_full(name: &str) -> bool {
+    name.chars().count() >= NAME_LENGTH || name.len() + 4 > MAX_NAME_LEN
+}
+
+/// What the chosen picture does, and what keeps the connected iPad from
+/// showing it. `has_frame_rate`: the iPad's own frame rate is on this page.
+/// `second`: it shows the second screen, not one of the PC's.
+fn picture_text(
+    picture: Option<Picture>,
+    ipad: Option<&ClientInfo>,
+    has_frame_rate: bool,
+    instead: Option<Instead>,
+    second: bool,
+) -> String {
+    let instead = instead.filter(|_| ipad.is_some());
+    let text = match picture {
+        None => {
+            tr("Your own settings, from Advanced in Settings. Choosing one here replaces them.")
+        }
+        Some(Picture::Automatic) => tr("Picks the best for your Wi-Fi or cable."),
+        Some(Picture::Smoother) if ipad.is_some_and(|ipad| (1..120).contains(&ipad.refresh_hz)) => {
+            tr("The screen of this iPad can't show it, so it looks like Automatic.")
+        }
+        Some(Picture::Smoother)
+            if ipad.is_some_and(|ipad| (1..120).contains(&ipad.preferred_fps)) =>
+        {
+            if has_frame_rate {
+                tr("Under Advanced, set Frame rate to Automatic or 120.")
+            } else {
+                tr("On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120.")
+            }
+        }
+        Some(_) if instead == Some(Instead::Connection) => {
+            tr("Your connection is too slow for this right now, so your iPad gets Automatic.")
+        }
+        Some(Picture::Sharper) => tr("Crisper text. Best on a cable or strong Wi-Fi."),
+        Some(Picture::Smoother) => match instead {
+            Some(Instead::Screen(hz)) => {
+                let hz = hz.to_string();
+                let count = [("count", hz.as_str())];
+                return if second {
+                    trf(
+                        "Your second screen shows {count} pictures a second, so your iPad can't show more.",
+                        &count,
+                    )
+                } else {
+                    trf(
+                        "Your monitor shows {count} pictures a second, so your iPad can't show more.",
+                        &count,
+                    )
+                };
+            }
+            Some(Instead::FewPictures) => {
+                tr("Your PC has fewer pictures to show right now, so it looks like Automatic.")
+            }
+            _ => tr("Steadier movement for video and games."),
+        },
+    };
+    text.to_owned()
 }

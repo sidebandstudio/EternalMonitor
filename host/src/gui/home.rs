@@ -247,9 +247,15 @@ impl AnalyzerApp {
             ui.set_opacity(shown);
             ui.spacing_mut().item_spacing.y = 0.0;
             match &stage {
-                Stage::Waiting => self.waiting(ui, snap, client, way.as_ref()),
-                Stage::Pairing(name) => self.pairing(ui, name, snap.usb_service_reachable),
-                Stage::Starting(pace, late) => self.starting(ui, *pace, *late),
+                Stage::Waiting => self.waiting(ui, snap, way.as_ref()),
+                Stage::Pairing(name) => {
+                    self.pairing(ui, name, snap.usb_service_reachable);
+                    self.ipad_settings_foot(ui);
+                }
+                Stage::Starting(pace, late) => {
+                    self.starting(ui, *pace, *late);
+                    self.ipad_settings_foot(ui);
+                }
                 Stage::Live => {
                     if let Some(info) = &client.info {
                         self.live(ui, snap, client, info, now);
@@ -351,8 +357,8 @@ impl AnalyzerApp {
     }
 
     /// What this page is about, and across from it the way to the iPad's own
-    /// settings.
-    fn headline(&mut self, ui: &mut Ui, text: &str, body: &str, settings: bool) {
+    /// settings, once there is an iPad.
+    fn headline(&mut self, ui: &mut Ui, text: &str, body: &str) {
         let words = |ui: &mut Ui| {
             widgets::wrapped(ui, text, title);
             ui.add_space(3.0);
@@ -361,20 +367,39 @@ impl AnalyzerApp {
             });
         };
         ui.add_space(6.0);
-        if settings {
-            let label = tr("iPad settings");
-            let width = widgets::button_width(ui, Some(Icon::Gear), label);
-            let mut open = false;
-            split(ui, width, words, |ui| {
-                open = widgets::button(ui, Tone::Secondary, Some(Icon::Gear), label).clicked();
-            });
-            if open {
-                self.page = super::Page::Device;
-            }
+        if self.last_ipad.is_some() {
+            let width = widgets::button_width(ui, Some(Icon::Gear), tr("iPad settings"));
+            split(ui, width, words, |ui| self.ipad_settings_button(ui));
         } else {
             words(ui);
         }
         ui.add_space(13.0);
+    }
+
+    fn ipad_settings_button(&mut self, ui: &mut Ui) {
+        let label = tr("iPad settings");
+        if widgets::button(ui, Tone::Secondary, Some(Icon::Gear), label).clicked() {
+            self.page = super::Page::Device;
+        }
+    }
+
+    /// The same way where a problem has the headline's place.
+    fn ipad_settings_below(&mut self, ui: &mut Ui) {
+        if self.last_ipad.is_some() {
+            self.ipad_settings_button(ui);
+            ui.add_space(12.0);
+        }
+    }
+
+    /// And while something is under way.
+    fn ipad_settings_foot(&mut self, ui: &mut Ui) {
+        if self.last_ipad.is_some() {
+            self.foot(ui, |app, ui| {
+                if widgets::quiet_link(ui, tr("iPad settings")).clicked() {
+                    app.page = super::Page::Device;
+                }
+            });
+        }
     }
 
     // ── The desk ────────────────────────────────────────────────────────────
@@ -546,14 +571,7 @@ impl AnalyzerApp {
         snap.usb_service_reachable && self.control.shared.cables.left_alone(ipad)
     }
 
-    fn waiting(
-        &mut self,
-        ui: &mut Ui,
-        snap: &StatsSnapshot,
-        client: &ClientSnapshot,
-        way: Option<&InTheWay>,
-    ) {
-        let settings = self.device(client).is_some();
+    fn waiting(&mut self, ui: &mut Ui, snap: &StatsSnapshot, way: Option<&InTheWay>) {
         let blocked = way.is_some_and(|way| !way.cable_only);
         let disconnected = self.disconnected(snap);
         if let Some(way) = way {
@@ -590,13 +608,17 @@ impl AnalyzerApp {
                 None => {}
             }
             ui.add_space(12.0);
+            // The headline has it when it shows as well.
+            if blocked || !disconnected {
+                self.ipad_settings_below(ui);
+            }
         }
         let expected = self.expected_ipad().map(|known| known.name.clone());
         if disconnected && !blocked {
             let device = expected.as_deref().unwrap_or(tr("Your iPad"));
             let title = trf("{device} is disconnected", &[("device", device)]);
             let body = tr("It stays that way until you connect it again.");
-            self.headline(ui, &title, body, settings);
+            self.headline(ui, &title, body);
             if widgets::button(ui, Tone::Primary, None, tr("Connect again")).clicked() {
                 let ipad = self.last_ipad.as_ref().map(|known| known.id);
                 self.control.shared.cables.connect(ipad);
@@ -624,7 +646,7 @@ impl AnalyzerApp {
                         tr("Pick whichever is easiest. This window waits for you.").to_string(),
                     ),
                 };
-                self.headline(ui, &title, &body, settings && expected.is_some());
+                self.headline(ui, &title, &body);
             }
             if expected.is_none() {
                 ways_to_connect(ui);
@@ -768,6 +790,7 @@ impl AnalyzerApp {
         let mode = self.screen_mode();
         if mode == ScreenMode::Second && self.second_screen_problem().is_some() {
             self.second_screen_card(ui);
+            self.ipad_settings_below(ui);
         } else if let Some(stops) = self.fix.freezes() {
             ui.add_space(8.0);
             let mut fix = false;
@@ -784,6 +807,7 @@ impl AnalyzerApp {
             if fix {
                 self.fix_a_problem(Some(Problem::Picture));
             }
+            self.ipad_settings_below(ui);
         } else {
             let device = [("device", info.device_name.as_str())];
             let (title, body) = match mode {
@@ -813,8 +837,7 @@ impl AnalyzerApp {
             } else {
                 body
             };
-            let settings = self.device(client).is_some();
-            self.headline(ui, &title, body, settings);
+            self.headline(ui, &title, body);
         }
         self.mode_cards(ui, mode, snap.pipeline_running);
         ui.add_space(12.0);

@@ -520,7 +520,7 @@
   "Your iPads": "أجهزة iPad",
   "Your laptop's built-in screen turned off when the second screen started, and Windows only turns it back on after a restart. Until then your desktop is on the iPad: save your work there, then restart the PC. On this PC the second screen can turn the built-in screen off again, so the iPad shows your main screen until you click Try again or choose Second screen again.": "انطفأت الشاشة المدمجة في الكمبيوتر المحمول عندما بدأت الشاشة الثانية، ولا يعيد Windows تشغيلها إلا بعد إعادة تشغيل الكمبيوتر. حتى ذلك الحين يكون سطح المكتب على iPad: احفظ عملك هناك، ثم أعد تشغيل الكمبيوتر. على هذا الكمبيوتر قد تطفئ الشاشة الثانية الشاشة المدمجة مرة أخرى، لذلك يعرض iPad شاشتك الرئيسية حتى تنقر على «إعادة المحاولة» أو تختار «شاشة ثانية» من جديد.",
   "Your message is long, so the email has a shortened version. The full text is on your clipboard to paste in.": "رسالتك طويلة، لذلك يحتوي البريد على نسخة أقصر. النص الكامل في الحافظة لتلصقه.",
-  "Your own settings, from Advanced. Choosing one here replaces them.": "إعداداتك الخاصة من «متقدم». الاختيار هنا يستبدلها.",
+  "Your own settings, from Advanced in Settings. Choosing one here replaces them.": "إعداداتك الخاصة من «متقدم» في «الإعدادات». الاختيار هنا يستبدلها.",
   "Your screen is connected to the {card}. Open Windows Settings > System > Display > Graphics, choose EternalMonitor, and pick the {card}. Then quit EternalMonitor and open it again.": "شاشتك متصلة ببطاقة {card}. افتح إعدادات Windows > النظام > الشاشة > الرسومات، واختر EternalMonitor، ثم اختر {card}. بعد ذلك أنهِ EternalMonitor وافتحه من جديد.",
   "Your screen is connected to the {screen_card}, but EternalMonitor is running on the {app_card}. Click the button and EternalMonitor restarts on the right card. You can change this later in Settings > Advanced.": "شاشتك متصلة ببطاقة {screen_card}، لكن EternalMonitor يعمل على {app_card}. انقر على الزر وسيُعاد تشغيل EternalMonitor على البطاقة الصحيحة. يمكنك تغيير ذلك لاحقًا في الإعدادات > متقدم.",
   "{choice} didn't start last time, so EternalMonitor chose by itself.": "لم يبدأ {choice} في المرة الماضية، لذلك اختار EternalMonitor بنفسه.",
@@ -765,7 +765,7 @@
   "Not connected. Last seen today, {time}": "غير متصل. آخر اتصال اليوم، {time}",
   "Not connected. Last seen on {date}": "غير متصل. آخر اتصال في {date}",
   "Open EternalMonitor on your iPad to change these": "افتح EternalMonitor على iPad لتغيير هذه الإعدادات",
-  "This is how they were last time.": "هكذا كانت في المرة الأخيرة.",
+  "This is how they were last time. You can change the picture at any time.": "هكذا كانت في المرة الأخيرة. يمكنك تغيير الصورة في أي وقت.",
   "Update EternalMonitor on your iPad to change more here": "حدّث EternalMonitor على iPad لتغيير المزيد هنا",
   "Until then, touch and drawing are in its own Settings.": "حتى ذلك الحين، تجد اللمس والرسم في إعداداته.",
   "Your iPad keeps these settings, so they are the same on every computer you use it with. Language, help and how it connects stay on the iPad.": "يحتفظ iPad بهذه الإعدادات، لذلك تبقى نفسها على كل كمبيوتر تستخدمه معه. تبقى اللغة والمساعدة وطريقة الاتصال على iPad.",
@@ -774,6 +774,11 @@
   "{device} stays as it was.": "يبقى {device} كما كان.",
   "Touch was not turned on": "لم يتم تشغيل اللمس",
   "Touch was not turned off": "لم يتم إيقاف اللمس",
-  "{device} went away first. Nothing changed on it.": "انقطع اتصال {device} قبل ذلك. لم يتغير شيء عليه.",
-  "Under iPad settings, Advanced, set Frame rate to Automatic or 120.": "في «إعدادات iPad»، ضمن «متقدم»، اضبط «معدل الإطارات» على «تلقائي» أو 120."
+  "Under Advanced, set Frame rate to Automatic or 120.": "ضمن «متقدم»، اضبط «معدل الإطارات» على «تلقائي» أو 120.",
+  "You can change the picture at any time.": "يمكنك تغيير الصورة في أي وقت.",
+  "Open EternalMonitor on your iPad to see its settings here": "افتح EternalMonitor على iPad لعرض إعداداته هنا",
+  "Touch and drawing are in this iPad's own Settings": "تجد اللمس والرسم في إعدادات iPad هذا",
+  "To change them here, turn on \"{setting}\" in Settings on this PC. Then connect the iPad again.": "لتغييرهما هنا، شغّل «{setting}» في «الإعدادات» على هذا الكمبيوتر. ثم وصّل iPad مرة أخرى.",
+  "Frame rate limit": "حد معدل الإطارات",
+  "It can't be longer than this.": "لا يمكن أن يكون أطول من ذلك."
 }

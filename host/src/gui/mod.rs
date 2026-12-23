@@ -12,8 +12,8 @@
 //!   and "Send report", "See the report" and "Don't send" when it doesn't;
 //! - on the home page while one is, the "Second screen", "Mirror" and
 //!   "Graphics tablet" choice and "Disconnect";
-//! - there too, "iPad settings" for the iPad's own settings, once it said
-//!   them;
+//! - there too, once an iPad was connected, "iPad settings" for its own
+//!   settings and the "Picture";
 //! - on Settings, "Advanced", which opens when clicked, with the
 //!   "Streaming", "Address", "USB connection", "PC audio" and "Encoder input"
 //!   rows and the "Performance" button;
