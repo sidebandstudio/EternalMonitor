@@ -151,7 +151,7 @@ impl AnalyzerApp {
             tr("Only over Wi-Fi. A cable never needs one."),
             64.0,
             |ui| {
-                widgets::toggle(ui, &mut ask, "Ask new iPads for a code");
+                widgets::toggle(ui, &mut ask, tr("Ask new iPads for a code"));
             },
         );
         if ask != required {

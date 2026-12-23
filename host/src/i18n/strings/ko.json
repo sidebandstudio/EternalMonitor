@@ -729,5 +729,14 @@
   "It may have been blocking your iPad": "iPad를 차단하고 있었을 수 있습니다",
   "Windows Firewall lets your iPad in now": "이제 Windows 방화벽이 iPad 연결을 허용합니다",
   "Not possible on this PC": "이 PC에서는 불가능",
-  "Putting it back": "원래대로 되돌리는 중"
+  "Putting it back": "원래대로 되돌리는 중",
+  "Forget all devices": "모든 기기 지우기",
+  "Ask new devices for a code": "새 기기에 코드 요청",
+  "Not needed. Ask new devices for a code is off.": "필요 없습니다. [새 기기에 코드 요청]이 꺼져 있습니다.",
+  "A new device on Wi-Fi types it once.": "Wi-Fi로 처음 연결하는 기기에서 한 번만 입력합니다.",
+  "Connect another device": "다른 기기 연결",
+  "Your devices": "내 기기 목록",
+  "A smaller size makes everything larger. Each device keeps its own.": "크기가 작을수록 모든 것이 더 크게 보입니다. 기기마다 따로 저장됩니다.",
+  "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "지금은 네트워크의 어떤 기기든 연결해서 이 PC의 마우스와 키보드를 쓸 수 있습니다. 네트워크의 모든 기기가 본인 것이 아니라면 켜 두세요.",
+  "The network your devices connect over. A cable always works.": "기기가 연결하는 네트워크입니다. 케이블은 언제나 됩니다."
 }

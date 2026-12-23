@@ -729,5 +729,14 @@
   "It may have been blocking your iPad": "Puede que estuviera bloqueando tu iPad",
   "Windows Firewall lets your iPad in now": "El firewall de Windows ya deja pasar a tu iPad",
   "Not possible on this PC": "No es posible en este PC",
-  "Putting it back": "Volviendo a como estaba"
+  "Putting it back": "Volviendo a como estaba",
+  "Forget all devices": "Olvidar todos los dispositivos",
+  "Ask new devices for a code": "Pedir un código a los dispositivos nuevos",
+  "Not needed. Ask new devices for a code is off.": "No hace falta. “Pedir un código a los dispositivos nuevos” está desactivado.",
+  "A new device on Wi-Fi types it once.": "Un dispositivo nuevo por Wi-Fi lo escribe una sola vez.",
+  "Connect another device": "Conectar otro dispositivo",
+  "Your devices": "Tus dispositivos",
+  "A smaller size makes everything larger. Each device keeps its own.": "Un tamaño menor hace que todo se vea más grande. Cada dispositivo conserva el suyo.",
+  "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "Ahora cualquier dispositivo de tu red puede conectarse y usar el ratón y el teclado de este PC. Activa esto, salvo que todos los dispositivos de tu red sean tuyos.",
+  "The network your devices connect over. A cable always works.": "La red por la que se conectan tus dispositivos. Un cable siempre funciona."
 }

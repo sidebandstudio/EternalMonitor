@@ -139,6 +139,7 @@ fn the_source_and_the_english_file_agree() {
     }
     assert!(names.len() > 5, "{names:?}");
     translated.extend(names.iter().map(|name| constants[name].clone()));
+    translated.extend(EVERY_DEVICE.map(|(_, devices)| devices.to_string()));
     let missing: Vec<_> = translated
         .iter()
         .filter(|k| !english.contains_key(*k))
@@ -483,4 +484,33 @@ fn cut_arabic_loses_the_end_of_its_sentence() {
     assert_eq!(bidi::truncate("ابت ثجح خدذ", 8.0, width), "…ثجح ابت");
     // What fits stays whole.
     assert_eq!(bidi::truncate("ابت ثجح", 8.0, width), "ثجح ابت");
+}
+
+#[test]
+fn an_iphones_owner_reads_no_ipad_in_any_language() {
+    let english = strings(Lang::En);
+    for (ipads, devices) in EVERY_DEVICE {
+        assert!(english.contains_key(ipads) && english.contains_key(devices));
+    }
+    for lang in Lang::ALL {
+        activate(lang);
+        for key in english.keys() {
+            let key: &'static str = Box::leak(key.clone().into_boxed_str());
+            for_iphone(false);
+            let before = trf(key, &[]);
+            for_iphone(true);
+            let after = trf(key, &[]);
+            assert!(!after.contains("iPad"), "{}: {after:?}", lang.code());
+            assert_eq!(after == before, !before.contains("iPad"), "{key:?}");
+            // Scripts and tests find it by the same id.
+            assert_eq!(automation(tr(key)).unwrap().id, key);
+        }
+        for_iphone(false);
+    }
+    activate(Lang::En);
+    for_iphone(true);
+    assert_eq!(tr("Ready for your iPad"), "Ready for your iPhone");
+    assert_eq!(tr("Forget all iPads"), "Forget all devices");
+    for_iphone(false);
+    assert_eq!(tr("Ready for your iPad"), "Ready for your iPad");
 }

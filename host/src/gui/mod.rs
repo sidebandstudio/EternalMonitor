@@ -1511,6 +1511,7 @@ impl eframe::App for AnalyzerApp {
         // is started here, once its wait is over.
         crate::capture::second_screen::retry_saving(&self.control.shared);
         let client = ClientSnapshot::take(&self.control);
+        i18n::for_iphone(self.owner_has_iphone(&client));
         self.observe_session(&client);
         self.fix_logic();
         #[cfg(windows)]

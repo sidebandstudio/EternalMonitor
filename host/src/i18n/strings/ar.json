@@ -729,5 +729,14 @@
   "It may have been blocking your iPad": "ربما كان يحظر iPad",
   "Windows Firewall lets your iPad in now": "جدار حماية Windows يسمح الآن لجهاز iPad بالدخول",
   "Not possible on this PC": "غير ممكن على هذا الكمبيوتر",
-  "Putting it back": "جارٍ إرجاع ما كان"
+  "Putting it back": "جارٍ إرجاع ما كان",
+  "Forget all devices": "نسيان كل الأجهزة",
+  "Ask new devices for a code": "طلب رمز من أي جهاز جديد",
+  "Not needed. Ask new devices for a code is off.": "غير مطلوب. خيار «طلب رمز من أي جهاز جديد» متوقف.",
+  "A new device on Wi-Fi types it once.": "يُكتب مرة واحدة على كل جهاز جديد يتصل عبر Wi-Fi.",
+  "Connect another device": "توصيل جهاز آخر",
+  "Your devices": "أجهزتك",
+  "A smaller size makes everything larger. Each device keeps its own.": "الحجم الأصغر يجعل كل شيء أكبر. يحتفظ كل جهاز بحجمه.",
+  "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "يمكن الآن لأي جهاز على شبكتك الاتصال واستخدام فأرة هذا الكمبيوتر ولوحة مفاتيحه. شغّل هذا الخيار إلا إذا كانت كل الأجهزة على شبكتك لك.",
+  "The network your devices connect over. A cable always works.": "الشبكة التي تتصل عبرها أجهزتك. الكابل يعمل دائمًا."
 }

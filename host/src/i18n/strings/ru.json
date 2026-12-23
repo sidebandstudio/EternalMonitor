@@ -729,5 +729,14 @@
   "It may have been blocking your iPad": "Возможно, он блокировал ваш iPad",
   "Windows Firewall lets your iPad in now": "Брандмауэр Windows теперь пропускает ваш iPad",
   "Not possible on this PC": "На этом ПК невозможно",
-  "Putting it back": "Возвращаем как было"
+  "Putting it back": "Возвращаем как было",
+  "Forget all devices": "Забыть все устройства",
+  "Ask new devices for a code": "Спрашивать код у новых устройств",
+  "Not needed. Ask new devices for a code is off.": "Не нужно. «Спрашивать код у новых устройств» выключено.",
+  "A new device on Wi-Fi types it once.": "Новое устройство по Wi-Fi вводит его один раз.",
+  "Connect another device": "Подключить другое устройство",
+  "Your devices": "Ваши устройства",
+  "A smaller size makes everything larger. Each device keeps its own.": "Чем меньше размер, тем крупнее всё на экране. У каждого устройства он свой.",
+  "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "Сейчас любое устройство в вашей сети может подключиться и пользоваться мышью и клавиатурой этого ПК. Включите это, если не все устройства в сети ваши.",
+  "The network your devices connect over. A cable always works.": "Сеть, по которой подключаются ваши устройства. Кабель работает всегда."
 }

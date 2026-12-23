@@ -729,5 +729,14 @@
   "It may have been blocking your iPad": "它之前可能阻止了你的 iPad",
   "Windows Firewall lets your iPad in now": "Windows 防火墙现在允许你的 iPad 连接",
   "Not possible on this PC": "这台电脑不支持",
-  "Putting it back": "正在恢复原样"
+  "Putting it back": "正在恢复原样",
+  "Forget all devices": "忘记所有设备",
+  "Ask new devices for a code": "新设备需要输入配对码",
+  "Not needed. Ask new devices for a code is off.": "不需要。“新设备需要输入配对码”已关闭。",
+  "A new device on Wi-Fi types it once.": "新设备通过 Wi-Fi 连接时只需输入一次。",
+  "Connect another device": "连接另一台设备",
+  "Your devices": "你的所有设备",
+  "A smaller size makes everything larger. Each device keeps its own.": "尺寸越小，所有内容显示得越大。每台设备各自记住自己的设置。",
+  "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "现在你网络上的任何设备都能连接，并使用这台电脑的鼠标和键盘。除非网络上的所有设备都是你的，否则请打开此项。",
+  "The network your devices connect over. A cable always works.": "你的设备连接所用的网络。线缆始终可用。"
 }

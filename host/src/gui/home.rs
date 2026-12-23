@@ -336,6 +336,19 @@ impl AnalyzerApp {
         }
     }
 
+    /// The device in use is an iPhone, or the one waited for. Both give
+    /// themselves Apple's own name.
+    pub(super) fn owner_has_iphone(&self, client: &ClientSnapshot) -> bool {
+        let session = self.control.shared.session.lock();
+        client
+            .info
+            .as_ref()
+            .map(|info| info.device_name.as_str())
+            .or_else(|| session.asking_for_code(Instant::now()))
+            .or_else(|| self.expected_ipad().map(|known| known.name.as_str()))
+            .is_some_and(|name| name.contains("iPhone"))
+    }
+
     /// The iPad this page waits for by name.
     fn expected_ipad(&self) -> Option<&KnownIpad> {
         self.last_ipad.as_ref().filter(|_| !self.home.another)

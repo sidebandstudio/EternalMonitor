@@ -729,5 +729,14 @@
   "It may have been blocking your iPad": "शायद यह आपके iPad को रोक रहा था",
   "Windows Firewall lets your iPad in now": "Windows फ़ायरवॉल अब आपके iPad को आने देता है",
   "Not possible on this PC": "इस PC पर संभव नहीं",
-  "Putting it back": "पहले जैसा किया जा रहा है"
+  "Putting it back": "पहले जैसा किया जा रहा है",
+  "Forget all devices": "सभी डिवाइस भूल जाएँ",
+  "Ask new devices for a code": "नए डिवाइस से कोड माँगें",
+  "Not needed. Ask new devices for a code is off.": "ज़रूरत नहीं। “नए डिवाइस से कोड माँगें” बंद है।",
+  "A new device on Wi-Fi types it once.": "Wi-Fi पर नया डिवाइस इसे एक ही बार डालता है।",
+  "Connect another device": "दूसरा डिवाइस कनेक्ट करें",
+  "Your devices": "आपके सभी डिवाइस",
+  "A smaller size makes everything larger. Each device keeps its own.": "छोटा आकार चुनने से सब कुछ बड़ा दिखता है। हर डिवाइस का अपना आकार रहता है।",
+  "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "अब आपके नेटवर्क का कोई भी डिवाइस कनेक्ट होकर इस PC का माउस और कीबोर्ड इस्तेमाल कर सकता है। अगर नेटवर्क के सभी डिवाइस आपके नहीं हैं, तो इसे चालू करें।",
+  "The network your devices connect over. A cable always works.": "वह नेटवर्क जिससे आपके डिवाइस कनेक्ट होते हैं। केबल हमेशा चलता है।"
 }

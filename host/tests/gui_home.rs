@@ -290,6 +290,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     a_second_screen_that_failed_mirrors_and_says_so(&pc, &mut results);
     a_cable_goes_unused(&pc, &mut results);
     a_known_ipad_is_waited_for_by_name(&pc, &mut results);
+    an_iphone_is_never_called_an_ipad(&pc);
     a_code_nobody_here_asked_for_is_replaced(&pc);
     std::fs::remove_dir_all(&pc.dir).unwrap();
     results.unwrap();
@@ -1385,6 +1386,41 @@ fn review_home() {
     home.drop_at(to);
     film.shoot(&mut home, 16);
     std::fs::remove_dir_all(&pc.dir).unwrap();
+}
+
+/// Connected, or waited for after it left.
+fn an_iphone_is_never_called_an_ipad(pc: &Pc) {
+    pc.save(known_ipad(mirror()));
+    let shared = shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "Connect another iPad"));
+    let ControlMessage::Hello2(ipad) = hello(13, TOKEN) else {
+        unreachable!()
+    };
+    let iphone = ControlMessage::Hello2(Hello2 {
+        device_name: "iPhone".into(),
+        device_id: 8,
+        ..ipad
+    });
+    let actions =
+        shared
+            .session
+            .lock()
+            .handle_control(wifi(), 0, iphone, &Fixture(&shared), Instant::now());
+    assert!(actions.new_target.is_some());
+    picture(&shared, wifi());
+    home.run_steps(4);
+    assert!(shows(&home, "Sound on iPhone"));
+
+    shared.disconnect_ipad();
+    drop(home);
+    let shared = self::shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "Connect another device"));
+    press(&mut home, "Settings");
+    assert!(shows(&home, "Your devices"));
+    assert!(home.query_by_label_contains("iPad").is_none());
+    pc.afresh();
 }
 
 fn known_ipad(settings: SettingsFile) -> SettingsFile {

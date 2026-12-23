@@ -729,5 +729,14 @@
   "It may have been blocking your iPad": "It may have been blocking your iPad",
   "Windows Firewall lets your iPad in now": "Windows Firewall lets your iPad in now",
   "Not possible on this PC": "Not possible on this PC",
-  "Putting it back": "Putting it back"
+  "Putting it back": "Putting it back",
+  "Forget all devices": "Forget all devices",
+  "Ask new devices for a code": "Ask new devices for a code",
+  "Not needed. Ask new devices for a code is off.": "Not needed. Ask new devices for a code is off.",
+  "A new device on Wi-Fi types it once.": "A new device on Wi-Fi types it once.",
+  "Connect another device": "Connect another device",
+  "Your devices": "Your devices",
+  "A smaller size makes everything larger. Each device keeps its own.": "A smaller size makes everything larger. Each device keeps its own.",
+  "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.",
+  "The network your devices connect over. A cable always works.": "The network your devices connect over. A cable always works."
 }

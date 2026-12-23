@@ -11,7 +11,7 @@ use super::{
     format_bytes, format_uptime, friendly_codec, value_or_unknown, AnalyzerApp, ClientSnapshot,
     Copied, StatsSnapshot,
 };
-use crate::i18n::tr;
+use crate::i18n::{about_device, tr};
 
 impl AnalyzerApp {
     pub(super) fn performance_page(
@@ -256,7 +256,7 @@ fn client_card(
                 ui,
                 Icon::Tablet,
                 tr("Waiting for an iPad"),
-                "It appears here as soon as it connects. If the iPad says this PC didn't answer, put both on the same Wi-Fi, or plug in a USB cable.",
+                &about_device("It appears here as soon as it connects. If the iPad says this PC didn't answer, put both on the same Wi-Fi, or plug in a USB cable."),
             );
         } else {
             widgets::empty_state(
@@ -287,7 +287,7 @@ fn client_card(
     });
     ui.add_space(6.0);
     let Some(r) = client.report.as_ref() else {
-        ui.label(muted("Waiting for the first measurements from the iPad."));
+        ui.label(muted(about_device("Waiting for the first measurements from the iPad.")));
         return;
     };
     widgets::stat_line(ui, tr("Connection"), tr(quality));
