@@ -63,11 +63,17 @@ pub struct SettingsFile {
     #[serde(default)]
     pub tablet_display: Option<String>,
     /// Prefer H.265/HEVC when the connected client can decode it.
-    /// Off by default until verified on real encoder hardware.
-    #[serde(default)]
+    /// Off by default on Windows until verified on real encoder hardware; on
+    /// by default on macOS, where the direct VideoToolbox encoder needs HEVC
+    /// to reach 120 fps at a legal level.
+    #[serde(default = "default_hevc_enabled")]
     pub hevc_enabled: bool,
     #[serde(default = "default_true")]
     pub stream_audio: bool,
+    /// The same on a Mac, whose sound stays on the Mac until the user
+    /// chooses the device.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stream_mac_audio: bool,
     #[serde(default = "default_true")]
     pub require_pairing: bool,
     #[serde(default)]
@@ -124,6 +130,22 @@ pub struct SettingsFile {
     /// The GitHub star card in Settings was clicked; it says thank you since.
     #[serde(default)]
     pub star_clicked: bool,
+    /// macOS: capture the real screen, on a second-screen virtual display
+    /// while a client is connected (mirroring the main display otherwise).
+    /// Off by default: the macOS host then streams its synthetic test
+    /// pattern, and nothing creates a display by itself.
+    /// Left out of the file while it is off, so the Windows file is as it was.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mac_second_screen: bool,
+    /// macOS: how long a second-screen display outlives its client, counted
+    /// from the disconnect, so a short disconnect or restart leaves the
+    /// user's windows where they are. At least 5 s (`MIN_GRACE`); 0 means
+    /// that minimum.
+    #[serde(
+        default = "default_second_screen_grace_secs",
+        skip_serializing_if = "is_default_second_screen_grace"
+    )]
+    pub mac_second_screen_grace_secs: u32,
     /// Troubleshooting: how the window is drawn, from the next start.
     #[serde(default, deserialize_with = "read_window_drawing")]
     pub window_drawing: crate::troubleshooting::WindowDrawing,
@@ -144,6 +166,28 @@ pub struct SettingsFile {
 
 fn default_true() -> bool {
     true
+}
+
+pub fn default_hevc_enabled() -> bool {
+    crate::capture::shares_this_mac()
+}
+
+/// The last settings each file was read with successfully, by path.
+static LAST_GOOD: parking_lot::Mutex<std::collections::BTreeMap<PathBuf, SettingsFile>> =
+    parking_lot::Mutex::new(std::collections::BTreeMap::new());
+
+fn remember_good(path: &std::path::Path, settings: &SettingsFile) {
+    LAST_GOOD
+        .lock()
+        .insert(path.to_path_buf(), settings.clone());
+}
+
+fn default_second_screen_grace_secs() -> u32 {
+    60
+}
+
+fn is_default_second_screen_grace(secs: &u32) -> bool {
+    *secs == default_second_screen_grace_secs()
 }
 
 /// A newer version may have saved an option this one doesn't know. Consume
@@ -313,8 +357,9 @@ impl Default for SettingsFile {
             mirror_display: None,
             tablet_mode: false,
             tablet_display: None,
-            hevc_enabled: false,
+            hevc_enabled: default_hevc_enabled(),
             stream_audio: true,
+            stream_mac_audio: false,
             require_pairing: true,
             auth_token_hex: String::new(),
             listen_on: Default::default(),
@@ -331,6 +376,9 @@ impl Default for SettingsFile {
             feedback_sessions: 0,
             feedback_ask_done: false,
             star_clicked: false,
+            // On a new Mac install. A saved file without the key means off.
+            mac_second_screen: cfg!(target_os = "macos"),
+            mac_second_screen_grace_secs: default_second_screen_grace_secs(),
             window_drawing: Default::default(),
             gpu_switch: None,
             fix_resume: None,
@@ -340,6 +388,15 @@ impl Default for SettingsFile {
 }
 
 impl SettingsFile {
+    /// Whether the sound plays on the device rather than on this computer.
+    pub fn sound_on_device(&self, mac: bool) -> bool {
+        if mac {
+            self.stream_mac_audio
+        } else {
+            self.stream_audio
+        }
+    }
+
     /// What a new install starts with, besides the defaults: a second screen
     /// where Windows can add one (`windows_11`), else a mirror, Normal text,
     /// the one question and the short tour. Settings saved by any earlier run stay as they are.
@@ -370,10 +427,49 @@ impl SettingsFile {
         let Some(path) = settings_path() else {
             return Self::default();
         };
-        match fs::read_to_string(&path) {
+        Self::load_from(&path)
+    }
+
+    /// Reads a settings file strictly: an error instead of defaults when it
+    /// cannot be read or parsed, so a live reader can keep what it had. A
+    /// missing file is the defaults.
+    pub fn read(path: &std::path::Path) -> Result<Self, String> {
+        let settings = match fs::read_to_string(path) {
+            Ok(text) => serde_json::from_str(&text).map_err(|error| error.to_string())?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(error) => return Err(error.to_string()),
+        };
+        remember_good(path, &settings);
+        Ok(settings)
+    }
+
+    /// The last settings `path` was read with successfully in this process.
+    pub fn last_good(path: &std::path::Path) -> Option<Self> {
+        LAST_GOOD.lock().get(path).cloned()
+    }
+
+    /// The settings a save carries over for the fields its caller does not
+    /// edit: the file as it is, or, while it cannot be read (a partial or
+    /// broken write by another program), the last values it was read with.
+    /// Defaults only if it was never readable in this process.
+    pub fn current_or_last_good(path: &std::path::Path) -> Self {
+        Self::read(path).unwrap_or_else(|error| {
+            warn!(
+                path = %path.display(),
+                %error,
+                "settings.json cannot be read; keeping its last good values"
+            );
+            Self::last_good(path).unwrap_or_default()
+        })
+    }
+
+    /// `load` from a given file.
+    pub fn load_from(path: &std::path::Path) -> Self {
+        match fs::read_to_string(path) {
             Ok(text) => match serde_json::from_str::<SettingsFile>(&text) {
                 Ok(settings) => {
                     info!(path = %path.display(), "Loaded settings from disk");
+                    remember_good(path, &settings);
                     settings
                 }
                 Err(error) => {
@@ -396,6 +492,11 @@ impl SettingsFile {
             warn!("Failed to save settings: no folder for settings (APPDATA and HOME unset)");
             return Err("no folder for settings".into());
         };
+        self.save_to(&path)
+    }
+
+    /// `save` to a given file.
+    pub fn save_to(&self, path: &std::path::Path) -> Result<(), String> {
         if let Some(parent) = path.parent() {
             if let Err(error) = fs::create_dir_all(parent) {
                 warn!(
@@ -411,8 +512,13 @@ impl SettingsFile {
                 // Atomic tmp+rename: a crash mid-write must never leave a
                 // truncated settings.json (load() would silently reset every
                 // preference to defaults).
-                let tmp = path.with_extension("json.tmp");
-                let result = fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, &path));
+                #[cfg(target_os = "macos")]
+                let result = replace_file(path, &text);
+                #[cfg(not(target_os = "macos"))]
+                let result = {
+                    let tmp = path.with_extension("json.tmp");
+                    fs::write(&tmp, text).and_then(|()| fs::rename(&tmp, path))
+                };
                 if let Err(error) = result {
                     warn!(
                         path = %path.display(),
@@ -429,6 +535,49 @@ impl SettingsFile {
             }
         }
     }
+}
+
+/// Replaces `path` with `contents` atomically and durably: the text goes to
+/// a temporary file of its own in the same directory (named for this
+/// process and write, so concurrent writers never share one), is synced,
+/// and is renamed over `path`; then, on macOS and Linux, the directory is
+/// synced so the rename survives a power loss. A failed write removes its
+/// temporary file and leaves `path` as it was.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn replace_file(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let tmp = path.with_file_name(format!(
+        "{name}.{}.{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let written = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut file| {
+            file.write_all(contents.as_bytes())?;
+            file.sync_all()
+        })
+        .and_then(|()| fs::rename(&tmp, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written?;
+    #[cfg(unix)]
+    {
+        let dir = match path.parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => dir,
+            _ => std::path::Path::new("."),
+        };
+        // The file is in place either way; only its durability is at stake.
+        if let Err(error) = fs::File::open(dir).and_then(|dir| dir.sync_all()) {
+            warn!(path = %dir.display(), %error, "Could not sync the directory after a write");
+        }
+    }
+    Ok(())
 }
 
 /// The per-user writable data directory for EternalMonitor (`%APPDATA%/EternalMonitor` on
@@ -449,7 +598,7 @@ pub fn app_data_dir() -> Option<PathBuf> {
     Some(base.join(APP_FOLDER))
 }
 
-fn settings_path() -> Option<PathBuf> {
+pub fn settings_path() -> Option<PathBuf> {
     app_data_dir().map(|dir| dir.join(SETTINGS_FILE_NAME))
 }
 
@@ -529,6 +678,7 @@ mod tests {
         let settings = SettingsFile {
             max_dgram: 1200,
             stream_audio: false,
+            stream_mac_audio: true,
             keep_running_in_tray: false,
             tray_icon_used: true,
             require_pairing: false,
@@ -894,6 +1044,137 @@ mod tests {
         assert!(parsed.star_clicked);
         assert!(parsed.feedback_ask_done);
         assert_eq!(parsed.feedback_sessions, 2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn second_screen_is_on_for_a_new_mac_and_off_for_a_file_that_says_nothing() {
+        let new = SettingsFile::default();
+        assert_eq!(new.mac_second_screen, cfg!(target_os = "macos"));
+        // Saved and read back it stays what it was, and a Windows file says
+        // nothing about it.
+        let saved = serde_json::to_string(&new).unwrap();
+        assert_eq!(
+            saved.contains("\"mac_second_screen\""),
+            cfg!(target_os = "macos")
+        );
+        let parsed: SettingsFile = serde_json::from_str(&saved).unwrap();
+        assert_eq!(parsed.mac_second_screen, new.mac_second_screen);
+        let old = r#"{"bitrate_mbps":15,"target_fps":60,"start_on_boot":false}"#;
+        let parsed: SettingsFile = serde_json::from_str(old).unwrap();
+        assert!(!parsed.mac_second_screen, "switched off before");
+        assert_eq!(parsed.mac_second_screen_grace_secs, 60);
+    }
+
+    fn temp_settings(name: &str) -> (PathBuf, PathBuf) {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "eternal-settings-{name}-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(SETTINGS_FILE_NAME);
+        (dir, path)
+    }
+
+    #[test]
+    fn a_gui_save_over_a_broken_file_keeps_the_hosts_own_fields() {
+        let (dir, path) = temp_settings("gui-save");
+        SettingsFile {
+            mac_second_screen: true,
+            mac_second_screen_grace_secs: 42,
+            ..Default::default()
+        }
+        .save_to(&path)
+        .unwrap();
+        // The GUI reads the file at startup.
+        assert!(SettingsFile::load_from(&path).mac_second_screen);
+        // Another program leaves it half-written.
+        fs::write(&path, "{\"mac_second_screen\": tr").unwrap();
+        // A GUI save carries the fields it does not edit over, as
+        // `persist_settings` does, from the last good values.
+        let on_disk = SettingsFile::current_or_last_good(&path);
+        SettingsFile {
+            bitrate_mbps: 20.0,
+            mac_second_screen: on_disk.mac_second_screen,
+            mac_second_screen_grace_secs: on_disk.mac_second_screen_grace_secs,
+            ..Default::default()
+        }
+        .save_to(&path)
+        .unwrap();
+        let saved = SettingsFile::read(&path).unwrap();
+        assert!(saved.mac_second_screen, "turned off by a GUI save");
+        assert_eq!(saved.mac_second_screen_grace_secs, 42);
+        assert_eq!(saved.bitrate_mbps, 20.0);
+        // A readable file is carried over as it is.
+        fs::write(
+            &path,
+            r#"{"bitrate_mbps":15,"target_fps":60,"start_on_boot":false,"mac_second_screen_grace_secs":7}"#,
+        )
+        .unwrap();
+        let on_disk = SettingsFile::current_or_last_good(&path);
+        assert!(!on_disk.mac_second_screen);
+        assert_eq!(on_disk.mac_second_screen_grace_secs, 7);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_never_read_falls_back_to_defaults_and_last_good_is_per_file() {
+        let (dir, path) = temp_settings("never-read");
+        fs::write(&path, "not json").unwrap();
+        assert!(SettingsFile::read(&path).is_err());
+        assert_eq!(
+            SettingsFile::last_good(&path).map(|s| s.mac_second_screen),
+            None
+        );
+        assert_eq!(
+            SettingsFile::current_or_last_good(&path).mac_second_screen,
+            SettingsFile::default().mac_second_screen
+        );
+        let (other_dir, other) = temp_settings("other");
+        SettingsFile {
+            mac_second_screen: true,
+            ..Default::default()
+        }
+        .save_to(&other)
+        .unwrap();
+        assert!(SettingsFile::read(&other).unwrap().mac_second_screen);
+        assert!(
+            SettingsFile::last_good(&path).is_none(),
+            "another file's values never leak"
+        );
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(other_dir).unwrap();
+    }
+
+    #[test]
+    fn a_leftover_display_profiles_key_is_ignored_and_dropped_on_save() {
+        // Profiles lived in settings.json on this branch for a few hours
+        // (unreleased); they are not migrated, and the key must do no harm.
+        let (dir, path) = temp_settings("leftover");
+        fs::write(
+            &path,
+            r#"{"bitrate_mbps":15,"target_fps":60,"start_on_boot":false,
+                "display_profiles":{"00000000000000d0":{"width_px":2034,"height_px":1398,"refresh_hz":60,"hidpi":true}},
+                "mac_second_screen":true,"mac_second_screen_grace_secs":30}"#,
+        )
+        .unwrap();
+        let settings = SettingsFile::read(&path).expect("the strict reader accepts it");
+        assert!(settings.mac_second_screen);
+        assert_eq!(settings.mac_second_screen_grace_secs, 30);
+        assert!(SettingsFile::load_from(&path).mac_second_screen);
+        assert!(SettingsFile::current_or_last_good(&path).mac_second_screen);
+        // The saved profile is not used: the profile store beside it has
+        // none for that device.
+        let mut profiles =
+            crate::display_profile::ProfileStore::at(Some(dir.join("display-profiles.json")));
+        assert_eq!(profiles.get(0xd0), None);
+        // The next save writes the file without it.
+        settings.save_to(&path).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("display_profiles"), "{text}");
+        assert!(SettingsFile::read(&path).unwrap().mac_second_screen);
         fs::remove_dir_all(dir).unwrap();
     }
 }

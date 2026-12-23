@@ -560,6 +560,29 @@ final class USBLinkFailureTests: XCTestCase {
         }
     }
 
+    /// The cable ends each time while the PC says that its graphics card is
+    /// in the way: that isn't an attempt without a picture, so the PC's next
+    /// call is always taken.
+    func testACableThatEndsWhileTheGraphicsCardIsInTheWayIsTakenAgain() async throws {
+        for fails in [false, true] {
+            let manager = ConnectionManager(timing: fast)
+            var cables: [FramedLink] = []
+            defer { cables.forEach { $0.stop() }; manager.cancel() }
+            for attempt in 1...NoPictureStreak.limit + 1 {
+                cables.append(try await plugIn(manager))
+                XCTAssertEqual(manager.state, .connecting, "attempt \(attempt) takes the cable, fails \(fails)")
+                await answer()
+                let heartbeat = try EMLinkFramer.encode(Wire.encodeControl(sessionId: 41, msgSeq: 3, message: .heartbeat(
+                    Heartbeat(hostTimeUs: 0, streamConfig: .init(), notice: Heartbeat.noticeUnsupportedGPU, framesSent: nil))))
+                _ = heartbeat.withUnsafeBytes { Darwin.send(peer, $0.baseAddress, $0.count, 0) }
+                try await until("attempt \(attempt) waits") { manager.problem == .pcGraphicsCard(.screen) }
+                if fails { injectFramingFailure() } else { XCTAssertEqual(shutdown(peer, SHUT_WR), 0) }
+                try await until("attempt \(attempt) ends") { manager.state == .disconnected }
+                XCTAssertNotEqual(manager.problem, .noPicture)
+            }
+        }
+    }
+
     /// Leaving the app and coming back keeps the cable stopped: only Try
     /// again takes it again.
     func testTheCableStopOutlastsLeavingTheApp() async throws {

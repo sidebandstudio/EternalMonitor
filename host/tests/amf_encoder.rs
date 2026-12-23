@@ -243,6 +243,8 @@ fn run_stage_once(
             data: Arc::new(data),
             width,
             height,
+            #[cfg(target_os = "macos")]
+            surface: None,
             cached: false,
         });
     };
@@ -760,6 +762,8 @@ fn keyframe_on_a_still_desktop_once(serial: &Serial, encoder: &str) -> Option<St
             height,
             // The warm-up's frames are new; the resent one is the cache.
             cached: number == RESENT,
+            #[cfg(target_os = "macos")]
+            surface: None,
         });
     };
 

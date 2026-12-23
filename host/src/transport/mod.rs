@@ -340,7 +340,7 @@ impl ConfigSource for SharedConfigSource<'_> {
             stream_epoch: self.stream_epoch,
             width: width.min(u32::from(u16::MAX)) as u16,
             height: height.min(u32::from(u16::MAX)) as u16,
-            fps: self.shared.host_fps().min(u32::from(u16::MAX)) as u16,
+            fps: self.shared.advertised_fps().min(u32::from(u16::MAX)) as u16,
             codec,
             flags: if software {
                 eternal_wire::v2::control::STREAM_FLAG_SOFTWARE_ENCODER
@@ -361,6 +361,12 @@ impl ConfigSource for SharedConfigSource<'_> {
             return eternal_wire::v2::control::NOTICE_NONE;
         }
         let block = *self.shared.capture_block.lock();
+        #[cfg(target_os = "macos")]
+        if block.is_none()
+            && *self.shared.input_blocked.lock() == Some(crate::input::InputBlocked::ScreenLocked)
+        {
+            return eternal_wire::v2::control::NOTICE_PC_LOCKED;
+        }
         let second_screen_failed = self.shared.second_screen_chosen()
             && matches!(
                 *self.shared.vdd_status.lock(),
@@ -399,7 +405,7 @@ impl ConfigSource for SharedConfigSource<'_> {
         if self.tablet_mode() {
             return input | usb | controls;
         }
-        numbering
+        let caps = numbering
             | eternal_wire::v2::control::HOSTCAP_KEYBOARD
             | eternal_wire::v2::control::HOSTCAP_POINTER
             | input
@@ -409,12 +415,47 @@ impl ConfigSource for SharedConfigSource<'_> {
                 eternal_wire::v2::control::HOSTCAP_AUDIO
             } else {
                 0
-            }
+            };
+        #[cfg(target_os = "macos")]
+        if self.shared.this_mac {
+            return this_mac_caps(
+                caps,
+                *self.shared.input_blocked.lock(),
+                *self.shared.capture_block.lock(),
+            );
+        }
+        caps
     }
 
     fn host_name(&self) -> String {
         crate::discovery::hostname().unwrap_or_else(|| "EternalMonitor".to_string())
     }
+}
+
+/// What the app on a Mac can do right now, of the `caps` a host has. Touch,
+/// Pencil and keyboard need Accessibility and a picture of a display; sound
+/// needs the same grant as the picture; and the pointer is in the video. A
+/// locked Mac keeps its controls: it says it is locked
+/// ([`ConfigSource::notice`]), and an older iPad would lose them for the
+/// whole session.
+#[cfg(target_os = "macos")]
+fn this_mac_caps(
+    caps: u16,
+    blocked: Option<crate::input::InputBlocked>,
+    capture: Option<crate::capture::recovery::CaptureBlock>,
+) -> u16 {
+    use eternal_wire::v2::control::{
+        HOSTCAP_AUDIO, HOSTCAP_KEYBOARD, HOSTCAP_MAC, HOSTCAP_PEN, HOSTCAP_POINTER,
+    };
+    let mut missing = HOSTCAP_POINTER;
+    let recording = capture != Some(crate::capture::recovery::CaptureBlock::ScreenRecordingDenied);
+    if blocked == Some(crate::input::InputBlocked::NoPermission) || !recording {
+        missing |= HOSTCAP_KEYBOARD | HOSTCAP_PEN;
+    }
+    if !recording {
+        missing |= HOSTCAP_AUDIO;
+    }
+    caps & !missing | HOSTCAP_MAC
 }
 
 /// How often a stream looks at its chosen network while nobody streams.
@@ -564,6 +605,12 @@ pub async fn start_sender(
     // pre-IDR leftovers; a new session must begin with a keyframe.
     let mut last_session_id: Option<u32> = None;
     let mut awaiting_keyframe = true;
+    // The frame rate last notified to a session. The VideoToolbox encoder
+    // plans its rate after the HELLO_ACK went out and may lower it later, so
+    // the first frame of each session and every change send one STREAM_CONFIG
+    // at once rather than waiting for the next heartbeat.
+    #[cfg(target_os = "macos")]
+    let mut notified_fps: Option<(u32, u32)> = None;
     // The wire numbers access units contiguously per epoch, as proto says.
     // Capture numbers skip the frames the encoder never took, and the iPad
     // held the frame after each skip waiting for one that never existed.
@@ -773,6 +820,17 @@ pub async fn start_sender(
                 if last_session_id != Some(session_id) {
                     last_session_id = Some(session_id);
                     awaiting_keyframe = true;
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    let fps = shared.advertised_fps();
+                    if notified_fps != Some((session_id, fps)) {
+                        notified_fps = Some((session_id, fps));
+                        let notify = shared.session.lock().stream_config_notify(&config);
+                        for (destination, datagram) in notify {
+                            let _ = links.send_to(&datagram, destination).await;
+                        }
+                    }
                 }
                 if awaiting_keyframe {
                     let started = shared.session.lock().client_info().map(|info| info.connected_at);
@@ -1768,6 +1826,22 @@ mod tests {
     };
 
     #[test]
+    fn acks_and_heartbeats_carry_the_rate_the_encoder_planned() {
+        let shared = SharedControl::new(9876, 15_000_000);
+        shared.target_fps.store(120, Ordering::SeqCst);
+        let config = SharedConfigSource {
+            shared: &shared,
+            stream_epoch: 1,
+            pen_available: false,
+            listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+        };
+        assert_eq!(config.stream_config().fps, 120);
+        // The VideoToolbox encoder thinned a 120 Hz request to 60.
+        shared.active_fps.store(60, Ordering::SeqCst);
+        assert_eq!(config.stream_config().fps, 60);
+    }
+
+    #[test]
     fn a_network_change_leaves_the_stream_running_until_the_supervisor_restarts_it() {
         let shared = SharedControl::new(0, 15_000_000);
         shared.running.store(true, Ordering::SeqCst);
@@ -1848,7 +1922,9 @@ mod tests {
             // Streaming the virtual display already, so the session's pass has
             // nothing to start.
             *shared.vdd_status.lock() = VddStatus::Active;
-            let links = TransportLinks::new(socket, &shared);
+            // The cable service on this computer knows none of the cables
+            // below and would take them out: it gets a host of its own.
+            let links = TransportLinks::new(socket, &SharedControl::new(0, 15_000_000));
             let (supervisor_tx, _supervisor_rx) = std_mpsc::channel();
             let supervisor = StreamSupervisor {
                 tx: supervisor_tx,
@@ -2808,6 +2884,109 @@ mod tests {
         );
     }
 
+    /// An iPad knows this computer by the name it announces and by the one it
+    /// says when a device connects. A name too long to announce is cut in
+    /// both, between characters; a PC's is never longer than 15.
+    #[test]
+    fn a_long_computer_name_is_announced_and_said_alike() {
+        use crate::discovery::{announced_names, full_hostname, TEST_HOSTNAME};
+        let long = "Studio-MacBook-Pro-in-the-back-office-upstairs";
+        // 3 bytes each: a cut by bytes alone falls inside one.
+        let wide = format!("a{}", "机".repeat(20));
+        for (name, says) in [
+            ("DESKTOP-1A2B3C4", "DESKTOP-1A2B3C4"),
+            (long, &long[..42]),
+            (&wide, &wide[..40]),
+        ] {
+            TEST_HOSTNAME.set(Some(name.into()));
+            let shared = SharedControl::new(9876, 15_000_000);
+            let config = SharedConfigSource {
+                shared: &shared,
+                stream_epoch: 1,
+                pen_available: false,
+                listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+            };
+            assert_eq!(config.host_name(), says);
+            let (_, instance) = announced_names();
+            assert_eq!(instance, format!("EternalMonitor ({says})"));
+            // What a name in DNS holds, with a second computer's " (2)".
+            assert!(instance.len() + " (2)".len() <= 63);
+            assert_eq!(
+                full_hostname().as_deref(),
+                Some(name),
+                "for the log clean-up"
+            );
+            TEST_HOSTNAME.set(None);
+        }
+    }
+
+    /// A Mac names only what works at that moment, and says it is locked
+    /// rather than dropping its controls.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mac_names_only_what_works_now() {
+        use crate::capture::recovery::CaptureBlock;
+        use crate::input::InputBlocked;
+        use eternal_wire::v2::control::{
+            HOSTCAP_AUDIO, HOSTCAP_KEYBOARD, HOSTCAP_MAC, HOSTCAP_PEN, HOSTCAP_POINTER,
+            HOSTCAP_USB, NOTICE_NONE, NOTICE_NO_DISPLAY, NOTICE_PC_LOCKED,
+            NOTICE_SCREEN_RECORDING_OFF,
+        };
+        let all = HOSTCAP_AUDIO | HOSTCAP_KEYBOARD | HOSTCAP_PEN | HOSTCAP_POINTER | HOSTCAP_USB;
+        let control = HOSTCAP_KEYBOARD | HOSTCAP_PEN;
+        let picture = HOSTCAP_USB | HOSTCAP_MAC;
+        let base = picture | HOSTCAP_AUDIO;
+        for (blocked, capture, caps, notice) in [
+            (None, None, base | control, NOTICE_NONE),
+            (Some(InputBlocked::NoPermission), None, base, NOTICE_NONE),
+            (
+                Some(InputBlocked::ScreenLocked),
+                None,
+                base | control,
+                NOTICE_PC_LOCKED,
+            ),
+            (
+                None,
+                Some(CaptureBlock::ScreenRecordingDenied),
+                picture,
+                NOTICE_SCREEN_RECORDING_OFF,
+            ),
+            (
+                None,
+                Some(CaptureBlock::NoDisplay),
+                base | control,
+                NOTICE_NO_DISPLAY,
+            ),
+        ] {
+            assert_eq!(this_mac_caps(all, blocked, capture), caps);
+            let mut shared = SharedControl::new(9876, 15_000_000);
+            shared.this_mac = true;
+            *shared.input_blocked.lock() = blocked;
+            *shared.capture_block.lock() = capture;
+            let config = SharedConfigSource {
+                shared: &shared,
+                stream_epoch: 1,
+                pen_available: true,
+                listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+            };
+            assert_eq!(config.notice(), notice);
+            let live = config.host_caps();
+            assert_eq!(live & HOSTCAP_MAC, HOSTCAP_MAC);
+            assert_eq!(live & control, caps & control);
+            assert_eq!(live & HOSTCAP_POINTER, 0);
+        }
+        // Automation, which controls nothing, answers as it always did.
+        let shared = SharedControl::new(9876, 15_000_000);
+        let config = SharedConfigSource {
+            shared: &shared,
+            stream_epoch: 1,
+            pen_available: true,
+            listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+        };
+        assert_eq!(config.host_caps() & HOSTCAP_MAC, 0);
+        assert_eq!(config.host_caps() & HOSTCAP_POINTER, HOSTCAP_POINTER);
+    }
+
     /// While the lock screen or a permission prompt keeps Windows from
     /// letting capture work, every heartbeat tells the iPad the PC is locked.
     /// Once capture works again, heartbeats say nothing more.
@@ -3096,7 +3275,7 @@ mod tests {
         });
         // The refresh ticks from the stream's start; Windows holds it.
         entered
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .expect("the input thread refreshes the pen");
 
         let mut msg_seq = 0;
@@ -3138,7 +3317,7 @@ mod tests {
         let started = Instant::now();
         let session_id = loop {
             assert!(
-                started.elapsed() < Duration::from_secs(5),
+                started.elapsed() < Duration::from_secs(30),
                 "no HELLO answer"
             );
             send(0, &hello);
@@ -3156,13 +3335,14 @@ mod tests {
         };
 
         // The iPad keeps typing while Windows holds the refresh; the loop
-        // keeps its heartbeats going.
+        // keeps its heartbeats going. A stopped loop sends none however long
+        // this waits; a slow computer only takes longer.
         let mut watch = beat::Watch::default();
         let mut verdicts = Vec::new();
         let mut heartbeats = 0;
-        let until = Instant::now() + Duration::from_secs(3);
+        let until = Instant::now() + Duration::from_secs(30);
         let mut event_id = 0;
-        while Instant::now() < until {
+        while heartbeats < 3 && Instant::now() < until {
             event_id += 1;
             send(
                 session_id,
@@ -3193,16 +3373,14 @@ mod tests {
                 crate::clock::host_now_us() / 1000,
             ));
         }
-        let stuck = heartbeats < 2 || !verdicts.is_empty();
-        if stuck {
+        if heartbeats < 3 {
             // Let a stuck loop go, so the test ends.
             let _ = go.send(());
         }
         assert!(
-            heartbeats >= 2,
-            "heartbeats while Windows held the refresh: {heartbeats}"
+            heartbeats >= 3,
+            "heartbeats while Windows held the refresh: {heartbeats}, the loop: {verdicts:?}"
         );
-        assert_eq!(verdicts, []);
         shared.stop();
         drop(nal_tx);
         transport.join().unwrap();

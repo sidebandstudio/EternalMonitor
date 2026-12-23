@@ -41,6 +41,32 @@ final class ScreenControlsTests: XCTestCase {
         XCTAssertEqual(controls.side, .left)
     }
 
+    /// The words are about a Mac for as long as its choices count, also
+    /// between two sessions.
+    func testTheWordsAreAboutTheComputerThatWasAsked() {
+        XCTAssertFalse(controls.isMac)
+        controls.sessionStarted(supported: true, with: .init(name: "Desk Mac", pairing: Data([2]), isMac: true))
+        hear(handled: 0, mode: 2)
+        controls.choose(.mode, 1, at: 0)
+        controls.sessionEndedForTheMode(backBy: 30)
+        XCTAssertTrue(controls.isMac)
+        controls.end()
+        XCTAssertFalse(controls.isMac)
+
+        let failures = ScreenControls.Mode.allCases.filter { $0 != .tablet }.map { ScreenControls.Failure(kind: .mode, value: $0.rawValue) }
+            + [.init(kind: .side, value: 1), .init(kind: .fit, value: 1)]
+        for failure in failures {
+            XCTAssertTrue(failure.sentence(mac: false).hasPrefix("Your PC couldn't"), failure.sentence(mac: false))
+            XCTAssertEqual(failure.sentence(mac: true), failure.sentence(mac: false).replacingOccurrences(of: "PC", with: "Mac"))
+        }
+        for side in [ScreenControls.Side.left, .right, .above, .below] {
+            XCTAssertEqual(side.words(mac: true), side.words(mac: false).replacingOccurrences(of: "PC", with: "Mac"))
+        }
+        for mode in [ScreenControls.Mode.secondScreen, .mirror] {
+            for words in [mode.detail(mac: true), mode.coming(mac: true)] { XCTAssertFalse(words.contains("PC"), words) }
+        }
+    }
+
     /// Between two monitors it is on no side, and goes to each from there.
     func testAnIPadBetweenTwoMonitorsGoesToEverySide() {
         for side: UInt8 in 1...4 {

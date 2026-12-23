@@ -139,7 +139,8 @@ final class ConnectionManager: ObservableObject {
     nonisolated static func featureCaps(wantsInput: Bool, wantsAudio: Bool, isUSB: Bool) -> UInt16 {
         (wantsInput ? Hello2.featureWantsInput : 0) | (wantsAudio ? Hello2.featureWantsAudio : 0)
             | (isUSB ? 0 : Hello2.featureSupportsNack | Hello2.featureMediaSize) | Hello2.featureChecksUpdates
-            | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureTablet | Hello2.featureScreenControls
+            | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureTablet | Hello2.featureLiveHostCaps
+            | Hello2.featureScreenControls
             | (E2E.drawsPointer ? Hello2.featureDrawsPointer : 0)
     }
     private var awaitingPairing = false
@@ -169,6 +170,8 @@ final class ConnectionManager: ObservableObject {
     /// The PC is locked or shows a permission prompt, so it can't capture and
     /// the picture is held. Its heartbeats say so until capture works again.
     @Published var pcLocked = false
+    /// The Mac isn't allowed to show its screen yet; its picture says so.
+    @Published var macNeedsScreenRecording = false
     /// The PC has no display turned on, so there is nothing to capture and
     /// the picture is held. Its heartbeats say so until one comes back.
     @Published var pcNoDisplay = false
@@ -303,6 +306,11 @@ final class ConnectionManager: ObservableObject {
     private var lagMs: Double = 0
     private var lastTarget: (host: String, port: UInt16)?
     private var livenessTimeoutUs: UInt64 = 3_000_000
+    /// Since when the PC's graphics card is no longer in the way of the
+    /// picture this attempt still waits for (see `waitForGraphicsCard`).
+    private var graphicsCardFreeAt: TimeInterval?
+    /// The PC's last heartbeat said that it is restarting its stream.
+    private var saysItRestarts = false
     private var degradedSinceUs: UInt64?
     private var reconnectTask: Task<Void, Never>?
     /// The automatic reconnect cycle allowed to write state. A cycle checks
@@ -370,6 +378,9 @@ final class ConnectionManager: ObservableObject {
         /// How long the PC on the cable has to call again after a change of
         /// mode, before Wi-Fi is tried.
         var cableModeSeconds = 6.0
+        /// How long a PC may restart its stream once its graphics card is no
+        /// longer in the way.
+        var restartAfterCardSeconds = ScreenControls.secondsWhileBusy
         /// How long the PC has to be back in its new mode, on either link.
         var modeChangeSeconds = ScreenControls.secondsToChange
         /// How long the sentence about a change that didn't work shows.
@@ -727,12 +738,13 @@ final class ConnectionManager: ObservableObject {
     /// A PC that shows its screen in `mode` and does what the panel asks a
     /// moment later. `EM_UI_PC_SLOW` stretches the moment, and with
     /// `EM_UI_PC_REFUSES` nothing works. `EM_UI_PC_SIDE` is where the iPad
-    /// is at first.
-    func previewScreen(_ mode: ScreenControls.Mode) {
-        hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: "STUDIO-PC",
+    /// is at first. A Mac can do less.
+    func previewScreen(_ mode: ScreenControls.Mode, mac: Bool = false, control: Bool = true) {
+        let name = mac ? "Studio Mac" : "STUDIO-PC"
+        hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: name,
             heartbeatIntervalMs: 1000, reportIntervalMs: 500, livenessTimeoutMs: 3000,
-            streamConfig: .init(), hostCaps: HelloAck.hostCapScreenControls | HelloAck.hostCapKeyboard | HelloAck.hostCapPen
-                | (mode == .tablet ? HelloAck.hostCapTablet : 0), authToken: Data())
+            streamConfig: .init(), hostCaps: HelloAck.hostCapScreenControls | (mac ? HelloAck.hostCapMac : 0)
+                | (control ? HelloAck.hostCapKeyboard | HelloAck.hostCapPen : 0) | (mode == .tablet ? HelloAck.hostCapTablet : 0), authToken: Data())
         hostStreamConfig = StreamConfig(width: 2560, height: 1440)
         // A second screen has this device's shape, lying on its side.
         let own = UIScreen.main.nativeBounds.size
@@ -743,18 +755,19 @@ final class ConnectionManager: ObservableObject {
         fps = 60
         stats.bars = 4
         stats.e2eMs = 18
-        screen.sessionStarted(supported: true, with: .init(name: "STUDIO-PC", pairing: Data()))
+        screen.sessionStarted(supported: true, with: .init(name: name, pairing: Data(), isMac: mac))
         let side = UInt8(ProcessInfo.processInfo.environment["EM_UI_PC_SIDE"] ?? "") ?? 2
-        _ = screen.hear(Self.previewState(mode, side: side), seq: previewSeq, at: 0)
+        _ = screen.hear(Self.previewState(mode, mac: mac, side: side), seq: previewSeq, at: 0)
         state = .connected
     }
 
-    private static func previewState(_ mode: ScreenControls.Mode, side: UInt8 = 2, turn: UInt8 = 1, text: UInt8 = 2,
+    private static func previewState(_ mode: ScreenControls.Mode, mac: Bool, side: UInt8 = 2, turn: UInt8 = 1, text: UInt8 = 2,
                                      fit: UInt8 = 1) -> ScreenState {
-        let kinds: [ScreenControls.Kind] = mode == .secondScreen ? [.mode, .side, .turn, .text] : mode == .mirror ? [.mode, .fit] : [.mode]
-        let second = mode == .secondScreen
-        return ScreenState(handled: 0, can: kinds.reduce(0) { $0 | $1.bit }, busy: 0, modes: 0b1110, mode: mode.rawValue,
-                           side: second ? side : 0, turn: second ? turn : 0, text: second ? text : 0, fit: fit)
+        let second = mode == .secondScreen, turns = second && !mac
+        let kinds: [ScreenControls.Kind] = turns ? [.mode, .side, .turn, .text] : second ? [.mode, .side]
+            : mode == .mirror ? [.mode, .fit] : [.mode]
+        return ScreenState(handled: 0, can: kinds.reduce(0) { $0 | $1.bit }, busy: 0, modes: mac ? 0b0110 : 0b1110, mode: mode.rawValue,
+                           side: second ? side : 0, turn: turns ? turn : 0, text: turns ? text : 0, fit: fit)
     }
 
     private func previewAnswer() {
@@ -764,7 +777,7 @@ final class ConnectionManager: ObservableObject {
             try? await Task.sleep(for: .milliseconds(Int(environment["EM_UI_PC_SLOW"] ?? "") ?? 700))
             for wish in ask.wishes where environment["EM_UI_PC_REFUSES"] == nil {
                 switch ScreenControls.Kind(rawValue: wish.kind) {
-                case .mode: now = Self.previewState(ScreenControls.Mode(rawValue: wish.value)!, fit: now.fit)
+                case .mode: now = Self.previewState(ScreenControls.Mode(rawValue: wish.value)!, mac: screen.isMac, fit: now.fit)
                 case .side: now.side = wish.value
                 case .turn: now.turn = wish.value
                 case .text: now.text = wish.value
@@ -787,6 +800,18 @@ final class ConnectionManager: ObservableObject {
     }
     var sessionHasKeyboard: Bool {
         sessionWantsInput && (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapKeyboard != 0
+    }
+    /// The host is a Mac, whose keys have other names.
+    var sessionHostIsMac: Bool {
+        (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapMac != 0
+    }
+    /// Touches control the computer. A Mac says when they can't.
+    var sessionHasControl: Bool {
+        sessionWantsInput && (!sessionHostIsMac || sessionHasKeyboard)
+    }
+    /// The computer's sound can come along. A Mac says when it can't.
+    var sessionHasAudio: Bool {
+        !sessionHostIsMac || (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapAudio != 0
     }
     var sessionHasPen: Bool {
         sessionWantsInput && (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapPen != 0
@@ -1365,8 +1390,11 @@ final class ConnectionManager: ObservableObject {
         versionMismatch = nil
         signalLost = false
         pcLocked = false
+        macNeedsScreenRecording = false
         pcNoDisplay = false
         pcGraphicsCard = nil
+        graphicsCardFreeAt = nil
+        saysItRestarts = false
         pcSentVideo = false
         clearRestartNotice()
         secondScreenNeedsWindows11 = false
@@ -1635,7 +1663,8 @@ final class ConnectionManager: ObservableObject {
                 self.hostInfo = info
                 let changesScreen = info.hostCaps & HelloAck.hostCapScreenControls != 0
                 self.screen.sessionStarted(supported: changesScreen, with: .init(
-                    name: info.hostName, pairing: PairingStore.valid(info.authToken) ? info.authToken : Data()))
+                    name: info.hostName, pairing: PairingStore.valid(info.authToken) ? info.authToken : Data(),
+                    isMac: self.sessionHostIsMac))
                 if isUSB { self.cablePCAnswers = changesScreen }
                 self.oldPCPrompt.answered(hostName: info.hostName, pairingToken: info.authToken,
                                           hostCaps: info.hostCaps, address: isUSB ? nil : normalizedHost)
@@ -1857,6 +1886,12 @@ final class ConnectionManager: ObservableObject {
                     return
                 }
                 self.hostStreamConfig = heartbeat.streamConfig
+                if let caps = heartbeat.hostCaps, let before = self.hostInfo?.hostCaps, caps != before {
+                    self.hostInfo?.hostCaps = caps
+                    self.record(.info, "ctrl", "Host capabilities changed host_caps=\(caps) before=\(before)")
+                    if isUSB { self.cablePCAnswers = self.sessionChangesScreen }
+                    if !self.sessionChangesScreen { self.screen.end() }
+                }
                 if let frames = heartbeat.framesSent {
                     self.noVideoFallback?.heard(framesSent: frames, at: ProcessInfo.processInfo.systemUptime)
                     if frames > 0 { self.pcSentVideo = true }
@@ -1866,10 +1901,16 @@ final class ConnectionManager: ObservableObject {
                     self.pcLocked = locked
                     self.record(.info, "ctrl", locked ? "PC locked: holding the picture" : "PC unlocked")
                 }
-                if heartbeat.notice == Heartbeat.noticeRestarting {
+                self.saysItRestarts = heartbeat.notice == Heartbeat.noticeRestarting
+                if self.saysItRestarts {
                     self.noteRestartNotice()
                 } else {
                     self.clearRestartNotice()
+                }
+                let recordingOff = heartbeat.notice == Heartbeat.noticeScreenRecordingOff
+                if recordingOff != self.macNeedsScreenRecording {
+                    self.macNeedsScreenRecording = recordingOff
+                    self.record(.info, "ctrl", recordingOff ? "Mac needs Screen Recording" : "Mac may show its screen")
                 }
                 let noDisplay = heartbeat.notice == Heartbeat.noticeNoDisplay
                 if noDisplay != self.pcNoDisplay {
@@ -1891,7 +1932,10 @@ final class ConnectionManager: ObservableObject {
                 // in the way after it.
                 if self.waitsForGraphicsCard, !locked, !noDisplay, self.problem != card.map({ .pcGraphicsCard($0) }) {
                     self.problem = card.map { .pcGraphicsCard($0) }
-                    if card == nil { self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds) }
+                    if card == nil {
+                        self.graphicsCardFreeAt = ProcessInfo.processInfo.systemUptime
+                        self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds)
+                    }
                 }
             }
         }
@@ -1963,9 +2007,10 @@ final class ConnectionManager: ObservableObject {
                 let waiting = error.kind == .pathUnavailable || error.kind == .localNetworkDenied
                 self.record(waiting ? .warning : .error, isUSB ? "usb" : "udp", "state=\(self.state) \(error.message)")
                 let failure = ConnectionProblem.linkFailure(error, isUSB: isUSB, host: normalizedHost)
-                // A live stream rides out transient errors; a USB link that
-                // failed for good closes next, and that close reports this.
-                guard self.state == .connecting else {
+                // A live stream rides out transient errors, as does the wait
+                // for the PC's graphics card; a USB link that failed for good
+                // closes next, and that close reports this.
+                guard self.state == .connecting, !self.waitsForGraphicsCard, self.graphicsCardFreeAt == nil else {
                     if isUSB { self.linkFailure = failure }
                     return
                 }
@@ -2980,6 +3025,7 @@ final class ConnectionManager: ObservableObject {
                 self.record(level, "timeout", debug.timeoutSummary(handshakeDone: handshakeDone) + self.attemptTimings)
                 if self.leaveRememberedAddress(.connectTimeout, result: "no_picture") { return }
                 if let card = self.pcGraphicsCard { return self.waitForGraphicsCard(card) }
+                if self.goesOnAfterGraphicsCard(isUSB: isUSB) { return }
                 // Only an attempt the PC answered counts.
                 if handshakeDone { self.noPictureStreak.endedWithoutPicture() }
                 // A PC that said it isn't streaming and then went quiet (it
@@ -3023,10 +3069,30 @@ final class ConnectionManager: ObservableObject {
     /// picture comes on it, and every new session would start the PC's screen
     /// anew. A PC that ends it or goes silent is followed as from a picture.
     private func waitForGraphicsCard(_ card: PCGraphicsCard) {
+        graphicsCardFreeAt = nil
         record(.info, "connection", "Waiting while the PC can't capture from its graphics card")
         endReconnectCycle()
         endLostCheck()
         problem = .pcGraphicsCard(card)
+    }
+
+    /// The PC's graphics card is no longer in the way, and its picture didn't
+    /// come in time. A PC that says it is restarting its stream gets longer:
+    /// a second screen can take most of a minute. After that the PC is tried
+    /// as if a picture had stopped. Over the cable the PC calls again by
+    /// itself.
+    private func goesOnAfterGraphicsCard(isUSB: Bool) -> Bool {
+        guard let freeAt = graphicsCardFreeAt else { return false }
+        let heard = controlChannel?.lastHeartbeatAtUs.withLock { $0 } ?? 0
+        if saysItRestarts, ControlChannel.clientNowUs() &- heard < livenessTimeoutUs,
+           ProcessInfo.processInfo.systemUptime - freeAt < timing.restartAfterCardSeconds {
+            armConnectTimeout(seconds: timing.connectTimeoutSeconds)
+            return true
+        }
+        guard !isUSB, autoReconnectEnabled else { return false }
+        noPictureStreak.restartCount()
+        beginReconnect(.pcStoppedResponding, end: .connectTimeout)
+        return true
     }
 
     private var waitsForGraphicsCard: Bool {
@@ -3038,8 +3104,9 @@ final class ConnectionManager: ObservableObject {
     /// picture, as a PC on 0.3.1 does over the cable each time its second
     /// screen restarts. That counts like a no-picture timeout; at the limit
     /// it ends the attempt here and returns true, instead of reconnecting.
+    /// A PC that said why there is no picture isn't counted.
     private func stopsAfterClosingWithoutPicture() -> Bool {
-        guard state == .connecting, hostInfo != nil else { return false }
+        guard state == .connecting, hostInfo != nil, !waitsForGraphicsCard else { return false }
         noPictureStreak.endedWithoutPicture()
         guard noPictureStreak.stopsReconnecting else { return false }
         let isUSB = transportMode == "USB"
@@ -3327,6 +3394,7 @@ final class ConnectionManager: ObservableObject {
         signalLost = false
         pictureRestoring = false
         pcLocked = false
+        macNeedsScreenRecording = false
         pcNoDisplay = false
         pcGraphicsCard = nil
         clearRestartNotice()

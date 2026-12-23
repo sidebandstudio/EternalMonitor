@@ -15,9 +15,8 @@ use eternal_host::control::{
     CaptureTarget, GuiControl, SharedControl, SupervisorCommand, TabletLeft, VddStatus,
     CAPTURE_VIRTUAL_SENTINEL,
 };
-use eternal_host::gui::AnalyzerApp;
+use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::pairing::Pairing;
-use eternal_host::screen_controls::Asker;
 use eternal_host::settings::{KnownIpad, SettingsFile};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::supervisor::CURRENT_GENERATION;
@@ -25,12 +24,16 @@ use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
 use eternal_host::vdd_settings::Orientation;
 use eternal_wire::v2::control::{
-    ControlMessage, Hello2, ReceiverReport, ScreenAsk, ScreenState, StreamConfig, Wish,
-    FEATURE_CHECKS_UPDATES, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE,
-    MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE,
-    SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_BETWEEN, TEXT_BIGGER, TOUR_BROKEN_OFF,
-    TOUR_DONE, TOUR_ON, TURN_SIDEWAYS, TURN_UPRIGHT,
+    ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES,
+    FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE, MODE_MIRROR,
+    MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE, SCREEN_TEXT,
+    SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_BETWEEN, TEXT_BIGGER, TOUR_BROKEN_OFF, TOUR_DONE,
+    TOUR_ON, TURN_SIDEWAYS, TURN_UPRIGHT,
 };
+
+#[path = "support/tapper.rs"]
+mod tapper;
+use tapper::Tapper;
 
 /// The window as it first opens, and the smallest it gets.
 const OPENS: Vec2 = vec2(820.0, 640.0);
@@ -169,7 +172,7 @@ fn window_at(
         .with_step_dt(dt)
         .with_theme(egui::Theme::Dark)
         .wgpu()
-        .build_eframe(|cc| AnalyzerApp::new(cc, control));
+        .build_eframe(|cc| AnalyzerApp::for_platform(cc, control, Platform::Windows));
     harness.run_steps(4);
     (harness, commands)
 }
@@ -647,7 +650,7 @@ fn the_ipad_moves_where_the_user_puts_it(pc: &Pc, results: &mut SnapshotResults)
     let ipad = home.get_by_role_and_label(Role::Slider, SIDE);
     assert_eq!(ipad.value().as_deref(), Some("Between your monitors"));
     home.get_by_label_contains("It's between your monitors.");
-    assert_eq!(Tapper::new(&shared).hears().side, SIDE_BETWEEN);
+    assert_eq!(Tapper::new(&shared, IPAD_ID).hears().side, SIDE_BETWEEN);
     assert_eq!(shared.desk.side(7), Side::Above);
     home.get_by_role_and_label(Role::Slider, SIDE).focus();
     home.run_steps(1);
@@ -806,46 +809,6 @@ fn the_button_turns_the_screen_and_says_how_it_stands(pc: &Pc, results: &mut Sna
     pc.afresh();
 }
 
-/// The iPad's side of the screen controls, over a connection as the stream
-/// has it.
-struct Tapper<'a> {
-    shared: &'a SharedControl,
-    number: u32,
-}
-
-impl<'a> Tapper<'a> {
-    fn new(shared: &'a SharedControl) -> Self {
-        Self { shared, number: 0 }
-    }
-
-    fn asker(&self) -> Asker {
-        Asker {
-            session: self.shared.session.lock().session_id().unwrap(),
-            device: IPAD_ID,
-            after: None,
-        }
-    }
-
-    fn tap(&mut self, kind: u8, value: u8) {
-        self.number += 1;
-        let wish = Wish {
-            number: self.number,
-            kind,
-            value,
-        };
-        let ask = ScreenAsk { wishes: vec![wish] };
-        self.shared.screen_controls.ask(self.asker(), &ask);
-    }
-
-    /// What the iPad hears. Every tap has been read by then.
-    fn hears(&self) -> ScreenState {
-        let state = self.shared.screen_controls.for_device(self.asker());
-        let state = state.unwrap();
-        assert_eq!(state.handled, self.number);
-        state
-    }
-}
-
 /// The stream that was asked to restart has.
 fn restarted() {
     CURRENT_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -866,7 +829,7 @@ fn the_ipad_changes_what_this_page_shows(pc: &Pc, results: &mut SnapshotResults)
     let shared = shared();
     live(&shared, wifi());
     let (mut home, commands) = window(&shared, OPENS, 1.0);
-    let mut ipad = Tapper::new(&shared);
+    let mut ipad = Tapper::new(&shared, IPAD_ID);
     let now = ipad.hears();
     assert_eq!((now.mode, now.busy, now.fit), (MODE_MIRROR, 0, 0));
     assert_eq!(now.can, 1 << SCREEN_MODE | 1 << SCREEN_FIT);
@@ -950,7 +913,7 @@ fn quick_taps_on_the_ipad_restart_the_stream_once(pc: &Pc) {
     let shared = shared();
     live(&shared, wifi());
     let (mut home, commands) = window(&shared, OPENS, 1.0);
-    let mut ipad = Tapper::new(&shared);
+    let mut ipad = Tapper::new(&shared, IPAD_ID);
     ipad.tap(SCREEN_MODE, MODE_SECOND_SCREEN);
     home.run_steps(4);
     for mode in [MODE_TABLET, MODE_MIRROR, MODE_TABLET, MODE_SECOND_SCREEN] {
@@ -977,7 +940,7 @@ fn what_the_pc_cannot_do_stays_as_it_was(pc: &Pc) {
     let shared = shared();
     live(&shared, wifi());
     let (mut home, commands) = window(&shared, OPENS, 1.0);
-    let mut ipad = Tapper::new(&shared);
+    let mut ipad = Tapper::new(&shared, IPAD_ID);
     // They belong to a second screen.
     ipad.tap(SCREEN_SIDE, SIDE_ABOVE);
     ipad.tap(SCREEN_TURN, TURN_UPRIGHT);
@@ -1029,7 +992,7 @@ fn what_the_pc_cannot_do_stays_as_it_was(pc: &Pc) {
         .session
         .lock()
         .handle_control(wifi(), 0, hello, &config, now);
-    let mut ipad = Tapper::new(&shared);
+    let mut ipad = Tapper::new(&shared, IPAD_ID);
     ipad.tap(SCREEN_MODE, MODE_TABLET);
     home.run_steps(4);
     assert_eq!(ipad.hears().modes & 1 << MODE_TABLET, 0);
@@ -1065,7 +1028,7 @@ fn the_ipad_hears_what_came_of_a_turn(pc: &Pc) {
         }
     });
     let (mut home, commands) = window(&shared, OPENS, 1.0);
-    let mut ipad = Tapper::new(&shared);
+    let mut ipad = Tapper::new(&shared, IPAD_ID);
     for (tap, asks_for, comes, hears, says) in [
         (TURN_UPRIGHT, upright, Some(false), TURN_SIDEWAYS, true),
         (TURN_UPRIGHT, upright, Some(true), TURN_SIDEWAYS, true),
@@ -1437,7 +1400,7 @@ fn the_short_tour_is_done_in_the_window(pc: &Pc, results: &mut SnapshotResults) 
 /// Never two at once: the iPad's goes first, and this one is only offered.
 fn the_tour_waits_for_the_ipads_own(pc: &Pc, results: &mut SnapshotResults) {
     let shared = new_install(pc);
-    let mut ipad = Tapper::new(&shared);
+    let mut ipad = Tapper::new(&shared, IPAD_ID);
     let (mut home, _commands) = window(&shared, OPENS, 1.0);
     ipad.tap(SCREEN_TOUR, TOUR_ON);
     seconds(&mut home, 12);
@@ -1463,7 +1426,7 @@ fn the_tour_waits_for_the_ipads_own(pc: &Pc, results: &mut SnapshotResults) {
     results.extend_harness(&mut home);
 
     let shared = new_install(pc);
-    let mut ipad = Tapper::new(&shared);
+    let mut ipad = Tapper::new(&shared, IPAD_ID);
     let (mut home, _commands) = window(&shared, OPENS, 1.0);
     ipad.tap(SCREEN_TOUR, TOUR_DONE);
     seconds(&mut home, 3);
@@ -1526,7 +1489,7 @@ fn what_comes_in_between_ends_the_tour(pc: &Pc) {
             home.key_press(Key::Escape);
         }),
         ("the iPad's own is broken off", |shared, _| {
-            Tapper::new(shared).tap(SCREEN_TOUR, TOUR_BROKEN_OFF)
+            Tapper::new(shared, IPAD_ID).tap(SCREEN_TOUR, TOUR_BROKEN_OFF)
         }),
     ];
     for (what, comes) in between {
