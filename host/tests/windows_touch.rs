@@ -320,7 +320,7 @@ fn drive(new: CaptureGeometry, old: CaptureGeometry) {
     // all when they come down together: a program gets all of them or none.
     // Moving side by side would be such a gesture, so each only trembles.
     let tremble = |n: u8, step: u32| {
-        if (u32::from(n) + step) % 2 == 0 {
+        if (u32::from(n) + step).is_multiple_of(2) {
             0.003
         } else {
             -0.003
