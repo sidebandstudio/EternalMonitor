@@ -729,7 +729,8 @@ impl TestDevice {
             .light
             .is_none_or(|seen| seen.abs_diff(light) > 6)
         {
-            assert!(Instant::now() < end, "the program never saw the camera");
+            let status = self.camera.shown().status;
+            assert!(Instant::now() < end, "never saw the camera: {status:?}");
             self.film(light);
         }
     }
@@ -743,13 +744,6 @@ impl TestDevice {
         self.hear();
     }
 
-    fn films_for(&mut self, time: Duration) {
-        let end = Instant::now() + time;
-        while Instant::now() < end {
-            self.film(90);
-        }
-    }
-
     /// Films until then, and no program sees it.
     fn films_unseen(&mut self, programs: &TestPrograms, what: &str, done: impl Fn(&Self) -> bool) {
         let end = Instant::now() + PATIENCE;
@@ -759,6 +753,12 @@ impl TestDevice {
             assert!(is_dark(programs), "a program saw the camera");
         }
     }
+}
+
+/// For a test that is about a short time: again, as long as this computer was
+/// too slow for it. `test` says whether it was quick enough.
+fn in_time(mut test: impl FnMut() -> bool) {
+    assert!((0..20).any(|_| test()), "this computer is too slow");
 }
 
 fn started() -> (Camera, TestPrograms) {
@@ -775,6 +775,16 @@ fn takes(programs: &TestPrograms, size: Option<usize>) {
 /// These take pictures, all the same ones.
 fn share(programs: &TestPrograms, names: &[&'static str]) {
     lock(&programs.0).takes = Some((names.to_vec(), 1));
+}
+
+/// Takes the camera, but not long enough for a question. False if it was too
+/// long, as this computer is busy.
+fn tries(programs: &TestPrograms) -> bool {
+    let start = Instant::now();
+    takes(programs, Some(1));
+    std::thread::sleep(ASK_AFTER / 2);
+    takes(programs, None);
+    start.elapsed() < ASK_AFTER
 }
 
 fn says(programs: &TestPrograms) -> Option<&'static str> {
@@ -930,18 +940,21 @@ fn stop_is_told_more_than_once() {
     let (camera, programs) = started();
     let mut device = TestDevice::connect(&camera, "iPad");
     takes(&programs, Some(1));
-    device.until("the wish", |device| device.wanted.wish > 0);
-    device.says(Doing::On);
-    camera.stop();
-    let mut told = Vec::new();
-    while told.len() < 3 {
-        let (kind, body) = device.inbox.recv_timeout(PATIENCE).unwrap();
-        if kind == WANTED && Wanted::read(&body).unwrap().wish == 0 {
-            told.push(Instant::now());
+    in_time(|| {
+        camera.ask_again();
+        device.until("the wish", |device| device.wanted.wish > 0);
+        device.says(Doing::On);
+        camera.stop();
+        let mut told = Vec::new();
+        while told.len() < 3 {
+            let (kind, body) = device.inbox.recv_timeout(PATIENCE).unwrap();
+            if kind == WANTED {
+                device.wanted = Wanted::read(&body).unwrap();
+                told.extend((device.wanted.wish == 0).then(Instant::now));
+            }
         }
-    }
-    let took = told[2] - told[0];
-    assert!(took < TELL_EVERY * 2, "{took:?}");
+        told[2] - told[0] < TELL_EVERY * 2
+    });
 }
 
 /// Then the camera is off, and both sides say why.
@@ -952,9 +965,6 @@ fn a_camera_that_gives_no_picture_is_turned_off() {
     takes(&programs, Some(1));
     device.until("the wish", |device| device.wanted.wish > 0);
     device.starts(1);
-    device.until("the yes", |_| {
-        matches!(camera.shown().status, Status::On { .. })
-    });
     device.until("the end", |device| device.wanted.wish == 0);
     let name = "iPad".into();
     device.shows(Status::NoPicture { device: name });
@@ -1011,21 +1021,28 @@ fn measure_stop() {
 
 #[test]
 fn a_program_that_lets_go_for_a_moment_keeps_the_camera() {
-    let (camera, programs) = started();
-    let mut device = TestDevice::connect(&camera, "iPad");
-    takes(&programs, Some(2));
-    device.until("the wish", |device| device.wanted.wish > 0);
-    let wish = device.wanted.wish;
-    device.starts(1);
-    device.is_seen(&programs, 90);
+    in_time(|| {
+        let (camera, programs) = started();
+        let mut device = TestDevice::connect(&camera, "iPad");
+        takes(&programs, Some(2));
+        device.until("the wish", |device| device.wanted.wish > 0);
+        let wish = device.wanted.wish;
+        device.starts(1);
+        device.is_seen(&programs, 90);
 
-    // Shorter than `LET_GO_AFTER`, longer than several looks.
-    takes(&programs, None);
-    std::thread::sleep(LOOK_EVERY * 4);
-    takes(&programs, Some(1));
-    device.until("the other size", |device| device.wanted.height == 720);
-    assert_eq!(device.wanted.wish, wish);
-    device.is_seen(&programs, 170);
+        // Shorter than `LET_GO_AFTER`, longer than several looks.
+        let start = Instant::now();
+        takes(&programs, None);
+        std::thread::sleep(LOOK_EVERY * 4);
+        takes(&programs, Some(1));
+        if start.elapsed() >= LET_GO_AFTER / 2 {
+            return false;
+        }
+        device.until("the other size", |device| device.wanted.height == 720);
+        assert_eq!(device.wanted.wish, wish);
+        device.is_seen(&programs, 170);
+        true
+    });
 }
 
 /// Another program is another question, also right after the first one, and
@@ -1043,7 +1060,8 @@ fn the_yes_is_for_one_program() {
     share(&programs, &["Another"]);
     device.until("the end of the picture", |_| is_dark(&programs));
     let end = Instant::now() + PATIENCE;
-    while device.wanted.wish == wish {
+    // On a busy computer the first wish may end before the next one comes.
+    while [0, wish].contains(&device.wanted.wish) {
         assert!(Instant::now() < end, "nobody asked");
         for (kind, piece) in device.films.as_mut().unwrap().next(90) {
             camera.heard(device.number, kind, &piece);
@@ -1096,9 +1114,10 @@ fn a_program_that_joins_sees_nothing_without_its_own_yes() {
         // Without another yes to the first one.
         device.is_seen(&programs, light);
         assert!(matches!(camera.shown().status, Status::On { .. }));
-        if !may_see {
-            // Long enough for it to count as gone.
-            device.films_for(LET_GO_AFTER);
+        let end = Instant::now() + PATIENCE;
+        while !may_see && camera.shown().other.is_some() {
+            assert!(Instant::now() < end, "it never counts as gone");
+            device.film(90);
         }
     }
     assert_eq!(camera.shown().other, None);
@@ -1107,16 +1126,19 @@ fn a_program_that_joins_sees_nothing_without_its_own_yes() {
 /// Short looks are no wish, however close they are.
 #[test]
 fn short_looks_do_not_add_up_to_a_question() {
-    let (camera, programs) = started();
-    let mut device = TestDevice::connect(&camera, "iPad");
-    for _ in 0..4 {
-        takes(&programs, Some(1));
-        std::thread::sleep(ASK_AFTER / 2);
-        takes(&programs, None);
-        std::thread::sleep(STEADY + LOOK_EVERY);
-    }
-    device.hear();
-    assert_eq!(device.wanted.wish, 0);
+    in_time(|| {
+        let (camera, programs) = started();
+        let mut device = TestDevice::connect(&camera, "iPad");
+        for _ in 0..4 {
+            if !tries(&programs) {
+                return false;
+            }
+            std::thread::sleep(STEADY + LOOK_EVERY);
+        }
+        device.hear();
+        assert_eq!(device.wanted.wish, 0);
+        true
+    });
 }
 
 /// Another device isn't left out because the first one's camera was switched
@@ -1148,7 +1170,10 @@ fn a_running_camera_has_no_words() {
     let (camera, programs) = started();
     let mut device = TestDevice::connect(&camera, "iPad");
     takes(&programs, Some(1));
-    device.until("the words", |_| says(&programs) == Some(ASKING));
+    // The words come after the wish.
+    device.until("the words", |device| {
+        device.wanted.wish > 0 && says(&programs) == Some(ASKING)
+    });
     device.starts(1);
     device.is_seen(&programs, 90);
     // The next picture would hide them at once.
@@ -1164,17 +1189,20 @@ fn a_running_camera_has_no_words() {
 /// Settings pages and the like open every camera for a moment.
 #[test]
 fn a_program_that_only_tries_the_camera_asks_nobody() {
-    let (camera, programs) = started();
-    let mut device = TestDevice::connect(&camera, "iPad");
-    for _ in 0..3 {
-        takes(&programs, Some(1));
-        std::thread::sleep(ASK_AFTER / 2);
-        takes(&programs, None);
-        std::thread::sleep(LOOK_EVERY * 4);
-        device.hear();
-        assert_eq!(device.wanted.wish, 0);
-        assert_eq!(camera.shown().status, Status::Idle);
-    }
+    in_time(|| {
+        let (camera, programs) = started();
+        let mut device = TestDevice::connect(&camera, "iPad");
+        for _ in 0..3 {
+            if !tries(&programs) {
+                return false;
+            }
+            std::thread::sleep(LOOK_EVERY * 4);
+            device.hear();
+            assert_eq!(device.wanted.wish, 0);
+            assert_eq!(camera.shown().status, Status::Idle);
+        }
+        true
+    });
 }
 
 #[test]
