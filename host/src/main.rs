@@ -586,6 +586,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         window_error = Some(format!("Window error: {e}"));
     }
 
+    // A launch from now on waits until this host is gone, however long that
+    // takes. For an update it must not: the host started then would keep Setup
+    // from installing.
+    if gui_control.shared.handoff.holder() != Some(eternal_host::handoff::Handoff::Update) {
+        eternal_host::single_instance::note_closing();
+    }
+
     // The quit path ends the process. Without it, the first-paint watcher
     // took it and is ending the process.
     let quit = quit_once.lock().take();

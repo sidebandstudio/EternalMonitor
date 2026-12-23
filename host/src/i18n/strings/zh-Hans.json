@@ -1252,5 +1252,7 @@
   "Older iPad apps can't connect any more": "旧版 iPad App 已无法连接",
   "Update EternalMonitor on the iPad, then it connects. Settings can let older apps in for 30 more days.": "在 iPad 上更新 EternalMonitor 后即可连接。你也可以在“设置”中再允许旧版 App 连接 30 天。",
   "They came from a device on your Wi-Fi. None of them let it in.": "它们来自你 Wi-Fi 上的一台设备。没有一个配对码让它连接成功。",
-  "Show the code": "显示配对码"
+  "Show the code": "显示配对码",
+  "EternalMonitor is still closing": "EternalMonitor 仍在关闭",
+  "It opens again in a moment.": "稍后会重新打开。"
 }

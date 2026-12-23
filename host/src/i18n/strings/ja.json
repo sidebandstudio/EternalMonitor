@@ -1252,5 +1252,7 @@
   "Older iPad apps can't connect any more": "古いバージョンのiPadアプリは接続できなくなりました",
   "Update EternalMonitor on the iPad, then it connects. Settings can let older apps in for 30 more days.": "iPadのEternalMonitorをアップデートすると接続できます。設定で、古いアプリをあと30日間許可できます。",
   "They came from a device on your Wi-Fi. None of them let it in.": "同じWi-Fiのデバイスから入力されました。どのコードでも接続は許可されていません。",
-  "Show the code": "コードを表示"
+  "Show the code": "コードを表示",
+  "EternalMonitor is still closing": "EternalMonitorはまだ終了処理中です",
+  "It opens again in a moment.": "まもなく開き直します。"
 }

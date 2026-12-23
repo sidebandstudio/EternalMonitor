@@ -20,6 +20,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+#[path = "closing.rs"]
+pub(super) mod closing;
 #[path = "paint.rs"]
 mod paint;
 
@@ -708,23 +710,7 @@ mod tests {
             opened: Instant::now(),
         };
         let (width, height) = (panel.px(panel.width), panel.px(panel.height()));
-        let mut bits: *mut c_void = std::ptr::null_mut();
-        let pixels = unsafe {
-            let dc = CreateCompatibleDC(None);
-            let info = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: width,
-                    biHeight: -height,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            let bitmap =
-                CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, None, 0).expect("a bitmap");
-            let before = SelectObject(dc, bitmap);
+        let painted = painted((width, height), |dc| unsafe {
             paint::contents(&panel, dc);
             for button in Button::ALL {
                 let Some(r) = panel.bounds(button) else {
@@ -745,6 +731,29 @@ mod tests {
                 };
                 paint::button(&panel, button, &item);
             }
+        });
+        (panel, painted)
+    }
+
+    fn painted((width, height): (i32, i32), draw: impl FnOnce(HDC)) -> Painted {
+        let mut bits: *mut c_void = std::ptr::null_mut();
+        let pixels = unsafe {
+            let dc = CreateCompatibleDC(None);
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let bitmap =
+                CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, None, 0).expect("a bitmap");
+            let before = SelectObject(dc, bitmap);
+            draw(dc);
             let _ = GdiFlush();
             let pixels =
                 std::slice::from_raw_parts(bits.cast::<u8>(), (width * height * 4) as usize)
@@ -754,14 +763,39 @@ mod tests {
             let _ = DeleteDC(dc);
             pixels
         };
-        (
-            panel,
-            Painted {
-                width,
-                height,
-                pixels,
-            },
-        )
+        Painted {
+            width,
+            height,
+            pixels,
+        }
+    }
+
+    /// The closing sign has room for its text in every language: with more
+    /// room it says no more.
+    #[test]
+    fn the_closing_sign_is_never_cut() {
+        let fonts = paint::load_fonts();
+        for lang in i18n::Lang::ALL {
+            i18n::activate(lang);
+            for dpi in [96, 120, 144, 192, 288] {
+                let lines = closing::lines();
+                let (width, height) = closing::size(dpi, lines);
+                let bright = |width| {
+                    let size = (width, height);
+                    let sign = painted(size, |dc| unsafe {
+                        paint::sign((dpi, i18n::is_rtl()), dc, size, lines)
+                    });
+                    let bright = |pixel: &&[u8]| pixel[1] > 90;
+                    sign.pixels.chunks(4).filter(bright).count()
+                };
+                let (as_is, wider) = (bright(width), bright(width + 200));
+                assert!(as_is > 100, "{lang:?} at {dpi}: {as_is}");
+                assert_eq!(as_is, wider, "{lang:?} at {dpi}");
+            }
+        }
+        for font in fonts {
+            let _ = unsafe { RemoveFontMemResourceEx(font) };
+        }
     }
 
     impl Painted {

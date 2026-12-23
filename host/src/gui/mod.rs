@@ -68,6 +68,8 @@ mod theme;
 mod tour;
 #[cfg(any(windows, test))]
 mod tray;
+#[cfg(windows)]
+pub(crate) use tray::ClosingSign;
 mod update_banner;
 mod update_toast;
 mod widgets;
