@@ -837,7 +837,7 @@ fn run_encode_loop(
         let encoder = encoder_state
             .as_mut()
             .expect("Encoder state must be initialized");
-        encoder.size_buffer(ask.real);
+        encoder.size_buffer(ask);
         // What the pictures that come share, however the session counts it.
         let current_bitrate = if encoder.opened_fps == target_fps {
             scaled(encoder.opened_bitrate, planned_fps, target_fps)
@@ -1244,10 +1244,10 @@ fn nvenc_reconfigured(lines: &[String]) -> bool {
 impl EncoderState {
     /// libx264's buffer: half a second of what goes out. FFmpeg takes a new
     /// size with the next picture. The context belongs to this encode thread.
-    fn size_buffer(&mut self, real_bps: u32) {
+    fn size_buffer(&mut self, ask: Ask) {
         if self.opened_encoder == "libx264" {
             unsafe {
-                (*self.encoder.as_mut_ptr()).rc_buffer_size = (real_bps.max(500_000) / 2) as i32
+                (*self.encoder.as_mut_ptr()).rc_buffer_size = (ask.real.max(500_000) / 2) as i32
             };
         }
     }
@@ -1273,7 +1273,7 @@ impl EncoderState {
                 .set_max_bit_rate(bitrate_bps.max(500_000) as usize);
             // A half-second VBV is enabled at open, as required for x264's live
             // bitrate reconfiguration.
-            self.size_buffer(ask.real);
+            self.size_buffer(ask);
             info!(
                 from = self.opened_bitrate,
                 to = bitrate_bps,
@@ -7457,7 +7457,10 @@ mod tests {
             "higher bitrate was not applied: {sizes:?}"
         );
         // The buffer is half a second of what goes out, also from the open on.
-        state.size_buffer(4_000_000);
+        state.size_buffer(Ask {
+            real: 4_000_000,
+            ..plain(8_000_000, 120)
+        });
         let buffer = unsafe { (*state.encoder.as_ptr()).rc_buffer_size };
         assert_eq!(buffer, 2_000_000);
         // FPS and codec changes must still use the existing reopen path.
