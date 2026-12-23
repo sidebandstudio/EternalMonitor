@@ -12,6 +12,7 @@ final class DeviceSettingsTests: XCTestCase {
         let saved = store.connections
         let keys = ["recentConnections", "lastHost", "lastPort", "allowUSB", "autoReconnect", "returnToLastPC", "controlPC",
                     "keepScreenAwake", "tablet.tool", "tablet.scale", "targetFPS", "showHUD", "commandAsControl", "drawingMode",
+                    DeviceSettings.fingersAreTouchKey,
                     DeviceName.key, ConnectionManager.settingsOnPCKey, DeviceSettings.untoldKey]
         let before = keys.map { ($0, UserDefaults.standard.object(forKey: $0)) }
         for key in keys { UserDefaults.standard.removeObject(forKey: key) }
@@ -64,6 +65,23 @@ final class DeviceSettingsTests: XCTestCase {
         XCTAssertEqual(settings.handled, 7)
         XCTAssertEqual(take(&settings, Self.wish(8, .touch, 1), fixed: [.touch]), [])
         XCTAssertEqual(take(&settings, Self.wish(9, .frameRate, 120), Self.wish(10, .drawingArea, 40)), [.frameRate, .drawingArea])
+    }
+
+    /// A mouse until the PC says otherwise.
+    func testFingersWorkAsTheMouseUntilThePCSaysOtherwise() {
+        XCTAssertEqual(DeviceSettings.current()[.fingers], Data([1]))
+        XCTAssertFalse(AppSettings().fingersAreTouch)
+        var settings = DeviceSettings(DeviceSettings.current())
+        XCTAssertEqual(take(&settings, Self.wish(1, .fingers, 3), Self.wish(2, .fingers, 0)), [])
+        XCTAssertEqual(take(&settings, Self.wish(3, .fingers, 2)), [.fingers])
+        let open = AppSettings()
+        DeviceSettings.set(.fingers, Data([2]))
+        open.reload()
+        XCTAssertTrue(open.fingersAreTouch)
+        XCTAssertEqual(DeviceSettings.current()[.fingers], Data([2]))
+        DeviceSettings.set(.fingers, Data([1]))
+        open.reload()
+        XCTAssertFalse(open.fingersAreTouch)
     }
 
     /// By the rule for every name (`ComputerTests`).

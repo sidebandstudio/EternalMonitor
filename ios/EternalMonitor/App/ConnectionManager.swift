@@ -942,6 +942,20 @@ final class ConnectionManager: ObservableObject {
             timeUs: ControlChannel.clientNowUs(), reliable: mediaLink?.isUSB == true))
     }
 
+    /// The PC takes fingers as a touchscreen's, where its screen is shown.
+    var sessionHasTouchscreen: Bool {
+        sessionWantsInput && !sessionTabletMode && !sessionDrawingMode && (hostInfo?.more ?? 0) & HelloAck.moreTouch != 0
+    }
+
+    /// Over Wi-Fi a finger that comes down or lifts is said twice.
+    func sendFingers(_ fingers: Fingers, again: Bool) {
+        guard sessionWantsInput else { return }
+        #if DEBUG
+        UITestProbe.shared.sentInput()
+        #endif
+        controlChannelBox.value?.sendFingers(fingers, copies: again && mediaLink?.isUSB != true ? 2 : 1)
+    }
+
     // MARK: - This device's settings, on the PC
 
     /// The app's settings, which a change from the PC goes through.
@@ -2284,6 +2298,7 @@ final class ConnectionManager: ObservableObject {
                     // This device was forgotten on the PC.
                     if !self.sessionHasDeck { self.deck.stop() }
                 }
+                if heartbeat.hostCaps != nil, self.hostInfo?.more != heartbeat.more { self.hostInfo?.more = heartbeat.more }
                 if self.sessionTabletMode {
                     // Wi-Fi can deliver an older mapping after a newer one.
                     self.hostStreamConfig = TabletLayout.newer(heartbeat.streamConfig, than: self.hostStreamConfig)
@@ -4279,6 +4294,10 @@ final class AppSettings: ObservableObject {
     @Published var commandAsControl: Bool {
         didSet { UserDefaults.standard.set(commandAsControl, forKey: "commandAsControl") }
     }
+    /// Fingers are a Windows touchscreen's. Changed on the PC.
+    @Published var fingersAreTouch: Bool {
+        didSet { UserDefaults.standard.set(fingersAreTouch, forKey: DeviceSettings.fingersAreTouchKey) }
+    }
     @Published var autoReconnect: Bool {
         didSet { UserDefaults.standard.set(autoReconnect, forKey: "autoReconnect") }
     }
@@ -4322,6 +4341,7 @@ final class AppSettings: ObservableObject {
         take(\.targetFPS)
         take(\.showHUD)
         take(\.commandAsControl)
+        take(\.fingersAreTouch)
         take(\.drawingMode)
     }
 
@@ -4336,6 +4356,7 @@ final class AppSettings: ObservableObject {
         self.controlPC = defaults.flag(forKey: "controlPC")
         self.drawingMode = defaults.bool(forKey: "drawingMode")
         self.commandAsControl = defaults.flag(forKey: "commandAsControl")
+        self.fingersAreTouch = defaults.bool(forKey: DeviceSettings.fingersAreTouchKey)
         self.autoReconnect = defaults.flag(forKey: "autoReconnect")
         self.targetFPS = defaults.frameRatePreference()
         self.pictureFit = PictureFit(rawValue: defaults.string(forKey: "pictureFit") ?? "") ?? .fit

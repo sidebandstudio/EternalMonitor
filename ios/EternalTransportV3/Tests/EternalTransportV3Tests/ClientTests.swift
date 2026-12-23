@@ -162,6 +162,7 @@ final class ClientTests: XCTestCase {
         _ = handle(msg2, at: t0)
         XCTAssertTrue(client.isConfirming)
         XCTAssertNil(client.seal(now: t0, innerType: V2.inputEventType, body: [UInt8](repeating: 0, count: 30)))
+        XCTAssertNil(client.seal(now: t0, innerType: V2.fingersType, body: [UInt8](repeating: 0, count: 14)))
         XCTAssertNotNil(client.seal(now: t0, innerType: V2.receiverReportType, body: [UInt8](repeating: 0, count: 36)))
         XCTAssertNotNil(client.seal(now: t0, innerType: V2.pingType, body: [UInt8](repeating: 0, count: 8)))
     }

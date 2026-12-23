@@ -36,6 +36,7 @@ enum Wire {
         case deviceAsk = 0x22
         case deviceState = 0x23
         case inputEvent = 0x20
+        case fingers = 0x27
         case call = 0x21
         case offer = 0x26
         case talk = 0x24
@@ -393,6 +394,11 @@ struct HelloAck: Equatable {
     /// "display_changing". Empty otherwise.
     var reason = ""
     static let maxReasonLength = 32
+    /// What the PC can do beside its `hostCaps`, which have no room left.
+    /// Appended after `reason`; 0 from a PC that says nothing.
+    var more: UInt32 = 0
+    /// The PC takes `Fingers`, as a touchscreen's.
+    static let moreTouch: UInt32 = 1 << 0
 }
 
 struct Heartbeat: Equatable {
@@ -431,6 +437,8 @@ struct Heartbeat: Equatable {
     /// to an iPad that sets `Hello2.featureLiveHostCaps`. Appended after
     /// `framesSent`, and written only with it.
     var hostCaps: UInt16?
+    /// As `HelloAck.more`. Appended after `hostCaps`, and written only with it.
+    var more: UInt32 = 0
 }
 
 enum ByeReason: UInt8 {
@@ -712,6 +720,36 @@ struct WireInputEvent: Equatable {
     var tiltY: Int16 = 0
 }
 
+enum FingerPhase: UInt8 {
+    case down = 0
+    /// It lifted, as a tap ends.
+    case lifted = 1
+    /// It doesn't count any more: the system took it, or the app did.
+    case cancelled = 2
+}
+
+/// One finger on the picture.
+struct Finger: Equatable {
+    /// Which touch it is: another one each time a finger comes down. Wraps.
+    var contact: UInt8
+    var phase: FingerPhase
+    var xNorm: UInt16
+    var yNorm: UInt16
+    /// Half of what the finger covers, where the picture's width is 65535.
+    var radius: UInt16
+}
+
+/// iPad → PC: how all fingers are, to a PC with `HelloAck.moreTouch`. A
+/// finger it doesn't name is cancelled, so nothing has to arrive twice.
+struct Fingers: Equatable {
+    static let version: UInt8 = 1
+    static let maxCount = 20
+    /// Goes up with each message, but not for its second copy.
+    var number: UInt32
+    var clientTimeUs: UInt64
+    var fingers: [Finger]
+}
+
 /// Host → client, session_id 0: what a PC with sealed connections answers a
 /// HELLO2 whose `protoMax` is 3, over the cable or for an iPad it is paired
 /// with. The iPad connects with the key it has for that PC, or pairs with
@@ -741,6 +779,7 @@ enum ControlMessage: Equatable {
     case pong(WirePong)
     case streamConfig(StreamConfig)
     case inputEvent(WireInputEvent)
+    case fingers(Fingers)
     case pointerShape(PointerShapeChunk)
     case pointerState(PointerState)
     case identify(WireIdentify)
@@ -767,6 +806,7 @@ enum ControlMessage: Equatable {
         case .pong: return .pong
         case .streamConfig: return .streamConfig
         case .inputEvent: return .inputEvent
+        case .fingers: return .fingers
         case .pointerShape: return .pointerShape
         case .pointerState: return .pointerState
         case .identify: return .identify
@@ -828,13 +868,16 @@ extension Wire {
             body.append(name)
             precondition(a.authToken.count == 16)
             let reason = Data(a.reason.utf8).prefixOnCharBoundary(a.reason, max: HelloAck.maxReasonLength)
-            if a.hostCaps != 0 || a.authToken.contains(where: { $0 != 0 }) || !reason.isEmpty {
+            if a.hostCaps != 0 || a.authToken.contains(where: { $0 != 0 }) || !reason.isEmpty || a.more != 0 {
                 body.append(a.authToken)
                 body.appendLE(a.hostCaps)
             }
             if !reason.isEmpty {
                 body.append(UInt8(reason.count))
                 body.append(reason)
+            } else if a.more != 0 {
+                body.append(0)
+                body.appendLE(a.more)
             }
         case .heartbeat(let hb):
             body.appendLE(hb.hostTimeUs)
@@ -842,7 +885,10 @@ extension Wire {
             if hb.notice != Heartbeat.noticeNone || hb.framesSent != nil { body.append(hb.notice) }
             if let frames = hb.framesSent {
                 body.appendLE(frames)
-                if let caps = hb.hostCaps { body.appendLE(caps) }
+                if let caps = hb.hostCaps {
+                    body.appendLE(caps)
+                    if hb.more != 0 { body.appendLE(hb.more) }
+                }
             }
         case .bye(let reason):
             body.append(reason.rawValue)
@@ -956,6 +1002,17 @@ extension Wire {
             body.append(computer.kind)
             body.append(UInt8(name.count))
             body.append(name)
+        case .fingers(let f):
+            precondition(f.fingers.count <= Fingers.maxCount)
+            body.append(contentsOf: [Fingers.version, UInt8(f.fingers.count)])
+            body.appendLE(f.number)
+            body.appendLE(f.clientTimeUs)
+            for finger in f.fingers {
+                body.append(contentsOf: [finger.contact, finger.phase.rawValue])
+                body.appendLE(finger.xNorm)
+                body.appendLE(finger.yNorm)
+                body.appendLE(finger.radius)
+            }
         case .inputEvent(let e):
             body.append(e.inputVer)
             body.append(e.kind)
@@ -1044,7 +1101,8 @@ extension Wire {
             message = .heartbeat(Heartbeat(hostTimeUs: hostTimeUs, streamConfig: cfg,
                                            notice: r.readU8() ?? Heartbeat.noticeNone,
                                            framesSent: r.remaining >= 4 ? r.readU32() : nil,
-                                           hostCaps: r.remaining >= 2 ? r.readU16() : nil))
+                                           hostCaps: r.remaining >= 2 ? r.readU16() : nil,
+                                           more: r.remaining >= 4 ? r.readU32() ?? 0 : 0))
         case .bye:
             guard let raw = r.readU8(), let reason = ByeReason(rawValue: raw) else { return nil }
             message = .bye(reason)
@@ -1078,6 +1136,16 @@ extension Wire {
         case .streamConfig:
             guard let cfg = StreamConfig.decode(&r) else { return nil }
             message = .streamConfig(cfg)
+        case .fingers:
+            guard r.readU8() == Fingers.version, let count = r.readU8(), Int(count) <= Fingers.maxCount,
+                  let number = r.readU32(), let timeUs = r.readU64() else { return nil }
+            var fingers: [Finger] = []
+            for _ in 0..<count {
+                guard let contact = r.readU8(), let phase = r.readU8().flatMap(FingerPhase.init), let x = r.readU16(),
+                      let y = r.readU16(), let radius = r.readU16(), !fingers.contains(where: { $0.contact == contact }) else { return nil }
+                fingers.append(Finger(contact: contact, phase: phase, xNorm: x, yNorm: y, radius: radius))
+            }
+            message = .fingers(Fingers(number: number, clientTimeUs: timeUs, fingers: fingers))
         case .inputEvent:
             message = parseInputEvent(&r)
         case .pointerShape:
@@ -1214,6 +1282,7 @@ extension Wire {
             guard let length = r.readU8(), Int(length) <= HelloAck.maxReasonLength, let bytes = r.take(Int(length)),
                   let reason = String(bytes: bytes, encoding: .utf8) else { return nil }
             ack.reason = reason
+            if r.remaining >= 4 { ack.more = r.readU32() ?? 0 }
         }
         return .helloAck(ack)
     }
