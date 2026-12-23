@@ -8,6 +8,7 @@ struct DeckScreen: View {
     @EnvironmentObject private var controls: StreamControlsModel
     @ObservedObject var model: DeckModel
     @ObservedObject private var language = LanguageStore.shared
+    @ObservedObject private var computers = ComputerNames.shared
 
     @State private var editing = false
     @State private var shown: UInt32?
@@ -16,7 +17,12 @@ struct DeckScreen: View {
     @State private var touched = Date()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static let secondsToDim = 60.0
+    static var secondsToDim: Double {
+        #if DEBUG
+        if let seconds = UIPreview.secondsToDim { return seconds }
+        #endif
+        return 60
+    }
     /// A page isn't wider, so that a thumb reaches all of it.
     private static let widest: CGFloat = 640
 
@@ -56,9 +62,11 @@ struct DeckScreen: View {
                     .transition(.opacity)
             }
         }
-        .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
-            if !dimmed, touched.timeIntervalSinceNow < -1 { touched = Date() }
-        })
+        // Not a gesture over everything: on iOS 17 that took every press.
+        .onChange(of: model.used) { touch() }
+        .onChange(of: shown) { touch() }
+        .onChange(of: editing) { touch() }
+        .onChange(of: controls.hasSheet) { touch() }
         .animation(reduceMotion ? nil : .easeInOut(duration: dimmed ? 1.2 : 0.15), value: dimmed)
         .task(id: touched) {
             try? await Task.sleep(for: .seconds(Self.secondsToDim))
@@ -82,11 +90,14 @@ struct DeckScreen: View {
             : L("No connection. Trying again by itself.")
     }
 
+    /// The same while the connection comes back.
+    private var computer: Computer? { connection.sessionComputer ?? connection.attemptComputer }
+
     private var header: some View {
         HStack(spacing: 10) {
             StatusDot(color: trouble == nil ? Theme.accent : Theme.warning, size: 8)
-            Image(systemName: "display").foregroundStyle(Theme.textMuted).accessibilityHidden(true)
-            Text(model.deck.computer.isEmpty ? connection.hostInfo?.hostName ?? L("Your PC") : model.deck.computer)
+            Image(systemName: computer?.kind?.symbol ?? "display").foregroundStyle(Theme.textMuted).accessibilityHidden(true)
+            Text(computer?.name ?? (model.deck.computer.isEmpty ? L("Your PC") : model.deck.computer))
                 .font(.app(17, .semibold, relativeTo: .headline))
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
@@ -113,7 +124,8 @@ struct DeckScreen: View {
                 Button { connection.beOnlyDeck(false) } label: { Label(L("Show the screen here"), systemImage: "display") }
                 Button { controls.settings = true } label: { Label(L("Settings"), systemImage: "gearshape") }
                 Button(role: .destructive) { connection.cancel() } label: { Label(L("Disconnect"), systemImage: "xmark") }
-            } label: { symbol("ellipsis") }
+            // The picture would lie over the menu for VoiceOver on iOS 17 and 18.
+            } label: { symbol("ellipsis").accessibilityHidden(true) }
                 .accessibilityLabel(L("More"))
                 .accessibilityIdentifier("deck.more")
         }

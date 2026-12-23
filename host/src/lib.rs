@@ -1,6 +1,7 @@
 //! EternalMonitor host library. The binary (`main.rs`) is a thin bootstrap
 //! over these modules; end-to-end tests drive the same pipeline headlessly.
 
+pub mod agents;
 pub mod arrangement;
 pub mod audio;
 pub mod autostart;
@@ -10,6 +11,7 @@ pub mod bonjour;
 pub mod browser;
 pub mod capture;
 pub mod clock;
+pub mod computer_name;
 pub mod console;
 pub mod control;
 pub mod deck;

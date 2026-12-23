@@ -134,7 +134,7 @@ final class ChangingTheScreenTests: XCTestCase {
         defer { manager.cancel() }
         XCTAssertTrue(manager.sessionHasDeck)
         XCTAssertTrue(manager.deck.isConnected)
-        host.sendHeartbeat(hostCaps: without)
+        host.sendHeartbeat(framesSent: 0, hostCaps: without)
         try await until("no buttons") { !manager.sessionHasDeck }
         XCTAssertFalse(manager.deck.isConnected)
         XCTAssertTrue(manager.sessionTabletMode)

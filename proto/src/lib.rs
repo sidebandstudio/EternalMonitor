@@ -5,9 +5,11 @@
 //! - [`v2`] — the wire protocol (media fragments + control plane)
 //! - [`h264`] — H.264 bitstream normalization/inspection used by the encoder
 //! - [`hevc`] — H.265 NAL classification for the HEVC streaming path
+//! - [`name`] — the rule for names people give their computers and devices
 //! - [`reassembly`] — fragment reassembly mirroring the iPad's semantics
 
 pub mod h264;
 pub mod hevc;
+pub mod name;
 pub mod reassembly;
 pub mod v2;

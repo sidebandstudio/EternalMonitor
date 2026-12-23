@@ -28,6 +28,8 @@ final class DeckModel: ObservableObject {
     @Published private(set) var isFinding = false
     /// What was put on a page from the computer's list since it was opened.
     @Published private(set) var added: Set<String> = []
+    /// Counts what someone did here: every press and every change.
+    @Published private(set) var used = 0
 
     private var send: ((Data) -> Void)?
     /// Whose buttons these are.
@@ -141,6 +143,7 @@ final class DeckModel: ObservableObject {
     var takesPresses: Bool { isConnected && deck.notReady == nil }
 
     func press(_ button: UInt32, _ part: Deck.Part = .middle) {
+        used += 1
         guard takesPresses else { return fail(button, L("Not sent")) }
         number &+= 1
         let n = number
@@ -186,6 +189,7 @@ final class DeckModel: ObservableObject {
     // MARK: - Changes
 
     func change(_ change: DeckSaid.Change) {
+        used += 1
         guard isConnected else { return }
         number &+= 1
         if case .add(.offer(let id), _, _) = change { changes[number] = .some(id) } else { changes[number] = .some(nil) }
@@ -252,7 +256,7 @@ final class DeckModel: ObservableObject {
     }
 
     #if DEBUG
-    func previewPages(notReady: String?, connected: Bool, mac: Bool) {
+    func previewPages(notReady: String?, connected: Bool, mac: Bool, answers: Bool) {
         isMac = mac
         func button(_ id: UInt32, _ form: Deck.Form, _ name: String, _ symbol: String, _ picture: String? = nil) -> Deck.Button {
             .init(id: id, form: form, name: name, symbol: symbol, picture: picture)
@@ -287,7 +291,7 @@ final class DeckModel: ObservableObject {
         isConnected = connected
         // It does whatever it is told.
         send = { [weak self] _ in
-            guard let self else { return }
+            guard let self, answers else { return }
             self.done(self.number, nil)
         }
         presses[4] = connected ? .failed(L("No answer")) : nil

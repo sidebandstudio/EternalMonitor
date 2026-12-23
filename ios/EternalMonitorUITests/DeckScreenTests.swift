@@ -3,11 +3,15 @@ import XCTest
 /// The buttons of a made-up PC, on a screen of their own and in the panel
 /// (`EM_UI_PREVIEW=deck|deck-panel`).
 final class DeckScreenTests: UITestCase {
-    private func launch(_ preview: String) -> XCUIApplication {
+    private func launch(_ preview: String, _ trouble: String? = nil, dimsAfter seconds: Int? = nil,
+                        named name: String? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO", "-controlsFound", "YES"]
         app.launchEnvironment = ["EM_UI_PREVIEW": preview, "EM_UI_PANEL": "deck"]
+        app.launchEnvironment["EM_UI_DECK"] = trouble
+        app.launchEnvironment["EM_UI_DIM"] = seconds.map(String.init)
+        app.launchEnvironment["EM_UI_GIVEN_NAME"] = name
         launchCleanly(app)
         return app
     }
@@ -67,6 +71,46 @@ final class DeckScreenTests: UITestCase {
         XCTAssertEqual(command.value as? String, "1")
         XCTAssertEqual(app.switches["deck.keys.ctrl"].value as? String, "0")
         capture("mac-keys")
+    }
+
+    /// The computer goes by the name its owner gave it, also while it's away.
+    func testItSaysWhichComputerItIs() {
+        for trouble in [nil, "lost"] {
+            let app = launch("deck", trouble, named: "Main PC")
+            XCTAssertTrue(app.staticTexts["Main PC"].waitForExistence(timeout: 15), trouble ?? "connected")
+        }
+    }
+
+    /// On its own screen and in the panel. This PC never answers, so what
+    /// was pressed says so.
+    func testAPressIsSent() {
+        for preview in ["deck", "deck-panel"] {
+            let app = launch(preview, "silent")
+            let notes = app.buttons["deck.5"]
+            XCTAssertTrue(notes.waitForExistence(timeout: 15), preview)
+            notes.tap()
+            XCTAssertTrue(wasPressed(notes, within: 6), preview)
+        }
+    }
+
+    private func wasPressed(_ button: XCUIElement, within seconds: Double) -> Bool {
+        let answer = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "No answer"), object: button)
+        return XCTWaiter().wait(for: [answer], timeout: seconds) == .completed
+    }
+
+    /// In the dark nobody sees what they press. The first touch only wakes
+    /// it, and a press keeps it awake.
+    func testTheFirstTouchInTheDarkOnlyWakesIt() {
+        let app = launch("deck", "silent", dimsAfter: 9)
+        let notes = app.buttons["deck.5"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 15))
+        let place = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: notes.frame.midX, dy: notes.frame.midY))
+        sleep(12)
+        capture("deck-dark")
+        place.tap()
+        XCTAssertFalse(wasPressed(notes, within: 3.5))
+        place.tap()
+        XCTAssertTrue(wasPressed(notes, within: 6))
     }
 
     func testThePanelHasBothTabs() {

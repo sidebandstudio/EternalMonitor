@@ -171,6 +171,9 @@ fn the_source_and_the_english_file_agree() {
         "Needs attention",
         "App versions",
         "Windows Firewall",
+        // The first name of a PC, which iPads show.
+        "{name}'s PC",
+        "{name}'s laptop",
         // The kinds of feedback.
         "Problem",
         "Idea",

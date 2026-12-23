@@ -42,6 +42,9 @@ final class ControlChannel {
     var onScreenState: ((ScreenState, UInt32) -> Void)?
     /// A message about the buttons, from a PC with `HelloAck.hostCapDeck`.
     var onDeck: ((Data) -> Void)?
+    /// What the computer is called, when the session starts and with every
+    /// heartbeat.
+    var onComputer: ((WireComputer) -> Void)?
     var onDiagnostic: ((String) -> Void)?
     /// Snapshot provider for periodic receiver reports.
     var reportProvider: (() -> ReceiverReport)?
@@ -274,6 +277,9 @@ final class ControlChannel {
             let messages = talk.hear(heard, at: Self.uptime)
             sendTalk()
             for message in messages { onDeck?(message) }
+        case .computer(let computer):
+            guard header.sessionId == sessionId, sessionId != 0 else { return }
+            onComputer?(computer)
         default:
             break
         }

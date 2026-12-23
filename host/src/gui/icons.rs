@@ -34,6 +34,7 @@ pub enum Icon {
     Undo,
     Forward,
     Fit,
+    Pencil,
     Plus,
     Grid,
     Microphone,
@@ -284,6 +285,19 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             sweep.push(p(10.2, 13.7));
             line(sweep);
             line(vec![p(8.5, 11.9), p(10.4, 13.7), p(8.5, 15.5)]);
+        }
+        Icon::Pencil => {
+            painter.add(Shape::closed_line(
+                vec![
+                    p(2.4, 13.6),
+                    p(3.2, 10.2),
+                    p(10.7, 2.7),
+                    p(13.3, 5.3),
+                    p(5.8, 12.8),
+                ],
+                stroke,
+            ));
+            line(vec![p(8.9, 4.5), p(11.5, 7.1)]);
         }
         Icon::Fit => {
             for (x, dx) in [(2.7, 3.3), (13.3, -3.3)] {
