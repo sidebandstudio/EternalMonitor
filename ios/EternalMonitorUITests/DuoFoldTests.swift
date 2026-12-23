@@ -83,6 +83,10 @@ final class DuoFoldTests: UITestCase {
         XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 10), "Pairing on the outer screen did not connect")
         XCTAssertFalse(digits.exists)
         capture("paired-stream", on: .outer, app: app)
+        // An iPhone is asked once what it is to be.
+        let screen = app.buttons["role.screen"]
+        if screen.waitForExistence(timeout: 5) { screen.tap() }
+        XCTAssertTrue(screen.waitForNonExistence(timeout: 5))
 
         // Leave no pairing behind for PairingFlowTests.
         app.tapControl("display.settings", until: app.buttons["settings.done"])
