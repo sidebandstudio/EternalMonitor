@@ -78,7 +78,9 @@ enum UIPreview {
             manager.previewTablet(display: mode == "tablet" ? StreamConfig(width: 2560, height: 1440) : .init())
         case "second": manager.previewScreen(.secondScreen)
         case "mirror": manager.previewScreen(.mirror)
-        case "deck", "deck-panel", "role": manager.previewDeck(only: mode == "deck")
+        case "deck", "deck-panel", "role":
+            UserDefaults.standard.set(mode == "role" ? nil : mode == "deck", forKey: ConnectionManager.onlyDeckKey)
+            manager.previewDeck(only: mode == "deck")
         case "draw": manager.previewScreen(.tablet)
         case "display", "quality":
             manager.fps = 60

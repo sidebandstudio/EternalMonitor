@@ -778,7 +778,7 @@ final class ConnectionManager: ObservableObject {
         let trouble = ProcessInfo.processInfo.environment["EM_UI_DECK"]
         if trouble == "asleep" || trouble == "lost" {
             state = .disconnected
-            watchingForPC = true
+            reconnectAttempt = 1
             problem = trouble == "asleep" ? .pcAsleep : .reconnecting(attempt: 1, of: 6)
         }
         deck.previewPages(notReady: trouble == "locked" ? "Locked. Unlock it to use the buttons." : nil,
