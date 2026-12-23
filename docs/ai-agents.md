@@ -33,32 +33,16 @@ only in a shell's settings on a Mac isn't known to EternalMonitor: apps opened f
 Dock don't hear of it.
 
 Everything else in the file stays letter for letter, comments too, and so does what
-someone has added to the entry itself, for example that it is off. An agent that saves
-its settings at the same moment loses nothing: EternalMonitor begins again with what is
-in the file then. If the agent doesn't let go of the file, it stays as the agent left it
-and the page says so. A file that is read-only, that can't be read, or that is a link to
-a place that can't be reached now isn't changed either. If EternalMonitor's program has
-moved, the entry gets its new place at the next start. If Claude has two settings files,
-both get the entry or neither does.
+someone has added to the entry itself, for example that it is off. If an agent saves
+its settings meanwhile, EternalMonitor begins again with what is in the file then. If the
+agent doesn't let go of the file, it stays as the agent left it and the page says so.
+A file that is read-only, that can't be read, or that is a link to a place that can't be
+reached now isn't changed either. If EternalMonitor's program has moved, the entry gets
+its new place at the next start. If Claude has two settings files, both get the entry or
+neither does.
 
 When the page opens and the entry of a connected agent is gone from its settings, the
 page says so and offers **Connect now** again.
-
-### The copy of the old settings
-
-Before the entry comes in, the file as it was is kept beside it, with
-`.before-eternalmonitor` at the end of its name. Without that copy nothing is changed.
-It is never written over. If the file is different the next time an entry comes in, that
-state is kept as `.before-eternalmonitor-2`, which a later one can replace.
-
-If the file or its folder is a link, the copy lies beside the link and never where the
-link leads, because many people keep these files in a synced or public folder. The copy
-of a linked `~/.cursor`, for example, is `~/.cursor-mcp.json.before-eternalmonitor`.
-The copies can hold keys, as the settings do. On a Mac only this user can read them, on
-Windows whoever can read the settings.
-
-After **Disconnect** a copy that is the same as the settings file goes away. One that
-differs stays, also when EternalMonitor is uninstalled. Delete it when you don't need it.
 
 **Disconnect** takes the entry out, and the key in it stops working at once. The
 app's own record (`agents.json` in its data folder) holds a fingerprint of the key,
@@ -76,6 +60,22 @@ After an update of EternalMonitor, an agent that was open can lose its connectio
 because the update ends the program it started, also when the update isn't installed
 in the end. Close the agent completely and open it again. The page says "Almost
 done" until it has called.
+
+### The copy of the old settings
+
+Before the entry comes in, the file as it was is kept beside it, with
+`.before-eternalmonitor` at the end of its name. Without that copy nothing is changed.
+The first copy is never written over. If the file is different the next time an entry comes
+in, that state is kept as `.before-eternalmonitor-2`, which a later one can replace.
+
+If the file or its folder is a link, the copy lies beside the link and never where the
+link leads, because many people keep these files in a synced or public folder. The copy
+of a linked `~/.cursor`, for example, is `~/.cursor-mcp.json.before-eternalmonitor`.
+The copies can hold keys, as the settings do. On a Mac only this user can read them, on
+Windows whoever can read the settings.
+
+After **Disconnect** a copy that is the same as the settings file goes away. One that
+differs stays, also when EternalMonitor is uninstalled. Delete it when you don't need it.
 
 ## What an agent can do
 

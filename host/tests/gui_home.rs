@@ -2184,6 +2184,17 @@ fn review_agents() {
         };
         let buttons = page["buttons"].as_array().unwrap();
         let button = |at: usize| buttons[at]["id"].clone();
+        let done = |home: &mut Harness<'_, AnalyzerApp>, tool: &str, wanted| {
+            let mut asked = Asked::new(&shared, tool, wanted);
+            for _ in 0..400 {
+                home.run_steps(1);
+                std::thread::sleep(Duration::from_millis(5));
+                if let Some(answer) = asked.answer() {
+                    answer.unwrap();
+                    break;
+                }
+            }
+        };
         for (tool, wanted) in [
             (
                 "move_button",
@@ -2195,15 +2206,7 @@ fn review_agents() {
             ),
             ("remove_button", json!({"buttons": [button(2)]})),
         ] {
-            let mut asked = Asked::new(&shared, tool, wanted);
-            for _ in 0..400 {
-                home.run_steps(1);
-                std::thread::sleep(Duration::from_millis(5));
-                if let Some(answer) = asked.answer() {
-                    answer.unwrap();
-                    break;
-                }
-            }
+            done(&mut home, tool, wanted);
         }
         home.get_by_label(tr("What they changed")).scroll_to_me();
         picture(&mut home, "4-changed");
@@ -2220,6 +2223,26 @@ fn review_agents() {
         }
         home.get_by_label(tr("What they changed")).scroll_to_me();
         picture(&mut home, "5-not-showing");
+        // More changes than fit, and one agent without its entry.
+        for name in ["Music", "Radio", "Songs", "Quiet", "Loud"] {
+            let wanted = json!({"button": button(3), "name": name});
+            done(&mut home, "change_button", wanted);
+        }
+        shared.agents.connected(Agent::Cursor, "another key");
+        home.get_by_role_and_label(Role::Button, tr("Back")).click();
+        home.run_steps(6);
+        home.get_by_role_and_label(Role::Button, tr("Open")).click();
+        for _ in 0..40 {
+            home.run_steps(1);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        home.get_by_label("Cursor").scroll_to_me();
+        picture(&mut home, "6-entry-gone");
+        home.get_by_role_and_label(Role::Button, tr("Show more"))
+            .click();
+        home.run_steps(20);
+        home.get_by_label(tr("Older changes")).scroll_to_me();
+        picture(&mut home, "7-older");
         shared.agents.set_on(false);
         pc.afresh();
     }
