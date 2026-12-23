@@ -904,6 +904,9 @@ impl Session {
         if silent_taken_over {
             (actions.ended, actions.goodbye) = self.expire(now);
         } else {
+            if self.active.is_some() {
+                info!(peer = %source, "Client reconnected — superseding session in place");
+            }
             actions.ended = self.end(EndReason::Superseded, now);
         }
         self.asking

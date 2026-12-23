@@ -217,7 +217,8 @@ pub enum CloseReason {
     Expired,
     /// A direction reached its record counter limit.
     Exhausted,
-    /// The iPad sent a sealed BYE.
+    /// The iPad sent a sealed BYE. One that says the iPad connects again
+    /// ([`ByeReason::Superseded`]) is delivered instead.
     PeerBye,
     /// The host is shutting down.
     Shutdown,
@@ -1405,6 +1406,17 @@ impl<A: PeerAddr> HostSessions<A> {
                 {
                     Self::send_ack(now, live, &dev_id, creds, out);
                 }
+            }
+            // It connects again over another link: the session waits for that
+            // one to take its place, for as long as the caller lets it.
+            Ok(Some(SessionMessage::Bye(reason))) if reason == ByeReason::Superseded as u8 => {
+                out.push(HostOutput::Deliver {
+                    dev_id,
+                    session_id: live.session_id,
+                    counter: opened.counter,
+                    inner_type: opened.inner_type,
+                    body: opened.body,
+                });
             }
             Ok(Some(SessionMessage::Bye(_))) => {
                 let session_id = live.session_id;

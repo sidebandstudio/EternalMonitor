@@ -251,8 +251,6 @@ final class PrivateConnection {
         }
         guard !speaksV2 else { return send(datagram) }
         let bytes = [UInt8](datagram)
-        // The session over the other link takes this one's place by itself.
-        guard bytes[3] != Wire.PacketType.bye.rawValue || bytes.last != ByeReason.superseded.rawValue else { return }
         guard let record = client?.seal(now: now, innerType: bytes[3], body: Array(bytes[ControlHeader.size...])) else { return }
         send(Data(record))
     }

@@ -449,6 +449,94 @@ fn a_pairing_that_is_being_saved_ends_with_forget() {
     assert!(pc.connect(5, 50_000, 77, &key).is_none());
 }
 
+/// An iPad that streams over Wi-Fi is plugged in. Sealed or not, the PC does
+/// the same: a drag it holds ends with Wi-Fi, the picture goes on over the
+/// cable with a whole frame, and at no time is there no iPad, so the second
+/// screen stays and no window moves.
+#[test]
+fn the_cable_takes_over_from_wifi_as_without_seals() {
+    let pc = Pc::new("takeover");
+    let key = pc.move_over(wifi(5), 77, 2);
+    let bye = |session_id| {
+        let bye = ControlMessage::Bye(ByeReason::Superseded);
+        encode_control(session_id, 9, &bye)
+    };
+    let hear = |from, datagram: &[u8]| {
+        on_datagram(&pc.shared, from, datagram, &Config(&pc), pc.now).unwrap_or_else(|| {
+            let (header, message) = parse_control(datagram).unwrap();
+            let len = datagram.len();
+            handle_v2(
+                &pc.shared,
+                from,
+                &header,
+                message,
+                len,
+                &Config(&pc),
+                pc.now,
+            )
+        })
+    };
+    let told = |actions: &Actions| {
+        let ended = actions.ended.as_ref().map(|end| end.reason);
+        (
+            actions.release_input,
+            actions.client_lost,
+            actions.new_target,
+            actions.force_idr,
+            ended,
+        )
+    };
+    let id = || pc.shared.session.lock().session_id().unwrap();
+
+    let mut sealed = Vec::new();
+    let mut pad = pc.connect(5, 50_000, 77, &key).unwrap();
+    let first = id();
+    let kind = PacketType::Bye as u8;
+    let body = &bye(first)[CONTROL_HEADER_SIZE..];
+    let record = pad.client.seal(Duration::ZERO, kind, body).unwrap();
+    sealed.push(told(&hear(PeerId::udp(pad.addr), &record)));
+    let clock = wall_us();
+    let mut out: VecDeque<_> = pad.client.connect(Duration::ZERO, key, clock).into();
+    while let Some(output) = out.pop_front() {
+        let ClientOutput::Send(datagram) = output else {
+            continue;
+        };
+        let mut actions = hear(cable(), &datagram);
+        pc.settle(&mut actions);
+        for (_, reply) in &actions.replies {
+            out.extend(pad.client.handle_datagram(Duration::ZERO, reply, clock));
+        }
+        if actions.new_target.is_some() {
+            sealed.push(told(&actions));
+        }
+        assert!(!actions.client_lost);
+    }
+    assert_ne!(id(), first);
+    pc.shared.session.lock().link_lost(cable().link);
+
+    let hello = |nonce| {
+        let ControlMessage::Hello2(base) = parsed(&hello(2, TOKEN)) else {
+            unreachable!()
+        };
+        encode_control(
+            0,
+            1,
+            &ControlMessage::Hello2(Hello2 {
+                device_id: 78,
+                client_nonce: nonce,
+                ..base
+            }),
+        )
+    };
+    hear(wifi(6), &hello(1));
+    let open = [bye(id()), hello(2)];
+    let open = [(wifi(6), &open[0]), (cable(), &open[1])].map(|(from, d)| told(&hear(from, d)));
+    assert_eq!(sealed, open);
+    let over = Some(EndReason::Superseded);
+    assert_eq!(sealed[0], (true, false, None, false, None));
+    assert_eq!(sealed[1], (false, false, Some(cable()), true, over));
+}
+
 /// Removed while its session runs: nothing it sends counts any more, and its
 /// key is in no file.
 #[test]
@@ -875,6 +963,15 @@ fn a_disconnected_ipad_on_the_cable_is_heard() {
         assert!(on_datagram(&pc.shared, cable(), &quiet, &config, pc.now).is_none());
     }
     assert!(on_datagram(&pc.shared, wifi(5), &quiet, &Config(&pc), pc.now).is_some());
+}
+
+/// iPads read there whether to ask for a sealed connection first.
+#[test]
+fn a_pc_announces_sealed_connections_only_when_it_has_them() {
+    let shared = crate::control::SharedControl::new(0, 10_000_000);
+    assert_eq!(shared.computer.proto(), "2");
+    let pc = Pc::new("announced");
+    assert_eq!(pc.shared.computer.proto(), "3");
 }
 
 /// The iPads know the PC by its id. Without it their keys are no use, so the

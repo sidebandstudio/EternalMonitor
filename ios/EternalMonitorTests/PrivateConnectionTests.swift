@@ -149,6 +149,10 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertEqual(Sealed.v2Datagram(record, sessionId: 41), [UInt8](clear))
         try give(.pong(WirePong(t1Us: 5, t2Us: 6, t3Us: 7)), pc.sealer)
         XCTAssertEqual(try heard(), [.pong(WirePong(t1Us: 5, t2Us: 6, t3Us: 7))])
+        // So does the word that the session goes on over the cable: the PC lets go of a drag.
+        queue.sync { connection.sendFromApp(App.encodeControl(sessionId: 41, msgSeq: 10, message: .bye(.superseded))) }
+        let last = try pc.opener.open(XCTUnwrap(sent().last))
+        XCTAssertEqual(try SessionMessage.parse(innerType: last.innerType, body: last.body), .bye(ByeReason.superseded.rawValue))
         // Anyone else's words mean nothing.
         queue.sync { connection.receive(App.encodeControl(sessionId: 41, msgSeq: 1, message: .bye(.hostShuttingDown))) }
         XCTAssertEqual(try heard(), [])
