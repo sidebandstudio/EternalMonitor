@@ -40,9 +40,10 @@ const STILL: Duration = Duration::from_millis(100);
 /// Movement this long without a break tells how many pictures come.
 const JUDGED_OVER: Duration = Duration::from_secs(3);
 /// So much of it is enough to see that a film or a wallpaper gave way to a
-/// screen with every picture: until then each has twice the data that the
-/// connection was judged for.
-const ALL_AGAIN: Duration = Duration::from_millis(100);
+/// screen with [`MANY`] of the pictures offered, more than either ever has:
+/// until then each has twice the data that the connection was judged for.
+const MANY_AGAIN: Duration = Duration::from_millis(66);
+const MANY: f64 = 0.75;
 /// More pictures than planned for are seen within this time.
 const MORE_SEEN: Duration = Duration::from_millis(500);
 /// The plan covers what comes but for this much, a picture in half a second.
@@ -50,7 +51,8 @@ const PLAN_COVERS: f64 = 1.05;
 /// Fewer pictures than planned for have to stay this long, at first the
 /// time they are judged over. A plan undone within `PLAN_HOLDS` doubles it:
 /// NVIDIA makes a keyframe at each change, and a game that wavers would show
-/// one every few seconds.
+/// one every few seconds. Far fewer are no waver but a film after a scroll,
+/// which would lack the data all that time.
 const FEWER_STAY_MOST: Duration = Duration::from_secs(24);
 const PLAN_HOLDS: Duration = Duration::from_secs(120);
 /// The first rest at Automatic's frame rate, and the longest.
@@ -138,7 +140,7 @@ struct Plan {
     held: Duration,
     /// How long fewer have to stay (see [`FEWER_STAY_MOST`]).
     stay: Duration,
-    /// Pictures over so much movement, in the last [`ALL_AGAIN`] and
+    /// Pictures over so much movement, in the last [`MANY_AGAIN`] and
     /// [`MORE_SEEN`].
     latest: (u32, Duration),
     came: (u32, Duration),
@@ -177,14 +179,14 @@ impl Plan {
         self.held += gap;
         self.latest.0 += 1;
         self.latest.1 += gap;
-        if self.latest.1 < ALL_AGAIN {
+        if self.latest.1 < MANY_AGAIN {
             return;
         }
         let (pictures, moving) = std::mem::take(&mut self.latest);
         let latest = f64::from(pictures) / moving.as_secs_f64();
         let planned = self.of(offered);
         let least = planned == Self::step(0.0, offered);
-        if least && planned < offered && latest >= 0.95 * f64::from(offered) {
+        if least && planned < offered && latest >= MANY * f64::from(offered) {
             self.change(offered, offered);
             return;
         }
@@ -214,7 +216,8 @@ impl Plan {
             let (lasted, most) = self.smaller.map_or((moving, 0), |(lasted, most)| {
                 (lasted + moving, most.max(step))
             });
-            let stay = if self.held < PLAN_HOLDS {
+            let far_fewer = 3 * most <= 2 * planned;
+            let stay = if self.held < PLAN_HOLDS && !far_fewer {
                 self.stay.max(JUDGED_OVER)
             } else {
                 JUDGED_OVER
@@ -792,7 +795,8 @@ mod tests {
             // The same from below, after a film.
             pictures(&mut live, &mut now, 60, 60);
             assert_eq!(live.planned_fps(120), 60);
-            pictures(&mut live, &mut now, per_second, 2);
+            // Many count as all at first.
+            pictures(&mut live, &mut now, per_second, 5);
             assert_eq!(live.planned_fps(120), planned, "{per_second} come after");
             assert_eq!(live.fps(120), 120);
         }
@@ -839,6 +843,49 @@ mod tests {
             );
             assert!(most <= 1.2, "{middle} {far} {over}: {most} of the limit");
         }
+    }
+
+    #[test]
+    fn a_film_has_its_data_back_soon_after_a_scroll() {
+        for scroll in [85, 105, 110, 120] {
+            let (mut live, mut now) = (LivePicture::default(), Instant::now());
+            a_plan(&mut live);
+            pictures(&mut live, &mut now, 60, 5);
+            let (mut film, mut enough) = (0, 0);
+            for _ in 0..30 {
+                let mut share = 0.0;
+                for _ in 0..scroll {
+                    now += Duration::from_secs(1) / scroll;
+                    live.picture_came(now, 120);
+                    share += 1.0 / f64::from(live.planned_fps(120));
+                }
+                assert!(share <= 1.25, "{scroll}: {share} of the limit");
+                for _ in 0..19 {
+                    pictures(&mut live, &mut now, 60, 1);
+                    film += 1;
+                    enough += u32::from(live.planned_fps(120) == 60);
+                }
+            }
+            assert!(enough * 10 >= film * 6, "{scroll}: {enough} of {film} s");
+        }
+    }
+
+    #[test]
+    fn after_two_steady_minutes_a_game_is_not_held_for_wavering() {
+        let (mut live, mut now) = (LivePicture::default(), Instant::now());
+        a_plan(&mut live);
+        for _ in 0..5 {
+            pictures(&mut live, &mut now, 100, 1);
+            pictures(&mut live, &mut now, 70, 30);
+        }
+        pictures(&mut live, &mut now, 100, 1);
+        pictures(&mut live, &mut now, 70, 5);
+        assert_eq!(live.planned_fps(120), 105, "it wavers");
+        pictures(&mut live, &mut now, 70, 150);
+        pictures(&mut live, &mut now, 100, 1);
+        assert_eq!(live.planned_fps(120), 105);
+        pictures(&mut live, &mut now, 70, 5);
+        assert_eq!(live.planned_fps(120), 75);
     }
 
     #[test]

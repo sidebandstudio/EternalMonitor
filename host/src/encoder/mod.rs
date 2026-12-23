@@ -7294,9 +7294,7 @@ mod tests {
             [
                 "from=8000000 to=16000000 goes_out=8000000",
                 "from=16000000 to=10666666 goes_out=8000000",
-                // Half a second has some of the game and some of the screen.
-                "from=10666666 to=9142857 goes_out=8000000",
-                "from=9142857 to=8000000 goes_out=8000000",
+                "from=10666666 to=8000000 goes_out=8000000",
             ]
         );
     }
