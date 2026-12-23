@@ -22,18 +22,11 @@ struct DeckScreen: View {
 
     private var pages: [Deck.Page] { model.deck.pages ?? [] }
 
-    /// The top 32 points of an iPad are iPadOS' own, even where it reports no
-    /// safe area: it takes the taps there. The header's buttons begin 4 lower.
-    private static func roomAbove(_ safeArea: CGFloat) -> CGFloat {
-        UIDevice.current.userInterfaceIdiom == .pad ? max(0, 28 - safeArea) : 0
-    }
-
     var body: some View {
         GeometryReader { geometry in
             let two = pages.count > 1 && geometry.size.width > 700 && geometry.size.width > geometry.size.height * 0.95
             VStack(spacing: 0) {
                 header.frame(maxWidth: two ? .infinity : Self.widest)
-                    .padding(.top, Self.roomAbove(geometry.safeAreaInsets.top))
                 if let trouble { note(trouble) }
                 DeckEditing(model: model, isOn: editing) { editor in
                     GeometryReader { room in
@@ -52,12 +45,16 @@ struct DeckScreen: View {
         .foregroundStyle(Theme.text)
         .background(Theme.canvas.ignoresSafeArea())
         .overlay {
-            Color.black.opacity(dimmed ? 0.7 : 0)
-                .ignoresSafeArea()
-                // The first touch only wakes it.
-                .allowsHitTesting(dimmed)
-                .onTapGesture(perform: touch)
-                .accessibilityHidden(true)
+            // Only there while it is dark. On iOS 17 and 18 VoiceOver finds
+            // nothing under it, even where it takes no touches.
+            if dimmed {
+                Color.black.opacity(0.7)
+                    .ignoresSafeArea()
+                    // The first touch only wakes it.
+                    .onTapGesture(perform: touch)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
         }
         .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
             if !dimmed, touched.timeIntervalSinceNow < -1 { touched = Date() }
