@@ -1732,6 +1732,7 @@ mod tests {
                 "{line}"
             );
         }
-        assert!(iss.contains(r"RegDeleteValue(HKEY_CURRENT_USER, GpuPreferencesKey, ExpandConstant('{app}\EternalMonitor-host.exe'))"));
+        assert!(iss.contains(r"App := ExpandConstant('{app}\EternalMonitor-host.exe');"));
+        assert!(iss.contains("RegDeleteValue(HKEY_CURRENT_USER, GpuPreferencesKey, App);"));
     }
 }
