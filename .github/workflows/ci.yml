@@ -244,9 +244,17 @@ jobs:
           retention-days: 7
 
   ios-iphone:
-    name: iOS (small iPhone, oldest iOS)
+    name: iOS (small iPhone, oldest iOS, ${{ matrix.part }})
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: connecting
+            tests: EternalMonitorTests EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests EternalMonitorUITests/PairingLandscapeTests
+          - part: controls
+            tests: EternalMonitorUITests/SettingsTests EternalMonitorUITests/ControlPanelTests EternalMonitorUITests/LowScreenTests
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
@@ -264,8 +272,11 @@ jobs:
       - name: Run iOS unit tests and the UI tests that need no PC
         env:
           EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
+          TESTS: ${{ matrix.tests }}
         run: |
-          scripts/test_ios.sh -only-testing:EternalMonitorTests -only-testing:EternalMonitorUITests/WelcomeTests -only-testing:EternalMonitorUITests/ConnectScreenTests -only-testing:EternalMonitorUITests/PairingLandscapeTests -only-testing:EternalMonitorUITests/LowScreenTests -only-testing:EternalMonitorUITests/ControlPanelTests -only-testing:EternalMonitorUITests/SettingsTests
+          only=()
+          for tests in $TESTS; do only+=("-only-testing:$tests"); done
+          scripts/test_ios.sh "${only[@]}"
       - name: Check the iphone-test-evidence artifact for secret values
         id: evidence-scan
         if: always()
@@ -276,7 +287,7 @@ jobs:
         if: always() && steps.evidence-scan.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: iphone-test-evidence
+          name: iphone-test-evidence-${{ matrix.part }}
           path: |
             build/ios-tests-*.log
             build/ios-tests-*.xcresult
