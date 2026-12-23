@@ -333,8 +333,8 @@ about you or your devices.
 
 ## Uninstall
 
-In Windows, open **Settings > Apps > Installed apps**, find **EternalMonitor**
-and choose **Uninstall**. If the app is open, it closes first.
+In Windows, open **Settings > Apps**, find **EternalMonitor** in the list and
+choose **Uninstall**. If the app is open, it closes first.
 
 You're asked whether your settings and paired devices should go too. **No**
 keeps them for the next time you install EternalMonitor.
