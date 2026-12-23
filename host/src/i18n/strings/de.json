@@ -932,5 +932,6 @@
   "Your screen is connected to the {card}, but your graphics card's own app (such as AMD Software) probably keeps EternalMonitor on another card. Set EternalMonitor there to use the {card}, then click Restart EternalMonitor.": "Dein Bildschirm hängt an der {card}, aber die App deiner Grafikkarte (etwa AMD Software) hält EternalMonitor wahrscheinlich auf einer anderen Karte. Stell dort für EternalMonitor die {card} ein und klicke dann auf „EternalMonitor neu starten“.",
   "Undo the change": "Änderung rückgängig machen",
   "Open EternalMonitor on your iPad. Tap this PC there if it doesn't connect by itself.": "Öffne EternalMonitor auf deinem iPad. Tippe dort auf diesen PC, wenn es sich nicht von selbst verbindet.",
-  "Waiting for frames": "Warten auf Bilder"
+  "Waiting for frames": "Warten auf Bilder",
+  "Your last choice here couldn't be saved. After a restart it can be as it was before.": "Deine letzte Auswahl hier konnte nicht gespeichert werden. Nach einem Neustart kann sie wieder wie vorher sein."
 }

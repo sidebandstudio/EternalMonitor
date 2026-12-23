@@ -598,6 +598,8 @@ fn the_window_sees_when_an_agent_has_gone() {
 #[test]
 fn who_waits_when_the_app_closes_for_an_update_hears_what_to_do() {
     let (dir, agents, _) = listening("update");
+    assert!(agents.request(&asks("one", None)).is_ok());
+    assert!(agents.connection(Agent::Claude).unwrap().seen);
     let mut waits = agents
         .request(&asks("one", Some("get_status")))
         .unwrap()
@@ -607,6 +609,12 @@ fn who_waits_when_the_app_closes_for_an_update_hears_what_to_do() {
     assert!(why.contains("close you completely and open you again"));
     let later = agents.request(&asks("one", Some("get_status")));
     assert_eq!(later.map(|_| ()).unwrap_err(), why);
+
+    // Also when the update isn't installed and this version starts again, the
+    // agent has to be opened again.
+    let again = Agents::default();
+    again.open(&dir, "update".into());
+    assert!(!again.connection(Agent::Claude).unwrap().seen);
     agents.set_on(false);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -634,25 +642,85 @@ fn a_connected_agent_has_to_call_again_after_an_update() {
 
 #[test]
 fn a_channel_that_cannot_open_at_the_start_leaves_the_switch_off_and_says_so() {
-    let (dir, agents, _) = listening("kept");
+    let (dir, agents, address) = listening("kept");
     let place = agents.place();
     let second = Arc::new(Agents::default());
-    #[cfg(windows)]
     second.open(&dir, place);
-    #[cfg(not(windows))]
-    {
-        // Longer than a socket file's path can be.
-        let _ = place;
-        let far = dir.join("x".repeat(120));
-        std::fs::create_dir_all(&far).unwrap();
-        std::fs::copy(dir.join(RECORD), far.join(RECORD)).unwrap();
-        second.open(&far, "kept".into());
-    }
     second.attach(|| {});
     assert!(!second.on() && second.kept_off());
+    // Another copy of the app that comes and goes takes nothing away.
+    let hello = channel::ask(&address, &asks("one", None), &Asked::now());
+    assert_eq!(hello, Ok(Value::Null));
     agents.set_on(false);
     second.set_on(false);
     assert!(!second.kept_off(), "the person has seen it");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_choice_that_cannot_be_saved_counts_and_is_named() {
+    let (dir, agents, _) = listening("unsaved");
+    assert!(!agents.unsaved());
+    // Nothing can be put in the place of a folder.
+    let path = dir.join(RECORD);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    agents.set_on(false);
+    assert!(!agents.on() && agents.unsaved());
+    std::fs::remove_dir(&path).unwrap();
+    assert_eq!(
+        std::fs::read_dir(&dir).unwrap().count(),
+        0,
+        "no second file"
+    );
+    agents.set_may_change(Agent::Claude, false);
+    assert!(!agents.unsaved());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// As a virus scanner does it: it opens each new file at once, and lets nobody
+/// move or remove it.
+#[cfg(windows)]
+#[test]
+fn another_program_that_opens_the_files_keeps_none_from_being_saved() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    const READ_AND_WRITE: u32 = 3;
+    let open = |path: &std::path::Path| {
+        let mut open = std::fs::OpenOptions::new();
+        open.read(true).share_mode(READ_AND_WRITE).open(path)
+    };
+    let dir = folder("held");
+    let path = dir.join("settings.json");
+    let new = dir.join("settings.json.new");
+    std::fs::write(&path, "old").unwrap();
+    let over = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !over.load(Ordering::SeqCst) {
+                drop(open(&new));
+            }
+        });
+        for at in 0..200 {
+            replace_file(&path, format!("{at}").as_bytes()).unwrap();
+            assert!(!new.exists());
+        }
+        over.store(true, Ordering::SeqCst);
+    });
+
+    // The old file is held until the first try has failed.
+    let held = open(&path).unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !new.exists() {
+                std::thread::yield_now();
+            }
+            drop(held);
+        });
+        replace_file(&path, b"last").unwrap();
+    });
+    assert_eq!(std::fs::read(&path).unwrap(), b"last");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -672,5 +740,13 @@ fn only_this_user_may_open_the_socket_file() {
     assert_eq!(mode & 0o777, 0o600);
     agents.set_on(false);
     assert!(!address.exists());
+
+    // Another copy's file isn't its own.
+    assert!(agents.set_on(true));
+    std::fs::remove_file(&address).unwrap();
+    let another = std::os::unix::net::UnixListener::bind(&address).unwrap();
+    agents.set_on(false);
+    assert!(address.exists());
+    drop(another);
     std::fs::remove_dir_all(&dir).unwrap();
 }

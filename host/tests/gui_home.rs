@@ -300,6 +300,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     two_undos_at_once_take_back_two_changes(&pc);
     a_turn_that_waits_for_the_next_start_can_be_undone(&pc);
     an_agent_hears_of_the_last_seconds_on_every_page(&pc);
+    an_off_that_cannot_be_saved_is_said_on_the_page(&pc);
     what_is_in_the_way_has_one_button(&pc, &mut results);
     a_second_screen_that_failed_mirrors_and_says_so(&pc, &mut results);
     a_cable_goes_unused(&pc, &mut results);
@@ -1334,6 +1335,25 @@ fn a_turn_that_waits_for_the_next_start_can_be_undone(pc: &Pc) {
     assert_eq!(asked.outcomes(), ["done"]);
     assert_eq!(pc.saved().vdd_orientation, Orientation::Landscape);
     shared.agents.set_on(false);
+    pc.afresh();
+}
+
+fn an_off_that_cannot_be_saved_is_said_on_the_page(pc: &Pc) {
+    let (shared, mut home, _commands) = with_an_agent(pc, mirror());
+    open_the_agents_page(&mut home);
+    let says = |home: &Harness<'_, AnalyzerApp>| {
+        home.query_by_label_contains("couldn't be saved").is_some()
+    };
+    assert!(!says(&home));
+    // Nothing can be put in the place of a folder.
+    let record = pc.dir.join(eternal_host::agents::RECORD);
+    std::fs::remove_file(&record).unwrap();
+    std::fs::create_dir(&record).unwrap();
+    home.get_by_role_and_label(Role::CheckBox, "Let AI agents use EternalMonitor")
+        .click();
+    home.run_steps(4);
+    assert!(!shared.agents.on() && says(&home));
+    std::fs::remove_dir(&record).unwrap();
     pc.afresh();
 }
 

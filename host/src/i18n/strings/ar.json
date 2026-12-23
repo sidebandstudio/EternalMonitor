@@ -932,5 +932,6 @@
   "Your screen is connected to the {card}, but your graphics card's own app (such as AMD Software) probably keeps EternalMonitor on another card. Set EternalMonitor there to use the {card}, then click Restart EternalMonitor.": "شاشتك متصلة ببطاقة {card}، لكن تطبيق بطاقة الرسومات لديك (مثل AMD Software) يُبقي EternalMonitor على الأرجح على بطاقة أخرى. اختر هناك {card} لتطبيق EternalMonitor، ثم انقر على “إعادة تشغيل EternalMonitor”.",
   "Undo the change": "التراجع عن التغيير",
   "Open EternalMonitor on your iPad. Tap this PC there if it doesn't connect by itself.": "افتح EternalMonitor على iPad. إذا لم يتصل تلقائيًا، فاضغط فيه على هذا الكمبيوتر.",
-  "Waiting for frames": "في انتظار الإطارات"
+  "Waiting for frames": "في انتظار الإطارات",
+  "Your last choice here couldn't be saved. After a restart it can be as it was before.": "تعذّر حفظ آخر اختيار لك هنا. بعد إعادة التشغيل قد يعود كما كان من قبل."
 }

@@ -41,6 +41,8 @@ const WAITING: usize = 8;
 /// every screen go dark for a moment, and an agent can be stuck in a loop.
 const AT_MOST: usize = 6;
 const PACE: Duration = Duration::from_secs(60);
+/// Another program, a virus scanner say, can hold a file for a moment.
+const HELD_FOR: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
 #[serde(rename_all = "kebab-case")]
@@ -137,6 +139,8 @@ struct State {
     listening: Option<channel::Listening>,
     /// It was on, but the channel couldn't be opened at this start.
     kept_off: bool,
+    /// The record on disk is an older one.
+    unsaved: bool,
     updating: bool,
 }
 
@@ -200,12 +204,24 @@ impl Agents {
         self.0.lock().kept_off
     }
 
+    /// The latest choice couldn't be saved, so the next start has an older one.
+    pub fn unsaved(&self) -> bool {
+        self.0.lock().unsaved
+    }
+
     /// The app closes for an update. Who waits hears that, and so does
     /// everyone who asks from here on.
     pub fn closes_for_update(&self) {
         let calls = {
             let mut state = self.0.lock();
             state.updating = true;
+            // The update ends their helpers, whether or not it is installed.
+            for connection in state.record.agents.values_mut() {
+                connection.seen = false;
+            }
+            if !state.record.agents.is_empty() {
+                state.save();
+            }
             std::mem::take(&mut state.calls)
         };
         for call in calls {
@@ -327,6 +343,9 @@ impl Agents {
         let Some(agent) = agent.filter(|_| state.record.on) else {
             return Err("This agent isn't connected to EternalMonitor any more. The person can connect it again in EternalMonitor: Settings, Use with your AI agent.".into());
         };
+        if state.updating {
+            return Err(UPDATING.into());
+        }
         let mut may_change = false;
         let mut news = false;
         if let Some(connection) = state.record.agents.get_mut(&agent) {
@@ -343,9 +362,6 @@ impl Agents {
         let ask = tools::parse(tool, &request.arguments)?;
         if ask.changes() && !may_change {
             return Err("This agent may only look, not change anything. The person can allow it in EternalMonitor: Settings, Use with your AI agent.".into());
-        }
-        if state.updating {
-            return Err(UPDATING.into());
         }
         if state.wake.is_none() {
             return Err("EternalMonitor has no window open to do this.".into());
@@ -494,11 +510,12 @@ impl State {
         Some(channel::address(self.path.as_ref()?.parent()?, &self.place))
     }
 
-    fn save(&self) {
+    fn save(&mut self) {
         let Some(path) = &self.path else { return };
         let saved = serde_json::to_string_pretty(&self.record)
             .map_err(std::io::Error::other)
             .and_then(|text| replace_file(path, text.as_bytes()));
+        self.unsaved = saved.is_err();
         if let Err(error) = saved {
             warn!(%error, "Could not save the record of AI agents");
         }
@@ -511,57 +528,100 @@ fn replace_file(path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    let started = Instant::now();
+    loop {
+        match replace_once(path, text) {
+            Err(_) if cfg!(windows) && started.elapsed() < HELD_FOR => {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            result => return result,
+        }
+    }
+}
+
+fn replace_once(path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
     let mut new = path.as_os_str().to_owned();
     new.push(".new");
-    let new = std::path::PathBuf::from(new);
-    let replaced = write_new(&new, path, text).and_then(|()| put_in_place(&new, path));
-    if replaced.is_err() {
+    let new = PathBuf::from(new);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::access_mode(&mut options, rights::NEEDED);
+    let mut file = options.open(&new)?;
+    let was_there = path.exists();
+    let mut replace = || {
+        if was_there {
+            #[cfg(unix)]
+            file.set_permissions(std::fs::metadata(path)?.permissions())?;
+            #[cfg(windows)]
+            rights::copy(path, &file)?;
+        }
+        std::io::Write::write_all(&mut file, text)?;
+        std::fs::rename(&new, path)
+    };
+    let replaced = replace();
+    // The other copy is the only one left if a file system lost the old one.
+    if replaced.is_err() && (!was_there || path.exists()) {
         let _ = std::fs::remove_file(&new);
     }
     replaced
 }
 
-fn write_new(new: &std::path::Path, path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(new)?;
-    #[cfg(unix)]
-    if let Ok(old) = std::fs::metadata(path) {
-        file.set_permissions(old.permissions())?;
-    }
-    #[cfg(not(unix))]
-    let _ = path;
-    std::io::Write::write_all(&mut file, text)
-}
-
-#[cfg(not(windows))]
-fn put_in_place(new: &std::path::Path, path: &std::path::Path) -> std::io::Result<()> {
-    std::fs::rename(new, path)
-}
-
-/// A renamed file would get the folder's rights: Windows gives it those of
-/// the file it replaces.
 #[cfg(windows)]
-fn put_in_place(new: &std::path::Path, path: &std::path::Path) -> std::io::Result<()> {
-    use windows::core::{HSTRING, PCWSTR};
-    use windows::Win32::Storage::FileSystem::{ReplaceFileW, REPLACE_FILE_FLAGS};
-    if !path.exists() {
-        return std::fs::rename(new, path);
+mod rights {
+    use std::os::windows::io::AsRawHandle;
+
+    use windows::core::HSTRING;
+    use windows::Win32::Foundation::{LocalFree, GENERIC_WRITE, HANDLE, HLOCAL};
+    use windows::Win32::Security::Authorization::{
+        GetNamedSecurityInfoW, SetSecurityInfo, SE_FILE_OBJECT,
+    };
+    use windows::Win32::Security::{
+        GetSecurityDescriptorControl, DACL_SECURITY_INFORMATION,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED,
+        UNPROTECTED_DACL_SECURITY_INFORMATION,
+    };
+    use windows::Win32::Storage::FileSystem::{DELETE, READ_CONTROL, WRITE_DAC};
+
+    /// While a file is open for deleting, no other program can open it in a
+    /// way that keeps it from being moved or removed.
+    pub const NEEDED: u32 = GENERIC_WRITE.0 | DELETE.0 | READ_CONTROL.0 | WRITE_DAC.0;
+
+    /// Whoever may read and write `from` may do the same with `to`.
+    pub fn copy(from: &std::path::Path, to: &std::fs::File) -> std::io::Result<()> {
+        unsafe {
+            let mut list = std::ptr::null_mut();
+            let mut all = PSECURITY_DESCRIPTOR::default();
+            GetNamedSecurityInfoW(
+                &HSTRING::from(from),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                None,
+                None,
+                Some(&mut list),
+                None,
+                &mut all,
+            )
+            .ok()?;
+            let (mut control, mut revision) = (0, 0);
+            let copied =
+                GetSecurityDescriptorControl(all, &mut control, &mut revision).and_then(|()| {
+                    // Whether it also takes the folder's.
+                    let folder = match control & SE_DACL_PROTECTED.0 {
+                        0 => UNPROTECTED_DACL_SECURITY_INFORMATION,
+                        _ => PROTECTED_DACL_SECURITY_INFORMATION,
+                    };
+                    let what = DACL_SECURITY_INFORMATION | folder;
+                    let to = HANDLE(to.as_raw_handle());
+                    let nobody = PSID::default();
+                    SetSecurityInfo(to, SE_FILE_OBJECT, what, nobody, nobody, Some(list), None).ok()
+                });
+            let _ = LocalFree(HLOCAL(all.0));
+            Ok(copied?)
+        }
     }
-    let (path, new) = (HSTRING::from(path), HSTRING::from(new));
-    unsafe {
-        ReplaceFileW(
-            &path,
-            &new,
-            PCWSTR::null(),
-            REPLACE_FILE_FLAGS(0),
-            None,
-            None,
-        )
-    }?;
-    Ok(())
 }
 
 fn fingerprint(key: &str) -> String {

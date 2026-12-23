@@ -149,6 +149,10 @@ impl AnalyzerApp {
             );
             widgets::row_note(ui, why, WARNING);
         }
+        if self.control.shared.agents.unsaved() {
+            let why = tr("Your last choice here couldn't be saved. After a restart it can be as it was before.");
+            widgets::row_note(ui, why, DANGER);
+        }
         widgets::row_note(
             ui,
             tr("What an agent reads here goes to the company that makes it, not to us."),

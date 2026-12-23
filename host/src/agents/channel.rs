@@ -235,18 +235,28 @@ mod unix {
     pub struct Door {
         listener: UnixListener,
         address: PathBuf,
+        file: (u64, u64),
     }
 
     impl Door {
         pub fn open(address: PathBuf) -> io::Result<Self> {
-            // Left by an app that crashed: one app runs per settings folder.
             let old = std::fs::symlink_metadata(&address);
             if old.is_ok_and(|old| old.file_type().is_socket()) {
+                // Another copy of the app answers there.
+                if std::os::unix::net::UnixStream::connect(&address).is_ok() {
+                    return Err(io::ErrorKind::AddrInUse.into());
+                }
+                // Left by an app that crashed.
                 std::fs::remove_file(&address)?;
             }
             let listener = UnixListener::bind(&address)?;
             std::fs::set_permissions(&address, std::fs::Permissions::from_mode(0o600))?;
-            Ok(Self { listener, address })
+            let file = which(&address)?;
+            Ok(Self {
+                listener,
+                address,
+                file,
+            })
         }
 
         pub async fn next(&mut self) -> io::Result<UnixStream> {
@@ -262,8 +272,16 @@ mod unix {
 
     impl Drop for Door {
         fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.address);
+            // Another copy's stays.
+            if which(&self.address).is_ok_and(|file| file == self.file) {
+                let _ = std::fs::remove_file(&self.address);
+            }
         }
+    }
+
+    fn which(address: &Path) -> io::Result<(u64, u64)> {
+        let file = std::fs::symlink_metadata(address)?;
+        Ok((file.dev(), file.ino()))
     }
 
     pub fn connect(address: &Path) -> io::Result<std::os::unix::net::UnixStream> {

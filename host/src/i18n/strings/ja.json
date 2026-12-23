@@ -932,5 +932,6 @@
   "Your screen is connected to the {card}, but your graphics card's own app (such as AMD Software) probably keeps EternalMonitor on another card. Set EternalMonitor there to use the {card}, then click Restart EternalMonitor.": "画面は {card} につながっていますが、グラフィックカードのアプリ（AMD Softwareなど）がEternalMonitorを別のカードで動かしているようです。そこでEternalMonitorに {card} を選んでから、「EternalMonitorを再起動」をクリックしてください。",
   "Undo the change": "変更を元に戻す",
   "Open EternalMonitor on your iPad. Tap this PC there if it doesn't connect by itself.": "iPadでEternalMonitorを開きます。自動で接続しないときは、そこでこのPCをタップしてください。",
-  "Waiting for frames": "フレームを待っています"
+  "Waiting for frames": "フレームを待っています",
+  "Your last choice here couldn't be saved. After a restart it can be as it was before.": "ここでの最後の選択を保存できませんでした。再起動後は前の状態に戻ることがあります。"
 }

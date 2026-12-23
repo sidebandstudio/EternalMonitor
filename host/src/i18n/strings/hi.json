@@ -932,5 +932,6 @@
   "Your screen is connected to the {card}, but your graphics card's own app (such as AMD Software) probably keeps EternalMonitor on another card. Set EternalMonitor there to use the {card}, then click Restart EternalMonitor.": "आपकी स्क्रीन {card} से जुड़ी है, पर आपके ग्राफ़िक्स कार्ड का अपना ऐप (जैसे AMD Software) शायद EternalMonitor को दूसरे कार्ड पर रखता है। वहाँ EternalMonitor के लिए {card} चुनें, फिर “EternalMonitor रीस्टार्ट करें” पर क्लिक करें।",
   "Undo the change": "बदलाव वापस लें",
   "Open EternalMonitor on your iPad. Tap this PC there if it doesn't connect by itself.": "अपने iPad पर EternalMonitor खोलें। अगर यह अपने आप कनेक्ट न हो, तो वहाँ इस PC पर टैप करें।",
-  "Waiting for frames": "फ़्रेम का इंतज़ार"
+  "Waiting for frames": "फ़्रेम का इंतज़ार",
+  "Your last choice here couldn't be saved. After a restart it can be as it was before.": "यहाँ आपकी पिछली पसंद सेव नहीं हो सकी। रीस्टार्ट के बाद यह पहले जैसी हो सकती है।"
 }

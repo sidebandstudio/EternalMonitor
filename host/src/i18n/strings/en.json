@@ -932,5 +932,6 @@
   "Your screen is connected to the {card}, but your graphics card's own app (such as AMD Software) probably keeps EternalMonitor on another card. Set EternalMonitor there to use the {card}, then click Restart EternalMonitor.": "Your screen is connected to the {card}, but your graphics card's own app (such as AMD Software) probably keeps EternalMonitor on another card. Set EternalMonitor there to use the {card}, then click Restart EternalMonitor.",
   "Undo the change": "Undo the change",
   "Open EternalMonitor on your iPad. Tap this PC there if it doesn't connect by itself.": "Open EternalMonitor on your iPad. Tap this PC there if it doesn't connect by itself.",
-  "Waiting for frames": "Waiting for frames"
+  "Waiting for frames": "Waiting for frames",
+  "Your last choice here couldn't be saved. After a restart it can be as it was before.": "Your last choice here couldn't be saved. After a restart it can be as it was before."
 }
