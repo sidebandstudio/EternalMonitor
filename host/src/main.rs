@@ -538,6 +538,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         while !SHUTDOWN_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(250));
             eternal_host::capture::second_screen::retry_saving(&gui_control.shared);
+            // Whoever starts it like that wants its cable.
+            eternal_host::transport::cable::wish(eternal_host::transport::cable::Wish::Person);
             if log_e2e && last_sample.elapsed() >= std::time::Duration::from_secs(1) {
                 last_sample = std::time::Instant::now();
                 let sample = stats::PIPELINE_STATS.lock().clone();
@@ -585,6 +587,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }) {
         error!(error = %e, "GUI exited with error");
         window_error = Some(format!("Window error: {e}"));
+    }
+
+    // A launch from now on waits until this host is gone, however long that
+    // takes. For an update it must not: the host started then would keep Setup
+    // from installing.
+    if gui_control.shared.handoff.holder() != Some(eternal_host::handoff::Handoff::Update) {
+        eternal_host::single_instance::note_closing();
     }
 
     // The quit path ends the process. Without it, the first-paint watcher

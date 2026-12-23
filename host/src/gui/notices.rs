@@ -115,6 +115,7 @@ impl AnalyzerApp {
             );
             ui.add_space(GAP - 10.0);
         }
+        self.cable_notice(ui, snap);
         self.paired_notices(ui);
         self.older_ipads_notice(ui);
         if self.tablet_mode() {
@@ -1028,46 +1029,6 @@ pub(super) fn mac_capture_block_notice(
         // The home page asks for a missing permission, and the rest is
         // Windows' own.
         _ => return None,
-    })
-}
-
-/// Opens Apple Devices when it is installed, otherwise links to its Store page.
-pub(super) fn apple_devices_action(ui: &mut Ui, installed: bool) {
-    if installed {
-        if widgets::button(ui, Tone::Primary, None, tr("Open Apple Devices")).clicked() {
-            crate::transport::apple_usb::open_apple_devices();
-        }
-    } else {
-        widgets::link(
-            ui,
-            tr("Get Apple Devices"),
-            crate::transport::apple_usb::APPLE_DEVICES_STORE_URL,
-        );
-    }
-}
-
-/// What to say about an iPad on the cable that Windows cannot reach
-/// because Apple Devices is not running or not installed. A session streaming
-/// over USB proves the cable works, so it silences the notice.
-pub(super) fn usb_cable_notice(
-    reachable: bool,
-    cabled: usize,
-    installed: bool,
-    streaming_over_usb: bool,
-) -> Option<(&'static str, &'static str)> {
-    if reachable || cabled == 0 || streaming_over_usb {
-        return None;
-    }
-    Some(if installed {
-        (
-            tr("Open Apple Devices to use the cable"),
-            tr("Windows reaches an iPad by cable through it. You can keep it minimized."),
-        )
-    } else {
-        (
-            tr("Your cable needs one free app"),
-            tr("Windows reaches an iPad by cable through Apple Devices, from Apple."),
-        )
     })
 }
 

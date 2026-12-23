@@ -44,6 +44,9 @@ Copy-Item "LICENSE" "$distDir\"
 Copy-Item "scripts\QUICKSTART.txt" "$distDir\"
 Copy-Item "host\assets\fonts\OFL.txt" "$distDir\Geist-OFL.txt"
 Copy-Item "host\assets\fonts\Noto-OFL.txt" "$distDir\Noto-OFL.txt"
+# Windows reads it to install an app from the Microsoft Store for the user.
+Copy-Item "host\assets\winget\Microsoft.Management.Deployment.winmd" "$distDir\"
+Copy-Item "host\assets\winget\LICENSE.txt" "$distDir\winget-LICENSE.txt"
 
 Write-Host "[4/5] Zipping..."
 Compress-Archive -Path "$distDir\*" -DestinationPath $zipName -Force

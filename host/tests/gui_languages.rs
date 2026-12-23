@@ -131,6 +131,7 @@ fn languages_home_and_settings() {
     upgrades_are_no_new_installs(&dir, &shared);
     a_new_install_opens_at_home_and_a_language_applies_at_once(&dir, &shared);
     home_fits_in_every_language(&shared, &mut results);
+    the_cable_window_fits_in_every_language(&shared, &mut results);
     every_translation_keeps_an_english_id(&shared);
     every_switch_has_an_english_id(&shared);
     typed_text_stays_as_typed(&shared);
@@ -307,6 +308,27 @@ fn home_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         }
         *shared.capture_target.lock() = eternal_host::control::CaptureTarget::PrimaryAuto;
     }
+}
+
+/// The longest window about a cable, with what Install agrees to.
+fn the_cable_window_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotResults) {
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, SMALLEST);
+    PIPELINE_STATS.lock().cable.say = eternal_host::transport::cable::way::Say::Sorry;
+    for lang in eternal_host::i18n::Lang::ALL {
+        let code = lang.code();
+        save_language(Some(code));
+        let mut h = harness(shared, SMALLEST);
+        h.run_steps(6);
+        for name in ["Seizure Warning", "Use Wi-Fi", "Install"] {
+            let shown = h.get(id(name)).rect();
+            assert!(window.contains_rect(shown), "{code}, {name}: {shown:?}");
+        }
+        if LANGUAGES.contains(&code) {
+            snapshot(&mut h, shared, &format!("lang-{code}-cable-window"));
+            results.extend_harness(&mut h);
+        }
+    }
+    PIPELINE_STATS.lock().cable = Default::default();
 }
 
 /// An iPad asks to connect without the pairing key.

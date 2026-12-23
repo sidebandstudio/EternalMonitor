@@ -3,6 +3,8 @@
 //! sealed heartbeats, input through the v2 session, reconnects, roaming,
 //! the three record operations, and crashes inside each of them.
 
+use super::super::cable;
+use super::super::link::{Line, Link};
 use super::super::usb::TransportLinks;
 use super::*;
 use std::net::SocketAddr;
@@ -394,6 +396,51 @@ fn to_pad(rig: &mut Rig, pad: &mut Pad, sends: Vec<(PeerId, Vec<u8>)>) {
         outputs.extend(pad.client.handle_datagram(rig.now, &datagram, clock));
     }
     settle(rig, pad, outputs);
+}
+
+/// Over our own way to the cable: the first packets, before anything is agreed,
+/// and the sealed ones after them arrive whole in both directions, and one
+/// that isn't confirmed counts as due like any other.
+#[tokio::test]
+async fn a_private_connection_goes_our_own_way_over_the_cable() {
+    let (mut link, cable, falls_asleep) = cable::tests::a_link_over_our_own_way().await;
+    let mut rig = Rig::new(&world(&[(0x21, 2, None, false, 0)]));
+    let mut pad = Pad::new(50_000);
+    pad.cable = Some(cable);
+    // The other end sends everything back, so each packet goes both ways.
+    let mut carry = async |datagram: Vec<u8>| {
+        link.send(cable, &datagram).await.unwrap();
+        assert_eq!(link.receive().await.unwrap(), (cable, datagram.clone()));
+        link.heard(&datagram);
+        assert_eq!(link.line(), Line::Used);
+    };
+    let clock = Pad::clock(&rig);
+    let key = ClientKey {
+        dev_id: id(0x21),
+        k_dev: key(0x21),
+    };
+    let mut outputs = VecDeque::from(pad.client.connect(rig.now, key, clock));
+    let mut carried = 0;
+    let mut last = Vec::new();
+    while let Some(output) = outputs.pop_front() {
+        let ClientOutput::Send(datagram) = output else {
+            continue;
+        };
+        carry(datagram.clone()).await;
+        let mut replies = rig.receive_on(cable, &datagram);
+        replies.extend(rig.pump());
+        for (to, reply) in replies {
+            assert_eq!(to.link, cable.link);
+            carry(reply.clone()).await;
+            carried += 1;
+            let clock = Pad::clock(&rig);
+            outputs.extend(pad.client.handle_datagram(rig.now, &reply, clock));
+            last = reply;
+        }
+    }
+    assert!(carried >= 2, "{carried} answers");
+    assert!(pad.live().is_some());
+    falls_asleep(&link, &last).await;
 }
 
 /// Sends a pairing message 1 and gives back what answers it, after the
