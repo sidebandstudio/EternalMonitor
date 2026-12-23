@@ -12,6 +12,8 @@
 //!   and "Send report", "See the report" and "Don't send" when it doesn't;
 //! - on the home page while one is, the "Second screen", "Mirror" and
 //!   "Graphics tablet" choice and "Disconnect";
+//! - there too, once an iPad was connected, "iPad settings" for its own
+//!   settings and the "Picture";
 //! - on Settings, "Advanced", which opens when clicked, with the
 //!   "Streaming", "Address", "USB connection", "PC audio" and "Encoder input"
 //!   rows and the "Performance" button;
@@ -35,6 +37,7 @@
 //! only says which side is older.
 
 mod agent_asks;
+mod camera_card;
 mod connection_check;
 mod desk;
 mod driver_wait;
@@ -43,15 +46,19 @@ mod fonts;
 mod home;
 mod icons;
 mod mac_permission;
+#[cfg(target_os = "macos")]
+mod mac_quit;
 mod name_box;
 mod notices;
 mod page_agents;
 mod page_buttons;
+mod page_device;
 mod page_fix;
 mod page_obs;
 mod page_performance;
 mod page_settings;
 mod port_notice;
+mod quit_ask;
 pub(crate) mod renderer;
 mod screen_asks;
 mod settings_advanced;
@@ -133,6 +140,7 @@ enum Page {
     Settings,
     Agents,
     Fix,
+    Device,
     Buttons,
     Obs,
 }
@@ -471,6 +479,10 @@ pub struct AnalyzerApp {
     tray_icon_used: bool,
     #[cfg(windows)]
     tray: tray::Tray,
+    /// The question about the camera on the iPad was mentioned next to the
+    /// clock.
+    #[cfg(windows)]
+    camera_noted: bool,
     settings_hevc_enabled: bool,
     settings_vdd_match: bool,
     settings_vdd_orientation: crate::vdd_settings::Orientation,
@@ -496,6 +508,7 @@ pub struct AnalyzerApp {
     last_ipad: Option<crate::settings::KnownIpad>,
     ipad_fit: Vec<crate::settings::IpadFit>,
     asks: screen_asks::ScreenAsks,
+    device: page_device::DevicePage,
     agents: agent_asks::AgentAsks,
     agents_page: page_agents::AgentsPage,
     /// The home network address offered under a VPN's or virtual switch's.
@@ -530,6 +543,7 @@ pub struct AnalyzerApp {
     /// update a restart refused, while what refused it hands over.
     restart_refused: Option<Reason>,
     update_refused: bool,
+    quit_ask: quit_ask::QuitAsk,
     history: History,
     quality: QualityMeter,
     /// The logo for a scale and the window renderer's device it was made
@@ -686,6 +700,11 @@ impl AnalyzerApp {
             .screen_controls
             .attach(move || ctx.request_repaint());
         let ctx = cc.egui_ctx.clone();
+        control
+            .shared
+            .device_settings
+            .attach(move || ctx.request_repaint());
+        let ctx = cc.egui_ctx.clone();
         control.shared.deck.attach(move || ctx.request_repaint());
         let ctx = cc.egui_ctx.clone();
         control.shared.agents.attach(move || ctx.request_repaint());
@@ -724,6 +743,8 @@ impl AnalyzerApp {
             tray_icon_used: persisted.tray_icon_used,
             #[cfg(windows)]
             tray,
+            #[cfg(windows)]
+            camera_noted: false,
             settings_hevc_enabled: persisted.hevc_enabled,
             settings_vdd_match: persisted.vdd_match_resolution,
             settings_vdd_orientation: persisted.vdd_orientation,
@@ -744,6 +765,7 @@ impl AnalyzerApp {
             last_ipad: persisted.last_ipad,
             ipad_fit: persisted.ipad_fit,
             asks: Default::default(),
+            device: Default::default(),
             agents: Default::default(),
             agents_page: Default::default(),
             address_hint: Default::default(),
@@ -765,6 +787,7 @@ impl AnalyzerApp {
             gpu_error: None,
             restart,
             restart_refused: None,
+            quit_ask: Default::default(),
             sent_for_screen_recording: false,
             #[cfg(target_os = "macos")]
             quit: None,
@@ -1678,6 +1701,7 @@ impl eframe::App for AnalyzerApp {
                                 Page::Settings => self.settings_page(ui, &snap, &client),
                                 Page::Agents => self.agents_page(ui, &client),
                                 Page::Fix => self.fix_page(ui, &snap, &client),
+                                Page::Device => self.device_page(ui, &client),
                                 Page::Buttons => self.buttons_page(ui),
                                 Page::Obs => self.obs_page(ui),
                             }
@@ -1690,6 +1714,7 @@ impl eframe::App for AnalyzerApp {
         self.update_popup(&ctx, &client);
         self.draw_feedback_panel(&ctx, &client);
         self.tour(&ctx, &client);
+        self.quit_question(&ctx);
         self.finish_sign_in_pass(&ctx);
     }
 
@@ -1723,9 +1748,11 @@ impl eframe::App for AnalyzerApp {
             self.tray
                 .offer_hide_hint(self.tray_icon_used, client.info.is_some());
             self.tray_controls(&client);
+            self.camera_note();
         }
         self.ipads_tour_ends(&client);
         self.screen_asks(&client);
+        self.follow_device(&client);
         let seen = ctx.input(|input| input.viewport().visible() != Some(false));
         let buttons = matches!(self.page, Page::Buttons | Page::Obs);
         self.control.shared.deck.shown_in_window(seen && buttons);
@@ -1741,7 +1768,7 @@ impl eframe::App for AnalyzerApp {
         }
         // The new copy runs: this one leaves.
         if self.restart.poll() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.close_without_asking(ctx);
         }
         if self.restart.busy() {
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -1757,6 +1784,7 @@ impl eframe::App for AnalyzerApp {
             trim_working_set();
         }
         self.sign_in_logic(ctx);
+        self.ask_before_quitting(ctx);
     }
 }
 
@@ -1971,7 +1999,10 @@ impl AnalyzerApp {
             });
         match open {
             Some(_) if self.page == Page::Fix => self.leave_fix(),
-            Some(page) => self.page = page,
+            Some(page) => {
+                self.device.close();
+                self.page = page;
+            }
             None => {}
         }
     }
@@ -2497,6 +2528,8 @@ pub fn run_gui(
             #[cfg(unix)]
             close_when_requested(cc.egui_ctx.clone(), quit.clone());
             let app = AnalyzerApp::new(cc, control);
+            #[cfg(target_os = "macos")]
+            app.quits_through_the_window(&cc.egui_ctx);
             #[cfg(target_os = "macos")]
             let app = app.quitting_with(move || {
                 hide_windows();

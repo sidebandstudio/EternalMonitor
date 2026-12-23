@@ -213,8 +213,16 @@ pub fn name_family(lang: Lang) -> FontFamily {
 mod tests {
     use super::*;
 
+    /// What a language's fonts have to draw. The ⌘ of an iPad's keyboard comes
+    /// from the symbols egui brings along, behind every other font.
     fn strings(lang: Lang) -> String {
-        crate::i18n::tests_support::values(lang).join("\n")
+        let symbols = eframe::egui::FontDefinitions::default().font_data;
+        assert!(symbols
+            .values()
+            .any(|font| missing_glyphs(&font.font, font.index, "⌘").is_empty()));
+        crate::i18n::tests_support::values(lang)
+            .join("\n")
+            .replace('⌘', "")
     }
 
     const GEIST: &[u8] = include_bytes!("../../assets/fonts/Geist-Regular.ttf");
@@ -279,6 +287,25 @@ mod tests {
                 lang.code()
             );
         }
+    }
+
+    /// The signs on the keys come from the code, not from the string files.
+    /// Geist has no ⌘; egui's icon font draws it.
+    #[test]
+    fn the_window_draws_every_key_of_a_shortcut() {
+        use eframe::egui::{Context, FontId};
+        let ctx = Context::default();
+        super::super::theme::set_language(&ctx, Lang::En);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            for name in crate::deck::written_keys() {
+                for family in [super::super::theme::medium(), FontFamily::Proportional] {
+                    let font = FontId::new(12.0, family);
+                    let drawn = ui.ctx().fonts_mut(|fonts| fonts.has_glyphs(&font, &name));
+                    assert!(drawn, "{name}");
+                }
+            }
+        });
+        output.textures_delta.clear();
     }
 
     /// Glyphs of `shown` as egui lays them out with the Arabic font, left

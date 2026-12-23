@@ -1463,6 +1463,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dea2df4cf52843e0452895c455a1a2cfbb842a1e7329671acf418fdc53ed4c59"
 
 [[package]]
+name = "eternal-camera"
+version = "0.1.0"
+dependencies = [
+ "eternal-wire",
+ "windows 0.58.0",
+ "windows-core 0.58.0",
+]
+
+[[package]]
 name = "eternal-host"
 version = "0.4.0"
 dependencies = [
@@ -1473,6 +1482,7 @@ dependencies = [
  "dispatch2",
  "eframe",
  "egui_kittest",
+ "eternal-camera",
  "eternal-host",
  "eternal-updater",
  "eternal-wire",
@@ -1484,6 +1494,8 @@ dependencies = [
  "libc",
  "mdns-sd",
  "objc2 0.6.4",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-audio",
  "objc2-core-foundation",
  "objc2-core-graphics",
  "objc2-core-media",
@@ -1514,6 +1526,7 @@ dependencies = [
  "unicode-general-category",
  "ureq",
  "windows 0.58.0",
+ "windows-core 0.58.0",
  "winresource",
 ]
 

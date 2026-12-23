@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::source::{say, say_with, Do, Face, Group, Offer, Press, Source, Words};
+use super::source::{say, say_with, Do, Face, Group, Look, Now, Offer, Press, Source, Words};
 use crate::i18n::Lang;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -20,12 +20,13 @@ pub(crate) enum Mod {
 /// Keys that have a name instead of a character. The first is what the file
 /// and the device say, the second what is on the key where its reader lives.
 type Named = (&'static str, fn() -> Words);
-pub(super) const NAMED: [Named; 19] = [
+#[cfg(not(target_os = "macos"))]
+pub(super) const NAMED: &[Named] = &[
     ("enter", || say("Enter")),
     ("esc", || say("Esc")),
     ("tab", || sign("Tab")),
-    ("space", || sign("␣")),
-    ("backspace", || sign("⌫")),
+    ("space", || say("Space")),
+    ("backspace", || say("Backspace")),
     ("delete", || say("Del")),
     ("insert", || say("Ins")),
     ("home", || say("Home")),
@@ -38,6 +39,26 @@ pub(super) const NAMED: [Named; 19] = [
     ("down", || sign("↓")),
     ("print", || say("PrtSc")),
     ("pause", || say("Pause")),
+    ("plus", || sign("+")),
+    ("minus", || sign("−")),
+];
+/// As they are pressed on a Mac's own keyboard. It has no more than these.
+#[cfg(target_os = "macos")]
+pub(super) const NAMED: &[Named] = &[
+    ("enter", || sign("↩")),
+    ("esc", || sign("Esc")),
+    ("tab", || sign("⇥")),
+    ("space", || say("Space")),
+    ("backspace", || sign("Delete")),
+    ("delete", || sign("Fn + Delete")),
+    ("home", || sign("Fn + ←")),
+    ("end", || sign("Fn + →")),
+    ("page_up", || sign("Fn + ↑")),
+    ("page_down", || sign("Fn + ↓")),
+    ("left", || sign("←")),
+    ("right", || sign("→")),
+    ("up", || sign("↑")),
+    ("down", || sign("↓")),
     ("plus", || sign("+")),
     ("minus", || sign("−")),
 ];
@@ -94,10 +115,20 @@ impl Keys {
         if self.mods.contains(&Mod::Cmd) && !cfg!(target_os = "macos") {
             return Err(say("The Windows key can't be part of a shortcut."));
         }
-        // Alone, or with Shift, a character is text.
-        let holds = self.mods.iter().any(|held| *held != Mod::Shift);
-        if !named && !holds {
-            return Err(say("Add Ctrl or Alt to this key."));
+        // Alone, or with Shift, a character is text. On a Mac with Option,
+        // too.
+        let mac = cfg!(target_os = "macos");
+        let text = |held: &Mod| *held == Mod::Shift || mac && *held == Mod::Alt;
+        let types = !named || matches!(self.key.as_str(), "plus" | "minus");
+        if types && self.mods.iter().all(text) {
+            return Err(if mac {
+                say("Add Command or Ctrl to this key.")
+            } else {
+                say("Add Ctrl or Alt to this key.")
+            });
+        }
+        if mac {
+            return Ok(self);
         }
         // Ctrl + Esc is another Windows key: it opens Start.
         let start = self.key == "esc" && self.mods == [Mod::Ctrl];
@@ -118,9 +149,13 @@ impl Keys {
     }
 
     fn name(&self) -> Words {
+        let mac = cfg!(target_os = "macos");
         let held = self.mods.iter().map(|held| match held {
+            Mod::Ctrl if mac => sign("Ctrl"),
             Mod::Ctrl => say("Ctrl"),
+            Mod::Alt if mac => sign("Option"),
             Mod::Alt => sign("Alt"),
+            Mod::Shift if mac => sign("⇧"),
             Mod::Shift => say("Shift"),
             Mod::Cmd => sign("⌘"),
         });
@@ -180,8 +215,18 @@ fn common() -> [(&'static str, Words, &'static str, Keys); 10] {
 
 pub(crate) trait Keyboard {
     /// Presses the keys and lets them go. False if this keyboard has no such
-    /// key.
+    /// key, or only on another shortcut.
     fn press(&mut self, keys: &Keys) -> bool;
+
+    /// Why it can't press any at the moment, if so.
+    fn blocked(&self) -> Option<Words> {
+        None
+    }
+
+    /// What to do about that.
+    fn note(&self) -> Option<Words> {
+        None
+    }
 }
 
 pub(crate) struct Shortcuts<K>(pub K);
@@ -212,33 +257,51 @@ impl<K: Keyboard> Source for Shortcuts<K> {
             name: say("Shortcuts"),
             offers: offers.into(),
             searching: false,
-            note: None,
+            note: self.0.note(),
         }]
     }
 
     fn face(&mut self, what: &Do) -> Face {
-        if what.what == "own" {
-            return keys_of(what)
-                .map_or_else(super::unknown_face, |keys| Face::new("keys", keys.name()));
+        let face = if what.what == "own" {
+            keys_of(what).map(|keys| Face::new("keys", keys.name()))
+        } else {
+            let mut common = common().into_iter();
+            let found = common.find(|(id, ..)| *id == what.what);
+            found.map(|(_, name, symbol, _)| Face::new(symbol, name))
+        };
+        let Some(mut face) = face else {
+            return super::unknown_face();
+        };
+        if let Some(why) = self.0.blocked() {
+            face.now = Now::new(Look::Gone, why);
         }
-        let mut common = common().into_iter();
-        common
-            .find(|(id, ..)| *id == what.what)
-            .map_or_else(super::unknown_face, |(_, name, symbol, _)| {
-                Face::new(symbol, name)
-            })
+        face
     }
 
     fn press(&mut self, what: &Do, _: &Press) -> Result<(), Words> {
         let keys = keys_of(what).ok_or_else(super::unknown)?;
+        if let Some(why) = self.0.blocked() {
+            return Err(why);
+        }
         // The keyboard can have been set to another language since.
         if keys.type_text() {
             return Err(text());
         }
         let done = self.0.press(&keys);
         done.then_some(())
-            .ok_or_else(|| say("This keyboard has no such key."))
+            .ok_or_else(|| say("This keyboard can't press this shortcut."))
     }
+}
+
+/// How each named key is written with every key that can be held.
+#[cfg(test)]
+pub(crate) fn written() -> Vec<String> {
+    let mut held = vec![Mod::Ctrl, Mod::Alt, Mod::Shift];
+    if cfg!(target_os = "macos") {
+        held.push(Mod::Cmd);
+    }
+    let name = |key| Keys::new(&held, key).name().spoken(crate::i18n::Lang::En);
+    NAMED.iter().map(|(key, _)| name(key)).collect()
 }
 
 #[cfg(test)]
@@ -248,15 +311,65 @@ mod tests {
 
     fn name(keys: Value) -> String {
         let what = checked(&keys).unwrap();
-        struct Nothing;
-        impl Keyboard for Nothing {
-            fn press(&mut self, _: &Keys) -> bool {
-                true
-            }
-        }
-        Shortcuts(Nothing).face(&what).name.spoken(Lang::En)
+        Shortcuts(Nothing(None)).face(&what).name.spoken(Lang::En)
     }
 
+    struct Nothing(Option<&'static str>);
+    impl Keyboard for Nothing {
+        fn press(&mut self, _: &Keys) -> bool {
+            true
+        }
+        fn blocked(&self) -> Option<Words> {
+            self.0.map(sign)
+        }
+    }
+
+    #[test]
+    fn a_keyboard_that_may_not_press_says_so() {
+        let copy = Do::new("keys", "copy", Value::Null);
+        let press = Press::on(Default::default());
+        let mut shortcuts = Shortcuts(Nothing(None));
+        assert_eq!(shortcuts.face(&copy).now, Now::default());
+        assert_eq!(shortcuts.press(&copy, &press), Ok(()));
+        shortcuts.0 .0 = Some("Not allowed");
+        assert_eq!(shortcuts.face(&copy).now.look, Look::Gone);
+        assert_eq!(shortcuts.press(&copy, &press), Err(sign("Not allowed")));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_shortcut_is_named_as_it_is_pressed_on_a_mac() {
+        for (keys, wanted) in [
+            (json!({"mods": ["cmd", "shift"], "key": "s"}), "⇧ + ⌘ + S"),
+            (
+                json!({"mods": ["alt", "cmd"], "key": "esc"}),
+                "Option + ⌘ + Esc",
+            ),
+            (json!({"mods": ["ctrl"], "key": "f5"}), "Ctrl + F5"),
+            (json!({"key": "home"}), "Fn + ←"),
+        ] {
+            assert_eq!(name(keys), wanted);
+        }
+    }
+
+    /// Option is how a Mac types @ and €.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn option_makes_text_and_no_shortcut() {
+        for mods in [json!(["alt"]), json!(["alt", "shift"])] {
+            for key in ["l", "plus"] {
+                assert!(checked(&json!({ "mods": mods, "key": key })).is_err());
+            }
+            assert!(checked(&json!({ "mods": mods, "key": "left" })).is_ok());
+        }
+        assert!(checked(&json!({"mods": ["alt", "cmd"], "key": "l"})).is_ok());
+        // Keys a Mac has none of.
+        for key in ["insert", "print", "pause"] {
+            assert!(checked(&json!({ "key": key })).is_err(), "{key}");
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_shortcut_is_named_as_it_is_pressed() {
         assert_eq!(
@@ -269,6 +382,7 @@ mod tests {
     }
 
     /// The device can speak another language than the computer.
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_shortcut_is_said_in_the_readers_language() {
         let what = checked(&json!({"mods": ["ctrl"], "key": "end"})).unwrap();
@@ -288,15 +402,21 @@ mod tests {
             json!({"mods": ["ctrl"], "key": "\n"}),
             json!({"mods": ["ctrl"], "key": "f25"}),
             json!({"mods": ["win"], "key": "r"}),
-            json!({"mods": ["alt", "ctrl"], "key": "delete"}),
-            json!({"mods": ["ctrl"], "key": "esc"}),
+            json!({"key": "plus"}),
+            json!({"mods": ["shift"], "key": "minus"}),
             json!(null),
         ] {
             assert!(checked(&keys).is_err(), "{keys}");
             assert_eq!(keys_of(&Do::new("keys", "own", keys)), None);
         }
-        let cmd = checked(&json!({"mods": ["cmd"], "key": "r"}));
-        assert_eq!(cmd.is_ok(), cfg!(target_os = "macos"));
+        // Windows keeps the first two, and has no ⌘.
+        for keys in [
+            json!({"mods": ["alt", "ctrl"], "key": "delete"}),
+            json!({"mods": ["ctrl"], "key": "esc"}),
+            json!({"mods": ["cmd"], "key": "r"}),
+        ] {
+            assert_eq!(checked(&keys).is_ok(), cfg!(target_os = "macos"), "{keys}");
+        }
     }
 
     #[test]
