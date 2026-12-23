@@ -115,10 +115,10 @@ final class ConnectScreenTests: UITestCase {
         for mode in ["returning", "connecting", "checking", "silent", "stopped-on-pc", "pairing", "reconnecting"] {
             let app = launch(mode, given: "Sam's Mac", twin: true)
             XCTAssertTrue(app.staticTexts["Mac, STUDIO-PC"].waitForExistence(timeout: 12), mode)
-            capture("twin-\(mode)", app)
             guard mode == "stopped-on-pc" else { continue }
             let other = app.buttons["connect.other"]
             XCTAssertTrue(other.waitForExistence(timeout: 12))
+            capture("twin-\(mode)", app)
             XCTAssertEqual(other.label, "Connect to Sam's Mac (DESKTOP-K41)")
         }
     }
