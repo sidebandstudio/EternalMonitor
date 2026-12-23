@@ -152,7 +152,13 @@ final class CodePairingTests: XCTestCase {
         guard case .send? = ipad.poll(now: t0 + .seconds(4)).first else { return XCTFail("it still asks") }
         guard case .found(v.id("input.host_id"))? = hear(ipad, v, "answer.here").first else { return XCTFail("the PC is there") }
         XCTAssertTrue(hear(ipad, v, "answer.share").isEmpty, "over")
-        guard case .refused(.closed)? = hear(try asks(), v, "answer.closed").first else { return XCTFail("nobody can pair") }
+        // A no counts only if the PC itself stays quiet: anyone could have said it.
+        let refused = try asks()
+        XCTAssertTrue(hear(refused, v, "answer.closed").isEmpty)
+        guard case .refused(.closed)? = refused.poll(now: t0 + .seconds(5)).first else { return XCTFail("nobody can pair") }
+        let found = try asks()
+        XCTAssertTrue(hear(found, v, "answer.closed").isEmpty)
+        guard case .found? = hear(found, v, "answer.here").first else { return XCTFail("the PC is there") }
         guard case .unanswered(found: false)? = try asks().poll(now: t0 + .seconds(5)).first else { return XCTFail("nobody is there") }
     }
 }
