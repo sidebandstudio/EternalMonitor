@@ -428,7 +428,8 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertTrue(save.isEnabled)
         // Verify our exported attachment and share actions. The Files provider
         // can remain uninitialized on a fresh simulator after its picker opens.
-        app.buttons["header.closeButton"].tap()
+        // iOS 17 has only its label for it.
+        app.buttons.matching(NSPredicate(format: "identifier == 'header.closeButton' OR label == 'Close'")).firstMatch.tap()
         expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: share)
         waitForExpectations(timeout: 30)
         XCTAssertTrue(app.buttons["diagnostics.export"].isEnabled)
