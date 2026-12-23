@@ -132,6 +132,7 @@
   "EternalMonitor is still running": "EternalMonitor 仍在运行",
   "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "iPad 会保持连接。单击时钟旁边的图标可打开窗口。右键单击可控制串流或退出应用。",
   "Graphics tablet": "数位板",
+  "The app on this iPad can't be a graphics tablet yet.": "这台 iPad 上的应用还不能用作数位板。",
   "Connected to {device}": "已连接到 {device}",
   "Input only": "仅输入",
   "Main display": "主显示器",

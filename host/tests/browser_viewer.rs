@@ -1118,23 +1118,31 @@ fn a_view_lasts_through_a_restart_at_another_size_and_ends_with_a_stop() {
     }
 }
 
-/// Graphics tablet has no picture for a browser to show.
+/// Graphics tablet has no picture for a browser to show, so the PC goes back
+/// to sharing its screen. The code is spent only once the browser is in.
 #[test]
-fn a_pc_set_as_a_tablet_says_so() {
+fn a_pc_set_as_a_tablet_shares_its_screen_for_a_browser() {
     let host = Host::start();
-    let mut browser = host.paired(json!({ "remember": true }));
-    let kept = browser.ready()["saved"].clone();
+    let mut browser = host.paired(json!({}));
+    browser.ready();
     browser.pictures(5);
     host.shared.tablet_requested.store(true, Ordering::SeqCst);
     host.command(SupervisorCommand::Restart);
     assert_eq!(browser.ended(), "reconnect");
     let code = host.code();
     let deadline = Instant::now() + SOON;
-    while host.returning(&kept).refused() != "tablet_mode" {
-        assert!(Instant::now() < deadline, "never in tablet mode");
+    loop {
+        let mut browser = host.paired(json!({}));
+        browser.until("answered", |browser| !browser.said.is_empty());
+        if browser.said[0]["ready"] == true {
+            browser.pictures(5);
+            break;
+        }
+        assert_eq!(browser.said[0]["error"], "restarting");
+        assert_eq!(host.code(), code, "a code is not spent on it");
+        assert!(Instant::now() < deadline, "never back to a picture");
     }
-    assert_eq!(host.paired(json!({})).refused(), "tablet_mode");
-    assert_eq!(host.code(), code, "a code is not spent on it");
+    assert!(!host.shared.tablet_requested.load(Ordering::SeqCst));
 }
 
 #[test]

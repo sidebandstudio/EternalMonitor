@@ -8,6 +8,13 @@ use tracing::warn;
 
 pub const DEFAULT_TARGET_FPS: u32 = 60;
 
+/// The PC was a graphics tablet, and an iPad came whose app can't be one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TabletLeft {
+    /// Whom the Stream page tells. None for a browser.
+    pub ipad: Option<u64>,
+}
+
 #[derive(Clone)]
 pub struct SharedControl {
     pub running: Arc<AtomicBool>,
@@ -51,6 +58,8 @@ pub struct SharedControl {
     /// Numbers each mapping the tablet gets, across stream restarts.
     pub(crate) tablet_mapping: Arc<AtomicU32>,
     pub(crate) tablet_mode: bool,
+    /// The transport ended the tablet mode, until the window has saved that.
+    pub(crate) tablet_left: Arc<Mutex<Option<TabletLeft>>>,
     /// Live status of the managed virtual extended display, surfaced in the GUI so a tester
     /// can see when an Extended-display request silently fell back to the primary monitor.
     pub vdd_status: Arc<Mutex<VddStatus>>,
@@ -238,6 +247,7 @@ impl SharedControl {
             tablet_target: Arc::new(Mutex::new(CaptureTarget::PrimaryAuto)),
             tablet_mapping: Arc::new(AtomicU32::new(0)),
             tablet_mode: false,
+            tablet_left: Arc::new(Mutex::new(None)),
             vdd_status: Arc::new(Mutex::new(VddStatus::Inactive)),
             vdd_problem: Arc::new(Mutex::new(None)),
             capture_block: Arc::new(Mutex::new(None)),
@@ -286,6 +296,23 @@ impl SharedControl {
             self.target_fps.load(Ordering::SeqCst),
             self.client_preferred_fps.load(Ordering::SeqCst),
         )
+    }
+
+    /// Back to the screen the PC shared before it was a tablet, from the next
+    /// stream on.
+    pub fn leave_tablet(&self, left: TabletLeft) {
+        let mut noted = self.tablet_left.lock();
+        *noted = Some(left);
+        self.tablet_requested.store(false, Ordering::SeqCst);
+    }
+
+    /// The mode saved in settings. A window opens after the stream has
+    /// started: an iPad can have ended the tablet mode by then.
+    pub(crate) fn restore_tablet_mode(&self, saved: bool) {
+        let noted = self.tablet_left.lock();
+        if noted.is_none() {
+            self.tablet_requested.store(saved, Ordering::SeqCst);
+        }
     }
 
     /// Second screen is the chosen mode. `capture_target` alone doesn't say

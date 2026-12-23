@@ -574,7 +574,7 @@ impl AnalyzerApp {
             ui.add_space(14.0);
             widgets::divider(ui);
             ui.add_space(12.0);
-            self.screen_mode_row(ui, snap.pipeline_running);
+            self.screen_mode_row(ui, snap.pipeline_running, client);
 
             if state == StreamState::Streaming && !self.tablet_mode() {
                 ui.add_space(12.0);
@@ -635,7 +635,7 @@ impl AnalyzerApp {
 
     /// Choose what the iPad does. Always above the fold:
     /// people who never scroll still find it.
-    fn screen_mode_row(&mut self, ui: &mut Ui, running: bool) {
+    fn screen_mode_row(&mut self, ui: &mut Ui, running: bool, client: &ClientSnapshot) {
         let current = self.settings_capture_display.clone();
         let mut mode = self.screen_mode();
         let second = mode == ScreenMode::Second;
@@ -685,6 +685,13 @@ impl AnalyzerApp {
                 }
             });
             return;
+        }
+        if self.ended_tablet(client) {
+            widgets::paragraph(
+                ui,
+                muted(tr("The app on this iPad can't be a graphics tablet yet.")),
+            );
+            ui.add_space(2.0);
         }
         let windows_10 = crate::capture::second_screen::windows_unsupported(&self.control.shared);
         ui.add(
