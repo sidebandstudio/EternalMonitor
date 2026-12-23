@@ -186,7 +186,7 @@ impl AnalyzerApp {
 
 fn heading(ui: &mut Ui, text: &str) {
     let heading = ui.label(title(text));
-    widgets::automation_id(&heading, text);
+    widgets::automation_id_as(&heading, "obs-title", text);
 }
 
 /// One of three steps. Only the one that is on now has more to it.
