@@ -1,4 +1,5 @@
 import CryptoKit
+import EternalTransportV3
 import Foundation
 import Network
 import os
@@ -211,9 +212,9 @@ enum MovedPC {
 
     /// As `confirm`, with the PC's signed answer: the port it receives the
     /// stream on and its home network addresses, one of them `host`.
-    static func identify(host: String, port: UInt16, token: Data, link: any MediaLink, attempts: Int = 8,
+    static func identify(host: String, port: UInt16, token: Data, key: ClientKey? = nil, link: any MediaLink, attempts: Int = 8,
                          interval: Double = 0.25) async -> WireIdentity? {
-        guard case .same(let identity) = await ask(host: host, port: port, token: token, link: link, attempts: attempts,
+        guard case .same(let identity) = await ask(host: host, port: port, token: token, key: key, link: link, attempts: attempts,
                                                    interval: interval) else { return nil }
         return identity
     }
@@ -228,12 +229,18 @@ enum MovedPC {
         case silent
     }
 
-    static func ask(host: String, port: UInt16, token: Data, link: any MediaLink, attempts: Int = 8,
+    /// `key` is what to prove when `token` stands for a PC with a sealed
+    /// connection.
+    static func ask(host: String, port: UInt16, token: Data, key: ClientKey? = nil, link: any MediaLink, attempts: Int = 8,
                     interval: Double = 0.25) async -> Answer {
+        if PairingStore.privateHost(token) != nil, key == nil { return .other }
         var generator = SystemRandomNumberGenerator()
         let nonce = Data((0..<16).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
-        let request = Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .identify(WireIdentify(nonce: nonce)))
-        let key = SymmetricKey(data: token)
+        let request = Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .identify(WireIdentify(nonce: nonce, devId: key.map { Data($0.devId.bytes) })))
+        let proves = { (proof: Data, message: Data) -> Bool in
+            key?.proves(proof, of: message)
+                ?? HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: message, using: SymmetricKey(data: token))
+        }
         let asked = IPv4Address(host)?.rawValue
         let box = LinkBox(link)
         // The caller no longer needs the answer: nothing more is sent.
@@ -256,7 +263,7 @@ enum MovedPC {
                     guard case .identity(let identity)? = Wire.parseControl(data)?.message,
                           identity.version == WireIdentify.version, identity.nonce == nonce else { return }
                     let signed = WireIdentity.message(nonce: nonce, port: identity.port, addresses: identity.addresses)
-                    guard HMAC<SHA256>.isValidAuthenticationCode(identity.proof, authenticating: signed, using: key) else {
+                    guard proves(identity.proof, signed) else {
                         return finish(.other)
                     }
                     // The PC signs where it receives the stream. An answer for

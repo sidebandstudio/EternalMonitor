@@ -1,3 +1,4 @@
+import EternalTransportV3
 import Foundation
 @preconcurrency import CoreVideo
 import QuartzCore
@@ -147,10 +148,12 @@ final class ConnectionManager: ObservableObject {
     private var waitingForStream = false
     private var explicitPairingToken: Data?
     /// See `unansweredScan`.
-    private var scannedKey: (address: String, key: Data, at: Date)?
+    private var scannedKey: (address: String, key: Data, scan: Invitation?, at: Date)?
     /// As long as a PC shows one QR code.
     private static let scanSeconds = 600.0
     private let pairingStore: PairingStore
+    /// The keys for PCs with a sealed connection.
+    private let privateKeys: any KeyStore
     @Published private(set) var diagnostics: [DiagnosticEntry] = []
     /// Live stream health for the HUD, recomputed at the 4 Hz flush.
     @Published private(set) var stats = StreamStats()
@@ -239,6 +242,7 @@ final class ConnectionManager: ObservableObject {
     /// Hears, from each accepted HELLO_ACK, whether the PC is older than 0.3.4.
     var oldPCPrompt = OldPCPrompt.shared
     private var mediaLink: (any MediaLink)?
+    private var privateConnection: PrivateConnection?
     private var usbListener: USBListener?
     private var isForeground = true
     /// The PC's calls over the cable aren't answered. The listener stays
@@ -408,7 +412,7 @@ final class ConnectionManager: ObservableObject {
         let from: (host: String, port: UInt16)
         let name: String
         /// Its pairing token, which the PC proved it holds.
-        let token: Data
+        var token: Data
         /// The PC's video didn't arrive at `from`; it still answers there.
         var noVideo = false
     }
@@ -473,7 +477,8 @@ final class ConnectionManager: ObservableObject {
     private var startingPCReturnTry = false
 
     init(timing: Timing = Timing(), udpReceiver: @escaping (UInt16) -> any MediaLink = { UDPReceiver(port: $0) },
-         pairingStore: PairingStore? = nil) {
+         pairingStore: PairingStore? = nil, privateKeys: any KeyStore = KeychainKeyStore()) {
+        self.privateKeys = privateKeys
         self.timing = timing
         self.makeUDPLink = udpReceiver
         self.pairingStore = pairingStore ?? .shared
@@ -951,13 +956,13 @@ final class ConnectionManager: ObservableObject {
     /// `found`: the address is the one Bonjour listed for the PC, so the PC
     /// may be looked up by name again if the address changes. `name`: the
     /// PC's name where it was picked.
-    func connect(host: String, port: UInt16, token: Data? = nil, found: Bool = false, name: String? = nil) {
+    func connect(host: String, port: UInt16, token: Data? = nil, scan: Invitation? = nil, found: Bool = false, name: String? = nil) {
         guard state == .disconnected else { return }
         if !startingPCReturnTry { endPCReturn() }
         isReturning = startingReturn
         attemptPCName = name ?? knownPCName(host: host, port: port)
         let address = PairingStore.address(host: host, port: port)
-        if let token { scannedKey = (address, token, now()) }
+        if let token { scannedKey = (address, token, scan, now()) }
         explicitPairingToken = unansweredScan(at: address)
         if found { foundAddresses.insert(address) }
         if explicitPairingToken == nil, let remembered = rememberedAddress(host: host, port: port) {
@@ -1093,7 +1098,7 @@ final class ConnectionManager: ObservableObject {
     }
 
     private func ask(host: String, port: UInt16, token: Data, attempts: Int = 8) async -> MovedPC.Answer {
-        let answer = await MovedPC.ask(host: host, port: port, token: token, link: makeUDPLink(port), attempts: attempts)
+        let answer = await MovedPC.ask(host: host, port: port, token: token, key: privateKey(token), link: makeUDPLink(port), attempts: attempts)
         let isLast = lastTarget.map { $0.host == host && $0.port == port } ?? false
         switch answer {
         case .same:
@@ -1103,6 +1108,12 @@ final class ConnectionManager: ObservableObject {
         case .silent: break
         }
         return answer
+    }
+
+    /// The key a PC that `pairing` stands for shows it holds.
+    private func privateKey(_ pairing: Data) -> ClientKey? {
+        guard let hostId = PairingStore.privateHost(pairing), let ring = try? privateKeys.load(hostId: hostId) else { return nil }
+        return ring.believedActive ?? ring.connectOrder().first
     }
 
     /// Where the PC paired at `host:port` showed video after none arrived
@@ -1190,7 +1201,10 @@ final class ConnectionManager: ObservableObject {
         NoVideoPaths.forgetAll()
         NoVideoSizes.forgetAll()
         ProvenPCs.forgetAll()
-        do { try pairingStore.forgetAll() } catch { return false }
+        do {
+            try privateKeys.deleteAll()
+            try pairingStore.forgetAll()
+        } catch { return false }
         return true
     }
 
@@ -1531,9 +1545,10 @@ final class ConnectionManager: ObservableObject {
 
         receiver.assembler = assembler
 
-        let channel = ControlChannel(queue: receiver.controlQueue, send: { [weak receiver] data in
-            receiver?.send(data)
-        })
+        let toLink = { [weak receiver] (data: Data) -> Void in receiver?.send(data) }
+        let connection = privateConnection(isUSB ? nil : pairingToken, pairingAddress: pairingAddress, over: receiver, send: toLink)
+        receiver.datagrams.privateConnection = connection
+        let channel = ControlChannel(queue: receiver.controlQueue, send: connection.map { $0.sendFromApp } ?? toLink)
         controlChannelBox.value = channel
         pointerOverlay.reset()
         channel.pointer = pointerOverlay
@@ -1576,7 +1591,7 @@ final class ConnectionManager: ObservableObject {
                 self.record(.info, "ctrl", message)
             }
         }
-        channel.onSessionEstablished = { [weak self, weak receiver, weak assembler, weak decoder] info in
+        channel.onSessionEstablished = { [weak self, weak receiver, weak assembler, weak decoder, weak connection] info in
             let tablet = info.hostCaps & HelloAck.hostCapTablet != 0
             if tablet {
                 // Only the media demultiplexer checks this id. Leave it closed
@@ -1590,7 +1605,11 @@ final class ConnectionManager: ObservableObject {
                 receiver?.setAcceptedSessionId(info.sessionId)
             }
             let acceptedAt = ProcessInfo.processInfo.systemUptime
-            Task { @MainActor in
+            let pairing = connection.flatMap { $0.hasSession ? $0.hostId : nil }.map(PairingStore.reference)
+            var info = info
+            // Its keys show which PC it is, as a token given back does.
+            if let pairing { info.authToken = !isUSB && PairingStore.valid(pairingToken) ? pairingToken : pairing }
+            Task { @MainActor [info] in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
                 // An automatic try streams only from the PC it expects,
                 // whatever answered at that address.
@@ -1651,7 +1670,15 @@ final class ConnectionManager: ObservableObject {
                 // code and doesn't send it again.
                 let scanned = isUSB ? nil : self.unansweredScan(at: pairingAddress)
                 if !isUSB { self.scannedKey = nil }
-                if let pairing = PairingStore.valid(info.authToken) ? info.authToken : scanned {
+                if let pairing, pairing != pairingToken {
+                    // From now on this iPad connects to it with its keys.
+                    self.attemptMove?.token = pairing
+                    do {
+                        if !isUSB, PairingStore.valid(pairingToken) { try self.pairingStore.replace(pairingToken, with: pairing) }
+                        try self.pairingStore.save(token: pairing, hostName: info.hostName, address: pairingAddress)
+                    } catch { self.record(.warning, "pairing", "Pairing was not saved on this iPad. Pair again next time.") }
+                }
+                if pairing == nil, let pairing = PairingStore.valid(info.authToken) ? info.authToken : scanned {
                     do { try self.pairingStore.save(token: pairing, hostName: info.hostName, address: pairingAddress) }
                     catch { self.record(.warning, "pairing", "Pairing was not saved on this iPad. Pair again next time.") }
                 }
@@ -1919,7 +1946,7 @@ final class ConnectionManager: ObservableObject {
             featureCaps: Self.featureCaps(wantsInput: wantsInput, wantsAudio: wantsAudio, isUSB: isUSB),
             deviceId: DeviceIdentity.load(),
             preferredFPS: drawing.preferredFPS(sessionFrameRate, maximum: maximumFPS(screen)),
-            authToken: pairingToken
+            authToken: PairingStore.privateHost(pairingToken) == nil ? pairingToken : Data(count: 16)
         )
         record(.info, "connection", "Client capabilities pixels=\(identity.screenPxW)x\(identity.screenPxH) refresh=\(identity.refreshHz) preferred_fps=\(identity.preferredFPS) decoder_caps=\(identity.decoderCaps) feature_caps=\(identity.featureCaps)")
         E2E.emit("E2E_HELLO w=\(identity.screenPxW) h=\(identity.screenPxH) refresh_hz=\(identity.refreshHz)")
@@ -1993,6 +2020,7 @@ final class ConnectionManager: ObservableObject {
         self.audioPlayer = audio
         self.frameAssembler = assembler
         self.controlChannel = channel
+        self.privateConnection = connection
         self.mediaLink = receiver
 
         guard receiver.start(host: normalizedHost) else {
@@ -2006,6 +2034,29 @@ final class ConnectionManager: ObservableObject {
 
         // Timeout after N seconds (re-armed once when datagrams start arriving).
         armConnectTimeout(seconds: timing.connectTimeoutSeconds)
+    }
+
+    /// The sealed connection `pairing` stands for, over `link`, or one the PC
+    /// may offer. A code scanned for the PC pairs first.
+    private func privateConnection(_ pairing: Data?, pairingAddress: String, over link: any MediaLink,
+                                   send: @escaping (Data) -> Void) -> PrivateConnection? {
+        let hostId = pairing.flatMap(PairingStore.privateHost)
+        guard hostId != nil || PrivateConnection.isOn else { return nil }
+        let scan = scannedKey.flatMap { $0.address == pairingAddress && $0.key == pairing ? $0.scan : nil }
+        let connection = PrivateConnection(hostId: hostId, scan: scan, isUSB: link.isUSB, keys: privateKeys, queue: link.controlQueue, send: send,
+                                           deliver: { [weak datagrams = link.datagrams] in datagrams?.deliver($0) })
+        connection.onPaired = { [weak self] hostName in
+            Task { @MainActor in
+                guard let self, hostId != nil, let pairing else { return }
+                if self.scannedKey?.key == pairing { self.scannedKey?.scan = nil }
+                do { try self.pairingStore.save(token: pairing, hostName: hostName, address: pairingAddress) }
+                catch { self.record(.warning, "pairing", "Pairing was not saved on this iPad. Pair again next time.") }
+            }
+        }
+        connection.onDiagnostic = { [weak self] message in
+            Task { @MainActor in self?.record(.info, "private", message) }
+        }
+        return connection
     }
 
     /// Drains the hot-path counters onto the MainActor at 4 Hz — cheap enough
@@ -2210,7 +2261,10 @@ final class ConnectionManager: ObservableObject {
                 ? target : nil
         }
         let token = PairingStore.valid(info.authToken) ? info.authToken : (try? pairingStore.token(address: "USB")) ?? nil
-        if let token, let saved = savedPairing(host: target.host, port: target.port) { return token == saved ? target : nil }
+        // An iPad that got its keys over the cable may still have the token
+        // from before them for the same PC.
+        if let token, let saved = savedPairing(host: target.host, port: target.port),
+           (PairingStore.privateHost(token) == nil) == (PairingStore.privateHost(saved) == nil) { return token == saved ? target : nil }
         return !info.hostName.isEmpty && info.hostName == knownPCName(host: target.host, port: target.port) ? target : nil
     }
 
@@ -2559,7 +2613,7 @@ final class ConnectionManager: ObservableObject {
         }
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let identity = await MovedPC.identify(host: host, port: port, token: token, link: self.makeUDPLink(port))
+            let identity = await MovedPC.identify(host: host, port: port, token: token, key: self.privateKey(token), link: self.makeUDPLink(port))
             guard current() else { return }
             guard let identity else { return done("no_answer") }
             for other in MovedPC.otherAddresses(identity, asked: host, homeAddress: self.homeAddress) {
@@ -3293,6 +3347,7 @@ final class ConnectionManager: ObservableObject {
         // the decoder down on its own queue (provably after any in-flight decode).
         controlChannel?.sendBye(end.bye)
         controlChannel?.stop()
+        privateConnection?.stop()
         mediaLink?.stop()
         videoDecoder?.shutdown()
         audioPlayer?.stop()
@@ -3301,6 +3356,7 @@ final class ConnectionManager: ObservableObject {
 
         controlChannel = nil
         controlChannelBox.value = nil
+        privateConnection = nil
         mediaLink = nil
         fpsCounter = FPSCounter()
         frameAssembler = nil

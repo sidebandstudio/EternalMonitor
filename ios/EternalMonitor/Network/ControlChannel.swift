@@ -17,7 +17,7 @@ final class ControlChannel {
         let livenessTimeoutMs: UInt16
         let streamConfig: StreamConfig
         let hostCaps: UInt16
-        let authToken: Data
+        var authToken: Data
     }
 
     var onSessionEstablished: ((SessionInfo) -> Void)?

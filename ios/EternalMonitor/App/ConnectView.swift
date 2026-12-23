@@ -235,7 +235,7 @@ struct ConnectView: View {
         case .success(let target):
             address.host = target.host
             address.port = String(target.port)
-            connectionManager.connect(host: target.host, port: target.port, token: target.token)
+            connectionManager.connect(host: target.host, port: target.port, token: target.token, scan: target.scan)
         case .failure(let error):
             connectionManager.reportQRFailure(error)
         }

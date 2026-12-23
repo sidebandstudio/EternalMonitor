@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import EternalTransportV3
 import Security
 
 struct PairingRecord {
@@ -69,7 +70,17 @@ final class PairingStore: ObservableObject {
         return "\(host.contains(":") ? "[\(host)]" : host):\(port)"
     }
 
-    nonisolated static func valid(_ token: Data) -> Bool { token.count == 16 && token.contains(where: { $0 != 0 }) }
+    nonisolated static func valid(_ token: Data) -> Bool {
+        (token.count == 16 && token.contains(where: { $0 != 0 })) || privateHost(token) != nil
+    }
+
+    /// What stands for the pairing with a PC whose keys are in the app's
+    /// `KeyStore`: the PC's id, after the version. It's no secret.
+    nonisolated static func reference(_ hostId: Id16) -> Data { Data([V3.protocolVersion] + hostId.bytes) }
+
+    nonisolated static func privateHost(_ token: Data) -> Id16? {
+        token.count == 17 && token.first == V3.protocolVersion ? Id16(token.dropFirst()) : nil
+    }
 
     func token(address: String) throws -> Data? {
         try storage.records().first { $0.account.hasSuffix("|\(address)") && Self.valid($0.token) }?.token
@@ -108,6 +119,14 @@ final class PairingStore: ObservableObject {
         // Replace provisional QR names and previous identities at this address.
         for record in try storage.records() where record.account != account && record.account.hasSuffix("|\(address)") {
             try storage.remove(account: record.account)
+        }
+        revision += 1
+    }
+
+    /// The PC with the pairing `old` has `new` instead, at every address.
+    func replace(_ old: Data, with new: Data) throws {
+        for record in try storage.records() where record.token == old {
+            try storage.save(account: record.account, token: new)
         }
         revision += 1
     }
