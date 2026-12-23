@@ -30,7 +30,8 @@ struct DeckScreen: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let two = pages.count > 1 && geometry.size.width > 700 && geometry.size.width > geometry.size.height * 0.95
+            let low = geometry.size.isLowScreen
+            let two = !low && pages.count > 1 && geometry.size.width > 700 && geometry.size.width > geometry.size.height * 0.95
             VStack(spacing: 0) {
                 header.frame(maxWidth: two ? .infinity : Self.widest)
                 if let trouble { note(trouble) }
@@ -42,7 +43,7 @@ struct DeckScreen: View {
                         } else if two {
                             sideBySide(editor, room.size)
                         } else {
-                            oneByOne(editor, room.size)
+                            oneByOne(editor, room.size, columns: low ? 2 * Deck.columns : Deck.columns)
                         }
                     }
                 }
@@ -153,10 +154,10 @@ struct DeckScreen: View {
 
     // MARK: - Pages
 
-    private func oneByOne(_ editor: DeckEditor, _ size: CGSize) -> some View {
+    private func oneByOne(_ editor: DeckEditor, _ size: CGSize, columns: Int) -> some View {
         TabView(selection: $shown) {
             ForEach(pages) { page in
-                grid(page, editor, CGSize(width: size.width, height: size.height - (pages.count > 1 ? 40 : 0)))
+                grid(page, editor, CGSize(width: size.width, height: size.height - (pages.count > 1 ? 40 : 0)), columns: columns)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                     .tag(Optional(page.id))
             }
@@ -167,7 +168,7 @@ struct DeckScreen: View {
     private func sideBySide(_ editor: DeckEditor, _ size: CGSize) -> some View {
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: 0) {
-                ForEach(pages) { page in grid(page, editor, CGSize(width: size.width / 2, height: size.height)).frame(width: size.width / 2) }
+                ForEach(pages) { page in grid(page, editor, CGSize(width: size.width / 2, height: size.height), columns: Deck.columns).frame(width: size.width / 2) }
             }
             .scrollTargetLayout()
         }
@@ -175,14 +176,17 @@ struct DeckScreen: View {
         .scrollIndicators(.hidden)
     }
 
-    /// Four rows of three, as large as there is room for.
-    private func grid(_ page: Deck.Page, _ editor: DeckEditor, _ size: CGSize) -> some View {
+    /// Four rows of three, as large as there is room for. On an iPhone on its
+    /// side two rows of six, as in the panel.
+    private func grid(_ page: Deck.Page, _ editor: DeckEditor, _ size: CGSize, columns: Int) -> some View {
         let spacing: CGFloat = 12, margin: CGFloat = 18
-        let width = (min(size.width, Self.widest) - 2 * margin - 2 * spacing) / 3
-        let height = (size.height - margin - 3 * spacing) / 4
-        let cell = CGSize(width: max(60, width), height: max(72, min(height, width)))
+        let rows = Deck.columns * Deck.rows / columns
+        let width = (min(size.width, Self.widest) - 2 * margin - CGFloat(columns - 1) * spacing) / CGFloat(columns)
+        let height = (size.height - margin - CGFloat(rows - 1) * spacing) / CGFloat(rows)
+        // An iPhone's are never lower than what is in them. It scrolls instead.
+        let cell = CGSize(width: max(60, width), height: max(DeviceNoun.isPhone ? 96 : 72, min(height, width)))
         return ScrollView {
-            DeckGrid(model: model, page: page, columns: Deck.columns, cell: cell, spacing: spacing, editor: editor)
+            DeckGrid(model: model, page: page, columns: columns, cell: cell, spacing: spacing, editor: editor)
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, margin)
         }

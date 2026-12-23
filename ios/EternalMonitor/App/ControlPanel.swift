@@ -135,7 +135,10 @@ struct ControlPanel: View, Equatable {
         HStack(spacing: 4) {
             ForEach([Page.tiles, .deck], id: \.self) { tab in
                 Button { act(.tab(tab)) } label: {
-                    Label(tab == .deck ? L("Deck") : L("Screen"), systemImage: tab == .deck ? "square.grid.2x2" : "display")
+                    Group {
+                        let title = tab == .deck ? L("Deck") : L("Screen")
+                        if slim { Text(title) } else { Label(title, systemImage: tab == .deck ? "square.grid.2x2" : "display") }
+                    }
                         .font(.app(15, .medium, relativeTo: .subheadline))
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
