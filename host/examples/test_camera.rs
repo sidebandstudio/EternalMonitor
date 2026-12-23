@@ -5,7 +5,7 @@
 
 #[cfg(windows)]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
 
     use eternal_host::camera::pc_camera::{remove, PcCamera};
     use eternal_host::camera::Programs;
@@ -35,9 +35,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         started.elapsed().as_millis()
     );
     let mut taken = None;
+    let mut next = Instant::now();
     loop {
+        // Windows' clock makes a wait longer: the next one makes up for it.
+        next = Instant::now().max(next + Duration::from_nanos(33_333_333));
+        let wait = next.saturating_duration_since(Instant::now());
         // SAFETY: as above.
-        if unsafe { WaitForSingleObject(stop, 33) } != WAIT_TIMEOUT {
+        if unsafe { WaitForSingleObject(stop, wait.as_millis() as u32) } != WAIT_TIMEOUT {
             return Ok(());
         }
         let wanted = camera.wanted();
