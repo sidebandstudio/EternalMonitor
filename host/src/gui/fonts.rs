@@ -289,6 +289,25 @@ mod tests {
         }
     }
 
+    /// The signs on the keys come from the code, not from the string files.
+    /// Geist has no ⌘; egui's icon font draws it.
+    #[test]
+    fn the_window_draws_every_key_of_a_shortcut() {
+        use eframe::egui::{Context, FontId};
+        let ctx = Context::default();
+        super::super::theme::set_language(&ctx, Lang::En);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            for name in crate::deck::written_keys() {
+                for family in [super::super::theme::medium(), FontFamily::Proportional] {
+                    let font = FontId::new(12.0, family);
+                    let drawn = ui.ctx().fonts_mut(|fonts| fonts.has_glyphs(&font, &name));
+                    assert!(drawn, "{name}");
+                }
+            }
+        });
+        output.textures_delta.clear();
+    }
+
     /// Glyphs of `shown` as egui lays them out with the Arabic font, left
     /// to right.
     fn laid_out(shown: &str) -> Vec<char> {

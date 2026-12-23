@@ -312,8 +312,9 @@ fn a_press_on_what_is_no_longer_so_does_nothing() {
 
     // One tap ends it. The second of a double tap starts no other one.
     tap(&mut obs, &record, start, 0);
-    sample.recording.store(false, Ordering::SeqCst);
-    sample.tell("RecordStateChanged", json!({}));
+    // OBS says so before it answers that way.
+    let stopped = json!({"outputActive": false, "outputState": "OBS_WEBSOCKET_OUTPUT_STOPPED"});
+    sample.tell("RecordStateChanged", stopped);
     looks(&mut obs, &record, Look::Plain);
     tap(&mut obs, &record, start, 200);
     assert_eq!(orders(&sample), ["StopRecord"]);
@@ -336,10 +337,34 @@ fn a_lost_stream_is_not_live() {
     let now = looks(&mut obs, &live, Look::Warn);
     assert_eq!(now.says, Some(say("Reconnecting")));
     assert_eq!(now.tap, Some("ask_to_end"));
-    sample.lost.store(false, Ordering::SeqCst);
+    // It says so before it answers that way.
     let back = state("OBS_WEBSOCKET_OUTPUT_RECONNECTED");
     sample.tell("StreamStateChanged", back);
     looks(&mut obs, &live, Look::Hot);
+}
+
+/// What OBS says happened counts, whatever it answers right then.
+#[test]
+fn a_recording_is_paused_and_ended_when_obs_says_so() {
+    let sample = Sample::open();
+    let mut obs = connected(&sample);
+    let record = action("record");
+    looks(&mut obs, &record, Look::Hot);
+    for (state, says) in [
+        ("PAUSED", "Paused"),
+        ("RESUMED", "Recording"),
+        ("STOPPED", "Off"),
+        ("STARTED", "Recording"),
+    ] {
+        let state = format!("OBS_WEBSOCKET_OUTPUT_{state}");
+        sample.tell("RecordStateChanged", json!({"outputState": state}));
+        until(|| {
+            obs.refresh();
+            let now = obs.face(&record).now.says;
+            let now = now.map(|now| now.spoken(crate::i18n::Lang::En));
+            now.filter(|now| now.starts_with(says))
+        });
+    }
 }
 
 #[test]
@@ -350,6 +375,28 @@ fn a_question_obs_does_not_answer_is_not_called_undone() {
     sample.quiet.store(true, Ordering::SeqCst);
     let asked = obs.press(&talking(), &Press::on(Part::Middle));
     assert_eq!(asked, Err(no_answer()));
+}
+
+/// The first try has no password, and can still be under way then.
+#[test]
+fn a_password_typed_during_a_try_is_the_next_one() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let link = Link::on(listener.local_addr().unwrap().port());
+    link.set_up(true);
+    let mut peer = Peer::accept(listener.accept().unwrap().0);
+    link.try_password(PASSWORD);
+    let hello = r#"{"op":0,"d":{"obsWebSocketVersion":"5.5.2","rpcVersion":1,"authentication":{
+        "challenge":"a","salt":"b"}}}"#;
+    peer.text(hello);
+    assert_eq!(peer.hear(), None);
+    listener.set_nonblocking(true).unwrap();
+    let stream = until(|| listener.accept().ok()).0;
+    stream.set_nonblocking(false).unwrap();
+    let mut peer = Peer::accept(stream);
+    peer.text(hello);
+    let about: Value = serde_json::from_str(&peer.hear().unwrap()).unwrap();
+    assert!(about["d"]["authentication"].is_string());
+    link.end();
 }
 
 /// The answer to the last try can come after someone disconnected it.

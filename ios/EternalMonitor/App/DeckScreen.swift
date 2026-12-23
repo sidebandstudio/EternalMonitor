@@ -14,12 +14,12 @@ struct DeckScreen: View {
     @State private var shown: UInt32?
     /// Nobody touched it for a while.
     @State private var dimmed = false
-    @State private var touched = Date()
+    @State private var touched: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static var secondsToDim: Double {
+    private var secondsToDim: Double {
         #if DEBUG
-        if let seconds = UIPreview.secondsToDim { return seconds }
+        if touched == nil, let seconds = UIPreview.secondsToDim { return seconds }
         #endif
         return 60
     }
@@ -70,7 +70,7 @@ struct DeckScreen: View {
         .onChange(of: controls.hasSheet) { touch() }
         .animation(reduceMotion ? nil : .easeInOut(duration: dimmed ? 1.2 : 0.15), value: dimmed)
         .task(id: touched) {
-            try? await Task.sleep(for: .seconds(Self.secondsToDim))
+            try? await Task.sleep(for: .seconds(secondsToDim))
             if !Task.isCancelled, !editing, !controls.hasSheet, settings.keepScreenAwake { dimmed = true }
         }
         .statusBarHidden()
@@ -265,6 +265,7 @@ struct DeckPanel: View {
 /// there, and buttons aren't.
 struct RoleChoice: View {
     let pc: String
+    let mac: Bool
     let choose: (_ onlyDeck: Bool) -> Void
 
     var body: some View {
@@ -278,7 +279,8 @@ struct RoleChoice: View {
                     .font(.app(16, relativeTo: .body)).foregroundStyle(Theme.textMuted)
                     .padding(.bottom, 12)
                 card(L("Screen"), L("A second screen, or a copy of the first"), "display.2", "role.screen") { choose(false) }
-                card(L("Deck"), L("Buttons for your PC: sound, programs and more"), "square.grid.2x2", "role.deck") { choose(true) }
+                card(L("Deck"), mac ? L("Buttons for your Mac: sound, programs and more") : L("Buttons for your PC: sound, programs and more"),
+                     "square.grid.2x2", "role.deck") { choose(true) }
                 Text(L("You can change this at any time."))
                     .font(.app(14, relativeTo: .footnote)).foregroundStyle(Theme.textMuted)
                     .padding(.top, 6)
