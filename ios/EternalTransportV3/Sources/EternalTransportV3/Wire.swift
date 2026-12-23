@@ -279,25 +279,31 @@ public enum Wire {
     /// body is the record's, under the record's counter as `msg_seq`. A video
     /// or audio packet's is its flags, then everything after its session id.
     /// Nil for a video or audio record too short for its header, and for a
-    /// control message whose counter no `msg_seq` holds.
+    /// counter no `msg_seq` holds.
     public static func v2Datagram(_ opened: Opened, sessionId: UInt32) -> [UInt8]? {
+        UInt32(exactly: opened.counter).flatMap {
+            v2Datagram(innerType: opened.innerType, body: opened.body, sessionId: sessionId, msgSeq: $0)
+        }
+    }
+
+    /// As above, with the `msg_seq` a control message gets.
+    public static func v2Datagram(innerType: UInt8, body: [UInt8], sessionId: UInt32, msgSeq: UInt32) -> [UInt8]? {
         var out: [UInt8] = []
-        out.reserveCapacity(V2.controlHeaderSize + opened.body.count)
-        switch opened.innerType {
+        out.reserveCapacity(V2.controlHeaderSize + body.count)
+        switch innerType {
         case V2.mediaType, V2.audioType:
-            let headerSize = opened.innerType == V2.mediaType ? V2.mediaHeaderSize : V2.audioHeaderSize
-            let payloadLength = opened.body.count - 1 - (headerSize - V2.prefixSize - 4)
-            guard let flags = opened.body.first, payloadLength >= 0 else { return nil }
-            appendPrefix(&out, packetType: opened.innerType, bodyLength: payloadLength)
+            let headerSize = innerType == V2.mediaType ? V2.mediaHeaderSize : V2.audioHeaderSize
+            let payloadLength = body.count - 1 - (headerSize - V2.prefixSize - 4)
+            guard let flags = body.first, payloadLength >= 0 else { return nil }
+            appendPrefix(&out, packetType: innerType, bodyLength: payloadLength)
             out[4] = flags
             appendLE(&out, sessionId)
-            out.append(contentsOf: opened.body.dropFirst())
+            out.append(contentsOf: body.dropFirst())
         default:
-            guard let msgSeq = UInt32(exactly: opened.counter) else { return nil }
-            appendPrefix(&out, packetType: opened.innerType, bodyLength: opened.body.count)
+            appendPrefix(&out, packetType: innerType, bodyLength: body.count)
             appendLE(&out, sessionId)
             appendLE(&out, msgSeq)
-            out.append(contentsOf: opened.body)
+            out.append(contentsOf: body)
         }
         return out
     }

@@ -18,6 +18,8 @@ public protocol KeyStore: AnyObject {
     /// pairing is a fresh one in a new slot (section 4.3, "An iPad that lost
     /// its Keychain").
     func delete(hostId: Id16) throws
+    /// The same for every PC.
+    func deleteAll() throws
 }
 
 /// The Keychain store: one generic-password item per host, service
@@ -86,7 +88,19 @@ public final class KeychainKeyStore: KeyStore {
     }
 
     public func delete(hostId: Id16) throws {
-        let status = SecItemDelete(query(hostId) as CFDictionary)
+        try delete(query(hostId))
+    }
+
+    public func deleteAll() throws {
+        try delete([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecUseDataProtectionKeychain as String: true,
+        ])
+    }
+
+    private func delete(_ query: [String: Any]) throws {
+        let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw KeyStoreError.keychain(status)
         }

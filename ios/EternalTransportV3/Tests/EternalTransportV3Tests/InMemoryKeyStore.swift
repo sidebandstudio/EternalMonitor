@@ -6,7 +6,7 @@ import Foundation
 /// and it can be told to fail.
 final class InMemoryKeyStore: KeyStore {
     private var items: [Id16: SecretBytes] = [:]
-    /// While set, `save` and `delete` throw this and change nothing.
+    /// While set, `save` and the deletes throw this and change nothing.
     var failure: KeyStoreError?
 
     init() {}
@@ -23,6 +23,11 @@ final class InMemoryKeyStore: KeyStore {
     func delete(hostId: Id16) throws {
         if let failure { throw failure }
         items[hostId] = nil
+    }
+
+    func deleteAll() throws {
+        if let failure { throw failure }
+        items = [:]
     }
 
     /// The stored bytes, for tests that damage them.
