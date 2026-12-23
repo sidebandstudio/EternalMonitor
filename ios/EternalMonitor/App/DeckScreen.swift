@@ -14,12 +14,12 @@ struct DeckScreen: View {
     @State private var shown: UInt32?
     /// Nobody touched it for a while.
     @State private var dimmed = false
-    @State private var touched = Date()
+    @State private var touched: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static var secondsToDim: Double {
+    private var secondsToDim: Double {
         #if DEBUG
-        if let seconds = UIPreview.secondsToDim { return seconds }
+        if touched == nil, let seconds = UIPreview.secondsToDim { return seconds }
         #endif
         return 60
     }
@@ -69,7 +69,7 @@ struct DeckScreen: View {
         .onChange(of: controls.hasSheet) { touch() }
         .animation(reduceMotion ? nil : .easeInOut(duration: dimmed ? 1.2 : 0.15), value: dimmed)
         .task(id: touched) {
-            try? await Task.sleep(for: .seconds(Self.secondsToDim))
+            try? await Task.sleep(for: .seconds(secondsToDim))
             if !Task.isCancelled, !editing, !controls.hasSheet, settings.keepScreenAwake { dimmed = true }
         }
         .statusBarHidden()

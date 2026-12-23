@@ -24,7 +24,8 @@ import SwiftUI
 /// while the mapped monitor is disconnected.
 /// `deck` shows nothing but buttons, `deck-panel` has them in the panel
 /// (`EM_UI_PANEL=deck`), and `role` asks what an iPhone is to be.
-/// `EM_UI_DIM=5` lets `deck` get dark after that many seconds.
+/// `EM_UI_DIM=5` lets `deck` get dark after that many seconds, until it is
+/// touched.
 /// `mac|mac-mirror` show a Mac in that mode which answers the panel,
 /// `mac-locked` a locked one, `mac-no-control` one without Accessibility, and
 /// `mac-deck` its buttons.

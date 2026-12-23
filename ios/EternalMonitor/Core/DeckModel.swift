@@ -51,6 +51,7 @@ final class DeckModel: ObservableObject {
     private var failureTask: Task<Void, Never>?
     private var undoTask: Task<Void, Never>?
     private let clock: () -> UInt64
+    private var secondsToTell = DeckModel.secondsToTell
 
     /// A press that takes longer says so on its button.
     static let secondsToWait = 0.4
@@ -179,8 +180,8 @@ final class DeckModel: ObservableObject {
     private func fail(_ button: UInt32, _ why: String) {
         presses[button] = .failed(why)
         clearing[button]?.cancel()
-        clearing[button] = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.secondsToTell))
+        clearing[button] = Task { [weak self, secondsToTell] in
+            try? await Task.sleep(for: .seconds(secondsToTell))
             guard !Task.isCancelled else { return }
             self?.presses[button] = nil
         }
@@ -295,6 +296,8 @@ final class DeckModel: ObservableObject {
             self.done(self.number, nil)
         }
         presses[4] = connected ? .failed(L("No answer")) : nil
+        // What a press says then stays, also for a test that looks late.
+        if !answers { secondsToTell = 3600 }
     }
     #endif
 }
