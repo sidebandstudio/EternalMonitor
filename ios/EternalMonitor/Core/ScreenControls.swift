@@ -100,8 +100,8 @@ struct ScreenControls: Equatable {
     mutating func choose(_ kind: Kind, _ value: UInt8, at now: TimeInterval) {
         guard state != nil else { return }
         // What is so already needs nothing, unless a choice on its way
-        // would change it.
-        if choices[kind] == nil, self[kind] == value, !isBusy(kind) { return }
+        // would change it. The text size can be the nearest of the three only.
+        if kind != .text, choices[kind] == nil, self[kind] == value, !isBusy(kind) { return }
         if choices[kind]?.value == value { return }
         number &+= 1
         choices[kind] = Choice(value: value, number: number, since: now)

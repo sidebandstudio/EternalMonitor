@@ -261,6 +261,15 @@ final class ScreenControlsTests: XCTestCase {
         XCTAssertEqual(controls.ask()?.wishes.map(\.value), [2])
     }
 
+    /// The PC lights the nearest of the three for a size set in Windows.
+    func testTheTextSizeThatIsLitIsAskedToo() {
+        controls.choose(.text, 2, at: 0)
+        XCTAssertEqual(controls.ask()?.wishes, [Wish(number: 1, kind: Kind.text.rawValue, value: 2)])
+        XCTAssertEqual(hear(handled: 1), [])
+        XCTAssertFalse(controls.isChanging(.text))
+        XCTAssertNil(controls.ask())
+    }
+
     func testAValueFromANewerPCIsUnknownAndHarmless() {
         hear(handled: 0, mode: 9, side: 77, busy: 0xFF)
         XCTAssertNil(controls.mode)

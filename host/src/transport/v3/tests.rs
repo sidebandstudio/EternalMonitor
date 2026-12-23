@@ -2599,9 +2599,10 @@ fn no_session_starts_while_the_stream_is_closed_to_clients() {
 
     rig.session.set_not_streaming(None);
     rig.session.begin_update(false);
-    connect(&mut rig, &mut pad, 0x21);
+    let mut asking = Pad::new(50_001);
+    connect(&mut rig, &mut asking, 0x21);
     assert!(!rig.session.is_active());
-    assert_eq!(pad.declined(), Some(&declined(HelloStatus::Busy, "")));
+    assert_eq!(asking.declined(), None, "not a word, as from v2");
 
     rig.session.end_update();
     connect(&mut rig, &mut pad, 0x21);
