@@ -17,7 +17,7 @@
 //!   pictures come (a film, a game, a wallpaper that moves), they share all
 //!   the data between them, each at most what it has with Automatic. An
 //!   encoder that only learns that by opening again rests at Automatic's frame
-//!   rate instead, unless the PC is the reason and can do with less work
+//!   rate instead, unless the PC is the reason again and can do with less work
 //!   (`sharp_text`). Each rest ends by itself, and lasts longer than the one
 //!   before.
 
@@ -44,7 +44,7 @@ const JUDGED_OVER: Duration = Duration::from_secs(3);
 /// screen with [`MANY`] of the pictures offered, more than either ever has:
 /// until then each has twice the data that the connection was judged for.
 const MANY_AGAIN: Duration = Duration::from_millis(66);
-const MANY: f64 = 0.75;
+pub(crate) const MANY: f64 = 0.75;
 /// More pictures than planned for are seen within this time.
 const MORE_SEEN: Duration = Duration::from_millis(500);
 /// The plan covers what comes but for this much, a picture in half a second.
@@ -399,7 +399,7 @@ impl LivePicture {
         if self.came.moving >= JUDGED_OVER {
             let mut came = std::mem::take(&mut self.came);
             came.shown = shown.wrapping_sub(came.shown);
-            let enough = 0.75 * f64::from(fps) * came.moving.as_secs_f64();
+            let enough = MANY * f64::from(fps) * came.moving.as_secs_f64();
             if f64::from(came.pictures) < enough && !gives_way(came) {
                 self.few.begin(at);
             }
