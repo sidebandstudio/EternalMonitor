@@ -22,6 +22,7 @@ final class ComingBackTests: XCTestCase {
         UserDefaults.standard.set(true, forKey: "autoReconnect")
         UserDefaults.standard.set(true, forKey: "autoResumeOnForeground")
         UserDefaults.standard.set(false, forKey: "returnByCable")
+        UserDefaults.standard.set(false, forKey: "privateConnection")
         ProvenPCs.forgetAll()
         PrivatePCs.forgetAll()
         addTeardownBlock { @MainActor in
