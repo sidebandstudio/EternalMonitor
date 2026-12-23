@@ -12,7 +12,8 @@ import SwiftUI
 /// |locked|no-display|needs-windows-11|cable-notice|settings|settings-back`.
 /// `second|mirror|draw` show a PC in that mode which answers the panel;
 /// `display` is one that is too old for it. `EM_UI_PANEL=tiles|position|area`
-/// opens the panel at once. `EM_UI_PC_SETTINGS=1` is a PC that has this
+/// opens the panel at once, and `EM_UI_TOUR=1` lets the short tour come.
+/// `EM_UI_PC_SETTINGS=1` is a PC that has this
 /// device's settings, `EM_UI_PC_TOUCH=1` one that turns touch on, and
 /// `EM_UI_PC_DRAWING=1` one that turned Drawing mode on.
 /// Use `EM_UI_PREVIEW=tablet` for an input-only session or `tablet-missing`
@@ -36,6 +37,7 @@ enum UIPreview {
         default: nil
         }
     }
+    static var showsTour: Bool { ProcessInfo.processInfo.environment["EM_UI_TOUR"] == "1" }
     static var opensQuality: Bool { mode == "quality" }
     static var opensSettings: Bool { mode == "settings" || mode == "settings-back" }
     /// Taps Send feedback. Simulators have no Mail, so this shows the copy sheet.

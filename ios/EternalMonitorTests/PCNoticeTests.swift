@@ -80,6 +80,7 @@ final class PCNoticeTests: XCTestCase {
         host.sendHeartbeat(notice: Heartbeat.noticeScreenRecordingOff, framesSent: 0, hostCaps: blocked)
         try await until("no control") { !manager.sessionHasControl }
         XCTAssertTrue(manager.macNeedsScreenRecording)
+        XCTAssertFalse(manager.screenIsSettled, "the tour waits for the Mac's own picture")
         XCTAssertFalse(manager.pcLocked || manager.sessionHasKeyboard)
         manager.cancel()
         XCTAssertFalse(manager.macNeedsScreenRecording, "the next session starts without it")
