@@ -188,7 +188,7 @@ struct StreamControls: View {
             screen: connection.screen,
             pcDecides: connection.state == .connected && !connection.sessionChangesScreen && !connection.sessionHostIsMac,
             isTablet: connection.sessionTabletMode,
-            pc: connection.hostInfo.map { computers.computer($0.hostName) },
+            pc: connection.sessionComputer,
             link: connection.modeOnItsWay != nil ? .changing
                 : connection.state != .connected || connection.signalLost ? .lost
                 : connection.transportMode == "USB" ? .cable : .wifi(bars: connection.stats.bars),

@@ -33,29 +33,47 @@ struct Computer: Codable, Equatable {
     var name: String
     /// nil for an older computer that doesn't say.
     var kind: Kind?
+    /// Its network name, when another computer this iPad knows has the same
+    /// name and is of the same kind.
+    var network: String?
 
     /// The name for the middle of a sentence. A name that is written the
     /// other way than the sentence keeps its own order there.
     var inText: String { Self.isolated(name) }
+
+    /// The same where nothing beside it says `kindWords`.
+    var fullInText: String { network.map { Self.isolated("\(name) (\($0))") } ?? inText }
+
+    /// What it is, with what tells it from another of the same name.
+    var kindWords: String? {
+        guard let network else { return kind?.words }
+        guard let kind else { return network }
+        return "\(kind.inText), \(Self.isolated(network))"
+    }
 
     private static func isolated(_ text: String) -> String {
         let turned = isRightToLeft(text) || LanguageStore.shared.current.isRightToLeft
         return turned ? "\u{2068}\(text)\u{2069}" : text
     }
 
-    /// Name and kind for VoiceOver.
-    var spoken: String { [name, kind?.words].compactMap { $0 }.joined(separator: ", ") }
-
     private static func isRightToLeft(_ text: String) -> Bool {
         text.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) || (0xFB1D...0xFEFC).contains($0.value) }
+    }
+
+    /// The network name without the number Bonjour gives a second service of
+    /// one name: "PC (2)" is what a computer called "PC" is listed as.
+    static func withoutNumber(_ network: String) -> Substring {
+        guard network.hasSuffix(")"), let open = network.range(of: " (", options: .backwards) else { return network[...] }
+        let number = network[open.upperBound...].dropLast()
+        return !number.isEmpty && number.allSatisfy(("0"..."9").contains) ? network[..<open.lowerBound] : network[...]
     }
 
     static let maxCharacters = 40
 
     /// `name` as one line of at most `maxCharacters`, without anything that
-    /// would change the text around it, or nil if nothing is left. One
-    /// that is too long ends in "…". The computer does this too, but what
-    /// comes over the network can be anything.
+    /// would change the text around it, or nil if nothing of it could be
+    /// seen. One that is too long ends in "…". The computer has the same rule
+    /// (`eternal_wire::name`), but what comes over the network can be anything.
     static func clean(_ name: String?) -> String? {
         guard let name else { return nil }
         let kept = String(String.UnicodeScalarView(name.unicodeScalars.map { scalar -> Unicode.Scalar in
@@ -66,11 +84,25 @@ struct Computer: Codable, Equatable {
             default: true
             }
         }))
-        let line = kept.split(separator: " ").joined(separator: " ")
         // By scalars, as the computer counts.
-        guard line.unicodeScalars.count > maxCharacters else { return line.isEmpty ? nil : line }
-        return String(String.UnicodeScalarView(line.unicodeScalars.prefix(maxCharacters - 1)))
-            .trimmingCharacters(in: .whitespaces) + "…"
+        let line = kept.unicodeScalars.split(separator: " ").map(String.init).joined(separator: " ")
+        if line.unicodeScalars.allSatisfy({ $0 == " " || isInvisible($0) }) { return nil }
+        guard line.unicodeScalars.count > maxCharacters else { return line }
+        var start = line.unicodeScalars.prefix(maxCharacters - 1)
+        // Nor does it end in a joiner that waits for the rest of an emoji.
+        while let last = start.last, last == " " || last == "\u{200D}" { start.removeLast() }
+        return String(start) + "…"
+    }
+
+    /// Draws nothing by itself: Unicode's default ignorable characters and
+    /// the empty Braille pattern.
+    private static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x00AD, 0x034F, 0x061C, 0x115F...0x1160, 0x17B4...0x17B5, 0x180B...0x180F, 0x200B...0x200F,
+             0x202A...0x202E, 0x2060...0x206F, 0x2800, 0x3164, 0xFE00...0xFE0F, 0xFEFF, 0xFFA0, 0xFFF0...0xFFF8,
+             0x1BCA0...0x1BCA3, 0x1D173...0x1D17A, 0xE0000...0xE0FFF: true
+        default: false
+        }
     }
 }
 
@@ -101,7 +133,25 @@ final class ComputerNames: ObservableObject {
     /// more goes by its network name.
     func computer(_ network: String) -> Computer {
         let entry = entries.last { $0.network == network }
-        return Computer(name: entry?.name ?? network, kind: entry?.kind)
+        return telling(Computer(name: entry?.name ?? network, kind: entry?.kind), network)
+    }
+
+    /// One of the computers the search lists: what it announces itself. Only
+    /// one that announces nothing is as it was last heard of.
+    func computer(_ host: DiscoveredHost, among listed: [DiscoveredHost]) -> Computer {
+        guard let announced = host.announced else { return computer(host.pcName) }
+        let twins = listed.contains { $0.id != host.id && $0.announced == announced }
+        return telling(announced, host.pcName, hasTwin: twins)
+    }
+
+    /// With the network name if there is another of the same name and kind. A
+    /// computer that Bonjour gave a number for a while is no other one.
+    private func telling(_ computer: Computer, _ network: String, hasTwin: Bool = false) -> Computer {
+        let own = Computer.withoutNumber(network)
+        let twin = hasTwin || entries.contains {
+            $0.name ?? $0.network == computer.name && $0.kind == computer.kind && Computer.withoutNumber($0.network) != own
+        }
+        return twin ? Computer(name: computer.name, kind: computer.kind, network: network) : computer
     }
 
     /// What a computer says about itself. Without a `name` it is an older

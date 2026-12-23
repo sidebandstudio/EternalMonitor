@@ -530,7 +530,7 @@ extension ControlPanel.Facts.Link {
     }
 
     func words(pc: Computer?) -> String {
-        let pc = pc?.inText ?? L("Your PC")
+        let pc = pc?.fullInText ?? L("Your PC")
         return switch self {
         case .cable: L("\(pc), cable")
         case .wifi(3...): L("\(pc), strong Wi-Fi")

@@ -17,7 +17,7 @@ struct PairingScreen: View {
     var body: some View {
         ConnectPage {
             ConnectTitle(text: pc.map { L("Type the code on \($0.inText)") } ?? L("Type the code on your PC"), size: 30)
-            KindLine(kind: pc?.kind).padding(.top, 8)
+            KindLine(pc: pc).padding(.top, 8)
             Text(pc == nil ? L("It's showing on your PC now. You only do this once.") : L("It's showing there now. You only do this once."))
                 .font(.app(17, relativeTo: .body))
                 .foregroundStyle(Theme.textMuted)

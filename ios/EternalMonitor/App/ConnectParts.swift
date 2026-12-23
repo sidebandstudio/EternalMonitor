@@ -277,19 +277,20 @@ struct ComputerNameText: View {
     }
 }
 
-/// "Windows PC" or "Mac", with what else there is to say about it. Nothing
-/// for a computer that doesn't tell.
+/// "Windows PC" or "Mac", with what else there is to say about it: for one of
+/// two with the same name, the network name. Nothing for a computer that
+/// doesn't tell.
 struct KindLine: View {
-    let kind: Computer.Kind?
+    let pc: Computer?
     /// Replaces the plain words.
     var text: String?
     var size: CGFloat = 16
 
     var body: some View {
-        if let kind {
+        if let words = text ?? pc?.kindWords {
             HStack(spacing: 6) {
-                Image(systemName: kind.symbol).accessibilityHidden(true)
-                Text(text ?? kind.words)
+                if let kind = pc?.kind { Image(systemName: kind.symbol).accessibilityHidden(true) }
+                Text(words)
             }
             .font(.app(size, relativeTo: .callout))
             .foregroundStyle(Theme.textMuted)
@@ -330,7 +331,7 @@ struct PCCard: View {
                 PCPicture(kind: computer.kind, width: pictureWidth).padding(.bottom, 4)
                 VStack(spacing: 4) {
                     ComputerNameText(name: computer.name)
-                    KindLine(kind: computer.kind, text: kind)
+                    KindLine(pc: computer, text: kind)
                 }
                 if let note { PCNote(text: note) }
                 // Side by side, the buttons stand on one line.
@@ -354,7 +355,7 @@ struct PCCard: View {
         }
         .buttonStyle(PCCardStyle())
         .disabled(!ready)
-        .modifier(PCButton(label: [computer.name, kind ?? computer.kind?.words, note], ready: ready, connect: connect))
+        .modifier(PCButton(label: [computer.name, kind ?? computer.kindWords, note], ready: ready, connect: connect))
     }
 
     private struct PCCardStyle: ButtonStyle {
@@ -386,7 +387,7 @@ struct PCRow: View {
                 PCPicture(kind: computer.kind, width: 80)
                 VStack(alignment: .leading, spacing: 4) {
                     ComputerNameText(name: computer.name, size: 18)
-                    KindLine(kind: computer.kind, text: kind, size: 14.5)
+                    KindLine(pc: computer, text: kind, size: 14.5)
                     if let note { PCNote(text: note) }
                 }
                 .multilineTextAlignment(.leading)
@@ -407,7 +408,7 @@ struct PCRow: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color(hex: 0x34343B), lineWidth: 1))
         .disabled(!ready)
-        .modifier(PCButton(label: [computer.name, kind ?? computer.kind?.words, note], ready: ready, connect: connect))
+        .modifier(PCButton(label: [computer.name, kind ?? computer.kindWords, note], ready: ready, connect: connect))
     }
 }
 

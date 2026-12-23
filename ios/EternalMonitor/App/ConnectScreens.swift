@@ -113,23 +113,25 @@ struct HomePC: Identifiable, Equatable {
     var service: String?
     var finding = false
     var outdated = false
-    /// When this iPad last had its picture, over Wi-Fi.
+    /// When this iPad last had its picture.
     var lastUsed: Date?
 
-    /// The kind, and for one of two with the same name and kind, which of
-    /// them it is: used today or new here, or else the network name. nil
-    /// when the kind alone will do.
+    /// For one of two with the same name and kind: the kind, the network name
+    /// and, if that differs, whether it was used today or is new here. nil
+    /// when what the computer says of itself will do.
     func kindToTell(from others: [HomePC], now: Date = .now) -> String? {
-        guard let kind = computer.kind else { return nil }
-        let twins = others.filter { $0.id != id && $0.computer == computer }
-        guard !twins.isEmpty else { return nil }
+        let twins = others.filter { isTwin(of: $0) }
         let use = use(now: now)
-        if twins.contains(where: { $0.use(now: now) == use }) { return "\(kind.inText), \(name)" }
+        guard let words = computer.kindWords, !twins.contains(where: { $0.use(now: now) == use }), !twins.isEmpty else { return nil }
         return switch use {
-        case .today: L("\(kind.inText), used today")
-        case .before: L("\(kind.inText), used before")
-        case .never: L("\(kind.inText), new here")
+        case .today: L("\(words), used today")
+        case .before: L("\(words), used before")
+        case .never: L("\(words), new here")
         }
+    }
+
+    func isTwin(of other: HomePC) -> Bool {
+        id != other.id && computer.name == other.computer.name && computer.kind == other.computer.kind
     }
 
     private enum Use { case today, before, never }
@@ -192,7 +194,7 @@ struct PCsScreen<Notices: View>: View {
                 }
                 .frame(maxWidth: pcs.count == 2 ? 720 : 1090)
                 .padding(.top, 30)
-                if kinds.contains(where: { $0 != nil }) {
+                if pcs.contains(where: { pc in pcs.contains(where: pc.isTwin) }) {
                     ConnectText(text: L("Two have the same name. You can change it on either computer."))
                 }
             }
@@ -252,7 +254,7 @@ struct NoPCScreen<Notices: View>: View {
                     divider
                     Button { connect(pc) } label: {
                         tip(pc.computer.kind?.symbol ?? "clock.arrow.circlepath", L("Connect to \(pc.computer.inText)"),
-                            pc.computer.kind.map { L("\($0.inText), used before") } ?? L("You used this PC before"), opens: true)
+                            pc.computer.kindWords.map { L("\($0), used before") } ?? L("You used this PC before"), opens: true)
                     }
                     .buttonStyle(RowButtonStyle())
                     .accessibilityIdentifier("connect.saved")
@@ -488,7 +490,7 @@ struct ReturningScreen: View {
                 if let pc {
                     VStack(spacing: 4) {
                         ComputerNameText(name: pc.name)
-                        KindLine(kind: pc.kind)
+                        KindLine(pc: pc)
                     }
                 }
                 ConnectProgress(text: status).frame(minHeight: 54)
@@ -512,7 +514,7 @@ struct ConnectingScreen: View {
     var body: some View {
         ConnectPage {
             ConnectTitle(text: answered ? L("Almost there") : name.map { L("Connecting to \($0)") } ?? L("Connecting to your PC"))
-            KindLine(kind: pc?.kind).padding(.top, 10)
+            KindLine(pc: pc).padding(.top, 10)
             ConnectSteps(steps: steps).padding(.top, 24)
             if let note {
                 ConnectText(text: note)
@@ -554,7 +556,7 @@ struct CheckingScreen: View {
     var body: some View {
         ConnectPage {
             ConnectTitle(text: pc.map { L("Lost \($0.inText). Checking why") } ?? L("Lost your PC. Checking why"))
-            KindLine(kind: pc?.kind).padding(.top, 10)
+            KindLine(pc: pc).padding(.top, 10)
             ConnectSteps(steps: [
                 .init(id: 0, text: network, state: lost.onNetwork == nil ? .current : lost.onNetwork == true ? .done : .failed),
                 .init(id: 1, text: lost.isAtHome ? L("Your PC is on the same Wi-Fi") : L("Waiting for your PC to answer"),
@@ -603,7 +605,7 @@ struct TroubleScreen: View {
                     .accessibilityHidden(true)
             }
             ConnectTitle(text: trouble.shownTitle).padding(.top, 14)
-            KindLine(kind: trouble.pc?.kind).padding(.top, 10)
+            KindLine(pc: trouble.pc).padding(.top, 10)
             ConnectText(text: trouble.detail.text)
             if let waiting = trouble.waiting { ConnectProgress(text: waiting.text).padding(.top, 22) }
             ConnectButtons {
@@ -647,7 +649,7 @@ struct TroubleScreen: View {
                 PCPicture(kind: pc.computer.kind, width: 64)
                 VStack(alignment: .leading, spacing: 3) {
                     ComputerNameText(name: pc.computer.name, size: 17)
-                    KindLine(kind: pc.computer.kind, text: pc.computer.kind.map { L("\($0.inText), is ready") }, size: 14.5)
+                    KindLine(pc: pc.computer, text: pc.computer.kindWords.map { L("\($0), is ready") }, size: 14.5)
                 }
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -655,7 +657,7 @@ struct TroubleScreen: View {
             .accessibilityElement(children: .combine)
             Button(L("Connect")) { connect(pc) }
                 .buttonStyle(PillButtonStyle())
-                .accessibilityLabel(L("Connect to \(pc.computer.inText)"))
+                .accessibilityLabel(L("Connect to \(pc.computer.fullInText)"))
                 .accessibilityIdentifier("connect.other")
         }
         .padding(.leading, 16)

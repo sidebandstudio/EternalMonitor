@@ -188,11 +188,12 @@ struct ConnectView: View {
     /// The PCs the search lists, and the one used last if it isn't among
     /// them: Bonjour can miss it, as over a VPN.
     private var pcs: [HomePC] {
-        let listed = scanner.hosts.map { host in
-            HomePC(id: host.id, name: host.pcName, computer: computers.computer(host.pcName), host: host.address, port: host.port, service: host.name,
-                   finding: host.finding,
+        let hosts = scanner.hosts
+        let listed = hosts.map { host in
+            HomePC(id: host.id, name: host.pcName, computer: computers.computer(host, among: hosts), host: host.address, port: host.port,
+                   service: host.name, finding: host.finding,
                    outdated: updates.pcNeedsUpdate(PCVersions.version(address: host.address, name: host.name)),
-                   lastUsed: recents.connections.first { !$0.isUSB && ($0.name == host.pcName || $0.host == host.address) }?.lastUsed)
+                   lastUsed: RecentConnection.lastUsed(host, in: recents.connections, listed: hosts))
         }
         guard let last = saved.first, !listed.contains(where: { $0.name == last.name }) else { return listed }
         return [last] + listed
@@ -219,7 +220,11 @@ struct ConnectView: View {
 
     private func connect(to pc: HomePC) {
         guard let host = pc.host else { return }
-        if let service = pc.service { oldPC.connecting(service: service, address: host) }
+        if let service = pc.service {
+            oldPC.connecting(service: service, address: host)
+            // The next screens name it as the list did.
+            if let listed = scanner.hosts.first(where: { $0.id == pc.id }) { scanner.remember(listed) }
+        }
         address.host = host
         address.port = String(pc.port)
         connectionManager.connect(host: host, port: pc.port, found: pc.service != nil, name: pc.name)
@@ -339,7 +344,8 @@ struct ConnectView: View {
             }, notNow: { withAnimation(Motion.fade) { connectionManager.finishFeedbackAsk() } })
         }
         if let card = oldPC.card {
-            OldPCCard(card: card, close: { withAnimation(Motion.fade) { oldPC.close() } })
+            OldPCCard(card: card, pc: scanner.hosts.first { $0.pcName == card.pc }.map { computers.computer($0, among: scanner.hosts) }
+                ?? computers.computer(card.pc), close: { withAnimation(Motion.fade) { oldPC.close() } })
         }
         if starAsk.shown(connectionManager.feedbackAsk, streaming: false, updateBanner: updates.banner != nil) {
             StarAskCard(thanked: starAsk.tapped, open: openRepository, close: {

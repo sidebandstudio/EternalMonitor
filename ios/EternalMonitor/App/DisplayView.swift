@@ -118,7 +118,7 @@ struct DisplayView: View {
                     .foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("display.reconnecting")
-                KindLine(kind: pc?.kind)
+                KindLine(pc: pc)
                 Text(L("The picture comes back as soon as it answers."))
                     .font(.app(15.5, relativeTo: .callout))
                     .foregroundStyle(Theme.textMuted)

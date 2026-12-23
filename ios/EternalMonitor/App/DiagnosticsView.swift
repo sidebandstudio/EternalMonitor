@@ -108,10 +108,9 @@ struct DiagnosticsView: View {
 
     /// Live values from HELLO_ACK, refreshed by heartbeats.
     @ViewBuilder private var connectedPC: some View {
-        if let host = connectionManager.hostInfo, let config = connectionManager.hostStreamConfig {
+        if let computer = connectionManager.sessionComputer, let config = connectionManager.hostStreamConfig {
             SettingsCard {
-                let computer = computers.computer(host.hostName)
-                SettingsValue(title: computer.kind?.words ?? L("PC"), value: computer.name)
+                SettingsValue(title: computer.kind?.words ?? L("PC"), value: computer.fullInText)
                 SettingsLine()
                 SettingsValue(title: L("Resolution"),
                               value: L("\(Int(config.width)) × \(Int(config.height)) at \(Int(config.fps)) fps"))

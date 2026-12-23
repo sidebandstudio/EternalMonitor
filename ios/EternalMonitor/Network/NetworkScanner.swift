@@ -26,6 +26,10 @@ struct DiscoveredHost: Identifiable, Equatable {
     /// older ones say only what they are.
     var givenName: String?
     var kind: Computer.Kind?
+    /// The computer as this service announces it, or nil when it says nothing.
+    var announced: Computer? {
+        kind == nil && givenName == nil ? nil : Computer(name: Computer.clean(givenName) ?? pcName, kind: kind)
+    }
 
     init(name: String, address: String?, port: UInt16, finding: Bool = false, version: String? = nil,
          givenName: String? = nil, kind: Computer.Kind? = nil) {
@@ -312,7 +316,7 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
 
     /// Keeps what the computer says about itself, for the times it isn't
     /// there.
-    private func remember(_ host: DiscoveredHost) {
+    func remember(_ host: DiscoveredHost) {
         guard host.kind != nil || host.givenName != nil else { return }
         computers.heard(host.pcName, name: host.givenName, kind: host.kind)
     }
