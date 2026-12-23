@@ -128,7 +128,8 @@ this up for you.
 
 A cable gives a steadier picture than Wi-Fi and charges the iPad.
 
-1. Plug the iPad into the PC and unlock the iPad.
+1. Open EternalMonitor on the PC, plug the iPad into it and unlock the iPad. After
+   the first time the window can stay closed.
 2. The first time, the iPad asks **Trust This Computer?** Tap **Trust** and
    enter your iPad passcode.
 3. Open EternalMonitor on the iPad. It connects over the cable on its own.

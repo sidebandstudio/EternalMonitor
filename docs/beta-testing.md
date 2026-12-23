@@ -310,12 +310,12 @@ Use `docs/hardware-verification.md` for the complete checklist and expected resu
 ## USB tester setup
 
 Use a data cable, unlock the iPad and accept Trust This Computer. Keep the
-EternalMonitor app open. Try it with Apple Devices closed, open and not
-installed. With it closed, the host reaches the iPad by itself. With it open,
-the host uses Apple's service, which listens at 127.0.0.1:27015. The app
-listens on iPad loopback port 9877. Do not open that iPad port to the LAN. If
-the cable doesn't connect, record what the host's window says and which way the
-log names (`usb_way`, `usb_trouble`).
+EternalMonitor app open, and the first time the PC's window too. Try it with
+Apple Devices closed, open and not installed. With it closed, the host reaches
+the iPad by itself. With it open, the host uses Apple's service, which listens
+at 127.0.0.1:27015. The app listens on iPad loopback port 9877. Do not open
+that iPad port to the LAN. If the cable doesn't connect, record what the host's
+window says and which way the log names (`usb_way`, `usb_trouble`).
 
 ## GPU coverage
 

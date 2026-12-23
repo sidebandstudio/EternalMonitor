@@ -687,13 +687,30 @@ which few people knew. Now the PC reaches the iPad by itself
   Otherwise our own way. An iPad has 15 seconds from the moment Windows has it
   ready; the clock stands still while Windows sets it up and while the iPad is
   locked or waits for Trust. After that one window offers Apple Devices.
+- **Which iPads.** One that has used our app over a cable on this PC, or any while
+  someone has our window open to connect. When an iPad is connected over Wi-Fi and
+  only one is on a cable, that one is tried too, and let go without a word if our
+  app doesn't answer. Every other iPad stays as Windows has it. The known ones are
+  kept in `cable.json` beside the settings, not by their serial numbers but by what
+  those become with a secret of this PC. "Forget all iPads" deletes that file.
+- **What it changes for others.** Windows has one event for all Apple devices.
+  While we hold it, an iPhone or a second iPad that is plugged in shows its second
+  interface too, and its photos are gone from Windows for 5 to 15 seconds.
 - **Only one side at a time.** Apple's service can't see an iPad we hold, and we
   can't reach one it holds. Someone who opens Apple Devices gets a line with a
-  button that hands the iPad over. We never end another program.
+  button that hands the iPad over. We never end another program. After the sign-in
+  Apple's service gets up to 30 seconds if Windows starts it by itself, and one
+  answer that fails is no reason to take an iPad from it.
 - **No driver of our own.** Everything goes through what Windows brings for an iPad
   by itself. What isn't documented is in `undocumented.rs`, one sentence each, and
   when one of them fails, the window comes up. Nothing waits for a driver that
-  doesn't answer: opening, reading and writing have threads of their own.
+  doesn't answer: opening, closing, reading and writing have threads of their own.
+- **A way out of everything that stops.** An iPad that owes an answer for three
+  seconds gets one more call; without an answer to that its interface is opened
+  again. The iPad answers that call, not the app, so a quiet one is left alone: no
+  stream, the app in the background, a still picture. An iPad that doesn't
+  come back with its second interface is tried three times. Unplugging the cable and
+  plugging it in again starts everything from the beginning.
 - **One write at a time.** The driver takes several at once, but then the iPad soon
   hears nothing more until its interface is opened again. The empty write that ends
   a full packet counts too. The stand-in in the tests refuses a second one.
