@@ -8,7 +8,8 @@
 #     was built on;
 #   - the signature, deep and strict, and the designated requirement;
 #   - the hardened runtime and team on the app and on every library;
-#   - no entitlements;
+#   - no entitlements, or with a provisioning profile those of
+#     Keychain.entitlements, which the profile allows for this certificate;
 #   - with --release, a Developer ID signature with a secure timestamp.
 #
 #   packaging/macos/verify-app.sh [--unsigned | --release] [APP]
@@ -87,7 +88,30 @@ echo "     designated => $requirement"
 codesign --verify -R="identifier \"$bundle_id\" and anchor apple generic and certificate leaf[subject.OU] = \"$team\"" "$app" &&
   ok "satisfies: $bundle_id, team $team" || fail "does not satisfy $bundle_id, team $team"
 entitlements=$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -convert json -o - - 2>/dev/null || echo '{}')
-[[ $entitlements == '{}' || -z $entitlements ]] && ok "no entitlements" || fail "entitlements: $entitlements"
+profile=$app/Contents/embedded.provisionprofile
+if [[ ! -f $profile ]]; then
+  [[ $entitlements == '{}' || -z $entitlements ]] && ok "no entitlements, no private connection" || fail "entitlements: $entitlements"
+else
+  signed=$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -convert xml1 -o - - || true)
+  [[ $signed == "$(plutil -convert xml1 -o - "$here/Keychain.entitlements")" ]] &&
+    ok "the entitlements of Keychain.entitlements" || fail "entitlements: $entitlements"
+  work=$(mktemp -d "${TMPDIR:-/tmp}/em-verify.XXXXXX")
+  security cms -D -i "$profile" -o "$work/profile.plist" 2>/dev/null || true
+  allows() { plutil -extract "$1" raw -o - "$work/profile.plist" 2>/dev/null || true; }
+  id=$(allows 'Entitlements.com\.apple\.application-identifier')
+  group=$(allows Entitlements.keychain-access-groups.0)
+  [[ $id == "$team.$bundle_id" && ( $group == "$id" || $group == "$team.*" ) ]] &&
+    ok "the profile is for $id" || fail "the profile is for ${id:-no Mac app}, keychain access group ${group:-missing}"
+  expires=$(allows ExpirationDate)
+  [[ $expires > $(date -u +%Y-%m-%dT%H:%M:%SZ) ]] && ok "the profile ends $expires" || fail "the profile ended ${expires:-, or has no date}"
+  codesign -d --extract-certificates="$work/certificate" "$app" 2>/dev/null
+  allowed=no
+  for (( i = 0; i < $(allows DeveloperCertificates); i++ )); do
+    [[ $(allows DeveloperCertificates.$i) == $(base64 -i "$work/certificate0") ]] && allowed=yes
+  done
+  [[ $allowed == yes ]] && ok "the profile has the app's certificate" || fail "the profile doesn't have the app's certificate"
+  rm -r "$work"
+fi
 
 for file in $machos; do
   details=$(codesign -dvv "$file" 2>&1)

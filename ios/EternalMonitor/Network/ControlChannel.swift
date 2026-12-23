@@ -18,7 +18,7 @@ final class ControlChannel {
         let streamConfig: StreamConfig
         /// Followed through the session with `Heartbeat.hostCaps`.
         var hostCaps: UInt16
-        let authToken: Data
+        var authToken: Data
     }
 
     var onSessionEstablished: ((SessionInfo) -> Void)?
@@ -400,6 +400,14 @@ final class ControlChannel {
             talk.say(message, at: Self.uptime)
             sendTalk()
         }
+    }
+
+    /// The PC goes on with a new session, where nothing was said yet. On the
+    /// channel's queue.
+    func startTalkOver() {
+        talkTimer?.cancel()
+        talkTimer = nil
+        talk = TalkEnd()
     }
 
     private static var uptime: TimeInterval { Double(clientNowUs()) / 1_000_000 }

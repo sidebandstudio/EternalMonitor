@@ -4,7 +4,8 @@ import Foundation
 /// second after each refusal, so the refusal would repeat for as long as the
 /// cable stays in. Until something changes, the iPad stops answering the
 /// cable: after Busy for a wait that grows with each Busy in a row, after a
-/// version refusal until the user taps Try again or Connect USB, and after a
+/// version refusal until the user taps Try again or Connect USB, while it asks
+/// the user something for as long, and after a
 /// graphics tablet refusal for a fixed wait, since the PC may go back to
 /// streaming to this iPad.
 struct CableHold: Equatable {
@@ -12,6 +13,8 @@ struct CableHold: Equatable {
         case busy
         case version
         case tabletNeedsInput
+        /// The user decides whether to pair with this PC.
+        case question
     }
 
     let reason: Reason

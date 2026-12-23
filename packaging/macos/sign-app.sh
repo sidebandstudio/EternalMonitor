@@ -13,6 +13,10 @@
 # rebuilds. EM_SIGN_IDENTITY is a certificate's SHA-1 or name, EM_SIGN_KEYCHAIN
 # the keychain it is in and EM_SIGN_PASSWORD_FILE the file with that keychain's
 # password. They and EM_SIGN_TIMEOUT override the defaults.
+#
+# EM_PROVISIONING_PROFILE is the Developer ID profile for the bundle ID, for
+# --release only. The app then carries it and may use the Keychain, which a
+# private connection needs. Without one the app says that it can't make any.
 set -euo pipefail
 here=${0:A:h}
 release=()
@@ -24,6 +28,15 @@ if [[ ${1:-} == --release ]]; then
 fi
 app=${1:?usage: sign-app.sh [--release] APP}
 app=${app:A}
+entitlements=$here/EternalMonitor.entitlements
+if [[ $app != *.dmg ]]; then
+  profile=$app/Contents/embedded.provisionprofile
+  rm -f "$profile"
+  if [[ -n ${EM_PROVISIONING_PROFILE:-} ]]; then
+    cp "$EM_PROVISIONING_PROFILE" "$profile"
+    entitlements=$here/Keychain.entitlements
+  fi
+fi
 bundle_id=com.sidebandstudio.eternalmonitor.machost
 identity=${EM_SIGN_IDENTITY:-035589F28BE7EE106A491FE7E8A544A667FE92BF} # Apple Development: Created via API (4Z7KFJ8DWZ)
 keychain=${EM_SIGN_KEYCHAIN:-$HOME/Library/Keychains/em-mac-dev.keychain-db}
@@ -42,6 +55,6 @@ relock() {
 trap relock EXIT
 trap 'exit 130' INT TERM HUP
 "$here/scripts/gui-run.sh" --timeout "${EM_SIGN_TIMEOUT:-300}" -- "$here/scripts/sign-in-session.sh" \
-  "$unlock" "$keychain" "$password_file" "$identity" "$app" "$bundle_id" "$here/EternalMonitor.entitlements" "$timestamp"
+  "$unlock" "$keychain" "$password_file" "$identity" "$app" "$bundle_id" "$entitlements" "$timestamp"
 
 [[ $app == *.dmg ]] || "$here/verify-app.sh" $release "$app"

@@ -32,6 +32,8 @@ struct ConnectView: View {
     @State private var showQRScanner = false
     @State private var preparingFeedback = false
     @State private var starAsk = StarAsk()
+    /// The iPad can't read its pairings, and the person starts over.
+    @State private var forgetsPairings = false
 
     var body: some View {
         let facts = facts
@@ -66,6 +68,13 @@ struct ConnectView: View {
                 showQRScanner = false
                 scanned(value)
             }, onCancel: { showQRScanner = false })
+        }
+        .alert(L("Forgetting your paired PCs can't be undone."), isPresented: $forgetsPairings) {
+            Button(L("Forget"), role: .destructive) {
+                // The screen stays if the iPad still can't.
+                if connectionManager.forgetPairedHosts() { goHome() }
+            }
+            Button(L("Cancel"), role: .cancel) {}
         }
         .onChange(of: screen) { _, screen in
             // The trouble screen says so itself, each time it changes.
@@ -244,7 +253,7 @@ struct ConnectView: View {
         case .success(let target):
             address.host = target.host
             address.port = String(target.port)
-            connectionManager.connect(host: target.host, port: target.port, token: target.token)
+            connectionManager.connect(host: target.host, port: target.port, token: target.token, scan: target.scan)
         case .failure(let error):
             connectionManager.reportQRFailure(error)
         }
@@ -297,6 +306,10 @@ struct ConnectView: View {
             goHome()
             typesAddress = true
         case .updateThisApp: IPadUpdate.open()
+        case .pairAgain, .pair: connectionManager.pairAgain()
+        case .connectOpenly: connectionManager.connectWithoutEncryption()
+        case .forgetPC: connectionManager.forgetThisPC()
+        case .forgetAll: forgetsPairings = true
         }
     }
 

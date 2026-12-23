@@ -1,4 +1,5 @@
 import CryptoKit
+import EternalTransportV3
 import Foundation
 import Network
 import os
@@ -211,9 +212,9 @@ enum MovedPC {
 
     /// As `confirm`, with the PC's signed answer: the port it receives the
     /// stream on and its home network addresses, one of them `host`.
-    static func identify(host: String, port: UInt16, token: Data, link: any MediaLink, attempts: Int = 8,
+    static func identify(host: String, port: UInt16, token: Data, key: ClientKey? = nil, link: any MediaLink, attempts: Int = 8,
                          interval: Double = 0.25) async -> WireIdentity? {
-        guard case .same(let identity) = await ask(host: host, port: port, token: token, link: link, attempts: attempts,
+        guard case .same(let identity) = await ask(host: host, port: port, token: token, key: key, link: link, attempts: attempts,
                                                    interval: interval) else { return nil }
         return identity
     }
@@ -223,17 +224,19 @@ enum MovedPC {
         /// It does, and signed where it receives the stream.
         case same(WireIdentity)
         /// EternalMonitor answered and can't: another PC, or this one after
-        /// its pairings were reset.
+        /// its pairings were reset or this iPad was removed.
         case other
         case silent
+        /// This iPad can't read what the PC has to show.
+        case unreadable
     }
 
-    static func ask(host: String, port: UInt16, token: Data, link: any MediaLink, attempts: Int = 8,
+    /// `key` is what to prove when `token` stands for a PC with a sealed
+    /// connection.
+    static func ask(host: String, port: UInt16, token: Data, key: ClientKey? = nil, link: any MediaLink, attempts: Int = 8,
                     interval: Double = 0.25) async -> Answer {
-        var generator = SystemRandomNumberGenerator()
-        let nonce = Data((0..<16).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
-        let request = Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .identify(WireIdentify(nonce: nonce)))
-        let key = SymmetricKey(data: token)
+        if PairingStore.privateHost(token) != nil, key == nil { return .other }
+        let question = key.map { ProofQuestion(key: $0) } ?? ProofQuestion(token: token)
         let asked = IPv4Address(host)?.rawValue
         let box = LinkBox(link)
         // The caller no longer needs the answer: nothing more is sent.
@@ -252,12 +255,16 @@ enum MovedPC {
                     continuation.resume(returning: result)
                 }
                 stop.withLock { $0 = { finish(.silent) } }
+                let doubted = OSAllocatedUnfairLock(initialState: false)
+                let (seconds, attoseconds) = PrivateConnection.patience.components
+                let patience = Double(seconds) + Double(attoseconds) / 1e18
                 link.onControlDatagram = { data in
-                    guard case .identity(let identity)? = Wire.parseControl(data)?.message,
-                          identity.version == WireIdentify.version, identity.nonce == nonce else { return }
-                    let signed = WireIdentity.message(nonce: nonce, port: identity.port, addresses: identity.addresses)
-                    guard HMAC<SHA256>.isValidAuthenticationCode(identity.proof, authenticating: signed, using: key) else {
-                        return finish(.other)
+                    guard let (identity, isProof) = question.read(data) else { return }
+                    guard isProof else {
+                        guard PrivateConnection.isOn else { return finish(.other) }
+                        // Anyone could say that. The PC itself may still answer.
+                        if doubted.withLock({ doubted in defer { doubted = true }; return doubted }) { return }
+                        return box.link.controlQueue.asyncAfter(deadline: .now() + patience) { finish(.other) }
                     }
                     // The PC signs where it receives the stream. An answer for
                     // another address isn't the saved PC at this one.
@@ -267,7 +274,8 @@ enum MovedPC {
                 link.onListenerReady = { _ in
                     for attempt in 0..<attempts {
                         box.link.controlQueue.asyncAfter(deadline: .now() + interval * Double(attempt)) {
-                            if !done.withLock({ $0 }) { box.link.send(request) }
+                            guard !done.withLock({ $0 }) else { return }
+                            box.link.send(question.datagram)
                         }
                     }
                 }
@@ -285,4 +293,39 @@ enum MovedPC {
         let link: any MediaLink
         init(_ link: any MediaLink) { self.link = link }
     }
+}
+
+/// Asks a PC to show that it holds this iPad's pairing, and reads its answers.
+/// One without the pairing answers with a proof that is none, which anyone
+/// else could send as well.
+struct ProofQuestion {
+    let datagram: Data
+    private let nonce: Data
+    private let proves: (_ proof: Data, _ message: Data) -> Bool
+
+    init(key: ClientKey) {
+        self.init(devId: Data(key.devId.bytes)) { key.proves($0, of: $1) }
+    }
+
+    /// A pairing from before v3.
+    init(token: Data) {
+        self.init(devId: nil) { HMAC<SHA256>.isValidAuthenticationCode($0, authenticating: $1, using: SymmetricKey(data: token)) }
+    }
+
+    private init(devId: Data?, proves: @escaping (Data, Data) -> Bool) {
+        var generator = SystemRandomNumberGenerator()
+        nonce = Data((0..<16).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
+        datagram = Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .identify(WireIdentify(nonce: nonce, devId: devId)))
+        self.proves = proves
+    }
+
+    /// Nil for anything but an answer to this question.
+    func read(_ data: Data) -> (identity: WireIdentity, isProof: Bool)? {
+        guard case .identity(let identity)? = Wire.parseControl(data)?.message,
+              identity.version == WireIdentify.version, identity.nonce == nonce else { return nil }
+        let signed = WireIdentity.message(nonce: nonce, port: identity.port, addresses: identity.addresses)
+        return (identity, proves(identity.proof, signed))
+    }
+
+    func isProof(_ data: Data) -> Bool? { read(data)?.isProof }
 }
