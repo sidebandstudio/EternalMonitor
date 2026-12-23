@@ -285,9 +285,12 @@ impl AnalyzerApp {
             Now::On(run) if !clear || run.mode != mode => self.tour.now = Now::Off,
             _ => {}
         }
-        let busy = ctx.input(|input| input.pointer.any_down()) || ctx.text_edit_focused();
+        // The box for the computer's name opens where the bubbles are. The
+        // tour waits until it is closed.
+        let naming = self.home.naming.is_some();
+        let busy = naming || ctx.input(|input| input.pointer.any_down()) || ctx.text_edit_focused();
         let was_busy = std::mem::replace(&mut self.tour.busy, busy);
-        if home {
+        if home && !naming {
             self.draw_tour(ctx, client, now, was_busy || busy);
         }
         self.tour.said = self.tour.said.filter(|(_, since)| now - since < SAID_FOR);

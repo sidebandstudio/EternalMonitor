@@ -1559,7 +1559,9 @@ fn escape_lets_go_before_it_skips_the_tour(pc: &Pc) {
     assert_eq!(shared.desk.side(IPAD_ID), Side::Right);
     assert!(shows(&home, TOUR_SIDE), "the drag ends, not the tour");
     // Whoever types a name on this page leaves the field with it.
+    // Meanwhile the tour is out of its way.
     type_name(&mut home, "DESK-PC", "Main PC");
+    assert!(!shows(&home, TOUR_SIDE));
     home.key_press(Key::Escape);
     home.run_steps(4);
     assert!(!shows(&home, NAME));
