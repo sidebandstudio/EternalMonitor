@@ -124,7 +124,8 @@ struct DeckScreen: View {
                 Button { connection.beOnlyDeck(false) } label: { Label(L("Show the screen here"), systemImage: "display") }
                 Button { controls.settings = true } label: { Label(L("Settings"), systemImage: "gearshape") }
                 Button(role: .destructive) { connection.cancel() } label: { Label(L("Disconnect"), systemImage: "xmark") }
-            } label: { symbol("ellipsis") }
+            // The picture would lie over the menu for VoiceOver on iOS 17 and 18.
+            } label: { symbol("ellipsis").accessibilityHidden(true) }
                 .accessibilityLabel(L("More"))
                 .accessibilityIdentifier("deck.more")
         }
