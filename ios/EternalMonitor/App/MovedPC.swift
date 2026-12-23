@@ -261,6 +261,7 @@ enum MovedPC {
                 link.onControlDatagram = { data in
                     guard let (identity, isProof) = question.read(data) else { return }
                     guard isProof else {
+                        guard PrivateConnection.isOn else { return finish(.other) }
                         // Anyone could say that. The PC itself may still answer.
                         if doubted.withLock({ doubted in defer { doubted = true }; return doubted }) { return }
                         return box.link.controlQueue.asyncAfter(deadline: .now() + patience) { finish(.other) }

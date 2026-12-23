@@ -291,6 +291,22 @@ final class MovedPCTests: XCTestCase {
         }
     }
 
+    /// An answer without the pairing ends the question at once, as it always
+    /// did. Only an iPad with private connections waits for a better one.
+    func testOnlyWithPrivateConnectionsDoesTheIPadWaitForABetterAnswer() async {
+        defer { UserDefaults.standard.removeObject(forKey: "privateConnection") }
+        for on in [false, true] {
+            UserDefaults.standard.set(on, forKey: "privateConnection")
+            let answer = await MovedPC.ask(host: "127.0.0.1", port: 9876, token: Self.token,
+                                           link: TwoAnswersLink(first: Data(2...17), second: Self.token))
+            switch answer {
+            case .other: XCTAssertFalse(on)
+            case .same: XCTAssertTrue(on)
+            default: XCTFail("\(answer)")
+            }
+        }
+    }
+
     /// The answer at the address Bonjour gave comes from the saved PC at
     /// another address, and says so: it isn't the saved PC at this address.
     /// No HELLO2, no token.
@@ -445,4 +461,28 @@ final class MovedPCTests: XCTestCase {
         XCTAssertEqual(setup.asked().count, 1, "looked once, not again from the new address")
         XCTAssertEqual(setup.manager.problem, .noReplyAtNewAddress("127.0.0.1"))
     }
+}
+
+/// Answers the first question twice in a row, with the proof of one pairing
+/// and then of another.
+private final class TwoAnswersLink: MediaLink {
+    let datagrams = MediaDatagrams()
+    let controlQueue = DispatchQueue(label: "two-answers")
+    var onConnectionEstablished: (() -> Void)?
+    var onError: ((LinkError) -> Void)?
+    var onListenerReady: ((UInt16) -> Void)?
+    var onClosed: (() -> Void)?
+    private let tokens: [Data]
+    init(first: Data, second: Data) { tokens = [first, second] }
+    func start(host: String) -> Bool { onListenerReady?(9876); return true }
+    func send(_ data: Data) {
+        guard case .identify(let request)? = Wire.parseControl(data)?.message else { return }
+        let addresses = [Data([127, 0, 0, 1])]
+        for token in tokens {
+            onControlDatagram?(Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .identity(WireIdentity(
+                nonce: request.nonce, port: 9876, addresses: addresses,
+                proof: MovedPC.proof(token: token, nonce: request.nonce, port: 9876, addresses: addresses)))))
+        }
+    }
+    func stop() {}
 }
