@@ -1077,7 +1077,7 @@ final class ConnectionManager: ObservableObject {
         } else if saysDrawingOff {
             saysDrawingOff = false
             show(.drawingOff)
-        } else if untold.contains(.touch), fixedSettings.isEmpty, pcFollowsSettings, sessionWantsInput {
+        } else if untold.contains(.touch), !fixedSettings.contains(.touch), pcFollowsSettings, sessionWantsInput {
             show(.touchOn)
         }
     }
