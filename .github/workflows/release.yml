@@ -242,6 +242,10 @@ jobs:
                   throw "$file is not validly signed and timestamped."
               }
           }
+          # The camera is off, so Setup doesn't have its DLL yet.
+          if (Get-ChildItem "build\installer-staging" -Recurse -Filter "*camera*") {
+              throw "The camera is in Setup."
+          }
 
       - name: Check the update helper's imports
         shell: pwsh

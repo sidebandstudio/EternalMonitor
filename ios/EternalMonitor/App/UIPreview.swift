@@ -35,7 +35,7 @@ import SwiftUI
 /// listens on a free port.
 enum UIPreview {
     static let mode = ProcessInfo.processInfo.environment["EM_UI_PREVIEW"] ?? ""
-    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" || mode == "second" || mode == "mirror" || mode == "deck-panel" || mode == "role" || mode.hasPrefix("reconnecting") || mode.hasPrefix("mac") }
+    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" || mode == "second" || mode == "mirror" || mode == "deck-panel" || mode == "role" || mode.hasPrefix("reconnecting") || mode.hasPrefix("mac") || mode.hasPrefix("camera-over") }
     /// The PC does what the panel asks.
     static var answers: Bool { ["second", "mirror", "draw", "mac", "mac-mirror", "mac-no-control"].contains(mode) }
     static var panel: ControlPanel.Page? {
@@ -133,6 +133,13 @@ enum UIPreview {
             manager.fps = 60
             manager.transportMode = "USB"
             manager.state = .connected
+        // "camera-over": over the PC's screen. Else the camera has it all.
+        case _ where mode.hasPrefix("camera"):
+            if mode.hasPrefix("camera-over") {
+                manager.transportMode = "WiFi"
+                manager.state = .connected
+            }
+            manager.camera.preview()
         case "restoring":
             manager.transportMode = "WiFi"
             manager.state = .connected

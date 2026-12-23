@@ -316,6 +316,11 @@ mod imp {
             });
         }
 
+        /// A note next to the clock.
+        pub(in crate::gui) fn note(&self, title: &'static str, body: &'static str) {
+            icons::show_tray_hint(super::menu::label(title), super::menu::label(body));
+        }
+
         /// Whether the icon was used, or the note about it shown, since the
         /// last call.
         pub(in crate::gui) fn take_icon_used(&self) -> bool {
