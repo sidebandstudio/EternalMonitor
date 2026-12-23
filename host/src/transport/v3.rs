@@ -1200,6 +1200,12 @@ impl V3Host {
                     body,
                 } => {
                     let from = Live { dev_id, session_id };
+                    if (PIECE..=SPARE).contains(&inner_type) {
+                        if self.carries_camera(session_id) {
+                            self.from_camera.push((session_id, inner_type, body));
+                        }
+                        continue;
+                    }
                     if self.companion == Some(from) {
                         if self.hear_companion(from, inner_type, &body, actions) {
                             let at = self.at(now);
@@ -1208,12 +1214,6 @@ impl V3Host {
                         continue;
                     }
                     if self.streaming != Some(from) {
-                        continue;
-                    }
-                    if (PIECE..=SPARE).contains(&inner_type) {
-                        if self.may_carry_camera(session_id) {
-                            self.from_camera.push((session_id, inner_type, body));
-                        }
                         continue;
                     }
                     let Some(source) = self.sessions.live_peer(&dev_id).copied() else {
@@ -1734,13 +1734,11 @@ impl V3Host {
         }
     }
 
-    /// Whether this session may carry the camera: only the one that shows the
-    /// screen, of a device that has the right to it.
-    fn may_carry_camera(&self, session_id: u32) -> bool {
-        self.streaming.is_some_and(|streaming| {
-            streaming.session_id == session_id
-                && self.creds.rights(&streaming.dev_id) & RIGHT_CAMERA != 0
-        })
+    /// The one place that says whether a session may carry the camera: a live
+    /// one, of a device that has the right to it.
+    pub fn carries_camera(&self, session_id: u32) -> bool {
+        self.live(session_id)
+            .is_some_and(|live| self.creds.rights(&live.dev_id) & RIGHT_CAMERA != 0)
     }
 
     /// The live session with this id.
@@ -1958,7 +1956,7 @@ impl V3Runtime {
     pub fn camera_way(&self, session_id: u32) -> Option<crate::camera::SendTo> {
         let wake = self.notify()?;
         let waiting = self.camera.0.clone();
-        self.host.may_carry_camera(session_id).then(|| {
+        self.host.carries_camera(session_id).then(|| {
             Box::new(move |kind, body: &[u8]| {
                 if waiting.try_send((session_id, kind, body.to_vec())).is_ok() {
                     wake.notify_one();
@@ -1971,7 +1969,7 @@ impl V3Runtime {
     fn seal_camera(&mut self, now: Instant, actions: &mut Actions) {
         let at = self.host.at(now);
         for (session_id, kind, body) in self.camera.1.try_iter() {
-            if !self.host.may_carry_camera(session_id) {
+            if !self.host.carries_camera(session_id) {
                 continue;
             }
             let sealed = self
