@@ -631,6 +631,18 @@ fn an_ipad_moves_once() {
     assert_eq!(offer(&pc.hello(wifi(7), 0, TOKEN, 0)), None);
 }
 
+/// An iPad without a pairing hears that the PC has v3 as it is turned down.
+#[test]
+fn a_pc_that_wants_its_code_says_that_it_has_v3() {
+    let pc = Pc::new("says-v3");
+    let answers = pc.hello_of(wifi(5), 2, 666, NONE, 0);
+    let Some(ControlMessage::HelloAck(ack)) = answers.first() else {
+        panic!("{answers:?}");
+    };
+    assert_eq!(ack.status, HelloStatus::Unauthorized);
+    assert_ne!(ack.host_caps & HOSTCAP_V3, 0);
+}
+
 /// An offer is for the iPad that asked, wherever its next message comes from:
 /// that one has moved, and only that one.
 #[test]

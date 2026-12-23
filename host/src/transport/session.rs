@@ -2810,11 +2810,12 @@ impl Session {
                 host_caps &= !cap;
             }
         }
-        // Only a v2 iPad doesn't know yet.
+        // Only a v2 iPad doesn't know yet, or one that is turned down: it
+        // may have asked for v3 while this PC couldn't hear it.
         let v2 = self
             .active
             .as_ref()
-            .is_some_and(|s| s.session_id & eternal_wire::v3::SESSION_ID_FLAG == 0);
+            .is_none_or(|s| s.session_id & eternal_wire::v3::SESSION_ID_FLAG == 0);
         if v2 && self.connections == Connections::Both {
             host_caps |= HOSTCAP_V3;
         }
