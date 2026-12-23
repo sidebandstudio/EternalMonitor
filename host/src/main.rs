@@ -190,10 +190,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         DEFAULT_BITRATE_BPS
     };
 
+    let this_mac = eternal_host::capture::shares_this_mac();
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut shared = SharedControl::new(listen_port, initial_bitrate);
     #[cfg(target_os = "macos")]
-    if !eternal_host::capture::synthetic_requested() {
+    if this_mac {
         shared.use_this_mac();
     }
     {
@@ -241,7 +242,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
         // Every Mac app has started devices at a size that is easy to read.
         {
-            let this_mac = cfg!(target_os = "macos");
             let mut sizes = shared.vdd_resolutions.lock();
             sizes.normal_text = persisted.new_ipads_normal_text || this_mac;
             sizes.duo_bigger_text = this_mac;
@@ -258,7 +258,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eternal_host::control::CaptureTarget::from_setting(persisted.tablet_display.as_deref());
     // The Mac host has no tablet mode yet.
     shared.tablet_requested.store(
-        persisted.tablet_mode && cfg!(not(target_os = "macos")),
+        persisted.tablet_mode && !this_mac,
         std::sync::atomic::Ordering::SeqCst,
     );
     eternal_host::remote_config::load();
@@ -271,7 +271,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .hevc_enabled
         .store(overrides.hevc.value, std::sync::atomic::Ordering::SeqCst);
     shared.audio_enabled.store(
-        persisted.sound_on_device(cfg!(target_os = "macos")),
+        persisted.sound_on_device(this_mac),
         std::sync::atomic::Ordering::SeqCst,
     );
     *shared.vdd_orientation.lock() = persisted.vdd_orientation;

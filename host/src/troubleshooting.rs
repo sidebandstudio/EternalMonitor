@@ -200,7 +200,7 @@ impl Overrides {
     /// offers no other, so one in its settings file means nothing there.
     pub fn from_process(saved_file: &SettingsFile) -> Result<Self, String> {
         let env = |name: &str| std::env::var(name).ok();
-        if cfg!(target_os = "macos") {
+        if crate::capture::shares_this_mac() {
             Self::resolve(&without_encoder_choice(saved_file), env)
         } else {
             Self::resolve(saved_file, env)

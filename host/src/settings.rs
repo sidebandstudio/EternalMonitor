@@ -165,7 +165,7 @@ fn default_true() -> bool {
 }
 
 pub fn default_hevc_enabled() -> bool {
-    cfg!(target_os = "macos")
+    crate::capture::shares_this_mac()
 }
 
 /// The last settings each file was read with successfully, by path.

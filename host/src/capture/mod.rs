@@ -1837,6 +1837,15 @@ pub fn synthetic_requested() -> bool {
     std::env::var("ETERNAL_CAPTURE").is_ok_and(|v| v.trim().eq_ignore_ascii_case("synthetic"))
 }
 
+/// Whether this program shares the Mac it runs on. With the test pattern it
+/// stands in for a PC, also on a Mac.
+pub fn shares_this_mac() -> bool {
+    #[cfg(target_os = "macos")]
+    return !synthetic_requested();
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
 #[cfg(windows)]
 fn run_platform_loop(
     slot: &FrameSlot,
