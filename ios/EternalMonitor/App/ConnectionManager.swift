@@ -80,8 +80,8 @@ struct ConnectionDebugState {
 
 @MainActor
 final class ConnectionManager: ObservableObject {
-    /// Off for everybody until a private connection carries it: nothing
-    /// connects it yet.
+    /// Off for everybody until a private connection carries it: see
+    /// `cameraWay`.
     let camera = CameraModel.make()
     @Published var state: ConnectionState = .disconnected
     @Published var fps: Double = 0
@@ -1974,6 +1974,7 @@ final class ConnectionManager: ObservableObject {
                                               at: isUSB ? nil : "\(normalizedHost):\(port)")
                 self.livenessTimeoutUs = UInt64(info.livenessTimeoutMs) * 1000
                 self.hostInfo = info
+                if let send = self.cameraWay(in: info) { self.camera.connected(to: info.hostName, send: send) }
                 let changesScreen = info.hostCaps & HelloAck.hostCapScreenControls != 0
                 self.screen.sessionStarted(supported: changesScreen, with: .init(
                     name: info.hostName, pairing: PairingStore.valid(info.authToken) ? info.authToken : Data(),
@@ -3740,9 +3741,17 @@ final class ConnectionManager: ObservableObject {
         degradedSinceUs = nil
         prevCounters = FrameAssembler.Counters()
         hostInfo = nil
+        camera.disconnected()
         hostStreamConfig = nil
         StaysAwake.forPicture = false
     }
+
+    /// The one place that says whether this session may carry the camera: the
+    /// way its messages take to the PC, or nil. Only a private connection may,
+    /// or the cable, with a PC that was given the right to it. There is no
+    /// private connection yet, and the messages have no form that could be
+    /// sent without one. So none may.
+    private func cameraWay(in session: ControlChannel.SessionInfo) -> CameraFeed.Send? { nil }
 
     /// Records the summary of the HELLO2 that ends with `end`: one per nonce,
     /// whichever paths reach it.
