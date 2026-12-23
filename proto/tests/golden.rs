@@ -752,6 +752,57 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
             &ControlMessage::Bye(ByeReason::HostDisconnected),
         ),
     ));
+    let values: [(u8, &[u8]); 9] = [
+        (DEVICE_TOUCH, &[DEVICE_ON]),
+        (DEVICE_SCREEN_ON, &[DEVICE_OFF]),
+        (DEVICE_DRAW_WITH, &[DRAW_FINGER]),
+        (DEVICE_DRAWING_AREA, &[70]),
+        (DEVICE_FRAME_RATE, &[60]),
+        (DEVICE_LIVE_NUMBERS, &[DEVICE_ON]),
+        (DEVICE_COMMAND_KEY, &[COMMAND_WINDOWS]),
+        (DEVICE_DRAWING_MODE, &[DEVICE_OFF]),
+        (DEVICE_NAME, "Küche 🎨".as_bytes()),
+    ];
+    vectors.push((
+        "device_ask",
+        encode_control(
+            0x1234_5678,
+            59,
+            &ControlMessage::DeviceAsk(DeviceAsk {
+                version: DEVICE_SETTINGS_VERSION,
+                wishes: (0x0102_0304..)
+                    .zip(values)
+                    .map(|(number, (kind, value))| DeviceWish {
+                        number,
+                        revision: 0x0A0B_0C0D,
+                        kind,
+                        value: value.to_vec(),
+                    })
+                    .collect(),
+            }),
+        ),
+    ));
+    vectors.push((
+        "device_state",
+        encode_control(
+            0x1234_5678,
+            60,
+            &ControlMessage::DeviceState(DeviceState {
+                version: DEVICE_SETTINGS_VERSION,
+                flags: DEVICE_ALLOWS | DEVICE_SENDS_INPUT,
+                preferred_fps: 60,
+                handled: 0x0102_030C,
+                revision: 0x0A0B_0C0E,
+                settings: values
+                    .map(|(kind, value)| DeviceSetting {
+                        kind,
+                        can: kind != DEVICE_TOUCH,
+                        value: value.to_vec(),
+                    })
+                    .to_vec(),
+            }),
+        ),
+    ));
     for (name, wish) in [
         ("call_quiet", CallWish::Quiet),
         ("call_connect", CallWish::Connect),
@@ -903,6 +954,8 @@ fn packet_type_registry_is_stable() {
     assert_eq!(PacketType::ScreenAsk as u8, 0x1E);
     assert_eq!(PacketType::ScreenState as u8, 0x1F);
     assert_eq!(PacketType::Call as u8, 0x21);
+    assert_eq!(PacketType::DeviceAsk as u8, 0x22);
+    assert_eq!(PacketType::DeviceState as u8, 0x23);
     assert_eq!(PacketType::InputEvent as u8, 0x20);
     assert_eq!(PacketType::Identify as u8, 0x1A);
     assert_eq!(PacketType::Identity as u8, 0x1B);

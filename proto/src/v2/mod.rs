@@ -69,6 +69,12 @@ pub enum PacketType {
     InputEvent = 0x20,
     /// Both ways over a cable: whether a call should become a session.
     Call = 0x21,
+    /// Host → client: change some of the device's own settings. Sent only to
+    /// clients with [`control::FEATURE_DEVICE_SETTINGS`].
+    DeviceAsk = 0x22,
+    /// Client → host: how those are now. Sent only to hosts with
+    /// [`control::HOSTCAP_DEVICE_SETTINGS`].
+    DeviceState = 0x23,
     /// Client → host: prove you are the PC this iPad paired with (0.3.5+).
     Identify = 0x1A,
     /// Host → client: the answer to [`PacketType::Identify`].
@@ -99,6 +105,8 @@ impl PacketType {
             0x1F => Self::ScreenState,
             0x20 => Self::InputEvent,
             0x21 => Self::Call,
+            0x22 => Self::DeviceAsk,
+            0x23 => Self::DeviceState,
             0x1A => Self::Identify,
             0x1B => Self::Identity,
             0x7F => Self::Error,
