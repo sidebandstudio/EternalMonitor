@@ -8,7 +8,7 @@
 2. `cargo build --release -p eternal-host` for macOS 14 with those libraries. Source files are named from the repository, so no folder of this Mac is in the app.
 3. Lays out the bundle: the host as `Contents/MacOS/EternalMonitor`, the five libraries in `Contents/Frameworks`, an icon made from the window icon, `Info.plist` with the version from `host/Cargo.toml`, and `Contents/Resources/Licences.txt` with the licences of everything in it (`scripts/licences.py`).
 4. `verify-app.sh --unsigned` checks what is in it: exactly these libraries, no link to anything else but macOS, no older macOS promised than the code needs (`scripts/min-macos.sh`), the Info.plist keys, the licences, and that no folder or user of this Mac is named anywhere.
-5. `sign-app.sh` signs every library, then the app, with the hardened runtime and `EternalMonitor.entitlements`, which is empty: the file says why each entitlement the host might seem to need isn't needed. `verify-app.sh` then also checks the signature, the designated requirement, the team and the hardened runtime.
+5. `sign-app.sh` signs every library, then the app, with the hardened runtime and `EternalMonitor.entitlements`, which is empty: the file says why each entitlement the host might seem to need isn't needed. `verify-app.sh` then also checks the signature, the designated requirement, the team and the hardened runtime. With a provisioning profile it is `Keychain.entitlements` instead; see "Private connections".
 
 It is for Macs with an Apple chip. The tests use Homebrew's FFmpeg 7, which has the decoders and x264 they need.
 
@@ -22,6 +22,16 @@ A Mac without the certificate can build but not sign. There, `build-app.sh --no-
 
 The designated requirement pins the bundle ID and this certificate, so the Screen Recording, Accessibility and Local Network permissions survive rebuilds.
 
+## Private connections
+
+The keys of paired devices are in the Keychain, in the app's own access group. macOS gives an app one only through a provisioning profile, so `sign-app.sh`, and with it `build-app.sh` and `release-app.sh`, takes one:
+
+- `EM_PROVISIONING_PROFILE`: the file with a Mac profile for the bundle ID `com.sidebandstudio.eternalmonitor.machost` and the certificate the app is signed with. A development profile also names the Macs it is for; a Developer ID profile is for every Mac.
+
+The app is then signed with `Keychain.entitlements`: the application identifier and the only keychain access group, both `9X79V37Q89.com.sidebandstudio.eternalmonitor.machost`, and the team. `verify-app.sh` checks that the profile allows them for this certificate and hasn't ended; macOS ends an app at launch when it doesn't.
+
+Without a profile nothing changes for the build. With `transport_v3` on in `settings.json`, that copy takes no connection, and its window says why.
+
 ## For other people
 
 `release-app.sh APP` turns an app from `build-app.sh --no-sign` into `EternalMonitor-<version>.dmg` beside it: signed with a Developer ID and a secure timestamp, checked by Apple (notarized), packed with a link to Applications and `Read me first.txt`, and the image signed and checked too. Apple's answer is attached to both, so a Mac that downloads it asks only whether to open something from the internet, also when it is offline. At the end Gatekeeper is asked (`spctl`).
@@ -29,6 +39,7 @@ The designated requirement pins the bundle ID and this certificate, so the Scree
 It needs, in the environment:
 
 - `EM_SIGN_IDENTITY`: the "Developer ID Application" certificate, by SHA-1 or name. `EM_SIGN_KEYCHAIN` and `EM_SIGN_PASSWORD_FILE` if it isn't in the development keychain.
+- `EM_PROVISIONING_PROFILE`, for private connections: a Developer ID profile.
 - `EM_NOTARY_KEY_FILE`, `EM_NOTARY_KEY_ID` and `EM_NOTARY_ISSUER`: the file with an App Store Connect API key, its ID and the issuer ID. `notarytool` reads the key from the file.
 
 The development copy and this one have the same bundle ID but different certificates. macOS ties each permission to the certificate, so after replacing one with the other the switches in System Settings still look on but no longer count. Remove EternalMonitor there with the minus button under Screen Recording and Accessibility, open the app and allow it again. Updates from one copy to a newer one with the same certificate keep the permissions. Settings, paired devices and logs stay in either case. Only keep one of the two on a Mac.
