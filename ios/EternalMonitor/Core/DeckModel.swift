@@ -52,12 +52,13 @@ final class DeckModel: ObservableObject {
     private var undoTask: Task<Void, Never>?
     private let clock: () -> UInt64
     private var secondsToTell = DeckModel.secondsToTell
+    /// How long a change can be taken back.
+    var secondsToUndo = 6.0
 
     /// A press that takes longer says so on its button.
     static let secondsToWait = 0.4
     static let secondsToAnswer = 2.5
     static let secondsToTell = 3.0
-    static let secondsToUndo = 6.0
 
     init(clock: @escaping () -> UInt64 = ControlChannel.clientNowUs) {
         self.clock = clock
@@ -202,8 +203,8 @@ final class DeckModel: ObservableObject {
         case .add, .addPage, .undo: offersUndo = false
         case .move, .remove, .name, .picture, .removePage:
             offersUndo = true
-            undoTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(Self.secondsToUndo))
+            undoTask = Task { [weak self, secondsToUndo] in
+                try? await Task.sleep(for: .seconds(secondsToUndo))
                 if !Task.isCancelled { self?.offersUndo = false }
             }
         }
@@ -298,6 +299,8 @@ final class DeckModel: ObservableObject {
         presses[4] = connected ? .failed(L("No answer")) : nil
         // What a press says then stays, also for a test that looks late.
         if !answers { secondsToTell = 3600 }
+        // So does Undo: a test can be held up for a minute after a menu.
+        secondsToUndo = 3600
     }
     #endif
 }

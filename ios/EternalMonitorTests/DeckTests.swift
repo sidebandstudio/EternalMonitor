@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import EternalMonitor
 
@@ -149,6 +150,22 @@ final class DeckTests: XCTestCase {
         XCTAssertEqual(model.presses[3], .failed("OBS is closed"))
         XCTAssertEqual(model.deck.pages?[0].buttons.map(\.id), [4, 2, 3])
         XCTAssertNil(model.changeFailure)
+    }
+
+    func testUndoIsOfferedForAWhile() async {
+        let model = model()
+        model.secondsToUndo = 0.3
+        model.change(.remove(3))
+        XCTAssertTrue(model.offersUndo)
+        let gone = expectation(description: "Undo went by itself")
+        let watch = model.$offersUndo.filter { !$0 }.sink { _ in gone.fulfill() }
+        await fulfillment(of: [gone], timeout: 10)
+        watch.cancel()
+        // What was added is taken away like any other button.
+        model.change(.move(4, page: 1, at: 0))
+        XCTAssertTrue(model.offersUndo)
+        model.change(.add(.offer("a"), page: 1, at: 9))
+        XCTAssertFalse(model.offersUndo)
     }
 
     /// The PC does nothing when the button no longer says what was seen.
