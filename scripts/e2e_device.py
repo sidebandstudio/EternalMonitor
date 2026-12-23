@@ -191,7 +191,8 @@ def run_row(name, spec, out, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--rows', nargs='+', choices=list(ROWS), default=list(ROWS))
-    parser.add_argument('--device', default=os.environ.get('EM_DEVICE', '00008112-000625DA2E23C01E'))
+    parser.add_argument('--device', default=os.environ.get('EM_DEVICE'),
+                        help='the iPad\'s UDID, as `xcrun devicectl list devices` shows it')
     parser.add_argument('--pc', default=os.environ.get('EM_PC_LAN', '10.0.0.45'),
                         help='the PC address on the iPad\'s WiFi network')
     parser.add_argument('--size', default=os.environ.get('EM_SIZE', '1920x1080'),
@@ -200,6 +201,8 @@ def main():
     parser.add_argument('--soak', action='store_true',
                         help='sample host memory every 30 s and apply the soak criteria')
     args = parser.parse_args()
+    if not args.device:
+        parser.error('name the iPad with --device or EM_DEVICE')
     evidence = Path(os.environ.get('EM_EVIDENCE_DIR', '/Users/aldo/Desktop/EternalMonitor-Handoff/evidence'))
     out = evidence.resolve() / 'device'
     out.mkdir(parents=True, exist_ok=True)

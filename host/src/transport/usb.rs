@@ -1540,13 +1540,12 @@ mod tests {
             .await
             .expect("the tunnel closes once the service is down")
             .unwrap();
+        // The other two counts come from Windows then: the machine that runs
+        // the test may have an iPad on its cable.
+        let (reachable, [devices, ..], state) = shown();
         assert_eq!(
-            shown(),
-            (
-                false,
-                [0; 3],
-                "Apple device service unavailable".to_string()
-            )
+            (reachable, devices, state.as_str()),
+            (false, 0, "Apple device service unavailable")
         );
 
         service.failing.store(false, Ordering::SeqCst);
