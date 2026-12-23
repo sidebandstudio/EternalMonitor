@@ -49,6 +49,15 @@ final class TroubleTests: XCTestCase {
             XCTAssertNil(stopped.waiting, "\(problem)")
             XCTAssertEqual(stopped.action, .retry, "\(problem)")
         }
+        for card in [PCGraphicsCard.screen, .secondScreen] {
+            let waiting = Trouble(.pcGraphicsCard(card), pc: "Studio", comesBack: true)
+            XCTAssertNotNil(waiting.waiting, "\(card)")
+            XCTAssertNil(waiting.action, "\(card)")
+        }
+        // Its sentence names Try again, so that stays.
+        let late = Trouble(.pcUpdating(.notBack), pc: "Studio", comesBack: true)
+        XCTAssertNotNil(late.waiting)
+        XCTAssertEqual(late.action, .retry)
         XCTAssertNotNil(Trouble(.pcAsleep, comesBack: true).waiting, "a PC without a name is waited for too")
     }
 

@@ -90,10 +90,12 @@ struct Trouble: Equatable {
                       "On your PC, open EternalMonitor and choose Mirror. Then try again.")
         case .pcGraphicsCard(.screen):
             self.init("rectangle.slash", "Your PC can't share its screen yet",
-                      "Windows won't share it from this graphics card. EternalMonitor on the PC shows how to change it.")
+                      "Windows won't share it from this graphics card. EternalMonitor on the PC shows how to change it.",
+                      waiting: waiting, action: retry)
         case .pcGraphicsCard(.secondScreen):
             self.init("rectangle.slash", "The second screen didn't start",
-                      "Windows won't share the PC's screen from this graphics card. EternalMonitor on the PC shows how to change it.")
+                      "Windows won't share the PC's screen from this graphics card. EternalMonitor on the PC shows how to change it.",
+                      waiting: waiting, action: retry)
         case .receiverNotReady:
             self.init("exclamationmark.triangle", "Something went wrong on this iPad",
                       "Close EternalMonitor here and open it again.", action: nil)
@@ -128,7 +130,7 @@ struct Trouble: Equatable {
                       "Try again once EternalMonitor is open on it.")
         case .pcUpdating(.notBack):
             self.init("arrow.triangle.2.circlepath", "Your PC isn't back from its update yet",
-                      "See if the PC is asking you to allow it, then try again.")
+                      "See if the PC is asking you to allow it, then try again.", waiting: waiting)
         case .pcNotStreaming(.stopped):
             self.init("play.circle", "Your PC isn't sharing its screen",
                       "Start it again in EternalMonitor on the PC. We'll connect as soon as it does.", waiting: waiting, action: retry)

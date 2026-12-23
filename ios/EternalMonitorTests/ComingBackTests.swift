@@ -386,6 +386,24 @@ final class ComingBackTests: XCTestCase {
         try await streamsAgain(manager, host)
     }
 
+    /// The PC waited for someone to allow its update, longer than the
+    /// attempts lasted.
+    func testAPCThatFinishesItsUpdateLateIsConnected() async throws {
+        let host = FakeUDPHost()
+        let manager = try manager(for: host, connect: 0.3)
+        defer { manager.cancel() }
+        try await stream(manager, host)
+        host.sendBye(.hostShuttingDown)
+        try await until("gave up", seconds: 60) { manager.problem == .pcUpdating(.notBack) }
+        XCTAssertTrue(manager.watchingForPC)
+        XCTAssertTrue(manager.comesBack(after: .pcUpdating(.notBack)))
+        _ = await Task.detached { host.received(within: 0.5) }.value
+        browser.list([DiscoveredHost(name: "EternalMonitor (Test PC)", address: "127.0.0.1", port: host.port)])
+        let asked = await Task.detached { host.answerIdentify(token: Self.token) }.value
+        XCTAssertTrue(asked)
+        try await streamsAgain(manager, host)
+    }
+
     /// Its listing lingers while it goes to sleep, so it isn't asked right
     /// away. It is once it wakes.
     func testAPCThatWentToSleepIsConnectedWhenItWakes() async throws {
