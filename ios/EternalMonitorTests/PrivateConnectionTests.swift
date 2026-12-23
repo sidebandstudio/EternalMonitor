@@ -1,3 +1,4 @@
+import CryptoKit
 import XCTest
 @testable import EternalMonitor
 @testable import EternalTransportV3
@@ -266,6 +267,141 @@ final class PrivateConnectionTests: XCTestCase {
         // The app asks again as it would without any of this.
         queue.sync { connection.sendFromApp(hello()) }
         XCTAssertEqual(sent(), [[UInt8](hello())])
+    }
+
+    // MARK: - The typed code
+
+    /// `code_golden.txt` has the PC's answers to this iPad's nonce only, so
+    /// the PC here takes the exchange as `CodeExchange` does, from the other
+    /// side.
+    private func answer(_ type: UInt8, nonce: ArraySlice<UInt8>, _ rest: [UInt8]) -> Data {
+        let body = [type] + nonce + rest
+        return Data([0x45, 0x4D, 2, CodeWire.answerType, 0, 0, UInt8(body.count), 0] + [UInt8](repeating: 0, count: 8) + body)
+    }
+
+    /// Types `code` and gives back what the PC, which shows 004711, has then.
+    private func type(_ code: UInt32, nonce: UInt32 = 8) throws -> (msg1: [UInt8], invitation: Invitation, nonce: ArraySlice<UInt8>) {
+        queue.sync { connection.sendFromApp(hello(nonce: nonce, code: code)) }
+        let who = try XCTUnwrap(sent().last)
+        XCTAssertEqual(who[3], CodeWire.askType)
+        let sid = who[17..<33]
+        queue.sync { connection.receive(answer(1, nonce: sid, host.bytes + id16(0xC0).bytes + [5] + Array("0.4.0".utf8))) }
+        let share = try XCTUnwrap(sent().last)
+        XCTAssertEqual(Array(share[33..<49]), id16(0xC0).bytes, "the cookie")
+        let slot = Array(share[49..<65]), theirs = Array(share.suffix(32))
+        let version = Array(share[66..<(share.count - 32)])
+        let ci = V3.lvCat([Array("ipad:".utf8) + slot, Array("host:".utf8) + host.bytes])
+        let generator = CPace.generator(prs: Array("004711".utf8), ci: ci, sid: Array(sid))
+        let ours = try CPace.Share(generator: generator, secret: [UInt8](repeating: 0x5A, count: 32))
+        let nonceR = id16(3)
+        let said = CPace.transcript(ya: theirs, ada: V3.lvCat([version, Array("code".utf8), [3]]),
+                                    yb: ours.point, adb: V3.lvCat([Array("0.4.0".utf8), nonceR.bytes]))
+        let isk = try XCTUnwrap(ours.isk(theirs: theirs, sid: Array(sid), transcript: said))
+        let secret = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: bytes(isk)), salt: Array("EM v3 cpace psk".utf8),
+                                            info: Array("pair".utf8), outputByteCount: 32)
+        queue.sync { connection.receive(answer(2, nonce: sid, nonceR.bytes + ours.point)) }
+        let msg1 = try XCTUnwrap(sent().last)
+        return (msg1, Invitation(method: .code, hostId: host, nonceR: nonceR, secret: SecretBytes(copying: secret), hostVersion: "0.4.0"), sid)
+    }
+
+    /// The code itself never leaves, and one HELLO2 is one try.
+    func testTheTypedCodePairs() throws {
+        let key = clientKey(1, 2)
+        open(to: nil)
+        let (msg1, invitation, _) = try type(4711)
+        queue.sync { connection.sendFromApp(hello(nonce: 8, code: 4711)) }
+        XCTAssertTrue(sent().allSatisfy { $0 == msg1 }, "the app asks again, which starts nothing")
+        let pc = try TestPairing(msg1: msg1, invitation: invitation, key: key, hostName: "PC", sessionId: 5)
+        queue.sync { connection.receive(Data(pc.msg2)) }
+        let done = try pc.done(SlotStatus(held: [(key.devId, .pending)]))
+        queue.sync { connection.receive(Data(done)) }
+        // It isn't streaming yet: the same HELLO2 again starts a session.
+        let first = try take(key, id: 41)
+        try give(.declined(Declined(status: HelloStatus.failed.rawValue, reason: "")), first.sealer)
+        queue.sync { connection.sendFromApp(hello(nonce: 8, code: 4711)) }
+        let session = try take(key, id: 42)
+        _ = try heard()
+        try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), session.sealer)
+        guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
+        XCTAssertEqual(ack.status, .ok)
+        XCTAssertEqual(ack.clientNonce, 8)
+        XCTAssertEqual(queue.sync { connection.hostId }, host)
+        XCTAssertFalse(queue.sync { connection.isOffered })
+    }
+
+    func testAWrongCodeCanBeTypedAgain() throws {
+        open(to: nil)
+        let (msg1, invitation, sid) = try type(4712)
+        XCTAssertThrowsError(try TestPairing(msg1: msg1, invitation: invitation, key: clientKey(1, 2), hostName: "PC", sessionId: 5))
+        queue.sync { connection.receive(answer(3, nonce: sid, [1])) }
+        guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
+        XCTAssertEqual(ack.status, .unauthorized)
+        XCTAssertEqual(ack.clientNonce, 8)
+        let again = try type(4711, nonce: 9)
+        XCTAssertNoThrow(try TestPairing(msg1: again.msg1, invitation: again.invitation, key: clientKey(1, 2), hostName: "PC", sessionId: 5))
+        queue.sync { connection.receive(answer(3, nonce: again.nonce, [2])) }
+        guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
+        XCTAssertEqual(ack.status, .rateLimited)
+    }
+
+    /// Only a PC that never answered the ask gets the code as before, and
+    /// none this iPad had a key for.
+    func testAnOlderPCGetsTheCodeAsBefore() throws {
+        open(to: nil)
+        let typed = hello(nonce: 8, code: 4711)
+        queue.sync { connection.sendFromApp(typed) }
+        XCTAssertEqual(try wait { $0.first { $0[3] == App.PacketType.hello2.rawValue } }, [UInt8](typed))
+        queue.sync { connection.sendFromApp(typed) }
+        XCTAssertEqual(sent(), [[UInt8](typed)])
+
+        connection.stop()
+        try hold(clientKey(1, 2))
+        open()
+        queue.sync { connection.sendFromApp(typed) }
+        Thread.sleep(forTimeInterval: 1)
+        queue.sync { connection.sendFromApp(typed) }
+        XCTAssertTrue(sent().allSatisfy { $0[3] == CodeWire.askType })
+        XCTAssertEqual(try heard(), [])
+    }
+
+    /// Looks at everything that went out until `find` has something.
+    private func wait(_ find: ([[UInt8]]) -> [UInt8]?) throws -> [UInt8] {
+        let end = Date() + 20
+        while Date() < end {
+            if let found = find(queue.sync { toPC }) {
+                toPC = []
+                return found
+            }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        return try XCTUnwrap(nil, "nothing in time")
+    }
+
+    private func turnedDown(accepted: UInt8, nonce: UInt32) -> Data {
+        App.encodeControl(sessionId: 0, msgSeq: 1, message: .helloAck(HelloAck(
+            status: .versionUnsupported, acceptedVersion: accepted, clientNonce: nonce, sessionId: 0, heartbeatIntervalMs: 0,
+            reportIntervalMs: 0, livenessTimeoutMs: 0, streamConfig: StreamConfig(), hostName: "PC")))
+    }
+
+    func testAPCThatTakesOnlySealedConnectionsAsksForItsCode() throws {
+        open(to: nil)
+        queue.sync { connection.sendFromApp(hello()) }
+        queue.sync { connection.receive(turnedDown(accepted: 3, nonce: 7)) }
+        guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
+        XCTAssertEqual(ack.status, .unauthorized)
+    }
+
+    func testAPCFromBeforeV3SaysSoToAnIPadWithItsKey() throws {
+        try hold(clientKey(1, 2))
+        open()
+        queue.sync { connection.sendFromApp(hello()) }
+        let nonce = try XCTUnwrap(sent().last)[18..<22].reversed().reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        queue.sync { connection.receive(turnedDown(accepted: 2, nonce: nonce &+ 1)) }
+        XCTAssertEqual(try heard(), [], "an answer to someone else")
+        queue.sync { connection.receive(turnedDown(accepted: 2, nonce: nonce)) }
+        guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
+        XCTAssertEqual(ack.status, .versionUnsupported)
+        XCTAssertEqual(ack.clientNonce, 7)
     }
 
     func testAPCThatIsNotStreamingIsAskedAgain() throws {

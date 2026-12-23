@@ -1608,7 +1608,8 @@ final class ConnectionManager: ObservableObject {
             let pairing = connection.flatMap { $0.hasSession ? $0.hostId : nil }.map(PairingStore.reference)
             var info = info
             // Its keys show which PC it is, as a token given back does.
-            if let pairing { info.authToken = !isUSB && PairingStore.valid(pairingToken) ? pairingToken : pairing }
+            let isSamePC = !isUSB && PairingStore.valid(pairingToken) && (pairing == pairingToken || connection?.isOffered == true)
+            if let pairing { info.authToken = isSamePC ? pairingToken : pairing }
             Task { @MainActor [info] in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
                 // An automatic try streams only from the PC it expects,
@@ -1674,7 +1675,7 @@ final class ConnectionManager: ObservableObject {
                     // From now on this iPad connects to it with its keys.
                     self.attemptMove?.token = pairing
                     do {
-                        if !isUSB, PairingStore.valid(pairingToken) { try self.pairingStore.replace(pairingToken, with: pairing) }
+                        if isSamePC { try self.pairingStore.replace(pairingToken, with: pairing) }
                         try self.pairingStore.save(token: pairing, hostName: info.hostName, address: pairingAddress)
                     } catch { self.record(.warning, "pairing", "Pairing was not saved on this iPad. Pair again next time.") }
                 }
@@ -2045,9 +2046,10 @@ final class ConnectionManager: ObservableObject {
         let scan = scannedKey.flatMap { $0.address == pairingAddress && $0.key == pairing ? $0.scan : nil }
         let connection = PrivateConnection(hostId: hostId, scan: scan, isUSB: link.isUSB, keys: privateKeys, queue: link.controlQueue, send: send,
                                            deliver: { [weak datagrams = link.datagrams] in datagrams?.deliver($0) })
-        connection.onPaired = { [weak self] hostName in
+        connection.onPaired = { [weak self, weak connection] hostName in
+            guard let hostId, connection?.hostId == hostId else { return }
             Task { @MainActor in
-                guard let self, hostId != nil, let pairing else { return }
+                guard let self, let pairing else { return }
                 if self.scannedKey?.key == pairing { self.scannedKey?.scan = nil }
                 do { try self.pairingStore.save(token: pairing, hostName: hostName, address: pairingAddress) }
                 catch { self.record(.warning, "pairing", "Pairing was not saved on this iPad. Pair again next time.") }

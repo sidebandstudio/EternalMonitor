@@ -130,7 +130,7 @@ final class CodePairingTests: XCTestCase {
         XCTAssertTrue(ipad.poll(now: t0 + .milliseconds(100)).isEmpty)
         guard case .send(let again)? = ipad.poll(now: t0 + .milliseconds(150)).first else { return XCTFail("it asks again") }
         XCTAssertEqual(again, ipad.message)
-        guard case .unanswered(found: false)? = ipad.poll(now: t0 + .milliseconds(1500)).first else { return XCTFail("nobody is there") }
+        guard case .unanswered(found: false)? = ipad.poll(now: t0 + .milliseconds(750)).first else { return XCTFail("nobody is there") }
         XCTAssertTrue(hear(ipad, v, "answer.here").isEmpty, "over")
 
         let found = try exchange(v)

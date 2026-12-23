@@ -34,7 +34,7 @@ public enum CodeOutput {
 public struct CodeConfig: Sendable {
     public var retryInterval: Duration = .milliseconds(150)
     /// How long the iPad asks whether a PC with v3 is there.
-    public var findWindow: Duration = .milliseconds(1500)
+    public var findWindow: Duration = .milliseconds(750)
     public var shareWindow: Duration = .seconds(5)
 
     public init() {}

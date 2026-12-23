@@ -16,6 +16,10 @@ import Foundation
 /// as above, with a key for that PC or after pairing with the offer. Until
 /// then, and with every other PC, all datagrams pass as they are.
 ///
+/// Before the code the user typed goes anywhere, this asks whether the PC
+/// knows v3, and pairs with it there. Only a PC that doesn't answer gets the
+/// code in the HELLO2, unless this iPad had a key for the PC.
+///
 /// Everything runs on the link's queue.
 final class PrivateConnection {
     /// Off until every part of it is there. `-privateConnection YES` turns it on.
@@ -43,6 +47,12 @@ final class PrivateConnection {
     private var scan: Invitation?
     private var offer: Invitation?
     private var isOfferUsed = false
+    /// Finds out about the PC whose code was typed, and of a wrong code.
+    private var exchange: CodeExchange?
+    /// The app's HELLO2 it is for.
+    private var codeNonce: UInt32 = 0
+    /// Of the HELLO2 that went out last.
+    private var sentNonce: UInt32 = 0
     private var timer: DispatchSourceTimer?
     private var stopped = false
 
@@ -53,8 +63,9 @@ final class PrivateConnection {
     /// Keys the PC won't start another session with.
     private var spent: Set<Id16> = []
     /// The app speaks to the PC itself: there was no offer yet, it came to
-    /// nothing, or the user typed the PC's code.
+    /// nothing, or the PC whose code was typed doesn't know v3.
     private var speaksV2: Bool
+    private let mayFallBack: Bool
     private var takesOffer: Bool
 
     /// The app's session; 0 before one.
@@ -70,6 +81,7 @@ final class PrivateConnection {
         self.isUSB = isUSB
         speaksV2 = hostId == nil
         takesOffer = hostId == nil
+        mayFallBack = hostId == nil
         self.scan = scan
         self.keys = keys
         self.queue = queue
@@ -79,6 +91,8 @@ final class PrivateConnection {
 
     deinit { timer?.cancel() }
 
+    /// The session came of an offer: this is the PC the iPad was paired with.
+    var isOffered: Bool { offer != nil }
     /// The app has a sealed session.
     var hasSession: Bool { sessionId != 0 }
 
@@ -110,12 +124,8 @@ final class PrivateConnection {
     /// The app asks for a session, and asks again until it has an answer.
     private func start(_ hello: Hello2, _ datagram: Data) {
         self.hello = hello
-        if hello.pairingCode != 0 {
-            speaksV2 = true
-            takesOffer = false
-            client = nil
-            pairing = nil
-        }
+        if hello.pairingCode != 0, hello.clientNonce != codeNonce, !isUSB { return enter(hello) }
+        guard exchange == nil else { return }
         guard !speaksV2 else {
             guard takesOffer else { return send(datagram) }
             var hello = hello
@@ -140,12 +150,24 @@ final class PrivateConnection {
             switch Self.type(of: datagram) {
             case .offer: return take(datagram)
             case .helloAck:
-                if case .helloAck(let ack)? = Wire.parseControl(datagram)?.message, ack.status == .ok { takesOffer = false }
+                guard case .helloAck(let ack)? = Wire.parseControl(datagram)?.message else { break }
+                if ack.status == .ok { takesOffer = false }
+                // It takes sealed connections only, and this iPad has no key.
+                if ack.status == .versionUnsupported, ack.acceptedVersion == V3.protocolVersion {
+                    return answer(isUSB ? .error : .unauthorized)
+                }
             default: break
             }
             return deliver(datagram)
         }
         let bytes = [UInt8](datagram)
+        if !hasSession, bytes.count >= ControlHeader.size, Self.type(of: datagram) == .helloAck {
+            // A PC from before v3. Nothing else it says counts.
+            guard case .helloAck(let ack)? = Wire.parseControl(datagram)?.message, ack.status == .versionUnsupported,
+                  ack.acceptedVersion < V3.protocolVersion, ack.clientNonce == sentNonce else { return }
+            return answer(.versionUnsupported)
+        }
+        if let exchange { act(exchange.handleDatagram(now: now, datagram: bytes) { self.slot(on: $0) }) }
         if let pairing { act(pairing.handleDatagram(now: now, datagram: bytes)) }
         if let client { act(client.handleDatagram(now: now, datagram: bytes, clockUs: clockUs)) }
     }
@@ -188,6 +210,7 @@ final class PrivateConnection {
         timer.schedule(deadline: .now() + .milliseconds(Self.pollMs), repeating: .milliseconds(Self.pollMs), leeway: .milliseconds(10))
         timer.setEventHandler { [weak self] in
             guard let self, !self.stopped else { return }
+            if let exchange = self.exchange { self.act(exchange.poll(now: self.now)) }
             if let pairing = self.pairing { self.act(pairing.poll(now: self.now)) }
             if let client = self.client { self.act(client.poll(now: self.now, clockUs: self.clockUs)) }
         }
@@ -195,16 +218,83 @@ final class PrivateConnection {
         timer.resume()
     }
 
+    /// Sends what goes out in the clear, or sealed already.
+    private func send(_ datagram: [UInt8]) {
+        if datagram[3] == Wire.PacketType.hello2.rawValue { sentNonce = datagram.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: ControlHeader.size + 2, as: UInt32.self) } }
+        send(Data(datagram))
+    }
+
+    // MARK: - The typed code
+
+    /// The user typed the code on the PC's screen.
+    private func enter(_ hello: Hello2) {
+        codeNonce = hello.clientNonce
+        takesOffer = false
+        offer = nil
+        client = nil
+        pairing = nil
+        do {
+            let exchange = try CodeExchange(now: now, code: hello.pairingCode, version: Self.version)
+            self.exchange = exchange
+            speaksV2 = false
+            if timer == nil { startTimer() }
+            send(exchange.message)
+        } catch {
+            onDiagnostic?("The code couldn't be used: \(error)")
+            answer(.error)
+        }
+    }
+
+    /// This iPad's place on the PC that answered.
+    private func slot(on hostId: Id16) -> Id16? {
+        self.hostId = hostId
+        ring = nil
+        cycle = KeyCycle()
+        return loadRing() ? ring?.slotId : nil
+    }
+
+    private func act(_ outputs: [CodeOutput]) {
+        for output in outputs {
+            switch output {
+            case .send(let datagram):
+                send(datagram)
+            case .agreed(let invitation):
+                guard let hello else { return }
+                pair(invitation, hello)
+            case .refused(let why):
+                onDiagnostic?("The PC turned the code down (\(why))")
+                exchange = nil
+                pairing = nil
+                switch why {
+                case .wrong: answer(.unauthorized)
+                case .paused: answer(.rateLimited)
+                case .closed: answer(.error)
+                }
+            case .unanswered(let found):
+                guard !found, mayFallBack, let hello else {
+                    onDiagnostic?("The PC didn't answer the code")
+                    break
+                }
+                exchange = nil
+                speaksV2 = true
+                send(Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .hello2(hello)))
+            }
+        }
+    }
+
     // MARK: - Pairing
+
+    private static var version: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+    }
 
     private func pair(_ invitation: Invitation, _ hello: Hello2) {
         guard let ring else { return }
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         do {
-            let pairing = try PairingClient(now: now, invitation: invitation, slotId: ring.slotId, version: version, deviceName: hello.deviceName,
+            let pairing = try PairingClient(now: now, invitation: invitation, slotId: ring.slotId, version: Self.version, deviceName: hello.deviceName,
                                             rights: Self.rights, listenPort: hello.listenPort)
             self.pairing = pairing
-            send(Data(pairing.message1))
+            send(pairing.message1)
         } catch {
             onDiagnostic?("Pairing couldn't start: \(error)")
             fail()
@@ -215,7 +305,7 @@ final class PrivateConnection {
         for output in outputs {
             switch output {
             case .send(let datagram):
-                send(Data(datagram))
+                send(datagram)
             case .store(let key, let hostName, _):
                 store(key, hostName: hostName)
             case .paired(let status):
@@ -240,6 +330,7 @@ final class PrivateConnection {
     /// iPad couldn't store.
     private func store(_ key: ClientKey, hostName: String) {
         guard let pairing, var next = ring else { return }
+        exchange = nil
         let replace = next.believedActive
         do {
             guard next.add(key) == .added else { throw KeyStoreError.corrupt }
@@ -302,7 +393,7 @@ final class PrivateConnection {
         for output in outputs {
             switch output {
             case .send(let datagram):
-                send(Data(datagram))
+                send(datagram)
             case .live(let id, let accept):
                 goLive(id, accept)
             case .deliver(_, let counter, let innerType, let body, let draining):
@@ -388,7 +479,7 @@ final class PrivateConnection {
         } catch {
             onDiagnostic?("The PC's keys can't be read on this iPad: \(error)")
             // A new pairing replaces keys that are damaged.
-            guard scan != nil || offer != nil, error as? KeyStoreError == .corrupt else { return false }
+            guard scan != nil || offer != nil || exchange != nil, error as? KeyStoreError == .corrupt else { return false }
             ring = .fresh(hostId: hostId)
             return true
         }
