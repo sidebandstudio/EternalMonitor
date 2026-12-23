@@ -26,15 +26,17 @@ jobs:
   pull-request:
     name: iPad Release archive (pull request, no secrets)
     if: github.event_name == 'pull_request'
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
-      # App Store Connect has required the iOS 26 SDK since April 2026.
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      # From the iOS 27.1 SDK on, the app fills both screens of iPhone Duo.
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Install XcodeGen, and the Metal toolchain if this Xcode lacks it
+        run: |
+          brew install xcodegen
+          xcrun -sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Select the build number
         run: echo "BUILD=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
       - name: Verify versions and TestFlight notes
@@ -76,17 +78,19 @@ jobs:
   archive:
     name: iPad Release archive and TestFlight
     if: github.event_name != 'pull_request'
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 45
     outputs:
       result: ${{ steps.result.outputs.json }}
     env:
-      # App Store Connect has required the iOS 26 SDK since April 2026.
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      # From the iOS 27.1 SDK on, the app fills both screens of iPhone Duo.
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Install XcodeGen, and the Metal toolchain if this Xcode lacks it
+        run: |
+          brew install xcodegen
+          xcrun -sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Select the build number
         run: echo "BUILD=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
       - name: Verify versions and TestFlight notes

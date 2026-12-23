@@ -68,7 +68,8 @@ if [ "$MODE" = dry ]; then
 else
     : "${ETERNAL_DIAGNOSTICS_ENDPOINT:?Set the automatic diagnostics HTTPS endpoint}" "${ETERNAL_DIAGNOSTICS_INGEST_KEY:?Set the write-only diagnostics ingest credential}"
     SDK=$(xcrun --sdk iphoneos --show-sdk-version)
-    [ "${SDK%%.*}" -ge 26 ] || { echo "App Store Connect uploads require the iOS 26 SDK or later; select Xcode 26+ with DEVELOPER_DIR" >&2; exit 2; }
+    # An older SDK's app doesn't fill the screens of iPhone Duo.
+    [ "$(printf '27.1\n%s\n' "$SDK" | sort -V | head -1)" = 27.1 ] || { echo "Uploads require the iOS 27.1 SDK or later; select Xcode 27.1+ with DEVELOPER_DIR" >&2; exit 2; }
     TF_PRIVATE=$(mktemp -d "${TMPDIR:-/tmp}/eternal-testflight.XXXXXX")
     chmod 700 "$TF_PRIVATE"
     if [ -n "${ASC_KEY_P8:-}" ]; then
@@ -160,7 +161,14 @@ info=plistlib.loads((app/'Info.plist').read_bytes())
 assert info['CFBundleShortVersionString']==sys.argv[2], info
 assert info['CFBundleVersion']==sys.argv[3], info
 assert info.get('EMDistribution')==sys.argv[4], info.get('EMDistribution')
-assert info['UIDeviceFamily']==[2], info['UIDeviceFamily']
+# iPhone and iPad. App Store Connect refuses an iPad app without all four
+# orientations, and never lets one family go again.
+assert sorted(info['UIDeviceFamily'])==[1,2], info['UIDeviceFamily']
+assert len(info['UISupportedInterfaceOrientations~ipad'])==4, info['UISupportedInterfaceOrientations~ipad']
+assert len(info['UISupportedInterfaceOrientations~iphone'])==3, info['UISupportedInterfaceOrientations~iphone']
+assert set(info['UIRequiredDeviceCapabilities'])=={'arm64','metal'}, info['UIRequiredDeviceCapabilities']
+for family in ['CFBundleIcons','CFBundleIcons~ipad']:
+    assert info[family]['CFBundlePrimaryIcon']['CFBundleIconName']=='AppIcon', family
 assert (app/'PrivacyInfo.xcprivacy').is_file(), 'Privacy manifest was not bundled'
 if os.environ.get('ETERNAL_DIAGNOSTICS_ENDPOINT'):
     assert info.get('DiagnosticsEndpoint') == os.environ['ETERNAL_DIAGNOSTICS_ENDPOINT'], 'Diagnostics endpoint was not bundled'
