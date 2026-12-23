@@ -39,7 +39,7 @@ use crate::v2::WireError;
 pub const CODE_PSK_SALT: &[u8] = b"EM v3 cpace psk";
 /// How long the iPad has from [`Ask::Share`] to pairing message 1.
 pub const EXCHANGE_LIFETIME: Duration = Duration::from_secs(10);
-/// Exchanges a host has open at once, one for each source.
+/// Exchanges a host has open at once, one for each source, oldest first.
 const MAX_EXCHANGES: usize = 16;
 /// Exchanges per second from one source.
 const EXCHANGES_PER_SECOND: u32 = 5;
@@ -384,10 +384,11 @@ impl<A: PeerAddr> CodeHost<A> {
             Ok(code) => code,
             Err(why) => return Some(Answer::Refused { nonce, why }.encode()),
         };
-        // A new one takes the place of the same iPad's last.
+        // A new one takes the place of the last from its address, and with
+        // no place left, of the one that has waited longest.
         self.exchanges.retain(|e| e.from.rate_bucket() != bucket);
-        if self.exchanges.len() >= MAX_EXCHANGES {
-            return None;
+        if self.exchanges.len() == MAX_EXCHANGES {
+            self.exchanges.remove(0);
         }
         let sid = session_id(&nonce, cookie);
         let parties = Parties {

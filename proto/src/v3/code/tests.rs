@@ -2,6 +2,7 @@ use super::super::pairing::{PairResult, PairingClient, StoreResult};
 use super::super::wire::{PairHello, SlotStatus};
 use super::super::SeededRandom;
 use super::*;
+use std::net::SocketAddr;
 
 const HOST: Id16 = [0xB0; 16];
 const SLOT: Id16 = [0x51; 16];
@@ -198,21 +199,59 @@ fn only_the_ipad_s_own_message_1_uses_its_exchange_up() {
 }
 
 #[test]
-fn an_exchange_ends_by_itself_and_there_are_only_so_many() {
+fn an_exchange_ends_by_itself() {
     let mut host = host();
     let ipad = agree(&mut host, ms(0), ADDR, CODE);
     let heard = hear(&mut host, EXCHANGE_LIFETIME, ADDR, ipad.msg1());
     assert!(heard.out.is_empty());
-    for from in 0..MAX_EXCHANGES as u32 {
-        agree(&mut host, ms(20_000), from, CODE);
+}
+
+/// With every place taken, one that has just begun still pairs: the one that
+/// waited longest makes room.
+#[test]
+fn an_ipad_finds_a_place_when_all_are_taken() {
+    let mut host = host();
+    let first = agree(&mut host, ms(0), 100, CODE);
+    let second = agree(&mut host, ms(1), 101, CODE);
+    for from in 1..MAX_EXCHANGES as u32 {
+        agree(&mut host, ms(2), from, CODE);
     }
-    let mut rng = SeededRandom::new(3);
-    let mut ipad = CodeClient::new(CODE, "0.4.0", &mut rng);
-    let here = answer(&mut host, ms(20_000), 99, &ipad.ask()).unwrap();
-    assert!(ipad.handle(&here, |_| SLOT, &mut rng).is_some());
-    assert_eq!(answer(&mut host, ms(20_000), 99, &ipad.ask()), None);
-    host.poll(ms(20_000) + EXCHANGE_LIFETIME);
-    assert!(answer(&mut host, ms(31_000), 99, &ipad.ask()).is_some());
+    assert_eq!(host.exchanges.len(), MAX_EXCHANGES);
+    assert!(hear(&mut host, ms(3), 100, first.msg1()).out.is_empty());
+    assert!(!hear(&mut host, ms(3), 101, second.msg1()).out.is_empty());
+    host.pairing.abandon();
+    let last = agree(&mut host, ms(4), 99, CODE);
+    assert_eq!(host.exchanges.len(), MAX_EXCHANGES);
+    assert!(!hear(&mut host, ms(5), 99, last.msg1()).out.is_empty());
+}
+
+/// An address has one place, whatever ports it asks from, and so many tries a
+/// second.
+#[test]
+fn an_address_has_one_place_and_so_many_tries() {
+    let mut host = CodeHost::new(
+        PairingConfig::default(),
+        HOST,
+        "0.4.0",
+        Box::new(SeededRandom::new(1)),
+    );
+    let mut ask = |now, from: SocketAddr| {
+        let mut rng = SeededRandom::new(u64::from(from.port()));
+        let mut ipad = CodeClient::new(CODE, "0.4.0", &mut rng);
+        let who = Ask::parse(&ipad.ask()).unwrap();
+        let here = host.answer(now, &from, who, Ok(CODE)).unwrap();
+        assert!(ipad.handle(&here, |_| SLOT, &mut rng).is_some());
+        let share = Ask::parse(&ipad.ask()).unwrap();
+        let answered = host.answer(now, &from, share, Ok(CODE)).is_some();
+        (answered, host.exchanges.len())
+    };
+    let one = |port| SocketAddr::from(([10, 0, 0, 5], port));
+    for port in 1..=EXCHANGES_PER_SECOND as u16 {
+        assert_eq!(ask(ms(0), one(port)), (true, 1));
+    }
+    assert_eq!(ask(ms(0), one(90)), (false, 1));
+    assert_eq!(ask(ms(0), ([10, 0, 0, 6], 1).into()), (true, 2));
+    assert_eq!(ask(ms(1_000), one(91)), (true, 2));
 }
 
 #[test]
