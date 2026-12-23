@@ -626,9 +626,11 @@ mod tests {
             add(agent, &folders, &there).unwrap();
             mend(true);
             assert!(here(&file), "{agent:?}");
-            add(agent, &folders, &helper()).unwrap();
+            let mut gone = helper();
+            gone.program = dir.join("gone");
+            add(agent, &folders, &gone).unwrap();
             mend(false);
-            assert!(here(&helper().program), "{agent:?}");
+            assert!(here(&gone.program), "{agent:?}");
             mend(true);
             assert!(here(&new), "{agent:?}");
             let text = std::fs::read_to_string(&file).unwrap();

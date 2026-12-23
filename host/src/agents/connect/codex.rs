@@ -104,15 +104,18 @@ fn lines_of(item: &Item, text: &str, parts: &mut Vec<Range<usize>>) -> Option<()
     if table.is_implicit() {
         return Some(());
     }
+    let first = text.len() - text.trim_start_matches('\u{feff}').len();
     let start = text[..table.span()?.start]
         .rfind('\n')
-        .map_or(0, |at| at + 1);
+        .map_or(first, |at| at + 1);
     let end = end?;
     let end = text[end..].find('\n').map_or(text.len(), |at| end + at + 1);
-    let before = text[..start].strip_suffix('\n').map_or("", |line| line);
+    let before = text[first..start]
+        .strip_suffix('\n')
+        .map_or("", |line| line);
     let before = before.strip_suffix('\r').unwrap_or(before);
     let start = match before.ends_with('\n') || before.is_empty() {
-        true => before.len(),
+        true => first + before.len(),
         false => start,
     };
     parts.push(start..end);
@@ -148,6 +151,7 @@ mod tests {
     fn the_rest_of_the_settings_stays_letter_for_letter() {
         for before in [
             "",
+            "\u{feff}",
             "model = \"gpt\" # mine\n",
             "# top\r\nmodel = 'gpt'\r\n\r\n[mcp_servers.docs]\r\ncommand = \"npx\"\r\n\r\n# the end\r\n",
             "[mcp_servers]\ndocs = { command = 'x' }\n\n\n[[profile]]\ntext = \"\"\"\n[mcp_servers.eternalmonitor]\n\"\"\"\n",
