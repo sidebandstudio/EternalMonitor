@@ -5,7 +5,7 @@ import XCTest
 final class PictureFitTests: UITestCase {
     func testTheFitTileSwitchesFitAndFillAndPersists() {
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
+        rotate(.portrait)
         let environment = ProcessInfo.processInfo.environment
         let app = XCUIApplication()
         let arguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "NO",

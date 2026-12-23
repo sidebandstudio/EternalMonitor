@@ -123,15 +123,14 @@ final class ControlPanelTests: UITestCase {
     /// leaves bars, so how it shows can be chosen; otherwise there is nothing
     /// to choose.
     func testThePictureCanBeChosenWhileTheSecondScreenHasBars() {
-        let device = XCUIDevice.shared
-        addTeardownBlock { @MainActor in device.orientation = .portrait }
-        device.orientation = .landscapeLeft
+        addTeardownBlock { @MainActor in self.rotate(.portrait) }
+        rotate(.landscapeLeft)
         let app = launch("second")
         app.openControls()
         let fit = app.buttons["display.pictureFit"]
         XCTAssertTrue(app.buttons["display.position"].exists)
         XCTAssertFalse(fit.exists)
-        device.orientation = .portrait
+        rotate(.portrait)
         XCTAssertTrue(fit.waitForExistence(timeout: 5))
         fit.tap()
         wait(fit, "value == %@", "Fill the screen")
@@ -239,11 +238,10 @@ final class ControlPanelTests: UITestCase {
     /// The panel can stay open while the PC changes. It never lies over the
     /// words that say so, and they are on the screen.
     func testTheWordsAboutAChangeAreClearOfThePanel() {
-        let device = XCUIDevice.shared
-        addTeardownBlock { @MainActor in device.orientation = .portrait }
+        addTeardownBlock { @MainActor in self.rotate(.portrait) }
         for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
             for (name, orientation) in [("upright", UIDeviceOrientation.portrait), ("sideways", .landscapeLeft)] {
-                device.orientation = orientation
+                rotate(orientation)
                 let app = launch("mirror", ["EM_UI_PC_SLOW": "600000"], ["-UIPreferredContentSizeCategoryName", size])
                 app.openControls()
                 app.buttons["display.mode.1"].tap()

@@ -19,7 +19,7 @@ final class RightToLeftInputTests: UITestCase {
 
     private func checkArabic(_ language: [String], shot name: String) throws {
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
+        rotate(.portrait)
         let environment = ProcessInfo.processInfo.environment
         let path = try XCTUnwrap(environment["EM_INPUT_HOST_LOG"])
         let before = (try? Data(contentsOf: URL(fileURLWithPath: path)).count) ?? 0
