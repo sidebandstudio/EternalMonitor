@@ -125,10 +125,9 @@ impl Sink for InputRelay {
     fn touch(&self) -> Touch {
         if self.touch_refused() {
             Touch::Refused
-        } else if self.touch_available() {
-            Touch::Ready
         } else {
-            Touch::Missing
+            // No device is made only to ask.
+            Touch::Ready
         }
     }
 }
@@ -454,7 +453,13 @@ impl InputThread {
     /// Windows, and what it was given so far.
     #[cfg(feature = "test-hooks")]
     pub fn recording() -> (Self, Arc<Mutex<Vec<InputEvent>>>) {
-        struct Recording(Arc<Mutex<Vec<InputEvent>>>);
+        Self::recording_with(Touch::Missing)
+    }
+
+    /// Such a thread that says this of touch.
+    #[cfg(feature = "test-hooks")]
+    pub fn recording_with(touch: Touch) -> (Self, Arc<Mutex<Vec<InputEvent>>>) {
+        struct Recording(Arc<Mutex<Vec<InputEvent>>>, Touch);
         impl Sink for Recording {
             fn relay(&mut self, _: u32, event: &InputEvent, _: CaptureGeometry, _: bool) {
                 self.0.lock().push(*event);
@@ -470,9 +475,12 @@ impl InputThread {
             fn tick_needed(&self) -> bool {
                 false
             }
+            fn touch(&self) -> Touch {
+                self.1
+            }
         }
         let given = Arc::new(Mutex::new(Vec::new()));
-        let recording = Recording(Arc::clone(&given));
+        let recording = Recording(Arc::clone(&given), touch);
         (Self::with_sink(Limits::default(), move || recording), given)
     }
 

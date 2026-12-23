@@ -800,12 +800,6 @@ impl InputRelay {
         }
     }
 
-    /// Whether fingers can be a touchscreen's. Windows has touch input since
-    /// the version that has pen input, so no device is made only to ask.
-    pub fn touch_available(&self) -> bool {
-        (self.pen_available() || cfg!(not(windows))) && !self.touch.refused()
-    }
-
     /// Whether Windows gave no touch device when a finger needed one.
     pub fn touch_refused(&self) -> bool {
         self.touch.refused()

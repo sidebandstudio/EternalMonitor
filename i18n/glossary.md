@@ -96,6 +96,9 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Stay awake | Mantener activa | إبقاء الشاشة مضاءة | 保持常亮 | चालू रखें | Не гаснуть | 画面を消さない | Manter ativa | Rester allumé | Anlassen | 켜진 상태 유지 |
 | Dim screen | Atenuar pantalla | تعتيم الشاشة | 调暗屏幕 | स्क्रीन मंद करें | Затемнить экран | 画面を暗くする | Escurecer a tela | Assombrir l’écran | Bildschirm abdunkeln | 화면 어둡게 |
 | Draw with | Dibujar con | الرسم بـ | 绘画工具 | इससे ड्रॉ करें | Чем рисовать | 描く道具 | Desenhar com | Dessiner avec | Zeichnen mit | 그리기 도구 |
+| Fingers work as | Los dedos funcionan como | تعمل الأصابع كـ | 手指用作 | उँगलियाँ किसका काम करें | Пальцы работают как | 指の役割 | Os dedos funcionam como | Les doigts servent de | Finger wirken als | 손가락 역할 |
+| Mouse | Ratón | الفأرة | 鼠标 | माउस | Мышь | マウス | Mouse | Souris | Maus | 마우스 |
+| Touchscreen | Pantalla táctil | شاشة لمس | 触摸屏 | टचस्क्रीन | Сенсорный экран | タッチスクリーン | Tela sensível ao toque | Écran tactile | Touchscreen | 터치스크린 |
 | Drawing area | Área de dibujo | منطقة الرسم | 绘画区域 | ड्रॉइंग क्षेत्र | Область рисования | 描画エリア | Área de desenho | Zone de dessin | Zeichenbereich | 그리기 영역 |
 | Bar (at the top of the picture, opens the controls) | barra | شريط | 横条 | पट्टी | полоска | バー | barra | barre | Balken | 막대 |
 | Automatic | Automático | تلقائي | 自动 | ऑटोमैटिक | Автоматически | 自動 | Automático | Automatique | Automatisch | 자동 |
