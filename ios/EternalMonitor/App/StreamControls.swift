@@ -158,6 +158,7 @@ struct StreamControls: View {
     @ObservedObject private var language = LanguageStore.shared
     @AppStorage(StreamControlsModel.foundKey) private var found = false
     @AppStorage(Tour.waitsKey) private var tourWaits = false
+    @AppStorage(ControlsHandle.placeKey) private var handlePlace = 0.5
     @AppStorage("tablet.scale") private var scale = 1.0
     @AppStorage("tablet.horizontal") private var horizontal = 0.5
     @AppStorage("tablet.vertical") private var vertical = 0.5
@@ -197,6 +198,14 @@ struct StreamControls: View {
 
     private func panelWidth(_ room: CGFloat) -> CGFloat { min(620, room - 28) }
 
+    /// While the panel comes or grows, where it is going to be isn't outside
+    /// it. Only a second tap on the handle's place sends it back.
+    private func isOutside(_ at: CGPoint) -> Bool {
+        let handle = ControlsHandle.x(handlePlace, 0, screenWidth)
+        if at.y < Self.belowHandle, abs(at.x - handle) < ControlsHandle.size.width / 2 { return true }
+        return at.y > panelEnd || abs(at.x - screenWidth / 2) > panelWidth(screenWidth) / 2
+    }
+
     private var layers: some View {
         ZStack(alignment: .top) {
             // Words that don't fit yet must not make everything here taller:
@@ -212,10 +221,7 @@ struct StreamControls: View {
                 // The next tap closes the panel, and the PC doesn't get it.
                 Color.clear
                     .contentShape(Rectangle())
-                    .onTapGesture(coordinateSpace: .named(PanelFrames.space)) { at in
-                        // While the panel grows, where it will be isn't outside it.
-                        if at.y > panelEnd || abs(at.x - screenWidth / 2) > panelWidth(screenWidth) / 2 { model.close() }
-                    }
+                    .onTapGesture(coordinateSpace: .named(PanelFrames.space)) { if isOutside($0) { model.close() } }
                     .ignoresSafeArea()
                     .accessibilityHidden(true)
                 // About the picture, so not while that is covered.
@@ -450,8 +456,9 @@ private struct ControlsHandle: View {
     let open: () -> Void
 
     static let size = CGSize(width: 96, height: 30)
+    static let placeKey = "controls.handle"
     /// Where it sits, as a part of the edge's width.
-    @AppStorage("controls.handle") private var place = 0.5
+    @AppStorage(Self.placeKey) private var place = 0.5
     @GestureState private var pull: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
