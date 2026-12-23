@@ -530,10 +530,7 @@ impl AnalyzerApp {
         // Apply the persisted capture display into SharedControl so the next stream restart
         // honors it (same model as encoder_override — the first pipeline run started before
         // the GUI loaded settings).
-        control
-            .shared
-            .tablet_requested
-            .store(persisted.tablet_mode, Ordering::SeqCst);
+        control.shared.restore_tablet_mode(persisted.tablet_mode);
         let settings_tablet_display = persisted.tablet_display.clone().unwrap_or_default();
         *control.shared.tablet_target.lock() =
             CaptureTarget::from_setting(persisted.tablet_display.as_deref());
@@ -930,6 +927,7 @@ impl AnalyzerApp {
         if mode == self.screen_mode() {
             return;
         }
+        self.home.no_tablet = None;
         self.control
             .shared
             .tablet_requested
@@ -997,33 +995,22 @@ impl AnalyzerApp {
         self.persist_settings();
     }
 
-    /// Landscape or Portrait for the second screen. A second screen on now,
-    /// with modes written for its iPad, is turned off and on in the new
-    /// shape through a stream restart (`capture::reuse_vdd` finds its modes
-    /// lack the new size), while streaming is on; otherwise the next start
-    /// uses it. A stream the user stopped stays stopped.
+    /// Landscape or Portrait for the second screen. One that is on, with
+    /// modes written for its iPad, changes its size at once and the stream
+    /// goes on; otherwise the next start uses it.
     fn set_vdd_orientation(&mut self, orientation: crate::vdd_settings::Orientation) {
         self.settings_vdd_orientation = orientation;
         *self.control.shared.vdd_orientation.lock() = orientation;
         let live = self.second_screen_turns();
-        info!(
-            ?orientation,
-            restart = live,
-            "Second screen orientation changed"
-        );
+        info!(?orientation, live, "Second screen orientation changed");
         self.persist_settings();
         if live {
             self.asks.turns();
-            // Not `restart_stream`, which forgets the encoders that failed
-            // this launch (a turn says nothing about their drivers) and
-            // starts a stream that is off.
-            self.asks.restarts();
-            self.restart_pending = false;
-            self.control.request_restart_if_on();
+            crate::capture::second_screen::settle_again(&self.control.shared);
         }
     }
 
-    /// A second screen on now turns off and on for a new orientation. One
+    /// A second screen on now takes a new orientation at once. One
     /// that started with Windows' own sizes keeps them until its next start
     /// (`capture::reuse_vdd`).
     fn second_screen_turns(&self) -> bool {
@@ -1540,6 +1527,11 @@ impl eframe::App for AnalyzerApp {
         self.screen_asks(&client);
         if ctx.input(|i| update_tick_in_logic(i.viewport())) {
             self.tick_updates(ctx, &client);
+        }
+        let left = self.control.shared.tablet_left.lock().take();
+        if let Some(left) = left {
+            self.home.no_tablet = left.ipad.map(|ipad| (ipad, None));
+            self.persist_settings();
         }
         // The new copy runs: this one leaves.
         if self.restart.poll() {

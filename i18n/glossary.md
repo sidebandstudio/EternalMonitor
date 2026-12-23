@@ -47,7 +47,6 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Language | Idioma | اللغة | 语言 | भाषा | Язык | 言語 | Idioma | Langue | Sprache | 언어 |
 | System language (follow the device) | Idioma del sistema | لغة النظام | 跟随系统 | सिस्टम की भाषा | Как в системе | システムの言語 | Idioma do sistema | Langue du système | Systemsprache | 시스템 언어 |
 | Open when Windows starts | Abrir al iniciar Windows | الفتح عند بدء Windows | Windows 启动时打开 | Windows शुरू होने पर खोलें | Открывать при запуске Windows | Windowsの起動時に開く | Abrir quando o Windows iniciar | Ouvrir au démarrage de Windows | Öffnen, wenn Windows startet | Windows가 시작될 때 열기 |
-| Play PC audio | Reproducir el audio del PC | تشغيل صوت الكمبيوتر | 播放电脑音频 | PC का ऑडियो चलाएँ | Воспроизводить звук ПК | PCの音声を再生 | Reproduzir o áudio do PC | Lire le son du PC | PC-Ton wiedergeben | PC 오디오 재생 |
 | Drawing mode | Modo de dibujo | وضع الرسم | 绘图模式 | ड्रॉइंग मोड | Режим рисования | 描画モード | Modo de desenho | Mode dessin | Zeichenmodus | 그리기 모드 |
 | Fit / Fill | Ajustar / Rellenar | ملاءمة / ملء | 适应 / 填充 | फ़िट / फ़िल | Вписать / Заполнить | 全体を表示 / 画面いっぱい | Ajustar / Preencher | Ajuster / Remplir | Einpassen / Füllen | 맞춤 / 채우기 |
 | Frame rate | Velocidad de fotogramas | معدل الإطارات | 帧率 | फ़्रेम रेट | Частота кадров | フレームレート | Taxa de quadros | Fréquence d'images | Bildrate | 프레임 레이트 |
@@ -79,6 +78,10 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Draw (in Get help) | Dibujar | الرسم | 绘画 | ड्रॉ करना | Рисовать | 絵を描く | Desenhar | Dessiner | Zeichnen | 그림 그리기 |
 | Just connect (in Get help) | Solo conectarme | مجرد الاتصال | 只是连接 | बस कनेक्ट करना | Просто подключиться | 接続するだけ | Só conectar | Juste me connecter | Nur verbinden | 연결만 하기 |
 | Advanced | Avanzado | متقدم | 高级 | उन्नत | Дополнительно | 詳細 | Avançado | Avancé | Erweitert | 고급 |
+| Connect by itself | Conectar automáticamente | الاتصال تلقائيًا | 自动连接 | अपने-आप कनेक्ट करें | Подключаться автоматически | 自動的に接続 | Conectar automaticamente | Se connecter automatiquement | Automatisch verbinden | 자동으로 연결 |
+| Keep the screen on | Mantener la pantalla encendida | إبقاء الشاشة مضاءة | 保持屏幕常亮 | स्क्रीन चालू रखें | Не выключать экран | 画面をオンのままにする | Manter a tela ligada | Garder l'écran allumé | Bildschirm anlassen | 화면 켜짐 유지 |
+| Touch controls the PC | Controlar el PC con el tacto | التحكم في الكمبيوتر باللمس | 触控操作电脑 | टच से PC नियंत्रित करें | Управлять ПК касаниями | タッチで PC を操作 | Controlar o PC por toque | Contrôler le PC au toucher | PC per Touch steuern | 터치로 PC 제어 |
+| Diagnostics | Diagnóstico | التشخيص | 诊断 | डायग्नोस्टिक्स | Диагностика | 診断 | Diagnóstico | Diagnostic | Diagnose | 진단 |
 | Picture on the iPad (Fit or Fill) | Imagen | الصورة | 画面 | तस्वीर | Изображение | 画面表示 | Imagem | Image | Bild | 화면 |
 | Position | Posición | الموضع | 位置 | स्थिति | Положение | 位置 | Posição | Position | Position | 위치 |
 | Upright | Vertical | رأسي | 竖向 | खड़ा | Вертикально | 縦向き | Na vertical | À la verticale | Hochkant | 세로로 |

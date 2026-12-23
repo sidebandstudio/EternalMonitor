@@ -6,10 +6,10 @@ import SwiftUI
 ///
 /// `EM_UI_PREVIEW=` for the connect screens: `welcome|looking|found|two|three|saved|none|searchFailed|searchBlocked|address|cable
 /// |pairing|pairing-wrong|returning|connecting|connecting-found|connecting-answered|connecting-slow|checking|silent|silent-old
-/// |went-to-sleep|other-network|cable-out|stopped-on-pc|stopped-on-pc-cable|looking-cable|found-cable|none-cable|help-back
+/// |went-to-sleep|other-network|cable-out|stopped-on-pc|stopped-on-pc-cable|looking-cable|found-cable|none-cable|help-back|feedback-back
 /// |error|error-visible|error-network|error-no-picture|error-no-picture-again|error-pairing-code|error-router|error-updating
 /// |error-wifi-off|not-streaming|mismatch|old-pc|help|feedback`; for the rest: `display|quality|restoring
-/// |locked|no-display|needs-windows-11|cable-notice|settings|settings-about`.
+/// |locked|no-display|needs-windows-11|cable-notice|settings|settings-back`.
 /// `second|mirror|draw` show a PC in that mode which answers the panel;
 /// `display` is one that is too old for it. `EM_UI_PANEL=tiles|position|area`
 /// opens the panel at once.
@@ -33,11 +33,9 @@ enum UIPreview {
         }
     }
     static var opensQuality: Bool { mode == "quality" }
-    static var opensSettings: Bool { mode == "settings" || mode == "settings-about" }
-    /// Scrolls Settings to Support and About.
-    static var scrollsToAbout: Bool { mode == "settings-about" }
+    static var opensSettings: Bool { mode == "settings" || mode == "settings-back" }
     /// Taps Send feedback. Simulators have no Mail, so this shows the copy sheet.
-    static var opensFeedback: Bool { mode == "feedback" }
+    static var opensFeedback: Bool { mode == "feedback" || mode == "feedback-back" }
     static var opensHelp: Bool { mode == "help" || mode == "help-back" }
     static var opensWelcome: Bool { mode == "welcome" }
     /// What every search finds, instead of searching. The screens over the
@@ -134,12 +132,13 @@ enum UIPreview {
         case "stopped-on-pc", "stopped-on-pc-cable":
             manager.preview(problem: .pcEndedSession)
             if mode == "stopped-on-pc-cable" { manager.transportMode = "USB" }
-        case "help-back":
-            // The PC comes back while Get help is open.
+        case "help-back", "feedback-back", "settings-back":
+            // The PC comes back while Get help or Send feedback is open.
             manager.preview(problem: .noReply(usb: false))
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(8))
                 manager.preview(.connected)
+                manager.previewScreen(.mirror)
             }
         case "error-pairing-code":
             manager.problem = .pairingCodeAsAddress

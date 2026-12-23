@@ -46,7 +46,7 @@ use fault::FaultInjector;
 use link::{LinkId, PeerId};
 use pacer::{Deadline, FramePacer, PacingClock};
 use retransmit::RetransmitRing;
-use session::{Actions, ConfigSource, HEARTBEAT_INTERVAL};
+use session::{Actions, ConfigSource, Goodbye, HEARTBEAT_INTERVAL};
 use usb::{LinkEvent, TransportLinks};
 
 /// Monotonic per-process counter stamped into each media header's `stream_epoch`. Every
@@ -907,7 +907,8 @@ pub async fn start_sender(
                 let inject_faults = wifi && state.fault.enabled();
                 let mut backed_off = false;
                 let mut waited = Duration::ZERO;
-                for datagram in &stored {
+                state.retransmit_ring.sending(stream_epoch, frame_seq, 0);
+                for (index, datagram) in stored.iter().enumerate() {
                     // A busy machine can exhaust the pacing budget mid-frame.
                     // Keep serving audio even when there are no more pauses;
                     // otherwise a large IDR can fill its 60 ms capture queue.
@@ -951,6 +952,9 @@ pub async fn start_sender(
                         ease_congestion(&links, &mut state, &shared, &config).await;
                     }
 
+                    if !refused {
+                        state.retransmit_ring.sending(stream_epoch, frame_seq, index + 1);
+                    }
                     let paced = frame_pacer.after_send(Instant::now());
                     let pause = if refused { congestion::BACKOFF } else { paced };
                     if wifi && pause > Duration::ZERO {
@@ -985,6 +989,7 @@ pub async fn start_sender(
                     }
                 }
 
+                state.retransmit_ring.sent();
                 if wifi && !waited.is_zero() {
                     state.abr.note_socket_wait(waited);
                 }
@@ -1147,22 +1152,27 @@ const GOODBYE_GAP: Duration = Duration::from_millis(5);
 /// returns and the socket closes; the iPad acts on the first. Over USB one
 /// copy is queued for the link's writer, which dropping the link would abort,
 /// so wait for it to be written.
-async fn say_goodbye(links: &TransportLinks, (peer, datagram): (PeerId, Vec<u8>)) {
-    let sent = if peer.link == LinkId::Udp {
-        let mut sent = Ok(());
-        for copy in 0..GOODBYE_COPIES {
-            if copy > 0 {
-                tokio::time::sleep(GOODBYE_GAP).await;
-            }
-            sent = links.send_to(&datagram, peer).await;
-        }
-        sent
+async fn say_goodbye(links: &TransportLinks, Goodbye { peer, state, bye }: Goodbye) {
+    let copies = if peer.link == LinkId::Udp {
+        GOODBYE_COPIES
     } else {
-        match links.send_to(&datagram, peer).await {
-            Ok(()) => links.flush(peer, GOODBYE_FLUSH).await,
-            Err(error) => Err(error),
-        }
+        1
     };
+    let mut sent = Ok(());
+    // Every copy of the state goes before the iPad can hear the first bye.
+    let messages = state.iter().chain([&bye]);
+    for (at, message) in messages
+        .flat_map(|message| std::iter::repeat_n(message, copies))
+        .enumerate()
+    {
+        if at > 0 && peer.link == LinkId::Udp {
+            tokio::time::sleep(GOODBYE_GAP).await;
+        }
+        sent = links.send_to(message, peer).await;
+    }
+    if sent.is_ok() && peer.link != LinkId::Udp {
+        sent = links.flush(peer, GOODBYE_FLUSH).await;
+    }
     match sent {
         Ok(()) => info!(%peer, "Told the iPad its stream ended"),
         Err(error) => warn!(%peer, %error, "Could not tell the iPad its stream ended"),
@@ -1638,6 +1648,13 @@ async fn execute_actions(
         }
     }
 
+    if let Some(left) = actions.leave_tablet {
+        shared.leave_tablet(left);
+        if let Err(error) = supervisor.restart() {
+            warn!(error = %error, "Failed to request a pipeline restart to leave the tablet mode");
+        }
+    }
+
     if let Some(target) = actions.new_target {
         let info = shared.session.lock().client_info();
         let preference = info
@@ -1898,7 +1915,7 @@ mod tests {
             let failed = Err(crate::arrangement::NotMoved::PutBack);
             shared.desk.ask(above);
             shared.desk.done(Some(5), above, &failed);
-            assert!(shared.desk.failed());
+            assert!(shared.desk.failed().is_some());
             let accepted = shared
                 .session
                 .lock()
@@ -1912,7 +1929,7 @@ mod tests {
                 shared.cables.left_alone(Some(5)),
                 "nobody asked for the other"
             );
-            assert!(!shared.desk.failed(), "said to the iPad before");
+            assert!(shared.desk.failed().is_none(), "said to the iPad before");
             // The virtual display attached and has shown no picture for too long.
             second_screen::note_attached(&shared, "virtual".into());
             second_screen::start_proving(&shared, 1, now - second_screen::PROVE_TIMEOUT);

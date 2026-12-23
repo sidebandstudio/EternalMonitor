@@ -10,6 +10,7 @@ struct PairingScreen: View {
     @ObservedObject private var language = LanguageStore.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var shakes: CGFloat = 0
+    @ScaledMetric(relativeTo: .title3) private var keyWidth: CGFloat = 92
     /// The refused code, while it shakes.
     @State private var leaving = ""
 
@@ -113,11 +114,11 @@ struct PairingScreen: View {
             }
             GridRow {
                 Button(L("Cancel"), action: cancel)
-                    .buttonStyle(KeypadStyle(word: true))
+                    .buttonStyle(KeypadStyle(word: true, width: keyWidth))
                     .accessibilityIdentifier("pairing.cancel")
                 digit("0")
                 Button(L("Delete"), action: model.delete)
-                    .buttonStyle(KeypadStyle(word: true))
+                    .buttonStyle(KeypadStyle(word: true, width: keyWidth))
                     .accessibilityIdentifier("pairing.delete")
             }
         }
@@ -126,21 +127,22 @@ struct PairingScreen: View {
 
     private func digit(_ digit: String) -> some View {
         Button { model.enter(digit) } label: { Text(verbatim: digit) }
-            .buttonStyle(KeypadStyle())
+            .buttonStyle(KeypadStyle(width: keyWidth))
             .accessibilityIdentifier("pairing.key.\(digit)")
     }
 
     private struct KeypadStyle: ButtonStyle {
         var word = false
+        let width: CGFloat
 
         func makeBody(configuration: Configuration) -> some View {
             configuration.label
                 .font(.app(word ? 16 : 22, .medium, relativeTo: .title3))
-                .minimumScaleFactor(0.6)
+                .minimumScaleFactor(word ? 0.5 : 0.6)
                 .lineLimit(1)
                 .foregroundStyle(word ? Theme.textMuted : Theme.text)
                 .padding(.horizontal, 6)
-                .frame(width: 92)
+                .frame(maxWidth: min(max(width, 92), 130))
                 .frame(minHeight: 52)
                 .background(
                     RoundedRectangle(cornerRadius: 13, style: .continuous)

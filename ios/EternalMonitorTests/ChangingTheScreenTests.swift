@@ -145,6 +145,103 @@ final class ChangingTheScreenTests: XCTestCase {
         XCTAssertNil(manager.problem)
     }
 
+    /// The PC is in its new mode before its first picture comes. Until then
+    /// the change goes on, and the page for connecting never shows.
+    func testAChangeOfModeLastsUntilThePictureIsHere() async throws {
+        let host = FakeUDPHost()
+        let manager = try await streamAPictureAfterTheTablet(host)
+        defer { manager.cancel() }
+        XCTAssertEqual(manager.modeOnItsWay, .mirror)
+        XCTAssertEqual(manager.state, .connecting)
+        host.sendKeyframe(try FakeUDPHost.keyframe())
+        try await until("the picture") { manager.state == .connected }
+        XCTAssertNil(manager.modeOnItsWay)
+        XCTAssertFalse(sawLostConnection)
+        // The next session's end is no change of mode.
+        host.sendBye(.hostShuttingDown)
+        try await until("ended") { manager.state != .connected }
+        XCTAssertNil(manager.modeOnItsWay)
+    }
+
+    /// The PC is there and has something to say about the picture: nothing
+    /// covers that.
+    func testAPictureThatDoesNotComeIsNotCovered() async throws {
+        for refused in [false, true] {
+            let host = FakeUDPHost()
+            let manager = try await streamAPictureAfterTheTablet(host, slowPictureSeconds: refused ? 60 : 1)
+            defer { manager.cancel() }
+            if refused { host.sendHeartbeat(notice: Heartbeat.noticeUnsupportedGPU) }
+            try await until("the cover ends, refused \(refused)") { manager.modeOnItsWay == nil }
+            XCTAssertEqual(manager.state, .connecting)
+            XCTAssertEqual(manager.pictureIsSlow, !refused)
+        }
+    }
+
+    /// From the tablet to Mirror, which the PC already says is so. Its
+    /// picture isn't here yet.
+    private func streamAPictureAfterTheTablet(_ host: FakeUDPHost, slowPictureSeconds: Double = 60) async throws -> ConnectionManager {
+        let manager = try await stream(host, caps: Self.caps | HelloAck.hostCapTablet)
+        manager.timing.slowPictureSeconds = slowPictureSeconds
+        host.sendScreen(Self.state(.tablet), seq: 10)
+        try await until("the PC's screen") { manager.screen.isSupported }
+        manager.choose(.mode, Controls.Mode.mirror.rawValue)
+        _ = await wishes(host)
+        watchForALostConnection(manager)
+        host.sendScreen(Self.state(.mirror, handled: 1, busy: .mode), seq: 11)
+        host.sendBye(.error)
+        let accepted = await Task.detached { host.acceptSession(hostCaps: Self.caps, authToken: Data(repeating: 0, count: 16)) }.value
+        XCTAssertTrue(accepted, "the iPad never came back")
+        try await until("handshake") { manager.hostInfo != nil }
+        host.sendScreen(Self.state(.mirror), seq: 1)
+        try await until("mirror") { manager.screen.changingTo == nil }
+        return manager
+    }
+
+    /// The page for connecting looks for PCs as soon as it is there. While
+    /// the mode changes it isn't, also not behind the panel.
+    func testThePageForConnectingIsNotUnderAChangeOfMode() async throws {
+        let host = FakeUDPHost()
+        let manager = try await stream(host)
+        defer { manager.cancel() }
+        host.sendScreen(Self.state(.mirror), seq: 10)
+        try await until("the PC's screen") { manager.screen.isSupported }
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = UIHostingController(rootView: ContentView().environmentObject(manager).environmentObject(AppSettings()))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        manager.choose(.mode, Controls.Mode.tablet.rawValue)
+        host.sendBye(.error)
+        try await until("the change goes on") { manager.state != .connected }
+        try await Task.sleep(for: .seconds(0.5))
+        XCTAssertEqual(manager.modeOnItsWay, .tablet)
+        XCTAssertNil(manager.discoveryForHelp)
+        manager.cancel()
+        try await until("the page for connecting") { manager.discoveryForHelp != nil }
+    }
+
+    /// Mirror, asked for here, is done. Then someone at the PC chooses the
+    /// tablet, and all this app hears of it comes with the goodbye.
+    func testAChangeMadeAtThePCAndSaidWithItsGoodbyeIsFollowed() async throws {
+        let host = FakeUDPHost()
+        let manager = try await stream(host)
+        defer { manager.cancel() }
+        host.sendScreen(Self.state(.secondScreen), seq: 10)
+        try await until("the PC's screen") { manager.screen.isSupported }
+        manager.choose(.mode, Controls.Mode.mirror.rawValue)
+        _ = await wishes(host)
+        host.sendScreen(Self.state(.mirror, handled: 1), seq: 11)
+        try await until("mirror") { manager.screen.changingTo == nil && manager.screen.mode == .mirror }
+        watchForALostConnection(manager)
+        for _ in 0..<3 { host.sendScreen(Self.state(.tablet, handled: 1, busy: .mode), seq: 12) }
+        for _ in 0..<3 { host.sendBye(.error) }
+        try await answer(manager, host, caps: Self.caps | HelloAck.hostCapTablet)
+        host.sendScreen(Self.state(.tablet), seq: 1)
+        try await until("tablet") { manager.screen.changingTo == nil }
+        XCTAssertEqual(manager.screen.mode, .tablet)
+        XCTAssertFalse(sawLostConnection)
+        XCTAssertNil(manager.problem)
+    }
+
     /// Someone chose it at the PC, and its goodbye got lost.
     func testAChangeMadeAtThePCIsFollowedWithoutItsGoodbye() async throws {
         let host = FakeUDPHost()
@@ -308,18 +405,58 @@ final class ChangingTheScreenTests: XCTestCase {
         XCTAssertEqual(settings.pictureFit, .fill, "this iPad does it by itself")
     }
 
-    /// Chosen in Settings while no PC was connected, or with another PC: that
-    /// is newer than what this PC kept.
-    func testFillFromSettingsCountsWithEveryPC() async throws {
+    /// The switch in the controls and the one in Settings change one choice,
+    /// and it counts at once.
+    func testTheScreenStaysOnAsChosenInTheControls() async throws {
+        let awake = UserDefaults.standard.object(forKey: "keepScreenAwake")
+        addTeardownBlock { @MainActor in UserDefaults.standard.set(awake, forKey: "keepScreenAwake") }
+        UserDefaults.standard.set(true, forKey: "keepScreenAwake")
+        let manager = try await stream(FakeUDPHost())
+        defer { manager.cancel() }
+        let settings = AppSettings()
+        let window = controls(manager, settings)
+        defer { window.isHidden = true }
+        XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled)
+        for on in [false, true, false] {
+            settings.keepScreenAwake = on
+            try await until("the screen \(on ? "stays on" : "may turn off")") { UIApplication.shared.isIdleTimerDisabled == on }
+        }
+    }
+
+    /// Get help can come up on a screen before the picture, and is still
+    /// there when the picture comes back.
+    func testNothingOverThePictureSharesItsKeys() {
+        let model = StreamControlsModel()
+        let context = ConnectionManager().feedbackContext
+        XCTAssertFalse(model.takesInput)
+        model.help = HelpRequest(problem: nil, context: context)
+        XCTAssertTrue(model.takesInput)
+        model.reset()
+        XCTAssertTrue(model.takesInput, "it stays when the session ends")
+        model.help = nil
+        model.feedback = FeedbackRequest(kind: .general, context: context, route: .copy, attachment: nil)
+        XCTAssertTrue(model.takesInput)
+        model.feedback = nil
+        XCTAssertFalse(model.takesInput)
+    }
+
+    private func controls(_ manager: ConnectionManager, _ settings: AppSettings) -> UIWindow {
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = UIHostingController(rootView: StreamControls().environmentObject(manager)
+            .environmentObject(settings).environmentObject(StreamControlsModel()))
+        window.isHidden = false
+        return window
+    }
+
+    /// Chosen in an earlier version, which had it in Settings, or with another
+    /// PC: that is newer than what this PC kept.
+    func testThisDevicesFillCountsWithEveryPC() async throws {
         UserDefaults.standard.set("fill", forKey: "pictureFit")
         let desk = FakeUDPHost(), attic = FakeUDPHost()
         let manager = try await stream(desk)
         defer { manager.cancel() }
         let settings = AppSettings()
-        let window = UIWindow(frame: UIScreen.main.bounds)
-        window.rootViewController = UIHostingController(rootView: StreamControls().environmentObject(manager)
-            .environmentObject(settings).environmentObject(StreamControlsModel()))
-        window.isHidden = false
+        let window = controls(manager, settings)
         defer { window.isHidden = true }
         for (host, mode) in [(desk, Controls.Mode.mirror), (attic, .secondScreen)] {
             if host === attic { try await change(manager, from: desk, to: attic) }

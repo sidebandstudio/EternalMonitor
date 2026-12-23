@@ -23,8 +23,9 @@ and subsequent heartbeats. Zero dimensions pause the pad.
 
 The iPad advertises `FEATURE_TABLET` (bit 8) in HELLO2. A PC set to Graphics
 tablet accepts only an authenticated client offering both this feature and
-`FEATURE_WANTS_INPUT`. A client without tablet support gets the existing
-version response. A tablet-aware client without input permission gets
+`FEATURE_WANTS_INPUT`. For an authenticated client without tablet support, the
+PC goes back to the second screen or mirror it shared before, and the client
+connects to that. A tablet-aware client without input permission gets
 `TabletNeedsInput` (status 9). Only an accepted HELLO_ACK with
 `HOSTCAP_TABLET` (bit 9) enters this mode. A PC that ignores the feature
 continues to send video as usual. Switching between video and input-only
@@ -38,7 +39,7 @@ waiting for a first frame and keeps its media receiver closed.
 ## Clip Studio Paint setup
 
 1. Install matching host and iPad builds with Pencil support.
-2. Enable **Drawing mode** in the iPad settings, then reconnect. Connect the
+2. Enable **Drawing mode** in the iPad settings, under **Apple Pencil**, then reconnect. Connect the
    iPad to the PC with a data-capable USB cable and confirm the stream says USB.
 3. Set the PC's frame-rate limit to 60 or 120 fps as supported by the display,
    encoder and iPad. Drawing mode requests the iPad's highest refresh rate over

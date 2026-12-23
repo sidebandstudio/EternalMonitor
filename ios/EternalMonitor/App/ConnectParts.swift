@@ -93,7 +93,7 @@ struct ConnectButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
-        configuration.label
+        ButtonText { configuration.label }
             .font(.app(18, kind == .primary ? .semibold : .medium, relativeTo: .headline))
             .multilineTextAlignment(.center)
             .padding(.horizontal, 24)
@@ -108,6 +108,23 @@ struct ConnectButtonStyle: ButtonStyle {
             .opacity(!isEnabled ? 0.4 : configuration.isPressed ? 0.82 : 1)
             .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .animation(Motion.press, value: configuration.isPressed)
+    }
+}
+
+/// A button's text, offered half a point more than its button leaves it. On a
+/// screen of three pixels to a point, a hair is lost off the width the text asked
+/// for, and it would be cut off or wrap out of its button.
+struct ButtonText: Layout {
+    private func roomy(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        ProposedViewSize(width: proposal.width.map { $0 + 0.5 }, height: proposal.height)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(roomy(proposal)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center, proposal: roomy(.init(bounds.size)))
     }
 }
 
@@ -190,7 +207,8 @@ struct PCCard: View {
                 Text(name)
                     .font(.app(22, .semibold, relativeTo: .title3))
                     .foregroundStyle(Theme.text)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.4)
                 if let note {
                     Text(note)
                         .font(.app(15, relativeTo: .callout))
@@ -202,6 +220,7 @@ struct PCCard: View {
                 }
                 .font(.app(18, prominent ? .semibold : .medium, relativeTo: .headline))
                 .foregroundStyle(prominent && ready ? Theme.onAccent : Theme.text)
+                .padding(.vertical, 8)
                 .frame(maxWidth: .infinity, minHeight: 54)
                 .background(
                     RoundedRectangle(cornerRadius: 15, style: .continuous)

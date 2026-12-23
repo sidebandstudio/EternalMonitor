@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use eternal_wire::v2::control::{
     ScreenState, Wish, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FEATURE_WANTS_INPUT, FIT_FILL,
     FIT_WHOLE_PICTURE, MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE,
-    SCREEN_SIDE, SCREEN_TEXT, SCREEN_TURN, SIDE_ABOVE, SIDE_BELOW, SIDE_LEFT, SIDE_RIGHT,
-    TURN_SIDEWAYS, TURN_UPRIGHT,
+    SCREEN_SIDE, SCREEN_TEXT, SCREEN_TURN, SIDE_ABOVE, SIDE_BELOW, SIDE_BETWEEN, SIDE_LEFT,
+    SIDE_RIGHT, TURN_SIDEWAYS, TURN_UPRIGHT,
 };
 use tracing::info;
 
@@ -25,15 +25,14 @@ use crate::vdd_settings::Orientation;
 const RESTART_BY: Duration = Duration::from_secs(20);
 /// Windows had this long to change the second screen's size.
 const RESIZED_BY: Duration = Duration::from_secs(8);
-/// The same to turn it, which can take a restart of the stream and of the
-/// second screen.
+/// The same to turn it, which can mean turning it off and on.
 const TURNED_BY: Duration = Duration::from_secs(40);
 /// How often Windows' arrangement is read for an iPad that shows its side.
 const READ_DESK_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub(super) struct ScreenAsks {
-    /// The stream that a change of mode or rotation replaces, and since when.
+    /// The stream that a change of mode replaces, and since when.
     replacing: Option<(u64, Instant)>,
     resizing: Option<Instant>,
     turning: Option<Instant>,
@@ -182,6 +181,7 @@ impl AnalyzerApp {
             return state;
         }
         state.side = match shared.desk.side(info.device_id) {
+            _ if shared.desk.between() => SIDE_BETWEEN,
             Side::Left => SIDE_LEFT,
             Side::Right => SIDE_RIGHT,
             Side::Above => SIDE_ABOVE,
@@ -197,15 +197,18 @@ impl AnalyzerApp {
             return state;
         }
         state.can |= 1 << SCREEN_TURN;
+        // Read first: how the screen stands is known by the time this ends.
+        let settling = crate::capture::second_screen::settling(&shared);
         let stands = self.stands();
         state.turn = match stands {
             Orientation::Landscape => TURN_SIDEWAYS,
             Orientation::Portrait => TURN_UPRIGHT,
         };
-        // The setting changes at once, the screen doesn't.
+        // The setting changes at once, the screen doesn't, or not at all:
+        // Windows can refuse, or the turn is undone for the PC's own screens.
         self.asks.turning = self.asks.turning.filter(|since| {
             since.elapsed() < TURNED_BY
-                && (restarting || coming || stands != self.settings_vdd_orientation)
+                && (coming || settling && stands != self.settings_vdd_orientation)
         });
         if self.asks.turning.is_some() {
             state.busy |= 1 << SCREEN_TURN;

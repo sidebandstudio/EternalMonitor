@@ -10,14 +10,20 @@ final class StreamControlsModel: ObservableObject {
     /// The on-screen keyboard, wanted. It waits while the panel is open.
     @Published var keyboard = false
     @Published var settings = false
+    /// Get help and Send feedback. They stay open, with what was typed, when
+    /// the picture comes back or goes away.
+    @Published var help: HelpRequest?
+    @Published var feedback: FeedbackRequest?
     /// Graphics tablet: a black screen while drawing.
     @Published var dimmed = false
     /// Someone draws or drags: the handle is out of the way.
     @Published private(set) var handleAway = false
     private var handleTask: Task<Void, Never>?
 
+    /// A sheet with its own keys is over the picture.
+    var hasSheet: Bool { settings || help != nil || feedback != nil }
     /// Nothing else gets the touches and keys.
-    var takesInput: Bool { isOpen || settings }
+    var takesInput: Bool { isOpen || hasSheet }
 
     func open() {
         guard !isOpen else { return }
@@ -50,7 +56,7 @@ final class StreamControlsModel: ObservableObject {
         }
     }
 
-    /// The session is over.
+    /// The session is over. Get help and Send feedback stay.
     func reset() {
         handleTask?.cancel()
         isOpen = false
@@ -83,6 +89,9 @@ struct StreamControls: View {
     /// mode need below it.
     @State private var panelEnd: CGFloat = 0
     @State private var wordsHeight: CGFloat = 0
+    /// The last session's answer counts until the next one's, so the panel's
+    /// tiles stay in place while the PC changes its mode.
+    @State private var hasKeyboard = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AccessibilityFocusState private var handleFocused: Bool
 
@@ -117,7 +126,7 @@ struct StreamControls: View {
 
             GeometryReader { geometry in
                 if model.isOpen {
-                    ControlPanel(facts: facts, page: model.page, focus: model.focus,
+                    ControlPanel(facts: facts(in: geometry), page: model.page, focus: model.focus,
                                  width: min(620, geometry.size.width - 28), frames: frames, act: act, slide: slide)
                         .equatable()
                         .coordinateSpace(name: PanelFrames.space)
@@ -137,7 +146,7 @@ struct StreamControls: View {
                 FailureNotice(failure: failure).transition(.opacity)
             }
 
-            PanelKeys(active: model.isOpen && !model.settings, pressed: key)
+            PanelKeys(active: model.isOpen && !model.hasSheet, pressed: key)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
@@ -147,6 +156,9 @@ struct StreamControls: View {
             if let failure { AccessibilityNotification.Announcement(failure.sentence).post() }
         }
         .onChange(of: model.isOpen) { _, open in if !open { handleFocused = true } }
+        .onChange(of: connection.hostInfo == nil ? nil : connection.sessionHasKeyboard, initial: true) { _, has in
+            if let has { hasKeyboard = has }
+        }
         // The PC's answer counts for the next time as well.
         .onChange(of: connection.screen.fit, initial: true) { _, fit in
             if let fit { settings.pictureFit = fit == .fill ? .fill : .fit }
@@ -167,18 +179,20 @@ struct StreamControls: View {
     }
     #endif
 
-    private var facts: ControlPanel.Facts {
+    private func facts(in geometry: GeometryProxy) -> ControlPanel.Facts {
         ControlPanel.Facts(
             screen: connection.screen,
             pcDecides: connection.state == .connected && !connection.sessionChangesScreen,
             isTablet: connection.sessionTabletMode,
             pc: connection.hostInfo?.hostName,
-            link: connection.state != .connected || connection.signalLost ? .lost
+            link: connection.modeOnItsWay != nil ? .changing
+                : connection.state != .connected || connection.signalLost ? .lost
                 : connection.transportMode == "USB" ? .cable : .wifi(bars: connection.stats.bars),
             soundHere: settings.playPCaudio,
-            hasKeyboard: connection.sessionHasKeyboard,
+            hasKeyboard: hasKeyboard,
             keyboardShown: model.keyboard,
             fills: settings.pictureFit == .fill,
+            hasBars: ContentRectMapper(viewSize: geometry.fullSize, videoSize: connection.videoSize).hasBars,
             staysAwake: settings.keepScreenAwake,
             failure: connection.screenFailure,
             tool: tool, hasPen: connection.sessionHasPen, moveOnly: moveOnly, dimmed: model.dimmed,
@@ -224,7 +238,8 @@ struct StreamControls: View {
         let back: ControlPanel.Action = model.page == .area ? .area : .position
         withAnimation(Motion.fade) { model.page = page }
         guard model.focus != nil else { return }
-        model.focus = page == .tiles ? back : page == .position ? .side(connection.screen.side ?? .right) : .matchDisplay
+        let side = connection.screen.side.flatMap { $0 == .between ? nil : $0 } ?? .right
+        model.focus = page == .tiles ? back : page == .position ? .side(side) : .matchDisplay
     }
 
     private func slide(_ slider: ControlPanel.Slider, _ value: Double) {
@@ -248,6 +263,14 @@ struct StreamControls: View {
             model.focus = PanelFocus.after(model.focus, key == .press ? .next : key, in: frames.of,
                                            rightToLeft: language.layoutDirection == .rightToLeft)
         }
+    }
+}
+
+private extension GeometryProxy {
+    /// With what is outside the safe area, as the picture has it.
+    var fullSize: CGSize {
+        CGSize(width: size.width + safeAreaInsets.leading + safeAreaInsets.trailing,
+               height: size.height + safeAreaInsets.top + safeAreaInsets.bottom)
     }
 }
 

@@ -22,6 +22,7 @@ use super::widgets::{self, Card, CardKind, Dot, Tone};
 use super::{
     open_windows_page, AnalyzerApp, ClientSnapshot, Copied, ScreenMode, StatsSnapshot, StreamState,
 };
+use crate::arrangement::Failed;
 use crate::control::VddStatus;
 use crate::fix::Problem;
 use crate::i18n::{tr, trf};
@@ -55,14 +56,29 @@ pub(super) struct Home {
     cable_since: Option<f64>,
     /// The first picture, or a second screen, has been on its way since.
     starting_since: Option<f64>,
+    /// When this app last waited for that by itself.
+    waited: Option<f64>,
     /// "What happened" about the second screen is open.
     explain: bool,
+    /// This iPad's app can't be a graphics tablet, and the PC was one. Said
+    /// while it is connected, and when that began.
+    pub(super) no_tablet: Option<(u64, Option<Instant>)>,
     /// Windows refused to open the app when it starts.
     start_refused: bool,
     /// A new pairing code couldn't be made.
     code_failed: bool,
     desk_read: Option<f64>,
     qr: Option<(String, QrCode)>,
+}
+
+impl Home {
+    fn no_tablet(&mut self, info: &ClientInfo) -> bool {
+        self.no_tablet = self.no_tablet.and_then(|(ipad, since)| {
+            let since = since.unwrap_or(info.connected_at);
+            (ipad == info.device_id && since == info.connected_at).then_some((ipad, Some(since)))
+        });
+        self.no_tablet.is_some()
+    }
 }
 
 struct Live {
@@ -73,6 +89,16 @@ struct Live {
     seen: f64,
 }
 
+/// How a start gets on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Pace {
+    Usual,
+    /// This app leaves Windows a few seconds between two changes.
+    Waits,
+    /// Windows takes long.
+    Slow,
+}
+
 /// Where a connection stands.
 #[derive(Debug, PartialEq, Eq)]
 enum Stage {
@@ -80,8 +106,8 @@ enum Stage {
     /// This device asked to connect without the code.
     Pairing(String),
     /// Connected, without a picture or its second screen yet; `true` once
-    /// that takes long.
-    Starting(bool),
+    /// that takes long, until it is over.
+    Starting(Pace, bool),
     Live,
 }
 
@@ -93,6 +119,8 @@ struct Connected<'a> {
     /// What the chosen mode needs is there: a second screen once Windows has
     /// it, or has failed to add it.
     ready: bool,
+    /// The second screen waits on purpose.
+    waits: bool,
 }
 
 impl Home {
@@ -101,6 +129,7 @@ impl Home {
             info,
             picture,
             ready,
+            waits,
         }) = ipad
         else {
             self.starting_since = None;
@@ -130,9 +159,16 @@ impl Home {
                 Some(_) => now,
                 None => now - info.connected_at.elapsed().as_secs_f64(),
             });
-            return Stage::Starting(now - since >= LATE);
+            let late = now - since >= LATE;
+            if waits {
+                self.waited = Some(now);
+                return Stage::Starting(Pace::Waits, late);
+            }
+            let slow = late && self.waited.is_none_or(|waited| now - waited >= LATE);
+            return Stage::Starting(if slow { Pace::Slow } else { Pace::Usual }, late);
         }
         self.starting_since = None;
+        self.waited = None;
         self.live
             .get_or_insert(Live {
                 ipad: info.device_id,
@@ -213,7 +249,7 @@ impl AnalyzerApp {
             match &stage {
                 Stage::Waiting => self.waiting(ui, snap, way.as_ref()),
                 Stage::Pairing(name) => self.pairing(ui, name, snap.usb_service_reachable),
-                Stage::Starting(late) => self.starting(ui, *late),
+                Stage::Starting(pace, late) => self.starting(ui, *pace, *late),
                 Stage::Live => {
                     if let Some(info) = &client.info {
                         self.live(ui, snap, client, info, now);
@@ -254,6 +290,8 @@ impl AnalyzerApp {
                 info,
                 picture,
                 ready,
+                waits: self.screen_mode() == ScreenMode::Second
+                    && crate::capture::second_screen::waits_on_purpose(&self.control.shared),
             }),
             asking.as_deref(),
             now,
@@ -334,7 +372,7 @@ impl AnalyzerApp {
             Stage::Waiting if outline => Shows::Outline,
             Stage::Waiting if blocked.is_some() => Shows::Dark,
             Stage::Waiting => Shows::Code(self.home.qr.as_ref().map(|(_, code)| code)),
-            Stage::Pairing(_) | Stage::Starting(_) => Shows::Dark,
+            Stage::Pairing(_) | Stage::Starting(..) => Shows::Dark,
             Stage::Live if mode == ScreenMode::Tablet => Shows::Drawing,
             Stage::Live if extended => Shows::Second {
                 zoom: crate::capture::vdd_resolution_menu(&shared).map_or(1.0, |menu| {
@@ -359,7 +397,7 @@ impl AnalyzerApp {
             .unwrap_or(0);
         let upright = mode == ScreenMode::Second
             && self.settings_vdd_match
-            && self.settings_vdd_orientation == Orientation::Portrait;
+            && crate::capture::stands_upright(&shared);
         let shape = connected.map_or(IPAD_SHAPE, |info| {
             let (w, h) = (f32::from(info.screen_px.0), f32::from(info.screen_px.1));
             if w.min(h) > 0.0 {
@@ -378,7 +416,7 @@ impl AnalyzerApp {
             Stage::Live if client.on_usb() => (tr("Connected by cable"), ACCENT, Dot::Live),
             Stage::Live if arriving => (tr("Moving to the cable"), ACCENT, Dot::Live),
             Stage::Live => (tr("Connected over Wi-Fi"), ACCENT, Dot::Live),
-            Stage::Starting(_) => (tr("Starting"), ACCENT, Dot::Ready),
+            Stage::Starting(..) => (tr("Starting"), ACCENT, Dot::Ready),
             Stage::Pairing(_) => (tr("Waiting for the code"), ACCENT, Dot::Ready),
             Stage::Waiting => match way {
                 Some(way) => (way.status, WARNING, Dot::Idle),
@@ -397,7 +435,7 @@ impl AnalyzerApp {
                 ipad: &ipad,
                 shape: if upright { 1.0 / shape } else { shape },
                 shows,
-                side: shared.desk.side(id),
+                side: (!shared.desk.between()).then(|| shared.desk.side(id)),
                 movable: *stage == Stage::Live && extended && !small,
                 live: *stage == Stage::Live,
                 status,
@@ -636,7 +674,7 @@ impl AnalyzerApp {
         }
     }
 
-    fn starting(&mut self, ui: &mut Ui, late: bool) {
+    fn starting(&mut self, ui: &mut Ui, pace: Pace, late: bool) {
         let mode = self.screen_mode();
         let doing = match mode {
             ScreenMode::Second => tr("Adding your second screen"),
@@ -653,12 +691,17 @@ impl AnalyzerApp {
         });
         ui.add_space(8.0);
         ui.vertical_centered(|ui| {
-            let body = match (late, mode) {
-                (true, _) => {
+            let body = match (pace, mode) {
+                (Pace::Waits, _) => tr(
+                    "Your screens changed a moment ago. Your PC waits a few seconds before it changes them again.",
+                ),
+                (Pace::Slow, _) => {
                     tr("Windows is taking its time. Nothing is wrong yet, this keeps trying.")
                 }
-                (false, ScreenMode::Second) => tr("Your screen may blink once. That's normal."),
-                (false, _) => tr("This takes a moment."),
+                (Pace::Usual, ScreenMode::Second) => {
+                    tr("Your screen may blink once. That's normal.")
+                }
+                (Pace::Usual, _) => tr("This takes a moment."),
             };
             widgets::wrapped(ui, body, muted);
             if late {
@@ -705,7 +748,11 @@ impl AnalyzerApp {
             let (title, body) = match mode {
                 ScreenMode::Second => (
                     trf("{device} is your second screen", &device),
-                    tr("Drag it to where it sits on your desk. Then move windows across that edge."),
+                    if self.control.shared.desk.between() {
+                        tr("It's between your monitors. Drag it if it sits somewhere else on your desk.")
+                    } else {
+                        tr("Drag it to where it sits on your desk. Then move windows across that edge.")
+                    },
                 ),
                 ScreenMode::Mirror => (
                     trf("{device} shows this screen", &device),
@@ -719,6 +766,11 @@ impl AnalyzerApp {
                     trf("{device} is your drawing tablet", &device),
                     tr("Draw on the iPad and watch this screen."),
                 ),
+            };
+            let body = if self.home.no_tablet(info) {
+                tr("The app on this iPad can't be a graphics tablet yet.")
+            } else {
+                body
             };
             headline(ui, &title, body);
         }
@@ -818,7 +870,7 @@ impl AnalyzerApp {
     ) {
         let shared = self.control.shared.clone();
         let sound = shared.audio_enabled.load(Ordering::SeqCst);
-        let upright = self.settings_vdd_orientation == Orientation::Portrait;
+        let upright = crate::capture::stands_upright(&shared);
         // Both belong to a second screen in the iPad's own shape.
         let shapes = self.second_screen_shapes();
         ui.horizontal_wrapped(|ui| {
@@ -897,11 +949,19 @@ impl AnalyzerApp {
         // Reads when the cable went in, whatever is said below.
         let arriving = self.cable_arriving(snap, client, now);
         let unused = self.home.cable_since.is_some() && !arriving;
-        if mode == ScreenMode::Second && self.control.shared.desk.failed() {
+        let failed = self.control.shared.desk.failed();
+        if let Some(failed) = failed.filter(|_| mode == ScreenMode::Second) {
             self.foot(ui, |_, ui| {
                 foot_text(
                     ui,
-                    tr("Windows didn't move the screen, so it stays where it was."),
+                    match failed {
+                        Failed::Move => {
+                            tr("Windows didn't move the screen, so it stays where it was.")
+                        }
+                        Failed::Size => {
+                            tr("Windows didn't change the screen, so it stays as it was.")
+                        }
+                    },
                 );
                 if widgets::quiet_link(ui, tr("Arrange it in Windows")).clicked() {
                     open_windows_page("ms-settings:display");
@@ -1065,7 +1125,7 @@ fn stage_id(stage: &Stage) -> u8 {
     match stage {
         Stage::Waiting => 0,
         Stage::Pairing(_) => 1,
-        Stage::Starting(_) => 2,
+        Stage::Starting(..) => 2,
         Stage::Live => 3,
     }
 }
@@ -1333,6 +1393,7 @@ mod tests {
             info,
             picture,
             ready,
+            waits: false,
         };
         // Asking for the code no longer matters once it is in.
         home.stage(Some(ipad), Some("Test iPad"), now)
@@ -1349,7 +1410,7 @@ mod tests {
         );
         assert_eq!(
             stage(&mut home, &info, false, true, 2.0),
-            Stage::Starting(false)
+            Stage::Starting(Pace::Usual, false)
         );
         assert_eq!(stage(&mut home, &info, true, true, 3.0), Stage::Live);
         // Another size restarts the stream and its count of pictures.
@@ -1361,7 +1422,7 @@ mod tests {
         };
         assert_eq!(
             stage(&mut home, &slow, false, true, 5.0),
-            Stage::Starting(true)
+            Stage::Starting(Pace::Slow, true)
         );
     }
 
@@ -1372,14 +1433,38 @@ mod tests {
         let mut home = Home::default();
         let info = ipad(7);
         let mut at = |ready, now| stage(&mut home, &info, true, ready, now);
-        assert_eq!(at(false, 1.0), Stage::Starting(false));
+        assert_eq!(at(false, 1.0), Stage::Starting(Pace::Usual, false));
         assert_eq!(at(true, 2.0), Stage::Live);
         // It takes its time from the click, however long the iPad is in.
-        assert_eq!(at(false, 100.0), Stage::Starting(false));
-        assert_eq!(at(false, 103.0), Stage::Starting(false));
-        assert_eq!(at(false, 100.0 + LATE), Stage::Starting(true));
+        assert_eq!(at(false, 100.0), Stage::Starting(Pace::Usual, false));
+        assert_eq!(at(false, 103.0), Stage::Starting(Pace::Usual, false));
+        assert_eq!(at(false, 100.0 + LATE), Stage::Starting(Pace::Slow, true));
         assert_eq!(at(true, 107.0), Stage::Live);
-        assert_eq!(at(false, 200.0), Stage::Starting(false));
+        assert_eq!(at(false, 200.0), Stage::Starting(Pace::Usual, false));
+    }
+
+    /// While this app waits between two changes that is what the page says,
+    /// with Cancel from when it takes long to the end. Windows' own time
+    /// counts from the end of the wait.
+    #[test]
+    fn windows_is_slow_only_once_this_app_no_longer_waits() {
+        let mut home = Home::default();
+        let info = ipad(7);
+        assert_eq!(stage(&mut home, &info, true, true, 1.0), Stage::Live);
+        let mut at = |waits, now| {
+            let ipad = Connected {
+                info: &info,
+                picture: true,
+                ready: false,
+                waits,
+            };
+            home.stage(Some(ipad), None, now)
+        };
+        assert_eq!(at(true, 2.0), Stage::Starting(Pace::Waits, false));
+        assert_eq!(at(true, 2.0 + LATE), Stage::Starting(Pace::Waits, true));
+        assert_eq!(at(true, 11.0), Stage::Starting(Pace::Waits, true));
+        assert_eq!(at(false, 11.5), Stage::Starting(Pace::Usual, true));
+        assert_eq!(at(false, 11.0 + LATE), Stage::Starting(Pace::Slow, true));
     }
 
     /// The cable takes over with a connection of its own, and Wi-Fi that
@@ -1393,7 +1478,7 @@ mod tests {
         let back = ipad(7);
         assert_eq!(
             stage(&mut home, &back, false, true, 12.0),
-            Stage::Starting(false)
+            Stage::Starting(Pace::Usual, false)
         );
         assert_eq!(stage(&mut home, &back, true, true, 13.0), Stage::Live);
         assert_eq!(home.live_for(13.0), 3.0);

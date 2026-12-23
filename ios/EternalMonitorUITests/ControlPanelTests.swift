@@ -61,6 +61,40 @@ final class ControlPanelTests: UITestCase {
         XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 5))
     }
 
+    /// A screen reader hears that a choice is on its way from the choice.
+    func testAChoiceOnItsWaySaysSo() {
+        let app = launch("second", ["EM_UI_PC_SLOW": "4000"])
+        app.openControls()
+        let bigger = app.buttons["display.text.3"]
+        bigger.tap()
+        wait(bigger, "isSelected == true AND value == %@", "Changing…", timeout: 3)
+        XCTAssertEqual(app.buttons["display.text.1"].value as? String, "More room for windows")
+        wait(bigger, "value == %@", "Bigger and easier to tap", timeout: 10)
+        app.buttons["display.position"].tap()
+        let left = app.buttons["display.side.1"]
+        left.tap()
+        wait(left, "isSelected == true AND value == %@", "Changing…", timeout: 3)
+        wait(left, "isSelected == true AND value == %@", "", timeout: 10)
+    }
+
+    /// Between two monitors it is on no side, says so, and goes to each.
+    func testAnIPadBetweenTwoMonitors() {
+        let app = launch("second", ["EM_UI_PC_SIDE": "5"])
+        app.openControls()
+        wait(app.buttons["display.position"], "value == %@", "Between your monitors")
+        capture("between-tiles", app: app)
+        app.buttons["display.position"].tap()
+        let place = app.staticTexts["display.side"]
+        XCTAssertTrue(place.waitForExistence(timeout: 5))
+        XCTAssertEqual(place.label, "Between your monitors")
+        for side in 1...4 { XCTAssertFalse(app.buttons["display.side.\(side)"].isSelected) }
+        capture("between-position", app: app)
+        app.buttons["display.side.3"].tap()
+        XCTAssertTrue(app.buttons["display.side.3"].isSelected)
+        app.buttons["display.done"].tap()
+        wait(app.buttons["display.position"], "value == %@", "Above PC")
+    }
+
     /// With the panel closed there is only the picture, until the PC is done.
     func testAChangeOfModeShowsUntilThePCIsDone() {
         let app = launch("mirror", ["EM_UI_PC_SLOW": "4000"])
@@ -85,6 +119,27 @@ final class ControlPanelTests: UITestCase {
         XCTAssertTrue(sentence.waitForNonExistence(timeout: 12))
     }
 
+    /// The second screen lies on its side. In a device held upright that
+    /// leaves bars, so how it shows can be chosen; otherwise there is nothing
+    /// to choose.
+    func testThePictureCanBeChosenWhileTheSecondScreenHasBars() {
+        let device = XCUIDevice.shared
+        addTeardownBlock { @MainActor in device.orientation = .portrait }
+        device.orientation = .landscapeLeft
+        let app = launch("second")
+        app.openControls()
+        let fit = app.buttons["display.pictureFit"]
+        XCTAssertTrue(app.buttons["display.position"].exists)
+        XCTAssertFalse(fit.exists)
+        device.orientation = .portrait
+        XCTAssertTrue(fit.waitForExistence(timeout: 5))
+        fit.tap()
+        wait(fit, "value == %@", "Fill the screen")
+        capture("second-screen-bars", app: app)
+        fit.tap()
+        wait(fit, "value == %@", "Show everything")
+    }
+
     /// Only what this iPad does by itself, and where the rest is.
     func testAnOlderPC() {
         let app = launch("display")
@@ -97,6 +152,19 @@ final class ControlPanelTests: UITestCase {
         }
         let sentence = NSPredicate(format: "label CONTAINS %@", "use EternalMonitor on your PC")
         XCTAssertTrue(app.controlPanel.descendants(matching: .any).matching(sentence).firstMatch.exists)
+    }
+
+    /// What 0.3.9 stored for the graphics tablet.
+    func testTheActiveAreaOfAnEarlierVersionIsKept() {
+        let app = launch("draw", [:], ["-tablet.tool", "finger", "-tablet.moveOnly", "YES", "-tablet.matchDisplay", "NO",
+                                       "-tablet.scale", "0.54", "-tablet.horizontal", "0.82", "-tablet.vertical", "0.21"])
+        app.openControls()
+        XCTAssertEqual(app.buttons["tablet.tool"].value as? String, "Finger")
+        XCTAssertEqual(app.buttons["tablet.moveOnly"].value as? String, "On")
+        app.buttons["tablet.area"].tap()
+        XCTAssertTrue(app.sliders.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.sliders.allElementsBoundByIndex.map { $0.value as? String }, ["54%", "82%", "21%"])
+        XCTAssertEqual(app.switches.firstMatch.value as? String, "0")
     }
 
     /// `openControls` tries again. A person shouldn't have to: nothing of

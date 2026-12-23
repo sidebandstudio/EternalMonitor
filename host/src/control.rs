@@ -8,6 +8,13 @@ use tracing::warn;
 
 pub const DEFAULT_TARGET_FPS: u32 = 60;
 
+/// The PC was a graphics tablet, and an iPad came whose app can't be one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TabletLeft {
+    /// Whom the home page tells. None for a browser.
+    pub ipad: Option<u64>,
+}
+
 #[derive(Clone)]
 pub struct SharedControl {
     pub running: Arc<AtomicBool>,
@@ -54,6 +61,8 @@ pub struct SharedControl {
     /// Numbers each mapping the tablet gets, across stream restarts.
     pub(crate) tablet_mapping: Arc<AtomicU32>,
     pub(crate) tablet_mode: bool,
+    /// The transport ended the tablet mode, until the window has saved that.
+    pub(crate) tablet_left: Arc<Mutex<Option<TabletLeft>>>,
     /// Live status of the managed virtual extended display, surfaced in the GUI so a tester
     /// can see when an Extended-display request silently fell back to the primary monitor.
     pub vdd_status: Arc<Mutex<VddStatus>>,
@@ -112,6 +121,8 @@ pub struct SharedControl {
     pub vdd_live: Arc<Mutex<crate::capture::VddLive>>,
     /// The PC's screens and the side the iPad stands on, for the home page.
     pub desk: Arc<crate::arrangement::Desk>,
+    /// The refresh rates the PC's monitors keep with the second screen on.
+    pub refresh_rates: Arc<crate::refresh_rates::Rates>,
     /// Second screen timing across pipeline restarts: the pending switch onto
     /// it, the grace period after its viewer left, the last driver change.
     pub(crate) second_screen: Arc<Mutex<crate::capture::second_screen::State>>,
@@ -255,6 +266,7 @@ impl SharedControl {
             tablet_target: Arc::new(Mutex::new(CaptureTarget::PrimaryAuto)),
             tablet_mapping: Arc::new(AtomicU32::new(0)),
             tablet_mode: false,
+            tablet_left: Arc::new(Mutex::new(None)),
             vdd_status: Arc::new(Mutex::new(VddStatus::Inactive)),
             vdd_problem: Arc::new(Mutex::new(None)),
             capture_block: Arc::new(Mutex::new(None)),
@@ -274,6 +286,7 @@ impl SharedControl {
             vdd_prepared: Arc::new(Mutex::new(None)),
             vdd_live: Arc::default(),
             desk: Arc::default(),
+            refresh_rates: Arc::default(),
             second_screen: Arc::new(Mutex::new(Default::default())),
             hb_capture_loop_ms: Arc::new(AtomicU64::new(0)),
             hb_capture_frame_ms: Arc::new(AtomicU64::new(0)),
@@ -314,6 +327,23 @@ impl SharedControl {
     pub fn host_fps(&self) -> u32 {
         let fps = self.target_fps.load(Ordering::SeqCst);
         self.picture.lock().fps(fps)
+    }
+
+    /// Back to the screen the PC shared before it was a tablet, from the next
+    /// stream on.
+    pub fn leave_tablet(&self, left: TabletLeft) {
+        let mut noted = self.tablet_left.lock();
+        *noted = Some(left);
+        self.tablet_requested.store(false, Ordering::SeqCst);
+    }
+
+    /// The mode saved in settings. A window opens after the stream has
+    /// started: an iPad can have ended the tablet mode by then.
+    pub(crate) fn restore_tablet_mode(&self, saved: bool) {
+        let noted = self.tablet_left.lock();
+        if noted.is_none() {
+            self.tablet_requested.store(saved, Ordering::SeqCst);
+        }
     }
 
     /// Second screen is the chosen mode. `capture_target` alone doesn't say

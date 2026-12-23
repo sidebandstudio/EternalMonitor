@@ -152,7 +152,7 @@ body:
       description: |
         Copy any numbers you can see while streaming, as they read after a minute or so.
         - PC window, Performance page (Settings, Advanced, Performance): Encode time (avg and peak) and Encoder, and in the Connected iPad card: Round-trip time, End-to-end latency, Decode rate and Unrecovered loss.
-        - iPad: turn on Show stream stats in the app's settings, then tap the stats to open Connection quality: Loss, Round trip, Dropped, Repaired, Jitter and Latency.
+        - iPad: turn on Show live numbers (Settings, Advanced), then tap the numbers to open Connection quality: Loss, Round trip, Dropped, Repaired, Jitter and Latency.
       placeholder: |
         Frame rate 60 fps, Delay 18 ms, Connection Good
         Encode time avg 3.1 ms, peak 6.0 ms, Encoder H.264 · NVENC

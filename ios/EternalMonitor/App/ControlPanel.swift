@@ -21,7 +21,7 @@ struct ControlPanel: View, Equatable {
     }
 
     struct Facts: Equatable {
-        enum Link: Equatable { case cable, wifi(bars: Int), lost }
+        enum Link: Equatable { case cable, wifi(bars: Int), changing, lost }
 
         var screen = ScreenControls()
         /// The PC is too old to change its screen from here.
@@ -33,6 +33,9 @@ struct ControlPanel: View, Equatable {
         var hasKeyboard = false
         var keyboardShown = false
         var fills = false
+        /// The picture hasn't this device's shape, so some of it or of the
+        /// screen is left over.
+        var hasBars = false
         var staysAwake = true
         var failure: ScreenControls.Failure?
         // Graphics tablet.
@@ -106,7 +109,7 @@ struct ControlPanel: View, Equatable {
                     }
                 }
                 if !screen.offers(.tablet) {
-                    note(L("Graphics tablet needs input. Turn on Control PC in Settings on this iPad, then reconnect."), "info.circle")
+                    note(L("Graphics tablet needs input. In Settings on this iPad, turn on \"Touch controls the PC\", then reconnect."), "info.circle")
                 }
             }
             EqualColumns(count: narrow ? 2 : 4, spacing: 10) {
@@ -144,13 +147,18 @@ struct ControlPanel: View, Equatable {
             }
             tile(.position, L("Position"), screen.side?.words ?? " ", "rectangle.on.rectangle",
                  changing: screen.isChanging(.side), enabled: screen.can(.side) && !comes, id: "display.position")
+            if facts.hasBars, !comes { pictureTile }
         } else {
-            tile(.fit, L("Picture"), facts.fills ? L("Fill the screen") : L("Show everything"),
-                 facts.fills ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
-                 on: facts.fills, changing: screen.isChanging(.fit), id: "display.pictureFit")
+            pictureTile
             tile(.stayAwake, L("Stay awake"), facts.staysAwake ? L("On") : L("Off"), "sun.max",
                  on: facts.staysAwake, id: "display.stayAwake")
         }
+    }
+
+    private var pictureTile: some View {
+        tile(.fit, L("Picture"), facts.fills ? L("Fill the screen") : L("Show everything"),
+             facts.fills ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
+             on: facts.fills, changing: screen.isChanging(.fit), id: "display.pictureFit")
     }
 
     @ViewBuilder private var tabletTiles: some View {
@@ -198,16 +206,20 @@ struct ControlPanel: View, Equatable {
 
     private var textRow: some View {
         let layout = narrow ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 16))
+        // While the second screen comes, its size isn't known yet.
+        let changing = screen.isChanging(.text) || (comes && screen.text == nil)
         return layout {
             VStack(alignment: .leading, spacing: 3) {
                 Text(L("Text size")).font(.app(15, .medium, relativeTo: .subheadline))
-                // While the second screen comes, its size isn't known yet.
-                Text(screen.isChanging(.text) || (comes && screen.text == nil) ? L("Changing…") : screen.text?.words ?? L("Set on your PC"))
+                Text(changing ? L("Changing…") : screen.text?.words ?? L("Set on your PC"))
                     .font(.app(13.5, relativeTo: .footnote))
                     .foregroundStyle(Theme.textMuted)
             }
             .fixedSize(horizontal: false, vertical: true)
-            .accessibilityHidden(true)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("display.text")
+            // The chosen size says the same.
+            .accessibilityHidden(screen.text != nil)
             if !narrow { Spacer(minLength: 0) }
             HStack(spacing: 0) {
                 // From small to large in every language.
@@ -223,7 +235,7 @@ struct ControlPanel: View, Equatable {
                     }
                     .buttonStyle(PanelButtonStyle(fill: .clear, radius: 9, focused: focus == .text(size)))
                     .accessibilityLabel(L("Text size"))
-                    .accessibilityValue(size.words)
+                    .accessibilityValue(chosen && changing ? L("Changing…") : size.words)
                     .accessibilityAddTraits(chosen ? .isSelected : [])
                     .accessibilityIdentifier("display.text.\(size.rawValue)")
                     .panelItem(.text(size), frames)
@@ -280,10 +292,11 @@ struct ControlPanel: View, Equatable {
     }
 
     private func footLabel(_ title: String, _ color: Color) -> some View {
-        Text(title)
+        ButtonText { Text(title) }
             .font(.app(16, .medium, relativeTo: .callout))
             .foregroundStyle(color)
             .padding(.horizontal, 17)
+            .padding(.vertical, 8)
             .frame(minHeight: 46)
     }
 
@@ -304,6 +317,9 @@ struct ControlPanel: View, Equatable {
                     place(.left, 52, 58)
                     Text(L("PC"))
                         .font(.app(14, .medium, relativeTo: .footnote))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.4)
+                        .padding(.horizontal, 6)
                         .frame(width: 92, height: 58)
                         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(Color(hex: 0x3A3B42)))
                         .accessibilityHidden(true)
@@ -317,7 +333,9 @@ struct ControlPanel: View, Equatable {
                 .font(.app(14, relativeTo: .footnote))
                 .foregroundStyle(Theme.textMuted)
                 .padding(.top, 4)
-                .accessibilityHidden(true)
+                .accessibilityIdentifier("display.side")
+                // The chosen side says the same. Between monitors none is.
+                .accessibilityHidden(screen.side != .between)
             if let failure = facts.failure { note(failure.sentence, "exclamationmark.triangle", Theme.warning) }
             done
         }
@@ -344,6 +362,7 @@ struct ControlPanel: View, Equatable {
         .buttonStyle(PanelButtonStyle(fill: .clear, radius: 9, focused: focus == .side(side)))
         .disabled(!screen.can(.side))
         .accessibilityLabel(side.words)
+        .accessibilityValue(chosen && screen.isChanging(.side) ? L("Changing…") : "")
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityIdentifier("display.side.\(side.rawValue)")
         .panelItem(.side(side), frames)
@@ -351,7 +370,7 @@ struct ControlPanel: View, Equatable {
 
     private var done: some View {
         Button { act(.done) } label: {
-            Text(L("Done")).font(.app(16, .medium, relativeTo: .callout)).padding(.horizontal, 17).frame(minHeight: 46)
+            footLabel(L("Done"), Theme.text)
         }
         .buttonStyle(PanelButtonStyle(fill: Theme.surfaceRaised, border: Theme.borderStrong, radius: 14, focused: focus == .done))
         .accessibilityIdentifier("display.done")
@@ -421,6 +440,7 @@ extension ScreenControls.Side {
         case .right: L("Right of PC")
         case .above: L("Above PC")
         case .below: L("Below PC")
+        case .between: L("Between your monitors")
         }
     }
 }
@@ -482,7 +502,7 @@ extension ScreenControls.Failure {
 extension ControlPanel.Facts.Link {
     var isGood: Bool {
         switch self {
-        case .cable: true
+        case .cable, .changing: true
         case .wifi(let bars): bars > 1
         case .lost: false
         }
@@ -495,6 +515,8 @@ extension ControlPanel.Facts.Link {
         case .wifi(3...): L("\(pc), strong Wi-Fi")
         case .wifi(2): L("\(pc), Wi-Fi")
         case .wifi: L("\(pc), weak Wi-Fi")
+        // Between the PC's two modes there is no session.
+        case .changing: L("Changing…")
         case .lost: L("Reconnecting to \(pc)")
         }
     }
