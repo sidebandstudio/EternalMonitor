@@ -13,6 +13,8 @@ struct ControlPanel: View, Equatable {
         case tool, area, dim, moveOnly, matchDisplay, resetArea
         case slider(Slider)
         case settings, disconnect, done
+        /// On the tour's bubble below the panel.
+        case tourNext, tourSkip
     }
 
     enum Slider: CaseIterable {
@@ -71,7 +73,7 @@ struct ControlPanel: View, Equatable {
 
     var body: some View {
         FitOrScroll {
-            ScrollView {
+            TourScroll {
                 Group {
                     switch page {
                     case .tiles: tiles
@@ -494,7 +496,8 @@ extension ScreenControls.Failure {
         case .side: L("Your PC couldn't move this screen.")
         case .turn: L("Your PC couldn't turn this screen.")
         case .text: L("Your PC couldn't change the text size.")
-        case .fit: L("Your PC couldn't change the picture.")
+        // The tour never fails.
+        case .fit, .tour: L("Your PC couldn't change the picture.")
         }
     }
 }
@@ -627,6 +630,22 @@ struct PanelButtonStyle: ButtonStyle {
     }
 }
 
+/// Scrolls to what the tour points at.
+private struct TourScroll<Content: View>: View {
+    @ViewBuilder let content: Content
+    @Environment(\.tourTarget) private var target
+
+    var body: some View {
+        ScrollViewReader { reader in
+            ScrollView { content }
+                .task(id: target) {
+                    // Laid out by then.
+                    if let target { withAnimation(Motion.screen) { reader.scrollTo(target, anchor: .center) } }
+                }
+        }
+    }
+}
+
 /// As tall as its content, or as there is room for, and then it scrolls.
 private struct FitOrScroll: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -672,13 +691,13 @@ struct EqualColumns: Layout {
     }
 }
 
-private extension View {
+extension View {
     /// Tells the hardware keyboard where `action` is on the screen.
     func panelItem(_ action: ControlPanel.Action, _ frames: PanelFrames) -> some View {
         modifier(PanelItem(action: action, frames: frames))
     }
 
-    func panelFocus(_ focused: Bool) -> some View {
+    fileprivate func panelFocus(_ focused: Bool) -> some View {
         padding(6)
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.text, lineWidth: focused ? 2.5 : 0))
             .padding(-6)
@@ -689,9 +708,20 @@ private struct PanelItem: ViewModifier {
     let action: ControlPanel.Action
     let frames: PanelFrames
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.tourTarget) private var tourTarget
 
     func body(content: Content) -> some View {
         content
+            .overlay {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(Theme.accent, lineWidth: 2.5)
+                    .padding(-4)
+                    .opacity(tourTarget == action ? 1 : 0)
+                    .animation(Motion.fade, value: tourTarget == action)
+                    .allowsHitTesting(false)
+            }
+            .anchorPreference(key: TourPlaces.self, value: .bounds) { TourPlaces(control: tourTarget == action ? $0 : nil) }
+            .id(action)
             .background(GeometryReader { geometry in
                 let frame = geometry.frame(in: .named(PanelFrames.space))
                 Color.clear

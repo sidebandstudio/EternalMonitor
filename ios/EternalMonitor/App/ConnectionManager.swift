@@ -769,7 +769,7 @@ final class ConnectionManager: ObservableObject {
                 case .turn: now.turn = wish.value
                 case .text: now.text = wish.value
                 case .fit: now.fit = wish.value
-                case nil: break
+                case .tour, nil: break
                 }
             }
             now.handled = ask.wishes.last?.number ?? 0
@@ -813,6 +813,13 @@ final class ConnectionManager: ObservableObject {
         #if DEBUG
         previewAnswer()
         #endif
+    }
+
+    /// The PC says how its screen is, that stays so, and nothing is in the
+    /// picture's way.
+    var screenIsSettled: Bool {
+        (screen.hasHeard || !sessionChangesScreen) && modeOnItsWay == nil && !screen.isChanging(.mode) && !screen.isChanging(.turn)
+            && screenFailure == nil && !signalLost && !pcLocked && !pcNoDisplay && pcGraphicsCard == nil && !secondScreenNeedsWindows11
     }
 
     /// The PC on the other end can change its screen from here.
