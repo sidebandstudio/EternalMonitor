@@ -455,3 +455,95 @@ fn the_buttons_wait_for_obs_to_come_back() {
     assert_eq!(now.says, Some(say("OBS is closed")));
     looks(&mut obs, &talking(), Look::On);
 }
+
+/// The rules above, with OBS itself. It wants one that nothing hangs on, with
+/// two scenes, one input that makes sound, and a folder of its own for its
+/// recordings. It never goes live. `EM_OBS` is the port, the password and that
+/// folder, one per line; whoever starts it ends OBS at "close it" and starts
+/// it again.
+#[test]
+#[ignore = "records with a real OBS for a moment"]
+fn a_real_obs_does_what_a_press_asks() {
+    let about = std::env::var("EM_OBS").expect("EM_OBS");
+    let about: Vec<_> = about.lines().map(str::trim).collect();
+    let [port, password, recordings] = about[..] else {
+        panic!("port, password, folder");
+    };
+    let folder = tempdir("obs-real");
+    let link = Link::on(port.parse().unwrap());
+    link.open(&folder);
+    link.set_up(true);
+    at(&link, Stage::Asks { wrong: false });
+    link.try_password("not this one");
+    at(&link, Stage::Asks { wrong: true });
+    link.try_password(password);
+    at(&link, Stage::Connected);
+    link.set_up(false);
+    println!("password: asked for, refused, taken");
+
+    let mut obs = Obs::new(link);
+    let seen = until(|| {
+        obs.refresh();
+        let seen = &obs.seen;
+        (seen.scenes.len() == 2 && seen.inputs.len() == 1).then(|| seen.clone())
+    });
+    assert_eq!((seen.recording, seen.live), (Output::Off, Output::Off));
+    let on_air = |scene: &&Scene| scene.name == seen.on_air;
+    let first = scene(seen.scenes.iter().find(on_air).unwrap());
+    let second = scene(seen.scenes.iter().find(|s| !on_air(s)).unwrap());
+    for (show, leave) in [(&second, &first), (&first, &second)] {
+        obs.press(show, &Press::on(Part::Middle)).unwrap();
+        looks(&mut obs, show, Look::On);
+        looks(&mut obs, leave, Look::Plain);
+    }
+    println!("scenes: there and back");
+
+    let sound = Do::new("obs", "mute", json!({ "input": seen.inputs[0].0 }));
+    assert!(!seen.inputs[0].1);
+    for look in [Look::Muted, Look::Plain] {
+        obs.press(&sound, &Press::on(Part::Middle)).unwrap();
+        looks(&mut obs, &sound, look);
+    }
+    println!("sound: muted and back");
+
+    let files = || std::fs::read_dir(recordings).unwrap().count();
+    let (record, before) = (action("record"), files());
+    tap(&mut obs, &record, Instant::now(), 0);
+    looks(&mut obs, &record, Look::Hot);
+    std::thread::sleep(Duration::from_secs(3));
+    let end = Instant::now();
+    tap(&mut obs, &record, end, 0);
+    let now = looks(&mut obs, &record, Look::Plain);
+    assert_eq!(now.tap, Some("start"));
+    // The rest of a double tap starts no other one.
+    tap(&mut obs, &record, end, 900);
+    std::thread::sleep(Duration::from_secs(2));
+    looks(&mut obs, &record, Look::Plain);
+    assert_eq!(files(), before + 1);
+    println!("recording: one, ended by one tap");
+
+    // The first press only asks.
+    let live = action("live");
+    tap(&mut obs, &live, Instant::now(), 0);
+    let now = looks(&mut obs, &live, Look::Ask);
+    assert_eq!(now.says, Some(say("Tap again to start")));
+    looks(&mut obs, &live, Look::Plain);
+    assert_eq!(obs.seen.live, Output::Off);
+    println!("live: asked, never started");
+
+    println!("close it");
+    let now = looks(&mut obs, &first, Look::Gone);
+    assert_eq!(now.says, Some(say("OBS is closed")));
+    // Without the password again. OBS takes a while to start.
+    let started = Instant::now();
+    while obs.seen.stage != Stage::Connected {
+        assert!(started.elapsed() < Duration::from_secs(60), "it never came");
+        std::thread::sleep(Duration::from_millis(100));
+        obs.refresh();
+    }
+    looks(&mut obs, &first, Look::On);
+    println!("closed and back: true");
+    obs.link.forget();
+    assert_eq!(obs.link.seen(), Seen::default());
+    let _ = std::fs::remove_dir_all(&folder);
+}
