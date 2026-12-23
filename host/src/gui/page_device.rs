@@ -20,7 +20,7 @@ use eternal_wire::v2::control::{
 };
 
 use super::desk::{self, Shows};
-use super::home::{problem_card, title};
+use super::home::{about, problem_card, title};
 use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Dot, GAP, ROW_INSET};
@@ -31,6 +31,7 @@ use crate::i18n::{self, tr, trf};
 use crate::picture::{Instead, Picture};
 use crate::settings::KnownSetting;
 use crate::transport::session::ClientInfo;
+use crate::vdd_settings::TextSize;
 
 /// A change of mode, or of Drawing mode, ends the session and starts another:
 /// the iPad is still there.
@@ -403,15 +404,17 @@ impl AnalyzerApp {
 
     fn device_card(&mut self, ui: &mut Ui, device: &Device) {
         let platform = self.platform;
-        let name = i18n::name_in_text(&device.name);
-        let named = [("device", name.as_str())];
         if let Some(failure) = &self.device.failure {
             let heading = match (failure.kind, failure.value.first()) {
                 (DEVICE_TOUCH, Some(&DEVICE_ON)) => tr("Touch was not turned on"),
                 (DEVICE_TOUCH, _) => tr("Touch was not turned off"),
                 _ => tr("That change didn't work"),
             };
-            let body = trf("{device} stays as it was.", &named);
+            let body = about(
+                &device.name,
+                |device| trf("{device} stays as it was.", device),
+                tr("Your iPad stays as it was."),
+            );
             ui.add_space(6.0);
             problem_card(ui, heading, &body, |_| {});
         }
@@ -435,7 +438,11 @@ impl AnalyzerApp {
             ),
             Stands::Buttons => info_card(
                 ui,
-                &trf("{device} has your buttons", &named),
+                &about(
+                    &device.name,
+                    |device| trf("{device} has your buttons", device),
+                    tr("Your iPad has your buttons"),
+                ),
                 tr("To change its settings here, open the menu on it and choose \"Show the screen here\"."),
             ),
             Stands::NotPaired => {
@@ -594,15 +601,14 @@ impl AnalyzerApp {
         self.picture_row(ui, client, device);
         let shared = self.control.shared.clone();
         let shown = client.info.as_ref().is_some_and(|info| !info.only_deck());
-        let sizes = (shown && self.second_screen_shapes())
+        let menu = (shown && self.second_screen_shapes())
             .then(|| crate::capture::vdd_resolution_menu(&shared))
-            .flatten()
-            .and_then(|menu| Some((menu.current, menu.text_sizes()?)));
-        let Some((current, sizes)) = sizes else {
+            .flatten();
+        let Some(menu) = menu.filter(|menu| menu.text_sizes().is_some()) else {
             return;
         };
         widgets::rule(ui);
-        let chosen = sizes.iter().position(|size| *size == current);
+        let chosen = menu.text.map(|text| text as usize);
         let text = [
             tr("More room for windows."),
             tr("Normal."),
@@ -611,8 +617,9 @@ impl AnalyzerApp {
         let text = chosen.map_or("", |chosen| text[chosen]);
         let names = [tr("More room"), tr("Normal"), tr("Bigger text")];
         widgets::setting_row(ui, tr("Text size"), text, 114.0, |ui| {
-            if let Some(picked) = widgets::letter_sizes(ui, chosen, names) {
-                crate::capture::click_vdd_resolution(&shared, sizes[picked]);
+            let picked = widgets::letter_sizes(ui, chosen, names).map(|at| TextSize::ALL[at]);
+            if let Some(picked) = picked.filter(|picked| menu.can_pick(*picked)) {
+                crate::capture::pick_text_size(&shared, picked);
             }
         });
     }

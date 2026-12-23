@@ -92,7 +92,9 @@ pub fn write_piece(header: &MediaHeader, payload: &[u8]) -> Vec<u8> {
     body
 }
 
-/// `wish u32, height u16, length u8`, then so many bytes of the program's name.
+/// `wish u32, height u16, length u8`, then so many bytes of the program's name,
+/// then `question u32, length u8` and the other program's name. Without
+/// another one, the question is 0.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Wanted {
     /// Each time a program begins to want the camera has a number of its own,
@@ -104,29 +106,51 @@ pub struct Wanted {
     /// What the program calls itself, for the question. Any program can call
     /// itself anything. `None` when it isn't known.
     pub program: Option<String>,
+    /// Another program that wants to see this camera. Until the person lets it
+    /// or it is gone, no program sees it.
+    pub other: Option<Other>,
+}
+
+/// A program that joined another one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Other {
+    /// Each question has a number of its own, which is not 0.
+    pub question: u32,
+    /// What it calls itself, as [`Wanted::program`].
+    pub program: Option<String>,
 }
 
 impl Wanted {
     pub fn write(&self) -> Vec<u8> {
         let mut body = self.wish.to_le_bytes().to_vec();
         body.extend_from_slice(&self.height.to_le_bytes());
-        let program = name::clean(self.program.as_deref().unwrap_or(""), Some(MAX_PROGRAM));
-        body.push(program.len() as u8);
-        body.extend_from_slice(program.as_bytes());
+        write_name(&mut body, self.program.as_deref());
+        let other = self.other.as_ref();
+        body.extend_from_slice(&other.map_or(0, |other| other.question).to_le_bytes());
+        write_name(&mut body, other.and_then(|other| other.program.as_deref()));
         body
     }
 
     pub fn read(body: &[u8]) -> Result<Self, WireError> {
         let mut r = Reader(body);
-        let (wish, height, length) = (r.u32()?, r.u16()?, r.u8()?);
-        let program = r.0.get(..length.into()).ok_or(WireError::Truncated)?;
-        let program = name::clean(&String::from_utf8_lossy(program), Some(MAX_PROGRAM));
+        let (wish, height, program) = (r.u32()?, r.u16()?, r.name()?);
+        let other = Other {
+            question: r.u32()?,
+            program: r.name()?,
+        };
         Ok(Self {
             wish,
             height,
-            program: Some(program).filter(|name| !name.is_empty()),
+            program,
+            other: Some(other).filter(|other| other.question > 0),
         })
     }
+}
+
+fn write_name(body: &mut Vec<u8>, name: Option<&str>) {
+    let name = name::clean(name.unwrap_or(""), Some(MAX_PROGRAM));
+    body.push(name.len() as u8);
+    body.extend_from_slice(name.as_bytes());
 }
 
 /// What the camera does.
@@ -158,7 +182,8 @@ pub enum Side {
     Back = 1,
 }
 
-/// `wish u32, doing u8, side u8, epoch u32`.
+/// `wish u32, doing u8, side u8, epoch u32, question u32, may see u8`. The
+/// question is 0 until the person answered about [`Wanted::other`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct State {
     /// The wish this answers.
@@ -168,6 +193,8 @@ pub struct State {
     /// With [`Doing::On`]: the pictures that belong to it. Grows with each
     /// start and each change of the picture's shape.
     pub epoch: u32,
+    /// Whether the program of the question with this number may see it, too.
+    pub other: Option<(u32, bool)>,
 }
 
 impl State {
@@ -175,6 +202,9 @@ impl State {
         let mut body = self.wish.to_le_bytes().to_vec();
         body.extend_from_slice(&[self.doing as u8, self.side as u8]);
         body.extend_from_slice(&self.epoch.to_le_bytes());
+        let (question, may_see) = self.other.unwrap_or_default();
+        body.extend_from_slice(&question.to_le_bytes());
+        body.push(u8::from(may_see));
         body
     }
 
@@ -198,6 +228,7 @@ impl State {
                 _ => return Err(WireError::InvalidField("side")),
             },
             epoch: r.u32()?,
+            other: Some((r.u32()?, r.u8()? == 1)).filter(|(question, _)| *question > 0),
         })
     }
 }
@@ -312,6 +343,18 @@ impl Reader<'_> {
     fn u64(&mut self) -> Result<u64, WireError> {
         self.take().map(u64::from_le_bytes)
     }
+
+    /// Its length, then so many bytes. `None` when nothing of it could be read.
+    fn name(&mut self) -> Result<Option<String>, WireError> {
+        let length = usize::from(self.u8()?);
+        let (name, rest) = self
+            .0
+            .split_at_checked(length)
+            .ok_or(WireError::Truncated)?;
+        self.0 = rest;
+        let name = name::clean(&String::from_utf8_lossy(name), Some(MAX_PROGRAM));
+        Ok(Some(name).filter(|name| !name.is_empty()))
+    }
 }
 
 #[cfg(test)]
@@ -339,6 +382,10 @@ mod tests {
                     wish: 258,
                     height: 720,
                     program: Some("Größer".into()),
+                    other: Some(Other {
+                        question: 259,
+                        program: Some("Más".into()),
+                    }),
                 }
                 .write(),
             ),
@@ -349,6 +396,7 @@ mod tests {
                     doing: Doing::On,
                     side: Side::Back,
                     epoch: 3,
+                    other: Some((259, true)),
                 }
                 .write(),
             ),
@@ -467,7 +515,7 @@ mod tests {
             // Also from a PC that sends it as it is.
             let mut body = Wanted::default().write();
             body[6] = called.len() as u8;
-            body.extend_from_slice(called.as_bytes());
+            body.splice(7..7, called.bytes());
             assert_eq!(read(&body).as_deref(), shown);
         }
         let long = read(&wanted(&"界".repeat(90)).write()).unwrap();

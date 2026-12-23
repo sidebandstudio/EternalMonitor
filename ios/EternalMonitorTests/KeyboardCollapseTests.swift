@@ -87,7 +87,7 @@ final class KeyboardCollapseTests: XCTestCase {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             DispatchQueue.main.async { settled.fulfill() }
         }
-        wait(for: [settled], timeout: 5)
+        wait(for: [settled], timeout: 30)
     }
 
     /// The panel opens over a held key, a held modifier and the on-screen

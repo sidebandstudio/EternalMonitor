@@ -29,7 +29,8 @@ struct CameraLayer: ViewModifier {
 
     /// Nothing below can be touched.
     private var hasItAll: Bool {
-        switch model.phase {
+        if model.asksAbout != nil { return true }
+        return switch model.phase {
         case .idle: false
         case .asking, .off(.notAllowed): true
         case .starting, .on, .off: !overPicture

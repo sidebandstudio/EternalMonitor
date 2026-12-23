@@ -697,6 +697,12 @@ final class USBLinkFailureTests: XCTestCase {
 
     // MARK: - Disconnect over the cable, and the way back
 
+    /// The cable comes out. Closing the other direction too would make the
+    /// system answer whatever the app sends next with a reset.
+    private func unplug() {
+        XCTAssertEqual(shutdown(peer, SHUT_WR), 0)
+    }
+
     /// Streaming over the cable, with automatic reconnecting on.
     private func streamOverCable(timing: ConnectionManager.Timing, hostCaps: UInt16 = 0,
                                  wifi: @escaping (UInt16) -> any MediaLink = { UDPReceiver(port: $0) })
@@ -747,7 +753,7 @@ final class USBLinkFailureTests: XCTestCase {
         XCTAssertEqual(manager.state, .disconnected, "the PC's own dial")
         XCTAssertTrue(manager.cableIsIn)
         // The cable comes out.
-        shutdown(peer, SHUT_RDWR)
+        unplug()
         try await until("the cable is out") { !manager.cableIsIn }
         try await Task.sleep(for: .seconds(0.7))
         cables.append(try await plugIn(manager))
@@ -846,7 +852,7 @@ final class USBLinkFailureTests: XCTestCase {
         manager.cancel()
         for away in [0.0, 0.8] {
             // As when EternalMonitor on the PC opens again.
-            shutdown(peer, SHUT_RDWR)
+            unplug()
             try await until("no line") { !manager.cableIsIn }
             try await Task.sleep(for: .seconds(away))
             cables.append(try await plugIn(manager))
@@ -917,7 +923,7 @@ final class USBLinkFailureTests: XCTestCase {
         try await until("the PC's screen") { manager.screen.isSupported }
         manager.choose(.mode, ScreenControls.Mode.tablet.rawValue)
         try sayGoodbye(.error)
-        shutdown(peer, SHUT_RDWR)
+        unplug()
         try await until("the session ended") { manager.state == .disconnected }
         XCTAssertEqual(manager.modeOnItsWay, .tablet)
         XCTAssertNil(manager.problem)
@@ -958,7 +964,7 @@ final class USBLinkFailureTests: XCTestCase {
             try await until("the PC's screen") { manager.screen.isSupported }
             manager.choose(.mode, ScreenControls.Mode.secondScreen.rawValue)
             XCTAssertEqual(manager.modeOnItsWay, .secondScreen)
-            shutdown(peer, SHUT_RDWR)
+            unplug()
             try await until("the cable came out") { manager.state == .disconnected }
             XCTAssertNil(manager.modeOnItsWay, "reconnecting \(reconnects)")
             XCTAssertTrue(manager.problem != nil || manager.lostPC != nil, "reconnecting \(reconnects)")
@@ -974,7 +980,7 @@ final class USBLinkFailureTests: XCTestCase {
             RecentConnection(host: "127.0.0.1", port: wifi.port, lastUsed: .now, isUSB: false, name: "Attic PC", found: false)]
         let (manager, link) = try await streamOverCable(timing: fast)
         defer { link.stop(); manager.cancel() }
-        shutdown(peer, SHUT_RDWR)
+        unplug()
         try await until("the cable came out") { manager.state == .disconnected }
         XCTAssertEqual(manager.problem, .lost(.cableUnplugged))
         XCTAssertEqual(ConnectFacts(manager).screen, .trouble)
@@ -998,7 +1004,7 @@ final class USBLinkFailureTests: XCTestCase {
         enableWiFiFallback(to: wifi)
         let (manager, link) = try await streamOverCable(timing: fast, wifi: { _ in OfflineLink() })
         defer { link.stop(); manager.cancel() }
-        shutdown(peer, SHUT_RDWR)
+        unplug()
         try await until("looking on Wi-Fi") { manager.lostPC?.onNetwork == false }
         XCTAssertEqual(ConnectFacts(manager).obstacle, .problem(.lost(.cableUnplugged)))
         try await waitForFallbackToGiveUp(manager)
@@ -1112,7 +1118,7 @@ final class USBLinkFailureTests: XCTestCase {
         // wait again.
         await answer()
         try await until("the session") { manager.hostInfo != nil }
-        shutdown(peer, SHUT_RDWR)
+        unplug()
         try await until("the closed cable ends it") { manager.state == .disconnected }
         cables.append(try await plugIn(manager))
         XCTAssertEqual(manager.state, .connecting, "the next dial is taken")

@@ -1728,7 +1728,7 @@ pub fn tool_button(ui: &mut Ui, icon: Icon, label: &str) -> Response {
 }
 
 /// Three letters, small to big: how large text is on the iPad. `names` say
-/// what each does. The one the user picked.
+/// what each does. The one the user clicked, also the chosen one.
 pub fn letter_sizes(ui: &mut Ui, chosen: Option<usize>, names: [&str; 3]) -> Option<usize> {
     const WIDTH: f32 = 36.0;
     let (outer, _) = ui.allocate_exact_size(vec2(3.0 * WIDTH + 6.0, BUTTON_HEIGHT), Sense::hover());
@@ -1752,7 +1752,7 @@ pub fn letter_sizes(ui: &mut Ui, chosen: Option<usize>, names: [&str; 3]) -> Opt
             WidgetInfo::selected(WidgetType::RadioButton, ui.is_enabled(), selected, name)
         });
         automation_id(&response, name);
-        if response.clicked() && !selected {
+        if response.clicked() {
             picked = Some(n);
         }
         let on = ui
