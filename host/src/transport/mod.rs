@@ -1691,6 +1691,7 @@ async fn act(
     }
     if let Some((session_id, fingers)) = actions.fingers.take() {
         shared.transport_beat.mark(Phase::Input);
+        shared.sharp_text.touched(Instant::now());
         if let Some(geometry) = *shared.capture_geometry.lock() {
             state
                 .input
@@ -3555,6 +3556,28 @@ mod tests {
             })
         };
         assert!(!shared.sharp_text.was_touched());
+        // A finger that came late puts nothing down, but someone is there.
+        let finger = |number, contact| {
+            ControlMessage::Fingers(eternal_wire::v2::control::Fingers {
+                number,
+                client_time_us: 0,
+                fingers: vec![eternal_wire::v2::control::Finger {
+                    contact,
+                    phase: eternal_wire::v2::control::FingerPhase::Down,
+                    x_norm: 32768,
+                    y_norm: 32768,
+                    radius: 0,
+                }],
+            })
+        };
+        let mut late =
+            shared
+                .session
+                .lock()
+                .handle_control(cable, session_id, finger(1, 0), &config, now());
+        late.input_late = true;
+        act(late, &mut state, &links, &shared, &config, &supervisor).await;
+        assert!(shared.sharp_text.was_touched(), "no moment to change it");
         for event in [press(1, KIND_KEY, 0x04), press(2, KIND_MOUSE_ABS, 0)] {
             let pressed =
                 shared
@@ -3581,22 +3604,11 @@ mod tests {
             ]
         ));
 
-        let finger = ControlMessage::Fingers(eternal_wire::v2::control::Fingers {
-            number: 1,
-            client_time_us: 0,
-            fingers: vec![eternal_wire::v2::control::Finger {
-                contact: 1,
-                phase: eternal_wire::v2::control::FingerPhase::Down,
-                x_norm: 32768,
-                y_norm: 32768,
-                radius: 0,
-            }],
-        });
         let touched =
             shared
                 .session
                 .lock()
-                .handle_control(cable, session_id, finger, &config, now());
+                .handle_control(cable, session_id, finger(2, 1), &config, now());
         act(touched, &mut state, &links, &shared, &config, &supervisor).await;
         let phase = |injection: &Injection| match injection {
             Injection::Touch(touch) => Some(touch.phase),
@@ -3901,6 +3913,24 @@ mod tests {
         };
         assert_eq!(config.host_caps() & HOSTCAP_MAC, 0);
         assert_eq!(config.host_caps() & HOSTCAP_POINTER, HOSTCAP_POINTER);
+    }
+
+    /// Fingers reach the PC only where its screen is shown.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_graphics_tablet_has_no_touchscreen() {
+        let mut shared = SharedControl::new(9876, 15_000_000);
+        let _input = shared.input.begin(Default::default());
+        for (tablet_mode, more) in [(false, eternal_wire::v2::control::MORE_TOUCH), (true, 0)] {
+            shared.tablet_mode = tablet_mode;
+            let config = SharedConfigSource {
+                shared: &shared,
+                stream_epoch: 1,
+                pen_available: true,
+                listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+            };
+            assert_eq!(config.more(), more, "tablet {tablet_mode}");
+        }
     }
 
     /// While the lock screen or a permission prompt keeps Windows from
