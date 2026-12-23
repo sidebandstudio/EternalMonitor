@@ -269,22 +269,25 @@ impl AnalyzerApp {
             }
             GpuNotice::Overridden { gpu, app_gpu } => {
                 let (mut restart, mut undo) = (false, false);
+                let actions_width = widgets::button_width(ui, None, tr("Undo the change"))
+                    + widgets::button_width(ui, Some(Icon::Refresh), tr("Restart EternalMonitor"))
+                    + 8.0;
                 widgets::banner(
                     ui,
                     WARNING,
                     Icon::Warning,
-                    GPU_OVERRIDDEN_TITLE,
+                    tr(GPU_OVERRIDDEN_TITLE),
                     &gpu_overridden_body(&gpu, app_gpu.as_deref()),
-                    330.0,
+                    actions_width,
                     |ui| {
-                        undo =
-                            widgets::button(ui, Tone::Secondary, None, "Undo the change").clicked();
+                        undo = widgets::button(ui, Tone::Secondary, None, tr("Undo the change"))
+                            .clicked();
                         ui.add_space(8.0);
                         restart = widgets::button(
                             ui,
                             Tone::Primary,
                             Some(Icon::Refresh),
-                            "Restart EternalMonitor",
+                            tr("Restart EternalMonitor"),
                         )
                         .clicked();
                     },
@@ -842,18 +845,20 @@ pub(super) const GPU_OVERRIDDEN_TITLE: &str =
 pub(super) fn gpu_overridden_body(gpu: &str, app_gpu: Option<&str>) -> String {
     let nvidia = |name: &str| name.to_ascii_uppercase().contains("NVIDIA");
     let setting = if nvidia(gpu) {
-        "\"High-performance NVIDIA processor\""
+        tr("\"High-performance NVIDIA processor\"")
     } else {
-        "\"Let Windows decide\" (or \"Auto-select\") or \"Integrated graphics\""
+        tr("\"Let Windows decide\" (or \"Auto-select\") or \"Integrated graphics\"")
     };
     let other_is_nvidia = nvidia(gpu) || app_gpu.is_none_or(nvidia);
     if other_is_nvidia {
-        format!(
-            "Your screen is connected to the {gpu}, but the NVIDIA app or NVIDIA Control Panel probably keeps EternalMonitor on another card. Open it, find EternalMonitor in the program settings, and set its graphics processor to {setting}. Then click Restart EternalMonitor."
+        trf(
+            "Your screen is connected to the {card}, but the NVIDIA app or NVIDIA Control Panel probably keeps EternalMonitor on another card. Open it, find EternalMonitor in the program settings, and set its graphics processor to {setting}. Then click Restart EternalMonitor.",
+            &[("card", gpu), ("setting", setting)],
         )
     } else {
-        format!(
-            "Your screen is connected to the {gpu}, but your graphics card's own app (such as AMD Software) probably keeps EternalMonitor on another card. Set EternalMonitor there to use the {gpu}, then click Restart EternalMonitor."
+        trf(
+            "Your screen is connected to the {card}, but your graphics card's own app (such as AMD Software) probably keeps EternalMonitor on another card. Set EternalMonitor there to use the {card}, then click Restart EternalMonitor.",
+            &[("card", gpu)],
         )
     }
 }

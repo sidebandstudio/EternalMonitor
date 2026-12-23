@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use eternal_host::capture::second_screen::fake::FakeDisplay;
-use eternal_host::control::{GuiControl, VddStatus};
+use eternal_host::control::{GuiControl, SharedControl, VddStatus};
 use eternal_host::fix::{
     Act, Answer, Ask, Button, Card, Facts, Firewall, Mark, Pc, Phase, Problem, Refused, Sees,
     Session, Setting, Step, ThisPc, View,

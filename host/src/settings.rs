@@ -102,10 +102,10 @@ pub struct SettingsFile {
     pub new_ipads_normal_text: bool,
     /// The iPad that showed a picture last, so the home page can wait for it
     /// by name.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_last_ipad")]
     pub last_ipad: Option<KnownIpad>,
     /// The iPads someone chose Fill or the whole picture for, in Mirror.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "read_ipad_fit")]
     pub ipad_fit: Vec<IpadFit>,
     /// Closing the window leaves the host in the system tray. On unless
     /// turned off, for settings saved before it existed too.
@@ -222,6 +222,19 @@ fn read_orientation<'de, D: Deserializer<'de>>(
     d: D,
 ) -> Result<crate::vdd_settings::Orientation, D::Error> {
     enum_or_default(d, "vdd_orientation")
+}
+
+fn read_last_ipad<'de, D: Deserializer<'de>>(d: D) -> Result<Option<KnownIpad>, D::Error> {
+    enum_or_default(d, "last_ipad")
+}
+
+/// An iPad whose entry can't be read is left out, and the others stay.
+fn read_ipad_fit<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<IpadFit>, D::Error> {
+    let saved: Vec<serde_json::Value> = enum_or_default(d, "ipad_fit")?;
+    Ok(saved
+        .into_iter()
+        .filter_map(|fit| serde_json::from_value(fit).ok())
+        .collect())
 }
 
 fn read_window_drawing<'de, D: Deserializer<'de>>(
@@ -776,6 +789,11 @@ mod tests {
                 before: Default::default(),
                 stage: ResumeStage::Prove,
             }),
+            last_ipad: Some(KnownIpad {
+                id: 1,
+                name: "iPad".into(),
+            }),
+            ipad_fit: [1, 2].map(|ipad| IpadFit { ipad, fill: true }).into(),
             ..Default::default()
         };
         // It comes back as it was saved.
@@ -812,6 +830,13 @@ mod tests {
             record.checking = false;
         });
         check("/fix_resume/stage", |s| s.fix_resume = None);
+        check("/last_ipad", |s| s.last_ipad = None);
+        check("/last_ipad/id", |s| s.last_ipad = None);
+        check("/ipad_fit", |s| s.ipad_fit.clear());
+        // The other iPad's choice stays.
+        check("/ipad_fit/0/fill", |s| {
+            s.ipad_fit.remove(0);
+        });
     }
 
     #[test]
