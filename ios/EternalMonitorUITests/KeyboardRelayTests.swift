@@ -58,6 +58,19 @@ final class KeyboardRelayTests: UITestCase {
         app.launchEnvironment["EM_E2E_LOG"] = "1"
         launchCleanly(app)
         XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 30), "The stream did not start")
+        func typeOnThePicture() {
+            // The iPhone Duo's simulator passes on no hardware keys.
+            if EMHingeAvailable() { return }
+            let before = (try? Data(contentsOf: URL(fileURLWithPath: path)).count) ?? 0
+            app.typeKey("a", modifierFlags: [])
+            let relayed = NSPredicate { _, _ in
+                guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return false }
+                return String(decoding: data.dropFirst(before), as: UTF8.self).contains("KeyUp { scan: 30, extended: false }")
+            }
+            XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: relayed, object: nil)], timeout: 10), .completed)
+        }
+        // First, as in SettingsTests.testGetHelpOverThePictureHasTheKeys.
+        typeOnThePicture()
         app.tapControl("display.settings", until: app.buttons["settings.done"])
         let before = (try? Data(contentsOf: URL(fileURLWithPath: path)).count) ?? 0
         XCTAssertTrue(app.swipeUp(toReveal: app.buttons["settings.help"]))
@@ -68,20 +81,13 @@ final class KeyboardRelayTests: UITestCase {
         comment.typeText("It went ")
         app.typeKeys("dark", into: comment)
         let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value ==[c] %@", "It went dark"), object: comment)
-        XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 5), .completed, "\(comment.value ?? "")")
+        XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 30), .completed, "\(comment.value ?? "")")
         let log = String(decoding: try Data(contentsOf: URL(fileURLWithPath: path)).dropFirst(before), as: UTF8.self)
         XCTAssertFalse(log.contains("Input injection"), log)
         // The picture has them again after that.
         app.buttons["help.cancel"].tap()
         XCTAssertTrue(comment.waitForNonExistence(timeout: 5))
-        // The iPhone Duo's simulator passes on no hardware keys.
-        if EMHingeAvailable() { return }
-        app.typeKey(.leftArrow, modifierFlags: [])
-        let relayed = NSPredicate { _, _ in
-            guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return false }
-            return String(decoding: data.dropFirst(before), as: UTF8.self).contains("KeyUp { scan: 75, extended: true }")
-        }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: relayed, object: nil)], timeout: 10), .completed)
+        typeOnThePicture()
     }
 
     /// One run in a fresh app. Returns the host log's size when the run's

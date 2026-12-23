@@ -123,7 +123,7 @@ struct StreamControls: View {
                 }
             } else {
                 ControlsHandle(mac: connection.sessionHostIsMac, away: model.handleAway, faint: model.dimmed,
-                               hint: !found && !model.handleAway) { model.open() }
+                               hint: !found && !model.handleAway, sizesText: connection.sessionChangesScreen) { model.open() }
                     .accessibilityFocused($handleFocused)
                     .transition(.opacity)
             }
@@ -290,6 +290,8 @@ private struct ControlsHandle: View {
     let away: Bool
     let faint: Bool
     let hint: Bool
+    /// An old PC has no text size to change from here.
+    let sizesText: Bool
     let open: () -> Void
 
     /// An iPhone is worked with the thumb of the hand that holds it.
@@ -316,7 +318,8 @@ private struct ControlsHandle: View {
                     .simultaneousGesture(drag(geometry.size.width))
                     .accessibilityElement()
                     .accessibilityLabel(L("Controls"))
-                    .accessibilityHint(mac ? L("Second screen, Mirror and more") : L("Text size, sound and more"))
+                    .accessibilityHint(mac ? L("Second screen, Mirror and more")
+                                       : sizesText ? L("Text size, sound and more") : L("Sound and more"))
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction(.default, open)
                     .accessibilityIdentifier("display.handle")
@@ -325,13 +328,13 @@ private struct ControlsHandle: View {
                     Group {
                         if DeviceNoun.isPhone {
                             // It wraps, so it hangs from the handle.
-                            HandleHint(mac: mac, open: open)
+                            HandleHint(mac: mac, sizesText: sizesText, open: open)
                                 .multilineTextAlignment(.center)
                                 .frame(maxWidth: 340)
                                 .frame(height: 0, alignment: .top)
                                 .position(x: min(max(x, 184), max(184, geometry.size.width - 184)), y: top + Self.size.height + 2)
                         } else {
-                            HandleHint(mac: mac, open: open)
+                            HandleHint(mac: mac, sizesText: sizesText, open: open)
                                 .position(x: min(max(x, 170), max(170, geometry.size.width - 170)), y: top + Self.size.height + 28)
                         }
                     }
@@ -378,11 +381,13 @@ private struct ControlsHandle: View {
 /// Until the panel was opened once.
 private struct HandleHint: View {
     let mac: Bool
+    let sizesText: Bool
     let open: () -> Void
 
     var body: some View {
         Button(action: open) {
-            Text(mac ? L("Tap here for Second screen, Mirror and more") : L("Tap here for text size, sound and more"))
+            Text(mac ? L("Tap here for Second screen, Mirror and more")
+                 : sizesText ? L("Tap here for text size, sound and more") : L("Tap here for sound and more"))
                 .font(.app(16, .semibold, relativeTo: .callout))
                 .foregroundStyle(Theme.onAccent)
                 .padding(.horizontal, 17)

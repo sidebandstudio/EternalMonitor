@@ -17,7 +17,6 @@
 
 pub mod bidi;
 
-use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
@@ -360,15 +359,6 @@ pub fn for_iphone(iphone: bool) {
     IPHONE.with(|now| now.set(iphone));
 }
 
-/// English that no table has, about the owner's device.
-pub fn about_device(text: &str) -> Cow<'_, str> {
-    if IPHONE.with(Cell::get) {
-        about_iphone(text).into()
-    } else {
-        text.into()
-    }
-}
-
 pub fn is_rtl() -> bool {
     active().is_rtl()
 }
@@ -428,6 +418,8 @@ pub fn trf(key: &str, args: &[(&str, &str)]) -> String {
     for (name, value) in args {
         english = english.replace(&format!("{{{name}}}"), value);
         let value = if lang.is_rtl() {
+            // A translation is given as it is drawn.
+            let value = logical(value).unwrap_or(value);
             format!("{}{value}{}", bidi::FSI, bidi::PDI)
         } else {
             (*value).to_string()
