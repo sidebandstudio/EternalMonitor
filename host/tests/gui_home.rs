@@ -354,7 +354,8 @@ fn a_new_ipad_goes_from_the_code_to_the_second_screen(pc: &Pc, results: &mut Sna
         pc.saved().last_ipad,
         Some(KnownIpad {
             id: 7,
-            name: IPAD.into()
+            name: IPAD.into(),
+            ..Default::default()
         })
     );
     snapshot(&mut home, "home-second");
@@ -1392,6 +1393,7 @@ fn known_ipad(settings: SettingsFile) -> SettingsFile {
         last_ipad: Some(KnownIpad {
             id: 7,
             name: IPAD.into(),
+            ..Default::default()
         }),
         ..settings
     }

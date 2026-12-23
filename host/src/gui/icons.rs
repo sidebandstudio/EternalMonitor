@@ -34,6 +34,7 @@ pub enum Icon {
     Undo,
     Forward,
     Fit,
+    Pencil,
 }
 
 /// Paint `icon` centred in `rect`.
@@ -58,6 +59,17 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
     };
 
     match icon {
+        Icon::Pencil => {
+            line(vec![
+                p(2.6, 13.4),
+                p(3.4, 10.4),
+                p(11.2, 2.6),
+                p(13.4, 4.8),
+                p(5.6, 12.6),
+                p(2.6, 13.4),
+            ]);
+            line(vec![p(9.4, 4.4), p(11.6, 6.6)]);
+        }
         Icon::Display => {
             outline(r(1.5, 2.5, 14.5, 11.5), 1.8);
             line(vec![p(8.0, 11.5), p(8.0, 14.0)]);

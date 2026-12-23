@@ -3,6 +3,7 @@
 //! (`settings_advanced`).
 
 use eframe::egui::{RichText, Ui};
+use eternal_wire::v2::control::FEATURE_DEVICE_SETTINGS;
 
 use super::fonts::name_family;
 use super::theme::*;
@@ -119,7 +120,7 @@ impl AnalyzerApp {
         }
     }
 
-    fn picture_row(&mut self, ui: &mut Ui, client: &ClientSnapshot) {
+    pub(super) fn picture_row(&mut self, ui: &mut Ui, client: &ClientSnapshot) {
         let fixed = self.overrides.target_fps.env();
         let current = self.picture().filter(|_| fixed.is_none());
         let instead = self.control.shared.picture.lock().instead();
@@ -261,15 +262,17 @@ fn picture_text(
     let text = match picture {
         None => tr("Your own settings, from Advanced. Choosing one here replaces them."),
         Some(Picture::Automatic) => tr("Picks the best for your Wi-Fi or cable."),
-        Some(Picture::Smoother)
-            if ipad.is_some_and(|ipad| (1..120).contains(&ipad.refresh_hz)) =>
-        {
+        Some(Picture::Smoother) if ipad.is_some_and(|ipad| (1..120).contains(&ipad.refresh_hz)) => {
             tr("The screen of this iPad can't show it, so it looks like Automatic.")
         }
         Some(Picture::Smoother)
             if ipad.is_some_and(|ipad| (1..120).contains(&ipad.preferred_fps)) =>
         {
-            tr("On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120.")
+            if ipad.is_some_and(|ipad| ipad.feature_caps & FEATURE_DEVICE_SETTINGS != 0) {
+                tr("Under iPad settings, Advanced, set Frame rate to Automatic or 120.")
+            } else {
+                tr("On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120.")
+            }
         }
         Some(_) if instead == Some(Instead::Connection) => {
             tr("Your connection is too slow for this right now, so your iPad gets Automatic.")

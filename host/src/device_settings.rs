@@ -126,7 +126,7 @@ impl DeviceSettings {
 
     /// Everything the device hasn't read yet, to send now. Called several
     /// times a second, which also ends what `device` never answers.
-    pub(crate) fn ask(&self, device: Option<Asker>) -> Option<DeviceAsk> {
+    pub fn ask(&self, device: Option<Asker>) -> Option<DeviceAsk> {
         let mut state = self.state.lock();
         state.meet(device);
         state.give_up(|wish| wish.since.elapsed() >= ANSWERS_WITHIN);

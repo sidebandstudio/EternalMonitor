@@ -12,6 +12,8 @@
 //!   and "Send report", "See the report" and "Don't send" when it doesn't;
 //! - on the home page while one is, the "Second screen", "Mirror" and
 //!   "Graphics tablet" choice and "Disconnect";
+//! - there too, "iPad settings" for the iPad's own settings, once it said
+//!   them;
 //! - on Settings, "Advanced", which opens when clicked, with the
 //!   "Streaming", "Address", "USB connection", "PC audio" and "Encoder input"
 //!   rows and the "Performance" button;
@@ -32,6 +34,7 @@ mod fonts;
 mod home;
 mod icons;
 mod notices;
+mod page_device;
 mod page_fix;
 mod page_performance;
 mod page_settings;
@@ -86,6 +89,7 @@ enum Page {
     Performance,
     Settings,
     Fix,
+    Device,
 }
 
 struct StatsSnapshot {
@@ -418,6 +422,7 @@ pub struct AnalyzerApp {
     last_ipad: Option<crate::settings::KnownIpad>,
     ipad_fit: Vec<crate::settings::IpadFit>,
     asks: screen_asks::ScreenAsks,
+    device: page_device::DevicePage,
     /// The home network address offered under a VPN's or virtual switch's.
     address_hint: crate::network::HintCache,
     copied: Option<(Copied, Instant)>,
@@ -589,6 +594,11 @@ impl AnalyzerApp {
             .shared
             .screen_controls
             .attach(move || ctx.request_repaint());
+        let ctx = cc.egui_ctx.clone();
+        control
+            .shared
+            .device_settings
+            .attach(move || ctx.request_repaint());
         let saved_gpu_switch = control.shared.gpu_switch.lock().clone();
         let restart = crate::relaunch::Restart::new(control.shared.handoff.clone());
         let mut app = Self {
@@ -637,6 +647,7 @@ impl AnalyzerApp {
             last_ipad: persisted.last_ipad,
             ipad_fit: persisted.ipad_fit,
             asks: Default::default(),
+            device: Default::default(),
             address_hint: Default::default(),
             copied: None,
             feedback: None,
@@ -1476,6 +1487,7 @@ impl eframe::App for AnalyzerApp {
                                 Page::Performance => self.performance_page(ui, &snap, &client),
                                 Page::Settings => self.settings_page(ui, &snap, &client),
                                 Page::Fix => self.fix_page(ui, &snap, &client),
+                                Page::Device => self.device_page(ui, &client),
                             }
                             ui.add_space(12.0);
                         });
@@ -1520,6 +1532,7 @@ impl eframe::App for AnalyzerApp {
             self.tray_controls(&client);
         }
         self.screen_asks(&client);
+        self.follow_device(&client);
         if ctx.input(|i| update_tick_in_logic(i.viewport())) {
             self.tick_updates(ctx, &client);
         }
@@ -1759,7 +1772,10 @@ impl AnalyzerApp {
             });
         match open {
             Some(_) if self.page == Page::Fix => self.leave_fix(),
-            Some(page) => self.page = page,
+            Some(page) => {
+                self.device.close();
+                self.page = page;
+            }
             None => {}
         }
     }

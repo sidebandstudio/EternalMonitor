@@ -9,10 +9,24 @@ const SETTINGS_FILE_NAME: &str = "settings.json";
 const APP_FOLDER: &str = "EternalMonitor";
 
 /// An iPad as it calls itself, with the id it sends when it connects.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KnownIpad {
     pub id: u64,
     pub name: String,
+    /// When it was connected last, in seconds since 1970.
+    #[serde(default)]
+    pub last_seen: Option<u64>,
+    /// Its own settings as it said them last, to show while it is away.
+    #[serde(default)]
+    pub settings: Vec<KnownSetting>,
+}
+
+/// One of an iPad's own settings, as the wire has it (`DEVICE_TOUCH` and the
+/// others).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KnownSetting {
+    pub kind: u8,
+    pub value: Vec<u8>,
 }
 
 /// Whether an iPad fills its screen in Mirror, by the id it sends when it

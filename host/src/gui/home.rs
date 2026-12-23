@@ -247,7 +247,7 @@ impl AnalyzerApp {
             ui.set_opacity(shown);
             ui.spacing_mut().item_spacing.y = 0.0;
             match &stage {
-                Stage::Waiting => self.waiting(ui, snap, way.as_ref()),
+                Stage::Waiting => self.waiting(ui, snap, client, way.as_ref()),
                 Stage::Pairing(name) => self.pairing(ui, name, snap.usb_service_reachable),
                 Stage::Starting(pace, late) => self.starting(ui, *pace, *late),
                 Stage::Live => {
@@ -325,20 +325,56 @@ impl AnalyzerApp {
                 && self.second_screen_problem().is_some()
     }
 
-    fn remember_ipad(&mut self, info: &ClientInfo) {
-        let ipad = KnownIpad {
+    pub(super) fn remember_ipad(&mut self, info: &ClientInfo) {
+        let known = self.last_ipad.as_ref();
+        if known.is_some_and(|known| (known.id, &known.name) == (info.device_id, &info.device_name))
+        {
+            return;
+        }
+        // The same one keeps the rest under a new name.
+        let known = self
+            .last_ipad
+            .take()
+            .filter(|known| known.id == info.device_id)
+            .unwrap_or_default();
+        self.last_ipad = Some(KnownIpad {
             id: info.device_id,
             name: info.device_name.clone(),
-        };
-        if self.last_ipad.as_ref() != Some(&ipad) {
-            self.last_ipad = Some(ipad);
-            self.persist_settings();
-        }
+            ..known
+        });
+        self.persist_settings();
     }
 
     /// The iPad this page waits for by name.
     fn expected_ipad(&self) -> Option<&KnownIpad> {
         self.last_ipad.as_ref().filter(|_| !self.home.another)
+    }
+
+    /// What this page is about, and across from it the way to the iPad's own
+    /// settings.
+    fn headline(&mut self, ui: &mut Ui, text: &str, body: &str, settings: bool) {
+        let words = |ui: &mut Ui| {
+            widgets::wrapped(ui, text, title);
+            ui.add_space(3.0);
+            widgets::wrapped(ui, body, |text| {
+                RichText::new(text).size(BODY).color(TEXT_MUTED)
+            });
+        };
+        ui.add_space(6.0);
+        if settings {
+            let label = tr("iPad settings");
+            let width = widgets::button_width(ui, Some(Icon::Gear), label);
+            let mut open = false;
+            split(ui, width, words, |ui| {
+                open = widgets::button(ui, Tone::Secondary, Some(Icon::Gear), label).clicked();
+            });
+            if open {
+                self.page = super::Page::Device;
+            }
+        } else {
+            words(ui);
+        }
+        ui.add_space(13.0);
     }
 
     // ── The desk ────────────────────────────────────────────────────────────
@@ -510,7 +546,14 @@ impl AnalyzerApp {
         snap.usb_service_reachable && self.control.shared.cables.left_alone(ipad)
     }
 
-    fn waiting(&mut self, ui: &mut Ui, snap: &StatsSnapshot, way: Option<&InTheWay>) {
+    fn waiting(
+        &mut self,
+        ui: &mut Ui,
+        snap: &StatsSnapshot,
+        client: &ClientSnapshot,
+        way: Option<&InTheWay>,
+    ) {
+        let settings = self.device(client).is_some();
         let blocked = way.is_some_and(|way| !way.cable_only);
         let disconnected = self.disconnected(snap);
         if let Some(way) = way {
@@ -551,11 +594,9 @@ impl AnalyzerApp {
         let expected = self.expected_ipad().map(|known| known.name.clone());
         if disconnected && !blocked {
             let device = expected.as_deref().unwrap_or(tr("Your iPad"));
-            headline(
-                ui,
-                &trf("{device} is disconnected", &[("device", device)]),
-                tr("It stays that way until you connect it again."),
-            );
+            let title = trf("{device} is disconnected", &[("device", device)]);
+            let body = tr("It stays that way until you connect it again.");
+            self.headline(ui, &title, body, settings);
             if widgets::button(ui, Tone::Primary, None, tr("Connect again")).clicked() {
                 let ipad = self.last_ipad.as_ref().map(|known| known.id);
                 self.control.shared.cables.connect(ipad);
@@ -583,7 +624,7 @@ impl AnalyzerApp {
                         tr("Pick whichever is easiest. This window waits for you.").to_string(),
                     ),
                 };
-                headline(ui, &title, &body);
+                self.headline(ui, &title, &body, settings && expected.is_some());
             }
             if expected.is_none() {
                 ways_to_connect(ui);
@@ -772,7 +813,8 @@ impl AnalyzerApp {
             } else {
                 body
             };
-            headline(ui, &title, body);
+            let settings = self.device(client).is_some();
+            self.headline(ui, &title, body, settings);
         }
         self.mode_cards(ui, mode, snap.pipeline_running);
         ui.add_space(12.0);
@@ -1174,16 +1216,6 @@ pub(super) fn title(text: String) -> RichText {
         .family(semibold())
         .size(21.0)
         .color(TEXT)
-}
-
-fn headline(ui: &mut Ui, text: &str, body: &str) {
-    ui.add_space(6.0);
-    widgets::wrapped(ui, text, title);
-    ui.add_space(3.0);
-    widgets::wrapped(ui, body, |text| {
-        RichText::new(text).size(BODY).color(TEXT_MUTED)
-    });
-    ui.add_space(13.0);
 }
 
 fn ways_to_connect(ui: &mut Ui) {

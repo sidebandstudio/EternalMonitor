@@ -10,7 +10,7 @@ use eframe::egui::{
     Shape, Stroke, StrokeKind, TextFormat, TextWrapMode, Ui, WidgetInfo, WidgetText, WidgetType,
 };
 
-use crate::i18n;
+use crate::i18n::{self, tr};
 
 use super::icons::{self, Icon};
 use super::theme::*;
@@ -90,7 +90,7 @@ pub fn card() -> Frame {
 }
 
 /// How far a list card's rows are from its edges.
-const ROW_INSET: i8 = 16;
+pub const ROW_INSET: i8 = 16;
 
 /// Card of rows that carry their own vertical padding, with [`rule`]s
 /// between them.
@@ -696,6 +696,63 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
         focus_ring(ui, &response, rect, 11.0);
     }
     response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// A name to type, with Save and Cancel. `true` once it is to be saved, by
+/// Enter too, and `false` once it isn't. `label` is its accessible name.
+pub fn name_field(
+    ui: &mut Ui,
+    name: &mut String,
+    label: &str,
+    longest: usize,
+    focus: bool,
+) -> Option<bool> {
+    let mut done = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 7.0;
+        let (save, cancel) = (tr("Save"), tr("Cancel"));
+        let buttons = button_width(ui, None, save) + button_width(ui, None, cancel) + 14.0;
+        let width = (ui.available_width() - buttons - 26.0).clamp(120.0, 260.0);
+        let id = ui.id().with("name-field");
+        let edge = if ui.memory(|memory| memory.has_focus(id)) {
+            ACCENT
+        } else {
+            BORDER_STRONG
+        };
+        let field = Frame::new()
+            .fill(CANVAS)
+            .stroke(Stroke::new(1.0, edge))
+            .corner_radius(8.0)
+            .inner_margin(Margin::symmetric(10, 7))
+            .show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(name)
+                        .id(id)
+                        .frame(Frame::NONE)
+                        .char_limit(longest)
+                        .font(FontId::new(BODY, FontFamily::Proportional))
+                        .desired_width(width),
+                )
+            })
+            .inner;
+        field
+            .ctx
+            .accesskit_node_builder(field.id, |node| node.set_label(label));
+        if focus {
+            field.request_focus();
+        }
+        if field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+            done = Some(true);
+        }
+        if button(ui, Tone::Primary, None, save).clicked() {
+            done = Some(true);
+        }
+        let escaped = ui.input(|input| input.key_pressed(egui::Key::Escape));
+        if button(ui, Tone::Ghost, None, cancel).clicked() || escaped {
+            done = Some(false);
+        }
+    });
+    done
 }
 
 /// One of several choices that wrap to as many rows as they need.
