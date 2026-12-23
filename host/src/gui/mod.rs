@@ -31,6 +31,7 @@ mod feedback_panel;
 mod fonts;
 mod home;
 mod icons;
+mod name_box;
 mod notices;
 mod page_fix;
 mod page_performance;
@@ -751,6 +752,7 @@ impl AnalyzerApp {
             gpu_switch: self.control.shared.gpu_switch.lock().clone(),
             fix_resume: self.fix.resume(),
             language: self.settings_language.clone(),
+            computer_name: self.control.shared.computer.chosen(),
         }
     }
 }
@@ -1068,6 +1070,7 @@ impl AnalyzerApp {
             language = language.code(),
             "Window language changed"
         );
+        self.control.shared.computer.suggest(language);
         self.pending_language = Some(language);
         ctx.request_repaint();
     }

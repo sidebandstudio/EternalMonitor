@@ -337,6 +337,30 @@ pub fn trf(key: &str, args: &[(&str, &str)]) -> String {
     shown
 }
 
+/// `name`, which may be in Arabic, for a value of [`trf`]. In an Arabic
+/// window that puts it in order itself.
+pub fn name_in_text(name: &str) -> String {
+    if is_rtl() {
+        name.to_string()
+    } else {
+        bidi::visual_name(name)
+    }
+}
+
+/// `key` with its placeholders filled in, in `lang` and in reading order, for
+/// text that this window doesn't draw.
+pub fn text_in(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
+    let mut text = match lang {
+        Lang::En => key,
+        lang => table(lang).logical.get(key).copied().unwrap_or(key),
+    }
+    .to_string();
+    for (name, value) in args {
+        text = text.replace(&format!("{{{name}}}"), value);
+    }
+    text
+}
+
 /// Sentences that [`tr`] and [`trf`] gave, one after the other. In Arabic they
 /// can't be joined as drawn: the first would end up on the left.
 pub fn join(sentences: &[&str]) -> String {

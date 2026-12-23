@@ -16,6 +16,7 @@ use tracing::warn;
 use super::connection_check::{Action, InTheWay};
 use super::desk::{self, Desk, Mark, Shows};
 use super::icons::{self, Icon};
+use super::name_box::Naming;
 use super::notices::{apple_devices_action, INSTALLER_URL};
 use super::theme::*;
 use super::widgets::{self, Card, CardKind, Dot, Tone};
@@ -25,7 +26,7 @@ use super::{
 use crate::arrangement::Failed;
 use crate::control::VddStatus;
 use crate::fix::Problem;
-use crate::i18n::{tr, trf};
+use crate::i18n::{self, tr, trf};
 use crate::pairing::Pairing;
 use crate::settings::KnownIpad;
 use crate::transport::session::ClientInfo;
@@ -68,6 +69,10 @@ pub(super) struct Home {
     /// A new pairing code couldn't be made.
     code_failed: bool,
     desk_read: Option<f64>,
+    /// The box that changes this PC's name, while it is open.
+    pub(super) naming: Option<Naming>,
+    /// When the name was last changed there.
+    pub(super) renamed: Option<f64>,
     qr: Option<(String, QrCode)>,
 }
 
@@ -426,12 +431,21 @@ impl AnalyzerApp {
             },
         };
         let screens = shared.desk.screens();
-        let pc = crate::discovery::hostname().unwrap_or_else(|| tr("This PC").to_string());
-        let put = desk::show(
+        let pc = shared.computer.shown();
+        let mut names = vec![pc.as_str(), &ipad];
+        names.extend(
+            self.home
+                .naming
+                .as_ref()
+                .map(|naming| naming.typed.as_str()),
+        );
+        draw_names(ui.ctx(), &names);
+        let shown = desk::show(
             ui,
             &Desk {
                 screens: &screens,
                 pc: &pc,
+                renamed: self.just_renamed(now),
                 ipad: &ipad,
                 shape: if upright { 1.0 / shape } else { shape },
                 shows,
@@ -449,9 +463,13 @@ impl AnalyzerApp {
             },
             scale,
         );
-        if let Some(side) = put {
+        if let Some(side) = shown.put {
             crate::capture::second_screen::put_ipad(&shared, side);
         }
+        if let Some(pencil) = shown.rename {
+            self.open_name_box(pencil);
+        }
+        self.name_box(ui, shown.outer);
     }
 
     /// A cable went in moments ago, and the iPad still uses Wi-Fi.
@@ -586,7 +604,7 @@ impl AnalyzerApp {
                 headline(ui, &title, &body);
             }
             if expected.is_none() {
-                ways_to_connect(ui);
+                ways_to_connect(ui, &self.control.shared.computer.shown());
             }
         }
         self.foot(ui, |app, ui| {
@@ -1186,14 +1204,8 @@ fn headline(ui: &mut Ui, text: &str, body: &str) {
     ui.add_space(13.0);
 }
 
-fn ways_to_connect(ui: &mut Ui) {
-    let open = trf(
-        "Tap {pc} on your iPad.",
-        &[(
-            "pc",
-            &crate::discovery::hostname().unwrap_or_else(|| tr("This PC").to_string()),
-        )],
-    );
+fn ways_to_connect(ui: &mut Ui, pc: &str) {
+    let open = trf("Tap {pc} on your iPad.", &[("pc", &i18n::name_in_text(pc))]);
     let icons = [Icon::Scan, Icon::Tablet, Icon::Plug];
     let card = |first, title, body| Card {
         kind: CardKind::Note(first),

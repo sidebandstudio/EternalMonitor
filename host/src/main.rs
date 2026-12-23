@@ -193,6 +193,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pairing.log_code();
         pairing.log_if_off();
     }
+    shared
+        .computer
+        .choose(persisted.computer_name.as_deref().unwrap_or_default());
+    {
+        let computer = shared.computer.clone();
+        let language = eternal_host::i18n::resolve(persisted.language.as_deref());
+        std::thread::spawn(move || computer.suggest(language));
+    }
     // Each Troubleshooting knob: an environment variable (developers, CI)
     // wins, then the saved setting, then Automatic.
     let overrides = eternal_host::troubleshooting::Overrides::from_process(&persisted)
@@ -329,6 +337,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     *shared.wake_adapter.lock() =
         eternal_host::gpu_wake::wake_adapter_for(&gpu_info.encoder_name, &gpu_info);
 
+    let computer = shared.computer.clone();
     let headless = std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1");
     if !headless {
         shared.screen_controls.expect_window();
@@ -337,7 +346,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eternal_host::supervisor::run(listen_port, shared, gpu_info, supervisor_tx, supervisor_rx);
     });
 
-    let mdns = discovery::advertise_service(listen_port, on_browse);
+    let mdns = discovery::advertise_service(listen_port, computer, on_browse);
 
     #[cfg(feature = "browser-viewer")]
     let browser_viewer =

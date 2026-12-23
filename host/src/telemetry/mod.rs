@@ -18,6 +18,7 @@ pub(crate) use redact::leave_out_names;
 #[cfg(any(windows, test))]
 pub(crate) use redact::note_audio_device;
 pub(crate) use redact::note_client_device;
+pub(crate) use redact::note_computer_name;
 #[cfg(windows)]
 pub(crate) use redact::note_hardware;
 

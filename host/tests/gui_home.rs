@@ -127,6 +127,8 @@ fn shared() -> SharedControl {
     let saved = SettingsFile::load();
     *shared.capture_target.lock() = CaptureTarget::from_setting(saved.capture_display.as_deref());
     shared.vdd_resolutions.lock().normal_text = saved.new_ipads_normal_text;
+    let name = saved.computer_name.unwrap_or_default();
+    shared.computer.choose(&name);
     shared.desk.seen(0, vec![pc_screen(0, 1920, 1080)], None);
     shared
 }
@@ -291,6 +293,8 @@ fn home_from_the_code_to_the_picture_and_back() {
     a_cable_goes_unused(&pc, &mut results);
     a_known_ipad_is_waited_for_by_name(&pc, &mut results);
     a_code_nobody_here_asked_for_is_replaced(&pc);
+    the_pc_gets_the_name_its_user_gives_it(&pc, &mut results);
+    a_name_in_another_script_is_drawn(&pc, &mut results);
     std::fs::remove_dir_all(&pc.dir).unwrap();
     results.unwrap();
 }
@@ -1419,4 +1423,118 @@ impl Film {
             self.frame += 1;
         }
     }
+}
+
+const RENAME: &str = "Rename this PC";
+const NAME: &str = "Name of this PC";
+
+/// The pencil is there, and says which name it changes.
+fn pencil(home: &Harness<'_, AnalyzerApp>, name: &str) {
+    let pencil = home.get_by_role_and_label(Role::Button, RENAME);
+    let said = pencil.accesskit_node().data().description();
+    assert_eq!(said, Some(name));
+}
+
+fn tap_this_pc(home: &Harness<'_, AnalyzerApp>) -> String {
+    let card = home.get_by_label("Tap this PC");
+    card.accesskit_node().data().description().unwrap().into()
+}
+
+/// The box with this PC's name is open, and `typed` replaces it.
+fn type_name(home: &mut Harness<'_, AnalyzerApp>, was: &str, typed: &str) {
+    pencil(home, was);
+    press(home, RENAME);
+    let field = home.get_by_role_and_label(Role::TextInput, NAME);
+    assert!(field.is_focused(), "ready to type");
+    field.type_text(typed);
+    home.run_steps(4);
+}
+
+/// The pencil at the PC's name, also the first time, and nothing to answer
+/// in between.
+fn the_pc_gets_the_name_its_user_gives_it(pc: &Pc, results: &mut SnapshotResults) {
+    pc.afresh();
+    let shared = shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    pencil(&home, "DESK-PC");
+    assert_eq!(tap_this_pc(&home), "Tap DESK-PC on your iPad.");
+    press(&mut home, RENAME);
+    assert!(shows(
+        &home,
+        "Your iPhone and iPad show this name. Windows keeps its own."
+    ));
+    snapshot(&mut home, "home-name-box");
+
+    // The first key replaces what was there; Escape leaves it alone.
+    home.get_by_role_and_label(Role::TextInput, NAME)
+        .type_text("Oops");
+    home.run_steps(2);
+    home.key_press(Key::Escape);
+    home.run_steps(4);
+    assert!(!shows(&home, NAME));
+    assert_eq!(shared.computer.shown(), "DESK-PC");
+    let back = home.get_by_role_and_label(Role::Button, RENAME);
+    assert!(back.is_focused(), "the pencil has the keyboard again");
+
+    // Another PC has that name already.
+    shared.computer.set_test_nearby(&["Main PC"]);
+    type_name(&mut home, "DESK-PC", "main pc");
+    let warning = "Another PC near you has this name too. A different one is easier to tell apart.";
+    assert!(shows(&home, warning));
+    snapshot(&mut home, "home-name-twin");
+    home.key_press(Key::Enter);
+    home.run_steps(4);
+    assert_eq!(
+        shared.computer.shown(),
+        "main pc",
+        "still the user's choice"
+    );
+    assert_eq!(pc.saved().computer_name.as_deref(), Some("main pc"));
+
+    type_name(&mut home, "main pc", "  Brother's   PC ");
+    press(&mut home, "Save");
+    assert_eq!(shared.computer.shown(), "Brother's PC");
+    assert_eq!(pc.saved().computer_name.as_deref(), Some("Brother's PC"));
+    assert_eq!(tap_this_pc(&home), "Tap Brother's PC on your iPad.");
+    snapshot(&mut home, "home-named");
+    results.extend_harness(&mut home);
+
+    // The next launch knows it, and an empty one goes back.
+    let shared = self::shared();
+    let (mut home, _commands) = window(&shared, SMALLEST, 1.0);
+    pencil(&home, "Brother's PC");
+    press(&mut home, RENAME);
+    home.key_press(Key::Backspace);
+    home.run_steps(4);
+    assert!(shows(&home, "Leave it empty to use the suggested name."));
+    press(&mut home, "Save");
+    assert_eq!(shared.computer.shown(), "DESK-PC");
+    assert_eq!(pc.saved().computer_name, None);
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// Arabic, an emoji, and a name too long for its place.
+fn a_name_in_another_script_is_drawn(pc: &Pc, results: &mut SnapshotResults) {
+    for (name, picture) in [
+        ("حاسوب سامي 2 \u{1F5A5}", "home-name-arabic"),
+        ("The big gaming PC in the room upstairs", "home-name-long"),
+    ] {
+        pc.afresh();
+        pc.save(SettingsFile {
+            computer_name: Some(name.into()),
+            last_ipad: Some(KnownIpad {
+                id: IPAD_ID,
+                name: IPAD.into(),
+            }),
+            ..second_screen()
+        });
+        let shared = shared();
+        let (mut home, _commands) = window(&shared, OPENS, 1.0);
+        // The whole name, in reading order, for whoever listens.
+        pencil(&home, name);
+        snapshot(&mut home, picture);
+        results.extend_harness(&mut home);
+    }
+    pc.afresh();
 }
