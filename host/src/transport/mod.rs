@@ -29,7 +29,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc as std_mpsc;
 use std::time::{Duration, Instant};
 
-use eternal_wire::v2::control::{CallWish, ControlMessage, DeviceState};
+use eternal_wire::v2::control::{
+    CallWish, ControlMessage, DeviceState, DEVICE_DRAWING_MODE, DEVICE_OFF,
+};
 use eternal_wire::v2::media::{
     media_payload_size, MediaHeader, MAX_FRAG_COUNT, MAX_MEDIA_PAYLOAD, MEDIA_HEADER_SIZE,
 };
@@ -1609,6 +1611,16 @@ async fn act(
     if actions.new_target.is_some() || actions.client_lost || actions.release_input {
         state.input.reset();
     }
+    if started || actions.client_lost {
+        state.input.clean_taps(false);
+    }
+    if let Some((_, said)) = &actions.device_state {
+        // An older app doesn't say whether somebody draws.
+        let drawing = crate::device_settings::value_of(&said.settings, DEVICE_DRAWING_MODE);
+        state
+            .input
+            .clean_taps(drawing.is_some_and(|value| *value == [DEVICE_OFF]));
+    }
     if let Some(nack) = actions.retransmit.take() {
         send_repairs(links, &mut state.retransmit_ring, shared, &nack).await;
     }
@@ -2768,6 +2780,92 @@ mod tests {
                 .handle_control(PeerId::usb(5), 0, hello, &config, now());
         assert!(accepted.new_target.is_some());
         act(accepted, state, &links, &shared, &config, &supervisor).await;
+    }
+
+    /// Taps are only made clean where the iPad says that nobody draws. An
+    /// older app doesn't say it, and the next session starts without.
+    #[tokio::test]
+    async fn taps_are_clean_only_while_the_ipad_says_nobody_draws() {
+        use crate::input::{CaptureGeometry, KIND_PENCIL, PHASE_BEGAN};
+        use eternal_wire::v2::control::{DeviceSetting, InputEvent, DEVICE_ON};
+        let (thread, clean) = crate::input::Taps::thread();
+        let mut state = loop_state();
+        state.input = thread.begin(Default::default());
+        let output = CaptureGeometry {
+            left: 0,
+            top: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let tap = |state: &LoopState| {
+            let down = InputEvent {
+                input_ver: 2,
+                kind: KIND_PENCIL,
+                phase: PHASE_BEGAN,
+                buttons: 1,
+                event_id: 1,
+                x_norm: 0,
+                y_norm: 0,
+                pressure_x1000: 100,
+                scroll_dx: 0,
+                scroll_dy: 0,
+                keycode: 0,
+                modifiers: 0,
+                client_time_us: 1,
+                tilt_x: 0,
+                tilt_y: 0,
+            };
+            state.input.relay(1, down, output, false);
+            clean.recv_timeout(Duration::from_secs(5)).unwrap()
+        };
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let shared = SharedControl::new(0, 20_000_000);
+        let config = SharedConfigSource {
+            shared: &shared,
+            stream_epoch: 1,
+            pen_available: true,
+            listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+        };
+        let links = TransportLinks::new(socket, &shared);
+        let (supervisor_tx, _supervisor_rx) = std_mpsc::channel();
+        let supervisor = StreamSupervisor {
+            tx: supervisor_tx,
+            generation: 1,
+        };
+        assert!(!tap(&state), "nothing said yet");
+        for (drawing, expected) in [
+            (None, false),
+            (Some(DEVICE_OFF), true),
+            (Some(DEVICE_ON), false),
+            (Some(DEVICE_OFF), true),
+        ] {
+            let settings = drawing.map(|value| DeviceSetting {
+                kind: DEVICE_DRAWING_MODE,
+                can: true,
+                value: vec![value],
+            });
+            let said = DeviceState {
+                settings: settings.into_iter().collect(),
+                ..Default::default()
+            };
+            let asker = Asker {
+                session: 1,
+                device: 1,
+                after: None,
+            };
+            let actions = Actions {
+                device_state: Some((asker, said)),
+                ..Default::default()
+            };
+            act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+            assert_eq!(tap(&state), expected, "{drawing:?}");
+        }
+        let actions = Actions {
+            client_lost: true,
+            ..Default::default()
+        };
+        act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+        assert!(!tap(&state), "the next iPad says it itself");
     }
 
     #[tokio::test]
