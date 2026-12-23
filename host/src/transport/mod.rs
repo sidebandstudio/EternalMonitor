@@ -637,7 +637,7 @@ pub async fn start_sender(
         pointer: Default::default(),
     };
     // Wakes the loop when the credential store finished a job (v3 only).
-    let v3_jobs = shared.v3.lock().as_ref().and_then(|v3| v3.notify());
+    let mut v3_jobs = shared.v3.lock().as_ref().and_then(|v3| v3.notify());
     let mut audio_sender = audio::AudioSender::default();
     let pacing_clock = PacingClock::new()?;
 
@@ -745,6 +745,8 @@ pub async fn start_sender(
                 links.update_stats();
                 links.congestion.lock().settle(now());
                 call_ipads(&links, &shared).await;
+                // Another store may have taken its place ([`v3::start_over`]).
+                v3_jobs = shared.v3.lock().as_ref().and_then(|v3| v3.notify());
                 if shared.tablet_mode {
                     state.update_tablet_mapping(&shared);
                 } else {
