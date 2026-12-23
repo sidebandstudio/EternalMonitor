@@ -1012,7 +1012,7 @@ pub async fn start_sender(
 /// The UDP socket iPads send HELLO2 to and the stream is sent from, bound
 /// to `bind_addr`. The standby responder binds it the same way, and the
 /// browser viewer its browsers' own.
-pub(crate) fn bind_stream_socket(bind_addr: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
+pub fn bind_stream_socket(bind_addr: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
     let raw = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, None)?;
     // A 4 MiB send buffer lets the kernel absorb whatever the pacer's
     // hard budget doesn't smooth (best effort — some platforms clamp it).

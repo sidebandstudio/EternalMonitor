@@ -22,6 +22,10 @@ use eternal_wire::v2::control::{
     FEATURE_STANDBY_STATUS,
 };
 
+#[path = "support/free_port.rs"]
+mod free_port;
+use free_port::on_a_free_port;
+
 /// Tests share process-global env (ETERNAL_*) and pipeline state; run them
 /// one at a time.
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -70,12 +74,7 @@ impl Host {
             std::env::remove_var(name);
         }
         let _ = ffmpeg_next::init();
-        let port = UdpSocket::bind("0.0.0.0:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let shared = SharedControl::new(port, pipeline::DEFAULT_BITRATE_BPS);
+        let (port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
         configure(&shared);
         let (commands, command_rx) = mpsc::channel();
         let supervisor = {
