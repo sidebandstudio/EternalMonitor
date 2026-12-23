@@ -199,17 +199,18 @@ You can also choose on the iPad, in the controls over the picture.
 
 Apple Pencil works as a pen in Windows drawing apps, with pressure and tilt.
 
-1. In the app's settings on the iPad, open **Apple Pencil** and turn on
-   **Drawing mode**. This also turns on **Connect by cable**.
-2. Connect again. Drawing mode applies from the next connection. If you are
-   already connected, tap **Reconnect now to apply**. A USB cable gives the
-   smoothest strokes.
+1. In the PC window, with the iPad connected, click **iPad settings** and turn on
+   **Drawing mode**.
+2. The iPad connects again by itself and says that Drawing mode is on. A USB cable
+   gives the smoothest strokes.
 3. In your drawing app, pick the Windows pen setting. In Clip Studio Paint,
    choose **Preferences**, then **Tablet**, then **Tablet PC**, and set up pen
    pressure there.
 
-In Drawing mode, fingers on the canvas are ignored and PC audio is muted. Tap
-the bar at the top to open the controls. Apple
+In Drawing mode, fingers on the canvas are ignored and PC audio is muted. To turn
+it off, tap the bar at the top of the iPad's screen to open the controls and
+switch **Drawing mode** off, or do it on the PC. While it is on, the switch is in
+the iPad's **Settings** too, connected or not. Apple
 Pencil (USB-C) has no pressure sensor, so its strokes don't change width with
 pressure. If the iPad says **Apple Pencil can't draw on this PC**, the PC has
 an older EternalMonitor or a Windows 10 version before 1809. Update both.
@@ -221,8 +222,8 @@ PC. The iPad sends input over Wi-Fi or USB. The PC sends no picture or sound.
 Both apps need a build with **Graphics tablet** support. If you connect an
 iPad whose app doesn't have it, the PC goes back to Second screen or Mirror.
 
-1. On the iPad, open **Settings** and turn on **Touch controls the PC**.
-   **Drawing mode** also allows input.
+1. In the PC window, click **iPad settings** and turn on **Touch controls this
+   PC**. **Drawing mode** also allows input.
 2. On the iPad, tap the bar at the top and choose **Graphics tablet**. Or
    click it in the PC window, with the iPad connected. To draw on another
    monitor, open **Settings** there, click **Advanced** and choose it under
@@ -245,6 +246,29 @@ choose another one under **Map tablet to**. Click **Refresh displays** if the li
 is out of date. To see the PC on the iPad again, choose **Mirror** or
 **Second screen** on the PC.
 
+## Change the iPad's settings on the PC
+
+Click **iPad settings** in the PC window. There you decide whether touch controls
+the PC, whether the iPad's screen stays on, how the picture looks and how you
+draw. You can also give the iPad a name. Clear the name to get back the one it had
+at first. On a Mac it is **Device settings**, without drawing and the ⌘ key.
+
+- Changes apply at once. If the iPad says that one didn't work, it goes back and the
+  window says so. If the iPad was gone before it could answer, the window shows what
+  it says when it is back.
+- The iPad keeps these settings, so they are the same on every PC you use it with.
+- When you turn touch or Drawing mode on, the iPad says so and offers **Turn off**.
+  The controls over the picture have the same switches.
+- Only a paired PC, or one on the cable, can change anything, and only while the
+  app is open on the iPad.
+- While the iPad isn't connected, the page shows how its settings were last time.
+  **Picture** belongs to the PC and can be changed then, too.
+
+The iPad's own **Settings** keep how it connects, the language, help and
+diagnostics. If one of the two apps is older and doesn't have this yet, everything
+stays in the iPad's **Settings**: touch and the screen at the top, drawing under
+**Apple Pencil**, and frame rate, live numbers and the ⌘ key under **Advanced**.
+
 ## Using EternalMonitor
 
 - **Tap** to click. **Drag** to move something. **Two fingers** scroll.
@@ -260,7 +284,7 @@ is out of date. To see the PC on the iPad again, choose **Mirror** or
   **Text size**, **Upright** and **Position**. In Mirror, **Fit** shows the whole
   picture or fills the iPad and trims the edges. Below them are **Settings** and
   **Disconnect**. With an older app on the PC, change the screen there.
-- **Picture:** in the PC window's **Settings**, **Automatic** picks the best for
+- **Picture:** in the PC window under **iPad settings**, **Automatic** picks the best for
   your Wi-Fi or cable. **Sharper** makes text crisper, best on a cable or strong
   Wi-Fi. **Smoother** makes video and games move more steadily, on an iPad whose
   screen can show it. With **Mirror**, your PC's monitor has to show more than
@@ -269,15 +293,15 @@ is out of date. To see the PC on the iPad again, choose **Mirror** or
   connected.
 - **Sound:** PC audio plays on the iPad when the PC window says **Sound on
   iPad** and **Sound** in the controls on the iPad says **On this iPad**.
-- **Only watch, don't control:** turn off **Touch controls the PC** in the
-  app's settings on the iPad.
+- **Only watch, don't control:** turn off **Touch controls your PC** in the
+  controls on the iPad, or **Touch controls this PC** under **iPad settings** on
+  the PC.
 - **Keyboard:** a keyboard attached to the iPad types on the PC. The ⌘ key
-  works as Ctrl. Change it to the Windows key with **⌘ key acts as**, under
-  **Advanced** in the app's settings.
-- **Live numbers:** in the app's settings on the iPad, open **Advanced** and
-  turn on **Show live numbers** to see frame rate and connection quality while the
+  works as Ctrl. Change it to the Windows key with **⌘ key acts as**, on the PC
+  under **iPad settings**, **Advanced**.
+- **Live numbers:** in the same place, turn on **Show live numbers** to see frame rate and connection quality while the
   controls are open.
-- **Frame rate:** under **Advanced** too. **Automatic** follows the PC, up to
+- **Frame rate:** there too. **Automatic** follows the PC, up to
   what the iPad's screen can do. A number asks for that at most.
 
 The app's settings open from the gear button in the top corner before you
@@ -431,8 +455,8 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 up, open **Settings** in the PC window, click **Advanced** and set **Packet
 size** to **Smaller**.
 
-**Start over with pairing.** On the iPad, tap **Forget** at **Forget paired PCs**, under
-**Advanced** in the app's settings. On the PC, **Forget all iPads** in **Settings** makes every
+**Start over with pairing.** On the iPad, tap **Forget** at **Forget paired PCs** in
+the app's settings (with an older app on the PC, under **Advanced**). On the PC, **Forget all iPads** in **Settings** makes every
 iPad pair again.
 
 ## Getting help
@@ -441,7 +465,8 @@ In the PC window, open **Settings**, click **Advanced**, then **Performance**, a
 click **Copy logs**. Paste the result into a [bug report on GitHub](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose)
 or an email to [hello@sideband.studio](mailto:hello@sideband.studio).
 Say what you tried, what you saw, your iPad model, and whether you used Wi-Fi or
-USB. On iPad, open **Settings → Advanced → Diagnostics**, then **Export diagnostics**
+USB. On iPad, open **Settings → Diagnostics** (with an older app on the PC,
+**Settings → Advanced → Diagnostics**), then **Export diagnostics**
 for a text file or **Copy diagnostics**. Include both reports when possible.
 If you can't attach the report, copy the **Support ID** from the same screen into your message.
 
