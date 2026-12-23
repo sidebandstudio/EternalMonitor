@@ -154,6 +154,9 @@ pub struct SharedControl {
     pub vdd_prepared: Arc<Mutex<Option<crate::capture::PreparedModes>>>,
     /// The second screen's size as last seen: the size the app shows.
     pub vdd_live: Arc<Mutex<crate::capture::VddLive>>,
+    /// Whether this PC draws the second screen's text sizes at the iPad's own
+    /// pixels.
+    pub sharp_text: Arc<crate::sharp_text::SharpText>,
     /// The PC's screens and the side the iPad stands on, for the home page.
     pub desk: Arc<crate::arrangement::Desk>,
     /// The refresh rates the PC's monitors keep with the second screen on.
@@ -353,6 +356,7 @@ impl SharedControl {
             vdd_cursor: Arc::default(),
             vdd_prepared: Arc::new(Mutex::new(None)),
             vdd_live: Arc::default(),
+            sharp_text: Arc::default(),
             desk: Arc::default(),
             refresh_rates: Arc::default(),
             second_screen: Arc::new(Mutex::new(Default::default())),
@@ -408,6 +412,14 @@ impl SharedControl {
     pub fn effective_fps(&self) -> u32 {
         merge_fps(
             self.host_fps(),
+            self.client_preferred_fps.load(Ordering::SeqCst),
+        )
+    }
+
+    /// [`Self::effective_fps`] as set, without the moments Smoother rests.
+    pub(crate) fn planned_fps(&self) -> u32 {
+        merge_fps(
+            self.target_fps.load(Ordering::SeqCst),
             self.client_preferred_fps.load(Ordering::SeqCst),
         )
     }

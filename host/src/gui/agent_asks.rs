@@ -403,9 +403,8 @@ impl AnalyzerApp {
             },
             SCREEN_TEXT => {
                 let menu = crate::capture::vdd_resolution_menu(shared)?;
-                let sizes = menu.text_sizes()?;
-                let at = sizes.iter().position(|size| *size == menu.saved);
-                at.map_or(0, |at| at as u8 + 1)
+                menu.text_sizes()?;
+                menu.saved_text.map_or(0, |text| text as u8 + 1)
             }
             // On its way there it is as good as chosen.
             SCREEN_SIDE => {

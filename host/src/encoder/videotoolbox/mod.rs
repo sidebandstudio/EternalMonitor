@@ -169,7 +169,7 @@ fn note_session_opened(publisher: Publisher, gpu: &GpuInfo, plan: &SessionPlan) 
         Codec::H264 => "h264_videotoolbox",
     };
     // Hardware or nothing: this backend never falls back to software.
-    let accepted = super::note_encoder_opened(publisher, encoder_name, gpu, false);
+    let accepted = super::note_encoder_opened(publisher, encoder_name, plan.encode_fps, gpu, false);
     if accepted {
         note_frame_rate(publisher, plan.encode_fps);
     }

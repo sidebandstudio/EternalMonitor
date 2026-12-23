@@ -677,6 +677,54 @@ graphics card, and settings of the encoders there. A Mac's window therefore show
 none of its buttons. What a Mac needs has a notice with its own button: a permission,
 "Try again" for the second screen, or "Reopen EternalMonitor".
 
+## v0.4 decisions: Windows
+
+### Text sizes at the iPad's own pixels
+
+The second screen's three text sizes used to be three sizes of the display, two of
+which the iPad enlarged. Text looked soft at Normal, where new iPads start. Now the
+display has the iPad's own pixels at all three, and Windows draws text at 100, 150
+or 200 %, as on any monitor. The Duo's outer screen has 100, 125 and 150 %.
+
+- Windows' settings page sets the scale of one display with two calls Microsoft
+  doesn't document. `display_scale` uses the same two. No answer for half a second, or a
+  scale that isn't there half a second later, gives the smaller sizes back for that iPad
+  until its next connection, or until someone picks a text size. On a locked PC Windows
+  can refuse anything, so there it is tried again once the PC is unlocked. Where Windows
+  answers and has fewer than three scales, the smaller sizes stay until the app starts
+  anew.
+- Windows keeps the scale for the display, not for the iPad: every iPad looks like the
+  same monitor to it. So the app sets it each time it sets the mode, and puts back
+  what it found before it turns the display off, for an iPad that needs no scale, and
+  when it quits. If the app is ended by force, Windows keeps the last one until then.
+- The scale of the PC's own monitors is never set: `set_step` checks that the display
+  is the virtual one, and that no other shows the same picture ("Duplicate these
+  displays"), which would get the scale too.
+- What someone sets in Windows' display settings stays. The app sees it within two
+  seconds, keeps it for that iPad, and highlights the text size it is nearest to, More
+  room for anything below Normal. A click on that one sets exactly it. A size picked under Advanced or tried by "Fix it" means those pixels, and
+  Windows' scale is left alone.
+- After an update an iPad keeps what was chosen: Normal and Bigger get sharp, and one
+  at its own size keeps its size and its scale. `vdd-resolutions.json` still holds the
+  size an earlier version sets for the same choice. Bigger on the Duo's outer screen was
+  twice its own pixels, more than the 150 % it has now: who chose it before keeps 200 %.
+- More pixels take more work. With only the processor to encode, the smaller sizes
+  stay. A graphics card that sends less than 90 % of the pictures for three seconds of
+  movement, three times within ten minutes and at least a minute apart, gets them back
+  too: a game, a battery or a PC that just woke up holds a fast one back for a while. The
+  first five seconds after a change of the resolution, the encoder or the capture don't
+  count, nor does a time when the encoder waits for the connection. The iPad's own pixels
+  are tried again at the next connection, where one slow stretch is enough, or when
+  someone picks a text size.
+- Someone who chose Smoother wants it smooth. Encoders that open again for another frame
+  rate (AMD, Intel, libx265) rest at Automatic's when fewer than three quarters of the
+  pictures come. At the iPad's own pixels the PC can be the reason: if the screen showed
+  more than were encoded, it gets the smaller size first, at once. A film changes nothing.
+- Windows doesn't say who set a scale. The app notes the one it had and its own in
+  `vdd-scale.json` before it sets it, and puts the first back only while the display
+  still has exactly its own. After an app that was ended by force, the next run does that
+  once it has the display on. A scale someone sets while the app doesn't run stays.
+
 ## Deferred
 
 - Physical iPad and full reference-PC campaign results: tracked in the hardware runbook.

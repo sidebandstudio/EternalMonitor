@@ -17,7 +17,7 @@ use crate::stats::PIPELINE_STATS;
 use crate::supervisor::{StreamStatus, CURRENT_GENERATION};
 use crate::transport::link::LinkId;
 use crate::vdd_device::DeviceState;
-use crate::vdd_settings::VddMode;
+use crate::vdd_settings::{Size, VddMode};
 
 pub struct ThisPc {
     control: GuiControl,
@@ -27,12 +27,15 @@ pub struct ThisPc {
     /// The firewall's read count once it was read for the last
     /// [`Act::ReadFirewall`].
     firewall_read: u64,
-    /// The iPad whose size a repair changed, and the sizes it can have: it
-    /// goes back also once that iPad has left.
-    sized: Option<(u64, Vec<VddMode>)>,
+    /// The iPad whose size a repair changed, the sizes it can have, and what
+    /// it had before: it goes back also once that iPad has left.
+    sized: Option<(u64, Vec<VddMode>, Before)>,
     /// What the window says about a program on the stream's port.
     port: fn() -> Option<(Text, Text)>,
 }
+
+/// The size an iPad had, and how that was saved.
+type Before = (Option<(u32, u32)>, Option<Size>);
 
 impl ThisPc {
     pub fn new(
@@ -62,7 +65,7 @@ impl ThisPc {
         let menu = crate::capture::vdd_resolution_menu(shared);
         let size = match &self.sized {
             // Also once another iPad is connected, or none.
-            Some((device, modes)) => size_for(shared, *device, modes),
+            Some((device, modes, _)) => size_for(shared, *device, modes),
             None => menu.as_ref().map(|menu| menu.saved),
         };
         let smaller = menu
@@ -103,9 +106,8 @@ fn does(report: &Report) -> Firewall {
 
 /// The second screen's size for the iPad `device`: chosen, or its own.
 fn size_for(shared: &SharedControl, device: u64, modes: &[VddMode]) -> Option<(u32, u32)> {
-    let sizes = shared.vdd_resolutions.lock();
-    let own = || modes.first().map(|mode| (mode.width, mode.height));
-    sizes.size_for(device, modes).or_else(own)
+    let wanted = crate::capture::wanted_among(shared, device, modes)?;
+    Some((wanted.mode.width, wanted.mode.height))
 }
 
 /// How far the connected iPad got with the picture; None while there is none
@@ -300,11 +302,25 @@ impl Pc for ThisPc {
             Setting::Hevc(on) => shared.hevc_enabled.store(*on, Ordering::SeqCst),
             Setting::Size(size) => {
                 if self.sized.is_none() {
-                    self.sized = crate::capture::connected_vdd_modes(shared);
+                    self.sized =
+                        crate::capture::connected_vdd_modes(shared).map(|(device, modes)| {
+                            let size = size_for(shared, device, &modes);
+                            let saved = shared.vdd_resolutions.lock().saved(device);
+                            (device, modes, (size, saved))
+                        });
                 }
-                let (device, modes) = self.sized.as_ref().ok_or(Refused::Failed)?;
+                let (device, modes, before) = self.sized.as_ref().ok_or(Refused::Failed)?;
                 // Saved only once it helped.
-                shared.vdd_resolutions.lock().choose(*device, modes, *size);
+                let sharp = shared.sharp_text.is_on();
+                let mut sizes = shared.vdd_resolutions.lock();
+                if before.0 == Some(*size) {
+                    sizes.put_back(*device, before.1);
+                } else if sharp {
+                    sizes.choose_exact(*device, modes, *size);
+                } else {
+                    sizes.choose(*device, modes, *size);
+                }
+                drop(sizes);
                 if size_for(shared, *device, modes) != Some(*size) {
                     return Err(Refused::Failed);
                 }
@@ -388,6 +404,27 @@ mod tests {
         connect_ipad(&shared, 7, (2420, 1668));
         assert_eq!(size(&shared), Some(before));
         assert_eq!(pc.set(&Setting::Size((1, 1))), Err(Refused::Failed));
+    }
+
+    /// A smaller size tried for text at the iPad's own pixels gives way to
+    /// that text size again.
+    #[test]
+    fn a_text_size_comes_back_after_a_smaller_size_didnt_help() {
+        use crate::vdd_settings::TextSize;
+        let (mut pc, shared) = this_pc();
+        crate::sharp_text::turn_on(&shared);
+        connect_ipad(&shared, 7, (2420, 1668));
+        crate::capture::pick_text_size(&shared, TextSize::Normal);
+        let before = pc.second();
+        assert_eq!(before.size, Some((2420, 1668)));
+        let smaller = before.smaller[0];
+        assert!(smaller.0 < 2420);
+        let text = || crate::capture::vdd_resolution_menu(&shared).unwrap();
+        pc.set(&Setting::Size(smaller)).unwrap();
+        assert_eq!(text().saved, smaller);
+        pc.set(&Setting::Size((2420, 1668))).unwrap();
+        assert_eq!(text().saved_text, Some(TextSize::Normal));
+        assert_eq!(text().saved, (2420, 1668));
     }
 
     /// Only turning streaming on starts a stream that is off: it may be the
