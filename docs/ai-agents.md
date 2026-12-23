@@ -79,11 +79,10 @@ listed under **What they changed**, with **Undo**.
 - The agent waits up to 50 seconds for a change. One that hasn't begun by then, or
   whose agent has gone, never begins. Neither does one that waits while the person
   turns the switch off, disconnects the agent or lets it only look.
-
 - Several buttons changed at once are one line in the list, with one **Undo**. Those
   that somebody has changed since stay as they are, and the others go back.
-- While the device is away, only the picture can be changed, which is the
-  computer's own setting. A picture made of a person's own numbers stays.
+- While the device is away, the buttons can be changed, and of its own settings only
+  the picture, which is kept on the computer. A picture made of a person's own numbers stays.
 
 All agents together can change six settings in a minute, then they are told how long
 to wait: an agent in a loop would make the screens go dark again and again. Buttons
