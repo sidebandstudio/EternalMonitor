@@ -251,6 +251,21 @@ final class FakeUDPHost: @unchecked Sendable {
         return []
     }
 
+    /// Asks to change this device's settings, as message `seq`.
+    func sendDeviceAsk(_ wishes: [DeviceWish], seq: UInt32) {
+        send(Wire.encodeControl(sessionId: 41, msgSeq: seq, message: .deviceAsk(DeviceAsk(wishes: wishes))))
+    }
+
+    /// The first word about the device's settings that `is` true of, or none.
+    func deviceState(within seconds: Double = 5, where is: (DeviceState) -> Bool = { _ in true }) -> DeviceState? {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            guard let (data, _, _) = receive() else { continue }
+            if case .deviceState(let state)? = Wire.parseControl(data)?.message, `is`(state) { return state }
+        }
+        return nil
+    }
+
     /// The 64x64 H.264 keyframe fixture.
     static func keyframe() throws -> Data {
         guard let url = Bundle(for: FakeUDPHost.self).url(forResource: "single_idr_64x64", withExtension: "h264",

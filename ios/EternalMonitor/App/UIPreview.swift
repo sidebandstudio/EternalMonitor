@@ -12,7 +12,8 @@ import SwiftUI
 /// |locked|no-display|needs-windows-11|cable-notice|settings|settings-back`.
 /// `second|mirror|draw` show a PC in that mode which answers the panel;
 /// `display` is one that is too old for it. `EM_UI_PANEL=tiles|position|area`
-/// opens the panel at once.
+/// opens the panel at once. `EM_UI_PC_SETTINGS=1` is a PC that has this
+/// device's settings, `EM_UI_PC_TOUCH=1` one that turns touch on.
 /// Use `EM_UI_PREVIEW=tablet` for an input-only session or `tablet-missing`
 /// while the mapped monitor is disconnected.
 /// Launch with `-feedbackLongSessions 3` to show the one-time feedback card.

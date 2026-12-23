@@ -7,9 +7,12 @@ final class SettingsTests: UITestCase {
         continueAfterFailure = false
     }
 
-    private func launch(_ mode: String, _ more: [String] = []) -> XCUIApplication {
+    /// `moved`: the PC has the settings that can be changed there.
+    private func launch(_ mode: String, _ more: [String] = [], moved: Bool = false, _ environment: [String: String] = [:]) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO"] + more
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO"]
+            + (moved ? [] : ["-settingsOnPC", "NO"]) + more
+        app.launchEnvironment = environment
         app.launchEnvironment["EM_UI_PREVIEW"] = mode
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
         launchCleanly(app)
@@ -73,6 +76,54 @@ final class SettingsTests: UITestCase {
         app.buttons["settings.button"].tap()
         XCTAssertTrue(advanced.waitForExistence(timeout: 5))
         XCTAssertEqual(advanced.value as? String, "Closed")
+    }
+
+    /// What the PC can change isn't here too. The rest isn't folded away.
+    func testWhatMovedToThePCIsNotHere() {
+        for touch in ["YES", "NO"] {
+            let app = launch("settings", ["-controlPC", touch], moved: true)
+            let moved = app.descendants(matching: .any)["settings.moved"].firstMatch
+            XCTAssertTrue(moved.waitForExistence(timeout: 15))
+            capture("settings-moved-touch-\(touch)", app)
+            for id in ["settings.advanced", "settings.targetFPS", "settings.commandMapping", "settings.pencil"] {
+                XCTAssertFalse(app.buttons[id].exists, id)
+            }
+            for id in ["settings.keepScreenAwake", "settings.showHUD"] { XCTAssertFalse(app.switches[id].exists, id) }
+            // The graphics tablet needs it before there is a PC to ask.
+            XCTAssertEqual(app.switches["settings.controlPC"].exists, touch == "NO")
+            for id in ["settings.connectByItself", "settings.allowUSB", "settings.resume"] {
+                XCTAssertTrue(app.switches[id].exists, id)
+            }
+            for id in ["settings.language", "settings.help", "settings.typeAddress", "settings.forgetPairings",
+                       "settings.runSetup", "settings.diagnostics", "settings.about"] {
+                XCTAssertTrue(app.swipeUp(toReveal: app.buttons[id]), id)
+            }
+            capture("settings-moved-touch-\(touch)-end", app)
+        }
+    }
+
+    /// The PC turns touch on: this says so, and takes it back with one tap.
+    func testTouchTurnedOnFromThePC() {
+        let app = launch("mirror", moved: true, ["EM_UI_PC_TOUCH": "1"])
+        let note = app.staticTexts["display.touchNote"], off = app.buttons["display.touchNote.off"]
+        XCTAssertTrue(off.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertEqual(note.label, "Touch now controls STUDIO-PC")
+        capture("touch-from-pc", app)
+        off.tap()
+        XCTAssertTrue(off.waitForNonExistence(timeout: 5))
+        app.openControls()
+        let touch = app.switches["display.touch"]
+        XCTAssertTrue(app.swipeUp(toReveal: touch))
+        XCTAssertEqual(touch.value as? String, "0")
+        capture("touch-in-panel", app)
+        touch.tap()
+        let on = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "1"), object: touch)
+        XCTAssertEqual(XCTWaiter().wait(for: [on], timeout: 5), .completed)
+        let moved = app.descendants(matching: .any)["settings.moved"].firstMatch
+        app.tapControl("display.settings", until: moved)
+        XCTAssertTrue(moved.label.contains("STUDIO-PC"), moved.label)
+        XCTAssertFalse(app.switches["settings.controlPC"].exists)
+        capture("settings-moved-picture", app)
     }
 
     /// Off means nothing connects by itself, after switching apps included.
@@ -242,7 +293,7 @@ final class SettingsTests: UITestCase {
     func testDrawingModeTurnsTheCableOn() {
         // Saved, not an argument, which would win over the switch.
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES"]
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-settingsOnPC", "NO"]
         app.launchEnvironment["EM_UI_PREVIEW"] = "settings"
         app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
         launchCleanly(app)

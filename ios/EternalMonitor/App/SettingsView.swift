@@ -25,6 +25,8 @@ struct SettingsView: View {
     @State private var asksToForget = false
     @State private var forgot = false
     @State private var couldNotForget = false
+    /// Kept while Settings are open, so the switch stays under the finger.
+    @State private var offersTouch = false
     /// Close Settings and open the first screen, or the one for an address.
     /// Only the screens before the picture offer them.
     var runSetup: (() -> Void)? = nil
@@ -34,16 +36,23 @@ struct SettingsView: View {
         NavigationStack {
             SettingsPage(title: L("Settings"), first: true, done: { dismiss() }) {
                 VStack(spacing: 14) {
-                    everyday
-                    SettingsCard {
-                        NavigationLink { PencilSettings(done: { dismiss() }) } label: {
-                            SettingsAction(title: "Apple Pencil", detail: L("Draw with pressure and tilt"))
+                    if connectionManager.pcHasSettings {
+                        SettingsMoved(pc: connectionManager.hostInfo?.hostName)
+                        connecting
+                        help
+                        SettingsCard { rest }
+                    } else {
+                        everyday
+                        SettingsCard {
+                            NavigationLink { PencilSettings(done: { dismiss() }) } label: {
+                                SettingsAction(title: "Apple Pencil", detail: L("Draw with pressure and tilt"))
+                            }
+                            .buttonStyle(RowButtonStyle())
+                            .accessibilityIdentifier("settings.pencil")
                         }
-                        .buttonStyle(RowButtonStyle())
-                        .accessibilityIdentifier("settings.pencil")
+                        help
+                        advanced
                     }
-                    help
-                    advanced
                     SettingsCard {
                         NavigationLink { AboutPage(done: { dismiss() }) } label: {
                             SettingsAction(title: L("About EternalMonitor"),
@@ -63,31 +72,69 @@ struct SettingsView: View {
         }
         .presentationBackground(Color(hex: 0x0F0F11))
         .presentationCornerRadius(28)
+        .onAppear { offersTouch = connectionManager.hostInfo == nil && !settings.controlPC }
+    }
+
+    /// What stays on this device when a PC has the other settings.
+    private var connecting: some View {
+        SettingsCard {
+            connectsByItself
+            SettingsLine()
+            byCable
+            SettingsLine()
+            resumes
+            SettingsLine()
+            // The graphics tablet doesn't start without it, so it can be
+            // turned on before the PC is there.
+            if offersTouch {
+                touch
+                SettingsLine()
+            }
+            languages
+        }
     }
 
     private var everyday: some View {
         SettingsCard {
-            // Advanced has the part about switching apps on its own.
-            SettingsSwitch(title: L("Connect by itself"), detail: L("To the PC you used last"),
-                           isOn: $settings.connectsByItself,
-                           id: "settings.connectByItself")
+            connectsByItself
             SettingsLine()
             // The controls over the picture have it too.
             SettingsSwitch(title: L("Keep the screen on"), detail: L("While you use your PC"),
                            isOn: $settings.keepScreenAwake, id: "settings.keepScreenAwake")
             SettingsLine()
-            SettingsSwitch(title: L("Touch controls the PC"),
-                           detail: touchDetail,
-                           isOn: $settings.controlPC, id: "settings.controlPC")
+            touch
             SettingsLine()
-            SettingsMenu(title: L("Language"), selection: $language.choice,
-                         value: language.choice?.nativeName ?? L("System language"), id: "settings.language") {
-                Text(L("System language")).tag(AppLanguage?.none)
-                ForEach(AppLanguage.allCases) { language in
-                    Text(verbatim: language.nativeName).tag(AppLanguage?.some(language))
-                }
+            languages
+        }
+    }
+
+    // Advanced has the part about switching apps on its own.
+    private var connectsByItself: some View {
+        SettingsSwitch(title: L("Connect by itself"), detail: L("To the PC you used last"),
+                       isOn: $settings.connectsByItself, id: "settings.connectByItself")
+    }
+
+    private var touch: some View {
+        SettingsSwitch(title: L("Touch controls the PC"), detail: touchDetail, isOn: $settings.controlPC, id: "settings.controlPC")
+    }
+
+    private var languages: some View {
+        SettingsMenu(title: L("Language"), selection: $language.choice,
+                     value: language.choice?.nativeName ?? L("System language"), id: "settings.language") {
+            Text(L("System language")).tag(AppLanguage?.none)
+            ForEach(AppLanguage.allCases) { language in
+                Text(verbatim: language.nativeName).tag(AppLanguage?.some(language))
             }
         }
+    }
+
+    private var byCable: some View {
+        SettingsSwitch(title: L("Connect by cable"), detail: L("When you plug this iPad into the PC"),
+                       isOn: $settings.allowUSB, id: "settings.allowUSB")
+    }
+
+    private var resumes: some View {
+        SettingsSwitch(title: L("Resume after switching apps"), isOn: $settings.autoResumeOnForeground, id: "settings.resume")
     }
 
     private var help: some View {
@@ -154,18 +201,24 @@ struct SettingsView: View {
                 Text(verbatim: "Ctrl").tag(true)
                 Text(verbatim: "Win").tag(false)
             }
+            SettingsLine()
+            byCable
+            SettingsLine()
+            resumes
+            SettingsLine()
+            rest
+        }
+    }
+
+    /// Rarely used, and only on this device.
+    private var rest: some View {
+        VStack(spacing: 0) {
             if let typeAddress {
-                SettingsLine()
                 Button(action: typeAddress) { SettingsAction(title: L("Type an address")) }
                     .buttonStyle(RowButtonStyle())
                     .accessibilityIdentifier("settings.typeAddress")
+                SettingsLine()
             }
-            SettingsLine()
-            SettingsSwitch(title: L("Connect by cable"), detail: L("When you plug this iPad into the PC"),
-                           isOn: $settings.allowUSB, id: "settings.allowUSB")
-            SettingsLine()
-            SettingsSwitch(title: L("Resume after switching apps"), isOn: $settings.autoResumeOnForeground, id: "settings.resume")
-            SettingsLine()
             SettingsRow(title: L("Forget paired PCs"), detail: forgetDetail, controlSpeaks: true) {
                 Button(forgot ? L("Forgotten") : L("Forget")) { asksToForget = true }
                 .buttonStyle(SettingsButtonStyle())
@@ -223,6 +276,33 @@ struct SettingsView: View {
     /// The same for the frame rate.
     private var frameRateWaits: Bool {
         connectionManager.state == .connected && connectionManager.sessionFrameRate != settings.targetFPS
+    }
+}
+
+/// Where the settings went that used to be here.
+private struct SettingsMoved: View {
+    let pc: String?
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        HStack(alignment: .center, spacing: 14) {
+            Image(systemName: "desktopcomputer")
+                .font(.system(size: 20))
+                .foregroundStyle(Theme.accent)
+                .accessibilityHidden(true)
+            Text(pc.map { L("Touch, picture and drawing are now on \($0): open EternalMonitor there and click iPad settings.") }
+                 ?? L("Touch, picture and drawing are on your PC while you're connected."))
+                .font(.app(16, relativeTo: .callout))
+                .foregroundStyle(Theme.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
+        .background(shape.fill(Theme.accent.opacity(0.07)))
+        .overlay(shape.strokeBorder(Theme.accent.opacity(0.4), lineWidth: 1))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("settings.moved")
     }
 }
 

@@ -9,7 +9,7 @@ struct ControlPanel: View, Equatable {
     /// Everything that can be pressed, also what the keyboard moves between.
     enum Action: Hashable {
         case mode(ScreenControls.Mode), side(ScreenControls.Side), text(ScreenControls.TextSize)
-        case turn, position, sound, keyboard, fit, stayAwake
+        case turn, position, sound, keyboard, fit, stayAwake, touch
         case tool, area, dim, moveOnly, matchDisplay, resetArea
         case slider(Slider)
         case settings, disconnect, done
@@ -37,6 +37,8 @@ struct ControlPanel: View, Equatable {
         /// screen is left over.
         var hasBars = false
         var staysAwake = true
+        /// Touch controls the PC. None where it can't be switched now.
+        var touch: Bool?
         var failure: ScreenControls.Failure?
         // Graphics tablet.
         var tool = TabletTool.pencil
@@ -108,7 +110,7 @@ struct ControlPanel: View, Equatable {
                             .panelItem(.mode(mode), frames)
                     }
                 }
-                if !screen.offers(.tablet) {
+                if !screen.offers(.tablet), facts.touch == nil {
                     note(L("Graphics tablet needs input. In Settings on this iPad, turn on \"Touch controls the PC\", then reconnect."), "info.circle")
                 }
             }
@@ -120,6 +122,7 @@ struct ControlPanel: View, Equatable {
                 }
             }
             if screen.mode == .secondScreen, comes || screen.can(.text) { textRow }
+            if let touch = facts.touch { touchRow(touch) }
             if facts.pcDecides {
                 note(L("To change the mode or the text size, use EternalMonitor on your PC."), "info.circle")
             }
@@ -251,6 +254,34 @@ struct ControlPanel: View, Equatable {
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.surfaceRaised))
+    }
+
+    private func touchRow(_ on: Bool) -> some View {
+        Button { act(.touch) } label: {
+            HStack(spacing: 16) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L("Touch controls your PC")).font(.app(15, .medium, relativeTo: .subheadline)).foregroundStyle(Theme.text)
+                    Text(on ? L("Tap to click, drag to move") : L("Off. You can only look"))
+                        .font(.app(13.5, relativeTo: .footnote)).foregroundStyle(Theme.textMuted)
+                }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                // The whole row switches it.
+                Toggle("", isOn: .constant(on)).labelsHidden().allowsHitTesting(false)
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 12)
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, minHeight: 62)
+        }
+        .buttonStyle(PanelButtonStyle(fill: Theme.surfaceRaised, focused: focus == .touch))
+        .accessibilityRepresentation {
+            Toggle(isOn: .init { on } set: { _ in act(.touch) }) { Text(L("Touch controls your PC")) }
+                .accessibilityHint(on ? L("Tap to click, drag to move") : L("Off. You can only look"))
+                .accessibilityIdentifier("display.touch")
+        }
+        .panelItem(.touch, frames)
     }
 
     private func note(_ text: String, _ symbol: String, _ color: Color = Theme.textMuted) -> some View {
