@@ -24,6 +24,7 @@ final class PrivateConnectionTests: XCTestCase {
     private func open(to hostId: Id16?, scan: Invitation? = nil, isUSB: Bool = false, pc: KnownPCs.PC = .init(), known: KnownPCs = .init(),
                       decision: PrivateConnection.Decision = .none) {
         connection?.stop()
+        queue.sync { (toPC, toApp) = ([], []) }
         connection = PrivateConnection(hostId: hostId, scan: scan, isUSB: isUSB, pc: pc, known: known, decision: decision, keys: keys, queue: queue,
                                        send: { [unowned self] in toPC.append([UInt8]($0)) },
                                        deliver: { [unowned self] in toApp.append($0) })
@@ -1143,7 +1144,9 @@ final class PrivateConnectionTests: XCTestCase {
                 let next = try hello2()
                 XCTAssertEqual(next.clientNonce, 7)
                 XCTAssertEqual(next.authToken, token)
+                // It is asked once more, and then as before.
                 queue.sync { connection.receive(turnedDown(accepted: 3, nonce: 7)) }
+                XCTAssertEqual(try hello2().authToken, token)
                 queue.sync { connection.receive(turnedDown(accepted: 3, nonce: 7)) }
                 XCTAssertEqual(try heard(), [])
                 XCTAssertFalse(connection.isPrivate)
