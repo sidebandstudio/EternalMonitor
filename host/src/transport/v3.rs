@@ -588,10 +588,11 @@ impl V3Host {
         let kind = classify(datagram);
         if kind == V3Kind::Other {
             if let Ok((_, ControlMessage::Identify(asked))) = parse_control(datagram) {
-                // Which PC this is, for an iPad that holds one of its keys.
-                if let Some(key) = asked.dev_id.and_then(|dev_id| self.creds.key(&dev_id)) {
-                    return Some(session.answer_identify(source, asked, Some(&key), config, now));
-                }
+                // Which PC this is, for an iPad that holds one of its keys. An
+                // iPad whose key isn't here hears so from the proof, and asks
+                // to pair again.
+                let key = asked.dev_id.and_then(|dev_id| self.creds.key(&dev_id));
+                return Some(session.answer_identify(source, asked, key.as_deref(), config, now));
             }
             if let Ok(ask) = Ask::parse(datagram) {
                 let answer = self.answer_code(session, source, ask, config, now);

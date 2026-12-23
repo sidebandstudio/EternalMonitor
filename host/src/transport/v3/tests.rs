@@ -2078,7 +2078,17 @@ fn an_ipad_asks_whether_this_is_the_host_of_its_key() {
         identity.proof,
         eternal_wire::v3::pairing::identity_mac(&key(1), &signed)
     );
-    assert!(ask(&mut rig, id(2)).is_none(), "the token's to answer");
+
+    // One whose key is gone gets an answer too, which doesn't fit its key.
+    for connections in [Connections::Both, Connections::V3] {
+        rig.session.set_connections(connections);
+        let identity = ask(&mut rig, id(2)).expect("the host answers");
+        let signed = identity_message(&identity.nonce, identity.port, &identity.addresses);
+        assert_ne!(
+            identity.proof,
+            eternal_wire::v3::pairing::identity_mac(&key(2), &signed)
+        );
+    }
 }
 
 #[test]
