@@ -17,8 +17,8 @@ changed; the page says so. **Disconnect** takes the entry out, and the key in it
 stops working at once. The app's own record (`agents.json` in its data folder)
 holds a fingerprint of the key, never the key.
 
-**Disconnect your agents before you uninstall EternalMonitor.** The uninstaller
-leaves their settings alone, so an agent that is still connected would look for a
+Uninstalling on Windows takes the entry out too. **On a Mac, disconnect your agents
+before you delete EternalMonitor**: an agent that is still connected would look for a
 program that is gone. If that happened, take the entry `eternalmonitor` out of its
 settings, or run `claude mcp remove eternalmonitor --scope user` for Claude Code.
 
