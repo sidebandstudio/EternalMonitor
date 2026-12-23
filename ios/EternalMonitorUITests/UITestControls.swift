@@ -25,7 +25,11 @@ extension XCUIApplication {
 
     /// Taps beside the panel, which closes it.
     func closeControls(file: StaticString = #filePath, line: UInt = #line) {
-        if controlPanel.exists { coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap() }
+        if controlPanel.exists {
+            // On an iPhone it can reach down to there, but not to the sides.
+            let below = controlPanel.frame.maxY < frame.height * 0.96
+            coordinate(withNormalizedOffset: below ? CGVector(dx: 0.5, dy: 0.97) : CGVector(dx: 0.01, dy: 0.5)).tap()
+        }
         XCTAssertTrue(controlPanel.waitForNonExistence(timeout: 5), "A tap beside it did not close the panel", file: file, line: line)
     }
 
@@ -38,7 +42,11 @@ extension XCUIApplication {
     /// `tapControl` without the failure: whether `result` appeared.
     func triedControl(_ identifier: String, until result: XCUIElement) -> Bool {
         for _ in 0..<3 where !result.exists {
-            guard triedOpeningControls(), touch(buttons[identifier]) else { continue }
+            guard triedOpeningControls() else { continue }
+            let button = buttons[identifier]
+            // A small iPhone shows it only after some scrolling.
+            if let row = try? button.snapshot().frame, row.midY + 32 > controlPanel.frame.maxY { _ = swipeUp(toReveal: button) }
+            guard touch(button) else { continue }
             if Self.appears(result, within: 5) { return true }
         }
         return result.exists

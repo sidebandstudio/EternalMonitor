@@ -116,6 +116,7 @@ struct ControlPanel: View, Equatable {
                 // The longest words, as "Einstellungen", in one piece.
                 .dynamicTypeSize(...(slim ? .accessibility4 : .accessibility5))
                 .background(GeometryReader { Color.clear.preference(key: MoreBelow.self, value: $0.frame(in: .named(MoreBelow.panel)).maxY) })
+                .overlay { MoreBelow.Cover() }
             }
             .scrollBounceBehavior(.basedOnSize)
             .accessibilityIdentifier("display.panel")
@@ -795,19 +796,38 @@ private struct FitOrScroll: Layout {
 private struct MoreBelow: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static let panel = "panel"
+    /// How much has to follow, and how much of the edge is dark then.
+    static let least: CGFloat = 24, dark: CGFloat = 32
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+
+    /// Nobody sees a button in the dark, so a tap there does nothing. It's in
+    /// what scrolls, so a finger can still scroll from there.
+    struct Cover: View {
+        var body: some View {
+            GeometryReader { content in
+                if let seen = content.bounds(of: .scrollView), content.size.height > seen.maxY + least {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {}
+                        .frame(height: dark)
+                        .offset(y: seen.maxY - dark)
+                }
+            }
+            .accessibilityHidden(true)
+        }
+    }
 
     struct Hint: View {
         let end: CGFloat
 
         var body: some View {
             GeometryReader { room in
-                let more = end > room.size.height + 24
+                let more = end > room.size.height + MoreBelow.least
                 Image(systemName: "chevron.compact.down")
                     .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(Theme.textMuted)
                     .padding(.bottom, 6)
-                    .frame(maxWidth: .infinity, maxHeight: 64, alignment: .bottom)
+                    .frame(maxWidth: .infinity, maxHeight: 2 * MoreBelow.dark, alignment: .bottom)
                     .background(LinearGradient(colors: [Color(hex: 0x111113).opacity(0), Color(hex: 0x111113)], startPoint: .top, endPoint: .center))
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .opacity(more ? 1 : 0)

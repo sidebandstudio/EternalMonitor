@@ -115,6 +115,27 @@ final class ControlPanelTests: UITestCase {
         capture("mac-settings-moved", app: app)
     }
 
+    /// Where the panel fades out, a button is dark and can't be pressed.
+    func testNothingIsPressedInTheDarkEdge() throws {
+        let app = launch("mirror")
+        app.openControls()
+        let panel = app.controlPanel, disconnect = app.buttons["display.disconnect"]
+        let edge = panel.frame.maxY
+        try XCTSkipIf(disconnect.frame.maxY <= edge, "The whole panel is in sight")
+        let start = panel.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 6, dy: panel.frame.height * 0.7))
+        let up = disconnect.frame.minY + 24 - edge
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -up)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        let row = disconnect.frame
+        capture("panel-dark-edge", app: app)
+        XCTAssertTrue(row.minY < edge - 8 && row.maxY > edge, "\(row) isn't at the edge \(edge)")
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: row.midX, dy: (row.minY + edge) / 2)).tap()
+        XCTAssertFalse(panel.waitForNonExistence(timeout: 3), "It was pressed all the same")
+        // The same button in the light.
+        XCTAssertTrue(app.swipeUp(toReveal: disconnect))
+        app.touch(disconnect)
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+    }
+
     /// A Mac that can't be controlled: no keyboard, and the rest stays.
     func testAMacThatCannotBeControlled() {
         let app = launch("mac-no-control", ["EM_UI_PC_REFUSES": "1"])
