@@ -303,6 +303,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     help_brings_the_tour_after_the_ipads(&pc);
     the_ipads_tour_ends_with_its_connection(&pc);
     the_window_stays_when_its_place_is_gone(&pc);
+    an_answered_card_leaves_nothing_under_the_pointer(&pc);
     std::fs::remove_dir_all(&pc.dir).unwrap();
     results.unwrap();
 }
@@ -369,6 +370,8 @@ fn a_new_ipad_goes_from_the_code_to_the_second_screen(pc: &Pc, results: &mut Sna
             name: IPAD.into()
         })
     );
+    // The row below glides up first.
+    seconds(&mut home, 2);
     snapshot(&mut home, "home-second");
 
     press(&mut home, "Disconnect");
@@ -1642,6 +1645,61 @@ fn the_window_stays_when_its_place_is_gone(pc: &Pc) {
     assert!(shows(&home, TOUR_THERE));
     assert_eq!(sent_by_next(&mut home), None);
     assert!(shows(&home, TOUR_HELP), "and the tour goes on there");
+    pc.afresh();
+}
+
+/// "Disconnect" is below the cards. It doesn't move up under a pointer that
+/// has just clicked one away.
+fn an_answered_card_leaves_nothing_under_the_pointer(pc: &Pc) {
+    let disconnect = |home: &Harness<'_, AnalyzerApp>| {
+        home.get_by_role_and_label(Role::Button, "Disconnect")
+            .rect()
+    };
+    for size in [OPENS, SMALLEST] {
+        for (answer, moves) in [
+            ("Show me", true),
+            ("Show me", false),
+            ("No thanks", true),
+            ("Not now", true),
+            ("Not now", false),
+        ] {
+            let what = format!("{answer} at {size:?}, the pointer moves: {moves}");
+            let shared = new_install(pc);
+            if answer == "Not now" {
+                pc.save(SettingsFile {
+                    tour_due: false,
+                    ..pc.saved()
+                });
+            }
+            let (mut home, _commands) = window(&shared, size, 1.0);
+            Tapper::new(&shared, IPAD_ID).tap(SCREEN_TOUR, TOUR_DONE);
+            seconds(&mut home, 4);
+            let before = disconnect(&home);
+            let at = home.get_by_role_and_label(Role::Button, answer).rect();
+            home.get_by_role_and_label(Role::Button, answer).click();
+            home.run_steps(3);
+            assert!(home.query_by_label(answer).is_none(), "{what}");
+            assert_eq!(disconnect(&home), before, "{what}: it stays");
+            if moves {
+                home.hover_at(at.center() - vec2(30.0, 0.0));
+                home.run_steps(3);
+            } else {
+                seconds(&mut home, 2);
+            }
+            assert!(disconnect(&home).top() < before.top() - 40.0, "{what}");
+        }
+    }
+    // Nothing is under the pointer where a key did it.
+    let shared = new_install(pc);
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    Tapper::new(&shared, IPAD_ID).tap(SCREEN_TOUR, TOUR_DONE);
+    seconds(&mut home, 4);
+    let before = disconnect(&home);
+    home.get_by_role_and_label(Role::Button, "Show me").focus();
+    home.run_steps(1);
+    home.key_press(Key::Enter);
+    home.run_steps(2);
+    assert!(disconnect(&home).top() < before.top() - 40.0);
     pc.afresh();
 }
 
