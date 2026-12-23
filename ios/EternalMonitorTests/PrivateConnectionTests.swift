@@ -699,6 +699,8 @@ final class PrivateConnectionTests: XCTestCase {
         channel.onDeck = { heard.append($0) }
         channel.startHandshake(listenPort: 50_000, identity: ControlChannel.ClientIdentity(
             deviceName: "Test iPad", screenPxW: 640, screenPxH: 360, screenPtW: 640, screenPtH: 360, refreshHz: 60))
+        let end = Date() + 20
+        while queue.sync(execute: { out.isEmpty }), Date() < end { Thread.sleep(forTimeInterval: 0.01) }
         guard case .hello2(let hello)? = queue.sync(execute: { out.first }) else { return XCTFail("no hello") }
         queue.sync {
             channel.handleControl(App.encodeControl(sessionId: 0, msgSeq: 1, message: .helloAck(HelloAck(
@@ -721,7 +723,10 @@ final class PrivateConnectionTests: XCTestCase {
         }
         channel.sendDeck(Data("old".utf8))
         XCTAssertEqual(pcSays("one").map(\.data), [Data("old".utf8)])
-        queue.sync { channel.startTalkOver() }
+        queue.sync {
+            channel.startTalkOver()
+            out = []
+        }
         channel.sendDeck(Data("new".utf8))
         let said = pcSays("two")
         XCTAssertEqual(said.map(\.data), [Data("new".utf8)])

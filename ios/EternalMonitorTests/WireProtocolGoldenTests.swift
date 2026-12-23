@@ -827,7 +827,7 @@ final class WireProtocolGoldenTests: XCTestCase {
     )
 }
 
-private extension Data {
+extension Data {
     init(hex: String) {
         self.init(capacity: hex.count / 2)
         var iterator = hex.unicodeScalars.makeIterator()

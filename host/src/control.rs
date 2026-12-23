@@ -73,6 +73,9 @@ pub struct SharedControl {
     /// Why the second screen did not appear, when Windows said, so the GUI
     /// can say what to do. Cleared at each attempt.
     pub vdd_problem: Arc<Mutex<Option<crate::vdd_device::VddProblem>>>,
+    /// An iPad's camera for the programs on this PC. Nothing starts it yet:
+    /// its pictures may only travel over a private connection.
+    pub camera: Arc<std::sync::OnceLock<crate::camera::Camera>>,
     /// Set while Windows blocks screen capture (lock screen, UAC, a display
     /// it will not duplicate); the GUI explains it instead of a frozen picture.
     pub capture_block: Arc<Mutex<Option<crate::capture::recovery::CaptureBlock>>>,
@@ -315,6 +318,7 @@ impl SharedControl {
             tablet_left: Arc::new(Mutex::new(None)),
             vdd_status: Arc::new(Mutex::new(VddStatus::Inactive)),
             vdd_problem: Arc::new(Mutex::new(None)),
+            camera: Arc::default(),
             capture_block: Arc::new(Mutex::new(None)),
             #[cfg(target_os = "macos")]
             mac_second_screen: Arc::new(Mutex::new(Default::default())),

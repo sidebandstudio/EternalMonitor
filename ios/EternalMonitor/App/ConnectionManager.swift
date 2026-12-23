@@ -81,6 +81,9 @@ struct ConnectionDebugState {
 
 @MainActor
 final class ConnectionManager: ObservableObject {
+    /// Off for everybody until a private connection carries it: nothing
+    /// connects it yet.
+    let camera = CameraModel.make()
     @Published var state: ConnectionState = .disconnected
     @Published var fps: Double = 0
     @Published var transportMode: String = "WiFi"

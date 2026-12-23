@@ -87,6 +87,7 @@ struct EternalMonitorApp: App {
             // down) instead of timing out on liveness. Coming back to the
             // foreground resumes the interrupted session (opt-out toggle).
             if phase == .background {
+                connectionManager.camera.leftTheScreen()
                 CrashReporting.shared.marker.clear()
                 connectionManager.handleAppBackgrounded()
             } else if phase == .active {

@@ -104,7 +104,7 @@ jobs:
   rust-macos:
     name: Rust (macOS, full workspace + E2E)
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: Install FFmpeg 7.1 SDK

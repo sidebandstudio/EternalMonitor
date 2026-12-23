@@ -35,6 +35,7 @@
 //! only says which side is older.
 
 mod agent_asks;
+mod camera_card;
 mod connection_check;
 mod desk;
 mod driver_wait;
@@ -474,6 +475,10 @@ pub struct AnalyzerApp {
     tray_icon_used: bool,
     #[cfg(windows)]
     tray: tray::Tray,
+    /// The question about the camera on the iPad was mentioned next to the
+    /// clock.
+    #[cfg(windows)]
+    camera_noted: bool,
     settings_hevc_enabled: bool,
     settings_vdd_match: bool,
     settings_vdd_orientation: crate::vdd_settings::Orientation,
@@ -731,6 +736,8 @@ impl AnalyzerApp {
             tray_icon_used: persisted.tray_icon_used,
             #[cfg(windows)]
             tray,
+            #[cfg(windows)]
+            camera_noted: false,
             settings_hevc_enabled: persisted.hevc_enabled,
             settings_vdd_match: persisted.vdd_match_resolution,
             settings_vdd_orientation: persisted.vdd_orientation,
@@ -1789,6 +1796,7 @@ impl eframe::App for AnalyzerApp {
             self.tray
                 .offer_hide_hint(self.tray_icon_used, client.info.is_some());
             self.tray_controls(&client);
+            self.camera_note();
         }
         self.ipads_tour_ends(&client);
         self.screen_asks(&client);

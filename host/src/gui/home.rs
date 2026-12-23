@@ -337,6 +337,7 @@ impl AnalyzerApp {
         self.notices(ui, snap);
         self.ipad_update_notice(ui, client);
         self.feedback_ask_card(ui, client);
+        self.camera_card(ui);
 
         let now = ui.input(|input| input.time);
         let stage = self.stage(client, now);
