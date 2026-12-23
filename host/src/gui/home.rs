@@ -1096,7 +1096,7 @@ impl AnalyzerApp {
                     if notice.installer {
                         widgets::link(ui, tr("Download installer"), INSTALLER_URL);
                     }
-                    copy_logs = widgets::quiet_link(ui, "Copy logs").clicked();
+                    copy_logs = widgets::quiet_link(ui, tr("Copy logs")).clicked();
                 });
             });
             if let Some(text) = copy_logs.then(crate::logging::session_log_text).flatten() {
