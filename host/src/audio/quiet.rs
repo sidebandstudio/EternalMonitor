@@ -567,7 +567,8 @@ mod tests {
                 assert_eq!(what.contains("is silent: "), before.has_volume, "{what}");
                 assert_eq!(desk.get("airplay").volume == 0.0, before.has_volume);
                 let land = || {
-                    for mute in std::mem::take(&mut desk.0.lock().late) {
+                    let late = std::mem::take(&mut desk.0.lock().late);
+                    for mute in late {
                         desk.change("airplay", |output| output.muted = mute);
                     }
                 };
