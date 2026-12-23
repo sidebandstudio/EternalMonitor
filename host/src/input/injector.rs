@@ -24,7 +24,7 @@
 //! queued.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -71,6 +71,8 @@ const START_WAIT: Duration = Duration::from_secs(1);
 /// What the injection thread drives: the input relay, or a test's fake.
 pub(crate) trait Sink {
     fn relay(&mut self, session_id: u32, event: &InputEvent, output: CaptureGeometry, late: bool);
+    /// Whether a tap of the Pencil stays where it began, from here on.
+    fn clean_taps(&mut self, _on: bool) {}
     fn reset(&mut self);
     fn keep_alive(&mut self, output: Option<CaptureGeometry>);
     fn pen_available(&self) -> bool;
@@ -102,6 +104,9 @@ impl Sink for InputRelay {
         } else {
             InputRelay::relay(self, session_id, event, output);
         }
+    }
+    fn clean_taps(&mut self, on: bool) {
+        self.clean_taps = on;
     }
     fn reset(&mut self) {
         InputRelay::reset(self);
@@ -144,6 +149,8 @@ enum Command {
         event: InputEvent,
         output: CaptureGeometry,
         late: bool,
+        /// Whether a tap of the Pencil stays where it began.
+        clean_taps: bool,
         /// The monitors a tablet's `output` was found among.
         monitors: Option<Arc<Monitors>>,
     },
@@ -650,6 +657,7 @@ pub struct Injector {
     shared: Arc<Shared>,
     generation: u64,
     pen_available: bool,
+    clean_taps: AtomicBool,
 }
 
 impl Injector {
@@ -674,12 +682,19 @@ impl Injector {
             shared,
             generation,
             pen_available,
+            clean_taps: AtomicBool::new(false),
         }
     }
 
     /// Whether the relay has a native pen device, for the HELLO answer.
     pub fn pen_available(&self) -> bool {
         self.pen_available
+    }
+
+    /// Whether a tap of the Pencil stays where it began, in what is relayed
+    /// after this. Only where nobody draws: there a dot stays as it is.
+    pub(crate) fn clean_taps(&self, on: bool) {
+        self.clean_taps.store(on, Ordering::Relaxed);
     }
 
     /// Queue one session-validated event. Never waits for Windows.
@@ -689,6 +704,7 @@ impl Injector {
             event,
             output,
             late,
+            clean_taps: self.clean_taps.load(Ordering::Relaxed),
             monitors: None,
         });
     }
@@ -719,6 +735,8 @@ impl Injector {
             event,
             output,
             late,
+            // On a graphics tablet people draw.
+            clean_taps: false,
             monitors: Some(monitors),
         });
     }
@@ -878,6 +896,7 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                     event,
                     output,
                     late,
+                    clean_taps,
                     monitors,
                 } if ours => {
                     if gone(monitors.as_deref()) {
@@ -885,6 +904,7 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                     } else {
                         let stale = waited > shared.limits.stale_after;
                         backlog.stale += u64::from(stale && !late);
+                        sink.clean_taps(clean_taps);
                         sink.relay(session_id, &event, output, late || stale);
                         if let Some(current) = current.as_mut() {
                             current.last_output = Some(output);
@@ -978,7 +998,7 @@ fn note_slow(started: Instant, what: &'static str) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::input::{KIND_KEY, PHASE_BEGAN, PHASE_ENDED};
     use std::sync::mpsc;
@@ -1100,6 +1120,7 @@ mod tests {
                     event: event(kind, phase, id),
                     output: OUTPUT,
                     late: false,
+                    clean_taps: false,
                     monitors: None,
                 },
                 at,
@@ -1185,6 +1206,49 @@ mod tests {
         let calls = harness.calls.lock().clone();
         let expected = [relayed(KIND_MOUSE_ABS, PHASE_BEGAN, 1), Call::Reset];
         assert!(calls.ends_with(&expected), "{calls:?}");
+    }
+
+    /// Which Pencil events may be made a clean tap, as the sink hears it.
+    pub(crate) struct Taps(bool, pub(crate) mpsc::Sender<bool>);
+    impl Taps {
+        pub(crate) fn thread() -> (InputThread, mpsc::Receiver<bool>) {
+            let (heard, clean) = mpsc::channel();
+            (InputThread::with_fake(move || Self(false, heard)), clean)
+        }
+    }
+    impl Sink for Taps {
+        fn relay(&mut self, _: u32, _: &InputEvent, _: CaptureGeometry, _: bool) {
+            let _ = self.1.send(self.0);
+        }
+        fn clean_taps(&mut self, on: bool) {
+            self.0 = on;
+        }
+        fn reset(&mut self) {}
+        fn keep_alive(&mut self, _: Option<CaptureGeometry>) {}
+        fn pen_available(&self) -> bool {
+            true
+        }
+        fn spaced_until(&self) -> Option<Instant> {
+            None
+        }
+        fn tick_needed(&self) -> bool {
+            false
+        }
+    }
+
+    /// On a graphics tablet people draw, whatever was said before.
+    #[test]
+    fn a_tablet_never_gets_clean_taps() {
+        let (thread, clean) = Taps::thread();
+        let injector = thread.begin_tablet();
+        let down = || event(KIND_PENCIL, PHASE_BEGAN, 1);
+        injector.relay(1, down(), OUTPUT, false);
+        injector.clean_taps(true);
+        injector.relay(1, down(), OUTPUT, false);
+        let here = Arc::new(crate::input::monitors());
+        injector.relay_over(here, 1, down(), OUTPUT, false);
+        assert!(thread.wait_idle(Duration::from_secs(5)));
+        assert_eq!(clean.try_iter().collect::<Vec<_>>(), [false, true, false]);
     }
 
     /// Windows can refuse a pen's press for now, and it is tried again. Not
