@@ -1372,6 +1372,8 @@ async fn act(
         shared.note_pointer_report(report.pointer_shape_id);
     }
     if let Some(report) = actions.report.take() {
+        let rtt = Duration::from_micros(u64::from(report.rtt_ms_x10) * 100);
+        state.retransmit_ring.round_trip(rtt);
         // A slow log sink must not hold the capture/encode stats lock.
         let retransmits = PIPELINE_STATS.lock().transport_retransmits;
         info!(
