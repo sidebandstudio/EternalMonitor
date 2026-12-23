@@ -1503,20 +1503,6 @@ impl V3Host {
                 _ => None,
             })
     }
-
-    /// Ends every session, for shutdown.
-    pub fn shutdown(&mut self, now: Instant) -> Vec<(PeerId, Vec<u8>)> {
-        let at = self.at(now);
-        self.streaming = None;
-        self.sessions
-            .shutdown(at)
-            .into_iter()
-            .filter_map(|output| match output {
-                HostOutput::Send { to, datagram } => Some((to, datagram)),
-                _ => None,
-            })
-            .collect()
-    }
 }
 
 /// Whether this is a v2 datagram that names a v3 session. The host makes
