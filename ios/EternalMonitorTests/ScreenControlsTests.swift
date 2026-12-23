@@ -82,6 +82,20 @@ final class ScreenControlsTests: XCTestCase {
         XCTAssertNil(controls.side)
     }
 
+    /// How the short tour is getting on reaches the PC, and an older one that
+    /// never answers is no reason to say that something failed.
+    func testTheTourIsOnlyTold() {
+        controls.choose(.tour, ScreenControls.Tour.on.rawValue, at: 0)
+        XCTAssertEqual(controls.ask()?.wishes, [Wish(number: 1, kind: 6, value: 1)])
+        XCTAssertEqual(hear(handled: 1, at: 1), [])
+        XCTAssertNil(controls.ask())
+        XCTAssertFalse(controls.isChanging(.tour))
+
+        controls.choose(.tour, ScreenControls.Tour.done.rawValue, at: 2)
+        XCTAssertEqual(hear(handled: 1, at: 2.1 + ScreenControls.secondsToChange), [])
+        XCTAssertNil(controls.ask())
+    }
+
     func testAWishIsSentUntilThePCHasReadIt() {
         controls.choose(.text, 3, at: 0)
         let first = controls.ask()

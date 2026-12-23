@@ -1216,7 +1216,7 @@ fn list_line(ui: &mut Ui, line: &Line, asks: bool, newest: bool) {
 }
 
 /// A screen reader says `said` when it comes or changes.
-fn read_out(ui: &Ui, said: &Response) {
+pub(super) fn read_out(ui: &Ui, said: &Response) {
     ui.ctx()
         .accesskit_node_builder(said.id, |node| node.set_live(accesskit::Live::Polite));
 }

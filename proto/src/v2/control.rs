@@ -684,6 +684,10 @@ pub const SCREEN_SIDE: u8 = 2;
 pub const SCREEN_TURN: u8 = 3;
 pub const SCREEN_TEXT: u8 = 4;
 pub const SCREEN_FIT: u8 = 5;
+/// Not about the screen: how the device's short tour is getting on. The host
+/// has one of its own, and never at the same time. It never answers this in
+/// [`ScreenState`].
+pub const SCREEN_TOUR: u8 = 6;
 
 /// Values of [`SCREEN_MODE`]. In every kind, 0 is "not known".
 pub const MODE_SECOND_SCREEN: u8 = 1;
@@ -708,6 +712,11 @@ pub const TEXT_BIGGER: u8 = 3;
 /// screen with the picture's edges cut off.
 pub const FIT_WHOLE_PICTURE: u8 = 1;
 pub const FIT_FILL: u8 = 2;
+/// Values of [`SCREEN_TOUR`]: it began, it was done or skipped, or something
+/// came in between.
+pub const TOUR_ON: u8 = 1;
+pub const TOUR_DONE: u8 = 2;
+pub const TOUR_BROKEN_OFF: u8 = 3;
 
 /// The most wishes one [`ScreenAsk`] carries.
 pub const MAX_WISHES: usize = 8;
