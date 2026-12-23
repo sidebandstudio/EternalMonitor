@@ -104,6 +104,7 @@ struct ControlPanel: View, Equatable {
                 .background(GeometryReader { Color.clear.preference(key: MoreBelow.self, value: $0.frame(in: .named(MoreBelow.panel)).maxY) })
             }
             .scrollBounceBehavior(.basedOnSize)
+            .accessibilityIdentifier("display.panel")
             .coordinateSpace(.named(MoreBelow.panel))
             .overlayPreferenceValue(MoreBelow.self) { MoreBelow.Hint(end: $0) }
         }

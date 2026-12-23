@@ -147,7 +147,6 @@ struct StreamControls: View {
                         .padding(.top, 14)
                         .accessibilityElement(children: .contain)
                         .accessibilityAction(.escape) { model.close() }
-                        .accessibilityIdentifier("display.panel")
                         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
             }
