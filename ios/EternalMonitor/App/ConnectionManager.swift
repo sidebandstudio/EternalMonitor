@@ -823,7 +823,7 @@ final class ConnectionManager: ObservableObject {
     /// The mode the PC is changing to, as long as that is all there is to
     /// say. Someone at the PC chose it: only once the picture is gone.
     var modeOnItsWay: ScreenControls.Mode? {
-        guard pairingPrompt == nil, problem != .pcNotStreaming(.stopped) else { return nil }
+        guard pairingPrompt == nil, problem != .pcNotStreaming(.stopped), !waitsForGraphicsCard else { return nil }
         if let asked = screen.asksFor { return asked }
         guard state != .connected else { return nil }
         // The PC is done. Only its picture is missing, unless there is more
@@ -1221,6 +1221,7 @@ final class ConnectionManager: ObservableObject {
         endPCReturn()
         // The stream replaces the Connect screen, with any sheet it shows.
         choosingPC = false
+        if waitsForGraphicsCard { problem = nil }
         state = .connected
         screen.pictureCame()
         streamingSince = Date()
@@ -1879,6 +1880,12 @@ final class ConnectionManager: ObservableObject {
                     self.record(.info, "ctrl", card.map { "PC can't capture from its graphics card screen=\($0)" }
                         ?? "PC captures from its graphics card again")
                 }
+                // A locked PC says only that. Its graphics card may still be
+                // in the way after it.
+                if self.waitsForGraphicsCard, !locked, !noDisplay, self.problem != card.map({ .pcGraphicsCard($0) }) {
+                    self.problem = card.map { .pcGraphicsCard($0) }
+                    if card == nil { self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds) }
+                }
             }
         }
         channel.onScreenState = { [weak self] state, seq in
@@ -2099,7 +2106,7 @@ final class ConnectionManager: ObservableObject {
         if restoring != pictureRestoring { pictureRestoring = restoring }
 
         // --- Liveness watchdog (host heartbeats stopped => stale picture) ---
-        guard state == .connected else { return }
+        guard state == .connected || waitsForGraphicsCard else { return }
         let lastHeartbeat = channel.lastHeartbeatAtUs.withLock { $0 }
         guard lastHeartbeat > 0 else { return }
         let sinceUs = ControlChannel.clientNowUs() &- lastHeartbeat
@@ -2598,7 +2605,7 @@ final class ConnectionManager: ObservableObject {
     /// The PC was in use and went away: it may come back by itself.
     private var showsGonePC: Bool {
         switch problem {
-        case .reconnectFailed?, .otherNetwork?, .pcAsleep?, .pcPoweringOff?, .lost(.cableUnplugged)?: return true
+        case .reconnectFailed?, .otherNetwork?, .pcAsleep?, .pcPoweringOff?, .pcUpdating(.notBack)?, .lost(.cableUnplugged)?: return true
         default: return false
         }
     }
@@ -2609,6 +2616,7 @@ final class ConnectionManager: ObservableObject {
     func comesBack(after problem: ConnectionProblem) -> Bool {
         switch problem {
         case .pcNotStreaming: return state == .connecting || reconnectAttempt > 0
+        case .pcGraphicsCard: return waitsForGraphicsCard
         case .lost(.cableUnplugged): return usbListener != nil && !usbPaused
         case .pcAsleep, .pcPoweringOff, .pcUpdating:
             if transportMode == "USB" { return usbListener != nil && !usbPaused }
@@ -2964,15 +2972,13 @@ final class ConnectionManager: ObservableObject {
                                                answeredHereBefore: self.acceptedAddresses.contains("\(debug.host):\(debug.port)"))
                 self.record(level, "timeout", debug.timeoutSummary(handshakeDone: handshakeDone) + self.attemptTimings)
                 if self.leaveRememberedAddress(.connectTimeout, result: "no_picture") { return }
+                if let card = self.pcGraphicsCard { return self.waitForGraphicsCard(card) }
                 // Only an attempt the PC answered counts.
                 if handshakeDone { self.noPictureStreak.endedWithoutPicture() }
                 // A PC that said it isn't streaming and then went quiet (it
                 // closed, or slept) didn't answer: its answers were no picture.
-                // A PC that said why (its graphics card, which only the PC
-                // can switch) gets that card instead of "no picture".
-                let card = handshakeDone ? self.pcGraphicsCard : nil
                 let problem: ConnectionProblem = self.waitingForStream ? .noReply(usb: isUSB)
-                    : card.map { .pcGraphicsCard($0) } ?? self.noPictureStreak.shown(.timeout(
+                    : self.noPictureStreak.shown(.timeout(
                     listenerReady: debug.listenerReadyPort != nil, helloAttempts: debug.helloAttempts,
                     handshakeDone: handshakeDone, datagramsReceived: debug.datagramsReceived,
                     isUSB: isUSB, host: debug.host), at: isUSB ? nil : "\(debug.host):\(debug.port)")
@@ -3003,6 +3009,22 @@ final class ConnectionManager: ObservableObject {
                 }
             }
         }
+    }
+
+    /// The PC can't share its screen from its graphics card and says so in
+    /// each heartbeat. The session stays: once the PC uses another card, the
+    /// picture comes on it, and every new session would start the PC's screen
+    /// anew. A PC that ends it or goes silent is followed as from a picture.
+    private func waitForGraphicsCard(_ card: PCGraphicsCard) {
+        record(.info, "connection", "Waiting while the PC can't capture from its graphics card")
+        endReconnectCycle()
+        endLostCheck()
+        problem = .pcGraphicsCard(card)
+    }
+
+    private var waitsForGraphicsCard: Bool {
+        guard state == .connecting, case .pcGraphicsCard = problem else { return false }
+        return true
     }
 
     /// The PC answered this attempt and closed the connection before a
@@ -3046,7 +3068,10 @@ final class ConnectionManager: ObservableObject {
         UserDefaults.standard.set(false, forKey: Self.returnKey)
         // The user stopped waiting for the PC to come back, or to stream.
         if reconnecting { problem = nil }
-        if case .pcNotStreaming = problem { problem = nil }
+        switch problem {
+        case .pcNotStreaming, .pcGraphicsCard: problem = nil
+        default: break
+        }
     }
 
     /// Try the last connection again: the cable when that is what failed,
@@ -3242,7 +3267,8 @@ final class ConnectionManager: ObservableObject {
             endNoVideoStep("no_video")
             recordStreamSummary(reason: "disconnect=\(end.name)")
             record(.info, "connection", "Disconnect state=\(state) reason=\(end.name)")
-            recordSummary(end)
+            // The wait for a picture ran out, however the session ends now.
+            recordSummary(waitsForGraphicsCard ? .connectTimeout : end)
         }
         if forTheMode {
             screen.sessionEndedForTheMode(backBy: ProcessInfo.processInfo.systemUptime + timing.modeChangeSeconds)
