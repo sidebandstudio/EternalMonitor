@@ -233,7 +233,7 @@ private struct CameraScreen: View {
     private var controls: some View {
         VStack(alignment: .leading) {
             VStack(alignment: .leading, spacing: 2) {
-                CameraOnLabel()
+                CameraOnLabel(model: model)
                 if let words = model.whatHelps ?? limit?.words {
                     Text(words).font(.app(14, relativeTo: .footnote)).foregroundStyle(Theme.text)
                 }
@@ -287,7 +287,7 @@ private struct CameraBar: View {
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 2) {
-            CameraOnLabel()
+            CameraOnLabel(model: model).lineLimit(1)
             Text(model.whatHelps ?? limit?.words ?? side.fullName)
                 .font(.app(14, relativeTo: .footnote))
                 .foregroundStyle(model.whatHelps == nil ? Theme.textMuted : Theme.text)
@@ -327,11 +327,12 @@ private extension CameraModel {
 }
 
 private struct CameraOnLabel: View {
+    @ObservedObject var model: CameraModel
+
     var body: some View {
         HStack(spacing: 9) {
             Circle().fill(CameraRed.light).frame(width: 9, height: 9)
-            Text(L("Camera on")).font(.app(16, .semibold, relativeTo: .body)).foregroundStyle(Theme.text)
-                .lineLimit(1)
+            Text(model.hiddenBy == nil ? L("Camera on") : L("No program sees the camera")).font(.app(16, .semibold, relativeTo: .body)).foregroundStyle(Theme.text)
                 .minimumScaleFactor(0.6)
         }
     }

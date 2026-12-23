@@ -17,6 +17,10 @@ final class CameraScreenTests: UITestCase {
         add(attachment)
     }
 
+    private func says(_ app: XCUIApplication, _ words: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    }
+
     /// The edge at the middle of each side of the screen.
     private func assertRedEdge(_ isThere: Bool, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
         var red: [Bool] = []
@@ -98,22 +102,24 @@ final class CameraScreenTests: UITestCase {
             XCTAssertTrue(allow.waitForNonExistence(timeout: 5))
             XCTAssertTrue(app.buttons["camera.stop"].isHittable, "the camera runs on")
             assertRedEdge(true, "after the question")
+            // It stays, and so no program sees the camera.
+            XCTAssertTrue(says(app, "No program sees the camera").waitForExistence(timeout: 5))
+            XCTAssertTrue(says(app, "Close “Recorder” on your PC").exists)
+            XCTAssertFalse(says(app, "Camera on").exists)
+            capture("\(preview)-stays")
             app.buttons["camera.stop"].tap()
             XCTAssertTrue(app.buttons["camera.askAgain"].waitForExistence(timeout: 5))
         }
     }
 
-    /// The camera is on, but the program that got a no keeps it from all of
-    /// them. What helps is said here.
-    func testAProgramThatStaysAfterNotNowIsNamed() {
-        for preview in ["camera-over-stays-other", "camera-stays-other"] {
-            let app = open(preview)
-            XCTAssertTrue(app.buttons["camera.stop"].waitForExistence(timeout: 10))
-            let words = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Recorder'")).firstMatch
-            XCTAssertTrue(words.waitForExistence(timeout: 5))
-            XCTAssertFalse(app.buttons["camera.allow"].exists)
-            capture(preview)
-        }
+    func testAllowLetsTheOtherProgramSeeIt() {
+        let app = open("camera-over-other")
+        let allow = app.buttons["camera.allow"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 10))
+        allow.tap()
+        XCTAssertTrue(allow.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(says(app, "Camera on").waitForExistence(timeout: 5))
+        XCTAssertFalse(says(app, "No program sees the camera").waitForExistence(timeout: 1))
     }
 
     func testNotNowLeavesTheScreenAsItWas() {

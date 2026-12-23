@@ -302,12 +302,10 @@ extension CameraModel {
     }
 
     /// A program wants the camera. "-on" says yes, "-off" stops it again, and
-    /// "-other" says yes before another program comes, which got a no with
-    /// "-stays-other".
+    /// "-other" says yes before another program comes, which stays after a no.
     func preview() {
-        connected(to: "STUDIO-PC") { _, _ in }
         isSwitchedOn = true
-        func wants(_ other: UInt8) {
+        func wants(_ other: UInt8, isRefused: Bool = false) {
             var body = Data([1, 0, 0, 0, 0x38, 4])
             func add(_ program: String) {
                 let name = UIPreview.mode.contains("unknown") ? "" : program
@@ -316,9 +314,15 @@ extension CameraModel {
             }
             add("Video Call")
             body.append(contentsOf: [other, 0, 0, 0])
-            body.append(UIPreview.mode.contains("stays") ? 1 : 0)
+            body.append(isRefused ? 1 : 0)
             add("Recorder")
             heard(CameraMessage.wanted, body)
+        }
+        connected(to: "STUDIO-PC") { kind, body in
+            guard kind == CameraMessage.state, body.suffix(5) == Data([2, 0, 0, 0, 0]) else { return }
+            Task { @MainActor in
+                if self.phase.isFilming, self.hiddenBy == nil { wants(2, isRefused: true) }
+            }
         }
         wants(0)
         if UIPreview.mode.hasSuffix("on") || UIPreview.mode.hasSuffix("other") { start(.front) }
