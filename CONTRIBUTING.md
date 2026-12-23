@@ -36,8 +36,8 @@ requires write access; creating one in your fork does not.
 ## Set up
 
 Follow [Build from source](README.md#build-from-source). You can do most work
-on a Mac: the host builds there with a synthetic capture source, and the iPad app
-runs in the simulator. Windows-only code (DXGI capture, GPU encoders, input
+on a Mac: the host runs there with a test pattern in place of the screen,
+and the iPad app runs in the simulator. Windows-only code (DXGI capture, GPU encoders, input
 injection, the virtual display) needs a Windows PC to run for real.
 
 ## Make a change

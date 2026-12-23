@@ -97,12 +97,23 @@ impl Report {
 
     /// The link for the email app, cut short when all of it is too long.
     pub fn email(&self) -> String {
-        feedback::mailto(Kind::Problem, &self.message(), Some(&self.details)).0
+        feedback::mailto(
+            self.details.platform,
+            Kind::Problem,
+            &self.message(),
+            Some(&self.details),
+        )
+        .0
     }
 
     /// All of it, with `logs`, the app's recent log.
     pub fn full(&self, logs: Option<&str>) -> String {
-        let text = feedback::full_text(Kind::Problem, &self.message(), Some(&self.details));
+        let text = feedback::full_text(
+            self.details.platform,
+            Kind::Problem,
+            &self.message(),
+            Some(&self.details),
+        );
         match logs {
             Some(logs) => feedback::with_logs(&text, &self.cleaned(logs)),
             None => text,
@@ -169,6 +180,7 @@ fn without_address(word: &str) -> String {
 mod tests {
     use super::super::{say, Step};
     use super::*;
+    use crate::gui::Platform;
 
     fn report() -> Report {
         Report {
@@ -193,6 +205,7 @@ mod tests {
                 say("Quit {program}.").with("program", "Test program"),
             )),
             details: Details {
+                platform: Platform::Windows,
                 app_version: "0.4.0".into(),
                 windows: Some("Windows 11 24H2 (build 26100.2894)".into()),
                 graphics: vec!["Test graphics".into()],

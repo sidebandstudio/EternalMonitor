@@ -197,7 +197,7 @@ pub const STEADY_AFTER: Duration = Duration::from_secs(10);
 /// What a session summary says about this PC.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostFacts {
-    /// `win:<build>.<ubr>`.
+    /// `win:<build>.<ubr>`, on a Mac `macos:<major>.<minor>.<patch>`.
     pub os: String,
     /// The graphics card makers, `+`-joined, or `-`.
     pub gpu: String,
@@ -233,6 +233,16 @@ pub fn host_facts() -> &'static HostFacts {
         }
         #[cfg(not(windows))]
         HostFacts {
+            #[cfg(target_os = "macos")]
+            os: {
+                let version =
+                    objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersion();
+                format!(
+                    "macos:{}.{}.{}",
+                    version.majorVersion, version.minorVersion, version.patchVersion
+                )
+            },
+            #[cfg(not(target_os = "macos"))]
             os: os_token("", ""),
             gpu: gpu_token(&[]),
             hybrid: None,
@@ -241,6 +251,7 @@ pub fn host_facts() -> &'static HostFacts {
 }
 
 /// `win:<build>.<ubr>` when both are 1-6 digits, else `win:0.0`.
+#[cfg(any(not(target_os = "macos"), test))]
 fn os_token(build: &str, ubr: &str) -> String {
     let number = |text: &str| {
         let text = text.trim();
@@ -554,10 +565,15 @@ pub fn session_summary(
     let hybrid = host
         .hybrid
         .map_or("-", |hybrid| if hybrid { "true" } else { "false" });
+    let hw = if host.os.starts_with("macos:") {
+        "mac"
+    } else {
+        "pc"
+    };
     format!(
         "session_summary v=1 role=pc session_id={session_id} nonce={:016x} transport={transport} \
          mode={} stage={stage} outcome={outcome} failure={failure} fallback={} end={end_token} \
-         ttff_ms={ttff} duration_ms={} os={} hw=pc gpu={} hybrid={hybrid}",
+         ttff_ms={ttff} duration_ms={} os={} hw={hw} gpu={} hybrid={hybrid}",
         end.client_nonce,
         // The v1 summary only names video modes. Keep its vocabulary and
         // never count an input-only session as a failed mirror attempt.
@@ -730,6 +746,8 @@ pub(crate) mod tests {
     /// `copy_session_summaries` (b-session-summaries.sql): the whole message
     /// matches, and the numbers are in range. With ETERNAL_SUMMARY_DUMP set,
     /// the line is also appended to that file, for the check in PostgreSQL.
+    /// A Mac's `os` and `hw` are ahead of it: the backend must learn them
+    /// before a release for the Mac.
     pub(crate) fn assert_contract(line: &str) {
         static CONTRACT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
             regex::Regex::new(concat!(
@@ -741,7 +759,7 @@ pub(crate) mod tests {
                 r" fallback=(none|attach_timeout|enable_failed|no_driver|no_frames|duplication_failed|remembered|vdd_only|panel_lost|other)",
                 r" end=(goodbye|liveness|superseded|shutdown|timeout|user|background|error)",
                 r" ttff_ms=(0|[1-9][0-9]{0,5}|-) duration_ms=(0|[1-9][0-9]{0,9})",
-                r" os=(win:[0-9]{1,6}\.[0-9]{1,6}|(?:ipados|ios):[0-9]{1,3}\.[0-9]{1,3}(\.[0-9]{1,3})?) hw=(pc|(?:iPad|iPhone)[0-9]{1,2},[0-9]{1,2})",
+                r" os=(win:[0-9]{1,6}\.[0-9]{1,6}|macos:[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}|(?:ipados|ios):[0-9]{1,3}\.[0-9]{1,3}(\.[0-9]{1,3})?) hw=(pc|mac|(?:iPad|iPhone)[0-9]{1,2},[0-9]{1,2})",
                 r" gpu=(-|AMD(\+Intel)?(\+NVIDIA)?(\+other)?|Intel(\+NVIDIA)?(\+other)?|NVIDIA(\+other)?|other) hybrid=(true|false|-)$",
             ))
             .unwrap()
@@ -1109,6 +1127,23 @@ pub(crate) mod tests {
             &pc(),
         );
         assert_eq!(tokens(&line)[2], "no_video");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mac_calls_itself_one() {
+        let line = session_summary(
+            &end(EndReason::Shutdown, None, 0),
+            false,
+            None,
+            false,
+            host_facts(),
+        );
+        assert!(
+            line.contains(" os=macos:") && line.contains(" hw=mac "),
+            "{line}"
+        );
+        assert_contract(&line);
     }
 
     #[test]

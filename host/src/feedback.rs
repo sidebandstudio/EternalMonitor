@@ -6,6 +6,8 @@
 
 use std::time::Duration;
 
+use crate::gui::Platform;
+
 pub const EMAIL: &str = "hello@sideband.studio";
 
 /// Mail apps cut longer `mailto:` links, so the whole link stays under this.
@@ -38,6 +40,7 @@ impl Kind {
 /// What "Include app and PC details" adds, in compact lines.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Details {
+    pub platform: Platform,
     pub app_version: String,
     /// For example "Windows 11 24H2 (build 26100.2894)".
     pub windows: Option<String>,
@@ -61,8 +64,9 @@ pub struct Ipad {
 impl Details {
     fn lines(&self) -> Vec<String> {
         let mut lines = vec![format!(
-            "App: EternalMonitor {} for Windows",
-            self.app_version
+            "App: EternalMonitor {} for {}",
+            self.app_version,
+            system(self.platform)
         )];
         if let Some(windows) = &self.windows {
             lines.push(format!("PC: {windows}"));
@@ -80,7 +84,10 @@ impl Details {
                 ipad.screen_px.1,
                 ipad.refresh_hz
             ),
-            None => format!("Setup: {mode}, no iPad connected"),
+            None => format!(
+                "Setup: {mode}, no {} connected",
+                self.platform.says("iPad", "device")
+            ),
         });
         lines
     }
@@ -95,13 +102,19 @@ impl Details {
     }
 }
 
+/// What the app runs on, as its mail says it.
+fn system(platform: Platform) -> &'static str {
+    platform.says("Windows", "Mac")
+}
+
 /// "EternalMonitor 0.3.2 for Windows: Problem", always with the kind and
 /// version, so the studio can sort its mail. The version is no more than the
 /// email's own "Sent from" line would say.
-pub fn subject(kind: Kind) -> String {
+pub fn subject(platform: Platform, kind: Kind) -> String {
     format!(
-        "EternalMonitor {} for Windows: {}",
+        "EternalMonitor {} for {}: {}",
         env!("CARGO_PKG_VERSION"),
+        system(platform),
         kind.label()
     )
 }
@@ -129,10 +142,15 @@ fn compose(kind: Kind, message: &str, details: &[String]) -> String {
 }
 
 /// Subject and body for Copy message.
-pub fn full_text(kind: Kind, message: &str, details: Option<&Details>) -> String {
+pub fn full_text(
+    platform: Platform,
+    kind: Kind,
+    message: &str,
+    details: Option<&Details>,
+) -> String {
     format!(
         "To: {EMAIL}\nSubject: {}\n\n{}",
-        subject(kind),
+        subject(platform, kind),
         body(kind, message, details)
     )
 }
@@ -147,11 +165,16 @@ pub fn with_logs(message: &str, logs: &str) -> String {
 /// longest details are dropped while even the note alone wouldn't fit, and
 /// then the message is cut at a character boundary. The second value is true
 /// when anything was left out, so the caller copies the full text.
-pub fn mailto(kind: Kind, message: &str, details: Option<&Details>) -> (String, bool) {
+pub fn mailto(
+    platform: Platform,
+    kind: Kind,
+    message: &str,
+    details: Option<&Details>,
+) -> (String, bool) {
     let link = |body: &str| {
         format!(
             "mailto:{EMAIL}?subject={}&body={}",
-            encode(&subject(kind)),
+            encode(&subject(platform, kind)),
             encode(body)
         )
     };
@@ -313,8 +336,11 @@ impl Ask {
 mod tests {
     use super::*;
 
+    const WINDOWS: Platform = Platform::Windows;
+
     fn details() -> Details {
         Details {
+            platform: WINDOWS,
             app_version: "0.3.2".into(),
             windows: Some("Windows 11 24H2 (build 26100.2894)".into()),
             graphics: vec![
@@ -393,6 +419,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_macs_mail_says_mac() {
+        let mac = Details {
+            platform: Platform::Mac,
+            windows: None,
+            graphics: vec!["Apple M4".into()],
+            ..details()
+        };
+        assert_eq!(
+            body_text(&mac),
+            "Hi\n\n--\nKind: Idea\nApp: EternalMonitor 0.3.2 for Mac\nGraphics: Apple M4\n\
+             Setup: Second screen, USB, iPad 2420 × 1668 at 120 Hz"
+        );
+        let text = full_text(Platform::Mac, Kind::Problem, "Hi", None);
+        assert!(text.contains(" for Mac: Problem\n"), "{text}");
+    }
+
     fn body_text(details: &Details) -> String {
         body(Kind::Idea, "Hi", Some(details))
     }
@@ -404,10 +447,10 @@ mod tests {
         // The subject always has the kind and version, for sorting mail.
         let version = env!("CARGO_PKG_VERSION");
         assert_eq!(
-            subject(Kind::Praise),
+            subject(WINDOWS, Kind::Praise),
             format!("EternalMonitor {version} for Windows: Something I like")
         );
-        let (url, _) = mailto(Kind::Idea, "Add a dark mode", None);
+        let (url, _) = mailto(WINDOWS, Kind::Idea, "Add a dark mode", None);
         let body = query(&url, "body");
         for hidden in [version, "Windows 11", "NVIDIA", "iPad", "Setup", "App:"] {
             assert!(!body.contains(hidden), "{hidden}");
@@ -422,7 +465,7 @@ mod tests {
     #[test]
     fn mailto_encodes_every_reserved_character_and_line_break() {
         let message = "Lag & stutter? 50% of the time = bad #1\nÉcran: 画面";
-        let (url, shortened) = mailto(Kind::Problem, message, Some(&details()));
+        let (url, shortened) = mailto(WINDOWS, Kind::Problem, message, Some(&details()));
         assert!(!shortened);
         assert!(url.starts_with("mailto:hello@sideband.studio?subject=EternalMonitor%20"));
         let params = url.split_once('?').unwrap().1;
@@ -441,14 +484,14 @@ mod tests {
             query(&url, "body"),
             body(Kind::Problem, message, Some(&details())).replace('\n', "\r\n")
         );
-        assert_eq!(query(&url, "subject"), subject(Kind::Problem));
+        assert_eq!(query(&url, "subject"), subject(WINDOWS, Kind::Problem));
     }
 
     #[test]
     fn a_long_message_is_cut_to_fit_and_keeps_the_details() {
         for unit in ["word ", "é", "画", "🙂"] {
             let message = unit.repeat(3000);
-            let (url, shortened) = mailto(Kind::Problem, &message, Some(&details()));
+            let (url, shortened) = mailto(WINDOWS, Kind::Problem, &message, Some(&details()));
             assert!(shortened, "{unit}");
             assert!(url.len() <= MAILTO_LIMIT, "{unit}: {}", url.len());
             // Not cut too early either: within one character's encoding.
@@ -461,8 +504,8 @@ mod tests {
         }
         // Copy message always has the whole text.
         let message = "x".repeat(5000);
-        assert!(full_text(Kind::Problem, &message, Some(&details())).contains(&message));
-        let (url, shortened) = mailto(Kind::Problem, "short", Some(&details()));
+        assert!(full_text(WINDOWS, Kind::Problem, &message, Some(&details())).contains(&message));
+        let (url, shortened) = mailto(WINDOWS, Kind::Problem, "short", Some(&details()));
         assert!(!shortened && !query(&url, "body").contains(SHORTENED));
     }
 
@@ -484,7 +527,7 @@ mod tests {
         );
         for message in ["", "It froze", &"word ".repeat(2000), &"画".repeat(3000)] {
             for kind in [Kind::Problem, Kind::Idea, Kind::Praise] {
-                let (url, shortened) = mailto(kind, message, Some(&huge));
+                let (url, shortened) = mailto(WINDOWS, kind, message, Some(&huge));
                 assert!(
                     url.len() <= MAILTO_LIMIT,
                     "{}: {}",
@@ -515,7 +558,7 @@ mod tests {
         // Each detail is cut before any is dropped: one long card name stays.
         let mut one = details();
         one.graphics = vec![card.repeat(8)];
-        let (url, shortened) = mailto(Kind::Idea, "Hi", Some(&one));
+        let (url, shortened) = mailto(WINDOWS, Kind::Idea, "Hi", Some(&one));
         assert!(shortened && url.len() <= MAILTO_LIMIT);
         let text = query(&url, "body");
         assert!(text.starts_with("Hi\r\n"), "{text}");
@@ -525,10 +568,10 @@ mod tests {
 
     #[test]
     fn copy_message_names_the_address_and_subject() {
-        let text = full_text(Kind::Idea, "More frame rates", None);
+        let text = full_text(WINDOWS, Kind::Idea, "More frame rates", None);
         assert!(text.starts_with(&format!(
             "To: hello@sideband.studio\nSubject: {}\n\nMore frame rates",
-            subject(Kind::Idea)
+            subject(WINDOWS, Kind::Idea)
         )));
         let logs = with_logs(&text, "line one\nline two\n\n");
         assert!(logs.starts_with(&text));

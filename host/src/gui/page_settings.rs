@@ -7,7 +7,7 @@ use eframe::egui::{RichText, Ui};
 use super::fonts::name_family;
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
-use super::{AnalyzerApp, ClientSnapshot, StatsSnapshot};
+use super::{AnalyzerApp, ClientSnapshot, Platform, StatsSnapshot};
 use crate::control::VddStatus;
 use crate::i18n::{self, tr, trf, Lang};
 use crate::picture::{Instead, Picture};
@@ -24,7 +24,8 @@ impl AnalyzerApp {
         widgets::automation_id(&heading, tr("Settings"));
         widgets::group(ui, tr("Everyday"), |ui| self.everyday_rows(ui));
         widgets::group(ui, tr("Picture"), |ui| self.picture_row(ui, client));
-        widgets::group(ui, tr("Your iPads"), |ui| self.ipad_rows(ui));
+        let devices = self.platform.says(tr("Your iPads"), tr("Your devices"));
+        widgets::group(ui, devices, |ui| self.ipad_rows(ui));
         widgets::group(ui, tr("Help"), |ui| self.help_rows(ui));
         ui.add_space(GAP);
         self.advanced(ui, snap, client);
@@ -73,20 +74,23 @@ impl AnalyzerApp {
             }
             widgets::rule(ui);
         }
-        let mut automatic = self.settings_check_updates;
-        widgets::setting_row(
-            ui,
-            tr("Check for updates automatically"),
-            tr("Tells you when a new version is ready. You choose when to install it."),
-            64.0,
-            |ui| {
-                widgets::toggle(ui, &mut automatic, "Check for updates automatically");
-            },
-        );
-        if automatic != self.settings_check_updates {
-            self.set_check_updates(automatic);
+        // The Mac host has no updates yet.
+        if self.platform == Platform::Windows {
+            let mut automatic = self.settings_check_updates;
+            widgets::setting_row(
+                ui,
+                tr("Check for updates automatically"),
+                tr("Tells you when a new version is ready. You choose when to install it."),
+                64.0,
+                |ui| {
+                    widgets::toggle(ui, &mut automatic, "Check for updates automatically");
+                },
+            );
+            if automatic != self.settings_check_updates {
+                self.set_check_updates(automatic);
+            }
+            widgets::rule(ui);
         }
-        widgets::rule(ui);
         widgets::setting_row(ui, tr("Language"), "", 210.0, |ui| {
             self.language_picker(ui, 200.0);
         });
@@ -124,7 +128,13 @@ impl AnalyzerApp {
         let current = self.picture().filter(|_| fixed.is_none());
         let instead = self.control.shared.picture.lock().instead();
         let second = *self.control.shared.vdd_status.lock() == VddStatus::Active;
-        let text = picture_text(current, client.info.as_ref(), instead, second);
+        let text = picture_text(
+            self.platform,
+            current,
+            client.info.as_ref(),
+            instead,
+            second,
+        );
         let options = [
             (Some(Picture::Automatic), tr("Automatic")),
             (Some(Picture::Sharper), tr("Sharper")),
@@ -143,29 +153,35 @@ impl AnalyzerApp {
     }
 
     fn ipad_rows(&mut self, ui: &mut Ui) {
+        let platform = self.platform;
         let required = self.control.shared.pairing.lock().required;
         let mut ask = required;
+        let label = platform.says(
+            tr("Ask new iPads for a code"),
+            tr("Ask new devices for a code"),
+        );
         widgets::setting_row(
             ui,
-            tr("Ask new iPads for a code"),
+            label,
             tr("Only over Wi-Fi. A cable never needs one."),
             64.0,
             |ui| {
-                widgets::toggle(ui, &mut ask, tr("Ask new iPads for a code"));
+                widgets::toggle(ui, &mut ask, label);
             },
         );
         if ask != required {
             self.set_require_pairing(ask);
         }
         if !ask {
-            widgets::row_note(ui, tr(NO_CODE_WARNING), WARNING);
+            let warning = platform.says(tr(NO_CODE_WARNING), tr(MAC_NO_CODE_WARNING));
+            widgets::row_note(ui, warning, WARNING);
         }
         widgets::rule(ui);
         let forget = tr("Forget");
         let mut clicked = false;
         widgets::setting_row(
             ui,
-            tr("Forget all iPads"),
+            platform.says(tr("Forget all iPads"), tr("Forget all devices")),
             tr("Each one types a new code next time."),
             widgets::button_width(ui, None, forget),
             |ui| {
@@ -181,21 +197,25 @@ impl AnalyzerApp {
     }
 
     fn help_rows(&mut self, ui: &mut Ui) {
-        let fix = tr("Fix a problem");
-        let mut clicked = false;
-        widgets::setting_row(
-            ui,
-            tr("Something not working?"),
-            tr("Looks for the cause and fixes what it can."),
-            widgets::button_width(ui, None, fix),
-            |ui| {
-                clicked = widgets::button(ui, Tone::Secondary, None, fix).clicked();
-            },
-        );
-        if clicked {
-            self.fix_a_problem(None);
+        let platform = self.platform;
+        // It repairs Windows Firewall, Apple Devices and the driver.
+        if platform == Platform::Windows {
+            let fix = tr("Fix a problem");
+            let mut clicked = false;
+            widgets::setting_row(
+                ui,
+                tr("Something not working?"),
+                tr("Looks for the cause and fixes what it can."),
+                widgets::button_width(ui, None, fix),
+                |ui| {
+                    clicked = widgets::button(ui, Tone::Secondary, None, fix).clicked();
+                },
+            );
+            if clicked {
+                self.fix_a_problem(None);
+            }
+            widgets::rule(ui);
         }
-        widgets::rule(ui);
         let write = tr("Write to us");
         let mut clicked = false;
         widgets::setting_row(
@@ -209,6 +229,10 @@ impl AnalyzerApp {
         );
         if clicked {
             self.open_feedback();
+        }
+        // A switch that is on would say that something is sent.
+        if platform == Platform::Mac && !crate::telemetry::available() {
+            return;
         }
         widgets::rule(ui);
         let shared = crate::telemetry::enabled();
@@ -237,9 +261,15 @@ impl AnalyzerApp {
         }
         ui.add_space(11.0);
         widgets::fold(ui, "diagnostics", self.diagnostics_open, |ui| {
-            widgets::row_note(ui, tr("Shared: error messages, stream numbers, the kind of PC, screens, graphics card and iPad, and network addresses."), TEXT_MUTED);
+            widgets::row_note(ui, platform.says(
+                tr("Shared: error messages, stream numbers, the kind of PC, screens, graphics card and iPad, and network addresses."),
+                tr("Shared: error messages, stream numbers, the kind of Mac, screens and device, and network addresses."),
+            ), TEXT_MUTED);
             ui.add_space(-6.0);
-            widgets::row_note(ui, tr("Never shared: what is on your screen, sound, codes, and the names of you, your PC, your iPad and your speakers."), TEXT_MUTED);
+            widgets::row_note(ui, platform.says(
+                tr("Never shared: what is on your screen, sound, codes, and the names of you, your PC, your iPad and your speakers."),
+                tr("Never shared: what is on your screen, sound, codes, and the names of you, your Mac, your device and your speakers."),
+            ), TEXT_MUTED);
             ui.add_space(-6.0);
             widgets::row_note(ui, &crate::telemetry::summary(), TEXT_FAINT);
         });
@@ -249,9 +279,12 @@ impl AnalyzerApp {
 /// Under Ask new iPads for a code while it is off.
 pub(super) const NO_CODE_WARNING: &str = "Any iPad on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.";
 
+const MAC_NO_CODE_WARNING: &str = "Any iPhone or iPad on your network can now connect and use this Mac's mouse and keyboard. Turn this on unless every device on your network is yours.";
+
 /// What the chosen picture does, and what keeps the connected iPad from
 /// showing it. `second`: it shows the second screen, not one of the PC's.
 fn picture_text(
+    platform: Platform,
     picture: Option<Picture>,
     ipad: Option<&ClientInfo>,
     instead: Option<Instead>,
@@ -264,36 +297,38 @@ fn picture_text(
         Some(Picture::Smoother)
             if ipad.is_some_and(|ipad| (1..120).contains(&ipad.refresh_hz)) =>
         {
-            tr("The screen of this iPad can't show it, so it looks like Automatic.")
+            platform.says(
+                tr("The screen of this iPad can't show it, so it looks like Automatic."),
+                tr("The screen of this device can't show it, so it looks like Automatic."),
+            )
         }
         Some(Picture::Smoother)
             if ipad.is_some_and(|ipad| (1..120).contains(&ipad.preferred_fps)) =>
         {
-            tr("On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120.")
+            platform.says(
+                tr("On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120."),
+                tr("On your device, open EternalMonitor's Settings and set Frame rate to Automatic or 120."),
+            )
         }
-        Some(_) if instead == Some(Instead::Connection) => {
-            tr("Your connection is too slow for this right now, so your iPad gets Automatic.")
-        }
+        Some(_) if instead == Some(Instead::Connection) => platform.says(
+            tr("Your connection is too slow for this right now, so your iPad gets Automatic."),
+            tr("Your connection is too slow for this right now, so your device gets Automatic."),
+        ),
         Some(Picture::Sharper) => tr("Crisper text. Best on a cable or strong Wi-Fi."),
         Some(Picture::Smoother) => match instead {
             Some(Instead::Screen(hz)) => {
                 let hz = hz.to_string();
                 let count = [("count", hz.as_str())];
-                return if second {
-                    trf(
-                        "Your second screen shows {count} pictures a second, so your iPad can't show more.",
-                        &count,
-                    )
-                } else {
-                    trf(
-                        "Your monitor shows {count} pictures a second, so your iPad can't show more.",
-                        &count,
-                    )
+                return match platform {
+                    Platform::Windows if second => trf("Your second screen shows {count} pictures a second, so your iPad can't show more.", &count),
+                    Platform::Windows => trf("Your monitor shows {count} pictures a second, so your iPad can't show more.", &count),
+                    Platform::Mac => trf("Your screen shows {count} pictures a second, so your device can't show more.", &count),
                 };
             }
-            Some(Instead::FewPictures) => {
-                tr("Your PC has fewer pictures to show right now, so it looks like Automatic.")
-            }
+            Some(Instead::FewPictures) => platform.says(
+                tr("Your PC has fewer pictures to show right now, so it looks like Automatic."),
+                tr("Your Mac has fewer pictures to show right now, so it looks like Automatic."),
+            ),
             _ => tr("Steadier movement for video and games."),
         },
     };

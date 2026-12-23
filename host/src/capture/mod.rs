@@ -23,10 +23,30 @@ use crate::vdd_device::DeviceState;
 
 #[cfg(windows)]
 pub mod dxgi;
+#[cfg(target_os = "macos")]
+mod mac_message;
+#[cfg(target_os = "macos")]
+pub(crate) mod mac_screen;
+#[cfg(target_os = "macos")]
+pub(crate) use mac_screen::{
+    device_on_second_screen, placing_second_screen, put_device, try_second_screen_again,
+};
+#[cfg(target_os = "macos")]
+pub use mac_screen::{
+    release_at_quit as release_second_screen_at_quit, second_screen_switched,
+    second_screen_switched_off, stream_stopped,
+};
+#[cfg(target_os = "macos")]
+#[cfg(feature = "test-hooks")]
+pub use mac_screen::{
+    SWITCHED_OFF as SECOND_SCREEN_SWITCHED_OFF, TRIED_AGAIN as SECOND_SCREEN_TRIED_AGAIN,
+};
 pub mod listing;
 pub mod pointer;
 pub mod recovery;
 pub mod rotation;
+#[cfg(target_os = "macos")]
+pub mod sck;
 pub mod second_screen;
 pub mod synthetic;
 pub(crate) mod timing;
@@ -48,7 +68,7 @@ pub(crate) const IDLE_KEEPALIVE: Duration = Duration::from_millis(750);
 pub(crate) const IDLE_REFRESH: Duration = Duration::from_secs(1);
 
 /// What the capture loop does with a frame it acquired.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum FrameUse {
     /// Read it back and hand it to the encoder.
@@ -64,13 +84,13 @@ pub(crate) enum FrameUse {
 /// DXGI reports a change only once, so a dropped frame left the cache stale
 /// until the desktop changed again. Every acquired frame is read back. The
 /// first one is published so the encoder opens before an iPad arrives.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 pub(crate) struct IdleGate {
     published_once: bool,
     last_refresh: Option<Instant>,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 impl IdleGate {
     pub(crate) fn new() -> Self {
         Self {
@@ -81,6 +101,7 @@ impl IdleGate {
 
     /// How long to wait before the next acquire. Changes made meanwhile stay
     /// pending in DXGI, so the next acquire returns the latest desktop.
+    #[cfg(any(windows, test))]
     pub(crate) fn wait_before_acquire(&self, watching: bool, now: Instant) -> Duration {
         match self.last_refresh {
             Some(at) if !watching && self.published_once => {
@@ -266,6 +287,10 @@ pub struct RawFrame {
     /// duplication recovery. Also a mirror's start picture read through GDI
     /// (see `StartPicture`): no new picture is due after it either.
     pub cached: bool,
+    /// ScreenCaptureKit's own buffer, for the direct VideoToolbox encoder
+    /// to take without a copy. `data` is empty when this is set.
+    #[cfg(target_os = "macos")]
+    pub surface: Option<sck::Surface>,
 }
 
 /// Readable bytes after a frame's last row: FFmpeg's
@@ -534,7 +559,7 @@ fn wait_for_virtual_output(
 
 /// These timestamps measure stage liveness, not produced video. During the
 /// bounded driver attach wait, neither capture nor encode can produce a frame.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn startup_heartbeat(shared: &SharedControl, now_ms: u64) {
     use std::sync::atomic::Ordering;
     shared.hb_capture_loop_ms.store(now_ms, Ordering::Relaxed);
@@ -548,7 +573,7 @@ fn startup_heartbeat(shared: &SharedControl, now_ms: u64) {
 /// for 17458ms with a client connected", or "encoder silent while capture
 /// advances" right after the first keepalive) and restarted the pipeline
 /// under the new viewer. 0.3.1 had the same race on a static desktop.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 pub(crate) fn idle_heartbeat(shared: &SharedControl, now_ms: u64) {
     startup_heartbeat(shared, now_ms);
 }
@@ -794,6 +819,11 @@ pub fn connected_vdd_modes(
     shared: &SharedControl,
 ) -> Option<(u64, Vec<crate::vdd_settings::VddMode>)> {
     let info = shared.session.lock().client_info()?;
+    #[cfg(target_os = "macos")]
+    if shared.this_mac {
+        let modes = mac_screen::modes_for(mac_screen::screen_of(&info), None);
+        return Some((info.device_id, modes));
+    }
     let modes =
         crate::vdd_settings::modes_for_client(info.screen_px.0, info.screen_px.1, info.refresh_hz);
     Some((info.device_id, turned_modes(shared, modes)))
@@ -834,7 +864,7 @@ pub fn stands_upright(shared: &SharedControl) -> bool {
 
 /// The second screen's size while it is on.
 fn live_size(shared: &SharedControl) -> Option<(u32, u32)> {
-    let on = shared.vdd_output.lock().is_some();
+    let on = second_screen_is_on(shared);
     on.then(|| shared.vdd_live.lock().size).flatten()
 }
 
@@ -899,6 +929,15 @@ pub fn vdd_resolution_menu(shared: &SharedControl) -> Option<ResolutionMenu> {
         saved,
         odd,
     })
+}
+
+fn second_screen_is_on(shared: &SharedControl) -> bool {
+    #[cfg(target_os = "macos")]
+    if let crate::virtual_display::SecondScreenStatus::Active(_) = *shared.mac_second_screen.lock()
+    {
+        return true;
+    }
+    shared.vdd_output.lock().is_some()
 }
 
 /// A click on `clicked` in the app's Resolution choice (see [`Click`]).
@@ -988,6 +1027,11 @@ pub fn choose_vdd_resolution(shared: &SharedControl, size: (u32, u32)) {
                 "Second screen resolution for this iPad"
             );
         }
+    }
+    // On a Mac the display's owner sees the choice by itself.
+    #[cfg(target_os = "macos")]
+    if shared.this_mac {
+        return;
     }
     second_screen::settle_again(shared);
 }
@@ -1624,6 +1668,10 @@ pub fn run_capture_stage(
         },
         |delay| {
             wait_while_blocked(&shared, generation, delay, || {
+                #[cfg(target_os = "macos")]
+                if shared.this_mac {
+                    return mac_screen::away().is_none();
+                }
                 listing::any_attached(&shared)
             })
         },
@@ -1741,7 +1789,13 @@ fn wait_while_blocked_on(
         if at >= next_look {
             next_look = at + DISPLAY_LOOK;
             let block = *shared.capture_block.lock();
-            if block == Some(recovery::CaptureBlock::NoDisplay) && display_back() {
+            let ends = match block {
+                Some(recovery::CaptureBlock::NoDisplay) => true,
+                // Only macOS says when its screen is unlocked.
+                Some(recovery::CaptureBlock::SecureDesktop) => cfg!(target_os = "macos"),
+                _ => false,
+            };
+            if ends && display_back() {
                 return true;
             }
         }
@@ -1777,10 +1831,19 @@ pub fn frame_slot() -> (FrameSlot, FrameSlot) {
 }
 
 /// `ETERNAL_CAPTURE=synthetic`: the test pattern instead of the desktop, and
-/// no virtual display driver.
-#[cfg(windows)]
-pub(crate) fn synthetic_requested() -> bool {
+/// no virtual display. On a Mac it also keeps the input recorder.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn synthetic_requested() -> bool {
     std::env::var("ETERNAL_CAPTURE").is_ok_and(|v| v.trim().eq_ignore_ascii_case("synthetic"))
+}
+
+/// Whether this program shares the Mac it runs on. With the test pattern it
+/// stands in for a PC, also on a Mac.
+pub fn shares_this_mac() -> bool {
+    #[cfg(target_os = "macos")]
+    return !synthetic_requested();
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 #[cfg(windows)]
@@ -1797,7 +1860,21 @@ fn run_platform_loop(
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn run_platform_loop(
+    slot: &FrameSlot,
+    shared: SharedControl,
+    generation: u64,
+    frame_number: &mut u64,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    if shared.this_mac {
+        mac_screen::run_capture_loop(slot, shared, generation, frame_number)
+    } else {
+        synthetic::run_capture_loop(slot, shared, generation, frame_number)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn run_platform_loop(
     slot: &FrameSlot,
     shared: SharedControl,
@@ -1925,6 +2002,8 @@ pub(crate) mod tests {
             width: 2,
             height: 2,
             cached: false,
+            #[cfg(target_os = "macos")]
+            surface: None,
         };
         let short = Duration::from_millis(5);
         assert!(matches!(
@@ -1966,6 +2045,8 @@ pub(crate) mod tests {
             width: 2,
             height: 2,
             cached: false,
+            #[cfg(target_os = "macos")]
+            surface: None,
         };
         let mut kept = Some(frame(0));
         producer.publish(frame(1));
@@ -3166,8 +3247,19 @@ pub(crate) mod tests {
         // Looks at 250, 500 and 750 ms: back at the first look after 600.
         assert_eq!(elapsed.get(), Duration::from_millis(750));
         assert_eq!(looks.get(), 3);
+        // An unlocked Mac is noticed as soon.
+        #[cfg(target_os = "macos")]
+        {
+            *shared.capture_block.lock() = Some(recovery::CaptureBlock::SecureDesktop);
+            elapsed.set(Duration::ZERO);
+            let limit = Duration::from_secs(5);
+            assert!(wait_while_blocked_on(
+                &shared, generation, limit, back, now, sleep
+            ));
+            assert_eq!(elapsed.get(), Duration::from_millis(750));
+        }
         // Other blocked states clear by the user's hand; nothing is polled.
-        *shared.capture_block.lock() = Some(recovery::CaptureBlock::SecureDesktop);
+        *shared.capture_block.lock() = Some(recovery::CaptureBlock::TooManyCaptureApps);
         elapsed.set(Duration::ZERO);
         looks.set(0);
         assert!(wait_while_blocked_on(

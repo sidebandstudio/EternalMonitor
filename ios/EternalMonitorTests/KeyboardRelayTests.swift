@@ -13,6 +13,32 @@ final class KeyboardRelayTests: XCTestCase {
         XCTAssertEqual(KeyboardRelayMachine.mappedUsage(0x04, commandAsControl: true), 0x04)
     }
 
+    /// The bar over the keyboard uses the computer's own names, for the
+    /// same keys.
+    @MainActor
+    func testTheBarNamesAMacsKeys() throws {
+        let view = RelayKeyboardInputView()
+        func titles() throws -> [String?] {
+            let bar = try XCTUnwrap(view.inputAccessoryView)
+            func button(_ usage: Int, in view: UIView) -> UIButton? {
+                if view.accessibilityIdentifier == "keyboard.key.\(usage)" { return view as? UIButton }
+                return view.subviews.lazy.compactMap { button(usage, in: $0) }.first
+            }
+            return [0xe0, 0xe2, 0xe3].flatMap { usage -> [String?] in
+                let key = button(usage, in: bar)
+                return [key?.configuration?.title, key?.accessibilityLabel]
+            }
+        }
+        XCTAssertEqual(try titles(), ["Ctrl", "Control", "Alt", "Alt", "Win", "Windows"])
+        view.macKeys = true
+        XCTAssertEqual(try titles(), ["Ctrl", "Control", "Option", "Option", "Cmd", "Command"])
+        let fresh = RelayKeyboardInputView()
+        fresh.macKeys = true
+        XCTAssertNotNil(fresh.inputAccessoryView)
+        view.macKeys = false
+        XCTAssertEqual(try titles(), ["Ctrl", "Control", "Alt", "Alt", "Win", "Windows"])
+    }
+
     func testHardwareChordsSynthesiseFlagsAndReleaseAfterMappingChanges() {
         var machine = KeyboardRelayMachine()
         let down = machine.hardware(usage: 0x06, down: true, modifiers: 8, commandAsControl: true)
@@ -73,6 +99,30 @@ final class KeyboardRelayTests: XCTestCase {
         _ = machine.toggleSticky(0xe3)
         XCTAssertEqual(machine.cancel().map(\.keycode), [0xe3])
         XCTAssertTrue(machine.cancel().isEmpty)
+    }
+
+    /// Only for a Mac, and only for what the software keyboard types: a
+    /// hardware key and the bar's own keys are positions.
+    func testAShortcutsKeysAreMarkedForAMac() {
+        for mac in [false, true] {
+            var machine = KeyboardRelayMachine()
+            machine.marksTypedKeys = mac
+            let mark = mac ? WireInputEvent.keyTyped : 0
+            _ = machine.toggleSticky(0xe3)
+            let plain = machine.text("a")
+            XCTAssertEqual(plain.map(\.keycode), [0x04, 0x04, 0xe3])
+            XCTAssertEqual(plain.map(\.modifiers), [8 | mark, 8 | mark, 0])
+            _ = machine.toggleSticky(0xe3)
+            let shifted = machine.text("A")
+            XCTAssertEqual(shifted.map(\.keycode), [0xe1, 0x04, 0x04, 0xe1, 0xe3])
+            XCTAssertEqual(shifted.map { $0.modifiers & WireInputEvent.keyTyped }, [0, mark, mark, 0, 0])
+
+            _ = machine.toggleSticky(0xe3)
+            let others = machine.hardware(usage: 0x04, down: true, modifiers: 0, commandAsControl: false)
+                + machine.hardware(usage: 0x04, down: false, modifiers: 0, commandAsControl: false)
+                + machine.toggleSticky(0xe3) + machine.tap(0x50) + machine.text("a\n")
+            XCTAssertTrue(others.allSatisfy { $0.modifiers & WireInputEvent.keyTyped == 0 })
+        }
     }
 
     func testOneSequenceCoversEveryInputSourceAndDuplicatesOnlyEdges() {

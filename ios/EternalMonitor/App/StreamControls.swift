@@ -102,7 +102,7 @@ struct StreamControls: View {
             // the panel takes its height from it.
             GeometryReader { _ in
                 if let mode = connection.modeOnItsWay {
-                    ModeOnItsWay(mode: mode, low: low, top: model.isOpen ? panelEnd : 0, height: $wordsHeight).transition(.opacity)
+                    ModeOnItsWay(words: mode.coming(mac: connection.screen.isMac), low: low, top: model.isOpen ? panelEnd : 0, height: $wordsHeight).transition(.opacity)
                 }
             }
             .animation(Motion.fade, value: connection.modeOnItsWay)
@@ -122,7 +122,8 @@ struct StreamControls: View {
                         .transition(.opacity)
                 }
             } else {
-                ControlsHandle(away: model.handleAway, faint: model.dimmed, hint: !found && !model.handleAway) { model.open() }
+                ControlsHandle(mac: connection.sessionHostIsMac, away: model.handleAway, faint: model.dimmed,
+                               hint: !found && !model.handleAway) { model.open() }
                     .accessibilityFocused($handleFocused)
                     .transition(.opacity)
             }
@@ -146,7 +147,7 @@ struct StreamControls: View {
             }
 
             if !model.isOpen, let failure = connection.screenFailure {
-                FailureNotice(failure: failure).transition(.opacity)
+                FailureNotice(sentence: failure.sentence(mac: connection.screen.isMac)).transition(.opacity)
             }
 
             PanelKeys(active: model.isOpen && !model.hasSheet, pressed: key)
@@ -157,7 +158,7 @@ struct StreamControls: View {
         .animation(Motion.fade, value: connection.screenFailure)
         .sheet(isPresented: $model.settings) { SettingsView().appLanguage() }
         .onChange(of: connection.screenFailure) { _, failure in
-            if let failure { AccessibilityNotification.Announcement(failure.sentence).post() }
+            if let failure { AccessibilityNotification.Announcement(failure.sentence(mac: connection.screen.isMac)).post() }
         }
         .onChange(of: model.isOpen) { _, open in if !open { handleFocused = true } }
         .onChange(of: connection.hostInfo == nil ? nil : connection.sessionHasKeyboard, initial: true) { _, has in
@@ -186,12 +187,13 @@ struct StreamControls: View {
     private func facts(in geometry: GeometryProxy) -> ControlPanel.Facts {
         ControlPanel.Facts(
             screen: connection.screen,
-            pcDecides: connection.state == .connected && !connection.sessionChangesScreen,
+            pcDecides: connection.state == .connected && !connection.sessionChangesScreen && !connection.sessionHostIsMac,
             isTablet: connection.sessionTabletMode,
             pc: connection.hostInfo?.hostName,
             link: connection.modeOnItsWay != nil ? .changing
                 : connection.state != .connected || connection.signalLost ? .lost
                 : connection.transportMode == "USB" ? .cable : .wifi(bars: connection.stats.bars),
+            hasSound: connection.sessionHasAudio,
             soundHere: settings.playPCaudio,
             hasKeyboard: hasKeyboard,
             keyboardShown: model.keyboard,
@@ -282,6 +284,8 @@ private extension GeometryProxy {
 /// down. It slides along the edge when something under it is needed, and
 /// stays there. The very edge above it is left to iPadOS.
 private struct ControlsHandle: View {
+    /// A Mac has neither text size nor sound here.
+    let mac: Bool
     /// Someone draws: nothing to see, and nothing to touch by accident.
     let away: Bool
     let faint: Bool
@@ -312,7 +316,7 @@ private struct ControlsHandle: View {
                     .simultaneousGesture(drag(geometry.size.width))
                     .accessibilityElement()
                     .accessibilityLabel(L("Controls"))
-                    .accessibilityHint(L("Text size, sound and more"))
+                    .accessibilityHint(mac ? L("Second screen, Mirror and more") : L("Text size, sound and more"))
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction(.default, open)
                     .accessibilityIdentifier("display.handle")
@@ -321,13 +325,13 @@ private struct ControlsHandle: View {
                     Group {
                         if DeviceNoun.isPhone {
                             // It wraps, so it hangs from the handle.
-                            HandleHint(open: open)
+                            HandleHint(mac: mac, open: open)
                                 .multilineTextAlignment(.center)
                                 .frame(maxWidth: 340)
                                 .frame(height: 0, alignment: .top)
                                 .position(x: min(max(x, 184), max(184, geometry.size.width - 184)), y: top + Self.size.height + 2)
                         } else {
-                            HandleHint(open: open)
+                            HandleHint(mac: mac, open: open)
                                 .position(x: min(max(x, 170), max(170, geometry.size.width - 170)), y: top + Self.size.height + 28)
                         }
                     }
@@ -373,11 +377,12 @@ private struct ControlsHandle: View {
 
 /// Until the panel was opened once.
 private struct HandleHint: View {
+    let mac: Bool
     let open: () -> Void
 
     var body: some View {
         Button(action: open) {
-            Text(L("Tap here for text size, sound and more"))
+            Text(mac ? L("Tap here for Second screen, Mirror and more") : L("Tap here for text size, sound and more"))
                 .font(.app(16, .semibold, relativeTo: .callout))
                 .foregroundStyle(Theme.onAccent)
                 .padding(.horizontal, 17)
@@ -398,7 +403,7 @@ private struct HandleHint: View {
 /// The PC is changing to another mode, because this device asked or someone
 /// did at the PC. The connection may close and open under it.
 private struct ModeOnItsWay: View {
-    let mode: ScreenControls.Mode
+    let words: String
     let low: Bool
     /// Where the room for the words begins, and what they need of it.
     let top: CGFloat
@@ -408,7 +413,7 @@ private struct ModeOnItsWay: View {
         let layout = low ? AnyLayout(HStackLayout(spacing: 18)) : AnyLayout(VStackLayout(spacing: 18))
         layout {
             ProgressView().controlSize(.large).tint(Theme.accent)
-            Text(mode.coming)
+            Text(words)
                 .font(.app(24, .semibold, relativeTo: .title2))
                 .foregroundStyle(Theme.text)
                 .multilineTextAlignment(.center)
@@ -423,17 +428,17 @@ private struct ModeOnItsWay: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.top, top)
         .background(Theme.canvas.opacity(0.94).contentShape(Rectangle()).ignoresSafeArea())
-        .onAppear { AccessibilityNotification.Announcement(mode.coming).post() }
-        .onChange(of: mode) { _, mode in AccessibilityNotification.Announcement(mode.coming).post() }
+        .onAppear { AccessibilityNotification.Announcement(words).post() }
+        .onChange(of: words) { _, words in AccessibilityNotification.Announcement(words).post() }
     }
 }
 
 /// The PC couldn't do what was asked, and the panel is closed.
 private struct FailureNotice: View {
-    let failure: ScreenControls.Failure
+    let sentence: String
 
     var body: some View {
-        Label(failure.sentence, systemImage: "exclamationmark.triangle")
+        Label(sentence, systemImage: "exclamationmark.triangle")
             .font(.app(16, .medium, relativeTo: .callout))
             .foregroundStyle(Theme.text)
             .multilineTextAlignment(.center)

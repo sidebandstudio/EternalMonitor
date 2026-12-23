@@ -29,7 +29,9 @@ struct TouchRelayView: UIViewRepresentable {
         view.videoSize = connectionManager.videoSize
         view.pictureFit = settings.pictureFit
         view.onToggleControls = onToggleControls
-        view.commandAsControl = settings.commandAsControl
+        // On a Mac, Command is Command.
+        view.commandAsControl = settings.commandAsControl && !connectionManager.sessionHostIsMac
+        view.macKeys = connectionManager.sessionHostIsMac
         view.keyboardSupported = connectionManager.sessionHasKeyboard
         view.nativePenSupported = connectionManager.sessionHasPen
         view.drawingMode = connectionManager.sessionDrawingMode
@@ -44,6 +46,14 @@ final class RelayTouchUIView: UIView {
     var onEvents: (([WireInputEvent]) -> Void)?
     var onKeyboardDismiss: (() -> Void)?
     var commandAsControl = true
+    /// The bar over the keyboard names a Mac's keys.
+    var macKeys = false {
+        didSet {
+            guard oldValue != macKeys else { return }
+            keyboardInput.macKeys = macKeys
+            keyboard.marksTypedKeys = macKeys
+        }
+    }
     var keyboardSupported = false
     var nativePenSupported = false
     var drawingMode = false

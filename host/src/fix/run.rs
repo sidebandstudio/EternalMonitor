@@ -2016,6 +2016,13 @@ fn blocked(block: CaptureBlock) -> Found {
             "The graphics driver isn't responding",
             "Save your work and restart the PC.",
         ),
+        // The home screen of a Mac says it, with the button that helps. A Mac
+        // has no "Fix it".
+        #[cfg(target_os = "macos")]
+        CaptureBlock::ScreenRecordingDenied => (
+            "Windows is changing the display",
+            "Wait a moment. The picture comes back by itself.",
+        ),
     };
     you(title, body, Button::Again)
 }

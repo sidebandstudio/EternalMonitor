@@ -474,9 +474,27 @@ impl Names {
         self.hardware.push(description);
     }
 
-    /// This PC's names, from its environment.
+    /// This PC's names, from its environment. A Mac app's has no computer
+    /// name; the system says it.
     fn current() -> Self {
         let var = |name| std::env::var(name).ok();
+        #[cfg(target_os = "macos")]
+        {
+            let mut names = Self::new(
+                var("HOME").as_deref(),
+                var("USER").as_deref(),
+                crate::discovery::full_hostname().as_deref(),
+            );
+            // Its host name is another one, made from the first.
+            let host = crate::discovery::system_hostname();
+            let host = Self::new(None, None, host.as_deref()).words;
+            names.words.extend(host);
+            names
+                .words
+                .sort_by_key(|word| std::cmp::Reverse(word.name.len()));
+            names
+        }
+        #[cfg(not(target_os = "macos"))]
         Self::new(
             var("USERPROFILE").as_deref(),
             var("USERNAME").as_deref(),
@@ -1147,6 +1165,22 @@ mod tests {
             Some("maria"),
             Some("MARIA-DESKTOP"),
         )
+    }
+
+    /// A Mac's home folder, user and computer name go as a PC's do.
+    #[test]
+    fn a_macs_own_names_are_removed() {
+        let names = Names::new(
+            Some("/Users/maria"),
+            Some("maria"),
+            Some("Marias-MacBook-Pro"),
+        );
+        let line = redact(
+            &format!("{STAMP}  INFO Saved /Users/maria/Library/Logs/a.log on Marias-MacBook-Pro.local for maria"),
+            &names,
+        );
+        assert!(!line.to_lowercase().contains("maria"), "{line}");
+        assert!(line.contains("Library/Logs/a.log"), "{line}");
     }
 
     #[test]

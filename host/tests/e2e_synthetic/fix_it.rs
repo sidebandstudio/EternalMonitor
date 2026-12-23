@@ -441,6 +441,8 @@ fn title(view: &View) -> String {
 fn mirrors(display: &FakeDisplay, memory: &std::path::Path) -> Host {
     let host = Host::start(display, memory, SystemTime::now());
     *host.shared.capture_target.lock() = eternal_host::control::CaptureTarget::PrimaryAuto;
+    // As on a PC: on a Mac HEVC is on from the start.
+    host.shared.hevc_enabled.store(false, Ordering::SeqCst);
     host
 }
 
@@ -809,6 +811,8 @@ fn what_helped_is_still_set_after_the_app_starts_again() {
     let own = SettingsFile {
         check_for_updates: false,
         capture_display: None,
+        // As in `mirrors`.
+        hevc_enabled: false,
         ..Default::default()
     };
     own.save().unwrap();
@@ -820,7 +824,10 @@ fn what_helped_is_still_set_after_the_app_starts_again() {
         let mut window = egui_kittest::Harness::builder()
             .with_size([820.0, 640.0])
             .wgpu()
-            .build_eframe(|cc| eternal_host::gui::AnalyzerApp::new(cc, control));
+            .build_eframe(|cc| {
+                use eternal_host::gui::{AnalyzerApp, Platform};
+                AnalyzerApp::for_platform(cc, control, Platform::Windows)
+            });
         window.run_steps(4);
         window
     };

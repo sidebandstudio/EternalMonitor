@@ -1331,7 +1331,7 @@ impl AnalyzerApp {
             problem: view.problem,
             lines: view.lines.clone(),
             told: view.told.clone(),
-            details: feedback_panel::details(self.screen_mode(), client),
+            details: feedback_panel::details(self.platform, self.screen_mode(), client),
             names: self.fix.form.names,
         }
     }

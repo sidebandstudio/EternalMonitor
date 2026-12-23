@@ -93,8 +93,9 @@ fn the_source_and_the_english_file_agree() {
     let literal = regex::Regex::new(r#""((?:[^"\\]|\\.)*)""#).unwrap();
     // A quote that starts or ends no ordinary text.
     let other = regex::Regex::new(r#"\br"[^"]*"|'"'"#).unwrap();
-    // `tr(TITLE)`, and what TITLE says.
-    let named = regex::Regex::new(r"\btrf?\(\s*(?:\w+::)*([A-Z][A-Z_0-9]+)\s*[,)]").unwrap();
+    // `tr(TITLE)` or `text(lang, TITLE)`, and what TITLE says.
+    let named = regex::Regex::new(r"\b(?:trf?\(|text\(lang,)\s*(?:\w+::)*([A-Z][A-Z_0-9]+)\s*[,)]")
+        .unwrap();
     let constant =
         regex::Regex::new(r#"const ([A-Z_0-9]+): &str =\s*"((?:[^"\\]|\\.)*)""#).unwrap();
     let (mut names, mut constants) = (BTreeSet::new(), BTreeMap::new());
@@ -500,8 +501,15 @@ fn an_iphones_owner_reads_no_ipad_in_any_language() {
             let before = trf(key, &[]);
             for_iphone(true);
             let after = trf(key, &[]);
-            assert!(!after.contains("iPad"), "{}: {after:?}", lang.code());
-            assert_eq!(after == before, !before.contains("iPad"), "{key:?}");
+            // "Your iPhone or iPad" is right for both.
+            let ipad = before.contains("iPad") && !before.contains("iPhone");
+            assert_eq!(
+                after.contains("iPad"),
+                before.contains("iPad") && !ipad,
+                "{}: {after:?}",
+                lang.code()
+            );
+            assert_eq!(after != before, ipad, "{key:?}");
             // Scripts and tests find it by the same id.
             assert_eq!(automation(tr(key)).unwrap().id, key);
         }
