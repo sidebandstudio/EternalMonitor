@@ -1485,13 +1485,18 @@ fn a_log_never_quotes_a_browser() {
         format!("{code}\""),
         kept[..16].into(),
         kept[48..].into(),
-        "54321".into(),
         "ice-ufrag".into(),
         "fingerprint".into(),
         address,
     ] {
         assert!(!log.contains(&said), "{said:?} is in the log");
     }
+    // Alone: a time of day can have these digits in it.
+    assert!(
+        !log.split(|c: char| !c.is_ascii_digit())
+            .any(|number| number == "54321"),
+        "what it typed is in the log"
+    );
 }
 
 /// Settings > Advanced > Listen on, moved to another network while a
