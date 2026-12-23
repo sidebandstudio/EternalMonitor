@@ -1,35 +1,29 @@
 import AVFoundation
 import SwiftUI
 
-/// Over everything while a program on the PC wants the camera: the question,
-/// and while it is on a red edge, oneself, and Stop.
+/// While a program on the PC wants the camera: the question, and from the yes
+/// on a red edge, oneself, and Stop. `CameraLayer` puts it over everything.
 struct CameraOverlay: View {
     @ObservedObject var model: CameraModel
     /// The PC's screen is on this device. Else the camera has it all.
     let overPicture: Bool
+    @Binding var notice: CameraNotice?
     @ObservedObject private var language = LanguageStore.shared
-    @State private var notice: CameraNotice?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             switch model.phase {
-            case .idle, .starting:
+            case .idle:
                 EmptyView()
             case .asking:
                 question(refused: false)
             case .off(.notAllowed):
                 question(refused: true)
+            case .starting(let side):
+                camera(side, limit: nil)
             case .on(let side, let limit):
-                if overPicture {
-                    CameraBar(model: model, side: side, limit: limit)
-                        .padding(12)
-                        .frame(maxHeight: .infinity, alignment: .bottom)
-                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-                } else {
-                    CameraScreen(model: model, side: side, limit: limit).transition(.opacity)
-                }
-                RedEdge()
+                camera(side, limit: limit)
             case .off:
                 if !overPicture { CameraWaits(model: model).transition(.opacity) }
             }
@@ -38,6 +32,7 @@ struct CameraOverlay: View {
                     self.notice = nil
                     model.ask()
                 }
+                .takesTouches()
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .padding(.bottom, 24)
                 .transition(.opacity)
@@ -45,19 +40,20 @@ struct CameraOverlay: View {
         }
         .animation(Motion.fade, value: model.phase)
         .animation(Motion.fade, value: notice)
-        .onChange(of: model.phase) { old, new in
-            notice = CameraNotice(from: old, to: new, overPicture: overPicture)
-            if let words = notice?.words ?? announcement(new) { AccessibilityNotification.Announcement(words).post() }
-        }
-        .task(id: notice) {
-            guard let shown = notice else { return }
-            try? await Task.sleep(for: .seconds(shown.asksAgain ? 8 : 4))
-            if !Task.isCancelled { notice = nil }
-        }
     }
 
-    private func announcement(_ phase: CameraModel.Phase) -> String? {
-        if case .on = phase { L("Camera on") } else { nil }
+    @ViewBuilder
+    private func camera(_ side: CameraSide, limit: CameraQuality.Limit?) -> some View {
+        if overPicture {
+            CameraBar(model: model, side: side, limit: limit)
+                .takesTouches()
+                .padding(12)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+        } else {
+            CameraScreen(model: model, side: side, limit: limit).transition(.opacity)
+        }
+        RedEdge()
     }
 
     private func question(refused: Bool) -> some View {
@@ -70,7 +66,7 @@ struct CameraOverlay: View {
     }
 }
 
-/// "The PC wants the camera": Front, Back or Not now.
+/// "Zoom wants to use this iPad's camera.": Front, Back or Not now.
 private struct CameraQuestion: View {
     @ObservedObject var model: CameraModel
     let refused: Bool
@@ -78,16 +74,37 @@ private struct CameraQuestion: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        // Scrolls only where the largest text doesn't fit.
+        // Where the largest text doesn't fit, only the words scroll: the answers
+        // stay in view, in a low window beside them.
         ViewThatFits(in: .vertical) {
-            card
-            ScrollView { card }
+            card { VStack(spacing: 17) { words; answers } }
+                .frame(maxWidth: 460)
+            card { VStack(spacing: 17) { ScrollView { words }.frame(minHeight: 140, idealHeight: 140, maxHeight: .infinity); answers } }
+                .frame(maxWidth: 460)
+            card { HStack(spacing: 17) { ScrollView { words }; answers } }
+                .frame(maxWidth: 760)
         }
-        .frame(maxWidth: 460)
         .padding(16)
     }
 
-    private var card: some View {
+    private var title: String {
+        let device = UIDevice.current.model
+        return model.program.map { L("\($0) wants to use this \(device)'s camera.") }
+            ?? L("A program on \(model.pc) wants to use this \(device)'s camera.")
+    }
+
+    private func card(@ViewBuilder _ content: () -> some View) -> some View {
+        content()
+            .multilineTextAlignment(.center)
+            .padding(22)
+            .frame(maxWidth: .infinity)
+            .background(Theme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Theme.borderStrong, lineWidth: 1))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("camera.question")
+    }
+
+    private var words: some View {
         VStack(spacing: 0) {
             Image(systemName: "video.fill")
                 .font(.system(size: 22, weight: .semibold))
@@ -95,7 +112,7 @@ private struct CameraQuestion: View {
                 .frame(width: 56, height: 56)
                 .background(Theme.surfaceRaised, in: Circle())
                 .accessibilityHidden(true)
-            Text(L("\(model.pc) wants the camera"))
+            Text(title)
                 .font(.app(23, .semibold, relativeTo: .title2))
                 .foregroundStyle(Theme.text)
                 .accessibilityAddTraits(.isHeader)
@@ -104,39 +121,37 @@ private struct CameraQuestion: View {
                 .font(.app(16, relativeTo: .body))
                 .foregroundStyle(Theme.textMuted)
                 .padding(.top, 7)
-            VStack(spacing: 10) {
-                if refused {
-                    Button(L("Open Settings")) {
-                        if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
-                    }
-                    .buttonStyle(PrimaryButtonStyle())
-                    .accessibilityIdentifier("camera.settings")
-                } else {
-                    let sides = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-                    sides {
-                        ForEach(CameraSide.allCases, id: \.self) { side in
-                            Button(side.name) { model.start(side) }
-                                .buttonStyle(PrimaryButtonStyle())
-                                .accessibilityLabel(side.fullName)
-                                .accessibilityIdentifier("camera.\(side)")
-                        }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var answers: some View {
+        VStack(spacing: 10) {
+            if refused {
+                Button(L("Open Settings")) {
+                    if let settings = URL(string: UIApplication.openSettingsURLString) { openURL(settings) }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .accessibilityIdentifier("camera.settings")
+            } else {
+                let sides = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+                sides {
+                    ForEach(CameraSide.allCases, id: \.self) { side in
+                        Button(side.name) { model.start(side) }
+                            .buttonStyle(PrimaryButtonStyle())
+                            .accessibilityLabel(side.fullName)
+                            .accessibilityIdentifier("camera.\(side)")
                     }
                 }
-                Button(L("Not now")) { model.notNow() }
-                    .buttonStyle(SecondaryButtonStyle())
-                    .accessibilityIdentifier("camera.notNow")
             }
-            .padding(.top, 17)
+            Button(L("Not now")) { model.notNow() }
+                .buttonStyle(SecondaryButtonStyle())
+                .accessibilityIdentifier("camera.notNow")
         }
         // Else the two sides' buttons stay low under large text.
         .fixedSize(horizontal: false, vertical: true)
-        .multilineTextAlignment(.center)
-        .padding(22)
         .frame(maxWidth: .infinity)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(Theme.borderStrong, lineWidth: 1))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("camera.question")
     }
 }
 
@@ -149,7 +164,7 @@ private struct CameraScreen: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            CameraPreview(session: model.session).ignoresSafeArea()
+            CameraPreview(session: model.session, phase: model.phase).ignoresSafeArea()
             VStack(alignment: .leading) {
                 VStack(alignment: .leading, spacing: 2) {
                     CameraOnLabel()
@@ -182,31 +197,55 @@ private struct CameraBar: View {
     let limit: CameraQuality.Limit?
 
     var body: some View {
-        HStack(spacing: 13) {
-            CameraPreview(session: model.session)
-                .frame(width: 88, height: 60)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                CameraOnLabel()
-                Text(limit?.words ?? side.fullName)
-                    .font(.app(14, relativeTo: .footnote))
-                    .foregroundStyle(Theme.textMuted)
-            }
-            .accessibilityElement(children: .combine)
-            FlipButton(model: model, side: side)
-            Button(L("Stop")) { model.stop() }
-                .buttonStyle(StopButtonStyle(fills: false))
-                .accessibilityLabel(L("Stop the camera"))
-                .accessibilityIdentifier("camera.stop")
+        // Oneself is smaller on a narrow screen, so that the words fit. The
+        // largest text has its own row.
+        ViewThatFits(in: .horizontal) {
+            card { HStack(spacing: 13) { preview(88); words; buttons } }
+            card { HStack(spacing: 13) { preview(44); words; buttons } }
+            card { HStack(spacing: 13) { words; buttons } }
+            card { VStack(alignment: .leading, spacing: 9) { words; buttons } }
         }
-        .padding(9)
-        .background(Theme.surface.opacity(0.97), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.borderStrong, lineWidth: 1))
-        .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
         // It lies over the PC's screen: more would cover too much of it.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("camera.bar")
+    }
+
+    private func preview(_ width: CGFloat) -> some View {
+        CameraPreview(session: model.session, phase: model.phase)
+            .frame(width: width, height: 60)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            CameraOnLabel()
+            Text(limit?.words ?? side.fullName)
+                .font(.app(14, relativeTo: .footnote))
+                .foregroundStyle(Theme.textMuted)
+                // Long words take a second line instead of oneself's place.
+                .frame(idealWidth: 90, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var buttons: some View {
+        HStack(spacing: 13) {
+            FlipButton(model: model, side: side)
+            Button { model.stop() } label: { Text(L("Stop")).lineLimit(1) }
+                .buttonStyle(StopButtonStyle(fills: false))
+                .accessibilityLabel(L("Stop the camera"))
+                .accessibilityIdentifier("camera.stop")
+        }
+        .fixedSize()
+    }
+
+    private func card(@ViewBuilder _ content: () -> some View) -> some View {
+        content()
+            .padding(9)
+            .background(Theme.surface.opacity(0.97), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.borderStrong, lineWidth: 1))
+            .shadow(color: .black.opacity(0.5), radius: 18, y: 8)
     }
 }
 
@@ -215,6 +254,7 @@ private struct CameraOnLabel: View {
         HStack(spacing: 9) {
             Circle().fill(CameraRed.light).frame(width: 9, height: 9)
             Text(L("Camera on")).font(.app(16, .semibold, relativeTo: .body)).foregroundStyle(Theme.text)
+                .lineLimit(1)
         }
     }
 }
@@ -248,7 +288,7 @@ private struct CameraWaits: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Text(model.pc).font(.app(24, .semibold, relativeTo: .title2)).foregroundStyle(Theme.text)
+            Text(model.program ?? model.pc).font(.app(24, .semibold, relativeTo: .title2)).foregroundStyle(Theme.text)
             Text(L("It would still like to use the camera."))
                 .font(.app(16, relativeTo: .body)).foregroundStyle(Theme.textMuted)
                 .multilineTextAlignment(.center)
@@ -261,6 +301,16 @@ private struct CameraWaits: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.canvas.ignoresSafeArea())
+    }
+}
+
+/// In Settings. Off, no program can even ask.
+struct CameraSwitch: View {
+    @ObservedObject var model: CameraModel
+
+    var body: some View {
+        SettingsSwitch(title: L("Camera for video calls"), detail: L("For programs on your PC. You are asked each time."),
+                       isOn: $model.isSwitchedOn, id: "settings.camera")
     }
 }
 
@@ -278,11 +328,15 @@ struct CameraNotice: Equatable {
             words = L("The \(device) got too warm. The camera is off.")
         case .off(.ended(.noCamera)):
             words = L("The camera stopped. Another app may be using it.")
+        case .off(.ended(.notAlone)):
+            words = L("The camera only works while no other app is on the screen.")
+        case .off(.ended(.noPicture)):
+            words = L("No picture came from the camera, so it is off.")
         case .off(.notNow) where overPicture, .off(.stopped) where overPicture:
             words = L("The PC wants the camera")
             asksAgain = true
         case .idle:
-            guard case .on = old else { return nil }
+            guard old.isFilming else { return nil }
             words = L("The camera is off")
         default: return nil
         }
@@ -319,12 +373,13 @@ private enum CameraRed {
     static let button = Color(hex: 0xDC2626)
 }
 
-/// Around the whole screen while the camera is on.
+/// Around the whole screen while the camera is on, or what the keyboard
+/// leaves of it.
 private struct RedEdge: View {
     var body: some View {
         RoundedRectangle(cornerRadius: 18, style: .continuous)
             .strokeBorder(CameraRed.light, lineWidth: 6)
-            .ignoresSafeArea()
+            .ignoresSafeArea(.container)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -363,6 +418,8 @@ private extension CameraQuality.Limit {
 /// way round it is.
 private struct CameraPreview: UIViewRepresentable {
     let session: AVCaptureSession?
+    /// With it changes the camera in the session.
+    let phase: CameraModel.Phase
 
     func makeUIView(context: Context) -> PreviewView {
         let view = PreviewView()

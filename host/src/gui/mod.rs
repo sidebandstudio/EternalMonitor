@@ -46,6 +46,8 @@ mod fonts;
 mod home;
 mod icons;
 mod mac_permission;
+#[cfg(target_os = "macos")]
+mod mac_quit;
 mod name_box;
 mod notices;
 mod page_agents;
@@ -56,6 +58,7 @@ mod page_obs;
 mod page_performance;
 mod page_settings;
 mod port_notice;
+mod quit_ask;
 pub(crate) mod renderer;
 mod screen_asks;
 mod settings_advanced;
@@ -473,6 +476,7 @@ pub struct AnalyzerApp {
     tour_due: bool,
     tour: tour::Tour,
     settings_keep_running_in_tray: bool,
+    settings_camera: bool,
     tray_icon_used: bool,
     #[cfg(windows)]
     tray: tray::Tray,
@@ -540,6 +544,7 @@ pub struct AnalyzerApp {
     /// update a restart refused, while what refused it hands over.
     restart_refused: Option<Reason>,
     update_refused: bool,
+    quit_ask: quit_ask::QuitAsk,
     history: History,
     quality: QualityMeter,
     /// The logo for a scale and the window renderer's device it was made
@@ -736,6 +741,7 @@ impl AnalyzerApp {
             tour_due: persisted.tour_due,
             tour: Default::default(),
             settings_keep_running_in_tray: persisted.keep_running_in_tray,
+            settings_camera: persisted.camera_for_calls,
             tray_icon_used: persisted.tray_icon_used,
             #[cfg(windows)]
             tray,
@@ -783,6 +789,7 @@ impl AnalyzerApp {
             gpu_error: None,
             restart,
             restart_refused: None,
+            quit_ask: Default::default(),
             sent_for_screen_recording: false,
             #[cfg(target_os = "macos")]
             quit: None,
@@ -903,6 +910,7 @@ impl AnalyzerApp {
             last_ipad: self.last_ipad.clone(),
             ipad_fit: self.ipad_fit.clone(),
             keep_running_in_tray: self.settings_keep_running_in_tray,
+            camera_for_calls: self.settings_camera,
             tray_icon_used: self.tray_icon_used,
             require_pairing: pairing.required,
             auth_token_hex: crate::pairing::token_hex(&pairing.token()),
@@ -1709,6 +1717,7 @@ impl eframe::App for AnalyzerApp {
         self.update_popup(&ctx, &client);
         self.draw_feedback_panel(&ctx, &client);
         self.tour(&ctx, &client);
+        self.quit_question(&ctx);
         self.finish_sign_in_pass(&ctx);
     }
 
@@ -1762,7 +1771,7 @@ impl eframe::App for AnalyzerApp {
         }
         // The new copy runs: this one leaves.
         if self.restart.poll() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.close_without_asking(ctx);
         }
         if self.restart.busy() {
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -1778,6 +1787,7 @@ impl eframe::App for AnalyzerApp {
             trim_working_set();
         }
         self.sign_in_logic(ctx);
+        self.ask_before_quitting(ctx);
     }
 }
 
@@ -2521,6 +2531,8 @@ pub fn run_gui(
             #[cfg(unix)]
             close_when_requested(cc.egui_ctx.clone(), quit.clone());
             let app = AnalyzerApp::new(cc, control);
+            #[cfg(target_os = "macos")]
+            app.quits_through_the_window(&cc.egui_ctx);
             #[cfg(target_os = "macos")]
             let app = app.quitting_with(move || {
                 hide_windows();

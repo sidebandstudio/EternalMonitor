@@ -1553,7 +1553,7 @@ pub(super) fn code_pairing_paused_text(left: Duration, cable_works: bool) -> Str
 }
 
 /// iPadOS tells apps every iPad's name is "iPad", unless Apple allows more.
-fn has_own_name(device: &str) -> bool {
+pub(super) fn has_own_name(device: &str) -> bool {
     device.trim() != "iPad"
 }
 

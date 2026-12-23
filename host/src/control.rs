@@ -380,8 +380,9 @@ impl SharedControl {
         }
     }
 
-    /// The app on a Mac: its screens instead of the test pattern, and its
-    /// pointer and keyboard instead of the recorder. Asks for nothing: both
+    /// The app on a Mac: its screens instead of the test pattern, its
+    /// pointer and keyboard instead of the recorder, and buttons for its
+    /// sound and programs. Asks for nothing: both
     /// wait for the permissions the window asks for. Called once at start,
     /// before anything streams.
     #[cfg(target_os = "macos")]
@@ -390,6 +391,7 @@ impl SharedControl {
         self.input = Arc::new(crate::input::InputThread::controlling_this_mac(
             self.input_display.clone(),
         ));
+        self.deck = Arc::new(crate::deck::Deck::of_this_mac());
         crate::input::mac::watch::start(self, crate::input::mac::cg::blocked);
         crate::power::watch_this_mac(self.clone());
     }
@@ -411,12 +413,24 @@ impl SharedControl {
         self.picture.lock().fps(fps)
     }
 
+    /// [`Self::effective_fps`] once a slow connection no longer holds it
+    /// back.
+    pub(crate) fn most_fps(&self) -> u32 {
+        let fps = self.target_fps.load(Ordering::SeqCst);
+        merge_fps(
+            self.picture.lock().most_fps(fps),
+            self.client_preferred_fps.load(Ordering::SeqCst),
+        )
+    }
+
     /// The host's frame rate as HELLO_ACK and heartbeats carry it (before the
     /// client's own preference caps it): the encoder's planned rate when it
-    /// runs slower than the host's target, which the iPad uses for gap
-    /// detection and repair deadlines.
+    /// runs slower than the host's target, or that of the pictures that come
+    /// while far fewer do. The iPad uses it for gap detection and repair
+    /// deadlines.
     pub fn advertised_fps(&self) -> u32 {
-        let target = self.host_fps();
+        let host = self.host_fps();
+        let target = self.picture.lock().planned_fps(host);
         match self.active_fps.load(Ordering::SeqCst) {
             0 => target,
             active => active.min(target),
@@ -703,6 +717,30 @@ mod tests {
         // A target lowered since the encoder last planned wins at once.
         shared.target_fps.store(30, Ordering::SeqCst);
         assert_eq!(shared.advertised_fps(), 30);
+    }
+
+    /// A film with an encoder that follows it: the session stays at 120, and
+    /// the iPad must not take a picture for late after half its time.
+    #[test]
+    fn the_rate_of_the_pictures_that_come_is_advertised() {
+        let shared = SharedControl::new(9876, 15_000_000);
+        shared.target_fps.store(120, Ordering::SeqCst);
+        let mut now = std::time::Instant::now();
+        let second = std::time::Duration::from_secs(1);
+        let mut come = |per_second: u32| {
+            let mut picture = shared.picture.lock();
+            picture.choose(Some(crate::picture::Picture::Smoother));
+            picture.encoder_follows(true);
+            for _ in 0..per_second * 4 {
+                now += second / per_second;
+                picture.picture_came(now, 120);
+            }
+        };
+        for (per_second, told) in [(120, 120), (60, 60), (24, 60), (85, 90), (120, 120)] {
+            come(per_second);
+            assert_eq!(shared.advertised_fps(), told, "{per_second} come");
+            assert_eq!(shared.effective_fps(), 120);
+        }
     }
 
     #[test]

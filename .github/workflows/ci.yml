@@ -185,7 +185,7 @@ jobs:
     name: iOS (simulator build, ${{ matrix.part }})
     runs-on: macos-15
     # In one job the tests took 44 minutes and ran into the limit.
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

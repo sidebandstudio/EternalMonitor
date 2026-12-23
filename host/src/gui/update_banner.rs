@@ -186,7 +186,7 @@ impl AnalyzerApp {
             // so the stream, virtual display and mDNS shut down cleanly.
             update_toast::hide();
             self.agents_hear_of_the_update();
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.close_without_asking(ctx);
         }
     }
 

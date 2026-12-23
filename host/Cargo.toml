@@ -117,7 +117,20 @@ objc2-screen-capture-kit = { version = "0.3.2", default-features = false, featur
     "SCStream",
 ] }
 objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMSampleBuffer", "CMTime"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSError", "NSLocale", "NSProcessInfo", "NSString"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSDictionary", "NSError", "NSFileManager", "NSGeometry", "NSLocale", "NSProcessInfo", "NSString", "NSURL"] }
+# The buttons of a device (deck/mac): programs with their icons, the media
+# keys and the volume.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSEvent",
+    "NSGraphicsContext",
+    "NSImage",
+    "NSImageRep",
+    "NSWorkspace",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
+objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std", "AudioHardware"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
     "CFArray",
@@ -178,9 +191,14 @@ harness = false
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 egui_kittest = { version = "0.36", features = ["eframe", "wgpu", "snapshot"] }
 
+[target.'cfg(windows)'.dependencies]
+# `implement` needs it by name.
+windows-core = "0.58"
+
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.58"
 features = [
+    "implement",
     "Foundation",
     "Foundation_Collections",
     "Graphics_Imaging",

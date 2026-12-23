@@ -4,19 +4,32 @@
 use eframe::egui::Ui;
 
 use super::home::{about, problem_card, raised_card, split};
-use super::theme::{muted, strong};
+use super::theme::{muted, strong, TEXT_MUTED};
+#[cfg(windows)]
+use super::tray::menu::{label, label_with};
 use super::widgets::{self, Tone};
 use super::{open_windows_page, AnalyzerApp};
 use crate::camera::pc_camera::Problem;
 use crate::camera::wishes::Status;
 use crate::camera::{Camera, Shown};
-use crate::i18n::{tr, trf};
+use crate::i18n::{self, tr, trf};
 
 #[derive(Clone, Copy)]
 enum Button {
     Stop,
     AskAgain,
     WindowsSettings,
+}
+
+/// Which program, if Windows says that.
+fn wants(shown: &Shown) -> String {
+    match &shown.program {
+        Some(program) => {
+            let program = i18n::name_in_text(program);
+            trf("{program} wants the camera", &[("program", &program)])
+        }
+        None => tr("A program wants the camera").to_string(),
+    }
 }
 
 /// Title, body and the button, when there is something to say.
@@ -28,7 +41,7 @@ fn card(shown: &Shown) -> Option<(String, &'static str, Option<Button>)> {
             Some(Button::WindowsSettings),
         ));
     }
-    let wants = || tr("A program wants the camera").to_string();
+    let wants = || wants(shown);
     Some(match &shown.status {
         Status::Idle => return None,
         Status::NoDevice => (
@@ -53,6 +66,24 @@ fn card(shown: &Shown) -> Option<(String, &'static str, Option<Button>)> {
                 tr("Your iPad can't use its camera"),
             ),
             tr("Allow the camera for EternalMonitor in the iPad's Settings, then ask again."),
+            Some(Button::AskAgain),
+        ),
+        Status::SwitchedOff { device } => (
+            about(
+                device,
+                |device| trf("The camera of {device} is switched off", device),
+                tr("Your iPad's camera is switched off"),
+            ),
+            tr("Switch on Camera for video calls in the app's settings there."),
+            None,
+        ),
+        Status::NoPicture { device } => (
+            about(
+                device,
+                |device| trf("No picture from {device}", device),
+                tr("No picture from your iPad"),
+            ),
+            tr("Its camera was turned off."),
             Some(Button::AskAgain),
         ),
         Status::On { device, .. } => (
@@ -95,7 +126,11 @@ impl AnalyzerApp {
                 *pressed = widgets::button(ui, Tone::Primary, None, label).clicked();
             }
         };
-        if shown.problem.is_some() || matches!(shown.status, Status::NotAllowed { .. }) {
+        let failed = matches!(
+            shown.status,
+            Status::NotAllowed { .. } | Status::NoPicture { .. }
+        );
+        if shown.problem.is_some() || failed {
             problem_card(ui, &title, body, |ui| draw_button(ui, &mut pressed));
         } else {
             let width = label.map_or(0.0, |label| widgets::button_width(ui, None, label));
@@ -117,18 +152,105 @@ impl AnalyzerApp {
         }
     }
 
+    /// The switch in Settings, or that programs on this PC can never have a
+    /// device's camera.
+    pub(super) fn camera_row(&mut self, ui: &mut Ui) {
+        let Some(camera) = self.control.shared.camera.get().cloned() else {
+            return;
+        };
+        match camera.shown().problem {
+            Some(Problem::NotHere) => {}
+            Some(Problem::Arm) => {
+                let note = tr("Programs on this PC can't use your iPad's camera. That needs a PC with an Intel or AMD processor.");
+                widgets::rule(ui);
+                ui.add_space(11.0);
+                widgets::row_note(ui, note, TEXT_MUTED);
+            }
+            _ => {
+                let mut on = self.settings_camera;
+                widgets::rule(ui);
+                widgets::setting_row(
+                    ui,
+                    tr("Camera for video calls"),
+                    tr("Programs on this PC can use your iPad's camera. It asks you there first."),
+                    64.0,
+                    |ui| {
+                        widgets::toggle(ui, &mut on, "Camera for video calls");
+                    },
+                );
+                if on != self.settings_camera {
+                    self.settings_camera = on;
+                    self.persist_settings();
+                    camera.switch(on);
+                }
+            }
+        }
+    }
+
+    /// The device whose camera is on.
+    #[cfg(windows)]
+    pub(super) fn camera_on(&self) -> Option<String> {
+        match self.control.shared.camera.get()?.shown().status {
+            Status::On { device, .. } => Some(device),
+            _ => None,
+        }
+    }
+
     /// Says next to the clock that a program wants the camera, once for each
-    /// time: the window may be hidden, and the question is on the iPad.
+    /// time: the window may be hidden, and what to do is on the iPad.
     #[cfg(windows)]
     pub(super) fn camera_note(&mut self) {
-        let camera = self.control.shared.camera.get();
-        let asks = camera.is_some_and(|camera| camera.shown().status == Status::Asking);
-        if asks && !self.camera_noted {
-            self.tray.note(
-                tr("A program wants the camera"),
-                tr("Choose a camera on your iPad. It stays off until then."),
-            );
+        let shown = self.control.shared.camera.get().map(Camera::shown);
+        let shown = shown.filter(|shown| matches!(shown.status, Status::NoDevice | Status::Asking));
+        let noted = std::mem::replace(&mut self.camera_noted, shown.is_some());
+        let Some(shown) = shown.filter(|_| !noted) else {
+            return;
+        };
+        let title = match &shown.program {
+            Some(program) => label_with("{program} wants the camera", ("program", program)),
+            None => label(tr("A program wants the camera")).into(),
+        };
+        if let Some((_, body, _)) = card(&shown) {
+            self.tray.note(&title, label(body));
         }
-        self.camera_noted = asks;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ipad_without_a_name_of_its_own_is_your_ipad() {
+        let says = |status: Status| {
+            let shown = Shown {
+                status,
+                program: None,
+                problem: None,
+            };
+            card(&shown).unwrap().0
+        };
+        let device = || "iPad".to_string();
+        for (status, title) in [
+            (
+                Status::NotAllowed { device: device() },
+                "Your iPad can't use its camera",
+            ),
+            (
+                Status::SwitchedOff { device: device() },
+                "Your iPad's camera is switched off",
+            ),
+            (
+                Status::NoPicture { device: device() },
+                "No picture from your iPad",
+            ),
+        ] {
+            assert_eq!(says(status), title);
+        }
+        let device = "Sam's iPad".into();
+        assert_eq!(
+            says(Status::NoPicture { device }),
+            "No picture from Sam's iPad"
+        );
     }
 }
