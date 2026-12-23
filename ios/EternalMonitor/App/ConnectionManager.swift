@@ -1015,10 +1015,11 @@ final class ConnectionManager: ObservableObject {
     private static let returnByCableKey = "returnByCable"
 
     /// The app just opened: connect to the PC that was in use, as it was.
-    /// After a cable session that means waiting for the cable.
+    /// After a cable session that means waiting for the cable. "Connect by
+    /// itself" is on while either of its two parts is.
     func returnToLastPC() {
-        guard state == .disconnected, lastTarget == nil, autoReconnectEnabled,
-              UserDefaults.standard.flag(forKey: "autoResumeOnForeground"),
+        guard state == .disconnected, lastTarget == nil,
+              autoReconnectEnabled || UserDefaults.standard.flag(forKey: "autoResumeOnForeground"),
               UserDefaults.standard.bool(forKey: Self.returnKey) else { return }
         if UserDefaults.standard.bool(forKey: Self.returnByCableKey) { return waitForCable(.returning) }
         guard let host = UserDefaults.standard.string(forKey: "lastHost"), !host.isEmpty else { return }

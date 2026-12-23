@@ -2091,7 +2091,7 @@ fn format_uptime(uptime_secs: f64) -> String {
 /// `h264_nvenc` → `H.264 · NVENC`, `libx264` → `H.264 · CPU`.
 fn friendly_codec(name: &str) -> String {
     if name.is_empty() {
-        return "Detecting encoder".into();
+        return tr("Detecting encoder").into();
     }
     let lower = name.to_ascii_lowercase();
     let codec = if lower.contains("hevc") || lower.contains("265") {
@@ -2267,7 +2267,7 @@ fn mac_reduces_motion() -> bool {
 
 fn value_or_unknown(value: &str) -> &str {
     if value.is_empty() {
-        "Unknown"
+        tr("Unknown")
     } else {
         value
     }

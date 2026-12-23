@@ -1091,7 +1091,7 @@ pub async fn start_sender(
 /// The UDP socket iPads send HELLO2 to and the stream is sent from, bound
 /// to `bind_addr`. The standby responder binds it the same way, and the
 /// browser viewer its browsers' own.
-pub(crate) fn bind_stream_socket(bind_addr: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
+pub fn bind_stream_socket(bind_addr: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
     let raw = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, None)?;
     // A 4 MiB send buffer lets the kernel absorb whatever the pacer's
     // hard budget doesn't smooth (best effort — some platforms clamp it).
@@ -1463,6 +1463,8 @@ async fn act(
         shared.note_pointer_report(report.pointer_shape_id);
     }
     if let Some(report) = actions.report.take() {
+        let rtt = Duration::from_micros(u64::from(report.rtt_ms_x10) * 100);
+        state.retransmit_ring.round_trip(rtt);
         // A slow log sink must not hold the capture/encode stats lock.
         let retransmits = PIPELINE_STATS.lock().transport_retransmits;
         info!(
