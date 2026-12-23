@@ -623,11 +623,19 @@ impl V3Host {
         let kind = classify(datagram);
         if kind == V3Kind::Other {
             if let Ok((_, ControlMessage::Identify(asked))) = parse_control(datagram) {
-                // Which PC this is, for an iPad that holds one of its keys. An
-                // iPad whose key isn't here hears so from the proof, and asks
-                // to pair again.
-                let key = asked.dev_id.and_then(|dev_id| self.creds.key(&dev_id));
-                return Some(session.answer_identify(source, asked, key.as_deref(), config, now));
+                // Which PC this is. An iPad that holds a key hears it from
+                // that key or not at all ([`Ask::Known`]), and the v2 token
+                // shows it only while the host takes v2.
+                let key = asked.dev_id.map(|dev_id| self.creds.key(&dev_id));
+                let shows = match &key {
+                    Some(key) => key.is_some(),
+                    None => session.connections() == Connections::Both,
+                };
+                if shows {
+                    let key = key.flatten();
+                    actions = session.answer_identify(source, asked, key.as_deref(), config, now);
+                }
+                return Some(actions);
             }
             if let Ok(ask) = Ask::parse(datagram) {
                 let answer = self.answer_code(session, source, ask, config, now);
@@ -908,13 +916,17 @@ impl V3Host {
         if source.link != LinkId::Udp {
             return None;
         }
-        if self.pairings != Pairings::Ready {
-            let (Ask::Who { nonce } | Ask::Share { nonce, .. }) = ask;
-            let why = Refusal::Closed;
-            return Some(Answer::Refused { nonce, why }.encode());
-        }
-        if matches!(ask, Ask::Who { .. }) {
-            session.someone_asks(now);
+        let ready = self.pairings == Pairings::Ready;
+        match ask {
+            Ask::Known { dev_id, .. } if !ready || self.creds.key(&dev_id).is_some() => {
+                return None;
+            }
+            Ask::Who { nonce } | Ask::Share { nonce, .. } if !ready => {
+                let why = Refusal::Closed;
+                return Some(Answer::Refused { nonce, why }.encode());
+            }
+            Ask::Who { nonce } => session.someone_asks(source, nonce, now),
+            Ask::Share { .. } | Ask::Known { .. } => {}
         }
         self.codes.pairing.set_host_name(&config.host_name());
         let code = self.code_for(source, config, now);

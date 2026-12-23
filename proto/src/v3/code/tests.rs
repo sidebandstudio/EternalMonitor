@@ -265,6 +265,10 @@ fn asks_and_answers_round_trip_exactly() {
             ipad_version: "0.4.0".into(),
             point: [3; 32],
         },
+        Ask::Known {
+            nonce: [1; 16],
+            dev_id: [5; 16],
+        },
     ];
     for ask in asks {
         let bytes = ask.encode();

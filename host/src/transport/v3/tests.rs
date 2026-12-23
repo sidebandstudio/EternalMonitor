@@ -2077,8 +2077,8 @@ fn an_ipad_pairs_with_the_typed_code() {
     assert_eq!(result, Some(Err(Refusal::Closed)));
 }
 
-/// An iPad that names a key it holds gets the proof of that key; one the
-/// host doesn't know, that of the pairing token.
+/// An iPad that names a key it holds gets the proof of that key or none. The
+/// token shows which PC this is only while iPads use it.
 #[test]
 fn an_ipad_asks_whether_this_is_the_host_of_its_key() {
     use eternal_wire::v2::control::{encode_control, identity_message, Identify, IDENTIFY_VERSION};
@@ -2110,7 +2110,7 @@ fn an_ipad_asks_whether_this_is_the_host_of_its_key() {
         let asked = ControlMessage::Identify(Identify {
             version: IDENTIFY_VERSION,
             nonce,
-            dev_id: Some(dev_id),
+            dev_id,
         });
         let from = PeerId::udp(SocketAddr::from(([10, 0, 0, 5], 50_000)));
         rig.host
@@ -2121,12 +2121,13 @@ fn an_ipad_asks_whether_this_is_the_host_of_its_key() {
                 &config,
                 at,
             )
-            .map(|actions| match parse_control(&actions.replies[0].1) {
-                Ok((_, ControlMessage::Identity(identity))) => identity,
+            .and_then(|actions| Some(parsed(&actions.replies.first()?.1)))
+            .map(|answer| match answer {
+                ControlMessage::Identity(identity) => identity,
                 other => panic!("no identity: {other:?}"),
             })
     };
-    let identity = ask(&mut rig, id(1)).expect("the host has this key");
+    let identity = ask(&mut rig, Some(id(1))).expect("the host has this key");
     let signed = identity_message(&identity.nonce, identity.port, &identity.addresses);
     assert_eq!(identity.addresses, [[192, 168, 1, 20]]);
     assert_eq!(
@@ -2134,16 +2135,16 @@ fn an_ipad_asks_whether_this_is_the_host_of_its_key() {
         eternal_wire::v3::pairing::identity_mac(&key(1), &signed)
     );
 
-    // One whose key is gone gets an answer too, which doesn't fit its key.
+    let identity = ask(&mut rig, None).expect("an iPad with the token");
+    let (port, addresses) = (identity.port, &identity.addresses);
+    let proof = config.0.lock().identity_proof(&[9; 16], port, addresses);
+    assert_eq!(identity.proof, proof);
     for connections in [Connections::Both, Connections::V3] {
         rig.session.set_connections(connections);
-        let identity = ask(&mut rig, id(2)).expect("the host answers");
-        let signed = identity_message(&identity.nonce, identity.port, &identity.addresses);
-        assert_ne!(
-            identity.proof,
-            eternal_wire::v3::pairing::identity_mac(&key(2), &signed)
-        );
+        assert_eq!(ask(&mut rig, Some(id(2))), None, "a key it doesn't have");
     }
+    assert_eq!(ask(&mut rig, None), None, "nobody uses the token any more");
+    assert!(ask(&mut rig, Some(id(1))).is_some());
 }
 
 #[test]

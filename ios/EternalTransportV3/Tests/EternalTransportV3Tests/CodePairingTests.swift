@@ -110,6 +110,16 @@ final class CodePairingTests: XCTestCase {
         XCTAssertTrue(hear(ipad, v, "answer.wrong").isEmpty)
     }
 
+    /// The question about a key, with the nonce the exchange has too.
+    func testKeyQuestion() throws {
+        let v = try Vectors("code_golden.txt")
+        let question = KeyQuestion(devId: v.id("input.dev_id"), random: SeededRandom(le64(v["input.random_seed"], 0)))
+        XCTAssertEqual(hex(question.message), hex(v["ask.known"]))
+        XCTAssertTrue(question.isGone(v["answer.here"]))
+        for name in ["answer.share", "answer.closed", "ask.known"] { XCTAssertFalse(question.isGone(v[name]), name) }
+        XCTAssertFalse(KeyQuestion(devId: v.id("input.dev_id")).isGone(v["answer.here"]), "another question's")
+    }
+
     func testRefusalsAndAnswersToAnotherAsk() throws {
         let v = try Vectors("code_golden.txt")
         for (name, why) in [("answer.paused", CodeRefusal.paused), ("answer.closed", .closed)] {

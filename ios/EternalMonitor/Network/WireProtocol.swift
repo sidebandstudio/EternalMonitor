@@ -39,6 +39,8 @@ enum Wire {
         case computer = 0x25
         case identify = 0x1A
         case identity = 0x1B
+        /// Read by `EternalTransportV3`.
+        case codeAnswer = 0x44
         case error = 0x7F
     }
 
@@ -1030,7 +1032,7 @@ extension Wire {
         case .computer:
             guard let kind = r.readU8(), let name = r.readName(max: WireComputer.maxNameLength) else { return nil }
             message = .computer(WireComputer(kind: kind, name: name))
-        case .media, .mediaFec, .audio, .error:
+        case .media, .mediaFec, .audio, .error, .codeAnswer:
             return nil
         }
         guard let message else { return nil }

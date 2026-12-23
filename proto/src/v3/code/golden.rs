@@ -41,6 +41,8 @@ fn transcript() -> Vec<(&'static str, Vec<u8>)> {
         panic!("a share came back");
     };
     let nonce = ipad.nonce;
+    let dev_id: Id16 = pattern(0xD0, 3);
+    let known = Ask::Known { nonce, dev_id }.encode();
     // The pairing after it has a nonce of its own.
     let nonce_i: Id16 = pattern(0x33, 7);
     let ctx = pairing_ctx(
@@ -60,6 +62,7 @@ fn transcript() -> Vec<(&'static str, Vec<u8>)> {
         ("input.ipad_version", IPAD_VERSION.into()),
         ("input.random_seed", RANDOM_SEED.to_le_bytes().to_vec()),
         ("input.nonce_i", nonce_i.to_vec()),
+        ("input.dev_id", dev_id.to_vec()),
         ("ask.who", who),
         ("answer.here", here),
         ("ask.share", ask),
@@ -68,6 +71,7 @@ fn transcript() -> Vec<(&'static str, Vec<u8>)> {
         ("secret", invitation.secret.to_vec()),
         ("ctx", ctx),
         ("psk", psk.to_vec()),
+        ("ask.known", known),
     ];
     for (name, why) in [
         ("answer.wrong", Refusal::Wrong),

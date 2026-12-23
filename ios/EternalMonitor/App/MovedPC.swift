@@ -224,7 +224,7 @@ enum MovedPC {
         /// It does, and signed where it receives the stream.
         case same(WireIdentity)
         /// EternalMonitor answered and can't: another PC, or this one after
-        /// its pairings were reset.
+        /// its pairings were reset or this iPad was removed.
         case other
         case silent
         /// This iPad can't read what the PC has to show.
@@ -239,6 +239,8 @@ enum MovedPC {
         var generator = SystemRandomNumberGenerator()
         let nonce = Data((0..<16).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
         let request = Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .identify(WireIdentify(nonce: nonce, devId: key.map { Data($0.devId.bytes) })))
+        // A PC without the key doesn't answer that, but this.
+        let question = key.map { KeyQuestion(devId: $0.devId) }
         let proves = { (proof: Data, message: Data) -> Bool in
             key?.proves(proof, of: message)
                 ?? HMAC<SHA256>.isValidAuthenticationCode(proof, authenticating: message, using: SymmetricKey(data: token))
@@ -262,6 +264,7 @@ enum MovedPC {
                 }
                 stop.withLock { $0 = { finish(.silent) } }
                 link.onControlDatagram = { data in
+                    if question?.isGone([UInt8](data)) == true { return finish(.other) }
                     guard case .identity(let identity)? = Wire.parseControl(data)?.message,
                           identity.version == WireIdentify.version, identity.nonce == nonce else { return }
                     let signed = WireIdentity.message(nonce: nonce, port: identity.port, addresses: identity.addresses)
@@ -276,7 +279,9 @@ enum MovedPC {
                 link.onListenerReady = { _ in
                     for attempt in 0..<attempts {
                         box.link.controlQueue.asyncAfter(deadline: .now() + interval * Double(attempt)) {
-                            if !done.withLock({ $0 }) { box.link.send(request) }
+                            guard !done.withLock({ $0 }) else { return }
+                            box.link.send(request)
+                            if let question { box.link.send(Data(question.message)) }
                         }
                     }
                 }
