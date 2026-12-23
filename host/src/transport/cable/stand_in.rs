@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::time::Duration;
 
 use parking_lot::Mutex;
 
@@ -27,6 +28,8 @@ pub struct StandIn {
     /// A write is on its way.
     going: AtomicBool,
     deaf: AtomicBool,
+    /// What waits for it while it sleeps.
+    asleep: Mutex<Option<Vec<Vec<u8>>>>,
 }
 
 #[derive(Clone, Copy)]
@@ -64,12 +67,26 @@ impl StandIn {
             from_device: Mutex::new(from_device),
             going: AtomicBool::new(false),
             deaf: AtomicBool::new(false),
+            asleep: Mutex::new(None),
         }
     }
 
-    /// From now on it hears nothing more, and says nothing.
+    /// From now on it hears nothing more, but it goes on speaking.
     pub fn go_deaf(&self) {
         self.deaf.store(true, Ordering::SeqCst);
+    }
+
+    /// It says nothing, and hears everything once it wakes.
+    pub fn sleep(&self) {
+        *self.asleep.lock() = Some(Vec::new());
+    }
+
+    pub fn wake(&self) {
+        let waited = self.asleep.lock().take().unwrap_or_default();
+        let to = self.to_device.lock();
+        for bytes in waited {
+            let _ = to.as_ref().expect("still plugged in").send(bytes);
+        }
     }
 }
 
@@ -79,7 +96,17 @@ fn pulled_out() -> io::Error {
 
 impl Pipe for StandIn {
     fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
-        let bytes = self.from_device.lock().recv().map_err(|_| pulled_out())?;
+        let from = self.from_device.lock();
+        let bytes = loop {
+            match from.recv_timeout(Duration::from_millis(100)) {
+                Ok(bytes) => break bytes,
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(pulled_out()),
+                Err(_) if self.deaf.load(Ordering::SeqCst) => {
+                    break packet(Some((0, 0)), CONTROL, None, b"\x07still here");
+                }
+                Err(_) => {}
+            }
+        };
         buf[..bytes.len()].copy_from_slice(&bytes);
         Ok(bytes.len())
     }
@@ -90,6 +117,10 @@ impl Pipe for StandIn {
             return Err(io::Error::other("two writes on their way at once"));
         }
         if self.deaf.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        if let Some(waits) = &mut *self.asleep.lock() {
+            waits.push(bytes);
             return Ok(());
         }
         let to = self.to_device.lock();

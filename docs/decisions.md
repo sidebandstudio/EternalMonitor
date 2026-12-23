@@ -706,11 +706,13 @@ which few people knew. Now the PC reaches the iPad by itself
   when one of them fails, the window comes up. Nothing waits for a driver that
   doesn't answer: opening, closing, reading and writing have threads of their own.
 - **A way out of everything that stops.** An iPad that owes an answer for three
-  seconds gets one more call; without an answer to that its interface is opened
-  again. The iPad answers that call, not the app, so a quiet one is left alone: no
-  stream, the app in the background, a still picture. An iPad that doesn't
-  come back with its second interface is tried three times. Unplugging the cable and
-  plugging it in again starts everything from the beginning.
+  seconds gets one more call. The iPad answers it, not the app, so a quiet one is
+  left alone: no stream, the app in the background, a still picture. One that goes on
+  speaking for two seconds and answers nothing is awake and hears nothing any more:
+  its interface is opened again. One that says nothing at all may only be locked, so
+  its connection stays, the log says so, and our window says to unlock it. An iPad
+  that doesn't come back with its second interface is tried three times. Unplugging
+  the cable and plugging it in again starts everything from the beginning.
 - **One write at a time.** The driver takes several at once, but then the iPad soon
   hears nothing more until its interface is opened again. The empty write that ends
   a full packet counts too. The stand-in in the tests refuses a second one.

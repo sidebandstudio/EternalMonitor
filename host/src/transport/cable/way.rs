@@ -295,6 +295,8 @@ struct Ipad {
     retry: Duration,
     /// It has answered over this connection.
     answers: bool,
+    /// It owes an answer over this connection and says nothing at all.
+    mute: bool,
     /// Apple Devices is to have it, once it arrives anew.
     yielded: bool,
     missing: Option<Duration>,
@@ -326,6 +328,7 @@ impl Ipad {
             opening: false,
             retry: now,
             answers: false,
+            mute: false,
             yielded: false,
             missing: None,
             changes: false,
@@ -349,6 +352,7 @@ impl Ipad {
     fn stop(&mut self) -> bool {
         let ours = self.way == Way::Own || self.opening;
         (self.way, self.opening, self.answers) = (Way::None, false, false);
+        self.mute = false;
         ours
     }
 
@@ -396,6 +400,8 @@ pub struct Ways {
     fallback: Fallback,
     /// The user chose Wi-Fi: the window doesn't come again.
     wifi: bool,
+    /// Somebody looks at the page where an iPad is connected.
+    asked: bool,
     told: Told,
     plugs: u64,
 }
@@ -412,6 +418,7 @@ impl Ways {
             service_ever: false,
             fallback: Fallback::No,
             wifi: false,
+            asked: false,
             told: Told::default(),
             plugs: 0,
         }
@@ -428,6 +435,7 @@ impl Ways {
         let mut acts = Vec::new();
         let mut passed = now.saturating_sub(self.last);
         self.last = now;
+        self.asked = wish == Wish::Person;
         if passed > SLEPT {
             passed = Duration::ZERO;
             self.service_since = now;
@@ -825,6 +833,14 @@ impl Ways {
         }
     }
 
+    /// Whether `key` says nothing at all over this connection. It may be
+    /// locked, so the connection stays.
+    pub fn mute(&mut self, key: &str, mute: bool) {
+        if let Some(ipad) = self.ipads.get_mut(key) {
+            ipad.mute = mute && ipad.way == Way::Own;
+        }
+    }
+
     /// The connection to `key` ended by itself.
     pub fn ended(&mut self, key: &str) {
         let now = self.last;
@@ -945,7 +961,10 @@ impl Ways {
         } else if matches!(self.service, Service::Lists(_)) && here().any(|i| i.way == Way::Own) {
             Say::CantSee
         } else if !self.wifi
-            && here().any(|ipad| ipad.way == Way::None && ipad.driver && ipad.waits())
+            && here().any(|ipad| {
+                let waits = ipad.way == Way::None && ipad.driver && ipad.waits();
+                waits || ipad.mute && self.asked
+            })
         {
             Say::Unlock
         } else if !self.wifi

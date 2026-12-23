@@ -491,6 +491,7 @@ impl<P: Pc> Runner<P> {
         let mut ended = Vec::new();
         for (number, own) in &state.own {
             own.mux.check(now);
+            self.ways.mute(&own.key, own.mux.is_silent());
             if own.mux.answers() {
                 self.ways.answers(&own.key);
             }

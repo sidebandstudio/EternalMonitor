@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::transport::usbmuxd::APP_PORT;
 
@@ -218,10 +218,17 @@ struct State {
     rx: u16,
     ports: HashMap<u16, Port>,
     last_port: u16,
-    /// The device owes an answer, and has said nothing at all since.
+    /// The device owes an answer, and has taken nothing more since.
     owes: Option<Instant>,
-    /// When it was asked once more.
+    /// It took something of what was on its way.
+    took: bool,
+    /// When it was asked once more, and whether it has answered that.
     asked: Option<Instant>,
+    called_back: bool,
+    /// When it began to say other things instead, and last did.
+    speaks: Option<(Instant, Instant)>,
+    /// It says nothing at all, and nobody knows why.
+    silent: bool,
     /// How often in a row it answered that, but not what it owes.
     evaded: u32,
     /// It has answered a call, whatever the answer was.
@@ -337,19 +344,44 @@ impl State {
         from
     }
 
-    /// Something came from the device, so it hears us.
+    /// Something came from the device. If it takes nothing and answers no call
+    /// but goes on speaking, it is awake and hears nothing any more.
     fn alive(&mut self, now: Instant) {
         let owes = self.ports.values().any(Port::is_owed);
-        self.owes = owes.then_some(now);
-        if self.asked.take().is_some() {
-            self.evaded += 1;
-            info!(owes, "The iPad was quiet and still answers");
+        let called_back = std::mem::take(&mut self.called_back);
+        if std::mem::take(&mut self.took) || called_back || !owes {
+            self.owes = owes.then_some(now);
+            if self.asked.take().is_some() {
+                self.evaded += u32::from(called_back);
+                info!(owes, "The iPad was quiet and still answers");
+            }
+            (self.speaks, self.silent) = (None, false);
+            return;
+        }
+        let Some(asked) = self.asked else {
+            return;
+        };
+        let (since, _) = (self.speaks)
+            .filter(|(_, last)| now.saturating_duration_since(*last) < ASKS)
+            .unwrap_or((now, now));
+        self.speaks = Some((since, now));
+        if now.saturating_duration_since(since) >= ANSWERS_CALL {
+            let why = format!(
+                "the device speaks but hears nothing any more: asked {:.1} s ago, {} streams open",
+                now.saturating_duration_since(asked).as_secs_f32(),
+                self.open()
+            );
+            self.die(io::ErrorKind::TimedOut, &why);
         }
     }
 
-    /// Whether the device still hears us. A quiet one is healthy: it owes
-    /// nothing, or answers when it is asked once more. That goes to the
-    /// device itself and not to the app, which may sleep on what it got.
+    fn open(&self) -> usize {
+        self.ports.values().filter(|port| port.open).count()
+    }
+
+    /// Asks a device once more that owes an answer. That goes to the device
+    /// itself and not to the app, which may sleep on what it got. One that says
+    /// nothing at all may only be locked or asleep, so it is kept.
     fn check(&mut self, now: Instant) {
         let Some(since) = self.owes.filter(|_| self.dead.is_none() && !self.leaving) else {
             return;
@@ -364,13 +396,17 @@ impl State {
                     ..Port::new(APP_PORT)
                 });
             }
-            Some(asked) if now.saturating_duration_since(asked) >= ANSWERS_CALL => {
-                let open = self.ports.values().filter(|port| port.open).count();
-                let why = format!(
-                    "the device hears nothing any more: quiet for {:.1} s, {open} streams open",
-                    quiet.as_secs_f32()
+            Some(asked)
+                if !self.silent
+                    && self.speaks.is_none()
+                    && now.saturating_duration_since(asked) >= ANSWERS_CALL =>
+            {
+                self.silent = true;
+                warn!(
+                    quiet_s = quiet.as_secs(),
+                    streams = self.open(),
+                    "The iPad says nothing at all: locked, asleep or gone deaf. It is kept"
                 );
-                self.die(io::ErrorKind::TimedOut, &why);
             }
             _ => {}
         }
@@ -459,6 +495,7 @@ impl State {
         };
         if port.dropped {
             // Nobody waits for it, and the answer was all that counted.
+            self.called_back |= port.is_owed();
             port.acked = port.seq;
             if tcp.flags & RST != 0 {
                 self.ports.remove(&tcp.to);
@@ -479,7 +516,7 @@ impl State {
         }
         if tcp.ack.wrapping_sub(port.acked) as i32 > 0 {
             port.acked = tcp.ack;
-            self.evaded = 0;
+            (self.took, self.evaded) = (true, 0);
         }
         if refused {
             let why = String::from_utf8_lossy(data);
@@ -710,6 +747,11 @@ impl Mux {
     /// Whether the device has ever answered a call.
     pub fn answers(&self) -> bool {
         self.shared.state.lock().answers
+    }
+
+    /// Whether the device owes an answer and says nothing at all.
+    pub fn is_silent(&self) -> bool {
+        self.shared.state.lock().silent
     }
 
     /// Tells the device that every stream ends and lets go of the cable. Once
@@ -985,7 +1027,7 @@ mod tests {
     /// A healthy iPad may say nothing for hours: no stream, its app in the
     /// background, or a still picture. A deaf one owes an answer.
     #[test]
-    fn a_quiet_ipad_is_left_alone_and_a_deaf_one_is_noticed() {
+    fn a_quiet_ipad_is_left_alone() {
         let start = Instant::now();
         let at = |secs| start + Duration::from_secs(secs);
         // Nothing was asked of it.
@@ -1029,16 +1071,35 @@ mod tests {
         state.alive(at(600));
         assert!(state.owes.is_none() && state.evaded == 0);
 
-        // Deaf: noticed after five seconds.
+        // It says nothing at all, for hours. It may be locked, so it is kept
+        // and asked only once.
         state.ports.get_mut(&HERE).unwrap().outbox.extend(b"hello");
         goes_out(&mut state).unwrap();
         state.owes = Some(at(600));
-        for secs in 600..605 {
+        let mut call = None;
+        for secs in 600..8000 {
             state.check(at(secs));
-            assert!(state.dead.is_none(), "{secs}");
+            assert_eq!(state.silent, secs >= 605, "{secs}");
+            if let Some(tcp) = goes_out(&mut state) {
+                assert!(call.replace(tcp).is_none(), "asked twice");
+            }
         }
-        state.check(at(605));
-        assert!(state.dead.is_some() && state.ports[&HERE].closed.is_some());
+        assert!(state.dead.is_none());
+        // It wakes, and its app speaks before the iPad answers.
+        for _ in 0..3 {
+            let heard = state.ports[&HERE].heard;
+            says(&mut state, from_app(heard, 6), b"here again");
+            state.alive(at(8000));
+        }
+        let call = call.unwrap();
+        let answer = Tcp {
+            to: call.from,
+            flags: SYN | ACK,
+            ..from_app(0, call.seq + 1)
+        };
+        says(&mut state, answer, b"");
+        state.alive(at(8001));
+        assert!(state.dead.is_none() && !state.silent && state.asked.is_none());
 
         // The PC slept in the middle of it: that is nobody's silence.
         let mut state = one_stream(1, 1);
@@ -1046,6 +1107,30 @@ mod tests {
         state.check(at(8 * 3600));
         assert!(state.dead.is_none());
         assert_eq!(goes_out(&mut state).unwrap().flags, SYN);
+    }
+
+    /// Awake for sure, for it goes on speaking, but it takes nothing and answers
+    /// no call.
+    #[test]
+    fn an_ipad_that_speaks_and_hears_nothing_is_noticed() {
+        let start = Instant::now();
+        let mut state = one_stream(1, 1);
+        state.ports.get_mut(&HERE).unwrap().outbox.extend(b"hello");
+        goes_out(&mut state).unwrap();
+        state.owes = Some(start);
+        let mut quarter = 0;
+        while state.dead.is_none() {
+            quarter += 1;
+            let now = start + Duration::from_millis(250 * quarter);
+            let heard = state.ports[&HERE].heard;
+            says(&mut state, from_app(heard, 1), b"still here");
+            state.alive(now);
+            state.check(now);
+            while goes_out(&mut state).is_some() {}
+        }
+        // Asked after three seconds, and two more to answer.
+        assert!((20..=22).contains(&quarter), "{quarter} quarters");
+        assert!(state.ports[&HERE].closed.is_some());
     }
 
     #[test]

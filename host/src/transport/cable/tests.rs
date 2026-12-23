@@ -12,7 +12,7 @@ use super::mux::{is_silent, packet, read_tcp, Mux, Pipe, Splitter, Tcp, ACK, RST
 use super::stand_in::{Manners, StandIn, ECHO, SINK};
 use super::way::{Act, NotInstalled, Order, Plugged, Say, Service, Trouble, Way, Ways, LIMIT};
 use super::*;
-use crate::transport::link::{FramedLink, Link, PeerId};
+use crate::transport::link::{FramedLink, Link, PeerId, PREAMBLE};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -1458,7 +1458,7 @@ async fn an_ipad_on_the_cable_gets_a_tunnel_to_its_app() {
     assert_eq!((own.len(), key.as_str()), (1, "a"));
     assert!(cable.here().contains_key("a"));
     let mut tunnel = cable.connect(*number).await.unwrap();
-    let hello = [&super::super::link::PREAMBLE[..], b"hello"].concat();
+    let hello = [&PREAMBLE[..], b"hello"].concat();
     tunnel.write_all(&hello).await.unwrap();
     let mut back = [0; 5];
     tunnel.read_exact(&mut back).await.unwrap();
@@ -1783,6 +1783,36 @@ async fn an_ipad_that_goes_deaf_in_the_middle_is_opened_again() {
     .await;
     let again = *cable.own().keys().next().unwrap();
     cable.connect(again).await.unwrap();
+}
+
+/// One that says nothing at all may be locked: its tunnel stays, somebody who
+/// looks at our window reads what to do, and it goes on when it wakes.
+#[tokio::test]
+async fn an_ipad_that_falls_asleep_keeps_its_connection() {
+    let pc = FakePc::default();
+    pc.0.lock().ipads.insert("a");
+    let says = Arc::new(Mutex::new(Say::Nothing));
+    let said = Arc::clone(&says);
+    let cable = Cable::start(pc.clone(), true, Known::default(), move |view| {
+        *said.lock() = view.say;
+    });
+    cable.wish(Wish::Person);
+    cable.service(None);
+    reaches("our own way", || !cable.own().is_empty()).await;
+    let number = *cable.own().keys().next().unwrap();
+    let mut stream = cable.connect(number).await.unwrap();
+    stream.write_all(PREAMBLE).await.unwrap();
+    let pipe = Arc::clone(&pc.0.lock().pipes[0]);
+    pipe.sleep();
+    stream.write_all(b"are you there").await.unwrap();
+    reaches("it says what to do", || *says.lock() == Say::Unlock).await;
+    pipe.wake();
+    let mut answer = [0; 13];
+    stream.read_exact(&mut answer).await.unwrap();
+    assert_eq!(&answer, b"are you there");
+    reaches("all is well", || *says.lock() == Say::Nothing).await;
+    assert_eq!(cable.own().into_keys().collect::<Vec<_>>(), [number]);
+    assert_eq!(pc.0.lock().opened, ["a"]);
 }
 
 /// A cable with one iPad that a person asked for, for the tests of others.
