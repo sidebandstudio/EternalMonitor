@@ -1,3 +1,7 @@
+//! The volume of Windows' speakers and its microphones.
+
+use std::cell::RefCell;
+
 use windows::core::Result;
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
@@ -8,19 +12,18 @@ use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
 
-use crate::deck::sound::{Card, Levels};
+use crate::deck::speakers::{Device, Hal, Side};
 
-/// The speakers Windows uses, and every microphone that is there: a program
-/// can listen to another than Windows' own choice.
+/// What plays and records here. Windows calls each by a long name; its
+/// number is its place in this list, for as long as the list is there.
 pub(super) struct Endpoints {
     list: Option<IMMDeviceEnumerator>,
-    /// The microphones turned off here. Turning it on again leaves alone
-    /// those that were off before.
-    muted_here: Vec<String>,
+    known: RefCell<Vec<(String, IAudioEndpointVolume)>>,
 }
 
 impl Endpoints {
-    /// On the source's thread, which stays in this apartment until it ends.
+    /// On the thread that uses it, which stays in this apartment until it
+    /// ends.
     pub fn new() -> Self {
         let list = unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
@@ -31,36 +34,40 @@ impl Endpoints {
         }
         Self {
             list: list.ok(),
-            muted_here: Vec::new(),
+            known: RefCell::default(),
         }
     }
 
-    fn speakers(&self) -> Option<IAudioEndpointVolume> {
-        let list = self.list.as_ref()?;
-        unsafe {
-            let device = list.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
-            device.Activate(CLSCTX_ALL, None).ok()
+    /// The number of `device`. One that was away has the same again.
+    fn number(&self, device: &IMMDevice) -> Result<Device> {
+        let volume = unsafe { device.Activate(CLSCTX_ALL, None) }?;
+        let name = name_of(device)?;
+        let mut known = self.known.borrow_mut();
+        let place = known.iter().position(|(one, _)| *one == name);
+        if let Some(place) = place {
+            known[place].1 = volume;
+            return Ok(place as Device);
         }
+        known.push((name, volume));
+        Ok(known.len() as Device - 1)
     }
 
-    fn microphones(&self) -> Vec<(String, IAudioEndpointVolume)> {
-        self.list.as_ref().map_or(Vec::new(), |list| {
-            let found = unsafe { list.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE) };
-            let count = found
-                .as_ref()
-                .map_or(0, |found| unsafe { found.GetCount().unwrap_or(0) });
-            (0..count)
-                .filter_map(|at| {
-                    let device = unsafe { found.as_ref().ok()?.Item(at) }.ok()?;
-                    let volume = unsafe { device.Activate(CLSCTX_ALL, None) }.ok()?;
-                    Some((id_of(&device).ok()?, volume))
-                })
-                .collect()
-        })
+    fn with<T>(
+        &self,
+        device: Device,
+        ask: impl FnOnce(&IAudioEndpointVolume) -> Result<T>,
+    ) -> Option<T> {
+        let known = self.known.borrow();
+        let (_, volume) = known.get(device as usize)?;
+        let answer = ask(volume);
+        if let Err(error) = &answer {
+            tracing::debug!(%error, "A device didn't answer about its sound");
+        }
+        answer.ok()
     }
 }
 
-fn id_of(device: &IMMDevice) -> Result<String> {
+fn name_of(device: &IMMDevice) -> Result<String> {
     unsafe {
         let id = device.GetId()?;
         let text = id.to_string().unwrap_or_default();
@@ -69,58 +76,68 @@ fn id_of(device: &IMMDevice) -> Result<String> {
     }
 }
 
-fn is_muted(volume: &IAudioEndpointVolume) -> bool {
-    unsafe { volume.GetMute() }.is_ok_and(|muted| muted.as_bool())
-}
-
-fn mute(volume: &IAudioEndpointVolume, muted: bool) -> bool {
-    unsafe { volume.SetMute(muted, std::ptr::null()) }.is_ok()
-}
-
-impl Card for Endpoints {
-    fn levels(&mut self) -> Levels {
-        let microphones = self.microphones();
-        Levels {
-            sound: self.speakers().and_then(|speakers| {
-                let level = unsafe { speakers.GetMasterVolumeLevelScalar() }.ok()?;
-                Some(((level * 100.0).round() as u8, is_muted(&speakers)))
-            }),
-            fixed: false,
-            mic_muted: (!microphones.is_empty())
-                .then(|| microphones.iter().all(|(_, volume)| is_muted(volume))),
-            mic_fixed: false,
-        }
+impl Hal for Endpoints {
+    fn name(&self, device: Device) -> String {
+        let known = self.known.borrow();
+        known[device as usize].0.clone()
     }
 
-    fn set_volume(&mut self, percent: u8) -> bool {
-        self.speakers().is_some_and(|speakers| {
-            let level = f32::from(percent) / 100.0;
-            unsafe { speakers.SetMasterVolumeLevelScalar(level, std::ptr::null()) }.is_ok()
+    fn used(&self, side: Side) -> Option<Device> {
+        let flow = match side {
+            Side::Output => eRender,
+            Side::Input => eCapture,
+        };
+        let device = unsafe { self.list.as_ref()?.GetDefaultAudioEndpoint(flow, eConsole) };
+        self.number(&device.ok()?).ok()
+    }
+
+    fn microphones(&self) -> Vec<Device> {
+        let all = || -> Result<Vec<Device>> {
+            let Some(list) = &self.list else {
+                return Ok(Vec::new());
+            };
+            unsafe {
+                let found = list.EnumAudioEndpoints(eCapture, DEVICE_STATE_ACTIVE)?;
+                let places = 0..found.GetCount()?;
+                let numbers = places.filter_map(|at| self.number(&found.Item(at).ok()?).ok());
+                Ok(numbers.collect())
+            }
+        };
+        all().unwrap_or_default()
+    }
+
+    /// Asked only about one that can't be turned off, and Windows gives each
+    /// a switch: it said nothing, so it counts as heard.
+    fn runs(&self, _: Device) -> bool {
+        true
+    }
+
+    /// A microphone has its switch, and keeps how loud it is.
+    fn volume(&self, device: Device, side: Side) -> Option<f32> {
+        let level = |volume: &IAudioEndpointVolume| unsafe { volume.GetMasterVolumeLevelScalar() };
+        (side == Side::Output)
+            .then(|| self.with(device, level))
+            .flatten()
+    }
+
+    fn set_volume(&mut self, device: Device, _: Side, volume: f32) -> bool {
+        self.with(device, |it| unsafe {
+            it.SetMasterVolumeLevelScalar(volume, std::ptr::null())
         })
+        .is_some()
     }
 
-    fn mute(&mut self, muted: bool) -> bool {
-        self.speakers()
-            .is_some_and(|speakers| mute(&speakers, muted))
+    fn muted(&self, device: Device, _: Side) -> Option<bool> {
+        self.with(device, |it| unsafe { it.GetMute() })
+            .map(|muted| muted.as_bool())
     }
 
-    fn mute_mic(&mut self, muted: bool) -> bool {
-        let microphones = self.microphones();
-        if muted {
-            let on = microphones.iter().filter(|(_, volume)| !is_muted(volume));
-            let on: Vec<_> = on.collect();
-            self.muted_here = on.iter().map(|(id, _)| id.clone()).collect();
-            // Each of them, even when one fails.
-            return on
-                .iter()
-                .fold(true, |all, (_, volume)| mute(volume, true) && all);
-        }
-        let here = |id: &String| self.muted_here.contains(id);
-        // Turned off elsewhere: all of them, then.
-        let any_here = microphones.iter().any(|(id, _)| here(id));
-        microphones
-            .iter()
-            .filter(|(id, _)| !any_here || here(id))
-            .fold(true, |all, (_, volume)| mute(volume, false) && all)
+    fn set_muted(&mut self, device: Device, _: Side, muted: bool) -> bool {
+        self.with(device, |it| unsafe { it.SetMute(muted, std::ptr::null()) })
+            .is_some()
+    }
+
+    fn silent_at_zero(&self, _: Device) -> bool {
+        false
     }
 }

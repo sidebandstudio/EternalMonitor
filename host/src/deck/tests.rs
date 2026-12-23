@@ -25,50 +25,6 @@ struct Room {
 
 struct Lamp(Arc<Room>);
 
-/// A lamp that goes out when the program ends.
-struct Bulb(Arc<Room>);
-
-impl Source for Bulb {
-    fn offers(&mut self) -> Vec<Group> {
-        Vec::new()
-    }
-    fn face(&mut self, _: &Do) -> Face {
-        unknown_face()
-    }
-    fn press(&mut self, _: &Do, _: &Press) -> Result<(), Words> {
-        Ok(())
-    }
-    fn end(&mut self) {
-        drop(self.0.busy.lock());
-        self.0.on.store(false, Ordering::SeqCst);
-    }
-}
-
-#[test]
-fn the_end_of_the_program_waits_for_its_sources_but_not_forever() {
-    let room = Arc::new(Room::default());
-    room.on.store(true, Ordering::SeqCst);
-    let bulb = Arc::clone(&room);
-    let meet = move || {
-        let bulb = Arc::clone(&bulb);
-        Computer::new(Ready::default).with("bulb", move || Bulb(bulb))
-    };
-    // Nobody has looked at it yet, so there is nothing to end.
-    let deck = Arc::new(Deck::with(meet));
-    deck.finish(Duration::from_secs(60));
-    while deck.view().starting {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    let busy = room.busy.lock();
-    deck.finish(Duration::from_millis(50));
-    assert!(room.on.load(Ordering::SeqCst));
-    drop(busy);
-    deck.finish(Duration::from_secs(60));
-    while room.on.load(Ordering::SeqCst) {
-        std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
 fn lamp() -> Do {
     Do::new("lamp", "switch", Value::Null)
 }

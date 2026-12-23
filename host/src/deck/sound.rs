@@ -28,8 +28,10 @@ pub(crate) trait Card {
     /// All of them or none. Turning them on leaves alone those that were off
     /// before.
     fn mute_mic(&mut self, muted: bool) -> bool;
-    /// The program ends.
-    fn end(&mut self) {}
+    /// Whether a microphone that is there is off because of this program,
+    /// or of its last start. Without the program nobody would find what turns
+    /// it on.
+    fn keeps_off(&mut self) -> bool;
 }
 
 pub(crate) struct Sound<C> {
@@ -159,10 +161,6 @@ impl<C: Card> Source for Sound<C> {
         done.then_some(())
             .ok_or_else(|| say("The computer didn't change the sound."))
     }
-
-    fn end(&mut self) {
-        self.card.end();
-    }
 }
 
 #[cfg(test)]
@@ -186,6 +184,9 @@ mod tests {
         fn mute_mic(&mut self, muted: bool) -> bool {
             self.0.mic_muted = Some(muted);
             true
+        }
+        fn keeps_off(&mut self) -> bool {
+            self.0.mic_muted == Some(true)
         }
     }
 

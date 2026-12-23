@@ -15,8 +15,9 @@ use super::explorer::Explorer;
 use super::keys::{Keyboard, Keys, Mod, Shortcuts};
 use super::music::{Music, Order, Player, Playing};
 use super::open::Open;
-use super::sound::Sound;
+use super::sound::{Card, Sound};
 use super::source::{say, Words};
+use super::speakers::{self, Speakers};
 use super::{Computer, Ready};
 use crate::input::mac::cg::{self, CgPoster};
 use crate::input::mac::current_layout::CurrentLayout;
@@ -28,16 +29,14 @@ use crate::input::InputBlocked;
 pub(super) fn computer() -> Computer {
     let layout = CurrentLayout::follow();
     Computer::new(ready)
-        .with("sound", || {
-            let folder = crate::settings::app_data_dir();
-            Sound::new(folder.map_or_else(
-                || sound::Speakers::new(sound::CoreAudio),
-                |folder| sound::Speakers::in_folder(sound::CoreAudio, &folder),
-            ))
-        })
+        .with("sound", || Sound::new(Speakers::noting(sound::CoreAudio)))
         .with("music", || Music::new(MediaKeys))
         .with("open", || Open::new(Explorer::<programs::Mac>::new()))
         .with("keys", || Shortcuts(PostKeys(CgPoster::new(layout))))
+}
+
+pub(super) fn microphones() -> Option<Box<dyn Card>> {
+    speakers::noted(|| sound::CoreAudio)
 }
 
 pub(super) fn ready() -> Ready {

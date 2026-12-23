@@ -35,15 +35,22 @@ use super::explorer::Explorer;
 use super::keys::{Keyboard, Keys, Mod, Shortcuts};
 use super::music::Music;
 use super::open::Open;
-use super::sound::Sound;
+use super::sound::{Card, Sound};
+use super::speakers::{self, Speakers};
 use super::{Computer, Ready};
 
 pub(super) fn computer() -> Computer {
     Computer::new(ready)
-        .with("sound", || Sound::new(sound::Endpoints::new()))
+        .with("sound", || {
+            Sound::new(Speakers::noting(sound::Endpoints::new()))
+        })
         .with("music", || Music::new(media::Session::new()))
         .with("open", || Open::new(Explorer::<programs::Windows>::new()))
         .with("keys", || Shortcuts(SendKeys))
+}
+
+pub(super) fn microphones() -> Option<Box<dyn Card>> {
+    speakers::noted(sound::Endpoints::new)
 }
 
 /// Windows gives the lock screen and its permission questions a desktop of
@@ -436,6 +443,13 @@ mod tests {
         assert_eq!(programs::as_folder(std::path::Path::new(r"C:\")), r"C:\");
     }
 
+    #[test]
+    fn a_browser_that_gives_no_name_is_found_by_what_it_opens() {
+        let app = programs::app_in("FirefoxURL-308046B0AF4A39CB");
+        assert_eq!(app, Some("308046B0AF4A39CB"));
+        assert_eq!(programs::app_in("ChromeHTML"), None);
+    }
+
     /// What this computer says, and that it does what a press asks. It is put
     /// back as it was. Run it by hand, on a computer nobody uses:
     /// `cargo test -p eternal-host --lib a_real_computer -- --ignored --nocapture`.
@@ -444,10 +458,9 @@ mod tests {
     fn a_real_computer_answers() {
         use super::super::music::Player;
         use super::super::open::Shell;
-        use super::super::sound::Card;
 
         println!("ready: {:?}", ready());
-        let mut card = sound::Endpoints::new();
+        let mut card = Speakers::new(sound::Endpoints::new());
         let before = card.levels();
         println!("sound: {before:?}");
         if let Some((volume, muted)) = before.sound {

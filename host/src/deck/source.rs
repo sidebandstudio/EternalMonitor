@@ -381,9 +381,6 @@ pub trait Source {
 
     /// Carries out a press, or says why not.
     fn press(&mut self, what: &Do, press: &Press) -> Result<(), Words>;
-
-    /// The program ends: puts back what mustn't stay without it.
-    fn end(&mut self) {}
 }
 
 #[cfg(test)]

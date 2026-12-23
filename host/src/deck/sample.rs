@@ -2,6 +2,7 @@
 //! Nothing on it plays, opens or presses anything real.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use super::keys::{Keyboard, Keys, Shortcuts};
@@ -57,6 +58,43 @@ impl Card for Still<Levels> {
     fn mute_mic(&mut self, muted: bool) -> bool {
         self.0.mic_muted = Some(muted);
         true
+    }
+    fn keeps_off(&mut self) -> bool {
+        self.0.mic_muted == Some(true)
+    }
+}
+
+/// A microphone that is off. `stuck`: for good.
+pub(super) fn microphone(off: Arc<AtomicBool>, stuck: bool) -> Box<dyn Card> {
+    Box::new(Microphone { off, stuck })
+}
+
+struct Microphone {
+    off: Arc<AtomicBool>,
+    stuck: bool,
+}
+
+impl Card for Microphone {
+    fn levels(&mut self) -> Levels {
+        Levels {
+            mic_muted: Some(self.keeps_off()),
+            ..Levels::default()
+        }
+    }
+    fn set_volume(&mut self, _: u8) -> bool {
+        false
+    }
+    fn mute(&mut self, _: bool) -> bool {
+        false
+    }
+    fn mute_mic(&mut self, muted: bool) -> bool {
+        if !self.stuck {
+            self.off.store(muted, Ordering::SeqCst);
+        }
+        !self.stuck
+    }
+    fn keeps_off(&mut self) -> bool {
+        self.off.load(Ordering::SeqCst)
     }
 }
 
