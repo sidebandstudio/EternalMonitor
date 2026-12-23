@@ -618,6 +618,26 @@ impl AnalyzerApp {
     }
 
     fn device_drawing(&mut self, ui: &mut Ui, device: &Device) {
+        // An iPhone without a Pencil doesn't say these two.
+        if device.value(DEVICE_DRAW_WITH).is_some() {
+            self.device_tool(ui, device);
+            widgets::rule(ui);
+        }
+        self.device_area(ui, device);
+        if device.value(DEVICE_DRAWING_MODE).is_none() {
+            return;
+        }
+        widgets::rule(ui);
+        let name = tr("Drawing mode");
+        let text = tr("Draw in Windows apps, with pressure and tilt.");
+        self.device_switch(ui, device, DEVICE_DRAWING_MODE, name, text);
+        if device.is_on(DEVICE_DRAWING_MODE) {
+            let note = tr("The PC's sound is off meanwhile. In Clip Studio Paint, choose Preferences > Tablet > Tablet PC.");
+            widgets::row_note(ui, note, TEXT_MUTED);
+        }
+    }
+
+    fn device_tool(&mut self, ui: &mut Ui, device: &Device) {
         let finger = device.value(DEVICE_DRAW_WITH) == Some(DRAW_FINGER);
         let text = if finger {
             tr("Touch to click, drag to draw.")
@@ -633,16 +653,6 @@ impl AnalyzerApp {
             text,
             &options,
         );
-        widgets::rule(ui);
-        self.device_area(ui, device);
-        widgets::rule(ui);
-        let name = tr("Drawing mode");
-        let text = tr("Draw in Windows apps, with pressure and tilt.");
-        self.device_switch(ui, device, DEVICE_DRAWING_MODE, name, text);
-        if device.is_on(DEVICE_DRAWING_MODE) {
-            let note = tr("The PC's sound is off meanwhile. In Clip Studio Paint, choose Preferences > Tablet > Tablet PC.");
-            widgets::row_note(ui, note, TEXT_MUTED);
-        }
     }
 
     fn device_area(&mut self, ui: &mut Ui, device: &Device) {

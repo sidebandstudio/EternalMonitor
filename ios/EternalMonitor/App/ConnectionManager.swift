@@ -1003,7 +1003,10 @@ final class ConnectionManager: ObservableObject {
     }
 
     /// Touch is what the graphics tablet and Drawing mode are made of.
-    private var fixedSettings: Set<DeviceSettings.Kind> { sessionTabletMode || sessionDrawingMode ? [.touch] : [] }
+    private var fixedSettings: Set<DeviceSettings.Kind> {
+        let fixed: Set<DeviceSettings.Kind> = sessionTabletMode || sessionDrawingMode ? [.touch] : []
+        return DeviceNoun.takesPencil ? fixed : fixed.union(DeviceSettings.forPencil)
+    }
 
     private func sayDeviceSettings() {
         guard preferenceWatch != nil else { return }

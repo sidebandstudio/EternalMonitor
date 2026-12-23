@@ -348,6 +348,7 @@ fn the_ipads_settings_from_the_home_page() {
     let pc = Pc::new();
     let mut results = SnapshotResults::new();
     a_change_shows_at_once_and_the_ipad_has_the_last_word(&pc, &mut results);
+    without_a_pencil_there_is_no_tool_to_choose(&pc);
     a_name_is_typed_here(&pc, &mut results);
     an_ipad_that_is_away_can_only_be_read(&pc, &mut results);
     what_changed_meanwhile_is_marked(&pc, &mut results);
@@ -439,6 +440,22 @@ fn a_change_shows_at_once_and_the_ipad_has_the_last_word(pc: &Pc, results: &mut 
         .accesskit_node()
         .is_disabled());
     results.extend_harness(&mut app);
+}
+
+fn without_a_pencil_there_is_no_tool_to_choose(pc: &Pc) {
+    pc.afresh();
+    let shared = shared();
+    let mut ipad = Ipad::new(&shared);
+    let mut app = window(&shared, OPENS, 1.0);
+    press(&mut app, "iPad settings");
+    assert!(shows(&app, "Draw with") && shows(&app, "Drawing mode"));
+    let settings = &mut ipad.said.settings;
+    settings.retain(|s| ![DEVICE_DRAW_WITH, DEVICE_DRAWING_MODE].contains(&s.kind));
+    ipad.said.revision += 1;
+    ipad.say();
+    app.run_steps(4);
+    assert!(!shows(&app, "Draw with") && !shows(&app, "Drawing mode"));
+    assert!(shows(&app, "Drawing area"));
 }
 
 fn a_name_is_typed_here(pc: &Pc, results: &mut SnapshotResults) {
