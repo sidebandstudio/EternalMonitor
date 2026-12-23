@@ -145,6 +145,11 @@ mod mac {
                         let typed = types(kvk, false, true);
                         assert_eq!(typed, Some(wanted.to_ascii_lowercase()), "{name} {shape}");
                         assert_eq!(shifted, shift, "{name} {shape} {wanted}");
+                    } else if wanted.is_ascii_digit() {
+                        // Its key alone, also where typing it takes Shift.
+                        assert!(!shifted, "{name} {shape} {wanted}");
+                        let typed = [false, true].map(|shift| types(kvk, shift, true));
+                        assert!(typed.contains(&Some(wanted)), "{name} {shape} {wanted}");
                     } else if ![types(kvk, shifted, true), types(kvk, shifted, false)]
                         .contains(&Some(wanted))
                     {

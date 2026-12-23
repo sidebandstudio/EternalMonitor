@@ -130,8 +130,8 @@ private struct DeckAdd: View {
             }
             .navigationDestination(item: $own) { own in
                 switch own {
-                case .keys: OwnKeys { put(.keys(mods: $0, key: $1)) }
-                case .web: OwnPage { put(.web($0)) }
+                case .keys: OwnKeys(mac: model.isMac) { put(.keys(mods: $0, key: $1)) }
+                case .web: OwnPage(mac: model.isMac) { put(.web($0)) }
                 }
             }
         }
@@ -188,6 +188,7 @@ private struct OfferRow: View {
 }
 
 private struct OwnPage: View {
+    let mac: Bool
     let add: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
@@ -203,7 +204,7 @@ private struct OwnPage: View {
                     .accessibilityIdentifier("deck.web.address")
                     .onSubmit(finish)
             } footer: {
-                Text(L("It opens in the browser on your PC."))
+                Text(mac ? L("It opens in the browser on your Mac.") : L("It opens in the browser on your PC."))
             }
             .listRowBackground(Theme.surface)
         }
@@ -220,21 +221,36 @@ private struct OwnPage: View {
     }
 }
 
-private struct OwnKeys: View {
+struct OwnKeys: View {
+    let mac: Bool
     let add: ([String], String) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var mods: Set<String> = ["ctrl"]
+    @State private var mods: Set<String>
     @State private var character = ""
     @State private var named = ""
 
-    /// In the computer's spelling, and as they are written on the keys where
+    init(mac: Bool, add: @escaping ([String], String) -> Void) {
+        self.mac = mac
+        self.add = add
+        // Most shortcuts begin with it.
+        mods = [mac ? "cmd" : "ctrl"]
+    }
+
+    /// In the computer's spelling, and as they are written on its keys where
     /// this device's owner lives.
-    private static var holds: [(String, String)] { [("ctrl", L("Ctrl")), ("alt", "Alt"), ("shift", L("Shift"))] }
-    private static var names: [(String, String)] {
-        [("enter", L("Enter")), ("esc", L("Esc")), ("tab", "Tab"), ("space", L("Space bar")), ("backspace", L("Backspace")),
-         ("delete", L("Del")), ("home", L("Home key")), ("end", L("End key")), ("page_up", L("Page Up")), ("page_down", L("Page Down")),
-         ("left", "←"), ("right", "→"), ("up", "↑"), ("down", "↓"), ("print", L("Print Screen"))]
-            + (1...12).map { ("f\($0)", "F\($0)") }
+    static func holds(mac: Bool) -> [(id: String, name: String)] {
+        mac ? [("ctrl", "Ctrl"), ("alt", "Option"), ("shift", "⇧ Shift"), ("cmd", "⌘ Command")]
+            : [("ctrl", L("Ctrl")), ("alt", "Alt"), ("shift", L("Shift"))]
+    }
+    static func names(mac: Bool) -> [(id: String, name: String)] {
+        let named = mac
+            ? [("enter", "↩ Return"), ("esc", "Esc"), ("tab", "⇥ Tab"), ("space", L("Space bar")), ("backspace", "Delete"),
+               ("delete", "Fn + Delete"), ("home", "Fn + ←"), ("end", "Fn + →"), ("page_up", "Fn + ↑"), ("page_down", "Fn + ↓"),
+               ("left", "←"), ("right", "→"), ("up", "↑"), ("down", "↓")]
+            : [("enter", L("Enter")), ("esc", L("Esc")), ("tab", "Tab"), ("space", L("Space bar")), ("backspace", L("Backspace")),
+               ("delete", L("Del")), ("home", L("Home key")), ("end", L("End key")), ("page_up", L("Page Up")), ("page_down", L("Page Down")),
+               ("left", "←"), ("right", "→"), ("up", "↑"), ("down", "↓"), ("print", L("Print Screen"))]
+        return named + (1...12).map { ("f\($0)", "F\($0)") }
     }
 
     private var key: String { named.isEmpty ? character : named }
@@ -242,7 +258,7 @@ private struct OwnKeys: View {
     var body: some View {
         Form {
             Section {
-                ForEach(Self.holds, id: \.0) { id, name in
+                ForEach(Self.holds(mac: mac), id: \.id) { id, name in
                     Toggle(isOn: .init { mods.contains(id) } set: { if $0 { mods.insert(id) } else { mods.remove(id) } }) { Text(verbatim: name) }
                         .accessibilityIdentifier("deck.keys.\(id)")
                 }
@@ -260,7 +276,7 @@ private struct OwnKeys: View {
                     }
                 Picker(L("Other key"), selection: $named) {
                     Text(L("None")).tag("")
-                    ForEach(Self.names, id: \.0) { id, name in Text(verbatim: name).tag(id) }
+                    ForEach(Self.names(mac: mac), id: \.id) { id, name in Text(verbatim: name).tag(id) }
                 }
             } header: { Text(L("Press")) }
             .listRowBackground(Theme.surface)
@@ -271,7 +287,7 @@ private struct OwnKeys: View {
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button(L("Add")) {
-                    add(Self.holds.map(\.0).filter(mods.contains), key)
+                    add(Self.holds(mac: mac).map(\.id).filter(mods.contains), key)
                     dismiss()
                 }
                 .disabled(key.isEmpty)

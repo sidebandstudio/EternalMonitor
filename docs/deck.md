@@ -105,12 +105,48 @@ Going live and ending the stream take a second press, half a second to four
 seconds after the first, so a double tap does neither. Ending a recording takes
 one press, and the next second starts no new one. A press that saw something
 else than what is true now does nothing. While OBS tries to reach the service
-again, the button says "Reconnecting".
+again, the button says "Reconnecting". What OBS says happened to a recording or
+stream counts as it is: asked right then, it can still answer as before.
+
+## On Windows and on a Mac
+
+`windows.rs` and `mac.rs` list the computer's sources. Both find programs, keep
+their icons and open things through `explorer.rs`; how each system does it is a
+`System`.
+
+`speakers.rs` turns speakers and microphones off and on again; `mac/sound.rs`
+and `windows/sound.rs` only tell it of the computer's devices. The microphone
+button turns off every real microphone. On brings back those it turned off, and
+no other; if all were off for another reason, the one in use. A microphone goes
+live only when somebody taps for it: those turned off here stay off when the
+program ends, and `microphones-off.json` beside the settings tells the next
+start which ones they are. Whoever quits meanwhile is asked once
+(`gui/quit_ask.rs`), but not when the computer shuts down or an update installs.
+
+Windows brings a program to the front only for one that is in front itself or
+just had input, so `windows/programs.rs` gives itself a mouse that didn't move.
+
+A Mac's buttons ask for no permission.
+
+- **Sound** (`mac/sound.rs`): the volume the Mac's own keys change. A device
+  without a mute switch is turned off through its volume, which comes back
+  afterwards. A monitor or speaker without a volume the Mac can set says to use
+  its own buttons.
+- **Programs** (`mac/programs.rs`): those in the two Applications folders, the
+  user's own and Finder. A button keeps the program's bundle identifier, so an
+  update or another folder doesn't matter.
+- **Shortcuts and playing** (`mac.rs`) are keys, and need Accessibility like
+  everything else that controls the Mac. Without it the buttons say so. The
+  program never asks from here. Option alone types a character on a Mac, so it
+  isn't enough for a shortcut.
+- **What plays** isn't shown. macOS tells it only through a private interface.
+  The first button is therefore Play or pause, without title and cover.
 
 ## Trying it
 
 `Deck::sample` is a computer that is always the same, for tests and pictures
-(`host/tests/gui_buttons.rs`). In a Debug build of the app, `EM_UI_PREVIEW=deck`,
+(`host/tests/gui_buttons.rs`, and `gui_quit.rs` for the question when quitting).
+In a Debug build of the app, `EM_UI_PREVIEW=deck`,
 `deck-panel` and `role` show the buttons without a computer. The ignored test
 `a_real_computer_answers` reads and changes this computer's sound and puts it
 back. `a_signed_in_computer_opens_and_presses` opens the calculator and presses
