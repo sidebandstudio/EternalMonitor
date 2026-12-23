@@ -8,6 +8,7 @@ struct DisplayView: View {
     // The picture fades in once the view is on screen.
     @State private var appeared = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         ZStack {
@@ -119,7 +120,7 @@ struct DisplayView: View {
         .padding(.horizontal, 36)
         .padding(.top, 24)
         .padding(.bottom, 12)
-        .frame(maxWidth: 440)
+        .frame(maxWidth: textSize.isAccessibilitySize ? 640 : 440)
         .background(glass(RoundedRectangle(cornerRadius: 22, style: .continuous)))
         .padding(.horizontal, 16)
     }

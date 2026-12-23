@@ -589,6 +589,7 @@ struct TroubleScreen: View {
     let act: (Trouble.Action) -> Void
     let useCable: () -> Void
     let help: () -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         ConnectPage {
@@ -640,14 +641,17 @@ struct TroubleScreen: View {
     }
 
     private func otherPC(_ pc: HomePC) -> some View {
-        HStack(spacing: 14) {
-            PCPicture(kind: pc.computer.kind, width: 64)
-            VStack(alignment: .leading, spacing: 3) {
-                ComputerNameText(name: pc.computer.name, size: 17)
-                KindLine(kind: pc.computer.kind, text: pc.computer.kind.map { L("\($0.inText), is ready") }, size: 14.5)
+        let row = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 14)) : AnyLayout(HStackLayout(spacing: 14))
+        return row {
+            HStack(spacing: 14) {
+                PCPicture(kind: pc.computer.kind, width: 64)
+                VStack(alignment: .leading, spacing: 3) {
+                    ComputerNameText(name: pc.computer.name, size: 17)
+                    KindLine(kind: pc.computer.kind, text: pc.computer.kind.map { L("\($0.inText), is ready") }, size: 14.5)
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityElement(children: .combine)
             Button(L("Connect")) { connect(pc) }
                 .buttonStyle(PillButtonStyle())
