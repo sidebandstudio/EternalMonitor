@@ -3,7 +3,8 @@ import SwiftUI
 
 /// The person's side of the camera. The PC can say that a program wants it;
 /// only a tap here starts it, each time, and it stops with the program, the
-/// connection, the app or a tap.
+/// connection, the app or a tap. Another program that joins the first one has
+/// a question of its own while the camera runs.
 @MainActor
 final class CameraModel: ObservableObject {
     enum Phase: Equatable {
@@ -48,6 +49,8 @@ final class CameraModel: ObservableObject {
     /// The PC that asks, and what the program there calls itself.
     private(set) var pc = ""
     private(set) var program: String?
+    /// Another program that wants to see the camera, and has no answer yet.
+    @Published private(set) var other: CameraWanted.Other?
     /// Camera for video calls, in Settings. The PC has no say in it.
     @Published var isSwitchedOn = UserDefaults.standard.flag(forKey: "cameraForCalls") {
         didSet {
@@ -57,6 +60,8 @@ final class CameraModel: ObservableObject {
         }
     }
 
+    /// The program to ask about while the camera runs.
+    var asksAbout: CameraWanted.Other? { phase.isFilming ? other : nil }
     var isOn: Bool { if case .on = phase { true } else { false } }
     var session: AVCaptureSession? { feed?.source.session }
 
@@ -84,6 +89,9 @@ final class CameraModel: ObservableObject {
     /// The last wish the person said no to, or stopped. After a new connection
     /// the PC still has it, and nobody is asked twice.
     private var answered: (wish: UInt32, why: Why)?
+    /// The last answer about another program. Its question may still be on its
+    /// way here.
+    private var answeredOther: CameraState.Other?
 
     init(access: Access = .device, silence: Duration = .seconds(3), settling: Duration = .milliseconds(500),
          darkness: Duration = .seconds(5), makeSource: @escaping () -> CameraSource = { DeviceCamera() }) {
@@ -118,12 +126,18 @@ final class CameraModel: ObservableObject {
             if !Task.isCancelled { self?.nothingWanted() }
         }
         lines = Int(wanted.height)
+        program = wanted.program
         if wanted.wish != wish {
             close()
-            (wish, program) = (wanted.wish, wanted.program)
+            wish = wanted.wish
             if isSwitchedOn, let answered, answered.wish == wish { phase = .off(answered.why) } else { ask() }
         }
         feed?.want(lines)
+        let new = wanted.other.flatMap { $0.question == answeredOther?.question ? nil : $0 }
+        if new?.question != other?.question {
+            askedAt = .now
+            other = new
+        }
         tell()
     }
 
@@ -145,7 +159,7 @@ final class CameraModel: ObservableObject {
         case .off(.ended(.noPicture)): .noPicture
         case .off: .off
         }
-        send?(CameraMessage.state, CameraState(wish: wish, doing: doing, side: side, epoch: isOn ? epoch : 0).body)
+        send?(CameraMessage.state, CameraState(wish: wish, doing: doing, side: side, epoch: isOn ? epoch : 0, other: answeredOther).body)
     }
 
     // MARK: The person
@@ -164,6 +178,15 @@ final class CameraModel: ObservableObject {
     private var isSettling: Bool { ContinuousClock.now - askedAt < settling }
 
     func notNow() { if !isSettling { turnOff(.notNow) } }
+
+    /// Whether the other program may see the camera, too. It runs on.
+    func answerOther(maySee: Bool) {
+        guard let other = asksAbout, !isSettling else { return }
+        answeredOther = CameraState.Other(question: other.question, maySee: maySee)
+        self.other = nil
+        tell()
+    }
+
     func stop() { turnOff(.stopped) }
 
     /// Starts the camera: the only way it ever does.
@@ -227,6 +250,7 @@ final class CameraModel: ObservableObject {
         staysDark?.cancel()
         feed?.stop()
         feed = nil
+        other = nil
     }
 
     private func turnOff(_ why: Why) {
@@ -274,13 +298,18 @@ extension CameraModel {
         return CameraModel(access: access, silence: .seconds(3600), settling: .zero) { TestCamera() }
     }
 
-    /// A program wants the camera. "-on" says yes, and "-off" stops it again.
+    /// A program wants the camera. "-on" says yes, "-off" stops it again, and
+    /// "-other" says yes before another program comes.
     func preview() {
         connected(to: "STUDIO-PC") { _, _ in }
         isSwitchedOn = true
-        let program = UIPreview.mode.contains("unknown") ? "" : "Video Call"
-        heard(CameraMessage.wanted, Data([1, 0, 0, 0, 0x38, 4, UInt8(program.utf8.count)] + program.utf8))
-        if UIPreview.mode.hasSuffix("on") { start(.front) }
+        func wants(_ other: UInt8) {
+            let names = (UIPreview.mode.contains("unknown") ? ["", ""] : ["Video Call", "Recorder"]).map { [UInt8($0.utf8.count)] + $0.utf8 }
+            heard(CameraMessage.wanted, Data([1, 0, 0, 0, 0x38, 4] + names[0] + [other, 0, 0, 0] + names[1]))
+        }
+        wants(0)
+        if UIPreview.mode.hasSuffix("on") || UIPreview.mode.hasSuffix("other") { start(.front) }
+        if UIPreview.mode.hasSuffix("other") { wants(2) }
         if UIPreview.mode.hasSuffix("off") { notNow() }
     }
 }

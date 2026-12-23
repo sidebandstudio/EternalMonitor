@@ -11,7 +11,7 @@ use super::widgets::{self, Tone};
 use super::{open_windows_page, AnalyzerApp};
 use crate::camera::pc_camera::Problem;
 use crate::camera::wishes::Status;
-use crate::camera::{Camera, Shown};
+use crate::camera::{Camera, Program, Shown};
 use crate::i18n::{self, tr, trf};
 
 #[derive(Clone, Copy)]
@@ -21,28 +21,51 @@ enum Button {
     WindowsSettings,
 }
 
+/// The program the card asks about: the one that wants the camera, or while it
+/// runs another one that takes its pictures too.
+fn asks(shown: &Shown) -> Option<&Program> {
+    match &shown.other {
+        Some(other) => Some(&other.program),
+        None => shown.program.as_ref(),
+    }
+}
+
 /// Which program, if Windows says that.
 fn wants(shown: &Shown) -> String {
-    match &shown.program {
+    match asks(shown).and_then(|program| program.name.as_deref()) {
         Some(program) => {
             let program = i18n::name_in_text(program);
-            trf("{program} wants the camera", &[("program", &program)])
+            trf("“{program}” wants the camera", &[("program", &program)])
         }
         None => tr("A program wants the camera").to_string(),
     }
 }
 
+/// Why no program sees a camera that is on: another one got a no.
+fn hidden_by(program: &Program) -> String {
+    match &program.name {
+        Some(program) => {
+            let program = i18n::name_in_text(program);
+            trf(
+                "No program sees it while “{program}” is using it too.",
+                &[("program", &program)],
+            )
+        }
+        None => tr("No program sees it while another one you didn't allow is using it too.").into(),
+    }
+}
+
 /// Title, body and the button, when there is something to say.
-fn card(shown: &Shown) -> Option<(String, &'static str, Option<Button>)> {
+fn card(shown: &Shown) -> Option<(String, String, Option<Button>)> {
     if shown.problem == Some(Problem::AccessOff) {
         return Some((
             tr("Programs can't use your iPad's camera").into(),
-            tr("Camera access is turned off in Windows."),
+            tr("Camera access is turned off in Windows.").into(),
             Some(Button::WindowsSettings),
         ));
     }
     let wants = || wants(shown);
-    Some(match &shown.status {
+    let (title, body, button) = match &shown.status {
         Status::Idle => return None,
         Status::NoDevice => (
             wants(),
@@ -77,12 +100,33 @@ fn card(shown: &Shown) -> Option<(String, &'static str, Option<Button>)> {
             tr("Its camera was turned off."),
             Some(Button::AskAgain),
         ),
-        Status::On { device, .. } => (
-            trf("The camera of {device} is on", &[("device", device)]),
-            tr("Programs on this PC see it as EternalMonitor. No sound is sent."),
+        Status::On { .. } if shown.other.as_ref().is_some_and(|other| !other.is_refused) => (
+            wants(),
+            tr("Answer on your iPad. No program sees the camera until then."),
             Some(Button::Stop),
         ),
-    })
+        Status::On { device, .. } => {
+            let title = trf("The camera of {device} is on", &[("device", device)]);
+            if let Some(other) = &shown.other {
+                return Some((title, hidden_by(&other.program), Some(Button::Stop)));
+            }
+            (
+                title,
+                tr("Programs on this PC see it as EternalMonitor. No sound is sent."),
+                Some(Button::Stop),
+            )
+        }
+    };
+    Some((title, body.into(), button))
+}
+
+/// Whether the person is asked something now, or could be if a device were
+/// there.
+fn is_question(shown: &Shown) -> bool {
+    match shown.status {
+        Status::NoDevice | Status::Asking => true,
+        _ => shown.other.as_ref().is_some_and(|other| !other.is_refused),
+    }
 }
 
 fn press(camera: &Camera, button: Button) {
@@ -118,7 +162,7 @@ impl AnalyzerApp {
             Status::NotAllowed { .. } | Status::NoPicture { .. }
         );
         if shown.problem.is_some() || failed {
-            problem_card(ui, &title, body, |ui| draw_button(ui, &mut pressed));
+            problem_card(ui, &title, &body, |ui| draw_button(ui, &mut pressed));
         } else {
             let width = label.map_or(0.0, |label| widgets::button_width(ui, None, label));
             raised_card(ui, "camera", |ui| {
@@ -127,7 +171,14 @@ impl AnalyzerApp {
                     width,
                     |ui| {
                         widgets::wrapped(ui, &title, strong);
-                        widgets::wrapped(ui, body, muted);
+                        // A program can make up its name, but not so easily
+                        // that of its file.
+                        let program = asks(&shown).filter(|program| program.name.is_some());
+                        let file = program.and_then(|program| program.file.as_deref());
+                        if let Some(file) = file.filter(|_| is_question(&shown)) {
+                            widgets::wrapped(ui, &i18n::name_in_text(file), muted);
+                        }
+                        widgets::wrapped(ui, &body, muted);
                     },
                     |ui| draw_button(ui, &mut pressed),
                 );
@@ -188,17 +239,19 @@ impl AnalyzerApp {
     #[cfg(windows)]
     pub(super) fn camera_note(&mut self) {
         let shown = self.control.shared.camera.get().map(Camera::shown);
-        let shown = shown.filter(|shown| matches!(shown.status, Status::NoDevice | Status::Asking));
+        let shown = shown.filter(is_question);
         let noted = std::mem::replace(&mut self.camera_noted, shown.is_some());
         let Some(shown) = shown.filter(|_| !noted) else {
             return;
         };
-        let title = match &shown.program {
-            Some(program) => label_with("{program} wants the camera", ("program", program)),
+        let name = asks(&shown).and_then(|program| program.name.as_deref());
+        let title = match name {
+            Some(program) => label_with("“{program}” wants the camera", ("program", program)),
             None => label(tr("A program wants the camera")).into(),
         };
         if let Some((_, body, _)) = card(&shown) {
-            self.tray.note(&title, label(body));
+            self.tray
+                .note(&title, i18n::logical(&body).unwrap_or(&body));
         }
     }
 }

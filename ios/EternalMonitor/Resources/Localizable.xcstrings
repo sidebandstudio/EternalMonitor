@@ -42023,74 +42023,74 @@
         }
       }
     },
-    "%@ wants to use this %@'s camera." : {
+    "“%@” wants to use this %@'s camera." : {
       "comment" : "The question on the iPad or iPhone; the first is a program on the PC, the second iPad or iPhone",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يريد %1$@ استخدام كاميرا هذا الـ %2$@."
+            "value" : "يريد «%1$@» استخدام كاميرا هذا الـ %2$@."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ möchte die Kamera dieses %2$@s verwenden."
+            "value" : "„%1$@“\u200B möchte die Kamera dieses %2$@s verwenden."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ wants to use this %2$@'s camera."
+            "value" : "“%1$@” wants to use this %2$@'s camera."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ quiere usar la cámara de este %2$@."
+            "value" : "“%1$@” quiere usar la cámara de este %2$@."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ demande à utiliser la caméra de cet %2$@."
+            "value" : "« %1$@ » demande à utiliser la caméra de cet %2$@."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ इस %2$@ का कैमरा इस्तेमाल करना चाहता है।"
+            "value" : "“%1$@” इस %2$@ का कैमरा इस्तेमाल करना चाहता है।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ がこの%2$@のカメラを使おうとしています。"
+            "value" : "「%1$@」がこの%2$@のカメラを使おうとしています。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@에서 이 %2$@의 카메라를 사용하려고 합니다."
+            "value" : "“%1$@”에서 이 %2$@의 카메라를 사용하려고 합니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ quer usar a câmera deste %2$@."
+            "value" : "“%1$@” quer usar a câmera deste %2$@."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ хочет использовать камеру этого %2$@."
+            "value" : "«%1$@» хочет использовать камеру этого %2$@."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@ 想使用这台 %2$@ 的摄像头。"
+            "value" : "“%1$@”想使用这台 %2$@ 的摄像头。"
           }
         }
       }
@@ -42163,6 +42163,294 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%1$@ 上的一个程序想使用这台 %2$@ 的摄像头。"
+          }
+        }
+      }
+    },
+    "“%@” wants to use the camera, too." : {
+      "comment" : "The question about a second program while the camera is on",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يريد «%@» استخدام الكاميرا أيضًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "„%@“\u200B möchte die Kamera auch verwenden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” wants to use the camera, too."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” también quiere usar la cámara."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "« %@ » demande aussi à utiliser la caméra."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” भी कैमरा इस्तेमाल करना चाहता है।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "「%@」もカメラを使おうとしています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”에서도 카메라를 사용하려고 합니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” também quer usar a câmera."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«%@» тоже хочет использовать камеру."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”也想使用摄像头。"
+          }
+        }
+      }
+    },
+    "Another program on %@ wants to use the camera, too." : {
+      "comment" : "The same when the program isn't known; the value is the PC's name",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يريد برنامج آخر على %@ استخدام الكاميرا أيضًا."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein weiteres Programm auf %@ möchte die Kamera verwenden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Another program on %@ wants to use the camera, too."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otro programa de %@ también quiere usar la cámara."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un autre programme sur %@ demande aussi à utiliser la caméra."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ पर एक और प्रोग्राम कैमरा इस्तेमाल करना चाहता है।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ の別のプログラムもカメラを使おうとしています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@의 다른 프로그램에서도 카메라를 사용하려고 합니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Outro programa em %@ também quer usar a câmera."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ещё одна программа на %@ хочет использовать камеру."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 上的另一个程序也想使用摄像头。"
+          }
+        }
+      }
+    },
+    "No program sees the camera until you choose." : {
+      "comment" : "Under the question about a second program",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لا يرى أي برنامج الكاميرا حتى تختار."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kein Programm sieht die Kamera, bis du wählst."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No program sees the camera until you choose."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ningún programa ve la cámara hasta que elijas."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aucun programme ne voit la caméra jusqu’à votre choix."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आपके चुनने तक कोई प्रोग्राम कैमरा नहीं देखता।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "選ぶまで、どのプログラムにもカメラは映りません。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "선택하기 전까지 어떤 프로그램에도 카메라가 보이지 않습니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nenhum programa vê a câmera até você escolher."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ни одна программа не видит камеру, пока вы не выберете."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在你选择之前，任何程序都看不到摄像头画面。"
+          }
+        }
+      }
+    },
+    "Allow" : {
+      "comment" : "Button: a second program may see the camera, too",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "سماح"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Erlauben"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Autoriser"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "अनुमति दें"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "許可"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "허용"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Permitir"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешить"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许"
           }
         }
       }

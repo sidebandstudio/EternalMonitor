@@ -42,11 +42,18 @@ final class CameraTests: XCTestCase {
         UserDefaults.standard.removeObject(forKey: "cameraForCalls")
     }
 
-    private func wanted(_ wish: UInt32, _ height: UInt16 = 720, program: String = "Größer") -> Data {
-        var body = Data()
-        withUnsafeBytes(of: wish.littleEndian) { body.append(contentsOf: $0) }
-        withUnsafeBytes(of: height.littleEndian) { body.append(contentsOf: $0) }
-        return body + [UInt8(program.utf8.count)] + program.utf8
+    private func wanted(_ wish: UInt32, _ height: UInt16 = 720, program: String = "Größer", other question: UInt32 = 0) -> Data {
+        func bytes(_ value: some FixedWidthInteger) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+        let other = question == 0 ? "" : "Another"
+        return bytes(wish) + bytes(height) + [UInt8(program.utf8.count)] + program.utf8
+            + bytes(question) + [UInt8(other.utf8.count)] + other.utf8
+    }
+
+    /// What the PC heard last about another program.
+    private var otherAnswer: CameraState.Other? {
+        guard let state = pc.states.last, state.count == 15 else { return nil }
+        let question = state.dropFirst(10).prefix(4).reversed().reduce(0) { $0 << 8 | UInt32($1) }
+        return question == 0 ? nil : CameraState.Other(question: question, maySee: state.last == 1)
     }
 
     private func wait(_ what: String, _ done: () -> Bool) async {
@@ -68,6 +75,7 @@ final class CameraTests: XCTestCase {
         XCTAssertEqual(model.phase, .asking)
         model.heard(CameraMessage.wanted, wanted(7))
         XCTAssertEqual(model.phase, .asking)
+        XCTAssertEqual(model.program, "Größer", "for the question")
         XCTAssertEqual(pc.states.last, CameraState(wish: 7, doing: .asking, side: .front, epoch: 0).body)
         XCTAssertTrue(pc.pieces.isEmpty)
 
@@ -82,7 +90,7 @@ final class CameraTests: XCTestCase {
     func testNothingIsSentAfterTheEnd() async {
         let ends: [(String, (CameraModel) -> Void)] = [
             ("Stop", { $0.stop() }),
-            ("the program let go", { $0.heard(CameraMessage.wanted, Data(count: 7)) }),
+            ("the program let go", { $0.heard(CameraMessage.wanted, Data(count: 12)) }),
             ("the connection dropped", { $0.disconnected() }),
             ("the app left the screen", { $0.leftTheScreen() }),
         ]
@@ -284,6 +292,51 @@ final class CameraTests: XCTestCase {
         XCTAssertEqual(pc.states.last, CameraState(wish: 1, doing: .notNow, side: .front, epoch: 0).body)
         model.heard(CameraMessage.wanted, wanted(2))
         XCTAssertEqual(model.phase, .asking)
+    }
+
+    /// The camera runs on while the person decides about a program that joined.
+    func testAnotherProgramHasAQuestionOfItsOwn() async {
+        let model = model()
+        model.heard(CameraMessage.wanted, wanted(1, other: 2))
+        XCTAssertNil(model.asksAbout, "the camera is off")
+        model.start(.front)
+        await wait("the camera") { model.isOn }
+        for (question, maySee) in [(UInt32(3), false), (4, true)] {
+            model.heard(CameraMessage.wanted, wanted(1, other: question))
+            XCTAssertEqual(model.asksAbout, CameraWanted.Other(question: question, program: "Another"))
+            XCTAssertNotEqual(otherAnswer?.question, question)
+            model.answerOther(maySee: maySee)
+            XCTAssertNil(model.asksAbout)
+            XCTAssertTrue(model.isOn)
+            XCTAssertEqual(otherAnswer, CameraState.Other(question: question, maySee: maySee))
+            // The PC hasn't heard the answer yet.
+            model.heard(CameraMessage.wanted, wanted(1, other: question))
+            XCTAssertNil(model.asksAbout, "not asked twice")
+        }
+        // It is gone before there was an answer.
+        model.heard(CameraMessage.wanted, wanted(1, other: 5))
+        model.heard(CameraMessage.wanted, wanted(1))
+        XCTAssertNil(model.asksAbout)
+        model.heard(CameraMessage.wanted, wanted(1, other: 6))
+        model.stop()
+        XCTAssertNil(model.asksAbout)
+        XCTAssertEqual(model.phase, .off(.stopped))
+    }
+
+    func testAnotherQuestionThatJustCameTakesNoTap() async {
+        let model = model(settling: .milliseconds(300))
+        model.heard(CameraMessage.wanted, wanted(1))
+        await wait("the first question") {
+            model.start(.front)
+            return model.isOn
+        }
+        model.heard(CameraMessage.wanted, wanted(1, other: 2))
+        model.answerOther(maySee: true)
+        XCTAssertNotNil(model.asksAbout)
+        await wait("the answer") {
+            model.answerOther(maySee: true)
+            return model.asksAbout == nil
+        }
     }
 
     func testTheDeviceStaysAwakeWhileTheCameraIsOn() {
@@ -504,8 +557,8 @@ final class CameraTests: XCTestCase {
         var body = piece.body(Data([7, 8, 9]))
         body[0] |= CameraPiece.again
         XCTAssertEqual(body, bodies["60"])
-        XCTAssertEqual(CameraWanted(bodies["61"]!), CameraWanted(wish: 258, height: 720, program: "Größer"))
-        XCTAssertEqual(CameraState(wish: 258, doing: .on, side: .back, epoch: 3).body, bodies["62"])
+        XCTAssertEqual(CameraWanted(bodies["61"]!), CameraWanted(wish: 258, height: 720, program: "Größer", other: .init(question: 259, program: "Más")))
+        XCTAssertEqual(CameraState(wish: 258, doing: .on, side: .back, epoch: 3, other: .init(question: 259, maySee: true)).body, bodies["62"])
         XCTAssertEqual(CameraMissing(bodies["63"]!), CameraMissing(epoch: 3, picture: 515, pieces: 9, missing: [0, 4, 8]))
         XCTAssertEqual(CameraReport(bodies["64"]!), CameraReport(epoch: 3, newest: 515, received: 0x11170, missed: 300, needsWholePicture: true))
         let pieces = [Data([1, 2, 3, 4]), Data([5, 6, 7, 8]), Data([9])].enumerated().map { index, payload in

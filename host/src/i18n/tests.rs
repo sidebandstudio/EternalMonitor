@@ -177,6 +177,9 @@ fn the_source_and_the_english_file_agree() {
         // What a program's picture says before a device's camera is on.
         "Open EternalMonitor on your iPad",
         "Choose a camera on your iPad",
+        "The camera is switched off on your iPad",
+        "Answer the question on your iPad",
+        "Another program is using the camera too",
         // The kinds of feedback.
         "Problem",
         "Idea",
