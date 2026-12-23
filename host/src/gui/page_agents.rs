@@ -1,0 +1,454 @@
+//! "Use with your AI agent": the switch, the agents on this PC, and what
+//! they changed ([`crate::agents`]).
+
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use eframe::egui::{Align, Layout, Ui};
+use eternal_wire::v2::control::{
+    FIT_FILL, MODE_MIRROR, MODE_SECOND_SCREEN, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE, SCREEN_TEXT,
+    SCREEN_TURN, SIDE_ABOVE, SIDE_BELOW, SIDE_LEFT, SIDE_RIGHT, TEXT_BIGGER, TEXT_MORE_ROOM,
+    TURN_UPRIGHT,
+};
+use tracing::{info, warn};
+
+use super::agent_asks::Undo;
+use super::theme::*;
+use super::widgets::{self, Tone};
+use super::{AnalyzerApp, ClientSnapshot, Copied, Platform};
+use crate::agents::connect::{self, Failed, Folders, Helper};
+use crate::agents::{new_key, Agent, Made};
+use crate::i18n::{logical, tr, trf};
+
+/// The page's name, and that of the row in Settings that opens it.
+pub(super) const AGENTS_TITLE: &str = "Use with your AI agent";
+/// Shown of the list.
+const NEWEST: usize = 10;
+
+#[derive(Default)]
+pub(super) struct AgentsPage {
+    /// The agents found on this PC when the page opened. `None` while it
+    /// looks.
+    found: Option<Vec<Agent>>,
+    looking: Option<Receiver<Vec<Agent>>>,
+    /// An agent's settings are being changed.
+    working: Option<(Agent, Receiver<Result<(), Failed>>)>,
+    /// What came of that, if the person has to know.
+    failed: Option<(Agent, Failed)>,
+    /// The channel couldn't be opened.
+    refused: bool,
+}
+
+impl AnalyzerApp {
+    pub(super) fn open_agents(&mut self, ui: &Ui) {
+        // One of the folders can be on a network that is gone, which takes
+        // Windows a while to notice.
+        let (found, looking) = std::sync::mpsc::channel();
+        let ctx = ui.ctx().clone();
+        std::thread::spawn(move || {
+            let folders = Folders::of_this_user().unwrap_or_default();
+            let there = Agent::ALL.into_iter().filter(|agent| folders.has(*agent));
+            let _ = found.send(there.collect());
+            ctx.request_repaint();
+        });
+        self.agents_page.found = None;
+        self.agents_page.looking = Some(looking);
+        self.agents_page.failed = None;
+        self.page = super::Page::Agents;
+    }
+
+    pub(super) fn agents_page(&mut self, ui: &mut Ui, client: &ClientSnapshot) {
+        let looking = self.agents_page.looking.as_ref();
+        if let Some(found) = looking.and_then(|looking| looking.try_recv().ok()) {
+            self.agents_page.found = Some(found);
+        }
+        self.agents_connected();
+        let platform = self.platform;
+        let heading = ui.label(title(tr(AGENTS_TITLE)));
+        widgets::automation_id(&heading, tr(AGENTS_TITLE));
+        ui.add_space(4.0);
+        widgets::wrapped(
+            ui,
+            tr("Say what you want, and your agent does it here."),
+            muted,
+        );
+        let on = self.control.shared.agents.on();
+        widgets::group(ui, tr("Access"), |ui| self.agents_switch(ui, on));
+        if !on {
+            widgets::group(ui, tr("What you can say"), |ui| {
+                ui.add_space(11.0);
+                for example in [
+                    platform.says(
+                        tr("“Put the iPad on the left”"),
+                        tr("“Put my device on the left”"),
+                    ),
+                    tr("“Make the text bigger”"),
+                    tr("“Why does it stutter?”"),
+                ] {
+                    widgets::row_note(ui, example, TEXT_MUTED);
+                }
+            });
+        } else {
+            widgets::group(ui, tr("Your agents"), |ui| {
+                for (at, agent) in Agent::ALL.into_iter().enumerate() {
+                    if at > 0 {
+                        widgets::rule(ui);
+                    }
+                    self.agent_row(ui, agent);
+                }
+                widgets::rule(ui);
+                ui.add_space(11.0);
+                let later = platform.says(
+                    tr("ChatGPT can't connect yet. It will need its desktop app: in a browser it can't reach this PC."),
+                    tr("ChatGPT can't connect yet. It will need its desktop app: in a browser it can't reach this Mac."),
+                );
+                widgets::row_note(ui, later, TEXT_MUTED);
+                let agents = &self.control.shared.agents;
+                if Agent::ALL
+                    .iter()
+                    .any(|agent| agents.connection(*agent).is_some())
+                {
+                    let before =
+                        tr("Disconnect your agents here before you uninstall EternalMonitor.");
+                    widgets::row_note(ui, before, TEXT_MUTED);
+                }
+            });
+        }
+        let changes = self.control.shared.agents.changes();
+        if !changes.is_empty() {
+            widgets::group(ui, tr("What they changed"), |ui| {
+                self.agents_changes(ui, &changes, client)
+            });
+        }
+        ui.add_space(8.0);
+    }
+
+    fn agents_switch(&mut self, ui: &mut Ui, on: bool) {
+        let mut wanted = on;
+        widgets::setting_row(
+            ui,
+            tr("Let AI agents use EternalMonitor"),
+            self.platform.says(
+                tr("They see how your iPad is connected and set, and can change what is on the home page. They can't see your screen or connect an iPad."),
+                tr("They see how your device is connected and set, and can change what is on the home page. They can't see your screen or connect a device."),
+            ),
+            64.0,
+            |ui| {
+                widgets::toggle(ui, &mut wanted, "Let AI agents use EternalMonitor");
+            },
+        );
+        if wanted != on {
+            self.agents_page.refused = !self.control.shared.agents.set_on(wanted);
+        }
+        if self.agents_page.refused {
+            widgets::row_note(ui, tr("That didn't work. Try again."), DANGER);
+        } else if self.control.shared.agents.kept_off() {
+            let why = self.platform.says(
+                tr("This was on, but couldn't start again. Turn it on, or restart your PC."),
+                tr("This was on, but couldn't start again. Turn it on, or restart your Mac."),
+            );
+            widgets::row_note(ui, why, WARNING);
+        }
+        if self.control.shared.agents.unsaved() {
+            let why = tr("Your last choice here couldn't be saved. After a restart it can be as it was before.");
+            widgets::row_note(ui, why, DANGER);
+        }
+        widgets::row_note(
+            ui,
+            tr("What an agent reads here goes to the company that makes it, not to us."),
+            TEXT_MUTED,
+        );
+    }
+
+    fn agent_row(&mut self, ui: &mut Ui, agent: Agent) {
+        let agents = self.control.shared.agents.clone();
+        let connection = agents.connection(agent);
+        let page = &self.agents_page;
+        let looking = page.found.is_none();
+        let found = page
+            .found
+            .as_ref()
+            .is_some_and(|found| found.contains(&agent));
+        let working = page.working.as_ref().is_some_and(|(at, _)| *at == agent);
+        let idle = page.working.is_none();
+        let text = match &connection {
+            _ if working => tr("One moment"),
+            None if looking => tr("One moment"),
+            None if !found => self
+                .platform
+                .says(tr("Not found on this PC"), tr("Not found on this Mac")),
+            None => match agent {
+                Agent::Claude => tr("The app from Anthropic"),
+                Agent::ClaudeCode => tr("Claude for developers, in a terminal"),
+            },
+            Some(connection) if connection.seen => tr("Connected"),
+            Some(_) => match agent {
+                Agent::Claude => tr("Almost done. Close Claude completely and open it again."),
+                Agent::ClaudeCode => tr("Almost done. Start Claude Code again."),
+            },
+        };
+        // A screen reader says which agent each button is for.
+        let of = [("agent", agent.name())];
+        let (label, name) = match connection {
+            None => (tr("Connect now"), trf("Connect {agent}", &of)),
+            Some(_) => (tr("Disconnect"), trf("Disconnect {agent}", &of)),
+        };
+        let mut clicked = false;
+        let possible = found || connection.is_some();
+        let width = match possible {
+            true => widgets::button_width(ui, None, label),
+            false => 0.0,
+        };
+        widgets::setting_row(ui, agent.name(), text, width, |ui| {
+            if possible {
+                let tone = Tone::Secondary;
+                let button = widgets::button_ex(ui, tone, None, label, idle, 0.0);
+                widgets::automation_id(&button, &name);
+                clicked = button.clicked();
+            }
+        });
+        if clicked {
+            match &connection {
+                None => self.connect_agent(ui, agent),
+                Some(_) => self.disconnect_agent(ui, agent),
+            }
+        }
+        let failed = self.agents_page.failed.as_ref();
+        if let Some((_, why)) = failed.filter(|(of, _)| *of == agent) {
+            let why = match why {
+                Failed::ReadOnly => {
+                    tr("Claude's settings file is read-only, so EternalMonitor didn't change it.")
+                }
+                Failed::Other(_) => tr("That didn't work. Try again."),
+            };
+            widgets::row_note(ui, why, DANGER);
+        }
+        let new = connection.is_none();
+        if let Some(connection) = connection {
+            let options = [(true, tr("Look and change")), (false, tr("Only look"))];
+            let mut may_change = connection.may_change;
+            ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                widgets::segmented_of(
+                    ui,
+                    ("agent may", agent),
+                    &mut may_change,
+                    &options,
+                    Some(agent.name()),
+                );
+            });
+            ui.add_space(11.0);
+            if may_change != connection.may_change {
+                agents.set_may_change(agent, may_change);
+            }
+        }
+        // The copied line connects it, and says so for a moment.
+        let copied = self.recently_copied(Copied::AgentLine);
+        if agent == Agent::ClaudeCode && idle && (new || copied) {
+            ui.add_space(-6.0);
+            let label = if copied {
+                tr("Copied")
+            } else {
+                tr("Copy a line for the terminal instead")
+            };
+            if widgets::quiet_link(ui, label).clicked() {
+                self.copy_agent_line(ui, agent);
+            }
+            ui.add_space(11.0);
+        }
+    }
+
+    fn agents_changes(&mut self, ui: &mut Ui, changes: &[Made], client: &ClientSnapshot) {
+        let undos = self.agents_undos(changes, client);
+        let mut undo = None;
+        for (at, (made, (possible, hidden))) in changes.iter().zip(undos).take(NEWEST).enumerate() {
+            if at > 0 {
+                widgets::rule(ui);
+            }
+            let mut about = format!("{} · {}", made.agent.name(), when(made.at));
+            if hidden {
+                about = format!("{about} · {}", tr("Saved, but not showing now"));
+            }
+            let title = what(made, self.platform);
+            let label = match possible {
+                Undo::Offered => tr("Undo"),
+                Undo::Waits => tr("One moment"),
+                Undo::Undone => tr("Undone"),
+                Undo::Overruled => tr("Changed again since"),
+                Undo::NotNow => "",
+            };
+            let width = widgets::button_width(ui, None, label);
+            widgets::setting_row(ui, &title, &about, width, |ui| match possible {
+                Undo::Offered => {
+                    let button = ui.push_id(made.id, |ui| {
+                        widgets::button(ui, Tone::Secondary, None, label)
+                    });
+                    let change = logical_of(&title);
+                    let name = trf("Undo: {change}", &[("change", &change)]);
+                    widgets::automation_id(&button.inner, &name);
+                    if button.inner.clicked() {
+                        undo = Some(made.id);
+                    }
+                }
+                _ => {
+                    ui.label(muted(label));
+                }
+            });
+        }
+        if let Some(id) = undo {
+            self.undo_agents_change(id);
+        }
+    }
+
+    fn agent_helper(&self) -> Option<Helper> {
+        let key = new_key().inspect_err(|error| warn!(%error, "No key for an AI agent"));
+        Some(Helper {
+            program: std::env::current_exe().ok()?,
+            place: self.control.shared.agents.place(),
+            key: key.ok()?,
+        })
+    }
+
+    fn connect_agent(&mut self, ui: &Ui, agent: Agent) {
+        let Some(helper) = self.agent_helper() else {
+            self.agents_page.failed = Some((agent, "no key".into()));
+            return;
+        };
+        self.control.shared.agents.connected(agent, &helper.key);
+        self.change_agent(ui, agent, move |folders| {
+            connect::add(agent, folders, &helper)
+        });
+    }
+
+    /// Its key is worth nothing from here on, whatever its settings say.
+    fn disconnect_agent(&mut self, ui: &Ui, agent: Agent) {
+        self.control.shared.agents.disconnected(agent);
+        self.change_agent(ui, agent, move |folders| connect::remove(agent, folders));
+    }
+
+    fn copy_agent_line(&mut self, ui: &Ui, agent: Agent) {
+        let Some(helper) = self.agent_helper() else {
+            self.agents_page.failed = Some((agent, "no key".into()));
+            return;
+        };
+        self.control.shared.agents.connected(agent, &helper.key);
+        self.copy(ui.ctx(), Copied::AgentLine, helper.line());
+    }
+
+    /// Another program may have to start for it: not on the window's thread.
+    fn change_agent(
+        &mut self,
+        ui: &Ui,
+        agent: Agent,
+        change: impl FnOnce(&Folders) -> Result<(), Failed> + Send + 'static,
+    ) {
+        self.agents_page.failed = None;
+        let (done, working) = std::sync::mpsc::channel();
+        let ctx = ui.ctx().clone();
+        std::thread::spawn(move || {
+            let folders = Folders::of_this_user().ok_or("no folder for this user".into());
+            let _ = done.send(folders.and_then(|folders| change(&folders)));
+            ctx.request_repaint();
+        });
+        self.agents_page.working = Some((agent, working));
+    }
+
+    fn agents_connected(&mut self) {
+        let Some((agent, working)) = &self.agents_page.working else {
+            return;
+        };
+        let agent = *agent;
+        let result = match working.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("it broke off".into()),
+            Ok(result) => result,
+        };
+        self.agents_page.working = None;
+        let agents = &self.control.shared.agents;
+        match result {
+            Ok(()) => info!(agent = agent.name(), "The AI agent's settings were changed"),
+            Err(error) => {
+                warn!(
+                    agent = agent.name(),
+                    ?error,
+                    "Could not change the AI agent's settings"
+                );
+                let connecting = agents.connection(agent).is_some();
+                if connecting {
+                    agents.disconnected(agent);
+                }
+                // A disconnected one can't get in any more, whatever its
+                // settings say.
+                self.agents_page.failed =
+                    (connecting || error == Failed::ReadOnly).then_some((agent, error));
+            }
+        }
+    }
+}
+
+/// How it was and how it is now, in the home page's words.
+fn what(made: &Made, platform: Platform) -> String {
+    let what = match made.kind {
+        SCREEN_TEXT => tr("Text size"),
+        SCREEN_FIT => tr("Picture"),
+        _ => platform.says(tr("Your iPad"), tr("Your device")),
+    };
+    // Put into a sentence, so as it is written and not as it is drawn.
+    let written = |shown| logical(shown).unwrap_or(shown);
+    let (what, after) = (written(what), value(made.kind, made.after, platform));
+    match value(made.kind, made.before, platform) {
+        Some(before) => trf(
+            "{what}: {before}, now {after}",
+            &[
+                ("what", what),
+                ("before", written(before)),
+                ("after", written(after.unwrap_or_default())),
+            ],
+        ),
+        None => trf(
+            "{what}: now {after}",
+            &[
+                ("what", what),
+                ("after", written(after.unwrap_or_default())),
+            ],
+        ),
+    }
+}
+
+/// `None` when it wasn't known.
+fn value(kind: u8, value: u8, platform: Platform) -> Option<&'static str> {
+    Some(match (kind, value) {
+        (_, 0) => return None,
+        (SCREEN_MODE, MODE_SECOND_SCREEN) => tr("Second screen"),
+        (SCREEN_MODE, MODE_MIRROR) => tr("Mirror"),
+        (SCREEN_MODE, _) => tr("Graphics tablet"),
+        (SCREEN_SIDE, SIDE_LEFT) => platform.says(tr("Left of your PC"), tr("Left of your Mac")),
+        (SCREEN_SIDE, SIDE_RIGHT) => platform.says(tr("Right of your PC"), tr("Right of your Mac")),
+        (SCREEN_SIDE, SIDE_ABOVE) => platform.says(tr("Above your PC"), tr("Above your Mac")),
+        (SCREEN_SIDE, SIDE_BELOW) => platform.says(tr("Below your PC"), tr("Below your Mac")),
+        (SCREEN_SIDE, _) => tr("Between your monitors"),
+        (SCREEN_TURN, TURN_UPRIGHT) => tr("Standing upright"),
+        (SCREEN_TURN, _) => tr("Lying on its side"),
+        (SCREEN_TEXT, TEXT_MORE_ROOM) => tr("More room"),
+        (SCREEN_TEXT, TEXT_BIGGER) => tr("Bigger text"),
+        (SCREEN_TEXT, _) => tr("Normal"),
+        (_, FIT_FILL) => platform.says(tr("Fill the iPad"), tr("Fill your device")),
+        _ => tr("Show everything"),
+    })
+}
+
+/// `shown`, put together by [`trf`], as it is written.
+fn logical_of(shown: &str) -> String {
+    crate::i18n::automation(shown).map_or_else(|| shown.to_owned(), |names| names.name)
+}
+
+fn when(at: u64) -> String {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    let minutes = now.map_or(0, |now| now.as_secs().saturating_sub(at)) / 60;
+    let number = |number: u64| number.to_string();
+    match minutes {
+        0 => tr("Just now").to_owned(),
+        1..60 => trf("{number} min ago", &[("number", &number(minutes))]),
+        60..1440 => trf("{number} h ago", &[("number", &number(minutes / 60))]),
+        _ => tr("More than a day ago").to_owned(),
+    }
+}
