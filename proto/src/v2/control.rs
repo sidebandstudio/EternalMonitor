@@ -839,10 +839,19 @@ pub struct DeviceState {
 }
 
 /// A name someone typed, for a device or a computer: one line without control
-/// characters, and no longer than fits a message. Empty is no name.
+/// characters, and no longer than fits a message. It neither starts nor ends
+/// with what can't be seen. Empty is no name.
 pub fn clean_name(name: &str) -> String {
     let line: String = name.chars().filter(|c| !c.is_control()).collect();
-    truncated_name(line.trim()).trim_end().to_string()
+    truncated_name(line.trim_matches(is_unseen))
+        .trim_end_matches(is_unseen)
+        .to_string()
+}
+
+/// Spaces, and what only joins or directs the letters beside it.
+fn is_unseen(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
 
 /// Over a cable only the computer can call. This lets both sides say whether
@@ -2195,6 +2204,9 @@ mod tests {
     fn a_typed_name_becomes_one_short_line() {
         assert_eq!(clean_name("  Ali's\n iPad\u{7} "), "Ali's iPad");
         assert_eq!(clean_name(" \t "), "");
+        assert_eq!(clean_name("\u{200b} \u{200d}\u{202e}"), "");
+        assert_eq!(clean_name("Desk\u{200b}"), "Desk");
+        assert_eq!(clean_name("👩\u{200d}🎨"), "👩\u{200d}🎨");
         assert_eq!(clean_name("مكتب 🎨"), "مكتب 🎨");
         let long = clean_name(&"é".repeat(40));
         assert_eq!(long, "é".repeat(32));
