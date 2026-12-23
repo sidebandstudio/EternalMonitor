@@ -404,6 +404,16 @@ impl SharedControl {
         self.picture.lock().fps(fps)
     }
 
+    /// [`Self::effective_fps`] once a slow connection no longer holds it
+    /// back.
+    pub(crate) fn most_fps(&self) -> u32 {
+        let fps = self.target_fps.load(Ordering::SeqCst);
+        merge_fps(
+            self.picture.lock().most_fps(fps),
+            self.client_preferred_fps.load(Ordering::SeqCst),
+        )
+    }
+
     /// The host's frame rate as HELLO_ACK and heartbeats carry it (before the
     /// client's own preference caps it): the encoder's planned rate when it
     /// runs slower than the host's target, which the iPad uses for gap

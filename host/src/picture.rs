@@ -13,9 +13,11 @@
 //!   pictures share the same data, and each is less sharp. That is only worth
 //!   it while they come and the connection carries them. So the stream never
 //!   plans for more than the captured screen shows, and it rests at
-//!   Automatic's frame rate while far fewer come (a film, a slow PC) or the
-//!   connection is too slow. Each rest ends by itself, and lasts longer than
-//!   the one before, because every change opens the encoder again.
+//!   Automatic's frame rate while the connection is too slow. While far fewer
+//!   pictures come (a film, a slow PC, a wallpaper that moves), each gets the
+//!   data it has with Automatic, until many come again. An encoder that only
+//!   learns that by opening again rests at Automatic's frame rate instead.
+//!   Each rest ends by itself, and lasts longer than the one before.
 
 use std::time::{Duration, Instant};
 
@@ -36,6 +38,9 @@ const FALLS_AGAIN: Duration = Duration::from_secs(90);
 const STILL: Duration = Duration::from_millis(100);
 /// Movement this long without a break tells how many pictures come.
 const JUDGED_OVER: Duration = Duration::from_secs(3);
+/// So much of it is enough to see that many come again: until then each
+/// picture has twice the data that the connection was judged for.
+const MANY_AGAIN: Duration = Duration::from_millis(250);
 /// The first rest at Automatic's frame rate, and the longest.
 const REST: Duration = Duration::from_secs(60);
 const REST_MOST: Duration = Duration::from_secs(10 * 60);
@@ -123,8 +128,12 @@ pub struct LivePicture {
     /// The connection is too slow for Smoother. This rest counts from when
     /// the bitrate is back at Automatic's limit.
     slow: Rest,
-    /// Too few pictures come for Smoother.
+    /// Too few pictures come for Smoother, and the encoder doesn't follow.
     few: Rest,
+    /// The open encoder follows how many pictures come without a pause.
+    follows: bool,
+    /// Too few pictures come for Smoother, and the encoder follows.
+    fewer: bool,
     /// The newest picture, and how many came over how much movement.
     newest: Option<Instant>,
     came: (u32, Duration),
@@ -142,17 +151,44 @@ impl LivePicture {
             self.rose = None;
             self.carried_bps = None;
             self.few = Rest::default();
+            self.fewer = false;
+        }
+    }
+
+    /// Whether the open encoder follows how many pictures come.
+    pub(crate) fn encoder_follows(&mut self, follows: bool) {
+        if self.follows != follows {
+            self.follows = follows;
+            self.few = Rest::default();
+            self.fewer = false;
+        }
+    }
+
+    /// How many pictures a second share the bitrate, of the `fps` offered.
+    pub(crate) fn planned_fps(&self, fps: u32) -> u32 {
+        if self.fewer {
+            fps.min(DEFAULT_TARGET_FPS)
+        } else {
+            fps
         }
     }
 
     /// The frame rate the PC offers for `fps`, the one set.
     pub fn fps(&self, fps: u32) -> u32 {
-        if self.chosen != Some(Picture::Smoother) {
-            fps
-        } else if self.slow.since.is_some() || self.few.since.is_some() {
+        let resting = self.slow.since.is_some() || self.few.since.is_some();
+        if self.chosen == Some(Picture::Smoother) && resting {
             fps.min(DEFAULT_TARGET_FPS)
         } else {
+            self.most_fps(fps)
+        }
+    }
+
+    /// [`Self::fps`] while Smoother doesn't rest.
+    pub(crate) fn most_fps(&self, fps: u32) -> u32 {
+        if self.chosen == Some(Picture::Smoother) {
             fps.min(self.screen_fps())
+        } else {
+            fps
         }
     }
 
@@ -198,7 +234,7 @@ impl LivePicture {
         self.screen_hz = hz;
     }
 
-    /// A new picture, taken `at`, goes to the encoder, which plans for `fps`.
+    /// A new picture, taken `at`, goes to the encoder, of the `fps` offered.
     pub(crate) fn picture_came(&mut self, at: Instant, fps: u32) {
         let gap = self
             .newest
@@ -214,9 +250,13 @@ impl LivePicture {
         };
         self.came.0 += 1;
         self.came.1 += gap;
-        if self.came.1 >= JUDGED_OVER {
+        let judged_over = if self.fewer { MANY_AGAIN } else { JUDGED_OVER };
+        if self.came.1 >= judged_over {
             let (pictures, moving) = std::mem::take(&mut self.came);
-            if f64::from(pictures) < 0.75 * f64::from(fps) * moving.as_secs_f64() {
+            let few = f64::from(pictures) < 0.75 * f64::from(fps) * moving.as_secs_f64();
+            if self.follows {
+                self.fewer = few;
+            } else if few {
                 self.few.begin(at);
             }
         }
@@ -270,6 +310,7 @@ impl LivePicture {
             lasts: Duration::ZERO,
         };
         self.few = Rest::default();
+        self.fewer = false;
         self.fell = None;
         self.rose = None;
         self.carried_bps = None;
@@ -577,6 +618,35 @@ mod tests {
         pictures(&mut live, &mut now, 120, REST_MOST.as_secs() as u32 + 1);
         assert_eq!(live.fps(120), 120);
         assert_eq!(pictures(&mut live, &mut now, 120, 600), 0);
+    }
+
+    #[test]
+    fn an_encoder_that_follows_never_costs_smoother_its_frame_rate() {
+        let (mut live, mut now) = (LivePicture::default(), Instant::now());
+        live.choose(Some(Picture::Smoother));
+        live.stream_started(AUTOMATIC_BPS);
+        live.encoder_follows(true);
+        for per_second in [60, 24, 12] {
+            // A wallpaper that moves, or a film: each picture gets
+            // Automatic's data. Then someone scrolls.
+            pictures(&mut live, &mut now, per_second, 5);
+            assert_eq!((live.fps(120), live.planned_fps(120)), (120, 60));
+            assert_eq!(live.instead(), None);
+            let scrolls = now;
+            while live.planned_fps(120) == 60 {
+                now += Duration::from_secs(1) / 120;
+                live.picture_came(now, 120);
+            }
+            assert!(now - scrolls <= Duration::from_millis(400), "{per_second}");
+            pictures(&mut live, &mut now, 120, 5);
+            assert_eq!(live.planned_fps(120), 120);
+        }
+        // Another encoder, which doesn't: it rests, as it always did.
+        live.encoder_follows(false);
+        pictures(&mut live, &mut now, 60, 5);
+        assert_eq!((live.fps(120), live.planned_fps(60)), (60, 60));
+        assert_eq!(live.instead(), Some(Instead::FewPictures));
+        assert_eq!(live.most_fps(120), 120);
     }
 
     #[test]
