@@ -15,6 +15,7 @@ use super::{Computer, Ready};
 pub(super) fn computer() -> Computer {
     let loud = Levels {
         sound: Some((60, false)),
+        fixed: false,
         mic_muted: Some(false),
     };
     Computer::new(Ready::default)

@@ -12,9 +12,11 @@
 //! only while someone does. Each device has a talk of its own ([`talks`]).
 
 pub mod book;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod explorer;
 mod keys;
+#[cfg(target_os = "macos")]
+mod mac;
 pub(crate) mod messages;
 mod music;
 pub(crate) mod obs;
@@ -140,15 +142,7 @@ impl Default for Deck {
         #[cfg(windows)]
         return Self::with(windows::computer);
         #[cfg(target_os = "macos")]
-        return Self::with(|| {
-            Computer::new(|| {
-                if crate::input::mac::cg::screen_locked() {
-                    Ready::Locked
-                } else {
-                    Ready::Yes
-                }
-            })
-        });
+        return Self::with(|| Computer::new(mac::ready));
         #[cfg(not(any(windows, target_os = "macos")))]
         Self::with(|| Computer::new(Ready::default))
     }
@@ -163,6 +157,13 @@ impl Deck {
             changed: tokio::sync::Notify::new(),
             meet: Box::new(meet),
         }
+    }
+
+    /// The buttons of this Mac. Only `main` makes them, so nothing built on
+    /// this library changes its sound, opens or presses anything by itself.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn of_this_mac() -> Self {
+        Self::with(mac::computer)
     }
 
     /// The buttons of a computer that is always the same.

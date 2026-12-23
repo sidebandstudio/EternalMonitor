@@ -1031,5 +1031,9 @@
   "Game": "Spiel",
   "Star": "Stern",
   "Heart": "Herz",
-  "Lightning": "Blitz"
+  "Lightning": "Blitz",
+  "Space": "Leertaste",
+  "Backspace": "Rücktaste",
+  "Add ⌘ or Ctrl to this key.": "Nimm ⌘ oder Ctrl dazu.",
+  "Use the buttons on your monitor or speaker.": "Nimm die Tasten am Monitor oder Lautsprecher."
 }

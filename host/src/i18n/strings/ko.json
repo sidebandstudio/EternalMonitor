@@ -1031,5 +1031,9 @@
   "Game": "게임",
   "Star": "별",
   "Heart": "하트",
-  "Lightning": "번개"
+  "Lightning": "번개",
+  "Space": "Space",
+  "Backspace": "Backspace",
+  "Add ⌘ or Ctrl to this key.": "이 키에 ⌘ 또는 Ctrl을 함께 누르세요.",
+  "Use the buttons on your monitor or speaker.": "모니터나 스피커의 버튼을 사용하세요."
 }

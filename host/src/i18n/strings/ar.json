@@ -1031,5 +1031,9 @@
   "Game": "لعبة",
   "Star": "نجمة",
   "Heart": "قلب",
-  "Lightning": "برق"
+  "Lightning": "برق",
+  "Space": "مسافة",
+  "Backspace": "Backspace",
+  "Add ⌘ or Ctrl to this key.": "أضف ⌘ أو Ctrl إلى هذا المفتاح.",
+  "Use the buttons on your monitor or speaker.": "استخدم أزرار الشاشة أو السماعة."
 }

@@ -1031,5 +1031,9 @@
   "Game": "गेम",
   "Star": "तारा",
   "Heart": "दिल",
-  "Lightning": "बिजली"
+  "Lightning": "बिजली",
+  "Space": "Space",
+  "Backspace": "Backspace",
+  "Add ⌘ or Ctrl to this key.": "इस कुंजी के साथ ⌘ या Ctrl जोड़ें।",
+  "Use the buttons on your monitor or speaker.": "अपने मॉनिटर या स्पीकर के बटन इस्तेमाल करें।"
 }

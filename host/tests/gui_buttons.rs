@@ -231,7 +231,7 @@ fn buttons_are_added_moved_named_and_taken_away() {
         egui::Key::M,
     );
     until(&mut window, "the shortcut", |_| {
-        names(&shared, 1) == ["Copy", "Ctrl + Shift + M"]
+        names(&shared, 1) == ["Copy", "Ctrl + ⇧ + M"]
     });
     window.snapshot("buttons-more");
 

@@ -1031,5 +1031,9 @@
   "Game": "Jeu",
   "Star": "Étoile",
   "Heart": "Cœur",
-  "Lightning": "Éclair"
+  "Lightning": "Éclair",
+  "Space": "Espace",
+  "Backspace": "Retour arrière",
+  "Add ⌘ or Ctrl to this key.": "Ajoutez ⌘ ou Ctrl à cette touche.",
+  "Use the buttons on your monitor or speaker.": "Utilisez les boutons de votre écran ou de votre enceinte."
 }

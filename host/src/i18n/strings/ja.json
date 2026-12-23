@@ -1031,5 +1031,9 @@
   "Game": "ゲーム",
   "Star": "星",
   "Heart": "ハート",
-  "Lightning": "稲妻"
+  "Lightning": "稲妻",
+  "Space": "Space",
+  "Backspace": "Backspace",
+  "Add ⌘ or Ctrl to this key.": "このキーに⌘かCtrlを組み合わせてください。",
+  "Use the buttons on your monitor or speaker.": "モニターかスピーカーのボタンを使ってください。"
 }

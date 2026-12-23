@@ -85,6 +85,7 @@ impl Card for Endpoints {
                 let level = unsafe { speakers.GetMasterVolumeLevelScalar() }.ok()?;
                 Some(((level * 100.0).round() as u8, is_muted(&speakers)))
             }),
+            fixed: false,
             mic_muted: (!microphones.is_empty())
                 .then(|| microphones.iter().all(|(_, volume)| is_muted(volume))),
         }

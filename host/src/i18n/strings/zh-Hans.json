@@ -1031,5 +1031,9 @@
   "Game": "游戏",
   "Star": "星形",
   "Heart": "爱心",
-  "Lightning": "闪电"
+  "Lightning": "闪电",
+  "Space": "空格",
+  "Backspace": "退格",
+  "Add ⌘ or Ctrl to this key.": "请给此按键加上 ⌘ 或 Ctrl。",
+  "Use the buttons on your monitor or speaker.": "请使用显示器或音箱上的按键。"
 }
