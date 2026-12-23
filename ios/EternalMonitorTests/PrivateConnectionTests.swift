@@ -1145,8 +1145,8 @@ final class PrivateConnectionTests: XCTestCase {
         var renewals = 0
         connection.onRenewed = { renewals += 1 }
         let first = try take(key, id: 41, rights: [.screen, .camera])
-        let camera = try XCTUnwrap(queue.sync { connection.cameraWay })
         try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), first.sealer)
+        let camera = try XCTUnwrap(queue.sync { connection.cameraWay })
         XCTAssertEqual(renewals, 0)
         try give(.pong(WirePong(t1Us: 1, t2Us: 1, t3Us: 1)), first.sealer)
         let before = try XCTUnwrap(toApp.last.flatMap(App.parseControl)).header
