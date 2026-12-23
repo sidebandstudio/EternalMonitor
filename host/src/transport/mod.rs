@@ -1315,7 +1315,8 @@ const HELLOS_WAITING: usize = 16;
 const OTHERS_WAITING: usize = 16;
 
 /// Packets read but not handled yet. The connected device's go first, then
-/// those of devices that want to connect, then all others. Each kind has a
+/// those of devices that want to connect, then all others. A hello that waits
+/// has its turn after [`RECEIVES_PER_TURN`] of the device's. Each kind has a
 /// queue of its own; when that is full, new ones are dropped. Failed reads
 /// wait with the others: Windows reports each packet larger than the buffer
 /// as one.
@@ -1324,9 +1325,20 @@ struct WaitingControl {
     client: VecDeque<LinkEvent>,
     hellos: VecDeque<(Hello, LinkEvent)>,
     others: VecDeque<std::io::Result<LinkEvent>>,
+    /// The connected device's packets that went before the hello next in line.
+    passed: usize,
 }
 
 impl WaitingControl {
+    /// One of the connected device's is handed over.
+    fn pass(&mut self) {
+        self.passed = if self.hellos.is_empty() {
+            0
+        } else {
+            self.passed + 1
+        };
+    }
+
     fn keep_client(&mut self, event: LinkEvent) {
         if self.client.len() < CLIENT_WAITING {
             self.client.push_back(event);
@@ -1356,6 +1368,7 @@ impl WaitingControl {
 
     /// The next that isn't the connected device's.
     fn next(&mut self) -> Option<std::io::Result<LinkEvent>> {
+        self.passed = 0;
         let hello = self.hellos.pop_front().map(|(_, event)| Ok(event));
         hello.or_else(|| self.others.pop_front())
     }
@@ -1369,12 +1382,11 @@ fn is_from_client(shared: &SharedControl, source: PeerId, datagram: &[u8]) -> bo
         || v3::is_from_companion(shared, source, datagram)
 }
 
-/// Who wants to connect or to pair, or asks who this PC is, and with which
-/// type of packet. Without the port, which a device picks anew each time.
+/// Who wants to connect or to pair, or asks who this PC is, whatever the type
+/// of packet. Without the port, which a device picks anew each time.
 #[derive(PartialEq, Eq)]
 struct Hello {
     from: IpAddr,
-    packet_type: u8,
 }
 
 impl Hello {
@@ -1387,25 +1399,31 @@ impl Hello {
         const IDENTIFY: u8 = PacketType::Identify as u8;
         let ours = datagram.starts_with(&MAGIC.to_le_bytes()) && datagram.get(2) == Some(&VERSION);
         let no_session = datagram.get(8..12)? == [0; 4];
-        let packet_type = datagram[3];
-        let is_hello = match packet_type {
+        let is_hello = match datagram[3] {
             HELLO2 | IDENTIFY | CODE_ASK_TYPE => no_session,
             SEALED_TYPE => !no_session,
             _ => false,
         };
         let from = source.addr.filter(|_| ours && is_hello)?.ip();
-        Some(Self { from, packet_type })
+        Some(Self { from })
     }
 }
 
 /// The next packet or link event to handle. The connected device's packets
-/// are handed over as they are read, and pass any others.
+/// are handed over as they are read, and pass any others but for a hello
+/// whose turn it is.
 async fn receive_control(
     links: &mut TransportLinks,
     waiting: &mut WaitingControl,
     shared: &SharedControl,
 ) -> std::io::Result<LinkEvent> {
+    if waiting.passed >= RECEIVES_PER_TURN {
+        if let Some(event) = waiting.next() {
+            return event;
+        }
+    }
     if let Some(event) = waiting.client.pop_front() {
+        waiting.pass();
         return Ok(event);
     }
     let mut reads = 0;
@@ -1420,7 +1438,10 @@ async fn receive_control(
                         let hello = Hello::of(peer, &bytes);
                         let event = LinkEvent::Datagram(peer, bytes);
                         match hello {
-                            _ if from_client => return Ok(event),
+                            _ if from_client => {
+                                waiting.pass();
+                                return Ok(event);
+                            }
                             Some(hello) => waiting.keep_hello(hello, event),
                             None => waiting.keep_other(Ok(event)),
                         }
@@ -1496,7 +1517,9 @@ async fn repair_while_pacing(
                 if !from_client && hello.is_none() && waiting.others.len() >= OTHERS_WAITING {
                     continue;
                 }
-                let nack = if v3::is_nack(shared, &bytes[..len]) {
+                // Only the connected device's own are opened here. After it
+                // moved to another address, its first waits for the loop.
+                let nack = if from_client && v3::is_nack(shared, &bytes[..len]) {
                     v3::on_datagram(shared, peer, &bytes[..len], config, now())
                 } else {
                     match parse_control(&bytes[..len]) {
@@ -2593,13 +2616,44 @@ mod tests {
         .await;
         assert!(repaired, "the pause lasted until its end");
         assert_eq!(waiting.others.len(), OTHERS_WAITING);
-        for expected in &pings[..CLIENT_WAITING] {
+        for (n, expected) in pings[..CLIENT_WAITING].iter().enumerate() {
+            if n == RECEIVES_PER_TURN {
+                let (source, bytes) = next_datagram(&mut links, &mut waiting, &shared).await;
+                assert_eq!((source.addr, &bytes), (other.local_addr().ok(), &hello));
+            }
             let (source, bytes) = next_datagram(&mut links, &mut waiting, &shared).await;
             assert_eq!(source.addr, client.local_addr().ok());
             assert_eq!(parse_control(&bytes).unwrap().1, *expected);
         }
-        let (source, bytes) = next_datagram(&mut links, &mut waiting, &shared).await;
-        assert_eq!((source.addr, bytes), (other.local_addr().ok(), hello));
+    }
+
+    /// However many of the connected device's packets keep coming, each hello
+    /// that waits has its turn. None of them takes a hello's place.
+    #[tokio::test]
+    async fn a_hello_has_its_turn_while_the_devices_packets_keep_coming() {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let shared = SharedControl::new(0, 15_000_000);
+        let mut links = TransportLinks::new(socket, &shared);
+        let _cables = links.without_cables();
+        let from = |host| PeerId::udp(SocketAddr::from(([198, 51, 100, host], 1)));
+        let device = from(1);
+        let mut waiting = WaitingControl::default();
+        for host in 2..=3 {
+            let bytes = encode_control(0, 1, &hello2(1));
+            let hello = Hello::of(from(host), &bytes).expect("a hello");
+            waiting.keep_hello(hello, LinkEvent::Datagram(from(host), bytes));
+        }
+        let mut order = Vec::new();
+        for _ in 0..4 * RECEIVES_PER_TURN {
+            while waiting.client.len() < CLIENT_WAITING {
+                waiting.keep_client(LinkEvent::Datagram(device, vec![0xFF]));
+            }
+            order.push(next_datagram(&mut links, &mut waiting, &shared).await.0);
+        }
+        let mut expected = vec![device; 4 * RECEIVES_PER_TURN];
+        expected[RECEIVES_PER_TURN] = from(2);
+        expected[2 * RECEIVES_PER_TURN + 1] = from(3);
+        assert_eq!(order, expected);
     }
 
     /// Waits until that many packets wait in the socket: a Mac hands over a
@@ -2755,9 +2809,27 @@ mod tests {
             keep(&mut waiting, from(host, 1), &hello2(1));
         }
         keep(&mut waiting, from(1, 101), &hello2(1));
-        let mut expected = vec![from(1, 200)];
-        expected.extend((2..places as u8).map(|host| from(host, 1)));
+        let mut expected: Vec<_> = (2..=places as u8).map(|host| from(host, 1)).collect();
         expected.push(from(1, 101));
+        assert_eq!(sources(&mut waiting), expected);
+
+        // An address with every kind of hello has no more places for it.
+        use eternal_wire::v3::{CODE_ASK_TYPE, SEALED_TYPE};
+        let kinds = [
+            (PacketType::Hello2 as u8, 0),
+            (PacketType::Identify as u8, 0),
+            (CODE_ASK_TYPE, 0),
+            (SEALED_TYPE, 9),
+        ];
+        for host in 1..=places as u8 {
+            for (packet_type, session_id) in kinds {
+                let mut bytes = encode_control(session_id, 1, &hello2(1));
+                bytes[3] = packet_type;
+                let hello = Hello::of(from(host, 1), &bytes).expect("a hello");
+                waiting.keep_hello(hello, LinkEvent::Datagram(from(host, 1), bytes));
+            }
+        }
+        let expected: Vec<_> = (1..=places as u8).map(|host| from(host, 1)).collect();
         assert_eq!(sources(&mut waiting), expected);
 
         // With a session it is no hello, whatever it says.
@@ -2767,7 +2839,7 @@ mod tests {
         assert!(Hello::of(from(1, 1), &ping).is_none());
     }
 
-    fn loop_state() -> LoopState {
+    pub(super) fn loop_state() -> LoopState {
         LoopState {
             tablet_display: None,
             tablet_gate: Default::default(),
