@@ -37,6 +37,7 @@ struct EternalMonitorApp: App {
                 .environmentObject(settings)
                 .preferredColorScheme(.dark)
                 .onAppear {
+                    connectionManager.settings = settings
                     connectionManager.refreshUSBAvailability()
                     UpdateChecker.shared.checkIfDue()
                     // Automated end-to-end harness: EM_AUTOCONNECT=host:port
@@ -87,6 +88,7 @@ struct EternalMonitorApp: App {
             // down) instead of timing out on liveness. Coming back to the
             // foreground resumes the interrupted session (opt-out toggle).
             if phase == .background {
+                connectionManager.camera.leftTheScreen()
                 CrashReporting.shared.marker.clear()
                 connectionManager.handleAppBackgrounded()
             } else if phase == .active {

@@ -262,15 +262,28 @@ struct StreamControls: View {
                 FailureNotice(sentence: failure.sentence(mac: connection.screen.isMac)).transition(.opacity)
             }
 
+            // The open panel has the switch itself.
+            if !model.isOpen, let note = connection.note {
+                ChangeNotice(note: note, pc: connection.sessionComputer?.fullInText) { connection.takeBack() }
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .transition(.opacity)
+            }
+
             PanelKeys(active: model.isOpen && !model.hasSheet, pressed: key)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
         .animation(Motion.fade, value: connection.screenFailure)
+        .animation(Motion.fade, value: connection.note)
         .sheet(isPresented: $model.settings) { SettingsView().appLanguage() }
         .onChange(of: connection.screenFailure) { _, failure in
             if let failure { AccessibilityNotification.Announcement(failure.sentence(mac: connection.screen.isMac)).post() }
         }
+        .onChange(of: connection.note, initial: true) { _, note in
+            if let note { AccessibilityNotification.Announcement(note.sentence(pc: connection.sessionComputer?.fullInText)).post() }
+        }
+        .onChange(of: model.takesInput || asksForRole, initial: true) { _, covered in connection.noteCanBeSeen = !covered }
+        .onDisappear { connection.noteCanBeSeen = false }
         .onChange(of: model.isOpen) { _, open in if !open { handleFocused = true } }
         .onChange(of: connection.hostInfo == nil ? nil : connection.sessionHasKeyboard, initial: true) { _, has in
             if let has { hasKeyboard = has }
@@ -285,7 +298,7 @@ struct StreamControls: View {
             if !has, connection.state == .connected, model.page == .deck { model.page = .tiles }
         }
         .onChange(of: settings.keepScreenAwake) { _, keepAwake in
-            UIApplication.shared.isIdleTimerDisabled = keepAwake
+            StaysAwake.forPicture = keepAwake
         }
         #if DEBUG
         .onAppear(perform: openForPreview)
@@ -301,10 +314,11 @@ struct StreamControls: View {
     }
     #endif
 
-    /// The picture is there, nothing is wrong and nothing is changing: the
-    /// tour can be on.
+    /// The picture is there, nothing is wrong and nothing is changing, also
+    /// not from the PC: the tour can be on.
     private var tourIsClear: Bool {
-        connection.state == .connected && connection.screenIsSettled && !model.hasSheet && !asksForRole && scenePhase != .background
+        connection.state == .connected && connection.screenIsSettled && connection.note == nil && !model.hasSheet && !asksForRole
+            && scenePhase != .background
     }
 
     /// Starts the tour once it can be on, and ends it when the device turns
@@ -342,6 +356,8 @@ struct StreamControls: View {
             fills: settings.pictureFit == .fill,
             hasBars: ContentRectMapper(viewSize: geometry.fullSize, videoSize: connection.videoSize).hasBars,
             staysAwake: settings.keepScreenAwake,
+            touch: connection.pcFollowsSettings && !connection.sessionTabletMode && !connection.sessionDrawingMode ? settings.controlPC : nil,
+            drawingMode: settings.drawingMode || connection.sessionDrawingMode ? settings.drawingMode : nil,
             failure: connection.screenFailure,
             tool: tool, hasPen: connection.sessionHasPen, moveOnly: moveOnly, dimmed: model.dimmed,
             canDim: !connection.signalLost && (connection.hostStreamConfig?.width ?? 0) > 0,
@@ -365,6 +381,10 @@ struct StreamControls: View {
             model.tourGoesOn(from: .picture, after: 0.7)
         case .sound: settings.playPCaudio.toggle()
         case .stayAwake: settings.keepScreenAwake.toggle()
+        case .touch: settings.controlPC.toggle()
+        case .drawingMode:
+            settings.drawingMode.toggle()
+            connection.applyDrawingMode()
         case .keyboard:
             model.keyboard.toggle()
             // It needs the room, and the keys go to the PC now.
@@ -602,5 +622,57 @@ private struct FailureNotice: View {
             .allowsHitTesting(false)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("display.screenFailure")
+    }
+}
+
+extension ConnectionManager.Note {
+    var canBeTakenBack: Bool { self == .touchOn || self == .drawingOn }
+
+    func sentence(pc: String?) -> String {
+        switch self {
+        case .touchOn: pc.map { L("Touch now controls \($0)") } ?? L("Touch now controls your PC")
+        case .touchOff: L("Touch is off. You can only look")
+        case .drawingOn: pc.map { L("Drawing mode is on. Apple Pencil and keyboard control \($0), your fingers don't") }
+            ?? L("Drawing mode is on. Apple Pencil and keyboard control your PC, your fingers don't")
+        case .drawingOff: L("Drawing mode is off")
+        }
+    }
+}
+
+/// The PC turned touch or Drawing mode on or off. On can be taken back here
+/// at once.
+private struct ChangeNotice: View {
+    let note: ConnectionManager.Note
+    let pc: String?
+    let turnOff: () -> Void
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Text(note.sentence(pc: pc))
+                .font(.app(16, .medium, relativeTo: .callout))
+                .foregroundStyle(Theme.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("display.note")
+            if note.canBeTakenBack {
+                Button(action: turnOff) {
+                    ButtonText { Text(L("Turn off")) }
+                        .font(.app(16, .semibold, relativeTo: .callout))
+                        .foregroundStyle(Theme.accent)
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(PanelButtonStyle(fill: .clear, radius: 14))
+                .accessibilityIdentifier("display.note.off")
+            }
+        }
+        .padding(.leading, 20)
+        .padding(.trailing, note.canBeTakenBack ? 6 : 20)
+        .padding(.vertical, 6)
+        .frame(minHeight: 56)
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Theme.surfaceRaised))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Theme.borderStrong, lineWidth: 1))
+        .padding(.horizontal, 24)
+        .padding(.bottom, 28)
+        .accessibilityElement(children: .contain)
     }
 }

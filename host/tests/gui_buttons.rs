@@ -231,8 +231,14 @@ fn buttons_are_added_moved_named_and_taken_away() {
         egui::Key::M,
     );
     until(&mut window, "the shortcut", |_| {
-        names(&shared, 1) == ["Copy", "Ctrl + Shift + M"]
+        names(&shared, 1) == ["Copy", "Ctrl + ⇧ + M"]
     });
+    // What OBS has is at the end of the list, below the window's edge. The
+    // scroll bar shows how long the list is.
+    until(&mut window, "OBS in the list", |window| {
+        window.query_by_label("Go live").is_some()
+    });
+    window.run_steps(4);
     window.snapshot("buttons-more");
 
     // OBS, set up before, has buttons too.
@@ -254,6 +260,9 @@ fn buttons_are_added_moved_named_and_taken_away() {
     window.snapshot("buttons-obs-password");
     press(&mut window, "Back");
     press(&mut window, "Page 2");
+    until(&mut window, "OBS out of the list", |window| {
+        window.query_by_label("Go live").is_none()
+    });
 
     // The smallest window has room for both sides.
     window.set_size(vec2(760.0, 560.0));

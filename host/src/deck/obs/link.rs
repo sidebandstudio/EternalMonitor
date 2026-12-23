@@ -329,7 +329,7 @@ impl Link {
                     }
                 }
             };
-            let stage = match self.visit(port, password, forgotten) {
+            let stage = match self.visit(port, password.as_ref(), forgotten) {
                 Ok(stage) => stage,
                 Err(error) => {
                     debug!(%error, "OBS doesn't answer");
@@ -342,7 +342,8 @@ impl Link {
             // Whoever still waits hears that it is gone.
             state.asked.clear();
             let unused = state.password.is_none() && !state.setting_up;
-            if matches!(stage, Stage::Asks { .. }) {
+            // One typed during this visit is still to be tried.
+            if matches!(stage, Stage::Asks { .. }) && state.typed == password {
                 state.typed = None;
             }
             state.seen = Seen {
@@ -358,7 +359,7 @@ impl Link {
     }
 
     /// Talks with OBS until one of them has enough. Says why it is over.
-    fn visit(&self, port: u16, password: Option<String>, forgotten: u32) -> io::Result<Stage> {
+    fn visit(&self, port: u16, password: Option<&String>, forgotten: u32) -> io::Result<Stage> {
         let mut socket = Socket::connect(port)?;
         let sender = socket.sender();
         let hello = match socket.next()? {
@@ -371,7 +372,7 @@ impl Link {
         let mut about_us = json!({ "rpcVersion": 1, "eventSubscriptions": EVENTS });
         let lock = &hello["d"]["authentication"];
         if let (Some(challenge), Some(salt)) = (lock["challenge"].as_str(), lock["salt"].as_str()) {
-            let Some(password) = &password else {
+            let Some(password) = password else {
                 sender.close();
                 return Ok(Stage::Asks { wrong: false });
             };
@@ -401,7 +402,7 @@ impl Link {
                 Some(2) => {
                     info!(version = %hello["d"]["obsWebSocketVersion"], "OBS is connected");
                     socket.wait_for_ever()?;
-                    state.keep(password.clone().unwrap_or_default());
+                    state.keep(password.cloned().unwrap_or_default());
                     state.socket = Some(sender.clone());
                     state.seen = Seen {
                         stage: Stage::Connected,
@@ -479,6 +480,35 @@ fn text(of: &Value) -> Option<String> {
     of.as_str().map(String::from)
 }
 
+impl Output {
+    /// Takes in what OBS says happened to it. Asked right then, OBS can still
+    /// answer as if it ran, and nothing would ever correct that. Returns
+    /// whether to ask for how long it has been running.
+    fn hear(&mut self, about: &Value) -> bool {
+        let state = about["outputState"].as_str().unwrap_or_default();
+        let (now, ask) = match state.trim_start_matches("OBS_WEBSOCKET_OUTPUT_") {
+            "STARTED" => (Self::Since(Instant::now()), false),
+            "STOPPED" => (Self::Off, false),
+            "PAUSED" => (Self::Paused, false),
+            "RECONNECTING" => (Self::Lost, false),
+            "RESUMED" | "RECONNECTED" => (Self::Since(Instant::now()), true),
+            "STARTING" | "STOPPING" => return false,
+            _ => return true,
+        };
+        *self = now;
+        ask
+    }
+
+    /// Takes in what OBS answered. Just after it went on, the answer can
+    /// still be the one from before.
+    fn learn(&mut self, now: Self) {
+        let before = matches!(self, Self::Since(_)) && matches!(now, Self::Paused | Self::Lost);
+        if !before {
+            *self = now;
+        }
+    }
+}
+
 impl Seen {
     /// Takes in an event. Returns what has to be asked now.
     fn hear(&mut self, event: &Value, about: &Value) -> Option<Ask> {
@@ -490,8 +520,8 @@ impl Seen {
             "SceneListChanged" | "SceneNameChanged" | "CurrentSceneCollectionChanged" => {
                 Some(SCENES)
             }
-            "RecordStateChanged" => Some(RECORDING),
-            "StreamStateChanged" => Some(LIVE),
+            "RecordStateChanged" => self.recording.hear(about).then_some(RECORDING),
+            "StreamStateChanged" => self.live.hear(about).then_some(LIVE),
             "InputMuteStateChanged" => {
                 let name = about["inputName"].as_str()?;
                 let mut inputs = self.inputs.iter_mut();
@@ -533,8 +563,8 @@ impl Seen {
                     .collect();
                 self.on_air = text(&about["currentProgramSceneName"]).unwrap_or_default();
             }
-            "recording" => self.recording = output(),
-            "live" => self.live = output(),
+            "recording" => self.recording.learn(output()),
+            "live" => self.live.learn(output()),
             "inputs" => {
                 let inputs: Vec<_> = list("inputs")
                     .filter_map(|input| text(&input["inputName"]))

@@ -13,6 +13,9 @@ import SwiftUI
 /// `second|mirror|draw` show a PC in that mode which answers the panel;
 /// `display` is one that is too old for it. `EM_UI_PANEL=tiles|position|area`
 /// opens the panel at once, and `EM_UI_TOUR=1` lets the short tour come.
+/// `EM_UI_PC_SETTINGS=1` is a PC that has this
+/// device's settings, `EM_UI_PC_TOUCH=1` one that turns touch on, and
+/// `EM_UI_PC_DRAWING=1` one that turned Drawing mode on.
 /// `names|names-alike|names-long|names-arabic` list computers with the names
 /// their owners gave them, and `names-older` one without such a name.
 /// `EM_UI_GIVEN_NAME` gives the PC of every other mode one, and
@@ -24,16 +27,18 @@ import SwiftUI
 /// while the mapped monitor is disconnected.
 /// `deck` shows nothing but buttons, `deck-panel` has them in the panel
 /// (`EM_UI_PANEL=deck`), and `role` asks what an iPhone is to be.
-/// `EM_UI_DIM=5` lets `deck` get dark after that many seconds.
+/// `EM_UI_DIM=5` lets `deck` get dark after that many seconds, until it is
+/// touched.
 /// `mac|mac-mirror` show a Mac in that mode which answers the panel,
-/// `mac-locked` a locked one, and `mac-no-control` one without Accessibility.
+/// `mac-locked` a locked one, `mac-no-control` one without Accessibility, and
+/// `mac-deck` its buttons.
 /// Launch with `-feedbackLongSessions 3` to show the one-time feedback card.
 /// Launch with `-allowUSB NO` to keep the USB listener off. For the modes
 /// with `cable` in their name, use `-allowUSB YES` and `EM_USB_PORT=0` so it
 /// listens on a free port.
 enum UIPreview {
     static let mode = ProcessInfo.processInfo.environment["EM_UI_PREVIEW"] ?? ""
-    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" || mode == "second" || mode == "mirror" || mode == "deck-panel" || mode == "role" || mode.hasPrefix("reconnecting") || mode.hasPrefix("mac") }
+    static var showsBackdrop: Bool { mode == "display" || mode == "quality" || mode == "restoring" || mode == "locked" || mode == "no-display" || mode == "needs-windows-11" || mode == "cable-notice" || mode == "second" || mode == "mirror" || mode == "deck-panel" || mode == "role" || mode.hasPrefix("reconnecting") || mode.hasPrefix("mac") || mode.hasPrefix("camera-over") }
     /// The PC does what the panel asks.
     static var answers: Bool { ["second", "mirror", "draw", "mac", "mac-mirror", "mac-no-control"].contains(mode) }
     static var panel: ControlPanel.Page? {
@@ -117,9 +122,10 @@ enum UIPreview {
             manager.previewTablet(display: mode == "tablet" ? StreamConfig(width: 2560, height: 1440) : .init())
         case "second": manager.previewScreen(.secondScreen)
         case "mirror": manager.previewScreen(.mirror)
-        case "deck", "deck-panel", "role":
-            UserDefaults.standard.set(mode == "role" ? nil : mode == "deck", forKey: ConnectionManager.onlyDeckKey)
-            manager.previewDeck(only: mode == "deck")
+        case "deck", "deck-panel", "role", "mac-deck":
+            let only = mode == "deck" || mode == "mac-deck"
+            UserDefaults.standard.set(mode == "role" ? nil : only, forKey: ConnectionManager.onlyDeckKey)
+            manager.previewDeck(only: only, mac: mode == "mac-deck")
         case "draw": manager.previewScreen(.tablet)
         case "mac", "mac-no-control": manager.previewScreen(.secondScreen, mac: true, control: mode == "mac")
         case "mac-mirror": manager.previewScreen(.mirror, mac: true)
@@ -130,6 +136,13 @@ enum UIPreview {
             manager.fps = 60
             manager.transportMode = "USB"
             manager.state = .connected
+        // "camera-over": over the PC's screen. Else the camera has it all.
+        case _ where mode.hasPrefix("camera"):
+            if mode.hasPrefix("camera-over") {
+                manager.transportMode = "WiFi"
+                manager.state = .connected
+            }
+            manager.camera.preview()
         case "restoring":
             manager.transportMode = "WiFi"
             manager.state = .connected

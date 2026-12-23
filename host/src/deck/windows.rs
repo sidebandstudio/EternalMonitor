@@ -31,18 +31,26 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
+use super::explorer::Explorer;
 use super::keys::{Keyboard, Keys, Mod, Shortcuts};
 use super::music::Music;
 use super::open::Open;
-use super::sound::Sound;
+use super::sound::{Card, Sound};
+use super::speakers::{self, Speakers};
 use super::{Computer, Ready};
 
 pub(super) fn computer() -> Computer {
     Computer::new(ready)
-        .with("sound", || Sound::new(sound::Endpoints::new()))
+        .with("sound", || {
+            Sound::new(Speakers::noting(sound::Endpoints::new()))
+        })
         .with("music", || Music::new(media::Session::new()))
-        .with("open", || Open::new(programs::Explorer::new()))
+        .with("open", || Open::new(Explorer::<programs::Windows>::new()))
         .with("keys", || Shortcuts(SendKeys))
+}
+
+pub(super) fn microphones() -> Option<Box<dyn Card>> {
+    speakers::noted(sound::Endpoints::new)
 }
 
 /// Windows gives the lock screen and its permission questions a desktop of
@@ -365,8 +373,8 @@ mod tests {
     #[test]
     fn every_key_that_can_be_chosen_is_on_the_keyboard() {
         for key in super::super::keys::NAMED
-            .map(|(id, _)| id)
-            .into_iter()
+            .iter()
+            .map(|(id, _)| *id)
             .chain(["f1", "f24", "A", "7"])
         {
             let keys = Keys {
@@ -435,6 +443,13 @@ mod tests {
         assert_eq!(programs::as_folder(std::path::Path::new(r"C:\")), r"C:\");
     }
 
+    #[test]
+    fn a_browser_that_gives_no_name_is_found_by_what_it_opens() {
+        let app = programs::app_in("FirefoxURL-308046B0AF4A39CB");
+        assert_eq!(app, Some("308046B0AF4A39CB"));
+        assert_eq!(programs::app_in("ChromeHTML"), None);
+    }
+
     /// What this computer says, and that it does what a press asks. It is put
     /// back as it was. Run it by hand, on a computer nobody uses:
     /// `cargo test -p eternal-host --lib a_real_computer -- --ignored --nocapture`.
@@ -443,10 +458,9 @@ mod tests {
     fn a_real_computer_answers() {
         use super::super::music::Player;
         use super::super::open::Shell;
-        use super::super::sound::Card;
 
         println!("ready: {:?}", ready());
-        let mut card = sound::Endpoints::new();
+        let mut card = Speakers::new(sound::Endpoints::new());
         let before = card.levels();
         println!("sound: {before:?}");
         if let Some((volume, muted)) = before.sound {
@@ -467,7 +481,7 @@ mod tests {
         assert_eq!(card.levels(), before);
         println!("music: {:?}", media::Session::new().playing());
 
-        let mut shell = programs::Explorer::new();
+        let mut shell = Explorer::<programs::Windows>::new();
         println!("browser: {:?}", shell.browser());
         let started = std::time::Instant::now();
         while shell.programs().1 && started.elapsed().as_secs() < 60 {
@@ -528,7 +542,7 @@ mod tests {
         assert!(!runs("CalculatorApp.exe"), "close the calculator first");
         let before = unsafe { GetForegroundWindow() };
         let app = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App";
-        assert!(programs::Explorer::new().open(Target::Program(app)));
+        assert!(Explorer::<programs::Windows>::new().open(Target::Program(app)));
         let opened = within(Duration::from_secs(15), || runs("CalculatorApp.exe"));
         let front = within(Duration::from_secs(5), || {
             let now = unsafe { GetForegroundWindow() };

@@ -1,6 +1,6 @@
 # docs/ contains the static website (GitHub Pages). Never write build output here.
 [workspace]
-members = ["host", "proto", "updater"]
+members = ["camera", "host", "proto", "updater"]
 exclude = ["vendor"]
 resolver = "2"
 
