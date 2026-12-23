@@ -684,9 +684,11 @@ fn a_stopped_pc_follows_the_chosen_network() {
     host.wait_until_stopped();
     let here = FakeIpad::new(&host, 1, NEW);
     let lan = FakeIpad::at(ip, &host, 2, NEW);
+    // Stop can come before the stream first opened its port. Nothing hears
+    // a HELLO2 until the stopped PC opens it, so the iPad keeps asking.
     let ack = here
-        .ask(1)
-        .expect("answered on this PC while the network is down");
+        .ask_until_answered(1, Duration::from_secs(20))
+        .expect("never answered on this PC while the network is down");
     assert_eq!(ack.status, HelloStatus::Stopped);
 
     set_test_adapters(Some(wifi(true)));
