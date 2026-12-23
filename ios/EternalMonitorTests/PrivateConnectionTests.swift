@@ -1159,10 +1159,6 @@ final class PrivateConnectionTests: XCTestCase {
         let (msg2, session) = second.writeMsg2(.accept(accept(77, rights: [.screen, .camera])))
         let (sealer, opener) = try XCTUnwrap(session).responder(sessionId: 77)
         queue.sync { connection.receive(Data(msg2)) }
-        // So does a running camera.
-        _ = sent()
-        camera(CameraMessage.state, Data([7]))
-        XCTAssertEqual(try sent().map { try opener.open($0).body }, [[7]])
         try give(.pong(WirePong(t1Us: 2, t2Us: 2, t3Us: 2)), sealer)
         let datagram = try XCTUnwrap(queue.sync { toApp.last })
         let (after, message) = try XCTUnwrap(App.parseControl(datagram))
@@ -1170,6 +1166,10 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertEqual(after.sessionId, 41)
         XCTAssertGreaterThan(after.msgSeq, before.msgSeq)
         XCTAssertEqual(renewals, 1)
+        // So does a running camera.
+        _ = sent()
+        camera(CameraMessage.state, Data([7]))
+        XCTAssertEqual(try sent().map { try opener.open($0).body }, [[7]])
     }
 
     /// The PC's new session hears nothing that was left over from the old one,

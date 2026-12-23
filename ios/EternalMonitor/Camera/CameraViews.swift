@@ -249,11 +249,12 @@ private struct CameraScreen: View {
                     .buttonStyle(StopButtonStyle(fills: true))
                     .accessibilityIdentifier("camera.stop")
             }
-            // Any larger, and a narrow screen breaks a long word.
-            .dynamicTypeSize(...DynamicTypeSize.accessibility3)
             .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
         }
+        // Any larger, and a narrow screen breaks a long word or cuts the
+        // sentence off.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
         .padding(24)
     }
 }
