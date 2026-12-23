@@ -11,8 +11,9 @@ use eternal_credstore::keyring::MemKeyring;
 use eternal_credstore::testing::{check_invariants, Live, Store, World};
 use eternal_credstore::{Disk, NewRecord, Recovery};
 use eternal_wire::v2::control::{
-    encode_control, FailedReason, HelloAck, InputEvent, ScreenState, StreamConfig,
-    FEATURE_ONLY_DECK, FEATURE_TABLET, HOSTCAP_V3,
+    encode_control, DeviceAsk, DeviceState, DeviceWish, FailedReason, HelloAck, InputEvent,
+    ScreenState, StreamConfig, DEVICE_ALLOWS, DEVICE_NAME, DEVICE_SENDS_INPUT,
+    DEVICE_SETTINGS_VERSION, FEATURE_ONLY_DECK, FEATURE_TABLET, HOSTCAP_V3,
 };
 use eternal_wire::v3::client::{Client, ClientClose, ClientConfig, ClientKey, ClientOutput};
 use eternal_wire::v3::code::{CodeClient, CodeEvent};
@@ -63,6 +64,10 @@ impl ConfigSource for TestConfig {
 
     fn host_name(&self) -> String {
         "PC".into()
+    }
+
+    fn host_caps(&self) -> u16 {
+        HOSTCAP_DEVICE_SETTINGS
     }
 }
 
@@ -3214,11 +3219,83 @@ fn the_buttons_talk_inside_the_sealed_session() {
     ));
 }
 
+/// The device says how its own settings are, and the host hears it.
+fn say_settings(rig: &mut Rig, pad: &mut Pad, flags: u8) -> Option<DeviceState> {
+    let state = ControlMessage::DeviceState(DeviceState {
+        version: DEVICE_SETTINGS_VERSION,
+        flags,
+        preferred_fps: 60,
+        ..Default::default()
+    });
+    let body = &encode_control(0, 0, &state)[CONTROL_HEADER_SIZE..];
+    let sealed = pad
+        .client
+        .seal(rig.now, PacketType::DeviceState as u8, body)
+        .expect("live");
+    rig.actions.clear();
+    let sends = rig.receive(pad.addr, &sealed);
+    to_pad(rig, pad, sends);
+    let heard = rig.actions.iter().find_map(|a| a.device_state.clone());
+    heard.map(|(_, state)| state)
+}
+
+/// The device's own settings, both ways.
+#[test]
+fn the_devices_settings_travel_inside_the_sealed_session() {
+    let mut rig = Rig::new(&world(&[(0x21, 2, None, true, 0)]));
+    let mut pad = Pad::with_features(50_000, FEATURE_DEVICE_SETTINGS);
+    connect(&mut rig, &mut pad, 0x21);
+    assert!(says(&pad, HOSTCAP_DEVICE_SETTINGS));
+    assert!(send_input(&mut rig, &mut pad, 1).is_none(), "touch is off");
+
+    let flags = DEVICE_ALLOWS | DEVICE_SENDS_INPUT;
+    let heard = say_settings(&mut rig, &mut pad, flags).expect("heard");
+    assert_eq!((heard.flags, heard.preferred_fps), (flags, 60));
+    assert!(send_input(&mut rig, &mut pad, 2).is_some(), "touch is on");
+
+    let ask = ControlMessage::DeviceAsk(DeviceAsk {
+        version: DEVICE_SETTINGS_VERSION,
+        wishes: vec![DeviceWish {
+            number: 1,
+            revision: 0,
+            kind: DEVICE_NAME,
+            value: b"The desk by the window".to_vec(),
+        }],
+    });
+    let (to, clear) = rig.session.encode_for_client(&ask).unwrap();
+    let at = rig.at();
+    let sealed = rig.host.seal_datagram(at, &clear).expect("sealed");
+    assert!(!sealed.windows(8).any(|part| part == b"The desk"));
+    to_pad(&mut rig, &mut pad, vec![(to, sealed)]);
+    let body = &encode_control(0, 0, &ask)[CONTROL_HEADER_SIZE..];
+    assert!(pad.saw(
+        |o| matches!(o, ClientOutput::Deliver { inner_type, body: heard, .. }
+        if *inner_type == PacketType::DeviceAsk as u8 && heard == body)
+    ));
+}
+
+/// What such a device says of itself doesn't let it control the host.
+#[test]
+fn a_device_that_may_only_show_the_screen_cannot_turn_its_input_on() {
+    let mut rig = Rig::new(&world(&[(0xB1, 3, None, true, 0)]));
+    let mut pad = Pad::with_features(50_000, FEATURE_DEVICE_SETTINGS | FEATURE_WANTS_INPUT);
+    connect(&mut rig, &mut pad, 0xB1);
+    assert!(pad.live().is_some());
+    assert!(!says(&pad, HOSTCAP_DEVICE_SETTINGS));
+    assert_eq!(rig.session.device_settings_asker(), None);
+    let flags = DEVICE_ALLOWS | DEVICE_SENDS_INPUT;
+    assert!(say_settings(&mut rig, &mut pad, flags).is_none());
+    assert!(send_input(&mut rig, &mut pad, 1).is_none());
+}
+
+/// Whether the host said that it can do `cap` for this device.
+fn says(pad: &Pad, cap: u16) -> bool {
+    pad.saw(|o| matches!(o, ClientOutput::Live { accept, .. } if accept.host_caps & cap != 0))
+}
+
 /// Whether the host said that it has buttons for this device.
 fn has_buttons(pad: &Pad) -> bool {
-    pad.saw(
-        |o| matches!(o, ClientOutput::Live { accept, .. } if accept.host_caps & HOSTCAP_DECK != 0),
-    )
+    says(pad, HOSTCAP_DECK)
 }
 
 #[test]

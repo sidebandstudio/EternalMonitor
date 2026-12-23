@@ -4,13 +4,11 @@
 //! Automation names: the pencil's id is "Rename this PC", the box "Name of
 //! this PC", with "Cancel" and "Save"; on a Mac both say "Mac".
 
-use eframe::egui::{
-    self, vec2, Align2, Color32, FontId, Frame, Id, Key, Margin, Rect, RichText, Stroke, Ui,
-};
+use eframe::egui::{self, vec2, Align2, Color32, Frame, Id, Margin, Rect, RichText, Stroke, Ui};
 use eternal_wire::name::MAX_CHARS;
 
 use super::theme::*;
-use super::widgets::{self, Tone};
+use super::widgets;
 use super::{AnalyzerApp, Platform};
 use crate::computer_name;
 use crate::discovery::NearbyNames;
@@ -21,9 +19,7 @@ const SAVED: f64 = 2.0;
 
 /// The box while it is open.
 pub(super) struct Naming {
-    pub(super) typed: String,
-    /// It has had the keyboard since it opened.
-    began: bool,
+    pub(super) typing: widgets::Typing,
     /// The pencil, which gets the keyboard back.
     pencil: Id,
     nearby: NearbyNames,
@@ -34,8 +30,7 @@ impl AnalyzerApp {
     pub(super) fn open_name_box(&mut self, pencil: Id) {
         let computer = &self.control.shared.computer;
         self.home.naming = Some(Naming {
-            typed: computer.shown(),
-            began: false,
+            typing: widgets::Typing::new(computer.shown()),
             pencil,
             nearby: NearbyNames::look(computer),
         });
@@ -83,7 +78,7 @@ impl AnalyzerApp {
             .inner;
         if let Some(save) = answer {
             if save {
-                self.control.shared.computer.choose(&naming.typed);
+                self.control.shared.computer.choose(&naming.typing.name);
                 self.persist_settings();
                 self.home.renamed = Some(ui.input(|input| input.time));
                 ui.ctx()
@@ -103,48 +98,9 @@ fn contents(ui: &mut Ui, platform: Platform, title: &str, naming: &mut Naming) -
         RichText::new(text).family(medium()).size(13.0).color(TEXT)
     });
     ui.add_space(8.0);
-    let mut answer = None;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        let buttons = [tr("Cancel"), tr("Save")].map(|l| widgets::button_width(ui, None, l));
-        let room = ui.available_width() - buttons[0] - buttons[1] - 16.0;
-        let id = ui.id().with("field");
-        let field = Frame::new()
-            .fill(CANVAS)
-            .stroke(Stroke::new(1.0, ACCENT))
-            .corner_radius(8.0)
-            .inner_margin(Margin::symmetric(10, 7))
-            .show(ui, |ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut naming.typed)
-                        .id(id)
-                        .frame(Frame::NONE)
-                        .char_limit(MAX_CHARS)
-                        .font(FontId::new(BODY, medium()))
-                        .desired_width(room - 20.0),
-                )
-            })
-            .inner
-            .labelled_by(title.id);
-        if !std::mem::replace(&mut naming.began, true) {
-            // Everything selected: the first key replaces the name.
-            field.request_focus();
-            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-            let [start, end] = [0, naming.typed.chars().count()].map(egui::text::CCursor::new);
-            let all = egui::text::CCursorRange::two(start, end);
-            state.cursor.set_char_range(Some(all));
-            state.store(ui.ctx(), id);
-        }
-        let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-        if widgets::button(ui, Tone::Ghost, None, tr("Cancel")).clicked() {
-            answer = Some(false);
-        }
-        if widgets::button(ui, Tone::Primary, None, tr("Save")).clicked() || entered {
-            answer = Some(true);
-        }
-    });
+    let answer = widgets::name_field(ui, &mut naming.typing, widgets::Named::By(title.id));
     ui.add_space(8.0);
-    let name = computer_name::clean(&naming.typed);
+    let name = computer_name::clean(&naming.typing.name);
     let (note, color) = if name.is_empty() {
         (tr("Leave it empty to use the suggested name."), TEXT_MUTED)
     } else if naming.nearby.has(&name) {
@@ -152,7 +108,7 @@ fn contents(ui: &mut Ui, platform: Platform, title: &str, naming: &mut Naming) -
             tr("Another PC near you has this name too. A different one is easier to tell apart."),
             WARNING,
         )
-    } else if naming.typed.chars().count() >= MAX_CHARS {
+    } else if naming.typing.name.chars().count() >= MAX_CHARS {
         (tr("It can't be longer than this."), TEXT_MUTED)
     } else {
         (
@@ -168,8 +124,5 @@ fn contents(ui: &mut Ui, platform: Platform, title: &str, naming: &mut Naming) -
     });
     ui.ctx()
         .accesskit_node_builder(note.id, |node| node.set_live(egui::accesskit::Live::Polite));
-    if ui.input(|input| input.key_pressed(Key::Escape)) {
-        answer = Some(false);
-    }
     answer
 }

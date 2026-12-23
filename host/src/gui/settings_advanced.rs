@@ -164,7 +164,7 @@ impl AnalyzerApp {
         };
         let picked = choice_row(
             ui,
-            tr("Frame rate"),
+            tr("Frame rate limit"),
             &env_or(
                 self.platform,
                 fixed,

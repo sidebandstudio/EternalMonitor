@@ -210,6 +210,7 @@ features = [
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Ole",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Performance",

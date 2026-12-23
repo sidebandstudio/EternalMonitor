@@ -16,6 +16,7 @@ pub mod computer_name;
 pub mod console;
 pub mod control;
 pub mod deck;
+pub mod device_settings;
 pub mod diagnostics;
 pub mod discovery;
 pub mod display_guard;
@@ -35,6 +36,7 @@ pub mod input;
 pub mod ipads;
 #[cfg(target_os = "macos")]
 pub mod local_network;
+pub mod local_time;
 pub mod log_repeat;
 pub mod logging;
 pub mod network;

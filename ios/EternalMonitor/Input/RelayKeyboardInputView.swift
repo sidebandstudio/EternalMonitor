@@ -83,6 +83,21 @@ final class RelayKeyboardInputView: UIView, UIKeyInput {
     private lazy var accessory: UIInputView = {
         let view = UIInputView(frame: CGRect(x: 0, y: 0, width: 700, height: 52), inputViewStyle: .keyboard)
         view.semanticContentAttribute = .forceLeftToRight
+        // iPadOS 27 draws nothing behind this bar: over a white window its
+        // white keys and yellow Done could hardly be seen.
+        // The ground reaches under the keyboard's rounded corners.
+        let ground = UIView()
+        ground.backgroundColor = UIColor(Theme.surface)
+        ground.isUserInteractionEnabled = false
+        ground.accessibilityIdentifier = "keyboard.ground"
+        ground.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(ground)
+        NSLayoutConstraint.activate([
+            ground.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            ground.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            ground.topAnchor.constraint(equalTo: view.topAnchor),
+            ground.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: 12)
+        ])
         let scroll = UIScrollView()
         scroll.semanticContentAttribute = .forceLeftToRight
         scroll.translatesAutoresizingMaskIntoConstraints = false

@@ -12,6 +12,8 @@
 //!   and "Send report", "See the report" and "Don't send" when it doesn't;
 //! - on the home page while one is, the "Second screen", "Mirror" and
 //!   "Graphics tablet" choice and "Disconnect";
+//! - there too, once an iPad was connected, "iPad settings" for its own
+//!   settings and the "Picture";
 //! - on Settings, "Advanced", which opens when clicked, with the
 //!   "Streaming", "Address", "USB connection", "PC audio" and "Encoder input"
 //!   rows and the "Performance" button;
@@ -48,6 +50,7 @@ mod name_box;
 mod notices;
 mod page_agents;
 mod page_buttons;
+mod page_device;
 mod page_fix;
 mod page_obs;
 mod page_performance;
@@ -135,6 +138,7 @@ enum Page {
     Settings,
     Agents,
     Fix,
+    Device,
     Buttons,
     Obs,
 }
@@ -504,6 +508,7 @@ pub struct AnalyzerApp {
     last_ipad: Option<crate::settings::KnownIpad>,
     ipad_fit: Vec<crate::settings::IpadFit>,
     asks: screen_asks::ScreenAsks,
+    device: page_device::DevicePage,
     agents: agent_asks::AgentAsks,
     agents_page: page_agents::AgentsPage,
     /// The home network address offered under a VPN's or virtual switch's.
@@ -697,6 +702,11 @@ impl AnalyzerApp {
             .screen_controls
             .attach(move || ctx.request_repaint());
         let ctx = cc.egui_ctx.clone();
+        control
+            .shared
+            .device_settings
+            .attach(move || ctx.request_repaint());
+        let ctx = cc.egui_ctx.clone();
         control.shared.deck.attach(move || ctx.request_repaint());
         let ctx = cc.egui_ctx.clone();
         control.shared.agents.attach(move || ctx.request_repaint());
@@ -758,6 +768,7 @@ impl AnalyzerApp {
             last_ipad: persisted.last_ipad,
             ipad_fit: persisted.ipad_fit,
             asks: Default::default(),
+            device: Default::default(),
             agents: Default::default(),
             agents_page: Default::default(),
             address_hint: Default::default(),
@@ -1750,6 +1761,7 @@ impl eframe::App for AnalyzerApp {
                                 Page::Settings => self.settings_page(ui, &snap, &client),
                                 Page::Agents => self.agents_page(ui, &client),
                                 Page::Fix => self.fix_page(ui, &snap, &client),
+                                Page::Device => self.device_page(ui, &client),
                                 Page::Buttons => self.buttons_page(ui),
                                 Page::Obs => self.obs_page(ui),
                             }
@@ -1800,6 +1812,7 @@ impl eframe::App for AnalyzerApp {
         }
         self.ipads_tour_ends(&client);
         self.screen_asks(&client);
+        self.follow_device(&client);
         let seen = ctx.input(|input| input.viewport().visible() != Some(false));
         let buttons = matches!(self.page, Page::Buttons | Page::Obs);
         self.control.shared.deck.shown_in_window(seen && buttons);
@@ -2045,7 +2058,10 @@ impl AnalyzerApp {
             });
         match open {
             Some(_) if self.page == Page::Fix => self.leave_fix(),
-            Some(page) => self.page = page,
+            Some(page) => {
+                self.device.close();
+                self.page = page;
+            }
             None => {}
         }
     }
