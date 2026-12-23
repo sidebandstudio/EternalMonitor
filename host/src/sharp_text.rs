@@ -3,23 +3,17 @@
 //! work than the smaller pictures an iPad enlarges, so a PC that has only its
 //! processor to encode, or that falls behind with them, keeps those.
 //!
-//! What a PC was too slow for is remembered for its encoder, the iPad's size
-//! and the frame rate. It is tried again after an update of the app or a new
-//! graphics driver, and when someone picks a text size.
+//! A game, a battery or a PC that just woke up can hold a fast one back for a
+//! while. So it takes [`TIMES`] slow stretches, [`APART`] from each other, and
+//! what it was too slow for is forgotten when the display is turned off or
+//! someone picks a text size.
 
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
 
 use crate::control::SharedControl;
-use crate::vdd_settings::RecordSaver;
-
-/// In the app data folder: what this PC was too slow for.
-pub const RECORD: &str = "vdd-too-slow.json";
 
 /// A stream that was just rebuilt, for a new size, encoder or capture, is
 /// short of pictures for up to 3 s on a PC that is fast enough. This long
@@ -35,33 +29,30 @@ const KEEPS_UP: f64 = 0.9;
 /// Fewer pictures than this part of the frame rate are not judged: a film,
 /// or someone who types.
 const MOVES: f64 = 0.5;
+/// So many slow stretches while the display is on make a PC too slow.
+const TIMES: u32 = 3;
+/// At least this long after each other, or they are the same one.
+const APART: Duration = Duration::from_secs(60);
 /// The processor stands in for a graphics card that failed. It comes back
 /// within 40 s if it does (`encoder::STALL_RETRY_WAITS`).
 const STANDS_IN: Duration = Duration::from_secs(45);
 
 /// An encoder, a size with the long side first, and a frame rate.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Work {
     encoder: String,
     size: (u32, u32),
     fps: u32,
 }
 
-/// The file, and the app and graphics drivers it was written with.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Record {
-    app: String,
-    graphics: Vec<String>,
-    too_slow: Vec<Work>,
-}
-
 #[derive(Debug, Default)]
 struct State {
-    record: Record,
+    /// Since the display was turned on.
+    too_slow: Vec<Work>,
+    /// What the PC was slow at, how many times, and when it last counted.
+    slow: Option<(Work, u32, Instant)>,
     /// The sizes where Windows didn't take a scale in this app run.
     refused: Vec<(u32, u32)>,
-    path: Option<PathBuf>,
-    saver: Arc<RecordSaver>,
     encoder: String,
     /// The processor encodes in place of a graphics card, since then.
     stands_in: Option<Instant>,
@@ -70,7 +61,7 @@ struct State {
 
 #[derive(Debug, Default)]
 pub struct SharpText {
-    /// On Windows, once [`Self::open`] ran.
+    /// On Windows, once [`Self::turn_on`] ran.
     on: AtomicBool,
     /// How many pictures the second screen showed, and how many left the
     /// encoder.
@@ -129,24 +120,7 @@ fn long_side_first((a, b): (u32, u32)) -> (u32, u32) {
 }
 
 impl SharpText {
-    /// From now on, with what the app at version `app` found on this PC with
-    /// these `graphics` cards and drivers.
-    pub fn open(&self, dir: &Path, app: &str, graphics: &[String]) {
-        let path = dir.join(RECORD);
-        let saved: Record = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
-        let same = saved.app == app && saved.graphics == graphics;
-        let too_slow = if same { saved.too_slow } else { Vec::new() };
-        let mut state = self.state.lock();
-        state.record = Record {
-            app: app.to_string(),
-            graphics: graphics.to_vec(),
-            too_slow,
-        };
-        state.path = Some(path);
-        drop(state);
+    pub fn turn_on(&self) {
         self.on.store(true, Ordering::SeqCst);
     }
 
@@ -202,7 +176,6 @@ impl SharpText {
             && !state.refused.contains(&size)
             && !state.encoder.starts_with("lib")
             && !state
-                .record
                 .too_slow
                 .iter()
                 .any(|work| (&*work.encoder, work.size, work.fps) == (&state.encoder, size, fps))
@@ -212,12 +185,17 @@ impl SharpText {
     /// what the PC was too slow for.
     pub(crate) fn picked(&self, size: (u32, u32)) {
         let mut state = self.state.lock();
-        let before = state.record.too_slow.len();
         let size = long_side_first(size);
-        state.record.too_slow.retain(|work| work.size != size);
-        if state.record.too_slow.len() != before {
-            state.save();
-        }
+        state.too_slow.retain(|work| work.size != size);
+        state.slow = None;
+    }
+
+    /// The display was turned off: the next connection starts afresh.
+    #[cfg(any(windows, test, debug_assertions))]
+    pub(crate) fn forget(&self) {
+        let mut state = self.state.lock();
+        state.too_slow.clear();
+        state.slow = None;
     }
 
     /// The second screen was set anew, or its capture: judged anew.
@@ -228,8 +206,7 @@ impl SharpText {
 
     /// About once a second while the second screen has the iPad's own pixels
     /// for a text size. `fps`: the stream's rate now, `planned`: without the
-    /// moments it rests. True when the PC turned out too slow, which is
-    /// remembered.
+    /// moments it rests. True when the PC turned out too slow.
     #[cfg(any(windows, test, debug_assertions))]
     pub(crate) fn look(&self, size: (u32, u32), fps: u32, planned: u32, now: Instant) -> bool {
         let shown = self.shown.load(Ordering::Relaxed);
@@ -247,27 +224,23 @@ impl SharpText {
             size: long_side_first(size),
             fps: planned,
         };
+        let times = match &state.slow {
+            Some((before, _, at)) if *before == work && now < *at + APART => return false,
+            Some((before, times, _)) if *before == work => times + 1,
+            _ => 1,
+        };
         tracing::info!(
             ?work,
+            times,
             "This PC falls behind with the second screen's text at the iPad's own pixels"
         );
-        state.record.too_slow.push(work);
-        state.save();
-        true
-    }
-
-    /// Waits for the record to be written, when the app quits.
-    pub(crate) fn flush(&self, wait: Duration) -> bool {
-        let saver = Arc::clone(&self.state.lock().saver);
-        saver.flush(wait)
-    }
-}
-
-impl State {
-    fn save(&self) {
-        if let (Some(path), Ok(text)) = (&self.path, serde_json::to_string(&self.record)) {
-            self.saver.queue(path.clone(), text);
+        if times < TIMES {
+            state.slow = Some((work, times, now));
+            return false;
         }
+        state.slow = None;
+        state.too_slow.push(work);
+        true
     }
 }
 
@@ -282,7 +255,7 @@ pub(crate) fn fits(shared: &SharedControl, size: (u32, u32)) -> bool {
 /// Tests: as on Windows, with nothing remembered.
 #[cfg(test)]
 pub(crate) fn turn_on(shared: &SharedControl) {
-    shared.sharp_text.on.store(true, Ordering::SeqCst);
+    shared.sharp_text.turn_on();
 }
 
 /// Tests: `shown` pictures more on the second screen, `encoded` of them.
@@ -371,46 +344,62 @@ mod tests {
         assert!(!look(1, 660, 530));
     }
 
-    fn opened(dir: &Path, app: &str, driver: &str) -> SharpText {
-        let sharp = SharpText::default();
-        sharp.open(dir, app, &[driver.to_string()]);
-        sharp.encoder_opened("h264_amf", false, Instant::now());
-        sharp
+    /// Nine seconds of movement at 120, so many of them encoded: whether the
+    /// PC is too slow now.
+    fn stretch(sharp: &SharpText, at: &mut Instant, encoded: u32) -> bool {
+        let mut slow = false;
+        for _ in 0..=8 {
+            slow |= sharp.look(OWN, 120, 120, *at);
+            *at += SECOND;
+            sharp.shown.fetch_add(120, Ordering::Relaxed);
+            sharp.encoded.fetch_add(encoded, Ordering::Relaxed);
+        }
+        sharp.begin();
+        slow
     }
 
     #[test]
-    fn what_was_too_slow_is_remembered_until_something_changes() {
-        let dir = std::env::temp_dir().join(format!("eternal-sharp-text-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let now = Instant::now();
-        let sharp = opened(&dir, "0.4.0", "Radeon 1");
-        for second in 0..=8 {
-            assert!(sharp.fits(OWN, 120, now));
-            let at = now + SECOND * second;
-            assert_eq!(sharp.look(OWN, 120, 120, at), second == 8);
-            sharp.shown.fetch_add(120, Ordering::Relaxed);
-            sharp.encoded.fetch_add(70, Ordering::Relaxed);
+    fn a_pc_is_too_slow_after_three_slow_stretches_until_the_display_is_off() {
+        let sharp = SharpText::default();
+        sharp.turn_on();
+        let mut now = Instant::now();
+        sharp.encoder_opened("h264_amf", false, now);
+        // A game starts: one stretch, however often it is seen.
+        for _ in 0..5 {
+            assert!(!stretch(&sharp, &mut now, 70));
         }
+        now += APART;
+        assert!(!stretch(&sharp, &mut now, 120));
+        assert!(!stretch(&sharp, &mut now, 70), "the second");
+        assert!(sharp.fits(OWN, 120, now));
+        now += APART;
+        assert!(stretch(&sharp, &mut now, 70), "the third");
+
         assert!(!sharp.fits(OWN, 120, now));
         assert!(!sharp.fits((2048, 2732), 120, now), "upright");
         assert!(sharp.fits(OWN, 60, now), "half the pictures");
         assert!(sharp.fits((2420, 1668), 120, now), "a smaller iPad");
         sharp.encoder_opened("hevc_amf", false, now);
         assert!(sharp.fits(OWN, 120, now), "another encoder");
-        assert!(sharp.flush(Duration::from_secs(5)));
+        sharp.encoder_opened("h264_amf", false, now);
+        sharp.picked((2420, 1668));
+        assert!(!sharp.fits(OWN, 120, now), "picked for another iPad");
+        sharp.picked((2048, 2732));
+        assert!(sharp.fits(OWN, 120, now));
 
-        assert!(!opened(&dir, "0.4.0", "Radeon 1").fits(OWN, 120, now));
-        assert!(opened(&dir, "0.4.1", "Radeon 1").fits(OWN, 120, now));
-        assert!(opened(&dir, "0.4.0", "Radeon 2").fits(OWN, 120, now));
-
-        let picked = opened(&dir, "0.4.0", "Radeon 1");
-        picked.picked((2420, 1668));
-        assert!(!picked.fits(OWN, 120, now), "for another iPad");
-        picked.picked((2048, 2732));
-        assert!(picked.fits(OWN, 120, now));
-        assert!(picked.flush(Duration::from_secs(5)));
-        assert!(opened(&dir, "0.4.0", "Radeon 1").fits(OWN, 120, now));
-        let _ = std::fs::remove_dir_all(&dir);
+        for _ in 0..2 {
+            now += APART;
+            assert!(!stretch(&sharp, &mut now, 70));
+        }
+        sharp.forget();
+        now += APART;
+        assert!(!stretch(&sharp, &mut now, 70), "counted from the start");
+        for third in [false, true] {
+            now += APART;
+            assert_eq!(stretch(&sharp, &mut now, 70), third);
+        }
+        sharp.forget();
+        assert!(sharp.fits(OWN, 120, now));
     }
 
     #[test]
@@ -419,7 +408,7 @@ mod tests {
         let sharp = SharpText::default();
         sharp.encoder_opened("h264_nvenc", false, now);
         assert!(!sharp.fits(OWN, 60, now), "off, as in every test");
-        sharp.on.store(true, Ordering::SeqCst);
+        sharp.turn_on();
         assert!(sharp.fits(OWN, 60, now));
         // For a moment, while the graphics card comes back.
         sharp.encoder_opened("libx264", true, now);

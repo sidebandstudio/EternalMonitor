@@ -1065,9 +1065,7 @@ pub fn load_memory(shared: &SharedControl) {
     let fingerprint = memory::Fingerprint::current();
     #[cfg(not(test))]
     if !super::synthetic_requested() {
-        shared
-            .sharp_text
-            .open(&dir, &fingerprint.app, &fingerprint.graphics);
+        shared.sharp_text.turn_on();
     }
     let rule = fingerprint.matches_rule(crate::remote_config::current());
     crate::remote_config::note_second_screen_rule(rule);
@@ -1996,12 +1994,6 @@ fn finish_saving_within(shared: &SharedControl, wait: Duration) -> bool {
         .flush(wait.min(crate::vdd_settings::RECORD_RETRY))
     {
         warn!("Could not save the monitors' refresh rates — quitting without them");
-    }
-    if !shared
-        .sharp_text
-        .flush(wait.min(crate::vdd_settings::RECORD_RETRY))
-    {
-        warn!("Could not keep how fast this PC is — quitting without it");
     }
     let cursor = shared.vdd_cursor.lock().saver.clone();
     if !cursor.flush(wait.min(crate::vdd_settings::RECORD_RETRY)) {
@@ -3300,6 +3292,7 @@ pub(crate) fn release(shared: &SharedControl, driver: &impl Driver) {
                 *status = VddStatus::WaitingForClient;
             }
             info!("Virtual display turned off");
+            shared.sharp_text.forget();
             return;
         }
     }
@@ -6710,8 +6703,14 @@ mod tests {
                 look(&shared, &driver);
             }
         };
-        seconds(60, 60);
-        assert_eq!(*driver.sets.borrow(), [OWN]);
+        // A game takes the graphics card twice for a while.
+        for _ in 0..2 {
+            for encoded in [60, 40] {
+                (0..12).for_each(|_| seconds(60, encoded));
+            }
+            assert_eq!(*driver.sets.borrow(), [OWN]);
+        }
+        (0..12).for_each(|_| seconds(60, 60));
         seconds(60, 40);
         let (normal, text) = ((1700, 1116), Some(TextSize::Normal));
         assert_eq!(shown(&shared), (normal, text, text));
@@ -6721,6 +6720,15 @@ mod tests {
         assert_eq!(*driver.sets.borrow(), [OWN, normal]);
         // Picked again, it gets another try.
         pick(&shared, &driver, TextSize::Normal);
+        assert_eq!(shown(&shared), (OWN, text, text));
+
+        // So it does at the next connection.
+        (0..60).for_each(|_| seconds(60, 40));
+        assert_eq!(shown(&shared), (normal, text, text));
+        disconnect(&shared);
+        release(&shared, &driver);
+        connect_ipad(&shared, 1, (1488, 2266));
+        start(&shared, &driver);
         assert_eq!(shown(&shared), (OWN, text, text));
 
         // The graphics card is gone for good.
