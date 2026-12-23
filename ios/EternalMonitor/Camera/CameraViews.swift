@@ -128,6 +128,8 @@ private struct CameraQuestion: View {
             }
             .padding(.top, 17)
         }
+        // Else the two sides' buttons stay low under large text.
+        .fixedSize(horizontal: false, vertical: true)
         .multilineTextAlignment(.center)
         .padding(22)
         .frame(maxWidth: .infinity)
