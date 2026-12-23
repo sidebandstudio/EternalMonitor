@@ -2,7 +2,7 @@
 //! at the PC's name opens.
 //!
 //! Automation names: the pencil's id is "Rename this PC", the box "Name of
-//! this PC", with "Cancel" and "Save".
+//! this PC", with "Cancel" and "Save"; on a Mac both say "Mac".
 
 use eframe::egui::{
     self, vec2, Align2, Color32, FontId, Frame, Id, Key, Margin, Rect, RichText, Stroke, Ui,
@@ -10,7 +10,7 @@ use eframe::egui::{
 
 use super::theme::*;
 use super::widgets::{self, Tone};
-use super::AnalyzerApp;
+use super::{AnalyzerApp, Platform};
 use crate::computer_name::{self, MAX_CHARS};
 use crate::discovery::NearbyNames;
 use crate::i18n::tr;
@@ -51,6 +51,7 @@ impl AnalyzerApp {
             return;
         };
         let shown = widgets::appear(ui, Id::new("name-box-shown"), 0.18);
+        let platform = self.platform;
         let width = (desk.width() * 0.94).min(430.0);
         let answer = egui::Area::new(Id::new("name-box"))
             .fixed_pos(desk.center_bottom() + vec2(0.0, (1.0 - shown) * 8.0 - 10.0))
@@ -59,7 +60,8 @@ impl AnalyzerApp {
             .fade_in(false)
             .show(ui.ctx(), |ui| {
                 ui.set_opacity(shown);
-                widgets::dialog(ui, tr("Name of this PC"));
+                let title = platform.says(tr("Name of this PC"), tr("Name of this Mac"));
+                widgets::dialog(ui, title);
                 Frame::new()
                     .fill(SURFACE)
                     .stroke(Stroke::new(1.0, BORDER_STRONG))
@@ -73,7 +75,7 @@ impl AnalyzerApp {
                     })
                     .show(ui, |ui| {
                         ui.set_width(width - 24.0);
-                        contents(ui, &mut naming)
+                        contents(ui, platform, title, &mut naming)
                     })
                     .inner
             })
@@ -94,9 +96,9 @@ impl AnalyzerApp {
 }
 
 /// Whether to save the name, once the user has decided.
-fn contents(ui: &mut Ui, naming: &mut Naming) -> Option<bool> {
+fn contents(ui: &mut Ui, platform: Platform, title: &str, naming: &mut Naming) -> Option<bool> {
     ui.spacing_mut().item_spacing.y = 0.0;
-    let title = widgets::wrapped(ui, tr("Name of this PC"), |text| {
+    let title = widgets::wrapped(ui, title, |text| {
         RichText::new(text).family(medium()).size(13.0).color(TEXT)
     });
     ui.add_space(8.0);
@@ -153,7 +155,10 @@ fn contents(ui: &mut Ui, naming: &mut Naming) -> Option<bool> {
         (tr("It can't be longer than this."), TEXT_MUTED)
     } else {
         (
-            tr("Your iPhone and iPad show this name. Windows keeps its own."),
+            platform.says(
+                tr("Your iPhone and iPad show this name. Windows keeps its own."),
+                tr("Your iPhone and iPad show this name. macOS keeps its own."),
+            ),
             TEXT_MUTED,
         )
     };

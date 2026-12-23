@@ -1,6 +1,7 @@
 //! Carries out what the iPad asks of the screen, with the functions behind
 //! this window's own buttons, and says how the screen is
-//! ([`crate::screen_controls`]).
+//! ([`crate::screen_controls`]). A Mac offers no tablet, turning or text
+//! size: its second screen keeps the size and shape it was made in.
 
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -13,13 +14,15 @@ use eternal_wire::v2::control::{
 };
 use tracing::info;
 
-use super::{AnalyzerApp, ClientSnapshot, ScreenMode};
+use super::{AnalyzerApp, ClientSnapshot, Platform, ScreenMode};
 use crate::arrangement::Side;
 use crate::control::VddStatus;
 use crate::settings::IpadFit;
 use crate::supervisor::CURRENT_GENERATION;
 use crate::transport::session::ClientInfo;
 use crate::vdd_settings::Orientation;
+#[cfg(target_os = "macos")]
+use crate::virtual_display::SecondScreenStatus;
 
 /// A restart that hasn't come by then never will.
 const RESTART_BY: Duration = Duration::from_secs(20);
@@ -106,22 +109,33 @@ impl AnalyzerApp {
             (SCREEN_MODE, MODE_SECOND_SCREEN) => {
                 if self.screen_mode() != ScreenMode::Second {
                     self.set_screen_mode(ScreenMode::Second, running);
-                } else if self.second_screen_problem().is_some() {
+                } else if let Some(problem) = self.second_screen_problem() {
                     // As Try again on the home page.
-                    self.asks.restarts();
-                    self.restart_stream();
+                    match self.platform {
+                        Platform::Windows => {
+                            self.asks.restarts();
+                            self.restart_stream();
+                        }
+                        // The main screen's picture goes on meanwhile.
+                        Platform::Mac if problem.retry => {
+                            #[cfg(target_os = "macos")]
+                            crate::capture::try_second_screen_again(&shared);
+                        }
+                        // macOS is still asked for it by itself.
+                        Platform::Mac => {}
+                    }
                 }
             }
             (SCREEN_MODE, MODE_MIRROR) => self.set_screen_mode(ScreenMode::Mirror, running),
-            (SCREEN_MODE, MODE_TABLET) if offers_tablet(info) => {
+            (SCREEN_MODE, MODE_TABLET) if self.offers_tablet(info) => {
                 self.set_screen_mode(ScreenMode::Tablet, running)
             }
             (SCREEN_SIDE, value) if self.screen_mode() == ScreenMode::Second => {
                 if let Some(side) = side_of(value) {
-                    crate::capture::second_screen::put_ipad(&shared, side);
+                    self.put_ipad(side);
                 }
             }
-            (SCREEN_TURN, value) if self.second_screen_shapes() => {
+            (SCREEN_TURN, value) if self.screen_can_turn() => {
                 let orientation = if value == TURN_UPRIGHT {
                     Orientation::Portrait
                 } else {
@@ -150,14 +164,16 @@ impl AnalyzerApp {
         let chosen = self.screen_mode();
         let failed = chosen == ScreenMode::Second && self.second_screen_problem().is_some();
         let restarting = self.asks.restarting();
-        let coming = chosen == ScreenMode::Second
-            && !failed
-            && *shared.vdd_status.lock() != VddStatus::Active;
+        let on = self.second_screen_on();
+        // A Mac adds it once it shares its screen: not while it is locked,
+        // say. The heartbeats tell the iPad about that.
+        let waits = self.platform == Platform::Mac && shared.capture_block.lock().is_some();
+        let coming = chosen == ScreenMode::Second && !failed && !on && !waits;
         let mut state = ScreenState {
             can: 1 << SCREEN_MODE,
             modes: 1 << MODE_SECOND_SCREEN
                 | 1 << MODE_MIRROR
-                | u8::from(offers_tablet(info)) << MODE_TABLET,
+                | u8::from(self.offers_tablet(info)) << MODE_TABLET,
             // The iPad gets the mirror while the second screen fails.
             mode: match chosen {
                 ScreenMode::Second if !failed => MODE_SECOND_SCREEN,
@@ -187,7 +203,7 @@ impl AnalyzerApp {
             Side::Above => SIDE_ABOVE,
             Side::Below => SIDE_BELOW,
         };
-        if !coming {
+        if on {
             state.can |= 1 << SCREEN_SIDE;
         }
         if shared.desk.asked().is_some() {
@@ -196,22 +212,24 @@ impl AnalyzerApp {
         if !self.second_screen_shapes() {
             return state;
         }
-        state.can |= 1 << SCREEN_TURN;
-        // Read first: how the screen stands is known by the time this ends.
-        let settling = crate::capture::second_screen::settling(&shared);
-        let stands = self.stands();
-        state.turn = match stands {
-            Orientation::Landscape => TURN_SIDEWAYS,
-            Orientation::Portrait => TURN_UPRIGHT,
-        };
-        // The setting changes at once, the screen doesn't, or not at all:
-        // Windows can refuse, or the turn is undone for the PC's own screens.
-        self.asks.turning = self.asks.turning.filter(|since| {
-            since.elapsed() < TURNED_BY
-                && (coming || settling && stands != self.settings_vdd_orientation)
-        });
-        if self.asks.turning.is_some() {
-            state.busy |= 1 << SCREEN_TURN;
+        if self.screen_can_turn() {
+            state.can |= 1 << SCREEN_TURN;
+            // Read first: how the screen stands is known by the time this ends.
+            let settling = crate::capture::second_screen::settling(&shared);
+            let stands = self.stands();
+            state.turn = match stands {
+                Orientation::Landscape => TURN_SIDEWAYS,
+                Orientation::Portrait => TURN_UPRIGHT,
+            };
+            // The setting changes at once, the screen doesn't, or not at all:
+            // Windows can refuse, or the turn is undone for the PC's own screens.
+            self.asks.turning = self.asks.turning.filter(|since| {
+                since.elapsed() < TURNED_BY
+                    && (coming || settling && stands != self.settings_vdd_orientation)
+            });
+            if self.asks.turning.is_some() {
+                state.busy |= 1 << SCREEN_TURN;
+            }
         }
         let menu = crate::capture::vdd_resolution_menu(&shared);
         if let Some((menu, sizes)) = menu.and_then(|menu| {
@@ -234,11 +252,38 @@ impl AnalyzerApp {
         state
     }
 
+    /// The second screen is there.
+    fn second_screen_on(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.platform == Platform::Mac {
+            let status = self.control.shared.mac_second_screen.lock();
+            return matches!(*status, SecondScreenStatus::Active(_));
+        }
+        *self.control.shared.vdd_status.lock() == VddStatus::Active
+    }
+
+    /// Puts the iPad on this side of the desk.
+    pub(super) fn put_ipad(&self, side: Side) {
+        let shared = &self.control.shared;
+        match self.platform {
+            Platform::Windows => crate::capture::second_screen::put_ipad(shared, side),
+            Platform::Mac => {
+                #[cfg(target_os = "macos")]
+                crate::capture::put_device(shared, side);
+            }
+        }
+    }
+
+    /// A tablet sends its strokes to the PC: only an iPad that may.
+    fn offers_tablet(&self, info: &ClientInfo) -> bool {
+        let needs = FEATURE_TABLET | FEATURE_WANTS_INPUT;
+        self.platform == Platform::Windows && info.feature_caps & needs == needs
+    }
+
     /// How the second screen stands in Windows, or will once it is on.
     fn stands(&self) -> Orientation {
         let live = self.control.shared.vdd_live.lock().size;
-        let on = *self.control.shared.vdd_status.lock() == VddStatus::Active;
-        match live.filter(|_| on) {
+        match live.filter(|_| self.second_screen_on()) {
             Some((width, height)) if width < height => Orientation::Portrait,
             Some(_) => Orientation::Landscape,
             None => self.settings_vdd_orientation,
@@ -246,11 +291,16 @@ impl AnalyzerApp {
     }
 
     /// Turning and text size belong to a second screen in the iPad's own
-    /// shape.
+    /// shape, which it always has on a Mac.
     pub(super) fn second_screen_shapes(&self) -> bool {
-        self.screen_mode() == ScreenMode::Second
-            && self.settings_vdd_match
+        (self.platform == Platform::Mac || self.settings_vdd_match)
+            && self.screen_mode() == ScreenMode::Second
             && self.second_screen_problem().is_none()
+    }
+
+    /// On a Mac it always lies on its side.
+    fn screen_can_turn(&self) -> bool {
+        self.platform == Platform::Windows && self.second_screen_shapes()
     }
 
     /// Whether this iPad fills its screen in Mirror. `None` until someone
@@ -269,12 +319,6 @@ impl AnalyzerApp {
         self.ipad_fit.push(IpadFit { ipad, fill });
         self.settings_dirty_at = Some(Instant::now());
     }
-}
-
-/// A tablet sends its strokes to the PC: only an iPad that may.
-fn offers_tablet(info: &ClientInfo) -> bool {
-    let needs = FEATURE_TABLET | FEATURE_WANTS_INPUT;
-    info.feature_caps & needs == needs
 }
 
 fn side_of(value: u8) -> Option<Side> {

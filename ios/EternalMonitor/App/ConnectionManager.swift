@@ -141,8 +141,8 @@ final class ConnectionManager: ObservableObject {
     nonisolated static func featureCaps(wantsInput: Bool, wantsAudio: Bool, isUSB: Bool) -> UInt16 {
         (wantsInput ? Hello2.featureWantsInput : 0) | (wantsAudio ? Hello2.featureWantsAudio : 0)
             | (isUSB ? 0 : Hello2.featureSupportsNack | Hello2.featureMediaSize) | Hello2.featureChecksUpdates
-            | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureTablet | Hello2.featureScreenControls
-            | Hello2.featureComputer
+            | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureTablet | Hello2.featureLiveHostCaps
+            | Hello2.featureScreenControls | Hello2.featureComputer
             | (E2E.drawsPointer ? Hello2.featureDrawsPointer : 0)
     }
     private var awaitingPairing = false
@@ -173,6 +173,8 @@ final class ConnectionManager: ObservableObject {
     /// The PC is locked or shows a permission prompt, so it can't capture and
     /// the picture is held. Its heartbeats say so until capture works again.
     @Published var pcLocked = false
+    /// The Mac isn't allowed to show its screen yet; its picture says so.
+    @Published var macNeedsScreenRecording = false
     /// The PC has no display turned on, so there is nothing to capture and
     /// the picture is held. Its heartbeats say so until one comes back.
     @Published var pcNoDisplay = false
@@ -740,12 +742,13 @@ final class ConnectionManager: ObservableObject {
     /// A PC that shows its screen in `mode` and does what the panel asks a
     /// moment later. `EM_UI_PC_SLOW` stretches the moment, and with
     /// `EM_UI_PC_REFUSES` nothing works. `EM_UI_PC_SIDE` is where the iPad
-    /// is at first.
-    func previewScreen(_ mode: ScreenControls.Mode) {
-        hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: "STUDIO-PC",
+    /// is at first. A Mac can do less.
+    func previewScreen(_ mode: ScreenControls.Mode, mac: Bool = false, control: Bool = true) {
+        let name = mac ? "Studio Mac" : "STUDIO-PC"
+        hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: name,
             heartbeatIntervalMs: 1000, reportIntervalMs: 500, livenessTimeoutMs: 3000,
-            streamConfig: .init(), hostCaps: HelloAck.hostCapScreenControls | HelloAck.hostCapKeyboard | HelloAck.hostCapPen
-                | (mode == .tablet ? HelloAck.hostCapTablet : 0), authToken: Data())
+            streamConfig: .init(), hostCaps: HelloAck.hostCapScreenControls | (mac ? HelloAck.hostCapMac : 0)
+                | (control ? HelloAck.hostCapKeyboard | HelloAck.hostCapPen : 0) | (mode == .tablet ? HelloAck.hostCapTablet : 0), authToken: Data())
         hostStreamConfig = StreamConfig(width: 2560, height: 1440)
         // A second screen has this device's shape, lying on its side.
         let own = UIScreen.main.nativeBounds.size
@@ -756,18 +759,19 @@ final class ConnectionManager: ObservableObject {
         fps = 60
         stats.bars = 4
         stats.e2eMs = 18
-        screen.sessionStarted(supported: true, with: .init(name: "STUDIO-PC", pairing: Data()))
+        screen.sessionStarted(supported: true, with: .init(name: name, pairing: Data(), isMac: mac))
         let side = UInt8(ProcessInfo.processInfo.environment["EM_UI_PC_SIDE"] ?? "") ?? 2
-        _ = screen.hear(Self.previewState(mode, side: side), seq: previewSeq, at: 0)
+        _ = screen.hear(Self.previewState(mode, mac: mac, side: side), seq: previewSeq, at: 0)
         state = .connected
     }
 
-    private static func previewState(_ mode: ScreenControls.Mode, side: UInt8 = 2, turn: UInt8 = 1, text: UInt8 = 2,
+    private static func previewState(_ mode: ScreenControls.Mode, mac: Bool, side: UInt8 = 2, turn: UInt8 = 1, text: UInt8 = 2,
                                      fit: UInt8 = 1) -> ScreenState {
-        let kinds: [ScreenControls.Kind] = mode == .secondScreen ? [.mode, .side, .turn, .text] : mode == .mirror ? [.mode, .fit] : [.mode]
-        let second = mode == .secondScreen
-        return ScreenState(handled: 0, can: kinds.reduce(0) { $0 | $1.bit }, busy: 0, modes: 0b1110, mode: mode.rawValue,
-                           side: second ? side : 0, turn: second ? turn : 0, text: second ? text : 0, fit: fit)
+        let second = mode == .secondScreen, turns = second && !mac
+        let kinds: [ScreenControls.Kind] = turns ? [.mode, .side, .turn, .text] : second ? [.mode, .side]
+            : mode == .mirror ? [.mode, .fit] : [.mode]
+        return ScreenState(handled: 0, can: kinds.reduce(0) { $0 | $1.bit }, busy: 0, modes: mac ? 0b0110 : 0b1110, mode: mode.rawValue,
+                           side: second ? side : 0, turn: turns ? turn : 0, text: turns ? text : 0, fit: fit)
     }
 
     private func previewAnswer() {
@@ -777,7 +781,7 @@ final class ConnectionManager: ObservableObject {
             try? await Task.sleep(for: .milliseconds(Int(environment["EM_UI_PC_SLOW"] ?? "") ?? 700))
             for wish in ask.wishes where environment["EM_UI_PC_REFUSES"] == nil {
                 switch ScreenControls.Kind(rawValue: wish.kind) {
-                case .mode: now = Self.previewState(ScreenControls.Mode(rawValue: wish.value)!, fit: now.fit)
+                case .mode: now = Self.previewState(ScreenControls.Mode(rawValue: wish.value)!, mac: screen.isMac, fit: now.fit)
                 case .side: now.side = wish.value
                 case .turn: now.turn = wish.value
                 case .text: now.text = wish.value
@@ -800,6 +804,18 @@ final class ConnectionManager: ObservableObject {
     }
     var sessionHasKeyboard: Bool {
         sessionWantsInput && (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapKeyboard != 0
+    }
+    /// The host is a Mac, whose keys have other names.
+    var sessionHostIsMac: Bool {
+        (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapMac != 0
+    }
+    /// Touches control the computer. A Mac says when they can't.
+    var sessionHasControl: Bool {
+        sessionWantsInput && (!sessionHostIsMac || sessionHasKeyboard)
+    }
+    /// The computer's sound can come along. A Mac says when it can't.
+    var sessionHasAudio: Bool {
+        !sessionHostIsMac || (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapAudio != 0
     }
     var sessionHasPen: Bool {
         sessionWantsInput && (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapPen != 0
@@ -1372,6 +1388,7 @@ final class ConnectionManager: ObservableObject {
         versionMismatch = nil
         signalLost = false
         pcLocked = false
+        macNeedsScreenRecording = false
         pcNoDisplay = false
         pcGraphicsCard = nil
         graphicsCardFreeAt = nil
@@ -1644,7 +1661,8 @@ final class ConnectionManager: ObservableObject {
                 self.hostInfo = info
                 let changesScreen = info.hostCaps & HelloAck.hostCapScreenControls != 0
                 self.screen.sessionStarted(supported: changesScreen, with: .init(
-                    name: info.hostName, pairing: PairingStore.valid(info.authToken) ? info.authToken : Data()))
+                    name: info.hostName, pairing: PairingStore.valid(info.authToken) ? info.authToken : Data(),
+                    isMac: self.sessionHostIsMac))
                 if isUSB { self.cablePCAnswers = changesScreen }
                 self.oldPCPrompt.answered(hostName: info.hostName, pairingToken: info.authToken,
                                           hostCaps: info.hostCaps, address: isUSB ? nil : normalizedHost)
@@ -1866,6 +1884,12 @@ final class ConnectionManager: ObservableObject {
                     return
                 }
                 self.hostStreamConfig = heartbeat.streamConfig
+                if let caps = heartbeat.hostCaps, let before = self.hostInfo?.hostCaps, caps != before {
+                    self.hostInfo?.hostCaps = caps
+                    self.record(.info, "ctrl", "Host capabilities changed host_caps=\(caps) before=\(before)")
+                    if isUSB { self.cablePCAnswers = self.sessionChangesScreen }
+                    if !self.sessionChangesScreen { self.screen.end() }
+                }
                 if let frames = heartbeat.framesSent {
                     self.noVideoFallback?.heard(framesSent: frames, at: ProcessInfo.processInfo.systemUptime)
                     if frames > 0 { self.pcSentVideo = true }
@@ -1880,6 +1904,11 @@ final class ConnectionManager: ObservableObject {
                     self.noteRestartNotice()
                 } else {
                     self.clearRestartNotice()
+                }
+                let recordingOff = heartbeat.notice == Heartbeat.noticeScreenRecordingOff
+                if recordingOff != self.macNeedsScreenRecording {
+                    self.macNeedsScreenRecording = recordingOff
+                    self.record(.info, "ctrl", recordingOff ? "Mac needs Screen Recording" : "Mac may show its screen")
                 }
                 let noDisplay = heartbeat.notice == Heartbeat.noticeNoDisplay
                 if noDisplay != self.pcNoDisplay {
@@ -3370,6 +3399,7 @@ final class ConnectionManager: ObservableObject {
         signalLost = false
         pictureRestoring = false
         pcLocked = false
+        macNeedsScreenRecording = false
         pcNoDisplay = false
         pcGraphicsCard = nil
         clearRestartNotice()

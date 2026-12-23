@@ -111,6 +111,14 @@ fn saved<T: PartialEq>(value: T, default: T) -> Setting<T> {
     Setting { value, source }
 }
 
+fn without_encoder_choice(saved_file: &SettingsFile) -> SettingsFile {
+    SettingsFile {
+        encoder_override: None,
+        encoder_input: EncoderInput::default(),
+        ..saved_file.clone()
+    }
+}
+
 impl Overrides {
     /// Resolves each knob from `env` (a variable's value, if set) and the
     /// saved settings. Fails only for an ETERNAL_INPUT the app can't use,
@@ -145,7 +153,10 @@ impl Overrides {
                 value: value == "1",
                 source: Source::Environment(HEVC_ENV),
             },
-            None => saved(saved_file.hevc_enabled, false),
+            None => saved(
+                saved_file.hevc_enabled,
+                crate::settings::default_hevc_enabled(),
+            ),
         };
         let clamp = |bytes: u16| bytes.clamp(576, FULL_PACKET);
         let max_dgram = match set(PACKET_ENV).and_then(|value| value.parse::<u16>().ok()) {
@@ -185,9 +196,15 @@ impl Overrides {
         })
     }
 
-    /// From this process's environment.
+    /// From this process's environment. A Mac has one encoder, and its window
+    /// offers no other, so one in its settings file means nothing there.
     pub fn from_process(saved_file: &SettingsFile) -> Result<Self, String> {
-        Self::resolve(saved_file, |name| std::env::var(name).ok())
+        let env = |name: &str| std::env::var(name).ok();
+        if crate::capture::shares_this_mac() {
+            Self::resolve(&without_encoder_choice(saved_file), env)
+        } else {
+            Self::resolve(saved_file, env)
+        }
     }
 
     /// The values that differ from Automatic, as `name=value (source)`,
@@ -267,7 +284,7 @@ mod tests {
         let overrides = Overrides::resolve(&SettingsFile::default(), env(&[])).unwrap();
         assert_eq!(overrides.encoder.value, None);
         assert_eq!(overrides.encoder_input.value, EncoderInput::Automatic);
-        assert!(!overrides.hevc.value);
+        assert_eq!(overrides.hevc.value, cfg!(target_os = "macos"));
         assert_eq!(overrides.max_dgram.value, 1400);
         assert_eq!(overrides.target_fps.value, 60);
         assert_eq!(overrides.window.value, WindowDrawing::Automatic);
@@ -286,10 +303,26 @@ mod tests {
     }
 
     #[test]
+    fn an_encoder_saved_on_a_mac_is_not_used() {
+        let saved_file = SettingsFile {
+            encoder_override: Some("libx264".into()),
+            encoder_input: EncoderInput::Bgra,
+            max_dgram: 1200,
+            ..Default::default()
+        };
+        let overrides = Overrides::resolve(&without_encoder_choice(&saved_file), env(&[])).unwrap();
+        assert_eq!(overrides.encoder.value, None);
+        assert_eq!(overrides.encoder_input.value, EncoderInput::Automatic);
+        assert_eq!(overrides.max_dgram.value, 1200);
+    }
+
+    #[test]
     fn an_environment_variable_wins_over_the_saved_setting() {
+        // A saved value counts as chosen only when it isn't the default.
+        let hevc = !crate::settings::default_hevc_enabled();
         let saved_file = SettingsFile {
             encoder_override: Some("h264_qsv".into()),
-            hevc_enabled: true,
+            hevc_enabled: hevc,
             max_dgram: 1200,
             target_fps: 120,
             window_drawing: WindowDrawing::Vulkan,
@@ -308,7 +341,7 @@ mod tests {
         .unwrap();
         assert_eq!(overrides.encoder.value.as_deref(), Some("h264_amf"));
         assert_eq!(overrides.encoder.env(), Some("ETERNAL_ENCODER"));
-        // ETERNAL_HEVC=0 pins H.264 although the setting is on.
+        // ETERNAL_HEVC=0 pins H.264, whatever the setting is.
         assert!(!overrides.hevc.value);
         assert_eq!(overrides.hevc.env(), Some("ETERNAL_HEVC"));
         assert_eq!(overrides.max_dgram.value, 1400);
@@ -318,13 +351,16 @@ mod tests {
         let overrides = Overrides::resolve(&saved_file, env(&[])).unwrap();
         assert_eq!(overrides.encoder.value.as_deref(), Some("h264_qsv"));
         assert_eq!(overrides.encoder.source, Source::Saved);
-        assert!(overrides.hevc.value);
+        assert_eq!(overrides.hevc.value, hevc);
         assert_eq!(overrides.max_dgram.value, 1200);
         assert_eq!(overrides.target_fps.value, 120);
         assert_eq!(overrides.window.value, WindowDrawing::Vulkan);
         assert_eq!(
             overrides.summary(Some(1)),
-            "encoder=h264_qsv (setting), hevc=on (setting), packet=1200 (setting), fps=120 (setting), window=vulkan (setting), graphics_card=1 (windows)"
+            format!(
+                "encoder=h264_qsv (setting), hevc={} (setting), packet=1200 (setting), fps=120 (setting), window=vulkan (setting), graphics_card=1 (windows)",
+                if hevc { "on" } else { "off" }
+            )
         );
     }
 

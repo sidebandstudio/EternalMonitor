@@ -214,6 +214,7 @@ fn config(shared: &SharedControl, bound: SocketAddr) -> super::SharedConfigSourc
     super::SharedConfigSource {
         shared,
         stream_epoch: 0,
+        // Not known here: heartbeats between two streams leave out what works.
         pen_available: false,
         listen: bound,
     }

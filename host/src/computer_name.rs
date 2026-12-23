@@ -20,6 +20,7 @@ pub struct ComputerName {
     /// Names of other computers near by, for tests, which browse no network.
     test_nearby: Mutex<Option<Vec<String>>>,
     /// Finds the other computers (`discovery::NearbyNames`).
+    #[cfg(not(target_os = "macos"))]
     pub(crate) mdns: Mutex<Option<mdns_sd::ServiceDaemon>>,
 }
 
@@ -46,6 +47,7 @@ impl Default for ComputerName {
             }),
             changed: Condvar::new(),
             test_nearby: Mutex::new(None),
+            #[cfg(not(target_os = "macos"))]
             mdns: Mutex::new(None),
         }
     }
@@ -154,7 +156,7 @@ pub fn clean(typed: &str) -> String {
 }
 
 fn network_name() -> String {
-    crate::discovery::hostname()
+    crate::discovery::full_hostname()
         .map(|name| clean(&name))
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| "EternalMonitor".to_string())

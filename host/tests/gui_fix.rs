@@ -18,7 +18,7 @@ use eternal_host::control::{
 use eternal_host::fix::stand_in::{healthy, StandIn, World};
 use eternal_host::fix::{Before, Card, Facts, Firewall, Problem, Resume, ResumeStage, Setting};
 use eternal_host::gpu_preference::{refuse_test_changes, set_test_value, Preference};
-use eternal_host::gui::{set_fix_pc, AnalyzerApp};
+use eternal_host::gui::{set_fix_pc, AnalyzerApp, Platform};
 use eternal_host::i18n::Lang;
 use eternal_host::pairing::Pairing;
 use eternal_host::picture::Picture;
@@ -218,7 +218,7 @@ fn window(shared: &SharedControl, size: Vec2, dt: f32) -> (Window, Receiver<Supe
         .with_step_dt(dt)
         .with_theme(egui::Theme::Dark)
         .wgpu()
-        .build_eframe(|cc| AnalyzerApp::new(cc, control));
+        .build_eframe(|cc| AnalyzerApp::for_platform(cc, control, Platform::Windows));
     harness.run_steps(4);
     (harness, commands)
 }
