@@ -122,7 +122,7 @@ impl Keys {
         let types = !named || matches!(self.key.as_str(), "plus" | "minus");
         if types && self.mods.iter().all(text) {
             return Err(if mac {
-                say("Add ⌘ or Ctrl to this key.")
+                say("Add Command or Ctrl to this key.")
             } else {
                 say("Add Ctrl or Alt to this key.")
             });
@@ -291,6 +291,17 @@ impl<K: Keyboard> Source for Shortcuts<K> {
         done.then_some(())
             .ok_or_else(|| say("This keyboard has no such key."))
     }
+}
+
+/// How each named key is written with every key that can be held.
+#[cfg(test)]
+pub(crate) fn written() -> Vec<String> {
+    let mut held = vec![Mod::Ctrl, Mod::Alt, Mod::Shift];
+    if cfg!(target_os = "macos") {
+        held.push(Mod::Cmd);
+    }
+    let name = |key| Keys::new(&held, key).name().spoken(crate::i18n::Lang::En);
+    NAMED.iter().map(|(key, _)| name(key)).collect()
 }
 
 #[cfg(test)]

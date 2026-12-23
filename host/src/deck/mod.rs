@@ -48,6 +48,8 @@ pub(crate) use work::Computer;
 use work::Helper;
 
 pub use keys::checked as shortcut;
+#[cfg(test)]
+pub(crate) use keys::written as written_keys;
 pub use open::web as web_page;
 
 const UNDO_STEPS: usize = 20;
