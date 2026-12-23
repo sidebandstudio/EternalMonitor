@@ -5,10 +5,39 @@
 use windows_latest as windows;
 use windows_latest::core as windows_core;
 
+// The two macros of `windows_core::imp`, which take the crate by a fixed name.
+// In this program that name is the camera's older version.
+macro_rules! define_interface {
+    ($name:ident, $vtbl:ident, $iid:literal) => {
+        #[repr(transparent)]
+        #[derive(Clone, Debug, Eq, PartialEq)]
+        pub struct $name(windows_core::IUnknown);
+        unsafe impl windows_core::Interface for $name {
+            type Vtable = $vtbl;
+            const IID: windows_core::GUID = windows_core::GUID::from_u128($iid);
+        }
+    };
+}
+macro_rules! interface_hierarchy {
+    ($child:ident, $($parent:ty),+) => {$(
+        impl windows_core::imp::CanInto<$parent> for $child {}
+        impl From<&$child> for &$parent {
+            fn from(value: &$child) -> Self {
+                unsafe { core::mem::transmute(value) }
+            }
+        }
+        impl From<$child> for $parent {
+            fn from(value: $child) -> Self {
+                unsafe { core::mem::transmute(value) }
+            }
+        }
+    )+};
+}
+
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CatalogPackage(windows_core::IUnknown);
-windows_core::imp::interface_hierarchy!(
+interface_hierarchy!(
     CatalogPackage,
     windows_core::IUnknown,
     windows_core::IInspectable
@@ -92,7 +121,7 @@ impl windows_core::RuntimeType for CompositeSearchBehavior {
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConnectResult(windows_core::IUnknown);
-windows_core::imp::interface_hierarchy!(
+interface_hierarchy!(
     ConnectResult,
     windows_core::IUnknown,
     windows_core::IInspectable
@@ -164,7 +193,7 @@ impl windows_core::RuntimeType for ConnectResultStatus {
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CreateCompositePackageCatalogOptions(windows_core::IUnknown);
-windows_core::imp::interface_hierarchy!(
+interface_hierarchy!(
     CreateCompositePackageCatalogOptions,
     windows_core::IUnknown,
     windows_core::IInspectable
@@ -262,7 +291,7 @@ unsafe impl Sync for CreateCompositePackageCatalogOptions {}
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FindPackagesOptions(windows_core::IUnknown);
-windows_core::imp::interface_hierarchy!(
+interface_hierarchy!(
     FindPackagesOptions,
     windows_core::IUnknown,
     windows_core::IInspectable
@@ -347,7 +376,7 @@ unsafe impl Sync for FindPackagesOptions {}
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FindPackagesResult(windows_core::IUnknown);
-windows_core::imp::interface_hierarchy!(
+interface_hierarchy!(
     FindPackagesResult,
     windows_core::IUnknown,
     windows_core::IInspectable
@@ -431,7 +460,7 @@ impl windows_core::RuntimeType for FindPackagesResultStatus {
         b"enum(Microsoft.Management.Deployment.FindPackagesResultStatus;i4)",
     );
 }
-windows_core::imp::define_interface!(
+define_interface!(
     ICatalogPackage,
     ICatalogPackage_Vtbl,
     0x7aceab52_4735_53d5_8fd1_8cf7f64838dc
@@ -459,7 +488,7 @@ pub struct ICatalogPackage_Vtbl {
     pub IsUpdateAvailable:
         unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     ICatalogPackage2,
     ICatalogPackage2_Vtbl,
     0x814e6641_24fd_5ae0_a2e1_e0c2dc407e1c
@@ -477,7 +506,7 @@ pub struct ICatalogPackage2_Vtbl {
     CheckInstalledStatusAsync2: usize,
     CheckInstalledStatus2: usize,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     ICatalogPackage3,
     ICatalogPackage3_Vtbl,
     0x80e88b39_088d_59a7_b168_0b5adff09c4d
@@ -495,7 +524,7 @@ pub struct ICatalogPackage3_Vtbl {
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IConnectResult,
     IConnectResult_Vtbl,
     0x7e9bd693_9a94_5ec9_8eaf_70a8156b873d
@@ -517,7 +546,7 @@ pub struct IConnectResult_Vtbl {
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IConnectResult2,
     IConnectResult2_Vtbl,
     0xabaf2609_ee22_5bb0_b1e4_a390eec631fc
@@ -535,7 +564,7 @@ pub struct IConnectResult2_Vtbl {
         *mut windows_core::HRESULT,
     ) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     ICreateCompositePackageCatalogOptions,
     ICreateCompositePackageCatalogOptions_Vtbl,
     0x21abaa76_089d_51c5_a745_c85eefe70116
@@ -561,7 +590,7 @@ pub struct ICreateCompositePackageCatalogOptions_Vtbl {
         CompositeSearchBehavior,
     ) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     ICreateCompositePackageCatalogOptions2,
     ICreateCompositePackageCatalogOptions2_Vtbl,
     0x8c8fd1bd_8f72_5863_9495_ef2cd5bc823c
@@ -583,7 +612,7 @@ pub struct ICreateCompositePackageCatalogOptions2_Vtbl {
         PackageInstallScope,
     ) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IFindPackagesOptions,
     IFindPackagesOptions_Vtbl,
     0xa5270edd_7da7_57a3_bace_f2593553561f
@@ -609,7 +638,7 @@ pub struct IFindPackagesOptions_Vtbl {
     pub SetResultLimit:
         unsafe extern "system" fn(*mut core::ffi::c_void, u32) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IFindPackagesResult,
     IFindPackagesResult_Vtbl,
     0x8760dc7a_a46b_5511_9986_826f8b0a0941
@@ -633,7 +662,7 @@ pub struct IFindPackagesResult_Vtbl {
     pub WasLimitExceeded:
         unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IFindPackagesResult2,
     IFindPackagesResult2_Vtbl,
     0xfc45b470_7290_5a4b_925f_52b1d73fc58b
@@ -651,7 +680,7 @@ pub struct IFindPackagesResult2_Vtbl {
         *mut windows_core::HRESULT,
     ) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IInstallOptions,
     IInstallOptions_Vtbl,
     0x6ee9db69_ab48_5e72_a474_33a924cd23b3
@@ -728,7 +757,7 @@ pub struct IInstallOptions_Vtbl {
     )
         -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IInstallOptions2,
     IInstallOptions2_Vtbl,
     0x8ebba822_fea1_583c_9d3d_a5d88750ce62
@@ -746,7 +775,7 @@ pub struct IInstallOptions2_Vtbl {
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IInstallOptions3,
     IInstallOptions3_Vtbl,
     0x95c289ad_5c59_52cc_aa06_383274c98440
@@ -764,7 +793,7 @@ pub struct IInstallOptions3_Vtbl {
     pub SetAllowUpgradeToUnknownVersion:
         unsafe extern "system" fn(*mut core::ffi::c_void, bool) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IInstallOptions4,
     IInstallOptions4_Vtbl,
     0x50e8d7ad_c7c6_5e78_a794_83f5ef04f1b9
@@ -781,7 +810,7 @@ pub struct IInstallOptions4_Vtbl {
         unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
     pub SetForce: unsafe extern "system" fn(*mut core::ffi::c_void, bool) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IInstallOptions5,
     IInstallOptions5_Vtbl,
     0xcda16279_1ebe_58e4_b976_6cc94d891dd9
@@ -811,7 +840,7 @@ pub struct IInstallOptions5_Vtbl {
     pub SetBypassIsStoreClientBlockedPolicyCheck:
         unsafe extern "system" fn(*mut core::ffi::c_void, bool) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IInstallOptions6,
     IInstallOptions6_Vtbl,
     0x0ccf6bed_ebc5_5504_97f5_7a757398fbfe
@@ -831,7 +860,7 @@ pub struct IInstallOptions6_Vtbl {
     InstallerType: usize,
     SetInstallerType: usize,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IInstallOptions7,
     IInstallOptions7_Vtbl,
     0xde8e9f42_99b0_5676_ac28_df475f77ddb2
@@ -847,7 +876,7 @@ pub struct IInstallOptions7_Vtbl {
     AuthenticationArguments: usize,
     SetAuthenticationArguments: usize,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IInstallResult,
     IInstallResult_Vtbl,
     0x0d00ed2d_448b_58c4_8e12_5bb808845fa5
@@ -875,7 +904,7 @@ pub struct IInstallResult_Vtbl {
         *mut windows_core::HRESULT,
     ) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IInstallResult2,
     IInstallResult2_Vtbl,
     0xa3e71b86_d480_5079_981a_60733e445adf
@@ -891,7 +920,7 @@ pub struct IInstallResult2_Vtbl {
     pub InstallerErrorCode:
         unsafe extern "system" fn(*mut core::ffi::c_void, *mut u32) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IMatchResult,
     IMatchResult_Vtbl,
     0x5500b7ae_25eb_5cd4_8fbb_9d1cb23b5696
@@ -913,7 +942,7 @@ pub struct IMatchResult_Vtbl {
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IPackageCatalog,
     IPackageCatalog_Vtbl,
     0x036a0492_9532_54e2_84a0_b4418e4403b4
@@ -940,7 +969,7 @@ pub struct IPackageCatalog_Vtbl {
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IPackageCatalogReference,
     IPackageCatalogReference_Vtbl,
     0x84354608_3c95_55f0_8836_78ada3d2c203
@@ -965,7 +994,7 @@ pub struct IPackageCatalogReference_Vtbl {
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IPackageCatalogReference2,
     IPackageCatalogReference2_Vtbl,
     0x1d1d76ef_3b7d_5383_ba5e_cdb0203c5e1c
@@ -988,7 +1017,7 @@ pub struct IPackageCatalogReference2_Vtbl {
     )
         -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IPackageCatalogReference3,
     IPackageCatalogReference3_Vtbl,
     0x10fd6007_da3d_529c_a917_9138aae34c2e
@@ -1010,7 +1039,7 @@ pub struct IPackageCatalogReference3_Vtbl {
     pub SetAcceptSourceAgreements:
         unsafe extern "system" fn(*mut core::ffi::c_void, bool) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IPackageCatalogReference4,
     IPackageCatalogReference4_Vtbl,
     0x12c6b72d_f7f6_501e_9cd2_dcd8b641a3aa
@@ -1034,7 +1063,7 @@ pub struct IPackageCatalogReference4_Vtbl {
             windows::Foundation::TimeSpan,
         ) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IPackageCatalogReference5,
     IPackageCatalogReference5_Vtbl,
     0x4c8df888_7a5d_5e03_8431_42a667bb6a7e
@@ -1052,7 +1081,7 @@ pub struct IPackageCatalogReference5_Vtbl {
     pub SetInstalledPackageInformationOnly:
         unsafe extern "system" fn(*mut core::ffi::c_void, bool) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IPackageCatalogReference6,
     IPackageCatalogReference6_Vtbl,
     0x2f0d3a5f_4537_5a31_b2dd_8b5d1785390b
@@ -1069,7 +1098,7 @@ pub struct IPackageCatalogReference6_Vtbl {
     SetAuthenticationArguments: usize,
     AuthenticationInfo: usize,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IPackageCatalogReference7,
     IPackageCatalogReference7_Vtbl,
     0x14675454_4a43_5c61_aa17_89b55148a9df
@@ -1084,7 +1113,7 @@ pub struct IPackageCatalogReference7_Vtbl {
     pub base__: windows_core::IInspectable_Vtbl,
     RefreshPackageCatalogAsync: usize,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IPackageCatalogReference8,
     IPackageCatalogReference8_Vtbl,
     0x26be71ca_a8cc_534f_8e1a_1cbe452cd243
@@ -1102,7 +1131,7 @@ pub struct IPackageCatalogReference8_Vtbl {
     pub IsConnectionValidationHandlerEnabled:
         unsafe extern "system" fn(*mut core::ffi::c_void, *mut bool) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IPackageManager,
     IPackageManager_Vtbl,
     0xb375e3b9_f2e0_5c93_87a7_b67497f7e593
@@ -1142,7 +1171,7 @@ pub struct IPackageManager_Vtbl {
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IPackageManager2,
     IPackageManager2_Vtbl,
     0x97836b07_3c72_507e_a46d_2f9a56e1ab0a
@@ -1157,7 +1186,7 @@ pub struct IPackageManager2_Vtbl {
     pub base__: windows_core::IInspectable_Vtbl,
     GetInstallProgress: usize,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IPackageManager3,
     IPackageManager3_Vtbl,
     0x0e93b929_7276_5932_9b3d_b401a4210d97
@@ -1179,7 +1208,7 @@ pub struct IPackageManager3_Vtbl {
     UninstallPackageAsync: usize,
     GetUninstallProgress: usize,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IPackageManager4,
     IPackageManager4_Vtbl,
     0xb5d66836_40ab_510d_b93a_ee81a5a2e2b6
@@ -1195,7 +1224,7 @@ pub struct IPackageManager4_Vtbl {
     DownloadPackageAsync: usize,
     GetDownloadProgress: usize,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IPackageManager5,
     IPackageManager5_Vtbl,
     0x4cc8a261_a65e_5751_8892_cd9bccec50ba
@@ -1210,7 +1239,7 @@ pub struct IPackageManager5_Vtbl {
     pub base__: windows_core::IInspectable_Vtbl,
     RepairPackageAsync: usize,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IPackageManager6,
     IPackageManager6_Vtbl,
     0xa8ca6a84_733c_5c5f_95cc_f54ac8a9c267
@@ -1226,7 +1255,7 @@ pub struct IPackageManager6_Vtbl {
     AddPackageCatalogAsync: usize,
     RemovePackageCatalogAsync: usize,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IPackageManager7,
     IPackageManager7_Vtbl,
     0x90eefb2d_222a_550a_8b52_31095ef7ce0a
@@ -1244,7 +1273,7 @@ pub struct IPackageManager7_Vtbl {
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IPackageManager8,
     IPackageManager8_Vtbl,
     0xf9585ecc_2647_59ad_b2d9_5a3ba0c57597
@@ -1259,7 +1288,7 @@ pub struct IPackageManager8_Vtbl {
     pub base__: windows_core::IInspectable_Vtbl,
     EditPackageCatalog: usize,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     IPackageMatchFilter,
     IPackageMatchFilter_Vtbl,
     0xd981eca3_4de5_5ad7_967a_698c7d60fc3b
@@ -1297,7 +1326,7 @@ pub struct IPackageMatchFilter_Vtbl {
         *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
 }
-windows_core::imp::define_interface!(
+define_interface!(
     ISourceAgreement,
     ISourceAgreement_Vtbl,
     0xae4fc30f_01eb_519e_afe6_e60947022e9d
@@ -1326,7 +1355,7 @@ pub struct ISourceAgreement_Vtbl {
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InstallOptions(windows_core::IUnknown);
-windows_core::imp::interface_hierarchy!(
+interface_hierarchy!(
     InstallOptions,
     windows_core::IUnknown,
     windows_core::IInspectable
@@ -1702,7 +1731,7 @@ impl windows_core::RuntimeType for InstallProgress {
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InstallResult(windows_core::IUnknown);
-windows_core::imp::interface_hierarchy!(
+interface_hierarchy!(
     InstallResult,
     windows_core::IUnknown,
     windows_core::IInspectable
@@ -1804,7 +1833,7 @@ impl windows_core::RuntimeType for InstallResultStatus {
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MatchResult(windows_core::IUnknown);
-windows_core::imp::interface_hierarchy!(
+interface_hierarchy!(
     MatchResult,
     windows_core::IUnknown,
     windows_core::IInspectable
@@ -1849,7 +1878,7 @@ unsafe impl Sync for MatchResult {}
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackageCatalog(windows_core::IUnknown);
-windows_core::imp::interface_hierarchy!(
+interface_hierarchy!(
     PackageCatalog,
     windows_core::IUnknown,
     windows_core::IInspectable
@@ -1916,7 +1945,7 @@ unsafe impl Sync for PackageCatalog {}
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackageCatalogReference(windows_core::IUnknown);
-windows_core::imp::interface_hierarchy!(
+interface_hierarchy!(
     PackageCatalogReference,
     windows_core::IUnknown,
     windows_core::IInspectable
@@ -2159,7 +2188,7 @@ impl windows_core::RuntimeType for PackageInstallScope {
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackageManager(windows_core::IUnknown);
-windows_core::imp::interface_hierarchy!(
+interface_hierarchy!(
     PackageManager,
     windows_core::IUnknown,
     windows_core::IInspectable
@@ -2336,7 +2365,7 @@ impl windows_core::RuntimeType for PackageMatchField {
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PackageMatchFilter(windows_core::IUnknown);
-windows_core::imp::interface_hierarchy!(
+interface_hierarchy!(
     PackageMatchFilter,
     windows_core::IUnknown,
     windows_core::IInspectable
@@ -2454,7 +2483,7 @@ impl windows_core::RuntimeType for PredefinedPackageCatalog {
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SourceAgreement(windows_core::IUnknown);
-windows_core::imp::interface_hierarchy!(
+interface_hierarchy!(
     SourceAgreement,
     windows_core::IUnknown,
     windows_core::IInspectable
