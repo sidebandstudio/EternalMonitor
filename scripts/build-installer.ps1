@@ -93,6 +93,15 @@ if (-not $ffmpegDir) { throw "FFMPEG_DIR is not set. Point it at your FFmpeg 7.1
 $ffmpegBin = Join-Path $ffmpegDir "bin"
 Copy-Item "$ffmpegBin\*.dll" $staging
 if (Test-Path "$ffmpegBin\ffmpeg.exe") { Copy-Item "$ffmpegBin\ffmpeg.exe" $staging }
+# Its licence has to come with it.
+$ffmpegLicence = Join-Path $ffmpegDir "LICENSE"
+if (Test-Path $ffmpegLicence) {
+    Copy-Item $ffmpegLicence (Join-Path $staging "FFmpeg-LICENSE.txt")
+} elseif ($StrictSignature -or $env:CI) {
+    throw "FFmpeg's LICENSE was not found in $ffmpegDir."
+} else {
+    Write-Warning "FFmpeg's LICENSE was not found in $ffmpegDir."
+}
 
 foreach ($doc in @("README.md", "LICENSE", "scripts\QUICKSTART.txt")) {
     if (Test-Path $doc) { Copy-Item $doc $staging }
