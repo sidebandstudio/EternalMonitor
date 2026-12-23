@@ -237,7 +237,7 @@ struct DeckTile: View {
                     .font(.app(13, relativeTo: .footnote))
                     .foregroundStyle(saysColor)
                     .lineLimit(press == nil ? 1 : 2)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(press == nil ? 0.8 : 0.65)
             }
         }
         .multilineTextAlignment(.leading)
