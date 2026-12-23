@@ -322,7 +322,12 @@ impl Ipads {
 
     /// Whether another iPad may move with the token ([`FREE_MOVES`]).
     pub fn more_may_move(&self) -> bool {
-        self.saved.moves < FREE_MOVES
+        self.more_may_move_beside(0)
+    }
+
+    /// The same while `moving` others are just being stored.
+    pub fn more_may_move_beside(&self, moving: usize) -> bool {
+        self.saved.moves as usize + moving < FREE_MOVES as usize
     }
 
     /// One moved with it over Wi-Fi.

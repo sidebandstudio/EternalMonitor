@@ -667,6 +667,36 @@ fn an_offer_is_for_one_ipad_wherever_it_answers_from() {
     }
 }
 
+/// Offers given side by side let no iPad move twice, and no more iPads than
+/// may move with the token.
+#[test]
+fn offers_side_by_side_move_each_ipad_once() {
+    let pairs = |pc: &Pc, from, offer: &Offer, slot| {
+        let invitation = Invitation::from_offer(offer, &TOKEN);
+        pc.pair(from, &invitation, slot).is_some()
+    };
+    let ask = |pc: &Pc, from, id| offer(&pc.hello(from, id, TOKEN, 0)).expect("an offer");
+    let pc = Pc::new("side-by-side");
+    let offers: Vec<_> = (1..=4).map(|n| (n, ask(&pc, wifi(n), 77))).collect();
+    let moved = offers
+        .iter()
+        .filter(|(n, offer)| pairs(&pc, wifi(*n), offer, *n));
+    assert_eq!(moved.count(), 1);
+
+    let mut pc = Pc::new("side-by-side-last");
+    for n in 1..crate::ipads::FREE_MOVES as u8 {
+        assert!(pairs(&pc, wifi(n), &ask(&pc, wifi(n), n.into()), n));
+    }
+    pc.now += Duration::from_secs(3);
+    let offers: Vec<_> = (11..=14)
+        .map(|n| (n, ask(&pc, wifi(n), n.into())))
+        .collect();
+    let moved = offers
+        .iter()
+        .filter(|(n, offer)| pairs(&pc, wifi(*n), offer, *n));
+    assert_eq!(moved.count(), 1);
+}
+
 /// However many ask to move and never finish, an iPad that this PC knows
 /// always has an answer: its offer, or a session as before.
 #[test]
@@ -737,21 +767,26 @@ fn an_ipad_the_pc_knows_never_waits_for_others() {
 #[test]
 fn an_ipad_that_is_being_stored_is_never_interrupted() {
     let mut pc = Pc::new("moving");
-    let offered = offer(&pc.hello(wifi(5), 77, TOKEN, 0)).unwrap();
-    let mut ipad = PairingClient::start_from(
-        &Invitation::from_offer(&offered, &TOKEN),
-        &id(2),
-        "0.4.0",
-        &asking("New iPad"),
-        50_000,
-        &mut SeededRandom::new(2),
-    )
-    .unwrap();
-    let answer = pc.say(wifi(5), ipad.msg1()).pop().unwrap();
-    ipad.read_msg2(&answer).unwrap();
-    let confirm = ipad.confirm(None).unwrap();
+    let confirm = |from, slot| {
+        let offered = offer(&pc.hello(from, 77, TOKEN, 0)).unwrap();
+        let mut ipad = PairingClient::start_from(
+            &Invitation::from_offer(&offered, &TOKEN),
+            &id(slot),
+            "0.4.0",
+            &asking("New iPad"),
+            50_000,
+            &mut SeededRandom::new(slot.into()),
+        )
+        .unwrap();
+        let answer = pc.say(from, ipad.msg1()).pop().unwrap();
+        ipad.read_msg2(&answer).unwrap();
+        ipad.confirm(None).unwrap()
+    };
+    let (first, second) = (confirm(wifi(5), 2), confirm(wifi(6), 3));
     let config = Config(&pc);
-    let _ = on_datagram(&pc.shared, wifi(5), &confirm, &config, pc.now);
+    let _ = on_datagram(&pc.shared, wifi(5), &first, &config, pc.now);
+    // The same iPad, elsewhere, moves only once.
+    let _ = on_datagram(&pc.shared, wifi(6), &second, &config, pc.now);
     pc.now += OFFER_FIRST;
     let config = Config(&pc);
     for n in 0..20u8 {
@@ -768,6 +803,7 @@ fn an_ipad_that_is_being_stored_is_never_interrupted() {
     }
     pc.tick();
     assert!(pc.pairing.lock().ipads.has_moved(77));
+    assert_eq!(pc.list().len(), 1);
 }
 
 /// One token moves eight iPads, whatever they call themselves and wherever

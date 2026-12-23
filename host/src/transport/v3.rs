@@ -783,6 +783,7 @@ impl V3Host {
             .flatten()
             .map(|header| header.session_id);
         if self.pairings == Pairings::Ready {
+            self.close_used_offers(config, at);
             if method == Some(PairMethod::Code) {
                 let code = self.code_for(source, config, now);
                 let heard = self
@@ -1097,6 +1098,38 @@ impl V3Host {
             ipads.moved(device, &slot, self.wall_s(now));
             if by_itself {
                 ipads.moved_with_token();
+            }
+        }
+    }
+
+    /// Ends the offers whose iPad has moved with another one, or that would be
+    /// one too many ([`more_may_move`]), as soon as that one is confirmed.
+    ///
+    /// [`more_may_move`]: crate::ipads::Ipads::more_may_move
+    fn close_used_offers(&mut self, config: &impl ConfigSource, at: Duration) {
+        let cable = if config.locked() {
+            &mut self.cable_offers[..]
+        } else {
+            &mut []
+        };
+        let places = || self.offers.iter().chain(cable.iter());
+        if !places().any(|place| place.pairing.is_open()) {
+            return;
+        }
+        let Some(pairing) = config.pairing() else {
+            return;
+        };
+        let moving: Vec<u64> = places()
+            .filter(|place| place.pairing.is_storing(at))
+            .map(|place| place.device.0)
+            .collect();
+        let pairing = pairing.lock();
+        let is_over = !pairing.ipads.more_may_move_beside(moving.len());
+        for place in self.offers.iter_mut().chain(cable) {
+            let device = place.device.0;
+            let used = moving.contains(&device) || pairing.ipads.has_moved(device);
+            if place.needs_token() && (is_over || used) {
+                place.close();
             }
         }
     }
