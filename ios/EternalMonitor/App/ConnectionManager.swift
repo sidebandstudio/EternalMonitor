@@ -1773,7 +1773,7 @@ final class ConnectionManager: ObservableObject {
                     // From now on this iPad connects to it with its keys.
                     self.attemptMove?.token = pairing
                     do {
-                        if isSamePC { try self.pairingStore.replace(pairingToken, with: pairing) }
+                        try self.pairingStore.moveOver(info.hostName, from: isSamePC ? pairingToken : nil, to: pairing)
                         try self.pairingStore.save(token: pairing, hostName: info.hostName, address: pairingAddress)
                     } catch { self.record(.warning, "pairing", "Pairing was not saved on this iPad. Pair again next time.") }
                 }
@@ -2215,7 +2215,7 @@ final class ConnectionManager: ObservableObject {
         case .newPC(let hostId, let name): stopFor(.newPC(name), cable: hostId)
         case .unanswered(mayBeOlder: true): stopFor(.mayBeOlder)
         case .unanswered(mayBeOlder: false):
-            stopFor(.noReply(usb: false))
+            stopFor(.noReply(usb: isUSB))
             refreshPCRecovery()
         case .unreadable: stopFor(.pairingsUnreadable)
         }

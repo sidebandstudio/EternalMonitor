@@ -126,9 +126,12 @@ final class PairingStore: ObservableObject {
         revision += 1
     }
 
-    /// The PC with the pairing `old` has `new` instead, at every address.
-    func replace(_ old: Data, with new: Data) throws {
-        for record in try storage.records() where record.token == old {
+    /// The PC named `name` has shown that it holds the keys `new` stands for:
+    /// it has that pairing at every address now. `old`: the one it showed it
+    /// had before.
+    func moveOver(_ name: String, from old: Data?, to new: Data) throws {
+        for record in try storage.records() where Self.privateHost(record.token) == nil
+            && (record.token == old || !name.isEmpty && record.account.hasPrefix("\(name)|")) {
             try storage.save(account: record.account, token: new)
         }
         revision += 1

@@ -59,7 +59,7 @@ private final class OtherPC: @unchecked Sendable {
                 guard count > 0 else { continue }
                 let data = Data(buffer.prefix(count))
                 lock.withLock { heard.append(data) }
-                if Self.kind(data) != App.PacketType.identify.rawValue { last = (from, length) }
+                if Self.kind(data) != App.PacketType.identify.rawValue, !Self.asksForKey(data) { last = (from, length) }
                 for reply in answer(data) { send(reply, to: (from, length)) }
             }
             Darwin.close(fd)
@@ -67,6 +67,8 @@ private final class OtherPC: @unchecked Sendable {
     }
 
     func stop() { lock.withLock { isOpen = false } }
+    /// The question beside an IDENTIFY.
+    static func asksForKey(_ data: Data) -> Bool { kind(data) == CodeWire.askType && data.count > 16 && data[data.startIndex + 16] == 3 }
     static func kind(_ data: Data) -> UInt8 { data.count > 3 ? data[data.startIndex + 3] : 0 }
     var all: [Data] { lock.withLock { heard } }
     func say(_ data: Data) { if let last { send(data, to: last) } }
@@ -194,10 +196,48 @@ final class OnlyPrivatelyTests: XCTestCase {
 
         // Pair again asks for the code over v3, and only that.
         manager.pairAgain()
-        try await until("it asks") { pc.all.contains { OtherPC.kind($0) == CodeWire.askType } }
+        try await until("it asks") { pc.all.contains { OtherPC.kind($0) == CodeWire.askType && !OtherPC.asksForKey($0) } }
         try await until("no answer") { manager.problem == .noReply(usb: false) }
         XCTAssertEqual(hellos(pc), [])
         XCTAssertTrue(try XCTUnwrap(keys.load(hostId: host)).holds(real.devId))
+    }
+
+    /// The PC is there and says that it doesn't have this iPad's key: the
+    /// person is told at once.
+    func testAnIPadThatWasRemovedHearsSoAtOnce() async throws {
+        let pc = OtherPC(), host = host
+        pc.answer = { data in
+            guard OtherPC.asksForKey(data) else { return [] }
+            let body = [1] + [UInt8](data)[17..<33] + host.bytes + id16(0xC0).bytes + [5] + Array("0.4.0".utf8)
+            return [Data([0x45, 0x4D, 2, CodeWire.answerType, 0, 0, UInt8(body.count), 0] + [UInt8](repeating: 0, count: 8) + body)]
+        }
+        pc.start(); defer { pc.stop() }
+        let manager = try app(for: pc); defer { manager.cancel() }
+        let began = Date()
+        manager.returnToLastPC()
+        try await until("the question") { manager.problem == .notRecognized }
+        XCTAssertLessThan(Date().timeIntervalSince(began), 1)
+        XCTAssertEqual(hellos(pc), [])
+    }
+
+    /// A PC that moved to a sealed connection has it at every address this
+    /// iPad knows; another PC keeps its own.
+    func testAPCMovesOverAtEveryAddress() throws {
+        let pairings = PairingStore(storage: storage)
+        let old = Data(1...16), other = Data(17...32), new = PairingStore.reference(host)
+        try pairings.save(token: old, hostName: "Test PC", address: "10.0.0.5:9876")
+        try pairings.save(token: old, hostName: "Its old name", address: "10.0.0.6:9876")
+        try pairings.save(token: other, hostName: "Test PC", address: "10.0.0.7:9876")
+        try pairings.save(token: other, hostName: "Test PC 2", address: "10.0.0.8:9876")
+        try pairings.save(token: PairingStore.reference(id16(0xB1)), hostName: "Test PC", address: "10.0.0.9:9876")
+        try pairings.moveOver("Test PC", from: nil, to: new)
+        XCTAssertEqual(try pairings.token(address: "10.0.0.5:9876"), new, "by its name")
+        XCTAssertEqual(try pairings.token(address: "10.0.0.7:9876"), new)
+        XCTAssertEqual(try pairings.token(address: "10.0.0.6:9876"), old)
+        XCTAssertEqual(try pairings.token(address: "10.0.0.8:9876"), other)
+        XCTAssertEqual(try pairings.token(address: "10.0.0.9:9876"), PairingStore.reference(id16(0xB1)), "it has shown its own keys")
+        try pairings.moveOver("Test PC", from: old, to: new)
+        XCTAssertEqual(try pairings.token(address: "10.0.0.6:9876"), new, "with the token it gave back")
     }
 
     /// An offer that names the paired PC, from one without its key.
@@ -206,7 +246,7 @@ final class OnlyPrivatelyTests: XCTestCase {
         pc.answer = { data in
             if let answer = Self.cannotShow(data, port: port) { return [answer] }
             let offer = App.encodeControl(sessionId: 0, msgSeq: 1, message: .offer(WireOffer(
-                withToken: false, hostId: Data(host.bytes), nonce: Data(id16(9).bytes), secret: Data(repeating: 6, count: 32), hostVersion: "0.4.0")))
+                withToken: false, clientNonce: Self.hello(data)?.clientNonce ?? 0, hostId: Data(host.bytes), nonce: Data(id16(9).bytes), secret: Data(repeating: 6, count: 32), hostVersion: "0.4.0")))
             if Self.hello(data) != nil { return [offer] }
             let invitation = Invitation(offerFrom: host, nonceR: id16(9), secret: [UInt8](repeating: 6, count: 32), hostVersion: "0.4.0", token: nil)!
             let pairing = try? TestPairing(msg1: [UInt8](data), invitation: invitation, key: theirs, hostName: "Test PC", sessionId: 5)
