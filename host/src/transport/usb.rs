@@ -9,6 +9,7 @@ use std::time::Duration;
 use parking_lot::Mutex;
 
 use eternal_wire::v2::control::CallWish;
+use eternal_wire::v2::{classify, Classified};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{mpsc, watch};
 use tokio::task::{AbortHandle, JoinSet};
@@ -527,6 +528,7 @@ impl TransportLinks {
     }
 
     fn adopt(&mut self, generation: u64, link: Arc<FramedLink>) {
+        link.serve_v3(&self.v3);
         // Drops already counted by an earlier generation are not new.
         let reported_drops = link.stats().frames_dropped.load(Ordering::Relaxed);
         self.usb.insert(
@@ -552,7 +554,18 @@ impl TransportLinks {
         waited: &mut Duration,
     ) -> io::Result<()> {
         let sealed;
-        let bytes = match super::v3::seal(&self.v3, bytes, super::now()) {
+        // A tunnel seals pictures and sound itself, when it writes them.
+        let queued = matches!(peer.link, LinkId::Usb { .. })
+            && matches!(
+                classify(bytes),
+                Classified::Media { .. } | Classified::Audio { .. }
+            );
+        let seal = if queued {
+            Seal::Clear
+        } else {
+            super::v3::seal(&self.v3, bytes, super::now())
+        };
+        let bytes = match seal {
             Seal::Clear => bytes,
             Seal::Sealed(record) => {
                 sealed = record;

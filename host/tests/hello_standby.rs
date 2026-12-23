@@ -737,6 +737,7 @@ mod identify {
             let identify = ControlMessage::Identify(Identify {
                 version: IDENTIFY_VERSION,
                 nonce,
+                dev_id: None,
             });
             self.send(&encode_control(0, 1, &identify));
         }

@@ -281,6 +281,8 @@ impl Rig {
 struct Pad {
     client: Client,
     addr: SocketAddr,
+    /// On this cable instead.
+    cable: Option<PeerId>,
     /// Everything it reported, other than sends.
     seen: Vec<ClientOutput>,
 }
@@ -312,8 +314,13 @@ impl Pad {
                 Box::new(SeededRandom::new(u64::from(port))),
             ),
             addr: SocketAddr::from(([10, 0, 0, 5], port)),
+            cable: None,
             seen: Vec::new(),
         }
+    }
+
+    fn peer(&self) -> PeerId {
+        self.cable.unwrap_or(PeerId::udp(self.addr))
     }
 
     fn clock(rig: &Rig) -> u64 {
@@ -359,8 +366,8 @@ fn settle(rig: &mut Rig, pad: &mut Pad, outputs: Vec<ClientOutput>) {
     };
     absorb(pad, outputs, &mut to_host);
     while let Some(datagram) = to_host.pop_front() {
-        for (to, reply) in rig.receive(pad.addr, &datagram) {
-            assert_eq!(to.link, LinkId::Udp);
+        for (to, reply) in rig.receive_on(pad.peer(), &datagram) {
+            assert_eq!(to.link, pad.peer().link);
             let clock = Pad::clock(rig);
             let outputs = pad.client.handle_datagram(rig.now, &reply, clock);
             absorb(pad, outputs, &mut to_host);
@@ -373,7 +380,7 @@ fn to_pad(rig: &mut Rig, pad: &mut Pad, sends: Vec<(PeerId, Vec<u8>)>) {
     let clock = Pad::clock(rig);
     let mut outputs = Vec::new();
     for (to, datagram) in sends {
-        assert_eq!(to.link, LinkId::Udp);
+        assert_eq!(to.link, pad.peer().link);
         outputs.extend(pad.client.handle_datagram(rig.now, &datagram, clock));
     }
     settle(rig, pad, outputs);
@@ -560,9 +567,14 @@ fn input_reaches_the_session_only_sealed() {
 }
 
 fn v2_hello() -> Vec<u8> {
+    hello(2, [0; 16])
+}
+
+/// A HELLO2 as an iPad of 0.4 and later sends it with `proto_max` 3.
+fn hello(proto_max: u8, auth_token: Id16) -> Vec<u8> {
     let hello = eternal_wire::v2::control::Hello2 {
         proto_min: 2,
-        proto_max: 2,
+        proto_max,
         client_nonce: 5,
         listen_port: 50_000,
         decoder_caps: 0,
@@ -575,7 +587,7 @@ fn v2_hello() -> Vec<u8> {
         device_name: "Old iPad".into(),
         device_id: 77,
         preferred_fps: 0,
-        auth_token: [0; 16],
+        auth_token,
         pairing_code: 0,
     };
     encode_control(0, 1, &ControlMessage::Hello2(hello))
@@ -1660,7 +1672,7 @@ fn a_closed_store_stays_closed() {
     assert_eq!(rig.host.held_invalid(), 0);
 }
 
-use eternal_wire::v3::pairing::{PairResult, PairingClient};
+use eternal_wire::v3::pairing::{Invitation, PairResult, PairingClient};
 
 fn host_addr() -> SocketAddr {
     SocketAddr::from(([10, 0, 0, 1], 47_700))
@@ -1687,8 +1699,19 @@ fn pair(
         .host
         .open_pairing(at, host_addr(), "PC")
         .expect("the window opens");
+    pair_with(rig, &qr, from, slot, old)
+}
+
+/// [`pair`] with a QR that's open.
+fn pair_with(
+    rig: &mut Rig,
+    qr: &QrPayload,
+    from: SocketAddr,
+    slot: u8,
+    old: Option<u8>,
+) -> (PairingClient, ClientKey, Option<PairResult>) {
     let mut ipad = PairingClient::start(
-        &qr,
+        qr,
         &id(slot),
         "0.4.0",
         &asking("Paired iPad"),
@@ -1719,6 +1742,233 @@ fn connect_with(rig: &mut Rig, pad: &mut Pad, key: &ClientKey) {
     let clock = Pad::clock(rig);
     let outputs = pad.client.connect(rig.now, key.clone(), clock);
     settle(rig, pad, outputs);
+}
+
+#[test]
+fn the_pc_shows_one_qr_until_an_ipad_used_it() {
+    let mut rig = Rig::new(&world(&[]));
+    let link = |rig: &mut Rig, addr| {
+        let at = rig.at();
+        let link = rig.host.qr_link(at, addr, "PC", Some([5; 16])).unwrap();
+        QrPayload::parse(&link).unwrap()
+    };
+    let first = link(&mut rig, host_addr());
+    assert_eq!(first.v2_token, Some([5; 16]));
+    rig.now += QR_SHOWN - Duration::from_millis(1);
+    assert_eq!(link(&mut rig, host_addr()), first);
+    rig.now += Duration::from_millis(1);
+    let second = link(&mut rig, host_addr());
+    assert_ne!(second.nonce_r, first.nonce_r, "its time is up");
+    let elsewhere = SocketAddr::from(([10, 0, 0, 2], 47_700));
+    let third = link(&mut rig, elsewhere);
+    assert_eq!(third.addr, elsewhere);
+    assert_ne!(third.nonce_r, second.nonce_r);
+    let from = Pad::new(50_000).addr;
+    let (_, _, answer) = pair_with(&mut rig, &third, from, 7, None);
+    assert!(matches!(answer, Some(PairResult::Done(_))), "{answer:?}");
+    assert_ne!(link(&mut rig, elsewhere).nonce_r, third.nonce_r, "used");
+}
+
+fn offer_in(sends: &[(PeerId, Vec<u8>)]) -> Offer {
+    match sends {
+        [(_, datagram)] => match parse_control(datagram) {
+            Ok((_, ControlMessage::Offer(offer))) => offer,
+            other => panic!("no offer: {other:?}"),
+        },
+        _ => panic!("{} datagrams", sends.len()),
+    }
+}
+
+/// On the cable an iPad needs no code: it pairs with the host's offer, or
+/// connects with the key it has. Pictures and sound go sealed there, too.
+#[tokio::test]
+async fn an_ipad_on_the_cable_pairs_with_the_offer_and_gets_a_sealed_picture() {
+    use super::super::link::{read_datagram, FramedLink, Link, PREAMBLE};
+    use eternal_wire::v2::audio::AudioHeader;
+    use eternal_wire::v2::media::{MediaHeader, MEDIA_HEADER_SIZE};
+    let cable = PeerId::usb(3);
+    let mut rig = Rig::new(&world(&[]));
+    let offer = offer_in(&rig.receive_on(cable, &hello(3, [0; 16])));
+    assert!(!offer.with_token);
+    assert_eq!(offer.host_id, HOST_ID);
+    let again = offer_in(&rig.receive_on(cable, &hello(3, [0; 16])));
+    assert_eq!(again, offer, "its HELLO2 came twice");
+
+    let mut ipad = PairingClient::start_from(
+        &Invitation::from_offer(&offer, &[0; 16]),
+        &id(7),
+        "0.4.0",
+        &asking("Paired iPad"),
+        9877,
+        &mut SeededRandom::new(40),
+    )
+    .unwrap();
+    let msg2 = rig.receive_on(cable, ipad.msg1());
+    let accept = ipad.read_msg2(&msg2[0].1).unwrap();
+    let key = ClientKey {
+        dev_id: accept.dev_id,
+        k_dev: *accept.k_new,
+    };
+    let confirm = ipad.confirm(None).unwrap();
+    let answer = rig.receive_on(cable, &confirm);
+    assert!(matches!(
+        ipad.handle_record(&answer[0].1),
+        Some(PairResult::Done(_))
+    ));
+
+    let next = offer_in(&rig.receive_on(cable, &hello(3, [0; 16])));
+    assert_ne!(next.nonce_r, offer.nonce_r, "used");
+    let mut pad = Pad::new(9877);
+    pad.cable = Some(cable);
+    connect_with(&mut rig, &mut pad, &key);
+    let session_id = pad.live().expect("connected");
+    assert!(rig.session.is_active());
+
+    let (host_end, mut pad_end) = tokio::io::duplex(64 * 1024);
+    let link = FramedLink::connect(host_end, cable, Default::default())
+        .await
+        .unwrap();
+    let runtime = V3Runtime::new(rig.host, None);
+    link.serve_v3(&Arc::new(parking_lot::Mutex::new(Some(runtime))));
+    let mut preamble = [0; PREAMBLE.len()];
+    tokio::io::AsyncReadExt::read_exact(&mut pad_end, &mut preamble)
+        .await
+        .unwrap();
+    let mut picture = vec![0xAB; MEDIA_HEADER_SIZE + 500];
+    MediaHeader {
+        session_id,
+        stream_epoch: 1,
+        frame_seq: 9,
+        frag_index: 0,
+        frag_count: 1,
+        is_keyframe: true,
+        is_retransmit: false,
+        capture_ts_us: 1234,
+        payload_len: 500,
+    }
+    .encode_into(&mut picture);
+    let sound = |seq| {
+        AudioHeader {
+            session_id,
+            stream_epoch: 7,
+            audio_seq: seq,
+            capture_ts_us: 1000,
+            discontinuity: false,
+        }
+        .encode(&[0xF8, 0xFF, 0xFE])
+        .unwrap()
+    };
+    let clock = Pad::clock(&Rig::new(&world(&[])));
+    for sent in [picture, sound(4)] {
+        link.send(cable, &sent).await.unwrap();
+        let record = read_datagram(&mut pad_end).await.unwrap();
+        assert_ne!(record, sent);
+        let opened = pad.client.handle_datagram(rig.now, &record, clock);
+        assert!(opened.iter().any(|output| matches!(output,
+            ClientOutput::Deliver { inner_type, .. } if *inner_type == sent[3])));
+    }
+}
+
+/// An iPad paired before v3 is offered it for its token, as long as the host
+/// takes v2. Everyone else gets the answer they always did.
+#[test]
+fn a_paired_ipad_on_wifi_is_offered_v3() {
+    use crate::pairing::Pairing;
+    const TOKEN: Id16 = [0x22; 16];
+    struct Paired(parking_lot::Mutex<Pairing>);
+    impl ConfigSource for Paired {
+        fn pairing(&self) -> Option<&parking_lot::Mutex<Pairing>> {
+            Some(&self.0)
+        }
+        fn stream_config(&self) -> StreamConfig {
+            TestConfig.stream_config()
+        }
+        fn host_name(&self) -> String {
+            TestConfig.host_name()
+        }
+    }
+    let config = |required| {
+        Paired(parking_lot::Mutex::new(
+            Pairing::new(required, TOKEN).unwrap(),
+        ))
+    };
+    let mut rig = Rig::new(&world(&[]));
+    let from = PeerId::udp(SocketAddr::from(([10, 0, 0, 5], 50_000)));
+    let at = rig.at();
+    let mut ask = |connections, required, proto_max, token| {
+        rig.session.set_connections(connections);
+        let datagram = hello(proto_max, token);
+        rig.host
+            .handle_datagram(&mut rig.session, from, &datagram, &config(required), at)
+            .map(|actions| offer_in(&actions.replies).with_token)
+    };
+    use Connections::{Both, V3};
+    assert_eq!(ask(Both, true, 3, TOKEN), Some(true));
+    assert_eq!(ask(Both, true, 2, TOKEN), None, "an app from before v3");
+    assert_eq!(ask(Both, true, 3, [0x11; 16]), None, "another PC's token");
+    assert_eq!(ask(Both, true, 3, [0; 16]), None);
+    assert_eq!(ask(V3, true, 3, TOKEN), None, "v2 is closed");
+    assert_eq!(ask(Both, false, 3, [0; 16]), Some(false), "pairing is off");
+}
+
+/// An iPad that names a key it holds gets the proof of that key; one the
+/// host doesn't know, that of the pairing token.
+#[test]
+fn an_ipad_asks_whether_this_is_the_host_of_its_key() {
+    use crate::pairing::Pairing;
+    use eternal_wire::v2::control::{encode_control, identity_message, Identify, IDENTIFY_VERSION};
+
+    struct AtHome(parking_lot::Mutex<Pairing>);
+    impl ConfigSource for AtHome {
+        fn pairing(&self) -> Option<&parking_lot::Mutex<Pairing>> {
+            Some(&self.0)
+        }
+        fn stream_config(&self) -> StreamConfig {
+            TestConfig.stream_config()
+        }
+        fn host_name(&self) -> String {
+            TestConfig.host_name()
+        }
+        fn identity_endpoints(&self) -> Option<(u16, Vec<[u8; 4]>)> {
+            Some((9876, vec![[192, 168, 1, 20]]))
+        }
+    }
+
+    let mut rig = Rig::new(&world(&[(1, 1, None, true, 0)]));
+    rig.session.set_connections(Connections::Both);
+    let config = AtHome(parking_lot::Mutex::new(
+        Pairing::new(true, [0x22; 16]).unwrap(),
+    ));
+    let at = rig.at();
+    let ask = |rig: &mut Rig, dev_id| {
+        let nonce = [9; 16];
+        let asked = ControlMessage::Identify(Identify {
+            version: IDENTIFY_VERSION,
+            nonce,
+            dev_id: Some(dev_id),
+        });
+        let from = PeerId::udp(SocketAddr::from(([10, 0, 0, 5], 50_000)));
+        rig.host
+            .handle_datagram(
+                &mut rig.session,
+                from,
+                &encode_control(0, 1, &asked),
+                &config,
+                at,
+            )
+            .map(|actions| match parse_control(&actions.replies[0].1) {
+                Ok((_, ControlMessage::Identity(identity))) => identity,
+                other => panic!("no identity: {other:?}"),
+            })
+    };
+    let identity = ask(&mut rig, id(1)).expect("the host has this key");
+    let signed = identity_message(&identity.nonce, identity.port, &identity.addresses);
+    assert_eq!(identity.addresses, [[192, 168, 1, 20]]);
+    assert_eq!(
+        identity.proof,
+        eternal_wire::v3::pairing::identity_mac(&key(1), &signed)
+    );
+    assert!(ask(&mut rig, id(2)).is_none(), "the token's to answer");
 }
 
 #[test]

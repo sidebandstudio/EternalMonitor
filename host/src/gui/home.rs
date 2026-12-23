@@ -23,10 +23,9 @@ use super::{
     open_windows_page, AnalyzerApp, ClientSnapshot, Copied, ScreenMode, StatsSnapshot, StreamState,
 };
 use crate::arrangement::Failed;
-use crate::control::VddStatus;
+use crate::control::{SharedControl, VddStatus};
 use crate::fix::Problem;
 use crate::i18n::{tr, trf};
-use crate::pairing::Pairing;
 use crate::settings::KnownIpad;
 use crate::transport::session::ClientInfo;
 use crate::vdd_settings::Orientation;
@@ -187,12 +186,22 @@ impl Home {
 }
 
 /// What the QR code says: this PC's address and, while pairing is on, a key
-/// that runs out.
-fn link(address: &str, pairing: &mut Pairing) -> Result<String, getrandom::Error> {
+/// that runs out. With v3 on, what a v3 iPad pairs with too.
+fn link(address: &str, shared: &SharedControl) -> Result<String, getrandom::Error> {
+    let key = {
+        let mut pairing = shared.pairing.lock();
+        let required = pairing.required;
+        required
+            .then(|| pairing.qr_key(Instant::now()))
+            .transpose()?
+    };
+    if let Some(link) = crate::transport::v3::qr_link(shared, address, key) {
+        return Ok(link.to_string());
+    }
     let mut link = format!("eternaldisplay://{address}");
-    if pairing.required {
+    if let Some(key) = key {
         link.push_str("?t=");
-        link.push_str(&crate::pairing::token_hex(&pairing.qr_key(Instant::now())?));
+        link.push_str(&crate::pairing::token_hex(&key));
     }
     Ok(link)
 }
@@ -471,7 +480,7 @@ impl AnalyzerApp {
         } else {
             snap.listen_addr.clone()
         };
-        let url = match link(&address, &mut self.control.shared.pairing.lock()) {
+        let url = match link(&address, &self.control.shared) {
             Ok(url) => url,
             Err(error) => {
                 warn!(%error, "No key for the QR code");
@@ -1375,14 +1384,15 @@ mod tests {
     #[test]
     fn the_qr_code_never_carries_the_lasting_key() {
         let lasting = [0x22; 16];
-        let mut pairing = Pairing::new(true, lasting).unwrap();
-        let shown = link("192.0.2.10:9876", &mut pairing).unwrap();
+        let shared = SharedControl::new(0, 1_000_000);
+        shared.pairing.lock().configure(true, lasting);
+        let shown = link("192.0.2.10:9876", &shared).unwrap();
         let key = shown.strip_prefix("eternaldisplay://192.0.2.10:9876?t=");
         assert_eq!(key.map(str::len), Some(32), "{shown}");
         assert!(!shown.contains(&crate::pairing::token_hex(&lasting)));
-        pairing.required = false;
+        shared.pairing.lock().required = false;
         assert_eq!(
-            link("192.0.2.10:9876", &mut pairing).unwrap(),
+            link("192.0.2.10:9876", &shared).unwrap(),
             "eternaldisplay://192.0.2.10:9876"
         );
     }

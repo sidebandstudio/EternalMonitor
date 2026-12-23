@@ -233,6 +233,18 @@ impl Pairing {
         Ok(())
     }
 
+    /// Whether the host offers v3 to the iPad behind `hello` ([`Offer`]), and
+    /// the token the offer is for. An iPad with a code or a QR code to give
+    /// pairs with that first.
+    ///
+    /// [`Offer`]: eternal_wire::v2::control::Offer
+    pub fn offers(&self, peer: PeerId, hello: &Hello2) -> Option<Option<[u8; 16]>> {
+        if peer.link.is_usb() || !self.required {
+            return Some(None);
+        }
+        bool::from(hello.auth_token.ct_eq(&self.token)).then_some(Some(self.token))
+    }
+
     pub fn authorize(
         &mut self,
         peer: PeerId,

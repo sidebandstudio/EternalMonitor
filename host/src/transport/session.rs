@@ -1499,7 +1499,7 @@ impl Session {
                 return self.handle_hello(source, hello, hello_len, config, now);
             }
             ControlMessage::Identify(request) => {
-                return self.answer_identify(source, request, config, now);
+                return self.answer_identify(source, request, None, config, now);
             }
             message @ (ControlMessage::Bye(_)
             | ControlMessage::KeyframeRequest(_)
@@ -1944,11 +1944,13 @@ impl Session {
     /// it asked, before it reconnects there. It starts no session and works
     /// while another device streams, and through the standby responder while
     /// nothing streams. Only Wi-Fi asks, within
-    /// [`IdentifyLimiter`]'s bounds.
-    fn answer_identify(
+    /// [`IdentifyLimiter`]'s bounds. It proves the pairing token, or `key`,
+    /// the v3 key the iPad asked about.
+    pub(super) fn answer_identify(
         &mut self,
         source: PeerId,
         request: eternal_wire::v2::control::Identify,
+        key: Option<&eternal_wire::v3::Key32>,
         config: &impl ConfigSource,
         now: Instant,
     ) -> Actions {
@@ -1976,9 +1978,15 @@ impl Session {
             version: eternal_wire::v2::control::IDENTIFY_VERSION,
             nonce: request.nonce,
             port,
-            proof: pairing
-                .lock()
-                .identity_proof(&request.nonce, port, &addresses),
+            proof: match key {
+                Some(key) => eternal_wire::v3::pairing::identity_mac(
+                    key,
+                    &eternal_wire::v2::control::identity_message(&request.nonce, port, &addresses),
+                ),
+                None => pairing
+                    .lock()
+                    .identity_proof(&request.nonce, port, &addresses),
+            },
             addresses,
         });
         actions.replies.push((
@@ -4510,7 +4518,11 @@ mod tests {
     }
 
     fn identify(version: u8, nonce: [u8; 16]) -> ControlMessage {
-        ControlMessage::Identify(eternal_wire::v2::control::Identify { version, nonce })
+        ControlMessage::Identify(eternal_wire::v2::control::Identify {
+            version,
+            nonce,
+            dev_id: None,
+        })
     }
 
     /// A paired host on port 9876 with the home network addresses given.

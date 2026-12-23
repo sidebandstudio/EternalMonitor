@@ -34,8 +34,12 @@
 //!   the session table's sealed BYE.
 //! - **Everything else for a v3 session** (video, sound, the pointer, news of
 //!   the stream) is made as a v2 datagram that names it, and sealed as it
-//!   leaves ([`seal`], in `TransportLinks`). What waits to be sent again waits
-//!   unsealed, so each copy goes under a counter of its own.
+//!   leaves ([`seal`], in `TransportLinks`). What waits to be sent again, or
+//!   for its turn on a cable, waits unsealed, so each copy goes under a
+//!   counter of its own.
+//! - **Without a scan.** A HELLO2 from an iPad that knows v3 and is on the
+//!   cable, or was paired before v3, gets an [`Offer`]: the iPad pairs with
+//!   it, as with a QR, or connects with the key it already has.
 //! - **Record operations.** Remove and Expire end the records' sessions
 //!   and stop accepting their handshakes at once (step 1 of the
 //!   invalidation procedure), then the store retires them. A Finalize that
@@ -48,9 +52,9 @@ use std::time::{Duration, Instant};
 
 use eternal_credstore::{CredentialSnapshot, Finalize, StoreError};
 use eternal_wire::v2::control::{
-    ByeReason, ControlHeader, ControlMessage, HelloStatus, Pong, CONTROL_HEADER_SIZE,
-    FEATURE_SCREEN_CONTROLS, FEATURE_WANTS_INPUT, HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE,
-    HOSTCAP_NACK, HOSTCAP_TABLET,
+    parse_control, ByeReason, ControlHeader, ControlMessage, HelloStatus, Offer, Pong,
+    CONTROL_HEADER_SIZE, FEATURE_SCREEN_CONTROLS, FEATURE_WANTS_INPUT, HOSTCAP_KEYFRAME_PER_LOSS,
+    HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK, HOSTCAP_TABLET,
 };
 use eternal_wire::v2::{CommonPrefix, PacketType};
 use eternal_wire::v3::cookie::CookieMode;
@@ -62,10 +66,10 @@ use eternal_wire::v3::pairing::{
 };
 use eternal_wire::v3::record::RECORD_OVERHEAD;
 use eternal_wire::v3::wire::{
-    media_body, Accept, Declined, HelloPayload, SlotStatus, RIGHT_CONTROLS, RIGHT_SCREEN,
-    ROLE_COMPANION, ROLE_SCREEN, SEALED_MEDIA_EXTRA,
+    media_body, Accept, Declined, HelloPayload, PairMethod, SlotStatus, RIGHT_CONTROLS,
+    RIGHT_SCREEN, ROLE_COMPANION, ROLE_SCREEN, SEALED_MEDIA_EXTRA,
 };
-use eternal_wire::v3::{Id16, Key32, Random, Zeroizing, EXT_PAIR_QR, SESSION_ID_FLAG};
+use eternal_wire::v3::{Id16, Key32, Random, Zeroizing, PROTOCOL_VERSION, SESSION_ID_FLAG};
 use tracing::{info, warn};
 
 use super::link::{LinkId, PeerId};
@@ -73,6 +77,12 @@ use super::session::{
     declined, Actions, ConfigSource, Connections, EndReason, Goodbye, Session, HEARTBEAT_INTERVAL,
     HOLD_LIMIT, LIVENESS_TIMEOUT, REPORT_INTERVAL_MS,
 };
+
+/// How long the PC shows one QR code: a scan at the end still has time to
+/// pair.
+const QR_SHOWN: Duration = Duration::from_secs(8 * 60);
+/// How long the PC gives the same offer.
+const OFFER_SHOWN: Duration = Duration::from_secs(30);
 
 impl PeerAddr for PeerId {
     type Bucket = (LinkId, Option<IpAddr>);
@@ -391,6 +401,12 @@ pub struct V3Host {
     outbox: VecDeque<StoreJob>,
     /// QR pairing: the window and the pairing in flight.
     pairing: PairingHost<PeerId>,
+    /// The QR the PC shows, and until when.
+    qr: Option<(QrPayload, Instant)>,
+    /// Pairing with an [`Offer`], in the same way.
+    offers: PairingHost<PeerId>,
+    /// The open offer, the v2 token it is for, and until when it's given.
+    offered: Option<(Offer, Option<Id16>, Instant)>,
     /// A job came back with the store closed: it stays closed until the
     /// host restarts.
     store_closed: bool,
@@ -447,6 +463,19 @@ impl V3Host {
     ) -> Self {
         let mut config = host_config(host_id);
         config.cookies = cookies;
+        let pairing = |method| {
+            PairingHost::new(
+                PairingConfig {
+                    method,
+                    cookies,
+                    ..PairingConfig::default()
+                },
+                host_id,
+                env!("CARGO_PKG_VERSION"),
+                "",
+                Box::new(eternal_wire::v3::SystemRandom::default()),
+            )
+        };
         Self {
             sessions: HostSessions::new(config, rng, Duration::ZERO, wall_us),
             creds: Credentials {
@@ -459,16 +488,10 @@ impl V3Host {
             streaming: None,
             companion: None,
             outbox: VecDeque::new(),
-            pairing: PairingHost::new(
-                PairingConfig {
-                    cookies,
-                    ..PairingConfig::default()
-                },
-                host_id,
-                env!("CARGO_PKG_VERSION"),
-                "",
-                Box::new(eternal_wire::v3::SystemRandom::default()),
-            ),
+            pairing: pairing(PairMethod::Qr),
+            qr: None,
+            offers: pairing(PairMethod::Offer),
+            offered: None,
             store_closed: false,
             queued: Vec::new(),
             origin: now,
@@ -549,32 +572,51 @@ impl V3Host {
         let mut actions = Actions::default();
         let kind = classify(datagram);
         if kind == V3Kind::Other {
+            if let Ok((_, ControlMessage::Identify(asked))) = parse_control(datagram) {
+                // Which PC this is, for an iPad that holds one of its keys.
+                if let Some(key) = asked.dev_id.and_then(|dev_id| self.creds.key(&dev_id)) {
+                    return Some(session.answer_identify(source, asked, Some(&key), config, now));
+                }
+            }
             let control = split_control(datagram);
             let hello = control.is_some_and(|(kind, ..)| kind == PacketType::Hello2 as u8);
             let names_v3 = control.is_some_and(|(_, id, _)| id & SESSION_ID_FLAG != 0);
+            if let Some(offer) = hello
+                .then(|| self.offer_for(session, source, datagram, config, now))
+                .flatten()
+            {
+                actions.replies.push((source, offer));
+                return Some(actions);
+            }
             let v2 = hello || session.connections() == Connections::Both && !names_v3;
             return (!v2).then_some(actions);
-        }
-        if source.link != LinkId::Udp {
-            // v3 over the USB tunnel comes with sealed media (phase 5).
-            return Some(actions);
         }
         let at = self.at(now);
         // Pairing only while the store can take its write; otherwise its
         // datagrams fall through and are dropped.
-        let pairing = self.pairings == Pairings::Ready
-            && match kind {
-                V3Kind::Handshake1 => {
-                    eternal_wire::v3::wire::extension_tag(datagram) == Some(EXT_PAIR_QR)
-                }
-                V3Kind::Sealed => eternal_wire::v3::record::RecordHeader::parse(datagram)
-                    .is_ok_and(|h| Some(h.session_id) == self.pairing.session_id()),
-                _ => false,
+        let method = match kind {
+            _ if self.pairings != Pairings::Ready => None,
+            V3Kind::Handshake1 => {
+                eternal_wire::v3::wire::extension_tag(datagram).and_then(PairMethod::of_tag)
+            }
+            V3Kind::Sealed => eternal_wire::v3::record::RecordHeader::parse(datagram)
+                .ok()
+                .and_then(|header| {
+                    let id = Some(header.session_id);
+                    if id == self.pairing.session_id() {
+                        Some(PairMethod::Qr)
+                    } else {
+                        (id == self.offers.session_id()).then_some(PairMethod::Offer)
+                    }
+                }),
+            _ => None,
+        };
+        if let Some(method) = method {
+            let pairing = match method {
+                PairMethod::Qr => &mut self.pairing,
+                PairMethod::Offer => &mut self.offers,
             };
-        if pairing {
-            let out = self
-                .pairing
-                .handle_datagram(at, &source, datagram, &self.creds);
+            let out = pairing.handle_datagram(at, &source, datagram, &self.creds);
             self.apply_pairing(out, now, &mut actions);
             return Some(actions);
         }
@@ -634,6 +676,71 @@ impl V3Host {
         }
         self.pairing.set_host_name(host_name);
         Ok(self.pairing.open(self.at(now), addr))
+    }
+
+    /// What the PC's QR code says for `addr`: the open one, or a fresh one
+    /// once an iPad paired with it, it has little time left, or it's for
+    /// another address. `v2_token` is for an iPad that doesn't know v3.
+    pub fn qr_link(
+        &mut self,
+        now: Instant,
+        addr: std::net::SocketAddr,
+        host_name: &str,
+        v2_token: Option<Id16>,
+    ) -> Result<Zeroizing<String>, PairingClosed> {
+        let shown = self.qr.take().filter(|(qr, until)| {
+            qr.addr == addr
+                && self.pairing.is_open()
+                && (now < *until || self.pairing.in_flight(self.at(now)))
+        });
+        let (mut qr, until) = match shown {
+            Some(shown) => shown,
+            None => (self.open_pairing(now, addr, host_name)?, now + QR_SHOWN),
+        };
+        qr.v2_token = v2_token;
+        let link = qr.encode();
+        self.qr = Some((qr, until));
+        Ok(link)
+    }
+
+    /// The answer to a HELLO2 from an iPad that knows v3 and may have it: one
+    /// on the cable, or, while the host takes v2, one it is paired with.
+    fn offer_for(
+        &mut self,
+        session: &Session,
+        source: PeerId,
+        datagram: &[u8],
+        config: &impl ConfigSource,
+        now: Instant,
+    ) -> Option<Vec<u8>> {
+        let Ok((_, ControlMessage::Hello2(hello))) = parse_control(datagram) else {
+            return None;
+        };
+        let over_cable = matches!(source.link, LinkId::Usb { .. });
+        let open = self.pairings == Pairings::Ready
+            && session.open_to_v3(now).is_ok()
+            && (over_cable || session.connections() == Connections::Both);
+        if hello.proto_max < PROTOCOL_VERSION || !open {
+            return None;
+        }
+        let token = match config.pairing() {
+            Some(pairing) => pairing.lock().offers(source, &hello)?,
+            None => None,
+        };
+        let shown = self
+            .offered
+            .take()
+            .filter(|(_, held, until)| *held == token && now < *until && self.offers.is_open());
+        let (offer, _, _) = self.offered.insert(match shown {
+            Some(shown) => shown,
+            None => {
+                self.offers.set_host_name(&config.host_name());
+                let offer = self.offers.offer(self.at(now), token.as_ref());
+                (offer, token, now + OFFER_SHOWN)
+            }
+        });
+        let offer = ControlMessage::Offer(offer.clone());
+        Some(eternal_wire::v2::control::encode_control(0, 1, &offer))
     }
 
     /// Closes the pairing window: its QR stops working.
@@ -880,13 +987,7 @@ impl V3Host {
     /// The device beside the screen sent an application message. Its pings
     /// are answered: they keep its session, and tell it that the host is
     /// there. Nothing else is of use to the host yet.
-    fn hear_companion(
-        &mut self,
-        from: Live,
-        inner_type: u8,
-        body: &[u8],
-        actions: &mut Actions,
-    ) {
+    fn hear_companion(&mut self, from: Live, inner_type: u8, body: &[u8], actions: &mut Actions) {
         let ping = rebuild_control(inner_type, from.session_id, 0, body)
             .and_then(|datagram| eternal_wire::v2::control::parse_control(&datagram).ok());
         let Some((_, ControlMessage::Ping(ping))) = ping else {
@@ -1063,8 +1164,10 @@ impl V3Host {
             self.queued.clear();
             // No QR stays open, and a pairing in flight ends unanswered: it's
             // unknown whether its write landed.
-            self.pairing.close();
-            self.pairing.abandon();
+            for pairing in [&mut self.pairing, &mut self.offers] {
+                pairing.close();
+                pairing.abandon();
+            }
             for live in [self.streaming, self.companion].into_iter().flatten() {
                 out.extend(self.end_sessions(session, &live.dev_id, now, &mut actions));
             }
@@ -1127,7 +1230,9 @@ impl V3Host {
                         StoreResult::Failed
                     }
                 };
-                let out = self.pairing.stored(at, &dev_id, result, &self.creds);
+                let mut out = self.pairing.stored(at, &dev_id, result, &self.creds);
+                // Only one of them has a pairing of that id.
+                out.extend(self.offers.stored(at, &dev_id, result, &self.creds));
                 self.apply_pairing(out, now, &mut actions);
             }
         }
@@ -1147,6 +1252,7 @@ impl V3Host {
         let at = self.at(now);
         let mut out = self.sessions.poll(at);
         self.pairing.poll(at);
+        self.offers.poll(at);
         if now >= self.next_expire_check && !self.expiring {
             self.next_expire_check = now + EXPIRE_CHECK;
             let now_s = (self.wall_origin_us
@@ -1606,6 +1712,22 @@ pub fn open_pairing(
     let mut v3 = shared.v3.lock();
     let runtime = v3.as_mut()?;
     Some(runtime.host.open_pairing(Instant::now(), addr, host_name))
+}
+
+/// What the PC's QR code says for `address` in v3 mode ([`V3Host::qr_link`]).
+/// `None` with v3 off, and while it can't take another iPad.
+pub fn qr_link(
+    shared: &crate::control::SharedControl,
+    address: &str,
+    v2_token: Option<Id16>,
+) -> Option<Zeroizing<String>> {
+    let mut v3 = shared.v3.lock();
+    let host = &mut v3.as_mut()?.host;
+    let takes_v2 = shared.session.lock().connections() == Connections::Both;
+    let v2_token = v2_token.filter(|_| takes_v2);
+    let name = crate::discovery::hostname().unwrap_or_else(|| "EternalMonitor".to_string());
+    host.qr_link(Instant::now(), address.parse().ok()?, &name, v2_token)
+        .ok()
 }
 
 /// How a datagram leaves ([`seal`]).
