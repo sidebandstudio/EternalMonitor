@@ -4,6 +4,8 @@ use std::time::Instant;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 
+use crate::transport::apple_usb::AppleUsbState;
+
 /// Global pipeline statistics shared between pipeline threads and the GUI.
 pub static PIPELINE_STATS: Lazy<Mutex<PipelineStats>> =
     Lazy::new(|| Mutex::new(PipelineStats::new()));
@@ -81,6 +83,8 @@ pub struct PipelineStats {
     pub usb_devices: usize,
     pub usb_cabled_devices: usize,
     pub usb_ipads: usize,
+    /// Of `usb_ipads`, those Windows sees and the PC doesn't reach.
+    pub usb_ipads_missed: usize,
     /// How often the cables were looked at, in this app run.
     pub usb_looks: u64,
     pub usb_link_state: String,
@@ -118,6 +122,30 @@ impl Default for PipelineStats {
 }
 
 impl PipelineStats {
+    /// What is on the cables: as Windows has it when Apple's service is away,
+    /// our `own`, those the service `listed`, and those it `missed`.
+    pub fn count_cables(
+        &mut self,
+        windows: AppleUsbState,
+        own: usize,
+        listed: usize,
+        missed: usize,
+    ) {
+        self.usb_cabled_devices = windows.cabled_devices.saturating_sub(own) + missed;
+        self.usb_ipads = windows.ipads.max(own) + listed + missed;
+        // An iPhone beside them is none of these.
+        self.usb_ipads_missed = windows.ipads.saturating_sub(own) + missed;
+    }
+
+    /// The iPads on a cable that the PC reaches.
+    pub fn reached_ipads(&self) -> usize {
+        if self.usb_service_reachable {
+            self.usb_ipads.saturating_sub(self.usb_ipads_missed)
+        } else {
+            0
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             listen_addr: String::new(),
@@ -159,6 +187,7 @@ impl PipelineStats {
             usb_link_state: "Checking Apple device service".into(),
             usb_cabled_devices: 0,
             usb_ipads: 0,
+            usb_ipads_missed: 0,
             usb_looks: 0,
             cable: Default::default(),
             usb_frames_dropped: 0,
@@ -366,7 +395,31 @@ impl PipelineStats {
 
 #[cfg(test)]
 mod tests {
-    use super::PipelineStats;
+    use super::{AppleUsbState, PipelineStats};
+
+    /// Windows sees an iPad and an iPhone. The iPad is ours, so it is
+    /// reached, and nobody waits for the iPhone.
+    #[test]
+    fn an_iphone_beside_the_ipad_takes_nothing_away() {
+        let windows = |cabled_devices, ipads| AppleUsbState {
+            cabled_devices,
+            ipads,
+        };
+        let count = |windows, own, listed, missed| {
+            let mut stats = PipelineStats {
+                usb_service_reachable: own > 0 || listed > 0,
+                ..PipelineStats::default()
+            };
+            stats.count_cables(windows, own, listed, missed);
+            (stats.usb_ipads, stats.reached_ipads())
+        };
+        assert_eq!(count(windows(2, 1), 1, 0, 0), (1, 1));
+        assert_eq!(count(windows(3, 2), 1, 0, 0), (2, 1));
+        assert_eq!(count(windows(2, 1), 0, 0, 0), (1, 0));
+        // Through Apple's service, which doesn't see one of them.
+        assert_eq!(count(windows(0, 0), 0, 1, 1), (2, 1));
+        assert_eq!(count(windows(0, 0), 1, 1, 0), (2, 2));
+    }
 
     #[test]
     fn a_new_viewer_starts_counting_pictures_given_again_from_zero() {

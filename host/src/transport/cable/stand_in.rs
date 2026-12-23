@@ -26,6 +26,7 @@ pub struct StandIn {
     from_device: Mutex<mpsc::Receiver<Vec<u8>>>,
     /// A write is on its way.
     going: AtomicBool,
+    deaf: AtomicBool,
 }
 
 #[derive(Clone, Copy)]
@@ -62,7 +63,13 @@ impl StandIn {
             to_device: Mutex::new(Some(to_device)),
             from_device: Mutex::new(from_device),
             going: AtomicBool::new(false),
+            deaf: AtomicBool::new(false),
         }
+    }
+
+    /// From now on it hears nothing more, and says nothing.
+    pub fn go_deaf(&self) {
+        self.deaf.store(true, Ordering::SeqCst);
     }
 }
 
@@ -81,6 +88,9 @@ impl Pipe for StandIn {
         if self.going.swap(true, Ordering::SeqCst) {
             // The real one says nothing and soon hears nothing more.
             return Err(io::Error::other("two writes on their way at once"));
+        }
+        if self.deaf.load(Ordering::SeqCst) {
+            return Ok(());
         }
         let to = self.to_device.lock();
         let sent = to.as_ref().and_then(|to| to.send(bytes).ok());

@@ -97,6 +97,7 @@ use crate::relaunch::Reason;
 use crate::settings::SettingsFile;
 use crate::stats::PIPELINE_STATS;
 use crate::supervisor::StreamStatus;
+use crate::transport::cable::{self, Wish};
 use crate::transport::link::{LinkId, PeerId};
 use crate::transport::session::ClientInfo;
 use crate::troubleshooting::{Overrides, WindowDrawing};
@@ -1350,8 +1351,19 @@ impl AnalyzerApp {
             Ok(()) => {
                 self.last_ipad = None;
                 self.persist_settings();
+                cable::forget();
             }
             Err(error) => self.pairing_failed("Could not reset pairing", &error),
+        }
+    }
+
+    /// Whether somebody has the page open where an iPad is connected. A window
+    /// that Windows opened at the sign-in is nobody's yet.
+    fn cable_wish(&self, seen: bool, client: &ClientSnapshot) -> Wish {
+        match &client.info {
+            None if seen && self.page == Page::Home && self.sign_in.is_none() => Wish::Person,
+            Some(info) if !info.only_deck() && !client.on_usb() => Wish::Wifi,
+            _ => Wish::Nobody,
         }
     }
 
@@ -1761,6 +1773,7 @@ impl eframe::App for AnalyzerApp {
         let buttons = matches!(self.page, Page::Buttons | Page::Obs);
         self.control.shared.deck.shown_in_window(seen && buttons);
         self.control.shared.deck.obs.set_up(self.page == Page::Obs);
+        cable::wish(self.cable_wish(seen, &client));
         self.agent_asks(&client);
         if ctx.input(|i| update_tick_in_logic(i.viewport())) {
             self.tick_updates(ctx, &client);

@@ -24,6 +24,13 @@ pub const FILTER: &str = "AppleLowerFilter";
 /// window.
 pub const SERVICE: GUID = GUID::from_u128(0x054aa48d_7681_4c3c_9554_ae093d8798db);
 
+/// Where Windows keeps whether Apple Devices starts with it, for this user.
+pub const STARTS_WITH_WINDOWS: &str = concat!(
+    r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion",
+    r"\AppModel\SystemAppData\AppleInc.AppleDevices_nzyj5cx40ttqa",
+    r"\AppleInc.AppleDevices.AppleMobileDeviceLauncher",
+);
+
 /// The first request on an open interface, with this many zeros in and out.
 pub const SET_UP: (u32, usize) = (0x2200a8, 0x24);
 

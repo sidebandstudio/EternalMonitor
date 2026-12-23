@@ -71,9 +71,27 @@ fn create<T: Interface>(class: &GUID) -> windows_latest::core::Result<T> {
     made.cast()
 }
 
+/// The user has agreed to the terms our window shows. To others they have to
+/// say yes in the Store.
+fn agree(
+    terms: impl Iterator<Item = windows_latest::core::Result<(String, String)>>,
+) -> Result<(), Failed> {
+    let terms: Vec<(String, String)> = terms.collect::<Result<_, _>>()?;
+    if super::all_shown(&terms) {
+        return Ok(());
+    }
+    Err(Failed::at("terms", HRESULT(0), Some(NotInstalled::Terms)))
+}
+
 fn run(install: &Install) -> Result<(), Failed> {
     let manager: PackageManager = create(&PACKAGE_MANAGER)?;
     let store = manager.GetPredefinedPackageCatalog(PredefinedPackageCatalog::MicrosoftStore)?;
+    let terms = store.SourceAgreements()?;
+    let terms = (0..terms.Size()?).map(|at| {
+        let term = terms.GetAt(at)?;
+        Ok((term.Text()?.to_string(), term.Url()?.to_string()))
+    });
+    agree(terms)?;
     store.SetAcceptSourceAgreements(true)?;
     let options: CreateCompositePackageCatalogOptions = create(&COMPOSITE_OPTIONS)?;
     options.Catalogs()?.Append(&store)?;
@@ -102,6 +120,13 @@ fn run(install: &Install) -> Result<(), Failed> {
     // By number: a list from another process can't be walked through.
     let package = found.GetAt(0)?.CatalogPackage()?;
 
+    let version = package.DefaultInstallVersion()?;
+    let terms = version.GetCatalogPackageMetadata()?.Agreements()?;
+    let terms = (0..terms.Size()?).map(|at| {
+        let term = terms.GetAt(at)?;
+        Ok((term.Text()?.to_string(), term.Url()?.to_string()))
+    });
+    agree(terms)?;
     let options: InstallOptions = create(&INSTALL_OPTIONS)?;
     options.SetAcceptPackageAgreements(true)?;
     options.SetPackageInstallMode(PackageInstallMode::Silent)?;

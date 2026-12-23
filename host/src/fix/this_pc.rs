@@ -202,11 +202,7 @@ impl Pc for ThisPc {
             ipad,
             mode,
             cabled: stats.usb_ipads,
-            reachable: if stats.usb_service_reachable {
-                stats.usb_ipads.saturating_sub(stats.usb_cabled_devices)
-            } else {
-                0
-            },
+            reachable: stats.reached_ipads(),
             cable: stats.cable.say,
             cable_looks: stats.usb_looks,
             second,

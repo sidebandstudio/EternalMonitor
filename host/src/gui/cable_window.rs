@@ -11,24 +11,15 @@ use super::{AnalyzerApp, StatsSnapshot};
 use crate::i18n::{tr, trf};
 use crate::transport::apple_usb::APPLE_DEVICES_STORE_URL;
 use crate::transport::cable::way::{NotInstalled, Order, Say};
-use crate::transport::cable::{order, Progress, View};
+use crate::transport::cable::{order, Progress, View, STORE_TERMS};
 
-/// What installing something from the Microsoft Store agrees to. The Store
-/// has the same three for every free app.
+/// The names of [`STORE_TERMS`], with their addresses.
 fn terms() -> [(&'static str, &'static str); 3] {
+    let [transaction, license, seizure] = STORE_TERMS;
     [
-        (
-            tr("Terms of Transaction"),
-            "https://aka.ms/microsoft-store-terms-of-transaction",
-        ),
-        (
-            tr("Store License Terms"),
-            "https://aka.ms/microsoft-store-license",
-        ),
-        (
-            tr("Seizure Warning"),
-            "https://aka.ms/microsoft-store-seizure-warning",
-        ),
+        (tr("Terms of Transaction"), transaction),
+        (tr("Store License Terms"), license),
+        (tr("Seizure Warning"), seizure),
     ]
 }
 
@@ -110,12 +101,15 @@ fn words(view: &View) -> Words {
                 }
                 NotInstalled::OldWindows => tr("It needs a newer Windows."),
                 NotInstalled::NoSpace => tr("There isn't enough free space on this PC."),
-                NotInstalled::NoStore | NotInstalled::Other => {
+                NotInstalled::NoStore | NotInstalled::Terms | NotInstalled::Other => {
                     tr("You can get it from the Microsoft Store yourself.")
                 }
             }
             .into();
-            words.store = matches!(why, NotInstalled::NoStore | NotInstalled::Other);
+            words.store = matches!(
+                why,
+                NotInstalled::NoStore | NotInstalled::Terms | NotInstalled::Other
+            );
             if matches!(why, NotInstalled::Offline | NotInstalled::NoSpace) {
                 words.primary = Some((tr("Try again"), Order::Install));
             }

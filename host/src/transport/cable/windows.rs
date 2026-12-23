@@ -4,11 +4,10 @@
 use std::ffi::c_void;
 use std::io;
 use std::sync::{mpsc, Arc};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
-use parking_lot::Mutex;
 use tracing::{info, warn};
-use windows::core::{w, HSTRING, PCWSTR};
+use windows::core::{w, HSTRING, PCWSTR, PWSTR};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     CM_Get_DevNode_PropertyW, CM_Get_Device_IDW, CM_Get_Device_Interface_ListW,
     CM_Get_Device_Interface_List_SizeW, CM_Get_Device_Interface_PropertyW, CM_Get_Parent,
@@ -26,14 +25,25 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED,
 };
-use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_MULTI_SZ};
+use windows::Win32::System::Registry::{
+    RegGetValueW, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_MULTI_SZ,
+};
+use windows::Win32::System::RemoteDesktop::{
+    WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfo, WTSINFOW,
+    WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION,
+};
 use windows::Win32::System::Threading::CreateEventW;
 use windows::Win32::System::IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED};
 
+use super::interface::{Codes, Driver, Interface};
 use super::mux::Pipe;
 use super::way::Plugged;
 use super::{store, undocumented, Install, OpenPipe, Pc};
 use crate::transport::apple_usb::{self, apple_mobile_product, IPAD_PRODUCT};
+
+/// Apple's service is up this long after somebody has signed in, if Windows
+/// starts it.
+const SERVICE_STARTS: Duration = Duration::from_secs(30);
 
 fn error(error: windows::core::Error) -> io::Error {
     // The Win32 code, so the log says "Access is denied. (os error 5)".
@@ -154,6 +164,51 @@ fn has_driver(id: &str) -> bool {
     read.is_ok() && split(&value).iter().any(is_it)
 }
 
+/// Since the user signed in to Windows.
+fn signed_in_for() -> Option<Duration> {
+    let (mut info, mut size) = (PWSTR::null(), 0);
+    unsafe {
+        WTSQuerySessionInformationW(
+            WTS_CURRENT_SERVER_HANDLE,
+            WTS_CURRENT_SESSION,
+            WTSSessionInfo,
+            &mut info,
+            &mut size,
+        )
+        .ok()?;
+        let whole = size as usize >= std::mem::size_of::<WTSINFOW>();
+        let times = whole.then(|| {
+            let info = info.0.cast::<WTSINFOW>().read_unaligned();
+            (info.LogonTime, info.CurrentTime)
+        });
+        WTSFreeMemory(info.0.cast());
+        let (signed_in, now) = times.filter(|(signed_in, _)| *signed_in > 0)?;
+        // In units of 100 ns.
+        let ticks = u64::try_from(now.checked_sub(signed_in)?).ok()?;
+        Some(Duration::from_nanos(ticks.checked_mul(100)?))
+    }
+}
+
+/// Whether Windows starts Apple's service at every sign-in: Apple Devices has
+/// been opened once, and its user left that on.
+fn apple_starts_with_windows() -> bool {
+    let key = HSTRING::from(undocumented::STARTS_WITH_WINDOWS);
+    let (mut state, mut size) = (0u32, 4);
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            &key,
+            w!("State"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some(std::ptr::from_mut(&mut state).cast()),
+            Some(&mut size),
+        )
+    };
+    // On, by the user or by whoever looks after this PC.
+    read.is_ok() && [2, 4].contains(&state)
+}
+
 /// The event Apple's driver looks for. Windows removes it with its last
 /// holder.
 struct ReadyEvent(HANDLE);
@@ -178,6 +233,8 @@ pub struct ThisPc {
     event: Option<ReadyEvent>,
     /// Keeps asking for Apple's service until it is dropped.
     service: Option<mpsc::Sender<()>>,
+    /// Until when Apple's service may come up by itself, once looked up.
+    comes_until: Option<Option<Instant>>,
 }
 
 impl Pc for ThisPc {
@@ -200,6 +257,7 @@ impl Pc for ThisPc {
                     driver: has_driver(id),
                     port: port.map(|at| ports.swap_remove(at).1),
                     arrived: arrived(id),
+                    ..Plugged::default()
                 }
             })
             .collect()
@@ -215,7 +273,7 @@ impl Pc for ThisPc {
     }
 
     fn open(&self) -> OpenPipe {
-        Arc::new(|path| Ok(Arc::new(Interface::open(path)?) as Arc<dyn Pipe>))
+        Arc::new(|path| Ok(Arc::new(open(path)?) as Arc<dyn Pipe>))
     }
 
     fn start_service(&mut self) {
@@ -250,6 +308,14 @@ impl Pc for ThisPc {
 
     fn apple_devices(&mut self) -> bool {
         apple_usb::apple_devices_installed()
+    }
+
+    fn service_comes(&mut self) -> bool {
+        let until = *self.comes_until.get_or_insert_with(|| {
+            let left = SERVICE_STARTS.checked_sub(signed_in_for()?)?;
+            apple_starts_with_windows().then(|| Instant::now() + left)
+        });
+        until.is_some_and(|until| Instant::now() < until)
     }
 
     fn install(&mut self, install: Install) {
@@ -297,7 +363,15 @@ impl Device {
         handle.map(Self).map_err(error)
     }
 
-    /// Sends a request with `len` bytes of `buffer` for both directions.
+    fn ask(&self, code: u32, buffer: Vec<u8>) -> io::Result<Vec<u8>> {
+        let len = buffer.len();
+        Ok(self.end(self.begin(code, buffer, len)?)?.0)
+    }
+}
+
+impl Driver for Device {
+    type Request = Request;
+
     fn begin(&self, code: u32, buffer: Vec<u8>, len: usize) -> io::Result<Request> {
         debug_assert!(len <= buffer.len());
         let event = unsafe { CreateEventW(None, true, false, None) }.map_err(error)?;
@@ -328,7 +402,6 @@ impl Device {
         }
     }
 
-    /// Waits until a request is done: its buffer, and how much is in it.
     fn end(&self, mut request: Request) -> io::Result<(Vec<u8>, usize)> {
         let mut done = 0;
         let result = unsafe { GetOverlappedResult(self.0, &*request.overlapped, &mut done, true) };
@@ -336,85 +409,73 @@ impl Device {
         Ok((std::mem::take(&mut request.buffer), done as usize))
     }
 
-    fn ask(&self, code: u32, buffer: Vec<u8>) -> io::Result<Vec<u8>> {
-        let len = buffer.len();
-        Ok(self.end(self.begin(code, buffer, len)?)?.0)
+    fn cancel(&self, request: Option<&Request>) {
+        let request = request.map(|request| std::ptr::from_ref(&*request.overlapped));
+        let _ = unsafe { CancelIoEx(self.0, request) };
     }
 }
 
-/// The interface apps are reached through, through Apple's driver.
-struct Interface {
-    device: Device,
-    reads: undocumented::Pipe,
-    writes: undocumented::Pipe,
-    /// The write that may not be on the cable yet.
-    going: Mutex<Option<Request>>,
-}
-
-impl Interface {
-    fn open(path: &str) -> io::Result<Self> {
-        let device = Device::open(&format!("{path}{}", undocumented::PIPES))?;
-        let (code, len) = undocumented::SET_UP;
-        device.ask(code, vec![0; len])?;
-        let (reads, writes) = undocumented::pipes(|code, about| {
-            about.copy_from_slice(&device.ask(code, about.to_vec())?);
-            Ok(())
-        })?;
-        Ok(Self {
-            device,
-            reads,
-            writes,
-            going: Mutex::default(),
-        })
-    }
-}
-
-impl Pipe for Interface {
-    fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
-        let len = buf.len().min(32 * 1024);
-        let request = self.device.begin(self.reads.read(), vec![0; len], len)?;
-        let (data, n) = self.device.end(request)?;
-        buf[..n].copy_from_slice(&data[..n]);
-        Ok(n)
-    }
-
-    fn write(&self, mut bytes: Vec<u8>) -> io::Result<()> {
-        let len = bytes.len();
-        if bytes.is_empty() {
-            // Windows wants an address for nothing too.
-            bytes.push(0);
-        }
-        let request = self.device.begin(self.writes.write(), bytes, len)?;
-        *self.going.lock() = Some(request);
+/// Opens the interface apps are reached through, by its path.
+fn open(path: &str) -> io::Result<Interface<Device>> {
+    let device = Device::open(&format!("{path}{}", undocumented::PIPES))?;
+    let (code, len) = undocumented::SET_UP;
+    device.ask(code, vec![0; len])?;
+    let (reads, writes) = undocumented::pipes(|code, about| {
+        about.copy_from_slice(&device.ask(code, about.to_vec())?);
         Ok(())
-    }
-
-    /// Only the thread that writes comes here.
-    fn written(&self) -> io::Result<()> {
-        let going = self.going.lock().take();
-        going.map_or(Ok(()), |going| self.device.end(going).map(drop))
-    }
-
-    fn packet(&self) -> usize {
-        self.writes.packet
-    }
-
-    fn close(&self) {
-        for code in [self.reads.abort(), self.writes.abort()] {
-            if let Ok(request) = self.device.begin(code, vec![0; 1], 0) {
-                let _ = self.device.end(request);
-            }
-        }
-        let _ = unsafe { CancelIoEx(self.device.0, None) };
-    }
+    })?;
+    let codes = Codes {
+        read: reads.read(),
+        write: writes.write(),
+        abort: [reads.abort(), writes.abort()],
+        packet: writes.packet,
+    };
+    Ok(Interface::new(device, codes))
 }
 
-impl Drop for Interface {
-    fn drop(&mut self) {
-        let _ = unsafe { CancelIoEx(self.device.0, None) };
-        // Windows may still read from them.
-        if let Some(request) = self.going.lock().take() {
-            let _ = self.device.end(request);
+#[cfg(test)]
+mod tests {
+    use windows::Win32::Foundation::ERROR_OPERATION_ABORTED;
+    use windows::Win32::System::SystemInformation::GetTickCount64;
+
+    use super::*;
+
+    /// Windows' own requests: one that would wait for somebody else to open
+    /// the same file, which nobody does.
+    #[test]
+    fn a_request_that_begins_after_the_closing_ends_at_once() {
+        const WAITS: u32 = 0x90000;
+        let file = std::env::temp_dir().join(format!("eternal-cable-{}", std::process::id()));
+        std::fs::write(&file, b"x").unwrap();
+        let codes = Codes {
+            read: WAITS,
+            write: WAITS,
+            abort: [0, 0],
+            packet: 512,
+        };
+        let ends = |pipe: &Interface<Device>| {
+            let error = pipe.written().unwrap_err();
+            let ended = ERROR_OPERATION_ABORTED.0 as i32;
+            assert_eq!(error.raw_os_error(), Some(ended), "{error}");
+        };
+        let pipe = Interface::new(Device::open(file.to_str().unwrap()).unwrap(), codes);
+        pipe.write(Vec::new()).unwrap();
+        pipe.close();
+        ends(&pipe);
+        pipe.write(Vec::new()).unwrap();
+        ends(&pipe);
+        drop(pipe);
+        std::fs::remove_file(file).unwrap();
+    }
+
+    /// Nobody signed in before Windows started.
+    #[test]
+    fn the_time_since_the_sign_in_is_in_the_right_unit() {
+        let running = Duration::from_millis(unsafe { GetTickCount64() });
+        println!("signed in for {:?}", signed_in_for());
+        if let Some(signed_in) = signed_in_for() {
+            assert!(signed_in <= running + Duration::from_secs(60));
         }
+        ThisPc::default().service_comes();
     }
 }

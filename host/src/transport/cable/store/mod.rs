@@ -1,6 +1,6 @@
 //! Installs Apple Devices from the Microsoft Store, through winget's own
 //! interface: no window of the Store's, and the progress shows in ours. The
-//! user has said yes to both terms by clicking Install below them.
+//! user has said yes to the terms by clicking Install below them.
 
 #[cfg(windows)]
 mod windows;
@@ -12,6 +12,19 @@ mod winget;
 pub use windows::start;
 
 use super::way::NotInstalled;
+use super::STORE_TERMS;
+
+/// Whether each of these terms, a text or an address, is one of those that
+/// stand above **Install**.
+fn all_shown(terms: &[(String, String)]) -> bool {
+    terms.iter().all(|(text, url)| {
+        let url = url.trim().trim_end_matches('/');
+        text.trim().is_empty()
+            && STORE_TERMS
+                .iter()
+                .any(|shown| shown.eq_ignore_ascii_case(url))
+    })
+}
 
 /// Why an installation ended, by the code Windows or winget gave.
 fn why(code: u32) -> NotInstalled {
@@ -33,6 +46,22 @@ fn why(code: u32) -> NotInstalled {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_terms_in_our_window_are_agreed_to() {
+        let term = |text: &str, url: &str| (text.to_string(), url.to_string());
+        let mut terms: Vec<_> = STORE_TERMS.iter().map(|url| term("", url)).collect();
+        assert!(all_shown(&terms) && all_shown(&terms[1..]) && all_shown(&[]));
+        terms[0].1 += "/";
+        assert!(all_shown(&terms));
+        for other in [
+            term("", "https://aka.ms/other-terms"),
+            term("And one more thing.", STORE_TERMS[0]),
+            term("Only a text", ""),
+        ] {
+            assert!(!all_shown(&[terms[1].clone(), other]));
+        }
+    }
 
     #[test]
     fn what_windows_says_becomes_one_of_a_few_reasons() {

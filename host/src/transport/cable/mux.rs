@@ -13,11 +13,14 @@ use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tracing::debug;
+use tracing::{debug, info};
+
+use crate::transport::usbmuxd::APP_PORT;
 
 /// The two bulk pipes of the interface the multiplexer is behind.
 pub trait Pipe: Send + Sync + 'static {
@@ -30,7 +33,8 @@ pub trait Pipe: Send + Sync + 'static {
     fn written(&self) -> io::Result<()>;
     /// The size of the USB packets a write is cut into.
     fn packet(&self) -> usize;
-    /// Ends the reads and writes that wait, now and from now on.
+    /// Ends the reads and writes that wait, now and from now on. May take its
+    /// time, or never come back.
     fn close(&self);
 }
 
@@ -53,6 +57,37 @@ const WINDOW: usize = 128 * 1024;
 /// tunnels: more would hide a stalled app and turn into latency before the
 /// link's frame limit can act.
 const PENDING: usize = 32 * 1024;
+/// What is held of a stream at most. A device that sends so far beyond the
+/// window it was told keeps no other rule either.
+const HOLDS: usize = 2 * WINDOW;
+
+/// The device owes an answer for that long: it is asked once more, with a
+/// call.
+const ASKS: Duration = Duration::from_secs(3);
+/// It didn't answer that call either: it hears nothing any more.
+const ANSWERS_CALL: Duration = Duration::from_secs(2);
+/// How long the end of the streams may take to go out before the cable is
+/// let go.
+const GOODBYE: Duration = Duration::from_millis(500);
+
+/// The device said nothing at all when it was asked for its version. Only
+/// this means that it is locked: Windows has errors of the same kind for
+/// other things.
+#[derive(Debug)]
+struct Silent;
+
+impl std::fmt::Display for Silent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the device doesn't answer")
+    }
+}
+
+impl std::error::Error for Silent {}
+
+/// Whether [`Mux::start`] failed because the device said nothing.
+pub fn is_silent(error: &io::Error) -> bool {
+    error.get_ref().is_some_and(|error| error.is::<Silent>())
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tcp {
@@ -153,10 +188,19 @@ pub fn read_tcp(p: &[u8]) -> io::Result<(Tcp, usize)> {
 }
 
 /// One iPad's cable. Closing it ends every stream over it.
-pub struct Mux(Arc<Shared>);
+pub struct Mux {
+    shared: Arc<Shared>,
+    /// Until it is closed.
+    held: Mutex<Option<Held>>,
+}
+
+/// Nothing else has the pipe, so it is gone once these are.
+struct Held {
+    pipe: Arc<dyn Pipe>,
+    threads: Vec<JoinHandle<()>>,
+}
 
 struct Shared {
-    pipe: Arc<dyn Pipe>,
     state: Mutex<State>,
     /// The writer has something to do.
     work: Condvar,
@@ -174,6 +218,16 @@ struct State {
     rx: u16,
     ports: HashMap<u16, Port>,
     last_port: u16,
+    /// The device owes an answer, and has said nothing at all since.
+    owes: Option<Instant>,
+    /// When it was asked once more.
+    asked: Option<Instant>,
+    /// How often in a row it answered that, but not what it owes.
+    evaded: u32,
+    /// It has answered a call, whatever the answer was.
+    answers: bool,
+    /// The streams end, and then the cable.
+    leaving: bool,
     /// Why nothing goes over this cable any more, once nothing does.
     dead: Option<(io::ErrorKind, String)>,
 }
@@ -241,6 +295,12 @@ impl Port {
         self.wake();
     }
 
+    /// Nothing after this can be trusted.
+    fn break_off(&mut self, why: &str) {
+        self.close(io::ErrorKind::InvalidData, why);
+        self.rst = true;
+    }
+
     fn wake(&mut self) {
         for waker in [self.reader.take(), self.writer.take()]
             .into_iter()
@@ -250,13 +310,82 @@ impl Port {
         }
     }
 
+    /// Something is on its way to the device and has no answer yet.
+    fn is_owed(&self) -> bool {
+        self.closed.is_none() && self.seq != self.acked
+    }
+
     fn error(&self) -> Option<io::Error> {
         let (kind, why) = self.closed.as_ref()?;
         Some(io::Error::new(*kind, why.clone()))
     }
 }
 
+fn closed_here() -> io::Error {
+    io::Error::new(io::ErrorKind::ConnectionAborted, "closed here")
+}
+
 impl State {
+    /// A new port here for a call to the device's port `to`.
+    fn call(&mut self, port: Port) -> u16 {
+        let mut from = self.last_port.wrapping_add(1).max(1);
+        while self.ports.contains_key(&from) {
+            from = from.wrapping_add(1).max(1);
+        }
+        self.last_port = from;
+        self.ports.insert(from, port);
+        from
+    }
+
+    /// Something came from the device, so it hears us.
+    fn alive(&mut self, now: Instant) {
+        let owes = self.ports.values().any(Port::is_owed);
+        self.owes = owes.then_some(now);
+        if self.asked.take().is_some() {
+            self.evaded += 1;
+            info!(owes, "The iPad was quiet and still answers");
+        }
+    }
+
+    /// Whether the device still hears us. A quiet one is healthy: it owes
+    /// nothing, or answers when it is asked once more. That goes to the
+    /// device itself and not to the app, which may sleep on what it got.
+    fn check(&mut self, now: Instant) {
+        let Some(since) = self.owes.filter(|_| self.dead.is_none() && !self.leaving) else {
+            return;
+        };
+        let quiet = now.saturating_duration_since(since);
+        match self.asked {
+            // Less and less often for an app that sleeps for long.
+            None if quiet >= ASKS * (1 << self.evaded.min(6)) => {
+                self.asked = Some(now);
+                self.call(Port {
+                    dropped: true,
+                    ..Port::new(APP_PORT)
+                });
+            }
+            Some(asked) if now.saturating_duration_since(asked) >= ANSWERS_CALL => {
+                let open = self.ports.values().filter(|port| port.open).count();
+                let why = format!(
+                    "the device hears nothing any more: quiet for {:.1} s, {open} streams open",
+                    quiet.as_secs_f32()
+                );
+                self.die(io::ErrorKind::TimedOut, &why);
+            }
+            _ => {}
+        }
+    }
+
+    /// The device is to hear of the end of every stream.
+    fn leave(&mut self) {
+        self.leaving = true;
+        for port in self.ports.values_mut() {
+            // One it never heard of needs no end.
+            port.rst |= port.closed.is_none() && !std::mem::take(&mut port.syn);
+            port.close(io::ErrorKind::ConnectionAborted, "closed here");
+        }
+    }
+
     fn die(&mut self, kind: io::ErrorKind, why: &str) {
         self.dead.get_or_insert_with(|| (kind, why.into()));
         for port in self.ports.values_mut() {
@@ -302,6 +431,9 @@ impl State {
             .wrapping_add(data.len() as u32 + u32::from(flags == SYN));
         port.syn = false;
         port.ack_due = false;
+        if port.is_owed() {
+            self.owes.get_or_insert_with(Instant::now);
+        }
         if !data.is_empty() {
             if let Some(writer) = port.writer.take() {
                 writer.wake();
@@ -321,12 +453,35 @@ impl State {
     fn heard(&mut self, p: &[u8]) -> io::Result<()> {
         let (tcp, at) = read_tcp(p)?;
         let data = &p[at..];
+        self.answers = true;
         let Some(port) = self.ports.get_mut(&tcp.to) else {
             return Ok(());
         };
+        if port.dropped {
+            // Nobody waits for it, and the answer was all that counted.
+            port.acked = port.seq;
+            if tcp.flags & RST != 0 {
+                self.ports.remove(&tcp.to);
+            } else {
+                port.rst = true;
+            }
+            return Ok(());
+        }
+        if port.closed.is_some() {
+            return Ok(());
+        }
         port.window = tcp.window;
-        port.acked = tcp.ack;
-        if tcp.flags & RST != 0 {
+        let refused = tcp.flags & RST != 0;
+        // The numbers go round, so only their distance counts.
+        if !refused && tcp.ack.wrapping_sub(port.seq) as i32 > 0 {
+            port.break_off("the device took what was never sent");
+            return Ok(());
+        }
+        if tcp.ack.wrapping_sub(port.acked) as i32 > 0 {
+            port.acked = tcp.ack;
+            self.evaded = 0;
+        }
+        if refused {
             let why = String::from_utf8_lossy(data);
             let why = why.trim_matches(['\0', '\n', ' ']);
             let kind = if port.open {
@@ -343,10 +498,12 @@ impl State {
             if !data.is_empty() {
                 if tcp.seq != port.heard {
                     // USB loses nothing, so the two ends disagree about what
-                    // was sent. Nothing after this can be trusted.
-                    let why = "a packet is missing";
-                    port.close(io::ErrorKind::InvalidData, why);
-                    port.rst = true;
+                    // was sent.
+                    port.break_off("a packet is missing");
+                    return Ok(());
+                }
+                if port.inbox.len() + data.len() > HOLDS {
+                    port.break_off("the device sends more than there is room for");
                     return Ok(());
                 }
                 port.heard = port.heard.wrapping_add(data.len() as u32);
@@ -369,7 +526,7 @@ impl Shared {
         self.work.notify_all();
     }
 
-    fn write_all(&self) -> io::Result<()> {
+    fn write_all(&self, pipe: &dyn Pipe) -> io::Result<()> {
         loop {
             let packet = {
                 let mut state = self.state.lock();
@@ -380,29 +537,37 @@ impl Shared {
                     if let Some(packet) = state.next_packet() {
                         break packet;
                     }
+                    if state.leaving {
+                        drop(state);
+                        pipe.written()?;
+                        return Err(closed_here());
+                    }
                     self.work.wait(&mut state);
                 }
             };
-            let full = packet.len().is_multiple_of(self.pipe.packet());
+            let full = packet.len().is_multiple_of(pipe.packet());
             // One write at a time: with several on their way the iPad soon
             // hears nothing more.
-            self.pipe.written()?;
-            self.pipe.write(packet)?;
+            pipe.written()?;
+            pipe.write(packet)?;
             if full {
                 // A full last packet doesn't end the transfer; an empty one
                 // does.
-                self.pipe.written()?;
-                self.pipe.write(Vec::new())?;
+                pipe.written()?;
+                pipe.write(Vec::new())?;
             }
         }
     }
 
-    fn read_all(&self) -> io::Result<()> {
+    fn read_all(&self, pipe: &dyn Pipe) -> io::Result<()> {
         let mut buf = vec![0; 64 * 1024];
         let mut splitter = Splitter::default();
         let mut agreed = false;
         loop {
-            let n = self.pipe.read(&mut buf)?;
+            if self.state.lock().dead.is_some() {
+                return Ok(());
+            }
+            let n = pipe.read(&mut buf)?;
             if !agreed {
                 // Before the answer comes what an earlier owner of the cable
                 // left behind.
@@ -437,6 +602,7 @@ impl Shared {
                 if protocol == TCP {
                     state.heard(&p)?;
                 }
+                state.alive(Instant::now());
                 drop(state);
                 self.work.notify_one();
             }
@@ -445,11 +611,10 @@ impl Shared {
 }
 
 impl Mux {
-    /// Agrees on version 2 with the device. `TimedOut` when it says nothing
-    /// for as long as `patience`.
+    /// Agrees on version 2 with the device. [`is_silent`] when it says nothing
+    /// for as long as `patience`. After an error the pipe is gone.
     pub fn start(pipe: Arc<dyn Pipe>, patience: Duration) -> io::Result<Self> {
         let shared = Arc::new(Shared {
-            pipe,
             state: Mutex::default(),
             work: Condvar::new(),
             answered: Condvar::new(),
@@ -457,30 +622,20 @@ impl Mux {
         let hello = packet(None, VERSION, None, &version(2));
         shared.state.lock().first.push_back(hello);
         // From here on a failure ends both threads too.
-        let mux = Self(Arc::clone(&shared));
-        let reader = Arc::clone(&shared);
-        std::thread::Builder::new()
-            .name("cable-read".into())
-            .spawn(move || {
-                if let Err(error) = reader.read_all() {
-                    reader.die(&error);
-                }
-            })?;
-        std::thread::Builder::new()
-            .name("cable-write".into())
-            .spawn(move || {
-                if let Err(error) = shared.write_all() {
-                    shared.die(&error);
-                }
-            })?;
+        let mux = Self {
+            shared: Arc::clone(&shared),
+            held: Mutex::new(Some(Held {
+                pipe,
+                threads: Vec::new(),
+            })),
+        };
+        mux.run("cable-read", Shared::read_all)?;
+        mux.run("cable-write", Shared::write_all)?;
         let until = Instant::now() + patience;
-        let mut state = mux.0.state.lock();
+        let mut state = shared.state.lock();
         while state.version.is_none() && state.dead.is_none() {
-            if mux.0.answered.wait_until(&mut state, until).timed_out() {
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "the device doesn't answer",
-                ));
+            if shared.answered.wait_until(&mut state, until).timed_out() {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, Silent));
             }
         }
         if let Some((kind, why)) = &state.dead {
@@ -494,25 +649,38 @@ impl Mux {
         Ok(mux)
     }
 
+    /// Does `work` on a thread of its own, and the cable is dead after it.
+    fn run(&self, name: &str, work: fn(&Shared, &dyn Pipe) -> io::Result<()>) -> io::Result<()> {
+        let mut held = self.held.lock();
+        let Some(held) = held.as_mut() else {
+            return Err(closed_here());
+        };
+        let (shared, pipe) = (Arc::clone(&self.shared), Arc::clone(&held.pipe));
+        let thread = std::thread::Builder::new().name(name.into());
+        held.threads.push(thread.spawn(move || {
+            if let Err(error) = work(&shared, &*pipe) {
+                shared.die(&error);
+            }
+        })?);
+        Ok(())
+    }
+
     /// Opens a port on the device. `ConnectionRefused` when nothing listens.
     pub async fn connect(&self, to: u16) -> io::Result<MuxStream> {
         let stream = {
-            let mut state = self.0.state.lock();
+            let mut state = self.shared.state.lock();
             if let Some((kind, why)) = &state.dead {
                 return Err(io::Error::new(*kind, why.clone()));
             }
-            let mut from = state.last_port.wrapping_add(1).max(1);
-            while state.ports.contains_key(&from) {
-                from = from.wrapping_add(1).max(1);
+            if state.leaving {
+                return Err(closed_here());
             }
-            state.last_port = from;
-            state.ports.insert(from, Port::new(to));
             MuxStream {
-                shared: Arc::clone(&self.0),
-                from,
+                shared: Arc::clone(&self.shared),
+                from: state.call(Port::new(to)),
             }
         };
-        self.0.work.notify_one();
+        self.shared.work.notify_one();
         std::future::poll_fn(|cx| {
             stream.with(|port| {
                 if let Some(error) = port.error() {
@@ -529,16 +697,48 @@ impl Mux {
         Ok(stream)
     }
 
-    /// Lets go of the cable, which ends every stream over it.
+    /// To be called now and then: ends a cable whose device hears nothing any
+    /// more. That takes about five seconds, and only counts when something
+    /// was asked of it.
+    pub fn check(&self, now: Instant) {
+        let mut state = self.shared.state.lock();
+        state.check(now);
+        drop(state);
+        self.shared.work.notify_all();
+    }
+
+    /// Whether the device has ever answered a call.
+    pub fn answers(&self) -> bool {
+        self.shared.state.lock().answers
+    }
+
+    /// Tells the device that every stream ends and lets go of the cable. Once
+    /// it comes back, nothing has the pipe any more. With a driver that
+    /// doesn't answer it never does.
     pub fn close(&self) {
-        let here = io::Error::new(io::ErrorKind::ConnectionAborted, "closed here");
-        self.0.die(&here);
-        self.0.pipe.close();
+        let Some(held) = self.held.lock().take() else {
+            return;
+        };
+        let mut state = self.shared.state.lock();
+        state.leave();
+        self.shared.work.notify_all();
+        let until = Instant::now() + GOODBYE;
+        while state.dead.is_none() {
+            if (self.shared.answered.wait_until(&mut state, until)).timed_out() {
+                break;
+            }
+        }
+        drop(state);
+        self.shared.die(&closed_here());
+        held.pipe.close();
+        for thread in held.threads {
+            let _ = thread.join();
+        }
     }
 
     /// Why nothing goes over it any more, once nothing does.
     pub fn dead(&self) -> Option<String> {
-        let state = self.0.state.lock();
+        let state = self.shared.state.lock();
         state.dead.as_ref().map(|(_, why)| why.clone())
     }
 }
@@ -649,5 +849,250 @@ impl Drop for MuxStream {
         port.dropped = true;
         drop(state);
         self.shared.work.notify_one();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HERE: u16 = 1;
+
+    /// A cable with one open stream, whose numbers start at `sent` and
+    /// `heard`.
+    fn one_stream(sent: u32, heard: u32) -> State {
+        let mut state = State {
+            version: Some(2),
+            last_port: HERE,
+            ..State::default()
+        };
+        let port = Port {
+            open: true,
+            syn: false,
+            seq: sent,
+            acked: sent,
+            heard,
+            window: 128 * 1024,
+            ..Port::new(APP_PORT)
+        };
+        state.ports.insert(HERE, port);
+        state
+    }
+
+    fn says(state: &mut State, tcp: Tcp, data: &[u8]) {
+        state
+            .heard(&packet(Some((0, 0)), TCP, Some(tcp), data))
+            .unwrap();
+    }
+
+    /// What the app sends on the stream.
+    fn from_app(seq: u32, ack: u32) -> Tcp {
+        Tcp {
+            from: APP_PORT,
+            to: HERE,
+            seq,
+            ack,
+            flags: ACK,
+            window: 128 * 1024,
+        }
+    }
+
+    fn goes_out(state: &mut State) -> Option<Tcp> {
+        state.next_packet().map(|p| read_tcp(&p).unwrap().0)
+    }
+
+    fn why_closed(state: &State) -> String {
+        let closed = state.ports[&HERE].closed.as_ref();
+        closed.map(|(_, why)| why.clone()).unwrap_or_default()
+    }
+
+    /// Nothing else would move after a full window: the iPad waits for room
+    /// and the app here for data.
+    #[test]
+    fn free_room_is_told_after_a_full_window() {
+        let mut state = one_stream(1, 1);
+        says(&mut state, from_app(1, 1), &vec![7; WINDOW]);
+        assert_eq!(goes_out(&mut state).unwrap().window, 0);
+        assert!(goes_out(&mut state).is_none());
+        let shared = Arc::new(Shared {
+            state: Mutex::new(state),
+            work: Condvar::new(),
+            answered: Condvar::new(),
+        });
+        let mut stream = MuxStream {
+            shared: Arc::clone(&shared),
+            from: HERE,
+        };
+        let mut cx = Context::from_waker(Waker::noop());
+        let mut room = vec![0; WINDOW];
+        let mut buf = ReadBuf::new(&mut room);
+        while buf.filled().len() < WINDOW {
+            assert!(Pin::new(&mut stream)
+                .poll_read(&mut cx, &mut buf)
+                .is_ready());
+        }
+        let told = goes_out(&mut shared.state.lock()).expect("the news of it");
+        assert_eq!(told.window as usize, WINDOW);
+        // The guard of the lock is gone before the stream is.
+        drop(stream);
+    }
+
+    #[test]
+    fn a_stream_ends_when_the_two_ends_disagree() {
+        let mut state = one_stream(1, 1);
+        says(&mut state, from_app(5, 1), b"four bytes later");
+        assert_eq!(why_closed(&state), "a packet is missing");
+        assert_eq!(goes_out(&mut state).unwrap().flags, RST);
+        assert!(state.ports[&HERE].inbox.is_empty());
+
+        let mut state = one_stream(1, 1);
+        says(&mut state, from_app(1, 2), b"");
+        assert_eq!(why_closed(&state), "the device took what was never sent");
+        assert_eq!(goes_out(&mut state).unwrap().flags, RST);
+
+        // One that ignores the window doesn't fill the memory.
+        let mut state = one_stream(1, 1);
+        let mut seq = 1;
+        while why_closed(&state).is_empty() {
+            says(&mut state, from_app(seq, 1), &[1; 40_000]);
+            seq += 40_000;
+            assert!(state.ports[&HERE].inbox.len() <= HOLDS);
+        }
+        says(&mut state, from_app(seq, 1), &[1; 40_000]);
+        assert!(state.ports[&HERE].inbox.len() <= HOLDS);
+    }
+
+    #[test]
+    fn the_numbers_go_round() {
+        let start = u32::MAX - 150_000;
+        let mut state = one_stream(start, start);
+        let (mut sent, mut heard) = (start, start);
+        for _ in 0..20 {
+            let port = state.ports.get_mut(&HERE).unwrap();
+            port.outbox.extend(vec![5; 30_000]);
+            let tcp = goes_out(&mut state).unwrap();
+            assert_eq!(tcp.seq, sent, "no gap");
+            sent = sent.wrapping_add(30_000);
+            says(&mut state, from_app(heard, sent), &[9; 10_000]);
+            heard = heard.wrapping_add(10_000);
+            assert_eq!(why_closed(&state), "");
+            state.ports.get_mut(&HERE).unwrap().inbox.clear();
+            assert_eq!(goes_out(&mut state).unwrap().ack, heard);
+        }
+        assert!(sent < start && heard < start);
+    }
+
+    /// A healthy iPad may say nothing for hours: no stream, its app in the
+    /// background, or a still picture. A deaf one owes an answer.
+    #[test]
+    fn a_quiet_ipad_is_left_alone_and_a_deaf_one_is_noticed() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        // Nothing was asked of it.
+        let mut state = one_stream(1, 1);
+        for hour in 0..5 {
+            state.check(at(hour * 3600));
+        }
+        assert!(goes_out(&mut state).is_none() && state.dead.is_none());
+
+        // Its app sleeps on what it got. The iPad itself answers a call, open
+        // or refused, and is asked less and less often.
+        let mut calls = 0;
+        state.ports.get_mut(&HERE).unwrap().outbox.extend(b"hello");
+        assert_eq!(goes_out(&mut state).unwrap().flags, ACK);
+        state.owes = Some(start);
+        for secs in 0..600 {
+            state.check(at(secs));
+            while let Some(tcp) = goes_out(&mut state) {
+                if tcp.flags != SYN {
+                    assert_eq!(tcp.flags, RST, "it ends the call");
+                    continue;
+                }
+                calls += 1;
+                assert_eq!(tcp.to, APP_PORT);
+                let flags = [RST, SYN | ACK][calls % 2];
+                let answer = Tcp {
+                    to: tcp.from,
+                    flags,
+                    ..from_app(0, tcp.seq + 1)
+                };
+                says(&mut state, answer, b"");
+                state.alive(at(secs));
+            }
+            assert!(state.dead.is_none());
+        }
+        assert!((5..=8).contains(&calls), "{calls} calls in ten minutes");
+        assert_eq!(state.ports.len(), 1);
+
+        // Once it moves on, everything counts from the beginning.
+        says(&mut state, from_app(1, 6), b"");
+        state.alive(at(600));
+        assert!(state.owes.is_none() && state.evaded == 0);
+
+        // Deaf: noticed after five seconds.
+        state.ports.get_mut(&HERE).unwrap().outbox.extend(b"hello");
+        goes_out(&mut state).unwrap();
+        state.owes = Some(at(600));
+        for secs in 600..605 {
+            state.check(at(secs));
+            assert!(state.dead.is_none(), "{secs}");
+        }
+        state.check(at(605));
+        assert!(state.dead.is_some() && state.ports[&HERE].closed.is_some());
+
+        // The PC slept in the middle of it: that is nobody's silence.
+        let mut state = one_stream(1, 1);
+        state.owes = Some(start);
+        state.check(at(8 * 3600));
+        assert!(state.dead.is_none());
+        assert_eq!(goes_out(&mut state).unwrap().flags, SYN);
+    }
+
+    #[test]
+    fn no_packet_makes_it_panic() {
+        let mut x = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut any = |n: u64| {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x % n
+        };
+        for round in 0..2000 {
+            let mut state = one_stream(any(1 << 32) as u32, any(1 << 32) as u32);
+            if round % 2 == 0 {
+                let port = state.ports.get_mut(&HERE).unwrap();
+                (port.open, port.syn) = (false, true);
+            }
+            let mut splitter = Splitter::default();
+            for _ in 0..40 {
+                let heard = state.ports.get(&HERE).map_or(0, |port| port.heard);
+                let tcp = Tcp {
+                    seq: heard.wrapping_add(any(3) as u32 / 2),
+                    ack: any(1 << 32) as u32,
+                    flags: any(256) as u8,
+                    ..from_app(0, 0)
+                };
+                let data = vec![3; any(300) as usize];
+                let mut p = packet(Some((0, 0)), TCP, Some(tcp), &data);
+                for _ in 0..any(4) {
+                    let at = any(p.len() as u64) as usize;
+                    p[at] = any(256) as u8;
+                }
+                p.truncate(p.len() - any(5) as usize / 4);
+                splitter.push(&p);
+                loop {
+                    match splitter.cut() {
+                        Ok(Some(p)) if p.len() >= 16 && be32(&p, 0) == TCP => {
+                            let _ = state.heard(&p);
+                            state.alive(Instant::now());
+                        }
+                        Ok(Some(_)) => {}
+                        Ok(None) => break,
+                        Err(_) => splitter = Splitter::default(),
+                    }
+                }
+                while state.next_packet().is_some() {}
+            }
+        }
     }
 }
