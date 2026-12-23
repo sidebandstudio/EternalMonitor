@@ -1440,6 +1440,8 @@ fn on_windows_a_commit_goes_through_dpapi_and_the_writer() {
     let dir = std::env::temp_dir().join(format!("em-v3-native-{}", std::process::id()));
     let _cleanup = Cleanup(dir.clone());
 
+    // The first start makes the id, before there is any pairing.
+    let own = host_id(&dir, &mut eternal_wire::v3::SystemRandom::default()).unwrap();
     // A pending record, written as pairing will.
     {
         let (mut store, _) = CredentialStore::open(
@@ -1457,14 +1459,13 @@ fn on_windows_a_commit_goes_through_dpapi_and_the_writer() {
 
     let shared = crate::control::SharedControl::new(0, 10_000_000);
     enable_in(&shared, &dir, DpapiRegistry::new(SUBKEY, KEYRING_VALUE));
-    let host_id = std::fs::read(dir.join("host-id")).unwrap();
-    assert_eq!(host_id.len(), 16);
+    assert_eq!(std::fs::read(dir.join("host-id")).unwrap(), own);
     assert!(matches!(
         shared.v3.lock().as_ref().unwrap().host.pairings(),
         Pairings::Ready
     ));
 
-    let mut config = ClientConfig::new(host_id.try_into().unwrap());
+    let mut config = ClientConfig::new(own);
     config.msg1_window = Duration::from_secs(5);
     let mut client = Client::new(
         config,
