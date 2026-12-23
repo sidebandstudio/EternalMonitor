@@ -128,6 +128,8 @@ pub enum Doing {
     On = 3,
     /// The device's settings don't let the app use the camera.
     NotAllowed = 4,
+    /// It was on and gave no picture, so it is off again.
+    NoPicture = 5,
 }
 
 /// Which camera.
@@ -168,6 +170,7 @@ impl State {
                 2 => Doing::NotNow,
                 3 => Doing::On,
                 4 => Doing::NotAllowed,
+                5 => Doing::NoPicture,
                 _ => return Err(WireError::InvalidField("doing")),
             },
             side: match r.u8()? {
@@ -227,16 +230,18 @@ impl Missing {
     }
 }
 
-/// `epoch u32, newest u32, received u32, lost u32, flags u8`. Sent twice a
+/// `epoch u32, newest u32, received u32, missed u32, flags u8`. Sent twice a
 /// second, and at once when a whole picture is needed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Report {
     pub epoch: u32,
     /// The newest picture that arrived whole.
     pub newest: u32,
-    /// Pieces that arrived, and that never did, since the epoch began.
+    /// Pieces that came at the first try, and that didn't, since the epoch
+    /// began. One that came when it was sent again is still missed: this says
+    /// how good the network is.
     pub received: u32,
-    pub lost: u32,
+    pub missed: u32,
     /// Bit 0: nothing can be shown until a picture that stands alone comes.
     pub needs_whole_picture: bool,
 }
@@ -244,7 +249,7 @@ pub struct Report {
 impl Report {
     pub fn write(self) -> Vec<u8> {
         let mut body = Vec::with_capacity(17);
-        for value in [self.epoch, self.newest, self.received, self.lost] {
+        for value in [self.epoch, self.newest, self.received, self.missed] {
             body.extend_from_slice(&value.to_le_bytes());
         }
         body.push(u8::from(self.needs_whole_picture));
@@ -257,7 +262,7 @@ impl Report {
             epoch: r.u32()?,
             newest: r.u32()?,
             received: r.u32()?,
-            lost: r.u32()?,
+            missed: r.u32()?,
             needs_whole_picture: r.u8()? & 1 != 0,
         })
     }
@@ -342,7 +347,7 @@ mod tests {
                     epoch: 3,
                     newest: 515,
                     received: 70_000,
-                    lost: 300,
+                    missed: 300,
                     needs_whole_picture: true,
                 }
                 .write(),

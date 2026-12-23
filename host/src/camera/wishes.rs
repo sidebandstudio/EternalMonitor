@@ -6,10 +6,12 @@
 //! asking. The wish ends when the program lets go.
 //!
 //! A camera that stopped stays off for this wish, unless the person starts it
-//! again on that device or asks again here. When its connection drops, the
-//! wish begins anew: every device asks again, also the one that said yes.
+//! again on that device or asks again here. When the connection of a running
+//! camera drops, the wish begins anew: every device asks again, also the one
+//! that said yes. One that said no or stopped isn't asked twice.
 
 use std::collections::BTreeMap;
+use std::hash::{BuildHasher, Hasher, RandomState};
 
 use eternal_wire::camera::feed::SIZES;
 use eternal_wire::camera::wire::{Doing, Side, State, Wanted};
@@ -31,6 +33,8 @@ pub enum Status {
     Off,
     /// The last device left can't: its settings don't let the app.
     NotAllowed { device: String },
+    /// The camera of this device was on, and no picture came.
+    NoPicture { device: String },
     /// Runs on this device.
     On { device: String, side: Side },
 }
@@ -65,6 +69,15 @@ enum Whom {
 }
 
 impl Wishes {
+    /// The numbers begin anywhere, so that a device tells the wishes of this
+    /// run of the app from those of the last.
+    pub fn new() -> Self {
+        Self {
+            wish: RandomState::new().build_hasher().finish() as u32,
+            ..Self::default()
+        }
+    }
+
     /// What a program takes now. True when the devices need to hear of it.
     pub fn program_wants(&mut self, size: Option<usize>) -> bool {
         if self.program == size {
@@ -97,6 +110,22 @@ impl Wishes {
         self.whom = Whom::Nobody;
     }
 
+    /// No picture came from the camera. It is off, until the person wants to
+    /// be asked again.
+    pub fn gave_no_picture(&mut self) {
+        let Whom::Only(device) = self.whom else {
+            return;
+        };
+        let answer = self
+            .devices
+            .get_mut(&device)
+            .and_then(|d| d.answer.as_mut());
+        if let Some(answer) = answer {
+            answer.doing = Doing::NoPicture;
+        }
+        self.whom = Whom::Nobody;
+    }
+
     pub fn came(&mut self, device: Device, name: String) {
         self.devices.insert(device, Known { name, answer: None });
     }
@@ -105,8 +134,11 @@ impl Wishes {
     pub fn left(&mut self, device: Device) -> bool {
         let was_camera = self.camera().is_some_and(|(camera, _)| camera == device);
         self.devices.remove(&device);
-        if was_camera || self.whom == Whom::Only(device) {
+        if was_camera {
             self.begin();
+        } else if self.whom == Whom::Only(device) {
+            // Stopped there: the others may have it, and it isn't asked twice.
+            self.whom = Whom::Everybody;
         }
         was_camera
     }
@@ -166,6 +198,16 @@ impl Wishes {
         }
         if self.devices.is_empty() {
             return Status::NoDevice;
+        }
+        let gave_none = |known: &&Known| {
+            known
+                .answer
+                .is_some_and(|answer| answer.doing == Doing::NoPicture)
+        };
+        if let Some(known) = self.devices.values().find(gave_none) {
+            return Status::NoPicture {
+                device: known.name.clone(),
+            };
         }
         if self.whom == Whom::Nobody {
             return Status::Off;
@@ -321,6 +363,21 @@ mod tests {
     }
 
     #[test]
+    fn a_device_that_stopped_and_left_leaves_the_wish_to_the_others() {
+        let mut wishes = with_both();
+        let yes = state(&wishes, Doing::On);
+        wishes.answered(PHONE, yes);
+        let stopped = state(&wishes, Doing::Off);
+        wishes.answered(PHONE, stopped);
+        assert!(!wishes.left(PHONE));
+        assert_eq!(wishes.status(), Status::Asking);
+        assert_eq!(wishes.wanted(IPAD).wish, yes.wish);
+        // It knows the wish when it comes back.
+        wishes.came(PHONE, "iPhone".into());
+        assert_eq!(wishes.wanted(PHONE).wish, yes.wish);
+    }
+
+    #[test]
     fn a_new_call_asks_again() {
         let mut wishes = with_both();
         let no = state(&wishes, Doing::NotNow);
@@ -332,6 +389,28 @@ mod tests {
         wishes.program_wants(Some(2));
         assert_eq!(wishes.status(), Status::Asking);
         assert_ne!(wishes.wanted(IPAD).wish, no.wish);
+    }
+
+    #[test]
+    fn a_camera_without_a_picture_is_off_and_named() {
+        // The device noticed it, or this PC did.
+        for here in [false, true] {
+            let mut wishes = with_both();
+            let yes = state(&wishes, Doing::On);
+            wishes.answered(PHONE, yes);
+            if here {
+                wishes.gave_no_picture();
+                assert_eq!(wishes.wanted(PHONE).wish, 0, "its camera stops");
+            } else {
+                let none = state(&wishes, Doing::NoPicture);
+                assert!(wishes.answered(PHONE, none));
+            }
+            assert_eq!(wishes.camera(), None);
+            let device = "iPhone".into();
+            assert_eq!(wishes.status(), Status::NoPicture { device });
+            wishes.begin();
+            assert_eq!(wishes.status(), Status::Asking);
+        }
     }
 
     #[test]

@@ -7,7 +7,9 @@
 //! it decodes nothing, never waits inside a call, checks what it reads, and
 //! has no path that panics on what another program does.
 //!
-//! What it writes back is one thing: a program takes pictures now.
+//! What it writes back is one thing: this program takes pictures now. The
+//! service opens a camera for any user who knows its link, so the host decides
+//! who sees something, and everybody else gets the still picture.
 //!
 //! The order of calls and the attributes a camera needs were learned from two
 //! samples under the MIT licence. No file of theirs is used.
