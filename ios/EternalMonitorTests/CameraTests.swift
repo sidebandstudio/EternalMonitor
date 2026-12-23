@@ -96,7 +96,11 @@ final class CameraTests: XCTestCase {
         let model = model(silence: .milliseconds(300))
         model.heard(CameraMessage.wanted, wanted(1))
         model.start(.front)
-        await wait("the camera") { model.isOn }
+        // The camera may take longer to start than the PC may be silent.
+        await wait("the camera") {
+            model.heard(CameraMessage.wanted, wanted(1))
+            return model.isOn
+        }
         await wait("the end") { model.phase == .idle }
     }
 
