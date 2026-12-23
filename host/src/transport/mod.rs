@@ -6,6 +6,7 @@ pub mod browser;
 #[cfg(test)]
 pub(crate) use audio::tests::session as test_session;
 pub mod beat;
+pub mod cable;
 pub mod congestion;
 pub mod fault;
 pub mod link;
@@ -399,7 +400,9 @@ impl ConfigSource for SharedConfigSource<'_> {
     fn host_caps(&self) -> u16 {
         // `start_sender` numbers sent frames contiguously per epoch.
         let numbering = eternal_wire::v2::control::HOSTCAP_CONTIGUOUS_FRAME_SEQ;
-        let usb = if PIPELINE_STATS.lock().usb_service_reachable {
+        // Without it an iPad says that Apple Devices is missing.
+        let reachable = PIPELINE_STATS.lock().usb_service_reachable;
+        let usb = if reachable || cable::without_apple_devices() {
             eternal_wire::v2::control::HOSTCAP_USB
         } else {
             0

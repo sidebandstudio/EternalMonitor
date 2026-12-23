@@ -1053,6 +1053,7 @@ fn a_warning_in_the_grace_brings_the_window_back(shared: &SharedControl) {
         let before = (stats.usb_devices, stats.usb_ipads);
         stats.usb_service_reachable = false;
         (stats.usb_devices, stats.usb_cabled_devices, stats.usb_ipads) = (0, 1, 1);
+        stats.cable.say = eternal_host::transport::cable::way::Say::Sorry;
         before
     };
     run_together(&mut [&mut cabled], 500, |_, _| {});
@@ -1061,6 +1062,7 @@ fn a_warning_in_the_grace_brings_the_window_back(shared: &SharedControl) {
         let mut stats = PIPELINE_STATS.lock();
         stats.usb_service_reachable = true;
         stats.usb_cabled_devices = 0;
+        stats.cable = Default::default();
         (stats.usb_devices, stats.usb_ipads) = before;
         stats.listen_addr = address;
     }

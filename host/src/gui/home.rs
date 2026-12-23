@@ -18,7 +18,7 @@ use super::desk::{self, Desk, Mark, Shows};
 use super::icons::{self, Icon};
 use super::mac_permission::Permission;
 use super::name_box::Naming;
-use super::notices::{apple_devices_action, INSTALLER_URL};
+use super::notices::INSTALLER_URL;
 use super::theme::*;
 use super::widgets::{self, Card, CardKind, Dot, Tone};
 use super::{
@@ -684,8 +684,7 @@ impl AnalyzerApp {
             let mut fix = None;
             problem_card(ui, &way.title, &way.body, |ui| {
                 let label = match way.action {
-                    Action::Firewall(_) | Action::Apple(true) => tr("Fix it"),
-                    Action::Apple(false) => tr("Get Apple Devices"),
+                    Action::Firewall(_) | Action::Cable { fix: true } => tr("Fix it"),
                     _ => return self.action_button(ui, way.action, snap),
                 };
                 if widgets::button(ui, Tone::Primary, None, label).clicked() {
@@ -697,9 +696,6 @@ impl AnalyzerApp {
                 Action::Firewall(_) => Some(tr(
                     "Windows asks for your permission once. You can keep using your PC.",
                 )),
-                Action::Apple(false) => {
-                    Some(tr("The Microsoft Store opens. You can keep using your PC."))
-                }
                 _ => None,
             };
             if let Some(comes) = comes {
@@ -708,7 +704,6 @@ impl AnalyzerApp {
             }
             match fix {
                 Some(Action::Firewall(_)) => self.fix_as_announced(Problem::Reach),
-                Some(Action::Apple(false)) => self.fix_as_announced(Problem::Cable),
                 Some(_) => self.fix_a_problem(Some(Problem::Cable)),
                 None => {}
             }
@@ -777,7 +772,7 @@ impl AnalyzerApp {
             }
         }
         self.foot(ui, |app, ui| {
-            // It repairs Windows Firewall, Apple Devices and the driver.
+            // It repairs Windows Firewall, the cable and the driver.
             if platform == Platform::Windows
                 && widgets::quiet_link(ui, tr("My iPad can't find this PC")).clicked()
             {
@@ -1266,12 +1261,8 @@ impl AnalyzerApp {
                 );
                 if app.platform == Platform::Mac {
                     // The device decides: its app offers the cable.
-                } else if snap.usb_service_reachable {
-                    if widgets::quiet_link(ui, tr("Use the cable")).clicked() {
-                        app.check_connection(snap);
-                    }
-                } else {
-                    apple_devices_action(ui, snap.apple_devices_installed);
+                } else if widgets::quiet_link(ui, tr("Use the cable")).clicked() {
+                    app.check_connection(snap);
                 }
             });
         } else if mode == ScreenMode::Second && self.windows_10() {

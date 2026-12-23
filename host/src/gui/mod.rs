@@ -35,6 +35,7 @@
 //! only says which side is older.
 
 mod agent_asks;
+mod cable_window;
 mod connection_check;
 mod desk;
 mod driver_wait;
@@ -166,7 +167,7 @@ struct StatsSnapshot {
     usb_link_state: String,
     usb_cabled_devices: usize,
     usb_ipads: usize,
-    apple_devices_installed: bool,
+    cable: crate::transport::cable::View,
     usb_frames_dropped: u64,
     target_addr: String,
     bandwidth_mbps: f64,
@@ -210,7 +211,7 @@ impl StatsSnapshot {
             usb_link_state: s.usb_link_state.clone(),
             usb_cabled_devices: s.usb_cabled_devices,
             usb_ipads: s.usb_ipads,
-            apple_devices_installed: s.apple_devices_installed,
+            cable: s.cable,
             usb_frames_dropped: s.usb_frames_dropped,
             target_addr: s.target_addr.clone(),
             bandwidth_mbps: s.bandwidth_mbps,
@@ -445,6 +446,7 @@ pub struct AnalyzerApp {
     update_notices: std::sync::mpsc::Receiver<String>,
     /// The update popup is on screen; it stays until a button is chosen.
     update_popup_open: bool,
+    cable_window_open: bool,
     /// A restarted update waits for decoded video even after its banner is dismissed.
     update_video: update_banner::UpdateVideo,
     connection_check: Option<connection_check::Check>,
@@ -699,6 +701,7 @@ impl AnalyzerApp {
             update_video: update_banner::UpdateVideo::new(updates.just_installed()),
             updates,
             update_popup_open: false,
+            cable_window_open: false,
             connection_check: None,
             fix: page_fix::FixIt::new(&cc.egui_ctx, persisted.fix_resume),
             ipad_last_seen: Some(popup_now()),
@@ -1687,6 +1690,7 @@ impl eframe::App for AnalyzerApp {
             });
 
         self.draw_connection_check(&ctx, &snap, &client);
+        self.cable_window(&ctx, &snap);
         self.update_popup(&ctx, &client);
         self.draw_feedback_panel(&ctx, &client);
         self.tour(&ctx, &client);
@@ -1826,7 +1830,8 @@ impl AnalyzerApp {
                     .iter()
                     .any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
         });
-        let needs_user = self.update_popup_open || widgets::warning_shown(ctx);
+        let needs_user =
+            self.update_popup_open || self.cable_window_open || widgets::warning_shown(ctx);
         let Some(sign_in) = self.sign_in.as_mut() else {
             return;
         };
@@ -1989,7 +1994,7 @@ impl AnalyzerApp {
                 widgets::automation_id(&item, label);
                 item.clicked()
             };
-            // Both are about Windows Firewall, Apple Devices and the driver.
+            // Both are about Windows Firewall, the cable and the driver.
             if self.platform == Platform::Windows {
                 if item(tr("Fix a problem")) {
                     self.fix_a_problem(None);
