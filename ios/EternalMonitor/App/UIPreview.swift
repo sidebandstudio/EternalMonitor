@@ -17,6 +17,7 @@ import SwiftUI
 /// while the mapped monitor is disconnected.
 /// `deck` shows nothing but buttons, `deck-panel` has them in the panel
 /// (`EM_UI_PANEL=deck`), and `role` asks what an iPhone is to be.
+/// `EM_UI_DIM=5` lets `deck` get dark after that many seconds.
 /// `mac|mac-mirror` show a Mac in that mode which answers the panel,
 /// `mac-locked` a locked one, and `mac-no-control` one without Accessibility.
 /// Launch with `-feedbackLongSessions 3` to show the one-time feedback card.
@@ -38,6 +39,7 @@ enum UIPreview {
         }
     }
     static var showsTour: Bool { ProcessInfo.processInfo.environment["EM_UI_TOUR"] == "1" }
+    static var secondsToDim: Double? { ProcessInfo.processInfo.environment["EM_UI_DIM"].flatMap(Double.init) }
     static var opensQuality: Bool { mode == "quality" }
     static var opensSettings: Bool { mode == "settings" || mode == "settings-back" }
     /// Taps Send feedback. Simulators have no Mail, so this shows the copy sheet.

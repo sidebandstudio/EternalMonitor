@@ -771,7 +771,7 @@ final class ConnectionManager: ObservableObject {
     }
 
     /// Buttons that do nothing, in every state they have. `EM_UI_DECK` is
-    /// `asleep`, `locked` or `lost`.
+    /// `asleep`, `locked`, `lost`, or `silent` for a PC that never answers.
     func previewDeck(only: Bool) {
         previewScreen(.mirror)
         sessionWantsOnlyDeck = only

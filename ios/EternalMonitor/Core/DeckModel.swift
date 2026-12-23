@@ -28,6 +28,8 @@ final class DeckModel: ObservableObject {
     @Published private(set) var isFinding = false
     /// What was put on a page from the computer's list since it was opened.
     @Published private(set) var added: Set<String> = []
+    /// Counts what someone did here: every press and every change.
+    @Published private(set) var used = 0
 
     private var send: ((Data) -> Void)?
     /// Whose buttons these are.
@@ -138,6 +140,7 @@ final class DeckModel: ObservableObject {
     var takesPresses: Bool { isConnected && deck.notReady == nil }
 
     func press(_ button: UInt32, _ part: Deck.Part = .middle) {
+        used += 1
         guard takesPresses else { return fail(button, L("Not sent")) }
         number &+= 1
         let n = number
@@ -183,6 +186,7 @@ final class DeckModel: ObservableObject {
     // MARK: - Changes
 
     func change(_ change: DeckSaid.Change) {
+        used += 1
         guard isConnected else { return }
         number &+= 1
         if case .add(.offer(let id), _, _) = change { changes[number] = .some(id) } else { changes[number] = .some(nil) }

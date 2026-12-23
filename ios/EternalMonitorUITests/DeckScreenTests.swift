@@ -3,12 +3,13 @@ import XCTest
 /// The buttons of a made-up PC, on a screen of their own and in the panel
 /// (`EM_UI_PREVIEW=deck|deck-panel`).
 final class DeckScreenTests: UITestCase {
-    private func launch(_ preview: String, _ trouble: String? = nil) -> XCUIApplication {
+    private func launch(_ preview: String, _ trouble: String? = nil, dimsAfter seconds: Int? = nil) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO", "-controlsFound", "YES"]
         app.launchEnvironment = ["EM_UI_PREVIEW": preview, "EM_UI_PANEL": "deck"]
         app.launchEnvironment["EM_UI_DECK"] = trouble
+        app.launchEnvironment["EM_UI_DIM"] = seconds.map(String.init)
         launchCleanly(app)
         return app
     }
@@ -62,9 +63,28 @@ final class DeckScreenTests: UITestCase {
             let notes = app.buttons["deck.5"]
             XCTAssertTrue(notes.waitForExistence(timeout: 15), preview)
             notes.tap()
-            let answer = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "No answer"), object: notes)
-            XCTAssertEqual(XCTWaiter().wait(for: [answer], timeout: 6), .completed, preview)
+            XCTAssertTrue(wasPressed(notes, within: 6), preview)
         }
+    }
+
+    private func wasPressed(_ button: XCUIElement, within seconds: Double) -> Bool {
+        let answer = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "No answer"), object: button)
+        return XCTWaiter().wait(for: [answer], timeout: seconds) == .completed
+    }
+
+    /// In the dark nobody sees what they press. The first touch only wakes
+    /// it, and a press keeps it awake.
+    func testTheFirstTouchInTheDarkOnlyWakesIt() {
+        let app = launch("deck", "silent", dimsAfter: 9)
+        let notes = app.buttons["deck.5"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 15))
+        let place = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: notes.frame.midX, dy: notes.frame.midY))
+        sleep(12)
+        capture("deck-dark")
+        place.tap()
+        XCTAssertFalse(wasPressed(notes, within: 3.5))
+        place.tap()
+        XCTAssertTrue(wasPressed(notes, within: 6))
     }
 
     func testThePanelHasBothTabs() {

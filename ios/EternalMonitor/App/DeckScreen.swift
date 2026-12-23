@@ -16,7 +16,12 @@ struct DeckScreen: View {
     @State private var touched = Date()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    static let secondsToDim = 60.0
+    static var secondsToDim: Double {
+        #if DEBUG
+        if let seconds = UIPreview.secondsToDim { return seconds }
+        #endif
+        return 60
+    }
     /// A page isn't wider, so that a thumb reaches all of it.
     private static let widest: CGFloat = 640
 
@@ -56,9 +61,11 @@ struct DeckScreen: View {
                     .transition(.opacity)
             }
         }
-        .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
-            if !dimmed, touched.timeIntervalSinceNow < -1 { touched = Date() }
-        })
+        // Not a gesture over everything: on iOS 17 that took every press.
+        .onChange(of: model.used) { touch() }
+        .onChange(of: shown) { touch() }
+        .onChange(of: editing) { touch() }
+        .onChange(of: controls.hasSheet) { touch() }
         .animation(reduceMotion ? nil : .easeInOut(duration: dimmed ? 1.2 : 0.15), value: dimmed)
         .task(id: touched) {
             try? await Task.sleep(for: .seconds(Self.secondsToDim))
