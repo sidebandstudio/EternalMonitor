@@ -3,7 +3,7 @@ use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
-use eternal_wire::v2::control::{Hello2, HelloStatus};
+use eternal_wire::v2::control::{Hello2, HelloStatus, FEATURE_ONLY_DECK};
 use subtle::ConstantTimeEq;
 use tracing::{info, warn};
 
@@ -139,6 +139,7 @@ impl Pairing {
         self.token = token;
     }
 
+    /// What a paired device holds, whether or not pairing is on.
     pub fn token(&self) -> [u8; 16] {
         self.token
     }
@@ -248,13 +249,18 @@ impl Pairing {
             return Err(HelloStatus::Unauthorized);
         }
         if !self.required {
-            return Ok(Grant {
-                token: [0; 16],
-                used_code: false,
-                used_qr: false,
-                new_pairing: false,
-                paired: peer.link.is_usb() || bool::from(hello.auth_token.ct_eq(&self.token)),
-            });
+            let paired = peer.link.is_usb() || bool::from(hello.auth_token.ct_eq(&self.token));
+            // One that shows nothing but its buttons has none until it is
+            // paired, so it still is asked to.
+            if paired || hello.feature_caps & FEATURE_ONLY_DECK == 0 {
+                return Ok(Grant {
+                    token: [0; 16],
+                    used_code: false,
+                    used_qr: false,
+                    new_pairing: false,
+                    paired,
+                });
+            }
         }
         if bool::from(hello.auth_token.ct_eq(&self.token)) {
             return Ok(Grant {

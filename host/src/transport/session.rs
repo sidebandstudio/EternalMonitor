@@ -391,6 +391,9 @@ struct ActiveSession {
     auth_token: [u8; 16],
     /// See [`crate::pairing::Grant::paired`].
     paired: bool,
+    /// The token of this computer when it connected. With another one, it is
+    /// no longer paired.
+    paired_with: [u8; 16],
     peer: PeerId,
     /// The host address a repeat of the accepted HELLO2 arrived on, when it
     /// isn't the session's. A repeat carries no session id, so the next
@@ -1577,8 +1580,9 @@ impl Session {
             tablet,
             accepted_hello: hello.clone(),
             ack: Vec::new(),
-            auth_token: grant.token,
+            auth_token: token,
             paired: grant.paired,
+            paired_with: pairing.as_ref().map_or([0; 16], |state| state.token()),
             peer: source,
             offered_ip: None,
             info: ClientInfo {
@@ -1876,21 +1880,29 @@ impl Session {
             actions.client_lost |= self.active.is_none();
         }
         actions.ended = self.stopped.take();
-        let Some(session) = self.active.as_ref() else {
+        let Some(session) = self.active.as_mut() else {
             return actions;
         };
 
-        let revoked = config.pairing().is_some_and(|state| {
+        let (revoked, forgotten) = config.pairing().map_or((false, false), |state| {
             let state = state.lock();
             // A browser's view needs pairing to stay on, too.
             let paired = state.required || matches!(session.peer.link, LinkId::Browser { .. });
-            paired && session.auth_token != state.ack_token()
+            (
+                paired && session.auth_token != state.ack_token(),
+                !session.peer.link.is_usb() && session.paired_with != state.token(),
+            )
         });
-        if revoked {
+        // Without pairing the picture stays, but the buttons go.
+        if revoked || forgotten && session.info.only_deck() {
             info!(peer = %session.peer, "Pairing credentials changed — reconnect required");
             actions.ended = self.end(EndReason::Revoked, now);
             actions.client_lost = true;
             return actions;
+        }
+        if forgotten && session.paired {
+            info!(peer = %session.peer, "This device was forgotten: it has no buttons any more");
+            session.paired = false;
         }
 
         // Kept alive through a restart and no frame since: past the limit,
@@ -5191,6 +5203,83 @@ mod tests {
             let heard = session.handle_control(peer, ack.session_id, said, &config, now);
             assert_eq!(heard.talk.is_some(), has, "{case}");
         }
+    }
+
+    /// Forgetting all devices takes the buttons away at once, also while
+    /// pairing is off and the picture stays.
+    #[test]
+    fn a_forgotten_device_loses_its_buttons() {
+        let wifi = addr([192, 0, 2, 1], 50000);
+        for (required, peer, only, connected, has) in [
+            (true, wifi, 0, false, false),
+            (false, wifi, 0, true, false),
+            (false, wifi, FEATURE_ONLY_DECK, false, false),
+            // Whoever holds the cable is at the computer.
+            (false, PeerId::usb(1), 0, true, true),
+        ] {
+            let config = pair_config(required);
+            let now = Instant::now();
+            let mut session = Session::new(10);
+            let mut hello = pair_hello(1);
+            hello.auth_token = [7; 16];
+            hello.feature_caps = FEATURE_DECK | FEATURE_LIVE_HOST_CAPS | only;
+            let ack = pair_ack(&pair_send(&mut session, &config, peer, hello, now));
+            assert!(session.deck_session().is_some());
+            let beat = |session: &mut Session, now| {
+                let actions = session.tick(&config, true, now);
+                let said = actions.replies.iter().find_map(|(_, bytes)| {
+                    match eternal_wire::v2::control::parse_control(bytes) {
+                        Ok((_, ControlMessage::Heartbeat(beat))) => beat.host_caps,
+                        _ => None,
+                    }
+                });
+                said.map(|caps| caps & HOSTCAP_DECK != 0)
+            };
+            assert_ne!(ack.host_caps & HOSTCAP_DECK, 0);
+            // It keeps them for as long as it stays paired.
+            // What works now is said only beside a picture.
+            assert_eq!(beat(&mut session, now), (only == 0).then_some(true));
+            let pairing = ConfigSource::pairing(&config).unwrap();
+            pairing.lock().regenerate_token().unwrap();
+            let after = beat(&mut session, now + Duration::from_millis(500));
+            let case = format!("{required} {peer:?} {only}");
+            assert_eq!(session.is_active(), connected, "{case}");
+            assert_eq!(session.deck_session().is_some(), has, "{case}");
+            assert_eq!(after, connected.then_some(has), "{case}");
+        }
+    }
+
+    /// It has nothing to show without buttons, so it hears what they take.
+    #[test]
+    fn a_device_with_nothing_but_buttons_is_asked_to_pair_while_pairing_is_off() {
+        let config = pair_config(false);
+        let now = Instant::now();
+        let mut session = Session::new(10);
+        let peer = addr([192, 0, 2, 1], 50000);
+        let mut hello = pair_hello(1);
+        hello.auth_token = [0; 16];
+        hello.feature_caps = FEATURE_DECK | FEATURE_ONLY_DECK;
+        let refused = pair_ack(&pair_send(&mut session, &config, peer, hello.clone(), now));
+        assert_eq!(refused.status, HelloStatus::Unauthorized);
+        assert!(session.asking_for_code(now).is_some());
+
+        hello.client_nonce += 1;
+        hello.pairing_code = ConfigSource::pairing(&config).unwrap().lock().code();
+        let first = pair_ack(&pair_send(&mut session, &config, peer, hello.clone(), now));
+        assert_eq!(first.status, HelloStatus::Ok);
+        assert_ne!(first.host_caps & HOSTCAP_DECK, 0);
+        assert_eq!(first.auth_token, [7; 16]);
+        // The answer got lost, and the code is another one by now.
+        let again = pair_ack(&pair_send(&mut session, &config, peer, hello.clone(), now));
+        assert_eq!(again, first);
+
+        // The same device with a picture needs no code.
+        hello.feature_caps = FEATURE_DECK;
+        hello.client_nonce += 1;
+        hello.pairing_code = 0;
+        let picture = pair_ack(&pair_send(&mut session, &config, peer, hello, now));
+        assert_eq!(picture.status, HelloStatus::Ok);
+        assert_eq!(picture.host_caps & HOSTCAP_DECK, 0);
     }
 
     #[test]
