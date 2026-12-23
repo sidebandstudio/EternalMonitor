@@ -818,7 +818,8 @@ final class ConnectionManager: ObservableObject {
         sessionWantsOnlyDeck = only
         hostInfo = ControlChannel.SessionInfo(sessionId: 1, hostName: "STUDIO-PC",
             heartbeatIntervalMs: 1000, reportIntervalMs: 500, livenessTimeoutMs: 3000, streamConfig: .init(),
-            hostCaps: HelloAck.hostCapDeck | HelloAck.hostCapScreenControls | HelloAck.hostCapKeyboard, authToken: Data())
+            hostCaps: HelloAck.hostCapDeck | HelloAck.hostCapScreenControls | HelloAck.hostCapKeyboard
+                | (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapDeviceSettings, authToken: Data())
         let trouble = ProcessInfo.processInfo.environment["EM_UI_DECK"]
         if trouble == "asleep" || trouble == "lost" {
             state = .disconnected
