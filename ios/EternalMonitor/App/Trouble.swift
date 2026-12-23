@@ -207,12 +207,16 @@ struct Trouble: Equatable {
                       "Restart the iPad and try again. If that doesn't help, forget your paired PCs. Then pair again with the code your PC shows.",
                       otherwise: .forgetAll)
         }
-        guard symbol == Self.noAnswer || problem == .noReply(usb: true) else { return }
+        // Not while this iPad still tries after a drop.
+        switch problem {
+        case .lost, .reconnecting: return
+        default: guard symbol == Self.noAnswer || problem == .noReply(usb: true) else { return }
+        }
         switch privacy {
         case .none: break
         case .itself:
             hint = Phrase("If it was set up again or went back to an older version, forget this PC here, then pair it again.")
-            otherwise = .forgetPC
+            (action, otherwise) = (.retry, .forgetPC)
         case .namesake:
             hint = Phrase("This iPad knows another PC with this name. Give one of them another name, then try again.")
         }

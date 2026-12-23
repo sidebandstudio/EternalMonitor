@@ -2643,10 +2643,12 @@ final class ConnectionManager: ObservableObject {
     /// The person lets go of the private PC that isn't answering: this iPad
     /// has never met it. Nothing connects.
     func forgetThisPC() {
-        guard state == .disconnected, attemptPCPrivacy == .itself else { return }
+        guard state != .connected, attemptPCPrivacy == .itself else { return }
         let target = transportMode == "USB" ? nil : lastTarget.map { (host: $0.host, port: $0.port) }
         let address = target.map { PairingStore.address(host: $0.host, port: $0.port) } ?? "USB"
         let names = attemptPCName.map { [$0] } ?? []
+        // It may be asking the PC again by itself.
+        cancel()
         do {
             let saved = try pairingStore.token(address: address).flatMap { isNamed($0, at: address) ? PairingStore.privateHost($0) : nil }
             let hostIds = try KnownPCs.privatePCs(called: names) + pairingStore.privateHosts(names: names) + [saved].compactMap { $0 }
@@ -2662,7 +2664,6 @@ final class ConnectionManager: ObservableObject {
         record(.info, "pairing", "The PC was forgotten")
         attemptPCPrivacy = .none
         lastTarget = nil
-        cancel()
         problem = nil
     }
 

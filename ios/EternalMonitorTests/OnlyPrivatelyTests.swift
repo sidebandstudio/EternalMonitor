@@ -538,8 +538,12 @@ final class OnlyPrivatelyTests: XCTestCase {
         XCTAssertEqual(manager.attemptPCPrivacy, .itself)
         XCTAssertEqual(hellos(pc), [])
 
-        let sent = pc.all.count
+        // Also while it asks the PC again.
+        manager.retry()
+        XCTAssertEqual(manager.state, .connecting)
         manager.forgetThisPC()
+        try await Task.sleep(nanoseconds: 200_000_000)
+        let sent = pc.all.count
         XCTAssertEqual(manager.state, .disconnected)
         XCTAssertNil(manager.problem)
         try await Task.sleep(nanoseconds: 1_000_000_000)

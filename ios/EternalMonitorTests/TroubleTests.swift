@@ -128,6 +128,8 @@ final class TroubleTests: XCTestCase {
             XCTAssertEqual(itself.action, .retry)
             XCTAssertEqual(itself.otherwise, .forgetPC)
             XCTAssertTrue(try XCTUnwrap(itself.hint).english.contains("older version"), "\(problem)")
+            let waiting = Trouble(problem, comesBack: true, privacy: .itself)
+            XCTAssertEqual(waiting.action, .retry, "also while this iPad asks the PC by itself")
             XCTAssertEqual(itself.title, Trouble(problem, pc: Computer(name: "Studio")).title)
             // Of two with one name it doesn't say which to forget.
             let namesake = Trouble(problem, privacy: .namesake)
@@ -136,6 +138,7 @@ final class TroubleTests: XCTestCase {
             XCTAssertNil(Trouble(problem).hint)
             XCTAssertNil(Trouble(problem).otherwise)
         }
+        XCTAssertNil(Trouble(.reconnecting(attempt: 1, of: 6), privacy: .itself).otherwise, "it still tries")
         XCTAssertNil(Trouble(.pcAsleep, privacy: .itself).otherwise, "that PC did answer")
     }
 
