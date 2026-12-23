@@ -439,9 +439,12 @@ impl AnalyzerApp {
         };
         let connected = client.info.as_ref();
         let ipad = match (stage, connected, &expected) {
-            (Stage::Pairing(name), ..) => name.clone(),
+            (Stage::Pairing(name), ..) if !name.is_empty() => name.clone(),
             (_, Some(info), _) => info.device_name.clone(),
             (_, _, Some(known)) => known.name.clone(),
+            (Stage::Pairing(_), ..) => platform
+                .says(tr("Your iPad"), tr("Your device"))
+                .to_string(),
             _ if blocked.is_some() || disconnected => platform
                 .says(tr("Your iPad"), tr("Your device"))
                 .to_string(),
@@ -729,6 +732,20 @@ impl AnalyzerApp {
                 pairing.code_pairing_paused(Instant::now()),
             )
         };
+        if paused.is_none() {
+            let mut pairing = self.control.shared.pairing.lock();
+            pairing.code_is_shown(Instant::now());
+        }
+        let type_it = match device {
+            "" => self
+                .platform
+                .says(
+                    tr("Type this code on your iPad"),
+                    tr("Type this code on your device"),
+                )
+                .to_owned(),
+            name => trf("Type this code on {device}", &[("device", name)]),
+        };
         let (mut resume, mut not_mine) = (false, false);
         ui.vertical_centered(|ui| {
             ui.add_space(12.0);
@@ -739,11 +756,7 @@ impl AnalyzerApp {
                 ui.add_space(14.0);
                 resume = widgets::button(ui, Tone::Primary, None, tr("Show a new code")).clicked();
             } else {
-                widgets::wrapped(
-                    ui,
-                    &trf("Type this code on {device}", &[("device", device)]),
-                    title,
-                );
+                widgets::wrapped(ui, &type_it, title);
                 ui.add_space(10.0);
                 let shown = format!("{} {}", &code[..3], &code[3..]);
                 let text = mono(&shown, 44.0).color(ACCENT).extra_letter_spacing(5.0);

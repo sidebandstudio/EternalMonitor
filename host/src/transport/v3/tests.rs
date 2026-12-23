@@ -21,6 +21,8 @@ use eternal_wire::v3::SeededRandom;
 
 use crate::pairing::Pairing;
 
+mod whole_pc;
+
 const HOST_ID: Id16 = [0xB0; 16];
 const DAY_S: u64 = 24 * 60 * 60;
 /// The wall clock at the start of every test, in seconds.
@@ -1837,23 +1839,20 @@ fn the_pc_shows_one_qr_until_an_ipad_used_it() {
     let second = link(&mut rig, host_addr());
     assert_ne!(second.nonce_r, first.nonce_r, "its time is up");
     let from = Pad::new(50_000).addr;
-    let (_, _, answer) = pair_with(&mut rig, &first, from, 8, None);
-    assert!(
-        matches!(answer, Some(PairResult::Done(_))),
-        "scanned just before: {answer:?}"
-    );
-    assert_eq!(
-        link(&mut rig, host_addr()),
-        second,
-        "still there for another"
-    );
     let elsewhere = SocketAddr::from(([10, 0, 0, 2], 47_700));
     let third = link(&mut rig, elsewhere);
     assert_eq!(third.addr, elsewhere);
     assert_ne!(third.nonce_r, second.nonce_r);
     let (_, _, answer) = pair_with(&mut rig, &third, from, 7, None);
     assert!(matches!(answer, Some(PairResult::Done(_))), "{answer:?}");
-    assert_ne!(link(&mut rig, elsewhere).nonce_r, third.nonce_r, "used");
+    let fourth = link(&mut rig, elsewhere);
+    assert_ne!(fourth.nonce_r, third.nonce_r, "used");
+    // One scanned just before the next came up still pairs, and ends both.
+    rig.now += QR_SHOWN;
+    let fifth = link(&mut rig, elsewhere);
+    let (_, _, answer) = pair_with(&mut rig, &fourth, from, 8, None);
+    assert!(matches!(answer, Some(PairResult::Done(_))), "{answer:?}");
+    assert_ne!(link(&mut rig, elsewhere).nonce_r, fifth.nonce_r);
 }
 
 fn offer_in(sends: &[(PeerId, Vec<u8>)]) -> Offer {
@@ -1999,7 +1998,7 @@ fn a_paired_ipad_on_wifi_is_offered_v3() {
     assert_eq!(ask(Both, true, 3, [0x11; 16]), None, "another PC's token");
     assert_eq!(ask(Both, true, 3, [0; 16]), None);
     assert_eq!(ask(V3, true, 3, TOKEN), None, "v2 is closed");
-    assert_eq!(ask(Both, false, 3, [0; 16]), Some(false), "pairing is off");
+    assert_eq!(ask(Both, false, 3, TOKEN), None, "pairing is off");
 }
 
 /// An iPad pairs with the six digits the host shows, which then shows others.
@@ -2073,12 +2072,13 @@ fn an_ipad_pairs_with_the_typed_code() {
     let result = pair(&mut rig, peer(5), code);
     assert_eq!(result, Some(Err(Refusal::Paused)));
 
-    // Without its store the host leaves it to v2, if it takes that.
+    // Without its store nobody pairs, also when v2 is open.
     rig.host.pairings = Pairings::Unavailable("a test".into());
     let result = pair(&mut rig, peer(5), code);
     assert_eq!(result, Some(Err(Refusal::Closed)));
     rig.session.set_connections(Connections::Both);
-    assert_eq!(pair(&mut rig, peer(5), code), None);
+    let result = pair(&mut rig, peer(5), code);
+    assert_eq!(result, Some(Err(Refusal::Closed)));
 }
 
 /// An iPad that names a key it holds gets the proof of that key; one the
@@ -2472,9 +2472,10 @@ fn an_ipad_that_moved_is_on_the_list_and_can_be_removed() {
     assert_eq!(connections(), Connections::V3);
     assert!(!pairing.lock().ipads.takes_older());
 
-    assert!(remove(&shared, &id(2)), "no iPad needs the old token");
-    assert_ne!(pairing.lock().token(), token);
-    assert!(pairing.lock().ipads.is_removed(77));
+    let closed = pairing.lock().token();
+    assert_ne!(closed, token, "no iPad needs the old one");
+    remove(&shared, Some(&id(2))).unwrap();
+    assert_ne!(pairing.lock().token(), closed);
     tick(&shared, &config, false, start + EXPIRE_CHECK);
     assert_eq!(list(), []);
     let peer = PeerId::udp(Pad::new(50_000).addr);
@@ -2486,7 +2487,7 @@ fn an_ipad_that_moved_is_on_the_list_and_can_be_removed() {
         }
     };
     let mut pairing = pairing.lock();
-    let hello = hello(pairing.token());
+    let hello = hello(token);
     assert_eq!(pairing.offers(peer, &hello), None);
     assert!(pairing.authorize(peer, &hello, start).is_err());
     let cable = PeerId::usb(3);

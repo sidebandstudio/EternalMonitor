@@ -312,6 +312,10 @@ impl ConfigSource for SharedConfigSource<'_> {
         self.stream_epoch
     }
 
+    fn locked(&self) -> bool {
+        crate::power::locked()
+    }
+
     fn tablet_mode(&self) -> bool {
         self.shared.tablet_mode
     }

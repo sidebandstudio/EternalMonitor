@@ -666,6 +666,10 @@ impl AnalyzerApp {
                 )
                 .to_string(),
         };
+        if required && paused.is_none() {
+            let mut pairing = self.control.shared.pairing.lock();
+            pairing.code_is_shown(Instant::now());
+        }
         let (mut rotate, mut resume) = (false, false);
         widgets::setting_row(ui, tr("Pairing code"), &text, 180.0, |ui| {
             if required && paused.is_some() {

@@ -898,5 +898,12 @@
   "This Mac can't read its list of devices": "This Mac can't read its list of devices",
   "Start over, then each device scans the code once more.": "Start over, then each device scans the code once more.",
   "This copy can't make a private connection": "This copy can't make a private connection",
-  "This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead.": "This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead."
+  "This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead.": "This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead.",
+  "Remove {device}?": "Remove {device}?",
+  "It can only connect after pairing again.": "It can only connect after pairing again.",
+  "Other iPads that will ask for the code once more: {number}": "Other iPads that will ask for the code once more: {number}",
+  "Paired with {device}": "Paired with {device}",
+  "Not yours? Remove it.": "Not yours? Remove it.",
+  "Type this code on your iPad": "Type this code on your iPad",
+  "Type this code on your device": "Type this code on your device"
 }

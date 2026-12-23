@@ -36,13 +36,20 @@
 //!   the stream) is made as a v2 datagram that names it, and sealed as it
 //!   leaves ([`seal`], in `TransportLinks`). What waits to be sent again, or
 //!   for its turn on a cable, waits unsealed, so each copy goes under a
-//!   counter of its own.
+//!   counter of its own. The first message of a session is sealed with the
+//!   device's key alone, so whoever gets that key later can read what an old
+//!   one said (the name, the screen's size). What follows it stays sealed.
 //! - **Without a scan.** A HELLO2 from an iPad that knows v3 and is on the
-//!   cable, or was paired before v3, gets an [`Offer`]: the iPad pairs with
-//!   it, as with a QR, or connects with the key it already has.
+//!   cable of an unlocked PC, or was paired before v3, gets an [`Offer`]: the
+//!   iPad pairs with it, as with a QR. This trusts the network once: the token
+//!   and the offer pass in the clear, moments apart. Forgetting all iPads and
+//!   pairing again with the code or the QR code puts that right.
 //! - **With the typed code.** Both sides agree on a secret from it first
 //!   ([`CodeHost`]). A wrong one counts against the budget it shares with v2,
 //!   and a new one shows once an iPad paired.
+//! - **An invitation ends** (QR code, offer, code) once a device used it, and
+//!   whenever one is removed, with every pairing that isn't finished
+//!   ([`V3Host::end_invitations`]).
 //! - **Record operations.** Remove and Expire end the records' sessions
 //!   and stop accepting their handshakes at once (step 1 of the
 //!   invalidation procedure), then the store retires them. A Finalize that
@@ -55,15 +62,15 @@ use std::time::{Duration, Instant};
 
 use eternal_credstore::{CredentialSnapshot, Finalize, StoreError};
 use eternal_wire::v2::control::{
-    parse_control, ByeReason, ControlHeader, ControlMessage, HelloStatus, Offer, Pong,
-    CONTROL_HEADER_SIZE, FEATURE_SCREEN_CONTROLS, FEATURE_WANTS_INPUT, HOSTCAP_KEYFRAME_PER_LOSS,
-    HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK, HOSTCAP_TABLET,
+    parse_control, ByeReason, ControlHeader, ControlMessage, FailedReason, Hello2, HelloStatus,
+    Offer, Pong, CONTROL_HEADER_SIZE, FEATURE_SCREEN_CONTROLS, FEATURE_WANTS_INPUT,
+    HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK, HOSTCAP_TABLET,
 };
 use eternal_wire::v2::{CommonPrefix, PacketType};
 use eternal_wire::v3::code::{Answer, Ask, CodeHost, Refusal};
 use eternal_wire::v3::cookie::CookieMode;
 use eternal_wire::v3::host::{
-    CloseReason, HostConfig, HostCredentials, HostOutput, HostSessions, PeerAddr,
+    CloseReason, HostConfig, HostCredentials, HostOutput, HostSessions, PeerAddr, MAX_CREDENTIALS,
 };
 use eternal_wire::v3::pairing::{
     PairCredentials, PairOutput, PairingConfig, PairingHost, QrPayload, StoreResult,
@@ -78,15 +85,19 @@ use tracing::{info, warn};
 
 use super::link::{LinkId, PeerId};
 use super::session::{
-    declined, Actions, ConfigSource, Connections, EndReason, Goodbye, Session, HEARTBEAT_INTERVAL,
-    HOLD_LIMIT, LIVENESS_TIMEOUT, REPORT_INTERVAL_MS,
+    declined, Actions, ConfigSource, Connections, EndReason, Goodbye, NotStreaming, Session,
+    HEARTBEAT_INTERVAL, HOLD_LIMIT, LIVENESS_TIMEOUT, REPORT_INTERVAL_MS,
 };
+use crate::pairing::NewPairing;
 
 /// How long the PC shows one QR code: a scan at the end still has time to
 /// pair.
 const QR_SHOWN: Duration = Duration::from_secs(8 * 60);
 /// How long the PC gives the same offer.
 const OFFER_SHOWN: Duration = Duration::from_secs(30);
+/// Pairings that offers on the network leave free, for the QR code, the typed
+/// code and the cable.
+const KEPT_FREE: usize = 8;
 
 impl PeerAddr for PeerId {
     type Bucket = (LinkId, Option<IpAddr>);
@@ -418,6 +429,8 @@ pub struct V3Host {
     codes: CodeHost<PeerId>,
     /// The open offer, the v2 token it is for, and until when it's given.
     offered: Option<(Offer, Option<Id16>, Instant)>,
+    /// Records the writer is adding.
+    adding: Vec<Id16>,
     /// A job came back with the store closed: it stays closed until the
     /// host restarts.
     store_closed: bool,
@@ -510,6 +523,7 @@ impl V3Host {
                 Box::new(eternal_wire::v3::SystemRandom::default()),
             ),
             offered: None,
+            adding: Vec::new(),
             store_closed: false,
             queued: Vec::new(),
             origin: now,
@@ -607,12 +621,11 @@ impl V3Host {
             let control = split_control(datagram);
             let hello = control.is_some_and(|(kind, ..)| kind == PacketType::Hello2 as u8);
             let names_v3 = control.is_some_and(|(_, id, _)| id & SESSION_ID_FLAG != 0);
-            if let Some(offer) = hello
-                .then(|| self.offer_for(session, source, datagram, config, now))
+            if let Some(answer) = hello
+                .then(|| self.answer_hello(session, source, datagram, config, now))
                 .flatten()
             {
-                actions.replies.push((source, offer));
-                return Some(actions);
+                return Some(answer);
             }
             let v2 = hello || session.connections() == Connections::Both && !names_v3;
             return (!v2).then_some(actions);
@@ -636,7 +649,7 @@ impl V3Host {
                 if let (Some(nonce), Some(pairing)) = (heard.wrong, config.pairing()) {
                     pairing.lock().wrong_code(source, nonce, now);
                 }
-                self.apply_pairing(heard.out, now, &mut actions);
+                self.apply_pairing(heard.out, config, now, &mut actions);
                 return Some(actions);
             }
             let mut out = Vec::new();
@@ -656,7 +669,7 @@ impl V3Host {
                 }
             }
             if taken {
-                self.apply_pairing(out, now, &mut actions);
+                self.apply_pairing(out, config, now, &mut actions);
                 return Some(actions);
             }
         }
@@ -674,21 +687,39 @@ impl V3Host {
 
     /// Acts on the pairing's outputs: answers go out as they are (sealed, or
     /// message 2), and a confirmed record goes to the writer.
-    fn apply_pairing(&mut self, out: Vec<PairOutput<PeerId>>, now: Instant, actions: &mut Actions) {
+    fn apply_pairing(
+        &mut self,
+        out: Vec<PairOutput<PeerId>>,
+        config: &impl ConfigSource,
+        now: Instant,
+        actions: &mut Actions,
+    ) {
         for output in out {
             match output {
                 PairOutput::Send { to, datagram } => actions.replies.push((to, datagram)),
-                PairOutput::Store(pending) => self.outbox.push_back(StoreJob::AddPending {
-                    dev_id: pending.dev_id,
-                    slot_id: pending.slot_id,
-                    key: SecretKey(pending.key),
-                    replaces: pending.replaces,
-                    device_name: pending.device_name,
-                    rights: pending.rights,
-                    now_s: self.wall_s(now),
-                }),
-                PairOutput::Paired { device_name, .. } => {
+                PairOutput::Store(pending) => {
+                    self.adding.push(pending.dev_id);
+                    self.outbox.push_back(StoreJob::AddPending {
+                        dev_id: pending.dev_id,
+                        slot_id: pending.slot_id,
+                        key: SecretKey(pending.key),
+                        replaces: pending.replaces,
+                        device_name: pending.device_name,
+                        rights: pending.rights,
+                        now_s: self.wall_s(now),
+                    });
+                }
+                PairOutput::Paired {
+                    dev_id,
+                    device_name,
+                } => {
                     info!(device = %device_name, "Paired an iPad: it can connect now");
+                    if let Some(pairing) = config.pairing() {
+                        pairing.lock().paired(NewPairing {
+                            name: device_name,
+                            slot: self.creds.snapshot.slot_of(&dev_id),
+                        });
+                    }
                 }
             }
         }
@@ -711,7 +742,7 @@ impl V3Host {
         if self.pairings != Pairings::Ready {
             return Err(PairingClosed::Unavailable);
         }
-        if self.creds.snapshot.len() >= eternal_wire::v3::host::MAX_CREDENTIALS {
+        if self.creds.snapshot.len() >= MAX_CREDENTIALS {
             return Err(PairingClosed::Full);
         }
         self.pairing.set_host_name(host_name);
@@ -746,28 +777,62 @@ impl V3Host {
         Ok(link)
     }
 
+    /// What the host tells an iPad on its HELLO2 here. `None` leaves that to
+    /// [`Session`].
+    fn answer_hello(
+        &mut self,
+        session: &mut Session,
+        source: PeerId,
+        datagram: &[u8],
+        config: &impl ConfigSource,
+        now: Instant,
+    ) -> Option<Actions> {
+        let Ok((_, ControlMessage::Hello2(hello))) = parse_control(datagram) else {
+            return None;
+        };
+        // The cable pairs an iPad without a code, so somebody has to be there.
+        let (required, known) = config.pairing().map_or((true, true), |pairing| {
+            let pairing = pairing.lock();
+            (pairing.required, pairing.is_paired(&hello))
+        });
+        if source.link.is_usb() && !known && config.locked() {
+            let v2 = session.connections() == Connections::Both;
+            let waits = hello.proto_max >= PROTOCOL_VERSION || v2;
+            if v2 && !required || !waits {
+                return None;
+            }
+            let locked = NotStreaming::Failed(FailedReason::Locked);
+            let len = Some(datagram.len());
+            return Some(session.answer_not_streaming(source, locked, &hello, len, config, now));
+        }
+        let offer = self.offer_for(session, source, &hello, config, now)?;
+        Some(Actions {
+            replies: vec![(source, offer)],
+            ..Actions::default()
+        })
+    }
+
     /// The answer to a HELLO2 from an iPad that knows v3 and may have it: one
     /// on the cable, or, while the host takes v2, one it is paired with.
     fn offer_for(
         &mut self,
         session: &Session,
         source: PeerId,
-        datagram: &[u8],
+        hello: &Hello2,
         config: &impl ConfigSource,
         now: Instant,
     ) -> Option<Vec<u8>> {
-        let Ok((_, ControlMessage::Hello2(hello))) = parse_control(datagram) else {
-            return None;
-        };
-        let over_cable = matches!(source.link, LinkId::Usb { .. });
+        let over_cable = source.link.is_usb();
+        let kept_free = if over_cable { 0 } else { KEPT_FREE };
         let open = self.pairings == Pairings::Ready
+            && self.creds.snapshot.len() + kept_free < MAX_CREDENTIALS
             && session.open_to_v3(now).is_ok()
             && (over_cable || session.connections() == Connections::Both);
         if hello.proto_max < PROTOCOL_VERSION || !open {
             return None;
         }
         let token = match config.pairing() {
-            Some(pairing) => pairing.lock().offers(source, &hello)?,
+            Some(pairing) => pairing.lock().offers(source, hello)?,
             None => None,
         };
         let shown = self
@@ -796,14 +861,14 @@ impl V3Host {
     ) -> Result<u32, Refusal> {
         let pairing = config.pairing().ok_or(Refusal::Closed)?;
         let code = pairing.lock().code_for(source, now);
-        code.ok_or(Refusal::Paused)
+        code
     }
 
-    /// The answer to an iPad on the network whose user typed the code. While
-    /// the store can't be used, the host leaves it to v2 if it takes that.
+    /// The answer to an iPad on the network whose user types the code. The
+    /// first ask has the window show it.
     fn answer_code(
         &mut self,
-        session: &Session,
+        session: &mut Session,
         source: PeerId,
         ask: Ask,
         config: &impl ConfigSource,
@@ -815,18 +880,63 @@ impl V3Host {
         if self.pairings != Pairings::Ready {
             let (Ask::Who { nonce } | Ask::Share { nonce, .. }) = ask;
             let why = Refusal::Closed;
-            let refused = Answer::Refused { nonce, why };
-            return (session.connections() == Connections::V3).then(|| refused.encode());
+            return Some(Answer::Refused { nonce, why }.encode());
+        }
+        if matches!(ask, Ask::Who { .. }) {
+            session.someone_asks(now);
         }
         self.codes.pairing.set_host_name(&config.host_name());
         let code = self.code_for(source, config, now);
         self.codes.answer(self.at(now), &source, ask, code)
     }
 
-    /// Closes the pairing window: its QR stops working.
+    /// Closes the pairing window: its QR stops working, and the one before.
     pub fn close_pairing(&mut self) {
         self.pairing.close();
         self.pairing_before.close();
+        self.qr = None;
+    }
+
+    /// A device paired by `method`: what it used ends, and the PC shows the
+    /// next.
+    fn used(&mut self, method: PairMethod, config: &impl ConfigSource, now: Instant) {
+        if method == PairMethod::Qr {
+            self.close_pairing();
+        }
+        let Some(pairing) = config.pairing() else {
+            return;
+        };
+        let renewed = match method {
+            PairMethod::Offer => return,
+            PairMethod::Qr => pairing.lock().end_qr(now),
+            PairMethod::Code => pairing.lock().rotate_code(),
+        };
+        if let Err(error) = renewed {
+            warn!(%error, "Could not renew what a device paired with");
+        }
+    }
+
+    /// The offer the PC gave last stops working.
+    fn close_offers(&mut self) {
+        self.offers.close();
+        self.offered = None;
+    }
+
+    /// Ends every QR, offer and code exchange, and drops every pairing that
+    /// isn't finished. Returns the records of those that are being written:
+    /// they are to be removed.
+    fn end_invitations(&mut self) -> Vec<Id16> {
+        self.close_pairing();
+        self.close_offers();
+        self.codes.clear();
+        for pairing in [
+            &mut self.pairing,
+            &mut self.pairing_before,
+            &mut self.offers,
+        ] {
+            pairing.abandon();
+        }
+        self.adding.clone()
     }
 
     /// The live session moved: [`Session`] and the media follow.
@@ -1250,15 +1360,7 @@ impl V3Host {
             self.queued.clear();
             // No QR stays open, and a pairing in flight ends unanswered: it's
             // unknown whether its write landed.
-            for pairing in [
-                &mut self.pairing,
-                &mut self.pairing_before,
-                &mut self.offers,
-                &mut self.codes.pairing,
-            ] {
-                pairing.close();
-                pairing.abandon();
-            }
+            self.end_invitations();
             for live in [self.streaming, self.companion].into_iter().flatten() {
                 out.extend(self.end_sessions(session, &live.dev_id, now, &mut actions));
             }
@@ -1308,6 +1410,7 @@ impl V3Host {
             }
             (StoreJob::Remove { .. }, Ok(_)) => {}
             (StoreJob::AddPending { dev_id, .. }, result) => {
+                self.adding.retain(|adding| *adding != dev_id);
                 // The store's state after the job (and any reopen) decides:
                 // a write that failed after it reached the disk is stored,
                 // and a retry of it would only find a duplicate.
@@ -1321,24 +1424,25 @@ impl V3Host {
                         StoreResult::Failed
                     }
                 };
-                let mut out = Vec::new();
                 // Only one of them has a pairing of that id.
-                for pairing in [
-                    &mut self.pairing,
-                    &mut self.pairing_before,
-                    &mut self.offers,
-                ] {
-                    out.extend(pairing.stored(at, &dev_id, result, &self.creds));
-                }
-                let by_code = self.codes.pairing.stored(at, &dev_id, result, &self.creds);
-                let paired = |out: &PairOutput<_>| matches!(out, PairOutput::Paired { .. });
-                if let Some(pairing) = config.pairing().filter(|_| by_code.iter().any(paired)) {
-                    if let Err(error) = pairing.lock().rotate_code() {
-                        warn!(%error, "Pairing code rotation failed");
+                for method in [PairMethod::Offer, PairMethod::Qr, PairMethod::Code] {
+                    let mut out = Vec::new();
+                    for pairing in [
+                        &mut self.pairing,
+                        &mut self.pairing_before,
+                        &mut self.offers,
+                        &mut self.codes.pairing,
+                    ] {
+                        if pairing.method() == method {
+                            out.extend(pairing.stored(at, &dev_id, result, &self.creds));
+                        }
                     }
+                    let paired = |out: &PairOutput<_>| matches!(out, PairOutput::Paired { .. });
+                    if out.iter().any(paired) {
+                        self.used(method, config, now);
+                    }
+                    self.apply_pairing(out, config, now, &mut actions);
                 }
-                out.extend(by_code);
-                self.apply_pairing(out, now, &mut actions);
             }
         }
         self.apply(session, out, config, now, &mut actions);
@@ -1365,11 +1469,20 @@ impl V3Host {
             let now_s = self.wall_s(now);
             if session.connections() == Connections::Both {
                 let paired = !self.creds.snapshot.is_empty();
-                let closes = config
-                    .pairing()
-                    .is_some_and(|p| p.lock().ipads.close_if_all_moved(paired, now_s));
+                let closes = config.pairing().is_some_and(|pairing| {
+                    let mut pairing = pairing.lock();
+                    let closes = pairing.ipads.close_if_all_moved(paired, now_s);
+                    if closes {
+                        // None of them needs it any more.
+                        if let Err(error) = pairing.renew_token() {
+                            warn!(%error, "Could not renew the pairing token");
+                        }
+                    }
+                    closes
+                });
                 if closes {
                     session.set_connections(Connections::V3);
+                    self.close_offers();
                 }
             }
             // A record whose Finalize is being written is active once it
@@ -1727,6 +1840,10 @@ pub fn handle_v2(
     let mut actions = session.handle_datagram(source, header, message, datagram_len, config, now);
     if let Some(runtime) = v3.as_mut() {
         runtime.host.seal(&session, now, &mut actions);
+        // Whichever key of a QR code is used first ends the other.
+        if config.pairing().is_some_and(|p| p.lock().take_qr_used()) {
+            runtime.host.close_pairing();
+        }
         // No code helps while nothing can pair.
         if session.connections() == Connections::V3 && runtime.host.pairings != Pairings::Ready {
             session.dismiss_asking();
@@ -1874,36 +1991,49 @@ pub fn paired(shared: &crate::control::SharedControl) -> Option<Result<Vec<Paire
         .collect()))
 }
 
-/// Removes a device: its session ends, and it pairs again before the next.
-/// The token iPads had before v3 is replaced with it, unless an iPad that may
-/// have yet to move needs it. True if it was.
-pub fn remove(shared: &crate::control::SharedControl, slot: &Id16) -> bool {
-    if let Some(runtime) = shared.v3.lock().as_mut() {
-        let devices = runtime.host.creds.snapshot.devices();
-        let removed = devices.into_iter().find(|d| d.slot_id == *slot);
-        runtime.removes.extend(removed.map(|d| d.dev_ids));
-    }
-    let mut pairing = shared.pairing.lock();
-    pairing.ipads.remove(slot);
-    if !pairing.ipads.all_moved(crate::ipads::now_s()) {
-        return false;
-    }
-    let renewed = pairing.regenerate_token();
-    if let Err(error) = &renewed {
-        warn!(%error, "Could not renew the pairing token");
-    }
-    renewed.is_ok()
-}
-
-/// Removes every device.
-pub fn remove_all(shared: &crate::control::SharedControl) {
-    if let Some(runtime) = shared.v3.lock().as_mut() {
-        let devices = runtime.host.creds.snapshot.devices();
-        let all: Vec<Id16> = devices.into_iter().flat_map(|d| d.dev_ids).collect();
-        if !all.is_empty() {
-            runtime.request_remove(all);
+/// Removes the device in `slot`, or, with `None`, every device: its session
+/// ends, and it pairs again before the next. The token that iPads without v3
+/// share, the code, and every open invitation end with it, so nothing from
+/// before pairs it or anyone else. Those iPads type the code once more
+/// ([`crate::ipads::Ipads::not_moved`]).
+pub fn remove(
+    shared: &crate::control::SharedControl,
+    slot: Option<&Id16>,
+) -> Result<(), getrandom::Error> {
+    // Held throughout: no pairing starts in between.
+    let mut v3 = shared.v3.lock();
+    if let Some(runtime) = v3.as_mut() {
+        let devices = runtime.host.creds.snapshot.devices().into_iter();
+        let removed = devices.filter(|d| slot.is_none_or(|slot| d.slot_id == *slot));
+        let mut dev_ids: Vec<Id16> = removed.flat_map(|d| d.dev_ids).collect();
+        dev_ids.extend(runtime.host.end_invitations());
+        if !dev_ids.is_empty() {
+            runtime.request_remove(dev_ids);
         }
     }
+    let mut pairing = shared.pairing.lock();
+    if slot.is_none() {
+        pairing.ipads.forget();
+    }
+    pairing.removed(slot)
+}
+
+/// Removes the devices that connect without v3: the one that is connected
+/// leaves, and each types the code once more.
+pub fn remove_older(shared: &crate::control::SharedControl) -> Result<(), getrandom::Error> {
+    let mut v3 = shared.v3.lock();
+    let host = v3.as_mut().map(|runtime| &mut runtime.host);
+    host.into_iter().for_each(V3Host::close_offers);
+    shared.pairing.lock().regenerate_token()?;
+    drop(v3);
+    let older = {
+        let session = shared.session.lock();
+        session.is_active() && session.v3_session_id().is_none()
+    };
+    if older {
+        shared.disconnect_ipad();
+    }
+    Ok(())
 }
 
 /// Whether iPads without v3 connect too; `None` with v3 off, and on a Mac,
@@ -1920,9 +2050,18 @@ pub fn take_older(shared: &crate::control::SharedControl, takes: bool) {
     } else {
         Connections::V3
     };
+    let mut v3 = shared.v3.lock();
     shared.session.lock().set_connections(connections);
     let mut pairing = shared.pairing.lock();
     pairing.ipads.take_older(takes, crate::ipads::now_s());
+    if !takes {
+        if let Some(runtime) = v3.as_mut() {
+            runtime.host.close_offers();
+        }
+        if let Err(error) = pairing.renew_token() {
+            warn!(%error, "Could not renew the pairing token");
+        }
+    }
 }
 
 /// How a datagram leaves ([`seal`]).
@@ -2097,7 +2236,13 @@ fn turn_on(
         Instant::now(),
         wall_us(),
     );
-    let older = !cfg!(target_os = "macos") && shared.pairing.lock().ipads.takes_older();
+    let older = {
+        let mut pairing = shared.pairing.lock();
+        pairing.turn_private();
+        let paired = host.creds.snapshot.len() > 0 || host.pairings != Pairings::Ready;
+        pairing.ipads.keys_opened(paired);
+        !cfg!(target_os = "macos") && pairing.ipads.takes_older()
+    };
     let connections = if older {
         Connections::Both
     } else {
@@ -2167,7 +2312,8 @@ pub fn start_over(shared: &crate::control::SharedControl) -> std::io::Result<()>
         }
     }
     enable(shared);
-    Ok(())
+    // Nothing from before pairs anyone either.
+    remove(shared, None).map_err(std::io::Error::other)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -2181,6 +2327,7 @@ pub fn enable_in(
     dir: &std::path::Path,
     keyring: impl eternal_credstore::Keyring + Send + 'static,
 ) {
+    shared.pairing.lock().ipads.beside_the_keys(dir);
     let mut rng = eternal_wire::v3::SystemRandom::default();
     let opened =
         host_id(dir, &mut rng).and_then(|id| Ok((id, eternal_credstore::StdDisk::new(dir)?)));

@@ -77,7 +77,8 @@ use crate::capture::{listing, OutputInfo};
 use crate::control::{CaptureTarget, GuiControl};
 use crate::gpu_preference::{Change, Preference, SwitchRecord};
 use crate::handoff::Handoff;
-use crate::i18n::{self, tr, Lang};
+use crate::i18n::{self, join, tr, trf, Lang};
+use crate::pairing::NewPairing;
 use crate::picture::Picture;
 use crate::relaunch::Reason;
 use crate::settings::SettingsFile;
@@ -450,6 +451,8 @@ pub struct AnalyzerApp {
     start_refused: bool,
     /// Why the last new code or key couldn't be made.
     pairing_error: Option<String>,
+    /// The device the question before Remove is about.
+    removing: Option<NewPairing>,
     address_read: Option<f64>,
     settings_start_on_boot: bool,
     /// The one question after the first picture hasn't been answered.
@@ -697,6 +700,7 @@ impl AnalyzerApp {
             settings_picture: persisted.picture,
             start_refused: false,
             pairing_error: None,
+            removing: None,
             address_read: None,
             settings_start_on_boot: start_on_boot,
             ask_start_on_boot: persisted.ask_start_on_boot,
@@ -1294,28 +1298,69 @@ impl AnalyzerApp {
     }
 
     fn forget_all_ipads(&mut self) {
-        let result = self.control.shared.pairing.lock().regenerate_token();
-        match result {
-            Ok(()) => {
-                self.last_ipad = None;
-                self.control.shared.pairing.lock().ipads.forget();
-                crate::transport::v3::remove_all(&self.control.shared);
-                self.persist_settings();
-            }
+        match crate::transport::v3::remove(&self.control.shared, None) {
+            Ok(()) => self.last_ipad = None,
             Err(error) => self.pairing_failed("Could not reset pairing", &error),
+        }
+        self.save_new_token();
+    }
+
+    fn name_of<'a>(&self, device: &'a NewPairing) -> &'a str {
+        match device.name.as_str() {
+            "" => self.platform.says(tr("Your iPad"), tr("Your device")),
+            name => name,
         }
     }
 
-    fn remove_ipad(&mut self, slot: &[u8; 16]) {
-        if crate::transport::v3::remove(&self.control.shared, slot) {
-            // The token iPads had before is another one now.
-            self.persist_settings();
+    /// What the question before Remove says: the others that pair again too.
+    fn remove_question(&self, device: &NewPairing) -> (String, String) {
+        let title = trf("Remove {device}?", &[("device", self.name_of(device))]);
+        let mut text = tr("It can only connect after pairing again.").to_owned();
+        let shared = &self.control.shared;
+        if crate::transport::v3::takes_older(shared) == Some(true) {
+            let pairing = shared.pairing.lock();
+            let mut others = pairing.ipads.not_moved(crate::ipads::now_s());
+            if device.slot.is_none() {
+                others = others.saturating_sub(1);
+            }
+            if pairing.required && others > 0 {
+                let number = others.to_string();
+                let others = trf(
+                    "Other iPads that will ask for the code once more: {number}",
+                    &[("number", &number)],
+                );
+                text = join(&[&text, &others]);
+            }
         }
+        (title, text)
+    }
+
+    fn remove_ipad(&mut self, device: &NewPairing) {
+        let shared = &self.control.shared;
+        shared.pairing.lock().seen(device);
+        let slot = device.slot.as_ref();
+        let removed = match slot {
+            Some(slot) => crate::transport::v3::remove(shared, Some(slot)),
+            None => crate::transport::v3::remove_older(shared),
+        };
+        if let Err(error) = removed {
+            self.pairing_failed("Could not remove an iPad", &error);
+        }
+        self.save_new_token();
     }
 
     fn start_pairing_over(&mut self) {
         if let Err(error) = crate::transport::v3::start_over(&self.control.shared) {
             self.pairing_failed("Could not start the pairings over", &error);
+        }
+        self.save_new_token();
+    }
+
+    /// The token iPads have from before v3 may be another one now.
+    fn save_new_token(&self) {
+        let unsaved = self.control.shared.pairing.lock().take_unsaved();
+        if unsaved {
+            self.persist_settings();
         }
     }
 
@@ -1697,6 +1742,7 @@ impl eframe::App for AnalyzerApp {
             update_toast::show(ctx, &version);
         }
         self.flush_settings_if_due();
+        self.save_new_token();
 
         // Holds no lock: a second screen record writer that could not start
         // is started here, once its wait is over.

@@ -644,6 +644,11 @@ pub trait ConfigSource {
     fn host_caps(&self) -> u16 {
         0
     }
+    /// Whether the PC is locked: nobody it belongs to is at it.
+    fn locked(&self) -> bool {
+        false
+    }
+
     /// The port this host receives the stream on and its home network
     /// addresses, which an identity proof signs. None answers no IDENTIFY.
     fn identity_endpoints(&self) -> Option<(u16, Vec<[u8; 4]>)> {
@@ -1139,12 +1144,32 @@ impl Session {
 
     /// The name of the device whose user has the pairing code to type now:
     /// it was turned away without it in the last [`ASKING_FOR`], and hasn't
-    /// connected since.
+    /// connected since. Empty for one that says none.
     pub fn asking_for_code(&self, now: Instant) -> Option<&str> {
         self.asking
             .as_ref()
             .filter(|asking| now.saturating_duration_since(asking.at) < ASKING_FOR)
             .map(|asking| asking.name.as_str())
+    }
+
+    /// A device that says no name wants to pair with the code. None does any
+    /// good while another one is connected.
+    pub(super) fn someone_asks(&mut self, now: Instant) {
+        if self.active.as_ref().is_some_and(|s| s.held_since.is_none()) {
+            return;
+        }
+        match &mut self.asking {
+            Some(asking) if now.saturating_duration_since(asking.at) < ASKING_FOR => {
+                asking.at = now;
+            }
+            asking => {
+                *asking = Some(Asking {
+                    name: String::new(),
+                    device: 0,
+                    at: now,
+                });
+            }
+        }
     }
 
     /// The user doesn't know that device. It is shown again only if it asks
@@ -1660,6 +1685,9 @@ impl Session {
             );
         }
         if self.connections == Connections::V3 && !matches!(source.link, LinkId::Browser { .. }) {
+            if let Some(pairing) = config.pairing().filter(|_| source.link == LinkId::Udp) {
+                pairing.lock().code_in_the_clear(source, &hello, now);
+            }
             // As below: a newer app would ask for the code.
             let status = if speaks_v3(&hello) && self.taken(source, hello.device_id) {
                 HelloStatus::Busy
@@ -1794,14 +1822,13 @@ impl Session {
             self.asking = None;
         }
 
-        if grant.used_code || grant.used_qr {
+        if grant.new_pairing {
             let pairing = pairing.as_mut().expect("the grant has pairing state");
-            let renewed = if grant.used_code {
-                pairing.rotate_code()
-            } else {
-                pairing.renew_qr(now)
-            };
-            if let Err(error) = renewed {
+            pairing.paired(crate::pairing::NewPairing {
+                name: shown_name(&hello.device_name),
+                slot: None,
+            });
+            if let Err(error) = pairing.use_up(&grant, source, now) {
                 warn!(%error, "Pairing code rotation failed");
                 return self.refuse(source, HelloStatus::Error, &hello, hello_len, config, now);
             }
@@ -2343,7 +2370,7 @@ impl Session {
     /// understand these answers pad theirs so every answer fits whole. A
     /// stopping stream answers here too, until its transport ends, so the
     /// bound is here as well as in the standby responder.
-    fn answer_not_streaming(
+    pub(super) fn answer_not_streaming(
         &mut self,
         source: PeerId,
         state: NotStreaming,

@@ -11,6 +11,7 @@ use super::widgets::{self, Tone, GAP};
 use super::{AnalyzerApp, ClientSnapshot, Platform, StatsSnapshot};
 use crate::control::VddStatus;
 use crate::i18n::{self, tr, trf, Lang};
+use crate::pairing::NewPairing;
 use crate::picture::{Instead, Picture};
 use crate::transport::session::ClientInfo;
 use crate::transport::v3::NoList;
@@ -207,8 +208,30 @@ impl AnalyzerApp {
             Some(Err(why)) => return self.no_list_row(ui, why),
             Some(Ok(devices)) => devices,
         };
-        let remove = tr("Remove");
+        let (remove, cancel) = (tr("Remove"), tr("Cancel"));
         for device in devices {
+            let this = NewPairing {
+                name: device.name.clone(),
+                slot: Some(device.slot),
+            };
+            if self.removing.as_ref() == Some(&this) {
+                let (title, text) = self.remove_question(&this);
+                let width = widgets::buttons_width(ui, &[remove, cancel]);
+                let mut answer = None;
+                ui.push_id((device.slot, "question"), |ui| {
+                    widgets::setting_row(ui, &title, &text, width, |ui| {
+                        answer = widgets::remove_or_cancel(ui);
+                    });
+                });
+                widgets::rule(ui);
+                if let Some(yes) = answer {
+                    self.removing = None;
+                    if yes {
+                        self.remove_ipad(&this);
+                    }
+                }
+                continue;
+            }
             let state = if device.connected {
                 tr("Connected")
             } else {
@@ -226,7 +249,7 @@ impl AnalyzerApp {
             });
             widgets::rule(ui);
             if clicked {
-                self.remove_ipad(&device.slot);
+                self.removing = Some(this);
             }
         }
     }

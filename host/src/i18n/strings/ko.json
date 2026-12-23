@@ -898,5 +898,12 @@
   "This Mac can't read its list of devices": "이 Mac이 기기 목록을 읽을 수 없습니다",
   "Start over, then each device scans the code once more.": "처음부터 다시 하면 각 기기에서 코드를 한 번 더 스캔합니다.",
   "This copy can't make a private connection": "이 사본으로는 비공개 연결을 할 수 없습니다",
-  "This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead.": "이것은 테스트용 사본이며, macOS는 테스트용 사본이 키를 보관하지 못하게 합니다. 완성된 EternalMonitor를 사용하세요."
+  "This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead.": "이것은 테스트용 사본이며, macOS는 테스트용 사본이 키를 보관하지 못하게 합니다. 완성된 EternalMonitor를 사용하세요.",
+  "Remove {device}?": "{device}을(를) 제거할까요?",
+  "It can only connect after pairing again.": "다시 페어링해야만 연결할 수 있습니다.",
+  "Other iPads that will ask for the code once more: {number}": "코드를 한 번 더 요청할 다른 iPad: {number}",
+  "Paired with {device}": "{device}와(과) 페어링됨",
+  "Not yours? Remove it.": "내 기기가 아니라면 제거하세요.",
+  "Type this code on your iPad": "iPad에 이 코드를 입력하세요",
+  "Type this code on your device": "기기에 이 코드를 입력하세요"
 }

@@ -18,7 +18,53 @@ use crate::vdd_device::VddProblem;
 #[cfg(target_os = "macos")]
 use crate::virtual_display::SecondScreenStatus;
 
+/// Devices said to have paired at once. The others follow.
+const PAIRED_SHOWN: usize = 3;
+
 impl AnalyzerApp {
+    /// Every device that paired since the window last heard of it, the newest
+    /// first, with a way to turn it out again.
+    fn paired_notices(&mut self, ui: &mut Ui) {
+        let news = self.control.shared.pairing.lock().news().to_vec();
+        for new in news.iter().rev().take(PAIRED_SHOWN) {
+            let asks = self.removing.as_ref() == Some(new);
+            let (title, body) = if asks {
+                self.remove_question(new)
+            } else {
+                (
+                    trf("Paired with {device}", &[("device", self.name_of(new))]),
+                    tr("Not yours? Remove it.").to_owned(),
+                )
+            };
+            let other = if asks { tr("Cancel") } else { tr("Dismiss") };
+            let width = widgets::buttons_width(ui, &[tr("Remove"), other]);
+            let (mut remove, mut leave) = (false, false);
+            ui.push_id((&new.name, new.slot, asks), |ui| {
+                widgets::banner(ui, ACCENT, Icon::Tablet, &title, &body, width, |ui| {
+                    if asks {
+                        let answer = widgets::remove_or_cancel(ui);
+                        (remove, leave) = (answer == Some(true), answer == Some(false));
+                    } else {
+                        leave = widgets::button(ui, Tone::Secondary, None, other).clicked();
+                        ui.add_space(8.0);
+                        remove = widgets::button(ui, Tone::Ghost, None, tr("Remove")).clicked();
+                    }
+                });
+            });
+            ui.add_space(GAP - 10.0);
+            match (asks, remove, leave) {
+                (false, true, _) => self.removing = Some(new.clone()),
+                (false, _, true) => self.control.shared.pairing.lock().seen(new),
+                (true, true, _) => {
+                    self.removing = None;
+                    self.remove_ipad(new);
+                }
+                (true, _, true) => self.removing = None,
+                _ => {}
+            }
+        }
+    }
+
     /// Restart and fault notices, most urgent first. What keeps an iPad from
     /// connecting has its place on the home page itself (see `home.rs`).
     pub(super) fn notices(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
@@ -46,6 +92,7 @@ impl AnalyzerApp {
             );
             ui.add_space(GAP - 10.0);
         }
+        self.paired_notices(ui);
         if self.tablet_mode() {
             // Display capture, encoder and virtual driver warnings don't
             // apply to an input-only session.

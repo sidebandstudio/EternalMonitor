@@ -898,5 +898,12 @@
   "This Mac can't read its list of devices": "Этот Mac не может прочитать свой список устройств",
   "Start over, then each device scans the code once more.": "Начните заново, затем каждое устройство ещё раз отсканирует код.",
   "This copy can't make a private connection": "Эта копия не может создать личное подключение",
-  "This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead.": "Это тестовая копия, а macOS не разрешает тестовой копии хранить ключи. Используйте готовую версию EternalMonitor."
+  "This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead.": "Это тестовая копия, а macOS не разрешает тестовой копии хранить ключи. Используйте готовую версию EternalMonitor.",
+  "Remove {device}?": "Удалить {device}?",
+  "It can only connect after pairing again.": "Подключится только после нового сопряжения.",
+  "Other iPads that will ask for the code once more: {number}": "Другие iPad, которые ещё раз запросят код: {number}",
+  "Paired with {device}": "Сопряжено: {device}",
+  "Not yours? Remove it.": "Не ваше? Удалите его.",
+  "Type this code on your iPad": "Введите этот код на своём iPad",
+  "Type this code on your device": "Введите этот код на своём устройстве"
 }

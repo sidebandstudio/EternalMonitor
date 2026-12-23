@@ -697,9 +697,8 @@ fn mac_in_the_way(
     permission.map(|permission| permission.in_the_way(sent))
 }
 
-/// Nothing can connect without the list of paired devices, once older apps
-/// can't.
-fn no_list(platform: Platform, why: NoList) -> InTheWay {
+/// Without the list of paired devices only older apps connect, if those may.
+fn no_list(platform: Platform, why: NoList, older: bool) -> InTheWay {
     let (title, body) = no_list_text(platform, why);
     InTheWay {
         status: tr("Nothing can connect"),
@@ -709,7 +708,7 @@ fn no_list(platform: Platform, why: NoList) -> InTheWay {
             NoList::Unreadable => Action::StartOver,
             NoList::Unsigned => Action::None,
         },
-        still_connects: false,
+        still_connects: older,
     }
 }
 
@@ -756,11 +755,10 @@ impl AnalyzerApp {
         }
         let stream = StreamState::of(snap, client);
         let shared = &self.control.shared;
-        if !matches!(stream, StreamState::Off | StreamState::WaitingForPort)
-            && shared.session.lock().connections() == Connections::V3
-        {
+        if !matches!(stream, StreamState::Off | StreamState::WaitingForPort) {
             if let Some(Err(why)) = crate::transport::v3::paired(shared) {
-                return Some(no_list(self.platform, why));
+                let older = shared.session.lock().connections() == Connections::Both;
+                return Some(no_list(self.platform, why, older));
             }
         }
         let held = crate::startup::port::held();

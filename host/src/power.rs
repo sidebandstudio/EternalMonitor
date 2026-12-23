@@ -378,6 +378,22 @@ impl<Activity> FullSpeed<Activity> {
 #[cfg(feature = "test-hooks")]
 pub use mac::AT_FULL_SPEED;
 
+/// Whether this PC or Mac is locked: nobody it belongs to is at it.
+#[cfg(windows)]
+pub fn locked() -> bool {
+    windows_impl::locked()
+}
+
+#[cfg(target_os = "macos")]
+pub fn locked() -> bool {
+    crate::input::mac::cg::screen_locked()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn locked() -> bool {
+    false
+}
+
 /// The hidden window's handle, once it exists, for tests that send it
 /// messages as Windows would.
 #[cfg(windows)]
@@ -610,7 +626,9 @@ mod windows_impl {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Power::RegisterSuspendResumeNotification;
     use windows::Win32::System::RemoteDesktop::{
-        WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
+        WTSFreeMemory, WTSQuerySessionInformationW, WTSRegisterSessionNotification,
+        WTSSessionInfoEx, NOTIFY_FOR_THIS_SESSION, WTSINFOEXW, WTS_CURRENT_SERVER_HANDLE,
+        WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
@@ -646,6 +664,31 @@ mod windows_impl {
             });
         if let Err(error) = started {
             tracing::warn!(%error, "Could not start watching for sleep and shutdown");
+        }
+    }
+
+    pub(super) fn locked() -> bool {
+        let mut info = windows::core::PWSTR::null();
+        let mut len = 0;
+        // SAFETY: Windows allocates `info`, at least as long as the structure
+        // for this class when `len` says so, and it's freed once.
+        unsafe {
+            let asked = WTSQuerySessionInformationW(
+                WTS_CURRENT_SERVER_HANDLE,
+                WTS_CURRENT_SESSION,
+                WTSSessionInfoEx,
+                &mut info,
+                &mut len,
+            );
+            if asked.is_err() || info.is_null() {
+                return false;
+            }
+            let ex = info.0.cast::<WTSINFOEXW>();
+            let locked = len as usize >= size_of::<WTSINFOEXW>()
+                && (*ex).Level == 1
+                && (*ex).Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK as i32;
+            WTSFreeMemory(info.0.cast());
+            locked
         }
     }
 

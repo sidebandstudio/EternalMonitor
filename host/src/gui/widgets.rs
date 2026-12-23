@@ -456,6 +456,22 @@ pub fn button_width(ui: &Ui, icon: Option<Icon>, label: &str) -> f32 {
     icon_width + galley.size().x + 28.0
 }
 
+/// Room for these buttons side by side in a banner or a row.
+pub fn buttons_width(ui: &Ui, labels: &[&str]) -> f32 {
+    let widths = labels
+        .iter()
+        .map(|label| button_width(ui, None, label) + 8.0);
+    widths.sum()
+}
+
+/// The answers to the question before Remove, from the right.
+pub fn remove_or_cancel(ui: &mut Ui) -> Option<bool> {
+    let remove = button(ui, Tone::Danger, None, i18n::tr("Remove")).clicked();
+    ui.add_space(8.0);
+    let cancel = button(ui, Tone::Secondary, None, i18n::tr("Cancel")).clicked();
+    (remove || cancel).then_some(remove)
+}
+
 /// A button's label laid out, and the room its icon takes.
 fn button_content(ui: &Ui, icon: Option<Icon>, label: &str) -> (std::sync::Arc<egui::Galley>, f32) {
     let galley = ui.painter().layout_no_wrap(

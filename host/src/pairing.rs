@@ -4,6 +4,7 @@ use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use eternal_wire::v2::control::{Hello2, HelloStatus};
+use eternal_wire::v3::code::Refusal;
 use subtle::ConstantTimeEq;
 use tracing::{info, warn};
 
@@ -12,9 +13,15 @@ use crate::transport::link::{LinkId, PeerId};
 const WINDOW: Duration = Duration::from_secs(60);
 const MAX_IPS: usize = 64;
 /// Wrong codes the host takes, from every address together, per
-/// [`BUDGET_WINDOW`]. One more pauses code pairing for the window.
+/// [`BUDGET_WINDOW`]. The last of them pauses code pairing for the window, and
+/// for longer each time after that.
 pub const CODE_BUDGET: usize = 10;
 pub const BUDGET_WINDOW: Duration = Duration::from_secs(600);
+/// Each pause without a pairing since the last is twice as long, up to this
+/// many times [`BUDGET_WINDOW`].
+const LONGEST_PAUSE: u32 = 32;
+/// How long after the window last showed the code an iPad may send it.
+pub const CODE_SHOWN: Duration = Duration::from_secs(180);
 
 /// How long the QR code shows the same key.
 pub const QR_LIFE: Duration = Duration::from_secs(600);
@@ -98,12 +105,34 @@ pub struct Pairing {
     qr: QrKey,
     /// The key the QR code showed before this one.
     qr_before: Option<QrKey>,
+    /// The PC seals its connections: v3 is on.
+    private: bool,
+    /// There is a window, which last showed the code at `code_seen`.
+    window: bool,
+    code_seen: Option<Instant>,
+    /// An iPad without v3 used the QR code, which also has a key for v3.
+    qr_used: bool,
+    news: Vec<NewPairing>,
+    /// The token changed, and the settings don't have the new one yet.
+    unsaved: bool,
     limiter: RateLimiter,
     budget: CodeBudget,
     /// Browsers' own, so theirs never pauses the iPads' codes.
     browser_budget: CodeBudget,
     /// The iPads that connect without v3.
     pub ipads: crate::ipads::Ipads,
+}
+
+/// New pairings the window still has to say something about.
+const NEWS_KEPT: usize = 16;
+
+/// A device that paired just now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewPairing {
+    pub name: String,
+    /// Its place among the v3 pairings. `None` for one without v3: it has the
+    /// token that all of those have.
+    pub slot: Option<[u8; 16]>,
 }
 
 pub struct Grant {
@@ -126,6 +155,12 @@ impl Pairing {
             code: random_code(0)?,
             qr: QrKey::new(Instant::now())?,
             qr_before: None,
+            private: false,
+            window: false,
+            code_seen: None,
+            qr_used: false,
+            news: Vec::new(),
+            unsaved: false,
             limiter: RateLimiter::default(),
             budget: CodeBudget::default(),
             browser_budget: CodeBudget::default(),
@@ -161,6 +196,14 @@ impl Pairing {
         Ok(())
     }
 
+    /// The QR code was used: its key ends at once, and so does the one
+    /// before it.
+    pub fn end_qr(&mut self, now: Instant) -> Result<(), getrandom::Error> {
+        self.qr = QrKey::new(now)?;
+        self.qr_before = None;
+        Ok(())
+    }
+
     /// Debug builds only: the key the QR code shows in a test's pictures.
     #[cfg(debug_assertions)]
     #[doc(hidden)]
@@ -190,8 +233,92 @@ impl Pairing {
 
     pub fn rotate_code(&mut self) -> Result<(), getrandom::Error> {
         self.code = random_code(self.code)?;
+        self.code_seen = None;
         self.log_code();
         Ok(())
+    }
+
+    /// v3 is on: what pairs a device ends once it was used, every new pairing
+    /// is said ([`Self::news`]), and with a window the code counts only while
+    /// that shows it ([`CODE_SHOWN`]).
+    pub fn turn_private(&mut self) {
+        self.private = true;
+    }
+
+    pub fn has_window(&mut self) {
+        self.window = true;
+    }
+
+    /// The window shows the code.
+    pub fn code_is_shown(&mut self, now: Instant) {
+        self.code_seen = Some(now);
+    }
+
+    fn code_counts(&self, now: Instant) -> bool {
+        !(self.private && self.window)
+            || self
+                .code_seen
+                .is_some_and(|at| now.saturating_duration_since(at) < CODE_SHOWN)
+    }
+
+    /// A device paired: the next pause for typed codes is a short one again,
+    /// and the window says so.
+    pub fn paired(&mut self, new: NewPairing) {
+        self.budget.pauses = 0;
+        self.browser_budget.pauses = 0;
+        if self.private {
+            self.news.retain(|old| *old != new);
+            self.news.push(new);
+            let old = self.news.len().saturating_sub(NEWS_KEPT);
+            self.news.drain(..old);
+        }
+    }
+
+    /// A device without v3 used the grant, which its code or QR code gave it.
+    pub fn use_up(
+        &mut self,
+        grant: &Grant,
+        from: PeerId,
+        now: Instant,
+    ) -> Result<(), getrandom::Error> {
+        if grant.used_code {
+            self.rotate_code()
+        } else if self.private && !from.link.is_usb() {
+            self.qr_used = true;
+            self.end_qr(now)
+        } else if grant.used_qr {
+            self.renew_qr(now)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Whether a device without v3 used the QR code since the last call.
+    pub fn take_qr_used(&mut self) -> bool {
+        std::mem::take(&mut self.qr_used)
+    }
+
+    /// The devices that paired and haven't been acknowledged, oldest first.
+    pub fn news(&self) -> &[NewPairing] {
+        &self.news
+    }
+
+    /// The person has seen this one.
+    pub fn seen(&mut self, new: &NewPairing) {
+        self.news.retain(|old| old != new);
+    }
+
+    /// The v3 device in `slot`, or every one of them, was removed.
+    fn no_news_of(&mut self, slot: Option<&[u8; 16]>) {
+        self.news
+            .retain(|new| slot.is_some() && new.slot.as_ref() != slot);
+    }
+
+    /// The device in `slot` of the v3 pairings, or all of them, are removed.
+    /// Every token, code and QR key from before ends with it.
+    pub fn removed(&mut self, slot: Option<&[u8; 16]>) -> Result<(), getrandom::Error> {
+        self.no_news_of(slot);
+        self.regenerate_token()
     }
 
     /// How much longer code pairing stays paused after too many wrong
@@ -226,31 +353,60 @@ impl Pairing {
         )
     }
 
+    /// Another token, code and QR key: whoever has one of the old ones pairs
+    /// again.
     pub fn regenerate_token(&mut self) -> Result<(), getrandom::Error> {
-        let token = new_token()?;
         let qr = QrKey::new(Instant::now())?;
         self.rotate_code()?;
-        self.token = token;
+        self.renew_token()?;
         self.qr = qr;
         self.qr_before = None;
         Ok(())
     }
 
+    /// Another token: iPads that connect with it pair again.
+    pub fn renew_token(&mut self) -> Result<(), getrandom::Error> {
+        self.token = new_token()?;
+        self.unsaved = true;
+        self.news.retain(|new| new.slot.is_some());
+        Ok(())
+    }
+
+    /// Whether the settings are to be saved for a new token. Once for each.
+    pub fn take_unsaved(&mut self) -> bool {
+        std::mem::take(&mut self.unsaved)
+    }
+
     /// Whether the host offers v3 to the iPad behind `hello` ([`Offer`]), and
     /// the token the offer is for. An iPad with a code or a QR code to give
-    /// pairs with that first.
+    /// pairs with that first. While pairing is off, one on the network gets
+    /// none: a key would outlast the switch.
     ///
     /// [`Offer`]: eternal_wire::v2::control::Offer
     pub fn offers(&self, peer: PeerId, hello: &Hello2) -> Option<Option<[u8; 16]>> {
-        if peer.link.is_usb() || !self.required {
+        if peer.link.is_usb() {
             return Some(None);
         }
-        self.is_paired(hello).then_some(Some(self.token))
+        (self.required && self.is_paired(hello)).then_some(Some(self.token))
     }
 
     /// Whether `hello` comes from an iPad this PC is paired with.
-    fn is_paired(&self, hello: &Hello2) -> bool {
-        bool::from(hello.auth_token.ct_eq(&self.token)) && !self.ipads.is_removed(hello.device_id)
+    pub fn is_paired(&self, hello: &Hello2) -> bool {
+        bool::from(hello.auth_token.ct_eq(&self.token))
+    }
+
+    /// An iPad sent the code unsealed to a PC that takes only sealed
+    /// connections: whoever heard it could use it, so another one shows. A
+    /// wrong one counts as ever.
+    pub fn code_in_the_clear(&mut self, peer: PeerId, hello: &Hello2, now: Instant) {
+        if hello.pairing_code == 0 {
+            return;
+        }
+        if !bool::from(hello.pairing_code.ct_eq(&self.code)) {
+            self.fail(Source::of(peer), false, hello.into(), now);
+        } else if let Err(error) = self.rotate_code() {
+            warn!(%error, "Pairing code rotation failed");
+        }
     }
 
     pub fn authorize(
@@ -293,6 +449,11 @@ impl Pairing {
         }
         let usb = peer.link.is_usb();
         let source = Source::of(peer);
+        let mut request = FailedRequest::from(hello);
+        if !self.code_counts(now) {
+            // As if it had sent none.
+            request.code = 0;
+        }
         if source.is_some_and(|source| self.limiter.blocked(source, now)) {
             return Err(HelloStatus::RateLimited);
         }
@@ -301,10 +462,10 @@ impl Pairing {
         } else {
             &mut self.budget
         };
-        if !usb && hello.pairing_code != 0 && budget.paused(now) {
+        if !usb && request.code != 0 && budget.paused(now) {
             return Err(HelloStatus::RateLimited);
         }
-        if hello.pairing_code != 0 && bool::from(hello.pairing_code.ct_eq(&self.code)) {
+        if request.code != 0 && bool::from(request.code.ct_eq(&self.code)) {
             return Ok(Grant {
                 token: self.token,
                 used_code: true,
@@ -320,17 +481,23 @@ impl Pairing {
                 new_pairing: true,
             });
         }
-        if self.fail(source, browser, hello.into(), now) {
+        if self.fail(source, browser, request, now) {
             return Err(HelloStatus::RateLimited);
         }
         Err(HelloStatus::Unauthorized)
     }
 
-    /// The code a v3 iPad at `peer` may have typed, or `None` while codes are
-    /// paused for it.
-    pub fn code_for(&mut self, peer: PeerId, now: Instant) -> Option<u32> {
+    /// The code a v3 iPad at `peer` may have typed, or why none counts: they
+    /// are paused for it, or the window doesn't show one.
+    pub fn code_for(&mut self, peer: PeerId, now: Instant) -> Result<u32, Refusal> {
         let blocked = Source::of(peer).is_some_and(|source| self.limiter.blocked(source, now));
-        (!blocked && !self.budget.paused(now)).then_some(self.code)
+        if blocked || self.budget.paused(now) {
+            Err(Refusal::Paused)
+        } else if !self.code_counts(now) {
+            Err(Refusal::Wrong)
+        } else {
+            Ok(self.code)
+        }
     }
 
     /// A v3 iPad at `peer` typed a wrong code. `nonce` is its own for the try.
@@ -367,7 +534,7 @@ impl Pairing {
             if request.code != 0 && self.browser_budget.spend(request, now) {
                 warn!(
                     wrong_codes = CODE_BUDGET,
-                    minutes = BUDGET_WINDOW.as_secs() / 60,
+                    minutes = self.browser_budget.pause().as_secs() / 60,
                     "Too many wrong pairing codes from browsers: they can't pair with one for now"
                 );
                 limited = true;
@@ -375,7 +542,7 @@ impl Pairing {
         } else if request.code != 0 && self.budget.spend(request, now) {
             warn!(
                 wrong_codes = CODE_BUDGET,
-                minutes = BUDGET_WINDOW.as_secs() / 60,
+                minutes = self.budget.pause().as_secs() / 60,
                 "Too many wrong pairing codes: code pairing paused, with a new code"
             );
             if let Err(error) = self.rotate_code() {
@@ -393,14 +560,25 @@ struct CodeBudget {
     /// Wrong codes in the last [`BUDGET_WINDOW`], oldest first.
     spent: VecDeque<(Instant, FailedRequest)>,
     paused_until: Option<Instant>,
+    /// Pauses since a device last paired.
+    pauses: u32,
 }
 
 impl CodeBudget {
     fn paused(&mut self, now: Instant) -> bool {
         if self.paused_until.is_some_and(|until| now >= until) {
-            *self = Self::default();
+            *self = Self {
+                pauses: self.pauses,
+                ..Self::default()
+            };
         }
         self.paused_until.is_some()
+    }
+
+    /// How long the pause is that began last.
+    fn pause(&self) -> Duration {
+        let doubled = 1u32.checked_shl(self.pauses.saturating_sub(1));
+        BUDGET_WINDOW * doubled.unwrap_or(LONGEST_PAUSE).min(LONGEST_PAUSE)
     }
 
     /// Counts one wrong code. True when it spends the budget and pauses
@@ -424,7 +602,8 @@ impl CodeBudget {
         if self.spent.len() < CODE_BUDGET {
             return false;
         }
-        self.paused_until = Some(now + BUDGET_WINDOW);
+        self.pauses = self.pauses.saturating_add(1);
+        self.paused_until = Some(now + self.pause());
         true
     }
 }

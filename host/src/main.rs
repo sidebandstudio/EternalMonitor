@@ -212,6 +212,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         eternal_host::transport::v3::enable(&shared);
+        if !std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1") {
+            shared.pairing.lock().has_window();
+        }
     }
     // Each Troubleshooting knob: an environment variable (developers, CI)
     // wins, then the saved setting, then Automatic.

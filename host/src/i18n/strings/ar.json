@@ -898,5 +898,12 @@
   "This Mac can't read its list of devices": "تعذّر على هذا الـ Mac قراءة قائمة أجهزته",
   "Start over, then each device scans the code once more.": "ابدأ من جديد، ثم يمسح كل جهاز الرمز مرة أخرى.",
   "This copy can't make a private connection": "لا تستطيع هذه النسخة إنشاء اتصال خاص",
-  "This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead.": "هذه نسخة تجريبية، ولا يسمح macOS لنسخة تجريبية بحفظ المفاتيح. استخدم النسخة النهائية من EternalMonitor."
+  "This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead.": "هذه نسخة تجريبية، ولا يسمح macOS لنسخة تجريبية بحفظ المفاتيح. استخدم النسخة النهائية من EternalMonitor.",
+  "Remove {device}?": "هل تريد إزالة {device}؟",
+  "It can only connect after pairing again.": "لن يتصل إلا بعد إقرانه من جديد.",
+  "Other iPads that will ask for the code once more: {number}": "أجهزة iPad الأخرى التي ستطلب الرمز مرة أخرى: {number}",
+  "Paired with {device}": "تم الاقتران مع {device}",
+  "Not yours? Remove it.": "ليس لك؟ أزِله.",
+  "Type this code on your iPad": "اكتب هذا الرمز على جهاز iPad",
+  "Type this code on your device": "اكتب هذا الرمز على جهازك"
 }

@@ -898,5 +898,12 @@
   "This Mac can't read its list of devices": "这台 Mac 无法读取它的设备列表",
   "Start over, then each device scans the code once more.": "重新开始，然后每台设备再扫描一次二维码。",
   "This copy can't make a private connection": "此副本无法建立私密连接",
-  "This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead.": "这是测试副本，macOS 不允许测试副本保存密钥。请改用正式版 EternalMonitor。"
+  "This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead.": "这是测试副本，macOS 不允许测试副本保存密钥。请改用正式版 EternalMonitor。",
+  "Remove {device}?": "移除 {device}？",
+  "It can only connect after pairing again.": "需要重新配对后才能连接。",
+  "Other iPads that will ask for the code once more: {number}": "还需要再输入一次配对码的其他 iPad：{number}",
+  "Paired with {device}": "已与 {device} 配对",
+  "Not yours? Remove it.": "不是你的？请移除。",
+  "Type this code on your iPad": "在你的 iPad 上输入此配对码",
+  "Type this code on your device": "在你的设备上输入此配对码"
 }
