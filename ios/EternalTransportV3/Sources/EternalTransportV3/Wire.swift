@@ -24,6 +24,8 @@ public enum V3 {
     public static let handshake2Type: UInt8 = 0x41
     /// Extension tag of the reconnect handshake.
     public static let extSession: UInt16 = 0x0001
+    /// Extension tag of the QR pairing handshake.
+    public static let extPairQR: UInt16 = 0x0002
     /// Sealed inner types below this are v2 messages, the application's;
     /// from here up they are the protocol's own, and one this side doesn't
     /// know is dropped, never counted as application data.
@@ -52,6 +54,20 @@ public enum V3 {
     public static let noiseOverhead = 32 + 16
     /// The largest Noise message either side accepts.
     public static let maxNoiseMessage = 1024
+
+    /// An app version either side sends: 1 to 32 ASCII letters, digits, `.`,
+    /// `+` and `-`.
+    public static func isVersion(_ text: String) -> Bool {
+        (1...32).contains(text.utf8.count) && text.utf8.allSatisfy {
+            switch $0 {
+            case UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "A")...UInt8(ascii: "Z"),
+                 UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "."), UInt8(ascii: "+"), UInt8(ascii: "-"):
+                return true
+            default:
+                return false
+            }
+        }
+    }
 
     /// `lv_cat`, CPace's length-prefixed concatenation: each item is
     /// preceded by its length as an unsigned LEB128 integer.
@@ -158,7 +174,19 @@ public enum V3Kind: Equatable {
 public enum Wire {
     /// Builds message 1 around a Noise message.
     public static func encodeMsg1(clientNonce: UInt32, listenPort: UInt16, devId: Id16, noise: [UInt8]) -> [UInt8] {
-        let extLength = 16 + noise.count
+        encodeHello2(clientNonce: clientNonce, listenPort: listenPort, tag: V3.extSession, devId.bytes + noise)
+    }
+
+    /// Builds pairing message 1 around a Noise message.
+    static func encodePairMsg1(clientNonce: UInt32, listenPort: UInt16, slotId: Id16, nonceI: [UInt8], version: String,
+                               noise: [UInt8]) -> [UInt8] {
+        encodeHello2(clientNonce: clientNonce, listenPort: listenPort, tag: V3.extPairQR,
+                     slotId.bytes + nonceI + [UInt8(version.utf8.count)] + Array(version.utf8) + noise)
+    }
+
+    /// The HELLO2 shell with one extension.
+    private static func encodeHello2(clientNonce: UInt32, listenPort: UInt16, tag: UInt16, _ ext: [UInt8]) -> [UInt8] {
+        let extLength = ext.count
         let bodyLength = V3.hello2ShellSize + V3.extensionHeaderSize + extLength
         var out: [UInt8] = []
         out.reserveCapacity(V2.controlHeaderSize + bodyLength)
@@ -171,10 +199,9 @@ public enum Wire {
         // decoder_caps, feature_caps, four screen fields, refresh_hz,
         // name_len, then the 29-byte tail: 14 + 29 zero bytes.
         out.append(contentsOf: [UInt8](repeating: 0, count: 14 + 29))
-        appendLE(&out, V3.extSession)
+        appendLE(&out, tag)
         appendLE(&out, UInt16(extLength))
-        out.append(contentsOf: devId.bytes)
-        out.append(contentsOf: noise)
+        out.append(contentsOf: ext)
         return out
     }
 
@@ -191,7 +218,7 @@ public enum Wire {
         guard Array(datagram[8..<16]) == [0, 0, 0, 0, 1, 0, 0, 0] else {
             throw WireError.invalidField("header")
         }
-        let ext = try extensionPayload(&reader)
+        let ext = try extensionPayload(&reader, tag: V3.extSession)
         var e = ByteReader(ext)
         let devId = try e.id16()
         let noise = e.rest()
@@ -212,10 +239,19 @@ public enum Wire {
 
     /// Parses message 2 and returns its Noise message.
     public static func parseMsg2(_ datagram: [UInt8]) throws -> [UInt8] {
+        try parseMsg2(datagram, tag: V3.extSession)
+    }
+
+    /// Parses pairing message 2 and returns its Noise message.
+    static func parsePairMsg2(_ datagram: [UInt8]) throws -> [UInt8] {
+        try parseMsg2(datagram, tag: V3.extPairQR)
+    }
+
+    private static func parseMsg2(_ datagram: [UInt8], tag: UInt16) throws -> [UInt8] {
         let body = try controlBody(datagram, packetType: V3.handshake2Type)
         guard datagram[8..<16].allSatisfy({ $0 == 0 }) else { throw WireError.invalidField("header") }
         var reader = ByteReader(body)
-        let noise = try extensionPayload(&reader)
+        let noise = try extensionPayload(&reader, tag: tag)
         try checkNoiseLength(noise)
         return noise
     }
@@ -291,8 +327,8 @@ public enum Wire {
     }
 
     /// Reads one extension that runs exactly to the end of the body.
-    static func extensionPayload(_ reader: inout ByteReader) throws -> [UInt8] {
-        guard try reader.u16() == V3.extSession else { throw WireError.invalidField("extension_tag") }
+    static func extensionPayload(_ reader: inout ByteReader, tag: UInt16) throws -> [UInt8] {
+        guard try reader.u16() == tag else { throw WireError.invalidField("extension_tag") }
         let length = Int(try reader.u16())
         guard length == reader.remaining else { throw WireError.lengthMismatch }
         return try reader.take(length)

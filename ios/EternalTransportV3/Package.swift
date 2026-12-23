@@ -1,7 +1,7 @@
 // swift-tools-version:5.9
 // The iPad's transport v3 core: the reconnect handshake, sealed records, the
-// replay window, the reconnect state machine and the key rule. Phase 3a of
-// the transport security design. Not yet a dependency of the app target.
+// replay window, QR pairing, the reconnect state machine and the key rule. Not
+// yet a dependency of the app target.
 import PackageDescription
 
 let package = Package(

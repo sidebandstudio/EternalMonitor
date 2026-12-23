@@ -65,7 +65,12 @@ fuzz_target!(|data: &[u8]| {
     }
     if let Ok(text) = std::str::from_utf8(data) {
         if let Ok(qr) = QrPayload::parse(text) {
-            assert_eq!(*qr.encode(), text, "a QR has exactly one form");
+            let encoded = qr.encode();
+            let later = text.strip_prefix(encoded.as_str());
+            assert!(
+                later.is_some_and(|rest| rest.is_empty() || rest.starts_with('&')),
+                "a QR has exactly one form, before any later fields"
+            );
         }
     }
     if let Ok(hello) = PairHello::parse(data) {

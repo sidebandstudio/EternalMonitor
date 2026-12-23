@@ -182,64 +182,33 @@ public final class SessionKeys {
     }
 }
 
-/// The iPad's side of one attempt, between sending message 1 and reading
-/// message 2. Each attempt has its own ephemeral key, so a recorded
-/// message 1 can never complete a session.
-public final class Initiator {
-    /// The message 1 datagram. Retries resend these same bytes.
-    public let msg1: [UInt8]
-    /// Nil once a message 2 has authenticated: the handshake is over.
-    private var state: SymmetricState?
-    private var ephemeral: Curve25519.KeyAgreement.PrivateKey?
+/// The initiator's side of NNpsk0, in both handshakes: made with message 1,
+/// then reads message 2. Reading changes nothing, so its owner drops it once
+/// a message 2 has authenticated.
+struct NoiseInitiator {
+    let message1: [UInt8]
+    private let state: SymmetricState
+    private let ephemeral: Curve25519.KeyAgreement.PrivateKey
 
-    /// Starts an attempt with a fresh ephemeral key from the system CSPRNG.
-    public convenience init(key: ClientKey, hostId: Id16, clientNonce: UInt32, payload: HelloPayload) throws {
-        try self.init(key: key, hostId: hostId, clientNonce: clientNonce, payload: payload,
-                      ephemeral: Curve25519.KeyAgreement.PrivateKey())
-    }
-
-    /// With a fixed ephemeral, for golden transcripts and tests only.
-    init(key: ClientKey, hostId: Id16, clientNonce: UInt32, payload: HelloPayload,
-         ephemeral: Curve25519.KeyAgreement.PrivateKey) throws {
+    init(psk: SecretBytes, prologue: [UInt8], payload: [UInt8], ephemeral: Curve25519.KeyAgreement.PrivateKey) throws {
         var state = SymmetricState(protocolName: V3.noiseParams)
-        state.mixHash(V3.sessionPrologue(devId: key.devId, hostId: hostId))
+        state.mixHash(prologue)
         // -> psk, e
-        state.mixKeyAndHash(key.kDev)
+        state.mixKeyAndHash(psk)
         let ephemeralPublic = Array(ephemeral.publicKey.rawRepresentation)
         state.mixHash(ephemeralPublic)
         state.mixKey(ephemeralPublic)
-        let ciphertext = state.encryptAndHash(payload.encode())
-        let noise = ephemeralPublic + ciphertext
-        guard noise.count <= V3.maxNoiseMessage else { throw V3Error.handshake }
-        msg1 = Wire.encodeMsg1(clientNonce: clientNonce, listenPort: payload.listenPort,
-                               devId: key.devId, noise: noise)
+        message1 = ephemeralPublic + state.encryptAndHash(payload)
+        guard message1.count <= V3.maxNoiseMessage else { throw V3Error.handshake }
         self.state = state
         self.ephemeral = ephemeral
     }
 
-    /// True once a message 2 has authenticated, whatever its payload said.
-    public var isFinished: Bool { state == nil }
-
-    /// Reads a message 2 datagram.
-    ///
-    /// - A framing error or a failed authentication changes nothing, so a
-    ///   forged or stale message 2 doesn't spoil the real one arriving
-    ///   later (as `snow` restores its state).
-    /// - Once Noise authenticates, the handshake is over (gap 7): the
-    ///   ephemeral key is dropped, and if the payload then fails to parse,
-    ///   the attempt can't read another message 2. Only a holder of `K_dev`
-    ///   can produce such a message, so it's a bug signal, not an attack.
-    /// - Returns the session keys for an `Accept` only.
-    public func readMsg2(_ datagram: [UInt8]) throws -> (Msg2Payload, SessionKeys?) {
-        guard var working = state, let ephemeral else { throw V3Error.handshake }
-        let noise: [UInt8]
-        do {
-            noise = try Wire.parseMsg2(datagram)
-        } catch let error as WireError {
-            throw V3Error.wire(error)
-        }
+    /// The payload of message 2 and the session's keys, or `V3Error.auth`.
+    func read(_ message2: [UInt8]) throws -> (payload: [UInt8], keys: SessionKeys) {
+        var working = state
         // <- e, ee
-        let responderEphemeral = Array(noise[..<32])
+        let responderEphemeral = Array(message2[..<32])
         working.mixHash(responderEphemeral)
         working.mixKey(responderEphemeral)
         do {
@@ -253,9 +222,59 @@ public final class Initiator {
             // authenticate.
             throw V3Error.auth
         }
-        let plaintext = try working.decryptAndHash(Array(noise[32...]))
-        state = nil
-        self.ephemeral = nil
+        let payload = try working.decryptAndHash(Array(message2[32...]))
+        return (payload, SessionKeys(split: working.split(), handshakeHash: working.handshakeHash))
+    }
+}
+
+/// The iPad's side of one attempt, between sending message 1 and reading
+/// message 2. Each attempt has its own ephemeral key, so a recorded
+/// message 1 can never complete a session.
+public final class Initiator {
+    /// The message 1 datagram. Retries resend these same bytes.
+    public let msg1: [UInt8]
+    /// Nil once a message 2 has authenticated: the handshake is over.
+    private var noise: NoiseInitiator?
+
+    /// Starts an attempt with a fresh ephemeral key from the system CSPRNG.
+    public convenience init(key: ClientKey, hostId: Id16, clientNonce: UInt32, payload: HelloPayload) throws {
+        try self.init(key: key, hostId: hostId, clientNonce: clientNonce, payload: payload,
+                      ephemeral: Curve25519.KeyAgreement.PrivateKey())
+    }
+
+    /// With a fixed ephemeral, for golden transcripts and tests only.
+    init(key: ClientKey, hostId: Id16, clientNonce: UInt32, payload: HelloPayload,
+         ephemeral: Curve25519.KeyAgreement.PrivateKey) throws {
+        let noise = try NoiseInitiator(psk: key.kDev, prologue: V3.sessionPrologue(devId: key.devId, hostId: hostId),
+                                       payload: payload.encode(), ephemeral: ephemeral)
+        msg1 = Wire.encodeMsg1(clientNonce: clientNonce, listenPort: payload.listenPort,
+                               devId: key.devId, noise: noise.message1)
+        self.noise = noise
+    }
+
+    /// True once a message 2 has authenticated, whatever its payload said.
+    public var isFinished: Bool { noise == nil }
+
+    /// Reads a message 2 datagram.
+    ///
+    /// - A framing error or a failed authentication changes nothing, so a
+    ///   forged or stale message 2 doesn't spoil the real one arriving
+    ///   later (as `snow` restores its state).
+    /// - Once Noise authenticates, the handshake is over (gap 7): the
+    ///   ephemeral key is dropped, and if the payload then fails to parse,
+    ///   the attempt can't read another message 2. Only a holder of `K_dev`
+    ///   can produce such a message, so it's a bug signal, not an attack.
+    /// - Returns the session keys for an `Accept` only.
+    public func readMsg2(_ datagram: [UInt8]) throws -> (Msg2Payload, SessionKeys?) {
+        guard let noise else { throw V3Error.handshake }
+        let message2: [UInt8]
+        do {
+            message2 = try Wire.parseMsg2(datagram)
+        } catch let error as WireError {
+            throw V3Error.wire(error)
+        }
+        let (plaintext, keys) = try noise.read(message2)
+        self.noise = nil
         let reply: Msg2Payload
         do {
             reply = try Msg2Payload.parse(plaintext)
@@ -263,6 +282,6 @@ public final class Initiator {
             throw V3Error.wire(error)
         }
         guard case .accept = reply else { return (reply, nil) }
-        return (reply, SessionKeys(split: working.split(), handshakeHash: working.handshakeHash))
+        return (reply, keys)
     }
 }

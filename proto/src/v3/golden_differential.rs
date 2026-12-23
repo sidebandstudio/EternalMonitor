@@ -25,7 +25,9 @@
 //! ([`wire::is_application`]) or `[3]` if it is a protocol type the client
 //! drops (an empty input is rejected);
 //! `msg1` is `dev_id || client_nonce || noise`; `msg2` the Noise message;
-//! `record_header` `session_id || counter`; `classify` one byte (0
+//! `pair_msg2` the pairing's; `pair_accept` and `cookie_reply` re-encode;
+//! `pair_message` is `[1, inner_type] || body`, or `[2]` for any other inner
+//! type; `record_header` `session_id || counter`; `classify` one byte (0
 //! handshake 1, 1 handshake 2, 2 sealed, 3 other) and never rejects.
 //!
 //! Regenerate only on a deliberate wire change:
@@ -33,10 +35,13 @@
 
 use ring::digest::{Context, SHA256};
 
+use super::cookie::CookieReply;
 use super::golden::check;
 use super::record::RecordHeader;
 use super::vectors::load;
-use super::wire::{self, HelloPayload, Msg2Payload, SessionMessage, SlotStatus, V3Kind};
+use super::wire::{
+    self, HelloPayload, Msg2Payload, PairAccept, PairMessage, SessionMessage, SlotStatus, V3Kind,
+};
 
 const CASES: usize = 4000;
 
@@ -138,6 +143,30 @@ fn msg1(input: &[u8]) -> Option<Vec<u8>> {
 
 fn msg2(input: &[u8]) -> Option<Vec<u8>> {
     wire::parse_msg2(input).ok().map(<[u8]>::to_vec)
+}
+
+fn pair_msg2(input: &[u8]) -> Option<Vec<u8>> {
+    wire::parse_pair2(input).ok().map(<[u8]>::to_vec)
+}
+
+fn pair_accept(input: &[u8]) -> Option<Vec<u8>> {
+    PairAccept::parse(input).ok().map(|a| a.encode().to_vec())
+}
+
+fn pair_message(input: &[u8]) -> Option<Vec<u8>> {
+    let (&inner, body) = input.split_first()?;
+    Some(match PairMessage::parse(inner, body).ok()? {
+        Some(message) => {
+            let mut out = vec![1, message.inner_type()];
+            out.extend(message.encode_body());
+            out
+        }
+        None => vec![2],
+    })
+}
+
+fn cookie_reply(input: &[u8]) -> Option<Vec<u8>> {
+    CookieReply::parse(input).ok().map(|r| r.encode())
 }
 
 fn record_header(input: &[u8]) -> Option<Vec<u8>> {
@@ -278,6 +307,49 @@ fn differential() -> Vec<(String, Vec<u8>)> {
             s["reject_framing.msg1_protocol_2"].clone(),
         ],
         classify,
+        &mut out,
+    );
+    let p = load("pairing_golden.txt");
+    run(
+        "pair_msg2",
+        0x1009,
+        vec![p["msg2"].clone(), s["msg2"].clone()],
+        pair_msg2,
+        &mut out,
+    );
+    run(
+        "pair_accept",
+        0x100A,
+        vec![p["input.accept_payload"].clone()],
+        pair_accept,
+        &mut out,
+    );
+    let confirm = |flag: u8, len: usize| {
+        let mut v = vec![7; 1 + 32];
+        v[0] = wire::INNER_PAIR_CONFIRM;
+        v.push(flag);
+        v.extend(vec![9; len]);
+        v
+    };
+    run(
+        "pair_message",
+        0x100B,
+        vec![
+            confirm(0, 0),
+            confirm(1, 48),
+            with_inner(wire::INNER_PAIR_DONE, &c["status.full"]),
+            with_inner(wire::INNER_PAIR_REFUSED, &[wire::PAIR_REFUSED_TOO_MANY]),
+            with_inner(wire::INNER_PAIR_ABORT, &[]),
+            with_inner(wire::INNER_SESSION_CONFIRM, &[]),
+        ],
+        pair_message,
+        &mut out,
+    );
+    run(
+        "cookie_reply",
+        0x100C,
+        vec![p["cookie_reply"].clone()],
+        cookie_reply,
         &mut out,
     );
     out

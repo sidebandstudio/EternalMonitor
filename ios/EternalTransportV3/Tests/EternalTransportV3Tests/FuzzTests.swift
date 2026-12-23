@@ -63,6 +63,10 @@ final class FuzzTests: XCTestCase {
         let v = try Vectors("parser_differential.txt")
         let s = try Vectors("session_golden.txt")
         let c = try Vectors("client_golden.txt")
+        let p = try Vectors("pairing_golden.txt")
+        func pairConfirm(_ flag: UInt8, _ count: Int) -> [UInt8] {
+            [PairMessage.innerConfirm] + [UInt8](repeating: 7, count: 32) + [flag] + [UInt8](repeating: 9, count: count)
+        }
         func reencodeStatus(_ status: SlotStatus) -> [UInt8] {
             var out: [UInt8] = []
             status.encode(into: &out)
@@ -103,6 +107,28 @@ final class FuzzTests: XCTestCase {
              } }),
             ("classify", [s["msg1"], s["msg2"], s["record.input"], s["reject_framing.msg1_protocol_2"]],
              { [Self.kinds[Wire.classify($0)]!] }),
+            ("pair_msg2", [p["msg2"], s["msg2"]], { try? Wire.parsePairMsg2($0) }),
+            ("pair_accept", [p["input.accept_payload"]],
+             { (try? PairAccept.parse($0)).map { a in
+                 var out: [UInt8] = []
+                 appendLE(&out, a.sessionId)
+                 out += a.key.devId.bytes + bytes(a.key.kDev)
+                 appendName(&out, a.hostName)
+                 return out + [a.rights.rawValue]
+             } }),
+            ("pair_message", [pairConfirm(0, 0), pairConfirm(1, 48), [PairMessage.innerDone] + c["status.full"],
+                              [PairMessage.innerRefused, PairingClient.refusedTooMany], [PairMessage.innerAbort],
+                              [SessionMessage.innerConfirm]],
+             { input in
+                 guard let inner = input.first else { return nil }
+                 switch Result(catching: { try PairMessage.parse(innerType: inner, body: Array(input.dropFirst())) }) {
+                 case .success(.some(let message)): return [1, message.innerType] + message.encodeBody()
+                 case .success(.none): return [2]
+                 case .failure: return nil
+                 }
+             }),
+            ("cookie_reply", [p["cookie_reply"]],
+             { (try? Cookie.Reply.parse($0)).map { cookieReply(tag: $0.tag, nonce: $0.nonce, sealed: $0.sealed) } }),
         ]
         for (name, bases, parse) in parsers {
             var gen = Generator(x: XorShift(state: le64(v["\(name).seed"], 0)))
@@ -148,8 +174,13 @@ final class FuzzTests: XCTestCase {
             _ = try? HelloPayload.parse(input)
             _ = try? SlotStatus.parse(input)
             _ = try? Msg2Payload.parse(input)
+            _ = try? Wire.parsePairMsg2(input)
+            _ = try? PairAccept.parse(input)
+            _ = try? Cookie.Reply.parse(input)
+            _ = QRPayload("eternaldisplay://10.0.0.1:1?" + String(decoding: input, as: UTF8.self))
             if let first = input.first {
                 _ = try? SessionMessage.parse(innerType: first, body: Array(input.dropFirst()))
+                _ = try? PairMessage.parse(innerType: first, body: Array(input.dropFirst()))
             }
             XCTAssertThrowsError(try input.withUnsafeBytes { try KeyRing.decode($0) })
         }

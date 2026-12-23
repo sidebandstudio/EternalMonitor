@@ -155,8 +155,8 @@ impl QrPayload {
         out
     }
 
-    /// Parses exactly what [`encode`](Self::encode) writes: each field once,
-    /// in that order, nothing else.
+    /// Parses what [`encode`](Self::encode) writes: each field once, in that
+    /// order. Fields after those are for later versions, and ignored.
     pub fn parse(text: &str) -> Result<Self, WireError> {
         let bad = |what| WireError::InvalidField(what);
         let rest = text.strip_prefix(QR_SCHEME).ok_or(bad("qr_scheme"))?;
@@ -189,9 +189,6 @@ impl QrPayload {
         let host_version = field("hv")?;
         if !wire::valid_version(host_version) {
             return Err(bad("qr_host_version"));
-        }
-        if fields.next().is_some() {
-            return Err(bad("qr_trailing"));
         }
         Ok(Self {
             addr,
@@ -957,8 +954,9 @@ impl<A: PeerAddr> PairingHost<A> {
     }
 }
 
-/// The iPad's side of QR pairing: the reference for phase 3, and the
-/// counterpart in tests.
+/// The iPad's side of QR pairing: the reference for the Swift client, and
+/// the counterpart in tests. Its caller retries; the Swift one has the
+/// timers.
 pub struct PairingClient {
     state: Option<HandshakeState>,
     /// Message 1 without a cookie.
@@ -999,6 +997,18 @@ impl PairingClient {
         listen_port: u16,
         rng: &mut dyn Random,
     ) -> Result<Self, V3Error> {
+        Self::start_inner(qr, slot_id, ipad_version, hello, listen_port, rng, None)
+    }
+
+    fn start_inner(
+        qr: &QrPayload,
+        slot_id: &Id16,
+        ipad_version: &str,
+        hello: &PairHello,
+        listen_port: u16,
+        rng: &mut dyn Random,
+        ephemeral: Option<&Key32>,
+    ) -> Result<Self, V3Error> {
         let mut nonce_i = [0u8; 16];
         rng.fill(&mut nonce_i);
         let mut client_nonce = [0u8; 4];
@@ -1012,7 +1022,11 @@ impl PairingClient {
             &qr.nonce_r,
         );
         let psk = qr_psk(&qr.secret, &ctx);
-        let mut state = builder(&psk, &ctx).build_initiator().map_err(map_snow)?;
+        let mut noise_builder = builder(&psk, &ctx);
+        if let Some(e) = ephemeral {
+            noise_builder = noise_builder.fixed_ephemeral_key_for_testing_only(e);
+        }
+        let mut state = noise_builder.build_initiator().map_err(map_snow)?;
         let mut noise = vec![0u8; MAX_NOISE_MESSAGE];
         let len = state
             .write_message(&hello.encode(), &mut noise)
@@ -1114,5 +1128,7 @@ impl PairingClient {
     }
 }
 
+#[cfg(test)]
+mod golden;
 #[cfg(test)]
 mod tests;

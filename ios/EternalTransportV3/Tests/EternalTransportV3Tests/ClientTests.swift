@@ -112,6 +112,31 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(client.poll(now: t0 + ms(5000), clockUs: 1_000), [])
     }
 
+    func testACookieGoesWithEveryMessage1WhileItIsFresh() throws {
+        let bare = try XCTUnwrap(client.connect(now: t0, key: keyA, clockUs: 1_000).sent.first)
+        func reply(_ value: UInt8, to msg1: [UInt8], key: ClientKey, tag: UInt16 = V3.extSession) -> [UInt8] {
+            cookieReply(tag: tag, [UInt8](repeating: value, count: 16), key: Cookie.sessionKey(key), msg1: msg1)
+        }
+        func with(_ value: UInt8, _ msg1: [UInt8]) -> [UInt8] {
+            Cookie.attach([UInt8](repeating: value, count: 16), to: msg1)
+        }
+        // Under another key, for another message 1 or another handshake.
+        for other in [reply(1, to: bare, key: keyB), reply(1, to: [1, 2, 3], key: keyA), reply(1, to: bare, key: keyA, tag: V3.extPairQR)] {
+            XCTAssertEqual(handle(other, at: t0 + ms(10)), [])
+        }
+        XCTAssertEqual(handle(reply(1, to: bare, key: keyA), at: t0 + ms(20)), [.send(with(1, bare))], "at once")
+        XCTAssertEqual(handle(reply(1, to: bare, key: keyA), at: t0 + ms(30)), [], "the one it holds")
+        XCTAssertEqual(handle(reply(2, to: bare, key: keyA), at: t0 + ms(40)), [], "once per retry interval")
+        XCTAssertEqual(client.poll(now: t0 + ms(269), clockUs: 1_000), [])
+        XCTAssertEqual(client.poll(now: t0 + ms(270), clockUs: 1_000), [.send(with(2, bare))], "the retry has the newest")
+        XCTAssertEqual(client.poll(now: t0 + ms(2000), clockUs: 1_000), [.attemptFailed(devId: keyA.devId)])
+
+        // The next attempt starts with it, until it's too old.
+        XCTAssertEqual(client.connect(now: t0 + ms(3000), key: keyA, clockUs: 1_000).sent[0].count, bare.count + 20)
+        let late = client.connect(now: t0 + ms(40) + Cookie.lifetime, key: keyA, clockUs: 1_000).sent[0]
+        XCTAssertEqual(late.count, bare.count)
+    }
+
     func testConfirmsAreFreshRecordsEvery100MsThenANewAttemptStarts() throws {
         let msg1 = try XCTUnwrap(client.connect(now: t0, key: keyA, clockUs: 1_000).sent.first)
         let (msg2, _, opener) = try answer(msg1, accept(77))

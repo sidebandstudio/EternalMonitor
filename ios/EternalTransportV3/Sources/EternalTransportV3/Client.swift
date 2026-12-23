@@ -170,7 +170,8 @@ private final class Session {
 
 private enum Attempt {
     case idle
-    case connecting(initiator: Initiator, key: ClientKey, started: Duration, lastSent: Duration, staleRetried: Bool)
+    /// `cookieResent`: when a cookie reply last made it send at once.
+    case connecting(initiator: Initiator, key: ClientKey, started: Duration, lastSent: Duration, staleRetried: Bool, cookieResent: Duration?)
     case confirming(key: ClientKey, session: Session, started: Duration, lastSent: Duration)
     /// The session went live on a record; confirms continue until the ack.
     case acking(sessionId: UInt32, started: Duration, lastSent: Duration)
@@ -214,6 +215,9 @@ public final class Client {
     /// them. Their live session, and an abandoned attempt the host may have
     /// committed, stay usable.
     private var noNewAttempts: [Id16] = []
+    /// The host's last cookie, and when it came: attached to every message 1
+    /// for `Cookie.lifetime`.
+    private var cookie: (value: [UInt8], received: Duration)?
 
     /// `hello` holds the session fields; its timestamp is set per attempt.
     public init(config: ClientConfig, hello: HelloPayload, random: RandomSource = SystemRandom()) {
@@ -313,7 +317,7 @@ public final class Client {
     /// reconnect key.
     private func retireKey(_ devId: Id16) {
         switch attempt {
-        case .connecting(_, let key, _, _, _), .confirming(let key, _, _, _):
+        case .connecting(_, let key, _, _, _, _), .confirming(let key, _, _, _):
             if key.devId == devId {
                 attempt = .idle
             }
@@ -345,12 +349,26 @@ public final class Client {
             failAttempt(key.devId, &out)
             return
         }
-        out.append(.send(initiator.msg1))
-        attempt = .connecting(initiator: initiator, key: key, started: now, lastSent: now, staleRetried: staleRetried)
+        out.append(.send(msg1Datagram(now: now, initiator)))
+        attempt = .connecting(initiator: initiator, key: key, started: now, lastSent: now, staleRetried: staleRetried, cookieResent: nil)
+    }
+
+    /// The host's cookie, while it's fresh.
+    private func freshCookie(now: Duration) -> [UInt8]? {
+        cookie.flatMap { elapsed(now, since: $0.received) < Cookie.lifetime ? $0.value : nil }
+    }
+
+    /// Message 1 as it's sent now.
+    private func msg1Datagram(now: Duration, _ initiator: Initiator) -> [UInt8] {
+        freshCookie(now: now).map { Cookie.attach($0, to: initiator.msg1) } ?? initiator.msg1
     }
 
     public func handleDatagram(now: Duration, datagram: [UInt8], clockUs: UInt64) -> [ClientOutput] {
         var out: [ClientOutput] = []
+        if Cookie.isReply(datagram) {
+            handleCookie(now: now, datagram: datagram, &out)
+            return out
+        }
         switch Wire.classify(datagram) {
         case .handshake2: handleMsg2(now: now, datagram: datagram, clockUs: clockUs, &out)
         case .sealed: handleRecord(now: now, datagram: datagram, &out)
@@ -359,8 +377,24 @@ public final class Client {
         return out
     }
 
+    /// A cookie for the message 1 being sent: keep the newest, and send
+    /// message 1 again with it at once, at most once per retry interval. A
+    /// reply opens only under this attempt's key and for its message 1.
+    private func handleCookie(now: Duration, datagram: [UInt8], _ out: inout [ClientOutput]) {
+        guard case let .connecting(initiator, key, started, _, staleRetried, resent) = attempt,
+              let reply = try? Cookie.Reply.parse(datagram), reply.tag == V3.extSession,
+              let value = Cookie.open(reply, key: Cookie.sessionKey(key), msg1: initiator.msg1),
+              // The one it already holds: its next retry carries it.
+              value != freshCookie(now: now)
+        else { return }
+        cookie = (value, now)
+        if let resent, elapsed(now, since: resent) < config.msg1RetryInterval { return }
+        attempt = .connecting(initiator: initiator, key: key, started: started, lastSent: now, staleRetried: staleRetried, cookieResent: now)
+        out.append(.send(Cookie.attach(value, to: initiator.msg1)))
+    }
+
     private func handleMsg2(now: Duration, datagram: [UInt8], clockUs: UInt64, _ out: inout [ClientOutput]) {
-        guard case let .connecting(initiator, key, _, _, staleRetried) = attempt else { return }
+        guard case let .connecting(initiator, key, _, _, staleRetried, _) = attempt else { return }
         guard let (reply, keys) = try? initiator.readMsg2(datagram) else { return }
         switch reply {
         case .stale(let stored):
@@ -600,12 +634,13 @@ public final class Client {
         switch attempt {
         case .idle:
             break
-        case let .connecting(initiator, key, started, lastSent, staleRetried):
+        case let .connecting(initiator, key, started, lastSent, staleRetried, cookieResent):
             if elapsed(now, since: started) >= config.msg1Window {
                 failAttempt(key.devId, &out)
             } else if elapsed(now, since: lastSent) >= config.msg1RetryInterval {
-                attempt = .connecting(initiator: initiator, key: key, started: started, lastSent: now, staleRetried: staleRetried)
-                out.append(.send(initiator.msg1))
+                attempt = .connecting(initiator: initiator, key: key, started: started, lastSent: now, staleRetried: staleRetried,
+                                      cookieResent: cookieResent)
+                out.append(.send(msg1Datagram(now: now, initiator)))
             }
         case let .confirming(key, session, started, lastSent):
             if elapsed(now, since: started) >= config.confirmWindow {

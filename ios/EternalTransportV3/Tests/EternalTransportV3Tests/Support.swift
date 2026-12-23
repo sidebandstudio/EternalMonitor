@@ -187,6 +187,23 @@ final class TestResponder {
     }
 }
 
+/// A cookie reply, as the host writes it.
+func cookieReply(tag: UInt16, nonce: [UInt8], sealed: [UInt8]) -> [UInt8] {
+    var out: [UInt8] = []
+    Wire.appendPrefix(&out, packetType: Cookie.type, bodyLength: 4 + nonce.count + sealed.count)
+    out += [UInt8](repeating: 0, count: 8)
+    appendLE(&out, tag)
+    appendLE(&out, UInt16(nonce.count + sealed.count))
+    return out + nonce + sealed
+}
+
+/// A reply to `msg1` with `cookie`, sealed under `key`.
+func cookieReply(tag: UInt16, _ cookie: [UInt8], key: SymmetricKey, msg1: [UInt8]) -> [UInt8] {
+    let nonce = ChaChaPoly.Nonce()
+    let box = try! ChaChaPoly.seal(cookie, using: key, nonce: nonce, authenticating: Array(SHA256.hash(data: msg1)))
+    return cookieReply(tag: tag, nonce: Array(nonce), sealed: Array(box.ciphertext) + Array(box.tag))
+}
+
 extension Array where Element == ClientOutput {
     var sent: [[UInt8]] {
         compactMap { if case .send(let datagram) = $0 { return datagram } else { return nil } }

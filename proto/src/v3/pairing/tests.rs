@@ -99,7 +99,7 @@ fn to_msg2(host: &mut PairingHost<u32>, qr: &QrPayload, creds: &Creds) -> Pairin
 }
 
 #[test]
-fn a_qr_round_trips_and_parses_only_its_own_form() {
+fn a_qr_round_trips_and_ignores_later_fields() {
     let qr = QrPayload {
         addr: addr(),
         host_id: HOST,
@@ -119,6 +119,8 @@ fn a_qr_round_trips_and_parses_only_its_own_form() {
         )
     );
     assert_eq!(QrPayload::parse(&text).unwrap(), qr);
+    let later = format!("{}&x=1", *text);
+    assert_eq!(QrPayload::parse(&later).unwrap(), qr, "a later field");
     let v6 = QrPayload {
         addr: "[fd7a:115c:a1e0::1]:47700".parse().unwrap(),
         ..qr.clone()
@@ -140,14 +142,12 @@ fn a_qr_round_trips_and_parses_only_its_own_form() {
         text.replace("eternaldisplay://", "eternaldisplay:/"),
         text.replace("v=3", "v=2"),
         text.replace("&hv=0.4.0", ""),
-        text.replace("&hv=0.4.0", "&hv=0.4.0&x=1"),
         text.replace("&hv=0.4.0", "&hv=0.4 0"),
         text.replace(&"a1".repeat(32), &"A1".repeat(32)),
         text.replace(&"a1".repeat(32), &"a1".repeat(31)),
         text.replace(":47700", ":0"),
         text.replace(":47700", ":047700"),
         text.replace("v=3&h=", "h=").replace("&n=", "&v=3&n="),
-        format!("{}&", *text),
     ] {
         assert!(QrPayload::parse(&bad).is_err(), "{bad}");
     }
