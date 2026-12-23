@@ -4,7 +4,7 @@ import SwiftUI
 /// belong to it, text size, and how the device is connected. It knows nothing
 /// of the connection. It shows `facts` and says what was pressed.
 struct ControlPanel: View, Equatable {
-    enum Page { case tiles, position, area }
+    enum Page { case tiles, position, area, deck }
 
     /// Everything that can be pressed, also what the keyboard moves between.
     enum Action: Hashable {
@@ -13,6 +13,7 @@ struct ControlPanel: View, Equatable {
         case tool, area, dim, moveOnly, matchDisplay, resetArea
         case slider(Slider)
         case settings, disconnect, done
+        case tab(Page), deck(UInt32, Deck.Part), deckAdd(UInt32), deckPage(Int), onlyDeck
         /// On the tour's bubble below the panel.
         case tourNext, tourSkip
     }
@@ -29,6 +30,8 @@ struct ControlPanel: View, Equatable {
         /// The PC is too old to change its screen from here.
         var pcDecides = false
         var isTablet = false
+        /// The PC has buttons for this device.
+        var hasDeck = false
         var pc: Computer?
         var link = Link.wifi(bars: 4)
         /// The computer's sound can come along.
@@ -57,6 +60,7 @@ struct ControlPanel: View, Equatable {
     }
 
     let facts: Facts
+    let deck: DeckModel
     let page: Page
     /// The control the hardware keyboard is on.
     let focus: Action?
@@ -91,16 +95,24 @@ struct ControlPanel: View, Equatable {
     var body: some View {
         FitOrScroll {
             TourScroll {
-                Group {
+                VStack(spacing: 12) {
+                    if facts.hasDeck, page == .tiles || page == .deck { tabs }
                     switch page {
                     case .tiles: tiles
                     case .position: position
                     case .area: area
+                    case .deck:
+                        DeckPanel(model: deck, width: width - 36, focus: focus, frames: frames, act: act)
+                        foot.padding(.top, 2)
                     }
                 }
                 .padding(18)
+                .background(GeometryReader { Color.clear.preference(key: MoreBelow.self, value: $0.frame(in: .named(MoreBelow.panel)).maxY) })
             }
             .scrollBounceBehavior(.basedOnSize)
+            .accessibilityIdentifier("display.panel")
+            .coordinateSpace(.named(MoreBelow.panel))
+            .overlayPreferenceValue(MoreBelow.self) { MoreBelow.Hint(end: $0) }
         }
         .frame(width: width)
         .background(shape.fill(Color(hex: 0x111113)))
@@ -114,6 +126,27 @@ struct ControlPanel: View, Equatable {
     }
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 26, style: .continuous) }
+
+    private var tabs: some View {
+        HStack(spacing: 4) {
+            ForEach([Page.tiles, .deck], id: \.self) { tab in
+                Button { act(.tab(tab)) } label: {
+                    Label(tab == .deck ? L("Deck") : L("Screen"), systemImage: tab == .deck ? "square.grid.2x2" : "display")
+                        .font(.app(15, .medium, relativeTo: .subheadline))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .foregroundStyle(page == tab ? Theme.text : Theme.textMuted)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(PanelButtonStyle(fill: page == tab ? Color(hex: 0x303036) : .clear, radius: 11, focused: focus == .tab(tab)))
+                .accessibilityAddTraits(page == tab ? .isSelected : [])
+                .accessibilityIdentifier(tab == .deck ? "display.tab.deck" : "display.tab.screen")
+                .panelItem(.tab(tab), frames)
+            }
+        }
+        .padding(3)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color(hex: 0x0A0A0B)))
+    }
 
     // MARK: - Tiles
 
@@ -719,6 +752,35 @@ private struct FitOrScroll: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         subviews[0].place(at: bounds.origin, proposal: .init(bounds.size))
+    }
+}
+
+/// Where a scrolling panel ends. While that is out of sight, its edge shows
+/// that something follows.
+private struct MoreBelow: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static let panel = "panel"
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+
+    struct Hint: View {
+        let end: CGFloat
+
+        var body: some View {
+            GeometryReader { room in
+                let more = end > room.size.height + 24
+                Image(systemName: "chevron.compact.down")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(Theme.textMuted)
+                    .padding(.bottom, 6)
+                    .frame(maxWidth: .infinity, maxHeight: 64, alignment: .bottom)
+                    .background(LinearGradient(colors: [Color(hex: 0x111113).opacity(0), Color(hex: 0x111113)], startPoint: .top, endPoint: .center))
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .opacity(more ? 1 : 0)
+                    .animation(Motion.fade, value: more)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
     }
 }
 

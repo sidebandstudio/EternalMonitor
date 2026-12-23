@@ -236,6 +236,13 @@ one event ID, and disconnect releases held keys/buttons. The on-screen keyboard
 has sticky modifiers and navigation keys. Command maps to Ctrl by default, with
 an opt-in Win mapping; iPadOS retains its reserved shortcuts.
 
+## The deck
+
+Buttons on the phone or tablet that act on the computer. The computer owns the
+pages, asks its sources what each button is and does, and tells the device what
+to draw; the device sends which one was pressed. Only a paired device has them.
+[docs/deck.md](docs/deck.md) has the file, the messages and how to add a source.
+
 ## Host integration and verification
 
 The installer registers SYSTEM VDD enable/disable tasks and grants ordinary

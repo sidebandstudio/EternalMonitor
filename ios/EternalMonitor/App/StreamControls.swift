@@ -14,6 +14,10 @@ final class StreamControlsModel: ObservableObject {
     /// the picture comes back or goes away.
     @Published var help: HelpRequest?
     @Published var feedback: FeedbackRequest?
+    /// What is being changed on the buttons.
+    @Published var deckEdit: DeckEdit?
+    /// The PC of this session has buttons. One from before them has none.
+    var hasDeck = false
     /// Graphics tablet: a black screen while drawing.
     @Published var dimmed = false
     /// Someone draws or drags: the handle is out of the way.
@@ -28,13 +32,14 @@ final class StreamControlsModel: ObservableObject {
     private var tourWentOn: TimeInterval?
 
     /// A sheet with its own keys is over the picture.
-    var hasSheet: Bool { settings || help != nil || feedback != nil }
+    var hasSheet: Bool { settings || help != nil || feedback != nil || deckEdit != nil }
     /// Nothing else gets the touches and keys.
     var takesInput: Bool { isOpen || hasSheet }
 
     func open() {
         guard !isOpen else { return }
-        page = .tiles
+        // The tour is about the screen's own controls.
+        page = hasDeck && tour == nil && UserDefaults.standard.bool(forKey: Self.deckKey) ? .deck : .tiles
         focus = nil
         withAnimation(Motion.screen) {
             isOpen = true
@@ -50,6 +55,10 @@ final class StreamControlsModel: ObservableObject {
     }
 
     func toggle() { isOpen ? close() : open() }
+
+    /// The panel opens where it was closed: on the buttons, or on the screen's
+    /// own controls.
+    static let deckKey = "controlsShowDeck"
 
     /// The panel was opened before, so nobody needs to be told where it is.
     static let foundKey = "controlsFound"
@@ -128,6 +137,7 @@ final class StreamControlsModel: ObservableObject {
         isOpen = false
         keyboard = false
         settings = false
+        deckEdit = nil
         dimmed = false
         handleAway = false
     }
@@ -139,6 +149,9 @@ struct StreamControls: View {
     /// From the safe area's top, clear of the handle on every iPad.
     static let belowHandle: CGFloat = 72
 
+    /// A phone is still being asked what it is to be.
+    var asksForRole = false
+
     @EnvironmentObject private var connection: ConnectionManager
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var model: StreamControlsModel
@@ -146,6 +159,7 @@ struct StreamControls: View {
     @ObservedObject private var computers = ComputerNames.shared
     @AppStorage(StreamControlsModel.foundKey) private var found = false
     @AppStorage(Tour.waitsKey) private var tourWaits = false
+    @AppStorage(ControlsHandle.placeKey) private var handlePlace = 0.5
     @AppStorage("tablet.scale") private var scale = 1.0
     @AppStorage("tablet.horizontal") private var horizontal = 0.5
     @AppStorage("tablet.vertical") private var vertical = 0.5
@@ -156,6 +170,7 @@ struct StreamControls: View {
     /// Where the open panel ends, and how much the words about a change of
     /// mode need below it.
     @State private var panelEnd: CGFloat = 0
+    @State private var screenWidth: CGFloat = 0
     @State private var wordsHeight: CGFloat = 0
     /// The last session's answer counts until the next one's, so the panel's
     /// tiles stay in place while the PC changes its mode.
@@ -173,12 +188,23 @@ struct StreamControls: View {
                           frames: frames, height: $bubbleHeight, act: act)
             }
             .coordinateSpace(name: PanelFrames.space)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { screenWidth = $0 }
             .onChange(of: tourIsClear) { _, clear in if !clear { model.endTour() } }
             // The PC has a tour of its own, and never at the same time.
             .onChange(of: model.tour != nil) { _, on in
                 let now: ScreenControls.Tour = on ? .on : model.tourEnding != nil ? .done : .brokenOff
                 connection.choose(.tour, now.rawValue)
             }
+    }
+
+    private func panelWidth(_ room: CGFloat) -> CGFloat { min(620, room - 28) }
+
+    /// While the panel comes or grows, where it is going to be isn't outside
+    /// it. Only a second tap on the handle's place sends it back.
+    private func isOutside(_ at: CGPoint) -> Bool {
+        let handle = ControlsHandle.x(handlePlace, 0, screenWidth)
+        if at.y < Self.belowHandle, abs(at.x - handle) < ControlsHandle.size.width / 2 { return true }
+        return at.y > panelEnd || abs(at.x - screenWidth / 2) > panelWidth(screenWidth) / 2
     }
 
     private var layers: some View {
@@ -196,7 +222,7 @@ struct StreamControls: View {
                 // The next tap closes the panel, and the PC doesn't get it.
                 Color.clear
                     .contentShape(Rectangle())
-                    .onTapGesture { model.close() }
+                    .onTapGesture(coordinateSpace: .named(PanelFrames.space)) { if isOutside($0) { model.close() } }
                     .ignoresSafeArea()
                     .accessibilityHidden(true)
                 // About the picture, so not while that is covered.
@@ -216,8 +242,8 @@ struct StreamControls: View {
 
             GeometryReader { geometry in
                 if model.isOpen {
-                    ControlPanel(facts: facts(in: geometry), page: model.page, focus: model.focus,
-                                 width: min(620, geometry.size.width - 28), frames: frames, act: act, slide: slide)
+                    ControlPanel(facts: facts(in: geometry), deck: connection.deck, page: model.page, focus: model.focus,
+                                 width: panelWidth(geometry.size.width), frames: frames, act: act, slide: slide)
                         .equatable()
                         .environment(\.tourTarget, model.tour?.target(on: model.page))
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelEnd = 14 + $0 }
@@ -227,7 +253,6 @@ struct StreamControls: View {
                         .padding(.top, 14)
                         .accessibilityElement(children: .contain)
                         .accessibilityAction(.escape) { model.close() }
-                        .accessibilityIdentifier("display.panel")
                         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
             }
@@ -257,7 +282,7 @@ struct StreamControls: View {
         .onChange(of: connection.note, initial: true) { _, note in
             if let note { AccessibilityNotification.Announcement(note.sentence(pc: connection.sessionComputer?.fullInText)).post() }
         }
-        .onChange(of: model.takesInput, initial: true) { _, covered in connection.noteCanBeSeen = !covered }
+        .onChange(of: model.takesInput || asksForRole, initial: true) { _, covered in connection.noteCanBeSeen = !covered }
         .onDisappear { connection.noteCanBeSeen = false }
         .onChange(of: model.isOpen) { _, open in if !open { handleFocused = true } }
         .onChange(of: connection.hostInfo == nil ? nil : connection.sessionHasKeyboard, initial: true) { _, has in
@@ -266,6 +291,11 @@ struct StreamControls: View {
         // The PC's answer counts for the next time as well.
         .onChange(of: connection.screen.fit, initial: true) { _, fit in
             if let fit { settings.pictureFit = fit == .fill ? .fill : .fit }
+        }
+        .onChange(of: connection.sessionHasDeck, initial: true) { _, has in
+            model.hasDeck = has
+            // Between two sessions the buttons stay in place.
+            if !has, connection.state == .connected, model.page == .deck { model.page = .tiles }
         }
         .onChange(of: settings.keepScreenAwake) { _, keepAwake in
             UIApplication.shared.isIdleTimerDisabled = keepAwake
@@ -287,7 +317,8 @@ struct StreamControls: View {
     /// The picture is there, nothing is wrong and nothing is changing, also
     /// not from the PC: the tour can be on.
     private var tourIsClear: Bool {
-        connection.state == .connected && connection.screenIsSettled && connection.note == nil && !model.hasSheet && scenePhase != .background
+        connection.state == .connected && connection.screenIsSettled && connection.note == nil && !model.hasSheet && !asksForRole
+            && scenePhase != .background
     }
 
     /// Starts the tour once it can be on, and ends it when the device turns
@@ -313,6 +344,7 @@ struct StreamControls: View {
             screen: connection.screen,
             pcDecides: connection.state == .connected && !connection.sessionChangesScreen && !connection.sessionHostIsMac,
             isTablet: connection.sessionTabletMode,
+            hasDeck: connection.sessionHasDeck,
             pc: connection.sessionComputer,
             link: connection.modeOnItsWay != nil ? .changing
                 : connection.state != .connected || connection.signalLost ? .lost
@@ -363,6 +395,15 @@ struct StreamControls: View {
             show(.position)
         case .area: show(.area)
         case .done: show(.tiles)
+        case .tab(let page):
+            UserDefaults.standard.set(page == .deck, forKey: StreamControlsModel.deckKey)
+            withAnimation(Motion.fade) { model.page = page }
+        case .deck(let button, let part): connection.deck.press(button, part)
+        case .deckAdd(let page): model.deckEdit = .add(page)
+        case .deckPage(let page): UserDefaults.standard.set(page, forKey: DeckPanel.pageKey)
+        case .onlyDeck:
+            model.close()
+            connection.beOnlyDeck(true)
         case .tool: tool = tool == .pencil ? .finger : .pencil
         case .dim: model.dimmed.toggle()
         case .moveOnly: moveOnly.toggle()
@@ -436,8 +477,9 @@ private struct ControlsHandle: View {
     let open: () -> Void
 
     static let size = CGSize(width: 96, height: 30)
+    static let placeKey = "controls.handle"
     /// Where it sits, as a part of the edge's width.
-    @AppStorage("controls.handle") private var place = 0.5
+    @AppStorage(Self.placeKey) private var place = 0.5
     @GestureState private var pull: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

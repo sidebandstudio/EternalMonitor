@@ -282,4 +282,12 @@ private final class MemoryPairingStorage: PairingStorage {
     func remove(account: String?) throws {
         if let account { values.removeValue(forKey: account) } else { values.removeAll() }
     }
+
+    /// A device that shows only its buttons asks for the name, and for no
+    /// picture, sound or mouse.
+    func testButtonsAloneStillSayWhichComputerItIs() {
+        let caps = ConnectionManager.featureCaps(wantsInput: true, wantsAudio: true, isUSB: false, onlyDeck: true)
+        XCTAssertEqual(caps & Hello2.featureComputer, Hello2.featureComputer)
+        XCTAssertEqual(caps & (Hello2.featureWantsInput | Hello2.featureWantsAudio | Hello2.featureScreenControls), 0)
+    }
 }

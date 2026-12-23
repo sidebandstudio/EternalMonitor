@@ -80,6 +80,9 @@ enum Stands {
     /// Drawing mode starts a new session.
     Between,
     Away,
+    /// It shows its buttons and no picture, and keeps its settings to itself
+    /// meanwhile.
+    Buttons,
     /// This PC isn't paired with it.
     NotPaired,
     /// Its app is from before this page.
@@ -214,13 +217,14 @@ impl AnalyzerApp {
     }
 
     /// The iPad that has a page: the one that was here last.
-    fn device(&self, client: &ClientSnapshot) -> Option<Device> {
+    fn device_known(&self, client: &ClientSnapshot) -> Option<Device> {
         let known = self.last_ipad.as_ref()?;
         let said = client
             .session_id
             .and_then(|session| self.control.shared.device_settings.said(session));
         let left = self.device.left;
         let stands = match (&client.info, &said) {
+            (Some(info), _) if info.only_deck() => Stands::Buttons,
             (Some(_), Some(said)) if said.allows => Stands::Live,
             (Some(_), Some(_)) => Stands::NotPaired,
             (Some(info), None) if info.feature_caps & FEATURE_DEVICE_SETTINGS == 0 => Stands::Older,
@@ -250,7 +254,7 @@ impl AnalyzerApp {
     }
 
     pub(super) fn device_page(&mut self, ui: &mut Ui, client: &ClientSnapshot) {
-        let Some(device) = self.device(client) else {
+        let Some(device) = self.device_known(client) else {
             // Forgotten.
             self.page = super::Page::Home;
             self.device.close();
@@ -305,6 +309,7 @@ impl AnalyzerApp {
         let screens = self.control.shared.desk.screens();
         let shows = match self.screen_mode() {
             _ if away => Shows::Outline,
+            _ if device.stands == Stands::Buttons => Shows::Buttons,
             ScreenMode::Tablet => Shows::Drawing,
             ScreenMode::Second => Shows::Second { zoom: 1.0 },
             ScreenMode::Mirror => Shows::Mirror,
@@ -427,6 +432,11 @@ impl AnalyzerApp {
                     tr("Open EternalMonitor on your device to see its settings here"),
                 ),
                 tr("You can change the picture at any time."),
+            ),
+            Stands::Buttons => info_card(
+                ui,
+                &trf("{device} has your buttons", &named),
+                tr("To change its settings here, open the menu on it and choose \"Show the screen here\"."),
             ),
             Stands::NotPaired => {
                 let (heading, body) = match platform {
@@ -561,7 +571,7 @@ impl AnalyzerApp {
         let current = self.picture().filter(|_| fixed.is_none());
         let instead = self.control.shared.picture.lock().instead();
         let second = *self.control.shared.vdd_status.lock() == VddStatus::Active;
-        let ipad = client.info.as_ref();
+        let ipad = client.info.as_ref().filter(|info| !info.only_deck());
         let text = picture_text(self.platform, current, ipad, device.live(), instead, second);
         let options = [
             (Some(Picture::Automatic), tr("Automatic")),
@@ -583,7 +593,8 @@ impl AnalyzerApp {
     fn device_picture(&mut self, ui: &mut Ui, client: &ClientSnapshot, device: &Device) {
         self.picture_row(ui, client, device);
         let shared = self.control.shared.clone();
-        let sizes = (client.info.is_some() && self.second_screen_shapes())
+        let shown = client.info.as_ref().is_some_and(|info| !info.only_deck());
+        let sizes = (shown && self.second_screen_shapes())
             .then(|| crate::capture::vdd_resolution_menu(&shared))
             .flatten()
             .and_then(|menu| Some((menu.current, menu.text_sizes()?)));

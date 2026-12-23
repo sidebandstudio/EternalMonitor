@@ -256,6 +256,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             dir.join(eternal_host::vdd_settings::CURSOR_RECORD),
         );
         shared.desk.open(&dir);
+        shared.deck.open(&dir);
         shared.refresh_rates.open(&dir);
         if let Some(place) = eternal_host::agents::channel::place() {
             shared.agents.open(&dir, place);

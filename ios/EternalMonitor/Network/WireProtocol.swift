@@ -37,6 +37,7 @@ enum Wire {
         case deviceState = 0x23
         case inputEvent = 0x20
         case call = 0x21
+        case talk = 0x24
         case computer = 0x25
         case identify = 0x1A
         case identity = 0x1B
@@ -294,6 +295,10 @@ struct Hello2: Equatable {
     /// This device says how its own settings are (`DeviceState`), and
     /// changes them for a PC with `HelloAck.hostCapDeviceSettings`.
     static let featureDeviceSettings: UInt16 = 1 << 11
+    /// This app can show buttons that act on the computer (`Talk`).
+    static let featureDeck: UInt16 = 1 << 12
+    /// Only the buttons in this session, no picture.
+    static let featureOnlyDeck: UInt16 = 1 << 13
     /// This app shows the name its owner gave the computer, and whether it
     /// is a Windows PC or a Mac (`WireComputer`).
     static let featureComputer: UInt16 = 1 << 14
@@ -366,6 +371,8 @@ struct HelloAck: Equatable {
     static let hostCapScreenControls: UInt16 = 1 << 11
     /// The PC shows this device's settings and asks to change them (`DeviceAsk`).
     static let hostCapDeviceSettings: UInt16 = 1 << 12
+    /// The computer has buttons for this device, which is paired with it.
+    static let hostCapDeck: UInt16 = 1 << 14
     var status: HelloStatus
     var acceptedVersion: UInt8
     var clientNonce: UInt32
@@ -718,6 +725,7 @@ enum ControlMessage: Equatable {
     case call(CallWish)
     case deviceAsk(DeviceAsk)
     case deviceState(DeviceState)
+    case talk(Talk)
     case computer(WireComputer)
 
     var packetType: Wire.PacketType {
@@ -742,6 +750,7 @@ enum ControlMessage: Equatable {
         case .call: return .call
         case .deviceAsk: return .deviceAsk
         case .deviceState: return .deviceState
+        case .talk: return .talk
         case .computer: return .computer
         }
     }
@@ -900,6 +909,13 @@ extension Wire {
             for setting in s.settings {
                 body.append(contentsOf: [setting.kind, setting.can ? 1 : 0])
                 body.appendValue(setting.value)
+            }
+        case .talk(let talk):
+            body.appendLE(talk.got)
+            body.append(talk.piece.map { $0.last ? 3 : 1 } ?? 0)
+            if let piece = talk.piece {
+                body.appendLE(piece.number)
+                body.append(piece.data)
             }
         case .computer(let computer):
             let name = Data(computer.name.utf8).prefixOnCharBoundary(computer.name, max: WireComputer.maxNameLength)
@@ -1084,6 +1100,14 @@ extension Wire {
             }
             message = .deviceState(DeviceState(version: version, flags: flags, preferredFPS: fps, handled: handled,
                                                revision: revision, settings: settings))
+        case .talk:
+            guard let got = r.readU32(), let flags = r.readU8() else { return nil }
+            var talk = Talk(got: got)
+            if flags & 1 != 0 {
+                guard let number = r.readU32(), let data = r.take(r.remaining) else { return nil }
+                talk.piece = .init(number: number, last: flags & 2 != 0, data: Data(data))
+            }
+            message = .talk(talk)
         case .computer:
             guard let kind = r.readU8(), let name = r.readName(max: WireComputer.maxNameLength) else { return nil }
             message = .computer(WireComputer(kind: kind, name: name))

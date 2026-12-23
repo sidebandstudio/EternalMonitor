@@ -14,6 +14,7 @@ pub mod clock;
 pub mod computer_name;
 pub mod console;
 pub mod control;
+pub mod deck;
 pub mod device_settings;
 pub mod diagnostics;
 pub mod discovery;

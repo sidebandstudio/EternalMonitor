@@ -328,13 +328,14 @@ final class DeviceSettingsTests: XCTestCase {
     func testDrawingModeTurnedOffWhileItConnectsCounts() async throws {
         UserDefaults.standard.set(true, forKey: "drawingMode")
         let host = FakeUDPHost()
-        let (manager, _) = try await stream(host) { manager, settings in
+        let (manager, _) = try await stream(host, picture: false) { manager, settings in
             XCTAssertEqual(manager.state, .connecting)
             XCTAssertTrue(manager.sessionDrawingMode)
             settings.drawingMode = false
             manager.applyDrawingMode()
         }
         defer { manager.cancel() }
+        host.sendKeyframe(try FakeUDPHost.keyframe())
         try await comeBack(manager, host, drawing: false)
         XCTAssertNil(manager.note, "it was chosen here")
     }
@@ -380,8 +381,8 @@ final class DeviceSettingsTests: XCTestCase {
         XCTAssertTrue(manager.sessionWantsInput)
         manager.takeBack()
         XCTAssertFalse(settings.controlPC)
-        XCTAssertFalse(manager.sessionWantsInput)
         XCTAssertEqual(manager.note, .touchOff)
+        try await until("fingers do nothing any more") { !manager.sessionWantsInput }
         try await until("the note goes") { manager.note == nil }
     }
 

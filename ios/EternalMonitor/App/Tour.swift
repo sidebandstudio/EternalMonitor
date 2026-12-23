@@ -38,6 +38,7 @@ struct Tour: Equatable {
         switch (step, page) {
         case (.handle, _): L("Tap this small bar for the controls")
         case (_, nil): L("Tap the bar again to go on")
+        case (_, .deck): L("Tap Screen to go on")
         case (.text, _): L("Too small to read? Tap the big A")
         case (.side, .position): L("Tap the side it really sits on")
         case (.side, _): L("Is your iPad on another side? Tap Position")
@@ -46,7 +47,9 @@ struct Tour: Equatable {
     }
 
     func target(on page: ControlPanel.Page) -> ControlPanel.Action? {
-        switch step {
+        // Somebody looks at the buttons meanwhile.
+        if page == .deck { return .tab(.tiles) }
+        return switch step {
         case .handle: nil
         case .text: .text(.bigger)
         case .side: page == .position ? nil : .position

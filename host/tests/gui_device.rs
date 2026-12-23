@@ -359,6 +359,7 @@ fn the_ipads_settings_from_the_home_page() {
     the_way_to_the_page_is_always_there(&pc);
     an_ipad_without_settings_still_has_its_picture(&pc, &mut results);
     an_older_app_has_its_own_settings(&pc, &mut results);
+    one_that_shows_only_buttons_is_no_older_app(&pc, &mut results);
     an_ipad_that_is_not_paired_keeps_its_settings(&pc, &mut results);
     std::fs::remove_dir_all(&pc.dir).unwrap();
 }
@@ -759,6 +760,40 @@ fn an_older_app_has_its_own_settings(pc: &Pc, results: &mut SnapshotResults) {
     app.get_by_label("Sharper");
     snapshot(&mut app, "device-older");
     results.extend_harness(&mut app);
+}
+
+fn one_that_shows_only_buttons_is_no_older_app(pc: &Pc, results: &mut SnapshotResults) {
+    pc.afresh();
+    let shared = shared();
+    let ipad = Ipad::new(&shared);
+    let mut app = window(&shared, OPENS, 1.0);
+    press(&mut app, "iPad settings");
+    assert!(shows(&app, "Text size"));
+    ipad.leave();
+    connect(&shared, FEATURE_DECK | FEATURE_ONLY_DECK);
+    app.run_steps(4);
+    assert!(shows(&app, "Connected over Wi-Fi"));
+    assert!(shows(&app, "Test iPad has your buttons"));
+    assert!(!shows(
+        &app,
+        "Update EternalMonitor on your iPad to change more here"
+    ));
+    // As they were last, and nothing about a picture it doesn't show.
+    assert!(disabled(&app, Role::CheckBox, TOUCH));
+    assert!(!shows(&app, "Text size"));
+    snapshot(&mut app, "device-buttons");
+    results.extend_harness(&mut app);
+
+    // The way here is beside the buttons as well.
+    press(&mut app, "Back");
+    assert!(shows(&app, "Change the buttons"));
+    press(&mut app, "iPad settings");
+
+    // It shows the screen again.
+    let mut ipad = Ipad::new(&shared);
+    app.run_steps(4);
+    click(&mut app, Role::CheckBox, TOUCH);
+    assert_eq!(ipad.answer(), [(DEVICE_TOUCH, vec![DEVICE_ON])]);
 }
 
 fn an_ipad_that_is_not_paired_keeps_its_settings(pc: &Pc, results: &mut SnapshotResults) {

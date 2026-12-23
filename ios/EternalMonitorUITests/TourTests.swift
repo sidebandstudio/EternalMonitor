@@ -17,7 +17,8 @@ final class TourTests: UITestCase {
         if fresh { app.launchEnvironment["EM_FRESH_INSTALL"] = "1" }
         if tour { app.launchEnvironment["EM_UI_TOUR"] = "1" }
         launchCleanly(app)
-        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 15))
+        // Behind the question what it is to be there is no handle yet.
+        XCTAssertTrue((preview == "role" ? app.buttons["role.screen"] : app.controlsHandle).waitForExistence(timeout: 15))
         return app
     }
 
@@ -145,6 +146,31 @@ final class TourTests: UITestCase {
         says(app, "Tap the side it really sits on")
         app.buttons["display.side.1"].tap()
         ends(app, saying: true)
+    }
+
+    /// The buttons were open last. The tour is about the other tab.
+    func testItComesBackFromTheButtons() {
+        let app = launch("deck-panel", [:], ["-controlsShowDeck", "YES"])
+        says(app, "Tap this small bar")
+        app.touch(app.controlsHandle)
+        says(app, "Black bars?")
+        XCTAssertFalse(app.buttons["deck.5"].exists)
+        app.buttons["display.tab.deck"].tap()
+        says(app, "Tap Screen to go on")
+        XCTAssertTrue(app.buttons["deck.5"].exists)
+        XCTAssertGreaterThanOrEqual(words(app).frame.minY, app.controlPanel.frame.maxY)
+        app.buttons["display.tab.screen"].tap()
+        says(app, "Black bars?")
+        app.buttons["tour.skip"].tap()
+        ends(app, saying: true)
+    }
+
+    /// A phone is asked first what it is to be.
+    func testItWaitsForTheQuestionWhatThisIsToBe() {
+        let app = launch("role")
+        XCTAssertFalse(words(app).waitForExistence(timeout: 3))
+        app.buttons["role.screen"].tap()
+        says(app, "Tap this small bar")
     }
 
     func testSkipIsThereFromTheFirstMoment() {
