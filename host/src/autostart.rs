@@ -287,4 +287,17 @@ mod tests {
         // A failed write leaves the setting as the registry says.
         assert!(refresh_at_launch(true, || Err("access denied".into())));
     }
+
+    /// The uninstaller closes the app, and removes the entry if it starts it.
+    #[test]
+    fn the_uninstaller_takes_the_entry_along() {
+        let iss = include_str!("../../installer/EternalMonitor.iss");
+        for line in [
+            r"RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';",
+            "RegDeleteValue(HKEY_CURRENT_USER, RunKey, 'EternalMonitor')",
+            "CloseApp(App);",
+        ] {
+            assert!(iss.contains(line), "{line}");
+        }
+    }
 }
