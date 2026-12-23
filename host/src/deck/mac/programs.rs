@@ -181,10 +181,18 @@ impl System for Mac {
                 let program = workspace.URLForApplicationWithBundleIdentifier(&program)?;
                 Some(program.path()?.to_string().into())
             }
-            // A program is a folder too, and would start.
-            Target::Folder(path) => (path.is_absolute()
-                && !workspace.isFilePackageAtPath(&text(&path)))
-            .then(|| path.into_os_string()),
+            // A program is a folder too, and would start. So would one that a
+            // link leads to. Only links are followed: macOS could ask about
+            // looking into someone's own folders.
+            Target::Folder(path) => {
+                let leads_to = if path.is_symlink() {
+                    std::fs::canonicalize(&path).ok()?
+                } else {
+                    path.clone()
+                };
+                (path.is_absolute() && !workspace.isFilePackageAtPath(&text(&leads_to)))
+                    .then(|| path.into_os_string())
+            }
             Target::Web(address) => Some(address.into()),
         }
     }
@@ -265,5 +273,24 @@ mod tests {
         let size = picture.next_frame(&mut pixels).unwrap();
         assert_eq!((size.width, size.height), (ICON, ICON));
         assert!(pixels.iter().any(|value| *value != 0));
+    }
+
+    #[test]
+    fn a_link_to_a_program_is_no_folder() {
+        let folder = std::env::temp_dir().join(format!("em-links-{}", std::process::id()));
+        let paint = program(&folder, "Paint.app", "");
+        let things = folder.join("Things");
+        std::fs::create_dir_all(&things).unwrap();
+        let link = |name: &str, to: &Path| {
+            let link = folder.join(name);
+            std::os::unix::fs::symlink(to, &link).unwrap();
+            link
+        };
+        let (starts, opens) = (link("A", &paint), link("B", &things));
+        let file = |path: &Path| Mac::file(Target::Folder(path.into()));
+        let found = [&paint, &starts, &link("C", &starts), &things, &opens].map(|path| file(path));
+        std::fs::remove_dir_all(&folder).unwrap();
+        let wanted = [None, None, None, Some(things.into()), Some(opens.into())];
+        assert_eq!(found, wanted);
     }
 }

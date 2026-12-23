@@ -21,7 +21,7 @@ use super::{Computer, Ready};
 use crate::input::mac::cg::{self, CgPoster};
 use crate::input::mac::current_layout::CurrentLayout;
 use crate::input::mac::keys::{hid_to_kvk, ModifierState};
-use crate::input::mac::layout::{us_character, KeyLayout};
+use crate::input::mac::layout::{us_character, Held, KeyLayout};
 use crate::input::mac::{MacEvent, MacInjector};
 use crate::input::InputBlocked;
 
@@ -29,7 +29,11 @@ pub(super) fn computer() -> Computer {
     let layout = CurrentLayout::follow();
     Computer::new(ready)
         .with("sound", || {
-            Sound::new(sound::Speakers::new(sound::CoreAudio))
+            let folder = crate::settings::app_data_dir();
+            Sound::new(folder.map_or_else(
+                || sound::Speakers::new(sound::CoreAudio),
+                |folder| sound::Speakers::in_folder(sound::CoreAudio, &folder),
+            ))
         })
         .with("music", || Music::new(MediaKeys))
         .with("open", || Open::new(Explorer::<programs::Mac>::new()))
@@ -139,9 +143,15 @@ impl Keyboard for PostKeys {
 }
 
 /// The keys going down in order and up again the other way round. None when
-/// this keyboard has no such key.
+/// this keyboard has no such key, or has it only on another shortcut.
 fn events(keys: &Keys, layout: Option<&KeyLayout>) -> Option<Vec<MacEvent>> {
     let (key, shift) = key_of(keys, layout)?;
+    // With Shift and Command these take a picture of the screen, whatever
+    // they type: 3, 4, 6 and 5.
+    let adds_shift = shift && !keys.mods.contains(&Mod::Shift);
+    if adds_shift && keys.mods.contains(&Mod::Cmd) && (0x14..=0x17).contains(&key) {
+        return None;
+    }
     let held = [
         (Mod::Ctrl, 0xe0),
         (Mod::Alt, 0xe2),
@@ -215,12 +225,15 @@ fn key_of(keys: &Keys, layout: Option<&KeyLayout>) -> Option<(u16, bool)> {
         return Some((kvk, shift == Some(true)));
     }
     // Where no key types it, macOS has shortcuts on the keys of a US
-    // keyboard.
-    [false, true].into_iter().find_map(|shift| {
+    // keyboard, unless that key is one for another sign here.
+    let (kvk, shift) = [false, true].into_iter().find_map(|shift| {
         let mut usages = 0x04..=0x38;
         let usage = usages.find(|usage| us_character(*usage, shift) == Some(character))?;
         Some((hid_to_kvk(usage)?, shift))
-    })
+    })?;
+    let typed = layout.and_then(|layout| layout.typed(kvk, Held { shift, command }));
+    let another = typed.is_some_and(|typed| typed.is_ascii_graphic());
+    (!another).then_some((kvk, shift))
 }
 
 #[cfg(test)]
@@ -313,6 +326,39 @@ mod tests {
         let empty = KeyLayout::new(|_, _| None);
         let copy = keys(&[Mod::Ctrl], "C");
         assert_eq!(pressed(&copy, Some(&empty)), [0x3b, 0x08]);
+    }
+
+    /// Digits need Shift on a French keyboard, and with Shift and Command 3,
+    /// 4 and 5 take a picture of the screen.
+    #[test]
+    fn a_shortcut_never_becomes_a_picture_of_the_screen() {
+        let french = crate::input::mac::layout::tests::french();
+        for (digit, kvk) in [("3", 0x14), ("4", 0x15), ("5", 0x17), ("6", 0x16)] {
+            for layout in [None, Some(&french)] {
+                let press = |mods| pressed(&keys(mods, digit), layout);
+                assert_eq!(press(&[Mod::Cmd]), [0x37, kvk]);
+                assert_eq!(press(&[Mod::Ctrl]), [0x3b, kvk]);
+                // Unless that is what it is for.
+                assert_eq!(press(&[Mod::Shift, Mod::Cmd]), [0x38, 0x37, kvk]);
+            }
+        }
+        // A US keyboard has these only there.
+        for sign in ["#", "$", "%", "^"] {
+            assert_eq!(events(&keys(&[Mod::Cmd], sign), None), None, "{sign}");
+            assert!(events(&keys(&[Mod::Ctrl], sign), None).is_some(), "{sign}");
+        }
+    }
+
+    /// A French keyboard has no ~, and another sign where a US one has it.
+    #[test]
+    fn a_shortcut_never_becomes_another_one() {
+        use crate::input::mac::layout::tests::{french, russian};
+        for (sign, layout) in [("~", french()), ("[", french())] {
+            assert_eq!(events(&keys(&[Mod::Cmd], sign), Some(&layout)), None);
+        }
+        // Russian letters are no shortcut of their own.
+        let copy = keys(&[Mod::Ctrl], "C");
+        assert_eq!(pressed(&copy, Some(&russian())), [0x3b, 0x08]);
     }
 
     #[test]

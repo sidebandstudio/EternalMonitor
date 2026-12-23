@@ -76,10 +76,13 @@ pub(super) enum Ask {
         /// The session and number of who hears what came of it.
         answer: Option<(u32, u32)>,
     },
+    /// The program ends. Whoever waits hears when it is done.
+    End(Sender<()>),
 }
 
 impl Helper {
-    /// Its thread ends with the deck, so it is always there to hear this.
+    /// Its thread ends with the deck or the program, so it hears this as long
+    /// as it matters.
     pub fn ask(&self, ask: Ask) {
         let _ = self.ask.send(ask);
     }
@@ -186,14 +189,21 @@ fn help(
         let Some(deck) = deck.upgrade() else { return };
         // What piled up meanwhile is done in order, then looked at once.
         for ask in ask.into_iter().chain(asks.try_iter()) {
-            if let Ask::Press {
-                what,
-                press,
-                answer,
-            } = ask
-            {
-                deck.busy(by, Some(Instant::now()));
-                deck.carry_out(&mut *source, &what, &press, answer, ready);
+            match ask {
+                Ask::Look => {}
+                Ask::Press {
+                    what,
+                    press,
+                    answer,
+                } => {
+                    deck.busy(by, Some(Instant::now()));
+                    deck.carry_out(&mut *source, &what, &press, answer, ready);
+                }
+                Ask::End(done) => {
+                    source.end();
+                    let _ = done.send(());
+                    return;
+                }
             }
         }
         deck.busy(by, Some(Instant::now()));
@@ -203,6 +213,22 @@ fn help(
 }
 
 impl Deck {
+    /// The program ends. Waits no longer than `most` for a source that
+    /// doesn't answer.
+    pub fn finish(&self, most: Duration) {
+        let (tell, told) = mpsc::channel();
+        for helper in &self.state.lock().helpers {
+            helper.ask(Ask::End(tell.clone()));
+        }
+        drop(tell);
+        let until = Instant::now() + most;
+        // An error is the last one done, or the end of the time.
+        while told
+            .recv_timeout(until.saturating_duration_since(Instant::now()))
+            .is_ok()
+        {}
+    }
+
     fn busy(&self, by: &str, since: Option<Instant>) {
         if let Some(helper) = self.state.lock().helper(by) {
             helper.busy = since;

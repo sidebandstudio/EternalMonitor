@@ -17,6 +17,7 @@ pub(super) fn computer() -> Computer {
         sound: Some((60, false)),
         fixed: false,
         mic_muted: Some(false),
+        mic_fixed: false,
     };
     Computer::new(Ready::default)
         .with("sound", move || Sound::new(Still(loud)))

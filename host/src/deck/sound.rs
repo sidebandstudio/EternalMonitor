@@ -17,18 +17,24 @@ pub(crate) struct Levels {
     /// Whether every microphone is off, so that nobody can hear anything.
     /// None without a microphone.
     pub mic_muted: Option<bool>,
+    /// One that is on can't be turned off.
+    pub mic_fixed: bool,
 }
 
 pub(crate) trait Card {
     fn levels(&mut self) -> Levels;
     fn set_volume(&mut self, percent: u8) -> bool;
     fn mute(&mut self, muted: bool) -> bool;
+    /// All of them or none. Turning them on leaves alone those that were off
+    /// before.
     fn mute_mic(&mut self, muted: bool) -> bool;
+    /// The program ends.
+    fn end(&mut self) {}
 }
 
 pub(crate) struct Sound<C> {
-    card: C,
-    levels: Levels,
+    pub(super) card: C,
+    pub(super) levels: Levels,
 }
 
 impl<C: Card> Sound<C> {
@@ -130,9 +136,9 @@ impl<C: Card> Source for Sound<C> {
                     -STEP
                 };
                 let percent = (i32::from(percent) + step).clamp(0, 100) as u8;
-                // Louder is meant to be heard.
-                let heard = !(muted && press.part == Part::More) || self.card.mute(false);
-                heard && self.card.set_volume(percent)
+                // Louder is meant to be heard, but not as loud as before.
+                let heard = |card: &mut C| !(muted && press.part == Part::More) || card.mute(false);
+                self.card.set_volume(percent) && heard(&mut self.card)
             }
             ("volume" | "mute", _) => {
                 let (_, muted) = self.levels.sound.ok_or_else(|| no_sound(self.levels))?;
@@ -140,13 +146,22 @@ impl<C: Card> Source for Sound<C> {
             }
             ("microphone", _) => {
                 let muted = self.levels.mic_muted.ok_or_else(no_mic)?;
-                self.card.mute_mic(!muted)
+                let done = self.card.mute_mic(!muted);
+                if !done && !muted && self.levels.mic_fixed {
+                    self.refresh();
+                    return Err(say("This microphone can't be turned off."));
+                }
+                done
             }
             _ => return Err(super::unknown()),
         };
         self.refresh();
         done.then_some(())
             .ok_or_else(|| say("The computer didn't change the sound."))
+    }
+
+    fn end(&mut self) {
+        self.card.end();
     }
 }
 
@@ -177,8 +192,8 @@ mod tests {
     fn sound(percent: u8, muted: bool, mic_muted: Option<bool>) -> Sound<Fake> {
         let mut sound = Sound::new(Fake(Levels {
             sound: Some((percent, muted)),
-            fixed: false,
             mic_muted,
+            ..Levels::default()
         }));
         sound.refresh();
         sound

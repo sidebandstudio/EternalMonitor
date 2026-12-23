@@ -449,6 +449,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .shared
                 .input
                 .finish(std::time::Duration::from_millis(500));
+            quit_control
+                .shared
+                .deck
+                .finish(std::time::Duration::from_millis(500));
 
             // The window is gone and the display is off, so a slow disk keeps no one
             // waiting on screen: give the second screen record up to 30 s to land.

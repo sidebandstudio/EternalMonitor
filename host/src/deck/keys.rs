@@ -215,7 +215,7 @@ fn common() -> [(&'static str, Words, &'static str, Keys); 10] {
 
 pub(crate) trait Keyboard {
     /// Presses the keys and lets them go. False if this keyboard has no such
-    /// key.
+    /// key, or only on another shortcut.
     fn press(&mut self, keys: &Keys) -> bool;
 
     /// Why it can't press any at the moment, if so.
@@ -289,7 +289,7 @@ impl<K: Keyboard> Source for Shortcuts<K> {
         }
         let done = self.0.press(&keys);
         done.then_some(())
-            .ok_or_else(|| say("This keyboard has no such key."))
+            .ok_or_else(|| say("This keyboard can't press this shortcut."))
     }
 }
 

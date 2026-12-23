@@ -88,6 +88,7 @@ impl Card for Endpoints {
             fixed: false,
             mic_muted: (!microphones.is_empty())
                 .then(|| microphones.iter().all(|(_, volume)| is_muted(volume))),
+            mic_fixed: false,
         }
     }
 
