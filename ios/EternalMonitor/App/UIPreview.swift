@@ -213,16 +213,18 @@ enum UIPreview {
         case "error-wifi-off":
             manager.problem = .wifiOff
         case "private-not-recognized": manager.preview(problem: .notRecognized)
-        case "private-older": manager.preview(problem: .mayBeOlder)
-        case "private-went-back": manager.preview(problem: .pcWentBack)
+        case "private-silent": manager.preview(problem: .noReply(usb: false), privacy: .itself)
+        case "private-namesake": manager.preview(problem: .noReply(usb: false), privacy: .namesake)
+        case "private-older": manager.preview(problem: .notPrivate("STUDIO-PC"))
         case "private-new-cable": manager.preview(problem: .newPC("STUDIO-PC"))
         case "private-unreadable": manager.preview(problem: .pairingsUnreadable)
         case "mismatch":
             manager.versionMismatch = .iPadOlder
             manager.connectionError = VersionMismatch.iPadOlder.message
-        case "pairing", "pairing-wrong":
+        case "pairing", "pairing-wrong", "pairing-open":
             manager.preview(.connecting)
             let model = PairingModel()
+            model.isOpen = mode == "pairing-open"
             manager.pairingPrompt = model
             guard mode == "pairing-wrong" else { break }
             // The PC says no a moment after each code.

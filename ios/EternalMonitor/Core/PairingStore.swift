@@ -115,10 +115,12 @@ final class PairingStore: ObservableObject {
         (try? storage.records())?.contains { Self.valid($0.token) } ?? false
     }
 
-    func save(token: Data, hostName: String, address: String) throws {
+    /// `replaces`: no other PC is at that address any more.
+    func save(token: Data, hostName: String, address: String, replaces: Bool = true) throws {
         guard Self.valid(token) else { return }
         let account = "\(hostName)|\(address)"
         try storage.save(account: account, token: token)
+        guard replaces else { return revision += 1 }
         // Replace provisional QR names and previous identities at this address.
         for record in try storage.records() where record.account != account && record.account.hasSuffix("|\(address)") {
             try storage.remove(account: record.account)
@@ -136,18 +138,38 @@ final class PairingStore: ObservableObject {
         revision += 1
     }
 
-    /// The names of the PCs this iPad has sealed connections with, and the
-    /// pairings it has from before them.
-    func sealed() throws -> (names: Set<String>, hasAny: Bool, oldTokens: Set<Data>) {
+    /// The PCs this iPad is paired with, for `KnownPCs`.
+    func known() throws -> (privateNames: Set<String>, oldKeys: [Data], names: Set<String>) {
         let records = try storage.records().filter { Self.valid($0.token) }
         let sealed = records.filter { Self.privateHost($0.token) != nil }
-        let names = sealed.map { $0.account.split(separator: "|", omittingEmptySubsequences: false).dropLast().joined(separator: "|") }
-        return (Set(names).subtracting([""]), !sealed.isEmpty, Set(records.map(\.token).filter { Self.privateHost($0) == nil }))
+        return (Set(sealed.map(Self.name)), Array(Set(records.map(\.token).filter { Self.privateHost($0) == nil })), Set(records.map(Self.name)))
     }
 
-    /// The person forgets the PC `pairing` stands for, at every address.
-    func forget(_ pairing: Data) throws {
-        for record in try storage.records() where record.token == pairing { try storage.remove(account: record.account) }
+    private static func name(_ record: PairingRecord) -> String {
+        record.account.split(separator: "|", omittingEmptySubsequences: false).dropLast().joined(separator: "|")
+    }
+
+    /// The keys from before sealed connections that PCs of these names have.
+    func oldKeys(names: [String]) throws -> Set<Data> {
+        let names = Set(names.flatMap(KnownPCs.forms))
+        return Set(try storage.records().filter {
+            Self.valid($0.token) && Self.privateHost($0.token) == nil && !names.isDisjoint(with: KnownPCs.forms(Self.name($0)))
+        }.map(\.token))
+    }
+
+    /// The private PCs that were paired by one of these names.
+    func privateHosts(names: [String]) throws -> [Id16] {
+        let names = Set(names.flatMap(KnownPCs.forms))
+        return try storage.records().filter { !names.isDisjoint(with: KnownPCs.forms(Self.name($0))) }.compactMap { Self.privateHost($0.token) }
+    }
+
+    /// The person forgets these private PCs. An older one of the same name
+    /// keeps its key.
+    func forget(_ hostIds: [Id16]) throws {
+        let references = hostIds.map(Self.reference)
+        for record in try storage.records() where references.contains(record.token) {
+            try storage.remove(account: record.account)
+        }
         revision += 1
     }
 

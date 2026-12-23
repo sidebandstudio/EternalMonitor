@@ -21,10 +21,10 @@ final class PrivateConnectionTests: XCTestCase {
         open(to: host, scan: scan)
     }
 
-    private func open(to hostId: Id16?, scan: Invitation? = nil, isUSB: Bool = false, known: PrivateConnection.Known = .init(),
+    private func open(to hostId: Id16?, scan: Invitation? = nil, isUSB: Bool = false, pc: KnownPCs.PC = .init(), known: KnownPCs = .init(),
                       decision: PrivateConnection.Decision = .none) {
         connection?.stop()
-        connection = PrivateConnection(hostId: hostId, scan: scan, isUSB: isUSB, known: known, decision: decision, keys: keys, queue: queue,
+        connection = PrivateConnection(hostId: hostId, scan: scan, isUSB: isUSB, pc: pc, known: known, decision: decision, keys: keys, queue: queue,
                                        send: { [unowned self] in toPC.append([UInt8]($0)) },
                                        deliver: { [unowned self] in toApp.append($0) })
         connection.onPaired = { [unowned self] in pairedWith = $0 }
@@ -45,6 +45,30 @@ final class PrivateConnectionTests: XCTestCase {
         try keys.save(ring)
     }
 
+    /// The question who the PC is, once it went out, and what went before it.
+    private func who() throws -> [UInt8] {
+        try XCTUnwrap(sent().last { $0[3] == CodeWire.askType }, "it doesn't ask")
+    }
+
+    private func here(_ who: [UInt8]) -> Data {
+        answer(1, nonce: who[17..<33], host.bytes + id16(0xC0).bytes + [5] + Array("0.4.0".utf8))
+    }
+
+    /// Waits for the HELLO2 to a PC that didn't answer the sealed question.
+    private func hello2() throws -> Hello2 {
+        let end = Date() + 20
+        while Date() < end {
+            for datagram in sent() { if case .hello2(let hello)? = App.parseControl(Data(datagram))?.message { return hello } }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        return try XCTUnwrap(nil, "no HELLO2")
+    }
+
+    private func status() throws -> HelloStatus? {
+        guard case .helloAck(let ack)? = try heard().first else { return nil }
+        return ack.status
+    }
+
     private func hears() -> PrivateConnection.Stop? { queue.sync { connection.stopReason } }
 
     /// Waits until the connection leaves the rest to the person.
@@ -60,6 +84,11 @@ final class PrivateConnectionTests: XCTestCase {
             screenPtW: 1210, screenPtH: 834, refreshHz: 120, deviceName: "Test iPad", deviceId: 9,
             authToken: token, pairingCode: code)))
     }
+
+    /// A PC from before sealed connections that this iPad has the key of.
+    private let token = Data(1...16)
+    private var older: KnownPCs.PC { KnownPCs.PC(names: ["PC"], key: token) }
+    private func openOlder(_ known: KnownPCs? = nil) { open(to: nil, pc: older, known: known ?? KnownPCs(oldKeys: [token])) }
 
     /// Takes what went out since the last time.
     private func sent() -> [[UInt8]] {
@@ -166,7 +195,7 @@ final class PrivateConnectionTests: XCTestCase {
         open(scan: scan)
         queue.sync { connection.sendFromApp(hello()) }
         let pc = try TestPairing(msg1: XCTUnwrap(sent().last), invitation: scan, key: key, hostName: "PC", sessionId: 5)
-        XCTAssertEqual(pc.rights, [.screen, .controls])
+        XCTAssertEqual(pc.rights, [.screen, .controls, .camera])
         queue.sync { connection.receive(Data(pc.msg2)) }
         XCTAssertEqual(pairedWith, "PC")
         XCTAssertTrue(try XCTUnwrap(keys.load(hostId: host)).holds(key.devId), "stored before the PC hears of it")
@@ -243,8 +272,7 @@ final class PrivateConnectionTests: XCTestCase {
     }
 
     func testAPairedIPadTakesAnOfferWithItsToken() throws {
-        let token = Data(1...16)
-        open(to: nil)
+        openOlder()
         queue.sync { connection.sendFromApp(hello(token: token)) }
         _ = sent()
         queue.sync { connection.receive(offer(withToken: false)) }
@@ -269,9 +297,9 @@ final class PrivateConnectionTests: XCTestCase {
     /// person says so, over Wi-Fi or the cable.
     func testAnOfferNeverTakesThePlaceOfAKey() throws {
         for isUSB in [true, false] {
-            let old = clientKey(1, 2), token = Data(1...16)
+            let old = clientKey(1, 2)
             try hold(old)
-            open(to: nil, isUSB: isUSB)
+            if isUSB { open(to: nil, isUSB: true) } else { openOlder() }
             queue.sync { connection.sendFromApp(hello(token: isUSB ? Data(count: 16) : token)) }
             queue.sync { connection.receive(offer(withToken: !isUSB)) }
             let session = try take(old, id: 41)
@@ -305,9 +333,9 @@ final class PrivateConnectionTests: XCTestCase {
     }
 
     func testAPCWithoutOffersAnswersAsBefore() throws {
-        open(to: nil)
-        queue.sync { connection.sendFromApp(hello()) }
-        _ = sent()
+        openOlder()
+        queue.sync { connection.sendFromApp(hello(token: token)) }
+        XCTAssertEqual(sent(), [[UInt8](hello(token: token, protoMax: 3))])
         let answer = App.encodeControl(sessionId: 0, msgSeq: 1, message: .helloAck(HelloAck(
             status: .ok, acceptedVersion: 2, clientNonce: 7, sessionId: 9, heartbeatIntervalMs: 1000, reportIntervalMs: 500,
             livenessTimeoutMs: 3000, streamConfig: StreamConfig(), hostName: "PC")))
@@ -316,7 +344,7 @@ final class PrivateConnectionTests: XCTestCase {
         let ping = App.encodeControl(sessionId: 9, msgSeq: 2, message: .ping(WirePing(t1Us: 5)))
         queue.sync { connection.sendFromApp(ping) }
         XCTAssertEqual(sent(), [[UInt8](ping)])
-        queue.sync { connection.receive(offer(withToken: false)) }
+        queue.sync { connection.receive(offer(withToken: true)) }
         XCTAssertEqual(sent(), [], "too late for an offer")
         XCTAssertFalse(queue.sync { connection.hasSession })
     }
@@ -324,12 +352,11 @@ final class PrivateConnectionTests: XCTestCase {
     /// Once a PC has offered a sealed connection, this iPad doesn't go back to
     /// the old way by itself.
     func testAnOfferThatComesToNothingIsNoReasonToSpeakTheOldWay() throws {
-        let token = Data(1...16)
-        open(to: nil)
+        openOlder()
         queue.sync { connection.sendFromApp(hello(token: token)) }
         _ = sent()
         queue.sync { connection.receive(offer(withToken: true)) }
-        XCTAssertEqual(try stops(), .unanswered(mayBeOlder: false), "the PC went quiet")
+        XCTAssertEqual(try stops(), .unanswered, "the PC went quiet")
         queue.sync { connection.sendFromApp(hello(token: token)) }
         queue.sync { connection.sendFromApp(hello(nonce: 8, token: token)) }
         XCTAssertTrue(sent().allSatisfy { EternalTransportV3.Wire.classify($0) == .handshake1 })
@@ -337,10 +364,7 @@ final class PrivateConnectionTests: XCTestCase {
 
     /// An answer that doesn't carry its question's number is none.
     func testAnswersToOtherQuestionsCountForNothing() throws {
-        let token = Data(1...16)
-        open(to: nil)
-        var showed = false
-        connection.onKnowsV3 = { showed = true }
+        openOlder()
         queue.sync { connection.sendFromApp(hello(token: token)) }
         _ = sent()
         for nonce: UInt32 in [0, 8] {
@@ -352,7 +376,7 @@ final class PrivateConnectionTests: XCTestCase {
         }
         XCTAssertEqual(try heard(), [])
         XCTAssertEqual(sent(), [])
-        XCTAssertFalse(queue.sync { connection.needsPairing || showed })
+        XCTAssertFalse(queue.sync { connection.needsPairing })
         queue.sync { connection.receive(offer(withToken: true)) }
         try pairAndConnect(invitation(token: token), clientKey(1, 2))
     }
@@ -449,99 +473,239 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertEqual(ack.status, .ok)
     }
 
-    // MARK: - A PC known to seal its connections, without a key for the address
+    // MARK: - Private PCs, met without a key for the address
 
-    private var asPrivate: PrivateConnection.Known {
-        var known = PrivateConnection.Known()
-        known.isPrivate = true
-        return known
-    }
+    private var asPrivate: KnownPCs { KnownPCs(privateNames: ["PC"], oldKeys: [token]) }
 
-    /// It is asked who it is, and no HELLO2 leaves. An older pairing alone
-    /// goes first, as the PC offers one for it.
-    func testAKnownPCIsAskedForItsCodeAtAnotherAddress() throws {
-        let token = Data(1...16)
-        for (known, token) in [(asPrivate, Data(count: 16)), (asPrivate, token), (PrivateConnection.Known(knowsV3: true), Data(count: 16))] {
-            open(to: nil, known: known)
-            queue.sync { connection.sendFromApp(hello(token: token)) }
-            let who = try XCTUnwrap(sent().last)
-            XCTAssertEqual(who[3], CodeWire.askType)
+    /// It is asked who it is, and no HELLO2 leaves, whatever comes unsealed.
+    func testAPrivatePCIsAskedForItsCodeAtAnotherAddress() throws {
+        for pc in [KnownPCs.PC(names: ["PC"]), KnownPCs.PC(names: ["PC (2)"], key: token), KnownPCs.PC(names: ["DESKTOP-1", "pc"])] {
+            open(to: nil, pc: pc, known: asPrivate)
+            queue.sync { connection.sendFromApp(hello(token: pc.key ?? Data(count: 16))) }
+            let who = try who()
             queue.sync {
                 connection.receive(offer(withToken: false))
                 connection.receive(offer(withToken: true))
                 connection.receive(FakeUDPHost.ack(nonce: 7, hostName: "PC"))
+                connection.receive(turnedDown(accepted: 2, nonce: 7))
             }
-            XCTAssertEqual(try heard(), [])
-            XCTAssertEqual(sent(), [])
-            queue.sync { connection.receive(answer(1, nonce: who[17..<33], host.bytes + id16(0xC0).bytes + [5] + Array("0.4.0".utf8))) }
-            guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
-            XCTAssertEqual(ack.status, .unauthorized)
-            XCTAssertTrue(queue.sync { connection.needsPairing })
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertEqual(try heard(), [], "nor does it wait any shorter")
+            XCTAssertTrue(sent().allSatisfy { [CodeWire.askType, App.PacketType.identify.rawValue].contains($0[3]) })
+            queue.sync { connection.receive(here(who)) }
+            XCTAssertEqual(try status(), .unauthorized)
+            XCTAssertTrue(queue.sync { connection.needsPairing && !connection.codeIsOpen })
             XCTAssertNil(hears())
         }
-        open(to: nil, known: PrivateConnection.Known(knowsV3: true))
+    }
+
+    /// Silent, it isn't answering. That is all that comes of it.
+    func testASilentPrivatePCIsntAnswering() throws {
+        open(to: nil, pc: KnownPCs.PC(names: ["PC"], key: token), known: asPrivate)
         queue.sync { connection.sendFromApp(hello(token: token)) }
-        XCTAssertEqual(sent().map { $0[3] }, [App.PacketType.hello2.rawValue])
-        queue.sync { connection.receive(offer(withToken: true)) }
-        try pairAndConnect(invitation(token: token), clientKey(1, 2))
+        XCTAssertEqual(try stops(), .unanswered)
+        XCTAssertTrue(connection.isPrivate)
+        XCTAssertEqual(try status(), .error)
+        XCTAssertFalse(sent().contains { $0[3] == App.PacketType.hello2.rawValue })
     }
 
     /// The PC that answers is one this iPad has a key for: no code.
     func testAKnownPCWithAKeyGoesOnWithIt() throws {
         let key = clientKey(1, 2)
         try hold(key)
-        open(to: nil, known: asPrivate)
-        queue.sync { connection.sendFromApp(hello()) }
-        let who = try XCTUnwrap(sent().last)
-        queue.sync { connection.receive(answer(1, nonce: who[17..<33], host.bytes + id16(0xC0).bytes + [5] + Array("0.4.0".utf8))) }
-        let session = try take(key, id: 41)
-        try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), session.sealer)
-        guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
-        XCTAssertEqual(ack.status, .ok)
-        XCTAssertTrue(queue.sync { connection.hadKey })
-        XCTAssertFalse(queue.sync { connection.isOffered })
-    }
-
-    /// What opens an unsealed session under the name of a known PC is let go,
-    /// and asked for a sealed one.
-    func testAKnownPCOpensNothingUnsealed() throws {
-        for known in [PrivateConnection.Known(knowsV3: true), PrivateConnection.Known(privateNames: ["PC"])] {
-            open(to: nil, known: known)
-            queue.sync { connection.sendFromApp(hello(token: Data(1...16))) }
-            _ = sent()
-            queue.sync { connection.receive(FakeUDPHost.ack(nonce: 7, hostName: "PC", authToken: Data(1...16))) }
-            XCTAssertEqual(try heard(), [])
-            let out = sent()
-            XCTAssertEqual(App.parseControl(Data(try XCTUnwrap(out.first)))?.message, .bye(.userDisconnect))
-            XCTAssertEqual(out.last?[3], CodeWire.askType)
-            XCTAssertEqual(try stops(), .wentBack)
-            _ = try heard()
+        // Also where this iPad has never been, and before it knows the name.
+        for known in [asPrivate, KnownPCs()] {
+            open(to: nil, pc: KnownPCs.PC(names: ["PC"]), known: known)
+            queue.sync { connection.sendFromApp(hello()) }
+            let who = try who()
+            queue.sync { connection.receive(here(who)) }
+            let session = try take(key, id: 41)
+            try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), session.sealer)
+            XCTAssertEqual(try status(), .ok)
+            XCTAssertTrue(queue.sync { connection.hadKey })
+            XCTAssertFalse(queue.sync { connection.isOffered })
         }
-        // Any other PC, or once the person decided so: as before.
-        open(to: nil, known: PrivateConnection.Known(privateNames: ["Another"]))
-        queue.sync { connection.sendFromApp(hello()) }
-        queue.sync { connection.receive(FakeUDPHost.ack(nonce: 7, hostName: "PC")) }
-        guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
-        XCTAssertEqual(ack.status, .ok)
     }
 
-    /// Once this iPad has a sealed pairing, a PC on the cable that seals
-    /// nothing needs the person's word too, unless it was paired before.
-    func testAnUnsealedPCOnTheCableNeedsThePersonsWord() throws {
-        let token = Data(1...16), stranger = FakeUDPHost.ack(nonce: 7, hostName: "Any PC", authToken: Data(17...32))
-        let paired = PrivateConnection.Known(cableTokens: [token])
-        open(to: nil, isUSB: true, known: paired)
-        queue.sync { connection.sendFromApp(hello()) }
+    /// What opens an unsealed session under the name of a private PC is let
+    /// go, and asked for a sealed one.
+    func testNoneOpensAnUnsealedSessionUnderAPrivatePCsName() throws {
+        openOlder(KnownPCs(privateNames: ["Studio"], oldKeys: [token]))
+        queue.sync { connection.sendFromApp(hello(token: token)) }
         _ = sent()
-        queue.sync { connection.receive(stranger) }
-        XCTAssertEqual(hears(), .newPC(nil, "Any PC"))
-        XCTAssertEqual(sent().compactMap { App.parseControl(Data($0))?.message }, [.bye(.userDisconnect)])
-        guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
-        XCTAssertEqual(ack.status, .error)
+        queue.sync { connection.receive(FakeUDPHost.ack(nonce: 7, hostName: "studio", authToken: token)) }
+        XCTAssertEqual(try heard(), [])
+        let out = sent()
+        XCTAssertEqual(App.parseControl(Data(try XCTUnwrap(out.first)))?.message, .bye(.userDisconnect))
+        XCTAssertTrue(out.contains { $0[3] == CodeWire.askType })
+        XCTAssertEqual(try stops(), .unanswered)
+        // Any other older PC: as before.
+        openOlder(KnownPCs(privateNames: ["Another"], oldKeys: [token]))
+        queue.sync { connection.sendFromApp(hello(token: token)) }
+        queue.sync { connection.receive(FakeUDPHost.ack(nonce: 7, hostName: "Studio", authToken: Data(count: 16))) }
+        XCTAssertEqual(try status(), .ok)
+    }
 
-        let ways: [(PrivateConnection.Known, PrivateConnection.Decision, Data)] = [
-            (paired, .none, FakeUDPHost.ack(nonce: 7, hostName: "PC", authToken: token)),
-            (paired, .openly, stranger), (PrivateConnection.Known(), .none, stranger),
+    /// Two PCs of one name: the older one shows that it is the other, with
+    /// the key it has for this iPad. Only that, and only for its own address.
+    func testAnotherPCOfAPrivatePCsNameShowsItsOwnKey() throws {
+        let there = Data([192, 0, 2, 10])
+        let pc = KnownPCs.PC(names: ["PC"], key: token, address: there, port: 9876)
+        func proof(_ ask: WireIdentify, _ key: Data, at address: Data, port: UInt16 = 9876) -> Data {
+            App.encodeControl(sessionId: 0, msgSeq: 1, message: .identity(WireIdentity(
+                nonce: ask.nonce, port: port, addresses: [address], proof: MovedPC.proof(token: key, nonce: ask.nonce, port: port, addresses: [address]))))
+        }
+        open(to: nil, pc: pc, known: asPrivate)
+        queue.sync { connection.sendFromApp(hello(token: token)) }
+        var ask: WireIdentify?
+        let end = Date() + 20
+        while ask == nil, Date() < end {
+            for datagram in sent() { if case .identify(let question)? = App.parseControl(Data(datagram))?.message { ask = question } }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        let question = try XCTUnwrap(ask, "it doesn't ask for the older one")
+        queue.sync {
+            connection.receive(proof(question, Data(17...32), at: there))
+            connection.receive(proof(question, token, at: Data([192, 0, 2, 11])))
+            connection.receive(proof(question, token, at: there, port: 9877))
+        }
+        XCTAssertFalse(sent().contains { $0[3] == App.PacketType.hello2.rawValue })
+        queue.sync { connection.receive(proof(question, token, at: there)) }
+        XCTAssertEqual(try hello2().authToken, token)
+        queue.sync { connection.receive(FakeUDPHost.ack(nonce: 7, hostName: "PC", authToken: Data(count: 16))) }
+        XCTAssertEqual(try status(), .ok)
+        XCTAssertFalse(queue.sync { connection.isPrivate })
+    }
+
+    // MARK: - A PC this iPad doesn't know, over Wi-Fi
+
+    private func unsealed(_ status: HelloStatus, nonce: UInt32 = 7, caps: UInt16 = 0) -> Data {
+        App.encodeControl(sessionId: 0, msgSeq: 1, message: .helloAck(HelloAck(
+            status: status, acceptedVersion: 2, clientNonce: nonce, sessionId: status == .ok ? 9 : 0, heartbeatIntervalMs: 1000,
+            reportIntervalMs: 500, livenessTimeoutMs: 3000, streamConfig: StreamConfig(), hostName: "PC", hostCaps: caps)))
+    }
+
+    /// The sealed question comes first and costs a PC with an older version
+    /// this long, once. The person decides about the rest.
+    func testAnUnknownPCIsAskedSealedFirstAndForLessThanASecond() throws {
+        open(to: nil)
+        let began = Date()
+        queue.sync { connection.sendFromApp(hello()) }
+        XCTAssertTrue(sent().allSatisfy { $0[3] == CodeWire.askType })
+        // Nothing unsealed makes it shorter, or longer.
+        queue.sync {
+            connection.receive(unsealed(.unauthorized))
+            connection.receive(turnedDown(accepted: 2, nonce: 7))
+        }
+        let next = try hello2()
+        let took = Date().timeIntervalSince(began)
+        XCTAssertGreaterThan(took, 0.7)
+        XCTAssertLessThan(took, 1.5, "on a busy Mac")
+        XCTAssertEqual([next.pairingCode, UInt32(next.protoMax)], [0, 2])
+        XCTAssertEqual(next.authToken, Data(count: 16))
+
+        // It asks for no code: one question.
+        queue.sync { connection.receive(unsealed(.ok)) }
+        XCTAssertEqual(hears(), .newPC(nil, "PC"))
+        XCTAssertEqual(sent().compactMap { App.parseControl(Data($0))?.message }, [.bye(.userDisconnect)])
+        XCTAssertEqual(try status(), .error)
+        open(to: nil, decision: .openly("PC"))
+        queue.sync { connection.sendFromApp(hello()) }
+        XCTAssertEqual(try hello2().pairingCode, 0)
+        queue.sync { connection.receive(unsealed(.ok)) }
+        XCTAssertEqual(try status(), .ok)
+        // The answer was for that PC only.
+        open(to: nil, decision: .openly("Another"))
+        queue.sync { connection.sendFromApp(hello()) }
+        queue.sync { connection.receive(unsealed(.ok)) }
+        XCTAssertEqual(hears(), .newPC(nil, "PC"))
+        // An allowed one isn't asked about, nor waited for.
+        open(to: nil, pc: KnownPCs.PC(names: ["PC"]), known: KnownPCs(allowedNames: ["PC"]))
+        _ = try heard()
+        queue.sync { connection.sendFromApp(hello()) }
+        XCTAssertEqual(sent().map { $0[3] }, [App.PacketType.hello2.rawValue])
+        queue.sync { connection.receive(unsealed(.ok)) }
+        XCTAssertEqual(try status(), .ok)
+    }
+
+    /// It asks for its code: the screen says that the code isn't sealed, and
+    /// typing it there is the step.
+    func testTheCodeOfAnOlderPCGoesOutOnceTheScreenSaysHow() throws {
+        open(to: nil)
+        queue.sync { connection.sendFromApp(hello()) }
+        _ = try hello2()
+        XCTAssertFalse(queue.sync { connection.codeIsOpen })
+        queue.sync { connection.receive(unsealed(.unauthorized)) }
+        XCTAssertEqual(try status(), .unauthorized)
+        XCTAssertTrue(queue.sync { connection.codeIsOpen })
+        XCTAssertFalse(queue.sync { connection.needsPairing })
+        queue.sync { connection.sendFromApp(hello(nonce: 8, code: 4711)) }
+        XCTAssertEqual(sent(), [[UInt8](hello(nonce: 8, code: 4711))])
+        // A wrong one can be typed again.
+        queue.sync { connection.receive(unsealed(.unauthorized, nonce: 8)) }
+        XCTAssertEqual(try status(), .unauthorized)
+        queue.sync { connection.sendFromApp(hello(nonce: 9, code: 4712)) }
+        XCTAssertEqual(sent(), [[UInt8](hello(nonce: 9, code: 4712))])
+        queue.sync { connection.receive(unsealed(.ok, nonce: 9)) }
+        XCTAssertEqual(try status(), .ok)
+    }
+
+    /// A new PC that couldn't hear the first question gets it again as soon as
+    /// it says that it has v3. Without an answer the code screen says how it is.
+    func testAPCThatHasV3IsAskedSealedOnceMore() throws {
+        for answers in [true, false] {
+            open(to: nil)
+            queue.sync { connection.sendFromApp(hello()) }
+            _ = try hello2()
+            queue.sync { connection.receive(unsealed(.unauthorized, caps: HelloAck.hostCapV3)) }
+            XCTAssertEqual(try heard(), [])
+            let who = try who()
+            if answers {
+                queue.sync { connection.receive(here(who)) }
+                XCTAssertEqual(try status(), .unauthorized)
+                XCTAssertFalse(queue.sync { connection.codeIsOpen })
+                queue.sync { connection.sendFromApp(hello(nonce: 8, code: 4711)) }
+                XCTAssertTrue(sent().allSatisfy { $0[3] == CodeWire.askType })
+            } else {
+                let end = Date() + 20
+                while queue.sync(execute: { toApp.isEmpty }), Date() < end { Thread.sleep(forTimeInterval: 0.01) }
+                XCTAssertEqual(try status(), .unauthorized)
+                XCTAssertTrue(queue.sync { connection.codeIsOpen })
+            }
+        }
+    }
+
+    /// Scanning the code of an older PC is the person's step.
+    func testAScannedCodeOfAnOlderPCNeedsNothingElse() throws {
+        open(to: nil, pc: KnownPCs.PC(key: token, isScanned: true))
+        queue.sync { connection.sendFromApp(hello(token: token)) }
+        XCTAssertEqual(try hello2().authToken, token)
+        queue.sync { connection.receive(FakeUDPHost.ack(nonce: 7, hostName: "PC", authToken: Data(17...32))) }
+        XCTAssertEqual(try status(), .ok)
+    }
+
+    // MARK: - An older PC on the cable
+
+    /// The iPad compares the key the PC shows, and never says one. Any PC it
+    /// doesn't know needs a yes, whether or not the iPad has a private one.
+    func testAnOlderPCOnTheCable() throws {
+        let stranger = FakeUDPHost.ack(nonce: 7, hostName: "Any PC", authToken: Data(17...32))
+        for known in [KnownPCs(), KnownPCs(oldKeys: [token]), KnownPCs(privateNames: ["PC"], oldKeys: [token])] {
+            open(to: nil, isUSB: true, known: known)
+            queue.sync { connection.sendFromApp(hello()) }
+            queue.sync { connection.receive(stranger) }
+            XCTAssertEqual(hears(), .newPC(nil, "Any PC"))
+            XCTAssertEqual(queue.sync { connection.turnedDown }, "Any PC")
+            let out = sent()
+            XCTAssertFalse(out.contains { Data($0).range(of: token) != nil }, "the key")
+            XCTAssertEqual(App.parseControl(Data(try XCTUnwrap(out.last)))?.message, .bye(.userDisconnect))
+            XCTAssertEqual(try status(), .error)
+        }
+        let openly = PrivateConnection.Decision.openly
+        let ways: [(KnownPCs, PrivateConnection.Decision, Data)] = [
+            (KnownPCs(oldKeys: [token]), .none, FakeUDPHost.ack(nonce: 7, hostName: "PC", authToken: token)),
+            (KnownPCs(), openly("Any PC"), stranger),
+            (KnownPCs(allowedNames: ["PC"]), .none, FakeUDPHost.ack(nonce: 7, hostName: "PC", authToken: Data(count: 16))),
         ]
         for (known, decision, answer) in ways {
             open(to: nil, isUSB: true, known: known, decision: decision)
@@ -550,6 +714,61 @@ final class PrivateConnectionTests: XCTestCase {
             XCTAssertEqual(queue.sync { toApp }, [answer])
             _ = try heard()
         }
+        open(to: nil, isUSB: true, decision: openly("PC"))
+        queue.sync { connection.sendFromApp(hello()) }
+        queue.sync { connection.receive(stranger) }
+        XCTAssertEqual(hears(), .newPC(nil, "Any PC"), "yes was for another one")
+        // A private PC's name, with a key this iPad doesn't have.
+        open(to: nil, isUSB: true, known: KnownPCs(privateNames: ["any pc"]), decision: openly("Any PC"))
+        queue.sync { connection.sendFromApp(hello()) }
+        queue.sync { connection.receive(stranger) }
+        XCTAssertEqual(hears(), .unanswered)
+    }
+
+    /// A 0.4 PC proves over the cable that it has this iPad's key. It pairs
+    /// with that, and nobody is asked. The key itself never goes out.
+    func testAPCOnTheCableProvesTheKeyAndPairsWithIt() throws {
+        let other = Data(17...32), known = KnownPCs(oldKeys: [other, token])
+        open(to: nil, isUSB: true, known: known)
+        queue.sync { connection.sendFromApp(hello()) }
+        let out = sent()
+        guard case .identify(let ask)? = App.parseControl(Data(try XCTUnwrap(out.first)))?.message else { return XCTFail("no question") }
+        XCTAssertEqual(out.last, [UInt8](hello(protoMax: 3)), "and the first HELLO2 says nothing of a key")
+        func proof(_ key: Data, _ addresses: [Data] = [], port: UInt16 = 0) -> Data {
+            App.encodeControl(sessionId: 0, msgSeq: 1, message: .identity(WireIdentity(
+                nonce: ask.nonce, port: port, addresses: addresses, proof: MovedPC.proof(token: key, nonce: ask.nonce, port: port, addresses: addresses))))
+        }
+        queue.sync {
+            connection.receive(proof(Data(count: 16)))
+            connection.receive(proof(token, [Data([192, 0, 2, 10])], port: 9876))
+        }
+        XCTAssertEqual(sent(), [], "somebody's proof, or one from Wi-Fi")
+        queue.sync { connection.receive(proof(token)) }
+        let word = ProofQuestion.cableWord(token, clientNonce: 7)
+        XCTAssertEqual(sent(), [[UInt8](hello(token: word, protoMax: 3))])
+        // An offer that isn't bound to the key is none now.
+        queue.sync { connection.receive(offer(withToken: false)) }
+        XCTAssertEqual(sent(), [])
+        queue.sync { connection.receive(offer(withToken: true)) }
+        try pairAndConnect(invitation(token: token), clientKey(1, 2))
+        XCTAssertEqual(queue.sync { connection.replacedKey }, token)
+        XCTAssertFalse(queue.sync { toPC }.contains { Data($0).range(of: token) != nil || Data($0).range(of: other) != nil })
+    }
+
+    /// Something between the two hands the proof on without having the key:
+    /// it can't use the offer that comes of it.
+    func testAProofThatWasHandedOnPairsNobody() throws {
+        open(to: nil, isUSB: true, known: KnownPCs(oldKeys: [token]))
+        queue.sync { connection.sendFromApp(hello()) }
+        guard case .identify(let ask)? = App.parseControl(Data(try XCTUnwrap(sent().first)))?.message else { return XCTFail("no question") }
+        queue.sync {
+            connection.receive(App.encodeControl(sessionId: 0, msgSeq: 1, message: .identity(WireIdentity(
+                nonce: ask.nonce, port: 0, addresses: [], proof: MovedPC.proof(token: token, nonce: ask.nonce, port: 0, addresses: [])))))
+            connection.receive(offer(withToken: true))
+        }
+        let msg1 = try XCTUnwrap(sent().last)
+        XCTAssertThrowsError(try TestPairing(msg1: msg1, invitation: invitation(), key: clientKey(1, 2), hostName: "PC", sessionId: 5))
+        XCTAssertNoThrow(try TestPairing(msg1: msg1, invitation: invitation(token: token), key: clientKey(1, 2), hostName: "PC", sessionId: 5))
     }
 
     // MARK: - What a PC says about a pairing
@@ -653,9 +872,7 @@ final class PrivateConnectionTests: XCTestCase {
     /// Types `code` and gives back what the PC, which shows 004711, has then.
     private func type(_ code: UInt32, nonce: UInt32 = 8) throws -> (msg1: [UInt8], invitation: Invitation, nonce: ArraySlice<UInt8>) {
         queue.sync { connection.sendFromApp(hello(nonce: nonce, code: code)) }
-        let who = try XCTUnwrap(sent().last)
-        XCTAssertEqual(who[3], CodeWire.askType)
-        let asked = who[17..<33], sid = Array(asked) + id16(0xC0).bytes
+        let asked = try who()[17..<33], sid = Array(asked) + id16(0xC0).bytes
         queue.sync { connection.receive(answer(1, nonce: asked, host.bytes + id16(0xC0).bytes + [5] + Array("0.4.0".utf8))) }
         let share = try XCTUnwrap(sent().last)
         XCTAssertEqual(Array(share[33..<49]), id16(0xC0).bytes, "the cookie")
@@ -715,56 +932,35 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertEqual(ack.status, .rateLimited)
     }
 
-    /// A typed code goes unsealed only once the person decided so.
-    func testAnOlderPCGetsTheCodeOnceThePersonSaysSo() throws {
-        open(to: nil)
-        let typed = hello(nonce: 8, code: 4711)
-        queue.sync { connection.sendFromApp(typed) }
-        XCTAssertEqual(try stops(), .unanswered(mayBeOlder: true))
-        queue.sync { connection.sendFromApp(typed) }
-        XCTAssertTrue(sent().allSatisfy { $0[3] == CodeWire.askType })
-        guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
-        XCTAssertEqual(ack.status, .error)
-
-        open(to: nil, decision: .openly)
-        queue.sync { connection.sendFromApp(typed) }
-        XCTAssertEqual(sent(), [[UInt8](typed)])
-        // It has v3 after all: back to that.
-        queue.sync { connection.receive(turnedDown(accepted: 3, nonce: 8)) }
-        guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
-        XCTAssertEqual(ack.status, .unauthorized)
-        queue.sync { connection.sendFromApp(hello(nonce: 9, code: 4712)) }
-        XCTAssertEqual(sent().map { $0[3] }, [CodeWire.askType])
-    }
-
-    /// A PC that shows in any way that it has v3 gets no code unsealed, and
-    /// the person isn't asked.
-    func testAPCThatHasV3NeverGetsTheCodeUnsealed() throws {
+    /// A code typed on a screen that doesn't say so never goes out unsealed,
+    /// whoever goes quiet then.
+    func testACodeTypedForASealedPairingStaysSealed() throws {
         let typed = hello(nonce: 8, code: 4711)
         let ways: [(String, () throws -> Void)] = [
-            ("the iPad has its key", { [self] in try hold(clientKey(1, 2)); open(to: host, decision: .openly) }),
-            ("something else said so", { [self] in open(to: nil, known: .init(knowsV3: true), decision: .openly) }),
-            ("the PC answers the code, then goes quiet", { [self] in open(to: nil) }),
-            ("the PC's own answer says so", { [self] in
+            ("the iPad has its key", { [self] in try hold(clientKey(1, 2)); open(to: host, decision: .pair(nil)) }),
+            ("a private PC", { [self] in open(to: nil, pc: KnownPCs.PC(names: ["PC"]), known: asPrivate) }),
+            ("the PC said who it is", { [self] in
                 open(to: nil)
                 queue.sync { connection.sendFromApp(hello()) }
-                queue.sync { connection.receive(App.encodeControl(sessionId: 0, msgSeq: 1, message: .helloAck(HelloAck(
-                    status: .unauthorized, acceptedVersion: 2, clientNonce: 7, sessionId: 0, heartbeatIntervalMs: 0, reportIntervalMs: 0,
-                    livenessTimeoutMs: 0, streamConfig: StreamConfig(), hostName: "PC", hostCaps: HelloAck.hostCapV3)))) }
-                _ = sent()
+                let who = try who()
+                queue.sync { connection.receive(here(who)) }
+                XCTAssertEqual(try status(), .unauthorized)
             }),
+            ("the code comes first", { [self] in open(to: nil) }),
         ]
         for (way, open) in ways {
             try open()
             queue.sync { connection.sendFromApp(typed) }
-            let who = try XCTUnwrap(sent().last, way)
-            XCTAssertEqual(who[3], CodeWire.askType, way)
-            if way.hasSuffix("quiet") {
-                queue.sync { connection.receive(answer(1, nonce: who[17..<33], host.bytes + id16(0xC0).bytes + [5] + Array("0.4.0".utf8))) }
+            _ = try who()
+            queue.sync {
+                connection.receive(unsealed(.unauthorized, nonce: 8))
+                connection.receive(turnedDown(accepted: 2, nonce: 8))
             }
-            XCTAssertEqual(try stops(), .unanswered(mayBeOlder: false), way)
+            XCTAssertEqual(try stops(), .unanswered, way)
             queue.sync { connection.sendFromApp(typed) }
             XCTAssertTrue(sent().allSatisfy { $0[3] == CodeWire.askType }, way)
+            XCTAssertFalse(queue.sync { connection.codeIsOpen }, way)
+            _ = try heard()
         }
     }
 
@@ -774,27 +970,39 @@ final class PrivateConnectionTests: XCTestCase {
             reportIntervalMs: 0, livenessTimeoutMs: 0, streamConfig: StreamConfig(), hostName: "PC")))
     }
 
+    /// It takes this iPad's older key no more: it says who it is, and shows
+    /// its code. If it doesn't, it isn't answering.
     func testAPCThatTakesOnlySealedConnectionsAsksForItsCode() throws {
-        open(to: nil)
-        queue.sync { connection.sendFromApp(hello()) }
-        queue.sync { connection.receive(turnedDown(accepted: 3, nonce: 7)) }
-        guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
-        XCTAssertEqual(ack.status, .unauthorized)
+        for answers in [true, false] {
+            openOlder()
+            queue.sync { connection.sendFromApp(hello(token: token)) }
+            queue.sync { connection.receive(turnedDown(accepted: 3, nonce: 7)) }
+            XCTAssertEqual(try heard(), [])
+            let who = try who()
+            if answers {
+                queue.sync { connection.receive(here(who)) }
+                XCTAssertEqual(try status(), .unauthorized)
+                XCTAssertTrue(queue.sync { connection.needsPairing && !connection.codeIsOpen })
+            } else {
+                let next = try hello2()
+                XCTAssertEqual(next.clientNonce, 7)
+                queue.sync { connection.receive(turnedDown(accepted: 3, nonce: 7)) }
+                XCTAssertEqual(try stops(), .unanswered)
+            }
+        }
     }
 
-    func testAPCFromBeforeV3SaysSoToAnIPadWithItsKey() throws {
+    /// The word of a PC from before v3 proves nothing: this iPad has a key.
+    func testAnOlderPCsAnswerIsNoneToAKey() throws {
         try hold(clientKey(1, 2))
         open()
         queue.sync { connection.sendFromApp(hello()) }
         let nonce = try XCTUnwrap(sent().last)[18..<22].reversed().reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
-        queue.sync { connection.receive(turnedDown(accepted: 2, nonce: nonce &+ 1)) }
-        XCTAssertEqual(try heard(), [], "an answer to someone else")
         queue.sync { connection.receive(turnedDown(accepted: 2, nonce: nonce)) }
-        XCTAssertNil(hears(), "the PC itself may still answer")
-        XCTAssertEqual(try stops(), .wentBack)
-        guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
-        XCTAssertEqual(ack.status, .error)
-        XCTAssertEqual(ack.clientNonce, 7)
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertNil(hears())
+        XCTAssertEqual(try heard(), [])
+        XCTAssertFalse(sent().contains { (App.parseControl(Data($0))?.message).map { if case .hello2(let h) = $0 { !h.deviceName.isEmpty } else { false } } ?? false })
     }
 
     func testAPCThatIsNotStreamingIsAskedAgain() throws {
@@ -836,8 +1044,7 @@ final class PrivateConnectionTests: XCTestCase {
         // The person pairs it again: the PC shows its code first.
         open(to: host, decision: .pair(nil))
         queue.sync { connection.sendFromApp(hello()) }
-        let who = try XCTUnwrap(sent().last)
-        XCTAssertEqual(who[3], CodeWire.askType)
+        let who = try who()
         queue.sync { connection.sendFromApp(hello()) }
         XCTAssertEqual(sent(), [], "it asks once")
         queue.sync { connection.receive(answer(1, nonce: who[17..<33], host.bytes + id16(0xC0).bytes + [5] + Array("0.4.0".utf8))) }

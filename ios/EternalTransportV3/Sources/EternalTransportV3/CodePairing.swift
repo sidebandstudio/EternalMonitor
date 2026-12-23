@@ -67,6 +67,8 @@ public final class CodeExchange {
     private var ask: [UInt8]
     private var started: Duration
     private var lastSent: Duration
+    /// Something turned the question down. The PC itself may still answer.
+    private var refusal: CodeRefusal?
 
     /// Send `message`, then feed it datagrams and `poll`. Without a code this
     /// only asks for the PC, which then shows its own.
@@ -92,6 +94,9 @@ public final class CodeExchange {
         guard let answer = try? CodeWire.Answer.parse(datagram, nonce: nonce) else { return [] }
         switch (answer, step) {
         case (_, .over):
+            return []
+        case (.refused(let why), .finding) where code == nil:
+            refusal = why
             return []
         case (.refused(let why), _):
             step = .over
@@ -139,7 +144,7 @@ public final class CodeExchange {
         }
         if elapsed(now, since: started) >= window {
             step = .over
-            return [.unanswered(found: found)]
+            return [refusal.map(CodeOutput.refused) ?? .unanswered(found: found)]
         }
         guard elapsed(now, since: lastSent) >= config.retryInterval else { return [] }
         lastSent = now

@@ -22,8 +22,6 @@ struct DiscoveredHost: Identifiable, Equatable {
     var finding = false
     /// The `version` this service's own TXT record announced.
     var version: String?
-    /// Whether it says there that it takes sealed connections.
-    var seals: Bool?
     /// The name its owner gave it, and what it is. Announced from 0.4 on;
     /// older ones say only what they are.
     var givenName: String?
@@ -49,7 +47,6 @@ struct DiscoveredHost: Identifiable, Equatable {
         guard let data else { return }
         let entries = NetService.dictionary(fromTXTRecord: data).compactMapValues { String(data: $0, encoding: .utf8) }
         version = PCVersions.version(fromTXT: data)
-        seals = entries["proto"].flatMap(Int.init).map { $0 >= 3 }
         givenName = entries["name"]
         kind = Computer.Kind(platform: entries["platform"])
     }
@@ -276,7 +273,6 @@ extension NetworkScanner: NetServiceBrowserDelegate, NetServiceDelegate {
             if let version = host.version {
                 PCVersions.record(version, name: host.name, address: host.address)
             }
-            if let seals = host.seals { PCVersions.record(seals: seals, name: host.name, address: host.address) }
             merge(host)
             if host.address != nil {
                 resolvingServices.removeValue(forKey: key)

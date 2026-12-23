@@ -23,6 +23,14 @@ struct PairingScreen: View {
                 .foregroundStyle(Theme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 10)
+            if model.isOpen {
+                Text(L("This connection isn't private: others on your network could look on. Update EternalMonitor on the PC to make it private."))
+                    .font(.app(15, relativeTo: .callout))
+                    .foregroundStyle(Theme.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 10)
+                    .accessibilityIdentifier("pairing.open")
+            }
 
             digits
                 .padding(.top, 28)
