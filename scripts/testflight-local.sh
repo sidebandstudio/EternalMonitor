@@ -152,7 +152,12 @@ if [ -n "${ETERNAL_DIAGNOSTICS_ENDPOINT:-}" ] || [ -n "${ETERNAL_DIAGNOSTICS_ING
     ARCHIVE_ARGS+=("ETERNAL_DIAGNOSTICS_ENDPOINT=$ETERNAL_DIAGNOSTICS_ENDPOINT" "ETERNAL_DIAGNOSTICS_INGEST_KEY=$ETERNAL_DIAGNOSTICS_INGEST_KEY")
 fi
 echo "Archiving EternalMonitor $VERSION build $BUILD for $DISTRIBUTION, mode=$MODE"
-xcodebuild "${ARCHIVE_ARGS[@]}" archive > "$OUT/archive.log" 2>&1 || { tail -70 "$OUT/archive.log"; exit 1; }
+xcodebuild "${ARCHIVE_ARGS[@]}" archive > "$OUT/archive.log" 2>&1 || {
+    tail -70 "$OUT/archive.log"
+    # A compiler's own words can be far above the end.
+    grep -E '(^|: )(fatal )?error: ' "$OUT/archive.log" | sort -u || true
+    exit 1
+}
 python3 - "$OUT/EternalMonitor.xcarchive" "$VERSION" "$BUILD" "$DISTRIBUTION" <<'PY'
 import os,pathlib,plistlib,sys
 app=pathlib.Path(sys.argv[1])/'Products/Applications/EternalMonitor.app'

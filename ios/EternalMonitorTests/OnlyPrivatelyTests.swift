@@ -212,7 +212,8 @@ final class OnlyPrivatelyTests: XCTestCase {
         let pc = OtherPC(), host = host
         pc.answer = { data in
             guard OtherPC.asksForKey(data) else { return [] }
-            let body = [1] + [UInt8](data)[17..<33] + host.bytes + id16(0xC0).bytes + [5] + Array("0.4.0".utf8)
+            var body: [UInt8] = [1]
+            for part in [[UInt8](data[17..<33]), host.bytes, id16(0xC0).bytes, [5], Array("0.4.0".utf8)] { body += part }
             return [Data([0x45, 0x4D, 2, CodeWire.answerType, 0, 0, UInt8(body.count), 0] + [UInt8](repeating: 0, count: 8) + body)]
         }
         pc.start(); defer { pc.stop() }

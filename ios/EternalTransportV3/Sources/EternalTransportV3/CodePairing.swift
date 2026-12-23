@@ -188,7 +188,11 @@ enum CodeWire {
     }
 
     static func share(nonce: [UInt8], cookie: [UInt8], slotId: Id16, version: String, point: [UInt8]) -> [UInt8] {
-        plain(askType, [2] + nonce + cookie + slotId.bytes + [UInt8(version.utf8.count)] + Array(version.utf8) + point)
+        var body: [UInt8] = [2]
+        for part in [nonce, cookie, slotId.bytes, [UInt8(version.utf8.count)], Array(version.utf8), point] {
+            body += part
+        }
+        return plain(askType, body)
     }
 
     private static func plain(_ type: UInt8, _ body: [UInt8]) -> [UInt8] {
