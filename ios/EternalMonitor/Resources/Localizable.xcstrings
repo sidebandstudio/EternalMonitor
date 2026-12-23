@@ -40736,78 +40736,6 @@
         }
       }
     },
-    "%@ wants the camera" : {
-      "comment" : "The question on the iPad or iPhone; the PC's name",
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ يريد استخدام الكاميرا"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ möchte die Kamera"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ wants the camera"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ quiere usar la cámara"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ demande la caméra"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ को कैमरा चाहिए"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ がカメラを使おうとしています"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@에서 카메라를 사용하려고 합니다"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ quer usar a câmera"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ просит камеру"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 想使用摄像头"
-          }
-        }
-      }
-    },
     "It stays off until you choose. No sound is sent." : {
       "comment" : "Under the question about the camera",
       "extractionState" : "manual",
@@ -42024,7 +41952,7 @@
       }
     },
     "It would still like to use the camera." : {
-      "comment" : "Under the PC's name",
+      "comment" : "Under the name of the program or the PC",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -42036,7 +41964,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Er möchte die Kamera weiterhin verwenden."
+            "value" : "Möchte die Kamera weiterhin verwenden."
           }
         },
         "en" : {
@@ -42054,7 +41982,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il souhaite toujours utiliser la caméra."
+            "value" : "Souhaite toujours utiliser la caméra."
           }
         },
         "hi" : {
@@ -42078,13 +42006,13 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ele ainda quer usar a câmera."
+            "value" : "Ainda quer usar a câmera."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Он всё ещё хочет использовать камеру."
+            "value" : "Всё ещё хочет использовать камеру."
           }
         },
         "zh-Hans" : {
@@ -42162,6 +42090,294 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "选择摄像头"
+          }
+        }
+      }
+    },
+    "%@ wants to use this %@'s camera." : {
+      "comment" : "The question on the iPad or iPhone; the first is a program on the PC, the second iPad or iPhone",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يريد %1$@ استخدام كاميرا هذا الـ %2$@."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ möchte die Kamera dieses %2$@s verwenden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ wants to use this %2$@'s camera."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ quiere usar la cámara de este %2$@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ demande à utiliser la caméra de cet %2$@."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ इस %2$@ का कैमरा इस्तेमाल करना चाहता है।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ がこの%2$@のカメラを使おうとしています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@에서 이 %2$@의 카메라를 사용하려고 합니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ quer usar a câmera deste %2$@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ хочет использовать камеру этого %2$@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 想使用这台 %2$@ 的摄像头。"
+          }
+        }
+      }
+    },
+    "A program on %@ wants to use this %@'s camera." : {
+      "comment" : "The question on the iPad or iPhone when the program isn't known; the first is the PC's name, the second iPad or iPhone",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يريد برنامج على %1$@ استخدام كاميرا هذا الـ %2$@."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ein Programm auf %1$@ möchte die Kamera dieses %2$@s verwenden."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A program on %1$@ wants to use this %2$@'s camera."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un programa de %1$@ quiere usar la cámara de este %2$@."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un programme sur %1$@ demande à utiliser la caméra de cet %2$@."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ पर एक प्रोग्राम इस %2$@ का कैमरा इस्तेमाल करना चाहता है।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ のプログラムがこの%2$@のカメラを使おうとしています。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@의 프로그램에서 이 %2$@의 카메라를 사용하려고 합니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Um programa em %1$@ quer usar a câmera deste %2$@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Программа на %1$@ хочет использовать камеру этого %2$@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 上的一个程序想使用这台 %2$@ 的摄像头。"
+          }
+        }
+      }
+    },
+    "Camera for video calls" : {
+      "comment" : "A switch in Settings",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الكاميرا لمكالمات الفيديو"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kamera für Videoanrufe"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Camera for video calls"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cámara para videollamadas"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Caméra pour les appels vidéo"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "वीडियो कॉल के लिए कैमरा"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ビデオ通話用カメラ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "영상 통화용 카메라"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Câmera para chamadas de vídeo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Камера для видеозвонков"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "视频通话摄像头"
+          }
+        }
+      }
+    },
+    "For programs on your PC. You are asked each time." : {
+      "comment" : "Under the switch Camera for video calls",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "للبرامج على الكمبيوتر. تُسأل في كل مرة."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Für Programme auf deinem PC. Du wirst jedes Mal gefragt."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For programs on your PC. You are asked each time."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para los programas de tu PC. Se te pregunta cada vez."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour les programmes de votre PC. On vous le demande à chaque fois."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आपके PC के प्रोग्राम के लिए। हर बार आपसे पूछा जाता है।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC のプログラム用です。毎回確認します。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC의 프로그램용입니다. 매번 물어봅니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para programas no seu PC. Você é consultado a cada vez."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для программ на вашем ПК. Вопрос появляется каждый раз."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "供电脑上的程序使用。每次都会询问你。"
           }
         }
       }

@@ -241,6 +241,8 @@ pub struct Asked {
     pub size: usize,
     /// Its process id.
     pub program: u32,
+    /// When it last took a picture, in ms.
+    pub at_ms: u64,
 }
 
 /// The wish section, seen from either side.
@@ -274,19 +276,23 @@ impl Wish {
 
     /// DLL: a program takes a picture. Windows gives a camera to one program
     /// at a time.
-    pub fn ask(&self, asked: Asked, now_ms: u64) {
+    pub fn ask(&self, asked: Asked) {
         self.size().store(asked.size as u32, Ordering::Relaxed);
         self.program().store(asked.program, Ordering::Relaxed);
-        self.asked_at().store(now_ms, Ordering::Release);
+        self.asked_at().store(asked.at_ms, Ordering::Release);
     }
 
     /// Host: what a program takes now, if one does.
     pub fn asked(&self, now_ms: u64) -> Option<Asked> {
-        let asked_at = self.asked_at().load(Ordering::Acquire);
-        let recent = asked_at > 0 && now_ms.saturating_sub(asked_at) <= STALE_AFTER_MS;
+        let at_ms = self.asked_at().load(Ordering::Acquire);
+        let recent = at_ms > 0 && now_ms.saturating_sub(at_ms) <= STALE_AFTER_MS;
         let size = self.size().load(Ordering::Relaxed) as usize;
         let program = self.program().load(Ordering::Relaxed);
-        (recent && size < SIZES.len()).then_some(Asked { size, program })
+        (recent && size < SIZES.len()).then_some(Asked {
+            size,
+            program,
+            at_ms,
+        })
     }
 }
 
@@ -418,11 +424,15 @@ mod tests {
         let memory = Memory::new(WISH_BYTES);
         let wish = unsafe { Wish::new(memory.start()) };
         assert_eq!(wish.asked(NOW), None);
-        let asked = |size| Asked { size, program: 42 };
-        wish.ask(asked(1), NOW);
+        let asked = |size| Asked {
+            size,
+            program: 42,
+            at_ms: NOW,
+        };
+        wish.ask(asked(1));
         assert_eq!(wish.asked(NOW + STALE_AFTER_MS), Some(asked(1)));
         assert_eq!(wish.asked(NOW + STALE_AFTER_MS + 1), None);
-        wish.ask(asked(SIZES.len()), NOW);
+        wish.ask(asked(SIZES.len()));
         assert_eq!(wish.asked(NOW), None, "a size there isn't");
     }
 }
