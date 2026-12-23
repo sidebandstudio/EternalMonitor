@@ -51,6 +51,8 @@ parts.
   monitor, with Apple Pencil or a finger.
 - The connect screens say what is wrong and what to do next, and find your PC
   again when it wakes up.
+- Uninstalling closes the app first and takes everything along. It asks whether
+  your settings and paired devices should go too.
 
 ### Please try
 
