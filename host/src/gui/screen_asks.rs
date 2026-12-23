@@ -20,7 +20,7 @@ use crate::control::VddStatus;
 use crate::settings::IpadFit;
 use crate::supervisor::CURRENT_GENERATION;
 use crate::transport::session::ClientInfo;
-use crate::vdd_settings::Orientation;
+use crate::vdd_settings::{Orientation, TextSize};
 #[cfg(target_os = "macos")]
 use crate::virtual_display::SecondScreenStatus;
 
@@ -158,9 +158,10 @@ impl AnalyzerApp {
             }
             (SCREEN_TEXT, value) if self.second_screen_shapes() => {
                 let menu = crate::capture::vdd_resolution_menu(&shared);
-                if let Some(sizes) = menu.and_then(|menu| menu.text_sizes()) {
+                if menu.and_then(|menu| menu.text_sizes()).is_some() {
                     self.asks.resizing = Some(Instant::now());
-                    crate::capture::click_vdd_resolution(&shared, sizes[usize::from(value) - 1]);
+                    let text = TextSize::ALL[usize::from(value) - 1];
+                    crate::capture::pick_text_size(&shared, text);
                 }
             }
             (SCREEN_FIT, value) => self.set_fills(info.device_id, value == FIT_FILL),
@@ -235,14 +236,11 @@ impl AnalyzerApp {
             }
         }
         let menu = crate::capture::vdd_resolution_menu(&shared);
-        if let Some((menu, sizes)) = menu.and_then(|menu| {
-            let sizes = menu.text_sizes()?;
-            Some((menu, sizes))
-        }) {
+        if let Some(menu) = menu.filter(|menu| menu.text_sizes().is_some()) {
             state.can |= 1 << SCREEN_TEXT;
-            let shown = sizes.iter().position(|size| *size == menu.current);
-            state.text = shown.map_or(0, |at| at as u8 + 1);
-            if menu.current == menu.saved {
+            state.text = menu.text.map_or(0, |text| text as u8 + 1);
+            if menu.current == menu.saved && menu.saved_text.is_none_or(|text| !menu.can_pick(text))
+            {
                 self.asks.resizing = None;
             } else if self
                 .asks
