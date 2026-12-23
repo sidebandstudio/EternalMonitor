@@ -179,6 +179,17 @@ final class SettingsTests: UITestCase {
     /// typed, on the screen or on a hardware keyboard, isn't.
     func testGetHelpOverThePictureHasTheKeys() {
         let app = launch("mirror", ["-controlPC", "YES", "-uiTestProbe", "YES"])
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 15), app.debugDescription)
+        func typeOnThePicture(_ message: String) {
+            let before = app.inputs ?? 0
+            app.typeKey("a", modifierFlags: [])
+            let sent = NSPredicate { _, _ in app.inputs ?? 0 > before }
+            XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: sent, object: nil)], timeout: 5), .completed, message)
+        }
+        // First, so that no on-screen keyboard is up when a hardware key is
+        // typed: it would go away for that key, and now and then iOS never
+        // says it has. XCTest then waits a minute at every step after it.
+        typeOnThePicture("the picture has the keys")
         app.tapControl("display.settings", until: app.buttons["settings.done"])
         let before = app.inputs
         XCTAssertNotNil(before)
@@ -194,10 +205,7 @@ final class SettingsTests: UITestCase {
         XCTAssertEqual(app.inputs, before)
         app.buttons["help.cancel"].tap()
         XCTAssertTrue(comment.waitForNonExistence(timeout: 5))
-        app.typeKey("a", modifierFlags: [])
-        let sent = NSPredicate { _, _ in app.inputs ?? 0 > before ?? 0 }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: sent, object: nil)], timeout: 5), .completed,
-                       "the picture has them again")
+        typeOnThePicture("the picture has them again")
     }
 
     /// In Drawing mode fingers do nothing, whatever the switch says.
