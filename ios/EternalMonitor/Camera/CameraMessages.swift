@@ -11,6 +11,7 @@ enum CameraMessage {
     static let state: UInt8 = 0x62
     static let missing: UInt8 = 0x63
     static let report: UInt8 = 0x64
+    static let spare: UInt8 = 0x65
 }
 
 /// From the PC: a program wants the camera, or with wish 0 none does.
@@ -19,13 +20,18 @@ struct CameraWanted: Equatable {
     var wish: UInt32
     /// The lines of the picture the program takes.
     var height: UInt16
+    /// What the program calls itself. Nil when the PC doesn't know.
+    var program: String?
 
-    init(wish: UInt32, height: UInt16) { (self.wish, self.height) = (wish, height) }
+    init(wish: UInt32, height: UInt16, program: String?) {
+        (self.wish, self.height, self.program) = (wish, height, program)
+    }
 
     init?(_ body: Data) {
         var reader = CameraReader(body)
-        guard let wish = reader.u32(), let height = reader.u16() else { return nil }
-        self.init(wish: wish, height: height)
+        guard let wish = reader.u32(), let height = reader.u16(), let length = reader.u8(),
+              let program = reader.bytes(Int(length)) else { return nil }
+        self.init(wish: wish, height: height, program: Computer.clean(String(decoding: program, as: UTF8.self)))
     }
 }
 
@@ -41,6 +47,8 @@ struct CameraState: Equatable {
         case off = 0, asking = 1, notNow = 2, on = 3, notAllowed = 4
         /// It was on and gave no picture.
         case noPicture = 5
+        /// The person switched it off in Settings, so nobody is asked.
+        case switchedOff = 6
     }
 
     var wish: UInt32
@@ -146,10 +154,13 @@ private struct CameraReader {
     init(_ body: Data) { rest = body }
 
     private mutating func next<T: FixedWidthInteger>(_: T.Type) -> T? {
-        let size = MemoryLayout<T>.size
-        guard rest.count >= size else { return nil }
-        defer { rest = rest.dropFirst(size) }
-        return rest.prefix(size).reversed().reduce(0) { $0 << 8 | T($1) }
+        bytes(MemoryLayout<T>.size)?.reversed().reduce(0) { $0 << 8 | T($1) }
+    }
+
+    mutating func bytes(_ count: Int) -> Data? {
+        guard rest.count >= count else { return nil }
+        defer { rest = rest.dropFirst(count) }
+        return rest.prefix(count)
     }
 
     mutating func u8() -> UInt8? { rest.popFirst() }

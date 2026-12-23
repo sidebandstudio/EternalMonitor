@@ -4,18 +4,21 @@
 
 use std::fs::File;
 use std::os::windows::io::AsRawHandle;
+use std::path::Path;
+use std::ptr::NonNull;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use eternal_camera::{still, DllGetClassObject};
+use eternal_camera::DllGetClassObject;
 use eternal_host::camera::pc_camera::{remove, PcCamera};
 use eternal_host::camera::Programs;
 use eternal_wire::camera::feed::{
-    feed_bytes, section_names, CAMERA_NAME, CLASS_ID, SIZES, USER_ATTRIBUTE,
+    feed_bytes, section_names, Pictures, CAMERA_NAME, CLASS_ID, SIZES, USER_ATTRIBUTE, WISH_BYTES,
 };
+use eternal_wire::camera::still;
 use windows::core::{Interface, Result, GUID, HSTRING, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows::Win32::Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL, INVALID_HANDLE_VALUE};
 use windows::Win32::Media::MediaFoundation::{
     IMFActivate, IMFMediaSource, IMFSample, IMFSampleAllocatorControl, IMFSourceReader,
     IMFVideoSampleAllocatorEx, MFCreateAttributes, MFCreateSourceReaderFromMediaSource,
@@ -24,8 +27,16 @@ use windows::Win32::Media::MediaFoundation::{
     MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID, MF_SOURCE_READER_FIRST_VIDEO_STREAM,
     MF_VERSION,
 };
+use windows::Win32::Security::Authorization::{
+    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
 use windows::Win32::System::Com::{CoInitializeEx, IClassFactory, COINIT_MULTITHREADED};
-use windows::Win32::System::Memory::{CreateFileMappingW, PAGE_READWRITE, SEC_RESERVE};
+use windows::Win32::System::Memory::{
+    CreateFileMappingW, MapViewOfFile, UnmapViewOfFile, VirtualAlloc, FILE_MAP_WRITE,
+    MEMORY_MAPPED_VIEW_ADDRESS, MEM_COMMIT, PAGE_PROTECTION_FLAGS, PAGE_READWRITE, SEC_RESERVE,
+};
+use windows::Win32::System::SystemInformation::GetTickCount64;
 
 const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 const LONG_ENOUGH: Duration = Duration::from_secs(20);
@@ -200,7 +211,7 @@ fn the_apps_pictures_arrive_and_go() {
         program.choose(size);
         let still = still::picture(SIZES[size]);
         program.sees("the still picture", |bytes| bytes == still);
-        assert_eq!(camera.wanted(), Some(size));
+        assert_eq!(camera.wanted().map(|taken| taken.size), Some(size));
 
         for light in [60, 200] {
             camera.show(size, &mut |to| to.fill(light));
@@ -254,7 +265,7 @@ fn only_this_users_programs_see_the_pictures() {
     let still = still::picture(SIZES[1]);
     for _ in 0..30 {
         assert!(theirs.picture() == still);
-        assert_eq!(camera.wanted(), None);
+        assert!(camera.wanted().is_none());
         camera.show(1, &mut |to| to.fill(90));
     }
     drop(theirs);
@@ -305,9 +316,131 @@ fn the_camera_answers_when_a_program_keeps_its_pictures() {
     assert!(start.elapsed() < Duration::from_secs(3));
 }
 
-/// Memory of the same name that isn't the app's own isn't used.
+/// Windows names only the program that opened the camera. When it ends, those
+/// that joined it go on.
+#[test]
+fn others_go_on_when_the_first_program_ends() {
+    let _alone = alone();
+    let mut camera = PcCamera::without_windows_camera().unwrap();
+    let mut first = std::process::Command::new("ping")
+        .args(["-n", "60", "127.0.0.1"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let program = Program::of(first.id(), &PcCamera::user());
+    program.choose(2);
+    program.sees("that it is wanted", |_| camera.wanted().is_some());
+    let asks = camera.wanted().unwrap().program;
+    assert!(asks.id.ends_with("\\ping.exe"), "{}", asks.id);
+    let until = Instant::now() + LONG_ENOUGH;
+    while camera.wanted().unwrap().program.name.is_none() {
+        assert!(Instant::now() < until, "its name never came");
+        program.picture();
+    }
+    first.kill().unwrap();
+    first.wait().unwrap();
+    let mut light = 100;
+    for _ in 0..5 {
+        light += 1;
+        program.sees("the app's picture", |bytes| {
+            assert!(camera.wanted().is_some());
+            camera.show(2, &mut |to| to.fill(light));
+            bytes.iter().all(|b| *b == light)
+        });
+    }
+}
+
+/// Whether a program sees the pictures in memory of this kind, owner and
+/// file, which has the app's name and all it needs otherwise.
+fn is_used(owner: &str, kind: PAGE_PROTECTION_FLAGS, file: HANDLE) -> Result<bool> {
+    let user = PcCamera::user();
+    let rights = HSTRING::from(format!("O:{owner}D:P(A;;GA;;;{user})"));
+    let bytes = [feed_bytes(), WISH_BYTES];
+    let kinds = [(kind, file), (PAGE_READWRITE, INVALID_HANDLE_VALUE)];
+    let mut memory = Vec::new();
+    for ((name, bytes), (kind, file)) in section_names(&user).iter().zip(bytes).zip(kinds) {
+        let name = HSTRING::from(format!("Local\\{name}"));
+        unsafe {
+            let mut descriptor = PSECURITY_DESCRIPTOR::default();
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                &rights,
+                SDDL_REVISION_1,
+                &mut descriptor,
+                None,
+            )?;
+            let attributes = SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: descriptor.0,
+                bInheritHandle: false.into(),
+            };
+            let section = CreateFileMappingW(file, Some(&attributes), kind, 0, bytes as u32, &name);
+            LocalFree(HLOCAL(descriptor.0));
+            let section = section?;
+            let start = MapViewOfFile(section, FILE_MAP_WRITE, 0, 0, 0).Value;
+            // All but the end is really there, if it was only promised.
+            if kind.contains(SEC_RESERVE) {
+                let there = VirtualAlloc(Some(start), bytes - 4096, MEM_COMMIT, PAGE_READWRITE);
+                assert!(!there.is_null());
+            }
+            memory.push((section, NonNull::new(start.cast::<u8>()).unwrap()));
+        }
+    }
+    let pictures = unsafe { Pictures::new(memory[0].1) };
+    pictures.begin();
+    pictures.let_see(Some(std::process::id()));
+    let program = Program::new(&user);
+    // Not the last one in the memory, whose end may be missing.
+    program.choose(1);
+    let is_seen = (1..=30).any(|number| {
+        pictures.write(1, number, unsafe { GetTickCount64() }, |to| to.fill(90));
+        program.picture().iter().all(|b| *b == 90)
+    });
+    drop(program);
+    for (section, start) in memory {
+        let view = MEMORY_MAPPED_VIEW_ADDRESS {
+            Value: start.as_ptr().cast(),
+        };
+        unsafe {
+            UnmapViewOfFile(view).unwrap();
+            CloseHandle(section).unwrap();
+        }
+    }
+    Ok(is_seen)
+}
+
+/// Memory of the same name that isn't the app's own isn't used, whatever is
+/// wrong with it.
 #[test]
 fn memory_of_others_is_left_alone() {
+    let _alone = alone();
+    let (user, nowhere) = (PcCamera::user(), INVALID_HANDLE_VALUE);
+    assert!(is_used(&user, PAGE_READWRITE, nowhere).unwrap(), "the test");
+    // Only an administrator can make memory that isn't their own.
+    if let Ok(is_used) = is_used("BA", PAGE_READWRITE, nowhere) {
+        assert!(!is_used, "another owner's");
+    }
+    // Reading these could fail at any time.
+    assert!(!is_used(&user, PAGE_READWRITE | SEC_RESERVE, nowhere).unwrap());
+    let folder = std::env::temp_dir().join(format!("em-camera-{}", std::process::id()));
+    let long = format!(r"\\?\{}\{}", folder.display(), "long".repeat(50));
+    let long = Path::new(&long).join("long".repeat(50));
+    std::fs::create_dir_all(&long).unwrap();
+    for path in [folder.join("file"), long.join("file")] {
+        let mut options = File::options();
+        let file = options.read(true).write(true).create_new(true).open(&path);
+        let file = file.unwrap();
+        file.set_len(feed_bytes() as u64).unwrap();
+        let handle = HANDLE(file.as_raw_handle());
+        let is_used = is_used(&user, PAGE_READWRITE, handle).unwrap();
+        assert!(!is_used, "a file's, {} long", path.as_os_str().len());
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// The app doesn't write into another's memory either, and takes its own from
+/// its last run.
+#[test]
+fn the_app_uses_only_its_own_memory() {
     let _alone = alone();
     let user = PcCamera::user();
     let name = HSTRING::from(format!("Local\\{}", section_names(&user)[0]));
@@ -319,7 +452,6 @@ fn memory_of_others_is_left_alone() {
     assert!(PcCamera::without_windows_camera().is_err());
     unsafe { CloseHandle(theirs).unwrap() };
 
-    // The app's own may still be there from its last run.
     let first = PcCamera::without_windows_camera().unwrap();
     let mut second = PcCamera::without_windows_camera().unwrap();
     drop(first);
@@ -330,30 +462,6 @@ fn memory_of_others_is_left_alone() {
         second.show(2, &mut |to| to.fill(90));
         bytes.iter().all(|b| *b == 90)
     });
-    drop((program, second));
-
-    // Only promised memory, or a file's: reading it could fail at any time.
-    let still = still::picture(SIZES[2]);
-    let path = std::env::temp_dir().join(format!("em-camera-{}", std::process::id()));
-    let file = File::create_new(&path).unwrap();
-    file.set_len(bytes.into()).unwrap();
-    let file = HANDLE(file.as_raw_handle());
-    for (file, kind) in [
-        (INVALID_HANDLE_VALUE, PAGE_READWRITE | SEC_RESERVE),
-        (file, PAGE_READWRITE),
-    ] {
-        unsafe {
-            let memory = CreateFileMappingW(file, None, kind, 0, bytes, &name).unwrap();
-            let program = Program::new(&user);
-            program.choose(2);
-            for _ in 0..3 {
-                assert!(program.picture() == still);
-            }
-            drop(program);
-            CloseHandle(memory).unwrap();
-        }
-    }
-    std::fs::remove_file(path).unwrap();
 }
 
 /// The whole way, through Windows' camera service. It needs the DLL to be
@@ -383,7 +491,7 @@ fn a_program_finds_the_camera_in_windows_list() {
             camera.show(size, &mut |to| to.fill(90));
             bytes.iter().all(|b| *b == 90)
         });
-        assert_eq!(camera.wanted(), Some(size));
+        assert_eq!(camera.wanted().map(|taken| taken.size), Some(size));
         camera.clear();
     }
 

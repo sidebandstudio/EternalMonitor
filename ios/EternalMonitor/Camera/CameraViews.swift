@@ -66,7 +66,7 @@ struct CameraOverlay: View {
     }
 }
 
-/// "The PC wants the camera": Front, Back or Not now.
+/// "Zoom wants to use this iPad's camera.": Front, Back or Not now.
 private struct CameraQuestion: View {
     @ObservedObject var model: CameraModel
     let refused: Bool
@@ -83,6 +83,12 @@ private struct CameraQuestion: View {
         .padding(16)
     }
 
+    private var title: String {
+        let device = UIDevice.current.model
+        return model.program.map { L("\($0) wants to use this \(device)'s camera.") }
+            ?? L("A program on \(model.pc) wants to use this \(device)'s camera.")
+    }
+
     private var card: some View {
         VStack(spacing: 0) {
             Image(systemName: "video.fill")
@@ -91,7 +97,7 @@ private struct CameraQuestion: View {
                 .frame(width: 56, height: 56)
                 .background(Theme.surfaceRaised, in: Circle())
                 .accessibilityHidden(true)
-            Text(L("\(model.pc) wants the camera"))
+            Text(title)
                 .font(.app(23, .semibold, relativeTo: .title2))
                 .foregroundStyle(Theme.text)
                 .accessibilityAddTraits(.isHeader)
@@ -269,7 +275,7 @@ private struct CameraWaits: View {
 
     var body: some View {
         VStack(spacing: 8) {
-            Text(model.pc).font(.app(24, .semibold, relativeTo: .title2)).foregroundStyle(Theme.text)
+            Text(model.program ?? model.pc).font(.app(24, .semibold, relativeTo: .title2)).foregroundStyle(Theme.text)
             Text(L("It would still like to use the camera."))
                 .font(.app(16, relativeTo: .body)).foregroundStyle(Theme.textMuted)
                 .multilineTextAlignment(.center)
@@ -282,6 +288,16 @@ private struct CameraWaits: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.canvas.ignoresSafeArea())
+    }
+}
+
+/// In Settings. Off, no program can even ask.
+struct CameraSwitch: View {
+    @ObservedObject var model: CameraModel
+
+    var body: some View {
+        SettingsSwitch(title: L("Camera for video calls"), detail: L("For programs on your PC. You are asked each time."),
+                       isOn: $model.isSwitchedOn, id: "settings.camera")
     }
 }
 
