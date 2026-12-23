@@ -2324,6 +2324,19 @@ mod tests {
         }
     }
 
+    /// Six seconds are no hiccup: the way back goes step by step.
+    #[test]
+    fn after_a_longer_trouble_the_bitrate_climbs_as_ever() {
+        let rates = on_wifi(120, |second| match second {
+            10.0..16.0 => 2.0,
+            _ => 40.0,
+        });
+        let at = |second: usize| rates[second * 2];
+        assert_eq!(at(15), 4_000_000);
+        assert_eq!(at(16 + 13), 4_000_000);
+        assert_eq!(at(16 + 20), 6_000_000);
+    }
+
     #[test]
     fn a_network_that_stays_weak_is_not_tried_again_and_again() {
         for mbps in [5.0, 9.0, 11.0] {
