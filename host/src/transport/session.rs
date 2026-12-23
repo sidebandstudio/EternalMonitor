@@ -2197,7 +2197,7 @@ impl Session {
         now: Instant,
     ) -> Actions {
         let mut actions = Actions::default();
-        let has_v3 = key.is_some() || self.connections != Connections::V2;
+        let has_v3 = self.connections != Connections::V2;
         let over_cable = source.link.is_usb() && has_v3;
         let asker = match (source.link, source.addr) {
             (LinkId::Udp, Some(asker)) => Some(asker.ip()),
