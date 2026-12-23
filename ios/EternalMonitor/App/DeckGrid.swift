@@ -159,7 +159,7 @@ struct DeckTile: View {
         if case .failed = press { return Theme.warning }
         switch now.look {
         case .muted, .hot: return Theme.danger
-        case .ask: return Theme.warning
+        case .ask, .warn: return Theme.warning
         case .on where button.form != .player: return Theme.accent
         default: return Theme.textMuted
         }
@@ -184,7 +184,7 @@ struct DeckTile: View {
             .animation(Motion.fade, value: now)
             // It wants an answer from someone who may not see it.
             .onChange(of: now.look) { _, look in
-                if look == .ask, let says { AccessibilityNotification.Announcement(says).post() }
+                if look == .ask || look == .warn, let says { AccessibilityNotification.Announcement(says).post() }
             }
     }
 
@@ -221,7 +221,7 @@ struct DeckTile: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .top) {
                 DeckPicture(model: model, picture: button.picture, symbol: button.symbol,
-                            color: now.look == .on ? Theme.accent : now.look == .muted || now.look == .hot ? Theme.danger : now.look == .ask ? Theme.warning : Theme.text,
+                            color: now.look == .on ? Theme.accent : now.look == .muted || now.look == .hot ? Theme.danger : now.look == .ask || now.look == .warn ? Theme.warning : Theme.text,
                             size: large ? 27 : 22)
                 Spacer(minLength: 0)
                 if press == .waiting { ProgressView().controlSize(.mini).tint(Theme.textMuted) }
@@ -297,47 +297,57 @@ struct DeckTile: View {
         .environment(\.layoutDirection, .leftToRight)
     }
 
+    /// The title has the width of two buttons, whatever the size, with the
+    /// controls underneath.
     private var player: some View {
-        shape(HStack(spacing: 4) {
-            // Where there is little room, an empty cover leaves it to the title.
-            if large || now.picture != nil {
+        shape(GeometryReader { room in
+            let cover = min(room.size.height - 20, room.size.width / 3 - 20)
+            HStack(spacing: 12) {
                 DeckPicture(model: model, picture: now.picture ?? button.picture, symbol: button.symbol, color: Theme.textMuted,
-                            size: large ? 62 : 38, symbolSize: 26)
+                            size: cover - 10, symbolSize: cover * 0.4)
                     .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.06)))
-                    .padding(.leading, 6)
-                    .padding(.trailing, 8)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(press == nil ? now.says ?? button.name : says ?? button.name)
-                    .font(.app(15, .medium, relativeTo: .subheadline))
-                    .foregroundStyle(press == nil ? Theme.text : saysColor)
-                if let more = now.more, press == nil {
-                    Text(more).font(.app(13, relativeTo: .footnote)).foregroundStyle(Theme.textMuted)
+                VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(press == nil ? now.says ?? button.name : says ?? button.name)
+                            .font(.app(15, .medium, relativeTo: .subheadline))
+                            .foregroundStyle(press == nil ? Theme.text : saysColor)
+                        // A low tile has room for the title only.
+                        if let more = now.more, press == nil, room.size.height > 90 {
+                            Text(more).font(.app(13, relativeTo: .footnote)).foregroundStyle(Theme.textMuted)
+                        }
+                    }
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                    controls
                 }
             }
-            .lineLimit(1)
-            .padding(.leading, large || now.picture != nil ? 0 : 12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            HStack(spacing: 0) {
-                part(.back, "backward.end.fill", L("Previous title")) { model.press(button.id, .back) }
-                Button { model.press(button.id) } label: {
-                    Image(systemName: now.look == .on ? "pause.fill" : "play.fill")
-                        .font(.system(size: 19))
-                        .foregroundStyle(Theme.onAccent)
-                        .frame(width: 48, height: 48)
-                        .background(Circle().fill(Theme.text))
-                }
-                .buttonStyle(PanelButtonStyle(fill: .clear, radius: 24, focused: focus == .deck(button.id, .middle)))
-                .accessibilityLabel(now.look == .on ? L("Pause") : L("Play"))
-                .accessibilityIdentifier("deck.\(button.id)")
-                .deckItem(.deck(button.id, .middle), frames)
-                part(.next, "forward.end.fill", L("Next title")) { model.press(button.id, .next) }
+            .padding(.leading, 10)
+            .padding(.vertical, 4)
+            .frame(width: room.size.width, height: room.size.height)
+        })
+    }
+
+    private var controls: some View {
+        HStack(spacing: large ? 14 : 6) {
+            part(.back, "backward.end.fill", L("Previous title")) { model.press(button.id, .back) }
+            Button { model.press(button.id) } label: {
+                Image(systemName: now.look == .on ? "pause.fill" : "play.fill")
+                    .font(.system(size: 16))
+                    .foregroundStyle(Theme.onAccent)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(Theme.text))
+                    .frame(width: 44, height: 44)
             }
-            // As on every player, whatever the language.
-            .environment(\.layoutDirection, .leftToRight)
+            .buttonStyle(PanelButtonStyle(fill: .clear, radius: 22, focused: focus == .deck(button.id, .middle)))
+            .accessibilityLabel(now.look == .on ? L("Pause") : L("Play"))
+            .accessibilityIdentifier("deck.\(button.id)")
+            .deckItem(.deck(button.id, .middle), frames)
+            part(.next, "forward.end.fill", L("Next title")) { model.press(button.id, .next) }
         }
-        .padding(.horizontal, 8))
+        .frame(height: 44)
+        // As on every player, whatever the language.
+        .environment(\.layoutDirection, .leftToRight)
     }
 
     // MARK: Changing it
@@ -426,6 +436,43 @@ enum DeckSymbol {
         ("live", "dot.radiowaves.left.and.right"), ("scene", "rectangle.3.group"), ("chat", "bubble.left"),
         ("mail", "envelope"), ("game", "gamecontroller"), ("star", "star"), ("heart", "heart"), ("lightning", "bolt"),
     ]
+
+    /// What it shows, for who can't see it.
+    static func label(_ name: String) -> String {
+        switch name {
+        case "volume": L("Volume")
+        case "muted": L("Muted")
+        case "microphone": L("Microphone")
+        case "music": L("Music")
+        case "play": L("Play or pause")
+        case "next": L("Next title")
+        case "back": L("Previous title")
+        case "keys": L("Keyboard")
+        case "program": L("Programs")
+        case "folder": L("Folders")
+        case "web": L("Web page")
+        case "copy": L("Copy")
+        case "paste": L("Paste")
+        case "undo": L("Undo")
+        case "save": L("Save")
+        case "search": L("Search")
+        case "add": L("Add")
+        case "close": L("Close")
+        case "reload": L("Load again")
+        case "full_screen": L("Full screen")
+        case "camera": L("Camera")
+        case "record": L("Record")
+        case "live": L("Go live")
+        case "scene": L("Scene")
+        case "chat": L("Chat")
+        case "mail": L("Mail")
+        case "game": L("Game")
+        case "star": L("Star")
+        case "heart": L("Heart")
+        case "lightning": L("Lightning")
+        default: name
+        }
+    }
 
     /// One from a later version is a plain square.
     static func name(_ name: String) -> String { all.first { $0.name == name }?.symbol ?? "square" }

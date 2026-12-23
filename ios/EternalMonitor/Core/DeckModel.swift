@@ -1,9 +1,10 @@
 import SwiftUI
 
 /// The buttons on this device: what the computer said about them, and what is
-/// on its way to it. A press goes out once. When its answer doesn't come in
-/// time, or the connection ends first, the button says that it wasn't sent,
-/// and nothing presses it again but a finger.
+/// on its way to it. A press goes out once, and nothing presses the button
+/// again but a finger. When no answer comes in time, or the connection ends
+/// first, nobody knows whether it happened, and the button says no more than
+/// that.
 @MainActor
 final class DeckModel: ObservableObject {
     /// What a button says about its last press, besides what the computer
@@ -25,13 +26,20 @@ final class DeckModel: ObservableObject {
     @Published private(set) var offersUndo = false
     /// The computer's list is asked for and not here yet.
     @Published private(set) var isFinding = false
+    /// What was put on a page from the computer's list since it was opened.
+    @Published private(set) var added: Set<String> = []
 
     private var send: ((Data) -> Void)?
     /// Whose buttons these are.
     private var computer: String?
     private var isSeen = false
     private var number: UInt32 = 0
+    /// The button of each press that waits for its answer, and of those that
+    /// waited too long. Their answer may still come.
     private var sent: [UInt32: UInt32] = [:]
+    private var late: [UInt32: UInt32] = [:]
+    /// The changes on their way, and what each takes from the list.
+    private var changes: [UInt32: String?] = [:]
     private var asked: Set<String> = []
     /// The pages as the computer said them last, for a change it refuses.
     private var told: [Deck.Page]?
@@ -68,8 +76,10 @@ final class DeckModel: ObservableObject {
         isConnected = false
         send = nil
         isFinding = false
-        for button in Set(sent.values) { fail(button, L("Not sent")) }
+        for button in Set(sent.values) { fail(button, L("No answer")) }
         sent = [:]
+        late = [:]
+        changes = [:]
         asked = asked.filter { pictures[$0] != nil }
     }
 
@@ -116,6 +126,7 @@ final class DeckModel: ObservableObject {
         case .offers(_, let groups):
             deck.groups = groups
             isFinding = false
+        case .unsaved(let says): tell(says)
         case .picture(let id, let data): pictures[id] = UIImage(data: data)
         case nil: break
         }
@@ -127,35 +138,35 @@ final class DeckModel: ObservableObject {
     var takesPresses: Bool { isConnected && deck.notReady == nil }
 
     func press(_ button: UInt32, _ part: Deck.Part = .middle) {
-        guard takesPresses else { return }
+        guard takesPresses else { return fail(button, L("Not sent")) }
         number &+= 1
         let n = number
         sent[n] = button
         if case .failed = presses[button] { presses[button] = nil }
-        say(.press(n: n, button: button, part: part, atUs: clock()))
+        say(.press(n: n, button: button, part: part, atUs: clock(), saw: deck.now[button]?.tap))
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.secondsToWait))
             guard let self, self.sent[n] != nil else { return }
             self.presses[button] = .waiting
             try? await Task.sleep(for: .seconds(Self.secondsToAnswer - Self.secondsToWait))
             guard self.sent.removeValue(forKey: n) != nil else { return }
-            self.fail(button, L("Not sent"))
+            self.late[n] = button
+            self.fail(button, L("No answer"))
         }
     }
 
     private func done(_ n: UInt32, _ failure: String?) {
-        guard let button = sent.removeValue(forKey: n) else {
-            // The answer to a change.
+        if let button = sent.removeValue(forKey: n) ?? late.removeValue(forKey: n) {
+            // A newer press of it speaks for itself.
+            guard !sent.values.contains(button) else { return }
+            if let failure { fail(button, failure) } else { presses[button] = nil }
+        } else if let offer = changes.removeValue(forKey: n) {
             if let failure {
                 deck.pages = told
                 tell(failure)
+            } else if let offer {
+                added.insert(offer)
             }
-            return
-        }
-        if let failure {
-            fail(button, failure)
-        } else if presses[button] == .waiting, !sent.values.contains(button) {
-            presses[button] = nil
         }
     }
 
@@ -174,6 +185,7 @@ final class DeckModel: ObservableObject {
     func change(_ change: DeckSaid.Change) {
         guard isConnected else { return }
         number &+= 1
+        if case .add(.offer(let id), _, _) = change { changes[number] = .some(id) } else { changes[number] = .some(nil) }
         say(.change(n: number, change))
         showAtOnce(change)
         // What was added is taken away like any other button.
@@ -221,6 +233,7 @@ final class DeckModel: ObservableObject {
 
     /// Asks the computer what can go on a button.
     func find() {
+        added = []
         guard isConnected else { return }
         number &+= 1
         isFinding = deck.groups.isEmpty
@@ -268,7 +281,12 @@ final class DeckModel: ObservableObject {
                   note: "Scenes, recording and going live. Connect it on your computer first.", offers: []),
         ])
         isConnected = connected
-        presses[4] = connected ? .failed("Not sent") : nil
+        // It does whatever it is told.
+        send = { [weak self] _ in
+            guard let self else { return }
+            self.done(self.number, nil)
+        }
+        presses[4] = connected ? .failed(L("No answer")) : nil
     }
     #endif
 }

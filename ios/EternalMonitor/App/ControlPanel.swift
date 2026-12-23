@@ -101,8 +101,11 @@ struct ControlPanel: View, Equatable {
                     }
                 }
                 .padding(18)
+                .background(GeometryReader { Color.clear.preference(key: MoreBelow.self, value: $0.frame(in: .named(MoreBelow.panel)).maxY) })
             }
             .scrollBounceBehavior(.basedOnSize)
+            .coordinateSpace(.named(MoreBelow.panel))
+            .overlayPreferenceValue(MoreBelow.self) { MoreBelow.Hint(end: $0) }
         }
         .frame(width: width)
         .background(shape.fill(Color(hex: 0x111113)))
@@ -686,6 +689,35 @@ private struct FitOrScroll: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         subviews[0].place(at: bounds.origin, proposal: .init(bounds.size))
+    }
+}
+
+/// Where a scrolling panel ends. While that is out of sight, its edge shows
+/// that something follows.
+private struct MoreBelow: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static let panel = "panel"
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+
+    struct Hint: View {
+        let end: CGFloat
+
+        var body: some View {
+            GeometryReader { room in
+                let more = end > room.size.height + 24
+                Image(systemName: "chevron.compact.down")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(Theme.textMuted)
+                    .padding(.bottom, 6)
+                    .frame(maxWidth: .infinity, maxHeight: 64, alignment: .bottom)
+                    .background(LinearGradient(colors: [Color(hex: 0x111113).opacity(0), Color(hex: 0x111113)], startPoint: .top, endPoint: .center))
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+                    .opacity(more ? 1 : 0)
+                    .animation(Motion.fade, value: more)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
     }
 }
 

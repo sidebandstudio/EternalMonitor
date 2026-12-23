@@ -11,7 +11,7 @@ struct Deck: Equatable {
 
     enum Part: String { case middle, less, more, back, next }
 
-    enum Look: String { case plain, on, hot, muted, ask, gone }
+    enum Look: String { case plain, on, hot, muted, ask, warn, gone }
 
     struct Button: Identifiable, Equatable {
         let id: UInt32
@@ -35,6 +35,9 @@ struct Deck: Equatable {
         var level: Int?
         /// The cover of what plays.
         var picture: String?
+        /// What a press would do now, where a wrong one hurts. The press
+        /// brings it back, so that the computer knows what was seen.
+        var tap: String?
     }
 
     struct Offer: Identifiable, Equatable {
@@ -77,6 +80,8 @@ enum DeckHeard: Equatable {
     case computer(notReady: String?)
     case done(n: UInt32, says: String?, ok: Bool)
     case offers(n: UInt32, groups: [Deck.Group])
+    /// The last change stays only until the computer's program ends.
+    case unsaved(says: String)
     case picture(id: String, data: Data)
 
     /// Nil for what a later version says.
@@ -106,6 +111,9 @@ enum DeckHeard: Equatable {
         case "offers":
             guard let n = said["n"] as? UInt32, let groups = said["groups"] as? [[String: Any]] else { return nil }
             self = .offers(n: n, groups: groups.compactMap(Deck.Group.init))
+        case "unsaved":
+            guard let says = said["says"] as? String else { return nil }
+            self = .unsaved(says: says)
         default:
             return nil
         }
@@ -153,7 +161,8 @@ private extension Deck.Form {
 private extension Deck.Now {
     init(_ said: [String: Any]) {
         self.init(look: (said["look"] as? String).flatMap(Deck.Look.init) ?? .plain, says: said["says"] as? String,
-                  more: said["more"] as? String, level: said["level"] as? Int, picture: said["picture"] as? String)
+                  more: said["more"] as? String, level: said["level"] as? Int, picture: said["picture"] as? String,
+                  tap: said["tap"] as? String)
     }
 }
 
@@ -178,7 +187,7 @@ enum DeckSaid {
 
     case hello(language: String)
     case look(Bool)
-    case press(n: UInt32, button: UInt32, part: Deck.Part, atUs: UInt64)
+    case press(n: UInt32, button: UInt32, part: Deck.Part, atUs: UInt64, saw: String?)
     case want([String])
     case find(n: UInt32)
     case change(n: UInt32, Change)
@@ -187,8 +196,8 @@ enum DeckSaid {
         let object: [String: Any] = switch self {
         case .hello(let language): ["hello": ["v": Deck.version, "lang": language]]
         case .look(let on): ["look": ["on": on]]
-        case .press(let n, let button, let part, let at):
-            ["press": ["n": n, "button": button, "part": part.rawValue, "at": at]]
+        case .press(let n, let button, let part, let at, let saw):
+            ["press": (["n": n, "button": button, "part": part.rawValue, "at": at, "saw": saw] as [String: Any?]).compactMapValues { $0 }]
         case .want(let pictures): ["want": ["pictures": pictures]]
         case .find(let n): ["find": ["n": n]]
         case .change(let n, let change): ["change": ["n": n, "do": change.object]]

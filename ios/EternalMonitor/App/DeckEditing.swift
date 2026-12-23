@@ -76,7 +76,6 @@ private struct DeckAdd: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
-    @State private var added: Set<String> = []
     @State private var own: Own?
 
     private enum Own: Identifiable { case keys, web; var id: Self { self } }
@@ -102,7 +101,7 @@ private struct DeckAdd: View {
                 }
                 ForEach(groups) { group in
                     Section {
-                        ForEach(group.offers) { offer in OfferRow(model: model, offer: offer, added: added.contains(offer.id)) { add(offer) } }
+                        ForEach(group.offers) { offer in OfferRow(model: model, offer: offer, added: model.added.contains(offer.id)) { put(.offer(offer.id)) } }
                     } header: {
                         HStack {
                             Text(group.name)
@@ -155,11 +154,6 @@ private struct DeckAdd: View {
 
     /// At the end of the page. The list stays open for the next one.
     private func put(_ new: DeckSaid.New) { change(.add(new, page: page, at: 1_000)) }
-
-    private func add(_ offer: Deck.Offer) {
-        put(.offer(offer.id))
-        added.insert(offer.id)
-    }
 }
 
 private struct OfferRow: View {
@@ -233,12 +227,15 @@ private struct OwnKeys: View {
     @State private var character = ""
     @State private var named = ""
 
-    /// In the computer's spelling, and as they are written on the keys.
-    private static let holds = [("ctrl", "Ctrl"), ("alt", "Alt"), ("shift", "Shift")]
-    private static let names = [("enter", "Enter"), ("esc", "Esc"), ("tab", "Tab"), ("space", "Space"), ("backspace", "Backspace"),
-                                ("delete", "Delete"), ("home", "Home"), ("end", "End"), ("page_up", "Page Up"), ("page_down", "Page Down"),
-                                ("left", "←"), ("right", "→"), ("up", "↑"), ("down", "↓"), ("print", "Print Screen")]
-        + (1...12).map { ("f\($0)", "F\($0)") }
+    /// In the computer's spelling, and as they are written on the keys where
+    /// this device's owner lives.
+    private static var holds: [(String, String)] { [("ctrl", L("Ctrl")), ("alt", "Alt"), ("shift", L("Shift"))] }
+    private static var names: [(String, String)] {
+        [("enter", L("Enter")), ("esc", L("Esc")), ("tab", "Tab"), ("space", L("Space bar")), ("backspace", L("Backspace")),
+         ("delete", L("Del")), ("home", L("Home key")), ("end", L("End key")), ("page_up", L("Page Up")), ("page_down", L("Page Down")),
+         ("left", "←"), ("right", "→"), ("up", "↑"), ("down", "↓"), ("print", L("Print Screen"))]
+            + (1...12).map { ("f\($0)", "F\($0)") }
+    }
 
     private var key: String { named.isEmpty ? character : named }
 
@@ -304,6 +301,8 @@ private struct DeckPictures: View {
                                 .frame(maxWidth: .infinity, minHeight: 60)
                         }
                         .buttonStyle(PanelButtonStyle(fill: Theme.surfaceRaised, radius: 14))
+                        .accessibilityLabel(DeckSymbol.label(name))
+                        .accessibilityAddTraits(button.picture == nil && button.symbol == name ? .isSelected : [])
                     }
                 }
                 .padding(18)

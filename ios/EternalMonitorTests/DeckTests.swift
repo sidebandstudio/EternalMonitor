@@ -91,14 +91,16 @@ final class DeckTests: XCTestCase {
         ])
     }
 
-    func testAPressIsSentOnceAndSaysWhenItWasNot() async throws {
+    /// Once it is on its way nobody here knows whether it happened.
+    func testAPressIsSentOnceAndNeverCalledUnsentWhenItWasSent() async throws {
         let model = model()
         said = []
         model.press(3)
         model.stop()
-        XCTAssertEqual(model.presses[3], .failed(L("Not sent")))
+        XCTAssertEqual(model.presses[3], .failed(L("No answer")))
         XCTAssertFalse(model.takesPresses)
         model.press(3)
+        XCTAssertEqual(model.presses[3], .failed(L("Not sent")), "this one never left")
         // The computer is back: nothing is pressed again.
         model.start(with: "PC", language: .de) { [unowned self] in self.said.append(String(decoding: $0, as: UTF8.self)) }
         XCTAssertEqual(said.filter { $0.contains("press") }.count, 1)
@@ -115,6 +117,64 @@ final class DeckTests: XCTestCase {
         model.press(3)
         model.hear(Data(#"{"done":{"n":2,"ok":false,"says":"The folder isn't there."}}"#.utf8))
         XCTAssertEqual(model.presses[3], .failed("The folder isn't there."))
+    }
+
+    /// A slow program answers after the button gave up.
+    func testALateAnswerStillCounts() async throws {
+        let model = model()
+        model.change(.move(4, page: 1, at: 0))
+        model.press(3)
+        try await Task.sleep(for: .seconds(DeckModel.secondsToAnswer + 0.3))
+        XCTAssertEqual(model.presses[3], .failed(L("No answer")))
+        model.hear(Data(#"{"done":{"n":2,"ok":true}}"#.utf8))
+        XCTAssertNil(model.presses[3])
+        // It is the answer to the press, not to the change before it.
+        model.press(3)
+        try await Task.sleep(for: .seconds(DeckModel.secondsToAnswer + 0.3))
+        model.hear(Data(#"{"done":{"n":3,"ok":false,"says":"OBS is closed"}}"#.utf8))
+        XCTAssertEqual(model.presses[3], .failed("OBS is closed"))
+        XCTAssertEqual(model.deck.pages?[0].buttons.map(\.id), [4, 2, 3])
+        XCTAssertNil(model.changeFailure)
+    }
+
+    /// The PC does nothing when the button no longer says what was seen.
+    func testAPressSaysWhatTheButtonSaid() {
+        let model = model()
+        model.hear(Data(#"{"state":{"of":{"3":{"look":"ask","says":"Tap again to end","tap":"end"}}}}"#.utf8))
+        XCTAssertEqual(model.deck.now[3]?.look, .ask)
+        said = []
+        model.press(3)
+        XCTAssertEqual(said, [#"{"press":{"at":99,"button":3,"n":1,"part":"middle","saw":"end"}}"#])
+        model.hear(Data(#"{"state":{"of":{"3":{"look":"warn","says":"Reconnecting","tap":"ask_to_end"}}}}"#.utf8))
+        XCTAssertEqual(model.deck.now[3]?.look, .warn)
+    }
+
+    func testAddedIsSaidOnlyOnceThePCDidIt() {
+        let model = model()
+        model.find()
+        model.change(.add(.offer("a"), page: 1, at: 9))
+        model.change(.add(.offer("b"), page: 1, at: 9))
+        XCTAssertEqual(model.added, [])
+        model.hear(Data(#"{"done":{"n":2,"ok":true}}"#.utf8))
+        model.hear(Data(#"{"done":{"n":3,"ok":false,"says":"This page is full."}}"#.utf8))
+        XCTAssertEqual(model.added, ["a"])
+        XCTAssertEqual(model.changeFailure, "This page is full.")
+        model.find()
+        XCTAssertEqual(model.added, [])
+    }
+
+    func testAChangeThatStaysOnlyForNowIsTold() {
+        let model = model()
+        model.change(.addPage)
+        model.hear(Data(#"{"done":{"n":1,"ok":true}}"#.utf8))
+        model.hear(Data(#"{"unsaved":{"says":"This change couldn't be saved."}}"#.utf8))
+        XCTAssertEqual(model.changeFailure, "This change couldn't be saved.")
+    }
+
+    func testEveryPictureHasANameToBeRead() {
+        let names = DeckSymbol.all.map { DeckSymbol.label($0.name) }
+        XCTAssertEqual(Set(names).count, DeckSymbol.all.count)
+        for (symbol, name) in zip(DeckSymbol.all, names) { XCTAssertNotEqual(symbol.name, name) }
     }
 
     func testNothingIsPressedWhileThePCIsLocked() {

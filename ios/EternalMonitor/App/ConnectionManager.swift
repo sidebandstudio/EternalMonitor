@@ -1940,6 +1940,8 @@ final class ConnectionManager: ObservableObject {
                     self.record(.info, "ctrl", "Host capabilities changed host_caps=\(caps) before=\(before)")
                     if isUSB { self.cablePCAnswers = self.sessionChangesScreen }
                     if !self.sessionChangesScreen { self.screen.end() }
+                    // This device was forgotten on the PC.
+                    if !self.sessionHasDeck { self.deck.stop() }
                 }
                 if let frames = heartbeat.framesSent {
                     self.noVideoFallback?.heard(framesSent: frames, at: ProcessInfo.processInfo.systemUptime)
