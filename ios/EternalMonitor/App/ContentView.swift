@@ -34,6 +34,7 @@ struct ContentView: View {
         // The panel and a change of mode are all there is to hear.
         .accessibilityHidden(showsControls && (controls.isOpen || connectionManager.modeOnItsWay != nil))
         .overlay { if showsControls { StreamControls() } }
+        .overlay { CameraOverlay(model: connectionManager.camera, overPicture: connectionManager.state == .connected) }
         .environmentObject(controls)
         .onChange(of: showsControls) { _, shown in if !shown { controls.reset() } }
         .environment(\.openHelp) { controls.help = HelpRequest(problem: nil, context: connectionManager.feedbackContext) }

@@ -1,0 +1,175 @@
+import AVFoundation
+
+/// Where the pictures come from: the device's camera, or a test's.
+protocol CameraSource: AnyObject {
+    /// One picture, upright as the device is held. On the queue of `start`.
+    var onPicture: ((CVPixelBuffer, CMTime) -> Void)? { get set }
+    /// It ended by itself: another app took the camera, or it broke.
+    var onEnd: (() -> Void)? { get set }
+    /// For the view of oneself.
+    var session: AVCaptureSession? { get }
+
+    /// False when there is no such camera. Also while it runs, to change the
+    /// side or how sharp it is.
+    func start(_ side: CameraSide, lines: Int, on queue: DispatchQueue) -> Bool
+    /// The camera is off when this returns.
+    func stop()
+}
+
+/// The device's own camera. Every call comes from one queue.
+final class DeviceCamera: NSObject, CameraSource, AVCaptureVideoDataOutputSampleBufferDelegate {
+    var onPicture: ((CVPixelBuffer, CMTime) -> Void)?
+    var onEnd: (() -> Void)?
+    var session: AVCaptureSession? { capture }
+
+    private let capture = AVCaptureSession()
+    private let output = AVCaptureVideoDataOutput()
+    private var rotation: AVCaptureDevice.RotationCoordinator?
+    private var rotates: NSKeyValueObservation?
+    private var observers: [NSObjectProtocol] = []
+
+    static func exists(_ side: CameraSide) -> Bool { device(side) != nil }
+
+    private static func device(_ side: CameraSide) -> AVCaptureDevice? {
+        AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: side == .front ? .front : .back)
+            ?? AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInUltraWideCamera], mediaType: .video,
+                                                position: side == .front ? .front : .back).devices.first
+    }
+
+    func start(_ side: CameraSide, lines: Int, on queue: DispatchQueue) -> Bool {
+        guard let device = Self.device(side), let input = try? AVCaptureDeviceInput(device: device) else { return false }
+        let preset: AVCaptureSession.Preset = lines > 720 ? .hd1920x1080 : .hd1280x720
+        capture.beginConfiguration()
+        // No sound is sent, and the app's own sound stays as it is.
+        capture.automaticallyConfiguresApplicationAudioSession = false
+        if (capture.inputs.first as? AVCaptureDeviceInput)?.device != device {
+            capture.inputs.forEach(capture.removeInput)
+            guard capture.canAddInput(input) else {
+                capture.commitConfiguration()
+                return false
+            }
+            capture.addInput(input)
+        }
+        capture.sessionPreset = capture.canSetSessionPreset(preset) ? preset : .high
+        if capture.outputs.isEmpty {
+            output.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
+            output.setSampleBufferDelegate(self, queue: queue)
+            guard capture.canAddOutput(output) else {
+                capture.commitConfiguration()
+                return false
+            }
+            capture.addOutput(output)
+        }
+        capture.commitConfiguration()
+        keepsPace(device)
+        follow(device, on: queue)
+        if observers.isEmpty { watch(on: queue) }
+        if !capture.isRunning { capture.startRunning() }
+        return capture.isRunning
+    }
+
+    func stop() {
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        (rotates, rotation) = (nil, nil)
+        capture.stopRunning()
+        capture.inputs.forEach(capture.removeInput)
+    }
+
+    /// No more than 30 pictures a second. In the dark the camera takes fewer.
+    private func keepsPace(_ device: AVCaptureDevice) {
+        guard (try? device.lockForConfiguration()) != nil else { return }
+        let fastest = CMTime(value: 1, timescale: CMTimeScale(CameraFeed.framesPerSecond))
+        if device.activeFormat.videoSupportedFrameRateRanges.contains(where: { $0.maxFrameRate >= Double(CameraFeed.framesPerSecond) }) {
+            device.activeVideoMinFrameDuration = fastest
+        }
+        device.unlockForConfiguration()
+    }
+
+    /// The picture is level however the device is held.
+    private func follow(_ device: AVCaptureDevice, on queue: DispatchQueue) {
+        let rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
+        self.rotation = rotation
+        rotates = rotation.observe(\.videoRotationAngleForHorizonLevelCapture, options: .initial) { [weak self] rotation, _ in
+            let angle = rotation.videoRotationAngleForHorizonLevelCapture
+            queue.async {
+                guard let self, self.rotation === rotation, let connection = self.output.connection(with: .video),
+                      connection.isVideoRotationAngleSupported(angle) else { return }
+                connection.videoRotationAngle = angle
+            }
+        }
+    }
+
+    private func watch(on queue: DispatchQueue) {
+        for name in [AVCaptureSession.wasInterruptedNotification, AVCaptureSession.runtimeErrorNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: capture, queue: nil) { [weak self] _ in
+                queue.async { self?.onEnd?() }
+            })
+        }
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard let picture = CMSampleBufferGetImageBuffer(sample) else { return }
+        onPicture?(picture, CMSampleBufferGetPresentationTimeStamp(sample))
+    }
+}
+
+#if DEBUG
+/// A moving picture made here, for tests, screenshots and the simulator,
+/// which has no camera: red on the left, blue on the right, and a white bar
+/// that goes from left to right.
+final class TestCamera: CameraSource {
+    var onPicture: ((CVPixelBuffer, CMTime) -> Void)?
+    var onEnd: (() -> Void)?
+    let session: AVCaptureSession? = nil
+
+    var isUpright = false
+    private var timer: DispatchSourceTimer?
+    private var count = 0
+
+    func start(_ side: CameraSide, lines: Int, on queue: DispatchQueue) -> Bool {
+        let long = lines * 16 / 9
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: 1 / Double(CameraFeed.framesPerSecond))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.count += 1
+            let (width, height) = self.isUpright ? (lines, long) : (long, lines)
+            guard let picture = Self.picture(width: width, height: height, count: self.count) else { return }
+            self.onPicture?(picture, CMTime(value: CMTimeValue(self.count), timescale: CMTimeScale(CameraFeed.framesPerSecond)))
+        }
+        self.timer?.cancel()
+        self.timer = timer
+        timer.resume()
+        return true
+    }
+
+    func stop() {
+        timer?.cancel()
+        timer = nil
+    }
+
+    static func picture(width: Int, height: Int, count: Int) -> CVPixelBuffer? {
+        var made: CVPixelBuffer?
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                            [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &made)
+        guard let made else { return nil }
+        CVPixelBufferLockBaseAddress(made, [])
+        defer { CVPixelBufferUnlockBaseAddress(made, []) }
+        let bar = width * (count % 60) / 60
+        for (plane, rows) in [(0, height), (1, height / 2)] {
+            guard let start = CVPixelBufferGetBaseAddressOfPlane(made, plane) else { return nil }
+            var line = [UInt8](repeating: 0, count: width)
+            for x in 0..<width {
+                let isRed = x < width / 2
+                line[x] = plane == 0
+                    ? (bar..<bar + width / 40).contains(x) ? 235 : isRed ? 82 : 41
+                    : x % 2 == 0 ? (isRed ? 90 : 240) : (isRed ? 240 : 110)
+            }
+            let stride = CVPixelBufferGetBytesPerRowOfPlane(made, plane)
+            for row in 0..<rows { memcpy(start + row * stride, line, width) }
+        }
+        return made
+    }
+}
+#endif

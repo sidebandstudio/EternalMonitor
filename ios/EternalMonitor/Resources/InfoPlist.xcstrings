@@ -8,67 +8,67 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "امسح رمز QR الظاهر في EternalMonitor على الكمبيوتر للاتصال دون كتابة عنوانه."
+            "value" : "امسح رمز QR الظاهر في EternalMonitor على الكمبيوتر للاتصال دون كتابة عنوانه. ويمكن للكمبيوتر استخدامها في المكالمات، فقط أثناء سماحك بذلك."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scanne den QR-Code, den EternalMonitor auf deinem PC zeigt, um dich ohne Adresseingabe zu verbinden."
+            "value" : "Scanne den QR-Code, den EternalMonitor auf deinem PC zeigt, um dich ohne Adresseingabe zu verbinden. Dein PC kann sie für Anrufe nutzen, nur solange du es erlaubst."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scan the QR code shown in EternalMonitor on your PC to connect without typing its address."
+            "value" : "Scan the QR code shown in EternalMonitor on your PC to connect without typing its address. Your PC can use it for calls, only while you allow it."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Escanea el código QR que muestra EternalMonitor en tu PC para conectarte sin escribir la dirección."
+            "value" : "Escanea el código QR que muestra EternalMonitor en tu PC para conectarte sin escribir la dirección. Tu PC puede usarla para llamadas, solo mientras lo permitas."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scannez le code QR affiché dans EternalMonitor sur votre PC pour vous connecter sans saisir son adresse."
+            "value" : "Scannez le code QR affiché dans EternalMonitor sur votre PC pour vous connecter sans saisir son adresse. Votre PC peut l’utiliser pour les appels, seulement tant que vous l’autorisez."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "पता लिखे बिना कनेक्ट करने के लिए अपने PC पर EternalMonitor में दिखाया गया QR कोड स्कैन करें।"
+            "value" : "पता लिखे बिना कनेक्ट करने के लिए अपने PC पर EternalMonitor में दिखाया गया QR कोड स्कैन करें। आपका PC कॉल के लिए इसे सिर्फ़ तब तक इस्तेमाल कर सकता है जब तक आप अनुमति दें।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC の EternalMonitor に表示された QR コードをスキャンすると、アドレスを入力せずに接続できます。"
+            "value" : "PC の EternalMonitor に表示された QR コードをスキャンすると、アドレスを入力せずに接続できます。PC の通話にも使えます。使えるのは許可している間だけです。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC의 EternalMonitor에 표시된 QR 코드를 스캔하면 주소를 입력하지 않고 연결할 수 있습니다."
+            "value" : "PC의 EternalMonitor에 표시된 QR 코드를 스캔하면 주소를 입력하지 않고 연결할 수 있습니다. PC에서 통화에 사용할 수도 있습니다. 허용하는 동안에만 사용됩니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Escaneie o código QR exibido no EternalMonitor do seu PC para conectar sem digitar o endereço."
+            "value" : "Escaneie o código QR exibido no EternalMonitor do seu PC para conectar sem digitar o endereço. Seu PC pode usá-la em chamadas, só enquanto você permitir."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Отсканируйте QR-код в EternalMonitor на ПК, чтобы подключиться без ввода адреса."
+            "value" : "Отсканируйте QR-код в EternalMonitor на ПК, чтобы подключиться без ввода адреса. ПК может использовать её для звонков, только пока вы разрешаете."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "扫描电脑上 EternalMonitor 显示的二维码，无需输入地址即可连接。"
+            "value" : "扫描电脑上 EternalMonitor 显示的二维码，无需输入地址即可连接。电脑也可以用它进行通话，仅限你允许的时候。"
           }
         }
       }
