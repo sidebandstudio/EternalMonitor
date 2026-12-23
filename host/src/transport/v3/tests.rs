@@ -175,7 +175,9 @@ impl Rig {
 
     fn take(&mut self, mut actions: Actions) -> Vec<(PeerId, Vec<u8>)> {
         let mut sends = std::mem::take(&mut actions.replies);
-        sends.extend(actions.goodbye.take());
+        if let Some(Goodbye { peer, state, bye }) = actions.goodbye.take() {
+            sends.extend(state.into_iter().chain([bye]).map(|datagram| (peer, datagram)));
+        }
         self.actions.push(actions);
         sends
     }

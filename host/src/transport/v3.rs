@@ -53,7 +53,7 @@ use tracing::{info, warn};
 
 use super::link::{LinkId, PeerId};
 use super::session::{
-    Actions, ConfigSource, EndReason, Session, HEARTBEAT_INTERVAL, HOLD_LIMIT, LIVENESS_TIMEOUT,
+    Actions, ConfigSource, EndReason, Goodbye, Session, HEARTBEAT_INTERVAL, HOLD_LIMIT, LIVENESS_TIMEOUT,
     REPORT_INTERVAL_MS,
 };
 
@@ -1078,14 +1078,18 @@ impl V3Host {
             .filter_map(|(to, datagram)| self.seal_reply(at, to, datagram))
             .collect();
         let to_browser =
-            |(to, _): &mut (PeerId, Vec<u8>)| matches!(to.link, LinkId::Browser { .. });
+            |goodbye: &mut Goodbye| matches!(goodbye.peer.link, LinkId::Browser { .. });
         let browsers = actions.goodbye.take_if(to_browser);
-        if let Some((_, goodbye)) = actions.goodbye.take() {
+        if let Some(goodbye) = actions.goodbye.take() {
             if let (Some(streaming), Ok((header, ControlMessage::Bye(bye)))) = (
                 self.streaming,
-                eternal_wire::v2::control::parse_control(&goodbye),
+                eternal_wire::v2::control::parse_control(&goodbye.bye),
             ) {
                 if header.session_id == streaming.session_id {
+                    let state = goodbye
+                        .state
+                        .and_then(|state| self.seal_reply(at, goodbye.peer, state))
+                        .map(|(_, state)| state);
                     self.streaming = None;
                     let ended = self
                         .sessions
@@ -1093,7 +1097,11 @@ impl V3Host {
                     for output in ended {
                         if let HostOutput::Send { to, datagram } = output {
                             // Sent like v2's goodbye, a few copies apart.
-                            actions.goodbye = Some((to, datagram));
+                            actions.goodbye = Some(Goodbye {
+                                peer: to,
+                                state: state.clone(),
+                                bye: datagram,
+                            });
                         }
                     }
                 }
@@ -1474,7 +1482,7 @@ pub fn seal_replies(
 pub fn take_goodbye(
     shared: &crate::control::SharedControl,
     now: Instant,
-) -> Option<(PeerId, Vec<u8>)> {
+) -> Option<Goodbye> {
     let goodbye = shared.session.lock().take_goodbye();
     let mut v3 = shared.v3.lock();
     let Some(runtime) = v3.as_mut() else {
@@ -1487,7 +1495,14 @@ pub fn take_goodbye(
     };
     runtime.host.seal(&session, now, &mut actions);
     // A session that ended without a goodbye of its own gets one as a reply.
-    actions.goodbye.or(actions.replies.pop())
+    actions.goodbye.or_else(|| {
+        let (peer, bye) = actions.replies.pop()?;
+        Some(Goodbye {
+            peer,
+            state: None,
+            bye,
+        })
+    })
 }
 
 /// Why this build can't turn v3 on, if it can't.
