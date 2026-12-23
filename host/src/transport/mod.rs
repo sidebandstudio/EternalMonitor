@@ -6,6 +6,7 @@ pub mod browser;
 #[cfg(test)]
 pub(crate) use audio::tests::session as test_session;
 pub mod beat;
+pub mod camera;
 pub mod congestion;
 pub mod fault;
 pub mod link;
@@ -775,6 +776,7 @@ pub async fn start_sender(
                 links.update_stats();
                 links.congestion.lock().settle(now());
                 call_ipads(&links, &shared).await;
+                follow_camera(&shared);
                 // Another store may have taken its place ([`v3::start_over`]).
                 v3_jobs = shared.v3.lock().as_ref().and_then(|v3| v3.notify());
                 ask_device(&links, &shared).await;
@@ -1638,6 +1640,18 @@ async fn send_talk(links: &TransportLinks, shared: &SharedControl) {
             let _ = links.send_to(&datagram, peer).await;
         }
     }
+}
+
+/// Tells the camera's service whose device is connected.
+fn follow_camera(shared: &SharedControl) {
+    let sessions: Vec<_> = {
+        let session = shared.session.lock();
+        let name = session.client_info().map(|info| info.device_name);
+        session.session_id().into_iter().zip(name).collect()
+    };
+    shared
+        .camera_sessions
+        .follow(&shared.camera, &sessions, camera::way);
 }
 
 /// Tells a client that shows it what this computer is called and what kind it

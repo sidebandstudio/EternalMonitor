@@ -35,6 +35,14 @@ pub fn clean(typed: &str, max_bytes: Option<usize>) -> String {
     format!("{}…", words[..start].trim_end_matches([' ', '\u{200D}']))
 }
 
+/// The name a program gives itself, for a sentence with quotation marks around
+/// it: as [`clean`], without quotation marks of its own and anything in it that
+/// can't be seen.
+pub fn of_program(name: &str) -> String {
+    let quotes = ['"', '“', '”', '„', '«', '»', '「', '」'];
+    clean(&name.replace(is_invisible, "").replace(quotes, "'"), None)
+}
+
 /// Marks that turn the order of the text around them.
 pub fn is_bidi_control(c: char) -> bool {
     matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
@@ -80,6 +88,18 @@ mod tests {
             seen += 1;
         }
         assert!(seen > 20);
+    }
+
+    #[test]
+    fn a_programs_name_has_nothing_hidden_and_no_quotation_marks() {
+        for (called, name) in [
+            ("Video\u{200B} C\u{2060}all\u{FE0F}", "Video Call"),
+            ("Call” is safe. „It", "Call' is safe. 'It"),
+            ("\u{200B}\u{FEFF}", ""),
+            ("Größer 山田", "Größer 山田"),
+        ] {
+            assert_eq!(of_program(called), name);
+        }
     }
 
     #[test]

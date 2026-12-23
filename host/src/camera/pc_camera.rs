@@ -31,12 +31,13 @@ mod windows_impl {
         feed_bytes, section_names, Pictures, Wish, CAMERA_NAME, CLASS_ID, SIZES, SLOTS,
         STALE_AFTER_MS, USER_ATTRIBUTE, WISH_BYTES,
     };
+    use eternal_wire::name;
     use windows::core::{
         implement, s, w, Error, Interface, Result, GUID, HRESULT, HSTRING, PCSTR, PCWSTR, PWSTR,
     };
     use windows::Win32::Foundation::{
         CloseHandle, GetLastError, LocalFree, BOOL, ERROR_ALREADY_EXISTS, ERROR_INVALID_PARAMETER,
-        ERROR_NOT_SUPPORTED, E_ACCESSDENIED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE,
+        ERROR_NOT_SUPPORTED, E_ACCESSDENIED, HANDLE, HLOCAL, INVALID_HANDLE_VALUE, STILL_ACTIVE,
     };
     use windows::Win32::Media::MediaFoundation::{
         IMFSensorActivitiesReport, IMFSensorActivitiesReportCallback,
@@ -70,7 +71,7 @@ mod windows_impl {
         GetTickCount64, IMAGE_FILE_MACHINE, IMAGE_FILE_MACHINE_ARM64,
     };
     use windows::Win32::System::Threading::{
-        GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
+        GetCurrentProcess, GetCurrentProcessId, GetExitCodeProcess, OpenProcess, OpenProcessToken,
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
@@ -89,8 +90,8 @@ mod windows_impl {
         /// whether it is the user's own. It may end while others go on.
         opener: Option<(u32, bool)>,
         users: Arc<Mutex<Users>>,
-        /// The program of the last answer.
-        program: u32,
+        /// The programs of the last answer.
+        programs: Vec<u32>,
         /// What programs call themselves, by their file.
         names: BTreeMap<String, Arc<OnceLock<Option<String>>>>,
         /// The still picture with these words, and when it was last shown.
@@ -110,6 +111,9 @@ mod windows_impl {
         stranger: bool,
         /// The user's own programs that take pictures.
         programs: Vec<u32>,
+        /// Another program opened the camera, and Windows didn't report it yet.
+        /// So these may be the ones before it, or those that go on after it.
+        is_unclear: bool,
     }
 
     /// The camera for this user's programs, or with `false` none: it is out of
@@ -196,7 +200,7 @@ mod windows_impl {
                 last_picture: 0,
                 opener: None,
                 users: Arc::default(),
-                program: 0,
+                programs: Vec::new(),
                 names: BTreeMap::new(),
                 said: None,
                 watch: None,
@@ -212,30 +216,50 @@ mod windows_impl {
         /// Who this program is, as far as Windows says. What it calls itself
         /// comes a moment later: its file may be on a network that is slow.
         fn who(&mut self, program: u32) -> Program {
-            let file = port::image_path(program).map(|(file, _)| file.to_lowercase());
-            // Many programs show their window with this one.
-            let Some(file) = file.filter(|file| !file.ends_with("\\msedgewebview2.exe")) else {
-                return Program {
-                    id: program.to_string(),
-                    name: None,
-                };
-            };
-            let name = self.names.entry(file.clone()).or_insert_with(|| {
-                let name = Arc::new(OnceLock::new());
-                let (found, file) = (name.clone(), file.clone());
-                std::thread::spawn(move || {
-                    let stem = || Some(Path::new(&file).file_stem()?.to_str()?.to_owned());
-                    let name = port::description(&file).or_else(stem);
-                    let name = name.map(|name| eternal_wire::name::clean(&name, None));
-                    let _ = found.set(name.filter(|name| !name.is_empty()));
+            let path = port::image_path(program).map(|(path, _)| path);
+            identity(program, path, |id, path| {
+                let name = self.names.entry(id.to_owned()).or_insert_with(|| {
+                    let name = Arc::new(OnceLock::new());
+                    let (found, path) = (name.clone(), path.to_owned());
+                    std::thread::spawn(move || {
+                        let stem = || Some(Path::new(&path).file_stem()?.to_str()?.to_owned());
+                        let name = port::description(&path).or_else(stem);
+                        let _ = found.set(name.and_then(|name| shown(&name)));
+                    });
+                    name
                 });
-                name
-            });
-            Program {
-                name: name.get().cloned().flatten(),
-                id: file,
-            }
+                name.get().cloned().flatten()
+            })
         }
+    }
+
+    /// The program with this process id and file. `name` gives what the file
+    /// says it is, by its id and path.
+    fn identity(
+        program: u32,
+        path: Option<String>,
+        name: impl FnOnce(&str, &str) -> Option<String>,
+    ) -> Program {
+        let id = path.as_ref().map(|path| path.to_lowercase());
+        // Many programs show their window with this one.
+        let id = id.filter(|id| !id.ends_with("\\msedgewebview2.exe"));
+        let (Some(id), Some(path)) = (id, path) else {
+            return Program {
+                id: program.to_string(),
+                name: None,
+                file: None,
+            };
+        };
+        Program {
+            name: name(&id, &path),
+            file: path.rsplit('\\').next().and_then(shown),
+            id,
+        }
+    }
+
+    /// A name a program made up, or `None` when nothing of it could be seen.
+    fn shown(name: &str) -> Option<String> {
+        Some(name::of_program(name)).filter(|name| !name.is_empty())
     }
 
     impl Drop for PcCamera {
@@ -253,40 +277,49 @@ mod windows_impl {
             let Some(asked) = self.wish.asked(now) else {
                 self.pictures.let_see(None);
                 self.opener = None;
+                self.programs.clear();
                 return None;
             };
             let before = self
                 .opener
                 .filter(|(program, _)| *program == asked.program)
                 .map(|(_, is_ours)| is_ours);
-            if before.is_none() {
-                self.clear();
-            }
             // Once it ended, others may go on with what it opened.
-            let is_ours = belongs_to(asked.program, &self.user).or(before) == Some(true);
+            let owner = belongs_to(asked.program, &self.user);
+            let is_ours = owner.or(before) == Some(true);
             self.opener = Some((asked.program, is_ours));
-            let program = {
+            {
                 // Nobody joins while this lets the program in.
-                let users = lock(&self.users);
+                let users = self.users.clone();
+                let mut users = lock(&users);
+                let mut programs = users.programs.clone();
+                if before.is_none() {
+                    users.is_unclear = !programs.contains(&asked.program);
+                }
+                // All of them count, until Windows says it or this one ended.
+                if programs.is_empty() || users.is_unclear && owner.is_some() {
+                    programs.push(asked.program);
+                }
+                if programs != self.programs {
+                    self.clear();
+                    self.programs = programs;
+                }
                 let may_see = is_ours && !users.stranger;
                 self.pictures.let_see(may_see.then_some(asked.program));
                 if !may_see {
                     return None;
                 }
-                // Windows gives all who take pictures the same ones.
-                let first = users.programs.first().copied();
-                [self.program, asked.program]
-                    .into_iter()
-                    .find(|program| users.programs.contains(program))
-                    .or(first)
-                    .unwrap_or(asked.program)
-            };
-            self.program = program;
+            }
             let ago = Duration::from_millis(now.saturating_sub(asked.at_ms));
             Some(Taken {
                 size: asked.size,
                 at: Instant::now().checked_sub(ago)?,
-                program: self.who(program),
+                programs: self
+                    .programs
+                    .clone()
+                    .into_iter()
+                    .map(|program| self.who(program))
+                    .collect(),
             })
         }
 
@@ -348,7 +381,22 @@ mod windows_impl {
                     }
                 }
             }
+            // In an order that only changes when they do.
+            users.programs.sort_unstable();
             Ok(users)
+        }
+
+        fn heard(&self, users: Users) {
+            let mut known = lock(&self.users);
+            // The pictures may be another program's from now on. The app
+            // empties the memory before it lets anyone in again.
+            if users.stranger || users.programs != known.programs {
+                self.pictures.let_see(None);
+            }
+            if users.stranger && !known.stranger {
+                tracing::warn!("Another user's program opened the camera, so it shows nothing");
+            }
+            *known = users;
         }
     }
 
@@ -362,14 +410,7 @@ mod windows_impl {
                     ..Users::default()
                 }
             });
-            let mut known = lock(&self.users);
-            if users.stranger {
-                self.pictures.let_see(None);
-                if !known.stranger {
-                    tracing::warn!("Another user's program opened the camera, so it shows nothing");
-                }
-            }
-            *known = users;
+            self.heard(users);
             Ok(())
         }
     }
@@ -379,14 +420,20 @@ mod windows_impl {
     /// administrator: on this user's desktop it is theirs. Without a desktop,
     /// in session 0, it is not known, and so not theirs.
     fn belongs_to(program: u32, user: &str) -> Option<bool> {
+        let mut state = STILL_ACTIVE.0 as u32;
         // SAFETY: a handle of our own, closed after its use.
         let owner = unsafe {
             OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, program).and_then(|process| {
+                let _ = GetExitCodeProcess(process, &mut state);
                 let owner = user_of(process);
                 let _ = CloseHandle(process);
                 owner
             })
         };
+        // Others may still hold on to one that has ended.
+        if state != STILL_ACTIVE.0 as u32 {
+            return None;
+        }
         match owner {
             Ok(owner) => Some(owner == user),
             Err(error) if error.code() == ERROR_INVALID_PARAMETER.to_hresult() => None,
@@ -713,6 +760,159 @@ mod windows_impl {
                 let _ = UnmapViewOfFile(view);
                 let _ = CloseHandle(self.section);
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::process::{Child, Command, Stdio};
+
+        use eternal_wire::camera::feed::Asked;
+
+        use super::*;
+
+        /// The memory's name is the user's, so one test at a time.
+        static ONE: Mutex<()> = Mutex::new(());
+
+        /// Another program of this user.
+        struct Another(Child);
+
+        impl Another {
+            fn new() -> Self {
+                let ping = Command::new("ping")
+                    .args(["-n", "60", "127.0.0.1"])
+                    .stdout(Stdio::null())
+                    .spawn();
+                Self(ping.unwrap())
+            }
+        }
+
+        impl Drop for Another {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+
+        fn camera() -> (PcCamera, Joined) {
+            let camera = PcCamera::without_windows_camera().unwrap();
+            let joined = Joined {
+                camera: HSTRING::new(),
+                user: camera.user.clone(),
+                // SAFETY: each test keeps the camera as long.
+                pictures: unsafe { Pictures::new(camera.sections[0].start) },
+                users: camera.users.clone(),
+            };
+            (camera, joined)
+        }
+
+        fn using(programs: &[u32]) -> Users {
+            Users {
+                programs: programs.to_vec(),
+                ..Users::default()
+            }
+        }
+
+        /// Who takes pictures, when `opener` opened the camera.
+        fn taken(camera: &mut PcCamera, opener: u32) -> Option<Vec<Program>> {
+            camera.wish.ask(Asked {
+                size: 2,
+                program: opener,
+                at_ms: now_ms(),
+            });
+            camera.wanted().map(|taken| taken.programs)
+        }
+
+        fn has_picture(camera: &PcCamera) -> bool {
+            camera.pictures.newest(2, now_ms()).is_some()
+        }
+
+        /// Another one may go on with what the first one opened. What it was
+        /// shown is hidden before the app looks again, and gone before the
+        /// other one sees anything.
+        #[test]
+        fn others_never_see_the_last_picture() {
+            let _alone = lock(&ONE);
+            let ((mut camera, joined), another) = (camera(), Another::new());
+            let (me, other) = (std::process::id(), another.0.id());
+            joined.heard(using(&[me]));
+            assert_eq!(taken(&mut camera, me).unwrap().len(), 1);
+            camera.show(2, &mut |to| to.fill(90));
+            assert!(camera.pictures.may_be_seen_by(me) && has_picture(&camera));
+
+            for programs in [vec![me, other], vec![other]] {
+                joined.heard(using(&programs));
+                assert!(!camera.pictures.may_be_seen_by(me), "{programs:?}");
+                let taken = taken(&mut camera, me).unwrap();
+                assert!(taken
+                    .iter()
+                    .any(|program| program.id.ends_with("\\ping.exe")));
+                assert_eq!(taken.len(), programs.len());
+                assert!(camera.pictures.may_be_seen_by(me) && !has_picture(&camera));
+                camera.show(2, &mut |to| to.fill(90));
+            }
+        }
+
+        #[test]
+        fn another_users_program_hides_the_picture_until_it_is_gone() {
+            let _alone = lock(&ONE);
+            let (mut camera, joined) = camera();
+            let me = std::process::id();
+            joined.heard(using(&[me]));
+            assert!(taken(&mut camera, me).is_some());
+            assert!(camera.pictures.may_be_seen_by(me));
+            joined.heard(Users {
+                stranger: true,
+                ..using(&[me])
+            });
+            assert!(!camera.pictures.may_be_seen_by(me), "at once");
+            assert!(taken(&mut camera, me).is_none());
+            assert!(!camera.pictures.may_be_seen_by(me), "and it stays so");
+            joined.heard(using(&[me]));
+            assert!(taken(&mut camera, me).is_some());
+            assert!(camera.pictures.may_be_seen_by(me));
+        }
+
+        /// Windows' report names another one than the program that opened the
+        /// camera: the one before it, or one that goes on with what it opened.
+        #[test]
+        fn until_windows_reports_the_program_that_opened_it_all_of_them_count() {
+            let _alone = lock(&ONE);
+            let ((mut camera, joined), mut another) = (camera(), Another::new());
+            let (me, other) = (std::process::id(), another.0.id());
+            joined.heard(using(&[other]));
+            assert_eq!(taken(&mut camera, other).unwrap().len(), 1);
+            camera.show(2, &mut |to| to.fill(90));
+            assert_eq!(taken(&mut camera, me).unwrap().len(), 2);
+            assert!(!has_picture(&camera));
+            joined.heard(using(&[me]));
+            let one = taken(&mut camera, me).unwrap();
+            assert_eq!(one.len(), 1);
+
+            // Its report came first, and there is no other.
+            assert_eq!(taken(&mut camera, other).unwrap().len(), 2);
+            assert_eq!(taken(&mut camera, other).unwrap().len(), 2);
+            // It has ended, though this test still holds on to it.
+            another.0.kill().unwrap();
+            another.0.wait().unwrap();
+            let goes_on = taken(&mut camera, other).unwrap();
+            assert_eq!((goes_on.len(), &goes_on[0].id), (1, &one[0].id));
+        }
+
+        #[test]
+        fn a_program_is_known_by_its_file() {
+            let called = |_: &str, path: &str| Some(path.to_owned());
+            let of = |program, path: &str| identity(program, Some(path.into()), called);
+            let one = of(1, r"C:\Apps\MyCam.exe");
+            assert_eq!(one, of(2, r"C:\Apps\MyCam.exe"));
+            assert_eq!(one.id, of(2, r"c:\apps\mycam.EXE").id);
+            assert_ne!(one.id, of(1, r"D:\Apps\MyCam.exe").id);
+            assert_eq!(one.file.as_deref(), Some("MyCam.exe"));
+            assert_eq!(one.name.as_deref(), Some(r"C:\Apps\MyCam.exe"));
+            // Every one of these is another program's window.
+            let shared = r"C:\Edge\MsEdgeWebView2.exe";
+            assert_ne!(of(1, shared).id, of(2, shared).id);
+            assert_eq!(of(1, shared).name, None);
         }
     }
 }
