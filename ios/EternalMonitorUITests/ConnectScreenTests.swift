@@ -131,14 +131,13 @@ final class ConnectScreenTests: UITestCase {
         useAnother(app)
     }
 
-    /// The card takes no touch at first, so a tap that comes then goes past it.
+    /// One tap is enough once the card takes touches.
     private func useAnother(_ app: XCUIApplication) {
         let pc = app.buttons["connect.pc"], button = app.buttons["display.useAnother"]
-        for _ in 0..<5 where !pc.exists {
-            if button.exists { button.tap() }
-            _ = pc.waitForExistence(timeout: 4)
-        }
-        XCTAssertTrue(pc.exists)
+        XCTAssertTrue(button.waitForExistence(timeout: 12))
+        Thread.sleep(forTimeInterval: 1)
+        button.tap()
+        XCTAssertTrue(pc.waitForExistence(timeout: 12))
     }
 
     /// The card can come up under a finger or a Pencil that is drawing.

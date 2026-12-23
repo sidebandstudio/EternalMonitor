@@ -237,6 +237,8 @@ final class ComputerTests: XCTestCase {
             XCTAssertEqual(manager.attemptComputer, Computer(name: "Sam's MacBook Pro", kind: .mac), "while connecting")
             // Try again doesn't say whom it is for.
             manager.cancel()
+            // The first try may have asked already, and its answer goes nowhere.
+            _ = await Task.detached { host.received(within: 0.3) }.value
             manager.connect(host: "127.0.0.1", port: host.port)
             XCTAssertEqual(manager.attemptComputer?.name, "Sam's MacBook Pro", "on the next try")
             let answered = await Task.detached { host.acceptSession(status: .unauthorized, hostName: "Sams-Mac") }.value
