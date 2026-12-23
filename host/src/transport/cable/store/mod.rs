@@ -14,16 +14,38 @@ pub use windows::start;
 use super::way::NotInstalled;
 use super::STORE_TERMS;
 
-/// Whether each of these terms, a text or an address, is one of those that
-/// stand above **Install**.
-fn all_shown(terms: &[(String, String)]) -> bool {
-    terms.iter().all(|(text, url)| {
-        let url = url.trim().trim_end_matches('/');
-        text.trim().is_empty()
-            && STORE_TERMS
-                .iter()
-                .any(|shown| shown.eq_ignore_ascii_case(url))
-    })
+/// What the Store wants a yes to: each line has a name, and a text or an
+/// address.
+struct Term {
+    label: String,
+    text: String,
+    url: String,
+}
+
+impl Term {
+    /// It stands above **Install**.
+    fn is_shown(&self) -> bool {
+        let url = self.url.trim().trim_end_matches('/');
+        let mut shown = STORE_TERMS.iter();
+        self.text.trim().is_empty() && shown.any(|shown| shown.eq_ignore_ascii_case(url))
+    }
+
+    /// The Store lists these beside the terms, in English everywhere. Nobody
+    /// agrees to anything with them.
+    fn only_describes(&self) -> bool {
+        let known = match self.label.trim() {
+            "Category" | "Free Trial" => true,
+            "Pricing" => self.text.trim() == "Free",
+            _ => false,
+        };
+        known && self.url.trim().is_empty()
+    }
+}
+
+/// Whether the user, who has clicked **Install**, has agreed to all of these.
+fn agreed(terms: &[Term]) -> bool {
+    let mut terms = terms.iter();
+    terms.all(|term| term.is_shown() || term.only_describes())
 }
 
 /// Why an installation ended, by the code Windows or winget gave.
@@ -47,19 +69,45 @@ fn why(code: u32) -> NotInstalled {
 mod tests {
     use super::*;
 
+    fn term(label: &str, text: &str, url: &str) -> Term {
+        let [label, text, url] = [label, text, url].map(str::to_string);
+        Term { label, text, url }
+    }
+
+    /// As the Store has them for Apple Devices, and for itself.
     #[test]
-    fn only_the_terms_in_our_window_are_agreed_to() {
-        let term = |text: &str, url: &str| (text.to_string(), url.to_string());
-        let mut terms: Vec<_> = STORE_TERMS.iter().map(|url| term("", url)).collect();
-        assert!(all_shown(&terms) && all_shown(&terms[1..]) && all_shown(&[]));
-        terms[0].1 += "/";
-        assert!(all_shown(&terms));
+    fn the_store_s_own_lines_are_agreed_to() {
+        let transaction = "https://aka.ms/microsoft-store-terms-of-transaction";
+        let itself = [term("Terms of Transaction", "", transaction)];
+        let seizure = "https://aka.ms/microsoft-store-seizure-warning";
+        let license = "https://aka.ms/microsoft-store-license";
+        let apple_devices = [
+            term("Category", "Utilities & tools", ""),
+            term("Pricing", "Free", ""),
+            term("Free Trial", "No", ""),
+            term("Terms of Transaction", "", transaction),
+            term("Seizure Warning", "", seizure),
+            term("Store License Terms", "", license),
+        ];
+        assert!(agreed(&itself) && agreed(&apple_devices) && agreed(&[]));
+    }
+
+    #[test]
+    fn nothing_else_is_agreed_to() {
         for other in [
-            term("", "https://aka.ms/other-terms"),
-            term("And one more thing.", STORE_TERMS[0]),
-            term("Only a text", ""),
+            term("Terms of Transaction", "", "https://aka.ms/other-terms"),
+            term("License", "And one more thing.", STORE_TERMS[0]),
+            term("License", "Only a text", ""),
+            term("Pricing", "9.99", ""),
+            term("Pricing", "", ""),
+            term(
+                "Category",
+                "Utilities & tools",
+                "https://aka.ms/other-terms",
+            ),
+            term("", "Free", ""),
         ] {
-            assert!(!all_shown(&[terms[1].clone(), other]));
+            assert!(!agreed(&[term("Pricing", "Free", ""), other]));
         }
     }
 

@@ -10,6 +10,7 @@ use windows_latest::Win32::System::Com::{
 use super::super::way::NotInstalled;
 use super::super::{Install, Progress};
 use super::winget::*;
+use super::Term;
 use crate::transport::apple_usb::apple_devices_installed;
 
 /// Apple Devices in the Microsoft Store.
@@ -73,23 +74,26 @@ fn create<T: Interface>(class: &GUID) -> windows_latest::core::Result<T> {
 
 /// The user has agreed to the terms our window shows. To others they have to
 /// say yes in the Store.
-fn agree(
-    terms: impl Iterator<Item = windows_latest::core::Result<(String, String)>>,
-) -> Result<(), Failed> {
-    let terms: Vec<(String, String)> = terms.collect::<Result<_, _>>()?;
-    if super::all_shown(&terms) {
+fn agree(terms: impl Iterator<Item = windows_latest::core::Result<Term>>) -> Result<(), Failed> {
+    let terms: Vec<Term> = terms.collect::<Result<_, _>>()?;
+    if super::agreed(&terms) {
         return Ok(());
     }
     Err(Failed::at("terms", HRESULT(0), Some(NotInstalled::Terms)))
 }
 
-fn run(install: &Install) -> Result<(), Failed> {
+/// Apple Devices in the Store, with nothing left to agree to.
+fn find() -> Result<(PackageManager, CatalogPackage), Failed> {
     let manager: PackageManager = create(&PACKAGE_MANAGER)?;
     let store = manager.GetPredefinedPackageCatalog(PredefinedPackageCatalog::MicrosoftStore)?;
     let terms = store.SourceAgreements()?;
     let terms = (0..terms.Size()?).map(|at| {
         let term = terms.GetAt(at)?;
-        Ok((term.Text()?.to_string(), term.Url()?.to_string()))
+        Ok(Term {
+            label: term.Label()?.to_string(),
+            text: term.Text()?.to_string(),
+            url: term.Url()?.to_string(),
+        })
     });
     agree(terms)?;
     store.SetAcceptSourceAgreements(true)?;
@@ -124,9 +128,18 @@ fn run(install: &Install) -> Result<(), Failed> {
     let terms = version.GetCatalogPackageMetadata()?.Agreements()?;
     let terms = (0..terms.Size()?).map(|at| {
         let term = terms.GetAt(at)?;
-        Ok((term.Text()?.to_string(), term.Url()?.to_string()))
+        Ok(Term {
+            label: term.Label()?.to_string(),
+            text: term.Text()?.to_string(),
+            url: term.Url()?.to_string(),
+        })
     });
     agree(terms)?;
+    Ok((manager, package))
+}
+
+fn run(install: &Install) -> Result<(), Failed> {
+    let (manager, package) = find()?;
     let options: InstallOptions = create(&INSTALL_OPTIONS)?;
     options.SetAcceptPackageAgreements(true)?;
     options.SetPackageInstallMode(PackageInstallMode::Silent)?;
@@ -168,4 +181,19 @@ fn run(install: &Install) -> Result<(), Failed> {
         std::thread::sleep(Duration::from_millis(200));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Asks the real Store, and installs nothing.
+    #[test]
+    #[ignore = "needs winget and the internet"]
+    fn the_store_has_apple_devices_and_we_agree_to_its_terms() {
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.unwrap();
+        let found = find().map_err(|failed| (failed.step, failed.code));
+        let name = found.map(|(_, package)| package.Id().unwrap().to_string());
+        assert_eq!(name, Ok(APPLE_DEVICES.to_string()));
+    }
 }
