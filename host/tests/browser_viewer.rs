@@ -29,6 +29,10 @@ use str0m::net::{Protocol, Receive};
 use str0m::rtp::Extension;
 use str0m::{Candidate, Event, Input, Output, Rtc, RtcConfig};
 
+#[path = "support/free_port.rs"]
+mod free_port;
+use free_port::on_a_free_port;
+
 const SIZE: (u32, u32) = (640, 360);
 /// Backstops, not expectations: a loaded machine starts an encoder slowly.
 const SOON: Duration = Duration::from_secs(20);
@@ -87,11 +91,7 @@ impl Host {
         std::env::set_var("ETERNAL_CAPTURE", "synthetic");
         std::env::set_var("ETERNAL_AUDIO", "synthetic");
         std::env::set_var("ETERNAL_SYNTH_SIZE", format!("{}x{}", SIZE.0, SIZE.1));
-        let port = UdpSocket::bind("0.0.0.0:0")
-            .and_then(|socket| socket.local_addr())
-            .unwrap()
-            .port();
-        let mut shared = SharedControl::new(port, DEFAULT_BITRATE_BPS);
+        let (port, mut shared) = on_a_free_port(DEFAULT_BITRATE_BPS);
         *shared.encoder_override.lock() = Some("libx264".into());
         configure(&mut shared);
         let log_start = LOG.lock().unwrap().len();
@@ -1548,11 +1548,7 @@ async fn browse_a_link() {
     use eternal_host::encoder::NALUnit;
     use eternal_host::transport::{browser::Media, session, start_sender};
     use tokio::sync::mpsc as channel;
-    let port = UdpSocket::bind("127.0.0.1:0")
-        .and_then(|socket| socket.local_addr())
-        .unwrap()
-        .port();
-    let shared = SharedControl::new(port, DEFAULT_BITRATE_BPS);
+    let (port, shared) = on_a_free_port(DEFAULT_BITRATE_BPS);
     let token = shared.pairing.lock().token();
     shared.running.store(true, Ordering::SeqCst);
     let (nal_tx, nal_rx) = channel::channel(4);

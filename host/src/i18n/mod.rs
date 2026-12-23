@@ -329,7 +329,12 @@ pub fn begin_pass() {
 /// isolated, so a device name or a number keeps its own order.
 pub fn trf(key: &str, args: &[(&str, &str)]) -> String {
     let lang = active();
-    let text = spoken(lang, key, args);
+    // A translation is given as it is drawn.
+    let read: Vec<_> = args
+        .iter()
+        .map(|(name, value)| (*name, logical(value).unwrap_or(value)))
+        .collect();
+    let text = spoken(lang, key, &read);
     let english = spoken(Lang::En, key, args);
     let shown = if lang.is_rtl() {
         bidi::visual(&text)

@@ -23,6 +23,10 @@ use eternal_wire::v2::control::{
 use eternal_wire::v2::media::{media_payload_size, MediaHeader};
 use parking_lot::Mutex;
 
+#[path = "support/free_port.rs"]
+mod free_port;
+use free_port::on_a_free_port;
+
 static LOG: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
 struct Sink;
@@ -43,13 +47,6 @@ fn log_lines(containing: &str) -> Vec<String> {
         .filter(|line| line.contains(containing))
         .map(|line| line.trim().to_owned())
         .collect()
-}
-
-fn free_udp_port() -> u16 {
-    UdpSocket::bind("127.0.0.1:0")
-        .and_then(|s| s.local_addr())
-        .map(|a| a.port())
-        .unwrap()
 }
 
 struct Ipad {
@@ -206,8 +203,7 @@ fn refused_sends_back_off_step_down_once_and_log_one_episode() {
         .finish();
     tracing::subscriber::set_global_default(subscriber).unwrap();
 
-    let port = free_udp_port();
-    let shared = SharedControl::new(port, 15_000_000);
+    let (port, shared) = on_a_free_port(15_000_000);
     shared.pairing.lock().required = false;
     shared.running.store(true, Ordering::SeqCst);
     let (nal_tx, nal_rx) = tokio::sync::mpsc::channel(16);

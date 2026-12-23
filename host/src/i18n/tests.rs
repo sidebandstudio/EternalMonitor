@@ -424,6 +424,20 @@ fn arabic_translations_are_drawn_in_visual_order_and_read_as_written() {
         ids(&streaming),
         Some(("Streaming to Test iPad Pro".into(), read))
     );
+    // A value that is a translation itself is in its own order too.
+    let gone = trf("{device} is disconnected", &[("device", tr("Your iPad"))]);
+    assert_eq!(
+        reading_order(&gone).unwrap(),
+        strings(Lang::Ar)["{device} is disconnected"].replace(
+            "{device}",
+            &format!(
+                "{}{}{}",
+                bidi::FSI,
+                strings(Lang::Ar)["Your iPad"],
+                bidi::PDI
+            ),
+        )
+    );
     activate(Lang::En);
     assert_eq!(logical("Settings"), None);
 }

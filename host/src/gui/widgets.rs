@@ -1255,7 +1255,7 @@ pub fn area_chart(
         painter.text(
             plot.center(),
             egui::Align2::CENTER_CENTER,
-            "Waiting for frames",
+            i18n::tr("Waiting for frames"),
             FontId::new(SMALL, FontFamily::Proportional),
             TEXT_FAINT,
         );

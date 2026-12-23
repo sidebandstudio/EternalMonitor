@@ -115,9 +115,10 @@ jobs:
           PKG_CONFIG_PATH: /opt/homebrew/opt/ffmpeg@7/lib/pkgconfig
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test workspace (includes synthetic end-to-end stream)
+        # Goes on after a failure, so one run draws every picture that changed.
         env:
           PKG_CONFIG_PATH: /opt/homebrew/opt/ffmpeg@7/lib/pkgconfig
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Check the host-gui-snapshots artifact for secret values
         # Artifacts are public and not masked like the job log.
         id: snapshot-scan
@@ -193,6 +194,28 @@ jobs:
             tests: EternalMonitorTests EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests
           - part: controls
             tests: EternalMonitorUITests/SettingsTests EternalMonitorUITests/ControlPanelTests EternalMonitorUITests/DeckScreenTests
+          # The oldest iOS the app runs on, once through every screen. Get help hung there and nowhere else.
+          - part: iOS 17
+            runtime: 17.5
+            tests: >-
+              EternalMonitorTests
+              EternalMonitorUITests/WelcomeTests/testAFreshInstallStartsWithOneButton
+              EternalMonitorUITests/ConnectScreenTests/testThePCsAreTheButtons
+              EternalMonitorUITests/ConnectScreenTests/testEachProblemHasItsOneAction
+              EternalMonitorUITests/ConnectScreenTests/testCustomPortIsKeptUntilTheUserChooses
+              EternalMonitorUITests/ConnectScreenTests/testHelpShowsTheReportBeforeItGoes
+              EternalMonitorUITests/ConnectScreenTests/testSendFeedbackStaysWhenThePCComesBack
+              EternalMonitorUITests/ConnectScreenTests/testDiagnosticsCanBeCopiedAndSharedWithoutAConnection
+              EternalMonitorUITests/SettingsTests/testAdvancedIsFoldedAndHoldsTheRest
+              EternalMonitorUITests/SettingsTests/testAboutHasTheVersionAndTheWebsite
+              EternalMonitorUITests/SettingsTests/testHelpOpensFromSettingsAndStaysWhenThePCComesBack
+              EternalMonitorUITests/SettingsTests/testSettingsOverThePicture
+              EternalMonitorUITests/ControlPanelTests/testEveryChoiceIsMadeAndConfirmed
+              EternalMonitorUITests/ControlPanelTests/testTheWordsAboutAChangeAreClearOfThePanel
+              EternalMonitorUITests/DisplayStateTests/testALockedPCSaysSoOverTheHeldPicture
+              EternalMonitorUITests/DisplayStateTests/testTabletAreaBlankAndReturn
+              EternalMonitorUITests/DeckScreenTests/testButtonsAreChangedOnTheDevice
+              EternalMonitorUITests/DeckScreenTests/testThePanelHasBothTabs
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
@@ -205,13 +228,24 @@ jobs:
       - name: Generate Xcode project
         working-directory: ios
         run: xcodegen generate
+      - name: Install an older iOS than the runner has
+        if: matrix.runtime
+        run: |
+          # The download can miss a simulator service that is still starting.
+          for _ in 1 2 3; do
+            xcodebuild -downloadPlatform iOS -buildVersion ${{ matrix.runtime }} | tail -1
+            if xcrun simctl list runtimes | grep -q "iOS ${{ matrix.runtime }}"; then exit 0; fi
+          done
+          exit 1
       - name: Create iPad simulator
         id: sim
+        env:
+          RUNTIME: ${{ matrix.runtime || '18.6' }}
         run: |
           DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M4-8GB
           echo "Using device type: $DEVICE_TYPE"
           xcodebuild -version
-          UDID=$(python3 scripts/ci_simulator.py citest "$DEVICE_TYPE" com.apple.CoreSimulator.SimRuntime.iOS-18-6)
+          UDID=$(python3 scripts/ci_simulator.py citest "$DEVICE_TYPE" "com.apple.CoreSimulator.SimRuntime.iOS-${RUNTIME/./-}")
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
       - name: Run iOS unit tests and connection/settings/setup UI tests
         env:
