@@ -161,6 +161,9 @@ if (shots/'manifest.json').is_file():
     for test in json.loads((shots/'manifest.json').read_text()):
         for attachment in test.get('attachments', []):
             shot=(test.get('testIdentifier'), attachment.get('suggestedHumanReadableName', '').split('_')[0])
+            # Nobody touched the deck for a while.
+            if shot == ('DeckScreenTests/testTheFirstTouchInTheDarkOnlyWakesIt()', 'deck-dark'):
+                plain.add(attachment['exportedFileName'])
             # The short tour has just gone.
             if shot in [('TourTests/testSkipIsThereFromTheFirstMoment()', 'skipped'),
                         ('TourTests/testWhatWentWrongIsSaidInsteadOfTheTour()', 'refused, closed')]:
