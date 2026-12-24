@@ -12,20 +12,24 @@
 pub mod bridge;
 pub mod channel;
 pub mod connect;
+mod file;
 pub mod tools;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use parking_lot::Mutex;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use subtle::ConstantTimeEq;
 use tokio::sync::oneshot;
 use tracing::{info, warn};
 
+use crate::deck::book::Changed;
+use crate::deck::Rearranged;
+use crate::picture::Picture;
 use tools::Ask;
 
 /// In the app data folder: the switch, the connected agents and their changes.
@@ -34,30 +38,53 @@ pub const RECORD: &str = "agents.json";
 /// minute at most, and nothing begins after they stopped waiting.
 pub const ANSWERED_WITHIN: Duration = Duration::from_secs(50);
 /// Changes kept for the list.
-const KEPT: usize = 50;
+const KEPT: usize = 200;
 /// Requests that wait for the window at once.
 const WAITING: usize = 8;
 /// Settings all agents together may change in [`PACE`]. A change can make
 /// every screen go dark for a moment, and an agent can be stuck in a loop.
 const AT_MOST: usize = 6;
+/// The same for buttons, which disturb nobody.
+const BUTTONS_AT_MOST: usize = 30;
 const PACE: Duration = Duration::from_secs(60);
-/// Another program, a virus scanner say, can hold a file for a moment.
-const HELD_FOR: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
 #[serde(rename_all = "kebab-case")]
 pub enum Agent {
     Claude,
     ClaudeCode,
+    /// With ChatGPT's desktop app, which has the same settings.
+    Codex,
+    Cursor,
+    VsCode,
+    GeminiCli,
+    Antigravity,
+    /// One that isn't in this list. The person sets it up.
+    Other,
 }
 
 impl Agent {
-    pub const ALL: [Self; 2] = [Self::Claude, Self::ClaudeCode];
+    pub const ALL: [Self; 8] = [
+        Self::Claude,
+        Self::ClaudeCode,
+        Self::Codex,
+        Self::Cursor,
+        Self::VsCode,
+        Self::GeminiCli,
+        Self::Antigravity,
+        Self::Other,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Claude => "Claude",
             Self::ClaudeCode => "Claude Code",
+            Self::Codex => "ChatGPT, Codex",
+            Self::Cursor => "Cursor",
+            Self::VsCode => "VS Code",
+            Self::GeminiCli => "Gemini CLI",
+            Self::Antigravity => "Antigravity",
+            Self::Other => "Another agent",
         }
     }
 }
@@ -75,18 +102,21 @@ pub struct Connection {
     pub seen: bool,
 }
 
-/// A change an agent made. The numbers are those of
-/// [`eternal_wire::v2::control::Wish`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl Connection {
+    fn has(&self, key: &str) -> bool {
+        bool::from(self.key.as_bytes().ct_eq(fingerprint(key).as_bytes()))
+    }
+}
+
+/// A change an agent made.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Made {
     pub id: u64,
     /// Seconds since 1970.
     pub at: u64,
     pub agent: Agent,
-    pub device: u64,
-    pub kind: u8,
-    pub before: u8,
-    pub after: u8,
+    #[serde(flatten)]
+    pub what: What,
     pub undone: bool,
     /// Something else was chosen since, here or on the device. That stays.
     #[serde(default)]
@@ -99,6 +129,65 @@ impl Made {
     }
 }
 
+/// How something was and how it is now.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum What {
+    /// The numbers are those of [`eternal_wire::v2::control::Wish`].
+    Screen {
+        device: u64,
+        kind: u8,
+        before: u8,
+        after: u8,
+    },
+    /// One of the device's own settings, as
+    /// [`eternal_wire::v2::control::DeviceSetting`] has it.
+    Device {
+        device: u64,
+        setting: u8,
+        before: Vec<u8>,
+        after: Vec<u8>,
+    },
+    Picture {
+        picture_before: Picture,
+        picture: Picture,
+    },
+    Buttons(Rearranged),
+}
+
+impl What {
+    /// Both are about the same thing, so the later one has to be taken back
+    /// first.
+    pub(crate) fn meets(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Screen { device, kind, .. },
+                Self::Screen {
+                    device: device2,
+                    kind: kind2,
+                    ..
+                },
+            ) => (device, kind) == (device2, kind2),
+            (
+                Self::Device {
+                    device, setting, ..
+                },
+                Self::Device {
+                    device: device2,
+                    setting: setting2,
+                    ..
+                },
+            ) => (device, setting) == (device2, setting2),
+            (Self::Picture { .. }, Self::Picture { .. }) => true,
+            (Self::Buttons(one), Self::Buttons(two)) => {
+                let theirs = |id| two.buttons.iter().any(|b| b.button == id && !b.settled);
+                one.buttons.iter().any(|b| !b.settled && theirs(b.button))
+            }
+            _ => false,
+        }
+    }
+}
+
 pub(crate) const UPDATING: &str = "EternalMonitor is being updated and opens again by itself. If these tools don't answer after that, ask the person to close you completely and open you again.";
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -107,9 +196,31 @@ struct Record {
     /// Of the app that wrote it.
     version: String,
     on: bool,
+    #[serde(deserialize_with = "known_agents")]
     agents: BTreeMap<Agent, Connection>,
     /// The oldest first.
+    #[serde(deserialize_with = "known_changes")]
     changes: Vec<Made>,
+}
+
+/// A later version can know more agents. Without them the others stay
+/// connected.
+fn known_agents<'de, D: Deserializer<'de>>(
+    from: D,
+) -> Result<BTreeMap<Agent, Connection>, D::Error> {
+    let all = BTreeMap::<String, Value>::deserialize(from)?.into_iter();
+    let known = |(agent, connection): (String, Value)| {
+        let agent = serde_json::from_value(agent.into()).ok()?;
+        Some((agent, serde_json::from_value(connection).ok()?))
+    };
+    Ok(all.filter_map(known).collect())
+}
+
+fn known_changes<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Made>, D::Error> {
+    let all = Vec::<Value>::deserialize(from)?.into_iter();
+    Ok(all
+        .filter_map(|made| serde_json::from_value(made).ok())
+        .collect())
 }
 
 pub type Answer = Result<Value, String>;
@@ -136,6 +247,7 @@ struct State {
     wake: Option<Wake>,
     calls: VecDeque<Call>,
     recent: Recent,
+    recent_buttons: Recent,
     listening: Option<channel::Listening>,
     /// It was on, but the channel couldn't be opened at this start.
     kept_off: bool,
@@ -144,20 +256,51 @@ struct State {
     updating: bool,
 }
 
-/// When the latest changes were asked for, the oldest first.
+/// The latest changes that were asked for, the oldest first.
 #[derive(Default)]
-struct Recent(VecDeque<Instant>);
+struct Recent(VecDeque<Asked>);
+
+#[derive(Clone, Copy)]
+struct Asked {
+    at: Instant,
+    agent: Agent,
+    /// Nothing came of it, so it takes nothing from the other agents.
+    in_vain: bool,
+}
 
 impl Recent {
-    /// Notes `count` more, or says how long to wait before they are possible.
-    fn add(&mut self, count: usize, now: Instant) -> Result<(), Duration> {
-        self.0.retain(|at| now.duration_since(*at) < PACE);
-        let over = (self.0.len() + count).saturating_sub(AT_MOST);
-        if let Some(at) = over.checked_sub(1).and_then(|last| self.0.get(last)) {
-            return Err(PACE - now.duration_since(*at));
+    /// Notes `count` more of `agent`, or says how long to wait before they are
+    /// possible.
+    fn add(
+        &mut self,
+        agent: Agent,
+        count: usize,
+        at_most: usize,
+        now: Instant,
+    ) -> Result<(), Duration> {
+        self.0.retain(|asked| now.duration_since(asked.at) < PACE);
+        let counts = |asked: &&Asked| !asked.in_vain || asked.agent == agent;
+        let counted = self.0.iter().filter(counts).count();
+        let over = (counted + count).saturating_sub(at_most);
+        let last = over.checked_sub(1);
+        if let Some(asked) = last.and_then(|last| self.0.iter().filter(counts).nth(last)) {
+            return Err(PACE - now.duration_since(asked.at));
         }
-        self.0.extend(std::iter::repeat_n(now, count));
+        let asked = Asked {
+            at: now,
+            agent,
+            in_vain: false,
+        };
+        self.0.extend(std::iter::repeat_n(asked, count));
         Ok(())
+    }
+
+    /// Of those `agent` asked for at `at` only `done` have changed something.
+    fn came(&mut self, agent: Agent, at: Instant, done: usize) {
+        let its = |asked: &&mut Asked| asked.agent == agent && asked.at == at;
+        for asked in self.0.iter_mut().filter(its).skip(done) {
+            asked.in_vain = true;
+        }
     }
 }
 
@@ -281,6 +424,11 @@ impl Agents {
         self.0.lock().record.agents.get(&agent).cloned()
     }
 
+    /// Whether any agent is connected, open or not.
+    pub fn any_connected(&self) -> bool {
+        !self.0.lock().record.agents.is_empty()
+    }
+
     /// `agent` gets `key`, and an older one of its own no longer works.
     pub fn connected(&self, agent: Agent, key: &str) {
         let mut state = self.0.lock();
@@ -297,6 +445,27 @@ impl Agents {
         state.record.agents.insert(agent, connection);
         state.save();
         info!(agent = agent.name(), "AI agent connected");
+    }
+
+    /// Gives connected agents this program's new place, if it was moved.
+    pub fn mend(&self, folders: &connect::Folders, program: &std::path::Path) {
+        let (agents, place) = {
+            let state = self.0.lock();
+            (state.record.agents.clone(), state.place.clone())
+        };
+        for (agent, connection) in agents {
+            connect::mend(agent, folders, (program, &place), |key| connection.has(key));
+        }
+    }
+
+    /// Connected agents that have lost what this app wrote into their
+    /// settings. Somebody took it out, or the agent began anew.
+    pub fn gone(&self, folders: &connect::Folders) -> Vec<Agent> {
+        let agents = self.0.lock().record.agents.clone().into_iter();
+        let gone = agents.filter(|(agent, connection)| {
+            connect::is_gone(*agent, folders, |key| connection.has(key))
+        });
+        gone.map(|(agent, _)| agent).collect()
     }
 
     pub fn disconnected(&self, agent: Agent) {
@@ -332,14 +501,9 @@ impl Agents {
         request: &channel::Request,
     ) -> Result<Option<oneshot::Receiver<Answer>>, String> {
         let mut state = self.0.lock();
-        let given = fingerprint(&request.key);
-        let known =
-            |connection: &Connection| bool::from(connection.key.as_bytes().ct_eq(given.as_bytes()));
-        let agent = state
-            .record
-            .agents
-            .iter()
-            .find_map(|(agent, connection)| known(connection).then_some(*agent));
+        let mut agents = state.record.agents.iter();
+        let agent = agents.find(|(_, connection)| connection.has(&request.key));
+        let agent = agent.map(|(agent, _)| *agent);
         let Some(agent) = agent.filter(|_| state.record.on) else {
             return Err("This agent isn't connected to EternalMonitor any more. The person can connect it again in EternalMonitor: Settings, Use with your AI agent.".into());
         };
@@ -360,7 +524,7 @@ impl Agents {
             return Ok(None);
         };
         let ask = tools::parse(tool, &request.arguments)?;
-        if ask.changes() && !may_change {
+        if ask.changes().0 > 0 && !may_change {
             return Err("This agent may only look, not change anything. The person can allow it in EternalMonitor: Settings, Use with your AI agent.".into());
         }
         if state.wake.is_none() {
@@ -372,17 +536,10 @@ impl Agents {
                 "EternalMonitor is still busy with earlier requests. Try again in a moment.".into(),
             );
         }
-        let changes = match &ask {
-            Ask::Change(wishes) => wishes.len(),
-            Ask::Undo => 1,
-            Ask::Status | Ask::Health => 0,
-        };
-        if let Err(wait) = state.recent.add(changes, Instant::now()) {
-            info!(agent = agent.name(), "An AI agent changes too much at once");
-            return Err(format!(
-                "Please wait {} seconds: a change can make the person's screens go dark for a moment, so only {AT_MOST} settings can be changed in a minute. Nothing was changed.",
-                wait.as_secs() + 1
-            ));
+        let asked = Instant::now();
+        // What an Undo takes back is known once it is its turn.
+        if ask != Ask::Undo {
+            state.count(agent, ask.changes(), asked)?;
         }
         info!(
             agent = agent.name(),
@@ -393,7 +550,7 @@ impl Agents {
         state.calls.push_back(Call {
             agent,
             ask,
-            asked: Instant::now(),
+            asked,
             reply,
         });
         state.wake();
@@ -405,13 +562,31 @@ impl Agents {
         std::mem::take(&mut self.0.lock().calls)
     }
 
+    /// `agent` is about to undo so many buttons or settings now, or has to
+    /// wait. The error is for the agent.
+    pub(crate) fn count(
+        &self,
+        agent: Agent,
+        changes: (usize, bool),
+        now: Instant,
+    ) -> Result<(), String> {
+        self.0.lock().count(agent, changes, now)
+    }
+
+    /// Only `done` of what `agent` asked for at `asked` have changed something.
+    pub(crate) fn came(&self, agent: Agent, asked: Instant, done: usize) {
+        let mut state = self.0.lock();
+        state.recent.came(agent, asked, done);
+        state.recent_buttons.came(agent, asked, done);
+    }
+
     /// The changes, the newest first.
     pub fn changes(&self) -> Vec<Made> {
         self.0.lock().record.changes.iter().rev().cloned().collect()
     }
 
     /// Notes a change, and gives its number.
-    pub(crate) fn note(&self, agent: Agent, device: u64, kind: u8, before: u8, after: u8) -> u64 {
+    pub(crate) fn note(&self, agent: Agent, what: What) -> u64 {
         let mut state = self.0.lock();
         let changes = &mut state.record.changes;
         let id = changes.last().map_or(1, |last| last.id + 1);
@@ -423,10 +598,7 @@ impl Agents {
             id,
             at: at.map_or(0, |at| at.as_secs()),
             agent,
-            device,
-            kind,
-            before,
-            after,
+            what,
             undone: false,
             overruled: false,
         });
@@ -441,65 +613,144 @@ impl Agents {
         state.save();
     }
 
-    /// What the changes that stand have set on `device`: the newest of each
-    /// kind.
-    pub(crate) fn standing(&self, device: u64) -> BTreeMap<u8, u8> {
+    /// The newest of the changes that stand of each setting: what they have set
+    /// is how it should be. For the buttons see [`Self::settle_buttons`].
+    pub(crate) fn standing(&self) -> Vec<Made> {
         let state = self.0.lock();
-        let changes = state.record.changes.iter();
-        changes
-            .filter(|made| made.device == device && made.stands())
-            .map(|made| (made.kind, made.after))
-            .collect()
+        let changes = &state.record.changes;
+        let newest = |(at, made): &(usize, &Made)| {
+            let mut later = changes[at + 1..].iter().filter(|later| later.stands());
+            made.stands()
+                && !matches!(made.what, What::Buttons(_))
+                && !later.any(|later| later.what.meets(&made.what))
+        };
+        let changes = changes.iter().enumerate().filter(newest);
+        changes.map(|(_, made)| made.clone()).collect()
     }
 
-    /// The changes [`Self::standing`] speaks of, by their numbers.
-    pub(crate) fn standing_ids(&self) -> Vec<u64> {
-        let state = self.0.lock();
-        let changes = state.record.changes.iter();
-        let newest: BTreeMap<_, _> = changes
-            .filter(|made| made.stands())
-            .map(|made| ((made.device, made.kind), made.id))
-            .collect();
-        newest.into_values().collect()
-    }
-
-    /// Something else was chosen than the changes of `kind` on `device` have
-    /// set, so none of them is there to be undone.
-    pub(crate) fn overrule(&self, device: u64, kind: u8) {
+    /// Something else was chosen than the changes that are about the same as
+    /// `what` have set, so none of them is there to be undone.
+    pub(crate) fn overrule(&self, what: &What) {
         let mut state = self.0.lock();
         for made in &mut state.record.changes {
-            if (made.device, made.kind) == (device, kind) && made.stands() {
+            if made.stands() && made.what.meets(what) {
                 made.overruled = true;
             }
         }
         state.save();
     }
 
-    pub(crate) fn undone(&self, id: u64) {
+    /// Finds the buttons someone else has changed since: those in `touched`,
+    /// and those that aren't as the newest change about them left them. Older
+    /// changes say nothing about now, but can't be undone then either.
+    pub(crate) fn settle_buttons(&self, touched: &[u32], as_left: impl Fn(&Changed) -> bool) {
         let mut state = self.0.lock();
-        if let Some(made) = state.record.changes.iter_mut().find(|made| made.id == id) {
-            made.undone = true;
+        let mut news = false;
+        let mut someone_elses = HashMap::new();
+        for made in state.record.changes.iter_mut().rev() {
+            let standing = made.stands();
+            let What::Buttons(what) = &mut made.what else {
+                continue;
+            };
+            if !standing {
+                continue;
+            }
+            for changed in what.buttons.iter_mut().filter(|changed| !changed.settled) {
+                let button = changed.button;
+                let theirs = someone_elses.entry(button);
+                if *theirs.or_insert_with(|| touched.contains(&button) || !as_left(changed)) {
+                    changed.settled = true;
+                    news = true;
+                }
+            }
+            if what.buttons.iter().all(|changed| changed.settled) {
+                made.overruled = true;
+                news = true;
+            }
+        }
+        if news {
             state.save();
         }
     }
+
+    /// What the change `id` has set turned out to be `what`.
+    pub(crate) fn correct(&self, id: u64, what: What) {
+        let mut state = self.0.lock();
+        if let Some(made) = state.record.changes.iter_mut().find(|made| made.id == id) {
+            made.what = what;
+            state.save();
+        }
+    }
+
+    pub(crate) fn undone(&self, id: u64) {
+        self.undone_buttons(id, &[]);
+    }
+
+    /// As [`Self::undone`]. Buttons that are there again have a new number,
+    /// also for the changes before.
+    pub(crate) fn undone_buttons(&self, id: u64, numbers: &[(u32, u32)]) {
+        let mut state = self.0.lock();
+        for made in &mut state.record.changes {
+            if made.id == id {
+                made.undone = true;
+                continue;
+            }
+            let standing = made.stands();
+            let What::Buttons(what) = &mut made.what else {
+                continue;
+            };
+            for changed in what.buttons.iter_mut().filter(|_| standing) {
+                let new = numbers.iter().find(|(old, _)| *old == changed.button);
+                let Some((_, new)) = new else { continue };
+                changed.button = *new;
+                for placed in changed.before.iter_mut().chain(&mut changed.after) {
+                    placed.button.id = *new;
+                }
+            }
+        }
+        state.save();
+    }
 }
 
-/// Whether the change `id` can be taken back: only the last one of its kind
-/// that still stands, so that undoing goes backwards.
-pub fn can_undo(changes: &[Made], id: u64) -> bool {
-    let Some(made) = changes.iter().find(|made| made.id == id) else {
-        return false;
-    };
-    made.stands()
-        && tools::can_be_set(made.kind, made.before)
-        && !changes.iter().any(|other| {
-            other.id > id
-                && other.stands()
-                && (other.device, other.kind) == (made.device, made.kind)
-        })
+/// The change that has to be undone before `made`, if there is one: undoing
+/// goes backwards.
+pub(crate) fn later<'a>(changes: &'a [Made], made: &Made) -> Option<&'a Made> {
+    let mut later = changes.iter().filter(|other| other.id > made.id);
+    later.find(|other| other.stands() && other.what.meets(&made.what))
+}
+
+/// Whether how it was before is known, so `made` can be taken back.
+pub(crate) fn is_known(made: &Made) -> bool {
+    match made.what {
+        What::Screen { kind, before, .. } => tools::can_be_set(kind, before),
+        _ => true,
+    }
 }
 
 impl State {
+    /// Counts so many settings, or buttons if it says so. The error is for the
+    /// agent.
+    fn count(
+        &mut self,
+        agent: Agent,
+        (count, buttons): (usize, bool),
+        now: Instant,
+    ) -> Result<(), String> {
+        let (recent, at_most) = match buttons {
+            true => (&mut self.recent_buttons, BUTTONS_AT_MOST),
+            false => (&mut self.recent, AT_MOST),
+        };
+        recent.add(agent, count, at_most, now).map_err(|wait| {
+            info!(agent = agent.name(), "An AI agent changes too much at once");
+            let wait = wait.as_secs() + 1;
+            if buttons {
+                format!("Please wait {wait} seconds: only {at_most} buttons can be changed in a minute. Nothing was changed.")
+            } else {
+                format!("Please wait {wait} seconds: a change can make the person's screens go dark for a moment, so only {at_most} settings can be changed in a minute. Nothing was changed.")
+            }
+        })
+    }
+
     fn wake(&self) {
         if let Some(wake) = &self.wake {
             wake();
@@ -514,112 +765,10 @@ impl State {
         let Some(path) = &self.path else { return };
         let saved = serde_json::to_string_pretty(&self.record)
             .map_err(std::io::Error::other)
-            .and_then(|text| replace_file(path, text.as_bytes()));
+            .and_then(|text| file::replace(path, text.as_bytes()));
         self.unsaved = saved.is_err();
         if let Err(error) = saved {
             warn!(%error, "Could not save the record of AI agents");
-        }
-    }
-}
-
-/// Never leaves half a file, nor a second one. Who may read and write `path`
-/// stays as it is; a new file is only this user's.
-fn replace_file(path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let started = Instant::now();
-    loop {
-        match replace_once(path, text) {
-            Err(_) if cfg!(windows) && started.elapsed() < HELD_FOR => {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            result => return result,
-        }
-    }
-}
-
-fn replace_once(path: &std::path::Path, text: &[u8]) -> std::io::Result<()> {
-    let mut new = path.as_os_str().to_owned();
-    new.push(".new");
-    let new = PathBuf::from(new);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    #[cfg(windows)]
-    std::os::windows::fs::OpenOptionsExt::access_mode(&mut options, rights::NEEDED);
-    let mut file = options.open(&new)?;
-    let was_there = path.exists();
-    let mut replace = || {
-        if was_there {
-            #[cfg(unix)]
-            file.set_permissions(std::fs::metadata(path)?.permissions())?;
-            #[cfg(windows)]
-            rights::copy(path, &file)?;
-        }
-        std::io::Write::write_all(&mut file, text)?;
-        std::fs::rename(&new, path)
-    };
-    let replaced = replace();
-    // The other copy is the only one left if a file system lost the old one.
-    if replaced.is_err() && (!was_there || path.exists()) {
-        let _ = std::fs::remove_file(&new);
-    }
-    replaced
-}
-
-#[cfg(windows)]
-mod rights {
-    use std::os::windows::io::AsRawHandle;
-
-    use windows::core::HSTRING;
-    use windows::Win32::Foundation::{LocalFree, GENERIC_WRITE, HANDLE, HLOCAL};
-    use windows::Win32::Security::Authorization::{
-        GetNamedSecurityInfoW, SetSecurityInfo, SE_FILE_OBJECT,
-    };
-    use windows::Win32::Security::{
-        GetSecurityDescriptorControl, DACL_SECURITY_INFORMATION,
-        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED,
-        UNPROTECTED_DACL_SECURITY_INFORMATION,
-    };
-    use windows::Win32::Storage::FileSystem::{DELETE, READ_CONTROL, WRITE_DAC};
-
-    /// While a file is open for deleting, no other program can open it in a
-    /// way that keeps it from being moved or removed.
-    pub const NEEDED: u32 = GENERIC_WRITE.0 | DELETE.0 | READ_CONTROL.0 | WRITE_DAC.0;
-
-    /// Whoever may read and write `from` may do the same with `to`.
-    pub fn copy(from: &std::path::Path, to: &std::fs::File) -> std::io::Result<()> {
-        unsafe {
-            let mut list = std::ptr::null_mut();
-            let mut all = PSECURITY_DESCRIPTOR::default();
-            GetNamedSecurityInfoW(
-                &HSTRING::from(from),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                None,
-                None,
-                Some(&mut list),
-                None,
-                &mut all,
-            )
-            .ok()?;
-            let (mut control, mut revision) = (0, 0);
-            let copied =
-                GetSecurityDescriptorControl(all, &mut control, &mut revision).and_then(|()| {
-                    // Whether it also takes the folder's.
-                    let folder = match control & SE_DACL_PROTECTED.0 {
-                        0 => UNPROTECTED_DACL_SECURITY_INFORMATION,
-                        _ => PROTECTED_DACL_SECURITY_INFORMATION,
-                    };
-                    let what = DACL_SECURITY_INFORMATION | folder;
-                    let to = HANDLE(to.as_raw_handle());
-                    let nobody = PSID::default();
-                    SetSecurityInfo(to, SE_FILE_OBJECT, what, nobody, nobody, Some(list), None).ok()
-                });
-            let _ = LocalFree(HLOCAL(all.0));
-            Ok(copied?)
         }
     }
 }

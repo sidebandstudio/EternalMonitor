@@ -26,12 +26,14 @@ use eternal_credstore::keyring::MemKeyring;
 use eternal_credstore::{CredentialStore, NewRecord, StdDisk};
 use eternal_host::control::SharedControl;
 use eternal_host::encoder::NALUnit;
-use eternal_host::input::{recorder, CaptureGeometry, Injection, KIND_KEY, PHASE_BEGAN};
+use eternal_host::input::{
+    recorder, CaptureGeometry, Injection, TouchPhase, KIND_KEY, PHASE_BEGAN,
+};
 use eternal_host::transport;
 use eternal_host::transport::probe;
 use eternal_wire::v2::control::{
-    encode_control, ControlMessage, InputEvent, Nack, ReceiverReport, CAP_DECODE_H264,
-    CONTROL_HEADER_SIZE, FEATURE_SUPPORTS_NACK, FEATURE_WANTS_INPUT,
+    encode_control, ControlMessage, Finger, FingerPhase, Fingers, InputEvent, Nack, ReceiverReport,
+    CAP_DECODE_H264, CONTROL_HEADER_SIZE, FEATURE_SUPPORTS_NACK, FEATURE_WANTS_INPUT,
 };
 use eternal_wire::v2::media::MediaHeader;
 use eternal_wire::v2::{classify, Classified, PacketType, MAX_DGRAM_SIZE};
@@ -636,6 +638,33 @@ fn a_v3_ipad_connects_streams_reconnects_roams_and_is_removed() {
             .filter(|i| matches!(i, Injection::KeyDown { .. }))
             .count();
         assert_eq!(downs, 1, "only the sealed key: {:?}", sim.injected);
+
+        // So do fingers, all of them in one message.
+        for (number, phase) in [(1, FingerPhase::Down), (2, FingerPhase::Lifted)] {
+            let fingers = ControlMessage::Fingers(Fingers {
+                number,
+                client_time_us: 0,
+                fingers: (0..10)
+                    .map(|contact| Finger {
+                        contact,
+                        phase,
+                        x_norm: 6_000 * u16::from(contact),
+                        y_norm: 30_000,
+                        radius: 300,
+                    })
+                    .collect(),
+            });
+            sim.ipad.seal_and_send(PacketType::Fingers, &fingers).await;
+            sim.run_for(Duration::from_millis(100)).await;
+        }
+        for phase in [TouchPhase::Down, TouchPhase::Up] {
+            let fingers = sim
+                .injected
+                .iter()
+                .filter(|i| matches!(i, Injection::Touch(touch) if touch.phase == phase))
+                .count();
+            assert_eq!(fingers, 10, "{phase:?}: {:?}", sim.injected);
+        }
 
         // Idle: no input, only reports. The iPad's own 3 s liveness check
         // would end the session without the host's sealed heartbeat.

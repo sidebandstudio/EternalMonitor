@@ -41,12 +41,12 @@ use eternal_host::virtual_display::SecondScreenStatus;
 use eternal_wire::v2::control::{
     ControlMessage, DeviceSetting, DeviceState, Hello2, ReceiverReport, StreamConfig,
     COMMAND_CONTROL, DEVICE_ALLOWS, DEVICE_COMMAND_KEY, DEVICE_DRAWING_AREA, DEVICE_DRAWING_MODE,
-    DEVICE_DRAW_WITH, DEVICE_FRAME_RATE, DEVICE_LIVE_NUMBERS, DEVICE_OFF, DEVICE_ON,
-    DEVICE_SCREEN_ON, DEVICE_SETTINGS_VERSION, DEVICE_TOUCH, DRAW_PENCIL, FEATURE_CHECKS_UPDATES,
-    FEATURE_DEVICE_SETTINGS, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE,
-    MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE,
-    SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_RIGHT, TEXT_BIGGER, TEXT_NORMAL,
-    TOUR_DONE, TOUR_ON, TURN_UPRIGHT,
+    DEVICE_DRAW_WITH, DEVICE_FINGERS, DEVICE_FRAME_RATE, DEVICE_LIVE_NUMBERS, DEVICE_OFF,
+    DEVICE_ON, DEVICE_SCREEN_ON, DEVICE_SETTINGS_VERSION, DEVICE_TOUCH, DRAW_PENCIL,
+    FEATURE_CHECKS_UPDATES, FEATURE_DEVICE_SETTINGS, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET,
+    FINGERS_TOUCHSCREEN, FIT_FILL, FIT_WHOLE_PICTURE, MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET,
+    SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE, SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE,
+    SIDE_RIGHT, TEXT_BIGGER, TEXT_NORMAL, TOUR_DONE, TOUR_ON, TURN_UPRIGHT,
 };
 use eternal_wire::v3::Zeroizing;
 
@@ -102,6 +102,10 @@ impl Mac {
         std::fs::create_dir_all(dir.join("EternalMonitor")).unwrap();
         // This test never touches the user's real settings.
         std::env::set_var("APPDATA", &dir);
+        std::env::set_var("HOME", &dir);
+        for moved in ["CODEX_HOME", "COPILOT_HOME", "GEMINI_CLI_HOME"] {
+            std::env::remove_var(moved);
+        }
         std::env::set_var("COMPUTERNAME", "Test Mac");
         // The same pictures whether or not this Mac reduces motion.
         std::env::set_var("ETERNAL_REDUCED_MOTION", "1");
@@ -1058,7 +1062,7 @@ fn the_other_pages_speak_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
     press(&mut window, "Back");
     press(&mut window, "Back");
     press(&mut window, "Help");
-    // They are about Windows Firewall, Apple Devices and the display driver.
+    // They are about Windows Firewall, the cable and the display driver.
     for windows_only in ["Check connection", "Fix a problem"] {
         assert!(!shows(&window, windows_only), "{windows_only}");
     }
@@ -1081,6 +1085,7 @@ fn says_its_settings(shared: &SharedControl, flags: u8) {
         (DEVICE_LIVE_NUMBERS, DEVICE_OFF),
         (DEVICE_COMMAND_KEY, COMMAND_CONTROL),
         (DEVICE_DRAWING_MODE, DEVICE_OFF),
+        (DEVICE_FINGERS, FINGERS_TOUCHSCREEN),
     ];
     let setting = |(kind, value)| DeviceSetting {
         kind,
@@ -1154,7 +1159,13 @@ fn the_devices_page_has_what_a_mac_has(mac: &Mac, results: &mut SnapshotResults)
     }
     page.get_by_role_and_label(Role::CheckBox, "Show live numbers");
     page.get_by_label("While you use this Mac.");
-    for windows_only in ["Drawing", "Drawing mode", "Draw with", "⌘ key acts as"] {
+    for windows_only in [
+        "Drawing",
+        "Drawing mode",
+        "Draw with",
+        "Fingers work as",
+        "⌘ key acts as",
+    ] {
         assert!(!shows(&page, windows_only), "{windows_only}");
     }
     snapshot(&mut page, "mac-device");

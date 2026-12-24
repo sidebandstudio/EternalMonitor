@@ -15,6 +15,7 @@ use crate::firewall_fix::{Outcome, Task};
 use crate::gpu_preference::Preference;
 use crate::stats::PIPELINE_STATS;
 use crate::supervisor::{StreamStatus, CURRENT_GENERATION};
+use crate::transport::cable::way::Order;
 use crate::transport::link::LinkId;
 use crate::vdd_device::DeviceState;
 use crate::vdd_settings::{Size, VddMode};
@@ -202,14 +203,9 @@ impl Pc for ThisPc {
             mismatch: crate::updates::recent_mismatch(),
             ipad,
             mode,
-            apple_service: stats.usb_service_reachable,
-            apple_devices: stats.apple_devices_installed,
             cabled: stats.usb_ipads,
-            reachable: if stats.usb_service_reachable {
-                stats.usb_ipads
-            } else {
-                0
-            },
+            reachable: stats.reached_ipads(),
+            cable: stats.cable.say,
             cable_looks: stats.usb_looks,
             second,
             block,
@@ -279,12 +275,7 @@ impl Pc for ThisPc {
             Act::StartSecondScreen => self
                 .control
                 .request_pipeline_start(SupervisorCommand::RestartIfOn),
-            Act::OpenStore => {
-                crate::gui::open_windows_page(crate::transport::apple_usb::APPLE_DEVICES_STORE_URL);
-            }
-            Act::OpenAppleDevices => {
-                crate::transport::apple_usb::open_apple_devices();
-            }
+            Act::TryCable => crate::transport::cable::order(Order::TryAgain),
         }
     }
 

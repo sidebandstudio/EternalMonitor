@@ -45,9 +45,7 @@ on the iPad, and every tap, keystroke and Pencil stroke goes back to the PC.
 2. **Install the iPad app.** On an iPad with iPadOS 17 or later, open
    [EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098) and tap **Get**.
 3. **Connect.** With both apps open on the same network, tap your PC on the iPad
-   or scan the QR code the PC shows. For USB, on Windows 10 22H2 or Windows 11,
-   plug in the cable and keep Apple's free
-   [Apple Devices](https://apps.microsoft.com/detail/9np83lwlpz9k) app open on the PC.
+   or scan the QR code the PC shows. Or plug in the cable. That's it.
 
 The [setup guide](SETUP.md) walks through every step with the exact button names.
 The [download page](https://eternalmonitor.dev/download.html) lists the Windows and
@@ -308,7 +306,7 @@ described in [SECURITY.md](SECURITY.md), not on Discord or in an issue.
 
 EternalMonitor is released under the [MIT License](LICENSE), © 2026 Sideband Studio.
 The Windows installer also ships third-party components under their own licenses,
-including the [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver)
-and FFmpeg.
+including the [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver),
+FFmpeg and a file of [winget](https://github.com/microsoft/winget-cli).
 
 Built by [Sideband Studio](https://sideband.studio).

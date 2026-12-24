@@ -94,6 +94,26 @@ final class PairingTests: XCTestCase {
         XCTAssertEqual(model.refusals, 1, "a PC that didn't answer didn't refuse the code")
     }
 
+    /// The screen says now that the code goes as it is. The one typed before
+    /// wasn't looked at, so it isn't called wrong, and it isn't sent.
+    @MainActor func testACodeIsTypedAgainOnceItsScreenSaysHowItGoes() async {
+        let model = PairingModel()
+        model.enter("123456")
+        XCTAssertEqual(model.submit(), 123456)
+        model.goes(open: true)
+        model.reject(.unauthorized)
+        XCTAssertTrue(model.isOpen)
+        XCTAssertNil(model.error)
+        XCTAssertEqual(model.refusals, 0)
+        XCTAssertEqual(model.code, "")
+        XCTAssertNil(model.submit())
+        model.enter("123456")
+        XCTAssertEqual(model.submit(), 123456)
+        model.goes(open: true)
+        model.reject(.unauthorized)
+        XCTAssertEqual(model.refusals, 1, "this one was")
+    }
+
     @MainActor func testOnlyDigitsCountAndAPastedCodeReplacesWhatWasThere() async {
         let model = PairingModel()
         model.enter("abc")

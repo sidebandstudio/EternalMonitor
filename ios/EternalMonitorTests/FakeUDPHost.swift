@@ -26,7 +26,8 @@ final class FakeUDPHost: @unchecked Sendable {
     private(set) var lastHelloArrival: Date?
     /// When the datagram read last arrived, by the kernel's receive time.
     private var arrival: Date?
-    /// A HELLO2 came before the identify request was answered.
+    /// A HELLO2 came before the identify request was answered. A late copy
+    /// of one already answered doesn't count.
     private(set) var helloBeforeIdentify = false
 
     /// The first network connection of a process can take over 6 s in an
@@ -181,7 +182,7 @@ final class FakeUDPHost: @unchecked Sendable {
         for _ in 0..<100 {
             guard let (data, from, length) = receive() else { continue }
             let message = Wire.parseControl(data)?.message
-            if case .hello2? = message { helloBeforeIdentify = true }
+            if case .hello2(let hello)? = message, !answered.contains(hello.clientNonce) { helloBeforeIdentify = true }
             guard case .identify(let request)? = message else { continue }
             send(Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .identity(WireIdentity(
                 nonce: request.nonce, port: port, addresses: addresses,
@@ -220,7 +221,7 @@ final class FakeUDPHost: @unchecked Sendable {
         for _ in 0..<100 {
             guard let (data, from, length) = receive() else { continue }
             let message = Wire.parseControl(data)?.message
-            if case .hello2? = message { helloBeforeIdentify = true }
+            if case .hello2(let hello)? = message, !answered.contains(hello.clientNonce) { helloBeforeIdentify = true }
             if case .identity? = message, client != nil {
                 send(data)
                 return true
@@ -260,10 +261,10 @@ final class FakeUDPHost: @unchecked Sendable {
 
     /// A session 41 heartbeat, as the PC sends one each second, counting
     /// `framesSent` video frames when it is given.
-    func sendHeartbeat(notice: UInt8 = Heartbeat.noticeNone, framesSent: UInt32? = nil, hostCaps: UInt16? = nil,
+    func sendHeartbeat(notice: UInt8 = Heartbeat.noticeNone, framesSent: UInt32? = nil, hostCaps: UInt16? = nil, more: UInt32 = 0,
                        config: StreamConfig = .init()) {
         send(Wire.encodeControl(sessionId: 41, msgSeq: 3, message: .heartbeat(
-            Heartbeat(hostTimeUs: 0, streamConfig: config, notice: notice, framesSent: framesSent, hostCaps: hostCaps))))
+            Heartbeat(hostTimeUs: 0, streamConfig: config, notice: notice, framesSent: framesSent, hostCaps: hostCaps, more: more))))
     }
 
     /// How this PC says its screen is, as message `seq` of the session.

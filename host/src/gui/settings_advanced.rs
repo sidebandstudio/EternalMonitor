@@ -8,7 +8,6 @@ use eframe::egui::{self, vec2, Sense, Ui};
 
 use super::home::{code_pairing_paused_text, older_paused_text};
 use super::icons::Icon;
-use super::notices::apple_devices_action;
 use super::renderer;
 use super::streaming::header_button;
 use super::theme::*;
@@ -18,10 +17,12 @@ use super::{
     StreamState, CAPTURE_VIRTUAL_SENTINEL, ENCODER_CHOICES,
 };
 use crate::encoder::input::EncoderInput;
+use crate::fix::Problem;
 use crate::gpu_preference::{Change, GpuFacts, Preference};
 use crate::i18n::{join, tr, trf};
 use crate::network::ListenOn;
 use crate::picture::Picture;
+use crate::transport::cable::{self, way::Say};
 use crate::transport::usb::{LINK_QUIET, LINK_USED, LINK_WAITS};
 use crate::troubleshooting::{WindowDrawing, FULL_PACKET, SMALL_PACKET};
 use crate::vdd_settings::Orientation;
@@ -643,16 +644,17 @@ impl AnalyzerApp {
         }
         widgets::rule(ui);
 
-        let (code, required, paused, older) = {
+        let (code, needed, paused, older) = {
             let pairing = self.control.shared.pairing.lock();
             (
                 format!("{:06}", pairing.code()),
-                pairing.required,
+                // A private connection starts with it, whatever that switch says.
+                pairing.required || pairing.is_private(),
                 pairing.code_pairing_paused(Instant::now()),
                 pairing.older_paused(Instant::now()),
             )
         };
-        let text = match (required, paused) {
+        let text = match (needed, paused) {
             (false, _) => platform
                 .says(
                     tr("Not needed. Ask new iPads for a code is off."),
@@ -672,18 +674,18 @@ impl AnalyzerApp {
         let open = {
             let now = Instant::now();
             let mut pairing = self.control.shared.pairing.lock();
-            if required && paused.is_none() && widgets::in_front(ui) {
+            if needed && paused.is_none() && widgets::in_front(ui) {
                 pairing.code_is_shown(now);
             }
             pairing.code_counts(now)
         };
         widgets::setting_row(ui, tr("Pairing code"), &text, 180.0, |ui| {
-            if required && paused.is_some() {
+            if needed && paused.is_some() {
                 resume =
                     widgets::button(ui, Tone::Secondary, None, tr("Show a new code")).clicked();
-            } else if required && !open {
+            } else if needed && !open {
                 show = widgets::button(ui, Tone::Secondary, None, tr("Show the code")).clicked();
-            } else if required {
+            } else if needed {
                 rotate = widgets::icon_button(ui, Icon::Refresh, tr("New code")).clicked();
                 ui.label(mono(format!("{} {}", &code[..3], &code[3..]), 16.0));
             }
@@ -704,18 +706,21 @@ impl AnalyzerApp {
             snap.usb_service_reachable,
             snap.usb_devices,
             &snap.usb_link_state,
-            snap.usb_cabled_devices,
-            snap.apple_devices_installed,
+            snap.usb_cabled_devices > 0,
+            &snap.cable,
         );
         let color = if usb.available { ACCENT } else { TEXT_MUTED };
+        let mut fix = false;
         widgets::setting_row(ui, tr("USB connection"), &usb.text, 170.0, |ui| {
-            // Apple Devices is a Windows app; a Mac shows only the badge.
-            if usb.available || platform == Platform::Mac {
+            if snap.cable.say != Say::Failed {
                 widgets::badge(ui, tr(usb.badge), color);
-            } else {
-                apple_devices_action(ui, snap.apple_devices_installed);
+            } else if widgets::button(ui, Tone::Secondary, None, tr("Fix it")).clicked() {
+                fix = true;
             }
         });
+        if fix {
+            self.fix_a_problem(Some(Problem::Cable));
+        }
     }
 
     // ── Stream ──────────────────────────────────────────────────────────────
@@ -1130,15 +1135,16 @@ pub(super) struct UsbSummary {
     pub available: bool,
 }
 
-/// What the USB row says. The Apple Devices hint appears only when Apple's
-/// device service cannot be reached.
+/// What the USB row says. Something is `cabled`: plugged in, and not reached.
+/// That may be an iPad that connects, or that `failed` to, but also one
+/// nobody takes, or an iPhone that charges.
 pub(super) fn usb_summary(
     platform: Platform,
     reachable: bool,
     devices: usize,
     link_state: &str,
-    cabled: usize,
-    installed: bool,
+    cabled: bool,
+    cable: &cable::View,
 ) -> UsbSummary {
     if !reachable && platform == Platform::Mac {
         return UsbSummary {
@@ -1147,19 +1153,31 @@ pub(super) fn usb_summary(
             available: false,
         };
     }
-    if !reachable {
-        let text = match (cabled > 0, installed) {
-            (true, true) => tr("Your iPad is plugged in. Open Apple Devices and leave it open to use the cable."),
-            (true, false) => tr("Your iPad is plugged in. Get Apple Devices from the Microsoft Store to use the cable."),
-            (false, true) => tr("Open Apple Devices and leave it open to use a cable."),
-            (false, false) => tr("Get Apple Devices from the Microsoft Store to use a cable."),
+    let failed = cable.say.failed();
+    if failed || devices == 0 && cabled && cable.trying {
+        let (text, badge) = if failed {
+            (
+                tr("Your iPad is plugged in, but the cable didn't connect."),
+                "Unavailable",
+            )
+        } else {
+            (
+                tr("Your iPad is plugged in. The cable is connecting."),
+                "Checking",
+            )
         };
         return UsbSummary {
             text: text.into(),
-            badge: "Unavailable",
+            badge,
             available: false,
         };
     }
+    // Nothing has to run for an iPad that isn't here.
+    let link_state = if reachable {
+        link_state
+    } else {
+        "Waiting for an iPad"
+    };
     let (text, badge) = match link_state {
         LINK_QUIET => (
             platform.says(
@@ -1189,10 +1207,7 @@ pub(super) fn usb_summary(
             ),
             "Ready",
         ),
-        "Checking Apple device service" => (
-            platform.says(tr("Looking for Apple Devices."), tr("Looking for a cable.")),
-            "Checking",
-        ),
+        "Checking Apple device service" => (tr("Looking for a cable."), "Checking"),
         other => {
             let plugged = match devices {
                 0 => platform

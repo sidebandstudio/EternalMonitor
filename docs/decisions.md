@@ -97,6 +97,25 @@ The host owns the ladder because it owns the encoder; the client just
 reports what it sees. Loss or keyframe-request pressure steps down,
 sustained clean reports step up, and the GUI slider caps the ladder.
 
+A slow Wi-Fi loses little at first: it queues. The reports name the newest
+picture that has begun to arrive, so the host knows from its own clock how
+long pictures wait, with any client. The client sends them on a beat, so the
+host also knows when a report itself was held up. When the wait grows, the
+bitrate goes straight to what arrives, and only keyframes are repaired
+meanwhile, because everything sent again waits in the same queue. A queue
+that stays for three seconds costs one step, and no second one before the
+bitrate has gone up again. If pictures wait as long after the step, it is not
+the host's queue: a longer way, a VPN, or other devices that fill the access
+point. Then the host gives the step back and counts that wait as normal, until
+there was none for 30 seconds. A step up that ends in such a queue is tried
+again after 30 seconds, then 60, then 120.
+
+While Wi-Fi rests for a moment, what arrives says nothing about what it
+carries. So after a hiccup of up to three seconds, once pictures are in time
+for as long as they were late, the bitrate goes back to one step below what
+it was, in one go. After another one within 30 seconds, and after a longer
+wait, it climbs a step at a time, as after any loss.
+
 ## Discovery
 
 ### mDNS/DNS-SD, best effort, manual IP as the guaranteed path
@@ -185,6 +204,28 @@ wait out a disambiguation window. Edges are sent twice with one event id and
 deduped host-side, which buys loss tolerance without retransmit machinery.
 Injection maps through the captured output's desktop rectangle, so
 multi-monitor and virtual-display layouts land clicks on the right screen.
+
+### Fingers as a touchscreen say how they are, not what changed
+
+With **Fingers work as** on Touchscreen, the iPad doesn't interpret anything.
+Each `FINGERS` message names every finger that is down and those that lifted
+in the last 300 ms, and it is repeated ten times a second while a finger
+rests. The newest message counts, so a lost one needs no answer, and a finger
+that is no longer named ends without a tap. The host gives Windows all fingers
+in one synthetic touch frame, moves first, then lifts, then new ones, and
+names resting fingers again itself, because Windows drops a contact it hears
+nothing of.
+
+Windows takes every end of a finger that comes in a frame for a lift, and so
+for a tap: one marked as cancelled, and one it dropped, too. Only when the
+synthetic device goes away do its fingers end without one. So after half a
+second of silence, at the end of a session, when the picture changes its size
+and when the iPad cancels a finger, the host gives the device back, which ends
+every finger, and makes a new one for the next touch (2 to 3 ms).
+
+The host tells the iPad in `more`, a second set of capability bits at the end
+of HELLO_ACK, HEARTBEAT and the v3 accept, that it takes fingers. Older apps
+skip bytes they don't know. Without the bit, the iPad stays with the mouse.
 
 ## Versioning & release
 
@@ -672,7 +713,7 @@ is so (`SCREEN_ASK`, `SCREEN_STATE`). A Mac takes part with what it can do:
 
 ### No "Fix it" on a Mac
 
-Its repairs are for Windows: the firewall, Apple Devices, the display driver, the
+Its repairs are for Windows: the firewall, the cable, the display driver, the
 graphics card, and settings of the encoders there. A Mac's window therefore shows
 none of its buttons. What a Mac needs has a notice with its own button: a permission,
 "Try again" for the second screen, or "Reopen EternalMonitor".
@@ -688,11 +729,11 @@ or 200 %, as on any monitor. The Duo's outer screen has 100, 125 and 150 %.
 
 - Windows' settings page sets the scale of one display with two calls Microsoft
   doesn't document. `display_scale` uses the same two. No answer for half a second, or a
-  scale that isn't there half a second later, gives the smaller sizes back for that iPad
-  until its next connection, or until someone picks a text size. On a locked PC Windows
-  can refuse anything, so there it is tried again once the PC is unlocked. Where Windows
-  answers and has fewer than three scales, the smaller sizes stay until the app starts
-  anew.
+  scale that isn't there half a second later, gives the smaller sizes back for that iPad.
+  The next connection tries once more, then only picking a text size does, until the app
+  starts anew. On a locked PC Windows can refuse anything, so there it is tried again
+  once the PC is unlocked, up to three times. Where Windows answers and has fewer than
+  three scales, the smaller sizes stay until the app starts anew.
 - Windows keeps the scale for the display, not for the iPad: every iPad looks like the
   same monitor to it. So the app sets it each time it sets the mode, and puts back
   what it found before it turns the display off, for an iPad that needs no scale, and
@@ -702,7 +743,8 @@ or 200 %, as on any monitor. The Duo's outer screen has 100, 125 and 150 %.
   displays"), which would get the scale too.
 - What someone sets in Windows' display settings stays. The app sees it within two
   seconds, keeps it for that iPad, and highlights the text size it is nearest to, More
-  room for anything below Normal. A click on that one sets exactly it. A size picked under Advanced or tried by "Fix it" means those pixels, and
+  room for anything below Normal. A click on that one sets exactly it, in the window and
+  on the iPad. A size picked under Advanced or tried by "Fix it" means those pixels, and
   Windows' scale is left alone.
 - After an update an iPad keeps what was chosen: Normal and Bigger get sharp, and one
   at its own size keeps its size and its scale. `vdd-resolutions.json` still holds the
@@ -713,17 +755,89 @@ or 200 %, as on any monitor. The Duo's outer screen has 100, 125 and 150 %.
   movement, three times within ten minutes and at least a minute apart, gets them back
   too: a game, a battery or a PC that just woke up holds a fast one back for a while. The
   first five seconds after a change of the resolution, the encoder or the capture don't
-  count, nor does a time when the encoder waits for the connection. The iPad's own pixels
-  are tried again at the next connection, where one slow stretch is enough, or when
-  someone picks a text size.
+  count, nor does a time when the encoder waits for the connection.
+- The smaller size stays for ten minutes, twice as long each further time. Then the
+  iPad's own pixels are tried again, but only while nothing on the screen has changed
+  and nobody has touched the iPad for three seconds, so nobody sees the change. The next
+  connection tries them at once, as does someone who picks a text size. After a time as
+  too slow, one slow stretch is enough, until the PC has kept up with three minutes of
+  movement.
 - Someone who chose Smoother wants it smooth. Encoders that open again for another frame
   rate (AMD, Intel, libx265) rest at Automatic's when fewer than three quarters of the
-  pictures come. At the iPad's own pixels the PC can be the reason: if the screen showed
-  more than were encoded, it gets the smaller size first, at once. A film changes nothing.
+  pictures come. At the iPad's own pixels the PC can be the reason, if the screen showed
+  enough and fewer were encoded. The first time Smoother rests all the same, as one bad
+  moment says little. Again within five minutes of that rest, the PC gets the smaller
+  size instead. If Smoother has to rest there about as soon, it has the iPad's own pixels
+  back and rests: less work didn't help. A film, and one with a resolution of its own, only makes
+  it rest.
+- A rest of Smoother lasts a minute, and twice as long each further time, up to ten
+  minutes. After two minutes of movement at its frame rate the next rest is a short one
+  again: a moment now and then is no PC that is too slow. A rest for a slow connection
+  needs three such minutes. It ends only once the bitrate is back, so after two the
+  picture would change up to thirty times an hour on a connection that falls every four
+  minutes.
 - Windows doesn't say who set a scale. The app notes the one it had and its own in
   `vdd-scale.json` before it sets it, and puts the first back only while the display
-  still has exactly its own. After an app that was ended by force, the next run does that
+  still has exactly its own. The note stays until the display is seen with the first
+  again. After an app that was ended by force, the next run does that
   once it has the display on. A scale someone sets while the app doesn't run stays.
+
+### The cable without Apple Devices
+
+Before 0.4 Windows reached an iPad only while Apple's app Apple Devices was open,
+which few people knew. Now the PC reaches the iPad by itself
+(`host/src/transport/cable/`):
+
+- **The order.** Apple's service answers and lists the iPad: it is used, as before.
+  Otherwise our own way. An iPad has 15 seconds from the moment Windows has it
+  ready; the clock stands still while Windows sets it up and while the iPad is
+  locked or waits for Trust. After that one window offers Apple Devices.
+- **Which iPads.** One that has used our app over a cable on this PC, or any while
+  someone has our window open, on whatever page, and no iPad is connected. A device
+  that only shows the buttons doesn't count as one. When an iPad is connected over
+  Wi-Fi and only one is on a cable, that one is tried too, and let go without a word
+  if our app doesn't answer within 15 seconds, or if nobody unlocks it and taps Trust
+  within a minute. Every other iPad stays as Windows has it. The known ones are kept
+  in `cable.json` beside the settings, not by their serial numbers but by what those
+  become with a secret of this PC. "Forget all iPads" deletes that file, and lasts
+  until an iPad connects over a cable the next time.
+- **What it changes for others.** Windows has one event for all Apple devices.
+  While we hold it, an iPhone or a second iPad that is plugged in shows its second
+  interface too, and its photos are gone from Windows for 5 to 15 seconds. Letting
+  go once our iPad is open doesn't help: its interface goes away within two seconds.
+- **Only one side at a time.** Apple's service can't see an iPad we hold, and we
+  can't reach one it holds. Someone who opens Apple Devices gets a line with a
+  button that hands the iPad over. We never end another program. After the sign-in
+  Apple's service gets up to 30 seconds if Windows starts it by itself, and one
+  answer that fails is no reason to take an iPad from it.
+- **No driver of our own.** Everything goes through what Windows brings for an iPad
+  by itself. What isn't documented is in `undocumented.rs`, one sentence each, and
+  when one of them fails, the window comes up. Nothing waits for a driver that
+  doesn't answer: opening, closing, reading and writing have threads of their own.
+- **A way out of everything that stops.** An iPad that owes an answer for three
+  seconds gets one more call. The iPad answers it, not the app, so a quiet one is
+  left alone: no stream, the app in the background, a still picture. One that goes on
+  speaking for two seconds and answers nothing is awake and hears nothing any more:
+  its interface is opened again. One that says nothing at all may only be locked, so
+  its connection stays, the log says so, and our window says to unlock it. An iPad
+  that doesn't come back with its second interface is tried three times. When
+  Windows' driver itself hangs, the window says to unplug the cable, because Apple
+  Devices can't have the iPad then either. Unplugging the cable and plugging it in
+  again starts everything from the beginning. Only an iPad that is missing for a
+  moment after the PC slept, and is back in the same socket within ten seconds,
+  wasn't plugged in: one that somebody disconnected stays disconnected.
+- **One write at a time.** The driver takes several at once, but then the iPad soon
+  hears nothing more until its interface is opened again. The empty write that ends
+  a full packet counts too. The stand-in in the tests refuses a second one.
+- **Apple Devices from the Microsoft Store** goes through the interface of winget,
+  after a click on Install beside the Store's terms. Windows reads the description
+  of that interface from `Microsoft.Management.Deployment.winmd` next to the app
+  (from microsoft/winget-cli, MIT; its license ships beside it).
+- **A switch for everybody**: `cable_uses_apple_devices` in `docs/remote-config.md`
+  turns our own way off without an update, also in an app that runs. Turning it back
+  on needs a restart of the app.
+- Older iPad apps say that Apple Devices is missing when a PC doesn't offer
+  `HOSTCAP_USB`. A PC with its own way always offers it.
 
 ## Deferred
 

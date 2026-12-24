@@ -4,9 +4,11 @@
 //! only the staging of the soft update prompt, a bounded attach wait,
 //! narrow hardware rules that start Second screen sessions in the mirror on
 //! PCs where the second screen is known not to start, which Try again always
-//! overrides, and rules that pick how the window draws on named graphics
+//! overrides, rules that pick how the window draws on named graphics
 //! drivers from the next launch, below the user's choice and the PC's own
-//! crash memory. There is no kill switch, minimum version or forced update.
+//! crash memory, and a switch that sends the cable through Apple Devices
+//! again, should our own way stop working. Nothing else is turned off for
+//! everyone, and there is no minimum version or forced update.
 //! Anything missing, unreadable, too old, from a newer schema or out of range
 //! means the built-in defaults, with one log line per app run.
 //!
@@ -192,6 +194,8 @@ pub struct Config {
     pub attach_timeout_s: Option<u64>,
     pub rules: Vec<Rule>,
     pub renderer_rules: Vec<RendererRule>,
+    /// An iPad on the cable is reached through Apple Devices only.
+    pub cable_uses_apple_devices: bool,
 }
 
 /// `Err(reason)` when the whole object is unusable; the reason is a log token.
@@ -226,6 +230,8 @@ pub fn parse_config(value: Option<&Value>) -> Result<Config, &'static str> {
         attach_timeout_s,
         rules,
         renderer_rules,
+        cable_uses_apple_devices: object.get("cable_uses_apple_devices")
+            == Some(&Value::Bool(true)),
     })
 }
 
@@ -536,6 +542,11 @@ impl Applied {
             .map_or(&[], |config| &config.renderer_rules)
     }
 
+    /// Whether an iPad on the cable may be reached without Apple Devices.
+    pub fn cable_without_apple_devices(&self) -> bool {
+        !(self.config.as_ref()).is_ok_and(|config| config.cable_uses_apple_devices)
+    }
+
     /// Whether a rule names this PC.
     pub fn second_screen_rule(
         &self,
@@ -557,7 +568,7 @@ impl Applied {
         match &self.config {
             Err(reason) => format!("remote_config=defaults reason={reason} rollout={rollout}"),
             Ok(config) => format!(
-                "remote_config=applied rollout={rollout} ss_rule={} attach_s={}",
+                "remote_config=applied rollout={rollout} ss_rule={} attach_s={}{}",
                 match ss_rule {
                     Some(true) => "match",
                     Some(false) => "none",
@@ -566,6 +577,11 @@ impl Applied {
                 config
                     .attach_timeout_s
                     .map_or_else(|| "default".to_string(), |s| s.to_string()),
+                if config.cable_uses_apple_devices {
+                    " cable=apple_devices"
+                } else {
+                    ""
+                },
             ),
         }
     }
@@ -599,23 +615,27 @@ pub fn read(path: &Path, now: u64) -> Applied {
 /// Saves what a fetched manifest says for the next app run. A manifest that
 /// isn't JSON, or has no Windows entry, saves nothing to apply: defaults.
 pub fn write(path: &Path, manifest: &[u8], now: u64) -> std::io::Result<()> {
-    let windows = serde_json::from_slice::<Value>(manifest)
-        .ok()
-        .filter(|manifest| manifest.get("schema").and_then(Value::as_u64) == Some(1))
-        .and_then(|mut manifest| manifest.get_mut("windows").map(Value::take))
-        .unwrap_or_default();
-    let saved = Saved {
-        format: FORMAT,
-        fetched_at: now,
-        rollout: windows.get("rollout").cloned().unwrap_or_default(),
-        config: windows.get("config").cloned().unwrap_or_default(),
-    };
+    let saved = saved(manifest, now);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let tmp = path.with_extension("json.tmp");
     std::fs::write(&tmp, serde_json::to_vec_pretty(&saved)?)?;
     std::fs::rename(tmp, path)
+}
+
+fn saved(manifest: &[u8], now: u64) -> Saved {
+    let windows = serde_json::from_slice::<Value>(manifest)
+        .ok()
+        .filter(|manifest| manifest.get("schema").and_then(Value::as_u64) == Some(1))
+        .and_then(|mut manifest| manifest.get_mut("windows").map(Value::take))
+        .unwrap_or_default();
+    Saved {
+        format: FORMAT,
+        fetched_at: now,
+        rollout: windows.get("rollout").cloned().unwrap_or_default(),
+        config: windows.get("config").cloned().unwrap_or_default(),
+    }
 }
 
 fn path() -> Option<PathBuf> {
@@ -658,10 +678,20 @@ pub fn log_launch() {
     tracing::info!("{}", current().summary(SS_RULE.get().copied()));
 }
 
-/// Called by the update worker with each manifest it fetched.
+/// Called by the update worker with each manifest it fetched. Everything in
+/// it is for the next app run but one: people leave the app open for weeks,
+/// and a cable that stopped working can't wait for that.
 pub fn save_fetched(manifest: &[u8]) {
-    if let Some(path) = path() {
-        if let Err(error) = write(&path, manifest, now_secs()) {
+    fetched(manifest, path().as_deref());
+}
+
+pub(crate) fn fetched(manifest: &[u8], path: Option<&Path>) {
+    let config = saved(manifest, now_secs()).config;
+    if parse_config(Some(&config)).is_ok_and(|config| config.cable_uses_apple_devices) {
+        crate::transport::cable::turn_off();
+    }
+    if let Some(path) = path {
+        if let Err(error) = write(path, manifest, now_secs()) {
             tracing::warn!(%error, "Could not save the update manifest's settings");
         }
     }

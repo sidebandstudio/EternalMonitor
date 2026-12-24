@@ -1013,12 +1013,6 @@ impl ResolutionMenu {
         crate::vdd_settings::text_sizes(&self.sizes[..offered])
     }
 
-    /// Whether a click on `text` changes something: not on the one it has and
-    /// that is saved. The nearest one is lit too, and can be picked.
-    pub fn can_pick(&self, text: TextSize) -> bool {
-        (self.text, self.saved_text) != (Some(text), Some(text))
-    }
-
     /// How much larger everything on it is than at the iPad's own pixels.
     pub fn zoom(&self) -> f32 {
         let own = self.sizes.first().map_or(1, |size| size.0);

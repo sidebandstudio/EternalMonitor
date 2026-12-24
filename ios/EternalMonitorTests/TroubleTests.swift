@@ -66,6 +66,13 @@ final class TroubleTests: XCTestCase {
         XCTAssertEqual(Trouble(.notPrivate("")).shownTitle, "Connect to this PC?")
     }
 
+    /// Try again could only answer the cable, which the person turned off.
+    func testACableThatIsTurnedOffIsTurnedOnAgainAndNotTriedAgain() {
+        XCTAssertEqual(Trouble(.lost(.usbTurnedOff)).action, .useCable)
+        XCTAssertFalse(Trouble(.lost(.usbTurnedOff)).offersCable, "once is enough")
+        XCTAssertEqual(Trouble(.lost(.cableUnplugged)).action, .retry, "this one is only out")
+    }
+
     /// Only an iPad that is still watching for the PC says it will connect
     /// by itself, and then nobody has to tap Try again.
     func testOnlyAWatchingIPadSaysItIsWaiting() {
@@ -113,8 +120,8 @@ final class TroubleTests: XCTestCase {
     func testGivingUpThePrivateConnectionIsNeverTheFirstButton() {
         let gives: [Trouble.Action] = [.forgetPC, .forgetAll]
         for problem in Self.problems {
-            for privacy in [KnownPCs.Privacy.none, .itself, .namesake] {
-                let trouble = Trouble(problem, privacy: privacy)
+            for isPrivate in [false, true] {
+                let trouble = Trouble(problem, isPrivate: isPrivate)
                 XCTAssertFalse(trouble.action.map(gives.contains) ?? false, "\(problem)")
                 if let otherwise = trouble.otherwise { XCTAssertEqual(trouble.action, .retry, "\(problem): \(otherwise)") }
             }
@@ -123,26 +130,25 @@ final class TroubleTests: XCTestCase {
         XCTAssertEqual(Trouble(.notPaired).action, .pairAgain)
     }
 
-    /// A private PC that was set up again, or has an older version now: this
-    /// screen alone says how to go on.
+    /// A private PC that was set up again, or has an older version now, or
+    /// another one of its name: this screen alone says how to go on.
     func testASilentPrivatePCLeavesAWayOn() throws {
         for problem in [ConnectionProblem.noReply(usb: false), .noReply(usb: true), .reconnectFailed] {
-            let itself = Trouble(problem, pc: Computer(name: "Studio"), privacy: .itself)
+            let itself = Trouble(problem, pc: Computer(name: "Studio"), isPrivate: true)
             XCTAssertEqual(itself.action, .retry)
             XCTAssertEqual(itself.otherwise, .forgetPC)
-            XCTAssertTrue(try XCTUnwrap(itself.hint).english.contains("older version"), "\(problem)")
-            let waiting = Trouble(problem, comesBack: true, privacy: .itself)
+            for way in ["older version", "forget this PC", "rename one of them"] {
+                XCTAssertTrue(try XCTUnwrap(itself.hint).english.contains(way), "\(problem)")
+            }
+            XCTAssertTrue(itself.shownTitle.contains("Studio"), "the one it forgets")
+            let waiting = Trouble(problem, comesBack: true, isPrivate: true)
             XCTAssertEqual(waiting.action, .retry, "also while this iPad asks the PC by itself")
-            XCTAssertEqual(itself.title, Trouble(problem, pc: Computer(name: "Studio")).title)
-            // Of two with one name it doesn't say which to forget.
-            let namesake = Trouble(problem, privacy: .namesake)
-            XCTAssertNil(namesake.otherwise)
-            XCTAssertTrue(try XCTUnwrap(namesake.hint).english.contains("another name"), "\(problem)")
+            XCTAssertEqual(itself.title, Trouble(.noReply(usb: false), pc: Computer(name: "Studio")).title)
             XCTAssertNil(Trouble(problem).hint)
             XCTAssertNil(Trouble(problem).otherwise)
         }
-        XCTAssertNil(Trouble(.reconnecting(attempt: 1, of: 6), privacy: .itself).otherwise, "it still tries")
-        XCTAssertNil(Trouble(.pcAsleep, privacy: .itself).otherwise, "that PC did answer")
+        XCTAssertNil(Trouble(.reconnecting(attempt: 1, of: 6), isPrivate: true).otherwise, "it still tries")
+        XCTAssertNil(Trouble(.pcAsleep, isPrivate: true).otherwise, "that PC did answer")
     }
 
     /// The one question about a PC that asks for no code.

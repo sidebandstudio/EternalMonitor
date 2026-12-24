@@ -37,6 +37,7 @@
 //! only says which side is older.
 
 mod agent_asks;
+mod cable_window;
 mod camera_card;
 mod connection_check;
 mod desk;
@@ -68,6 +69,8 @@ mod theme;
 mod tour;
 #[cfg(any(windows, test))]
 mod tray;
+#[cfg(windows)]
+pub(crate) use tray::ClosingSign;
 mod update_banner;
 mod update_toast;
 mod widgets;
@@ -97,6 +100,7 @@ use crate::relaunch::Reason;
 use crate::settings::SettingsFile;
 use crate::stats::PIPELINE_STATS;
 use crate::supervisor::StreamStatus;
+use crate::transport::cable::{self, Wish};
 use crate::transport::link::{LinkId, PeerId};
 use crate::transport::session::ClientInfo;
 use crate::troubleshooting::{Overrides, WindowDrawing};
@@ -175,7 +179,7 @@ struct StatsSnapshot {
     usb_link_state: String,
     usb_cabled_devices: usize,
     usb_ipads: usize,
-    apple_devices_installed: bool,
+    cable: crate::transport::cable::View,
     usb_frames_dropped: u64,
     target_addr: String,
     bandwidth_mbps: f64,
@@ -219,7 +223,7 @@ impl StatsSnapshot {
             usb_link_state: s.usb_link_state.clone(),
             usb_cabled_devices: s.usb_cabled_devices,
             usb_ipads: s.usb_ipads,
-            apple_devices_installed: s.apple_devices_installed,
+            cable: s.cable,
             usb_frames_dropped: s.usb_frames_dropped,
             target_addr: s.target_addr.clone(),
             bandwidth_mbps: s.bandwidth_mbps,
@@ -428,7 +432,7 @@ enum Copied {
     Address,
     Logs,
     Email,
-    AgentLine,
+    AgentLine(crate::agents::Agent),
 }
 
 pub struct AnalyzerApp {
@@ -454,6 +458,7 @@ pub struct AnalyzerApp {
     update_notices: std::sync::mpsc::Receiver<String>,
     /// The update popup is on screen; it stays until a button is chosen.
     update_popup_open: bool,
+    cable_window_open: bool,
     /// A restarted update waits for decoded video even after its banner is dismissed.
     update_video: update_banner::UpdateVideo,
     connection_check: Option<connection_check::Check>,
@@ -725,6 +730,7 @@ impl AnalyzerApp {
             update_video: update_banner::UpdateVideo::new(updates.just_installed()),
             updates,
             update_popup_open: false,
+            cable_window_open: false,
             connection_check: None,
             fix: page_fix::FixIt::new(&cc.egui_ctx, persisted.fix_resume),
             ipad_last_seen: Some(popup_now()),
@@ -1355,22 +1361,41 @@ impl AnalyzerApp {
 
     fn forget_all_ipads(&mut self) {
         match crate::transport::v3::remove(&self.control.shared, None) {
-            Ok(()) => self.last_ipad = None,
+            Ok(()) => {
+                self.last_ipad = None;
+                cable::forget();
+            }
             Err(error) => self.pairing_failed("Could not reset pairing", &error),
         }
         self.save_new_token();
     }
 
-    fn name_of<'a>(&self, device: &'a NewPairing) -> &'a str {
+    fn paired_with(&self, device: &NewPairing) -> String {
+        let ipad = tr("Paired with an iPad");
         match device.name.as_str() {
-            "" => self.platform.says(tr("Your iPad"), tr("Your device")),
-            name => name,
+            "" => self.platform.says(ipad, tr("Paired with a device")).into(),
+            name => home::about(name, |device| trf("Paired with {device}", device), ipad),
+        }
+    }
+
+    /// Whether somebody has our window open and no iPad shows a picture yet: a
+    /// device with only the buttons is none. A window that Windows opened at
+    /// the sign-in is nobody's yet.
+    fn cable_wish(&self, seen: bool, client: &ClientSnapshot) -> Wish {
+        match client.info.as_ref().filter(|info| !info.only_deck()) {
+            None if seen && self.sign_in.is_none() => Wish::Person,
+            Some(_) if !client.on_usb() => Wish::Wifi,
+            _ => Wish::Nobody,
         }
     }
 
     /// What the question before Remove says: the others that pair again too.
     fn remove_question(&self, device: &NewPairing) -> (String, String) {
-        let title = trf("Remove {device}?", &[("device", self.name_of(device))]);
+        let ipad = tr("Remove this iPad?");
+        let title = match device.name.as_str() {
+            "" => self.platform.says(ipad, tr("Remove this device?")).into(),
+            name => home::about(name, |device| trf("Remove {device}?", device), ipad),
+        };
         let mut text = tr("It can only connect after pairing again.").to_owned();
         let shared = &self.control.shared;
         if crate::transport::v3::takes_older(shared) == Some(true) {
@@ -1780,6 +1805,7 @@ impl eframe::App for AnalyzerApp {
             });
 
         self.draw_connection_check(&ctx, &snap, &client);
+        self.cable_window(&ctx, &snap);
         self.update_popup(&ctx, &client);
         self.draw_feedback_panel(&ctx, &client);
         self.tour(&ctx, &client);
@@ -1827,6 +1853,7 @@ impl eframe::App for AnalyzerApp {
         let buttons = matches!(self.page, Page::Buttons | Page::Obs);
         self.control.shared.deck.shown_in_window(seen && buttons);
         self.control.shared.deck.obs.set_up(self.page == Page::Obs);
+        cable::wish(self.cable_wish(seen, &client));
         self.agent_asks(&client);
         if ctx.input(|i| update_tick_in_logic(i.viewport())) {
             self.tick_updates(ctx, &client);
@@ -1924,7 +1951,8 @@ impl AnalyzerApp {
                     .iter()
                     .any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
         });
-        let needs_user = self.update_popup_open || widgets::warning_shown(ctx);
+        let needs_user =
+            self.update_popup_open || self.cable_window_open || widgets::warning_shown(ctx);
         let Some(sign_in) = self.sign_in.as_mut() else {
             return;
         };
@@ -2090,7 +2118,7 @@ impl AnalyzerApp {
                 widgets::automation_id(&item, label);
                 item.clicked()
             };
-            // Both are about Windows Firewall, Apple Devices and the driver.
+            // Both are about Windows Firewall, the cable and the driver.
             if self.platform == Platform::Windows {
                 if item(tr("Fix a problem")) {
                     self.fix_a_problem(None);

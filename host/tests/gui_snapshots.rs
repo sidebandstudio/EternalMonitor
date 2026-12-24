@@ -11,6 +11,7 @@ use eternal_host::control::{GuiControl, SharedControl, SupervisorCommand, VddSta
 use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::settings::SettingsFile;
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
+use eternal_host::transport::cable::way::Say;
 use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
 use eternal_wire::v2::control::{
@@ -772,6 +773,7 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     listen_on_is_chosen_and_reset(&shared, &dir, &mut results);
     pairing_off_is_warned(&shared, &dir, &mut results);
     a_vpn_address_gets_a_home_network_hint(&shared);
+    a_private_connection_always_has_its_code(&shared);
     std::fs::remove_dir_all(dir).unwrap();
     results.unwrap();
 }
@@ -1053,14 +1055,20 @@ fn a_warning_in_the_grace_brings_the_window_back(shared: &SharedControl) {
         let before = (stats.usb_devices, stats.usb_ipads);
         stats.usb_service_reachable = false;
         (stats.usb_devices, stats.usb_cabled_devices, stats.usb_ipads) = (0, 1, 1);
+        stats.cable.say = Say::Unlock;
         before
     };
+    // An iPad that is only locked can wait.
+    run_together(&mut [&mut cabled], 500, |_, _| {});
+    assert_eq!(cabled.state().restore_asks, 0);
+    PIPELINE_STATS.lock().cable.say = Say::Sorry;
     run_together(&mut [&mut cabled], 500, |_, _| {});
     assert_eq!(cabled.state().restore_asks, 1);
     {
         let mut stats = PIPELINE_STATS.lock();
         stats.usb_service_reachable = true;
         stats.usb_cabled_devices = 0;
+        stats.cable = Default::default();
         (stats.usb_devices, stats.usb_ipads) = before;
         stats.listen_addr = address;
     }
@@ -1229,6 +1237,21 @@ fn pairing_off_is_warned(
     window.run_steps(4);
     assert!(shared.pairing.lock().required);
     assert!(window.query_by_label(warning).is_none());
+}
+
+/// Once the PC has private connections, Settings shows the code that starts
+/// one, also while other new iPads need none.
+fn a_private_connection_always_has_its_code(shared: &SharedControl) {
+    shared.pairing.lock().required = false;
+    let off = "Not needed. Ask new iPads for a code is off.";
+    let mut window = harness(shared, OPENS, 1.0);
+    advanced(&mut window);
+    window.get_by_label(off);
+    assert!(window.query_by_label("New code").is_none());
+    shared.pairing.lock().turn_private();
+    window.run_steps(4);
+    assert!(window.query_by_label(off).is_none());
+    window.get_by_label("New code");
 }
 
 /// Listen on offers each network with its address, and Tailscale. A choice

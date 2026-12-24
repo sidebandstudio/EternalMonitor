@@ -18,6 +18,7 @@ final class ControlChannel {
         let streamConfig: StreamConfig
         /// Followed through the session with `Heartbeat.hostCaps`.
         var hostCaps: UInt16
+        var more: UInt32 = 0
         var authToken: Data
     }
 
@@ -58,6 +59,8 @@ final class ControlChannel {
 
     private var sessionId: UInt32 = 0
     private var hostCaps: UInt16 = 0
+    /// As `HelloAck.more`, followed like `hostCaps`.
+    private var more: UInt32 = 0
     private var msgSeq: UInt32 = 0
     private var clientNonce: UInt32 = 0
     /// The latest HELLO2's nonce, kept after its answer.
@@ -84,6 +87,16 @@ final class ControlChannel {
     struct ClockSnapshot {
         var offsetUs: Int64?
         var rttUs: UInt64?
+        /// The last round trip alone, however long it was.
+        var lastRttUs: UInt64?
+        /// When the oldest question without an answer went out.
+        var askedUs: UInt64?
+
+        /// How long the host's answers take now.
+        func answersAfterMs(nowUs: UInt64) -> Double {
+            let waiting = askedUs.map { nowUs > $0 ? nowUs - $0 : 0 } ?? 0
+            return Double(max(lastRttUs ?? 0, waiting)) / 1000
+        }
     }
 
     /// Monotonic client clock in microseconds (same domain as CACurrentMediaTime).
@@ -149,7 +162,7 @@ final class ControlChannel {
     func startHandshake(listenPort: UInt16, identity: ClientIdentity) {
         queue.async { [self] in
             sessionId = 0
-            hostCaps = 0
+            (hostCaps, more) = (0, 0)
             msgSeq = 0
             helloAttempts = 0
             waitingForStream = false
@@ -242,7 +255,7 @@ final class ControlChannel {
         case .heartbeat(let heartbeat):
             guard header.sessionId == sessionId, sessionId != 0 else { return }
             lastHeartbeatAtUs.withLock { $0 = Self.clientNowUs() }
-            if let caps = heartbeat.hostCaps { hostCaps = caps }
+            if let caps = heartbeat.hostCaps { (hostCaps, more) = (caps, heartbeat.more) }
             onHeartbeat?(heartbeat)
         case .bye(let reason):
             guard header.sessionId == sessionId, sessionId != 0 else { return }
@@ -252,7 +265,9 @@ final class ControlChannel {
             let t4 = Self.clientNowUs()
             estimator.addExchange(t1: pong.t1Us, t2: pong.t2Us, t3: pong.t3Us, t4: t4)
             clockSnapshot.withLock {
-                $0 = ClockSnapshot(offsetUs: estimator.offsetUs, rttUs: estimator.rttUs)
+                let open = $0.askedUs.flatMap { $0 > pong.t1Us ? $0 : nil }
+                $0 = ClockSnapshot(offsetUs: estimator.offsetUs, rttUs: estimator.rttUs,
+                                   lastRttUs: t4 > pong.t1Us ? t4 - pong.t1Us : 0, askedUs: open)
             }
         case .streamConfig(let config):
             // The host sends this the moment the stream changes (an ABR step,
@@ -337,7 +352,7 @@ final class ControlChannel {
         }
 
         sessionId = ack.sessionId
-        hostCaps = ack.hostCaps
+        (hostCaps, more) = (ack.hostCaps, ack.more)
         talk = TalkEnd()
         pointer?.reset()
         SupportDiagnostics.notePCName(ack.hostName)
@@ -353,6 +368,7 @@ final class ControlChannel {
             livenessTimeoutMs: ack.livenessTimeoutMs,
             streamConfig: ack.streamConfig,
             hostCaps: ack.hostCaps,
+            more: ack.more,
             authToken: ack.authToken
         ))
     }
@@ -503,7 +519,9 @@ final class ControlChannel {
 
     private func pingTick() {
         guard sessionId != 0 else { return }
-        sendMessage(.ping(WirePing(t1Us: Self.clientNowUs())))
+        let now = Self.clientNowUs()
+        clockSnapshot.withLock { if $0.askedUs == nil { $0.askedUs = now } }
+        sendMessage(.ping(WirePing(t1Us: now)))
         if burstPingsRemaining > 0 {
             burstPingsRemaining -= 1
             if burstPingsRemaining == 0 {
@@ -555,6 +573,14 @@ final class ControlChannel {
                 if (event.kind == 4 || event.kind == 5) && hostCaps & HelloAck.hostCapKeyboard == 0 { continue }
                 sendMessage(.inputEvent(event))
             }
+        }
+    }
+
+    /// How the fingers are, `copies` times. As hot as `sendInputs`.
+    func sendFingers(_ fingers: Fingers, copies: Int) {
+        queue.async { [self] in
+            guard sessionId != 0, more & HelloAck.moreTouch != 0 else { return }
+            for _ in 0..<copies { sendMessage(.fingers(fingers)) }
         }
     }
 

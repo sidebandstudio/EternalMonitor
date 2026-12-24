@@ -1625,6 +1625,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "icu_normalizer",
  "libc",
  "mdns-sd",
  "objc2 0.6.4",
@@ -1653,6 +1654,7 @@ dependencies = [
  "str0m",
  "subtle",
  "tokio",
+ "toml_edit",
  "tracing",
  "tracing-appender",
  "tracing-subscriber",
@@ -1660,7 +1662,10 @@ dependencies = [
  "unicode-general-category",
  "ureq",
  "windows 0.58.0",
+ "windows 0.62.2",
+ "windows-collections",
  "windows-core 0.58.0",
+ "windows-future",
  "winresource",
 ]
 
@@ -4796,6 +4801,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

@@ -19,7 +19,7 @@ use super::desk::{self, Desk, Mark, Shows};
 use super::icons::{self, Icon};
 use super::mac_permission::Permission;
 use super::name_box::Naming;
-use super::notices::{apple_devices_action, INSTALLER_URL};
+use super::notices::INSTALLER_URL;
 use super::theme::*;
 use super::widgets::{self, Card, CardKind, Dot, Tone};
 use super::{
@@ -440,14 +440,17 @@ impl AnalyzerApp {
         self.draw_desk(ui, snap, client, &stage, way.as_ref(), desk::SMALL_DESK);
     }
 
-    /// Something on this PC needs the user: more than a stream that is off,
-    /// and more than a network that may still be coming up.
+    /// Something on this PC needs the user: more than a stream that is off, a
+    /// network that may still be coming up, or an iPad that is locked.
     pub(super) fn home_warns(&self, snap: &StatsSnapshot, client: &ClientSnapshot) -> bool {
-        self.in_the_way(snap, client)
-            .is_some_and(|way| !matches!(way.action, Action::Start | Action::Network))
-            || client.info.as_ref().is_some_and(|info| !info.only_deck())
-                && self.screen_mode() == ScreenMode::Second
-                && self.second_screen_problem().is_some()
+        self.in_the_way(snap, client).is_some_and(|way| {
+            !matches!(
+                way.action,
+                Action::Start | Action::Network | Action::Cable { fix: false }
+            )
+        }) || client.info.as_ref().is_some_and(|info| !info.only_deck())
+            && self.screen_mode() == ScreenMode::Second
+            && self.second_screen_problem().is_some()
     }
 
     fn second_screen_is_up(&self) -> bool {
@@ -765,8 +768,7 @@ impl AnalyzerApp {
             let mut fix = None;
             problem_card(ui, &way.title, &way.body, |ui| {
                 let label = match way.action {
-                    Action::Firewall(_) | Action::Apple(true) => tr("Fix it"),
-                    Action::Apple(false) => tr("Get Apple Devices"),
+                    Action::Firewall(_) | Action::Cable { fix: true } => tr("Fix it"),
                     _ => return self.action_button(ui, way.action, snap),
                 };
                 if widgets::button(ui, Tone::Primary, None, label).clicked() {
@@ -778,9 +780,6 @@ impl AnalyzerApp {
                 Action::Firewall(_) => Some(tr(
                     "Windows asks for your permission once. You can keep using your PC.",
                 )),
-                Action::Apple(false) => {
-                    Some(tr("The Microsoft Store opens. You can keep using your PC."))
-                }
                 _ => None,
             };
             if let Some(comes) = comes {
@@ -789,7 +788,6 @@ impl AnalyzerApp {
             }
             match fix {
                 Some(Action::Firewall(_)) => self.fix_as_announced(Problem::Reach),
-                Some(Action::Apple(false)) => self.fix_as_announced(Problem::Cable),
                 Some(_) => self.fix_a_problem(Some(Problem::Cable)),
                 None => {}
             }
@@ -804,6 +802,7 @@ impl AnalyzerApp {
         if disconnected && !blocked {
             let device = expected
                 .as_deref()
+                .filter(|name| has_own_name(name))
                 .unwrap_or(platform.says(tr("Your iPad"), tr("Your device")));
             let title = trf("{device} is disconnected", &[("device", device)]);
             let body = tr("It stays that way until you connect it again.");
@@ -818,6 +817,8 @@ impl AnalyzerApp {
                     Some(name) => (
                         tr("Ready when you are").to_string(),
                         match platform {
+                            Platform::Windows if !has_own_name(name) => tr("Open EternalMonitor on your iPad. Tap this PC there if it doesn't connect by itself.").to_string(),
+                            Platform::Mac if !has_own_name(name) => tr("Open EternalMonitor on your iPad. Tap this Mac there if it doesn't connect by itself.").to_string(),
                             Platform::Windows => trf(
                                 "Open EternalMonitor on {device}. Tap this PC there if it doesn't connect by itself.",
                                 &[("device", name)],
@@ -861,7 +862,7 @@ impl AnalyzerApp {
             }
         }
         self.foot(ui, |app, ui| {
-            // It repairs Windows Firewall, Apple Devices and the driver.
+            // It repairs Windows Firewall, the cable and the driver.
             if platform == Platform::Windows
                 && widgets::quiet_link(ui, tr("My iPad can't find this PC")).clicked()
             {
@@ -869,10 +870,11 @@ impl AnalyzerApp {
             }
             if app.home.another {
                 let back = match &app.last_ipad {
-                    Some(known) => {
-                        let name = i18n::name_in_text(&known.name);
-                        Some(trf("Back to {device}", &[("device", &name)]))
-                    }
+                    Some(known) => Some(about(
+                        &known.name,
+                        |device| trf("Back to {device}", device),
+                        tr("Back to your iPad"),
+                    )),
                     // Forgotten since, but its cable needs no pairing.
                     None => app.can_connect_again(snap).then(|| tr("Back").to_string()),
                 };
@@ -929,7 +931,11 @@ impl AnalyzerApp {
                     tr("Type this code on your device"),
                 )
                 .to_owned(),
-            name => trf("Type this code on {device}", &[("device", name)]),
+            name => about(
+                name,
+                |device| trf("Type this code on {device}", device),
+                tr("Type this code on your iPad"),
+            ),
         };
         let (mut resume, mut not_mine, mut show) = (false, false, false);
         ui.vertical_centered(|ui| {
@@ -1080,11 +1086,14 @@ impl AnalyzerApp {
             }
             self.ipad_settings_below(ui);
         } else {
-            let name = i18n::name_in_text(&info.device_name);
-            let device = [("device", name.as_str())];
+            let name = info.device_name.as_str();
             let (title, body) = match mode {
                 ScreenMode::Second => (
-                    trf("{device} is your second screen", &device),
+                    about(
+                        name,
+                        |device| trf("{device} is your second screen", device),
+                        tr("Your iPad is your second screen"),
+                    ),
                     if self.control.shared.desk.between() {
                         tr("It's between your monitors. Drag it if it sits somewhere else on your desk.")
                     } else {
@@ -1092,7 +1101,11 @@ impl AnalyzerApp {
                     },
                 ),
                 ScreenMode::Mirror => (
-                    trf("{device} shows this screen", &device),
+                    about(
+                        name,
+                        |device| trf("{device} shows this screen", device),
+                        tr("Your iPad shows this screen"),
+                    ),
                     mirror_text(
                         self.platform,
                         snap.capture_resolution,
@@ -1101,7 +1114,11 @@ impl AnalyzerApp {
                     ),
                 ),
                 ScreenMode::Tablet => (
-                    trf("{device} is your drawing tablet", &device),
+                    about(
+                        name,
+                        |device| trf("{device} is your drawing tablet", device),
+                        tr("Your iPad is your drawing tablet"),
+                    ),
                     tr("Draw on the iPad and watch this screen."),
                 ),
             };
@@ -1153,10 +1170,13 @@ impl AnalyzerApp {
 
     /// The device shows its buttons and no picture.
     fn live_deck(&mut self, ui: &mut Ui, info: &ClientInfo) {
-        let device = i18n::name_in_text(&info.device_name);
         self.headline(
             ui,
-            &trf("{device} has your buttons", &[("device", &device)]),
+            &about(
+                &info.device_name,
+                |device| trf("{device} has your buttons", device),
+                tr("Your iPad has your buttons"),
+            ),
             tr("Press them there. Here you choose what each one does."),
         );
         ui.horizontal(|ui| {
@@ -1313,7 +1333,7 @@ impl AnalyzerApp {
                 let chosen = menu.text.map(|text| text as usize);
                 let names = [tr("More room"), tr("Normal"), tr("Bigger text")];
                 let picked = widgets::letter_sizes(ui, chosen, names).map(|at| TextSize::ALL[at]);
-                if let Some(picked) = picked.filter(|picked| menu.can_pick(*picked)) {
+                if let Some(picked) = picked {
                     crate::capture::pick_text_size(&shared, picked);
                 }
             }
@@ -1394,12 +1414,8 @@ impl AnalyzerApp {
                 );
                 if app.platform == Platform::Mac {
                     // The device decides: its app offers the cable.
-                } else if snap.usb_service_reachable {
-                    if widgets::quiet_link(ui, tr("Use the cable")).clicked() {
-                        app.check_connection(snap);
-                    }
-                } else {
-                    apple_devices_action(ui, snap.apple_devices_installed);
+                } else if widgets::quiet_link(ui, tr("Use the cable")).clicked() {
+                    app.check_connection(snap);
                 }
             });
         } else if mode == ScreenMode::Second && self.windows_10() {
@@ -1583,6 +1599,24 @@ pub(super) fn code_pairing_paused_text(left: Duration, cable_works: bool) -> Str
             "No code works for the next {minutes} min. The QR code still does.",
             &minutes,
         )
+    }
+}
+
+/// iPadOS tells apps every iPad's name is "iPad", unless Apple allows more.
+pub(super) fn has_own_name(device: &str) -> bool {
+    device.trim() != "iPad"
+}
+
+/// A sentence with the device's own name in it, or `unnamed` without one.
+pub(super) fn about(
+    device: &str,
+    named: impl FnOnce(&[(&str, &str)]) -> String,
+    unnamed: &'static str,
+) -> String {
+    if has_own_name(device) {
+        named(&[("device", &i18n::name_in_text(device))])
+    } else {
+        unnamed.to_string()
     }
 }
 
@@ -1830,6 +1864,19 @@ mod tests {
             feature_caps: 0,
             connected_at: Instant::now(),
         }
+    }
+
+    #[test]
+    fn an_ipad_without_a_name_of_its_own_is_yours() {
+        let shows = |device| {
+            about(
+                device,
+                |device| trf("{device} shows this screen", device),
+                tr("Your iPad shows this screen"),
+            )
+        };
+        assert_eq!(shows("iPad"), "Your iPad shows this screen");
+        assert_eq!(shows("Kitchen iPad"), "Kitchen iPad shows this screen");
     }
 
     /// The code in the window carries a key that runs out, never the one

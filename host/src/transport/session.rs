@@ -11,15 +11,15 @@ use std::time::{Duration, Instant};
 
 use super::link::{LinkId, PeerId};
 use eternal_wire::v2::control::{
-    newer_wish, ByeReason, ControlHeader, ControlMessage, DeviceState, FailedReason, Hello2,
-    HelloAck, HelloStatus, InputEvent, KeyframeRequest, Nack, ReceiverReport, ScreenAsk,
+    newer_wish, ByeReason, ControlHeader, ControlMessage, DeviceState, FailedReason, Fingers,
+    Hello2, HelloAck, HelloStatus, InputEvent, KeyframeRequest, Nack, ReceiverReport, ScreenAsk,
     ScreenState, StreamConfig, DEVICE_NAME, DEVICE_SENDS_INPUT, FEATURE_CHECKS_UPDATES,
     FEATURE_COMPUTER, FEATURE_DECK, FEATURE_DEVICE_SETTINGS, FEATURE_LIVE_HOST_CAPS,
     FEATURE_MEDIA_SIZE, FEATURE_ONLY_DECK, FEATURE_POWER_BYE, FEATURE_SCREEN_CONTROLS,
     FEATURE_STANDBY_STATUS, FEATURE_SUPPORTS_NACK, FEATURE_TABLET, FEATURE_WANTS_INPUT,
     HOSTCAP_DECK, HOSTCAP_DEVICE_SETTINGS, HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE,
     HOSTCAP_NACK, HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET, HOSTCAP_V3, MAX_NAME_LEN,
-    MIN_MEDIA_DGRAM,
+    MIN_MEDIA_DGRAM, MORE_TOUCH,
 };
 use eternal_wire::v2::talk::Talk;
 use eternal_wire::v3::wire::{Declined, HelloPayload};
@@ -195,6 +195,9 @@ pub struct Actions {
     /// produced when that client's HELLO2 asked for input relay). The
     /// transport dedupes per session and injects.
     pub input: Option<(u32, InputEvent)>,
+    /// A validated `(session_id, fingers)` for the PC's touchscreen, from a
+    /// client that may send [`Self::input`] too. Never both.
+    pub fingers: Option<(u32, Fingers)>,
     /// That input arrived over [`INPUT_LATE`] late: the relay drops it,
     /// except a release of what the PC still holds.
     pub input_late: bool,
@@ -233,6 +236,7 @@ impl Actions {
             report,
             frames_sent_since_report,
             input,
+            fingers,
             input_late,
             screen_ask,
             device_state,
@@ -253,9 +257,10 @@ impl Actions {
             self.report = report;
             self.frames_sent_since_report = frames_sent_since_report;
         }
-        debug_assert!(self.input.is_none() || input.is_none());
-        if input.is_some() {
+        if input.is_some() || fingers.is_some() {
+            debug_assert!(self.input.is_none() && self.fingers.is_none());
             self.input = input;
+            self.fingers = fingers;
             self.input_late = input_late;
         }
         self.screen_ask = screen_ask.or(self.screen_ask.take());
@@ -668,8 +673,6 @@ pub(super) fn declined(status: HelloStatus, reason: &str) -> Declined {
 /// Why a HELLO2 can't start a session ([`Session::closed_to_clients`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Closed {
-    /// Turned away with Busy, logged with this line.
-    Busy(&'static str),
     /// Not answered at all, logged with this line.
     Silent(&'static str),
     /// Told why, once it passes the pairing check.
@@ -692,6 +695,10 @@ pub trait ConfigSource {
 
     fn host_name(&self) -> String;
     fn host_caps(&self) -> u16 {
+        0
+    }
+    /// What the host can do beside its `host_caps` (`MORE_*`).
+    fn more(&self) -> u32 {
         0
     }
     /// Whether the PC is locked: nobody it belongs to is at it.
@@ -720,6 +727,9 @@ pub trait ConfigSource {
 /// How long a device turned away without the pairing code counts as waiting
 /// for its user to type it.
 const ASKING_FOR: Duration = Duration::from_secs(180);
+/// How long the question for the code stays up once the PC has v3, however
+/// often a device asks meanwhile. Nobody answered it then, which is a no.
+const QUESTION_FOR: Duration = Duration::from_secs(120);
 /// Longest device name shown before the device has paired, in characters.
 const ASKING_NAME: usize = 40;
 
@@ -728,6 +738,8 @@ struct Asking {
     name: String,
     device: u64,
     at: Instant,
+    /// Since when the window asks.
+    since: Instant,
 }
 
 /// Whether the app that sent `hello` can connect the private way.
@@ -747,12 +759,12 @@ pub struct Session {
     last_end: Option<(u32, EndReason)>,
     /// Receiver reports so far, of every session.
     reports: u32,
-    /// An update is taking over: new clients are turned away (`Busy`) until it
-    /// either closes the host or gives up. Changed only under the session lock,
+    /// An update is taking over: new clients go unanswered until it either
+    /// closes the host or gives up. Changed only under the session lock,
     /// together with the check that nobody is streaming.
     updating: bool,
     /// The stream stopped for good ([`Self::shut_down`]) and no transport
-    /// has resumed since: new clients are turned away, as nothing would
+    /// has resumed since: new clients go unanswered, as nothing would
     /// serve them.
     stream_stopped: bool,
     /// Windows said the PC is going down, and when ([`Self::power_down`]).
@@ -879,7 +891,6 @@ impl Session {
     pub(super) fn open_to_v3(&self, now: Instant) -> Result<(), Option<Declined>> {
         match self.closed_to_clients(now) {
             Some(Closed::Silent(_)) => Err(None),
-            Some(Closed::Busy(_)) => Err(Some(declined(HelloStatus::Busy, ""))),
             Some(Closed::NotStreaming(_)) | None => Ok(()),
         }
     }
@@ -1179,7 +1190,7 @@ impl Session {
 
     /// Starts an update handoff. Atomic with admission: call with the session
     /// lock held; a client either got in before (and this returns `false`) or
-    /// is refused until [`Self::end_update`]. With `stop_stream` (the user
+    /// goes unanswered until [`Self::end_update`]. With `stop_stream` (the user
     /// chose Stop and update) a client that got in loses its session here and
     /// is told the host is shutting down.
     pub fn begin_update(&mut self, stop_stream: bool) -> bool {
@@ -1215,11 +1226,15 @@ impl Session {
 
     /// The name of the device whose user has the pairing code to type now:
     /// it was turned away without it in the last [`ASKING_FOR`], and hasn't
-    /// connected since. Empty for one that says none.
+    /// connected since. Empty for one that says none. Once the PC has v3 it
+    /// is over after [`QUESTION_FOR`].
     pub fn asking_for_code(&self, now: Instant) -> Option<&str> {
+        let is_v2 = self.connections == Connections::V2;
+        let since = |at| now.saturating_duration_since(at);
         self.asking
             .as_ref()
-            .filter(|asking| now.saturating_duration_since(asking.at) < ASKING_FOR)
+            .filter(|asking| since(asking.at) < ASKING_FOR)
+            .filter(|asking| is_v2 || since(asking.since) < QUESTION_FOR)
             .map(|asking| asking.name.as_str())
     }
 
@@ -1235,14 +1250,19 @@ impl Session {
     /// Once the PC has v3 it doesn't do so at will
     /// ([`Questions`](crate::pairing::Questions)).
     fn ask_for_code(&mut self, name: String, device: u64, now: Instant) {
-        if self.connections == Connections::V2
-            || self.asking_for_code(now).is_some()
-            || self.questions.allow(now)
-        {
+        let is_v2 = self.connections == Connections::V2;
+        let is_open = self.asking_for_code(now).is_some();
+        let asked_since = self.asking.as_ref().map(|asking| asking.since);
+        if let Some(since) = asked_since.filter(|_| !is_open && !is_v2) {
+            self.asking = None;
+            self.questions.refused(since + QUESTION_FOR);
+        }
+        if is_v2 || is_open || self.questions.allow(now) {
             self.asking = Some(Asking {
                 name,
                 device,
                 at: now,
+                since: asked_since.filter(|_| is_open).unwrap_or(now),
             });
         }
     }
@@ -1310,7 +1330,7 @@ impl Session {
     /// stops, or of one an update stopped that no tick reported yet. A
     /// session it stops is told why by the transport on its way out; the
     /// iPad used to hear nothing, and showed a lost signal or an unplugged
-    /// cable. Until a transport resumes, new clients are turned away.
+    /// cable. Until a transport resumes, new clients go unanswered.
     pub fn shut_down(&mut self, now: Instant, why: StreamStop) -> Option<SessionEnd> {
         self.stream_stopped = true;
         let state = match why {
@@ -1383,17 +1403,18 @@ impl Session {
     /// Why a HELLO2 can't start a session now, if it can't: an update is
     /// about to close the host, no stream runs (the supervisor says why), or
     /// the stream stopped and its transport is on its way out (the app
-    /// quits). The first and last are turned away with Busy before anything
-    /// else is looked at; a retry once the stream runs again works.
+    /// quits). The first and last go unanswered, as when the PC goes down: the
+    /// iPad asks again, and over the cable sees the link close. After Busy it
+    /// would leave the cable alone for 30 s, and miss the app opening again.
     fn closed_to_clients(&self, now: Instant) -> Option<Closed> {
         if self.going_down(now) {
             Some(Closed::Silent("Client unanswered while the PC goes down"))
         } else if self.updating {
-            Some(Closed::Busy("Client turned away while an update starts"))
+            Some(Closed::Silent("Client unanswered while an update starts"))
         } else if let Some(state) = self.not_streaming {
             Some(Closed::NotStreaming(state))
         } else if self.stream_stopped {
-            Some(Closed::Busy("Client turned away while the stream stops"))
+            Some(Closed::Silent("Client unanswered while the stream stops"))
         } else {
             None
         }
@@ -1455,6 +1476,15 @@ impl Session {
 
     pub fn peer(&self) -> Option<PeerId> {
         self.active.as_ref().map(|s| s.peer)
+    }
+
+    /// Whether a datagram from `source` is the connected client's, by its
+    /// address and the session it names. Nothing else of it is read.
+    pub(crate) fn is_from_client(&self, source: PeerId, datagram: &[u8]) -> bool {
+        self.active.as_ref().is_some_and(|session| {
+            session.peer.same_endpoint(source)
+                && datagram.get(8..12) == Some(session.session_id.to_le_bytes().as_slice())
+        })
     }
 
     pub fn client_info(&self) -> Option<ClientInfo> {
@@ -1624,6 +1654,7 @@ impl Session {
             | ControlMessage::ReceiverReport(_)
             | ControlMessage::Ping(_)
             | ControlMessage::InputEvent(_)
+            | ControlMessage::Fingers(_)
             | ControlMessage::ScreenAsk(_)
             | ControlMessage::DeviceState(_)
             | ControlMessage::Talk(_)
@@ -1659,6 +1690,9 @@ impl Session {
             ControlMessage::Ping(ping) => self.handle_ping(ping, now),
             ControlMessage::InputEvent(event) => {
                 self.handle_input(event, datagram.map(|(seq, _)| seq), now)
+            }
+            ControlMessage::Fingers(fingers) if config.more() & MORE_TOUCH != 0 => {
+                self.handle_fingers(fingers, now)
             }
             ControlMessage::Nack(nack) => self.handle_nack(nack, now),
             ControlMessage::ScreenAsk(ask) => self.handle_screen_ask(ask, now),
@@ -1708,6 +1742,24 @@ impl Session {
             .lateness(event.client_time_us, now)
             .is_some_and(|late| session.late_input.note(late, now));
         actions.input = Some((session.session_id, event));
+        actions
+    }
+
+    /// [`Self::handle_input`] for all fingers at once. Copies and old
+    /// messages are told by their number, on the input thread.
+    fn handle_fingers(&mut self, fingers: Fingers, now: Instant) -> Actions {
+        let mut actions = Actions::default();
+        let Some(session) = self.active.as_mut() else {
+            return actions;
+        };
+        if session.info.feature_caps & FEATURE_WANTS_INPUT == 0 {
+            return actions;
+        }
+        actions.force_idr = session.heard(Heard::Input, now);
+        actions.input_late = session
+            .lateness(fingers.client_time_us, now)
+            .is_some_and(|late| session.late_input.note(late, now));
+        actions.fingers = Some((session.session_id, fingers));
         actions
     }
 
@@ -1885,10 +1937,6 @@ impl Session {
         if let Some(Closed::Silent(why)) = closed {
             info!(peer = %source, "{why}");
             return actions;
-        }
-        if let Some(Closed::Busy(why)) = closed {
-            info!(peer = %source, "{why}");
-            return self.refuse(source, HelloStatus::Busy, &hello, hello_len, config, now);
         }
 
         // Keep credentials locked through authorization, rotation and ACK creation:
@@ -2448,6 +2496,7 @@ impl Session {
                 // held then. Left out, the iPad keeps what it last heard.
                 host_caps: (live_caps && self.not_streaming.is_none())
                     .then(|| self.session_caps(config, features)),
+                more: session_more(config, features),
             });
             actions.replies.push((
                 peer,
@@ -2795,6 +2844,7 @@ impl Session {
                 self.session_caps(config, features)
             },
             reason: reason.to_string(),
+            more: session_more(config, features),
         }
     }
 
@@ -2843,6 +2893,16 @@ impl Session {
             .map_or(0, |s| u32::from(s.info.preferred_fps));
         config.fps = crate::control::merge_fps(u32::from(config.fps), preference) as u16;
         config
+    }
+}
+
+/// [`ConfigSource::more`] for a device with these `features`. All of it needs
+/// the device's settings, so an older device gets the bytes it always got.
+fn session_more(config: &impl ConfigSource, features: u16) -> u32 {
+    if features & FEATURE_DEVICE_SETTINGS == 0 {
+        0
+    } else {
+        config.more()
     }
 }
 
@@ -3755,33 +3815,33 @@ mod tests {
         let now = Instant::now();
         let peer = addr([10, 0, 0, 5], 50000);
 
-        // Nobody streaming: the handoff starts and new clients are turned away.
+        // Nobody streaming: the handoff starts and new clients go unanswered.
         let mut session = Session::new(1);
         assert!(session.begin_update(false));
-        let refused = session.handle_control(peer, 0, hello(1, 50000), &TestConfig, now);
-        assert_eq!(parse_ack(&refused.replies[0].1).status, HelloStatus::Busy);
-        assert!(refused.new_target.is_none());
+        let unanswered = session.handle_control(peer, 0, hello(1, 50000), &TestConfig, now);
+        assert!(unanswered.replies.is_empty());
+        assert!(unanswered.new_target.is_none());
         assert!(!session.is_active(), "no stream for the update to cut");
 
-        // The handoff failed: the same client is admitted again.
+        // The handoff failed: the same client, still asking, is admitted.
         session.end_update();
-        let admitted = session.handle_control(peer, 0, hello(2, 50000), &TestConfig, now);
+        let admitted = session.handle_control(peer, 0, hello(1, 50000), &TestConfig, now);
         assert_eq!(admitted.new_target, Some(peer));
 
         // A client that got in first wins: the handoff does not start.
         assert!(!session.begin_update(false));
-        let still = session.handle_control(peer, 0, hello(2, 50000), &TestConfig, now);
+        let still = session.handle_control(peer, 0, hello(1, 50000), &TestConfig, now);
         assert_eq!(parse_ack(&still.replies[0].1).status, HelloStatus::Ok);
         assert!(session.tick(&TestConfig, false, now).replies.is_empty());
 
         // Unless the user chose Stop and update: that stream ends in the same
-        // step, and the next client is turned away.
+        // step, and the next client goes unanswered.
         let id = session.session_id().unwrap();
         assert!(session.begin_update(true));
         assert!(!session.is_active());
         let other = addr([10, 0, 0, 6], 50000);
-        let refused = session.handle_control(other, 0, hello(3, 50000), &TestConfig, now);
-        assert_eq!(parse_ack(&refused.replies[0].1).status, HelloStatus::Busy);
+        let unanswered = session.handle_control(other, 0, hello(3, 50000), &TestConfig, now);
+        assert!(unanswered.replies.is_empty());
         // The next tick tells the iPad, once.
         let ticked = session.tick(&TestConfig, false, now);
         assert!(ticked.client_lost);
@@ -4375,6 +4435,75 @@ mod tests {
         let intruder = addr([10, 0, 0, 9], 40000);
         let foreign = session.handle_control_authed(intruder, input_event(3), &TestConfig, now);
         assert!(foreign.input.is_none());
+    }
+
+    /// Fingers count where the pointer does, on a PC that can be touched:
+    /// from the session's own iPad, while it sends input, and marked when
+    /// they come late.
+    #[test]
+    fn fingers_count_only_where_the_pc_can_be_touched() {
+        struct Touched(u32);
+        impl ConfigSource for Touched {
+            fn stream_config(&self) -> StreamConfig {
+                TestConfig.stream_config()
+            }
+            fn host_name(&self) -> String {
+                TestConfig.host_name()
+            }
+            fn more(&self) -> u32 {
+                self.0
+            }
+        }
+        let fingers = |client_time_us| {
+            ControlMessage::Fingers(Fingers {
+                number: 1,
+                client_time_us,
+                fingers: Vec::new(),
+            })
+        };
+        let now = Instant::now();
+        let peer = addr([10, 0, 0, 5], 50000);
+        for (can, asks, relayed) in [
+            (MORE_TOUCH, FEATURE_WANTS_INPUT, true),
+            (MORE_TOUCH, 0, false),
+            (0, FEATURE_WANTS_INPUT, false),
+        ] {
+            let config = Touched(can);
+            let mut session = Session::new(1234);
+            let ControlMessage::Hello2(mut hello) = hello(1, 50000) else {
+                unreachable!()
+            };
+            hello.feature_caps = asks;
+            session.handle_control(peer, 0, ControlMessage::Hello2(hello), &config, now);
+            let id = session.session_id().unwrap();
+            let mut say = |from, id, stamp, at| {
+                session.handle_control(from, id, fingers(stamp), &config, now + at)
+            };
+            let first = say(peer, id, 9_000_000, Duration::ZERO);
+            assert_eq!(first.fingers.is_some(), relayed);
+            assert!(!first.input_late);
+            // Sent a second after the first, and here three after it.
+            let late = say(peer, id, 10_000_000, Duration::from_secs(3));
+            assert_eq!(late.input_late, relayed);
+            let other = addr([10, 0, 0, 9], 40000);
+            assert!(say(other, id, 0, Duration::ZERO).fingers.is_none());
+            let old = say(peer, id.wrapping_add(1), 0, Duration::ZERO);
+            assert!(old.fingers.is_none());
+        }
+        // Only an app that knows its own settings is told, so an older one
+        // gets the answer it always got.
+        for (features, told) in [
+            (FEATURE_LIVE_HOST_CAPS, 0),
+            (FEATURE_LIVE_HOST_CAPS | FEATURE_DEVICE_SETTINGS, MORE_TOUCH),
+        ] {
+            let mut session = Session::new(1234);
+            let hello = media_size_hello(1, features);
+            let config = Touched(MORE_TOUCH);
+            let accepted = session.handle_control(peer, 0, hello, &config, now);
+            assert_eq!(parse_ack(&accepted.replies[0].1).more, told);
+            let tick = session.tick(&config, true, now + Duration::from_millis(100));
+            assert_eq!(heartbeat_of(&tick).more, told);
+        }
     }
 
     #[test]
@@ -6088,22 +6217,28 @@ mod tests {
 
     /// A HELLO2 that arrives after the stream stopped, before its transport
     /// noticed (up to a liveness tick), used to open a session nothing would
-    /// serve: no heartbeats, and the PC counted it as connected. It is turned
-    /// away until a transport resumes.
+    /// serve: no heartbeats, and the PC counted it as connected. Then it was
+    /// told Busy, and an iPad on the cable left the PC alone for 30 s while
+    /// the app opened again. Now it goes unanswered until a transport
+    /// resumes, and the same HELLO2 sent again gets in.
     #[test]
-    fn a_hello_after_the_stream_stopped_is_turned_away_until_it_runs_again() {
+    fn a_hello_after_the_stream_stopped_goes_unanswered_until_it_runs_again() {
         let now = Instant::now();
-        let peer = addr([10, 0, 0, 5], 50000);
-        let mut session = Session::new(500);
-        assert_eq!(session.shut_down(now, StreamStop::User), None);
-        let refused = session.handle_control(peer, 0, identified_hello(7, 77), &TestConfig, now);
-        assert_eq!(parse_ack(&refused.replies[0].1).status, HelloStatus::Busy);
-        assert!(!session.is_active());
+        for peer in [addr([10, 0, 0, 5], 50000), PeerId::usb(17)] {
+            for why in [StreamStop::User, StreamStop::Quit] {
+                let mut session = Session::new(500);
+                assert_eq!(session.shut_down(now, why), None);
+                let hello = identified_hello(7, 77);
+                let unanswered = session.handle_control(peer, 0, hello.clone(), &TestConfig, now);
+                assert!(unanswered.replies.is_empty(), "{peer} {why:?}");
+                assert!(!session.is_active());
 
-        session.transport_resumed(now, false);
-        let admitted = session.handle_control(peer, 0, identified_hello(8, 77), &TestConfig, now);
-        assert_eq!(admitted.new_target, Some(peer));
-        assert!(session.is_active());
+                session.transport_resumed(now, false);
+                let admitted = session.handle_control(peer, 0, hello, &TestConfig, now);
+                assert_eq!(admitted.new_target, Some(peer));
+                assert!(session.is_active());
+            }
+        }
     }
 
     /// A transport starting after a stop retires the stop's goodbye only if
@@ -6137,8 +6272,7 @@ mod tests {
             session.take_goodbye().is_some(),
             "the current goodbye is kept"
         );
-        let refused = admit(&mut session, 4);
-        assert_eq!(parse_ack(&refused.replies[0].1).status, HelloStatus::Busy);
+        assert!(admit(&mut session, 4).replies.is_empty());
 
         // Stopped once the transport ran: kept, for the transport to send.
         let mut session = Session::new(500);
@@ -7674,22 +7808,22 @@ mod tests {
     }
 
     /// Stop ends the session and closes the PC to clients; the supervisor
-    /// then says why, and a HELLO2 hears it instead of Busy. A quit, which
-    /// no supervisor state follows, still turns it away with Busy.
+    /// then says why, and a HELLO2 hears it. A quit, which no supervisor
+    /// state follows, leaves it unanswered.
     #[test]
-    fn a_stop_is_answered_with_why_not_busy() {
+    fn a_stop_is_answered_with_why_and_a_quit_not_at_all() {
         let config = pair_config(true);
         let mut session = Session::new(10);
         let now = Instant::now();
         session.shut_down(now, StreamStop::Quit);
-        let busy = pair_send(
+        let unanswered = pair_send(
             &mut session,
             &config,
             addr([192, 0, 2, 1], 50000),
             paired_hello(1, FEATURE_STANDBY_STATUS),
             now,
         );
-        assert_eq!(pair_ack(&busy).status, HelloStatus::Busy);
+        assert!(unanswered.replies.is_empty());
         session.shut_down(now, StreamStop::User);
         let ack = pair_ack(&ask_while(
             &mut session,
@@ -7701,7 +7835,7 @@ mod tests {
     }
 
     #[test]
-    fn the_version_and_update_refusals_come_first() {
+    fn the_version_and_an_update_come_before_why_nothing_streams() {
         let config = pair_config(true);
         let mut session = Session::new(10);
         let mut old = paired_hello(1, FEATURE_STANDBY_STATUS);
@@ -7715,13 +7849,13 @@ mod tests {
         ));
         assert_eq!(ack.status, HelloStatus::VersionUnsupported);
         assert!(session.begin_update(false));
-        let ack = pair_ack(&ask_while(
+        let unanswered = ask_while(
             &mut session,
             &config,
             NotStreaming::Stopped,
             paired_hello(2, FEATURE_STANDBY_STATUS),
-        ));
-        assert_eq!(ack.status, HelloStatus::Busy);
+        );
+        assert!(unanswered.replies.is_empty());
     }
 
     /// A session kept across a restart stays, and its iPad's repeated

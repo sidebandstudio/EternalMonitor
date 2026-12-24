@@ -14,7 +14,7 @@ struct Phrase: Equatable {
 /// then one thing to do.
 struct Trouble: Equatable {
     enum Action: Equatable {
-        case retry, openSettings, editAddress, updateThisApp, pairAgain, pair, connect, forgetPC, forgetAll
+        case retry, useCable, openSettings, editAddress, updateThisApp, pairAgain, pair, connect, forgetPC, forgetAll
     }
 
     let symbol: String
@@ -59,10 +59,10 @@ struct Trouble: Equatable {
     /// the PC, if this iPad knows it. `known`: it was used before. `comesBack`: this iPad
     /// connects by itself once the PC is there. No Try again is needed then,
     /// unless nothing asks the PC meanwhile (`tryAgain`). `cable`: the PC was
-    /// on the cable. `again`: it sent no picture before either. `privacy`:
+    /// on the cable. `again`: it sent no picture before either. `isPrivate`:
     /// whether only a private connection will do.
     init(_ problem: ConnectionProblem, help: ConnectionHelp? = nil, pc: Computer? = nil, known: Bool = true,
-         comesBack: Bool = false, tryAgain: Bool = false, cable: Bool = false, again: Bool = false, privacy: KnownPCs.Privacy = .none) {
+         comesBack: Bool = false, tryAgain: Bool = false, cable: Bool = false, again: Bool = false, isPrivate: Bool = false) {
         let waiting: String.LocalizationValue? = !comesBack ? nil : pc.map { "Waiting for \($0.inText)" } ?? "Waiting for your PC"
         let retry: Action? = comesBack && !tryAgain ? nil : .retry
         switch problem {
@@ -80,7 +80,8 @@ struct Trouble: Equatable {
         case .noReply(usb: false) where !known:
             self.init(Self.noAnswer, "We can't reach that PC",
                       "Check the address, and that EternalMonitor is open on the PC.", waiting: waiting, action: .editAddress)
-        case .noReply(usb: false), .lost(.pcStoppedResponding), .reconnectFailed, .reconnecting:
+        // A private PC that did answer over the cable isn't the cable's trouble.
+        case .noReply(usb: false), .noReply(usb: true) where isPrivate, .lost(.pcStoppedResponding), .reconnectFailed, .reconnecting:
             self.init(Self.noAnswer, "Your PC isn't answering",
                       "Wake it up, and check that EternalMonitor is open.", waiting: waiting, action: retry,
                       pc: pc, named: { "\($0) isn't answering" })
@@ -100,14 +101,15 @@ struct Trouble: Equatable {
                       "In Settings, turn on Local Network for EternalMonitor. Then come back here.", action: .openSettings)
         case .noReply(usb: true), .usbFailed:
             self.init("cable.connector", "The cable isn't working yet",
-                      "Open EternalMonitor and Apple Devices on your PC. Then unplug the cable and plug it in again.",
+                      "Open EternalMonitor on your PC. Then unplug the cable and plug it in again.",
                       waiting: waiting, action: retry)
         case .lost(.cableUnplugged):
             self.init("cable.connector.slash", "The cable came out", "Plug it back in and we'll carry on.",
                       waiting: comesBack ? "Waiting for the cable" : nil, action: comesBack ? nil : .retry)
         case .lost(.usbTurnedOff):
+            // Try again would only answer the cable, which is off.
             self.init("cable.connector.slash", "The cable is turned off", "To use it again, tap Use a cable.",
-                      waiting: waiting, action: retry)
+                      waiting: waiting, action: .useCable)
         case .noPicture where again:
             self.init("rectangle.slash", "Your PC answered, but no picture came",
                       "Close EternalMonitor on your PC and open it again. Then try again.",
@@ -195,7 +197,7 @@ struct Trouble: Equatable {
                       action: .pairAgain)
         case .notPrivate(let name):
             self.init("lock.slash", "Connect to this PC?",
-                      "It doesn't ask for a code, and the connection isn't private: others on your network could look on. Update EternalMonitor on the PC to make it private.",
+                      "The connection isn't private: others on your network could look on. Update EternalMonitor on the PC to make it private.",
                       action: .connect,
                       pc: Computer.clean(name).map { Computer(name: $0) }, named: { "Connect to \($0)?" })
         case .newPC(let name):
@@ -210,20 +212,15 @@ struct Trouble: Equatable {
         // Not while this iPad still tries after a drop.
         switch problem {
         case .lost, .reconnecting: return
-        default: guard symbol == Self.noAnswer || problem == .noReply(usb: true) else { return }
+        default: guard isPrivate, symbol == Self.noAnswer else { return }
         }
-        switch privacy {
-        case .none: break
-        case .itself:
-            hint = Phrase("If it was set up again or went back to an older version, forget this PC here, then pair it again.")
-            (action, otherwise) = (.retry, .forgetPC)
-        case .namesake:
-            hint = Phrase("This iPad knows another PC with this name. Give one of them another name, then try again.")
-        }
+        hint = Phrase("If it was set up again or went back to an older version, forget this PC here, then pair it again. If it's another PC with the same name, rename one of them or update the one with the older version.")
+        (action, otherwise) = (.retry, .forgetPC)
     }
 
-    /// Not when the question is about the PC on the cable.
-    var offersCable: Bool { action != .pair }
+    /// Not when the question is about the PC on the cable, or when that is the
+    /// one thing to do.
+    var offersCable: Bool { action != .pair && action != .useCable }
 
     /// The PC and this app are different versions.
     init(_ mismatch: VersionMismatch, pc: Computer? = nil) {

@@ -121,6 +121,7 @@ public enum V2 {
     public static let pingType: UInt8 = 0x16
     public static let receiverReportType: UInt8 = 0x15
     public static let inputEventType: UInt8 = 0x20
+    public static let fingersType: UInt8 = 0x27
 }
 
 /// A 16-byte identifier: `dev_id`, `host_id` or `slot_id`. Not secret.
@@ -543,6 +544,9 @@ public struct Accept: Equatable, Sendable {
     public var slotStatus = SlotStatus()
     /// What this device may do.
     public var rights: DeviceRights = []
+    /// What the host can do beside its `hostCaps`. Appended: 0 from a host
+    /// that ends at the rights.
+    public var more: UInt32 = 0
 
     public init() {}
 }
@@ -586,6 +590,7 @@ public enum Msg2Payload: Equatable, Sendable {
             appendName(&out, a.hostName)
             a.slotStatus.encode(into: &out)
             out.append(a.rights.rawValue)
+            if a.more != 0 { appendLE(&out, a.more) }
         case .stale(let stored):
             out.append(Self.kindStale)
             appendLE(&out, stored)
@@ -619,6 +624,7 @@ public enum Msg2Payload: Equatable, Sendable {
             a.hostName = try r.name()
             a.slotStatus = try SlotStatus.read(&r)
             a.rights = DeviceRights(rawValue: try r.u8())
+            if r.remaining >= 4 { a.more = try r.u32() }
             return .accept(a)
         case kindStale:
             return .stale(storedTimestampUs: try r.u64())

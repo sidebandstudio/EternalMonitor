@@ -3731,6 +3731,9 @@ mod tests {
         scaled: RefCell<Vec<i32>>,
         /// Windows says it set a scale and doesn't.
         keeps_scale: Cell<bool>,
+        /// It takes the first one, and from then on it neither takes another
+        /// nor answers.
+        sticks: Cell<bool>,
         /// It says at once that it doesn't, as while the PC is locked.
         takes_no_scale: Cell<bool>,
         /// So many more questions for the scale have no answer.
@@ -3790,6 +3793,7 @@ mod tests {
                 steps: Cell::new(Some(4)),
                 scaled: RefCell::new(Vec::new()),
                 keeps_scale: Cell::new(false),
+                sticks: Cell::new(false),
                 takes_no_scale: Cell::new(false),
                 blind_reads: Cell::new(0),
                 size: Cell::new(None),
@@ -3949,7 +3953,12 @@ mod tests {
                 return false;
             }
             self.scaled.borrow_mut().push(step);
-            if !self.keeps_scale.get() {
+            if self.sticks.get() {
+                if self.scaled.borrow().len() == 1 {
+                    self.step.set(step);
+                }
+                self.blind_reads.set(u32::MAX);
+            } else if !self.keeps_scale.get() {
                 self.step.set(step);
             }
             true
@@ -6782,24 +6791,159 @@ mod tests {
         }
     }
 
+    /// The iPad's connection breaks and is back. `off`: after so long that the
+    /// display was turned off.
+    fn comes_back(shared: &SharedControl, driver: &FakeDriver, ipad: u64, off: bool) {
+        disconnect(shared);
+        if off {
+            release(shared, driver);
+        }
+        connect_ipad(shared, ipad, (1488, 2266));
+        shared.sharp_text.connected();
+        if off {
+            start(shared, driver);
+        } else {
+            check_kept(shared, driver, ATTACH_TIMEOUT);
+            run(shared, driver, ATTACH_TIMEOUT, false);
+        }
+    }
+
+    fn away(shared: &SharedControl) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        let away = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
+        shared.second_screen.lock().fake_desktop_away = Some(away.clone());
+        away
+    }
+
+    #[test]
+    fn what_windows_refuses_is_not_tried_for_ever() {
+        let on_sleep = |_| {};
+        let normal = (1700, 1116);
+        for steps in [None, Some(4)] {
+            let (shared, driver) = sharp_for_ipad_1(&on_sleep);
+            driver.steps.set(steps);
+            driver.keeps_scale.set(true);
+            start(&shared, &driver);
+            comes_back(&shared, &driver, 1, false);
+            let twice = [OWN, normal, OWN, normal];
+            assert_eq!(*driver.sets.borrow(), twice, "once more");
+            for off in [false, true, false] {
+                comes_back(&shared, &driver, 1, off);
+                look(&shared, &driver);
+            }
+            assert_eq!(*driver.sets.borrow(), twice);
+            // Someone picks a size, and now Windows takes it.
+            driver.steps.set(Some(4));
+            driver.keeps_scale.set(false);
+            pick(&shared, &driver, TextSize::Normal);
+            assert_eq!(shown(&shared).0, OWN);
+
+            // The desktop is away whenever the display changes.
+            let (shared, driver) = sharp_for_ipad_1(&on_sleep);
+            let away = away(&shared);
+            driver.steps.set(steps);
+            driver.keeps_scale.set(true);
+            away.store(true, Ordering::Relaxed);
+            start(&shared, &driver);
+            for _ in 0..60 {
+                away.store(false, Ordering::Relaxed);
+                driver.sleep(scale::LOOK_EVERY);
+                scale::watch(&shared, &driver);
+                away.store(true, Ordering::Relaxed);
+                run(&shared, &driver, ATTACH_TIMEOUT, false);
+            }
+            assert_eq!(driver.sets.borrow().len(), 8, "{steps:?}");
+        }
+    }
+
+    /// The PC is locked during a session, and Windows neither says nor takes
+    /// a scale. Whatever happens then, it has its own back in the end.
+    #[test]
+    fn windows_has_its_own_scale_back_after_the_pc_was_locked() {
+        let on_sleep = |_| {};
+        for blind in [0, u32::MAX] {
+            for what in 0..5 {
+                let (shared, driver) = sharp_for_ipad_1(&on_sleep);
+                let away = away(&shared);
+                start(&shared, &driver);
+                let locked = |locked| {
+                    away.store(locked, Ordering::Relaxed);
+                    driver.takes_no_scale.set(locked);
+                    driver.blind_reads.set(if locked { blind } else { 0 });
+                };
+                locked(true);
+                look(&shared, &driver);
+                match what {
+                    0 => pick(&shared, &driver, TextSize::Bigger),
+                    1 => comes_back(&shared, &driver, 1, false),
+                    2 => comes_back(&shared, &driver, 1, true),
+                    3 => {
+                        comes_back(&shared, &driver, 2, false);
+                        pick(&shared, &driver, TextSize::Bigger);
+                    }
+                    _ => {
+                        pick(&shared, &driver, TextSize::Bigger);
+                        locked(false);
+                        comes_back(&shared, &driver, 2, false);
+                    }
+                }
+                locked(false);
+                (0..5).for_each(|_| look(&shared, &driver));
+                assert_eq!(shown(&shared).0, OWN, "{blind} {what}");
+                disable(&shared, &driver);
+                assert_eq!(driver.step.get(), 1, "{blind} {what}");
+            }
+        }
+    }
+
+    /// Windows sets the scale, but then neither says so nor takes the one from
+    /// before. That one is there again at the latest after the next start.
+    #[test]
+    fn a_scale_that_windows_does_not_take_back_at_once_is_not_forgotten() {
+        let on_sleep = |_| {};
+        let (shared, driver) = sharp_for_ipad_1(&on_sleep);
+        driver.sticks.set(true);
+        start(&shared, &driver);
+        assert_eq!((driver.step.get(), shown(&shared).0), (2, (1700, 1116)));
+        assert_eq!(*driver.scaled.borrow(), [2, 1]);
+        driver.sticks.set(false);
+        driver.blind_reads.set(0);
+        disable(&shared, &driver);
+        start(&shared, &driver);
+        disable(&shared, &driver);
+        assert_eq!(driver.step.get(), 1);
+    }
+
     /// Smoother at 120 on a card that opens its encoder again for another
-    /// rate. `makes`: the pictures a second it manages at the smaller size and
-    /// at the iPad's own. How many of ten minutes' seconds rest at 60.
-    fn ten_minutes_of_smoother(
+    /// rate.
+    fn with_smoother(shared: &SharedControl) {
+        shared.target_fps.store(120, Ordering::SeqCst);
+        shared.client_preferred_fps.store(120, Ordering::SeqCst);
+        let mut picture = shared.picture.lock();
+        picture.choose(Some(crate::picture::Picture::Smoother));
+        picture.stream_started(15_000_000);
+        picture.screen_shows(120);
+    }
+
+    /// So many seconds of it, each with the pictures the screen shows and
+    /// those the card manages at the smaller size and at the iPad's own. How
+    /// many of the seconds have the iPad's own pixels, and how many rest at 60.
+    fn seconds_of_smoother(
         shared: &SharedControl,
         driver: &FakeDriver,
-        shows: u32,
-        makes: [u32; 2],
-    ) -> u32 {
+        seconds: u32,
+        each: impl Fn(u32) -> (u32, [u32; 2]),
+    ) -> (u32, u32) {
         let sharp = &shared.sharp_text;
-        let mut resting = 0;
+        let (mut own, mut resting) = (0, 0);
         let mut opened = None;
-        for _ in 0..600 {
+        for second in 0..seconds {
+            let (shows, makes) = each(second);
             let now = (driver.size.get(), shared.effective_fps());
             if opened.replace(now) != Some(now) {
                 sharp.encoder_opened("h264_amf", now.1, false, driver.now());
             }
             let fps = now.1;
+            own += u32::from(now.0 == Some(OWN));
             resting += u32::from(fps == 60);
             let can = makes[usize::from(now.0 == Some(OWN))];
             let encoded = can.min(shows).min(fps);
@@ -6820,37 +6964,96 @@ mod tests {
             let mut picture = shared.picture.lock();
             picture.reported(driver.now());
         }
-        resting
+        (own, resting)
     }
 
     #[test]
     fn smoother_gives_up_the_sharp_text_before_its_frame_rate() {
-        use crate::picture::Picture;
         let on_sleep = |_| {};
         let normal = (1700, 1116);
+        // Twenty minutes: the size at the end, at most so many seconds at 60.
         for (shows, makes, size, rests) in [
-            (120, [109, 73], normal, false),
-            (120, [120, 93], normal, false),
-            (120, [120, 117], OWN, false),
-            // Not even at the smaller size.
-            (120, [70, 50], normal, true),
+            (120, [109, 73], normal, 70),
+            (120, [120, 93], normal, 0),
+            (120, [120, 117], OWN, 0),
+            // A game: just enough for Smoother, and just too few.
+            (100, [109, 73], normal, 70),
+            (91, [109, 73], normal, 70),
+            (89, [109, 73], OWN, 1200),
+            (80, [109, 73], OWN, 1200),
+            // Not even at the smaller size: then the sharp text.
+            (120, [85, 58], OWN, 1200),
+            // Too slow for that at 60 as well.
+            (120, [70, 50], normal, 1200),
             // A film: the PC isn't the reason.
-            (24, [120, 120], OWN, true),
+            (24, [120, 120], OWN, 1200),
         ] {
             let (shared, driver) = sharp_for_ipad_1(&on_sleep);
-            shared.target_fps.store(120, Ordering::SeqCst);
-            shared.client_preferred_fps.store(120, Ordering::SeqCst);
-            {
-                let mut picture = shared.picture.lock();
-                picture.choose(Some(Picture::Smoother));
-                picture.stream_started(15_000_000);
-                picture.screen_shows(120);
-            }
+            with_smoother(&shared);
             start(&shared, &driver);
-            let resting = ten_minutes_of_smoother(&shared, &driver, shows, makes);
+            let (_, resting) = seconds_of_smoother(&shared, &driver, 1200, |_| (shows, makes));
             assert_eq!(driver.size.get(), Some(size), "{shows} {makes:?}");
-            assert_eq!(resting > 0, rests, "{shows} {makes:?}: {resting} s");
+            assert!(resting <= rests, "{shows} {makes:?}: {resting} s");
+            assert!(driver.sets.borrow().len() <= 4, "{shows} {makes:?}");
         }
+    }
+
+    /// An hour of work with Smoother, with ten quiet seconds in every two
+    /// minutes. In the last five of each `every` seconds the card manages 60
+    /// at any size.
+    #[test]
+    fn an_hour_with_smoother_is_mostly_sharp_on_a_fast_pc() {
+        let on_sleep = |_| {};
+        let hour = |every: Option<u32>, makes| {
+            let (shared, driver) = sharp_for_ipad_1(&on_sleep);
+            with_smoother(&shared);
+            start(&shared, &driver);
+            let (own, resting) = seconds_of_smoother(&shared, &driver, 3600, |second| {
+                let shows = if second % 120 < 110 { 120 } else { 0 };
+                let bad = every.is_some_and(|every| second % every >= every - 5);
+                (shows, if bad { [60, 60] } else { makes })
+            });
+            let changes = driver.sets.borrow().len();
+            (own, resting, changes)
+        };
+        // At most so many seconds at 60: as many as without the sharp text.
+        for (every, rests) in [
+            (None, 0),
+            (Some(1810), 60),
+            (Some(610), 330),
+            (Some(310), 700),
+            (Some(250), 800),
+        ] {
+            let (own, resting, changes) = hour(every, [120, 117]);
+            let seen = format!("{every:?}: {own} s sharp, {resting} s at 60, {changes} changes");
+            assert!(own > 2800 && resting <= rests && changes <= 3, "{seen}");
+        }
+        // One that is too slow for it tries again after 10 and 30 minutes.
+        let (own, resting, changes) = hour(None, [109, 73]);
+        assert!(own < 150 && resting <= 70, "{own} s sharp, {resting} at 60");
+        assert_eq!(changes, 6);
+    }
+
+    /// A film with a resolution of its own has no size the display could give
+    /// up, so Smoother rests as at any other.
+    #[test]
+    fn smoother_rests_for_a_film_at_its_own_resolution() {
+        let on_sleep = |_| {};
+        let (shared, driver) = sharp_for_ipad_1(&on_sleep);
+        with_smoother(&shared);
+        start(&shared, &driver);
+        seconds_of_smoother(&shared, &driver, 60, |_| (120, [120, 117]));
+        driver.size.set(Some((1920, 1080)));
+        shared.sharp_text.begin();
+        let film = seconds_of_smoother(&shared, &driver, 600, |_| (30, [120, 117]));
+        assert!(film.1 > 550, "{film:?}");
+        // The same while the desktop is away.
+        driver.size.set(Some(OWN));
+        look(&shared, &driver);
+        away(&shared).store(true, Ordering::Relaxed);
+        shared.sharp_text.begin();
+        let film = seconds_of_smoother(&shared, &driver, 600, |_| (30, [120, 117]));
+        assert!(film.1 > 550, "{film:?}");
     }
 
     /// The display has the iPad's own pixels already, chosen as such.
@@ -6882,7 +7085,7 @@ mod tests {
         let bigger = Some(TextSize::Bigger);
         assert_eq!(shown(&shared), (OWN, bigger, None), "the nearest");
         let menu = crate::capture::vdd_resolution_menu(&shared).unwrap();
-        assert!(menu.can_pick(TextSize::Bigger));
+        assert_eq!((menu.text, menu.saved_text), (bigger, None));
         assert_eq!(*driver.scaled.borrow(), [2], "left alone");
         disable(&shared, &driver);
         assert_eq!(driver.step.get(), 3, "not put back");
@@ -6902,8 +7105,6 @@ mod tests {
         look(&shared, &driver);
         look(&shared, &driver);
         assert_eq!(shown(&shared), (OWN, bigger, bigger));
-        let menu = crate::capture::vdd_resolution_menu(&shared).unwrap();
-        assert!(!menu.can_pick(TextSize::Bigger));
         pick(&shared, &driver, TextSize::Normal);
         assert_eq!(driver.step.get(), 2);
 
@@ -7022,6 +7223,34 @@ mod tests {
             .encoder_opened("libx264", 60, false, driver.now());
         look(&shared, &driver);
         assert_eq!(shown(&shared), (normal, text, text));
+    }
+
+    /// Without an iPad nothing is encoded. That is no slow PC, whether the
+    /// display is looked at meanwhile or not.
+    #[test]
+    fn a_connection_that_breaks_off_now_and_then_is_no_slow_pc() {
+        let on_sleep = |_| {};
+        for looked_at in [true, false] {
+            let (shared, driver) = sharp_for_ipad_1(&on_sleep);
+            shared
+                .sharp_text
+                .encoder_opened("h264_amf", 60, false, driver.now());
+            start(&shared, &driver);
+            for minute in 0..5 {
+                for _ in 0..70 {
+                    crate::sharp_text::count(&shared, 60, 60);
+                    look(&shared, &driver);
+                }
+                disconnect(&shared);
+                crate::sharp_text::count(&shared, 60, 0);
+                if looked_at {
+                    look(&shared, &driver);
+                }
+                connect_ipad(&shared, 1, (1488, 2266));
+                shared.sharp_text.connected();
+                assert_eq!(driver.size.get(), Some(OWN), "{looked_at} {minute}");
+            }
+        }
     }
 
     /// The PC's monitors are read just before the display is turned on, and

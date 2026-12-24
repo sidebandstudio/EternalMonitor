@@ -184,7 +184,7 @@ struct ConnectView: View {
                            known: manager.attemptPCKnown || manager.lostPC != nil, comesBack: manager.comesBack(after: problem),
                            tryAgain: manager.needsTryAgain,
                            cable: manager.transportMode == "USB", again: manager.noPictureAgain,
-                           privacy: manager.attemptPCPrivacy)
+                           isPrivate: !manager.attemptPrivatePCs.isEmpty)
         case .refusal?:
             return manager.versionMismatch.map { Trouble($0, pc: manager.attemptComputer) } ?? manager.connectionError.map(Trouble.init(message:))
         case nil: return nil
@@ -312,6 +312,7 @@ struct ConnectView: View {
     private func act(_ action: Trouble.Action) {
         switch action {
         case .retry: connectionManager.retry()
+        case .useCable: useCable()
         case .openSettings:
             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
         case .editAddress:
@@ -430,7 +431,7 @@ enum FirstRun {
     static let upgradeKeys: Set<String> = [
         "didSeeOnboarding", "lastHost", "lastPort", "recentConnections", "deviceId",
         "playPCaudio", "allowUSB", "showHUD", "keepScreenAwake", "autoResumeOnForeground",
-        "controlPC", "drawingMode", "commandAsControl", "autoReconnect", "targetFPS", "pictureFit", "cameraForCalls",
+        "controlPC", "drawingMode", "commandAsControl", DeviceSettings.fingersAreTouchKey, "autoReconnect", "targetFPS", "pictureFit", "cameraForCalls",
         "preferUSB", "promotionEnabled",
         "checkForUpdates", "updateDismissedBuild", "updatePopupClosedBuild",
         DiagnosticsUpload.enabledKey, FeedbackAsk.sessionsKey, FeedbackAsk.doneKey,

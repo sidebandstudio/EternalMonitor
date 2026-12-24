@@ -96,6 +96,11 @@ struct Computer: Codable, Equatable {
         return String(start) + "…"
     }
 
+    /// Without the characters that draw nothing.
+    static func visible(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.filter { !isInvisible($0) }))
+    }
+
     /// Draws nothing by itself: Unicode's default ignorable characters and
     /// the empty Braille pattern.
     private static func isInvisible(_ scalar: Unicode.Scalar) -> Bool {

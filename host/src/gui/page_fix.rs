@@ -203,7 +203,7 @@ impl AnalyzerApp {
     }
 
     /// [`Self::fix_a_problem`] from a card that already said that Windows
-    /// asks for permission, or that the Microsoft Store opens.
+    /// asks for permission.
     pub(super) fn fix_as_announced(&mut self, problem: Problem) {
         self.open_fix(Some(problem), true);
     }
@@ -744,19 +744,6 @@ impl AnalyzerApp {
                 tr("Click Yes in the window that comes up. This goes on by itself.").into(),
                 vec![
                     (Press::Answer(Answer::Yes), Tone::Primary, tr("Continue")),
-                    no(tr("Not now")),
-                ],
-            ),
-            Phase::Ask(Ask::Store) => head(
-                State::Asking,
-                tr("Your cable needs one free app").into(),
-                tr("Windows reaches an iPad by cable through Apple Devices, from Apple.").into(),
-                vec![
-                    (
-                        Press::Answer(Answer::Yes),
-                        Tone::Primary,
-                        tr("Get Apple Devices"),
-                    ),
                     no(tr("Not now")),
                 ],
             ),

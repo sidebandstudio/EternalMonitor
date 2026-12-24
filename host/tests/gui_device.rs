@@ -4,6 +4,8 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, accesskit::Role, vec2, Key, Vec2};
@@ -14,6 +16,7 @@ use eternal_host::control::{
     CaptureTarget, GuiControl, SharedControl, VddStatus, CAPTURE_VIRTUAL_SENTINEL,
 };
 use eternal_host::gui::{AnalyzerApp, Platform};
+use eternal_host::input::{InputThread, Touch};
 use eternal_host::pairing::Pairing;
 use eternal_host::picture::Picture;
 use eternal_host::screen_controls::Asker;
@@ -214,6 +217,7 @@ impl Ipad {
             (DEVICE_LIVE_NUMBERS, DEVICE_OFF),
             (DEVICE_COMMAND_KEY, COMMAND_CONTROL),
             (DEVICE_DRAWING_MODE, DEVICE_OFF),
+            (DEVICE_FINGERS, FINGERS_MOUSE),
         ]
         .map(|(kind, value)| (kind, vec![value]));
         let session = connect_as(shared, FEATURES, id, name);
@@ -348,6 +352,7 @@ fn the_ipads_settings_from_the_home_page() {
     let pc = Pc::new();
     let mut results = SnapshotResults::new();
     a_change_shows_at_once_and_the_ipad_has_the_last_word(&pc, &mut results);
+    fingers_are_a_mouse_or_a_touchscreen(&pc, &mut results);
     a_name_is_typed_here(&pc, &mut results);
     an_ipad_that_is_away_can_only_be_read(&pc, &mut results);
     what_changed_meanwhile_is_marked(&pc, &mut results);
@@ -441,6 +446,73 @@ fn a_change_shows_at_once_and_the_ipad_has_the_last_word(pc: &Pc, results: &mut 
     results.extend_harness(&mut app);
 }
 
+fn fingers_are_a_mouse_or_a_touchscreen(pc: &Pc, results: &mut SnapshotResults) {
+    const MOUSE: &str = "Tap to click, drag to move, two fingers to scroll.";
+    const TOUCHSCREEN: &str =
+        "Scroll and pinch as on a tablet, and tap the small bar for the controls.";
+    const REFUSED: &str = "Windows didn't allow a touchscreen, so your fingers work as a mouse.";
+    pc.afresh();
+    let shared = shared();
+    let mut ipad = Ipad::new(&shared);
+    ipad.set(DEVICE_TOUCH, vec![DEVICE_ON]);
+    ipad.say();
+    let mut app = window(&shared, OPENS, 1.0);
+    press(&mut app, "iPad settings");
+    let waits = |app: &Harness<'_, _>| disabled(app, Role::Button, "Touchscreen");
+    assert!(shows(&app, "Fingers work as") && shows(&app, MOUSE));
+    assert!(!waits(&app));
+    press(&mut app, "Touchscreen");
+    assert!(shows(&app, TOUCHSCREEN) && !shows(&app, MOUSE));
+    assert_eq!(ipad.answer(), [(DEVICE_FINGERS, vec![FINGERS_TOUCHSCREEN])]);
+    app.run_steps(4);
+    snapshot(&mut app, "device-touchscreen");
+
+    ipad.set(DEVICE_TOUCH, vec![DEVICE_OFF]);
+    ipad.say();
+    app.run_steps(4);
+    assert!(waits(&app), "touch is off");
+    ipad.set(DEVICE_TOUCH, vec![DEVICE_ON]);
+    // Drawing mode keeps the fingers off the picture.
+    ipad.set(DEVICE_DRAWING_MODE, vec![DEVICE_ON]);
+    ipad.say();
+    app.run_steps(4);
+    assert!(waits(&app));
+
+    // The graphics tablet has only the Pencil.
+    shared.tablet_requested.store(true, Ordering::SeqCst);
+    app.run_steps(4);
+    assert!(!shows(&app, "Fingers work as") && shows(&app, "Graphics tablet needs it."));
+    results.extend_harness(&mut app);
+
+    // Windows gave no touch device.
+    let mut shared = self::shared();
+    shared.input = Arc::new(InputThread::recording_with(Touch::Refused).0);
+    let mut ipad = Ipad::new(&shared);
+    ipad.set(DEVICE_TOUCH, vec![DEVICE_ON]);
+    ipad.set(DEVICE_FINGERS, vec![FINGERS_TOUCHSCREEN]);
+    ipad.say();
+    let mut app = window(&shared, OPENS, 1.0);
+    press(&mut app, "iPad settings");
+    let started = Instant::now();
+    while !shows(&app, REFUSED) {
+        assert!(started.elapsed() < Duration::from_secs(20), "never said");
+        std::thread::sleep(Duration::from_millis(20));
+        app.run_steps(1);
+    }
+    snapshot(&mut app, "device-touchscreen-refused");
+    press(&mut app, "Mouse");
+    assert!(!shows(&app, REFUSED));
+    assert_eq!(ipad.answer(), [(DEVICE_FINGERS, vec![FINGERS_MOUSE])]);
+
+    // An app from before the choice.
+    ipad.said.settings.retain(|s| s.kind != DEVICE_FINGERS);
+    ipad.said.revision += 1;
+    ipad.say();
+    app.run_steps(4);
+    assert!(!shows(&app, "Fingers work as") && shows(&app, MOUSE));
+    results.extend_harness(&mut app);
+}
+
 fn a_name_is_typed_here(pc: &Pc, results: &mut SnapshotResults) {
     pc.afresh();
     let shared = shared();
@@ -492,7 +564,7 @@ fn an_ipad_that_is_away_can_only_be_read(pc: &Pc, results: &mut SnapshotResults)
     let started = Instant::now();
     let kept = |saved: &SettingsFile| {
         let known = saved.last_ipad.as_ref();
-        known.is_some_and(|known| known.settings.len() == 9 && known.last_seen.is_some())
+        known.is_some_and(|known| known.settings.len() == 10 && known.last_seen.is_some())
     };
     while !kept(&pc.saved()) {
         assert!(started.elapsed() < Duration::from_secs(20), "never saved");

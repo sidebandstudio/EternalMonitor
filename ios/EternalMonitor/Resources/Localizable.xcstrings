@@ -7825,6 +7825,77 @@
         }
       }
     },
+    "Weak Wi-Fi" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إشارة Wi-Fi ضعيفة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schwaches Wi-Fi"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Weak Wi-Fi"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wi-Fi débil"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wi-Fi faible"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "कमज़ोर Wi-Fi"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wi-Fiが弱い"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wi-Fi 약함"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wi-Fi fraco"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Слабый Wi-Fi"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wi-Fi 信号弱"
+          }
+        }
+      }
+    },
     "Web page" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -12659,73 +12730,73 @@
         }
       }
     },
-    "Keep Apple Devices open on the PC." : {
+    "Plug in the cable and open EternalMonitor on your PC." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "أبقِ Apple Devices مفتوحًا على الكمبيوتر."
+            "value" : "وصّل الكابل وافتح EternalMonitor على الكمبيوتر."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lass Apple Devices auf dem PC geöffnet."
+            "value" : "Steck das Kabel an und öffne EternalMonitor auf deinem PC."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Keep Apple Devices open on the PC."
+            "value" : "Plug in the cable and open EternalMonitor on your PC."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mantén Apple Devices abierto en el PC."
+            "value" : "Conecta el cable y abre EternalMonitor en tu PC."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Laissez Apple Devices ouvert sur le PC."
+            "value" : "Branchez le câble et ouvrez EternalMonitor sur votre PC."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC पर Apple Devices खुला रखें।"
+            "value" : "केबल लगाएँ और अपने PC पर EternalMonitor खोलें।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC で Apple Devices を開いたままにしてください。"
+            "value" : "ケーブルを差し込み、PC で EternalMonitor を開いてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC에서 Apple Devices를 열어 두세요."
+            "value" : "케이블을 꽂고 PC에서 EternalMonitor를 여세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mantenha o Apple Devices aberto no PC."
+            "value" : "Conecte o cabo e abra o EternalMonitor no seu PC."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не закрывайте Apple Devices на ПК."
+            "value" : "Подключите кабель и откройте EternalMonitor на ПК."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "请在电脑上保持 Apple Devices 打开。"
+            "value" : "插上线缆，并在电脑上打开 EternalMonitor。"
           }
         }
       }
@@ -14079,73 +14150,73 @@
         }
       }
     },
-    "Open EternalMonitor and Apple Devices on your PC. Then unplug the cable and plug it in again." : {
+    "Open EternalMonitor on your PC. Then unplug the cable and plug it in again." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "افتح EternalMonitor وApple Devices على الكمبيوتر. ثم افصل الكابل وأعد توصيله."
+            "value" : "افتح EternalMonitor على الكمبيوتر. ثم افصل الكابل وأعد توصيله."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Öffne EternalMonitor und Apple Devices auf deinem PC. Zieh dann das Kabel ab und steck es wieder ein."
+            "value" : "Öffne EternalMonitor auf deinem PC. Zieh dann das Kabel ab und steck es wieder ein."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open EternalMonitor and Apple Devices on your PC. Then unplug the cable and plug it in again."
+            "value" : "Open EternalMonitor on your PC. Then unplug the cable and plug it in again."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Abre EternalMonitor y Apple Devices en tu PC. Luego desconecta el cable y vuelve a conectarlo."
+            "value" : "Abre EternalMonitor en tu PC. Luego desconecta el cable y vuelve a conectarlo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ouvrez EternalMonitor et Apple Devices sur votre PC. Puis débranchez le câble et rebranchez-le."
+            "value" : "Ouvrez EternalMonitor sur votre PC. Puis débranchez le câble et rebranchez-le."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "अपने PC पर EternalMonitor और Apple Devices खोलें। फिर केबल निकालकर दोबारा लगाएँ।"
+            "value" : "अपने PC पर EternalMonitor खोलें। फिर केबल निकालकर दोबारा लगाएँ।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC で EternalMonitor と Apple Devices を開いてから、ケーブルを抜いて差し直してください。"
+            "value" : "PC で EternalMonitor を開いてから、ケーブルを抜いて差し直してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC에서 EternalMonitor와 Apple Devices를 여세요. 그런 다음 케이블을 뺐다가 다시 꽂으세요."
+            "value" : "PC에서 EternalMonitor를 여세요. 그런 다음 케이블을 뺐다가 다시 꽂으세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Abra o EternalMonitor e o Apple Devices no seu PC. Depois tire o cabo e conecte de novo."
+            "value" : "Abra o EternalMonitor no seu PC. Depois tire o cabo e conecte de novo."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Откройте EternalMonitor и Apple Devices на ПК. Затем отсоедините кабель и подключите его снова."
+            "value" : "Откройте EternalMonitor на ПК. Затем отсоедините кабель и подключите его снова."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在电脑上打开 EternalMonitor 和 Apple Devices，然后拔下线缆再重新插上。"
+            "value" : "在电脑上打开 EternalMonitor，然后拔下线缆再重新插上。"
           }
         }
       }
@@ -43450,144 +43521,73 @@
         }
       }
     },
-    "If it was set up again or went back to an older version, forget this PC here, then pair it again." : {
+    "If it was set up again or went back to an older version, forget this PC here, then pair it again. If it's another PC with the same name, rename one of them or update the one with the older version." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "إذا أُعيد إعداده أو عاد إلى إصدار أقدم، فانسَ هذا الكمبيوتر هنا، ثم اقترن به من جديد."
+            "value" : "إذا أُعيد إعداده أو عاد إلى إصدار أقدم، فانسَ هذا الكمبيوتر هنا، ثم اقترن به من جديد. وإذا كان كمبيوترًا آخر بالاسم نفسه، فغيّر اسم أحدهما أو حدّث الذي يعمل بالإصدار الأقدم."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wurde er neu eingerichtet oder hat er wieder eine ältere Version, vergiss diesen PC hier und kopple ihn dann neu."
+            "value" : "Wurde er neu eingerichtet oder hat er wieder eine ältere Version, vergiss diesen PC hier und kopple ihn dann neu. Ist es ein anderer PC mit demselben Namen, benenne einen von beiden um oder aktualisiere den mit der älteren Version."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "If it was set up again or went back to an older version, forget this PC here, then pair it again."
+            "value" : "If it was set up again or went back to an older version, forget this PC here, then pair it again. If it's another PC with the same name, rename one of them or update the one with the older version."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Si se configuró de nuevo o volvió a una versión anterior, olvida este PC aquí y vincúlalo otra vez."
+            "value" : "Si se configuró de nuevo o volvió a una versión anterior, olvida este PC aquí y vincúlalo otra vez. Si es otro PC con el mismo nombre, cambia el nombre de uno de los dos o actualiza el que tiene la versión anterior."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "S'il a été réinstallé ou est revenu à une version plus ancienne, oubliez ce PC ici, puis jumelez-le de nouveau."
+            "value" : "S'il a été réinstallé ou est revenu à une version plus ancienne, oubliez ce PC ici, puis jumelez-le de nouveau. S'il s'agit d'un autre PC portant le même nom, renommez l'un des deux ou mettez à jour celui qui a la version la plus ancienne."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "अगर उसे दोबारा सेट अप किया गया है या उस पर फिर से पुराना वर्शन है, तो यहाँ इस PC को भूल जाएँ, फिर दोबारा पेयर करें।"
+            "value" : "अगर उसे दोबारा सेट अप किया गया है या उस पर फिर से पुराना वर्शन है, तो यहाँ इस PC को भूल जाएँ, फिर दोबारा पेयर करें। अगर यह इसी नाम का दूसरा PC है, तो दोनों में से एक का नाम बदलें या पुराने वर्शन वाले PC को अपडेट करें।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC を設定し直した場合や古いバージョンに戻した場合は、ここでこの PC を削除してから、もう一度ペアリングしてください。"
+            "value" : "PC を設定し直した場合や古いバージョンに戻した場合は、ここでこの PC を削除してから、もう一度ペアリングしてください。同じ名前の別の PC の場合は、どちらかの名前を変えるか、バージョンが古い方をアップデートしてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC를 새로 설정했거나 이전 버전으로 되돌렸다면 여기서 이 PC를 지운 뒤 다시 페어링하세요."
+            "value" : "PC를 새로 설정했거나 이전 버전으로 되돌렸다면 여기서 이 PC를 지운 뒤 다시 페어링하세요. 이름이 같은 다른 PC라면 둘 중 하나의 이름을 바꾸거나 이전 버전인 PC를 업데이트하세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Se ele foi configurado de novo ou voltou a uma versão mais antiga, esqueça este PC aqui e pareie de novo."
+            "value" : "Se ele foi configurado de novo ou voltou a uma versão mais antiga, esqueça este PC aqui e pareie de novo. Se for outro PC com o mesmo nome, renomeie um deles ou atualize o que tem a versão mais antiga."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Если его настроили заново или вернули на старую версию, забудьте здесь этот ПК и выполните сопряжение снова."
+            "value" : "Если его настроили заново или вернули на старую версию, забудьте здесь этот ПК и выполните сопряжение снова. Если это другой ПК с тем же именем, переименуйте один из них или обновите тот, на котором старая версия."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "如果电脑重新设置过或换回了旧版本，请在这里忘记这台电脑，然后重新配对。"
-          }
-        }
-      }
-    },
-    "This iPad knows another PC with this name. Give one of them another name, then try again." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "يعرف هذا الـ iPad كمبيوترًا آخر بهذا الاسم. غيّر اسم أحدهما، ثم حاول مرة أخرى."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dieses iPad kennt einen anderen PC mit diesem Namen. Gib einem von beiden einen anderen Namen und versuch es noch einmal."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "This iPad knows another PC with this name. Give one of them another name, then try again."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Este iPad conoce otro PC con este nombre. Ponle otro nombre a uno de los dos e inténtalo de nuevo."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Cet iPad connaît un autre PC portant ce nom. Donnez un autre nom à l'un des deux, puis réessayez."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "यह iPad इसी नाम के एक दूसरे PC को जानता है। दोनों में से एक का नाम बदलें, फिर दोबारा कोशिश करें।"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この iPad は同じ名前の別の PC を知っています。どちらかの名前を変えてから、もう一度お試しください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 iPad는 같은 이름의 다른 PC를 알고 있습니다. 둘 중 하나의 이름을 바꾼 뒤 다시 시도하세요."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Este iPad conhece outro PC com este nome. Dê outro nome a um deles e tente de novo."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Этот iPad знает другой ПК с таким именем. Переименуйте один из них и попробуйте ещё раз."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这台 iPad 认识另一台同名的电脑。请给其中一台换个名称，然后重试。"
+            "value" : "如果电脑重新设置过或换回了旧版本，请在这里忘记这台电脑，然后重新配对。如果这是另一台同名的电脑，请给其中一台换个名称，或更新版本较旧的那台。"
           }
         }
       }
@@ -43663,73 +43663,73 @@
         }
       }
     },
-    "It doesn't ask for a code, and the connection isn't private: others on your network could look on. Update EternalMonitor on the PC to make it private." : {
+    "The connection isn't private: others on your network could look on. Update EternalMonitor on the PC to make it private." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "لا يطلب هذا الكمبيوتر رمزًا، والاتصال ليس خاصًا، وقد يتمكن آخرون على شبكتك من المشاهدة. حدّث EternalMonitor على الكمبيوتر ليصبح خاصًا."
+            "value" : "الاتصال ليس خاصًا، وقد يتمكن آخرون على شبكتك من المشاهدة. حدّث EternalMonitor على الكمبيوتر ليصبح خاصًا."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Er fragt nach keinem Code, und die Verbindung ist nicht privat: Andere in deinem Netzwerk könnten mitsehen. Aktualisiere EternalMonitor auf dem PC, dann wird sie privat."
+            "value" : "Die Verbindung ist nicht privat: Andere in deinem Netzwerk könnten mitsehen. Aktualisiere EternalMonitor auf dem PC, dann wird sie privat."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "It doesn't ask for a code, and the connection isn't private: others on your network could look on. Update EternalMonitor on the PC to make it private."
+            "value" : "The connection isn't private: others on your network could look on. Update EternalMonitor on the PC to make it private."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No pide ningún código y la conexión no es privada: otras personas de tu red podrían ver la pantalla. Actualiza EternalMonitor en el PC para que sea privada."
+            "value" : "La conexión no es privada: otras personas de tu red podrían ver la pantalla. Actualiza EternalMonitor en el PC para que sea privada."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Il ne demande pas de code et la connexion n'est pas privée : d'autres personnes sur votre réseau pourraient regarder. Mettez à jour EternalMonitor sur le PC pour la rendre privée."
+            "value" : "La connexion n'est pas privée : d'autres personnes sur votre réseau pourraient regarder. Mettez à jour EternalMonitor sur le PC pour la rendre privée."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "यह कोड नहीं माँगता और कनेक्शन निजी नहीं है: आपके नेटवर्क पर दूसरे लोग देख सकते हैं। इसे निजी बनाने के लिए PC पर EternalMonitor अपडेट करें।"
+            "value" : "कनेक्शन निजी नहीं है: आपके नेटवर्क पर दूसरे लोग देख सकते हैं। इसे निजी बनाने के लिए PC पर EternalMonitor अपडेट करें।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この PC はコードを求めず、接続は保護されていません。同じネットワークの他の人に見られる可能性があります。PC の EternalMonitor をアップデートすると保護されます。"
+            "value" : "この接続は保護されていません。同じネットワークの他の人に見られる可能性があります。PC の EternalMonitor をアップデートすると保護されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 PC는 코드를 요구하지 않으며 연결이 비공개가 아니어서 같은 네트워크의 다른 사람이 볼 수 있습니다. PC에서 EternalMonitor를 업데이트하면 비공개 연결이 됩니다."
+            "value" : "연결이 비공개가 아니어서 같은 네트워크의 다른 사람이 볼 수 있습니다. PC에서 EternalMonitor를 업데이트하면 비공개 연결이 됩니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ele não pede código e a conexão não é privada: outras pessoas na sua rede poderiam ver a tela. Atualize o EternalMonitor no PC para que ela fique privada."
+            "value" : "A conexão não é privada: outras pessoas na sua rede poderiam ver a tela. Atualize o EternalMonitor no PC para que ela fique privada."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Он не запрашивает код, и подключение не защищено: другие в вашей сети смогут видеть экран. Обновите EternalMonitor на ПК, и оно станет защищённым."
+            "value" : "Подключение не защищено: другие в вашей сети смогут видеть экран. Обновите EternalMonitor на ПК, и оно станет защищённым."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "它不要求配对码，而且连接未加密，同一网络中的其他人可能会看到画面。在电脑上更新 EternalMonitor 后，连接就会受到加密保护。"
+            "value" : "连接未加密，同一网络中的其他人可能会看到画面。在电脑上更新 EternalMonitor 后，连接就会受到加密保护。"
           }
         }
       }

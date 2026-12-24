@@ -348,6 +348,12 @@ final class GoldenTests: XCTestCase {
         XCTAssertEqual(maxReply, .accept(parsed))
         XCTAssertEqual(try Msg2Payload.parse(v["accept_max.payload_with_trailing_bytes"]), .accept(parsed),
                        "encrypted payloads are append-only")
+        // What the host can do beside its caps, in the bytes after the rights.
+        accept.more = 0x0102_0304
+        XCTAssertEqual(Msg2Payload.accept(accept).encode(), v["input.accept_max_payload"] + [4, 3, 2, 1])
+        parsed.more = accept.more
+        XCTAssertEqual(try Msg2Payload.parse(Msg2Payload.accept(accept).encode()), .accept(parsed))
+        accept.more = 0
         let maxKeys = try XCTUnwrap(maxKeysOrNil)
         XCTAssertEqual(hex(maxKeys.handshakeHash), hex(v["accept_max.handshake_hash"]))
         XCTAssertEqual(bytes(maxKeys.initiatorToResponder), v["accept_max.key.initiator_to_responder"])

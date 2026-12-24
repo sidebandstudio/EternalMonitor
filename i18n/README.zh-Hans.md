@@ -37,7 +37,7 @@ EternalMonitor 将 iPad 变成 Windows 电脑的显示器。它免费、基于 M
 
 1. **安装 Windows 应用。** 在配备 NVIDIA、AMD 或 Intel 显卡的 64 位 Windows 10（版本 1809 或更高）或 Windows 11 上运行 [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe)。如果 Windows SmartScreen 提示，请选择**更多信息**，然后选择**仍要运行**。[发行页面](https://github.com/sidebandstudio/EternalMonitor/releases/latest)列出了文件的 SHA-256。 Windows 10 和 11 均支持镜像显示。要使用第二屏幕，建议使用 Windows 11。
 2. **安装 iPad 应用。** 在运行 iPadOS 17 或更高版本的 iPad 上，打开 [App Store 中的 EternalMonitor](https://apps.apple.com/app/id6774838098)，然后轻点**获取**。
-3. **连接。** 在同一网络上打开两个应用，在 iPad 上轻点你的电脑，或扫描电脑显示的 QR 码。在 Windows 10 22H2 或 Windows 11 上使用 USB 时，请连接线缆，并在电脑上保持 Apple 的免费应用 [Apple Devices](https://apps.microsoft.com/detail/9np83lwlpz9k) 打开。
+3. **连接。** 在同一网络上打开两个应用，在 iPad 上轻点你的电脑，或扫描电脑显示的 QR 码。或者插上线缆，就这么简单。
 
 [设置指南](../SETUP.md)使用准确的按钮名称介绍每个步骤。[下载页面](https://eternalmonitor.dev/zh-hans/download.html)列出了配合使用的 Windows 和 iPad 版本。
 

@@ -116,7 +116,7 @@ pub fn web(address: &str) -> Result<Do, Words> {
 }
 
 /// `www.` left out. None unless it is a web address.
-fn host_of(address: &str) -> Option<&str> {
+pub(super) fn host_of(address: &str) -> Option<&str> {
     let (scheme, rest) = address.split_once("://")?;
     let web = scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http");
     let plain = address

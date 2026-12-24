@@ -109,6 +109,9 @@ foreach ($doc in @("README.md", "LICENSE", "scripts\QUICKSTART.txt")) {
 # The Geist fonts are embedded in the exe; the OFL requires their licence to ship with them.
 Copy-Item "host\assets\fonts\OFL.txt" (Join-Path $staging "Geist-OFL.txt")
 Copy-Item "host\assets\fonts\Noto-OFL.txt" (Join-Path $staging "Noto-OFL.txt")
+# Windows reads it to install an app from the Microsoft Store for the user.
+Copy-Item "host\assets\winget\Microsoft.Management.Deployment.winmd" $staging
+Copy-Item "host\assets\winget\LICENSE.txt" (Join-Path $staging "winget-LICENSE.txt")
 
 # --- Stage the bundled virtual display driver, if supplied -----------------------
 Write-Host "[3/5] Looking for the virtual display driver..."

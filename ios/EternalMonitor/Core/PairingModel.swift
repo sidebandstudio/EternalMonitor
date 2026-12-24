@@ -8,7 +8,7 @@ final class PairingModel: ObservableObject, Identifiable {
     let id = UUID()
     @Published private(set) var code = ""
     /// The code goes to a PC that can't seal it, and the screen says so.
-    @Published var isOpen = false
+    @Published private(set) var isOpen = false
     @Published private(set) var error: String?
     @Published private(set) var submitting = false
     @Published private(set) var blockedUntil: Date?
@@ -47,6 +47,17 @@ final class PairingModel: ObservableObject, Identifiable {
             refusals += 1
         }
         submitting = false
+    }
+
+    /// Whether the code goes to the PC as it is. One that was typed before the
+    /// screen said so went nowhere: it is typed again, or not.
+    func goes(open: Bool) {
+        if open, !isOpen {
+            submitting = false
+            error = nil
+            code = ""
+        }
+        isOpen = open
     }
 
     /// The PC has no code on its screen, so it didn't look at this one.

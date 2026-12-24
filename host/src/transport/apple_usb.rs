@@ -1,7 +1,5 @@
-//! Why USB cannot work yet: an iPad on the cable, and whether Apple Devices
-//! is installed. Windows only reaches an iPad through Apple's device service,
-//! and the Microsoft Store Apple Devices app runs that service only while the
-//! app is open. The USB supervisor asks only when the service is unreachable.
+//! The iPads Windows sees on a cable, and the Apple Devices app: its service
+//! reaches them while it is open, and [`super::cable`] does without it.
 
 /// The Microsoft Store package that provides Apple's device service.
 pub const APPLE_DEVICES_FAMILY: &str = "AppleInc.AppleDevices_nzyj5cx40ttqa";
@@ -13,8 +11,6 @@ pub struct AppleUsbState {
     pub cabled_devices: usize,
     /// Those of them that are certainly iPads.
     pub ipads: usize,
-    /// The Microsoft Store Apple Devices app is installed for this user.
-    pub apple_devices_installed: bool,
 }
 
 /// The USB product ID of every iPad that runs the app. iPhones have others.
@@ -49,7 +45,6 @@ pub fn probe() -> AppleUsbState {
         AppleUsbState {
             cabled_devices: products.len(),
             ipads: products.iter().filter(|&&id| id == IPAD_PRODUCT).count(),
-            apple_devices_installed: windows_impl::apple_devices_installed(),
         }
     }
     #[cfg(not(windows))]
@@ -72,6 +67,9 @@ pub fn open_apple_devices() -> bool {
         false
     }
 }
+
+#[cfg(windows)]
+pub(crate) use windows_impl::{apple_devices_installed, present_usb_ids};
 
 #[cfg(windows)]
 mod windows_impl {

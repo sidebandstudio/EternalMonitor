@@ -14,6 +14,7 @@ use super::{
 };
 use crate::capture::recovery::CaptureBlock;
 use crate::control::{VddStatus, DEFAULT_TARGET_FPS};
+use crate::transport::cable::way::Say;
 use crate::updates::OlderSide;
 use crate::vdd::VddTaskHealth;
 use crate::vdd_device::{DeviceState, VddProblem};
@@ -28,10 +29,7 @@ const SOON: Duration = Duration::from_secs(10);
 const COMES_BACK: Duration = Duration::from_secs(45);
 /// Longer than every wait of a second screen's start together.
 const SECOND_SCREEN: Duration = Duration::from_secs(90);
-/// Apple Devices starts its service.
-const APPLE_OPENS: Duration = Duration::from_secs(60);
-/// Someone finds the button in the Microsoft Store and waits for the
-/// download.
+/// Someone answers in the cable's window and waits for a download.
 const INSTALLS: Duration = Duration::from_secs(30 * 60);
 /// The picture stays without a stop for this long.
 const SMOOTH: Duration = Duration::from_secs(30);
@@ -391,7 +389,7 @@ fn failed(facts: &Facts) -> bool {
 
 /// Which problem it is, from what the person said and what is so.
 fn which(problem: Problem, facts: &Facts) -> Problem {
-    let cable = !facts.apple_service && facts.cabled > 0;
+    let cable = facts.reachable == 0 && facts.cabled > 0;
     match problem {
         // An iPad on a cable that doesn't work waits for the cable.
         Problem::Reach if cable && facts.ipad.is_none() => Problem::Cable,
@@ -414,7 +412,7 @@ fn steps(problem: Problem, facts: &Facts) -> Vec<Step> {
     use Step::*;
     match problem {
         Problem::Reach | Problem::Unsure => vec![Running, Apps, Network, Firewall],
-        Problem::Cable => vec![Running, Plugged, Store, AppleDevices, OnCable],
+        Problem::Cable => vec![Running, Plugged, OnCable],
         Problem::SecondScreen => vec![Running, Driver, StartAgain, SmallerSize, OtherCard],
         Problem::Picture if facts.block == Some(CaptureBlock::UnsupportedOnThisGpu) => {
             vec![Running, OtherCard]
@@ -450,8 +448,6 @@ fn title(step: Step, encoder: &str) -> Text {
         Step::Network => "This PC is on a network",
         Step::Firewall => "Windows Firewall",
         Step::Plugged => "The cable is plugged in",
-        Step::Store => "Apple Devices is installed",
-        Step::AppleDevices => "Apple Devices is open",
         Step::OnCable => "Your iPad on the cable",
         Step::Driver => "Second screen driver",
         Step::StartAgain => "Starting it again",
@@ -580,7 +576,6 @@ impl Run {
             ipad.motion = ipad.motion.filter(|motion| self.since.is_new(motion));
         }
         if facts.cable_looks < self.since.cable_looks {
-            (facts.apple_service, facts.apple_devices) = (false, false);
             (facts.cabled, facts.reachable) = (0, 0);
         }
         Ok(facts)
@@ -1161,8 +1156,6 @@ impl Run {
             Step::Network => self.network(),
             Step::Firewall => self.firewall(),
             Step::Plugged => self.plugged(),
-            Step::Store => self.store(),
-            Step::AppleDevices => self.apple_devices(),
             Step::OnCable => self.on_cable(),
             Step::Driver => self.driver(),
             Step::StartAgain => self.start_again(),
@@ -1335,52 +1328,33 @@ impl Run {
         ))
     }
 
-    fn store(&mut self) -> Go<Found> {
-        let there = |facts: &Facts| facts.apple_devices || facts.apple_service;
-        if there(&self.look()?) {
-            return Ok(Found::Fine(say("Yes")));
-        }
-        if !std::mem::take(&mut self.agreed) {
-            self.ask(Ask::Store)?;
-        }
-        self.changing();
-        self.act(Act::OpenStore);
-        self.note(say(
-            "Install it from the page that opened. This goes on by itself.",
-        ));
-        if self.wait(INSTALLS, there)? {
-            return Ok(Found::Fine(say("Installed")));
-        }
-        Ok(you(
-            "Your cable needs one free app",
-            "Get Apple Devices from the Microsoft Store, then try again.",
-            Button::Again,
-        ))
-    }
-
-    fn apple_devices(&mut self) -> Go<Found> {
-        if self.look()?.apple_service {
-            return Ok(Found::Fine(say("Yes")));
-        }
-        self.changing();
-        self.act(Act::OpenAppleDevices);
-        if self.wait(APPLE_OPENS, |facts| facts.apple_service)? {
-            return Ok(Found::Fine(say("Now open")));
-        }
-        Ok(you(
-            "Apple Devices didn't open",
-            "Open Apple Devices from the Start menu and keep it open. Then try again.",
-            Button::Again,
-        ))
-    }
-
     fn on_cable(&mut self) -> Go<Found> {
-        if self.wait(COMES_BACK, |facts| facts.reachable > 0)? {
+        if self.look()?.reachable == 0 {
+            self.changing();
+            self.act(Act::TryCable);
+            self.wait(COMES_BACK, |facts| {
+                facts.reachable > 0 || facts.cable.in_window() || facts.cable == Say::GettingReady
+            })?;
+            // Its window goes on from here, until the cable works or the
+            // person chooses Wi-Fi.
+            self.wait(INSTALLS, |facts| {
+                facts.reachable > 0 || !facts.cable.in_window()
+            })?;
+        }
+        let facts = self.look()?;
+        if facts.reachable > 0 {
             return Ok(Found::Fixed(fixed(
                 say("Found"),
                 say("Your cable is ready"),
                 say("If your iPad asks, tap Trust. Then open EternalMonitor on it."),
             )));
+        }
+        if facts.cable == Say::GettingReady {
+            return Ok(you(
+                "Windows is still getting ready for your iPad",
+                "This needs the internet. Wi-Fi works meanwhile.",
+                Button::Again,
+            ));
         }
         Ok(you(
             "Windows can't talk to your iPad yet",

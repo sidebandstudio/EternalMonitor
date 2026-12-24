@@ -3,6 +3,8 @@
 //! sealed heartbeats, input through the v2 session, reconnects, roaming,
 //! the three record operations, and crashes inside each of them.
 
+use super::super::cable;
+use super::super::link::{Line, Link};
 use super::super::usb::TransportLinks;
 use super::*;
 use std::net::SocketAddr;
@@ -394,6 +396,51 @@ fn to_pad(rig: &mut Rig, pad: &mut Pad, sends: Vec<(PeerId, Vec<u8>)>) {
         outputs.extend(pad.client.handle_datagram(rig.now, &datagram, clock));
     }
     settle(rig, pad, outputs);
+}
+
+/// Over our own way to the cable: the first packets, before anything is agreed,
+/// and the sealed ones after them arrive whole in both directions, and one
+/// that isn't confirmed counts as due like any other.
+#[tokio::test]
+async fn a_private_connection_goes_our_own_way_over_the_cable() {
+    let (mut link, cable, falls_asleep) = cable::tests::a_link_over_our_own_way().await;
+    let mut rig = Rig::new(&world(&[(0x21, 2, None, false, 0)]));
+    let mut pad = Pad::new(50_000);
+    pad.cable = Some(cable);
+    // The other end sends everything back, so each packet goes both ways.
+    let mut carry = async |datagram: Vec<u8>| {
+        link.send(cable, &datagram).await.unwrap();
+        assert_eq!(link.receive().await.unwrap(), (cable, datagram.clone()));
+        link.heard(&datagram);
+        assert_eq!(link.line(), Line::Used);
+    };
+    let clock = Pad::clock(&rig);
+    let key = ClientKey {
+        dev_id: id(0x21),
+        k_dev: key(0x21),
+    };
+    let mut outputs = VecDeque::from(pad.client.connect(rig.now, key, clock));
+    let mut carried = 0;
+    let mut last = Vec::new();
+    while let Some(output) = outputs.pop_front() {
+        let ClientOutput::Send(datagram) = output else {
+            continue;
+        };
+        carry(datagram.clone()).await;
+        let mut replies = rig.receive_on(cable, &datagram);
+        replies.extend(rig.pump());
+        for (to, reply) in replies {
+            assert_eq!(to.link, cable.link);
+            carry(reply.clone()).await;
+            carried += 1;
+            let clock = Pad::clock(&rig);
+            outputs.extend(pad.client.handle_datagram(rig.now, &reply, clock));
+            last = reply;
+        }
+    }
+    assert!(carried >= 2, "{carried} answers");
+    assert!(pad.live().is_some());
+    falls_asleep(&link, &last).await;
 }
 
 /// Sends a pairing message 1 and gives back what answers it, after the
@@ -2426,19 +2473,20 @@ fn a_store_that_closes_ends_pairing() {
 
 /// Connects `pad` with record 0x21 and returns its session.
 fn connect_shared(shared: &crate::control::SharedControl, pad: &mut Pad, start: Instant) -> u32 {
-    connect_shared_as(shared, pad, start, &TestConfig)
+    connect_shared_as(shared, pad, 0x21, start, &TestConfig)
 }
 
 fn connect_shared_as(
     shared: &crate::control::SharedControl,
     pad: &mut Pad,
+    dev: u8,
     start: Instant,
     config: &impl ConfigSource,
 ) -> u32 {
     let clock = WALL_S * 1_000_000;
     let key = ClientKey {
-        dev_id: id(0x21),
-        k_dev: key(0x21),
+        dev_id: id(dev),
+        k_dev: key(dev),
     };
     let from = PeerId::udp(pad.addr);
     let mut to_host: VecDeque<_> = pad.client.connect(Duration::ZERO, key, clock).into();
@@ -2455,7 +2503,15 @@ fn connect_shared_as(
     for (_, reply) in tick(shared, config, true, start).replies {
         pad.client.handle_datagram(Duration::ZERO, &reply, clock);
     }
-    pad.live().expect("connected")
+    let limit = Instant::now() + Duration::from_secs(10);
+    while pad.live().is_none() {
+        assert!(Instant::now() < limit, "connected");
+        std::thread::sleep(Duration::from_millis(1));
+        for (_, reply) in on_jobs_done(shared, config, start).unwrap().replies {
+            pad.client.handle_datagram(Duration::ZERO, &reply, clock);
+        }
+    }
+    pad.live().unwrap()
 }
 
 /// The host stops taking older iPads once the only one it knows has moved.
@@ -2483,7 +2539,7 @@ fn an_ipad_that_moved_is_on_the_list_and_can_be_removed() {
     assert_eq!(list(), [row(false)]);
     tick(&shared, &config, false, start);
     assert_eq!(connections(), Connections::Both, "it has yet to move");
-    connect_shared_as(&shared, &mut Pad::new(50_000), start, &config);
+    connect_shared_as(&shared, &mut Pad::new(50_000), 0x21, start, &config);
     assert_eq!(list(), [row(true)]);
     tick(&shared, &config, false, start + EXPIRE_CHECK);
     assert_eq!(connections(), Connections::V3);
@@ -2505,11 +2561,11 @@ fn an_ipad_that_moved_is_on_the_list_and_can_be_removed() {
     };
     let mut pairing = pairing.lock();
     let hello = hello(token);
-    assert_eq!(pairing.offers(peer, &hello), None);
+    assert_eq!(pairing.offers(peer, &hello, false), None);
     assert!(pairing.authorize(peer, &hello, start).is_err());
     let cable = PeerId::usb(3);
     assert_eq!(
-        pairing.offers(cable, &hello),
+        pairing.offers(cable, &hello, false),
         Some(None),
         "as any iPad on it"
     );
@@ -2591,9 +2647,10 @@ fn no_session_starts_while_the_stream_is_closed_to_clients() {
 
     rig.session.set_not_streaming(None);
     rig.session.begin_update(false);
-    connect(&mut rig, &mut pad, 0x21);
+    let mut asking = Pad::new(50_001);
+    connect(&mut rig, &mut asking, 0x21);
     assert!(!rig.session.is_active());
-    assert_eq!(pad.declined(), Some(&declined(HelloStatus::Busy, "")));
+    assert_eq!(asking.declined(), None, "not a word, as from v2");
 
     rig.session.end_update();
     connect(&mut rig, &mut pad, 0x21);
@@ -2645,18 +2702,27 @@ struct Connected {
 
 impl Connected {
     async fn with_features(features: u16) -> Self {
-        let world = world(&[(0x21, 2, None, true, 0)]);
+        Self::with_hello(0x21, |hello| hello.feature_caps = features).await
+    }
+
+    async fn with_hello(dev: u8, change: impl FnOnce(&mut HelloPayload)) -> Self {
+        let world = world(&[(0x21, 2, None, true, 0), (0xC1, 3, None, true, 0)]);
         let start = Instant::now();
-        let (writer, snapshot, go, _thread) = panicking_writer(&world, 0);
+        let (writer, snapshot, go, _thread) = panicking_writer(&world, 1);
         let shared = runtime_with(writer, snapshot, start);
         let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let host = socket.local_addr().unwrap();
         let links = TransportLinks::new(socket, &shared);
         let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let address = client.local_addr().unwrap();
-        let mut pad = Pad::with_features(address.port(), features);
+        let mut pad = Pad::with_hello(address.port(), change);
         pad.addr = address;
-        let session_id = connect_shared(&shared, &mut pad, start);
+        if dev == 0xC1 {
+            // The one beside the screen gets no heartbeat: only the ack
+            // makes its session live.
+            go.send(()).unwrap();
+        }
+        let session_id = connect_shared_as(&shared, &mut pad, dev, start, &TestConfig);
         *shared.target_addr.lock() = PeerId::udp(address);
         Self {
             shared,
@@ -2801,6 +2867,7 @@ async fn a_lost_packet_is_answered_while_its_frame_is_still_being_sent() {
         input: crate::input::InputThread::default().begin(Default::default()),
         abr: AbrController::new(15_000_000, true),
         pointer: Default::default(),
+        on_the_way: Default::default(),
     };
     let mut original = vec![0xAB; MEDIA_HEADER_SIZE + 1];
     MediaHeader {
@@ -2831,7 +2898,7 @@ async fn a_lost_packet_is_answered_while_its_frame_is_still_being_sent() {
         tx: supervisor_tx,
         generation: 1,
     };
-    let mut deferred = DeferredControl::new();
+    let mut waiting = WaitingControl::default();
     // The links leave the fixture: the frame is sent by one task, and the
     // iPad's side of the test runs beside it.
     let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
@@ -2849,7 +2916,7 @@ async fn a_lost_packet_is_answered_while_its_frame_is_still_being_sent() {
             &TestConfig,
             &supervisor,
             timer,
-            &mut deferred,
+            &mut waiting,
         )
         .await;
     };
@@ -2861,10 +2928,10 @@ async fn a_lost_packet_is_answered_while_its_frame_is_still_being_sent() {
     };
     tokio::join!(sending, repaired);
 
-    let Some(LinkEvent::Datagram(from, ping)) = deferred.pop_front() else {
+    let Some(LinkEvent::Datagram(from, ping)) = waiting.client.pop_front() else {
         panic!("the ping waits");
     };
-    assert!(deferred.is_empty());
+    assert!(waiting.client.is_empty() && waiting.next().is_none());
     let answered = on_datagram(&shared, from, &ping, &TestConfig, Instant::now()).unwrap();
     assert_eq!(answered.replies.len(), 1, "a pong");
 }
@@ -3403,4 +3470,235 @@ fn a_device_with_nothing_but_buttons_has_a_sealed_session() {
         assert!(rig.session.only_deck(), "it stays");
     }
     TABLET.set(false);
+}
+
+/// While a frame is being sent, a sealed packet is opened only when it comes
+/// from the connected device's address. The device's own from another one
+/// waits, and is handled after the frame.
+#[tokio::test]
+async fn only_the_devices_own_packets_are_opened_while_a_frame_is_being_sent() {
+    use crate::transport::{tests::loop_state, *};
+    use eternal_wire::v2::control::{Nack, FEATURE_SUPPORTS_NACK};
+    let mut link = Connected::with_features(FEATURE_SUPPORTS_NACK).await;
+    let mut state = loop_state();
+    let nack = |frame_seq| {
+        ControlMessage::Nack(Nack {
+            stream_epoch: 1,
+            frame_seq,
+            frag_count: 1,
+            missing: vec![0],
+        })
+    };
+    for frame_seq in [9, 10] {
+        let mut original = vec![0xAB; MEDIA_HEADER_SIZE + 1];
+        MediaHeader {
+            session_id: link.session_id,
+            stream_epoch: 1,
+            frame_seq,
+            frag_index: 0,
+            frag_count: 1,
+            is_keyframe: false,
+            is_retransmit: false,
+            capture_ts_us: 1234,
+            payload_len: 1,
+        }
+        .encode_into(&mut original);
+        state.retransmit_ring.insert(1, frame_seq, vec![original]);
+    }
+    let elsewhere = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let body = encode_control(0, 0, &nack(9))[CONTROL_HEADER_SIZE..].to_vec();
+    let moved = link
+        .pad
+        .client
+        .seal(Duration::ZERO, PacketType::Nack as u8, &body)
+        .unwrap();
+    elsewhere.send_to(&moved, link.host).await.unwrap();
+    link.send(PacketType::Nack, &nack(10)).await;
+
+    let (supervisor_tx, _supervisor_rx) = std_mpsc::channel();
+    let supervisor = StreamSupervisor {
+        tx: supervisor_tx,
+        generation: 1,
+    };
+    let mut waiting = WaitingControl::default();
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let links = std::mem::replace(&mut link.links, TransportLinks::new(socket, &link.shared));
+    let shared = link.shared.clone();
+    let repaired = async {
+        let datagram = link.next().await;
+        let (header, _) = MediaHeader::decode(&datagram).unwrap();
+        assert!(header.is_retransmit && header.frame_seq == 10);
+    };
+    repair_while_pacing(
+        &links,
+        &mut state,
+        &shared,
+        &TestConfig,
+        &supervisor,
+        repaired,
+        &mut waiting,
+    )
+    .await;
+
+    assert!(waiting.client.is_empty() && waiting.others.is_empty());
+    let Some(Ok(LinkEvent::Datagram(from, record))) = waiting.next() else {
+        panic!("the one from another address waits");
+    };
+    assert_eq!(from.addr, elsewhere.local_addr().ok());
+    assert_eq!(record, moved);
+    let asked = on_datagram(&shared, from, &record, &TestConfig, Instant::now()).unwrap();
+    assert_eq!(asked.retransmit.map(|nack| nack.frame_seq), Some(9));
+}
+
+/// More packets of others than may wait.
+const MANY: usize = 20;
+
+async fn many_others(other: &tokio::net::UdpSocket, host: SocketAddr) {
+    for _ in 0..MANY {
+        other.send_to(&[0xFF], host).await.unwrap();
+    }
+}
+
+/// Every connected device's sealed packets pass those of others: of the one
+/// that shows the screen, of one with nothing but buttons, and of the one
+/// beside the screen.
+#[tokio::test]
+async fn a_connected_devices_sealed_packets_go_before_others() {
+    use crate::transport::tests::{arrived, next_datagram};
+    use crate::transport::WaitingControl;
+    use eternal_wire::v2::control::Ping;
+    let only_deck = FEATURE_DECK | FEATURE_ONLY_DECK;
+    for (dev, role, features) in [
+        (0x21, ROLE_SCREEN, FEATURE_WANTS_INPUT),
+        (0x21, ROLE_SCREEN, only_deck),
+        (0xC1, ROLE_COMPANION, only_deck),
+    ] {
+        let mut link = Connected::with_hello(dev, |hello| {
+            hello.role = role;
+            hello.feature_caps = features;
+        })
+        .await;
+        let _cables = link.links.without_cables();
+        let session = link.shared.session.lock().session_id();
+        assert_eq!(
+            session,
+            (role == ROLE_SCREEN).then_some(link.session_id),
+            "the one beside the screen has its session elsewhere"
+        );
+        let other = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        many_others(&other, link.host).await;
+        let hello = v2_hello();
+        other.send_to(&hello, link.host).await.unwrap();
+        link.send(PacketType::Ping, &ControlMessage::Ping(Ping { t1_us: 42 }))
+            .await;
+        arrived(&link.links, MANY + 2).await;
+
+        let mut waiting = WaitingControl::default();
+        let (from, ping) = next_datagram(&mut link.links, &mut waiting, &link.shared).await;
+        assert_eq!(from.addr, Some(link.pad.addr));
+        let answered = on_datagram(&link.shared, from, &ping, &TestConfig, Instant::now());
+        assert_eq!(answered.unwrap().replies.len(), 1, "a pong");
+        let (_, next) = next_datagram(&mut link.links, &mut waiting, &link.shared).await;
+        assert_eq!(next, hello);
+
+        // Its session from elsewhere is only a hello.
+        let peer = PeerId::udp(link.pad.addr);
+        assert!(crate::transport::is_from_client(&link.shared, peer, &ping));
+        let moved = PeerId::udp(other.local_addr().unwrap());
+        assert!(!crate::transport::is_from_client(
+            &link.shared,
+            moved,
+            &ping
+        ));
+    }
+}
+
+/// What a device says before it has a session passes the packets of others:
+/// its question who the PC is, the handshake, and both ways to pair.
+#[tokio::test]
+async fn a_devices_first_packets_go_before_others() {
+    use crate::transport::tests::{arrived, next_datagram};
+    use crate::transport::WaitingControl;
+    use eternal_wire::v2::control::Identify;
+    let mut said: Vec<(&str, Vec<u8>)> = Vec::new();
+
+    let mut rig = Rig::new(&world(&[(0x21, 2, None, true, 0)]));
+    let identify = ControlMessage::Identify(Identify {
+        version: 1,
+        nonce: [1; 16],
+        dev_id: Some(id(0x21)),
+    });
+    said.push(("the question who is there", encode_control(0, 1, &identify)));
+
+    let mut pad = Pad::new(50_000);
+    let clock = Pad::clock(&rig);
+    let known = ClientKey {
+        dev_id: id(0x21),
+        k_dev: key(0x21),
+    };
+    let sends = |outputs: Vec<ClientOutput>| {
+        let mut sends = outputs.into_iter().filter_map(|output| match output {
+            ClientOutput::Send(datagram) => Some(datagram),
+            _ => None,
+        });
+        sends.next().expect("a packet to the PC")
+    };
+    let msg1 = sends(pad.client.connect(rig.now, known, clock));
+    let msg2 = rig.receive(pad.addr, &msg1).remove(0).1;
+    let confirm = sends(pad.client.handle_datagram(rig.now, &msg2, clock));
+    said.extend([
+        ("the handshake", msg1),
+        ("the handshake's confirmation", confirm),
+    ]);
+
+    let at = rig.at();
+    let qr = rig.host.open_pairing(at, host_addr(), "PC").unwrap();
+    let mut rng = SeededRandom::new(5);
+    let hello = asking("iPad");
+    let mut ipad = PairingClient::start(&qr, &id(7), "0.4.0", &hello, 50_000, &mut rng).unwrap();
+    let msg2 = rig.receive(pad.addr, ipad.msg1()).remove(0).1;
+    ipad.read_msg2(&msg2).unwrap();
+    said.push(("pairing", ipad.msg1().to_vec()));
+    said.push(("pairing's confirmation", ipad.confirm(None).unwrap()));
+
+    let pairing = parking_lot::Mutex::new(Pairing::new(true, [0x22; 16]).unwrap());
+    pairing.lock().turn_private();
+    let config = WithPairing(&pairing);
+    let mut code = CodeClient::new(pairing.lock().code(), "0.4.0", &mut rng);
+    let mut ask = code.ask();
+    let invitation = loop {
+        said.push(("the typed code", ask.clone()));
+        let at = rig.at();
+        let from = PeerId::udp(pad.addr);
+        let answers = rig
+            .host
+            .handle_datagram(&mut rig.session, from, &ask, &config, at)
+            .unwrap()
+            .replies;
+        match code.handle(&answers[0].1, |_| id(8), &mut rng).unwrap() {
+            CodeEvent::Send(next) => ask = next,
+            CodeEvent::Agreed(invitation) => break invitation,
+            CodeEvent::Refused(why) => panic!("{why:?}"),
+        }
+    };
+    let ipad =
+        PairingClient::start_from(&invitation, &id(8), "0.4.0", &hello, 50_000, &mut rng).unwrap();
+    said.push(("pairing with the code", ipad.msg1().to_vec()));
+
+    let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let host = socket.local_addr().unwrap();
+    let shared = crate::control::SharedControl::new(host.port(), 10_000_000);
+    let mut links = TransportLinks::new(socket, &shared);
+    let _cables = links.without_cables();
+    let other = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let device = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    for (what, datagram) in said {
+        many_others(&other, host).await;
+        device.send_to(&datagram, host).await.unwrap();
+        arrived(&links, MANY + 1).await;
+        let mut waiting = WaitingControl::default();
+        let (from, first) = next_datagram(&mut links, &mut waiting, &shared).await;
+        assert_eq!(from.addr, device.local_addr().ok(), "{what}");
+        assert_eq!(first, datagram, "{what}");
+    }
 }

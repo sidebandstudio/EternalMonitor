@@ -6,9 +6,10 @@ import Foundation
 ///
 /// - A **private** PC finished a sealed connection with this iPad. It is known
 ///   by the names it gave inside of that, and connects sealed or not at all
-///   until the person forgets it.
+///   until the person forgets it. Nothing else goes on under its name.
 /// - An **older** PC has a key from before sealed connections, and so has this
-///   iPad. It connects as it always did.
+///   iPad. It connects as it always did. The key counts for the name it was
+///   saved with, and for no other.
 /// - An **allowed** PC asks for no code, so there is no key. It is known by its
 ///   network name alone, once the person said yes, until 30 days after its
 ///   last connection.
@@ -38,9 +39,6 @@ struct KnownPCs {
         var key: Data?
         /// The person just scanned its code.
         var isScanned = false
-        /// Where it is.
-        var address: Data?
-        var port: UInt16 = 0
     }
 
     /// What an unsealed session that a PC opened means.
@@ -48,14 +46,14 @@ struct KnownPCs {
         case goesOn
         /// Only if the person says yes.
         case needsYes
-        /// It is a private PC, or uses the name of one.
+        /// It has the name of a private PC.
         case never
     }
 
     private(set) var privateNames: Set<String> = []
     private(set) var allowedNames: Set<String> = []
-    /// The keys from before sealed connections.
-    private(set) var oldKeys: [Data] = []
+    /// The keys from before sealed connections, with the names of their PCs.
+    private(set) var oldKeys: [Data: Set<String>] = [:]
 
     func isPrivate(_ names: [String]) -> Bool { names.contains { !Self.forms($0).isDisjoint(with: privateNames) } }
 
@@ -65,35 +63,25 @@ struct KnownPCs {
         return pc.names.contains(where: isAllowed) ? .allowed : .unknown
     }
 
-    /// Whether only a sealed connection will do for the PC, and whether it is
-    /// itself the private one: another may have its name, or a number that
-    /// Bonjour added to it.
-    enum Privacy: Equatable { case none, itself, namesake }
-
-    func privacy(of pc: PC) -> Privacy {
-        guard kind(of: pc) == .isPrivate else { return .none }
-        return pc.names.first.map { Self.form($0) }.map(privateNames.contains) == false ? .namesake : .itself
-    }
-
     private func isAllowed(_ name: String) -> Bool { !Self.forms(name).isDisjoint(with: allowedNames) }
 
     /// The PC says it is called `name`. `shown` is the key it gives this iPad,
-    /// `yes` says that the person took their step for it. Another PC with the
-    /// name of a private one has a key of its own: it shows that over the
-    /// cable, and over Wi-Fi it proves it (`provesKey`).
-    func opening(by name: String, shown: Data?, to pc: PC, isUSB: Bool, yes: Bool = false, provesKey: Bool = false) -> Opening {
-        let hasKey = shown.map(isOldKey)
-        if isPrivate([name]) && !provesKey && !(isUSB && hasKey == true) { return .never }
-        if yes || hasKey == true || isAllowed(name) { return .goesOn }
+    /// `yes` says that the person took their step for it.
+    func opening(by name: String, shown: Data?, to pc: PC, isUSB: Bool, yes: Bool = false) -> Opening {
+        if isPrivate([name]) { return .never }
         // One that takes this iPad's key doesn't give it another. Over the
         // cable the key never went out.
-        return !isUSB && hasKey == nil && pc.key != nil ? .goesOn : .needsYes
+        let key = shown ?? (isUSB ? nil : pc.key)
+        return yes || isAllowed(name) || key.map { isOldKey($0, of: name) } == true ? .goesOn : .needsYes
     }
 
     /// Takes as long for any key.
-    func isOldKey(_ key: Data) -> Bool {
+    func isOldKey(_ key: Data, of name: String) -> Bool {
         let key = SecretBytes(copying: [UInt8](key))
-        return oldKeys.reduce(false) { found, old in key.constantTimeEquals(SecretBytes(copying: [UInt8](old))) || found }
+        let names = oldKeys.reduce(into: Set<String>()) { names, old in
+            if key.constantTimeEquals(SecretBytes(copying: [UInt8](old.key))) { names.formUnion(old.value) }
+        }
+        return !names.isDisjoint(with: Self.forms(name))
     }
 
     // MARK: - What is kept
@@ -107,23 +95,25 @@ struct KnownPCs {
 
     /// `pairings`: what this iPad is paired with (`PairingStore.known`).
     /// `recents`: the PCs it showed the picture of. Those without a key are
-    /// taken over once, from a version that asked no question about them.
-    init(pairings: (privateNames: Set<String>, oldKeys: [Data], names: Set<String>), recents: [RecentConnection], now: Date = Date()) {
+    /// taken over once, from a version that asked no question about them. An
+    /// iPad without any key asks: it may have lost them, as a restored one has.
+    init(pairings: (privateNames: Set<String>, oldKeys: [Data: Set<String>], names: Set<String>), recents: [RecentConnection], now: Date = Date()) {
         let kept = Self.privateKept.values.joined()
         privateNames = Set(kept.flatMap(Self.forms)).union(pairings.privateNames.flatMap(Self.forms))
         if UserDefaults.standard.object(forKey: Self.allowedKey) == nil {
             let paired = Set(pairings.names.flatMap(Self.forms))
-            let names = recents.compactMap { $0.isUSB ? $0.host : $0.name }.filter { paired.isDisjoint(with: Self.forms($0)) }
+            let known = pairings.names.isEmpty ? [] : recents
+            let names = known.compactMap { $0.isUSB ? $0.host : $0.name }.filter { paired.isDisjoint(with: Self.forms($0)) }
             Self.allowedKept(Dictionary(names.map { ($0, now) }) { first, _ in first })
         }
         allowedNames = Set(Self.allowed.filter { abs(now.timeIntervalSince($0.value)) < Self.allowedFor }.keys.flatMap(Self.forms))
-        oldKeys = pairings.oldKeys
+        oldKeys = pairings.oldKeys.mapValues { Set($0.flatMap(Self.forms)) }
     }
 
-    init(privateNames: [String] = [], allowedNames: [String] = [], oldKeys: [Data] = []) {
+    init(privateNames: [String] = [], allowedNames: [String] = [], oldKeys: [Data: [String]] = [:]) {
         self.privateNames = Set(privateNames.flatMap(Self.forms))
         self.allowedNames = Set(allowedNames.flatMap(Self.forms))
-        self.oldKeys = oldKeys
+        self.oldKeys = oldKeys.mapValues { Set($0.flatMap(Self.forms)) }
     }
 
     /// The PC gave these names inside a sealed connection.
@@ -159,6 +149,9 @@ struct KnownPCs {
         return privateKept.filter { !names.isDisjoint(with: $0.value.flatMap(forms)) }.keys.compactMap(id)
     }
 
+    /// The names that this private PC gave, the last one at the end.
+    static func names(of hostId: Id16) -> [String] { privateKept["\(hostId)"] ?? [] }
+
     /// The person forgets these PCs.
     static func forget(_ hostIds: [Id16], names: [String]) {
         UserDefaults.standard.set(privateKept.filter { kept in !hostIds.contains { "\($0)" == kept.key } }, forKey: privateKey)
@@ -167,7 +160,7 @@ struct KnownPCs {
 
     static func forgetAll() {
         UserDefaults.standard.removeObject(forKey: privateKey)
-        if PrivateConnection.isOn { allowedKept([:]) }
+        allowedKept([:])
     }
 
     private static var privateKept: [String: [String]] { UserDefaults.standard.dictionary(forKey: privateKey) as? [String: [String]] ?? [:] }
@@ -182,11 +175,12 @@ struct KnownPCs {
     /// `name` as it is compared: as it looks, and without the number Bonjour
     /// gives a second PC of one name.
     static func forms(_ name: String) -> Set<String> {
-        Set([name[...], Computer.withoutNumber(name)].map { form(String($0)) }).subtracting([""])
+        let name = form(name)
+        return Set([name, String(Computer.withoutNumber(name))]).subtracting([""])
     }
 
-    /// As it looks.
+    /// As it looks, without what nobody sees.
     static func form(_ name: String) -> String {
-        (Computer.clean(name) ?? "").folding(options: [.caseInsensitive, .widthInsensitive], locale: nil).precomposedStringWithCanonicalMapping
+        (Computer.clean(Computer.visible(name)) ?? "").folding(options: [.caseInsensitive, .widthInsensitive], locale: nil).precomposedStringWithCanonicalMapping
     }
 }

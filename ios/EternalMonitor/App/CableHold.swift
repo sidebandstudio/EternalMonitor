@@ -21,10 +21,12 @@ struct CableHold: Equatable {
     /// When the iPad answers the cable again; nil waits for the user.
     let until: Date?
 
-    /// The wait after `count` Busy refusals in a row: 30 s, doubling each
-    /// time, at most 5 minutes.
+    /// The wait after `count` Busy refusals in a row. The first is short: a PC
+    /// up to 0.3 also says Busy while its app quits or updates, and is back in
+    /// a moment. One that says it again has another device: 30 s, doubling
+    /// each time, at most 5 minutes.
     static func busySeconds(_ count: Int) -> Double {
-        min(30 * pow(2, Double(min(max(count, 1), 16) - 1)), 300)
+        count <= 1 ? 5 : min(30 * pow(2, Double(min(count, 16) - 2)), 300)
     }
 
     static let tabletSeconds = 30.0
