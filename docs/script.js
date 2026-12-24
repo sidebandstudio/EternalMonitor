@@ -29,20 +29,6 @@
   var t = function (key, english) { return window.emI18n ? window.emI18n.t(key, english) : english; };
   var onLanguage = function (redraw) { document.addEventListener('em:language', redraw); };
 
-  /* --- Nav: hairline once the page scrolls ------------------------------ */
-  var nav = document.querySelector('.nav');
-  if (nav) {
-    var ticking = false;
-    var updateNav = function () {
-      nav.classList.toggle('scrolled', window.scrollY > 4);
-      ticking = false;
-    };
-    window.addEventListener('scroll', function () {
-      if (!ticking) { ticking = true; window.requestAnimationFrame(updateNav); }
-    }, { passive: true });
-    updateNav();
-  }
-
   /* --- Mac visitors: one line under the header, dismissable ------------ */
   // Each page's head script adds html.mac before the first paint, so the line
   // never moves the page. iPadOS reports 'MacIntel' too, so it requires a
@@ -53,49 +39,6 @@
       sessionStorage.setItem('mac-notice', 'off');
       document.documentElement.classList.remove('mac');
     });
-  }
-
-  /* --- Hero: second screen or mirror, USB or Wi-Fi ---------------------
-     The radios set the stage's data-mode and data-link; each screen picture
-     names the state it belongs to in data-for and shows while all of its
-     words match. The other states' pictures load once the page has. */
-  var stage = document.querySelector('.stage[data-mode]');
-  if (stage) {
-    var later = stage.querySelectorAll('img[data-src]');
-    var fetched = false;
-    var fetchStates = function () {
-      if (fetched) return;
-      fetched = true;
-      later.forEach(function (img) {
-        img.srcset = img.getAttribute('data-srcset');
-        img.src = img.getAttribute('data-src');
-      });
-    };
-    if (document.readyState === 'complete') setTimeout(fetchStates, 300);
-    else window.addEventListener('load', function () { setTimeout(fetchStates, 300); });
-    var showState = function () {
-      var state = [stage.getAttribute('data-mode'), stage.getAttribute('data-link')];
-      var has = function (words) {
-        return words.split(' ').every(function (w) { return state.indexOf(w) >= 0; });
-      };
-      stage.querySelectorAll('.scr[data-for]').forEach(function (img) {
-        img.classList.toggle('on', has(img.getAttribute('data-for')));
-      });
-      stage.querySelectorAll('[data-say]').forEach(function (line) {
-        line.hidden = !has(line.getAttribute('data-say'));
-      });
-    };
-    stage.addEventListener('change', function (e) {
-      fetchStates();
-      if (e.target.name === 'hero-mode') stage.setAttribute('data-mode', e.target.value);
-      if (e.target.name === 'hero-link') stage.setAttribute('data-link', e.target.value);
-      showState();
-    });
-    // A restored page can come back with other radios checked.
-    stage.querySelectorAll('input:checked').forEach(function (input) {
-      stage.setAttribute(input.name === 'hero-mode' ? 'data-mode' : 'data-link', input.value);
-    });
-    showState();
   }
 
   /* --- Scroll reveal ----------------------------------------------------- */
@@ -114,98 +57,40 @@
     reveals.forEach(function (el) { el.classList.add('visible'); });
   }
 
-  /* --- Connection clip -------------------------------------------------------
-     The short clip in How it works plays silently while it is in view,
-     unless the visitor prefers reduced motion; the Play button covers both. */
-  var clip = document.getElementById('clip');
-  if (clip) {
-    var playBtn = document.getElementById('clip-play');
-    var wantsPlay = !reducedMotion;
-    // Without JS the clip keeps its native controls; with JS the button takes over.
-    clip.removeAttribute('controls');
-
-    var setPlayLabel = function () {
-      if (!playBtn) return;
-      var playing = !clip.paused && !clip.ended;
-      playBtn.querySelector('.label').textContent = playing ? t('clip.pause', 'Pause') : t('clip.play', 'Play');
-      playBtn.setAttribute('aria-pressed', playing ? 'true' : 'false');
-      // SVG elements have no `hidden` property, so toggle the attribute.
-      playBtn.querySelector('.ico-play').toggleAttribute('hidden', playing);
-      playBtn.querySelector('.ico-pause').toggleAttribute('hidden', !playing);
+  /* --- Footer: the name through a small iPad ---------------------------------
+     Its picture and lime letters are the page's own, held still while the iPad
+     moves over them. */
+  var lens = document.querySelector('.footer-pad');
+  if (lens) {
+    var band = lens.parentNode, word = band.querySelector('span');
+    var inner = lens.querySelector('b'), scene = lens.querySelector('img');
+    var lensX = 0, lensY = 0, lensDrag = null;
+    var showLens = function () {
+      var b = band.getBoundingClientRect(), w = word.getBoundingClientRect(), edge = lens.clientLeft;
+      lens.style.transform = 'translate(' + lensX + 'px,' + lensY + 'px)';
+      inner.style.transform = 'translate(' + (w.left - b.left - lensX - edge) + 'px,' + (w.top - b.top - lensY - edge) + 'px)';
+      scene.style.transform = 'translate(' + (-lensX - edge) + 'px,' + (-lensY - edge - b.width * 0.2) + 'px)';
     };
-    var tryPlay = function () {
-      var p = clip.play();
-      if (p && p.catch) p.catch(function () { wantsPlay = false; setPlayLabel(); });
+    var restLens = function () {
+      var b = band.getBoundingClientRect();
+      lensX = b.width * (b.width < 860 ? 0.55 : 0.66); lensY = (b.height - lens.offsetHeight) / 2 - b.width * 0.012;
+      showLens();
     };
-    clip.addEventListener('play', setPlayLabel);
-    clip.addEventListener('pause', setPlayLabel);
-    setPlayLabel();
-    onLanguage(setPlayLabel);
-
-    if ('IntersectionObserver' in window) {
-      new IntersectionObserver(function (entries) {
-        if (entries[0].isIntersecting) { if (wantsPlay) tryPlay(); } else clip.pause();
-      }, { threshold: 0.35 }).observe(clip);
-    } else if (wantsPlay) {
-      tryPlay();
-    }
-    if (playBtn) {
-      playBtn.addEventListener('click', function () {
-        if (clip.paused) { wantsPlay = true; tryPlay(); } else { wantsPlay = false; clip.pause(); }
-      });
-    }
-  }
-
-  /* --- Feature films ---------------------------------------------------------
-     Each film in Watch it work plays while it is mostly on screen and pauses
-     when it leaves or the tab is hidden. Every film has its own Pause button,
-     and a film the visitor paused stays paused until they play it again. With
-     reduced motion the posters stay until a film's Play button is pressed. */
-  var films = Array.prototype.slice.call(document.querySelectorAll('.demo-film'));
-  if (films.length && 'IntersectionObserver' in window) {
-    var inView = new Set();
-    var held = new Set();
-    var ICONS = '<svg class="ico-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><rect x="3.5" y="2.5" width="3" height="11" rx="1"/><rect x="9.5" y="2.5" width="3" height="11" rx="1"/></svg>' +
-      '<svg class="ico-play" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4.5 2.9v10.2a.8.8 0 0 0 1.2.7l8.3-5.1a.8.8 0 0 0 0-1.4L5.7 2.2a.8.8 0 0 0-1.2.7z"/></svg>';
-    var playFilm = function (film) {
-      if (held.has(film) || document.hidden) return;
-      var p = film.play();
-      if (p && p.catch) p.catch(function () {});
-    };
-    films.forEach(function (film) {
-      if (reducedMotion) held.add(film);
-      var card = film.closest('.demo');
-      var title = card && card.querySelector('h3');
-      var btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'demo-toggle';
-      btn.innerHTML = ICONS;
-      var show = function () {
-        var playing = !held.has(film);
-        // The heading follows the language, so its text is read each time.
-        var name = title ? title.textContent.trim() : '';
-        btn.setAttribute('aria-label', (playing ? t('film.pause', 'Pause film: {name}') : t('film.play', 'Play film: {name}')).replace('{name}', name));
-        btn.classList.toggle('is-paused', !playing);
-      };
-      btn.addEventListener('click', function () {
-        if (held.has(film)) { held.delete(film); if (inView.has(film)) playFilm(film); }
-        else { held.add(film); film.pause(); }
-        show();
-      });
-      show();
-      onLanguage(show);
-      card.appendChild(btn);
+    restLens();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(restLens);
+    window.addEventListener('resize', restLens);
+    lens.addEventListener('pointerdown', function (e) {
+      if (e.button) return;
+      lensDrag = { id: e.pointerId, x: e.clientX - lensX, y: e.clientY - lensY };
+      try { lens.setPointerCapture(e.pointerId); } catch (err) {}
     });
-    var filmWatcher = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
-        if (entry.isIntersecting) { inView.add(entry.target); playFilm(entry.target); }
-        else { inView.delete(entry.target); entry.target.pause(); }
-      });
-    }, { threshold: 0.4 });
-    films.forEach(function (film) { filmWatcher.observe(film); });
-    document.addEventListener('visibilitychange', function () {
-      inView.forEach(function (film) { if (document.hidden) film.pause(); else playFilm(film); });
+    lens.addEventListener('pointermove', function (e) {
+      if (!lensDrag || e.pointerId !== lensDrag.id) return;
+      lensX = Math.max(-lens.offsetWidth / 3, Math.min(band.clientWidth - lens.offsetWidth * 0.66, e.clientX - lensDrag.x));
+      lensY = Math.max(-lens.offsetHeight / 2, Math.min(band.clientHeight - lens.offsetHeight / 2, e.clientY - lensDrag.y));
+      showLens();
     });
+    ['pointerup', 'pointercancel'].forEach(function (n) { lens.addEventListener(n, function () { lensDrag = null; }); });
   }
 
   /* --- GitHub stars -------------------------------------------------------------
@@ -272,25 +157,35 @@
     }
   }
 
-  /* --- Known issues: highlight the section in view -------------------------- */
-  var tocLinks = Array.prototype.slice.call(document.querySelectorAll('.toc a[href^="#"]'));
-  if (tocLinks.length && 'IntersectionObserver' in window) {
-    var byId = {};
-    tocLinks.forEach(function (a) { byId[a.getAttribute('href').slice(1)] = a; });
-    var current = null;
-    var sectionObserver = new IntersectionObserver(function (entries) {
-      entries.forEach(function (entry) {
-        if (entry.isIntersecting) {
-          if (current) current.classList.remove('active');
-          current = byId[entry.target.id];
-          if (current) current.classList.add('active');
-        }
+  /* --- Send the download page to a PC, from an iPad or a phone ------------------ */
+  if (navigator.share && document.documentElement.classList.contains('handheld')) {
+    document.querySelectorAll('[data-share]').forEach(function (btn) {
+      btn.hidden = false;
+      btn.addEventListener('click', function () {
+        // This page in its language, with the Beta if that is what it shows.
+        var page = document.querySelector('link[rel="canonical"]').href;
+        if (document.documentElement.classList.contains('channel-beta')) page += '?channel=beta';
+        navigator.share({ title: 'EternalMonitor', url: page }).catch(function () {});
       });
-    }, { rootMargin: '-20% 0px -70% 0px' });
-    Object.keys(byId).forEach(function (id) {
-      var el = document.getElementById(id);
-      if (el) sectionObserver.observe(el);
     });
+  }
+
+  /* --- Help: highlight the section in view ------------------------------------ */
+  var tocLinks = Array.prototype.slice.call(document.querySelectorAll('.toc a[href^="#"]'));
+  if (tocLinks.length) {
+    var heads = tocLinks.map(function (a) { return document.getElementById(a.getAttribute('href').slice(1)); });
+    var tocFrame = 0;
+    // The last heading above the line 30% down the window.
+    var markSection = function () {
+      var now = 0;
+      tocFrame = 0;
+      heads.forEach(function (h, i) { if (h.getBoundingClientRect().top < window.innerHeight * 0.3) now = i; });
+      tocLinks.forEach(function (a, i) { a.classList.toggle('active', i === now); });
+    };
+    var sectionsMoved = function () { tocFrame = tocFrame || requestAnimationFrame(markSection); };
+    window.addEventListener('scroll', sectionsMoved, { passive: true });
+    window.addEventListener('resize', sectionsMoved);
+    markSection();
   }
 
   /* --- Copy buttons ------------------------------------------------------------ */
@@ -361,7 +256,7 @@
       var msg = document.getElementById('fb-message');
       if (msg) {
         msg.placeholder = kind() === 'Bug'
-          ? t('download.form.placeholder.bug', 'What you expected, what happened instead, and any message word for word.')
+          ? t('download.form.placeholder.bug', 'What did you expect? What happened? Include the exact wording of any error message.')
           : kind() === 'Idea'
             ? t('download.form.placeholder.idea', 'What would make EternalMonitor more useful for you?')
             : t('download.form.placeholder.hello', 'Anything at all. How you use it, what you study, what you draw.');
@@ -486,7 +381,6 @@
      date, commit and SHA-256, kept for half an hour. */
   var channelLinks = document.querySelectorAll('[data-channel]');
   var betaCard = document.getElementById('windows-beta');
-  var ipadBeta = document.querySelector('.ipad-beta');
   if (channelLinks.length && betaCard) {
     var BETA_KEY = 'gh-beta-v1', BETA_TTL = 1800000;
     var betaLoaded = false;
@@ -504,7 +398,7 @@
       } else if (betaShown) {
         betaShown();
       } else {
-        betaBuild.textContent = t('download.beta.build', 'A new build comes out each night with the fixes that landed that day.');
+        betaBuild.textContent = t('download.beta.build', 'Each night’s update includes that day’s fixes.');
       }
     };
     drawBuild();
@@ -588,24 +482,97 @@
         .catch(function () { /* The card still links the newest Beta build. */ });
     };
 
-    // html.channel-beta shows the Beta card and the night sky (style.css). The
+    // The handwritten note on Stable: an Apple Pencil writes each line, then
+    // draws the arrow to Beta, once, when the note first comes into view.
+    var note = document.querySelector('.beta-hint'), words = note.querySelector('p'), pen = note.querySelector('.beta-pen');
+    var write = function () {
+      note.classList.remove('is-unwritten');
+      var box = note.getBoundingClientRect(), text = words.getBoundingClientRect(), range = document.createRange(), lines = [];
+      range.selectNodeContents(words);
+      [].forEach.call(range.getClientRects(), function (l) {
+        var top = lines[lines.length - 1];
+        if (top && l.top < top.y + 4) { top.a = Math.min(top.a, l.left); top.b = Math.max(top.b, l.right); } else lines.push({ y: l.top, h: l.height, a: l.left, b: l.right });
+      });
+      var arrow = [].filter.call(note.querySelectorAll('.beta-arrow'), function (a) { return a.getBoundingClientRect().width; })[0];
+      if (!lines.length || !arrow) return;
+      var rtl = getComputedStyle(words).direction === 'rtl', steps = [];
+      // Each step: how long it takes, and where the tip is once it is t through.
+      lines.forEach(function (l, i) {
+        steps.push({ ms: Math.max(260, (l.b - l.a) * 1.9), at: function (t) {
+          var x = rtl ? l.b - (l.b - l.a) * t : l.a + (l.b - l.a) * t;
+          words.style.maskImage = words.style.webkitMaskImage = lines.map(function (o, j) {
+            var to = j < i ? '100%' : j > i ? '-20px' : (rtl ? text.right - x : x - text.left) + 'px';
+            return 'linear-gradient(' + (rtl ? 270 : 90) + 'deg, #000 ' + to + ', transparent calc(' + to + ' + 9px))';
+          }).join(', ');
+          return [x, l.y + l.h * (0.62 + 0.2 * Math.sin(x / 3.1) * Math.sin(x / 13))];
+        } }, { ms: 110 });
+      });
+      words.style.maskSize = words.style.webkitMaskSize = '100% ' + 100 / lines.length + '%';
+      words.style.maskRepeat = words.style.webkitMaskRepeat = 'no-repeat';
+      words.style.maskPosition = words.style.webkitMaskPosition = lines.map(function (o, j) { return '0 ' + (lines.length > 1 ? j * 100 / (lines.length - 1) : 0) + '%'; }).join(', ');
+      words.style.maskImage = words.style.webkitMaskImage = 'linear-gradient(transparent, transparent)';
+      [].forEach.call(arrow.querySelectorAll('path'), function (path, i) {
+        path.style.strokeDasharray = '1 2'; path.style.strokeDashoffset = '1.02';
+        var long = path.getTotalLength();
+        steps.push({ ms: i ? 240 : 420, at: function (t) {
+          path.style.strokeDashoffset = 1.02 * (1 - t);
+          var q = path.getPointAtLength(long * t), m = path.getScreenCTM();
+          return [q.x * m.a + q.y * m.c + m.e, q.x * m.b + q.y * m.d + m.f];
+        } }, { ms: 90 });
+      });
+      note.classList.add('is-writing');
+      box = note.getBoundingClientRect();
+      var i = 0, start = 0, tip = steps[0].at(0), rest = null;
+      var done = function () {
+        words.removeAttribute('style'); note.querySelectorAll('path').forEach(function (p) { p.removeAttribute('style'); });
+        note.classList.remove('is-writing'); note.classList.add('has-written');
+      };
+      var move = function (now) {
+        if (root.classList.contains('channel-beta')) return done();
+        start = start || now;
+        while (i < steps.length && now - start >= steps[i].ms) { if (steps[i].at) steps[i].at(1); start += steps[i].ms; i++; rest = null; }
+        if (i >= steps.length) return done();
+        var t = (now - start) / steps[i].ms;
+        if (steps[i].at) tip = steps[i].at(steps[i].ms > 400 ? t : t * (2 - t));
+        else {
+          // Lifted, on the way to where the next stroke starts.
+          rest = rest || [tip, i + 1 < steps.length ? steps[i + 1].at(0) : [tip[0] + 26, tip[1] - 18]];
+          var e = t * t * (3 - 2 * t); tip = [rest[0][0] + (rest[1][0] - rest[0][0]) * e, rest[0][1] + (rest[1][1] - rest[0][1]) * e - 7 * Math.sin(Math.PI * t)];
+        }
+        pen.style.transform = 'translate(' + (tip[0] - box.left - pen.clientWidth / 2) + 'px,' + (tip[1] - box.top) + 'px) rotate(' + (-34 + 5 * Math.sin(tip[0] / 46)) + 'deg)';
+        requestAnimationFrame(move);
+      };
+      requestAnimationFrame(move);
+    };
+    if ('IntersectionObserver' in window && !reducedMotion) {
+      note.classList.add('is-unwritten');
+      var wait = new IntersectionObserver(function (seen) {
+        if (!seen[seen.length - 1].isIntersecting) return;
+        wait.disconnect();
+        // Its own font first, so the lines don't change under the pencil.
+        var go = function () { setTimeout(write, 500); };
+        if (document.fonts && document.fonts.load) document.fonts.load('700 21px "Shantell Sans"').then(go, go); else go();
+      }, { threshold: 0.6 });
+      wait.observe(note);
+    }
+
+    // html.channel-beta shows the Beta card and the night sky (style.css, night.js). The
     // inline script in <head> sets it before first paint for ?channel=beta.
     var root = document.documentElement, switchTimer = 0;
 
-    // The sky's animations pause while nobody can see them (.sky-paused).
-    var sky = document.querySelector('.night-sky');
-    if (sky) {
-      var skyInView = true;
-      var pauseSky = function () { root.classList.toggle('sky-paused', document.hidden || !skyInView); };
-      document.addEventListener('visibilitychange', pauseSky);
-      if ('IntersectionObserver' in window) {
-        new IntersectionObserver(function (entries) {
-          skyInView = entries[entries.length - 1].isIntersecting;
-          pauseSky();
-        }).observe(sky);
-      }
-      pauseSky();
-    }
+    // The sky itself (night.js), fetched as someone reaches for the switch.
+    var sky = document.querySelector('.night-sky'), here = document.querySelector('script[src$="script.js"]').src;
+    var night = function () {
+      if (!sky) return;
+      var s = document.createElement('script');
+      s.src = here.replace(/script\.js$/, 'night.js');
+      s.onerror = function () { document.querySelector('.night-sky').classList.add('no-gl'); };
+      document.head.appendChild(s);
+      sky = null;
+    };
+    ['pointerover', 'touchstart', 'focusin'].forEach(function (type) {
+      document.addEventListener(type, function (e) { if (sky && e.target.closest && e.target.closest('.channel-switch, .dl-names')) night(); }, { passive: true });
+    });
 
     var showChannel = function (channel) {
       var beta = channel === 'beta';
@@ -615,26 +582,56 @@
         void root.offsetWidth;
       }
       root.classList.toggle('channel-beta', beta);
-      if (ipadBeta) ipadBeta.open = beta;
       channelLinks.forEach(function (a) {
         if (a.getAttribute('data-channel') === channel) a.setAttribute('aria-current', 'page');
         else a.removeAttribute('aria-current');
       });
-      if (beta) loadBeta();
+      if (beta) { loadBeta(); night(); }
+      else { choose('pc', 'windows'); choose('screen', 'ipad'); }
+    };
+    var switchTo = function (channel) {
+      history.replaceState(null, '', document.querySelector('[data-channel="' + channel + '"]').getAttribute('href'));
+      // Lets the newly shown card ease in; the sky has its own transition.
+      root.classList.add('channel-switching');
+      clearTimeout(switchTimer);
+      switchTimer = setTimeout(function () { root.classList.remove('channel-switching'); }, 600);
+      showChannel(channel);
     };
     var asked = new URLSearchParams(window.location.search).get('channel');
-    showChannel(asked === 'beta' || asked === 'nightly' ? 'beta' : 'stable');
+    // Which two devices: the picker. Mac and iPhone are only in the Beta, so
+    // choosing one of them shows it, and going back to Stable lets go of them.
+    var pick = document.getElementById('pick');
+    var choose = function (name, value) {
+      pick.querySelector('input[name="' + name + '"][value="' + value + '"]').checked = true;
+      pick.setAttribute('data-' + name, value);
+      var needs = pick.getAttribute('data-pc') === 'mac' || pick.getAttribute('data-screen') === 'iphone';
+      root.classList.toggle('needs-beta', needs);
+      return needs;
+    };
+    pick.addEventListener('change', function (e) {
+      if (choose(e.target.name, e.target.value) && !root.classList.contains('channel-beta')) switchTo('beta');
+    });
+    // What to do next, once the download starts.
+    pick.addEventListener('click', function (e) {
+      if (e.target.closest('.dl-opt a.btn')) pick.querySelector('.dl-how').open = true;
+    });
+    // download.html#mac and #iphone choose for you, and so does holding an iPhone.
+    // Release notes use #ipad for the iPad app in TestFlight, so it shows the Beta.
+    var fromLink = function () {
+      var to = window.location.hash.slice(1);
+      if (to === 'mac' || to === 'windows') choose('pc', to);
+      if (to === 'ipad' || to === 'iphone') choose('screen', to);
+      return to === 'ipad' || root.classList.contains('needs-beta');
+    };
+    var asks = asked === 'beta' || asked === 'nightly';
+    if (/iPhone/.test(navigator.userAgent) && !(asked === 'stable')) choose('screen', 'iphone');
+    showChannel(fromLink() || asks ? 'beta' : 'stable');
+    window.addEventListener('hashchange', function () { if (fromLink()) showChannel('beta'); });
     channelLinks.forEach(function (a) {
       a.addEventListener('click', function (e) {
         e.preventDefault();
         var channel = a.getAttribute('data-channel');
-        if ((channel === 'beta') === root.classList.contains('channel-beta')) return;
-        history.replaceState(null, '', a.getAttribute('href'));
-        // Lets the newly shown card ease in; the sky has its own transition.
-        root.classList.add('channel-switching');
-        clearTimeout(switchTimer);
-        switchTimer = setTimeout(function () { root.classList.remove('channel-switching'); }, 600);
-        showChannel(channel);
+        if ((channel === 'beta') !== root.classList.contains('channel-beta')) switchTo(channel);
       });
     });
   }

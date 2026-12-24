@@ -4,7 +4,9 @@
 <head>
   <meta charset="UTF-8">
   <script>document.documentElement.className = 'js';</script>
-  <script>if (/Mac/.test(navigator.platform) && navigator.maxTouchPoints <= 1 && sessionStorage.getItem('mac-notice') !== 'off') document.documentElement.classList.add('mac');</script>
+  <script>if (/Mac/.test(navigator.platform) && navigator.maxTouchPoints <= 1 && sessionStorage.getItem('mac-notice') !== 'off') document.documentElement.classList.add('mac');
+    // On an iPad, the iPad app comes first.
+    if (/iPad/.test(navigator.userAgent) || /Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1) document.documentElement.classList.add('ipad');</script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <script data-translated>
     /* The language, before anything shows. English needs nothing more; another
@@ -62,8 +64,8 @@
     })();
   </script>
   <script src="/i18n.js" async></script>
-  <title data-i18n="index.title">EternalMonitor: استخدم iPad كشاشة ثانية مجانية لـ Windows</title>
-  <meta name="description" content="اعرض شاشة كمبيوتر Windows بالانعكاس أو اجعل iPad شاشة ثانية حقيقية، عبر USB أو Wi-Fi. يتحكم Apple Pencil واللمس ولوحة المفاتيح في الكمبيوتر. مجاني ومفتوح المصدر." data-i18n-content="index.description">
+  <title data-i18n="index.title">استخدم iPad كشاشة ثانية مجانًا لـ Windows وMac | EternalMonitor</title>
+  <meta name="description" content="حوّل iPad أو iPhone إلى شاشة ثانية لكمبيوتر Windows أو Mac، عبر Wi-Fi أو كابل. وهو أيضًا كاميرا ويب وأزرار تحكم ولوح رسم. مجاني ومفتوح المصدر." data-i18n-content="index.description">
   <link rel="canonical" href="https://eternalmonitor.dev/ar/">
   <link rel="alternate" hreflang="en" href="https://eternalmonitor.dev/">
   <link rel="alternate" hreflang="es" href="https://eternalmonitor.dev/es/">
@@ -79,16 +81,16 @@
   <link rel="alternate" hreflang="x-default" href="https://eternalmonitor.dev/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="EternalMonitor">
-  <meta property="og:title" content="EternalMonitor: استخدم iPad كشاشة ثانية مجانية لـ Windows" data-i18n-content="index.title">
-  <meta property="og:description" content="اعرض شاشة كمبيوتر Windows بالانعكاس أو اجعل iPad شاشة ثانية حقيقية، عبر USB أو Wi-Fi. يتحكم Apple Pencil واللمس ولوحة المفاتيح في الكمبيوتر. مجاني ومفتوح المصدر." data-i18n-content="index.description">
+  <meta property="og:title" content="استخدم iPad كشاشة ثانية مجانًا لـ Windows وMac | EternalMonitor" data-i18n-content="index.title">
+  <meta property="og:description" content="حوّل iPad أو iPhone إلى شاشة ثانية لكمبيوتر Windows أو Mac، عبر Wi-Fi أو كابل. وهو أيضًا كاميرا ويب وأزرار تحكم ولوح رسم. مجاني ومفتوح المصدر." data-i18n-content="index.description">
   <meta property="og:locale" content="ar_AR" data-i18n-content="meta.ogLocale">
   <meta property="og:url" content="https://eternalmonitor.dev/ar/">
   <meta property="og:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="EternalMonitor">
-  <meta name="twitter:description" content="اعرض شاشة كمبيوتر Windows بالانعكاس أو اجعل iPad شاشة ثانية حقيقية، عبر USB أو Wi-Fi. يتحكم Apple Pencil واللمس ولوحة المفاتيح في الكمبيوتر. مجاني ومفتوح المصدر." data-i18n-content="index.description">
+  <meta name="twitter:title" content="استخدم iPad كشاشة ثانية مجانًا لـ Windows وMac | EternalMonitor" data-i18n-content="index.title">
+  <meta name="twitter:description" content="حوّل iPad أو iPhone إلى شاشة ثانية لكمبيوتر Windows أو Mac، عبر Wi-Fi أو كابل. وهو أيضًا كاميرا ويب وأزرار تحكم ولوح رسم. مجاني ومفتوح المصدر." data-i18n-content="index.description">
   <meta name="twitter:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta name="author" content="Sideband Studio">
   <meta name="theme-color" content="#0a0a0b">
@@ -97,6 +99,7 @@
   <link rel="preload" href="/assets/fonts/Geist-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/fonts/Geist-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/home.css">
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -116,6 +119,7 @@
         "name": "Sideband Studio",
         "url": "https://sideband.studio",
         "email": "hello@sideband.studio",
+        "logo": "https://eternalmonitor.dev/assets/icon.png",
         "sameAs": [
           "https://github.com/sidebandstudio",
           "https://discord.gg/Xc7NykBZ6z"
@@ -125,15 +129,15 @@
         "@type": "SoftwareApplication",
         "@id": "https://eternalmonitor.dev/#app",
         "name": "EternalMonitor",
-        "description": "Use an iPad as a second monitor, a mirror or a pen display for a Windows PC, over USB or Wi-Fi. Apple Pencil, touch and keyboard go back to the PC. Free and open source.",
+        "description": "Turn your iPad or iPhone into a second screen for a Windows PC or Mac, over Wi-Fi or a cable. Also a webcam, buttons and a drawing tablet. Free and open source.",
         "url": "https://eternalmonitor.dev/",
         "image": "https://eternalmonitor.dev/assets/og.png",
         "screenshot": [
-          "https://eternalmonitor.dev/assets/demos/second-screen.webp",
-          "https://eternalmonitor.dev/assets/demos/pencil.webp",
-          "https://eternalmonitor.dev/assets/ipad-app.webp"
+          "https://eternalmonitor.dev/assets/og.png",
+          "https://eternalmonitor.dev/assets/og/webcam.jpg",
+          "https://eternalmonitor.dev/assets/og/deck.jpg"
         ],
-        "operatingSystem": "Windows 10 (1809 or later), Windows 11, iPadOS 17 or later",
+        "operatingSystem": "Windows 10 version 1809 or later, Windows 11, iPadOS 17 or later. In Beta: macOS 14 or later, iOS 17 or later",
         "applicationCategory": "UtilitiesApplication",
         "offers": {
           "@type": "Offer",
@@ -145,105 +149,27 @@
         "downloadUrl": "https://eternalmonitor.dev/download.html",
         "releaseNotes": "https://eternalmonitor.dev/updates.html",
         "featureList": [
-          "Second screen that extends the Windows desktop onto an iPad",
-          "Mirror a Windows screen on an iPad",
-          "USB cable or Wi-Fi",
-          "Apple Pencil pressure and tilt as Windows Ink, with palm rejection",
-          "Hardware encoding on supported NVIDIA, AMD and Intel graphics",
+          "Use an iPad as a second monitor for Windows",
+          "Mirror a Windows PC on an iPad",
+          "Graphics tablet with Apple Pencil pressure and tilt as Windows Ink",
+          "Wi-Fi or USB cable",
           "Up to 120 fps on iPads with ProMotion",
-          "PC audio on the iPad",
-          "11 languages"
+          "PC sound on the iPad",
+          "11 languages",
+          "0.4 Beta: works with iPhone, iPhone Duo and Mac",
+          "0.4 Beta: encrypted picture, sound and typing",
+          "0.4 Beta: iPhone or iPad as a webcam on Windows 11",
+          "0.4 Beta: Deck, buttons for volume, shortcuts, programs and OBS",
+          "0.4 Beta: the iPad as a touchscreen for Windows",
+          "0.4 Beta: works with AI agents such as Claude Code, Codex and Cursor"
         ],
         "sameAs": [
-          "https://github.com/sidebandstudio/EternalMonitor"
+          "https://github.com/sidebandstudio/EternalMonitor",
+          "https://apps.apple.com/app/id6774838098"
         ],
         "author": {
           "@id": "https://eternalmonitor.dev/#org"
         },
-        "publisher": {
-          "@id": "https://eternalmonitor.dev/#org"
-        }
-      },
-      {
-        "@type": "VideoObject",
-        "name": "Extend your desktop",
-        "description": "In the Windows app, the pointer picks Second screen. The iPad in front of the monitor stops mirroring and becomes a second display, and a reference sheet of night paintings is dragged off the monitor onto it, where it stays.",
-        "thumbnailUrl": "https://eternalmonitor.dev/assets/demos/second-screen.webp",
-        "contentUrl": "https://eternalmonitor.dev/assets/demos/second-screen.mp4",
-        "uploadDate": "2026-10-30",
-        "duration": "PT8S",
-        "publisher": {
-          "@id": "https://eternalmonitor.dev/#org"
-        }
-      },
-      {
-        "@type": "VideoObject",
-        "name": "Pair with a QR code",
-        "description": "In the Windows app, the pointer clicks QR code and the Scan to connect dialog opens. On the iPad, a finger taps Scan QR code, the camera finds the code on the PC's screen, and the iPad starts showing the PC while the Windows app says it is streaming to the iPad Pro over Wi-Fi.",
-        "thumbnailUrl": "https://eternalmonitor.dev/assets/demos/pair.webp",
-        "contentUrl": "https://eternalmonitor.dev/assets/demos/pair.mp4",
-        "uploadDate": "2026-10-30",
-        "duration": "PT8S",
-        "publisher": {
-          "@id": "https://eternalmonitor.dev/#org"
-        }
-      },
-      {
-        "@type": "VideoObject",
-        "name": "Fit or fill the iPad",
-        "description": "The iPad app shows a PC picture with bars above and below, a finger taps the picture button and it fills the screen, then fits again.",
-        "thumbnailUrl": "https://eternalmonitor.dev/assets/demos/fit.webp",
-        "contentUrl": "https://eternalmonitor.dev/assets/demos/fit.mp4",
-        "uploadDate": "2026-10-30",
-        "duration": "PT8S",
-        "publisher": {
-          "@id": "https://eternalmonitor.dev/#org"
-        }
-      },
-      {
-        "@type": "VideoObject",
-        "name": "Your graphics card does the work",
-        "description": "The Windows app's Performance page on three PCs in turn, one with an NVIDIA, one with an AMD and one with an Intel graphics card, each encoding its own stream.",
-        "thumbnailUrl": "https://eternalmonitor.dev/assets/demos/performance.webp",
-        "contentUrl": "https://eternalmonitor.dev/assets/demos/performance.mp4",
-        "uploadDate": "2026-10-30",
-        "duration": "PT8S",
-        "publisher": {
-          "@id": "https://eternalmonitor.dev/#org"
-        }
-      },
-      {
-        "@type": "VideoObject",
-        "name": "Apple Pencil, with pressure and tilt",
-        "description": "The iPad app shows the PC's painting full screen. An Apple Pencil paints blades of grass that swell where it presses and thin where it lifts, then tilts over to shade moonlight on the water.",
-        "thumbnailUrl": "https://eternalmonitor.dev/assets/demos/pencil.webp",
-        "contentUrl": "https://eternalmonitor.dev/assets/demos/pencil.mp4",
-        "uploadDate": "2026-10-30",
-        "duration": "PT8S",
-        "publisher": {
-          "@id": "https://eternalmonitor.dev/#org"
-        }
-      },
-      {
-        "@type": "VideoObject",
-        "name": "Send feedback from the app",
-        "description": "In the Windows app, Send feedback opens a panel, Something I like is picked and a short note is typed, then Open in my email app is clicked and the app says the email app should open with the message ready.",
-        "thumbnailUrl": "https://eternalmonitor.dev/assets/demos/feedback.webp",
-        "contentUrl": "https://eternalmonitor.dev/assets/demos/feedback.mp4",
-        "uploadDate": "2026-10-30",
-        "duration": "PT8S",
-        "publisher": {
-          "@id": "https://eternalmonitor.dev/#org"
-        }
-      },
-      {
-        "@type": "VideoObject",
-        "name": "Pair an iPad with a Windows PC in EternalMonitor",
-        "description": "On the iPad, the PC's address is typed in, the six-digit pairing code from the PC is entered once, and the PC's picture appears over Wi-Fi.",
-        "thumbnailUrl": "https://eternalmonitor.dev/assets/connect-clip-poster.jpg",
-        "contentUrl": "https://eternalmonitor.dev/assets/connect-clip.mp4",
-        "uploadDate": "2026-10-23",
-        "duration": "PT17S",
         "publisher": {
           "@id": "https://eternalmonitor.dev/#org"
         }
@@ -252,19 +178,19 @@
   }
   </script>
 </head>
-<body>
+<body class="home">
   <a class="skip-link" href="#main" data-i18n="common.skip">انتقل إلى المحتوى</a>
 
   <header class="nav">
     <nav class="container nav-inner" aria-label="القائمة الرئيسية" data-i18n-aria-label="nav.main">
       <a href="./" class="brand" aria-label="الصفحة الرئيسية لـ EternalMonitor" data-i18n-aria-label="nav.home">
-        <img src="/assets/icon.png" alt="" width="26" height="26">
+        <img src="/assets/icon.png" alt="" width="28" height="28">
         <span>EternalMonitor</span>
       </a>
       <div class="nav-links">
-        <a href="#how" class="nav-link hide-sm" data-i18n="nav.how">طريقة العمل</a>
+        <a href="#features" class="nav-link hide-sm" data-i18n="nav.features">المزايا</a>
         <a href="/updates.html" class="nav-link hide-sm" data-i18n="nav.updates">التحديثات</a>
-        <a href="/known-issues.html" class="nav-link hide-sm" data-i18n="nav.knownIssues">مشكلات معروفة</a>
+        <a href="/known-issues.html" class="nav-link hide-sm" data-i18n="nav.help">المساعدة</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor" class="nav-link" target="_blank" rel="noopener" title="نجمة على GitHub" data-i18n-title="nav.star">
           <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
           <span aria-hidden="true">GitHub</span>
@@ -291,7 +217,7 @@
 
   <aside class="mac-notice" aria-label="ملاحظة لمستخدمي Mac" data-i18n-aria-label="mac.label">
     <div class="container mac-notice-inner">
-      <p data-i18n="mac.line"><strong data-i18n="mac.title">تستخدم Mac؟</strong>تعمل النسخة التجريبية من EternalMonitor على أجهزة Mac بشريحة Apple ونظام macOS 14 أو أحدث. <a href="download.html#mac">احصل على النسخة التجريبية لـ Mac</a>.</p>
+      <p data-i18n="mac.line">لديك Mac؟ <a href="download.html#mac">احصل على النسخة التجريبية لـ Mac</a>. تحتاج إلى شريحة Apple ونظام macOS 14 أو أحدث.</p>
       <button type="button" class="mac-notice-close" aria-label="إغلاق" data-i18n-aria-label="mac.dismiss">&times;</button>
     </div>
   </aside>
@@ -299,70 +225,107 @@
   <main id="main">
 
     <section class="hero" aria-labelledby="hero-title">
-      <div class="container">
-        <div class="hero-text">
-          <h1 id="hero-title" data-i18n="index.hero.title">كمبيوتر Windows، على iPad.</h1>
-          <p class="lead" data-i18n="index.hero.lead">اعكس شاشته، ووسّعها، وارسم عليها باستخدام Apple Pencil.</p>
+      <div class="container hero-head">
+        <h1 id="hero-title" data-i18n="index.hero.title">استخدم iPad كشاشة ثانية لـ Windows وMac</h1>
+        <div class="hero-row">
+          <p class="lead" data-i18n="index.hero.lead">تطبيق EternalMonitor مجاني. يعمل عبر Wi‑Fi أو كابل، ويمكن أن يكون iPhone شاشة ثانية أيضًا.</p>
           <div class="hero-actions">
-            <a href="download.html" class="btn btn-primary btn-lg" data-i18n="common.downloadWindows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M3.5 16.5h13"/></svg>تنزيل لـ Windows</a>
-            <a href="https://apps.apple.com/app/id6774838098" class="btn btn-secondary btn-lg" data-i18n="index.hero.getIpad">احصل على تطبيق iPad</a>
+            <a href="download.html?channel=beta" class="btn btn-primary btn-lg" data-i18n="index.hero.beta">احصل على التجريبية 0.4</a>
+            <a href="download.html?channel=stable" class="btn btn-secondary btn-lg" data-i18n="index.hero.stable">احصل على النسخة المستقرة</a>
           </div>
-          <p class="hero-meta">
-            <span data-i18n="index.hero.free">مجاني ومفتوح المصدر</span>
-            <span data-i18n="index.hero.windows">Windows 10 و11</span>
-            <span data-i18n="common.req.ipados">iPadOS 17 أو أحدث</span>
-          </p>
         </div>
+      </div>
 
-        <figure class="stage" data-mode="second" data-link="usb" aria-labelledby="stage-caption">
-          <div class="rig-fit">
-          <div class="rig">
-            <div class="rig-laptop" aria-hidden="true">
-              <img class="scr on" data-for="second usb" src="/assets/hero/laptop-second-usb.webp" srcset="/assets/hero/laptop-second-usb.webp 539w, /assets/hero/laptop-second-usb@2x.webp 1078w" sizes="(max-width: 720px) 48vw, (max-width: 1320px) 40vw, 520px" width="1078" height="593" fetchpriority="high" alt="تطبيق EternalMonitor على كمبيوتر محمول بنظام Windows، يبث شاشته الثانية إلى iPad عبر USB" data-i18n-alt="index.alt.heroLaptop">
-              <img class="scr" data-for="mirror usb" data-src="/assets/hero/laptop-mirror-usb.webp" data-srcset="/assets/hero/laptop-mirror-usb.webp 539w, /assets/hero/laptop-mirror-usb@2x.webp 1078w" sizes="(max-width: 720px) 48vw, (max-width: 1320px) 40vw, 520px" width="1078" height="593" alt="">
-              <img class="scr" data-for="second wifi" data-src="/assets/hero/laptop-second-wifi.webp" data-srcset="/assets/hero/laptop-second-wifi.webp 539w, /assets/hero/laptop-second-wifi@2x.webp 1078w" sizes="(max-width: 720px) 48vw, (max-width: 1320px) 40vw, 520px" width="1078" height="593" alt="">
-              <img class="scr" data-for="mirror wifi" data-src="/assets/hero/laptop-mirror-wifi.webp" data-srcset="/assets/hero/laptop-mirror-wifi.webp 539w, /assets/hero/laptop-mirror-wifi@2x.webp 1078w" sizes="(max-width: 720px) 48vw, (max-width: 1320px) 40vw, 520px" width="1078" height="593" alt="">
+      <!-- The desk (home.js). The monitor and the iPad are windows onto one
+           painting: .world is the same picture in both, moved so each screen
+           shows the part that lies behind it. Without JavaScript it is a still. -->
+      <div class="desk" data-ui id="desk" data-mode="second" data-side="right">
+        <div class="rig">
+          <span class="dock dock-left" aria-hidden="true"></span>
+          <span class="dock dock-right" aria-hidden="true"></span>
+          <div class="mon">
+            <div class="mon-screen">
+              <div class="world">
+                <img src="/assets/world/bay.webp" srcset="/assets/world/bay.webp 1600w, /assets/world/bay@2x.webp 3200w" sizes="(max-width: 760px) 260vw, 2048px" width="3200" height="1801" fetchpriority="high" alt="لوحة لخليج في الليل تمتد على شاشة Windows وعلى iPad بجانبها." data-i18n-alt="index.desk.alt">
+                <div class="win win-pdf" data-win="pdf">
+                  <button type="button" class="win-bar" data-i18n-aria-label="index.desk.movePdf" aria-label="نقل «المحاضرة 9» إلى الشاشة الأخرى"><span data-i18n="index.desk.pdf">المحاضرة 9</span></button>
+                  <svg class="win-body" viewBox="0 0 280 196" aria-hidden="true">
+                    <rect width="280" height="196" fill="#f4f1e8"/>
+                    <path d="M20 112h242M34 44v132" stroke="#1b2430" stroke-width="1.2" fill="none"/>
+                    <path d="M34 112V66h53V158h53V66h53V158h53V112" stroke="#b4ae9c" stroke-width="1.5" fill="none"/>
+                    <path d="M34.0 112.0 34.9 108.9 35.8 105.9 36.6 102.8 37.5 99.8 38.4 96.8 39.3 93.9 40.2 91.0 41.1 88.2 42.0 85.4 42.8 82.7 43.7 80.1 44.6 77.6 45.5 75.1 46.4 72.8 47.2 70.6 48.1 68.5 49.0 66.5 49.9 64.6 50.8 62.9 51.7 61.3 52.5 59.8 53.4 58.5 54.3 57.3 55.2 56.3 56.1 55.4 57.0 54.7 57.9 54.2 58.7 53.8 59.6 53.5 60.5 53.4 61.4 53.5 62.3 53.8 63.1 54.2 64.0 54.7 64.9 55.4 65.8 56.3 66.7 57.3 67.6 58.5 68.5 59.8 69.3 61.3 70.2 62.9 71.1 64.6 72.0 66.5 72.9 68.5 73.8 70.6 74.6 72.8 75.5 75.1 76.4 77.6 77.3 80.1 78.2 82.7 79.0 85.4 79.9 88.2 80.8 91.0 81.7 93.9 82.6 96.8 83.5 99.8 84.3 102.8 85.2 105.9 86.1 108.9 87.0 112.0 87.9 115.1 88.8 118.1 89.7 121.2 90.5 124.2 91.4 127.2 92.3 130.1 93.2 133.0 94.1 135.8 95.0 138.6 95.8 141.3 96.7 143.9 97.6 146.4 98.5 148.9 99.4 151.2 100.2 153.4 101.1 155.5 102.0 157.5 102.9 159.4 103.8 161.1 104.7 162.7 105.5 164.2 106.4 165.5 107.3 166.7 108.2 167.7 109.1 168.6 110.0 169.3 110.8 169.8 111.7 170.2 112.6 170.5 113.5 170.6 114.4 170.5 115.3 170.2 116.2 169.8 117.0 169.3 117.9 168.6 118.8 167.7 119.7 166.7 120.6 165.5 121.5 164.2 122.3 162.7 123.2 161.1 124.1 159.4 125.0 157.5 125.9 155.5 126.8 153.4 127.6 151.2 128.5 148.9 129.4 146.4 130.3 143.9 131.2 141.3 132.1 138.6 132.9 135.8 133.8 133.0 134.7 130.1 135.6 127.2 136.5 124.2 137.3 121.2 138.2 118.1 139.1 115.1 140.0 112.0 140.9 108.9 141.8 105.9 142.7 102.8 143.5 99.8 144.4 96.8 145.3 93.9 146.2 91.0 147.1 88.2 147.9 85.4 148.8 82.7 149.7 80.1 150.6 77.6 151.5 75.1 152.4 72.8 153.2 70.6 154.1 68.5 155.0 66.5 155.9 64.6 156.8 62.9 157.7 61.3 158.6 59.8 159.4 58.5 160.3 57.3 161.2 56.3 162.1 55.4 163.0 54.7 163.8 54.2 164.7 53.8 165.6 53.5 166.5 53.4 167.4 53.5 168.3 53.8 169.2 54.2 170.0 54.7 170.9 55.4 171.8 56.3 172.7 57.3 173.6 58.5 174.4 59.8 175.3 61.3 176.2 62.9 177.1 64.6 178.0 66.5 178.9 68.5 179.8 70.6 180.6 72.8 181.5 75.1 182.4 77.6 183.3 80.1 184.2 82.7 185.1 85.4 185.9 88.2 186.8 91.0 187.7 93.9 188.6 96.8 189.5 99.8 190.3 102.8 191.2 105.9 192.1 108.9 193.0 112.0 193.9 115.1 194.8 118.1 195.7 121.2 196.5 124.2 197.4 127.2 198.3 130.1 199.2 133.0 200.1 135.8 200.9 138.6 201.8 141.3 202.7 143.9 203.6 146.4 204.5 148.9 205.4 151.2 206.2 153.4 207.1 155.5 208.0 157.5 208.9 159.4 209.8 161.1 210.7 162.7 211.6 164.2 212.4 165.5 213.3 166.7 214.2 167.7 215.1 168.6 216.0 169.3 216.8 169.8 217.7 170.2 218.6 170.5 219.5 170.6 220.4 170.5 221.3 170.2 222.2 169.8 223.0 169.3 223.9 168.6 224.8 167.7 225.7 166.7 226.6 165.5 227.4 164.2 228.3 162.7 229.2 161.1 230.1 159.4 231.0 157.5 231.9 155.5 232.8 153.4 233.6 151.2 234.5 148.9 235.4 146.4 236.3 143.9 237.2 141.3 238.1 138.6 238.9 135.8 239.8 133.0 240.7 130.1 241.6 127.2 242.5 124.2 243.3 121.2 244.2 118.1 245.1 115.1 246.0 112.0" stroke="#e08a3c" stroke-width="1.6" fill="none"/>
+                    <path d="M34.0 112.0 34.9 96.9 35.8 83.1 36.6 71.8 37.5 63.7 38.4 59.0 39.3 57.6 40.2 58.8 41.1 61.6 42.0 65.0 42.8 68.0 43.7 70.1 44.6 70.8 45.5 70.2 46.4 68.5 47.2 66.4 48.1 64.4 49.0 62.9 49.9 62.4 50.8 62.9 51.7 64.2 52.5 65.8 53.4 67.5 54.3 68.6 55.2 69.0 56.1 68.6 57.0 67.5 57.9 66.0 58.7 64.6 59.6 63.5 60.5 63.1 61.4 63.5 62.3 64.6 63.1 66.0 64.0 67.5 64.9 68.6 65.8 69.0 66.7 68.6 67.6 67.5 68.5 65.8 69.3 64.2 70.2 62.9 71.1 62.4 72.0 62.9 72.9 64.4 73.8 66.4 74.6 68.5 75.5 70.2 76.4 70.8 77.3 70.1 78.2 68.0 79.0 65.0 79.9 61.6 80.8 58.8 81.7 57.6 82.6 59.0 83.5 63.7 84.3 71.8 85.2 83.1 86.1 96.9 87.0 112.0 87.9 127.1 88.8 140.9 89.7 152.2 90.5 160.3 91.4 165.0 92.3 166.4 93.2 165.2 94.1 162.4 95.0 159.0 95.8 156.0 96.7 153.9 97.6 153.2 98.5 153.8 99.4 155.5 100.2 157.6 101.1 159.6 102.0 161.1 102.9 161.6 103.8 161.1 104.7 159.8 105.5 158.2 106.4 156.5 107.3 155.4 108.2 155.0 109.1 155.4 110.0 156.5 110.8 158.0 111.7 159.4 112.6 160.5 113.5 160.9 114.4 160.5 115.3 159.4 116.2 158.0 117.0 156.5 117.9 155.4 118.8 155.0 119.7 155.4 120.6 156.5 121.5 158.2 122.3 159.8 123.2 161.1 124.1 161.6 125.0 161.1 125.9 159.6 126.8 157.6 127.6 155.5 128.5 153.8 129.4 153.2 130.3 153.9 131.2 156.0 132.1 159.0 132.9 162.4 133.8 165.2 134.7 166.4 135.6 165.0 136.5 160.3 137.3 152.2 138.2 140.9 139.1 127.1 140.0 112.0 140.9 96.9 141.8 83.1 142.7 71.8 143.5 63.7 144.4 59.0 145.3 57.6 146.2 58.8 147.1 61.6 147.9 65.0 148.8 68.0 149.7 70.1 150.6 70.8 151.5 70.2 152.4 68.5 153.2 66.4 154.1 64.4 155.0 62.9 155.9 62.4 156.8 62.9 157.7 64.2 158.6 65.8 159.4 67.5 160.3 68.6 161.2 69.0 162.1 68.6 163.0 67.5 163.8 66.0 164.7 64.6 165.6 63.5 166.5 63.1 167.4 63.5 168.3 64.6 169.2 66.0 170.0 67.5 170.9 68.6 171.8 69.0 172.7 68.6 173.6 67.5 174.4 65.8 175.3 64.2 176.2 62.9 177.1 62.4 178.0 62.9 178.9 64.4 179.8 66.4 180.6 68.5 181.5 70.2 182.4 70.8 183.3 70.1 184.2 68.0 185.1 65.0 185.9 61.6 186.8 58.8 187.7 57.6 188.6 59.0 189.5 63.7 190.3 71.8 191.2 83.1 192.1 96.9 193.0 112.0 193.9 127.1 194.8 140.9 195.7 152.2 196.5 160.3 197.4 165.0 198.3 166.4 199.2 165.2 200.1 162.4 200.9 159.0 201.8 156.0 202.7 153.9 203.6 153.2 204.5 153.8 205.4 155.5 206.2 157.6 207.1 159.6 208.0 161.1 208.9 161.6 209.8 161.1 210.7 159.8 211.6 158.2 212.4 156.5 213.3 155.4 214.2 155.0 215.1 155.4 216.0 156.5 216.8 158.0 217.7 159.4 218.6 160.5 219.5 160.9 220.4 160.5 221.3 159.4 222.2 158.0 223.0 156.5 223.9 155.4 224.8 155.0 225.7 155.4 226.6 156.5 227.4 158.2 228.3 159.8 229.2 161.1 230.1 161.6 231.0 161.1 231.9 159.6 232.8 157.6 233.6 155.5 234.5 153.8 235.4 153.2 236.3 153.9 237.2 156.0 238.1 159.0 238.9 162.4 239.8 165.2 240.7 166.4 241.6 165.0 242.5 160.3 243.3 152.2 244.2 140.9 245.1 127.1 246.0 112.0" stroke="#14607f" stroke-width="2.2" fill="none" stroke-linejoin="round"/>
+                    <g fill="#1b2430" font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-size="15"><text x="46" y="32">f(t) = 4/π · Σ sin(nt)/n</text><text x="256" y="105" font-size="13">t</text></g>
+                  </svg>
+                </div>
+                <div class="win win-list" data-win="list">
+                  <button type="button" class="win-bar" data-i18n-aria-label="index.desk.moveList" aria-label="نقل قائمة مهام «اليوم» إلى الشاشة الأخرى"><span data-i18n="index.desk.list">اليوم</span></button>
+                  <ul class="win-body todo">
+                    <li><button type="button" class="tick" role="checkbox" aria-checked="true"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="1.5" y="1.5" width="17" height="17" rx="5"/><path d="M5.800 10.400l2.900 2.900 5.700-6.400"/></svg><span data-i18n="index.desk.todo1">إعادة كتب المكتبة</span></button></li>
+                    <li><button type="button" class="tick" role="checkbox" aria-checked="false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="1.5" y="1.5" width="17" height="17" rx="5"/><path d="M5.800 10.400l2.900 2.900 5.700-6.400"/></svg><span data-i18n="index.desk.todo2">شراء خبز طازج</span></button></li>
+                    <li><button type="button" class="tick" role="checkbox" aria-checked="false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="1.5" y="1.5" width="17" height="17" rx="5"/><path d="M5.800 10.400l2.900 2.900 5.700-6.400"/></svg><span data-i18n="index.desk.todo3">الاتصال بأمي</span></button></li>
+                    <li><button type="button" class="tick" role="checkbox" aria-checked="false"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="1.5" y="1.5" width="17" height="17" rx="5"/><path d="M5.800 10.400l2.900 2.900 5.700-6.400"/></svg><span data-i18n="index.desk.todo4">سقي الريحان</span></button></li>
+                  </ul>
+                </div>
+                <div class="win win-song" data-win="song">
+                  <button type="button" class="win-bar" data-i18n-aria-label="index.desk.moveSong" aria-label="نقل أغنية «ليل الخليج» إلى الشاشة الأخرى"><span data-i18n="index.desk.song">ليل الخليج</span></button>
+                  <div class="win-body">
+                    <img src="/assets/world/beach.webp" alt="" width="1000" height="563" loading="lazy" decoding="async">
+                    <button type="button" class="song-play" aria-pressed="false" data-i18n-aria-label="index.desk.play" aria-label="تشغيل">
+                      <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path class="ico-play" d="M4.5 2.5v11l9-5.5z"/><path class="ico-pause" d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z"/></svg>
+                    </button>
+                    <span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+                  </div>
+                </div>
+              </div>
+              <canvas class="ink" aria-hidden="true"></canvas>
+              <div class="taskbar" aria-hidden="true"><b></b><svg viewBox="0 0 132 24"><rect x="2" y="3" width="20" height="18" rx="3" fill="#f0c65a"/><path d="M2 9h20v9a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3z" fill="#ffdf8a"/><circle cx="48" cy="12" r="10" fill="#5fb3d4"/><path d="M38 12h20M48 2c5 6 5 14 0 20M48 2c-5 6-5 14 0 20" stroke="#0d2430" stroke-width="1.6" fill="none"/><rect x="74" y="2" width="20" height="20" rx="5" fill="#f4f4f5"/><path d="M79 9h10M79 13h10M79 17h6" stroke="#3a3a40" stroke-width="1.8"/><rect x="110" y="2" width="20" height="20" rx="5" fill="#e08a3c"/><path d="M116 17V8l8-2v9" stroke="#fff" stroke-width="2" fill="none"/><circle cx="114.5" cy="17" r="2.5" fill="#fff"/><circle cx="122.5" cy="15" r="2.5" fill="#fff"/></svg><span class="tb-rec"><i></i>0:00</span><span class="tb-mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/><path class="slash" d="M4 4l16 16"/></svg></span><time>20:14</time></div>
+              <div class="flyout" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.500 9.5z"/><path class="w1" d="M15.5 9a4.500 4.500 0 0 1 0 6"/><path class="w2" d="M18 6.500a8 8 0 0 1 0 11"/></svg><span><i></i></span></div>
             </div>
-            <div class="rig-ipad" aria-hidden="true">
-              <img class="scr on" data-for="second" src="/assets/hero/ipad-second.webp" srcset="/assets/hero/ipad-second.webp 446w, /assets/hero/ipad-second@2x.webp 892w" sizes="(max-width: 720px) 55vw, (max-width: 1320px) 33vw, 410px" width="892" height="616" decoding="async" alt="جهاز iPad مستخدم كشاشة ثانية لكمبيوتر Windows، يعرض لوحة مراجع" data-i18n-alt="index.alt.heroIpad">
-              <span class="scr mirror" data-for="mirror">
-                <img class="scr" data-for="usb" data-src="/assets/hero/laptop-mirror-usb.webp" data-srcset="/assets/hero/laptop-mirror-usb.webp 539w, /assets/hero/laptop-mirror-usb@2x.webp 1078w" sizes="(max-width: 720px) 55vw, (max-width: 1320px) 33vw, 410px" width="1078" height="593" alt="">
-                <img class="scr" data-for="wifi" data-src="/assets/hero/laptop-mirror-wifi.webp" data-srcset="/assets/hero/laptop-mirror-wifi.webp 539w, /assets/hero/laptop-mirror-wifi@2x.webp 1078w" sizes="(max-width: 720px) 55vw, (max-width: 1320px) 33vw, 410px" width="1078" height="593" alt="">
-              </span>
+            <img class="frame" src="/assets/hardware/monitor.webp" alt="" width="1431" height="939" decoding="async">
+          </div>
+          <span class="edge" aria-hidden="true"></span>
+          <div class="pad" id="pad">
+            <div class="pad-in">
+              <button type="button" class="pad-grab" aria-describedby="pad-hint" data-i18n-aria-label="index.desk.pad" aria-label="نقل iPad إلى الجانب الآخر من شاشة الكمبيوتر"></button>
+              <div class="pad-screen">
+                <div class="pad-view">
+                  <div class="world" aria-hidden="true">
+                    <img src="/assets/world/bay.webp" srcset="/assets/world/bay.webp 1600w, /assets/world/bay@2x.webp 3200w" sizes="(max-width: 760px) 260vw, 2048px" width="3200" height="1801" alt="">
+                  </div>
+                  <div class="peek" aria-hidden="true"></div>
+                </div>
+                <div class="pad-tablet" aria-hidden="true"><span></span><canvas class="ink"></canvas></div>
+                <!-- Deck: every button here does something to the monitor beside it. -->
+                <div class="pad-deck dks">
+                  <button type="button" class="dk dk-2 dk-vol" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="60" data-dk="vol" data-i18n-aria-label="index.dk.vol" aria-label="مستوى الصوت"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.500 9.5z"/><path class="w1" d="M15.5 9a4.500 4.500 0 0 1 0 6"/><path class="w2" d="M18 6.500a8 8 0 0 1 0 11"/></svg><b data-i18n="index.dk.vol">مستوى الصوت</b></button>
+                  <button type="button" class="dk dk-2 dk-song" aria-pressed="false" data-dk="song"><img src="/assets/world/beach.webp" alt="" width="1000" height="563" loading="lazy" decoding="async"><svg class="dk-pp" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path class="ico-play" d="M4.5 2.5v11l9-5.5z"/><path class="ico-pause" d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z"/></svg><b data-i18n="index.desk.song">ليل الخليج</b></button>
+                  <button type="button" class="dk" data-dk="pdf"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg><b data-i18n="index.desk.pdf">المحاضرة 9</b></button>
+                  <button type="button" class="dk" data-dk="list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6.500l1.500 1.500L8 5.500M4 12.500L5.500 14 8 11.500M4 18.500L5.500 20 8 17.500M11 7h9M11 13h9M11 19h9"/></svg><b data-i18n="index.desk.list">اليوم</b></button>
+                  <button type="button" class="dk dk-mic" aria-pressed="false" data-dk="mic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/><path class="slash" d="M4 4l16 16"/></svg><b data-i18n="index.dk.mute">كتم الميكروفون</b></button>
+                  <button type="button" class="dk dk-rec" aria-pressed="false" data-dk="rec"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.500"/><circle class="dot" cx="12" cy="12" r="4" fill="currentColor" stroke="none"/></svg><b data-i18n="index.dk.rec">تسجيل</b></button>
+                </div>
+              </div>
+              <img class="frame" src="/assets/hardware/ipad.webp" alt="" width="1417" height="979" decoding="async">
             </div>
-            <picture>
-              <source media="(max-width: 720px)" srcset="/assets/hero/devices-narrow.webp 1120w, /assets/hero/devices-narrow@2x.webp 2240w" sizes="calc(100vw - 20px)" width="2240" height="1200">
-              <img class="rig-devices" src="/assets/hero/devices.webp" srcset="/assets/hero/devices.webp 1354w, /assets/hero/devices@2x.webp 2709w" sizes="(max-width: 1320px) 96vw, 1240px" width="2709" height="980" fetchpriority="high" alt="">
-            </picture>
-            <picture>
-              <source media="(max-width: 720px)" srcset="/assets/hero/cable-narrow.webp 346w, /assets/hero/cable-narrow@2x.webp 691w" sizes="31vw" width="691" height="592">
-              <img class="rig-cable" src="/assets/hero/cable.webp" srcset="/assets/hero/cable.webp 366w, /assets/hero/cable@2x.webp 731w" sizes="(max-width: 1320px) 27vw, 335px" width="731" height="600" decoding="async" alt="">
-            </picture>
-            <svg class="rig-air" viewBox="0 0 48 40" aria-hidden="true"><path class="a3" d="M3 14.5a30 30 0 0 1 42 0"/><path class="a2" d="M10 21.5a20 20 0 0 1 28 0"/><path class="a1" d="M17 28.5a10 10 0 0 1 14 0"/><circle cx="24" cy="35" r="2.6"/></svg>
+            <p class="pad-hint" id="pad-hint"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 8l-4 4 4 4M17 8l4 4-4 4M3 12h18"/></svg><span data-i18n="index.desk.grab">اسحب iPad</span></p>
           </div>
-          </div>
-          <figcaption class="visually-hidden" id="stage-caption" aria-live="polite" data-i18n="index.hero.caption">كمبيوتر محمول يعمل بنظام Windows وتطبيق EternalMonitor، وبجانبه جهاز iPad على حامل. <span data-say="second" data-i18n="index.hero.saySecond">يعمل iPad كشاشة ثانية: يبقى التطبيق على الكمبيوتر المحمول وتظهر ورقة مرجعية على iPad.</span><span data-say="mirror" hidden data-i18n="index.hero.sayMirror">يعكس iPad شاشة الكمبيوتر المحمول: يعرض كلاهما التطبيق والورقة المرجعية.</span> <span data-say="usb" data-i18n="index.hero.sayUsb">يصلهما كابل USB-C.</span><span data-say="wifi" hidden data-i18n="index.hero.sayWifi">يتصلان عبر Wi-Fi دون كابل.</span></figcaption>
-          <div class="rig-controls">
-            <fieldset>
-              <legend data-i18n="app.useIpadAs">وضع iPad</legend>
-              <span class="sw">
-                <input type="radio" name="hero-mode" id="hero-second" value="second" checked><label for="hero-second" data-i18n="app.second">شاشة ثانية</label>
-                <input type="radio" name="hero-mode" id="hero-mirror" value="mirror"><label for="hero-mirror" data-i18n="index.hero.mirror">انعكاس الشاشة</label>
-              </span>
-            </fieldset>
-            <fieldset>
-              <legend data-i18n="index.hero.link">متصل عبر</legend>
-              <span class="sw">
-                <input type="radio" name="hero-link" id="hero-usb" value="usb" checked><label for="hero-usb"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M12 15.6 6.4 12.6V9.6M12 13.2l5.6-2.8V8.6"/><path d="M12 1.6 9.4 5.6h5.2Z" class="fill"/><circle cx="6.4" cy="8.2" r="1.7" class="fill"/><rect x="16.1" y="5.4" width="3" height="3" rx="0.3" class="fill"/><circle cx="12" cy="20.2" r="2.1" class="fill"/></svg>USB</label>
-                <input type="radio" name="hero-link" id="hero-wifi" value="wifi"><label for="hero-wifi"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.6 9.4a13.4 13.4 0 0 1 18.8 0M5.8 12.7a8.8 8.8 0 0 1 12.4 0M9 16a4.2 4.2 0 0 1 6 0"/><circle cx="12" cy="19.3" r="1.5" class="fill"/></svg>Wi-Fi</label>
-              </span>
-            </fieldset>
-          </div>
-        </figure>
+          <svg class="cursor" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2.5l15.2 9.3-6.9 1.5-3.8 6.2z" fill="#fff" stroke="#0a0a0b" stroke-width="1.4" stroke-linejoin="round"/></svg>
+        </div>
+      </div>
+
+      <div class="container">
+        <div class="modes" role="radiogroup" data-i18n-aria-label="index.modes.label" aria-label="ماذا يفعل iPad">
+          <span class="modes-on" aria-hidden="true"></span>
+          <label><input type="radio" name="mode" value="second" checked><strong data-i18n="index.mode.second">شاشة ثانية</strong><span data-i18n="index.mode.secondText">انقل نافذة إلى iPad.</span></label>
+          <label><input type="radio" name="mode" value="mirror"><strong data-i18n="index.mode.mirror">انعكاس الشاشة</strong><span data-i18n="index.mode.mirrorText">شاهد الشيء نفسه على الشاشتين.</span></label>
+          <label><input type="radio" name="mode" value="tablet"><strong data-i18n="index.mode.tablet">لوح رسم</strong><span data-i18n="index.mode.tabletText">ارسم على iPad وشاهد رسمك على الكمبيوتر.</span></label>
+          <label><input type="radio" name="mode" value="deck"><strong data-i18n="index.mode.deck">Deck</strong><span data-i18n="index.mode.deckText">تحكّم في الكمبيوتر بأزرار كبيرة.</span></label>
+        </div>
       </div>
     </section>
 
-    <section class="pedigree center reveal" aria-labelledby="pedigree-title">
+    <section class="pedigree reveal" aria-labelledby="pedigree-title">
       <div class="container">
         <p class="pedigree-title" id="pedigree-title" data-i18n="pedigree.title">من تطوير مهندسين من</p>
         <ul class="pedigree-logos">
@@ -376,293 +339,211 @@
       </div>
     </section>
 
-    <section class="section" id="features" aria-labelledby="features-title">
-      <div class="container">
-        <div class="section-head reveal">
-          <h2 id="features-title" data-i18n="index.films.title">شاهد كيف يعمل.</h2>
+    <!-- Draw: the whole lime field is the canvas (home.js). -->
+    <section class="draw" id="features" aria-labelledby="draw-title">
+      <canvas class="draw-ink" id="draw-ink" aria-hidden="true"></canvas>
+      <div class="container draw-in">
+        <h2 id="draw-title" data-i18n="index.draw.title">اضغط بقوة أكبر ليصبح الخط أعرض</h2>
+        <p class="draw-text" data-i18n="index.draw.text">جرّب هنا: اضغط بقلم Apple Pencil بقوة أكبر أو أمِله.</p>
+        <div class="draw-foot">
+          <dl class="feel" aria-hidden="true">
+            <div><dt data-i18n="index.draw.pressure">الضغط</dt><dd class="feel-press"><i></i></dd></div>
+            <div><dt data-i18n="index.draw.tilt">الإمالة</dt><dd class="feel-tilt"><i></i></dd></div>
+          </dl>
+          <button type="button" class="btn btn-ink" id="draw-clear" data-i18n="index.draw.clear">مسح</button>
         </div>
-        <div class="bento reveal">
-          <article class="demo demo-w4" aria-labelledby="d-second-screen">
-            <div class="demo-media">
-              <picture class="demo-poster" aria-hidden="true">
-                <source media="(max-width: 600px)" srcset="/assets/demos/second-screen-m.webp" width="728" height="1040">
-                <img src="/assets/demos/second-screen.webp" width="1480" height="1040" alt="جهاز iPad أمام شاشة Windows، مستخدم كشاشة ثانية وقد سُحبت إليه نافذة" data-i18n-alt="index.alt.secondScreen" loading="lazy" decoding="async">
-              </picture>
-              <video class="demo-film" data-i18n-aria-label="index.film.secondScreen.label" muted loop playsinline preload="none" width="1480" height="1040" aria-label="فيديو: في تطبيق Windows، يختار المؤشر شاشة ثانية. يتوقف iPad أمام الشاشة عن عكس الصورة ويصبح شاشة ثانية، ثم تُسحب ورقة مرجعية تضم لوحات ليلية من الشاشة إلى iPad وتبقى عليه.">
-                <source media="(max-width: 600px)" src="/assets/demos/second-screen-m.webm" type='video/webm; codecs="vp9"'>
-                <source media="(max-width: 600px)" src="/assets/demos/second-screen-m.mp4" type="video/mp4">
-                <source src="/assets/demos/second-screen.webm" type='video/webm; codecs="vp9"'>
-                <source src="/assets/demos/second-screen.mp4" type="video/mp4">
-              </video>
-            </div>
-            <div class="demo-foot">
-              <h3 id="d-second-screen" data-i18n="index.film.secondScreen.title">وسّع سطح المكتب</h3>
-              <a class="demo-more" href="/ipad-second-monitor-windows.html#extend-or-mirror" aria-label="استكشف الشاشة الثانية" data-i18n-aria-label="index.film.secondScreen.more" data-i18n="index.films.explore">استكشف <span class="demo-arrow" aria-hidden="true"></span></a>
-            </div>
-          </article>
-          <article class="demo demo-w2" aria-labelledby="d-pair">
-            <div class="demo-media">
-              <picture class="demo-poster" aria-hidden="true">
-                <img src="/assets/demos/pair.webp" width="728" height="1040" alt="تطبيق EternalMonitor على iPad يمسح رمز QR على شاشة كمبيوتر Windows للاتصال" data-i18n-alt="index.alt.pair" loading="lazy" decoding="async">
-              </picture>
-              <video class="demo-film" data-i18n-aria-label="index.film.pair.label" muted loop playsinline preload="none" width="728" height="1040" aria-label="فيديو: في تطبيق Windows، ينقر المؤشر على رمز QR فتفتح نافذة المسح للاتصال. على iPad، يضغط إصبع على مسح رمز QR، وتجد الكاميرا الرمز على شاشة الكمبيوتر، ويبدأ iPad بعرض شاشة الكمبيوتر بينما يشير تطبيق Windows إلى البث إلى iPad Pro عبر Wi-Fi.">
-                <source src="/assets/demos/pair.webm" type='video/webm; codecs="vp9"'>
-                <source src="/assets/demos/pair.mp4" type="video/mp4">
-              </video>
-            </div>
-            <div class="demo-foot">
-              <h3 id="d-pair" data-i18n="index.film.pair.title">الاقتران برمز QR</h3>
-              <a class="demo-more" href="#how" aria-label="استكشف الاقتران" data-i18n-aria-label="index.film.pair.more" data-i18n="index.films.explore">استكشف <span class="demo-arrow" aria-hidden="true"></span></a>
-            </div>
-          </article>
-          <article class="demo demo-w2" aria-labelledby="d-fit">
-            <div class="demo-media">
-              <picture class="demo-poster" aria-hidden="true">
-                <img src="/assets/demos/fit.webp" width="728" height="1040" alt="تطبيق EternalMonitor على iPad يبدّل صورة الكمبيوتر بين ملاءمة وملء" data-i18n-alt="index.alt.fit" loading="lazy" decoding="async">
-              </picture>
-              <video class="demo-film" data-i18n-aria-label="index.film.fit.label" muted loop playsinline preload="none" width="728" height="1040" aria-label="فيديو: يعرض تطبيق iPad صورة الكمبيوتر مع شريطين أعلى الصورة وأسفلها. يضغط إصبع على زر الصورة فتملأ الشاشة، ثم تعود إلى وضع الملاءمة.">
-                <source src="/assets/demos/fit.webm" type='video/webm; codecs="vp9"'>
-                <source src="/assets/demos/fit.mp4" type="video/mp4">
-              </video>
-            </div>
-            <div class="demo-foot">
-              <h3 id="d-fit" data-i18n="index.film.fit.title">ملاءمة الصورة أو ملء شاشة iPad</h3>
-              <a class="demo-more" href="/updates.html#v0-3-2" aria-label="استكشف الملاءمة والملء" data-i18n-aria-label="index.film.fit.more" data-i18n="index.films.explore">استكشف <span class="demo-arrow" aria-hidden="true"></span></a>
-            </div>
-          </article>
-          <article class="demo demo-w4" aria-labelledby="d-performance">
-            <div class="demo-media">
-              <picture class="demo-poster" aria-hidden="true">
-                <source media="(max-width: 600px)" srcset="/assets/demos/performance-m.webp" width="728" height="1040">
-                <img src="/assets/demos/performance.webp" width="1480" height="1040" alt="صفحة الأداء في تطبيق EternalMonitor على Windows، تُرمّز الفيديو على رسوميات NVIDIA وAMD وIntel" data-i18n-alt="index.alt.performance" loading="lazy" decoding="async">
-              </picture>
-              <video class="demo-film" data-i18n-aria-label="index.film.performance.label" muted loop playsinline preload="none" width="1480" height="1040" aria-label="فيديو: تظهر صفحة الأداء في تطبيق Windows على ثلاثة أجهزة كمبيوتر بالتتابع، أحدها ببطاقة رسومات NVIDIA والآخر AMD والثالث Intel، ويرمّز كل جهاز البث الخاص به.">
-                <source media="(max-width: 600px)" src="/assets/demos/performance-m.webm" type='video/webm; codecs="vp9"'>
-                <source media="(max-width: 600px)" src="/assets/demos/performance-m.mp4" type="video/mp4">
-                <source src="/assets/demos/performance.webm" type='video/webm; codecs="vp9"'>
-                <source src="/assets/demos/performance.mp4" type="video/mp4">
-              </video>
-            </div>
-            <div class="demo-foot">
-              <h3 id="d-performance" data-i18n="index.film.performance.title">بطاقة الرسومات تتولى العمل</h3>
-              <a class="demo-more" href="/updates.html#v0-3-1" aria-label="استكشف دعم بطاقات الرسومات" data-i18n-aria-label="index.film.performance.more" data-i18n="index.films.explore">استكشف <span class="demo-arrow" aria-hidden="true"></span></a>
-            </div>
-          </article>
-          <article class="demo demo-w3" aria-labelledby="d-pencil">
-            <div class="demo-media">
-              <picture class="demo-poster" aria-hidden="true">
-                <source media="(max-width: 600px)" srcset="/assets/demos/pencil-m.webp" width="728" height="1040">
-                <img src="/assets/demos/pencil.webp" width="1104" height="1040" alt="جهاز iPad يعرض لوحة من Windows، بضربات Apple Pencil يتغيّر عرضها مع الضغط" data-i18n-alt="index.alt.pencil" loading="lazy" decoding="async">
-              </picture>
-              <video class="demo-film" data-i18n-aria-label="index.film.pencil.label" muted loop playsinline preload="none" width="1104" height="1040" aria-label="فيديو: يعرض تطبيق iPad لوحة من الكمبيوتر بملء الشاشة. يرسم Apple Pencil أعشابًا تزداد سماكتها عند الضغط وتقل عند رفعه، ثم يميل لتظليل ضوء القمر على الماء.">
-                <source media="(max-width: 600px)" src="/assets/demos/pencil-m.webm" type='video/webm; codecs="vp9"'>
-                <source media="(max-width: 600px)" src="/assets/demos/pencil-m.mp4" type="video/mp4">
-                <source src="/assets/demos/pencil.webm" type='video/webm; codecs="vp9"'>
-                <source src="/assets/demos/pencil.mp4" type="video/mp4">
-              </video>
-            </div>
-            <div class="demo-foot">
-              <h3 id="d-pencil" data-i18n="index.film.pencil.title">Apple Pencil مع الضغط والميل</h3>
-              <a class="demo-more" href="/ipad-drawing-tablet-windows.html" aria-label="استكشف الرسم باستخدام Apple Pencil" data-i18n-aria-label="index.film.pencil.more" data-i18n="index.films.explore">استكشف <span class="demo-arrow" aria-hidden="true"></span></a>
-            </div>
-          </article>
-          <article class="demo demo-w3" aria-labelledby="d-feedback">
-            <div class="demo-media">
-              <picture class="demo-poster" aria-hidden="true">
-                <source media="(max-width: 600px)" srcset="/assets/demos/feedback-m.webp" width="728" height="1040">
-                <img src="/assets/demos/feedback.webp" width="1104" height="1040" alt="لوحة إرسال ملاحظات في تطبيق EternalMonitor على Windows وفيها ملاحظة مكتوبة" data-i18n-alt="index.alt.feedback" loading="lazy" decoding="async">
-              </picture>
-              <video class="demo-film" data-i18n-aria-label="index.film.feedback.label" muted loop playsinline preload="none" width="1104" height="1040" aria-label="فيديو: في تطبيق Windows، يفتح إرسال الملاحظات لوحة، ويُختار شيء أعجبني وتُكتب ملاحظة قصيرة. ثم يُنقر على فتح في تطبيق البريد، ويشير التطبيق إلى أن تطبيق البريد سيفتح والرسالة جاهزة.">
-                <source media="(max-width: 600px)" src="/assets/demos/feedback-m.webm" type='video/webm; codecs="vp9"'>
-                <source media="(max-width: 600px)" src="/assets/demos/feedback-m.mp4" type="video/mp4">
-                <source src="/assets/demos/feedback.webm" type='video/webm; codecs="vp9"'>
-                <source src="/assets/demos/feedback.mp4" type="video/mp4">
-              </video>
-            </div>
-            <div class="demo-foot">
-              <h3 id="d-feedback" data-i18n="index.film.feedback.title">أرسل ملاحظاتك من التطبيق</h3>
-              <a class="demo-more" href="/updates.html" aria-label="استكشف ما تغيّر" data-i18n-aria-label="index.film.feedback.more" data-i18n="index.films.explore">استكشف <span class="demo-arrow" aria-hidden="true"></span></a>
-            </div>
-          </article>
+      </div>
+      <img class="pencil" id="pencil" src="/assets/hardware/pencil.webp" alt="" width="84" height="1473" loading="lazy" decoding="async">
+      <p class="draw-hint" aria-hidden="true" data-i18n="index.draw.hint">ارسم هنا</p>
+      <p class="container draw-note" data-i18n="index.draw.note">يستجيب Apple Pencil (USB‑C) للإمالة، لكن الضغط بقوة أكبر لا يغيّر عرض الخط.</p>
+    </section>
+
+    <!-- Deck: press a button, hold one to move it, or have an agent add one (home.js). -->
+    <section class="deck" id="deck" aria-labelledby="deck-title">
+      <div class="container deck-in">
+        <div class="deck-text reveal">
+          <h2 id="deck-title" data-i18n="index.deck.title">أزرار كبيرة للكمبيوتر</h2>
+          <p data-i18n="index.deck.text">الصوت والاختصارات والبرامج وOBS. اضغط مطولًا على أي زر لنقله.</p>
+        </div>
+        <div class="deck-stage reveal">
+          <div class="dv dv-pad"><span><span class="dks" id="deck-keys">
+            <button type="button" class="dk dk-2 dk-vol" data-dk="vol" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="60" data-i18n-aria-label="index.dk.vol" aria-label="مستوى الصوت"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.500 9.5z"/><path class="w1" d="M15.5 9a4.500 4.500 0 0 1 0 6"/><path class="w2" d="M18 6.500a8 8 0 0 1 0 11"/></svg><b data-i18n="index.dk.vol">مستوى الصوت</b><small aria-live="polite"></small></button>
+            <button type="button" class="dk dk-2 dk-song" data-dk="song" aria-pressed="true"><img src="/assets/world/beach.webp" alt="" width="1000" height="563" loading="lazy" decoding="async"><svg class="dk-pp" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path class="ico-play" d="M4.5 2.5v11l9-5.5z"/><path class="ico-pause" d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z"/></svg><span class="bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><b data-i18n="index.desk.song">ليل الخليج</b><small aria-live="polite"></small></button>
+            <button type="button" class="dk dk-mic" data-dk="mic" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/><path class="slash" d="M4 4l16 16"/></svg><b data-i18n="index.dk.mute">كتم الميكروفون</b><small aria-live="polite"></small></button>
+            <button type="button" class="dk dk-web" data-dk="web"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.500"/><path d="M3.500 12h17M12 3.500c4.500 5 4.500 12 0 17M12 3.500c-4.500 5-4.500 12 0 17"/></svg><b data-i18n="index.dk.web">المتصفح</b><small aria-live="polite"></small></button>
+            <button type="button" class="dk" data-dk="copy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8.500" y="8.500" width="12" height="12" rx="2.500"/><path d="M15.500 8.500V6A2.500 2.500 0 0 0 13 3.500H6A2.500 2.500 0 0 0 3.500 6v7A2.500 2.500 0 0 0 6 15.500h2.500"/></svg><b data-i18n="index.dk.copy">نسخ</b><small aria-live="polite"></small></button>
+            <button type="button" class="dk dk-rec" data-dk="rec" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.500"/><circle class="dot" cx="12" cy="12" r="4" fill="currentColor" stroke="none"/></svg><b data-i18n="index.dk.rec">تسجيل</b><small aria-live="polite"></small></button>
+            <button type="button" class="dk" data-dk="full"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><b data-i18n="index.dk.full">ملء الشاشة</b><small aria-live="polite"></small></button>
+          </span></span><img class="frame" src="/assets/hardware/ipad.webp" alt="" width="1417" height="979" loading="lazy" decoding="async"></div>
+        </div>
+        <div class="deck-agent reveal">
+          <h3 data-i18n="index.agent.title">أو اطلب زرًا من وكيل الذكاء الاصطناعي</h3>
+          <div class="says">
+            <button type="button" class="say" data-add="calc"><span data-i18n="index.agent.say1">ضع آلة حاسبة على iPad</span><em class="say-undo" data-i18n="index.agent.undo">تراجع</em></button>
+            <button type="button" class="say" data-add="save"><span data-i18n="index.agent.say2">أضف زرًا للحفظ</span><em class="say-undo" data-i18n="index.agent.undo">تراجع</em></button>
+            <button type="button" class="say" data-add="live"><span data-i18n="index.agent.say3">ساعدني في بدء البث على OBS</span><em class="say-undo" data-i18n="index.agent.undo">تراجع</em></button>
+          </div>
+          <p data-i18n="index.agent.text">يعمل مع Claude Code وCodex وCursor وغيرها. تبقى هذه الميزة متوقفة حتى تشغّلها بنفسك، ويمكنك التراجع عن أي تغيير.</p>
+          <template id="deck-more">
+            <button type="button" class="dk" data-dk="calc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2.500"/><path d="M8.500 7.500h7M8.500 12h.010M12 12h.010M15.500 12h.010M8.500 16.500h.010M12 16.500h.010M15.500 16.500h.010" stroke-width="2"/></svg><b data-i18n="index.dk.calc">الآلة الحاسبة</b><small aria-live="polite"></small></button>
+            <button type="button" class="dk" data-dk="save"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11l3.5 3.5V20H5zM8.500 4v4.500h6V4M8.500 20v-6.500h7V20"/></svg><b data-i18n="index.dk.save">حفظ</b><small aria-live="polite"></small></button>
+            <button type="button" class="dk dk-live" data-dk="live" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M8.200 15.800a5.400 5.400 0 0 1 0-7.600M15.800 8.200a5.400 5.400 0 0 1 0 7.600M5.300 18.700a9.500 9.500 0 0 1 0-13.400M18.700 5.300a9.500 9.500 0 0 1 0 13.400"/></svg><b data-i18n="index.dk.live">بدء البث</b><small aria-live="polite"></small></button>
+          </template>
+          <ul class="deck-words" hidden>
+            <li data-i18n="index.dk.muted">مكتوم</li><li data-i18n="index.dk.opened">تم الفتح</li><li data-i18n="index.dk.copied">تم النسخ</li><li data-i18n="index.dk.done">تم</li><li data-i18n="index.dk.again">انقر مرة أخرى للبدء</li><li data-i18n="index.dk.islive">أنت على الهواء</li>
+          </ul>
         </div>
       </div>
     </section>
 
-    <section class="section numbers" aria-label="بالأرقام" data-i18n-aria-label="index.numbers.label">
+    <!-- Camera: a video call on the PC, the phone in front of it. -->
+    <section class="cam" id="camera" data-cam="front" aria-labelledby="cam-title">
       <div class="container">
-        <dl class="facts reveal">
-          <div class="fact"><dt data-i18n="index.numbers.upTo">حتى</dt><dd class="n">120<small>fps*</small></dd></div>
-          <div class="fact"><dt data-i18n="index.numbers.bitrate">معدل بت متكيّف</dt><dd class="n">4–50<small>Mbps</small></dd></div>
-          <div class="fact"><dt data-i18n="index.numbers.openSource">مفتوح المصدر</dt><dd class="n" data-i18n="index.numbers.free">مجاني<small>MIT</small></dd></div>
-        </dl>
-        <p class="footnote" data-i18n="index.numbers.footnote">*على أجهزة iPad المزوّدة بـ ProMotion. يُعتمد معدل الإطارات الأقل بين الكمبيوتر وiPad.</p>
-      </div>
-    </section>
-
-    <section class="section" id="how" aria-labelledby="how-title">
-      <div class="container">
-        <div class="section-head reveal">
-          <h2 id="how-title" data-i18n="index.how.title">ثلاث خطوات.</h2>
+        <div class="row-head reveal">
+          <h2 id="cam-title" data-i18n="index.cam.title">يصبح iPhone كاميرا ويب لك</h2>
+          <p data-i18n="index.cam.text">اختر EternalMonitor ككاميرا في Zoom أو Teams أو Discord. يمكنك استخدام iPad أيضًا. لنظام Windows 11.</p>
         </div>
-        <div class="how reveal">
-          <figure class="clip">
-            <div class="tablet">
-              <div class="screen">
-                <video id="clip" controls muted playsinline loop preload="none"
-                       poster="/assets/connect-clip-poster.jpg" width="1210" height="834"
-                      >
-                  <source src="/assets/connect-clip.mp4" type="video/mp4">
-                  <source src="/assets/connect-clip.webm" type="video/webm">
-                  <a href="/assets/connect-clip.mp4" data-i18n="index.how.clipLink">تنزيل المقطع (MP4)</a>
-                </video>
+        <div class="cam-stage reveal" data-ui>
+          <div class="cam-mon"><div class="dv dv-mon"><span>
+            <span class="call">
+              <span class="call-me"><img class="call-front" src="/assets/call/kitten.webp" alt="قطة صغيرة تنظر إلى الكاميرا." data-i18n-alt="index.cam.kitten" width="1024" height="683" loading="lazy" decoding="async"><span class="call-back"><img src="/assets/world/harbour.webp" alt="" width="1536" height="1024" loading="lazy" decoding="async"><img class="call-pencil" src="/assets/hardware/pencil.webp" alt="" width="84" height="1473" loading="lazy" decoding="async"></span></span>
+              <span class="call-off"><b data-i18n="index.cam.you">أنت</b></span>
+              <span class="call-mom"><img src="/assets/call/mom.webp" alt="" width="420" height="315" loading="lazy" decoding="async"><b data-i18n="index.cam.mom">أمي</b></span>
+              <span class="call-pick" aria-hidden="true"><b data-i18n="index.cam.camera">الكاميرا</b><i>EternalMonitor</i></span>
+              <span class="call-bar" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/></svg><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6.500" width="12" height="11" rx="2.500"/><path d="M15 10.500l6-3v9l-6-3z"/></svg><svg class="call-end" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2.500 13.600c5-5.300 14-5.300 19 0 .600.700.600 1.600 0 2.200l-1.500 1.500c-.600.600-1.400.600-2 .100l-2.300-1.700c-.500-.400-.700-.900-.600-1.500l.300-1.500c-2.200-.700-4.600-.700-6.800 0l.300 1.500c.100.600-.100 1.100-.600 1.500L6 17.400c-.600.500-1.400.500-2-.100l-1.500-1.500c-.600-.600-.600-1.500 0-2.200z"/></svg></span>
+            </span>
+          </span><img class="frame" src="/assets/hardware/monitor.webp" alt="" width="1431" height="939" loading="lazy" decoding="async"></div></div>
+          <div class="cam-phone">
+            <div class="cam-screen">
+              <div class="cam-ask">
+                <p><strong data-i18n="index.cam.ask">يريد «مكالمة فيديو» استخدام كاميرا هذا الـ iPhone.</strong> <span data-i18n="index.cam.askNote">تبقى الكاميرا متوقفة حتى تختار. لا يُرسل أي صوت.</span></p>
+                <button type="button" class="btn btn-primary" data-cam-to="front" data-i18n="index.cam.front">الأمامية</button>
+                <button type="button" class="btn btn-primary" data-cam-to="back" data-i18n="index.cam.back">الخلفية</button>
+                <button type="button" class="btn btn-secondary" data-cam-to="off" data-i18n="index.cam.not">ليس الآن</button>
               </div>
+              <div class="cam-on"><p data-i18n="index.cam.on">الكاميرا تعمل</p><button type="button" class="btn btn-secondary" data-cam-to="ask" data-i18n="index.cam.stop">إيقاف الكاميرا</button></div>
+              <div class="cam-idle"><button type="button" class="btn btn-secondary" data-cam-to="ask" data-i18n="index.cam.again">السؤال مجددًا</button></div>
             </div>
-            <div class="clip-controls">
-              <button type="button" class="btn btn-secondary" id="clip-play" aria-pressed="false">
-                <svg class="ico-play" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5v11l9-5.5z"/></svg>
-                <svg class="ico-pause" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" hidden><path d="M3.5 2.5h3v11h-3zM9.5 2.5h3v11h-3z"/></svg>
-                <span class="label">Play</span>
-              </button>
-            </div>
-          </figure>
-          <ol class="steps">
-            <li class="step">
-              <h3 data-i18n="index.how.step1">ثبّته على الكمبيوتر</h3>
-              <p data-i18n="index.how.step1Text">من <a href="download.html">صفحة التنزيل</a>.</p>
-            </li>
-            <li class="step">
-              <h3 data-i18n="index.how.step2">افتح تطبيق iPad</h3>
-              <p data-i18n="index.how.step2Text">اضغط على الكمبيوتر، أو امسح رمز QR الخاص به، أو صِل كابلًا.</p>
-            </li>
-            <li class="step">
-              <h3 data-i18n="index.how.step3">اقتران مرة واحدة</h3>
-              <p data-i18n="index.how.step3Text">اكتب الرمز المكوّن من ستة أرقام في المرة الأولى عبر Wi-Fi. رمز QR يغنيك عن ذلك.</p>
-            </li>
-          </ol>
-        </div>
-      </div>
-    </section>
-
-    <section class="section" id="get" aria-labelledby="get-title">
-      <div class="container">
-        <div class="section-head reveal">
-          <h2 id="get-title" data-i18n="index.get.title">تطبيقان، وكلاهما مجاني.</h2>
-        </div>
-        <div class="get reveal">
-          <article class="card">
-            <div class="card-head">
-              <span class="platform" aria-hidden="true"><img src="/assets/platform-windows.webp" srcset="/assets/platform-windows@2x.webp 2x" alt="" width="56" height="56"></span>
-              <h3>Windows</h3>
-            </div>
-            <p data-i18n="index.get.windowsText">إنه موقّع رقميًا. قد يسألك Windows قبل تشغيله لبعض الوقت.</p>
-            <ul class="specs">
-              <li data-i18n="common.req.windows">Windows 10 (الإصدار 1809 أو أحدث) أو 11، بنظام 64 بت</li>
-              <li data-i18n="common.req.secondScreen">صُمّم وضع الشاشة الثانية لـ Windows 11 ولا يعمل إلا على بعض أجهزة الكمبيوتر التي تعمل بنظام Windows 10</li>
-              <li data-i18n="common.req.gpu">رسومات NVIDIA أو AMD أو Intel</li>
-              <li data-i18n="index.get.usb">لاتصال USB: تطبيق <strong>Apple Devices</strong> المجاني من Apple (Windows 10 22H2 أو 11)</li>
-            </ul>
-            <a href="download.html" class="btn btn-primary" data-i18n="common.downloadWindows">تنزيل لـ Windows</a>
-          </article>
-          <article class="card">
-            <div class="card-head">
-              <span class="platform" aria-hidden="true"><img src="/assets/platform-ipad.webp" srcset="/assets/platform-ipad@2x.webp 2x" alt="" width="56" height="56"></span>
-              <h3>iPad</h3>
-            </div>
-            <p data-i18n="index.get.ipadText">مجاني على App Store.</p>
-            <ul class="specs">
-              <li data-i18n="common.req.ipados">iPadOS 17 أو أحدث</li>
-              <li data-i18n="index.get.pencil">Apple Pencil للضغط والميل</li>
-            </ul>
-            <a href="https://apps.apple.com/app/id6774838098" class="btn btn-secondary" data-i18n="common.appStore">تنزيل من App Store</a>
-          </article>
-        </div>
-        <div class="betas reveal" id="beta">
-          <h3 data-i18n="beta.title">متاح الآن كنسخة تجريبية: Mac وiPhone وiPhone Duo</h3>
-          <div class="get">
-            <article class="card">
-              <div class="card-head">
-                <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
-                <h4>Mac</h4>
-                <span class="badge badge-accent" data-i18n="download.beta.badge">تجريبية</span>
-              </div>
-              <p data-i18n="beta.mac.text">استخدم iPad أو iPhone كشاشة ثانية لجهاز Mac، عبر Wi-Fi أو بكابل.</p>
-              <ul class="specs">
-                <li data-i18n="beta.mac.req">جهاز Mac بشريحة Apple (M1 أو أحدث) ونظام macOS 14 أو أحدث</li>
-              </ul>
-              <a href="download.html#mac" class="btn btn-secondary" data-i18n="beta.mac.get">احصل على النسخة التجريبية لـ Mac</a>
-            </article>
-            <article class="card">
-              <div class="card-head">
-                <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
-                <h4 data-i18n="beta.phone.title">iPhone وiPhone Duo</h4>
-                <span class="badge badge-accent" data-i18n="download.beta.badge">تجريبية</span>
-              </div>
-              <p data-i18n="beta.phone.text">هاتفك شاشة ثانية أيضًا. على Duo، تتكيّف الصورة عند طيّ الجهاز وفتحه.</p>
-              <ul class="specs">
-                <li data-i18n="beta.phone.req">جهاز iPhone أو iPhone Duo بنظام iOS 17 أو أحدث</li>
-              </ul>
-              <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="common.joinBeta">انضم إلى النسخة التجريبية على TestFlight</a>
-            </article>
+            <img class="frame" src="/assets/hardware/iphone.webp" alt="" width="436" height="911" loading="lazy" decoding="async">
+            <p class="play-hint" aria-hidden="true" data-i18n="index.cam.hint">حرّك iPhone</p>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="section" id="faq" aria-labelledby="faq-title">
-      <div class="narrow">
-        <div class="section-head reveal">
-          <h2 id="faq-title" data-i18n="index.faq.title">قبل التثبيت</h2>
+    <!-- The iPad's own controls: every tile changes the iPad behind it. -->
+    <section class="speed" id="speed" aria-labelledby="speed-title">
+      <canvas class="speed-trail" id="speed-trail" aria-hidden="true"></canvas>
+      <div class="container speed-in">
+        <h2 id="speed-title"><span data-i18n="index.speed.title">حتى</span> <b class="speed-n" id="speed-n">120<sup>*</sup></b></h2>
+        <div class="speed-say">
+          <p class="speed-text" data-i18n="index.speed.text">إطارًا في الثانية لحركة أكثر سلاسة.</p>
+          <p class="speed-note" data-i18n="index.speed.note">*اختر «أكثر سلاسة» مع iPad أو iPhone بشاشة ProMotion. يجب أن يكون الجهازان قادرين على مواكبة هذه السرعة.</p>
         </div>
+      </div>
+    </section>
+
+    <!-- Mac and iPhone Duo: the phone unfolds onto the same painting as the Mac. -->
+    <section class="family betas" id="mac-iphone" aria-labelledby="family-title">
+      <div class="container">
+        <div class="row-head reveal">
+          <h2 id="family-title" data-i18n="index.family.title">الآن على Mac وiPhone</h2>
+          <div class="family-go">
+            <a href="download.html#mac" class="btn btn-primary btn-lg" data-i18n="beta.mac.get">احصل على التجريبية لـ Mac</a>
+            <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-primary btn-lg" target="_blank" rel="noopener" data-i18n="beta.phone.get">احصل على التجريبية لـ iPhone</a>
+          </div>
+        </div>
+        <div class="family-stage" id="family">
+          <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="tower" viewBox="0 0 210 252"><rect width="210" height="252" rx="9" fill="#1c4f8c"/><path d="M0 28h210V9a9 9 0 0 0-9-9H9a9 9 0 0 0-9 9z" fill="#26262b"/><text x="13" y="18.6" fill="#e4e4e7" font-size="12.5" font-weight="500">Clock Tower</text><path d="M189 10l8 8m0-8l-8 8" stroke="#a1a1aa" stroke-width="1.4"/><g transform="translate(0 32)" fill="none" stroke="#dcebfb" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M105 6v9M105 15l27 48H78zM80 63h50v39H80zM88 102V84a7 7 0 0 1 14 0v18M108 102V84a7 7 0 0 1 14 0v18M75 102h60M80 107h50v45H80zM76 152h58M80 152v54h50v-54M97 206v-20a8 8 0 0 1 16 0v20M105 161v13M50 206h110"/><circle cx="105" cy="129.5" r="17"/><path d="M105 129.500V118M105 129.500l8 5"/><g stroke-width="1" opacity=".75"><path d="M56 15v191M52 15h8M52 206h8M80 213h50M80 210v6M130 210v6M118 118l30-24h16"/></g></g></symbol></svg>
+          <div class="mac" aria-hidden="true">
+            <div class="mac-screen"><div class="town"><img src="/assets/world/town.webp" srcset="/assets/world/town.webp 1200w, /assets/world/town@2x.webp 2400w" sizes="(max-width: 760px) 160vw, 1500px" width="2400" height="1351" alt="" loading="lazy" decoding="async"><svg class="clock" viewBox="-10 -10 20 20"><path class="clock-h" d="M0 1v-5.5"/><path class="clock-m" d="M0 1.5v-8"/></svg><span class="tower"><svg viewBox="0 0 210 252" aria-hidden="true"><use href="#tower"/></svg></span></div></div>
+            <img class="frame" src="/assets/hardware/mac.webp" alt="" width="1511" height="891" loading="lazy" decoding="async">
+          </div>
+          <button type="button" class="duo" aria-pressed="false" data-i18n-aria-label="index.family.foldLabel" aria-label="طي iPhone Duo أو فتحه">
+            <span class="duo-body">
+              <span class="duo-half duo-right"><span class="duo-screen"><span class="town"><img src="/assets/world/town.webp" srcset="/assets/world/town.webp 1200w, /assets/world/town@2x.webp 2400w" sizes="(max-width: 760px) 160vw, 1500px" width="2400" height="1351" alt="" loading="lazy" decoding="async"><span class="tower"><svg viewBox="0 0 210 252" aria-hidden="true"><use href="#tower"/></svg></span></span></span><img class="frame" src="/assets/hardware/duo-right.webp" alt="" width="635" height="911" loading="lazy" decoding="async"></span>
+              <span class="duo-half duo-cover">
+                <span class="duo-face duo-out"><span class="duo-screen"><span class="town"><img src="/assets/world/town.webp" srcset="/assets/world/town.webp 1200w, /assets/world/town@2x.webp 2400w" sizes="(max-width: 760px) 160vw, 1500px" width="2400" height="1351" alt="" loading="lazy" decoding="async"></span></span><img class="frame" src="/assets/hardware/duo-cover.webp" alt="" width="635" height="911" loading="lazy" decoding="async"></span>
+                <span class="duo-face duo-left"><span class="duo-screen"><span class="town"><img src="/assets/world/town.webp" srcset="/assets/world/town.webp 1200w, /assets/world/town@2x.webp 2400w" sizes="(max-width: 760px) 160vw, 1500px" width="2400" height="1351" alt="" loading="lazy" decoding="async"><span class="tower"><svg viewBox="0 0 210 252" aria-hidden="true"><use href="#tower"/></svg></span></span></span><img class="frame" src="/assets/hardware/duo-left.webp" alt="" width="634" height="911" loading="lazy" decoding="async"></span>
+              </span>
+            </span>
+          </button>
+          <p class="duo-hint" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l-6 6 6 6M3 12h18"/></svg><span data-i18n="index.family.fold">جرّب فتحه</span></p>
+        </div>
+      </div>
+    </section>
+
+    <section class="plays" id="more" aria-labelledby="more-title">
+      <div class="container">
+        <h2 id="more-title" class="reveal" data-i18n="index.extras.title">جرّبه هنا</h2>
+        <!-- Three things to try. As they stand here, each shows how it ends;
+             home.js sets them back and lets people do it. -->
+        <div class="plays-row reveal">
+          <article class="play">
+            <div class="play-pic is-plugged" id="wire" data-ui>
+              <svg class="wire-lines" viewBox="0 0 1000 714" fill="none" aria-hidden="true"><path class="wire-cable" d="M322 440C322 590 793 730 793 558"/></svg>
+              <span class="dv dv-mon"><span><img src="/assets/world/bay.webp" srcset="/assets/world/bay.webp 1600w, /assets/world/bay@2x.webp 3200w" sizes="(max-width: 760px) 120vw, 760px" width="3200" height="1801" alt="" loading="lazy" decoding="async"></span><img class="frame" src="/assets/hardware/monitor.webp" alt="" width="1431" height="939" loading="lazy" decoding="async"></span>
+              <button type="button" class="wire-plug" aria-pressed="true" data-i18n-aria-label="index.extras.plug" aria-label="توصيل الكابل"><svg viewBox="0 0 60 112" aria-hidden="true"><path fill="#c9c9cf" d="M18 4a4 4 0 0 1 4-4h16a4 4 0 0 1 4 4v24H18z"/><path fill="#0c0d04" opacity=".35" d="M22 9h16v3H22z"/><rect x="8" y="26" width="44" height="62" rx="13" fill="#e8ff47"/><path fill="#b9cc33" d="M21 88h18v18a5 5 0 0 1-5 5h-8a5 5 0 0 1-5-5z"/></svg></button>
+              <p class="play-hint" aria-hidden="true" data-i18n="index.extras.plugHint">اسحب طرف الكابل إلى iPad</p>
+              <span class="dv dv-pad dv-up"><span><img src="/assets/world/bay.webp" srcset="/assets/world/bay.webp 1600w, /assets/world/bay@2x.webp 3200w" sizes="(max-width: 760px) 120vw, 760px" width="3200" height="1801" alt="" loading="lazy" decoding="async"><b class="wire-state"><svg class="is-air" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M3.500 9.500a12.500 12.500 0 0 1 17 0M6.800 13.200a7.700 7.700 0 0 1 10.400 0M10.200 16.800a2.800 2.800 0 0 1 3.600 0"/></svg><svg class="is-wire" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.500 2L5 13.500h5.500L9.500 22 19 10h-6z"/></svg></b></span><img class="frame" src="/assets/hardware/ipad.webp" alt="" width="1417" height="979" loading="lazy" decoding="async"></span>
+            </div>
+            <h3 data-i18n="index.extras.wire">USB أو Wi‑Fi</h3>
+            <p data-i18n="index.extras.wireText">افصل الكابل، وستستمر الصورة عبر Wi‑Fi.</p>
+          </article>
+          <article class="play">
+            <div class="play-pic" id="private" style="--cut: 50%" data-ui>
+              <img src="/assets/world/bay.webp" srcset="/assets/world/bay.webp 1600w, /assets/world/bay@2x.webp 3200w" sizes="(max-width: 760px) 120vw, 760px" width="3200" height="1801" alt="" loading="lazy" decoding="async">
+              <canvas class="snow" aria-hidden="true"></canvas>
+              <p class="see see-you" data-i18n="index.extras.you">ما تراه أنت</p>
+              <p class="see see-them" data-i18n="index.extras.them">ما يراه الآخرون</p>
+              <button type="button" class="cut" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50" data-i18n-aria-label="index.extras.cut" aria-label="مقارنة الصورتين"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5"/></svg></button>
+            </div>
+            <h3 data-i18n="index.extras.private">لا يرى شاشتك إلا أجهزتك</h3>
+            <p data-i18n="index.extras.privateText">الصورة والصوت وما تكتبه كلها مشفّرة. لا حاجة إلى إعداد أي شيء.</p>
+          </article>
+          <article class="play play-last">
+            <div class="play-pic" id="touch" data-ui>
+              <span class="dv dv-mon"><span><span class="tp"><span class="tp-in"><img src="/assets/world/town.webp" srcset="/assets/world/town.webp 1200w, /assets/world/town@2x.webp 2400w" sizes="(max-width: 760px) 160vw, 900px" width="2400" height="1351" alt="" loading="lazy" decoding="async"></span></span></span><img class="frame" src="/assets/hardware/monitor.webp" alt="" width="1431" height="939" loading="lazy" decoding="async"></span>
+              <button type="button" class="touch-pad" data-i18n-aria-label="index.extras.touchMove" aria-label="حرّك الصورة. استخدم زائد وناقص للتكبير والتصغير"><span class="dv dv-pad"><span><span class="tp"><span class="tp-in"><img src="/assets/world/town.webp" srcset="/assets/world/town.webp 1200w, /assets/world/town@2x.webp 2400w" sizes="(max-width: 760px) 160vw, 900px" width="2400" height="1351" alt="" loading="lazy" decoding="async"></span></span></span><img class="frame" src="/assets/hardware/ipad.webp" alt="" width="1417" height="979" loading="lazy" decoding="async"></span></button>
+              <i class="finger" aria-hidden="true"></i><i class="finger finger-2" aria-hidden="true"></i>
+              <p class="play-hint" aria-hidden="true" data-i18n="index.extras.touchHint">مرّر إصبعك على iPad</p>
+            </div>
+            <h3 data-i18n="index.extras.touch">شاشة لمس لـ Windows</h3>
+            <p data-i18n="index.extras.touchText">مرّر وكبّر واضغط بأصابعك.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="faq-sec" id="faq" aria-labelledby="faq-title">
+      <div class="container">
+        <h2 id="faq-title" class="reveal" data-i18n="index.faq.title">قبل التثبيت</h2>
         <div class="faq reveal">
-          <details>
-            <summary data-i18n="index.faq.free.q">هل هو مجاني فعلًا؟</summary>
-            <div><p data-i18n="index.faq.free.a">نعم. مجاني ومفتوح المصدر بترخيص MIT، ولا يحتاج إلى حساب.</p></div>
-          </details>
-          <details>
-            <summary data-i18n="index.faq.mac.q">هل يعمل مع Mac؟</summary>
-            <div><p data-i18n="index.faq.mac.answer">نعم، كنسخة تجريبية، على جهاز Mac بشريحة Apple ونظام macOS 14 أو أحدث. يحتاج iPad أو iPhone أو iPhone Duo إلى النسخة التجريبية أيضًا. <a href="download.html#mac">احصل على النسخة التجريبية لـ Mac</a>.</p></div>
-          </details>
-          <details>
-            <summary data-i18n="index.faq.usb.q">USB أم Wi-Fi؟</summary>
-            <div><p data-i18n="index.faq.usb.a">ابدأ بـ Wi-Fi. الكابل يعطي صورة أكثر ثباتًا ويمكنه شحن iPad، ويحتاج إلى فتح تطبيق Apple Devices المجاني من Apple على الكمبيوتر (Windows 10 22H2 أو 11).</p></div>
-          </details>
-          <details>
-            <summary data-i18n="index.faq.compare.q">كيف يقارن مع Sidecar أو Duet Display أو spacedesk؟</summary>
-            <div><p data-i18n="index.faq.compare.a">يحتاج Sidecar من Apple إلى جهاز Mac؛ <a href="/sidecar-for-windows.html">إليك مقارنته مع EternalMonitor</a>. ولمقارنة Duet Display وspacedesk وباقي خيارات Windows، راجع <a href="/alternatives.html">صفحة المقارنة</a>.</p></div>
-          </details>
-          <details>
-            <summary data-i18n="index.faq.draw.q">هل يمكنني الرسم في تطبيق الرسم الذي أستخدمه؟</summary>
-            <div><p data-i18n="index.faq.draw.a">نعم. يصل Apple Pencil إلى Windows كقلم Windows Ink، مع الضغط والميل، لذا يمكن لتطبيقات الرسم التي تقرأ Windows Ink استخدامه. يشرح <a href="/ipad-drawing-tablet-windows.html">دليل الرسم</a> الإعداد في Clip Studio Paint وKrita وPhotoshop.</p></div>
-          </details>
-          <details>
-            <summary data-i18n="index.faq.encrypted.q">هل البث مشفّر؟</summary>
-            <div><p data-i18n="index.faq.encrypted.a">مع أحدث نسخة تجريبية على الجانبين، نعم: الصورة والصوت وما تكتبه. في النسخة المستقرة، أو مع إصدار أقدم على أحد الجانبين، ليس بعد. الاقتران يمنع الأجهزة الأخرى، لذا استخدم شبكة تثق بها. عبر الكابل، يبقى البث داخل الكابل.</p></div>
-          </details>
-          <details>
-            <summary data-i18n="index.faq.ipads.q">ما أجهزة iPad وPencil المدعومة؟</summary>
-            <div><p data-i18n="index.faq.ipads.a">جهاز iPad بنظام iPadOS 17 أو أحدث. لا يحتوي Apple Pencil (USB-C) على مستشعر ضغط، لذا تبقى خطوطه بسُمك واحد.</p></div>
-          </details>
-          <details>
-            <summary data-i18n="index.faq.data.q">هل يرسل إليكم أي شيء؟</summary>
-            <div><p data-i18n="index.faq.data.a">نعم، بيانات تشخيص أثناء تشغيل التطبيقين: تفاصيل الجهاز والأخطاء وإحصاءات البث، بما فيها عناوين الشبكة. لا يرسل أبدًا شاشتك أو صوتك أو رموز الاقتران. بدءًا من الإصدار 0.3.4، تُزال من البيانات المرسلة أسماء الكمبيوتر واسم مستخدم Windows والأسماء التي أعطيتها لجهاز iPad وأجهزة الصوت. تُحفظ حتى 30 يومًا، وأحيانًا أقل، وحتى 7 أيام إضافية في النسخ الاحتياطية. أوقفها من الإعدادات. <a href="/privacy.html">التفاصيل</a>.</p></div>
-          </details>
-          <details>
-            <summary data-i18n="index.faq.broken.q">شيء لا يعمل</summary>
-            <div><p data-i18n="index.faq.broken.a">راجع <a href="/known-issues.html">المشكلات المعروفة</a> و<a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md#if-something-goes-wrong" target="_blank" rel="noopener">دليل الإعداد</a>، أو <a href="download.html#feedback">أخبرنا</a>.</p></div>
-          </details>
+          <div>
+            <details><summary data-i18n="index.faq.what.q">ما هو EternalMonitor؟</summary><div><p data-i18n="index.faq.what.a">هو تطبيق مجاني ومفتوح المصدر يحوّل iPad أو iPhone إلى شاشة ثانية لكمبيوتر Windows أو Mac. ويمكنه أيضًا عكس شاشتك، والعمل <a href="/ipad-drawing-tablet-windows.html">كلوح رسم</a>، وعرض <a href="/ipad-stream-deck.html">أزرار للكمبيوتر</a>، والعمل <a href="/iphone-webcam-windows.html">ككاميرا ويب</a>.</p></div></details>
+            <details><summary data-i18n="index.faq.free.q">هل هو مجاني؟</summary><div><p data-i18n="index.faq.free.a">نعم. كل التطبيقات مجانية ومفتوحة المصدر، ولا تحتاج إلى حساب.</p></div></details>
+            <details><summary data-i18n="index.faq.beta.q">هل أختار النسخة المستقرة أم التجريبية؟</summary><div><p data-i18n="index.faq.beta.a">في النسخة التجريبية كل ما تراه في هذه الصفحة. وهي جديدة، لذا قد تحدث أعطال. أما النسخة المستقرة ففيها الشاشة الثانية وانعكاس الشاشة والرسم بقلم Apple Pencil، لـ Windows وiPad. يمكنك <a href="download.html">التبديل بينهما</a>.</p></div></details>
+            <details><summary data-i18n="index.faq.usb.q">هل أستخدم الكابل أم Wi‑Fi؟</summary><div><p data-i18n="index.faq.usb.a">ابدأ بـ Wi‑Fi. الكابل يعطي صورة أكثر ثباتًا ويمكنه شحن iPad. في النسخة التجريبية، لا يحتاج الكابل إلى أي تطبيق من Apple على الكمبيوتر. في المرة الأولى، يحتاج الكمبيوتر إلى الإنترنت. أما النسخة المستقرة فتحتاج إلى تطبيق <a href="/ipad-second-monitor-windows.html#usb">Apple Devices</a> المجاني من Apple.</p></div></details>
+          </div>
+          <div>
+            <details><summary data-i18n="index.faq.encrypted.q">هل يمكن لغيري على شبكة Wi‑Fi نفسها رؤية شاشتي؟</summary><div><p data-i18n="index.faq.encrypted.a">لا، إذا كانت أحدث نسخة تجريبية على الجهازين. عندها تكون الصورة والصوت وما تكتبه مشفّرة. الإصدارات الأقدم، ومنها النسخة المستقرة، لا تشفّرها، لذا استخدم شبكة Wi‑Fi تثق بها.</p></div></details>
+            <details><summary data-i18n="index.faq.compare.q">ما الفرق بينه وبين Sidecar وDuet Display وspacedesk؟</summary><div><p data-i18n="index.faq.compare.a">يحتاج Sidecar إلى Mac وiPad بحساب Apple نفسه. أما EternalMonitor فيعمل مع Windows وMac، وهو مجاني. اطّلع على <a href="/sidecar-for-windows.html">المقارنة مع Sidecar</a> أو <a href="/alternatives.html">قارن بين تطبيقات Windows</a>.</p></div></details>
+            <details><summary data-i18n="index.faq.data.q">ماذا ترسل إليكم التطبيقات؟</summary><div><p data-i18n="index.faq.data.a">ترسل إلينا التطبيقات تفاصيل الجهاز والأخطاء ومعلومات الاتصال، بما فيها عناوين الشبكة. لا تصلنا أبدًا شاشتك ولا صوتك ولا رموز الاقتران. نزيل اسم مستخدم Windows وأسماء أجهزتك. نحتفظ بالتقارير حتى 30 يومًا، وحتى 7 أيام إضافية في النسخ الاحتياطية. يمكنك إيقاف ذلك من الإعدادات. <a href="/privacy.html">اقرأ التفاصيل</a>.</p></div></details>
+            <details><summary data-i18n="index.faq.broken.q">ماذا أفعل إذا كان هناك شيء لا يعمل؟</summary><div><p data-i18n="index.faq.broken.a">في النسخة التجريبية على الكمبيوتر، افتح <strong>مساعدة</strong>، ثم <strong>حل مشكلة</strong>. راجع <a href="/known-issues.html">صفحة المساعدة</a> و<a href="/ipad-second-monitor-windows.html#tips">دليل الإعداد</a>، أو <a href="download.html#feedback">أخبرنا</a> بما حدث.</p></div></details>
+          </div>
         </div>
       </div>
     </section>
 
-    <section class="section" id="studio" aria-labelledby="studio-title">
-      <div class="container">
-        <div class="studio reveal">
-          <h2 id="studio-title" data-i18n="index.studio.title">من صنع استوديو صغير.</h2>
-          <p data-i18n="index.studio.text">يصنع <a href="https://sideband.studio" target="_blank" rel="noopener">Sideband Studio</a> تطبيق EternalMonitor للطلاب ولكل من لديه iPad غير مستخدم. نقرأ كل رسالة، وملاحظاتك تحدد ما نصلحه بعد ذلك :)</p>
-          <div class="studio-actions">
-            <a href="download.html#feedback" class="btn btn-primary" data-i18n="common.sendFeedback">إرسال ملاحظات</a>
-            <a href="https://github.com/sidebandstudio/EternalMonitor" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="index.studio.star"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg>نجمة على GitHub <span class="count" data-stars></span></a>
-          </div>
+    <section class="studio" id="studio" aria-labelledby="studio-title">
+      <div class="container studio-in reveal">
+        <div>
+          <h2 id="studio-title" data-i18n="index.studio.title">أخبرنا بما تودّ تغييره</h2>
+          <p data-i18n="index.studio.text">نحن فريق صغير في <a href="https://sideband.studio" target="_blank" rel="noopener">Sideband Studio</a>، ونقرأ كل رسالة.</p>
+        </div>
+        <div class="studio-actions">
+          <a href="download.html#feedback" class="btn btn-primary btn-lg" data-i18n="common.sendFeedback">إرسال ملاحظات</a>
+          <a href="https://github.com/sidebandstudio/EternalMonitor" class="btn btn-secondary btn-lg" target="_blank" rel="noopener" data-i18n="index.studio.star">نجمة على GitHub <span class="count" data-stars></span></a>
         </div>
       </div>
     </section>
@@ -670,27 +551,44 @@
   </main>
 
   <footer class="footer">
-    <div class="container footer-inner">
-      <p class="footer-copy" data-i18n="footer.copy">من صنع <a href="https://sideband.studio" target="_blank" rel="noopener">Sideband Studio</a>. مفتوح المصدر بترخيص MIT.</p>
-      <nav class="footer-links" aria-label="تذييل الصفحة" data-i18n-aria-label="footer.label">
-        <a href="download.html" data-i18n="nav.download">تنزيل</a>
-        <a href="/known-issues.html" data-i18n="nav.knownIssues">مشكلات معروفة</a>
-        <a href="/updates.html" data-i18n="nav.updates">التحديثات</a>
-        <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener" data-i18n="footer.setup">دليل الإعداد</a>
-        <a href="/ipad-second-monitor-windows.html" data-i18n="footer.guide">دليل الشاشة الثانية</a>
-        <a href="/ipad-drawing-tablet-windows.html" data-i18n="footer.drawing">دليل الرسم</a>
-        <a href="/sidecar-for-windows.html" data-i18n="footer.sidecar">بديل Sidecar</a>
-        <a href="/compatibility.html" data-i18n="footer.compatibility">التوافق</a>
-        <a href="/alternatives.html" data-i18n="footer.alternatives">البدائل</a>
-        <a href="/press.html" data-i18n="footer.press">المواد الصحفية</a>
-        <a href="/privacy.html" data-i18n="footer.privacy">الخصوصية</a>
-        <a href="https://github.com/sidebandstudio/EternalMonitor" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>
-        <a href="mailto:hello@sideband.studio">hello@sideband.studio</a>
+    <div class="container">
+      <nav class="footer-inner" aria-label="تذييل الصفحة" data-i18n-aria-label="footer.label">
+        <p class="footer-copy" data-i18n="footer.copy">من صنع <a href="https://sideband.studio" target="_blank" rel="noopener">Sideband Studio</a> · مفتوح المصدر بترخيص MIT</p>
+        <ul class="footer-links">
+          <li><a href="download.html" data-i18n="nav.download">تنزيل</a></li>
+          <li><a href="/updates.html" data-i18n="nav.updates">التحديثات</a></li>
+          <li><a href="/compatibility.html" data-i18n="footer.compatibility">التوافق</a></li>
+          <li><a href="/ipad-second-monitor-windows.html#setup" data-i18n="footer.setup">دليل الإعداد</a></li>
+          <li><a href="/known-issues.html" data-i18n="nav.help">المساعدة</a></li>
+        </ul>
+        <ul class="footer-links">
+          <li><a href="/ipad-second-monitor-windows.html" data-i18n="footer.guide">شاشة ثانية لـ Windows</a></li>
+          <li><a href="/ipad-second-monitor-mac.html" data-i18n="footer.guideMac">شاشة ثانية لـ Mac</a></li>
+          <li><a href="/iphone-second-monitor.html" data-i18n="footer.iphone">استخدام iPhone كشاشة ثانية</a></li>
+          <li><a href="/iphone-webcam-windows.html" data-i18n="footer.webcam">استخدام iPhone ككاميرا ويب</a></li>
+        </ul>
+        <ul class="footer-links">
+          <li><a href="/ipad-stream-deck.html" data-i18n="footer.deck">بديل Stream Deck</a></li>
+          <li><a href="/ipad-drawing-tablet-windows.html" data-i18n="footer.drawing">لوح رسم</a></li>
+          <li><a href="/sidecar-for-windows.html" data-i18n="footer.sidecar">بديل Sidecar</a></li>
+          <li><a href="/alternatives.html" data-i18n="footer.alternatives">مقارنة التطبيقات</a></li>
+        </ul>
+        <ul class="footer-links">
+          <li><a href="/press.html" data-i18n="footer.press">المواد الصحفية</a></li>
+          <li><a href="/privacy.html" data-i18n="footer.privacy">الخصوصية</a></li>
+          <li><a href="https://github.com/sidebandstudio/EternalMonitor" target="_blank" rel="noopener">GitHub</a></li>
+          <li><a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a></li>
+          <li><a href="mailto:hello@sideband.studio">hello@sideband.studio</a></li>
+        </ul>
       </nav>
+    </div>
+    <div class="footer-name" aria-hidden="true">
+      <span>EternalMonitor</span>
+      <div class="footer-pad"><img src="/assets/world/bay.webp" alt="" width="1600" height="901" loading="lazy" decoding="async"><b>EternalMonitor</b></div>
     </div>
   </footer>
 
   <script src="/script.js" defer></script>
+  <script src="/home.js" defer></script>
 </body>
 </html>

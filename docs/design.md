@@ -42,7 +42,49 @@ under the SIL Open Font License 1.1.
   `host/src/gui/widgets.rs` (buttons, toggle, segmented control, slider,
   setting rows, banners, charts).
 - iPad: `ios/EternalMonitor/App/DesignSystem.swift`.
-- Website: `docs/style.css`.
+- Website: `docs/style.css` for every page, `docs/home.css` and `docs/home.js`
+  for the home page only.
+
+## Website
+
+- One painted world. The desktops on the site are three paintings
+  (`docs/assets/world`: `bay`, `beach` and `town`), each wide enough to run on
+  from a computer onto the iPad or iPhone Duo beside it. Devices sit in front of
+  them as empty frames (`docs/assets/hardware`), so any picture fits any device.
+  `.pair` and `.gd-*` in `style.css` place them.
+- Show the feature by letting people use it: move the windows and the iPad,
+  draw, press the deck, fold the phone, plug in the cable. A picture of the app
+  is the real app (`docs/assets/windows-home.webp`).
+- Lime fills a whole section only where someone draws. The ink there is
+  `docs/assets/world/harbour.json`, drawn stroke by stroke.
+- Headings are Geist SemiBold, two lines or fewer, sentence case. No small
+  labels above headings and no numbers on sections.
+- What isn't released yet says so in words next to its picture.
+- Written for people who have never heard of a driver or a refresh rate. The
+  windows on the painted desktops hold everyday things. Anything technical sits
+  in "More ways to install" and "Build from source".
+- What can be dragged says so once, in a lime hint that goes away after the
+  first try. Clicking the hint does it too. A demo of something the app does to
+  a PC sits in a picture of the app's window, so nobody takes it for a check of
+  their own. Where Windows or Edge shows a warning, the download page shows that
+  window with the button to press circled (`.ask` in `style.css`).
+- The download page is one picker: your computer, your screen, a button for each.
+  Mac and iPhone are only in the Beta, so choosing one switches to it.
+- Beta is night (`docs/night.js`). It spreads from the Beta button and the moon
+  comes up from behind the picker, in the phase it has tonight. Dragging the moon
+  moves the date, clicking the sky sends a shooting star. The moon's face is from
+  NASA's CGI Moon Kit (public domain). It loads only when someone goes for Beta.
+- One thing on the site is handwritten: the note that points Stable visitors at
+  Beta, in Shantell Sans Bold, written once by an Apple Pencil.
+- On an iPad the iPad app comes first; on an iPad or a phone the Windows card
+  says to open the site on the PC (`html.ipad`, `html.handheld`).
+- A guide page (`docs/i*.html`) answers its title in the first sentence, then
+  says what you need, the steps, and the questions people ask. What needs the
+  Beta says so.
+- For search engines and AI assistants: every page has its own title,
+  description and social picture, structured data repeats what the page shows,
+  and `docs/llms.txt` holds the facts in plain text. Change them together;
+  `scripts/test_site_seo.py` compares them.
 
 ## Motion
 
@@ -52,8 +94,8 @@ and every surface honours the system's reduce-motion setting.
 
 - Website: `docs/style.css` keeps the `.reveal` scroll reveal (a short fade
   and 14 px rise); `docs/script.js` adds `.visible` and the nav's scroll
-  state. The hero film plays silently only when it is in view and the
-  visitor has not asked for reduced motion. Nothing is hidden without
+  state. `docs/home.js` runs each demo only while it is in view, and with
+  reduced motion shows its finished state instead. Nothing is hidden without
   JavaScript (`html.no-js`).
 - iPad: `Motion` in `ios/EternalMonitor/App/DesignSystem.swift` holds the shared
   springs. `entrance(_:delay:)` staggers the connect screen, `PulseRings` waits

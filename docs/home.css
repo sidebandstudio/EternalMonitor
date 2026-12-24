@@ -1,0 +1,814 @@
+/* ==========================================================================
+   EternalMonitor home page (docs/index.html). The shared look is style.css.
+   Every moving part below has a still that works without JavaScript and with
+   reduced motion; home.js adds the rest.
+   ========================================================================== */
+
+/* --- Hero: the desk ----------------------------------------------------------
+   Sizes are in --u, one unit of a drawing where the monitor's picture is 760
+   wide, so the whole desk scales as one. The monitor and the iPad each clip a
+   copy of .world, one 2048 x 1152 painting: each copy is moved by its screen's
+   place on the desk, so wherever the iPad stands it shows what lies there. */
+
+/* Things that glide in from the side never widen the page. */
+.home main { overflow-x: clip; }
+.hero { padding-top: clamp(20px, 3.4svh, 44px); }
+.hero h1 { font-size: clamp(2.375rem, 0.9rem + 4.3vw, 5.5rem); text-wrap: balance; }
+.hero-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px 32px;
+  margin-top: clamp(14px, 2svh, 24px);
+}
+.hero .lead { flex: 1 1 24em; max-width: 42em; text-wrap: balance; font-size: clamp(1.125rem, 1rem + 0.5vw, 1.375rem); line-height: 1.4; }
+.hero-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+
+.desk {
+  --u: clamp(0.56px, min((100vw - 2 * var(--pad)) / 1270, (100svh - 462px - var(--note-h, 0px)) / 514.5), 1.36px);
+  --k: 1;
+  position: relative;
+  z-index: 3;
+  margin-top: clamp(20px, 3.4svh, 40px);
+  direction: ltr;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.rig { position: relative; width: calc(1270 * var(--u)); height: calc(514.5 * var(--u)); margin-inline: auto; }
+.mon, .pad, .dock { position: absolute; left: 0; top: 0; }
+.mon { width: calc(784 * var(--u)); height: calc(514.5 * var(--u)); }
+.pad { z-index: 2; width: calc(462 * var(--u)); height: calc(319.2 * var(--u)); transform: translate(calc(808 * var(--u)), calc(66 * var(--u))); }
+/* The devices are renders with their displays cut out, laid over the screens.
+   A screen clips without scrolling, whatever takes the focus inside it. */
+.mon-screen, .pad-screen, .pad-view, .tab-screen, .mac-screen, .duo-screen { overflow: hidden; overflow: clip !important; }
+.mon-screen {
+  position: absolute;
+  left: calc(8 * var(--u));
+  top: calc(7.4 * var(--u));
+  width: calc(768.6 * var(--u));
+  height: calc(433 * var(--u));
+  overflow: hidden;
+  background: #000;
+}
+
+.world { position: absolute; left: 0; top: 0; width: calc(2048 * var(--u)); height: calc(1152 * var(--u)); transform-origin: 0 0; }
+.world > img { width: 100%; height: 100%; max-width: none; pointer-events: none; }
+.mon .world { transform: translate(calc(-640 * var(--u)), calc(-360 * var(--u))); }
+.pad .world { transform: translate(calc(-1456.6 * var(--u)), calc(-436.2 * var(--u))); }
+
+.pad-in { position: absolute; inset: 0; }
+.pad-grab {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border: 0;
+  border-radius: calc(29 * var(--u));
+  background: #000;
+  cursor: grab;
+  touch-action: none;
+  outline: calc(3 * var(--u)) solid transparent;
+  outline-offset: calc(2 * var(--u));
+  transition: outline-color 0.2s ease-out;
+}
+.is-moving .pad-grab, .pad-grab:focus-visible { outline-color: var(--accent); }
+.is-moving .pad-grab { cursor: grabbing; }
+.pad-screen {
+  position: absolute;
+  left: calc(16.3 * var(--u));
+  top: calc(17.3 * var(--u));
+  width: calc(430 * var(--u));
+  height: calc(286 * var(--u));
+  overflow: hidden;
+  border-radius: calc(12 * var(--u));
+  background: #000;
+  pointer-events: none;
+}
+.pad-view { position: absolute; inset: 0; overflow: hidden; }
+.pad-view .win { pointer-events: auto; }
+/* Dragging the iPad starts anywhere on its picture that isn't a window. */
+.pad-hint {
+  position: absolute;
+  top: calc(100% + 14 * var(--u));
+  left: 50%;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  padding: 8px 14px 8px 11px;
+  border-radius: 99px;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: opacity 0.25s ease-out, transform 0.35s var(--ease-out);
+}
+.pad-hint svg { flex: none; width: 18px; height: 18px; }
+.was-moved .pad-hint { opacity: 0; pointer-events: none; transform: translateX(-50%) translateY(-6px); }
+.no-js .pad-hint { display: none; }
+
+/* Where it can stand, as in the Windows app: dashed places, while it moves. */
+.dock {
+  width: calc(462 * var(--u));
+  height: calc(319 * var(--u));
+  border: calc(3 * var(--u)) dashed rgba(var(--accent-rgb), 0.55);
+  border-radius: calc(27 * var(--u));
+  opacity: 0;
+  transition: opacity 0.2s ease-out;
+}
+.dock-left { transform: translate(0, calc(66 * var(--u))); }
+.dock-right { transform: translate(calc(808 * var(--u)), calc(66 * var(--u))); }
+.is-moving .dock { opacity: 0.35; }
+.is-moving .dock.is-near { opacity: 1; }
+/* The shared edge lights up when the two screens join. */
+.edge {
+  position: absolute;
+  z-index: 3;
+  left: 0;
+  top: 0;
+  width: calc(6 * var(--u));
+  height: calc(250 * var(--u));
+  border-radius: 9px;
+  background: var(--accent);
+  opacity: 0;
+  pointer-events: none;
+}
+.edge.lit { animation: edge 0.9s var(--ease-out); }
+@keyframes edge {
+  0% { opacity: 0; scale: 1 0.1; }
+  25% { opacity: 1; scale: 1 1; }
+  60% { opacity: 1; scale: 1 1; }
+  100% { opacity: 0; scale: 1 1; }
+}
+
+/* Windows on the desktop. Placed and moved by home.js in both copies of the
+   world at once; these places are the still. */
+.win {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: hidden;
+  border-radius: calc(9 * var(--k) * var(--u));
+  background: #17171a;
+  color: var(--text);
+  cursor: grab;
+  touch-action: none;
+  transition: opacity 0.18s ease-out;
+}
+.win.is-held { cursor: grabbing; }
+.win.is-shut { opacity: 0; pointer-events: none; }
+.win-bar {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: calc(28 * var(--k) * var(--u));
+  padding: 0 calc(12 * var(--k) * var(--u));
+  border: 0;
+  background: #26262b;
+  color: #e4e4e7;
+  font: 500 calc(12.5 * var(--k) * var(--u)) / 1 var(--font);
+  letter-spacing: 0;
+  text-align: left;
+  cursor: inherit;
+}
+.win-bar::after {
+  content: "";
+  width: calc(9 * var(--k) * var(--u));
+  height: calc(9 * var(--k) * var(--u));
+  margin-left: auto;
+  background: linear-gradient(45deg, transparent 44%, #a1a1aa 44% 56%, transparent 56%), linear-gradient(-45deg, transparent 44%, #a1a1aa 44% 56%, transparent 56%);
+}
+.win-bar:focus-visible, .song-play:focus-visible { outline: none; }
+.win.is-focus::after { content: ""; position: absolute; inset: 0; border: 3px solid var(--accent); border-radius: inherit; pointer-events: none; }
+.win-pdf { width: calc(280 * var(--k) * var(--u)); transform: translate(calc(690 * var(--u)), calc(406 * var(--u))); }
+.win-pdf .win-body { width: 100%; height: auto; }
+.win-list { width: calc(250 * var(--k) * var(--u)); transform: translate(calc(1078 * var(--u)), calc(398 * var(--u))); }
+.todo { padding: calc(9 * var(--k) * var(--u)) calc(14 * var(--k) * var(--u)) calc(12 * var(--k) * var(--u)); list-style: none; }
+.tick { display: flex; align-items: center; gap: calc(11 * var(--k) * var(--u)); width: 100%; min-height: 24px; padding: calc(7 * var(--k) * var(--u)) 0; border: 0; background: none; color: inherit; font: 500 calc(16 * var(--k) * var(--u)) / 1.2 var(--font); text-align: start; cursor: pointer; }
+.tick svg { flex: none; width: calc(20 * var(--k) * var(--u)); height: calc(20 * var(--k) * var(--u)); overflow: visible; }
+.tick rect { fill: transparent; stroke: #71717a; stroke-width: 2; transition: fill 0.15s ease-out, stroke 0.15s ease-out; }
+.tick path { fill: none; stroke: var(--on-accent); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 14; stroke-dashoffset: 14; transition: stroke-dashoffset 0.2s ease-out; }
+.tick:hover rect { stroke: var(--accent); }
+.tick span { transition: color 0.2s; }
+.tick[aria-checked="true"] rect { fill: var(--accent); stroke: var(--accent); }
+.tick[aria-checked="true"] path { stroke-dashoffset: 0; }
+.tick[aria-checked="true"] span { color: #8b8b95; text-decoration: line-through; }
+.tick:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; border-radius: 6px; }
+.win-song { width: calc(262 * var(--k) * var(--u)); transform: translate(calc(1112 * var(--u)), calc(642 * var(--u))); }
+.win-song .win-body { display: flex; align-items: center; gap: calc(12 * var(--k) * var(--u)); padding: calc(10 * var(--k) * var(--u)); }
+.win-song img { width: calc(50 * var(--k) * var(--u)); height: calc(50 * var(--k) * var(--u)); border-radius: calc(5 * var(--k) * var(--u)); object-fit: cover; pointer-events: none; }
+.song-play {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: calc(36 * var(--k) * var(--u));
+  height: calc(36 * var(--k) * var(--u));
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  cursor: pointer;
+  position: relative;
+}
+.song-play::after { content: ""; position: absolute; inset: calc(-10 * var(--k) * var(--u)); }
+.song-play svg { width: 46%; height: 46%; }
+.song-play .ico-pause, .song-play[aria-pressed="true"] .ico-play { display: none; }
+.song-play[aria-pressed="true"] .ico-pause { display: block; }
+.bars { display: flex; align-items: center; gap: calc(3.4 * var(--k) * var(--u)); flex: 1; height: calc(34 * var(--k) * var(--u)); }
+.bars i { flex: 1; height: 100%; border-radius: 9px; background: #7c7c86; transform: scaleY(0.16); transition: background-color 0.2s; }
+.bars i:nth-child(3n) { transform: scaleY(0.4); }
+.bars i:nth-child(4n+1) { transform: scaleY(0.28); }
+.is-playing .bars i { background: var(--text); animation: bars 0.9s ease-in-out infinite alternate; }
+.bars i:nth-child(2) { animation-delay: -0.7s !important; }
+.bars i:nth-child(3) { animation-delay: -0.35s !important; }
+.bars i:nth-child(4) { animation-delay: -1.1s !important; }
+.bars i:nth-child(5) { animation-delay: -0.2s !important; }
+.bars i:nth-child(6) { animation-delay: -0.85s !important; }
+.bars i:nth-child(7) { animation-delay: -0.5s !important; }
+.bars i:nth-child(8) { animation-delay: -1.3s !important; }
+.bars i:nth-child(9) { animation-delay: -0.1s !important; }
+.bars i:nth-child(10) { animation-delay: -0.62s !important; }
+.bars i:nth-child(11) { animation-delay: -0.95s !important; }
+@keyframes bars { from { transform: scaleY(0.16); } to { transform: scaleY(1); } }
+
+.taskbar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(9 * var(--u));
+  height: calc(32 * var(--u));
+  background: rgba(12, 16, 22, 0.86);
+  pointer-events: none;
+}
+.taskbar b { width: calc(18 * var(--u)); height: calc(18 * var(--u)); border-radius: calc(4 * var(--u)); background: url("assets/icon.png") center / contain; }
+.taskbar svg { width: calc(99 * var(--u)); height: calc(18 * var(--u)); }
+.taskbar time { position: absolute; right: calc(16 * var(--u)); font-size: calc(12 * var(--u)); color: #e4e4e7; }
+
+/* The headline, seen through the iPad: carry it up there. */
+.peek { position: absolute; left: 0; top: 0; visibility: hidden; color: var(--accent); }
+.peek > * { position: absolute; margin: 0; }
+
+/* Graphics tablet: a dark sheet with the monitor's shape marked on it. */
+.pad-tablet {
+  position: absolute;
+  inset: 0;
+  background: #0f0f11 radial-gradient(#34343a calc(1.3 * var(--u)), transparent calc(1.6 * var(--u))) center / calc(18 * var(--u)) calc(18 * var(--u));
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.3s ease-out, visibility 0s 0.3s;
+}
+.pad-tablet span {
+  position: absolute;
+  inset: calc(29.5 * var(--u)) calc(13.7 * var(--u));
+  background:
+    linear-gradient(var(--accent) 0 0) 0 0 / calc(26 * var(--u)) calc(3 * var(--u)), linear-gradient(var(--accent) 0 0) 0 0 / calc(3 * var(--u)) calc(26 * var(--u)),
+    linear-gradient(var(--accent) 0 0) 100% 0 / calc(26 * var(--u)) calc(3 * var(--u)), linear-gradient(var(--accent) 0 0) 100% 0 / calc(3 * var(--u)) calc(26 * var(--u)),
+    linear-gradient(var(--accent) 0 0) 0 100% / calc(26 * var(--u)) calc(3 * var(--u)), linear-gradient(var(--accent) 0 0) 0 100% / calc(3 * var(--u)) calc(26 * var(--u)),
+    linear-gradient(var(--accent) 0 0) 100% 100% / calc(26 * var(--u)) calc(3 * var(--u)), linear-gradient(var(--accent) 0 0) 100% 100% / calc(3 * var(--u)) calc(26 * var(--u));
+  background-repeat: no-repeat;
+}
+/* Deck: the iPad's screen turns into buttons (.dk below). */
+.pad-deck { opacity: 0; visibility: hidden; font-size: calc(14 * var(--u)); transition: opacity 0.3s ease-out, visibility 0s 0.3s; }
+[data-mode="deck"] .pad-deck { opacity: 1; visibility: visible; transition-delay: 0s; pointer-events: auto; }
+.win.is-closed { opacity: 0; visibility: hidden; scale: 0.94; }
+.win { scale: 1; }
+.flyout { position: absolute; left: 50%; bottom: calc(44 * var(--u)); display: flex; align-items: center; gap: calc(12 * var(--u)); width: calc(210 * var(--u)); height: calc(44 * var(--u)); padding: 0 calc(16 * var(--u)); border-radius: calc(9 * var(--u)); background: #26262b; opacity: 0; transform: translate(-50%, calc(14 * var(--u))); transition: opacity 0.2s ease-out, transform 0.3s var(--ease-out); pointer-events: none; }
+.flyout.on { opacity: 1; transform: translate(-50%, 0); }
+.flyout svg { width: calc(20 * var(--u)); height: calc(20 * var(--u)); }
+.flyout span { flex: 1; height: calc(5 * var(--u)); border-radius: 9px; background: #55555e; overflow: hidden; }
+.flyout i { display: block; width: 100%; height: 100%; background: var(--accent); transform-origin: 0 50%; transform: scaleX(var(--v, 0.6)); }
+.desk .bars { transform: scaleY(calc(0.2 + 0.8 * var(--v, 0.6) / 0.6)); max-height: calc(44 * var(--k) * var(--u)); }
+.tb-rec, .tb-mic { position: absolute; right: calc(62 * var(--u)); display: none; align-items: center; gap: calc(6 * var(--u)); color: #e4e4e7; font-size: calc(12 * var(--u)); font-variant-numeric: tabular-nums; }
+.taskbar .tb-mic svg { display: block; width: calc(16 * var(--u)); height: calc(16 * var(--u)); color: var(--warning); }
+.tb-rec { right: calc(90 * var(--u)); }
+.tb-rec i { width: calc(10 * var(--u)); height: calc(10 * var(--u)); border-radius: 50%; background: #ff5a4f; }
+[data-mode="deck"].is-muted .tb-mic, [data-mode="deck"].is-taping .tb-rec { display: flex; }
+
+/* A deck: tiles as the app draws them, sized in em so both decks share them. */
+.dks { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); grid-auto-flow: dense; gap: 0.62em; padding: 0.8em; background: #000; }
+.dk {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  overflow: hidden;
+  min-width: 0;
+  padding: 0.85em 0.9em 0.75em;
+  border: 0;
+  border-radius: 1em;
+  background: #1f1f23;
+  color: var(--text);
+  font: 500 1em / 1.2 var(--font);
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: background-color 0.15s ease-out, scale 0.15s ease-out, color 0.15s ease-out;
+}
+.dk:hover { background: #2a2a30; }
+.dk:active, .dk.tapped { scale: 0.95; background: #34343b; }
+.dk:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+.dk > svg { width: 1.75em; height: 1.75em; color: var(--accent); }
+.dk b { max-width: 100%; font-weight: 500; }
+.dk > * { position: relative; }
+.dk-2 { grid-column: span 2; }
+.slash { opacity: 0; }
+.dk-mic[aria-pressed="true"] .slash, .tb-mic .slash { opacity: 1; }
+.dk-mic[aria-pressed="true"] > svg { color: var(--warning); }
+.dk-rec[aria-pressed="true"], .dk-live[aria-pressed="true"] { background: #ff5a4f; color: #1a0503; }
+.dk-rec[aria-pressed="true"] > svg, .dk-live[aria-pressed="true"] > svg { color: inherit; }
+/* Volume fills from the left; its edge is what you pull. */
+.dk-vol { cursor: ew-resize; touch-action: pan-y; }
+.dk-vol::before { content: ""; position: absolute; inset: 0; background: #3b3b43; border-inline-end: 0.22em solid var(--accent); transform: translateX(calc((var(--v, 0.6) - 1) * 100%)); }
+.dk-vol:active { scale: 1; }
+.dk-song > img { position: absolute; right: 0; top: 0; width: 62%; height: 100%; object-fit: cover; opacity: 0.55; mask: linear-gradient(90deg, transparent, #000 70%); -webkit-mask: linear-gradient(90deg, transparent, #000 70%); }
+.dk-pp .ico-pause, .dk-song[aria-pressed="true"] .ico-play { display: none; }
+.dk-song[aria-pressed="true"] .ico-pause { display: block; }
+
+.ink { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.mon .ink { opacity: 0; transition: opacity 0.3s ease-out; }
+[data-mode="tablet"] .mon .ink { opacity: 1; }
+[data-mode="tablet"] .pad-tablet { opacity: 1; visibility: visible; transition-delay: 0s; pointer-events: auto; touch-action: none; cursor: crosshair; }
+[data-mode="tablet"] .mon .win { opacity: 0; visibility: hidden; transition: opacity 0.3s ease-out, visibility 0s 0.3s; }
+.win { transition: opacity 0.3s ease-out; }
+/* Nothing runs where nobody looks. */
+.is-away *, .is-away *::before, .is-away *::after { animation-play-state: paused !important; }
+
+.cursor {
+  position: absolute;
+  z-index: 6;
+  left: 0;
+  top: 0;
+  width: calc(30 * var(--u));
+  min-width: 20px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.25s ease-out;
+}
+.cursor.on { opacity: 1; }
+
+/* The iPad comes to the desk, then its screen wakes. */
+@media (prefers-reduced-motion: no-preference) {
+  .js .pad-in { animation: arrive 1s var(--ease-out) 0.1s backwards; }
+  .js .pad-view { animation: wake 0.5s ease-out 0.95s backwards; }
+  .js .pad-hint { animation: hint 0.5s var(--ease-out) 1.5s backwards; }
+}
+@keyframes arrive { from { transform: translateX(calc(240 * var(--u))) rotate(5deg); opacity: 0; } }
+@keyframes wake { from { opacity: 0; } }
+@keyframes hint { from { opacity: 0; transform: translateX(-50%) translateY(10px); } }
+
+/* The three modes, as one large switch. */
+.modes {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  width: min(100%, 1270px);
+  margin: clamp(12px, 2.2svh, 26px) auto 0;
+  padding: 6px;
+  border-radius: 24px;
+  background: var(--surface);
+}
+.modes-on {
+  position: absolute;
+  top: 6px;
+  bottom: 6px;
+  left: 6px;
+  width: calc((100% - 12px) / 4);
+  border-radius: 18px;
+  background: var(--accent);
+  transition: transform 0.45s var(--ease-out);
+}
+.modes:has([value="mirror"]:checked) .modes-on { transform: translateX(100%); }
+.modes:has([value="tablet"]:checked) .modes-on { transform: translateX(200%); }
+.modes:has([value="deck"]:checked) .modes-on { transform: translateX(300%); }
+[dir="rtl"] .modes-on { left: auto; right: 6px; }
+[dir="rtl"] .modes:has([value="mirror"]:checked) .modes-on { transform: translateX(-100%); }
+[dir="rtl"] .modes:has([value="tablet"]:checked) .modes-on { transform: translateX(-200%); }
+[dir="rtl"] .modes:has([value="deck"]:checked) .modes-on { transform: translateX(-300%); }
+.modes label { position: relative; padding: 13px clamp(12px, 1.4vw, 20px) 14px; border-radius: 18px; cursor: pointer; transition: color 0.2s ease-out; }
+.modes label:hover:not(:has(:checked)) { background: var(--raised); }
+.modes input { position: absolute; opacity: 0; pointer-events: none; }
+.modes strong { display: block; font-size: clamp(1.125rem, 0.9rem + 0.7vw, 1.5rem); font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; }
+.modes label span { display: block; margin-top: 2px; text-wrap: balance; color: var(--muted); font-size: 1rem; line-height: 1.35; transition: color 0.2s ease-out; }
+.modes label:has(:checked), .modes label:has(:checked) span { color: var(--on-accent); }
+.modes label:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: 2px; }
+.no-js .modes { display: none; }
+
+/* Phones: the iPad stands in front of the monitor's foot, below its screen,
+   and the windows are drawn larger so they still read as windows. */
+@media (max-width: 760px) {
+  .hero-row { align-items: stretch; flex-direction: column; }
+  .hero .lead { flex: none; }
+  .hero-actions { gap: 8px; }
+  .hero-actions .btn { flex: 1 1 auto; height: 50px; padding-inline: 12px; font-size: 1rem; }
+  .desk { --u: calc((100vw - 2 * var(--pad)) / 784); --k: 1.4; margin-top: 28px; }
+  .rig { width: calc(784 * var(--u)); height: calc(812 * var(--u)); }
+  .pad { transform: translate(calc(300 * var(--u)), calc(474 * var(--u))); }
+  .pad .world { transform: translate(calc(-948.6 * var(--u)), calc(-844 * var(--u))); }
+  .dock-left { transform: translate(calc(22 * var(--u)), calc(474 * var(--u))); }
+  .dock-right { transform: translate(calc(300 * var(--u)), calc(474 * var(--u))); }
+  .edge { width: calc(300 * var(--u)); height: calc(7 * var(--u)); }
+  .pad-hint { top: 50%; left: auto; right: calc(100% + 12px); transform: translateY(-50%); }
+  .was-moved .pad-hint { transform: translateY(-50%) translateX(6px); }
+  .pad-hint svg { display: none; }
+  /* As wide as the space beside the iPad; longer languages take two lines. */
+  .pad-hint { max-width: calc(300 * var(--u) - 2px); padding: 8px 13px; text-align: center; text-wrap: balance; white-space: normal; }
+  .win-bar { height: calc(46 * var(--k) * var(--u)); font-size: calc(15 * var(--k) * var(--u)); }
+  .song-play { width: calc(46 * var(--k) * var(--u)); height: calc(46 * var(--k) * var(--u)); }
+  [data-side="left"] .pad-hint { right: auto; left: calc(100% + 12px); }
+  .desk:not([data-mode="deck"]) .win-list { display: none; }
+  .win-pdf { width: calc(330 * var(--u)); }
+  /* Icons alone fit here; each button keeps its name for a screen reader. */
+  .pad-deck { font-size: calc(17 * var(--u)); }
+  .pad-deck .dk { align-items: center; justify-content: center; }
+  .pad-deck .dk b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .pad-deck .dk > svg { width: 2.4em; height: 2.4em; }
+  .win-pdf { transform: translate(calc(676 * var(--u)), calc(398 * var(--u))); }
+  .win-song { transform: translate(calc(984 * var(--u)), calc(614 * var(--u))); }
+  @keyframes hint { from { opacity: 0; transform: translateY(-50%) translateX(10px); } }
+  .modes { padding: 5px; border-radius: 20px; }
+  .modes-on { top: 5px; bottom: 5px; left: 5px; width: calc((100% - 10px) / 4); border-radius: 15px; }
+  .modes label { display: grid; place-items: center; min-height: 54px; padding: 8px 3px; text-align: center; }
+  .modes strong { font-size: 0.9375rem; line-height: 1.2; letter-spacing: -0.01em; }
+  .modes label span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+
+/* On an iPad a finger scrolls the page from here too; sideways it moves the
+   iPad or a window. */
+@media (pointer: coarse) {
+  .pad-grab, .pad-hint, .win { touch-action: pan-y; }
+  .win-bar { touch-action: none; }
+}
+
+/* Every part of the page keeps this distance from the next. */
+.home { --gap: clamp(64px, 6.6vw, 104px); }
+/* A title with its words, or its buttons, at the far end of the row. */
+.row-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px 48px; }
+.row-head p { max-width: 27em; font-size: clamp(1.125rem, 1rem + 0.5vw, 1.375rem); line-height: 1.4; }
+
+/* --- Draw: a lime field you draw on --------------------------------------------- */
+
+.draw {
+  position: relative;
+  margin-top: var(--gap);
+  overflow: hidden;
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.draw ::selection { background: rgba(12, 13, 4, 0.2); }
+.draw-ink { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: pan-y; }
+.draw.has-pencil .draw-ink { cursor: none; }
+.draw-in {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-height: clamp(560px, 45vw, 760px);
+  padding-block: clamp(40px, 4.4vw, 72px) clamp(24px, 2.4vw, 36px);
+  pointer-events: none;
+}
+.draw h2 { max-width: 9.2em; }
+.draw-text { margin-top: 20px; max-width: 21em; text-wrap: balance; font-size: clamp(1.125rem, 1rem + 0.5vw, 1.375rem); line-height: 1.4; }
+.draw-foot { display: flex; align-items: flex-end; gap: clamp(28px, 3vw, 48px); margin-top: clamp(28px, 3vw, 44px); }
+.draw-foot .btn { pointer-events: auto; }
+.btn-ink { background: var(--on-accent); color: var(--accent); }
+.btn-ink:hover { background: #26280f; }
+.feel { display: flex; gap: clamp(28px, 3vw, 48px); }
+.feel dt { font-size: 1rem; font-weight: 500; }
+.feel dd { position: relative; width: 84px; height: 84px; }
+.feel dd i { position: absolute; inset: 0; margin: auto; background: var(--on-accent); }
+.feel-press i { width: 84px; height: 84px; border-radius: 50%; transform: scale(var(--p, 0.42)); }
+.feel-tilt i { width: 12px; height: 84px; border-radius: 6px 6px 50% 50%; transform-origin: 50% 100%; transform: rotate(var(--t, 28deg)); }
+.pencil {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 36px;
+  height: 631px;
+  overflow: visible;
+  transform-origin: 50% 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.25s ease-out;
+}
+.draw.has-pencil .pencil { opacity: 1; }
+.draw-hint { position: absolute; left: 60%; top: clamp(40px, 5vw, 80px); padding: 8px 14px; border-radius: 99px; background: var(--on-accent); color: var(--accent); font-size: 0.9375rem; font-weight: 600; line-height: 1.2; white-space: nowrap; pointer-events: none; transition: opacity 0.25s ease-out; }
+.was-drawn .draw-hint, .no-js .draw-hint { opacity: 0; }
+[dir="rtl"] .draw-hint { left: auto; right: 60%; }
+.draw-note { position: relative; z-index: 1; padding-bottom: 28px; font-size: 1rem; pointer-events: none; }
+.no-js .draw-text, .no-js .draw-foot, .no-js .pencil { display: none; }
+.no-js .draw { background: var(--accent) url("assets/world/harbour.webp") right 0 bottom 56px / auto 86% no-repeat; }
+@media (max-width: 760px) {
+  .draw-in { min-height: 620px; }
+  .draw-hint { left: var(--pad); top: auto; bottom: calc(62vw + 80px); }
+  [dir="rtl"] .draw-hint { right: var(--pad); }
+  .feel dd { width: 60px; height: 60px; }
+  .feel-press i { width: 60px; height: 60px; }
+  .feel-tilt i { height: 60px; }
+  .pencil { width: 24px; height: 421px; }
+}
+
+/* --- Deck, and the agent that adds to it ----------------------------------------------- */
+
+.deck { padding-top: clamp(72px, 7.4vw, 124px); }
+.deck-in { display: grid; grid-template: "text stage" auto "agent stage" 1fr / minmax(0, 0.6fr) minmax(0, 1fr); gap: 0 clamp(28px, 4.4vw, 72px); align-items: start; }
+.deck-text { grid-area: text; }
+.deck-text p { margin-top: 20px; font-size: clamp(1.125rem, 1rem + 0.5vw, 1.375rem); line-height: 1.4; text-wrap: balance; }
+.deck-stage { grid-area: stage; container-type: inline-size; direction: ltr; }
+.deck-stage .dv { --s: calc(100cqw / 462); position: relative; }
+.deck-stage .dv > span { border-radius: 2.6% / 3.8%; }
+.deck-stage .dks { font-size: 2.05cqw; }
+.deck-stage .dk > svg { width: 2.1em; height: 2.1em; }
+.dk small { position: absolute; right: 0.9em; top: 1.05em; max-width: 60%; color: var(--muted); font-size: 0.86em; font-weight: 400; text-align: end; }
+.dk-rec[aria-pressed="true"] small, .dk-live[aria-pressed="true"] small { color: inherit; font-variant-numeric: tabular-nums; }
+.dk-song .bars { position: absolute; right: 1em; bottom: 0.9em; width: 40%; height: 2em; gap: 0.24em; }
+.deck-stage .bars { transform: scaleY(var(--v, 0.6)); transform-origin: 50% 100%; }
+.dks .slot { border: 1.5px solid #26262b; border-radius: 1em; }
+.dk.is-lifted { z-index: 5; scale: 1.06; background: #34343b; cursor: grabbing; transition: scale 0.2s var(--ease-out); }
+.dk.is-lifted, .is-sorting .dk { cursor: grabbing; }
+.dk.is-new { animation: dk-new 0.7s var(--ease-out); }
+@keyframes dk-new { 0% { scale: 0.3; background: var(--accent); } 60% { scale: 1.06; background: #6f7a26; } 100% { scale: 1; } }
+.deck-agent { grid-area: agent; margin-top: clamp(32px, 4vw, 64px); }
+.deck-agent h3 { font-size: clamp(1.375rem, 1.1rem + 0.8vw, 1.75rem); letter-spacing: -0.03em; }
+.deck-agent > p { margin-top: 18px; max-width: 30em; color: var(--muted); font-size: 1rem; }
+.says { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 18px; }
+.say { display: flex; align-items: center; gap: 14px; min-height: 48px; padding: 10px 18px; border: 0; border-radius: 24px 24px 24px 6px; background: #26262b; color: var(--text); font: 500 1.0625rem / 1.3 var(--font); text-align: start; cursor: pointer; transition: background-color 0.2s ease-out, color 0.2s ease-out, scale 0.15s ease-out; }
+[dir="rtl"] .say { border-radius: 24px 24px 6px 24px; }
+.say:hover { background: #34343a; }
+.say:active, .say.tapped { scale: 0.97; }
+.say em { display: none; font-style: normal; text-decoration: underline; text-underline-offset: 3px; }
+.say.is-added { background: var(--accent); color: var(--on-accent); }
+.say.is-added em { display: block; }
+.say.is-busy { background: #34343a; }
+.say.is-busy::after { content: ""; width: 14px; height: 14px; border: 2px solid var(--accent); border-top-color: transparent; border-radius: 50%; animation: spin 0.7s linear infinite; }
+.no-js .says { display: none; }
+@media (max-width: 1000px) {
+  .deck-in { grid-template: "text" auto "stage" auto "agent" auto / minmax(0, 1fr); gap: 32px; }
+  .deck-agent { margin-top: 0; }
+}
+/* Phones: the iPad stands upright, three buttons wide. */
+@media (max-width: 760px) {
+  .deck-stage .dv-pad { width: 100%; height: auto; aspect-ratio: 1 / 1.4474; }
+  .deck-stage .dv-pad > span { left: 5.42%; top: 3.53%; width: 89.6%; height: 93.1%; border-radius: 3.8% / 2.6%; }
+  .deck-stage .dv-pad .frame { inset: auto; left: 50%; top: 50%; width: 144.74%; height: 69.1%; transform: translate(-50%, -50%) rotate(-90deg); }
+  .deck-stage .dks { grid-template-columns: repeat(3, minmax(0, 1fr)); font-size: 3.7cqw; }
+  .dk-song .bars { top: 0.9em; bottom: auto; }
+  /* There is room for one text: a message takes the label's place. */
+  .dk small { left: 0.9em; right: 0.7em; top: auto; bottom: 0.9em; max-width: none; line-height: 1.25; text-align: start; }
+  .dk:has(small:not(:empty)) b { opacity: 0; }
+}
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* --- Webcam --------------------------------------------------------------------------------
+   --f is one unit of a drawing 1376 wide; --p the phone's own, which never gets
+   too small to press. */
+
+.cam { padding-top: var(--gap); }
+.cam-stage { --f: calc((min(100vw, var(--measure) + 2 * var(--pad)) - 2 * var(--pad)) / 1376); --p: max(calc(0.98 * var(--f)), 0.88px); position: relative; height: calc(556 * var(--f)); min-height: calc(560 * var(--p)); margin-top: clamp(52px, 4.4vw, 64px); direction: ltr; }
+.cam .row-head p { max-width: 18.5em; }
+.cam-mon { position: absolute; left: calc(84 * var(--f)); top: 0; }
+.cam-mon .dv { --s: calc(1.08 * var(--f)); position: relative; container-type: inline-size; }
+.call { position: absolute; inset: 0; background: #0f0f11; font-size: max(12px, 1.7cqw); }
+.call-me { position: absolute; inset: 0; overflow: hidden; }
+.call-me > * { position: absolute; left: -9%; top: -14%; width: 118%; height: 128%; max-width: none; object-fit: cover; transform: translate(calc(var(--ax, 0) * 1%), calc(var(--ay, 0) * 1%)); }
+.call-back { background: #f1ede2; }
+.call-back img:first-child { position: absolute; left: 9%; top: 23%; width: 64%; height: auto; }
+.call-back .call-pencil { position: absolute; left: 74%; top: 60%; width: 3.6%; height: auto; transform: rotate(-52deg); transform-origin: 50% 0; }
+.call-off { position: absolute; inset: 0; display: grid; place-items: center; background: #17171a; }
+.call-off b { display: grid; place-items: center; width: 19cqw; height: 19cqw; border-radius: 50%; background: #34343a; font-size: 1.4em; font-weight: 600; }
+.call-off, .call-back { opacity: 0; transition: opacity 0.35s ease-out; }
+.cam[data-cam="back"] .call-back { opacity: 1; }
+.cam:is([data-cam="ask"], [data-cam="off"]) .call-off { opacity: 1; }
+.call-mom { position: absolute; right: 2.4%; top: 4%; width: 22%; overflow: hidden; border-radius: 1em; background: #26262b; }
+.call-mom img { display: block; width: 100%; height: auto; }
+.call-mom b { position: absolute; left: 0; bottom: 0; padding: 0.25em 0.75em; border-radius: 0 0.7em 0 0; background: #0f0f11; font-weight: 500; }
+.call-pick { position: absolute; left: 2.4%; bottom: 4.4%; display: flex; align-items: center; gap: 0.7em; padding: 0.6em 1em; border-radius: 0.9em; background: #17171a; }
+.call-pick b { color: var(--muted); font-weight: 400; }
+.call-pick i { font-style: normal; font-weight: 500; }
+.call-bar { position: absolute; left: 50%; bottom: 4%; display: flex; gap: 0.7em; transform: translateX(-50%); }
+.call-bar svg { width: 3em; height: 3em; padding: 0.75em; border-radius: 50%; background: #26262b; }
+.call-bar .call-end { background: #ff5a4f; color: #1a0503; padding: 0.6em; }
+.cam-phone { position: absolute; z-index: 2; right: calc(96 * var(--f)); top: 0; width: calc(266 * var(--p)); height: calc(555.8 * var(--p)); cursor: grab; touch-action: pan-y; -webkit-user-select: none; user-select: none; }
+.cam-phone.is-held { cursor: grabbing; }
+.cam-screen { position: absolute; left: 4.4%; top: 1.8%; width: 91.2%; height: 96.4%; overflow: hidden; border-radius: calc(44 * var(--p)); background: #0a0a0b; font-size: calc(16.5 * var(--p)); }
+.cam-screen::after { content: ""; position: absolute; left: 50%; top: 2%; width: 29%; height: 4.6%; border-radius: 99px; background: #000; transform: translateX(-50%); }
+.cam-screen > div { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; gap: 8px; padding: calc(60 * var(--p)) calc(16 * var(--p)) calc(24 * var(--p)); visibility: hidden; opacity: 0; transition: opacity 0.25s ease-out, visibility 0s 0.25s; }
+.cam[data-cam="ask"] .cam-ask, .cam:is([data-cam="front"], [data-cam="back"]) .cam-on, .cam[data-cam="off"] .cam-idle { visibility: visible; opacity: 1; transition-delay: 0s; }
+.cam-ask p { margin-bottom: calc(14 * var(--p)); font-size: calc(17.5 * var(--p)); line-height: 1.32; }
+.cam-ask strong { display: block; margin-bottom: 0.5em; font-size: 1.16em; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; }
+.cam-screen .btn { width: 100%; height: calc(48 * var(--p)); padding: 0 10px; font-size: calc(16.5 * var(--p)); }
+.cam-screen .btn.tapped { scale: 0.95; background: #f1ff8a; }
+.cam-on, .cam-idle { background: url("assets/world/beach.webp") 30% 50% / auto 100%; }
+.cam-on::before { content: ""; position: absolute; inset: 0; border: calc(6 * var(--p)) solid #ff5a4f; border-radius: calc(44 * var(--p)); pointer-events: none; }
+.cam-on p { position: absolute; left: 50%; top: 9%; padding: 7px 13px; border-radius: 99px; background: #ff5a4f; color: #1a0503; font-size: 0.9375rem; font-weight: 600; line-height: 1.2; white-space: nowrap; transform: translateX(-50%); }
+.cam-phone .play-hint { left: 50%; top: auto; bottom: calc(100% + 10px); translate: -50% 0; opacity: 0; pointer-events: none; }
+.js .cam:is([data-cam="front"], [data-cam="back"]) .cam-phone:not(.was-tried) .play-hint { opacity: 1; pointer-events: auto; }
+@media (max-width: 760px) {
+  .cam-stage { --f: calc((100vw - 2 * var(--pad)) / 784); --p: 0.88px; height: calc(440 * var(--f) + 540px); }
+  .cam-mon { left: 0; }
+  .cam-mon .dv { --s: var(--f); }
+  .cam-phone { left: 50%; right: auto; top: calc(440 * var(--f)); margin-left: calc(-133 * var(--p)); }
+  .cam-phone .play-hint { top: calc(100% + 12px); bottom: auto; }
+  .call-pick { display: none; }
+}
+
+/* --- 120 ------------------------------------------------------------------------------- */
+
+.speed { position: relative; margin-top: var(--gap); overflow: hidden; overflow: clip; }
+.speed-trail { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.speed-in { position: relative; display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 48px; }
+.speed h2 { font-size: clamp(1.75rem, 1.1rem + 2vw, 2.75rem); letter-spacing: -0.035em; line-height: 1.1; }
+.speed-n { display: block; width: fit-content; margin: 0.02em 0 0 -0.045em; color: var(--accent); font-size: clamp(9.5rem, 25vw, 25rem); font-weight: 600; letter-spacing: -0.07em; line-height: 0.82; padding-block: 0.03em 0.05em; }
+[dir="rtl"] .speed-n { margin-inline: 0.03em 0; }
+.speed-n sup { font-size: 0.3em; letter-spacing: 0; line-height: 0; vertical-align: 1.62em; margin-inline-start: 0.16em; }
+.speed-text { font-size: clamp(1.375rem, 1rem + 1.2vw, 2rem); font-weight: 500; letter-spacing: -0.02em; line-height: 1.25; }
+.speed-say { flex: 0 1 21em; padding-bottom: 1.6vw; }
+.speed-note { margin-top: 12px; color: var(--muted); font-size: 1rem; }
+@media (max-width: 760px) {
+  .speed-in { display: block; }
+  .speed-n { font-size: clamp(9.5rem, 41vw, 41rem); }
+  .speed-say { padding-bottom: 0; }
+}
+
+/* --- Mac and iPhone Duo -------------------------------------------------------------------
+   --f is one unit of a drawing 1376 wide. The four screens (Mac, the phone's
+   two halves and its cover) clip one painting, 1440 x 810 units. */
+
+.family { padding-top: var(--gap); }
+.family-go { display: flex; flex-wrap: wrap; gap: 10px; }
+.family-stage { --f: calc((min(100vw, var(--measure) + 2 * var(--pad)) - 2 * var(--pad)) / 1376); --m: calc(0.92 * var(--f)); --d: calc(1.12 * var(--f)); --wx: 1023; --wy: 216; position: relative; height: calc(484 * var(--f)); margin-top: clamp(32px, 4vw, 56px); direction: ltr; -webkit-user-select: none; user-select: none; }
+.town { position: absolute; left: calc(var(--ox) * var(--f) * -1); top: calc(var(--oy) * var(--f) * -1); display: block; width: calc(1440 * var(--f)); height: calc(810.6 * var(--f)); }
+.town img { width: 100%; height: 100%; max-width: none; }
+/* div: <html> also carries .mac, on a Mac. */
+div.mac { position: absolute; left: 0; top: 0; width: calc(890 * var(--m)); height: calc(524.8 * var(--m)); }
+.mac-screen { --f: var(--m); --ox: 0; --oy: 122; position: absolute; left: calc(49 * var(--f)); top: calc(17.8 * var(--f)); width: calc(791 * var(--f)); height: calc(473 * var(--f)); overflow: hidden; border-radius: calc(7 * var(--f)) calc(7 * var(--f)) 0 0; background: #000; }
+/* The tower tells your time (home.js). */
+.clock { position: absolute; left: 39.1%; top: 20.9%; width: 1.7%; translate: -50% -50%; opacity: 0; }
+.clock.on { opacity: 1; }
+.clock path { fill: none; stroke: #2a1c06; stroke-width: 1.8; stroke-linecap: round; }
+
+.duo {
+  position: absolute;
+  left: calc(856 * var(--f));
+  top: calc(98 * var(--f));
+  width: calc(464 * var(--d));
+  height: calc(333.1 * var(--d));
+  padding: 0;
+  border: 0;
+  background: none;
+  perspective: calc(1500 * var(--f));
+  cursor: grab;
+  touch-action: pan-y;
+}
+.duo:active { cursor: grabbing; }
+.duo:focus-visible { outline-offset: 10px; border-radius: 20px; }
+/* --open runs from 0, closed, to 1, flat. Closed, the phone is half as wide,
+   so it is brought back to the middle. */
+.duo-body { --f: var(--d); --open: 1; position: absolute; inset: 0; transform-style: preserve-3d; transform: translateX(calc((1 - var(--open)) * -25%)) rotateX(calc((1 - var(--open)) * 6deg)) rotateY(calc((1 - var(--open)) * -16deg)); }
+.duo-half { position: absolute; top: 0; left: 50%; width: 50%; height: 100%; transform-style: preserve-3d; }
+.duo-cover { transform-origin: 0 50%; transform: rotateY(calc(var(--open) * -180deg)); }
+.duo-face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.duo-out { transform: translateZ(1px); }
+.duo-left { transform: rotateY(180deg); }
+.duo-screen { position: absolute; top: calc(9.2 * var(--f)); bottom: calc(9.2 * var(--f)); overflow: hidden; background: #000; }
+.duo-left .duo-screen { --ox: 905; --oy: 180; left: calc(8.8 * var(--f)); right: 0; border-radius: calc(26 * var(--f)) 0 0 calc(26 * var(--f)); }
+.duo-right .duo-screen { --ox: 1128.2; --oy: 180; left: 0; right: calc(8.8 * var(--f)); border-radius: 0 calc(26 * var(--f)) calc(26 * var(--f)) 0; }
+.duo-out .duo-screen { --ox: 1050; --oy: 180; inset: calc(5.8 * var(--f)) calc(7.3 * var(--f)); border-radius: calc(24 * var(--f)); }
+.duo-hint { position: absolute; left: calc(1116 * var(--f)); top: calc(36 * var(--f)); display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px 8px 11px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 0.9375rem; font-weight: 600; line-height: 1.2; white-space: nowrap; transform: translateX(-50%); cursor: pointer; transition: opacity 0.25s ease-out; }
+.duo-hint svg { width: 18px; height: 18px; }
+.was-folded .duo-hint, .is-open .duo-hint, .no-js .duo-hint { opacity: 0; pointer-events: none; }
+/* The drawing in the painting's own units, once in every screen it can cross. */
+.tower { position: absolute; left: 0; top: 0; width: calc(210 * var(--f)); height: calc(252 * var(--f)); transform: translate(calc(var(--wx) * var(--f)), calc(var(--wy) * var(--f))); }
+.tower svg { display: block; width: 100%; height: 100%; font-family: var(--font); }
+@media (max-width: 760px) {
+  .family-stage { --f: calc((100vw - 2 * var(--pad)) / 890); --m: var(--f); --d: calc(1.2 * var(--f)); --wx: 880; height: calc(944 * var(--f)); }
+  .duo { left: calc(167 * var(--f)); top: calc(560 * var(--f)); }
+  .duo-left .duo-screen { --ox: 760; }
+  .duo-right .duo-screen { --ox: 983.2; }
+  .duo-hint { left: 50%; top: calc(100% + 16px); }
+}
+
+/* --- Three things to try ----------------------------------------------------------------------
+   Every picture is 1000 --q wide and made of the same devices and paintings.
+   Lime is what you can take hold of. */
+
+.plays { padding-top: var(--gap); }
+.plays-row { display: grid; grid-template-columns: 420fr 380fr 536fr; gap: 40px 20px; margin-top: clamp(28px, 3vw, 44px); }
+.play { container-type: inline-size; min-width: 0; }
+.play-pic { --q: calc(100cqw / 1000); position: relative; height: calc(714 * var(--q)); overflow: hidden; overflow: clip; border-radius: 28px; background: var(--surface); direction: ltr; -webkit-user-select: none; user-select: none; }
+.play h3 { margin-top: 18px; font-size: clamp(1.375rem, 1.1rem + 0.6vw, 1.75rem); letter-spacing: -0.035em; line-height: 1.15; }
+.play p { margin-top: 6px; font-size: 1.125rem; line-height: 1.45; text-wrap: pretty; }
+.play button { padding: 0; border: 0; background: none; color: inherit; cursor: grab; touch-action: none; }
+.is-held button { cursor: grabbing; }
+
+/* A device: its picture, then its render over it. */
+.dv { position: absolute; left: 0; top: 0; display: block; }
+.dv > span { position: absolute; overflow: hidden; overflow: clip; background: #000; }
+.dv-mon { width: calc(784 * var(--s)); height: calc(514.5 * var(--s)); }
+.dv-mon > span { left: 1.02%; top: 1.44%; width: 98.04%; height: 84.2%; }
+.dv-pad { width: calc(462 * var(--s)); height: calc(319.2 * var(--s)); }
+.dv-pad > span { left: 3.53%; top: 5.42%; width: 93.1%; height: 89.6%; }
+/* One painting behind both, --w wide, with its corner at --x, --y. */
+.play-pic .dv img:not(.frame) { position: absolute; left: calc((var(--x) - var(--sx)) * var(--q)); top: calc((var(--y) - var(--sy)) * var(--q)); width: calc(var(--w) * var(--q)); height: calc(var(--w) * 0.563 * var(--q)); max-width: none; }
+.dv-pad::after { content: ""; position: absolute; inset: calc(-7 * var(--q)); border: calc(7 * var(--q)) solid transparent; border-radius: calc(34 * var(--q)); transition: border-color 0.3s ease-out; }
+
+#wire { --x: -40; --y: 26; --w: 1120; }
+#wire .dv-mon { --s: calc(0.7143 * var(--q)); --sx: 45.7; --sy: 95.3; left: calc(40 * var(--q)); top: calc(90 * var(--q)); }
+#wire .dv-pad { --s: calc(0.7143 * var(--q)); --sx: 691; --sy: 121.5; left: calc(628 * var(--q)); top: calc(161 * var(--q)); transform: rotate(-90deg); }
+/* Upright: the iPad lies on its side, and what it shows stands up again. */
+#wire .dv-pad > span > * { transform-origin: 0 0; }
+#wire .dv-pad > span > img { left: 0; top: 0; transform: translateX(calc(307.2 * var(--q))) rotate(90deg) translate(calc((var(--x) - var(--sx)) * var(--q)), calc((var(--y) - var(--sy)) * var(--q))); }
+.play-hint { position: absolute; left: 0; top: 0; padding: 8px 14px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 0.9375rem; font-weight: 600; line-height: 1.2; white-space: nowrap; cursor: pointer; transition: opacity 0.25s ease-out, scale 0.25s ease-out; }
+.play .play-hint { margin: 0; font-size: 0.9375rem; line-height: 1.2; text-wrap: nowrap; }
+#wire .play-hint { left: calc(26 * var(--q)); top: calc(612 * var(--q)); }
+/* The pictures stay left to right; a line of Arabic in one still reads its own way. */
+[dir="rtl"] :is(.play-hint, .pad-hint span, .cam-ask :is(strong, p)) { direction: rtl; }
+[dir="rtl"] .pad-hint span { unicode-bidi: isolate; }
+.was-tried .play-hint, .is-plugged .play-hint, .no-js .play-hint { opacity: 0; scale: 0.9; pointer-events: none; }
+.wire-lines { position: absolute; left: 0; top: 0; width: 100%; height: calc(714 * var(--q)); overflow: visible; }
+.wire-cable { stroke: #d9d9de; stroke-width: 11; stroke-linecap: round; }
+.wire-plug { position: absolute; left: calc(-30 * var(--q)); top: calc(-24 * var(--q)); width: calc(60 * var(--q)); height: calc(112 * var(--q)); transform: translate(calc(793 * var(--q)), calc(462 * var(--q))); transform-origin: 50% calc(24 * var(--q)); border-radius: 12px; }
+.wire-plug::after { content: ""; position: absolute; inset: calc(-34 * var(--q)); }
+.wire-plug svg { display: block; width: 100%; height: 100%; }
+.is-plugged .dv-pad::after { border-color: var(--accent); }
+#wire:not(.is-plugged) .dv-pad::after { border: 0; }
+#wire:not(.is-plugged)::after { content: ""; position: absolute; left: calc(757 * var(--q)); top: calc(462 * var(--q)); width: calc(72 * var(--q)); height: calc(72 * var(--q)); border: calc(6 * var(--q)) dashed rgba(var(--accent-rgb), 0.75); border-radius: 50%; pointer-events: none; animation: port 1.4s ease-in-out infinite alternate; }
+@keyframes port { from { opacity: 0.3; scale: 0.86; } to { opacity: 1; } }
+.wire-state { position: absolute; left: calc(22 * var(--q)); top: calc(66 * var(--q)); display: grid; place-items: center; width: calc(72 * var(--q)); height: calc(72 * var(--q)); border-radius: 50%; background: #0f0f11; color: var(--accent); }
+#wire .dv-pad > span > .wire-state { transform-origin: 50% 50%; transform: rotate(90deg); }
+.wire-state svg { grid-area: 1 / 1; width: 62%; height: 62%; transition: opacity 0.25s ease-out, scale 0.35s var(--ease-out); }
+.is-plugged .is-air, #wire:not(.is-plugged) .is-wire { opacity: 0; scale: 0.5; }
+
+/* Touch: what a finger does on the iPad happens on the PC. */
+#touch { height: calc(560 * var(--q)); }
+#touch .dv-mon { --s: calc(0.72 * var(--q)); left: calc(56 * var(--q)); top: calc(64 * var(--q)); }
+#touch .touch-pad { position: absolute; left: calc(524 * var(--q)); top: calc(214 * var(--q)); width: calc(430 * var(--q)); height: calc(297 * var(--q)); border-radius: calc(27 * var(--q)); }
+#touch .dv-pad { --s: calc(0.9307 * var(--q)); }
+#touch .dv-pad::after { border-color: var(--accent); }
+.tp { position: absolute; left: 0; top: 50%; width: 100%; aspect-ratio: 768.6 / 433; overflow: hidden; overflow: clip; transform: translateY(-50%); }
+.tp-in { position: absolute; inset: 0; transform-origin: 0 0; transform: translate(var(--tx, -22%), var(--ty, -14%)) scale(var(--tz, 1.5)); }
+.play-pic#touch .tp-in img { position: static; display: block; width: 100%; height: 100%; }
+.finger { position: absolute; left: calc(-34 * var(--q)); top: calc(-34 * var(--q)); width: calc(68 * var(--q)); height: calc(68 * var(--q)); border-radius: 50%; background: rgba(255, 255, 255, 0.42); border: calc(4 * var(--q)) solid rgba(255, 255, 255, 0.9); opacity: 0; pointer-events: none; transition: opacity 0.2s ease-out; }
+.finger.on { opacity: 1; }
+#touch .play-hint { left: calc(56 * var(--q)); top: calc(462 * var(--q)); }
+
+/* Private: your picture, and what the same Wi-Fi carries. */
+#private { height: calc(789 * var(--q)); cursor: ew-resize; touch-action: pan-y; }
+#private > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.snow { position: absolute; inset: 0; width: 100%; height: 100%; background: #1a1a1d; image-rendering: pixelated; clip-path: inset(0 0 0 var(--cut)); }
+.cut { position: absolute; left: var(--cut); top: 0; bottom: 0; width: 4px; translate: -50% 0; }
+.cut::before { content: ""; position: absolute; inset: 0; background: var(--accent); }
+.cut svg { position: absolute; left: 50%; top: 50%; width: 52px; max-width: none; height: 52px; padding: 12px; border-radius: 50%; background: var(--accent); color: var(--on-accent); transform: translate(-50%, -50%); }
+.play #private .cut { cursor: ew-resize; touch-action: pan-y; }
+.play #private .see { position: absolute; bottom: 18px; margin: 0; padding: 8px 13px; border-radius: 99px; background: #0f0f11; font-size: 0.9375rem; font-weight: 500; line-height: 1.25; white-space: nowrap; transition: opacity 0.2s; }
+.see-you { left: 18px; }
+.see-them { right: 18px; }
+.play #private.hide-you .see-you, .play #private.hide-them .see-them { opacity: 0; }
+
+@media (max-width: 1100px) and (min-width: 761px) {
+  .plays-row { grid-template-columns: 1fr 1fr; }
+  .play-last { grid-column: 1 / -1; }
+  #private { height: calc(714 * var(--q)); }
+}
+/* Phones: side by side, one swipe apart. */
+@media (max-width: 760px) {
+  .plays-row { grid-template-columns: repeat(3, 84%); gap: 14px; margin-inline: calc(var(--pad) * -1); padding-inline: var(--pad); overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding-inline: var(--pad); scrollbar-width: none; }
+  .plays-row::-webkit-scrollbar { display: none; }
+  .play { scroll-snap-align: start; }
+  .play-pic, #private, #touch { height: calc(1000 * var(--q)); }
+  #touch > :not(.finger) { translate: 0 calc(200 * var(--q)); }
+  #touch .dv-mon { --s: calc(0.9 * var(--q)); left: calc(20 * var(--q)); top: calc(-150 * var(--q)); }
+  #touch .touch-pad { left: calc(480 * var(--q)); top: calc(330 * var(--q)); }
+  #touch .play-hint { left: calc(40 * var(--q)); top: calc(560 * var(--q)); }
+  #wire > * { translate: 0 calc(130 * var(--q)); }
+  #wire .play-hint { left: 50%; top: calc(712 * var(--q)); translate: -50% calc(130 * var(--q)); }
+  #wire:not(.is-plugged)::after { translate: 0 calc(130 * var(--q)); }
+}
+
+/* --- Questions, and the studio ------------------------------------------------------------------ */
+
+.faq-sec { padding-top: var(--gap); }
+.faq-sec .faq { margin-top: clamp(28px, 3.4vw, 48px); }
+.studio { padding-top: var(--gap); }
+.studio-in { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 28px 48px; }
+.studio-in p { margin-top: 18px; font-size: 1.25rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  .home *, .home *::before, .home *::after { animation: none !important; transition-duration: 0.01ms !important; }
+}

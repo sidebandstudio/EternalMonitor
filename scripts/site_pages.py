@@ -311,6 +311,8 @@ def localize_srcset(value, name):
 
 def translate(text, name, lang, strings, names):
     """English page `name` (with its hreflang links) as docs/<lang>/name."""
+    # The questions for search engines are the English ones, and must match the page.
+    text = re.sub(r'  <script type="application/ld\+json" data-english-only>.*?</script>\n', "", text, flags=re.S)
     page = Page(text, name)
     for el in list(page.walk()):
         key = el.attrs.get("data-i18n")

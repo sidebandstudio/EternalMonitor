@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Point docs/latest.json and docs/download.html at a published release.
+"""Point docs/latest.json, docs/download.html and docs/llms.txt at a published release.
 
   latest_json.py publish [--windows VERSION] [--ipad VERSION --build N] [--note TEXT] [--not-recommended]
                          [--rollout-start YYYY-MM-DDTHH:MM:SSZ --rollout-days N]
@@ -325,6 +325,11 @@ def update_page(html, latest, size):
     return html
 
 
+def update_facts(text, latest):
+    """docs/llms.txt, the facts for AI assistants."""
+    return replace_once(text, r"(- Stable version: )\S+( for Windows\.)", latest["windows"]["version"], "llms.txt's Stable version")
+
+
 def build_manifest(args, current, release, download, connect, root):
     latest = json.loads(json.dumps(current))
     size, changes = None, []
@@ -392,7 +397,7 @@ def pull_request_commands(command, changes, latest, skipped_live_check=False, pa
             f"build {latest['ipad']['build']}. Written by scripts/latest_json.py; scripts/check-versions.sh passes.")
     if skipped_live_check:
         body += f" The check against {LIVE} was skipped (--skip-live-check)."
-    return [f"git switch -c {slug}", " ".join(["git add docs/latest.json docs/download.html", *pages]),
+    return [f"git switch -c {slug}", " ".join(["git add docs/latest.json docs/download.html docs/llms.txt", *pages]),
             f"git commit -m {shlex.quote(title)}", f"git push -u origin {slug}",
             f"gh pr create --base main --title {shlex.quote(title)} --body {shlex.quote(body)}"]
 
@@ -431,8 +436,8 @@ def main(argv=None, root=ROOT, release=github_release, download=download_sha256,
     if args.command == "rollback" and args.build is not None:
         parser.error("rollback takes the iPad build from docs/latest.json's history")
 
-    manifest, page = root / "docs/latest.json", root / "docs/download.html"
-    before = {manifest: manifest.read_text(encoding="utf-8"), page: page.read_text(encoding="utf-8")}
+    manifest, page, facts = root / "docs/latest.json", root / "docs/download.html", root / "docs/llms.txt"
+    before = {path: path.read_text(encoding="utf-8") for path in (manifest, page, facts)}
     try:
         current = json.loads(before[manifest])
         if args.skip_live_check:
@@ -442,6 +447,7 @@ def main(argv=None, root=ROOT, release=github_release, download=download_sha256,
             check_live(args, current, live(), root)
         latest, size, changes = build_manifest(args, current, release, download, connect, root)
         html = update_page(before[page], latest, size)
+        llms = update_facts(before[facts], latest)
     except (ManifestError, testflight_review.AscError, OSError, subprocess.CalledProcessError) as error:
         sys.exit(f"latest_json.py: {error}")
     def restore():
@@ -454,6 +460,7 @@ def main(argv=None, root=ROOT, release=github_release, download=download_sha256,
     try:
         manifest.write_text(json.dumps(latest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         page.write_text(html, encoding="utf-8")
+        facts.write_text(llms, encoding="utf-8")
         # The page's language copies offer the same release.
         copies = site_pages.outputs(root / "docs", ["download.html"])
         before.update({path: path.read_text(encoding="utf-8") if path.exists() else None
@@ -475,7 +482,7 @@ def main(argv=None, root=ROOT, release=github_release, download=download_sha256,
         restore()
         sys.exit(f"scripts/check-versions.sh {problem}")
     print(check.stdout, end="")
-    print(f"docs/latest.json, docs/download.html and its language copies now name {' and '.join(changes)}. "
+    print(f"docs/latest.json, docs/download.html, its language copies and docs/llms.txt now name {' and '.join(changes)}. "
           "Open the pull request:\n")
     pages = [path.relative_to(root).as_posix() for path in copies if path != page]
     print("\n".join(pull_request_commands(args.command, changes, latest, args.skip_live_check, pages)))

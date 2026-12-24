@@ -22,7 +22,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 # docs/download.html's language copies, which the tool writes again from it.
 COPIES = [f"docs/{site_pages.folder(lang)}/download.html" for lang in site_pages.site_i18n.LANGS[1:]]
 FILES = ["scripts/check-versions.sh", "scripts/manifest_fields.py", "host/Cargo.toml", "proto/Cargo.toml",
-         "ios/project.yml", "docs/download.html", "docs/latest.json", "docs/script.js", "docs/i18n.js",
+         "ios/project.yml", "docs/download.html", "docs/latest.json", "docs/llms.txt", "docs/script.js", "docs/i18n.js",
          *[f"docs/i18n/{lang}.json" for lang in site_pages.site_i18n.LANGS[1:]], *COPIES]
 # The optional fields the Rust and Swift tests read too.
 EXAMPLE = json.loads((ROOT / "proto/testdata/latest_remote_config.json").read_text())
@@ -122,7 +122,7 @@ class LatestJsonTest(unittest.TestCase):
         return out.getvalue()
 
     def fails(self, *argv, live=None):
-        before = {name: (self.tmp / name).read_text() for name in ("docs/latest.json", "docs/download.html", *COPIES)}
+        before = {name: (self.tmp / name).read_text() for name in ("docs/latest.json", "docs/download.html", "docs/llms.txt", *COPIES)}
         with self.assertRaises(SystemExit) as raised, contextlib.redirect_stdout(io.StringIO()):
             self.run_tool(*argv, live=live)
         for name, text in before.items():
@@ -141,6 +141,7 @@ class LatestJsonTest(unittest.TestCase):
                      "EternalMonitor-Setup.exe · 59.9 MB", "Windows v0.3.2 · iPad v0.3.2, TestFlight build 316",
                      '"softwareVersion": "0.3.2"', '"downloadUrl": "https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.2/'):
             self.assertIn(text, page)
+        self.assertIn("- Stable version: 0.3.2 for Windows.", (self.tmp / "docs/llms.txt").read_text())
         self.assertIn("Published update: Windows 0.3.2, iPad 0.3.2 build 316", out)
         self.assertIn("git switch -c rollback-windows-0.3.2-ipad-0.3.2-build-316", out)
         self.assertIn("gh pr create --base main", out)
@@ -158,14 +159,14 @@ class LatestJsonTest(unittest.TestCase):
                          f">{SHA['0.3.2']}<",
                          "data-ipad-version>v0.3.2, build 316<", "Windows v0.3.2 · iPad v0.3.2, TestFlight build 316"):
                 self.assertIn(text, page, name)
-        self.assertIn("git add docs/latest.json docs/download.html " + " ".join(COPIES) + "\n", out)
+        self.assertIn("git add docs/latest.json docs/download.html docs/llms.txt " + " ".join(COPIES) + "\n", out)
 
     def test_copies_that_cannot_be_written_restore_every_file(self):
         (self.tmp / "docs/i18n/ja.json").unlink()
         self.assertIn("could not write the pages", self.fails("rollback", "--windows", "0.3.2", "--ipad", "0.3.2"))
 
     def test_an_unexpected_failure_while_writing_restores_every_file(self):
-        before = {name: (self.tmp / name).read_text() for name in ("docs/latest.json", "docs/download.html", *COPIES)}
+        before = {name: (self.tmp / name).read_text() for name in ("docs/latest.json", "docs/download.html", "docs/llms.txt", *COPIES)}
         real = latest_json.site_pages.write
 
         def half_then_fail(copies):

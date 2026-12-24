@@ -54,15 +54,16 @@ class RealSiteTest(unittest.TestCase):
             with self.subTest(page=name, lang=lang):
                 links = [node.attrs for node in site_i18n.Tree(text).root.walk() if node.tag == "a"]
                 buttons = {link.get("data-i18n"): link.get("href") for link in links}
-                self.assertEqual(buttons["common.appStore"], store)
                 if name == "index.html":
-                    self.assertEqual(buttons["index.hero.getIpad"], store)
+                    self.assertEqual(buttons["index.hero.stable"], "download.html?channel=stable")
                 else:
+                    self.assertEqual(buttons["common.appStore"], store)
                     primary = next(link for link in links if link.get("id") == "app-store-link")
                     self.assertEqual(primary["href"], store)
-                    self.assertIn("btn-primary", primary["class"].split())
-                    self.assertIn('id="testflight-link"', text.split('<details class="ipad-beta">')[1].split("</details>")[0])
-                    self.assertTrue(buttons["common.joinBeta"].startswith("https://testflight.apple.com/join/"))
+                    self.assertTrue({"btn-primary", "only-stable"} <= set(primary["class"].split()))
+                    beta = next(link for link in links if link.get("id") == "testflight-link")
+                    self.assertIn("only-beta", beta["class"].split())
+                    self.assertTrue(beta["href"].startswith("https://testflight.apple.com/join/"))
 
     def test_the_betas_are_offered_in_every_language(self):
         testflight = "https://testflight.apple.com/join/ppc9QfXc"
@@ -70,9 +71,12 @@ class RealSiteTest(unittest.TestCase):
         for name, lang, text in self.pages():
             with self.subTest(page=name, lang=lang):
                 nodes = list(site_i18n.Tree(text).root.walk())
-                section = next(n for n in nodes if "betas" in n.attrs.get("class", "").split())
-                buttons = [n.attrs["href"] for n in section.walk() if "btn" in n.attrs.get("class", "").split()]
                 home = name == "index.html"
+                # Home has them in one section; the download page has a card for each.
+                sections = [n for n in nodes if ("betas" in n.attrs.get("class", "").split() if home
+                                                 else n.attrs.get("id") in ("mac", "iphone"))]
+                buttons = [n.attrs["href"] for section in sections for n in section.walk()
+                           if n.tag == "a" and "btn" in n.attrs.get("class", "").split()]
                 self.assertEqual(buttons, ["download.html#mac" if home else mac, testflight])
                 if not home:
                     joins = [n.attrs["href"] for n in nodes if "testflight.apple.com/join" in n.attrs.get("href", "")]
@@ -324,12 +328,12 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(site_pages.build(self.docs), [])
 
     def test_a_changed_translation(self):
-        self.edit("i18n/ja.json", '"nav.how": "', '"nav.how": "X')
+        self.edit("i18n/ja.json", '"nav.help": "', '"nav.help": "X')
         self.assertEqual(site_pages.check(self.docs), [
             "docs/ja/index.html is out of date (run python3 scripts/site_pages.py build)",
             "docs/ja/download.html is out of date (run python3 scripts/site_pages.py build)"])
         self.assertEqual(site_pages.build(self.docs), [self.docs / "ja/index.html", self.docs / "ja/download.html"])
-        self.assertIn('data-i18n="nav.how">X', (self.docs / "ja/index.html").read_text())
+        self.assertIn('data-i18n="nav.help">X', (self.docs / "ja/index.html").read_text())
 
     def test_a_changed_english_page(self):
         self.edit("download.html", "<h1 data-i18n=\"download.heading\">", "<h1 class=\"new\" data-i18n=\"download.heading\">")
@@ -375,7 +379,7 @@ class CheckTest(unittest.TestCase):
         from unittest import mock
         with mock.patch.object(site_pages, "DOCS", self.docs), contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(site_pages.main(["site_pages.py", "check"]), 0)
-            self.edit("i18n/fr.json", '"nav.how": "', '"nav.how": "X')
+            self.edit("i18n/fr.json", '"nav.help": "', '"nav.help": "X')
             self.assertEqual(site_pages.main(["site_pages.py", "check"]), 1)
             self.assertEqual(site_pages.main(["site_pages.py", "build"]), 0)
             self.assertEqual(site_pages.main(["site_pages.py", "check"]), 0)

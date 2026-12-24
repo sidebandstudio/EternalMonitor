@@ -3,8 +3,10 @@
 <html lang="hi" class="no-js not-english" data-page-lang="hi">
 <head>
   <meta charset="UTF-8">
-  <script>document.documentElement.className = 'js' + (/[?&]channel=(beta|nightly)(&|$)/.test(location.search) ? ' night-ready channel-beta' : '');</script>
-  <script>if (/Mac/.test(navigator.platform) && navigator.maxTouchPoints <= 1 && sessionStorage.getItem('mac-notice') !== 'off') document.documentElement.classList.add('mac');</script>
+  <script>document.documentElement.className = 'js' + ((/[?&]channel=(beta|nightly)(&|$)/.test(location.search) || /^#(mac|iphone|ipad)$/.test(location.hash)) ? ' night-ready channel-beta' : '');</script>
+  <script>// An iPad or a phone can’t install the Windows app, and Edge asks before it keeps the installer.
+    if (/iPad|iPhone|Android/.test(navigator.userAgent) || /Mac/.test(navigator.platform) && navigator.maxTouchPoints > 1) document.documentElement.classList.add('handheld', /iPhone|Android/.test(navigator.userAgent) ? 'phone' : 'ipad');
+    if (/Edg\//.test(navigator.userAgent)) document.documentElement.classList.add('edge');</script>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <script data-translated>
     /* The language, before anything shows. English needs nothing more; another
@@ -62,8 +64,8 @@
     })();
   </script>
   <script src="/i18n.js" async></script>
-  <title data-i18n="download.title">Windows और iPad के लिए EternalMonitor डाउनलोड करें</title>
-  <meta name="description" content="Windows के लिए EternalMonitor डाउनलोड करें और iPad ऐप App Store से पाएँ। Mac, iPhone और iPhone Duo के लिए बीटा में। मुफ़्त और ओपन सोर्स।" data-i18n-content="download.description">
+  <title data-i18n="download.title">EternalMonitor डाउनलोड करें: Windows, Mac, iPad और iPhone</title>
+  <meta name="description" content="EternalMonitor मुफ़्त डाउनलोड करें। Windows और iPad के लिए स्थिर वर्शन; Windows, Mac, iPad, iPhone और iPhone Duo के लिए 0.4 बीटा। ओपन सोर्स, बिना अकाउंट।" data-i18n-content="download.description">
   <link rel="canonical" href="https://eternalmonitor.dev/hi/download.html">
   <link rel="alternate" hreflang="en" href="https://eternalmonitor.dev/download.html">
   <link rel="alternate" hreflang="es" href="https://eternalmonitor.dev/es/download.html">
@@ -79,16 +81,16 @@
   <link rel="alternate" hreflang="x-default" href="https://eternalmonitor.dev/download.html">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="EternalMonitor">
-  <meta property="og:title" content="Windows और iPad के लिए EternalMonitor डाउनलोड करें" data-i18n-content="download.title">
-  <meta property="og:description" content="Windows के लिए EternalMonitor डाउनलोड करें और iPad ऐप App Store से पाएँ। Mac, iPhone और iPhone Duo के लिए बीटा में। मुफ़्त और ओपन सोर्स।" data-i18n-content="download.description">
+  <meta property="og:title" content="EternalMonitor डाउनलोड करें: Windows, Mac, iPad और iPhone" data-i18n-content="download.title">
+  <meta property="og:description" content="EternalMonitor मुफ़्त डाउनलोड करें। Windows और iPad के लिए स्थिर वर्शन; Windows, Mac, iPad, iPhone और iPhone Duo के लिए 0.4 बीटा। ओपन सोर्स, बिना अकाउंट।" data-i18n-content="download.description">
   <meta property="og:locale" content="hi_IN" data-i18n-content="meta.ogLocale">
   <meta property="og:url" content="https://eternalmonitor.dev/hi/download.html">
   <meta property="og:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Windows और iPad के लिए EternalMonitor डाउनलोड करें" data-i18n-content="download.title">
-  <meta name="twitter:description" content="Windows के लिए EternalMonitor डाउनलोड करें और iPad ऐप App Store से पाएँ। Mac, iPhone और iPhone Duo के लिए बीटा में। मुफ़्त और ओपन सोर्स।" data-i18n-content="download.description">
+  <meta name="twitter:title" content="EternalMonitor डाउनलोड करें: Windows, Mac, iPad और iPhone" data-i18n-content="download.title">
+  <meta name="twitter:description" content="EternalMonitor मुफ़्त डाउनलोड करें। Windows और iPad के लिए स्थिर वर्शन; Windows, Mac, iPad, iPhone और iPhone Duo के लिए 0.4 बीटा। ओपन सोर्स, बिना अकाउंट।" data-i18n-content="download.description">
   <meta name="twitter:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta name="author" content="Sideband Studio">
   <meta name="theme-color" content="#0a0a0b">
@@ -104,7 +106,7 @@
     "@id": "https://eternalmonitor.dev/#app",
     "name": "EternalMonitor",
     "url": "https://eternalmonitor.dev/",
-    "operatingSystem": "Windows 10 (1809 or later), Windows 11, iPadOS 17 or later",
+    "operatingSystem": "Windows 10 version 1809 or later, Windows 11, iPadOS 17 or later. In Beta: macOS 14 or later, iOS 17 or later",
     "applicationCategory": "UtilitiesApplication",
     "offers": {
       "@type": "Offer",
@@ -123,27 +125,21 @@
   }
   </script>
 </head>
-<body>
+<body class="download">
   <a class="skip-link" href="#main" data-i18n="common.skip">सामग्री पर जाएँ</a>
-  <!-- The Beta channel's night sky. Invisible until the page switches to Beta. -->
-  <div class="night-sky" aria-hidden="true">
-    <svg class="stars stars-a" width="2560" height="660" viewBox="0 0 2560 660" fill="#e9ecff"><circle cx="2211" cy="9" r="1.6" opacity="0.65"/><circle cx="70" cy="38" r="0.9" opacity="0.86"/><circle cx="1753" cy="538" r="1.1" opacity="0.29"/><circle cx="520" cy="34" r="1.3" opacity="0.39"/><circle cx="1700" cy="150" r="1.3" opacity="0.79"/><circle cx="657" cy="491" r="1.1" opacity="0.23"/><circle cx="1862" cy="312" r="0.9" opacity="0.41"/><circle cx="2475" cy="552" r="0.9" opacity="0.32"/><circle cx="1485" cy="50" r="0.9" opacity="0.54"/><circle cx="635" cy="489" r="1.1" opacity="0.25"/><circle cx="1015" cy="10" r="0.9" opacity="0.52"/><circle cx="2402" cy="502" r="1.0" opacity="0.35"/><circle cx="2096" cy="535" r="1.3" opacity="0.15"/><circle cx="1343" cy="79" r="0.8" opacity="0.34"/><circle cx="2508" cy="391" r="1.6" opacity="0.32"/><circle cx="220" cy="364" r="0.9" opacity="0.54"/><circle cx="2517" cy="514" r="1.0" opacity="0.27"/><circle cx="455" cy="108" r="0.7" opacity="0.7"/><circle cx="2230" cy="45" r="0.7" opacity="0.48"/><circle cx="253" cy="103" r="1.0" opacity="0.41"/><circle cx="353" cy="77" r="1.0" opacity="0.58"/><circle cx="429" cy="22" r="0.8" opacity="0.84"/><circle cx="1831" cy="23" r="1.0" opacity="0.7"/><circle cx="666" cy="128" r="0.8" opacity="0.7"/><circle cx="1357" cy="6" r="0.7" opacity="0.71"/><circle cx="2371" cy="516" r="0.9" opacity="0.17"/><circle cx="1620" cy="36" r="0.8" opacity="0.52"/><circle cx="968" cy="7" r="1.1" opacity="0.68"/><circle cx="1232" cy="9" r="0.9" opacity="0.44"/><circle cx="363" cy="18" r="0.7" opacity="0.75"/><circle cx="415" cy="346" r="0.7" opacity="0.47"/><circle cx="367" cy="132" r="0.8" opacity="0.46"/><circle cx="92" cy="161" r="1.0" opacity="0.64"/><circle cx="1730" cy="109" r="1.3" opacity="0.64"/><circle cx="1830" cy="31" r="1.1" opacity="0.46"/><circle cx="1659" cy="345" r="1.1" opacity="0.42"/><circle cx="1025" cy="37" r="0.9" opacity="0.61"/><circle cx="1061" cy="5" r="1.3" opacity="0.69"/><circle cx="2016" cy="94" r="1.3" opacity="0.43"/><circle cx="959" cy="42" r="1.0" opacity="0.79"/><circle cx="1633" cy="60" r="0.8" opacity="0.48"/><circle cx="2014" cy="301" r="1.6" opacity="0.6"/><circle cx="1734" cy="114" r="1.6" opacity="0.51"/><circle cx="1635" cy="369" r="0.9" opacity="0.5"/><circle cx="55" cy="44" r="1.6" opacity="0.65"/><circle cx="2351" cy="272" r="0.7" opacity="0.59"/><circle cx="1108" cy="14" r="0.8" opacity="0.76"/><circle cx="472" cy="469" r="1.1" opacity="0.24"/><circle cx="659" cy="31" r="1.1" opacity="0.82"/><circle cx="1172" cy="88" r="0.8" opacity="0.45"/></svg>
-    <svg class="stars stars-b" width="2560" height="660" viewBox="0 0 2560 660" fill="#e9ecff"><circle cx="2162" cy="328" r="0.7" opacity="0.35"/><circle cx="832" cy="622" r="1.0" opacity="0.17"/><circle cx="2265" cy="328" r="0.7" opacity="0.4"/><circle cx="2109" cy="80" r="1.6" opacity="0.82"/><circle cx="271" cy="187" r="0.9" opacity="0.75"/><circle cx="1339" cy="10" r="0.9" opacity="0.9"/><circle cx="390" cy="482" r="0.7" opacity="0.27"/><circle cx="344" cy="58" r="1.1" opacity="0.43"/><circle cx="617" cy="226" r="0.9" opacity="0.67"/><circle cx="2547" cy="604" r="0.9" opacity="0.14"/><circle cx="262" cy="439" r="0.7" opacity="0.2"/><circle cx="2260" cy="61" r="1.1" opacity="0.65"/><circle cx="1615" cy="33" r="1.6" opacity="0.83"/><circle cx="1814" cy="47" r="1.3" opacity="0.58"/><circle cx="2491" cy="581" r="0.7" opacity="0.31"/><circle cx="1872" cy="566" r="1.6" opacity="0.29"/><circle cx="1595" cy="77" r="1.1" opacity="0.77"/><circle cx="102" cy="373" r="0.8" opacity="0.4"/><circle cx="2015" cy="325" r="0.7" opacity="0.58"/><circle cx="570" cy="61" r="1.6" opacity="0.54"/><circle cx="830" cy="524" r="1.0" opacity="0.39"/><circle cx="904" cy="603" r="0.9" opacity="0.21"/><circle cx="327" cy="261" r="1.6" opacity="0.55"/><circle cx="2081" cy="543" r="1.3" opacity="0.33"/><circle cx="1829" cy="264" r="1.3" opacity="0.67"/><circle cx="2418" cy="271" r="1.1" opacity="0.63"/><circle cx="311" cy="125" r="0.8" opacity="0.48"/><circle cx="2268" cy="37" r="0.8" opacity="0.58"/><circle cx="257" cy="343" r="0.9" opacity="0.3"/><circle cx="456" cy="637" r="1.0" opacity="0.14"/><circle cx="1843" cy="362" r="1.0" opacity="0.26"/><circle cx="2168" cy="23" r="0.8" opacity="0.5"/><circle cx="1108" cy="625" r="0.9" opacity="0.11"/><circle cx="2123" cy="143" r="0.8" opacity="0.6"/><circle cx="404" cy="61" r="1.1" opacity="0.56"/><circle cx="1342" cy="76" r="0.8" opacity="0.61"/><circle cx="471" cy="429" r="0.8" opacity="0.37"/><circle cx="82" cy="516" r="1.3" opacity="0.29"/><circle cx="118" cy="455" r="1.0" opacity="0.31"/><circle cx="1850" cy="258" r="0.8" opacity="0.64"/><circle cx="2248" cy="12" r="0.7" opacity="0.91"/><circle cx="1460" cy="83" r="1.1" opacity="0.5"/><circle cx="1834" cy="409" r="1.6" opacity="0.25"/><circle cx="1004" cy="88" r="0.9" opacity="0.56"/><circle cx="565" cy="4" r="1.3" opacity="0.68"/><circle cx="1838" cy="128" r="1.0" opacity="0.75"/><circle cx="1787" cy="25" r="0.9" opacity="0.46"/><circle cx="2475" cy="222" r="0.9" opacity="0.51"/><circle cx="1903" cy="183" r="0.8" opacity="0.55"/><circle cx="408" cy="461" r="0.8" opacity="0.41"/></svg>
-    <svg class="stars stars-c" width="2560" height="660" viewBox="0 0 2560 660" fill="#e9ecff"><circle cx="1057" cy="624" r="0.8" opacity="0.14"/><circle cx="2247" cy="227" r="1.1" opacity="0.37"/><circle cx="195" cy="399" r="1.0" opacity="0.39"/><circle cx="2309" cy="77" r="0.7" opacity="0.55"/><circle cx="1955" cy="23" r="0.9" opacity="0.69"/><circle cx="2114" cy="336" r="0.7" opacity="0.23"/><circle cx="749" cy="489" r="1.3" opacity="0.38"/><circle cx="177" cy="19" r="1.3" opacity="0.52"/><circle cx="2002" cy="597" r="0.9" opacity="0.14"/><circle cx="334" cy="41" r="0.8" opacity="0.38"/><circle cx="1635" cy="320" r="0.8" opacity="0.42"/><circle cx="2447" cy="239" r="1.6" opacity="0.38"/><circle cx="1750" cy="584" r="0.7" opacity="0.18"/><circle cx="1742" cy="279" r="1.6" opacity="0.31"/><circle cx="159" cy="10" r="0.7" opacity="0.82"/><circle cx="129" cy="39" r="0.9" opacity="0.67"/><circle cx="2063" cy="479" r="0.7" opacity="0.43"/><circle cx="2047" cy="358" r="0.7" opacity="0.41"/><circle cx="157" cy="565" r="1.3" opacity="0.15"/><circle cx="2422" cy="276" r="1.6" opacity="0.61"/><circle cx="2531" cy="430" r="0.8" opacity="0.26"/><circle cx="501" cy="442" r="1.0" opacity="0.47"/><circle cx="1372" cy="483" r="0.7" opacity="0.42"/><circle cx="1996" cy="220" r="1.6" opacity="0.41"/><circle cx="464" cy="13" r="0.7" opacity="0.74"/><circle cx="1056" cy="25" r="0.8" opacity="0.6"/><circle cx="102" cy="161" r="0.9" opacity="0.4"/><circle cx="1836" cy="128" r="1.0" opacity="0.59"/><circle cx="660" cy="364" r="1.6" opacity="0.21"/><circle cx="1641" cy="613" r="1.3" opacity="0.16"/><circle cx="429" cy="555" r="1.6" opacity="0.21"/><circle cx="2471" cy="308" r="1.6" opacity="0.33"/><circle cx="450" cy="108" r="1.3" opacity="0.71"/><circle cx="371" cy="86" r="0.7" opacity="0.45"/><circle cx="111" cy="7" r="0.7" opacity="0.48"/><circle cx="1457" cy="525" r="0.7" opacity="0.17"/><circle cx="1660" cy="95" r="1.6" opacity="0.82"/><circle cx="1452" cy="535" r="0.7" opacity="0.28"/><circle cx="1318" cy="22" r="0.8" opacity="0.45"/><circle cx="77" cy="505" r="1.0" opacity="0.35"/><circle cx="189" cy="557" r="1.3" opacity="0.14"/><circle cx="507" cy="165" r="1.0" opacity="0.47"/><circle cx="353" cy="255" r="1.1" opacity="0.51"/><circle cx="1042" cy="8" r="0.9" opacity="0.9"/><circle cx="2018" cy="322" r="1.3" opacity="0.49"/><circle cx="2068" cy="43" r="1.0" opacity="0.42"/><circle cx="1817" cy="46" r="0.9" opacity="0.81"/><circle cx="2074" cy="44" r="0.7" opacity="0.74"/><circle cx="729" cy="72" r="1.0" opacity="0.52"/><circle cx="626" cy="309" r="1.0" opacity="0.23"/></svg>
-    <svg class="moon" viewBox="0 0 120 120"><defs><radialGradient id="moon-halo"><stop offset="0.35" stop-color="#c9d1ff" stop-opacity="0.35"/><stop offset="1" stop-color="#c9d1ff" stop-opacity="0"/></radialGradient></defs><circle cx="60" cy="60" r="60" fill="url(#moon-halo)"/><path d="M66 32a28 28 0 1 0 22 43 22 22 0 1 1-22-43z" fill="#eef1ff"/></svg>
-    <span class="shooting-star"></span>
-  </div>
+  <!-- The Beta's night sky (night.js). Empty until the page switches to Beta. -->
+  <div class="night-sky" aria-hidden="true"></div>
 
   <header class="nav">
     <nav class="container nav-inner" aria-label="मुख्य" data-i18n-aria-label="nav.main">
       <a href="./" class="brand" aria-label="EternalMonitor होम" data-i18n-aria-label="nav.home">
-        <span class="brand-mark"><img src="/assets/icon.png" alt="" width="26" height="26"><img class="brand-night" src="/assets/icon-night.svg" alt="" width="26" height="26"></span>
+        <span class="brand-mark"><img src="/assets/icon.png" alt="" width="28" height="28"><img class="brand-night" src="/assets/icon-night.svg" alt="" width="28" height="28"></span>
         <span>EternalMonitor</span>
       </a>
       <div class="nav-links">
-        <a href="./#how" class="nav-link hide-sm" data-i18n="nav.how">यह कैसे काम करता है</a>
+        <a href="index.html#features" class="nav-link hide-sm" data-i18n="nav.features">फ़ीचर</a>
         <a href="/updates.html" class="nav-link hide-sm" data-i18n="nav.updates">अपडेट</a>
-        <a href="/known-issues.html" class="nav-link hide-sm" data-i18n="nav.knownIssues">ज्ञात समस्याएँ</a>
+        <a href="/known-issues.html" class="nav-link hide-sm" data-i18n="nav.help">सहायता</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor" class="nav-link" target="_blank" rel="noopener" title="GitHub पर स्टार दें" data-i18n-title="nav.star">
           <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
           <span aria-hidden="true">GitHub</span>
@@ -170,7 +166,7 @@
 
   <aside class="mac-notice" aria-label="Mac इस्तेमाल करने वालों के लिए नोट" data-i18n-aria-label="mac.label">
     <div class="container mac-notice-inner">
-      <p data-i18n="mac.line"><strong data-i18n="mac.title">Mac पर हैं?</strong>EternalMonitor का बीटा Apple चिप और macOS 14 या नए वाले Mac पर चलता है। <a href="download.html#mac">Mac के लिए बीटा पाएँ</a>।</p>
+      <p data-i18n="mac.line">Mac इस्तेमाल करते हैं? <a href="download.html#mac">Mac के लिए बीटा पाएँ</a>। इसके लिए Apple चिप और macOS 14 या नया चाहिए।</p>
       <button type="button" class="mac-notice-close" aria-label="बंद करें" data-i18n-aria-label="mac.dismiss">&times;</button>
     </div>
   </aside>
@@ -178,175 +174,216 @@
   <main id="main">
     <section class="page-head">
       <div class="container">
-        <h1 data-i18n="download.heading">डाउनलोड</h1>
-        <p class="lead" data-i18n="download.lead">नीचे दिए गए Windows और iPad वर्शन इंस्टॉल करें। वर्शन नंबर अलग होने पर भी ये साथ काम करते हैं। अटक गए? <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener">सेटअप गाइड</a> में हर कदम है।</p>
+        <h1 data-i18n="download.heading">EternalMonitor डाउनलोड करें</h1>
+        <p class="lead" data-i18n="download.lead">एक ऐप आपके कंप्यूटर पर चाहिए और एक आपके iPad या iPhone पर। हमारी <a href="/ipad-second-monitor-windows.html#setup">सेटअप गाइड</a> में हर कदम दिखाया गया है।</p>
         <div class="channel-row">
-          <nav class="sw channel-switch" aria-label="चैनल" data-i18n-aria-label="download.channel.label">
+          <nav class="sw channel-switch" aria-label="स्थिर या बीटा चुनें" data-i18n-aria-label="download.channel.label">
             <a href="download.html" data-channel="stable" aria-current="page" data-i18n="download.channel.stable">स्थिर</a>
             <a href="download.html?channel=beta" data-channel="beta" data-i18n="download.channel.beta">बीटा</a>
           </nav>
           <div class="beta-hint reveal">
-            <svg class="beta-arrow beta-arrow-wide" viewBox="0 0 124 64" width="149" height="77" aria-hidden="true" focusable="false">
-              <mask id="beta-ink-wide"><path class="beta-ink" d="M118.0 40.0C100.0 56.0 72.0 56.0 66.0 42.0C61.0 30.0 76.0 20.0 82.0 30.0C88.0 42.0 62.0 50.0 44.0 42.0C32.0 36.0 20.0 31.0 7.0 30.0" pathLength="1"/></mask>
-              <path class="beta-line" d="M117.6 39.5L115.1 41.6L112.5 43.4L109.8 45.0L107.0 46.4L104.2 47.5L101.3 48.5L98.5 49.3L95.7 50.0L92.9 50.4L90.1 50.7L87.5 50.9L84.9 50.9L82.4 50.7L80.0 50.3L77.7 49.8L75.6 49.1L73.7 48.3L72.0 47.2L70.4 46.0L69.0 44.7L67.9 43.2L67.0 41.5L66.5 40.1L66.2 38.6L66.1 37.2L66.1 35.9L66.4 34.6L66.7 33.4L67.3 32.2L67.9 31.1L68.7 30.2L69.5 29.3L70.4 28.6L71.4 27.9L72.5 27.4L73.5 27.1L74.6 26.9L75.6 26.9L76.6 27.0L77.6 27.3L78.6 27.8L79.5 28.5L80.3 29.4L81.1 30.5L81.6 31.9L81.8 33.2L81.7 34.5L81.3 35.6L80.6 36.8L79.7 37.9L78.5 38.9L77.1 39.9L75.5 40.8L73.6 41.6L71.6 42.3L69.4 42.9L67.2 43.3L64.7 43.7L62.3 43.9L59.7 44.0L57.1 43.9L54.5 43.6L51.9 43.2L49.4 42.6L46.9 41.9L44.5 40.9L42.9 40.1L41.2 39.3L39.6 38.6L37.9 37.8L36.3 37.0L34.6 36.3L33.0 35.6L31.3 34.9L29.6 34.3L27.9 33.7L26.2 33.1L24.5 32.5L22.8 32.0L21.1 31.5L19.4 31.1L17.7 30.7L15.9 30.3L14.2 30.0L12.4 29.7L10.6 29.4L8.9 29.2L7.1 29.1A0.9 0.9 0 0 1 6.9 30.9L8.7 31.1L10.4 31.3L12.1 31.6L13.8 31.9L15.5 32.2L17.2 32.6L18.9 33.1L20.5 33.6L22.2 34.1L23.9 34.6L25.5 35.2L27.2 35.8L28.8 36.4L30.4 37.1L32.1 37.7L33.7 38.4L35.3 39.1L37.0 39.9L38.6 40.7L40.2 41.4L41.8 42.2L43.5 43.1L46.1 44.1L48.8 45.0L51.5 45.6L54.2 46.1L57.0 46.4L59.7 46.5L62.4 46.4L65.0 46.2L67.6 45.9L70.0 45.4L72.4 44.7L74.6 43.9L76.6 43.0L78.4 42.0L80.1 40.8L81.4 39.5L82.6 38.1L83.4 36.5L83.9 34.9L84.0 33.1L83.7 31.3L82.9 29.5L81.9 28.1L80.8 27.0L79.6 26.1L78.4 25.5L77.1 25.1L75.7 24.9L74.4 25.0L73.0 25.2L71.7 25.6L70.5 26.2L69.3 26.9L68.2 27.8L67.2 28.9L66.3 30.0L65.5 31.3L64.8 32.6L64.3 34.1L64.0 35.6L63.9 37.3L64.0 38.9L64.4 40.7L65.0 42.5L66.0 44.4L67.3 46.2L68.8 47.8L70.6 49.2L72.5 50.5L74.7 51.5L77.0 52.3L79.5 52.9L82.1 53.3L84.8 53.6L87.5 53.6L90.4 53.4L93.3 53.0L96.2 52.4L99.1 51.6L102.1 50.6L104.9 49.4L107.8 47.9L110.5 46.3L113.3 44.5L115.9 42.6L118.4 40.5A0.6 0.6 0 0 1 117.6 39.5Z" mask="url(#beta-ink-wide)"/><path class="beta-head" d="M7.0 30.0Q9.9 34.8 14.6 37.9" pathLength="1"/><path class="beta-head" d="M7.0 30.0Q11.0 26.9 15.9 25.7" pathLength="1"/>
-            </svg>
-            <svg class="beta-arrow beta-arrow-narrow" viewBox="0 0 64 60" width="56" height="52" aria-hidden="true" focusable="false">
-              <mask id="beta-ink-narrow"><path class="beta-ink" d="M58.0 50.0C44.0 56.0 28.0 50.0 28.0 39.0C28.0 29.0 39.0 28.0 38.0 36.0C37.0 44.0 21.0 41.0 19.0 28.0C18.0 20.0 19.0 12.0 20.0 5.0" pathLength="1"/></mask>
-              <path class="beta-line" d="M57.8 49.5L55.9 50.2L54.0 50.7L52.1 51.1L50.2 51.3L48.3 51.4L46.5 51.3L44.7 51.2L43.0 50.9L41.3 50.6L39.7 50.2L38.2 49.7L36.7 49.1L35.4 48.4L34.2 47.7L33.0 46.9L32.0 45.9L31.2 45.0L30.4 43.9L29.9 42.8L29.4 41.6L29.1 40.3L29.0 39.0L29.1 37.8L29.2 36.7L29.5 35.7L29.8 34.8L30.2 34.1L30.7 33.4L31.2 32.9L31.8 32.4L32.4 32.1L33.0 31.8L33.5 31.6L34.1 31.6L34.7 31.6L35.2 31.7L35.6 31.9L36.0 32.2L36.4 32.5L36.7 33.0L36.9 33.5L37.0 34.2L37.1 35.0L37.0 35.9L36.8 36.7L36.5 37.4L36.0 37.9L35.5 38.4L34.8 38.7L34.1 39.0L33.3 39.2L32.3 39.2L31.3 39.2L30.3 39.0L29.2 38.7L28.1 38.3L27.1 37.8L26.0 37.2L25.0 36.4L24.0 35.6L23.1 34.6L22.3 33.5L21.5 32.2L20.9 30.9L20.4 29.4L20.1 27.8L20.0 26.8L19.8 25.7L19.8 24.7L19.7 23.6L19.7 22.5L19.7 21.5L19.7 20.4L19.7 19.3L19.7 18.3L19.7 17.2L19.8 16.2L19.8 15.1L19.9 14.1L20.0 13.1L20.1 12.1L20.2 11.0L20.3 10.0L20.4 9.0L20.5 8.0L20.6 7.1L20.7 6.1L20.9 5.1A0.9 0.9 0 0 1 19.1 4.9L19.0 5.8L18.9 6.8L18.7 7.8L18.6 8.8L18.4 9.8L18.3 10.8L18.2 11.9L18.0 12.9L17.9 13.9L17.8 15.0L17.7 16.1L17.7 17.1L17.6 18.2L17.5 19.3L17.5 20.4L17.5 21.5L17.5 22.6L17.6 23.7L17.6 24.8L17.7 25.9L17.8 27.0L17.9 28.2L18.3 30.0L18.8 31.7L19.5 33.3L20.4 34.7L21.3 36.0L22.4 37.2L23.5 38.2L24.7 39.1L25.9 39.9L27.2 40.5L28.5 41.0L29.8 41.3L31.1 41.5L32.4 41.6L33.6 41.5L34.7 41.2L35.8 40.8L36.8 40.2L37.6 39.4L38.3 38.4L38.8 37.3L39.0 36.1L39.1 35.0L39.0 33.9L38.7 32.9L38.3 32.1L37.8 31.3L37.2 30.7L36.5 30.3L35.7 30.0L34.9 29.8L34.1 29.8L33.2 29.9L32.4 30.1L31.5 30.4L30.7 30.9L30.0 31.5L29.3 32.2L28.7 33.1L28.1 34.0L27.6 35.1L27.3 36.3L27.1 37.6L27.0 39.0L27.1 40.6L27.4 42.2L27.8 43.6L28.5 45.0L29.4 46.3L30.4 47.5L31.5 48.7L32.8 49.7L34.2 50.6L35.7 51.4L37.3 52.0L39.0 52.6L40.8 53.0L42.6 53.3L44.5 53.4L46.5 53.4L48.4 53.2L50.4 52.9L52.4 52.5L54.3 52.0L56.3 51.3L58.2 50.5A0.6 0.6 0 0 1 57.8 49.5Z" mask="url(#beta-ink-narrow)"/><path class="beta-head" d="M20.0 5.0Q16.1 7.4 13.6 11.3" pathLength="1"/><path class="beta-head" d="M20.0 5.0Q22.6 8.2 23.6 12.3" pathLength="1"/>
-            </svg>
-            <p data-i18n="download.channel.hint">समस्या आ रही है? बीटा आज़माएँ। फ़िक्स वहाँ कहीं जल्दी आते हैं।</p>
+            <svg class="beta-arrow beta-arrow-wide" viewBox="0 0 92 48" width="92" height="48" aria-hidden="true" focusable="false"><path pathLength="1" d="M85 14C66 2 32 5 9 29"/><path pathLength="1" d="M13 13.5C11.5 19 10 24.5 8.5 30C14 30 20 30.5 25.5 32"/></svg>
+            <svg class="beta-arrow beta-arrow-narrow" viewBox="0 0 48 48" width="48" height="48" aria-hidden="true" focusable="false"><path pathLength="1" d="M41 41C24 41 14 29 13.5 9"/><path pathLength="1" d="M5 18.5C8 14.5 10.5 11 13.5 7C16.5 10.5 20 14 24 17"/></svg>
+            <p data-i18n="download.channel.hint">कुछ दिक्कत आ रही है? बीटा आज़माएँ। वहाँ सुधार कहीं जल्दी आते हैं।</p>
+            <img class="beta-pen" src="/assets/hardware/pencil.webp" alt="" width="84" height="1473" decoding="async">
           </div>
+          <p class="beta-note" data-i18n="download.beta.note">बीटा में सबसे नए फ़ीचर हैं और हर रात सुधार आते हैं। आप कभी भी स्थिर वर्शन पर लौट सकते हैं।</p>
+          <p class="beta-note beta-why" data-i18n="download.beta.why">Mac और iPhone के लिए आपके दोनों डिवाइस पर बीटा होना चाहिए।</p>
+          <noscript><p class="beta-note"><a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/beta">Get the Beta for Windows</a></p></noscript>
         </div>
       </div>
     </section>
 
-    <section class="container dl-grid reveal" aria-label="डाउनलोड" data-i18n-aria-label="download.label">
-      <article class="card dl-card" id="windows">
-        <div class="card-head">
-          <span class="platform" aria-hidden="true"><img src="/assets/platform-windows.webp" srcset="/assets/platform-windows@2x.webp 2x" alt="" width="56" height="56"></span>
-          <h2>Windows</h2>
-          <span class="badge badge-accent" id="release-version" data-win-version>v0.3.9</span>
-        </div>
-        <ul class="specs" aria-label="Requirements">
-          <li data-i18n="common.req.windows">Windows 10 (1809 या नया) या 11, 64-बिट</li>
-          <li data-i18n="common.req.secondScreen">दूसरी स्क्रीन Windows 11 के लिए बनी है और Windows 10 वाले कुछ PC पर ही काम करती है</li>
-          <li data-i18n="common.req.gpu">NVIDIA, AMD या Intel ग्राफ़िक्स</li>
-          <li data-i18n="download.usb">USB के लिए: Apple का मुफ़्त <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a> ऐप, स्ट्रीम करते समय खुला रखें (Windows 10 22H2 या 11)</li>
-        </ul>
-        <p class="channel-note win10-note" data-i18n="download.win10.note">क्या आप Windows 10 इस्तेमाल कर रहे हैं? स्क्रीन मिरर करने की सुविधा पूरी तरह काम करती है। दूसरी स्क्रीन Windows 11 के लिए बने डिस्प्ले ड्राइवर का इस्तेमाल करती है। इसलिए Windows 10 वाले कुछ PC पर ही यह काम करती है, और उन पर भी हर बार नहीं। आप फिर भी इसे आज़मा सकते हैं। अगर दूसरी स्क्रीन शुरू नहीं हो पाती, तो EternalMonitor अपने आप आपकी स्क्रीन मिरर कर देता है। अगर आपके PC पर दूसरी स्क्रीन काम नहीं करती, तो हमें <a href="mailto:hello@sideband.studio">ईमेल</a> भेजें या <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a> पर लिखें। हम आपकी जितनी मदद कर सकेंगे, करेंगे।</p>
-        <div class="dl-actions">
-          <a href="https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.9/EternalMonitor-Setup.exe" id="download-btn" class="btn btn-primary btn-block btn-lg" data-i18n="common.downloadWindows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M3.5 16.5h13"/></svg>Windows के लिए डाउनलोड करें</a>
-          <p class="dl-meta"><span id="release-meta">EternalMonitor-Setup.exe · 60.9 MB</span> · <a id="release-notes-link" href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/v0.3.9" target="_blank" rel="noopener" data-i18n="download.releaseNotes">रिलीज़ नोट्स</a> · <a href="/known-issues.html" data-i18n="nav.knownIssues">ज्ञात समस्याएँ</a></p>
-        </div>
-        <div class="term">
-          <p class="term-what" data-i18n="download.term.stable">या इसे PowerShell में पेस्ट करें। यह इंस्टॉलर डाउनलोड करता है और SHA-256 मिलान होने पर ही उसे शुरू करता है।</p>
-          <p class="term-cmd"><code><span class="term-ps" aria-hidden="true">PS&gt; </span><span id="install-cmd">irm https://eternalmonitor.dev/<wbr>install.ps1 | iex</span></code></p>
-          <button type="button" class="term-copy" data-copy="install-cmd" data-i18n="common.copy">कॉपी करें</button>
-        </div>
-        <div class="sha">
-          <div class="sha-label"><span>SHA-256</span><button type="button" class="btn btn-secondary btn-sm" data-copy="sha256-value" data-i18n="common.copy">कॉपी करें</button></div>
-          <code id="sha256-value">a756440fb78ca632bd40188f94ea30f348e15620b4150f0e3363b8a82fcb2d3e</code>
-        </div>
-        <div class="notice" style="margin-top:18px">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5 18 16.5H2z"/><path d="M10 8v3.5"/><circle cx="10" cy="14" r=".6" fill="currentColor"/></svg>
-          <span data-i18n="download.signed">इस पर <strong>Ali Younes</strong> के हस्ताक्षर हैं, जो Sideband Studio के डेवलपर हैं। <strong>Windows ने आपके PC को सुरक्षित किया</strong> कुछ समय तक फिर भी दिख सकता है: <strong>अधिक जानकारी</strong> क्लिक करें, फिर <strong>फिर भी चलाएँ</strong>। ऊपर दिए SHA-256 से आप फ़ाइल जाँच सकते हैं।</span>
-        </div>
-      </article>
-
-      <article class="card dl-card" id="windows-beta">
-        <div class="card-head">
-          <span class="platform" aria-hidden="true"><img src="/assets/platform-windows-night.webp" srcset="/assets/platform-windows-night@2x.webp 2x" alt="" width="56" height="56"></span>
-          <h2>Windows <span class="visually-hidden" data-i18n="download.beta.badge">बीटा</span></h2>
-          <span class="badge badge-accent" aria-hidden="true" data-i18n="download.beta.badge">बीटा</span>
-        </div>
-        <p class="channel-note" data-i18n="download.beta.note">बीटा: नए फ़िक्स, हर रात बना बिल्ड। टेस्टिंग के लिए; आप कभी भी स्थिर वर्शन पर लौट सकते हैं।</p>
-        <ul class="specs" aria-label="Requirements">
-          <li data-i18n="common.req.windows">Windows 10 (1809 या नया) या 11, 64-बिट</li>
-          <li data-i18n="common.req.secondScreen">दूसरी स्क्रीन Windows 11 के लिए बनी है और Windows 10 वाले कुछ PC पर ही काम करती है</li>
-          <li data-i18n="common.req.gpu">NVIDIA, AMD या Intel ग्राफ़िक्स</li>
-          <li data-i18n="download.beta.usb">USB के लिए: डेटा ले जाने वाली केबल। बीटा को इसके लिए Apple का कोई ऐप नहीं चाहिए। पहली बार PC को इंटरनेट चाहिए।</li>
-        </ul>
-        <p class="channel-note win10-note" data-i18n="download.win10.note">क्या आप Windows 10 इस्तेमाल कर रहे हैं? स्क्रीन मिरर करने की सुविधा पूरी तरह काम करती है। दूसरी स्क्रीन Windows 11 के लिए बने डिस्प्ले ड्राइवर का इस्तेमाल करती है। इसलिए Windows 10 वाले कुछ PC पर ही यह काम करती है, और उन पर भी हर बार नहीं। आप फिर भी इसे आज़मा सकते हैं। अगर दूसरी स्क्रीन शुरू नहीं हो पाती, तो EternalMonitor अपने आप आपकी स्क्रीन मिरर कर देता है। अगर आपके PC पर दूसरी स्क्रीन काम नहीं करती, तो हमें <a href="mailto:hello@sideband.studio">ईमेल</a> भेजें या <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a> पर लिखें। हम आपकी जितनी मदद कर सकेंगे, करेंगे।</p>
-        <div class="dl-actions">
-          <a href="https://github.com/sidebandstudio/EternalMonitor/releases/download/beta/EternalMonitor-Setup-beta.exe" id="beta-download-btn" class="btn btn-primary btn-block btn-lg" data-i18n="download.beta.download"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M3.5 16.5h13"/></svg>Windows के लिए बीटा डाउनलोड करें</a>
-          <a href="https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.9/EternalMonitor-Setup.exe" id="beta-stable-btn" class="btn btn-primary btn-block btn-lg" data-i18n="download.beta.stable" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M3.5 16.5h13"/></svg>Windows के लिए स्थिर वर्शन डाउनलोड करें</a>
-          <p class="dl-meta" id="beta-files"><span id="beta-meta">EternalMonitor-Setup-beta.exe</span> · <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/beta" target="_blank" rel="noopener" data-i18n="download.releaseNotes">रिलीज़ नोट्स</a> · <a href="/known-issues.html" data-i18n="nav.knownIssues">ज्ञात समस्याएँ</a></p>
-          <p class="dl-meta" id="beta-build">A new build comes out each night with the fixes that landed that day.</p>
-        </div>
-        <ol class="install-steps" id="beta-steps" aria-label="बीटा कैसे इंस्टॉल करें" data-i18n-aria-label="download.beta.stepsLabel">
-          <li data-i18n="download.beta.step1">फ़ाइल खोलें। जब Windows अनुमति माँगे, तो <strong>हाँ</strong> क्लिक करें।</li>
-          <li data-i18n="download.beta.step2"><strong>इंस्टॉल करें</strong> क्लिक करें, या EternalMonitor पहले से है तो <strong>अपडेट करें</strong>। अगर Windows डिवाइस सॉफ़्टवेयर के बारे में पूछे, तो वहाँ भी <strong>इंस्टॉल करें</strong> क्लिक करें: इससे दूसरी स्क्रीन जुड़ती है।</li>
-          <li data-i18n="download.beta.step3">EternalMonitor अपने-आप खुलता है और दिखाता है कि iPad या iPhone कैसे जोड़ें।</li>
-        </ol>
-        <div class="term" id="beta-term">
-          <p class="term-what" data-i18n="download.term.beta">या इसे PowerShell में पेस्ट करें। यह नया बीटा डाउनलोड करता है और SHA-256 मिलान होने पर ही उसे शुरू करता है।</p>
-          <p class="term-cmd"><code><span class="term-ps" aria-hidden="true">PS&gt; </span><span id="beta-install-cmd">irm https://eternalmonitor.dev/<wbr>install-beta.ps1 | iex</span></code></p>
-          <button type="button" class="term-copy" data-copy="beta-install-cmd" data-i18n="common.copy">कॉपी करें</button>
-        </div>
-        <div class="sha" id="beta-sha" hidden>
-          <div class="sha-label"><span>SHA-256</span><button type="button" class="btn btn-secondary btn-sm" data-copy="beta-sha256-value" data-i18n="common.copy">कॉपी करें</button></div>
-          <code id="beta-sha256-value"></code>
-        </div>
-        <ol class="install-steps" id="beta-back" aria-label="स्थिर वर्शन पर लौटना" data-i18n-aria-label="download.beta.backLabel">
-          <li data-i18n="download.beta.back1">लौटने के लिए ऊपर <strong>स्थिर</strong> चुनें और उसका इंस्टॉलर इस वर्शन पर चलाएँ। फिर अपने iPad या iPhone पर <strong>इस PC को भूल जाएँ</strong> चुनें और दोबारा पेयर करें।</li>
-          <li data-i18n="download.beta.back2">बीटा पर भी अगला स्थिर वर्शन आने पर ऐप उसे ऑफ़र करता है।</li>
-        </ol>
-        <div class="notice" style="margin-top:18px">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5 18 16.5H2z"/><path d="M10 8v3.5"/><circle cx="10" cy="14" r=".6" fill="currentColor"/></svg>
-          <span data-i18n="download.beta.smartscreen">अगर <strong>Windows ने आपके PC को सुरक्षित किया</strong> दिखे, तो <strong>अधिक जानकारी</strong> क्लिक करें, फिर <strong>फिर भी चलाएँ</strong>।</span>
-        </div>
-      </article>
-
-      <article class="card dl-card" id="ipad">
-        <div class="card-head">
-          <span class="platform" aria-hidden="true"><img src="/assets/platform-ipad.webp" srcset="/assets/platform-ipad@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-ipad-night.webp" srcset="/assets/platform-ipad-night@2x.webp 2x" alt="" width="56" height="56"></span>
-          <h2>iPad</h2>
-          <span class="badge badge-accent">App Store</span>
-        </div>
-        <ul class="specs" aria-label="Requirements">
-          <li data-i18n="download.ipad.req">iPadOS 17 या नए वाला iPad</li>
-          <li data-i18n="download.ipad.pc">आपके Windows पीसी पर EternalMonitor</li>
-        </ul>
-        <div class="dl-actions">
-          <a href="https://apps.apple.com/app/id6774838098" id="app-store-link" class="btn btn-primary btn-block btn-lg" data-i18n="common.appStore">App Store से डाउनलोड करें</a>
-          <p class="dl-meta" data-i18n="download.ipad.step3">EternalMonitor खोलें। आपका PC दिखे तो उस पर टैप करें, उसका QR कोड स्कैन करें, या केबल लगाएँ।</p>
-        </div>
-        <details class="ipad-beta">
-          <summary data-i18n="download.ipad.badge">TestFlight बीटा</summary>
-          <ol class="install-steps" aria-label="iPad पर इंस्टॉल कैसे करें" data-i18n-aria-label="download.ipad.stepsLabel">
-            <li data-i18n="download.ipad.step1">अपने iPad पर App Store से <strong>TestFlight</strong> इंस्टॉल करें।</li>
-            <li data-i18n="download.ipad.step2">iPad पर इनवाइट लिंक खोलें, फिर <strong>स्वीकार करें</strong> और <strong>इंस्टॉल करें</strong> पर टैप करें।</li>
-          </ol>
-          <a href="https://testflight.apple.com/join/ppc9QfXc" id="testflight-link" class="btn btn-secondary btn-block" target="_blank" rel="noopener" data-i18n="common.joinBeta">TestFlight बीटा से जुड़ें</a>
-          <p class="dl-meta" data-i18n="download.ipad.build">मौजूदा TestFlight बिल्ड: <span data-ipad-version>v0.4.0, build 1476</span>। सबके लिए खुला।</p>
-        </details>
-      </article>
-    </section>
-    <section class="container betas reveal" aria-labelledby="betas-title">
-      <h2 id="betas-title" data-i18n="beta.title">अब बीटा में: Mac, iPhone और iPhone Duo</h2>
-      <div class="dl-grid">
-        <article class="card dl-card" id="mac">
-          <div class="card-head">
-            <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-mac-night.webp" srcset="/assets/platform-mac-night@2x.webp 2x" alt="" width="56" height="56"></span>
-            <h3>Mac</h3>
-            <span class="badge badge-accent" data-i18n="download.beta.badge">बीटा</span>
+    <section class="container reveal" aria-label="डाउनलोड" data-i18n-aria-label="download.label">
+      <div class="dl-pick" id="pick" data-pc="windows" data-screen="ipad">
+        <div class="dl-half dl-pc">
+          <fieldset class="dl-names">
+            <legend data-i18n="index.get.computer">आपका कंप्यूटर</legend>
+            <div><label><input type="radio" name="pc" value="windows" checked><span>Windows</span></label><label><input type="radio" name="pc" value="mac"><span>Mac <small class="only-stable" data-i18n="download.beta.badge">बीटा</small></span></label></div>
+          </fieldset>
+          <div class="dl-art" aria-hidden="true"><span class="gd gd-pc"><span class="gd-screen"><img class="gd-world" src="/assets/world/bay.webp" srcset="/assets/world/bay.webp 1600w, /assets/world/bay@2x.webp 3200w" sizes="(max-width: 760px) 200vw, 1380px" width="3200" height="1801" alt="" loading="lazy" decoding="async"></span><img class="frame" src="/assets/hardware/monitor.webp" alt="" width="1431" height="939" loading="lazy" decoding="async"></span><span class="gd gd-mac"><span class="gd-screen"><img class="gd-world" src="/assets/world/town.webp" srcset="/assets/world/town.webp 1200w, /assets/world/town@2x.webp 2400w" sizes="(max-width: 760px) 200vw, 1380px" width="2400" height="1351" alt="" loading="lazy" decoding="async"></span><img class="frame" src="/assets/hardware/mac.webp" alt="" width="1511" height="891" loading="lazy" decoding="async"></span></div>
+          <div class="dl-opt for-windows only-stable" id="windows">
+          <p class="on-pc" data-i18n="download.onPc">यह ऐप डाउनलोड करने के लिए अपने Windows PC पर <strong>eternalmonitor.dev</strong> खोलें।</p>
+          <button type="button" class="btn btn-secondary btn-block btn-lg share" data-share data-i18n="download.share" hidden>डाउनलोड लिंक शेयर करें</button>
+          <a href="https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.9/EternalMonitor-Setup.exe" id="download-btn" class="btn btn-primary btn-lg" data-i18n="common.downloadWindows"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M3.5 16.5h13"/></svg>Windows के लिए डाउनलोड करें</a>
+          <p class="dl-for"><span data-i18n="download.for.windows">Windows 10 या 11</span> · <span id="release-version" data-win-version>v0.3.9</span></p>
           </div>
-          <p data-i18n="beta.mac.text">अपने iPad या iPhone को Mac की दूसरी स्क्रीन की तरह इस्तेमाल करें, Wi-Fi पर या केबल से।</p>
-          <ul class="specs" aria-label="Requirements">
-            <li data-i18n="beta.mac.req">Apple चिप (M1 या नई) और macOS 14 या नए वाला Mac</li>
-            <li data-i18n="beta.mac.device">आपके iPad, iPhone या iPhone Duo पर <a href="https://testflight.apple.com/join/ppc9QfXc" target="_blank" rel="noopener">TestFlight बीटा</a></li>
-          </ul>
-          <div class="dl-actions">
-            <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/mac-beta" class="btn btn-secondary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="beta.mac.get">Mac के लिए बीटा पाएँ</a>
-            <ol class="install-steps" aria-label="Mac पर इंस्टॉल कैसे करें" data-i18n-aria-label="beta.mac.stepsLabel">
-              <li data-i18n="beta.mac.step1">फ़ाइल खोलें और EternalMonitor को <strong>ऐप्लिकेशन</strong> में खींचें।</li>
+          <div class="dl-opt for-windows only-beta" id="windows-beta">
+          <p class="on-pc" data-i18n="download.onPc">यह ऐप डाउनलोड करने के लिए अपने Windows PC पर <strong>eternalmonitor.dev</strong> खोलें।</p>
+          <button type="button" class="btn btn-secondary btn-block btn-lg share" data-share data-i18n="download.share" hidden>डाउनलोड लिंक शेयर करें</button>
+          <a href="https://github.com/sidebandstudio/EternalMonitor/releases/download/beta/EternalMonitor-Setup-beta.exe" id="beta-download-btn" class="btn btn-primary btn-lg" data-i18n="index.get.windows">Windows के लिए बीटा पाएँ</a>
+          <a href="https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.9/EternalMonitor-Setup.exe" id="beta-stable-btn" class="btn btn-primary btn-lg" data-i18n="download.beta.stable" hidden><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M3.5 16.5h13"/></svg>Windows के लिए स्थिर वर्शन डाउनलोड करें</a>
+          <p class="dl-for"><span data-i18n="download.for.windows">Windows 10 या 11</span></p>
+          </div>
+          <div class="dl-opt for-mac" id="mac">
+          <p class="on-pc" data-i18n="download.onMac">यह ऐप डाउनलोड करने के लिए अपने Mac पर <strong>eternalmonitor.dev</strong> खोलें।</p>
+          <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/mac-beta" class="btn btn-primary btn-lg" target="_blank" rel="noopener" data-i18n="beta.mac.get">Mac के लिए बीटा पाएँ</a>
+          <p class="dl-for"><span data-i18n="download.for.mac">M1 या नई चिप, macOS 14 या नया</span></p>
+          </div>
+        </div>
+        <div class="dl-half dl-screen">
+          <fieldset class="dl-names">
+            <legend data-i18n="index.get.screen">आपकी स्क्रीन</legend>
+            <div><label><input type="radio" name="screen" value="ipad" checked><span>iPad</span></label><label><input type="radio" name="screen" value="iphone"><span>iPhone <small class="only-stable" data-i18n="download.beta.badge">बीटा</small></span></label></div>
+          </fieldset>
+          <div class="dl-art" aria-hidden="true"><span class="gd gd-pad"><span class="gd-screen"><img class="gd-world" src="/assets/world/bay.webp" srcset="/assets/world/bay.webp 1600w, /assets/world/bay@2x.webp 3200w" sizes="(max-width: 760px) 200vw, 1380px" width="3200" height="1801" alt="" loading="lazy" decoding="async"></span><img class="frame" src="/assets/hardware/ipad.webp" alt="" width="1417" height="979" loading="lazy" decoding="async"><span class="dl-qr only-stable"><svg viewBox="0 0 29 29" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M0 0h7v1h-7zM8 0h4v1h-4zM13 0h1v1h-1zM16 0h1v1h-1zM18 0h1v1h-1zM20 0h1v1h-1zM22 0h7v1h-7zM0 1h1v1h-1zM6 1h1v1h-1zM8 1h1v1h-1zM12 1h3v1h-3zM17 1h1v1h-1zM19 1h1v1h-1zM22 1h1v1h-1zM28 1h1v1h-1zM0 2h1v1h-1zM2 2h3v1h-3zM6 2h1v1h-1zM8 2h1v1h-1zM13 2h1v1h-1zM15 2h2v1h-2zM19 2h2v1h-2zM22 2h1v1h-1zM24 2h3v1h-3zM28 2h1v1h-1zM0 3h1v1h-1zM2 3h3v1h-3zM6 3h1v1h-1zM11 3h5v1h-5zM17 3h1v1h-1zM19 3h2v1h-2zM22 3h1v1h-1zM24 3h3v1h-3zM28 3h1v1h-1zM0 4h1v1h-1zM2 4h3v1h-3zM6 4h1v1h-1zM8 4h4v1h-4zM13 4h1v1h-1zM17 4h3v1h-3zM22 4h1v1h-1zM24 4h3v1h-3zM28 4h1v1h-1zM0 5h1v1h-1zM6 5h1v1h-1zM9 5h2v1h-2zM17 5h2v1h-2zM20 5h1v1h-1zM22 5h1v1h-1zM28 5h1v1h-1zM0 6h7v1h-7zM8 6h1v1h-1zM10 6h1v1h-1zM12 6h1v1h-1zM14 6h1v1h-1zM16 6h1v1h-1zM18 6h1v1h-1zM20 6h1v1h-1zM22 6h7v1h-7zM9 7h2v1h-2zM12 7h2v1h-2zM15 7h1v1h-1zM0 8h1v1h-1zM3 8h10v1h-10zM15 8h1v1h-1zM17 8h1v1h-1zM21 8h1v1h-1zM24 8h1v1h-1zM26 8h3v1h-3zM0 9h2v1h-2zM3 9h1v1h-1zM5 9h1v1h-1zM7 9h2v1h-2zM10 9h4v1h-4zM15 9h2v1h-2zM19 9h1v1h-1zM24 9h1v1h-1zM26 9h2v1h-2zM1 10h1v1h-1zM4 10h1v1h-1zM6 10h2v1h-2zM14 10h2v1h-2zM17 10h2v1h-2zM22 10h1v1h-1zM26 10h1v1h-1zM1 11h1v1h-1zM5 11h1v1h-1zM7 11h3v1h-3zM16 11h4v1h-4zM23 11h3v1h-3zM28 11h1v1h-1zM0 12h1v1h-1zM2 12h2v1h-2zM6 12h5v1h-5zM13 12h2v1h-2zM19 12h2v1h-2zM22 12h1v1h-1zM28 12h1v1h-1zM0 13h3v1h-3zM4 13h2v1h-2zM7 13h3v1h-3zM11 13h5v1h-5zM22 13h7v1h-7zM1 14h3v1h-3zM5 14h3v1h-3zM9 14h2v1h-2zM13 14h1v1h-1zM15 14h2v1h-2zM18 14h2v1h-2zM21 14h2v1h-2zM24 14h1v1h-1zM26 14h1v1h-1zM28 14h1v1h-1zM3 15h2v1h-2zM11 15h1v1h-1zM14 15h1v1h-1zM18 15h2v1h-2zM21 15h2v1h-2zM24 15h1v1h-1zM26 15h1v1h-1zM28 15h1v1h-1zM0 16h3v1h-3zM6 16h2v1h-2zM10 16h2v1h-2zM14 16h3v1h-3zM18 16h3v1h-3zM25 16h1v1h-1zM0 17h3v1h-3zM5 17h1v1h-1zM7 17h1v1h-1zM9 17h2v1h-2zM12 17h2v1h-2zM15 17h2v1h-2zM18 17h2v1h-2zM21 17h1v1h-1zM24 17h1v1h-1zM26 17h2v1h-2zM0 18h2v1h-2zM4 18h6v1h-6zM11 18h1v1h-1zM15 18h1v1h-1zM19 18h1v1h-1zM21 18h5v1h-5zM28 18h1v1h-1zM0 19h3v1h-3zM7 19h1v1h-1zM9 19h3v1h-3zM14 19h3v1h-3zM19 19h1v1h-1zM24 19h3v1h-3zM0 20h2v1h-2zM3 20h2v1h-2zM6 20h1v1h-1zM11 20h1v1h-1zM13 20h3v1h-3zM17 20h1v1h-1zM19 20h9v1h-9zM8 21h1v1h-1zM10 21h2v1h-2zM14 21h5v1h-5zM20 21h1v1h-1zM24 21h2v1h-2zM0 22h7v1h-7zM8 22h1v1h-1zM11 22h2v1h-2zM14 22h7v1h-7zM22 22h1v1h-1zM24 22h2v1h-2zM0 23h1v1h-1zM6 23h1v1h-1zM8 23h3v1h-3zM14 23h2v1h-2zM17 23h1v1h-1zM19 23h2v1h-2zM24 23h1v1h-1zM27 23h1v1h-1zM0 24h1v1h-1zM2 24h3v1h-3zM6 24h1v1h-1zM8 24h1v1h-1zM10 24h2v1h-2zM13 24h3v1h-3zM19 24h7v1h-7zM28 24h1v1h-1zM0 25h1v1h-1zM2 25h3v1h-3zM6 25h1v1h-1zM8 25h1v1h-1zM10 25h2v1h-2zM13 25h1v1h-1zM15 25h1v1h-1zM18 25h4v1h-4zM23 25h1v1h-1zM28 25h1v1h-1zM0 26h1v1h-1zM2 26h3v1h-3zM6 26h1v1h-1zM11 26h1v1h-1zM13 26h1v1h-1zM15 26h2v1h-2zM20 26h1v1h-1zM23 26h2v1h-2zM26 26h3v1h-3zM0 27h1v1h-1zM6 27h1v1h-1zM9 27h7v1h-7zM18 27h1v1h-1zM22 27h5v1h-5zM28 27h1v1h-1zM0 28h7v1h-7zM8 28h1v1h-1zM10 28h2v1h-2zM14 28h3v1h-3zM18 28h4v1h-4zM23 28h2v1h-2z"/></svg></span><span class="dl-qr only-beta"><svg viewBox="0 0 29 29" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M0 0h7v1h-7zM8 0h1v1h-1zM10 0h1v1h-1zM12 0h1v1h-1zM16 0h5v1h-5zM22 0h7v1h-7zM0 1h1v1h-1zM6 1h1v1h-1zM9 1h6v1h-6zM17 1h2v1h-2zM20 1h1v1h-1zM22 1h1v1h-1zM28 1h1v1h-1zM0 2h1v1h-1zM2 2h3v1h-3zM6 2h1v1h-1zM8 2h3v1h-3zM13 2h2v1h-2zM16 2h1v1h-1zM19 2h1v1h-1zM22 2h1v1h-1zM24 2h3v1h-3zM28 2h1v1h-1zM0 3h1v1h-1zM2 3h3v1h-3zM6 3h1v1h-1zM8 3h3v1h-3zM12 3h2v1h-2zM15 3h3v1h-3zM20 3h1v1h-1zM22 3h1v1h-1zM24 3h3v1h-3zM28 3h1v1h-1zM0 4h1v1h-1zM2 4h3v1h-3zM6 4h1v1h-1zM8 4h1v1h-1zM11 4h3v1h-3zM15 4h3v1h-3zM19 4h1v1h-1zM22 4h1v1h-1zM24 4h3v1h-3zM28 4h1v1h-1zM0 5h1v1h-1zM6 5h1v1h-1zM10 5h2v1h-2zM13 5h1v1h-1zM16 5h1v1h-1zM18 5h2v1h-2zM22 5h1v1h-1zM28 5h1v1h-1zM0 6h7v1h-7zM8 6h1v1h-1zM10 6h1v1h-1zM12 6h1v1h-1zM14 6h1v1h-1zM16 6h1v1h-1zM18 6h1v1h-1zM20 6h1v1h-1zM22 6h7v1h-7zM10 7h1v1h-1zM12 7h1v1h-1zM17 7h2v1h-2zM20 7h1v1h-1zM0 8h4v1h-4zM6 8h1v1h-1zM8 8h1v1h-1zM10 8h5v1h-5zM17 8h1v1h-1zM19 8h3v1h-3zM24 8h3v1h-3zM28 8h1v1h-1zM3 9h1v1h-1zM7 9h2v1h-2zM10 9h1v1h-1zM12 9h1v1h-1zM14 9h1v1h-1zM16 9h9v1h-9zM28 9h1v1h-1zM0 10h2v1h-2zM4 10h1v1h-1zM6 10h1v1h-1zM9 10h4v1h-4zM14 10h1v1h-1zM16 10h1v1h-1zM18 10h1v1h-1zM21 10h1v1h-1zM23 10h1v1h-1zM26 10h2v1h-2zM0 11h4v1h-4zM5 11h1v1h-1zM9 11h2v1h-2zM13 11h3v1h-3zM19 11h1v1h-1zM23 11h1v1h-1zM28 11h1v1h-1zM0 12h1v1h-1zM3 12h2v1h-2zM6 12h1v1h-1zM9 12h2v1h-2zM12 12h3v1h-3zM17 12h1v1h-1zM23 12h1v1h-1zM25 12h2v1h-2zM0 13h3v1h-3zM7 13h2v1h-2zM11 13h2v1h-2zM14 13h2v1h-2zM17 13h1v1h-1zM19 13h1v1h-1zM22 13h1v1h-1zM26 13h3v1h-3zM0 14h1v1h-1zM6 14h2v1h-2zM9 14h3v1h-3zM14 14h1v1h-1zM16 14h2v1h-2zM19 14h1v1h-1zM21 14h1v1h-1zM23 14h2v1h-2zM26 14h3v1h-3zM0 15h2v1h-2zM3 15h1v1h-1zM5 15h1v1h-1zM7 15h3v1h-3zM11 15h1v1h-1zM16 15h1v1h-1zM19 15h3v1h-3zM24 15h1v1h-1zM27 15h1v1h-1zM0 16h2v1h-2zM6 16h5v1h-5zM12 16h1v1h-1zM15 16h1v1h-1zM18 16h4v1h-4zM24 16h2v1h-2zM27 16h1v1h-1zM1 17h2v1h-2zM4 17h1v1h-1zM9 17h1v1h-1zM14 17h2v1h-2zM17 17h1v1h-1zM23 17h1v1h-1zM25 17h3v1h-3zM0 18h1v1h-1zM4 18h3v1h-3zM9 18h2v1h-2zM15 18h3v1h-3zM21 18h4v1h-4zM26 18h1v1h-1zM2 19h3v1h-3zM8 19h2v1h-2zM11 19h1v1h-1zM14 19h1v1h-1zM17 19h2v1h-2zM21 19h1v1h-1zM26 19h1v1h-1zM1 20h3v1h-3zM5 20h2v1h-2zM9 20h1v1h-1zM14 20h13v1h-13zM8 21h3v1h-3zM16 21h5v1h-5zM24 21h5v1h-5zM0 22h7v1h-7zM9 22h2v1h-2zM13 22h2v1h-2zM16 22h5v1h-5zM22 22h1v1h-1zM24 22h2v1h-2zM27 22h1v1h-1zM0 23h1v1h-1zM6 23h1v1h-1zM11 23h5v1h-5zM18 23h1v1h-1zM20 23h1v1h-1zM24 23h2v1h-2zM0 24h1v1h-1zM2 24h3v1h-3zM6 24h1v1h-1zM11 24h1v1h-1zM17 24h2v1h-2zM20 24h5v1h-5zM26 24h3v1h-3zM0 25h1v1h-1zM2 25h3v1h-3zM6 25h1v1h-1zM8 25h1v1h-1zM11 25h1v1h-1zM13 25h4v1h-4zM20 25h2v1h-2zM23 25h3v1h-3zM28 25h1v1h-1zM0 26h1v1h-1zM2 26h3v1h-3zM6 26h1v1h-1zM8 26h1v1h-1zM10 26h1v1h-1zM12 26h1v1h-1zM14 26h1v1h-1zM16 26h5v1h-5zM23 26h1v1h-1zM26 26h1v1h-1zM28 26h1v1h-1zM0 27h1v1h-1zM6 27h1v1h-1zM8 27h1v1h-1zM12 27h2v1h-2zM20 27h1v1h-1zM24 27h2v1h-2zM27 27h1v1h-1zM0 28h7v1h-7zM8 28h2v1h-2zM11 28h1v1h-1zM15 28h1v1h-1zM18 28h5v1h-5zM25 28h1v1h-1zM27 28h1v1h-1z"/></svg></span></span><span class="gd gd-phone"><span class="gd-screen"><img class="gd-world" src="/assets/world/bay.webp" srcset="/assets/world/bay.webp 1600w, /assets/world/bay@2x.webp 3200w" sizes="(max-width: 760px) 200vw, 1380px" width="3200" height="1801" alt="" loading="lazy" decoding="async"></span><img class="frame" src="/assets/hardware/iphone.webp" alt="" width="436" height="911" loading="lazy" decoding="async"><span class="dl-qr"><svg viewBox="0 0 29 29" fill="currentColor" shape-rendering="crispEdges" aria-hidden="true"><path d="M0 0h7v1h-7zM8 0h1v1h-1zM10 0h1v1h-1zM12 0h1v1h-1zM16 0h5v1h-5zM22 0h7v1h-7zM0 1h1v1h-1zM6 1h1v1h-1zM9 1h6v1h-6zM17 1h2v1h-2zM20 1h1v1h-1zM22 1h1v1h-1zM28 1h1v1h-1zM0 2h1v1h-1zM2 2h3v1h-3zM6 2h1v1h-1zM8 2h3v1h-3zM13 2h2v1h-2zM16 2h1v1h-1zM19 2h1v1h-1zM22 2h1v1h-1zM24 2h3v1h-3zM28 2h1v1h-1zM0 3h1v1h-1zM2 3h3v1h-3zM6 3h1v1h-1zM8 3h3v1h-3zM12 3h2v1h-2zM15 3h3v1h-3zM20 3h1v1h-1zM22 3h1v1h-1zM24 3h3v1h-3zM28 3h1v1h-1zM0 4h1v1h-1zM2 4h3v1h-3zM6 4h1v1h-1zM8 4h1v1h-1zM11 4h3v1h-3zM15 4h3v1h-3zM19 4h1v1h-1zM22 4h1v1h-1zM24 4h3v1h-3zM28 4h1v1h-1zM0 5h1v1h-1zM6 5h1v1h-1zM10 5h2v1h-2zM13 5h1v1h-1zM16 5h1v1h-1zM18 5h2v1h-2zM22 5h1v1h-1zM28 5h1v1h-1zM0 6h7v1h-7zM8 6h1v1h-1zM10 6h1v1h-1zM12 6h1v1h-1zM14 6h1v1h-1zM16 6h1v1h-1zM18 6h1v1h-1zM20 6h1v1h-1zM22 6h7v1h-7zM10 7h1v1h-1zM12 7h1v1h-1zM17 7h2v1h-2zM20 7h1v1h-1zM0 8h4v1h-4zM6 8h1v1h-1zM8 8h1v1h-1zM10 8h5v1h-5zM17 8h1v1h-1zM19 8h3v1h-3zM24 8h3v1h-3zM28 8h1v1h-1zM3 9h1v1h-1zM7 9h2v1h-2zM10 9h1v1h-1zM12 9h1v1h-1zM14 9h1v1h-1zM16 9h9v1h-9zM28 9h1v1h-1zM0 10h2v1h-2zM4 10h1v1h-1zM6 10h1v1h-1zM9 10h4v1h-4zM14 10h1v1h-1zM16 10h1v1h-1zM18 10h1v1h-1zM21 10h1v1h-1zM23 10h1v1h-1zM26 10h2v1h-2zM0 11h4v1h-4zM5 11h1v1h-1zM9 11h2v1h-2zM13 11h3v1h-3zM19 11h1v1h-1zM23 11h1v1h-1zM28 11h1v1h-1zM0 12h1v1h-1zM3 12h2v1h-2zM6 12h1v1h-1zM9 12h2v1h-2zM12 12h3v1h-3zM17 12h1v1h-1zM23 12h1v1h-1zM25 12h2v1h-2zM0 13h3v1h-3zM7 13h2v1h-2zM11 13h2v1h-2zM14 13h2v1h-2zM17 13h1v1h-1zM19 13h1v1h-1zM22 13h1v1h-1zM26 13h3v1h-3zM0 14h1v1h-1zM6 14h2v1h-2zM9 14h3v1h-3zM14 14h1v1h-1zM16 14h2v1h-2zM19 14h1v1h-1zM21 14h1v1h-1zM23 14h2v1h-2zM26 14h3v1h-3zM0 15h2v1h-2zM3 15h1v1h-1zM5 15h1v1h-1zM7 15h3v1h-3zM11 15h1v1h-1zM16 15h1v1h-1zM19 15h3v1h-3zM24 15h1v1h-1zM27 15h1v1h-1zM0 16h2v1h-2zM6 16h5v1h-5zM12 16h1v1h-1zM15 16h1v1h-1zM18 16h4v1h-4zM24 16h2v1h-2zM27 16h1v1h-1zM1 17h2v1h-2zM4 17h1v1h-1zM9 17h1v1h-1zM14 17h2v1h-2zM17 17h1v1h-1zM23 17h1v1h-1zM25 17h3v1h-3zM0 18h1v1h-1zM4 18h3v1h-3zM9 18h2v1h-2zM15 18h3v1h-3zM21 18h4v1h-4zM26 18h1v1h-1zM2 19h3v1h-3zM8 19h2v1h-2zM11 19h1v1h-1zM14 19h1v1h-1zM17 19h2v1h-2zM21 19h1v1h-1zM26 19h1v1h-1zM1 20h3v1h-3zM5 20h2v1h-2zM9 20h1v1h-1zM14 20h13v1h-13zM8 21h3v1h-3zM16 21h5v1h-5zM24 21h5v1h-5zM0 22h7v1h-7zM9 22h2v1h-2zM13 22h2v1h-2zM16 22h5v1h-5zM22 22h1v1h-1zM24 22h2v1h-2zM27 22h1v1h-1zM0 23h1v1h-1zM6 23h1v1h-1zM11 23h5v1h-5zM18 23h1v1h-1zM20 23h1v1h-1zM24 23h2v1h-2zM0 24h1v1h-1zM2 24h3v1h-3zM6 24h1v1h-1zM11 24h1v1h-1zM17 24h2v1h-2zM20 24h5v1h-5zM26 24h3v1h-3zM0 25h1v1h-1zM2 25h3v1h-3zM6 25h1v1h-1zM8 25h1v1h-1zM11 25h1v1h-1zM13 25h4v1h-4zM20 25h2v1h-2zM23 25h3v1h-3zM28 25h1v1h-1zM0 26h1v1h-1zM2 26h3v1h-3zM6 26h1v1h-1zM8 26h1v1h-1zM10 26h1v1h-1zM12 26h1v1h-1zM14 26h1v1h-1zM16 26h5v1h-5zM23 26h1v1h-1zM26 26h1v1h-1zM28 26h1v1h-1zM0 27h1v1h-1zM6 27h1v1h-1zM8 27h1v1h-1zM12 27h2v1h-2zM20 27h1v1h-1zM24 27h2v1h-2zM27 27h1v1h-1zM0 28h7v1h-7zM8 28h2v1h-2zM11 28h1v1h-1zM15 28h1v1h-1zM18 28h5v1h-5zM25 28h1v1h-1zM27 28h1v1h-1z"/></svg></span></span></div>
+          <div class="dl-opt for-ipad" id="ipad">
+          <a href="https://apps.apple.com/app/id6774838098" id="app-store-link" class="btn btn-primary btn-lg only-stable" data-i18n="common.appStore">App Store से डाउनलोड करें</a>
+          <a href="https://testflight.apple.com/join/ppc9QfXc" id="testflight-link" class="btn btn-primary btn-lg only-beta" target="_blank" rel="noopener" data-i18n="index.get.ipad">iPad के लिए बीटा पाएँ</a>
+          <p class="dl-for"><span data-i18n="download.for.ipad">iPadOS 17 या नया</span><span class="dl-scan" data-i18n="download.scan.ipad">या अपने iPad से कोड स्कैन करें।</span></p>
+          </div>
+          <div class="dl-opt for-iphone" id="iphone">
+          <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-primary btn-lg" target="_blank" rel="noopener" data-i18n="beta.phone.get">iPhone के लिए बीटा पाएँ</a>
+          <p class="dl-for"><span data-i18n="download.for.phone">iOS 17 या नया, iPhone Duo पर भी</span><span class="dl-scan" data-i18n="download.scan.phone">या अपने iPhone से कोड स्कैन करें।</span></p>
+          </div>
+        </div>
+        <details class="dl-how">
+          <summary data-i18n="download.how">इंस्टॉल कैसे करें</summary>
+          <div class="dl-how-in">
+            <div class="dl-does for-windows only-stable">
+        <!-- What Windows shows next, with where to click. -->
+        <div class="ask">
+          <p data-i18n="download.signed">इंस्टॉलर पर <strong>Ali Younes</strong> के डिजिटल हस्ताक्षर हैं, जो Sideband Studio चलाते हैं। फिर भी कुछ समय तक Windows चेतावनी दिखा सकता है। अगर दिखाए, तो ऐसे क्लिक करें:</p>
+          <ol class="ask-pics" data-ui>
+            <li class="ask-edge"><span class="visually-hidden" data-i18n="download.ask.keep">Microsoft Edge में “रखें” चुनें।</span><div class="ask-pic edge-pic" aria-hidden="true" lang="en" dir="ltr"><div class="edge-row"><i></i><span>EternalMonitor-Setup.exe isn’t commonly downloaded</span><b>···</b></div><div class="edge-menu"><span>Delete</span><span class="hit">Keep<svg class="ring" viewBox="0 0 120 50" preserveAspectRatio="none" fill="none" aria-hidden="true"><path pathLength="1" d="M70 4C38 0 6 8 4 25s28 23 60 21 54-10 52-25S84 3 48 7"/></svg></span></div></div></li>
+            <li><span class="visually-hidden" data-i18n="download.ask.info">“Windows ने आपके PC को सुरक्षित किया” में “अधिक जानकारी” क्लिक करें।</span><div class="ask-pic smart" aria-hidden="true" lang="en" dir="ltr"><strong>Windows protected your PC</strong><p>Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</p><u class="hit">More info<svg class="ring" viewBox="0 0 120 50" preserveAspectRatio="none" fill="none" aria-hidden="true"><path pathLength="1" d="M70 4C38 0 6 8 4 25s28 23 60 21 54-10 52-25S84 3 48 7"/></svg></u><div><span>Don’t run</span></div></div></li>
+            <li><span class="visually-hidden" data-i18n="download.ask.run">“फिर भी चलाएँ” क्लिक करें।</span><div class="ask-pic smart" aria-hidden="true" lang="en" dir="ltr"><strong>Windows protected your PC</strong><p>App: EternalMonitor-Setup.exe<br>Publisher: Ali Younes</p><div><span class="hit">Run anyway<svg class="ring" viewBox="0 0 120 50" preserveAspectRatio="none" fill="none" aria-hidden="true"><path pathLength="1" d="M70 4C38 0 6 8 4 25s28 23 60 21 54-10 52-25S84 3 48 7"/></svg></span><span>Don’t run</span></div></div></li>
+          </ol>
+        </div>
+        <ul class="specs" aria-label="Requirements">
+          <li data-i18n="common.req.windows">Windows 11, या Windows 10 वर्शन 1809 या नया (64-बिट)</li>
+          <li data-i18n="common.req.secondScreen">दूसरी स्क्रीन Windows 11 पर और Windows 10 वाले कुछ PC पर चलती है।</li>
+          <li data-i18n="common.req.gpu">NVIDIA, AMD या Intel ग्राफ़िक्स</li>
+          <li data-i18n="download.usb">केबल इस्तेमाल कर रहे हैं? PC पर <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a> खुला रखें। इसके लिए Windows 11 या Windows 10 वर्शन 22H2 चाहिए।</li>
+        </ul>
+        <div class="folds">
+          <details class="fold">
+            <summary data-i18n="download.more">इंस्टॉल करने के और तरीके</summary>
+            <div class="fold-in">
+              <div class="term">
+                <p class="term-what" data-i18n="download.term.stable">इंस्टॉलर डाउनलोड करने के लिए इसे PowerShell में पेस्ट करें। यह तभी चलता है जब SHA-256 मेल खाए।</p>
+                <p class="term-cmd"><code><span class="term-ps" aria-hidden="true">PS&gt; </span><span id="install-cmd">irm https://eternalmonitor.dev/<wbr>install.ps1 | iex</span></code></p>
+                <button type="button" class="term-copy" data-copy="install-cmd" data-i18n="common.copy">कॉपी करें</button>
+              </div>
+              <div class="sha">
+                <div class="sha-label"><span>SHA-256</span><button type="button" class="btn btn-secondary btn-sm" data-copy="sha256-value" data-i18n="common.copy">कॉपी करें</button></div>
+                <p class="term-what" data-i18n="download.sha">डाउनलोड की गई फ़ाइल जाँचने के लिए उसका SHA-256 इससे मिलाएँ।</p>
+                <code id="sha256-value">a756440fb78ca632bd40188f94ea30f348e15620b4150f0e3363b8a82fcb2d3e</code>
+              </div>
+            </div>
+          </details>
+          <details class="fold">
+            <summary data-i18n="download.win10.title">Windows 10 पर</summary>
+            <div class="fold-in">
+              <p class="channel-note win10-note" data-i18n="download.win10.note">Windows 10 पर शुरुआत मिरर से होती है, यानी दोनों स्क्रीन पर एक ही चीज़ दिखती है। कनेक्ट होने के बाद “दूसरी स्क्रीन” आज़माएँ। अगर वह न चले, तो मिरर वापस आ जाता है। मदद के लिए हमें <a href="mailto:hello@sideband.studio">ईमेल</a> करें या <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a> पर लिखें।</p>
+            </div>
+          </details>
+        </div>
+        <p class="dl-meta"><span id="release-meta">EternalMonitor-Setup.exe · 60.9 MB</span> · <a id="release-notes-link" href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/v0.3.9" target="_blank" rel="noopener" data-i18n="download.releaseNotes">नया क्या है</a> · <a href="/known-issues.html" data-i18n="nav.help">सहायता</a></p>
+            </div>
+            <div class="dl-does for-windows only-beta">
+        <ol class="card-steps" id="beta-steps" aria-label="बीटा कैसे इंस्टॉल करें" data-i18n-aria-label="download.beta.stepsLabel">
+          <li data-i18n="download.beta.step1">फ़ाइल खोलें। जब Windows पूछे, तो <strong>हाँ</strong> क्लिक करें।</li>
+          <li data-i18n="download.beta.step2"><strong>इंस्टॉल करें</strong> क्लिक करें, या EternalMonitor पहले से है तो <strong>अपडेट करें</strong>। अगर Windows डिवाइस सॉफ़्टवेयर के बारे में पूछे, तो फिर से <strong>इंस्टॉल करें</strong> क्लिक करें। इसी से दूसरी स्क्रीन जुड़ती है।</li>
+          <li data-i18n="download.beta.step3">EternalMonitor अपने-आप खुलता है और दिखाता है कि कनेक्ट कैसे करें।</li>
+        </ol>
+        <div class="ask">
+          <p data-i18n="download.beta.warn">अगर Windows चेतावनी दिखाए, तो ऐसे क्लिक करें:</p>
+          <ol class="ask-pics" data-ui>
+            <li class="ask-edge"><span class="visually-hidden" data-i18n="download.ask.keep">Microsoft Edge में “रखें” चुनें।</span><div class="ask-pic edge-pic" aria-hidden="true" lang="en" dir="ltr"><div class="edge-row"><i></i><span>EternalMonitor-Setup.exe isn’t commonly downloaded</span><b>···</b></div><div class="edge-menu"><span>Delete</span><span class="hit">Keep<svg class="ring" viewBox="0 0 120 50" preserveAspectRatio="none" fill="none" aria-hidden="true"><path pathLength="1" d="M70 4C38 0 6 8 4 25s28 23 60 21 54-10 52-25S84 3 48 7"/></svg></span></div></div></li>
+            <li><span class="visually-hidden" data-i18n="download.ask.info">“Windows ने आपके PC को सुरक्षित किया” में “अधिक जानकारी” क्लिक करें।</span><div class="ask-pic smart" aria-hidden="true" lang="en" dir="ltr"><strong>Windows protected your PC</strong><p>Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</p><u class="hit">More info<svg class="ring" viewBox="0 0 120 50" preserveAspectRatio="none" fill="none" aria-hidden="true"><path pathLength="1" d="M70 4C38 0 6 8 4 25s28 23 60 21 54-10 52-25S84 3 48 7"/></svg></u><div><span>Don’t run</span></div></div></li>
+            <li><span class="visually-hidden" data-i18n="download.ask.run">“फिर भी चलाएँ” क्लिक करें।</span><div class="ask-pic smart" aria-hidden="true" lang="en" dir="ltr"><strong>Windows protected your PC</strong><p>App: EternalMonitor-Setup.exe<br>Publisher: Ali Younes</p><div><span class="hit">Run anyway<svg class="ring" viewBox="0 0 120 50" preserveAspectRatio="none" fill="none" aria-hidden="true"><path pathLength="1" d="M70 4C38 0 6 8 4 25s28 23 60 21 54-10 52-25S84 3 48 7"/></svg></span><span>Don’t run</span></div></div></li>
+          </ol>
+        </div>
+        <ul class="specs" aria-label="Requirements">
+          <li data-i18n="common.req.windows">Windows 11, या Windows 10 वर्शन 1809 या नया (64-बिट)</li>
+          <li data-i18n="common.req.secondScreen">दूसरी स्क्रीन Windows 11 पर और Windows 10 वाले कुछ PC पर चलती है।</li>
+          <li data-i18n="common.req.gpu">NVIDIA, AMD या Intel ग्राफ़िक्स</li>
+          <li data-i18n="download.beta.usb">केबल इस्तेमाल कर रहे हैं? Apple का कोई ऐप नहीं चाहिए। बस पहली बार PC पर इंटरनेट होना चाहिए।</li>
+        </ul>
+        <div class="folds">
+          <details class="fold">
+            <summary data-i18n="download.more">इंस्टॉल करने के और तरीके</summary>
+            <div class="fold-in">
+              <div class="term" id="beta-term">
+                <p class="term-what" data-i18n="download.term.beta">सबसे नया बीटा डाउनलोड करने के लिए इसे PowerShell में पेस्ट करें। यह तभी चलता है जब SHA-256 मेल खाए।</p>
+                <p class="term-cmd"><code><span class="term-ps" aria-hidden="true">PS&gt; </span><span id="beta-install-cmd">irm https://eternalmonitor.dev/<wbr>install-beta.ps1 | iex</span></code></p>
+                <button type="button" class="term-copy" data-copy="beta-install-cmd" data-i18n="common.copy">कॉपी करें</button>
+              </div>
+              <div class="sha" id="beta-sha" hidden>
+                <div class="sha-label"><span>SHA-256</span><button type="button" class="btn btn-secondary btn-sm" data-copy="beta-sha256-value" data-i18n="common.copy">कॉपी करें</button></div>
+                <p class="term-what" data-i18n="download.sha">डाउनलोड की गई फ़ाइल जाँचने के लिए उसका SHA-256 इससे मिलाएँ।</p>
+                <code id="beta-sha256-value"></code>
+              </div>
+            </div>
+          </details>
+          <details class="fold">
+            <summary data-i18n="download.win10.title">Windows 10 पर</summary>
+            <div class="fold-in">
+              <p class="channel-note win10-note" data-i18n="download.win10.note">Windows 10 पर शुरुआत मिरर से होती है, यानी दोनों स्क्रीन पर एक ही चीज़ दिखती है। कनेक्ट होने के बाद “दूसरी स्क्रीन” आज़माएँ। अगर वह न चले, तो मिरर वापस आ जाता है। मदद के लिए हमें <a href="mailto:hello@sideband.studio">ईमेल</a> करें या <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a> पर लिखें।</p>
+            </div>
+          </details>
+          <details class="fold" id="beta-back">
+            <summary data-i18n="download.beta.backLabel">स्थिर वर्शन पर लौटना</summary>
+            <div class="fold-in">
+              <p class="channel-note" data-i18n="download.beta.back1">लौटने के लिए <strong>स्थिर</strong> चुनें और उसका इंस्टॉलर चलाएँ। फिर अपने iPad या iPhone पर <strong>इस PC को भूल जाएँ</strong> पर टैप करें और दोबारा कनेक्ट करें।</p>
+              <p class="channel-note" data-i18n="download.beta.back2">अगला स्थिर वर्शन आने पर आपको बीटा में भी अपडेट की सूचना मिलेगी।</p>
+            </div>
+          </details>
+        </div>
+        <p class="dl-meta" id="beta-files"><span id="beta-meta">EternalMonitor-Setup-beta.exe</span> · <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/beta" target="_blank" rel="noopener" data-i18n="download.releaseNotes">नया क्या है</a> · <a href="/known-issues.html" data-i18n="nav.help">सहायता</a></p>
+          <p class="dl-meta" id="beta-build">Each night’s update includes that day’s fixes.</p>
+            </div>
+            <div class="dl-does for-mac">
+        <ol class="card-steps" aria-label="Mac पर इंस्टॉल कैसे करें" data-i18n-aria-label="beta.mac.stepsLabel">
+              <li data-i18n="beta.mac.step1"><strong>.dmg</strong> फ़ाइल डाउनलोड करके खोलें और EternalMonitor को <strong>ऐप्लिकेशन</strong> में खींचें।</li>
               <li data-i18n="beta.mac.step2">उसे वहाँ से खोलें और उसकी विंडो में दिखाए गए चरणों का पालन करें।</li>
             </ol>
-            <p class="dl-meta" data-i18n="beta.mac.update">Mac ऐप अभी सिर्फ़ बीटा में है और अपने-आप अपडेट नहीं होता। नए वर्शन उसी पेज पर आते हैं।</p>
+        <ul class="specs" aria-label="Requirements">
+              <li data-i18n="beta.mac.req">Apple चिप (M1 या नई) और macOS 14 या नए वाला Mac</li>
+              <li data-i18n="beta.mac.device">आपके iPad, iPhone या iPhone Duo पर बीटा</li>
+            </ul>
+        <p class="dl-meta" data-i18n="beta.mac.update">Mac ऐप अभी अपने-आप अपडेट नहीं होता। नए वर्शन उसी पेज पर आते हैं।</p>
+            </div>
+            <div class="dl-does for-ipad">
+        <ol class="card-steps only-stable">
+          <li data-i18n="download.ipad.s1">अपने PC और iPad पर EternalMonitor इंस्टॉल करके खोलें।</li>
+          <li data-i18n="download.ipad.s2">PC पर <strong>QR कोड</strong> क्लिक करें।</li>
+          <li data-i18n="download.ipad.s3">iPad पर <strong>QR कोड स्कैन करें</strong> पर टैप करें और कैमरा कोड के सामने रखें।</li>
+        </ol>
+        <p class="card-or only-stable" data-i18n="download.ipad.or">आप उसी Wi‑Fi पर अपना PC चुनकर उस पर दिख रहा कोड भी डाल सकते हैं, या USB केबल से कनेक्ट कर सकते हैं।</p>
+        <ol class="card-steps only-beta" aria-label="iPad पर इंस्टॉल कैसे करें" data-i18n-aria-label="download.ipad.stepsLabel">
+              <li data-i18n="download.ipad.step1">अपने iPad पर App Store से <strong>TestFlight</strong> इंस्टॉल करें। यह बीटा ऐप के लिए Apple का ऐप है।</li>
+              <li data-i18n="download.ipad.step2">iPad पर ऊपर दिए बटन पर टैप करें, फिर <strong>स्वीकार करें</strong> और <strong>इंस्टॉल करें</strong> पर।</li>
+              <li data-i18n="index.get.step2">अपने iPad या iPhone पर <strong>मेरा कंप्यूटर खोजें</strong> पर टैप करें।</li>
+              <li data-i18n="index.get.step3">अपने कंप्यूटर के नाम पर टैप करें, या उस पर दिख रहा कोड स्कैन करें।</li>
+            </ol>
+        <ul class="specs" aria-label="Requirements">
+          <li data-i18n="download.ipad.req">iPadOS 17 या नया (2018 और उसके बाद के सभी iPad, और 2017 के iPad Pro)</li>
+        </ul>
+        <p class="dl-meta only-beta" data-i18n="download.ipad.build">मौजूदा TestFlight वर्शन: <span data-ipad-version>v0.4.0, build 1476</span>। कोई भी जुड़ सकता है।</p>
+            </div>
+            <div class="dl-does for-iphone">
+        <ol class="card-steps" aria-label="iPhone पर इंस्टॉल कैसे करें" data-i18n-aria-label="beta.phone.stepsLabel">
+              <li data-i18n="beta.phone.step1">अपने iPhone पर App Store से <strong>TestFlight</strong> इंस्टॉल करें।</li>
+              <li data-i18n="beta.phone.step2">iPhone पर ऊपर दिए बटन पर टैप करें, फिर <strong>स्वीकार करें</strong> और <strong>इंस्टॉल करें</strong> पर।</li>
+              <li data-i18n="index.get.step2">अपने iPad या iPhone पर <strong>मेरा कंप्यूटर खोजें</strong> पर टैप करें।</li>
+              <li data-i18n="index.get.step3">अपने कंप्यूटर के नाम पर टैप करें, या उस पर दिख रहा कोड स्कैन करें।</li>
+            </ol>
+        <ul class="specs" aria-label="Requirements">
+              <li data-i18n="beta.phone.req">iOS 17 या नए वाला iPhone या iPhone Duo</li>
+              <li data-i18n="beta.phone.computer">आपके Windows PC या Mac पर EternalMonitor का बीटा</li>
+            </ul>
+            </div>
           </div>
-        </article>
-        <article class="card dl-card" id="iphone">
-          <div class="card-head">
-            <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-iphone-duo-night.webp" srcset="/assets/platform-iphone-duo-night@2x.webp 2x" alt="" width="56" height="56"></span>
-            <h3 data-i18n="beta.phone.title">iPhone और iPhone Duo</h3>
-            <span class="badge badge-accent" data-i18n="download.beta.badge">बीटा</span>
-          </div>
-          <p data-i18n="beta.phone.text">आपका फ़ोन भी दूसरी स्क्रीन है। Duo को मोड़ने और खोलने पर तस्वीर उसके हिसाब से बदलती है।</p>
-          <ul class="specs" aria-label="Requirements">
-            <li data-i18n="beta.phone.req">iOS 17 या नए वाला iPhone या iPhone Duo</li>
-            <li data-i18n="beta.phone.computer">आपके Windows PC या Mac पर EternalMonitor का बीटा</li>
-          </ul>
-          <div class="dl-actions">
-            <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-secondary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="common.joinBeta">TestFlight बीटा से जुड़ें</a>
-            <p class="dl-meta" data-i18n="beta.phone.link">iPad, iPhone और iPhone Duo के लिए एक ही लिंक और एक ही ऐप।</p>
-          </div>
-        </article>
+        </details>
       </div>
-      <p class="caption" data-i18n="beta.limits">यह बीटा है, इसलिए गड़बड़ी हो सकती है। दोनों तरफ़ सबसे नया बीटा हो, तो तस्वीर, आवाज़ और जो आप टाइप करते हैं, वह एन्क्रिप्टेड रहता है। एक तरफ़ पुराना वर्शन हो, तो नहीं, इसलिए भरोसेमंद नेटवर्क इस्तेमाल करें। उँगलियों से टचस्क्रीन की तरह चलाना सिर्फ़ Windows PC के साथ काम करता है।</p>
     </section>
-    <p class="container caption dl-all" data-i18n="download.allBuilds">स्थिर और बीटा, हर बिल्ड <a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">GitHub रिलीज़ पेज</a> पर है।</p>
-    <div class="container dl-star">
-      <p data-i18n="download.star.text">EternalMonitor मुफ़्त है। GitHub पर एक स्टार दूसरों को इसे खोजने में मदद करता है।</p>
+    <div class="container dl-under">
+      <div>
+        <p data-i18n="beta.limits">बीटा नया है, इसलिए कभी-कभी गड़बड़ी हो सकती है। दोनों डिवाइस पर सबसे नया बीटा हो, तो सब कुछ एन्क्रिप्टेड रहता है। पुराने वर्शन के साथ भरोसेमंद Wi‑Fi ही इस्तेमाल करें।</p>
+        <p class="dl-all" data-i18n="download.allBuilds">स्थिर और बीटा के सभी वर्शन <a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">GitHub रिलीज़ पेज</a> पर हैं।</p>
+      </div>
       <a href="https://github.com/sidebandstudio/EternalMonitor" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="index.studio.star"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/></svg>GitHub पर स्टार दें <span class="count" data-stars></span></a>
     </div>
 
@@ -369,15 +406,15 @@
         <div class="feedback reveal">
           <div class="feedback-intro">
             <h2 id="feedback-title" data-i18n="download.feedback.title">बताइए कैसा रहा :)</h2>
-            <p data-i18n="download.feedback.text">हम हर मैसेज पढ़ते हैं, और आपका फ़ीडबैक तय करता है कि हम आगे क्या ठीक करें। बग, आइडिया, या आप अपने iPad का क्या इस्तेमाल करते हैं।</p>
-            <p data-i18n="download.feedback.mail">यह आपका मेल ऐप खोलता है, <a href="mailto:hello@sideband.studio">hello@sideband.studio</a> के पते के साथ।</p>
+            <p data-i18n="download.feedback.text">बताइए कि क्या खराब हुआ, आप क्या नया चाहते हैं या इसे कैसे इस्तेमाल करते हैं। हम हर मैसेज पढ़ते हैं।</p>
+            <p data-i18n="download.feedback.mail">यह फ़ॉर्म आपका मेल ऐप खोलता है, जिसमें <a href="mailto:hello@sideband.studio">hello@sideband.studio</a> का पता पहले से भरा होता है।</p>
             <ul class="ways">
               <li><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h14v9H8.5L5 16.5v-3H3z"/></svg><span data-i18n="download.feedback.github">GitHub पसंद है? <a href="https://github.com/sidebandstudio/EternalMonitor/issues/new/choose" target="_blank" rel="noopener">एक issue खोलें</a>। TestFlight का अपना <strong>Send Beta Feedback</strong> भी हम तक पहुँचता है।</span></li>
               <li><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.3l2.3 4.8 5.3.7-3.9 3.7.9 5.2L10 14.2l-4.6 2.5.9-5.2L2.4 7.8l5.3-.7z"/></svg><span data-i18n="download.feedback.star">पसंद आया? <a href="https://github.com/sidebandstudio/EternalMonitor" target="_blank" rel="noopener">GitHub पर एक स्टार</a> दूसरों को इसे ढूँढने में मदद करता है।</span></li>
             </ul>
             <div class="notice">
               <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5 18 16.5H2z"/><path d="M10 8v3.5"/><circle cx="10" cy="14" r=".6" fill="currentColor"/></svg>
-              <span data-i18n="download.feedback.private">पेयरिंग कोड और QR कोड शामिल न करें। अगर आप होस्ट लॉग पेस्ट करते हैं, तो बाद में PC विंडो में <strong>नया कोड</strong> क्लिक करें।</span>
+              <span data-i18n="download.feedback.private">पेयरिंग कोड और QR कोड न भेजें। अगर PC ऐप का लॉग भेजें, तो बाद में PC पर <strong>नया कोड</strong> क्लिक करें।</span>
             </div>
           </div>
 
@@ -392,15 +429,18 @@
             </fieldset>
             <div class="field">
               <label for="fb-message" data-i18n="download.form.message">आपका मैसेज</label>
-              <textarea id="fb-message" name="message" rows="5" required data-i18n-placeholder="download.form.placeholder.bug" placeholder="आपने क्या उम्मीद की थी, इसके बजाय क्या हुआ, और कोई भी मैसेज हूबहू।"></textarea>
+              <textarea id="fb-message" name="message" rows="5" required data-i18n-placeholder="download.form.placeholder.bug" placeholder="क्या होना चाहिए था? क्या हुआ? कोई एरर मैसेज दिखा हो, तो उसे हूबहू लिखें।"></textarea>
             </div>
+            <details class="fold more-fields">
+              <summary data-i18n="download.form.more">और जानकारी जोड़ें</summary>
+              <div class="fold-in">
             <div class="field" id="fb-steps-field">
-              <label for="fb-steps" data-i18n="download.form.steps">दोहराने के कदम <span class="opt">वैकल्पिक</span></label>
-              <textarea id="fb-steps" name="steps" rows="3" data-i18n-placeholder="download.form.stepsPlaceholder" placeholder="1. USB से कनेक्ट करें&#10;2. स्ट्रीम पेज पर दूसरी स्क्रीन क्लिक करें&#10;3. ..."></textarea>
+              <label for="fb-steps" data-i18n="download.form.steps">ऐसा होने से पहले आपने क्या किया था? <span class="opt">वैकल्पिक</span></label>
+              <textarea id="fb-steps" name="steps" rows="3" data-i18n-placeholder="download.form.stepsPlaceholder" placeholder="1. मैंने iPad में केबल लगाई।&#10;2. मैंने दूसरी स्क्रीन चुनी।&#10;3. तस्वीर अटक गई।"></textarea>
             </div>
             <div class="field-row">
               <div class="field">
-                <label for="fb-ipad" data-i18n="download.form.ipad">डिवाइस और iOS वर्शन <span class="opt">वैकल्पिक</span></label>
+                <label for="fb-ipad" data-i18n="download.form.ipad">iPad या iPhone, और उसका iOS वर्शन <span class="opt">वैकल्पिक</span></label>
                 <input id="fb-ipad" name="ipad" type="text" dir="auto" placeholder="iPad Air 11-inch (M2), iPadOS 26.2" autocomplete="off">
               </div>
               <div class="field">
@@ -412,17 +452,19 @@
               <label for="fb-connection" data-i18n="download.form.connection">कनेक्शन</label>
               <select id="fb-connection" name="connection">
                 <option value="" data-i18n="download.form.notSure">पक्का नहीं</option>
-                <option>Wi-Fi</option>
+                <option>Wi‑Fi</option>
                 <option value="USB cable" data-i18n="download.form.usbCable">USB केबल</option>
                 <option value="Both" data-i18n="download.form.both">दोनों</option>
               </select>
             </div>
+              </div>
+            </details>
             <div class="form-actions">
-              <button type="submit" class="btn btn-primary btn-lg" id="feedback-send" data-i18n="download.form.send"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3 3 8.5l6.5 2 2 6.5z"/><path d="M17 3 9.5 10.5"/></svg>hello@sideband.studio को भेजें</button>
-              <p class="caption" data-i18n="download.form.caption">ऐप वर्शन अपने आप जुड़ जाते हैं।</p>
+              <button type="submit" class="btn btn-primary btn-lg" id="feedback-send" data-i18n="download.form.send"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3 3 8.5l6.5 2 2 6.5z"/><path d="M17 3 9.5 10.5"/></svg>ईमेल ड्राफ़्ट खोलें</button>
+              <p class="caption" data-i18n="download.form.caption">ऐप के वर्शन हम भर देंगे। भेजने से पहले आप अपना ईमेल देख सकते हैं।</p>
             </div>
             <div class="fallback" id="feedback-fallback" hidden>
-              <p data-i18n="download.form.fallback"><strong>आपका मेल ऐप खुल जाना चाहिए था।</strong> अगर नहीं खुला, तो मैसेज कॉपी करें और कहीं से भी <a href="mailto:hello@sideband.studio">hello@sideband.studio</a> पर भेजें।</p>
+              <p data-i18n="download.form.fallback"><strong>अगर आपका मेल ऐप नहीं खुला</strong>, तो मैसेज कॉपी करके <a href="mailto:hello@sideband.studio">hello@sideband.studio</a> पर ईमेल करें।</p>
               <pre id="feedback-preview"></pre>
               <div class="fallback-actions">
                 <button type="button" class="btn btn-secondary btn-sm" data-copy="feedback-preview" data-i18n="download.form.copyMessage">मैसेज कॉपी करें</button>
@@ -433,18 +475,13 @@
       </div>
     </section>
 
-    <section class="section" aria-labelledby="diag-title">
-      <div class="narrow">
-        <div class="notice">
-          <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 9v5M10 6.5v.2"/></svg>
-          <span id="diag-title" data-i18n="download.diagnostics">दोनों ऐप चलते समय डायग्नोस्टिक्स भेजते हैं, जिनमें नेटवर्क पते शामिल हैं। आपकी स्क्रीन, ऑडियो या पेयरिंग कोड कभी नहीं। संस्करण 0.3.4 से भेजे जाने वाले डेटा में से आपके PC का नाम, आपका Windows उपयोगकर्ता नाम और आपके iPad तथा ऑडियो डिवाइस को दिए गए नाम हटा दिए जाते हैं। 30 दिन तक रखे जाते हैं, कभी-कभी कम, और बैकअप में 7 दिन और। सेटिंग्स में बंद करें। <a href="/privacy.html">विवरण</a>।</span>
-        </div>
-      </div>
-    </section>
-
-    <section class="section source" aria-label="सोर्स से बिल्ड करें" data-i18n-aria-label="download.source.title">
-      <div class="narrow">
-        <details class="reveal">
+    <section class="source" aria-label="सोर्स से बिल्ड करें" data-i18n-aria-label="download.source.title">
+      <div class="container">
+        <details>
+          <summary data-i18n="index.faq.data.q">ऐप आपको क्या भेजते हैं?</summary>
+          <div class="source-body"><p data-i18n="download.diagnostics">दोनों ऐप हमें डिवाइस की जानकारी, एरर और कनेक्शन की जानकारी भेजते हैं, जिसमें नेटवर्क पते भी होते हैं। आपकी स्क्रीन, आवाज़ या पेयरिंग कोड हमारे पास कभी नहीं आते। वर्शन 0.3.4 से हम आपका Windows यूज़रनेम और डिवाइस के नाम हटा देते हैं। हम रिपोर्ट 30 दिन तक रखते हैं, और बैकअप में ज़्यादा से ज़्यादा 7 दिन और। इसे सेटिंग्स में बंद कर सकते हैं। <a href="/privacy.html">पूरी जानकारी</a>।</p></div>
+        </details>
+        <details>
           <summary data-i18n="download.source.title">सोर्स से बिल्ड करें</summary>
           <div class="source-body">
             <h3 data-i18n="download.source.requirements">ज़रूरतें</h3>
@@ -471,24 +508,40 @@ xcodegen generate
   </main>
 
   <footer class="footer">
-    <div class="container footer-inner">
-      <p class="footer-copy" data-i18n="footer.copy"><a href="https://sideband.studio" target="_blank" rel="noopener">Sideband Studio</a> ने बनाया। MIT के तहत ओपन सोर्स।</p>
-      <nav class="footer-links" aria-label="फ़ुटर" data-i18n-aria-label="footer.label">
-        <a href="./" data-i18n="footer.home">होम</a>
-        <a href="/known-issues.html" data-i18n="nav.knownIssues">ज्ञात समस्याएँ</a>
-        <a href="/updates.html" data-i18n="nav.updates">अपडेट</a>
-        <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener" data-i18n="footer.setup">सेटअप गाइड</a>
-        <a href="/ipad-second-monitor-windows.html" data-i18n="footer.guide">दूसरी स्क्रीन गाइड</a>
-        <a href="/ipad-drawing-tablet-windows.html" data-i18n="footer.drawing">ड्रॉइंग गाइड</a>
-        <a href="/sidecar-for-windows.html" data-i18n="footer.sidecar">Sidecar का विकल्प</a>
-        <a href="/compatibility.html" data-i18n="footer.compatibility">संगतता</a>
-        <a href="/alternatives.html" data-i18n="footer.alternatives">विकल्प</a>
-        <a href="/press.html" data-i18n="footer.press">प्रेस किट</a>
-        <a href="/privacy.html" data-i18n="footer.privacy">प्राइवेसी</a>
-        <a href="https://github.com/sidebandstudio/EternalMonitor" target="_blank" rel="noopener">GitHub</a>
-        <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>
-        <a href="mailto:hello@sideband.studio">hello@sideband.studio</a>
+    <div class="container">
+      <nav class="footer-inner" aria-label="फ़ुटर" data-i18n-aria-label="footer.label">
+        <p class="footer-copy" data-i18n="footer.copy"><a href="https://sideband.studio" target="_blank" rel="noopener">Sideband Studio</a> ने बनाया · MIT के तहत ओपन सोर्स</p>
+        <ul class="footer-links">
+          <li><a href="download.html" aria-current="page" data-i18n="nav.download">डाउनलोड करें</a></li>
+          <li><a href="/updates.html" data-i18n="nav.updates">अपडेट</a></li>
+          <li><a href="/compatibility.html" data-i18n="footer.compatibility">संगतता</a></li>
+          <li><a href="/ipad-second-monitor-windows.html#setup" data-i18n="footer.setup">सेटअप गाइड</a></li>
+          <li><a href="/known-issues.html" data-i18n="nav.help">सहायता</a></li>
+        </ul>
+        <ul class="footer-links">
+          <li><a href="/ipad-second-monitor-windows.html" data-i18n="footer.guide">Windows के लिए दूसरा मॉनिटर</a></li>
+          <li><a href="/ipad-second-monitor-mac.html" data-i18n="footer.guideMac">Mac के लिए दूसरा मॉनिटर</a></li>
+          <li><a href="/iphone-second-monitor.html" data-i18n="footer.iphone">iPhone को दूसरा मॉनिटर बनाएँ</a></li>
+          <li><a href="/iphone-webcam-windows.html" data-i18n="footer.webcam">iPhone को वेबकैम बनाएँ</a></li>
+        </ul>
+        <ul class="footer-links">
+          <li><a href="/ipad-stream-deck.html" data-i18n="footer.deck">Stream Deck का विकल्प</a></li>
+          <li><a href="/ipad-drawing-tablet-windows.html" data-i18n="footer.drawing">ड्रॉइंग टैबलेट</a></li>
+          <li><a href="/sidecar-for-windows.html" data-i18n="footer.sidecar">Sidecar का विकल्प</a></li>
+          <li><a href="/alternatives.html" data-i18n="footer.alternatives">ऐप की तुलना</a></li>
+        </ul>
+        <ul class="footer-links">
+          <li><a href="/press.html" data-i18n="footer.press">प्रेस किट</a></li>
+          <li><a href="/privacy.html" data-i18n="footer.privacy">प्राइवेसी</a></li>
+          <li><a href="https://github.com/sidebandstudio/EternalMonitor" target="_blank" rel="noopener">GitHub</a></li>
+          <li><a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a></li>
+          <li><a href="mailto:hello@sideband.studio">hello@sideband.studio</a></li>
+        </ul>
       </nav>
+    </div>
+    <div class="footer-name" aria-hidden="true">
+      <span>EternalMonitor</span>
+      <div class="footer-pad"><img src="/assets/world/bay.webp" alt="" width="1600" height="901" loading="lazy" decoding="async"><b>EternalMonitor</b></div>
     </div>
   </footer>
 
