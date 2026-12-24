@@ -23,6 +23,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Setup asks for this before it takes the camera's DLL away.
     #[cfg(windows)]
     eternal_host::camera::pc_camera::remove_if_requested();
+    // The uninstaller asks for this before it removes the program.
+    #[cfg(windows)]
+    eternal_host::clean_up::run_if_requested();
     // The helper an AI agent starts, with no window, settings or log either.
     eternal_host::agents::bridge::run_if_requested();
     #[cfg(target_os = "macos")]
@@ -276,6 +279,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shared.refresh_rates.open(&dir);
         if let Some(place) = eternal_host::agents::channel::place() {
             shared.agents.open(&dir, place);
+            // A folder can be on a network that is gone.
+            let agents = std::sync::Arc::clone(&shared.agents);
+            std::thread::spawn(move || {
+                let folders = eternal_host::agents::connect::Folders::of_this_user();
+                if let (Some(folders), Ok(program)) = (folders, std::env::current_exe()) {
+                    agents.mend(&folders, &program);
+                }
+            });
         }
     }
     *shared.capture_target.lock() =
@@ -537,6 +548,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         while !SHUTDOWN_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(250));
             eternal_host::capture::second_screen::retry_saving(&gui_control.shared);
+            // Whoever starts it like that wants its cable.
+            eternal_host::transport::cable::wish(eternal_host::transport::cable::Wish::Person);
             if log_e2e && last_sample.elapsed() >= std::time::Duration::from_secs(1) {
                 last_sample = std::time::Instant::now();
                 let sample = stats::PIPELINE_STATS.lock().clone();
@@ -584,6 +597,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }) {
         error!(error = %e, "GUI exited with error");
         window_error = Some(format!("Window error: {e}"));
+    }
+
+    // A launch from now on waits until this host is gone, however long that
+    // takes. For an update it must not: the host started then would keep Setup
+    // from installing.
+    if gui_control.shared.handoff.holder() != Some(eternal_host::handoff::Handoff::Update) {
+        eternal_host::single_instance::note_closing();
     }
 
     // The quit path ends the process. Without it, the first-paint watcher

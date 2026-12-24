@@ -25,7 +25,8 @@ struct DisplayView: View {
 
                 if connectionManager.sessionHasControl {
                     // Every touch belongs to the PC, except three fingers at
-                    // once: they open the panel, as its handle does.
+                    // once: they open the panel, as its handle does. As a
+                    // touchscreen's, three fingers belong to Windows too.
                     TouchRelayView(keyboardVisible: $controls.keyboard,
                                    active: !controls.takesInput && !connectionManager.signalLost
                                        && connectionManager.modeOnItsWay == nil,

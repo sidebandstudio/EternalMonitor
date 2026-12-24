@@ -100,7 +100,7 @@ enum ConnectionHelp: String, Equatable {
         case .offline: return "No usable network path on the \(DeviceNoun.current)."
         case .mobileData: return "The \(DeviceNoun.current) uses mobile data. The address is one of a home network."
         case .pathUnavailable: return "The \(DeviceNoun.current) couldn't reach that address. Network state unconfirmed."
-        case .usb: return "USB connection failed. Check Apple Devices on the PC."
+        case .usb: return "USB connection failed."
         case .localNetwork: return "\(DeviceNoun.system) denied Local Network access."
         case .noPicture: return "No complete picture reached the \(DeviceNoun.current)."
         }

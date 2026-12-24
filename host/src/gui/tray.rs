@@ -3,6 +3,8 @@
 pub(super) mod menu;
 #[cfg(windows)]
 mod popup;
+#[cfg(windows)]
+pub(crate) use popup::closing::ClosingSign;
 
 use super::sign_in::Command;
 use std::sync::atomic::{AtomicBool, Ordering};

@@ -97,7 +97,7 @@ struct Trouble: Equatable {
                       "In Settings, turn on Local Network for EternalMonitor. Then come back here.", action: .openSettings)
         case .noReply(usb: true), .usbFailed:
             self.init("cable.connector", "The cable isn't working yet",
-                      "Open EternalMonitor and Apple Devices on your PC. Then unplug the cable and plug it in again.",
+                      "Open EternalMonitor on your PC. Then unplug the cable and plug it in again.",
                       waiting: waiting, action: retry)
         case .lost(.cableUnplugged):
             self.init("cable.connector.slash", "The cable came out", "Plug it back in and we'll carry on.",

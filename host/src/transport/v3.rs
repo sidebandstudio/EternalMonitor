@@ -636,6 +636,7 @@ impl V3Host {
             host_name: config.host_name(),
             slot_status: SlotStatus::default(),
             rights: 0,
+            more: config.more(),
         };
     }
 

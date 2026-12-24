@@ -444,26 +444,34 @@ fn cabled() -> Facts {
 }
 
 #[test]
-fn the_cable_works_once_its_app_is_installed_and_open() {
+fn a_cable_that_did_not_connect_is_tried_again() {
     let pc = StandIn::new(cabled());
     // An iPad that waits on a cable needs the cable, whatever was clicked.
-    let session = start(&pc, Problem::Reach);
-    let asked = settled(&session);
-    assert_eq!(asked.phase, Phase::Ask(Ask::Store));
-    assert_eq!(asked.problem, Problem::Cable);
-    assert!(
-        pc.0.lock().acts.is_empty(),
-        "the Store waits for the button"
-    );
-    session.answer(Answer::Yes);
-    let view = settled(&session);
+    let view = settled(&start(&pc, Problem::Reach));
+    assert_eq!(view.problem, Problem::Cable);
     assert!(done(&view), "{view:?}");
-    assert_eq!(
-        pc.0.lock().acts,
-        [Act::OpenStore, Act::OpenAppleDevices],
-        "it opens the page and the app, and installs nothing"
-    );
+    assert_eq!(pc.0.lock().acts, [Act::TryCable]);
     assert_eq!(view.kept, None);
+}
+
+/// The cable's own window asks the person. The repair waits for it, and
+/// ends when they choose Wi-Fi.
+#[test]
+fn the_window_of_the_cable_has_all_the_time_it_needs() {
+    let pc = StandIn::new(Facts {
+        cable: Say::Sorry,
+        ..cabled()
+    });
+    pc.0.lock().connects = Some(Duration::from_secs(20 * 60));
+    assert!(done(&settled(&start(&pc, Problem::Cable))));
+
+    pc.0.lock().connects = None;
+    pc.0.lock().facts.reachable = 0;
+    let session = start(&pc, Problem::Cable);
+    pc.0.lock().facts.cable = Say::Failed;
+    let view = settled(&session);
+    assert_eq!(view.lines.last().unwrap().step, Step::OnCable);
+    advice(&view);
 }
 
 #[test]
@@ -475,23 +483,14 @@ fn a_cable_that_still_does_not_work_says_what_to_do() {
     });
     let view = settled(&start(&pc, Problem::Cable));
     assert_eq!(view.lines.last().unwrap().step, Step::Plugged);
-    // Apple Devices never answers.
-    let pc = StandIn::new(Facts {
-        apple_devices: true,
-        ..cabled()
-    });
-    pc.0.lock().opens = None;
-    let view = settled(&start(&pc, Problem::Cable));
-    assert_eq!(view.lines.last().unwrap().step, Step::AppleDevices);
-    advice(&view);
-    // The service is there, but the iPad doesn't trust this PC.
-    let pc = StandIn::new(Facts {
-        apple_service: true,
-        ..cabled()
-    });
-    let view = settled(&start(&pc, Problem::Cable));
-    assert_eq!(view.lines.last().unwrap().step, Step::OnCable);
-    assert!(advice(&view).body.english().contains("Trust"));
+    // Windows is still looking for the driver, or the iPad is locked.
+    for (cable, says) in [(Say::GettingReady, "internet"), (Say::Unlock, "Trust")] {
+        let pc = StandIn::new(Facts { cable, ..cabled() });
+        pc.0.lock().connects = None;
+        let view = settled(&start(&pc, Problem::Cable));
+        assert_eq!(view.lines.last().unwrap().step, Step::OnCable);
+        assert!(advice(&view).body.english().contains(says));
+    }
 }
 
 // ── The second screen ───────────────────────────────────────────────────────
@@ -1118,8 +1117,7 @@ fn cables_from_before_the_stream_started_prove_nothing() {
             ipad: None,
             stream: Stream::Off,
             cabled: before.0,
-            apple_service: before.1,
-            reachable: before.0,
+            reachable: if before.1 { before.0 } else { 0 },
             ..healthy()
         });
         pc.0.lock().on_cable = Some(now);

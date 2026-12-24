@@ -38,10 +38,8 @@ pub struct World {
     pub leaves: Option<Says>,
     /// Something moves on the PC's screen.
     pub moves: bool,
-    /// Apple Devices is installed this long after the Store opened, and
-    /// answers this long after it was opened.
-    pub installs: Option<Duration>,
-    pub opens: Option<Duration>,
+    /// The cable connects this long after it was tried again.
+    pub connects: Option<Duration>,
     /// Time stands still: whatever waits goes on waiting.
     pub held: bool,
     /// It does so from the first change on, which is then truly halfway.
@@ -53,7 +51,7 @@ pub struct World {
     /// A restart begins this much later. Until then everything is as before.
     pub slow: Duration,
     /// What the first look at the cables finds after the stream has started:
-    /// how many iPads, and whether Apple's service answers. It comes this long
+    /// how many iPads, and whether the PC reaches them. It comes this long
     /// after it.
     pub on_cable: Option<(Duration, usize, bool)>,
     /// The graphics card has no HEVC, so the video stays H.264.
@@ -71,8 +69,7 @@ pub struct World {
 #[derive(Clone, Copy, PartialEq)]
 enum Due {
     SecondScreen,
-    Installed,
-    Opened,
+    Cable,
     Firewall(Firewall),
     /// The stream, and the second screen `again`.
     Restart {
@@ -107,10 +104,9 @@ pub fn healthy() -> Facts {
             decodes_hevc: true,
         }),
         mode: Mode::Second,
-        apple_service: false,
-        apple_devices: false,
         cabled: 0,
         reachable: 0,
+        cable: Default::default(),
         cable_looks: 1,
         second: Second {
             status: VddStatus::Active,
@@ -149,8 +145,7 @@ impl World {
             fails_with: None,
             leaves: None,
             moves: true,
-            installs: Some(Duration::from_secs(90)),
-            opens: Some(Duration::from_secs(4)),
+            connects: Some(Duration::from_secs(4)),
             held: false,
             holds: false,
             busy: false,
@@ -221,11 +216,7 @@ impl World {
                         VddStatus::Failed
                     };
                 }
-                Due::Installed => self.facts.apple_devices = true,
-                Due::Opened => {
-                    self.facts.apple_service = true;
-                    self.facts.reachable = self.facts.cabled;
-                }
+                Due::Cable => self.facts.reachable = self.facts.cabled,
                 Due::Firewall(firewall) => self.facts.firewall = firewall,
                 Due::Restart { again } => self.restart(again),
                 Due::On => {
@@ -235,7 +226,6 @@ impl World {
                 Due::Cables(cabled, answers) => {
                     self.facts.cable_looks += 1;
                     self.facts.cabled = cabled;
-                    self.facts.apple_service = answers;
                     self.facts.reachable = if answers { cabled } else { 0 };
                 }
             }
@@ -360,14 +350,9 @@ impl Pc for StandIn {
                     world.later(slow, Due::Restart { again });
                 }
             }
-            Act::OpenStore => {
-                if let Some(time) = world.installs {
-                    world.later(time, Due::Installed);
-                }
-            }
-            Act::OpenAppleDevices => {
-                if let Some(time) = world.opens {
-                    world.later(time, Due::Opened);
+            Act::TryCable => {
+                if let Some(time) = world.connects {
+                    world.later(time, Due::Cable);
                 }
             }
         }

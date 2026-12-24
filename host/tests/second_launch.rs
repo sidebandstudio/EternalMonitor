@@ -110,6 +110,46 @@ fn a_launch_just_before_the_host_is_gone_takes_its_place() {
     assert!(second_alive, "the second launch exited");
 }
 
+/// The old host of the next test, in a process of its own. It takes longer
+/// to close than a launch waits for one that says nothing.
+#[test]
+#[ignore = "started by a_launch_outwaits_a_host_that_closes_slowly"]
+fn a_host_that_closes_slowly() {
+    let _host = eternal_host::single_instance::acquire(false).expect("the only host");
+    eternal_host::single_instance::note_closing();
+    let dir = PathBuf::from(std::env::var("EM_TEST_DIR").unwrap());
+    std::fs::write(dir.join("closing"), "").unwrap();
+    std::thread::sleep(Duration::from_secs(5));
+}
+
+#[test]
+fn a_launch_outwaits_a_host_that_closes_slowly() {
+    let dir: PathBuf = std::env::temp_dir().join(format!("em-closing-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let start = |test: &str| {
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", test])
+            .env("APPDATA", &dir)
+            .env("EM_TEST_DIR", &dir)
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let mut old = start("a_host_that_closes_slowly");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !dir.join("closing").exists() {
+        assert!(Instant::now() < deadline, "the old host never closed");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // It fails when it isn't the only host.
+    let next = start("a_host_that_closes_slowly").wait().unwrap();
+    let old_gone = old.try_wait().unwrap().is_some();
+    let _ = old.wait();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(next.success(), "the next launch gave up");
+    assert!(old_gone, "both ran at once");
+}
+
 /// The running host of the next test, in a process of its own: its window
 /// answers until it is told to stand still, as one does while Windows
 /// reports a crash. The test ends it.

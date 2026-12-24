@@ -19,12 +19,8 @@ iPad. Then you connect them over Wi-Fi or with a USB cable.
   networks usually block devices from seeing each other.
 - **For USB:** a USB cable that carries data. The cable that came with your
   iPad works. Some cheap cables only charge.
-- **For USB, also Apple Devices**, Apple's free app from the Microsoft Store.
-  Windows can only reach an iPad over a cable while Apple Devices is open.
-  [Get Apple Devices](https://apps.microsoft.com/detail/9np83lwlpz9k).
-  Apple Devices needs Windows 10 version 22H2 (build 19045) or Windows 11,
-  so on older Windows 10 connect over Wi-Fi. To see your version, open
-  **Settings**, **System**, **About**.
+  The first time, the PC needs the internet, so Windows can get ready for your
+  iPad.
 
 Install the Windows and iPad versions listed on eternalmonitor.dev/download.html.
 These versions work together even when their version numbers differ.
@@ -130,38 +126,31 @@ this up for you.
 
 ## Step 4: Connect with a USB cable (optional)
 
-A cable gives a steadier picture than Wi-Fi and charges the iPad. It needs
-Apple Devices open on the PC, and Apple Devices needs Windows 10 version 22H2
-(build 19045) or Windows 11. On older Windows 10, use Wi-Fi.
+A cable gives a steadier picture than Wi-Fi and charges the iPad.
 
-1. On the PC, install **Apple Devices** from the Microsoft Store:
-   [apps.microsoft.com/detail/9np83lwlpz9k](https://apps.microsoft.com/detail/9np83lwlpz9k).
-   It is free.
-2. Open **Apple Devices** and leave it open. You can minimize it, but do not
-   close it. EternalMonitor cannot use the cable while Apple Devices is
-   closed. Wi-Fi works either way.
-3. Plug the iPad into the PC and unlock the iPad.
-4. The first time, the iPad asks **Trust This Computer?** Tap **Trust** and
-   enter your iPad passcode. If Apple Devices on the PC asks to access the
-   iPad, allow it.
-5. Open EternalMonitor on the iPad. It connects over the cable on its own.
+1. Open EternalMonitor on the PC, plug the iPad into it and unlock the iPad. After
+   the first time the window can stay closed.
+2. The first time, the iPad asks **Trust This Computer?** Tap **Trust** and
+   enter your iPad passcode.
+3. Open EternalMonitor on the iPad. It connects over the cable on its own.
    USB needs no pairing code.
 
 When it works, your PC's screen appears on the iPad, and the PC window says
 **Connected by cable**. You can also plug the cable in while you're on Wi-Fi: it
 takes over by itself, and the iPad says **Now using the cable**.
 
-**If the PC says Apple Devices is missing or closed.** EternalMonitor checks
-for this whenever an iPad is plugged in:
+**If the cable doesn't connect,** the PC says what helps:
 
-- **Open Apple Devices to use the cable.** Click
-  **Fix it**. Apple Devices opens; leave it open.
-- **Your cable needs one free app.** Click
-  **Get Apple Devices**, install it from the Microsoft Store, open it and
-  leave it open.
-
-The iPad then connects on its own. If it doesn't after a few seconds, unplug
-the cable and plug it in again.
+- **Windows is still getting ready for your iPad.** This happens the first time
+  and needs the internet. Use Wi-Fi meanwhile.
+- **Sorry, the cable didn't connect.** Click **Install**. EternalMonitor
+  installs Apple's free app Apple Devices from the Microsoft Store and connects
+  through it. If you have it already, the button says **Use Apple Devices**.
+  Apple Devices needs Windows 10 version 22H2 (build 19045) or Windows 11.
+- **Unplug the cable and plug it in again.** Windows itself doesn't get through
+  to your iPad any more, and nothing else helps.
+- **Apple Devices can't see your iPad.** It can't while your iPad is your second
+  screen. To use Apple Devices, click **Let Apple Devices use it**.
 
 If the cable was turned off in the iPad app, tap **It isn't here**, then
 **Use a cable**. That switches **Connect by cable** back on in the app's
@@ -273,6 +262,9 @@ stays in the iPad's **Settings**: touch and the screen at the top, drawing under
 
 - **Tap** to click. **Drag** to move something. **Two fingers** scroll.
   **Touch and hold** to right-click. Apple Pencil works as a pen in Windows.
+  On a Windows PC, **iPad settings** > **Fingers work as** > **Touchscreen** gives
+  Windows all your fingers instead, so you can pinch, too. Then only the small bar
+  opens the controls. See [what fingers work as](docs/keyboard-input.md#what-fingers-work-as).
 - **Open the controls:** tap the small bar at the top of the picture, or pull
   it down. A tap with **three fingers** works too. Slide the bar sideways if it
   covers something. Tap beside the controls to close them.
@@ -342,6 +334,19 @@ TestFlight, tap **EternalMonitor** and turn on **Automatic Updates**.
 The update check reads a small file from eternalmonitor.dev. It sends nothing
 about you or your devices.
 
+## Uninstall
+
+In Windows, open **Settings > Apps**, find **EternalMonitor** in the list and
+choose **Uninstall**. If the app is open, it closes first.
+
+You're asked whether your settings and paired devices should go too. **No**
+keeps them for the next time you install EternalMonitor. **Open when
+Windows starts**, the graphics card you picked and the connection to your AI
+agents go either way.
+
+If you turned a microphone off in EternalMonitor, turn it on again before you
+uninstall, or later in the Windows sound settings.
+
 ## If something goes wrong
 
 On the PC, click **Help**, then **Fix a problem**, and pick what's going
@@ -387,7 +392,7 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 | **That's the code, not the address** | A six-digit number was typed where the address goes. | Type the **Address** from the PC window, for example 192.168.1.20. The iPad asks for the code after it connects. |
 | **That looks like your router** | Nothing answered at an address ending in .1, which is usually the Wi-Fi router. | Type the **Address** shown in the PC window. |
 | **We can't find that address** | The iPad couldn't find anything by that name. | Type the **Address** exactly as the PC window shows it. |
-| **The cable isn't working yet** | The cable connection failed. | Open EternalMonitor and Apple Devices on the PC. Unlock your iPad and tap **Trust** if asked. Then unplug the cable and plug it in again. |
+| **The cable isn't working yet** | The cable connection failed. | Open EternalMonitor on the PC. Unlock your iPad and tap **Trust** if asked. Then unplug the cable and plug it in again. |
 | **The cable came out** | The cable came out, or the PC lost it. | Plug the cable back in. The iPad reconnects by itself. |
 | **The cable is turned off** | **Connect by cable** is off in the iPad app's settings, under **Advanced**. | Tap **Use a cable** to turn it on again. |
 | **We couldn't connect** | The connection failed for another reason. | Check that both are on the same Wi-Fi and that EternalMonitor is open on the PC, then tap **Try again**. |
@@ -418,8 +423,8 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 | --- | --- | --- |
 | **Streaming is off** | EternalMonitor isn't accepting iPads right now. | Click **Start streaming**. |
 | **This PC isn't on a network** | The PC isn't connected to Wi-Fi or Ethernet. | Connect the PC to your network, or use a USB cable. |
-| **Open Apple Devices to use the cable** | Windows can only reach the iPad over the cable while Apple Devices is open. | Click **Fix it**. Apple Devices opens; leave it open. It can stay minimized. |
-| **Your cable needs one free app** | Apple's free Apple Devices app is missing. | Click **Get Apple Devices**, install it from the Microsoft Store, open it and leave it open. |
+| **Sorry, the cable didn't connect** | The PC couldn't reach the iPad over the cable by itself. | Click **Install**, or **Use Apple Devices** if you have it. **Use Wi-Fi** goes on without the cable. |
+| **Windows is still getting ready for your iPad** | Windows sets up a new iPad and gets what it needs from the internet. | Connect the PC to the internet and wait a few minutes. Wi-Fi works meanwhile. |
 | **Video is using the processor instead of the graphics card** | The graphics card couldn't encode the video, so the picture may lag and the PC may run hot. | If the message has **Use recommended settings**, click it. Otherwise update the graphics driver from NVIDIA, AMD or Intel, then click **Restart**. Some graphics cards can't encode video at all. |
 | **The second screen didn't start** | The iPad couldn't become a second screen, so it shows your main screen instead. **What happened** says why. | **Windows' display driver stopped responding. Restart the PC to use the second screen.** Restart Windows; this message has no button. **The second screen isn't installed…** or **Part of the EternalMonitor install is missing or blocked…** Click **Download installer**, run EternalMonitor-Setup.exe, then click **Fix it**. **Windows didn't add the second screen in time…** Click **Fix it**. If it keeps happening, run EternalMonitor-Setup.exe again. When the line ends with **EternalMonitor also tries again by itself later.**, EternalMonitor remembers the failure on this PC, even after it closes, so iPads that connect get your main screen right away. It tries the second screen again by itself when an iPad connects after a wait of an hour at first, growing to a week if it keeps failing. After a graphics driver, Windows or EternalMonitor update, it tries again the next time it opens. Click **Fix it** to try now. |
 | **The picture keeps freezing** | The picture stopped several times within a minute. | Click **Fix it**. EternalMonitor tries what usually helps, one thing at a time, and tells you what it changed. |
@@ -447,7 +452,7 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 | **Windows protected your PC** when installing | The installer isn't code-signed yet. | Click **More info**, then **Run anyway**, for a file you downloaded from eternalmonitor.dev. |
 | **Windows Security Alert** about EternalMonitor (Windows 10) | Windows Firewall is asking whether EternalMonitor may use the network. | Tick **Private networks** and click **Allow access**. |
 | **Windows Security**: **Do you want to allow public and private networks to access this app?** (Windows 11) | Windows Firewall is asking whether EternalMonitor may use the network. The prompt has only **Allow** and **Cancel**. | Click **Allow**. If you clicked **Cancel** and the iPad can't find the PC, run EternalMonitor-Setup.exe again. |
-| The iPad never connects over USB | Usually Apple Devices is closed, the iPad isn't trusted, or the cable only charges. Apple Devices also needs Windows 10 version 22H2 (build 19045) or Windows 11. | Open Apple Devices on the PC and leave it open. Unlock the iPad, tap **Trust**, and try another cable. Then unplug and plug in again. |
+| The iPad never connects over USB | Usually the iPad is locked or doesn't trust the PC yet, or the cable only charges. The first time, the PC also needs the internet. | Unlock the iPad, tap **Trust**, and try another cable. Then unplug and plug in again. |
 | The picture stutters or freezes on Wi-Fi | The Wi-Fi is losing data or is too slow. | Move closer to the router or use a 5 GHz network. Connect the PC to the router with a network cable, or use USB. |
 | The second screen is small and blurry | Windows started it at a low resolution. | See [Known issues](https://eternalmonitor.dev/known-issues.html#second-screen-small). |
 

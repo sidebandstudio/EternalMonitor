@@ -52,6 +52,9 @@ const CHECK_INTERVAL: u64 = 24 * 60 * 60;
 /// A relaunch checks again only when the last check is this old, so a crash
 /// loop or repeated restarts cannot hammer the website.
 const STARTUP_INTERVAL: u64 = 60 * 60;
+/// The settings in the manifest are read again before the cable takes an iPad
+/// when the last reading is this old.
+const SETTINGS_INTERVAL: u64 = 6 * 60 * 60;
 /// A saved release older than this is checked again at launch before it is
 /// offered, so a release taken back in latest.json stops being offered soon.
 const RECHECK_OFFER: u64 = 5 * 60;
@@ -1285,9 +1288,13 @@ impl Popup {
 }
 
 pub enum Command {
-    Check { manual: bool },
+    Check {
+        manual: bool,
+    },
     Download(Release),
     Install(PathBuf, Release),
+    /// See [`settings_wanted`].
+    Settings,
 }
 
 pub struct State {
@@ -1378,6 +1385,11 @@ fn take_pending(current: &str, saved: &mut Saved) -> Option<Previous> {
     Some(Previous::Failed(failure_message(current, result.as_ref())))
 }
 
+/// An AI agent that starts its helper again can be behind these three.
+pub const FILES_IN_USE: &str = "Another program was using EternalMonitor's files, so you still have version {version}. Restart the PC, then click Try again.";
+pub const OTHER_COPY: &str = "Another copy of EternalMonitor was still open, so you still have version {version}. Close it or restart the PC, then click Try again.";
+pub const NO_REASON: &str = "The update did not finish, so you still have version {version}. If Windows asks for permission, click Yes.";
+
 /// The banner's message for an update that did not finish. Setup's exit
 /// codes are Inno Setup's: 2 when the user cancels before it installs, which
 /// includes saying No to the Windows permission prompt, and 5 when they
@@ -1388,17 +1400,17 @@ fn failure_message(current: &str, result: Option<&UpdateResult>) -> String {
     match result {
         Some(UpdateResult::Setup {
             files_in_use: true, ..
-        }) => "Another program was using EternalMonitor's files, so you still have version {version}. Restart the PC, then click Try again.",
+        }) => FILES_IN_USE,
         Some(UpdateResult::Setup { exit: 2 | 5, .. }) => {
             "The update was cancelled, so you still have version {version}. Click Try again, then click Yes when Windows asks for permission."
         }
         Some(UpdateResult::Skipped(why)) if why == reason::HOST_OPEN || why == reason::OTHER_COPY => {
-            "Another copy of EternalMonitor was still open, so you still have version {version}. Close it or restart the PC, then click Try again."
+            OTHER_COPY
         }
         // An older helper leaves no result; Setup's 0 with the old version
         // still running says nothing either.
         Some(UpdateResult::Setup { exit: 0, .. }) | None => {
-            "The update did not finish, so you still have version {version}. If Windows asks for permission, click Yes."
+            NO_REASON
         }
         Some(_) => {
             "The installer could not finish, so you still have version {version}. Click Try again, or download it from the website."
@@ -2114,6 +2126,18 @@ pub type Wake = Arc<dyn Fn(Option<&str>) + Send + Sync>;
 /// decided under its lock so a client can't start streaming in between.
 pub type SharedSession = Arc<Mutex<crate::transport::session::Session>>;
 
+/// The worker of the updater that runs.
+static WORKER: Mutex<Option<mpsc::Sender<Command>>> = parking_lot::const_mutex(None);
+
+/// The cable is about to take an iPad its own way: has that been turned off
+/// for everyone meanwhile? The worker looks, if the last look is old and the
+/// user lets it check by itself. Nobody waits for the answer.
+pub fn settings_wanted() {
+    if let Some(worker) = &*WORKER.lock() {
+        let _ = worker.send(Command::Settings);
+    }
+}
+
 pub struct Updater {
     state: Arc<Mutex<State>>,
     path: Option<PathBuf>,
@@ -2179,6 +2203,7 @@ impl Updater {
                 .name("updates".into())
                 .spawn(move || worker.run(rx))
         });
+        *WORKER.lock() = Some(tx.clone());
         let in_place = std::env::current_exe()
             .is_ok_and(|exe| installs_in_place(&exe, install_dir().as_deref()));
         Self {
@@ -2381,15 +2406,17 @@ struct Worker {
 
 impl Worker {
     fn run(self, rx: mpsc::Receiver<Command>) {
+        // Failures count too: offline, each iPad would ask again.
+        let mut settings_read = None;
         loop {
             let command = match rx.recv_timeout(Duration::from_secs(30 * 60)) {
-                Ok(command) => command,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if !self.state.lock().due(now_secs(), CHECK_INTERVAL) {
-                        continue;
-                    }
+                Ok(Command::Settings) | Err(mpsc::RecvTimeoutError::Timeout)
+                    if self.state.lock().due(now_secs(), CHECK_INTERVAL) =>
+                {
                     Command::Check { manual: false }
                 }
+                Ok(command) => command,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
             };
             match command {
@@ -2402,12 +2429,8 @@ impl Worker {
                     (self.wake)(None);
                     wait_while_checks_held();
                     let beta = beta.then(|| fetch_beta(&self.endpoints));
-                    let result =
-                        get_json(&self.endpoints.manifest, "application/json").and_then(|data| {
-                            // Per-PC settings apply from the next app run.
-                            crate::remote_config::save_fetched(&data);
-                            parse_manifest(&data, &self.endpoints)
-                        });
+                    let result = (self.read_manifest())
+                        .and_then(|data| parse_manifest(&data, &self.endpoints));
                     let notify = self.update(|state| {
                         if let Some(beta) = beta {
                             state.finish_beta(beta);
@@ -2415,6 +2438,19 @@ impl Worker {
                         state.finish_check(now_secs(), manual, result)
                     });
                     (self.wake)(notify.as_deref());
+                }
+                Command::Settings => {
+                    let now = now_secs();
+                    let old = |read: u64| now.saturating_sub(read) >= SETTINGS_INTERVAL;
+                    if settings_read.is_none_or(old)
+                        && self.state.lock().due(now, SETTINGS_INTERVAL)
+                    {
+                        settings_read = Some(now);
+                        wait_while_checks_held();
+                        if let Err(error) = self.read_manifest() {
+                            tracing::info!(?error, "Could not read the settings again");
+                        }
+                    }
                 }
                 Command::Download(release) => {
                     // A Beta published since the check replaces the offer
@@ -2451,6 +2487,13 @@ impl Worker {
                 }
             }
         }
+    }
+
+    fn read_manifest(&self) -> Result<Vec<u8>, UpdateError> {
+        let data = get_json(&self.endpoints.manifest, "application/json")?;
+        // Per-PC settings apply from the next app run, all but one.
+        crate::remote_config::save_fetched(&data);
+        Ok(data)
     }
 
     fn update<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {

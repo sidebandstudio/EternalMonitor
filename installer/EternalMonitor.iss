@@ -98,6 +98,9 @@ english.LaunchNow=Launch EternalMonitor now
 english.FirewallStatus=Allowing display traffic through Windows Firewall...
 english.DriverStatus=Installing the virtual display driver (this enables the extended screen)...
 english.DisplayStatus=Configuring the on-demand virtual display...
+english.RemoveSettings=Also delete your settings and paired devices? If you install EternalMonitor again, you will have to pair your iPad again.
+english.StillOpen=Restart your PC, then uninstall again: EternalMonitor is still open, so nothing was removed.
+english.SettingsStayed=EternalMonitor will be removed, but not all of your settings could be deleted.
 spanish.AppLanguageCode=es
 spanish.DesktopIconTask=Crear un acceso directo en el escritorio
 spanish.ShortcutsGroup=Accesos directos:
@@ -105,6 +108,9 @@ spanish.LaunchNow=Abrir EternalMonitor ahora
 spanish.FirewallStatus=Permitiendo el tráfico de pantalla en el Firewall de Windows...
 spanish.DriverStatus=Instalando el controlador de pantalla virtual (activa la segunda pantalla)...
 spanish.DisplayStatus=Configurando la pantalla virtual bajo demanda...
+spanish.RemoveSettings=¿Eliminar también tus ajustes y los dispositivos vinculados? Si vuelves a instalar EternalMonitor, tendrás que vincular tu iPad otra vez.
+spanish.StillOpen=Reinicia el PC y vuelve a desinstalar: EternalMonitor sigue abierto, así que no se ha eliminado nada.
+spanish.SettingsStayed=EternalMonitor se eliminará, pero no se han podido borrar todos tus ajustes.
 arabic.AppLanguageCode=ar
 arabic.DesktopIconTask=إنشاء اختصار على سطح المكتب
 arabic.ShortcutsGroup=الاختصارات:
@@ -112,6 +118,9 @@ arabic.LaunchNow=تشغيل EternalMonitor الآن
 arabic.FirewallStatus=جارٍ السماح بحركة بيانات العرض عبر جدار حماية Windows...
 arabic.DriverStatus=جارٍ تثبيت برنامج تشغيل الشاشة الافتراضية (يتيح الشاشة الثانية)...
 arabic.DisplayStatus=جارٍ إعداد الشاشة الافتراضية عند الطلب...
+arabic.RemoveSettings=هل تريد أيضًا حذف إعداداتك والأجهزة المقترنة؟ إذا ثبّتَّ EternalMonitor مرة أخرى، فسيكون عليك إقران جهاز iPad من جديد.
+arabic.StillOpen=أعد تشغيل الكمبيوتر، ثم أعد إزالة التثبيت: ما زال EternalMonitor مفتوحًا، لذلك لم تتم إزالة أي شيء.
+arabic.SettingsStayed=ستتم إزالة EternalMonitor، لكن تعذّر حذف جميع إعداداتك.
 chinesesimplified.AppLanguageCode=zh-Hans
 chinesesimplified.DesktopIconTask=创建桌面快捷方式
 chinesesimplified.ShortcutsGroup=快捷方式：
@@ -119,6 +128,9 @@ chinesesimplified.LaunchNow=立即运行 EternalMonitor
 chinesesimplified.FirewallStatus=正在允许显示流量通过 Windows 防火墙...
 chinesesimplified.DriverStatus=正在安装虚拟显示器驱动程序（用于第二屏幕）...
 chinesesimplified.DisplayStatus=正在配置按需启用的虚拟显示器...
+chinesesimplified.RemoveSettings=是否同时删除你的设置和已配对的设备？如果以后重新安装 EternalMonitor，你需要重新配对 iPad。
+chinesesimplified.StillOpen=请重启电脑，然后再次卸载：EternalMonitor 仍然开着，所以没有删除任何内容。
+chinesesimplified.SettingsStayed=EternalMonitor 将被移除，但未能删除你的全部设置。
 hindi.AppLanguageCode=hi
 hindi.DesktopIconTask=डेस्कटॉप शॉर्टकट बनाएँ
 hindi.ShortcutsGroup=शॉर्टकट:
@@ -126,6 +138,9 @@ hindi.LaunchNow=EternalMonitor अभी खोलें
 hindi.FirewallStatus=Windows फ़ायरवॉल में डिस्प्ले ट्रैफ़िक की अनुमति दी जा रही है...
 hindi.DriverStatus=वर्चुअल डिस्प्ले ड्राइवर इंस्टॉल हो रहा है (इससे दूसरी स्क्रीन चलती है)...
 hindi.DisplayStatus=ज़रूरत पड़ने पर चलने वाला वर्चुअल डिस्प्ले सेट हो रहा है...
+hindi.RemoveSettings=क्या आपकी सेटिंग्स और पेयर किए गए डिवाइस भी मिटाने हैं? EternalMonitor दोबारा इंस्टॉल करने पर आपको अपना iPad फिर से पेयर करना होगा।
+hindi.StillOpen=अपना PC रीस्टार्ट करें, फिर दोबारा अनइंस्टॉल करें: EternalMonitor अब भी खुला है, इसलिए कुछ भी नहीं हटाया गया।
+hindi.SettingsStayed=EternalMonitor हटा दिया जाएगा, लेकिन आपकी सभी सेटिंग्स नहीं मिटाई जा सकीं।
 russian.AppLanguageCode=ru
 russian.DesktopIconTask=Создать ярлык на рабочем столе
 russian.ShortcutsGroup=Ярлыки:
@@ -133,6 +148,9 @@ russian.LaunchNow=Запустить EternalMonitor
 russian.FirewallStatus=Разрешение трафика экрана в брандмауэре Windows...
 russian.DriverStatus=Установка драйвера виртуального дисплея (он включает второй экран)...
 russian.DisplayStatus=Настройка виртуального дисплея по запросу...
+russian.RemoveSettings=Удалить также ваши настройки и сопряжённые устройства? Если вы снова установите EternalMonitor, придётся заново выполнить сопряжение с iPad.
+russian.StillOpen=Перезагрузите ПК и удалите программу снова: EternalMonitor всё ещё открыт, поэтому ничего не удалено.
+russian.SettingsStayed=EternalMonitor будет удалён, но удалить все ваши настройки не получилось.
 japanese.AppLanguageCode=ja
 japanese.DesktopIconTask=デスクトップにショートカットを作成
 japanese.ShortcutsGroup=ショートカット:
@@ -140,6 +158,9 @@ japanese.LaunchNow=EternalMonitor を今すぐ起動
 japanese.FirewallStatus=Windows ファイアウォールで画面の通信を許可しています...
 japanese.DriverStatus=仮想ディスプレイ ドライバーをインストールしています (セカンドスクリーンに必要です)...
 japanese.DisplayStatus=必要なときだけ使う仮想ディスプレイを設定しています...
+japanese.RemoveSettings=設定とペアリング済みのデバイスも削除しますか？EternalMonitorをもう一度インストールすると、iPadのペアリングをやり直す必要があります。
+japanese.StillOpen=PCを再起動してから、もう一度アンインストールしてください。EternalMonitorがまだ開いているため、何も削除されていません。
+japanese.SettingsStayed=EternalMonitorは削除されますが、一部の設定を削除できませんでした。
 brazilianportuguese.AppLanguageCode=pt-BR
 brazilianportuguese.DesktopIconTask=Criar um atalho na área de trabalho
 brazilianportuguese.ShortcutsGroup=Atalhos:
@@ -147,6 +168,9 @@ brazilianportuguese.LaunchNow=Abrir o EternalMonitor agora
 brazilianportuguese.FirewallStatus=Liberando o tráfego de tela no Firewall do Windows...
 brazilianportuguese.DriverStatus=Instalando o driver de tela virtual (ele ativa a segunda tela)...
 brazilianportuguese.DisplayStatus=Configurando a tela virtual sob demanda...
+brazilianportuguese.RemoveSettings=Apagar também suas configurações e os dispositivos pareados? Se você instalar o EternalMonitor de novo, terá que parear o iPad outra vez.
+brazilianportuguese.StillOpen=Reinicie o PC e desinstale de novo: o EternalMonitor ainda está aberto, então nada foi removido.
+brazilianportuguese.SettingsStayed=O EternalMonitor será removido, mas não foi possível apagar todas as suas configurações.
 french.AppLanguageCode=fr
 french.DesktopIconTask=Créer un raccourci sur le Bureau
 french.ShortcutsGroup=Raccourcis :
@@ -154,6 +178,9 @@ french.LaunchNow=Lancer EternalMonitor maintenant
 french.FirewallStatus=Autorisation du trafic d'affichage dans le Pare-feu Windows...
 french.DriverStatus=Installation du pilote d'affichage virtuel (il active le second écran)...
 french.DisplayStatus=Configuration de l'affichage virtuel à la demande...
+french.RemoveSettings=Supprimer aussi vos paramètres et les appareils jumelés ? Si vous réinstallez EternalMonitor, vous devrez jumeler à nouveau votre iPad.
+french.StillOpen=Redémarrez votre PC, puis désinstallez à nouveau : EternalMonitor est encore ouvert, donc rien n'a été supprimé.
+french.SettingsStayed=EternalMonitor va être supprimé, mais certains de vos paramètres n'ont pas pu être effacés.
 german.AppLanguageCode=de
 german.DesktopIconTask=Desktopverknüpfung erstellen
 german.ShortcutsGroup=Verknüpfungen:
@@ -161,6 +188,9 @@ german.LaunchNow=EternalMonitor jetzt starten
 german.FirewallStatus=Bildschirmübertragung wird in der Windows-Firewall zugelassen...
 german.DriverStatus=Virtueller Anzeigetreiber wird installiert (er ermöglicht den zweiten Bildschirm)...
 german.DisplayStatus=Virtuelle Anzeige auf Abruf wird eingerichtet...
+german.RemoveSettings=Auch deine Einstellungen und gekoppelten Geräte löschen? Wenn du EternalMonitor wieder installierst, musst du dein iPad neu koppeln.
+german.StillOpen=Starte deinen PC neu und deinstalliere dann noch einmal: EternalMonitor ist noch offen, deshalb wurde nichts entfernt.
+german.SettingsStayed=EternalMonitor wird entfernt, aber nicht alle deine Einstellungen konnten gelöscht werden.
 korean.AppLanguageCode=ko
 korean.DesktopIconTask=바탕 화면에 바로 가기 만들기
 korean.ShortcutsGroup=바로 가기:
@@ -168,6 +198,9 @@ korean.LaunchNow=지금 EternalMonitor 실행
 korean.FirewallStatus=Windows 방화벽에서 화면 트래픽을 허용하는 중...
 korean.DriverStatus=가상 디스플레이 드라이버 설치 중(두 번째 화면에 필요)...
 korean.DisplayStatus=필요할 때 켜지는 가상 디스플레이 구성 중...
+korean.RemoveSettings=설정과 페어링된 기기도 삭제할까요? EternalMonitor를 다시 설치하면 iPad를 다시 페어링해야 합니다.
+korean.StillOpen=PC를 다시 시작한 다음 다시 제거하세요. EternalMonitor가 아직 열려 있어 아무것도 제거하지 않았습니다.
+korean.SettingsStayed=EternalMonitor는 제거되지만 일부 설정을 삭제하지 못했습니다.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:DesktopIconTask}"; GroupDescription: "{cm:ShortcutsGroup}"
@@ -188,7 +221,12 @@ Source: "{#StagingDir}\LICENSE";                 DestDir: "{app}"; Flags: ignore
 Source: "{#StagingDir}\QUICKSTART.txt";          DestDir: "{app}"; Flags: ignoreversion isreadme skipifsourcedoesntexist
 Source: "{#StagingDir}\Geist-OFL.txt";           DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\Noto-OFL.txt";            DestDir: "{app}"; Flags: ignoreversion
+; Windows reads it to install an app from the Microsoft Store for the user.
+Source: "{#StagingDir}\Microsoft.Management.Deployment.winmd"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#StagingDir}\winget-LICENSE.txt";      DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\FFmpeg-LICENSE.txt";      DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+; For the uninstaller only.
+Source: "scripts\clean-up.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 #ifdef IncludeDriver
 ; Third-party Virtual Display Driver setup, bundled so the tester never touches GitHub.
 Source: "{#StagingDir}\driver\*"; DestDir: "{app}\driver"; Flags: ignoreversion recursesubdirs
@@ -241,20 +279,40 @@ Filename: "{app}\EternalMonitor-host.exe"; Description: "{cm:LaunchNow}"; Flags:
 [UninstallRun]
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""EternalMonitor Host UDP"""; Flags: runhidden waituntilterminated; RunOnceId: "EternalMonitorFirewallUDP"
 Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=""EternalMonitor Host TCP"""; Flags: runhidden waituntilterminated; RunOnceId: "EternalMonitorFirewallTCP"
+; And the rules Windows made for the app, as Setup does.
+Filename: "{sys}\netsh.exe"; Parameters: "advfirewall firewall delete rule name=all dir=in program=""{app}\EternalMonitor-host.exe"""; Flags: runhidden waituntilterminated; RunOnceId: "EternalMonitorFirewallApp"
 #ifdef IncludeDriver
+; As in Setup: a PC that loses every real screen while the display goes gets them back.
+Filename: "{#WindowsPowerShell}"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\display-guard.ps1"" -Action save -Path ""{app}\scripts\display-layout.json"""; Flags: runhidden waituntilterminated; RunOnceId: "DisplayGuardSave"
 ; Remove the scheduled tasks and disable the device before removing an owned driver.
 Filename: "{#WindowsPowerShell}"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\vdd-tasks-remove.ps1"""; Flags: runhidden; RunOnceId: "VddTasksRemove"
 ; Always record this entry to supersede older VddUninstall commands on upgrade.
 ; A Check that returns false at install time leaves the old command in place.
 ; The helper checks ownership when the uninstaller actually runs.
 Filename: "{#WindowsPowerShell}"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\vdd-driver-remove.ps1"""; Flags: runhidden waituntilterminated; RunOnceId: "VddUninstall"
+Filename: "{#WindowsPowerShell}"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\display-guard.ps1"" -Action check -Path ""{app}\scripts\display-layout.json"""; Flags: runhidden waituntilterminated; RunOnceId: "DisplayGuardCheck"
 #endif
 
+[InstallDelete]
+; The program's name while it is uninstalled, from an uninstall that was ended halfway.
+Type: files; Name: "{app}\EternalMonitor-uninstall.exe"
+
 [UninstallDelete]
+Type: files; Name: "{app}\EternalMonitor-uninstall.exe"
 Type: files; Name: "{app}\language.txt"
+; What a Setup that was ended halfway had not renamed yet. In a folder somebody
+; chose, another program's Setup can have left them.
+Type: files; Name: "{app}\is-*.tmp"; Check: InOwnFolder
 #ifdef IncludeDriver
+Type: files; Name: "{app}\driver\is-*.tmp"; Check: InOwnFolder
+Type: files; Name: "{app}\scripts\is-*.tmp"; Check: InOwnFolder
+Type: files; Name: "{app}\scripts\display-layout.json"
 Type: files; Name: "{app}\driver\installed-by-eternalmonitor.txt"
+Type: dirifempty; Name: "{app}\driver"
 #endif
+; Setup leaves folders alone that were there before it, say after it was ended halfway.
+Type: dirifempty; Name: "{app}\scripts"
+Type: dirifempty; Name: "{app}"
 
 [Code]
 var
@@ -278,6 +336,12 @@ begin
     Result := 20
   else if VddTasksFailed and WizardSilent then
     Result := 21;
+end;
+
+{ Setup asks for no folder, but its command line takes one. }
+function InOwnFolder: Boolean;
+begin
+  Result := CompareText(ExpandConstant('{app}'), ExpandConstant('{#SetupSetting("DefaultDirName")}')) = 0;
 end;
 
 const
@@ -307,9 +371,24 @@ function RmEndSession(Session: DWORD): DWORD;
   external 'RmEndSession@rstrtmgr.dll stdcall uninstallonly';
 
 const
+  StartupKey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run';
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   RmForceShutdown = 1;
   RmSessionKeyLength = 32;
+  { How long Windows may take to let go of the app's file once it ended. }
+  LetGoTries = 20;
+  LetGoStep = 250;
+  { After so many steps Windows is asked again to close it. }
+  AskAgain = 4;
+  { The program's name while it is uninstalled (host\src\clean_up.rs knows it, too). }
+  RenamedApp = 'EternalMonitor-uninstall.exe';
+  { The clean-up script says this when only something small stayed. PowerShell
+    itself never does: it says 1 for a script that it can't run. }
+  SomethingStayed = 3;
+
+var
+  { The person wants their settings and paired devices gone, too. }
+  RemoveSettings: Boolean;
 
 { The app is asked to close, which ends the stream and turns the second screen
   off. Windows ends it by force when it doesn't answer. }
@@ -328,24 +407,175 @@ begin
     Log('EternalMonitor could not be closed: ' + SysErrorMessage(Error));
 end;
 
+{ Closes what runs from the file, and says whether something still does:
+  Windows lets nobody write to a program that runs, for whoever it runs. It
+  is asked to close more than once, because Windows refuses for one that
+  started a moment ago. }
+function StillRuns(const FileName: String): Boolean;
+var
+  Tries: Integer;
+begin
+  Result := FileExists(FileName);
+  Tries := 0;
+  while Result and (Tries < LetGoTries) do begin
+    if Tries mod AskAgain = 0 then
+      CloseApp(FileName);
+    try
+      TFileStream.Create(FileName, fmOpenReadWrite or fmShareExclusive).Free;
+      Result := False;
+    except
+      Sleep(LetGoStep);
+    end;
+    Tries := Tries + 1;
+  end;
+end;
+
+{ Another program, a virus scanner say, can hold a file for a moment. }
+function Renames(const OldName, NewName: String): Boolean;
+var
+  Tries: Integer;
+begin
+  Tries := 0;
+  repeat
+    Result := RenameFile(OldName, NewName);
+    if not Result then
+      Sleep(LetGoStep);
+    Tries := Tries + 1;
+  until Result or (Tries >= LetGoTries);
+end;
+
+{ Closes the app and gives its program another name, so that nobody starts it
+  again meanwhile: an AI agent does that with its helper, which is the same
+  program. Windows lets a program that runs be renamed. False when it could
+  not be closed or renamed; then it has its own name again.
+  An uninstall that was ended halfway can have left the other name, alone or
+  beside the program that Setup put back. }
+function ClosedForGood(const App, Renamed: String): Boolean;
+begin
+  Result := True;
+  if FileExists(App) then begin
+    CloseApp(App);
+    if FileExists(Renamed) then
+      Result := not StillRuns(Renamed) and DeleteFile(Renamed);
+    Result := Result and Renames(App, Renamed);
+  end;
+  if Result then
+    Result := not StillRuns(Renamed);
+  if not Result and not FileExists(App) and not Renames(Renamed, App) then
+    Log('The program could not get its name back.');
+end;
+
+{ The app itself takes away what it made for the person at the screen, who may
+  not be the one whose password this runs with (host\src\clean_up.rs). }
+procedure CleanUpForPerson(const App: String);
+var
+  Args: String;
+  ExitCode: Integer;
+begin
+  Args := '';
+  if RemoveSettings then
+    Args := ' -Settings';
+  if not Exec(ExpandConstant('{#WindowsPowerShell}'),
+      '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\scripts\clean-up.ps1') +
+      '" -App "' + App + '"' + Args, '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+    ExitCode := -1;
+  Log('The app cleaned up for its user with code ' + IntToStr(ExitCode));
+  if RemoveSettings and (ExitCode <> 0) and (ExitCode <> SomethingStayed) then
+    MsgBox(CustomMessage('SettingsStayed'), mbInformation, MB_OK);
+end;
+
+{ Whether an uninstaller's list is ours: 64 characters say what it is, then
+  comes the AppId. A Setup that was ended halfway leaves it empty: that is
+  ours only in Setup's own folder. }
+function IsOurs(const List: String): Boolean;
+var
+  Text: AnsiString;
+  Id: String;
+begin
+  Result := LoadStringFromFile(List, Text);
+  if not Result then
+    exit;
+  Id := ExpandConstant('{#SetupSetting("AppId")}');
+  if Length(Text) = 0 then
+    Result := InOwnFolder
+  else
+    Result := String(Copy(Text, 65, Length(Id) + 1)) = Id + #0;
+end;
+
+{ A Setup that was ended halfway leaves an uninstaller Windows doesn't know,
+  and the next Setup writes its own beside it. Another program's can be there,
+  too. }
+procedure RemoveOtherUninstallers;
+var
+  Found: TFindRec;
+  Own, Other: String;
+begin
+  Own := ChangeFileExt(ExpandConstant('{uninstallexe}'), '');
+  if FindFirst(ExpandConstant('{app}\unins???.dat'), Found) then
+    try
+      repeat
+        Other := ExpandConstant('{app}\') + ChangeFileExt(Found.Name, '');
+        if (CompareText(Other, Own) <> 0) and IsOurs(Other + '.dat') then begin
+          DeleteFile(Other + '.exe');
+          DeleteFile(Other + '.msg');
+          DeleteFile(Other + '.dat');
+        end;
+      until not FindNext(Found);
+    finally
+      FindClose(Found);
+    end;
+end;
+
+{ A virus scanner, say, can have held the program when its turn came. }
+procedure RemoveHeldProgram(const FileName: String);
+var
+  Tries: Integer;
+begin
+  Tries := 0;
+  while FileExists(FileName) and (Tries < LetGoTries) do begin
+    if not DeleteFile(FileName) then
+      Sleep(LetGoStep);
+    Tries := Tries + 1;
+  end;
+  // Only when nothing is in it.
+  if Tries > 0 then
+    RemoveDir(ExpandConstant('{app}'));
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
-  App, Command: String;
+  App, Renamed, Command: String;
 begin
+  App := ExpandConstant('{app}\EternalMonitor-host.exe');
+  Renamed := ExpandConstant('{app}\') + RenamedApp;
+  // After "Do you really want to remove it?". A silent uninstall keeps them.
+  if (CurUninstallStep = usAppMutexCheck) and not UninstallSilent then
+    RemoveSettings := MsgBox(CustomMessage('RemoveSettings'), mbConfirmation,
+      MB_YESNO or MB_DEFBUTTON2) = IDYES;
+  if CurUninstallStep = usPostUninstall then
+    RemoveHeldProgram(Renamed);
   if CurUninstallStep <> usUninstall then
     exit;
-  App := ExpandConstant('{app}\EternalMonitor-host.exe');
   // Before [UninstallRun]: closing the app needs the display tasks, which go there.
-  CloseApp(App);
-  // What the app wrote for its user, who is the one uninstalling here. The
-  // start entry of a copy somewhere else stays.
-  if RegQueryStringValue(HKEY_CURRENT_USER, RunKey, 'EternalMonitor', Command) and
-      (Pos(Lowercase(App), Lowercase(Command)) > 0) then
+  if not ClosedForGood(App, Renamed) then begin
+    Log('EternalMonitor is still open. Nothing was removed.');
+    if not UninstallSilent then
+      MsgBox(CustomMessage('StillOpen'), mbError, MB_OK);
+    Abort;
+  end;
+  CleanUpForPerson(Renamed);
+  RemoveOtherUninstallers;
+  // The same for whoever this runs as, in case the app couldn't. The start
+  // entry of a copy somewhere else stays.
+  if not RegQueryStringValue(HKEY_CURRENT_USER, RunKey, 'EternalMonitor', Command) or
+      (Pos(Lowercase(App), Lowercase(Command)) > 0) then begin
     RegDeleteValue(HKEY_CURRENT_USER, RunKey, 'EternalMonitor');
+    RegDeleteValue(HKEY_CURRENT_USER, StartupKey, 'EternalMonitor');
+  end;
   // The app's own graphics card choice, which it writes only when its user
   // asks (Windows Settings > Display > Graphics writes the same value). The
   // key and every other app's value stay.
-  RegDeleteValue(HKEY_CURRENT_USER, GpuPreferencesKey, ExpandConstant('{app}\EternalMonitor-host.exe'));
+  RegDeleteValue(HKEY_CURRENT_USER, GpuPreferencesKey, App);
 end;
 
 #ifdef IncludeDriver

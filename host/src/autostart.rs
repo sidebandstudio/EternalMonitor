@@ -3,7 +3,7 @@
 //! the GUI stays portable.
 
 #[cfg(windows)]
-pub use windows_impl::{first_lan_ipv4, read_startup_registry, set_startup_registry};
+pub use windows_impl::{first_lan_ipv4, forget, read_startup_registry, set_startup_registry};
 
 /// The argument the Run entry starts EternalMonitor with: Windows started it
 /// at sign-in, so its window opens minimised.
@@ -57,13 +57,16 @@ mod windows_impl {
     use windows::core::{w, PCWSTR};
     use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
     use windows::Win32::System::Registry::{
-        RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW,
-        RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_OPEN_CREATE_OPTIONS,
-        REG_OPTION_NON_VOLATILE, REG_SZ,
+        RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteValueW, RegGetValueW,
+        RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
+        KEY_SET_VALUE, REG_OPEN_CREATE_OPTIONS, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ,
     };
 
     const RUN_KEY_PATH: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
     const RUN_VALUE_NAME: PCWSTR = w!("EternalMonitor");
+    /// Where Windows notes that someone turned the entry off in Task Manager.
+    const APPROVED_KEY_PATH: PCWSTR =
+        w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
 
     /// Return the first non-loopback IPv4 address bound to a local adapter, via the Win32
     /// IP Helper API. Used only as a fallback when the route-probe trick can't determine the LAN IP.
@@ -142,6 +145,47 @@ mod windows_impl {
         }
     }
 
+    /// For the uninstaller: takes the entry away, and what Windows noted about
+    /// it. That of a copy somewhere else stays.
+    pub fn forget(exe: &std::path::Path) -> Result<(), String> {
+        forget_in(RUN_KEY_PATH, APPROVED_KEY_PATH, exe)
+    }
+
+    fn forget_in(run: PCWSTR, approved: PCWSTR, exe: &std::path::Path) -> Result<(), String> {
+        let mut command = [0u16; 1024];
+        let mut size = std::mem::size_of_val(&command) as u32;
+        // SAFETY: the names are NUL-terminated, and `size` is the buffer's.
+        let read = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                run,
+                RUN_VALUE_NAME,
+                RRF_RT_REG_SZ,
+                None,
+                Some(command.as_mut_ptr().cast()),
+                Some(&mut size),
+            )
+        };
+        match read {
+            ERROR_SUCCESS => {
+                let command = String::from_utf16_lossy(&command).to_lowercase();
+                if !command.contains(&exe.to_string_lossy().to_lowercase()) {
+                    return Ok(());
+                }
+            }
+            ERROR_FILE_NOT_FOUND => {}
+            status => return Err(format!("Failed to read startup entry: {status:?}")),
+        }
+        for key in [run, approved] {
+            // SAFETY: as above.
+            match unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, key, RUN_VALUE_NAME) } {
+                ERROR_SUCCESS | ERROR_FILE_NOT_FOUND => {}
+                status => return Err(format!("Failed to remove startup entry: {status:?}")),
+            }
+        }
+        Ok(())
+    }
+
     fn create_run_key() -> Result<OwnedRegKey, String> {
         let mut key = HKEY::default();
         let status = unsafe {
@@ -203,6 +247,55 @@ mod windows_impl {
     mod tests {
         use super::ipv4_from_inaddr;
         use std::net::Ipv4Addr;
+
+        #[test]
+        fn forgetting_takes_only_this_copys_entry() {
+            use super::*;
+            use windows::Win32::System::Registry::{RegDeleteTreeW, RegSetKeyValueW};
+            const ROOT: PCWSTR = w!("Software\\EternalMonitor-Test-Forget");
+            const RUN: PCWSTR = w!("Software\\EternalMonitor-Test-Forget\\Run");
+            const APPROVED: PCWSTR = w!("Software\\EternalMonitor-Test-Forget\\Approved");
+            let exe =
+                std::path::Path::new(r"C:\Program Files\EternalMonitor\EternalMonitor-host.exe");
+            let set = |key: PCWSTR, command: &str| {
+                let bytes = startup_command_bytes(OsStr::new(command));
+                let (data, size) = (bytes.as_ptr().cast(), bytes.len() as u32);
+                let status = unsafe {
+                    RegSetKeyValueW(
+                        HKEY_CURRENT_USER,
+                        key,
+                        RUN_VALUE_NAME,
+                        REG_SZ.0,
+                        Some(data),
+                        size,
+                    )
+                };
+                assert_eq!(status, ERROR_SUCCESS);
+            };
+            let there = |key: PCWSTR| unsafe {
+                RegGetValueW(
+                    HKEY_CURRENT_USER,
+                    key,
+                    RUN_VALUE_NAME,
+                    RRF_RT_REG_SZ,
+                    None,
+                    None,
+                    None,
+                ) == ERROR_SUCCESS
+            };
+            set(RUN, r"D:\Other\EternalMonitor-host.exe");
+            set(APPROVED, "off");
+            forget_in(RUN, APPROVED, exe).unwrap();
+            assert!(there(RUN) && there(APPROVED), "another copy's");
+            set(RUN, &exe.to_string_lossy().to_uppercase());
+            forget_in(RUN, APPROVED, exe).unwrap();
+            assert!(!there(RUN) && !there(APPROVED));
+            // Turned off in the app: only Windows' note is left.
+            set(APPROVED, "off");
+            forget_in(RUN, APPROVED, exe).unwrap();
+            assert!(!there(APPROVED));
+            let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, ROOT) };
+        }
 
         #[test]
         fn startup_command_round_trips_through_windows_argument_parsing() {

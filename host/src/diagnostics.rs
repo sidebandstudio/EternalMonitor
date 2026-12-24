@@ -185,6 +185,8 @@ fn log_stream_summary(shared: &SharedControl) {
         retransmits = sample.transport_retransmits, usb_drops = sample.usb_frames_dropped,
         pointer_sent = sample.pointer_states_sent, pointer_shapes = sample.pointer_shapes_sent,
         usb_state = %sample.usb_link_state, usb_devices = sample.usb_devices,
+        usb_way = sample.cable.told.way.as_str(), usb_trouble = sample.cable.told.trouble(),
+        usb_took_ms = sample.cable.told.took.as_millis() as u64,
         capture_heartbeat_age_ms = now_ms.saturating_sub(shared.hb_capture_frame_ms.load(Relaxed)),
         encode_heartbeat_age_ms = now_ms.saturating_sub(shared.hb_encode_frame_ms.load(Relaxed)),
         "Support stream summary");

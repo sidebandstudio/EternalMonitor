@@ -18,6 +18,7 @@ final class ControlChannel {
         let streamConfig: StreamConfig
         /// Followed through the session with `Heartbeat.hostCaps`.
         var hostCaps: UInt16
+        var more: UInt32 = 0
         var authToken: Data
     }
 
@@ -58,6 +59,8 @@ final class ControlChannel {
 
     private var sessionId: UInt32 = 0
     private var hostCaps: UInt16 = 0
+    /// As `HelloAck.more`, followed like `hostCaps`.
+    private var more: UInt32 = 0
     private var msgSeq: UInt32 = 0
     private var clientNonce: UInt32 = 0
     /// The latest HELLO2's nonce, kept after its answer.
@@ -159,7 +162,7 @@ final class ControlChannel {
     func startHandshake(listenPort: UInt16, identity: ClientIdentity) {
         queue.async { [self] in
             sessionId = 0
-            hostCaps = 0
+            (hostCaps, more) = (0, 0)
             msgSeq = 0
             helloAttempts = 0
             waitingForStream = false
@@ -252,7 +255,7 @@ final class ControlChannel {
         case .heartbeat(let heartbeat):
             guard header.sessionId == sessionId, sessionId != 0 else { return }
             lastHeartbeatAtUs.withLock { $0 = Self.clientNowUs() }
-            if let caps = heartbeat.hostCaps { hostCaps = caps }
+            if let caps = heartbeat.hostCaps { (hostCaps, more) = (caps, heartbeat.more) }
             onHeartbeat?(heartbeat)
         case .bye(let reason):
             guard header.sessionId == sessionId, sessionId != 0 else { return }
@@ -349,7 +352,7 @@ final class ControlChannel {
         }
 
         sessionId = ack.sessionId
-        hostCaps = ack.hostCaps
+        (hostCaps, more) = (ack.hostCaps, ack.more)
         talk = TalkEnd()
         pointer?.reset()
         SupportDiagnostics.notePCName(ack.hostName)
@@ -365,6 +368,7 @@ final class ControlChannel {
             livenessTimeoutMs: ack.livenessTimeoutMs,
             streamConfig: ack.streamConfig,
             hostCaps: ack.hostCaps,
+            more: ack.more,
             authToken: ack.authToken
         ))
     }
@@ -569,6 +573,14 @@ final class ControlChannel {
                 if (event.kind == 4 || event.kind == 5) && hostCaps & HelloAck.hostCapKeyboard == 0 { continue }
                 sendMessage(.inputEvent(event))
             }
+        }
+    }
+
+    /// How the fingers are, `copies` times. As hot as `sendInputs`.
+    func sendFingers(_ fingers: Fingers, copies: Int) {
+        queue.async { [self] in
+            guard sessionId != 0, more & HelloAck.moreTouch != 0 else { return }
+            for _ in 0..<copies { sendMessage(.fingers(fingers)) }
         }
     }
 

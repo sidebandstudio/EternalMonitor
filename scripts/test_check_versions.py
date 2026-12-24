@@ -196,6 +196,8 @@ class CheckVersionsTest(unittest.TestCase):
             ("windows", lambda c: c.update(attach_timeout_s=61)),
             ("windows", lambda c: c.update(attach_timeout_s="45")),
             ("windows", lambda c: c.update(attach_seconds=45)),
+            ("windows", lambda c: c.update(cable_uses_apple_devices="true")),
+            ("windows", lambda c: c.update(cable_uses_apple_devices=1)),
             ("windows", lambda c: c.update(second_screen_rules=[c["second_screen_rules"][0]] * 9)),
             ("windows", lambda c: c["second_screen_rules"].append({"gpus": ["intel", "nvidia"]})),
             ("windows", lambda c: c["second_screen_rules"].append(

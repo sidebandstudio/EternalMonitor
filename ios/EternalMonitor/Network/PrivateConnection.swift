@@ -743,7 +743,7 @@ final class PrivateConnection {
             livenessTimeoutMs: accept.livenessTimeoutMs,
             streamConfig: StreamConfig(streamEpoch: config.streamEpoch, width: config.width, height: config.height,
                                        fps: config.fps, codec: config.codec, flags: config.flags, bitrateBps: config.bitrateBps),
-            hostName: accept.hostName, hostCaps: accept.hostCaps))
+            hostName: accept.hostName, hostCaps: accept.hostCaps, more: accept.more))
     }
 
     // MARK: - What the app hears

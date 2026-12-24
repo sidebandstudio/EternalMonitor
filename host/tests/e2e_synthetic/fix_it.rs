@@ -68,7 +68,7 @@ impl Pc for OnThisPc {
 
     fn act(&mut self, act: Act) {
         match act {
-            Act::ReadFirewall | Act::OpenStore | Act::OpenAppleDevices => {}
+            Act::ReadFirewall | Act::TryCable => {}
             act => self.pc.act(act),
         }
     }

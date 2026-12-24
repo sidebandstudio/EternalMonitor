@@ -80,7 +80,13 @@ struct Paint {
 
 // Text and line art are drawn at twice the output resolution. The memory
 // DC owns no persistent objects, including while the tray is closed.
-unsafe fn buffered(panel: &Panel, dest: HDC, width: i32, height: i32, draw: impl FnOnce(&Paint)) {
+unsafe fn buffered(
+    (dpi, rtl): (u32, bool),
+    dest: HDC,
+    width: i32,
+    height: i32,
+    draw: impl FnOnce(&Paint),
+) {
     let dc = CreateCompatibleDC(dest);
     let bmp = CreateCompatibleBitmap(dest, width * 2, height * 2);
     if !dc.is_invalid() && !bmp.is_invalid() {
@@ -88,13 +94,13 @@ unsafe fn buffered(panel: &Panel, dest: HDC, width: i32, height: i32, draw: impl
         let _ = SetBkMode(dc, TRANSPARENT);
         SelectObject(dc, GetStockObject(DC_BRUSH));
         SelectObject(dc, GetStockObject(NULL_PEN));
-        let scale = panel.dpi as f32 / 48.0;
+        let scale = dpi as f32 / 48.0;
         let p = Paint {
             dc,
             scale,
             width: width as f32 * 2.0 / scale,
             height: height as f32 * 2.0 / scale,
-            rtl: panel.rtl,
+            rtl,
         };
         p.fill([0.0, 0.0, p.width, p.height], CANVAS);
         draw(&p);
@@ -257,6 +263,23 @@ impl Paint {
         extent.cx as f32 / self.scale
     }
 
+    /// How wide [`Self::text`] draws one line. Arabic is wider there than
+    /// [`Self::text_width`] says.
+    unsafe fn drawn_width(&self, value: &str, (size, weight): (f32, i32)) -> f32 {
+        let mut r = RECT::default();
+        let mut chars: Vec<u16> = value.encode_utf16().collect();
+        let mut flags = DT_CALCRECT | DT_NOPREFIX | DT_SINGLELINE;
+        if self.rtl {
+            flags |= DT_RTLREADING;
+        }
+        let font = self.font(value, size, weight);
+        let old = SelectObject(self.dc, font);
+        DrawTextW(self.dc, &mut chars, &mut r, flags);
+        SelectObject(self.dc, old);
+        let _ = DeleteObject(font);
+        (r.right - r.left) as f32 / self.scale
+    }
+
     /// The home page's picture of `mode` (see `home::paint_mode`), 62 × 30.
     /// It is the same picture in a right-to-left language.
     unsafe fn mode(&self, mode: ScreenMode, x: f32, y: f32, ink: Color32, bg: Color32) {
@@ -319,7 +342,7 @@ const SMALL_TEXT: (f32, i32) = (12.5, 400);
 pub(super) unsafe fn contents(panel: &Panel, dc: HDC) {
     let view = panel.view.borrow().clone();
     let size = (panel.px(panel.width), panel.px(panel.height()));
-    buffered(panel, dc, size.0, size.1, |p| {
+    buffered((panel.dpi, panel.rtl), dc, size.0, size.1, |p| {
         let (w, h) = (p.width, p.height);
         p.fill([0.0, 0.0, w, h], BORDER_STRONG);
         p.fill([1.0, 1.0, w - 2.0, h - 2.0], CANVAS);
@@ -373,6 +396,46 @@ pub(super) unsafe fn contents(panel: &Panel, dc: HDC) {
     });
 }
 
+/// How wide and high the closing sign is for its two lines.
+pub(super) fn sign_size((dpi, rtl): (u32, bool), lines: [&str; 2]) -> (f32, f32) {
+    let p = Paint {
+        dc: unsafe { CreateCompatibleDC(None) },
+        scale: dpi as f32 / 48.0,
+        width: 0.0,
+        height: 0.0,
+        rtl,
+    };
+    let [title, line] = [(lines[0], TITLE), (lines[1], SMALL_TEXT)]
+        .map(|(text, font)| unsafe { p.drawn_width(text, font).ceil() });
+    let _ = unsafe { DeleteDC(p.dc) };
+    (title.max(line) + 1.0 + 2.0 * SIGN_PAD, 86.0)
+}
+
+const SIGN_PAD: f32 = 20.0;
+
+pub(super) unsafe fn sign(look: (u32, bool), dc: HDC, size: (i32, i32), lines: [&str; 2]) {
+    buffered(look, dc, size.0, size.1, |p| {
+        let (w, h) = (p.width, p.height);
+        p.fill([0.0, 0.0, w, h], BORDER_STRONG);
+        p.fill([1.0, 1.0, w - 2.0, h - 2.0], CANVAS);
+        let inner = w - 2.0 * SIGN_PAD;
+        p.text(
+            [SIGN_PAD, 19.0, inner, 24.0],
+            lines[0],
+            TITLE,
+            TEXT,
+            DT_LEFT,
+        );
+        p.text(
+            [SIGN_PAD, 45.0, inner, 22.0],
+            lines[1],
+            SMALL_TEXT,
+            TEXT_MUTED,
+            DT_LEFT,
+        );
+    });
+}
+
 pub(super) unsafe fn button(panel: &Panel, button: Button, item: &DRAWITEMSTRUCT) {
     let view = panel.view.borrow().clone();
     let pressed = item.itemState.0 & ODS_SELECTED.0 != 0;
@@ -380,7 +443,8 @@ pub(super) unsafe fn button(panel: &Panel, button: Button, item: &DRAWITEMSTRUCT
     let focus = item.itemState.0 & (ODS_FOCUS.0 | ODS_NOFOCUSRECT.0) == ODS_FOCUS.0;
     let caption = button.caption();
     let r = item.rcItem;
-    buffered(panel, item.hDC, r.right - r.left, r.bottom - r.top, |p| {
+    let look = (panel.dpi, panel.rtl);
+    buffered(look, item.hDC, r.right - r.left, r.bottom - r.top, |p| {
         let whole = [0.0, 0.0, p.width, p.height];
         let line = if focus { 2.0 } else { 1.0 };
         if let Some(mode) = button.mode() {

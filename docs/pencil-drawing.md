@@ -66,7 +66,8 @@ top edge opens the controls, and leaves while you draw.
 The mode applies at the next connection. Changed under **iPad settings**, or on
 the iPad while it is connected, it makes that connection by itself. **Connect by
 cable** stays as it is on the iPad. Outside drawing mode, a Pencil stroke
-also suppresses concurrent finger gestures until those fingers lift.
+also suppresses concurrent finger gestures until those fingers lift, whatever
+[fingers work as](keyboard-input.md#what-fingers-work-as).
 
 Apple Pencil 1st generation, 2nd generation and Pro support pressure on their
 compatible iPads. **Apple Pencil USB-C does not have a pressure sensor.** A USB
@@ -102,6 +103,30 @@ does not throttle them to the video's frame rate or send predicted points,
 which CSP could not undo once painted. Coordinates use the same aspect-fit
 rectangle as the renderer. A stroke that leaves the displayed image clamps to
 its edge; a new stroke in a letterbox bar does not start drawing.
+
+On Windows, with **Drawing mode** off, a tap lands where it began
+(`host/src/input/pen_taps.rs`). The press goes out at once. The moves after it
+wait on the PC while the tip stays within 1/500 of the picture's width of that
+place, about 0.5 mm on an 11-inch iPad, for at most 150 ms. A tip that lifts by
+then has tapped, and those moves land on the place of the press. Otherwise they
+follow in order at their own places. No sample is dropped, and each keeps its own
+pressure and tilt, so a stroke that begins slowly is drawn whole. A dot of less
+than that size loses its shape, which is why the rule is off in Drawing mode, on
+a graphics tablet, and with an iPad app that doesn't say whether Drawing mode is
+on.
+
+A tip that never left that place and ends without a lift, because iPadOS took
+the touch away or the connection is gone, leaves nothing behind. Windows ignores
+that a contact is marked as cancelled. It takes the end for a lift, which clicks
+or, after a tip that rested, opens a menu. So the host creates a new pen device
+and destroys the old one, whose contact goes with it. If Windows gives no new
+device, the contact ends as it does everywhere else: marked as cancelled, where
+Windows last had it.
+
+A second tap is not moved onto the first: that would move the dots and short
+lines of handwriting too. Windows itself takes it as a double-tap up to 6 pixels
+away. On the reference PC that was the same at 100, 150 and 200 %, and it is
+about 0.6 mm where the picture has the iPad's own pixels.
 
 USB uses the existing reliable tunnel, TCP_NODELAY in both directions, and
 single copies of input edges. A coalesced sample batch crosses the control

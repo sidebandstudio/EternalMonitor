@@ -210,6 +210,7 @@ fn client_transcript() -> Vec<(&'static str, Vec<u8>)> {
         host_name: long_host_name(),
         slot_status: full_status(),
         rights: 0xFF,
+        more: 0,
     });
     let accept_bytes = accept.encode();
     let (msg2_max, host_keys) = responder(&i, &msg1, &max_ephemeral)
