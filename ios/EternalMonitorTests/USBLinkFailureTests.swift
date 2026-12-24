@@ -485,6 +485,55 @@ final class USBLinkFailureTests: XCTestCase {
         XCTAssertEqual(manager.state, .connecting, "Try again takes the cable again")
     }
 
+    /// The full screen of buttons is there while the cable is gone, and stays
+    /// until the PC has answered on it again. Its way back works in between.
+    func testTheButtonsStayWhileTheCableComesBack() async throws {
+        let previous = ["allowUSB", "onlyDeck"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+        let previousPort = ProcessInfo.processInfo.environment["EM_USB_PORT"]
+        defer {
+            for (key, value) in previous { UserDefaults.standard.set(value, forKey: key) }
+            if let previousPort { setenv("EM_USB_PORT", previousPort, 1) } else { unsetenv("EM_USB_PORT") }
+        }
+        setenv("EM_USB_PORT", "0", 1)
+        UserDefaults.standard.set(true, forKey: "allowUSB")
+        for goesBack in [false, true] {
+            UserDefaults.standard.set(true, forKey: "onlyDeck")
+            let (manager, first) = try await connectOverCable()
+            defer { first.stop(); manager.cancel() }
+            manager.refreshUSBAvailability()
+            await answer(hostCaps: HelloAck.hostCapDeck)
+            try await until("the buttons") { manager.state == .connected && manager.showsOnlyDeck }
+            manager.deck.previewPages(notReady: nil, connected: true, mac: false, answers: false)
+
+            shutdown(peer, SHUT_RDWR)
+            try await until("the cable is gone") { manager.state == .disconnected }
+            XCTAssertTrue(manager.showsOnlyDeck, "the buttons wait")
+            let cable = try await plugIn(manager)
+            defer { cable.stop() }
+            XCTAssertEqual(manager.state, .connecting)
+            XCTAssertTrue(manager.showsOnlyDeck, "the PC hasn't answered yet")
+            if goesBack {
+                manager.beOnlyDeck(false)
+                XCTAssertFalse(manager.showsOnlyDeck)
+            }
+            await answer(hostCaps: HelloAck.hostCapDeck)
+            if goesBack {
+                // This call had asked for the buttons alone, so there is another.
+                try await until("another call") { manager.state == .disconnected }
+                let last = try await plugIn(manager)
+                defer { last.stop() }
+                XCTAssertFalse(manager.showsOnlyDeck)
+                await answer(hostCaps: HelloAck.hostCapDeck)
+                try sendKeyframeOverCable()
+                try await until("the picture") { manager.state == .connected }
+                XCTAssertFalse(manager.showsOnlyDeck)
+            } else {
+                try await until("the buttons are back") { manager.state == .connected }
+                XCTAssertTrue(manager.showsOnlyDeck)
+            }
+        }
+    }
+
     /// The PC connects the cable again, as it does a second after each
     /// close, and offers it to the iPad.
     private func plugIn(_ manager: ConnectionManager) async throws -> FramedLink {

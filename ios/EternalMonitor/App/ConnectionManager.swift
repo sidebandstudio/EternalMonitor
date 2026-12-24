@@ -605,6 +605,7 @@ final class ConnectionManager: ObservableObject {
         // The same PC, back after a change of mode, took nothing over.
         cableTookOver = (state != .disconnected || reconnectCycleID != nil) && screen.changingTo == nil
         let returning = (isReturning && state == .connecting) || cableWait == .returning
+        let deckStays = showsOnlyDeck
         endReconnectCycle()
         if state != .disconnected {
             E2E.linkSwitch(from: "udp", to: "usb")
@@ -612,6 +613,7 @@ final class ConnectionManager: ObservableObject {
         }
         isReturning = returning
         connect(target: .usb(link))
+        deckStaysForCable = deckStays
     }
 
     /// Whether an older PC's call over the paused cable comes after a pause
@@ -931,7 +933,13 @@ final class ConnectionManager: ObservableObject {
         if isSwitchingDeck, deck.deck.pages != nil, pairingPrompt == nil, versionMismatch == nil, problem == nil { return true }
         guard sessionWantsOnlyDeck, deck.deck.pages != nil, pairingPrompt == nil, versionMismatch == nil else { return false }
         return lostPC != nil && lostPC?.reason == nil || isReturning || watchingForPC || reconnectAttempt > 0 || problem.map(comesBack) == true
+            || deckStaysForCable && state == .connecting
     }
+
+    /// The cable is back while the buttons wait for it: they stay until the
+    /// computer has answered, as with every other try.
+    private var deckStaysForCable = false
+
     /// Buttons were asked for, and this computer has none.
     var missesDeck: Bool { state == .connected && sessionWantsOnlyDeck && !sessionHasDeck }
 
@@ -1786,6 +1794,7 @@ final class ConnectionManager: ObservableObject {
         sessionMediaSize = nil
         mediaSizeFromStep = false
         mediaSizeKey = nil
+        deckStaysForCable = false
         let continuing = normalizedHost == debugState.host && port == debugState.port
             && firstFrameAt == nil && ProcessInfo.processInfo.systemUptime - attemptStartedAt < 600
         recentAttempts = continuing ? recentAttempts + 1 : 1
