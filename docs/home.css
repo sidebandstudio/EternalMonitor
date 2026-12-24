@@ -10,6 +10,8 @@
    copy of .world, one 2048 x 1152 painting: each copy is moved by its screen's
    place on the desk, so wherever the iPad stands it shows what lies there. */
 
+/* Things that glide in from the side never widen the page. */
+.home main { overflow-x: clip; }
 .hero { padding-top: clamp(20px, 3.4svh, 44px); }
 .hero h1 { font-size: clamp(2.875rem, 0.3rem + 6.35vw, 6.65rem); }
 .hero-row {

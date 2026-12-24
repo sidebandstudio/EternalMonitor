@@ -1,0 +1,57 @@
+# EternalMonitor
+
+> EternalMonitor is a free, open source app that turns an iPad or iPhone into a second screen for a Windows PC or Mac, over Wi-Fi or a USB cable. It can also mirror the PC's screen, work as a drawing tablet with Apple Pencil pressure, act as a webcam for Windows 11 and show buttons for the computer. It is made by Sideband Studio and needs no account.
+
+## Facts
+
+- Price: free. No account, no subscription, no ads.
+- License: MIT. Source: https://github.com/sidebandstudio/EternalMonitor
+- Stable version: 0.3.9, December 24, 2026. For Windows and iPad.
+- Beta version: 0.4 Beta, December 24, 2026. For Windows, Mac, iPad, iPhone and iPhone Duo.
+- Windows: 64-bit Windows 10 version 1809 or later, or Windows 11, with NVIDIA, AMD or Intel graphics. Second screen is built for Windows 11 and works on some Windows 10 PCs. Mirror works on both.
+- iPad: iPadOS 17 or later.
+- Mac (Beta): an Apple chip (M1 or later) and macOS 14 or later. Macs with an Intel chip are not supported.
+- iPhone and iPhone Duo (Beta): iOS 17 or later.
+- Connection: Wi-Fi or a USB cable. In the 0.4 Beta the cable needs no Apple app on the PC. Stable needs Apple's free Apple Devices app.
+- Frame rate: up to 120 fps on an iPad with ProMotion.
+- Apple Pencil: pressure and tilt reach Windows apps through Windows Ink, for example Clip Studio Paint, Krita and Photoshop.
+- Encryption: in the 0.4 Beta, picture, sound and typing are encrypted when both devices have the newest version. Stable 0.3.9 does not encrypt them.
+- Languages: the apps and the website come in 11 languages.
+
+## New in the 0.4 Beta
+
+- iPhone, iPhone Duo and Mac support.
+- Webcam: choose the camera "EternalMonitor" in Zoom, Teams or Discord on Windows 11. The iPhone or iPad asks first. No sound is sent.
+- Deck: big buttons for volume, microphone, music, shortcuts, programs, folders, web pages and OBS. A free alternative to a hardware button deck.
+- Touchscreen: use fingers on the iPad as on a Windows tablet. Windows only.
+- AI agents: Claude Code, Codex, Cursor and others can move the iPad or add buttons through MCP. It is off until someone turns it on.
+- Fix it: a repair tool in the Windows app.
+
+## Download
+
+- [Download page](https://eternalmonitor.dev/download.html): Windows, Mac, iPad and iPhone, Stable and Beta
+- [iPad app on the App Store](https://apps.apple.com/app/id6774838098)
+- [Beta for iPad and iPhone in TestFlight](https://testflight.apple.com/join/ppc9QfXc)
+
+## Guides
+
+- [iPad as a second monitor for Windows](https://eternalmonitor.dev/ipad-second-monitor-windows.html)
+- [iPad as a second monitor for a Mac](https://eternalmonitor.dev/ipad-second-monitor-mac.html)
+- [iPhone as a second monitor](https://eternalmonitor.dev/iphone-second-monitor.html)
+- [iPhone or iPad as a webcam for Windows](https://eternalmonitor.dev/iphone-webcam-windows.html)
+- [iPad as a Stream Deck alternative](https://eternalmonitor.dev/ipad-stream-deck.html)
+- [iPad as a drawing tablet for Windows](https://eternalmonitor.dev/ipad-drawing-tablet-windows.html)
+
+## Compare
+
+- [Sidecar for Windows](https://eternalmonitor.dev/sidecar-for-windows.html): Apple's Sidecar needs a Mac
+- [Eight apps compared](https://eternalmonitor.dev/alternatives.html): Duet Display, spacedesk, Splashtop Wired XDisplay, Twomon SE, Luna Display, Any Display, Deskreen and EternalMonitor
+- [Compatibility](https://eternalmonitor.dev/compatibility.html): tested PCs and iPads, with measurements
+
+## More
+
+- [What's new](https://eternalmonitor.dev/updates.html): release notes
+- [Help](https://eternalmonitor.dev/known-issues.html): known problems and fixes
+- [Press kit](https://eternalmonitor.dev/press.html): facts and images
+- [Privacy](https://eternalmonitor.dev/privacy.html)
+- Contact: hello@sideband.studio

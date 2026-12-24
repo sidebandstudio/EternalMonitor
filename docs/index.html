@@ -63,8 +63,8 @@
     })();
   </script>
   <script src="i18n.js" async></script>
-  <title data-i18n="index.title">EternalMonitor | Free iPad second monitor for Windows</title>
-  <meta name="description" content="Use your iPad as a second monitor for Windows over USB or Wi-Fi. Mirror your PC or draw with Apple Pencil. Free and open source." data-i18n-content="index.description">
+  <title data-i18n="index.title">Free iPad second monitor for Windows and Mac | EternalMonitor</title>
+  <meta name="description" content="Turn your iPad or iPhone into a second screen for a Windows PC or Mac, over Wi-Fi or a cable. Also a webcam, buttons and a drawing tablet. Free and open source." data-i18n-content="index.description">
   <link rel="canonical" href="https://eternalmonitor.dev/">
   <link rel="alternate" hreflang="en" href="https://eternalmonitor.dev/">
   <link rel="alternate" hreflang="es" href="https://eternalmonitor.dev/es/">
@@ -80,16 +80,16 @@
   <link rel="alternate" hreflang="x-default" href="https://eternalmonitor.dev/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="EternalMonitor">
-  <meta property="og:title" content="EternalMonitor | Free iPad second monitor for Windows" data-i18n-content="index.title">
-  <meta property="og:description" content="Use your iPad as a second monitor for Windows over USB or Wi-Fi. Mirror your PC or draw with Apple Pencil. Free and open source." data-i18n-content="index.description">
+  <meta property="og:title" content="Free iPad second monitor for Windows and Mac | EternalMonitor" data-i18n-content="index.title">
+  <meta property="og:description" content="Turn your iPad or iPhone into a second screen for a Windows PC or Mac, over Wi-Fi or a cable. Also a webcam, buttons and a drawing tablet. Free and open source." data-i18n-content="index.description">
   <meta property="og:locale" content="en_US" data-i18n-content="meta.ogLocale">
   <meta property="og:url" content="https://eternalmonitor.dev/">
   <meta property="og:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="EternalMonitor">
-  <meta name="twitter:description" content="Use your iPad as a second monitor for Windows over USB or Wi-Fi. Mirror your PC or draw with Apple Pencil. Free and open source." data-i18n-content="index.description">
+  <meta name="twitter:title" content="Free iPad second monitor for Windows and Mac | EternalMonitor">
+  <meta name="twitter:description" content="Turn your iPad or iPhone into a second screen for a Windows PC or Mac, over Wi-Fi or a cable. Also a webcam, buttons and a drawing tablet. Free and open source." data-i18n-content="index.description">
   <meta name="twitter:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta name="author" content="Sideband Studio">
   <meta name="theme-color" content="#0a0a0b">
@@ -118,6 +118,7 @@
         "name": "Sideband Studio",
         "url": "https://sideband.studio",
         "email": "hello@sideband.studio",
+        "logo": "https://eternalmonitor.dev/assets/icon.png",
         "sameAs": [
           "https://github.com/sidebandstudio",
           "https://discord.gg/Xc7NykBZ6z"
@@ -127,14 +128,15 @@
         "@type": "SoftwareApplication",
         "@id": "https://eternalmonitor.dev/#app",
         "name": "EternalMonitor",
-        "description": "Use your iPad as a second monitor for Windows over USB or Wi-Fi. Mirror your PC or draw with Apple Pencil. Free and open source.",
+        "description": "Turn your iPad or iPhone into a second screen for a Windows PC or Mac, over Wi-Fi or a cable. Also a webcam, buttons and a drawing tablet. Free and open source.",
         "url": "https://eternalmonitor.dev/",
         "image": "https://eternalmonitor.dev/assets/og.png",
         "screenshot": [
-          "https://eternalmonitor.dev/assets/windows-home.webp",
-          "https://eternalmonitor.dev/assets/og.png"
+          "https://eternalmonitor.dev/assets/og.png",
+          "https://eternalmonitor.dev/assets/og/webcam.jpg",
+          "https://eternalmonitor.dev/assets/og/deck.jpg"
         ],
-        "operatingSystem": "Windows 10 (1809 or later), Windows 11, iPadOS 17 or later",
+        "operatingSystem": "Windows 10 version 1809 or later, Windows 11, iPadOS 17 or later. In Beta: macOS 14 or later, iOS 17 or later",
         "applicationCategory": "UtilitiesApplication",
         "offers": {
           "@type": "Offer",
@@ -146,25 +148,134 @@
         "downloadUrl": "https://eternalmonitor.dev/download.html",
         "releaseNotes": "https://eternalmonitor.dev/updates.html",
         "featureList": [
-          "Second screen that extends the Windows desktop onto an iPad",
+          "Use an iPad as a second monitor for Windows",
           "Mirror a Windows PC on an iPad",
           "Graphics tablet with Apple Pencil pressure and tilt as Windows Ink",
-          "USB cable or Wi-Fi",
-          "Controls on the iPad for position, orientation, text size and sound",
-          "Fix it, a repair tool in the Windows app",
+          "Wi-Fi or USB cable",
           "Up to 120 fps on iPads with ProMotion",
-          "Works with NVIDIA, AMD and Intel graphics",
-          "PC audio on the iPad",
-          "11 languages"
+          "PC sound on the iPad",
+          "11 languages",
+          "0.4 Beta: works with iPhone, iPhone Duo and Mac",
+          "0.4 Beta: encrypted picture, sound and typing",
+          "0.4 Beta: iPhone or iPad as a webcam on Windows 11",
+          "0.4 Beta: Deck, buttons for volume, shortcuts, programs and OBS",
+          "0.4 Beta: the iPad as a touchscreen for Windows",
+          "0.4 Beta: works with AI agents such as Claude Code, Codex and Cursor"
         ],
         "sameAs": [
-          "https://github.com/sidebandstudio/EternalMonitor"
+          "https://github.com/sidebandstudio/EternalMonitor",
+          "https://apps.apple.com/app/id6774838098"
         ],
         "author": {
           "@id": "https://eternalmonitor.dev/#org"
         },
         "publisher": {
           "@id": "https://eternalmonitor.dev/#org"
+        }
+      }
+    ]
+  }
+  </script>
+  <script type="application/ld+json" data-english-only>
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "url": "https://eternalmonitor.dev/",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "What is EternalMonitor?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "It’s a free, open source app that turns an iPad or iPhone into a second screen for a Windows PC or Mac. It can also mirror your screen, work as a graphics tablet, show buttons for your PC and be your webcam."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is it free?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. All the apps are free and open source. You don’t need an account."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Should I get Stable or the Beta?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "The Beta has everything on this page. It’s new, so things can break. Stable has the second screen, Mirror and the graphics tablet for Windows and iPad. You can switch between them."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does it work with a Mac?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes, with the Beta. You need a Mac with an Apple chip and macOS 14 or later, and the Beta on your iPad or iPhone. Set it up on a Mac."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can I use my iPhone as a second screen?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes, with the Beta. It works on every iPhone with iOS 17 or later. On iPhone Duo, the picture follows when you fold and unfold it. Set it up on an iPhone."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Should I use a cable or Wi-Fi?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Start with Wi-Fi. A cable gives you a steadier picture and can charge your iPad. In the Beta, a cable needs no Apple app on your PC. The first time, your PC needs the internet. Stable needs Apple’s free Apple Devices app."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can I use my iPhone or iPad as a webcam?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes, with the Beta on Windows 11. In Zoom, Teams, Discord or another app, choose EternalMonitor as the camera. Then choose the front or back camera on your device. It doesn’t send sound, so keep using your microphone. See how to set it up."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can I draw in my art app?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. Apps that use Windows Ink can respond to Apple Pencil pressure and tilt. Our drawing guide covers Clip Studio Paint, Krita and Photoshop."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can others on my Wi-Fi see my screen?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No, if both devices have the newest Beta. Picture, sound and typing are then encrypted. Older versions, including Stable, don’t encrypt them, so use Wi-Fi you trust."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How does it compare with Sidecar, Duet Display and spacedesk?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Sidecar needs a Mac and an iPad with the same Apple Account. EternalMonitor works with Windows and Mac, and it’s free. See the Sidecar comparison or compare Windows apps."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What do the apps send you?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "The apps send us device details, errors and connection information, including network addresses. We never receive your screen, sound or pairing codes. We remove your Windows username and device names. We keep reports for up to 30 days, plus up to 7 more in backups. Turn this off in Settings. Read the details."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What if something isn’t working?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "On your computer, open Help and pick what’s wrong. Check our Help page and the setup guide, or tell us what happened."
         }
       }
     ]
@@ -224,7 +335,7 @@
           <p class="lead" data-i18n="index.hero.lead">EternalMonitor turns your iPad or iPhone into a second screen for your Windows PC or Mac. It’s free.</p>
           <div class="hero-actions">
             <a href="download.html?channel=beta" class="btn btn-primary btn-lg" data-i18n="index.hero.beta">Get the 0.4 Beta</a>
-            <a href="download.html" class="btn btn-secondary btn-lg" data-i18n="index.hero.stable">Get Stable 0.3.9</a>
+            <a href="download.html" class="btn btn-secondary btn-lg" data-i18n="index.hero.stable">Get the stable version</a>
           </div>
         </div>
       </div>
@@ -700,7 +811,7 @@
               <li data-i18n="index.get.step3">Tap your computer’s name, or scan the code it shows.</li>
             </ol>
             <p class="get-req"><span data-for="windows" data-i18n="index.get.req">Windows 11 or Windows 10 version 1809 or later (64‑bit). On Windows 10, Mirror works on all PCs. Second screen works on some.</span><span data-for="mac" data-i18n="beta.mac.req">A Mac with an Apple chip (M1 or later) and macOS 14 or later</span><span data-for="ipad" data-i18n="common.req.ipados">iPadOS 17 or later (all iPads from 2018 onward and 2017 iPad Pro models)</span><span data-for="iphone duo" data-i18n="beta.phone.req">An iPhone or iPhone Duo with iOS 17 or later</span></p>
-            <p class="get-stable" data-for="windows" data-screen-for="ipad" data-i18n="index.get.stable">Don’t want a Beta? <a href="download.html">Get Stable 0.3.9</a>.</p>
+            <p class="get-stable" data-for="windows" data-screen-for="ipad" data-i18n="index.get.stable">Don’t want a Beta? <a href="download.html">Get the stable version</a>.</p>
           </div>
         </div>
       </div>
@@ -711,17 +822,17 @@
         <h2 id="faq-title" class="reveal" data-i18n="index.faq.title">Before you install</h2>
         <div class="faq reveal">
           <div>
-            <details><summary data-i18n="index.faq.what.q">What is EternalMonitor?</summary><div><p data-i18n="index.faq.what.a">It’s a free, open source app that turns an iPad or iPhone into a second screen for a Windows PC or Mac. It can also mirror your screen, work as a graphics tablet, show buttons for your PC and be your webcam.</p></div></details>
+            <details><summary data-i18n="index.faq.what.q">What is EternalMonitor?</summary><div><p data-i18n="index.faq.what.a">It’s a free, open source app that turns an iPad or iPhone into a second screen for a Windows PC or Mac. It can also mirror your screen, work as a <a href="ipad-drawing-tablet-windows.html">graphics tablet</a>, show <a href="ipad-stream-deck.html">buttons for your PC</a> and be your <a href="iphone-webcam-windows.html">webcam</a>.</p></div></details>
             <details><summary data-i18n="index.faq.free.q">Is it free?</summary><div><p data-i18n="index.faq.free.a">Yes. All the apps are free and open source. You don’t need an account.</p></div></details>
-            <details><summary data-i18n="index.faq.beta.q">Should I get Stable or the Beta?</summary><div><p data-i18n="index.faq.beta.a">The Beta has everything on this page. It’s new, so things can break. Stable 0.3.9 has the second screen, Mirror and the graphics tablet for Windows and iPad. You can <a href="download.html">switch between them</a>.</p></div></details>
-            <details><summary data-i18n="index.faq.mac.q">Does it work with a Mac?</summary><div><p data-i18n="index.faq.mac.a">Yes, with the Beta. You need a Mac with an Apple chip and macOS 14 or later, and the Beta on your iPad or iPhone. <a href="download.html#mac">Get the Beta for Mac</a>.</p></div></details>
-            <details><summary data-i18n="index.faq.phone.q">Can I use my iPhone as a second screen?</summary><div><p data-i18n="index.faq.phone.a">Yes, with the Beta. It works on every iPhone with iOS 17 or later. On iPhone Duo, the picture follows when you fold and unfold it.</p></div></details>
+            <details><summary data-i18n="index.faq.beta.q">Should I get Stable or the Beta?</summary><div><p data-i18n="index.faq.beta.a">The Beta has everything on this page. It’s new, so things can break. Stable has the second screen, Mirror and the graphics tablet for Windows and iPad. You can <a href="download.html">switch between them</a>.</p></div></details>
+            <details><summary data-i18n="index.faq.mac.q">Does it work with a Mac?</summary><div><p data-i18n="index.faq.mac.a">Yes, with the Beta. You need a Mac with an Apple chip and macOS 14 or later, and the Beta on your iPad or iPhone. <a href="ipad-second-monitor-mac.html">Set it up on a Mac</a>.</p></div></details>
+            <details><summary data-i18n="index.faq.phone.q">Can I use my iPhone as a second screen?</summary><div><p data-i18n="index.faq.phone.a">Yes, with the Beta. It works on every iPhone with iOS 17 or later. On iPhone Duo, the picture follows when you fold and unfold it. <a href="iphone-second-monitor.html">Set it up on an iPhone</a>.</p></div></details>
             <details><summary data-i18n="index.faq.usb.q">Should I use a cable or Wi‑Fi?</summary><div><p data-i18n="index.faq.usb.a">Start with Wi‑Fi. A cable gives you a steadier picture and can charge your iPad. In the Beta, a cable needs no Apple app on your PC. The first time, your PC needs the internet. Stable needs Apple’s free <a href="ipad-second-monitor-windows.html#usb">Apple Devices</a> app.</p></div></details>
           </div>
           <div>
-            <details><summary data-i18n="index.faq.camera.q">Can I use my iPhone or iPad as a webcam?</summary><div><p data-i18n="index.faq.camera.a">Yes, with the Beta on Windows 11. In Zoom, Teams, Discord or another app, choose EternalMonitor as the camera. Then choose the front or back camera on your device. It doesn’t send sound, so keep using your microphone.</p></div></details>
+            <details><summary data-i18n="index.faq.camera.q">Can I use my iPhone or iPad as a webcam?</summary><div><p data-i18n="index.faq.camera.a">Yes, with the Beta on Windows 11. In Zoom, Teams, Discord or another app, choose EternalMonitor as the camera. Then choose the front or back camera on your device. It doesn’t send sound, so keep using your microphone. <a href="iphone-webcam-windows.html">See how to set it up</a>.</p></div></details>
             <details><summary data-i18n="index.faq.draw.q">Can I draw in my art app?</summary><div><p data-i18n="index.faq.draw.a">Yes. Apps that use Windows Ink can respond to Apple Pencil pressure and tilt. Our <a href="ipad-drawing-tablet-windows.html">drawing guide</a> covers Clip Studio Paint, Krita and Photoshop.</p></div></details>
-            <details><summary data-i18n="index.faq.encrypted.q">Can others on my Wi‑Fi see my screen?</summary><div><p data-i18n="index.faq.encrypted.a">No, if both devices have the newest Beta. Picture, sound and typing are then encrypted. Older versions, including Stable 0.3.9, don’t encrypt them, so use Wi‑Fi you trust.</p></div></details>
+            <details><summary data-i18n="index.faq.encrypted.q">Can others on my Wi‑Fi see my screen?</summary><div><p data-i18n="index.faq.encrypted.a">No, if both devices have the newest Beta. Picture, sound and typing are then encrypted. Older versions, including Stable, don’t encrypt them, so use Wi‑Fi you trust.</p></div></details>
             <details><summary data-i18n="index.faq.compare.q">How does it compare with Sidecar, Duet Display and spacedesk?</summary><div><p data-i18n="index.faq.compare.a">Sidecar needs a Mac and an iPad with the same Apple Account. EternalMonitor works with Windows and Mac, and it’s free. See the <a href="sidecar-for-windows.html">Sidecar comparison</a> or <a href="alternatives.html">compare Windows apps</a>.</p></div></details>
             <details><summary data-i18n="index.faq.data.q">What do the apps send you?</summary><div><p data-i18n="index.faq.data.a">The apps send us device details, errors and connection information, including network addresses. We never receive your screen, sound or pairing codes. We remove your Windows username and device names. We keep reports for up to 30 days, plus up to 7 more in backups. Turn this off in Settings. <a href="privacy.html">Read the details</a>.</p></div></details>
             <details><summary data-i18n="index.faq.broken.q">What if something isn’t working?</summary><div><p data-i18n="index.faq.broken.a">On your computer, open Help and pick what’s wrong. Check our <a href="known-issues.html">Help page</a> and the <a href="ipad-second-monitor-windows.html#tips">setup guide</a>, or <a href="download.html#feedback">tell us</a> what happened.</p></div></details>

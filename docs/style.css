@@ -530,8 +530,8 @@ small { font-size: 0.875rem; }
 .gd-half:last-child .gd-screen { --ox: 1038; --oy: 224; left: 0; right: calc(8.8 * var(--s)); border-radius: 0 calc(26 * var(--s)) calc(26 * var(--s)) 0; }
 
 /* A monitor, an iPhone and an iPhone Duo. */
-.gd-phone { left: calc(804 * var(--g)); top: calc(94 * var(--g)); width: calc(174.3 * var(--s)); height: calc(364.2 * var(--s)); }
-.gd-phone .gd-screen { --ox: 812; --oy: 160; left: 4.4%; top: 1.8%; width: 91.2%; height: 96.4%; border-radius: calc(29 * var(--s)); }
+.pair-phone .gd-phone { left: calc(804 * var(--g)); top: calc(94 * var(--g)); width: calc(174.3 * var(--s)); height: calc(364.2 * var(--s)); }
+.pair-phone .gd-phone .gd-screen { --ox: 812; --oy: 160; left: 4.4%; top: 1.8%; width: 91.2%; height: 96.4%; border-radius: calc(29 * var(--s)); }
 .pair-phone .gd-duo { --s: calc(0.578 * var(--g)); left: calc(1002 * var(--g)); top: calc(265.5 * var(--g)); }
 .pair-phone .gd-half:first-child .gd-screen { --ox: 1007; --oy: 330; }
 .pair-phone .gd-half:last-child .gd-screen { --ox: 1136; --oy: 330; }
@@ -753,6 +753,7 @@ html.js.channel-beta .beta-hint.reveal { opacity: 0; visibility: hidden; transit
 .channel-beta #ipad .specs { order: 4; }
 .channel-beta .ipad-beta { background: none; }
 .channel-beta .ipad-beta .fold-in { padding: 0; }
+.channel-beta .ipad-beta .install-steps { color: var(--text); font-size: 1.125rem; line-height: 1.4; }
 .channel-beta #testflight-link { background: #c3cbff; color: #0b0d1a; font-weight: 600; }
 .channel-beta #testflight-link:hover { background: #d9deff; }
 .fold .channel-note + .channel-note { margin-top: 10px; }

@@ -55,7 +55,7 @@ class RealSiteTest(unittest.TestCase):
                 links = [node.attrs for node in site_i18n.Tree(text).root.walk() if node.tag == "a"]
                 buttons = {link.get("data-i18n"): link.get("href") for link in links}
                 if name == "index.html":
-                    self.assertEqual(buttons["index.hero.getIpad"], store)
+                    self.assertEqual(buttons["index.hero.stable"], "download.html")
                 else:
                     self.assertEqual(buttons["common.appStore"], store)
                     primary = next(link for link in links if link.get("id") == "app-store-link")

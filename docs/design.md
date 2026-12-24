@@ -70,6 +70,13 @@ under the SIL Open Font License 1.1.
   window with the button to press circled (`.ask` in `style.css`).
 - On an iPad the iPad app comes first; on an iPad or a phone the Windows card
   says to open the site on the PC (`html.ipad`, `html.handheld`).
+- A guide page (`docs/i*.html`) answers its title in the first sentence, then
+  says what you need, the steps, and the questions people ask. What needs the
+  Beta says so.
+- For search engines and AI assistants: every page has its own title,
+  description and social picture, structured data repeats what the page shows,
+  and `docs/llms.txt` holds the facts in plain text. Change them together;
+  `scripts/test_site_seo.py` compares them.
 
 ## Motion
 
