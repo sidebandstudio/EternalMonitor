@@ -747,10 +747,7 @@ impl AnalyzerApp {
             update_more: false,
             update_fixes: false,
             update_said: None,
-            news: whats_new::WhatsNew {
-                seen: persisted.whats_new_seen.clone(),
-                ..Default::default()
-            },
+            news: whats_new::WhatsNew::new(persisted.whats_new_seen.clone()),
             cable_window_open: false,
             connection_check: None,
             fix: page_fix::FixIt::new(&cc.egui_ctx, persisted.fix_resume),

@@ -45,6 +45,15 @@ pub(super) struct WhatsNew {
     open: Vec<usize>,
 }
 
+impl WhatsNew {
+    pub(super) fn new(seen: Option<String>) -> Self {
+        Self {
+            seen,
+            ..Self::default()
+        }
+    }
+}
+
 /// `words` as drawn in the window's language.
 pub(super) fn said(words: &Words) -> String {
     let (here, english) = whats_new::read(words, i18n::active());
