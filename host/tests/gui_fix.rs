@@ -634,6 +634,9 @@ fn settings_leads_here_and_back() {
     stand_in(healthy());
     let mut h = open(&shared);
     click(&mut h, "Settings");
+    // Help is the last group on the page.
+    h.get(id("Fix a problem").role(Role::Button)).scroll_to_me();
+    h.run_steps(4);
     click(&mut h, "Fix a problem");
     assert!(shows(&h, "What's going wrong?"));
     click(&mut h, "Back");
