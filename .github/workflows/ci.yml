@@ -205,7 +205,7 @@ jobs:
       matrix:
         include:
           - part: connecting
-            tests: EternalMonitorTests EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests
+            tests: EternalMonitorTests EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests EternalMonitorUITests/WhatsNewUITests
           - part: controls
             tests: EternalMonitorUITests/SettingsTests EternalMonitorUITests/ControlPanelTests EternalMonitorUITests/DeckScreenTests EternalMonitorUITests/TourTests
           # The oldest iOS the app runs on, once through every screen. Get help hung there and nowhere else.
@@ -214,6 +214,7 @@ jobs:
             tests: >-
               EternalMonitorTests
               EternalMonitorUITests/WelcomeTests/testAFreshInstallStartsWithOneButton
+              EternalMonitorUITests/WhatsNewUITests/testAfterAnUpdateThePageComesBeforeTheComputers
               EternalMonitorUITests/ConnectScreenTests/testThePCsAreTheButtons
               EternalMonitorUITests/ConnectScreenTests/testEachProblemHasItsOneAction
               EternalMonitorUITests/ConnectScreenTests/testCustomPortIsKeptUntilTheUserChooses
@@ -302,7 +303,7 @@ jobs:
       matrix:
         include:
           - part: connecting
-            tests: EternalMonitorTests EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests EternalMonitorUITests/PairingLandscapeTests EternalMonitorUITests/CameraScreenTests
+            tests: EternalMonitorTests EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests EternalMonitorUITests/WhatsNewUITests EternalMonitorUITests/PairingLandscapeTests EternalMonitorUITests/CameraScreenTests
           - part: controls
             tests: EternalMonitorUITests/SettingsTests EternalMonitorUITests/ControlPanelTests EternalMonitorUITests/DeckScreenTests EternalMonitorUITests/TourTests EternalMonitorUITests/LowScreenTests
     env:
