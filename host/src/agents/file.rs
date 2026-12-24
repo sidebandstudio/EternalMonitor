@@ -83,6 +83,11 @@ impl New {
         Ok(new)
     }
 
+    /// What others see as the time it was written.
+    pub fn was_written(&self, at: std::time::SystemTime) -> std::io::Result<()> {
+        self.file.set_modified(at)
+    }
+
     /// Moves it to `path`, if `still` says yes right before. False if not.
     pub fn takes_the_place_of(
         self,
@@ -151,5 +156,43 @@ mod rights {
             let _ = LocalFree(HLOCAL(all.0));
             Ok(copied?)
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    use super::*;
+
+    /// The agent opens its file right after the first look, so that the first
+    /// try can't move anything, and saves before the next.
+    #[test]
+    fn the_file_is_looked_at_before_every_try() {
+        const READ_AND_WRITE: u32 = 3;
+        let dir = std::env::temp_dir().join(format!("em-file-again-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings");
+        std::fs::write(&file, "before").unwrap();
+        let new = New::beside(&file, b"ours", Some(&file)).unwrap();
+        let first = std::cell::Cell::new(true);
+        std::thread::scope(|scope| {
+            let swapped = new.takes_the_place_of(&file, || {
+                let same = look(&file)?.as_deref() == Some(b"before");
+                if first.replace(false) {
+                    let mut open = std::fs::OpenOptions::new();
+                    open.write(true).share_mode(READ_AND_WRITE);
+                    let mut held = open.open(&file)?;
+                    scope.spawn(move || {
+                        std::thread::sleep(AGAIN / 2);
+                        std::io::Write::write_all(&mut held, b"theirs").unwrap();
+                    });
+                }
+                Ok(same)
+            });
+            assert!(!swapped.unwrap(), "it was saved since");
+        });
+        assert_eq!(std::fs::read(&file).unwrap(), b"theirs");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

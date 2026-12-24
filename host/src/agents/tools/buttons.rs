@@ -5,6 +5,7 @@
 //! agent names one by its id, never a program's path, an address or keys.
 
 use eternal_wire::name;
+use icu_normalizer::ComposingNormalizerBorrowed;
 use serde_json::{json, Map, Value};
 
 use super::{agent_never, names, words, NAMES};
@@ -132,7 +133,7 @@ pub(super) fn list() -> [Value; 6] {
                 "type": "object",
                 "properties": {
                     "button": {"type": "integer", "description": "The button's id, from get_buttons."},
-                    "name": {"type": "string", "maxLength": name::MAX_CHARS, "description": "An empty one gives it its own name back."},
+                    "name": {"type": "string", "maxLength": name::MAX_CHARS, "description": concat!(names::of_these!(), " An empty one gives it its own name back.")},
                     "picture": {"type": "string", "enum": pictures, "description": "own gives it its own picture back."},
                 },
                 "required": ["button"],
@@ -219,7 +220,10 @@ pub(super) fn add(given: &Map<String, Value>) -> Result<Rearrange, String> {
 pub(super) fn change(given: &Map<String, Value>) -> Result<Rearrange, String> {
     super::only(given, &["button", "name", "picture"])?;
     let button = number(given, "button")?.ok_or("Give the button's id, from get_buttons.")?;
-    let typed = text(given, "name")?;
+    // In one way, of the several there are to write é.
+    let composed = |typed| ComposingNormalizerBorrowed::new_nfc().normalize(typed);
+    let typed = text(given, "name")?.map(composed);
+    let typed = typed.as_deref();
     if typed.is_some_and(|typed| typed.chars().count() > name::MAX_CHARS) {
         return Err(format!("A name has at most {} letters.", name::MAX_CHARS));
     }
@@ -229,8 +233,8 @@ pub(super) fn change(given: &Map<String, Value>) -> Result<Rearrange, String> {
             "Nobody could see this name. An empty one gives the button its own name back.".into(),
         );
     }
-    if name.as_deref().is_some_and(names::is_taken_for_ours) {
-        return Err(NOT_THIS_NAME.into());
+    if let Some(why) = name.as_deref().and_then(names::refused) {
+        return Err(why);
     }
     let picture = text(given, "picture")?;
     if picture.is_some_and(|picture| ONLY_THEIRS.contains(&picture)) {
@@ -360,11 +364,9 @@ impl Rearrange {
                 }
                 let theirs = all(view).filter(|other| keeps_its_face(&other.what));
                 let mut theirs = theirs.map(|other| other.name.spoken(i18n::active()));
-                if name
-                    .as_ref()
-                    .is_some_and(|name| theirs.any(|other| names::look_alike(name, &other)))
-                {
-                    return Err(NOT_THIS_NAME.into());
+                let beside = |name| theirs.find_map(|other| names::refused_beside(name, &other));
+                if let Some(why) = name.as_deref().and_then(beside) {
+                    return Err(why);
                 }
                 let button = *button;
                 let name = name.clone().map(|name| Change::Name {
@@ -393,8 +395,6 @@ impl Rearrange {
         }
     }
 }
-
-const NOT_THIS_NAME: &str = "Somebody could take a button with this name for the one for a microphone, for recording or for going live. Nothing was changed. Choose another name. The person can give it this one in the app.";
 
 pub(crate) fn gone(what: &str) -> String {
     format!(

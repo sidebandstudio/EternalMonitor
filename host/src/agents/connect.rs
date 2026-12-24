@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{json, Value};
 use tracing::{info, warn};
@@ -28,6 +28,8 @@ const BEFORE: [&str; 2] = [".before-eternalmonitor", ".before-eternalmonitor-2"]
 const ROUNDS: usize = 10;
 /// Another program has written its file by then.
 const HALF_WRITTEN: Duration = Duration::from_millis(100);
+/// An empty file younger than this is one that is being written.
+const YOUNG: Duration = Duration::from_secs(3);
 const COMMAND_TAKES: Duration = Duration::from_secs(20);
 
 /// Where this user's programs keep their settings.
@@ -303,10 +305,7 @@ fn add_to_files(agent: Agent, folders: &Folders, helper: &Helper) -> Result<(), 
         let file = Settings::at(agent, file, &folders.home)?;
         match file.change(|text| changed(agent, text, Some(helper))) {
             Ok(was) => done.extend(was.map(|was| (file, was))),
-            Err(why) => {
-                file.tidy();
-                return Err(why);
-            }
+            Err(why) => return Err(why),
         }
         Ok(())
     });
@@ -428,7 +427,11 @@ struct Settings {
 struct Was {
     before: Option<Vec<u8>>,
     after: Vec<u8>,
+    copies: Copies,
 }
+
+/// The copies one change has made, and what they were before.
+type Copies = Vec<(PathBuf, Option<Vec<u8>>)>;
 
 impl Settings {
     fn at(agent: Agent, path: PathBuf, home: &Path) -> Result<Self, Failed> {
@@ -452,10 +455,24 @@ impl Settings {
 
     /// Writes what `make` makes of the text in the file, if it makes
     /// something. What the agent saves meanwhile is not lost: then it begins
-    /// again with that.
+    /// again with that. If it gives up, its copies go again.
     fn change(
         &self,
         make: impl Fn(&str) -> Result<Option<String>, String>,
+    ) -> Result<Option<Was>, Failed> {
+        let mut copies = Copies::new();
+        let changed = self.try_to_change(make, &mut copies);
+        if changed.is_err() {
+            self.without(&copies);
+        }
+        Ok(changed?.map(|was| Was { copies, ..was }))
+    }
+
+    /// Notes in `copies` those it makes, also when it gives up.
+    fn try_to_change(
+        &self,
+        make: impl Fn(&str) -> Result<Option<String>, String>,
+        copies: &mut Copies,
     ) -> Result<Option<Was>, Failed> {
         let mut was_there = false;
         for _ in 0..ROUNDS {
@@ -466,6 +483,11 @@ impl Settings {
                 continue;
             }
             was_there = before.is_some();
+            // Nor is there anything to keep if what follows is lost.
+            if before.as_ref().is_some_and(Vec::is_empty) && is_young(&self.file) {
+                std::thread::sleep(HALF_WRITTEN);
+                continue;
+            }
             let text = std::str::from_utf8(before.as_deref().unwrap_or_default());
             let made = text
                 .map_err(|error| error.to_string())
@@ -489,21 +511,30 @@ impl Settings {
             }
             let of = |text| entry_of(self.agent, text);
             if !text.is_empty() && of(text).is_none() && of(&after).is_some() {
-                self.keep(text.as_bytes())
+                self.keep(text.as_bytes(), copies)
                     .map_err(|error| Failed::NoCopy(error.to_string()))?;
             }
             let after = after.into_bytes();
             let new = New::beside(&self.file, &after, Some(&self.file))?;
+            if after.is_empty() {
+                // Nobody is writing this one, should the person connect again.
+                new.was_written(SystemTime::now() - YOUNG)?;
+            }
             let still = || Ok(file::look(&self.file)? == before);
             if new.takes_the_place_of(&self.file, still).map_err(held)? {
-                return Ok(Some(Was { before, after }));
+                return Ok(Some(Was {
+                    before,
+                    after,
+                    copies: Copies::new(),
+                }));
             }
         }
         Err(Failed::Busy)
     }
 
-    /// Keeps `text`, how the file is without this program's entry.
-    fn keep(&self, text: &[u8]) -> std::io::Result<()> {
+    /// Keeps `text`, how the file is without this program's entry, and notes
+    /// in `copies` what that changes.
+    fn keep(&self, text: &[u8], copies: &mut Copies) -> std::io::Result<()> {
         if self.copies.iter().any(|copy| has(copy, text)) {
             return Ok(());
         }
@@ -513,9 +544,27 @@ impl Settings {
         // On a Mac only this user reads it, whoever may read the file.
         let like = cfg!(windows).then_some(&*self.file);
         let new = New::beside(copy, text, like)?;
+        let was = file::look(copy).ok().flatten();
         match new.takes_the_place_of(copy, || Ok(copy == second || free()))? {
-            true => Ok(()),
+            true => {
+                copies.push((copy.clone(), was));
+                Ok(())
+            }
             false => Err(ErrorKind::AlreadyExists.into()),
+        }
+    }
+
+    /// Makes the copies what they were before `made`.
+    fn without(&self, made: &Copies) {
+        for (copy, was) in made.iter().rev() {
+            let gone = match was {
+                Some(was) => New::beside(copy, was, Some(copy))
+                    .and_then(|old| old.takes_the_place_of(copy, || Ok(true)).map(drop)),
+                None => std::fs::remove_file(copy),
+            };
+            if let Err(error) = gone {
+                warn!(agent = self.agent.name(), %error, "A copy of an AI agent's settings stays");
+            }
         }
     }
 
@@ -550,8 +599,18 @@ impl Settings {
                 );
             }
         }
-        self.tidy();
+        self.without(&was.copies);
     }
+}
+
+/// Whether `file` was written in the last few seconds, by a clock that can be
+/// a little ahead of this one.
+fn is_young(file: &Path) -> bool {
+    let written = std::fs::metadata(file).and_then(|file| file.modified());
+    written.is_ok_and(|written| match written.elapsed() {
+        Ok(age) => age < YOUNG,
+        Err(ahead) => ahead.duration() < YOUNG,
+    })
 }
 
 fn has(copy: &Path, text: &[u8]) -> bool {
@@ -796,6 +855,102 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// It has emptied its file, and takes long to write the new text.
+    #[test]
+    fn an_empty_file_is_only_taken_when_nobody_is_writing_it() {
+        let (dir, folders, file) = cursor("connect-empty", "");
+        assert_eq!(
+            add(Agent::Cursor, &folders, &helper()),
+            Err(Failed::Busy),
+            "nothing comes"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "");
+        std::thread::scope(|scope| {
+            std::fs::write(&file, "").unwrap();
+            let added = scope.spawn(|| add(Agent::Cursor, &folders, &helper()));
+            std::thread::sleep(HALF_WRITTEN * 3);
+            std::fs::write(&file, DOCS).unwrap();
+            assert_eq!(added.join().unwrap(), Ok(()));
+        });
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(parsed(&text)["mcpServers"]["docs"].is_object(), "{text}");
+        // One that has long been empty is as good as none, and so is one that
+        // is empty without this program's entry.
+        let codex = dir.join(".codex/config.toml");
+        std::fs::create_dir_all(codex.parent().unwrap()).unwrap();
+        for _ in 0..2 {
+            assert_eq!(add(Agent::Codex, &folders, &helper()), Ok(()));
+            assert_eq!(remove(Agent::Codex, &folders), Ok(()));
+            assert_eq!(std::fs::read_to_string(&codex).unwrap(), "");
+        }
+        std::fs::write(&file, "").unwrap();
+        let old = std::fs::File::options().append(true).open(&file).unwrap();
+        old.set_modified(SystemTime::now() - 2 * YOUNG).unwrap();
+        drop(old);
+        assert_eq!(add(Agent::Cursor, &folders, &helper()), Ok(()));
+        assert!(written(Agent::Cursor, &file).is_some());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Nobody looks for the copies of a try that came to nothing.
+    #[test]
+    fn a_try_that_failed_leaves_the_copies_as_they_were() {
+        let (dir, folders, file) = cursor("connect-gave-up", DOCS);
+        let settings = Settings::at(Agent::Cursor, file.clone(), &folders.home).unwrap();
+        let gives_up = || {
+            let saves = std::cell::Cell::new(0);
+            let went = settings.change(|text| {
+                saves.set(saves.get() + 1);
+                std::fs::write(&file, format!("{{\"n\": {}}}", saves.get())).unwrap();
+                changed(Agent::Cursor, text, Some(&helper()))
+            });
+            assert!(matches!(went, Err(Failed::Busy)));
+        };
+        gives_up();
+        assert_eq!(files_in(file.parent().unwrap()), ["mcp.json"]);
+        for (which, older) in ["first", "second"].into_iter().enumerate() {
+            std::fs::write(copy_of(&file, which), older).unwrap();
+            gives_up();
+            assert_eq!(files_in(file.parent().unwrap()).len(), 2 + which);
+            let copy = std::fs::read_to_string(copy_of(&file, which));
+            assert_eq!(copy.unwrap(), older);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The first of two files has the entry already when the other fails.
+    #[test]
+    fn going_back_keeps_what_the_agent_saved_since() {
+        let (dir, folders, file) = cursor("connect-back", DOCS);
+        let settings = Settings::at(Agent::Cursor, file.clone(), &folders.home).unwrap();
+        let add = || {
+            let added = settings.change(|text| changed(Agent::Cursor, text, Some(&helper())));
+            added.unwrap().unwrap()
+        };
+        let now = || std::fs::read_to_string(&file).unwrap();
+        let was = add();
+        let mut saved = parsed(&now());
+        saved["mcpServers"]["new"] = json!({"command": "n"});
+        std::fs::write(&file, saved.to_string()).unwrap();
+        settings.back_to(&was);
+        saved["mcpServers"].as_object_mut().unwrap().remove(NAME);
+        assert_eq!(parsed(&now()), saved);
+        assert_eq!(files_in(file.parent().unwrap()), ["mcp.json"]);
+
+        // There was no file, and the agent has made one of its own since.
+        std::fs::remove_file(&file).unwrap();
+        let was = add();
+        std::fs::write(&file, "{\"mine\": 1}").unwrap();
+        settings.back_to(&was);
+        assert_eq!(now(), "{\"mine\": 1}");
+
+        // Nobody has touched it.
+        std::fs::remove_file(&file).unwrap();
+        settings.back_to(&add());
+        assert!(!file.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// The agent has its file open, as most programs do it, and saves into it
     /// while this one waits.
     #[cfg(windows)]
@@ -919,6 +1074,17 @@ mod tests {
         std::fs::remove_dir(&its).unwrap();
         symlink(&shared, &its).unwrap();
         both(&its, &dir.join(".cursor-mcp.json.before-eternalmonitor"));
+
+        // A folder further up is one.
+        let other = dir.join("other");
+        std::fs::create_dir_all(other.join("config")).unwrap();
+        std::fs::write(other.join("config/mcp_config.json"), DOCS).unwrap();
+        symlink(&other, dir.join(".gemini")).unwrap();
+        add(Agent::Antigravity, &folders, &helper()).unwrap();
+        let copy = dir.join(".gemini-config-mcp_config.json.before-eternalmonitor");
+        assert_eq!(std::fs::read_to_string(copy).unwrap(), DOCS);
+        assert_eq!(files_in(&other.join("config")), ["mcp_config.json"]);
+        assert_eq!(files_in(&other), ["config"]);
 
         // To a place that isn't there now.
         std::fs::remove_file(&its).unwrap();
@@ -1156,7 +1322,7 @@ mod tests {
         }
         let new = dir.join("elsewhere");
         std::fs::create_dir_all(new.join(".gemini")).unwrap();
-        std::fs::write(new.join(".gemini/settings.json"), "").unwrap();
+        std::fs::write(new.join(".gemini/settings.json"), "{}").unwrap();
         folders.codex = Some(new.clone());
         folders.copilot = Some(new.clone());
         folders.gemini_home = Some(new.clone());

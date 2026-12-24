@@ -35,7 +35,8 @@ Dock don't hear of it.
 Everything else in the file stays letter for letter, comments too, and so does what
 someone has added to the entry itself, for example that it is off. If an agent saves
 its settings meanwhile, EternalMonitor begins again with what is in the file then. If the
-agent doesn't let go of the file, it stays as the agent left it and the page says so.
+agent doesn't let go of the file, or has emptied it and doesn't write the new text, it
+stays as the agent left it and the page says so.
 A file that is read-only, that can't be read, or that is a link to a place that can't be
 reached now isn't changed either. If EternalMonitor's program has moved, the entry gets
 its new place at the next start. If Claude has two settings files, both get the entry or
@@ -74,7 +75,8 @@ of a linked `~/.cursor`, for example, is `~/.cursor-mcp.json.before-eternalmonit
 The copies can hold keys, as the settings do. On a Mac only this user can read them, on
 Windows whoever can read the settings.
 
-After **Disconnect** a copy that is the same as the settings file goes away. One that
+If the agent couldn't be connected, the copies are as they were before the try. After
+**Disconnect** a copy that is the same as the settings file goes away. One that
 differs stays, also when EternalMonitor is uninstalled. Delete it when you don't need it.
 
 ## What an agent can do
@@ -142,9 +144,13 @@ agent reads it first, and a test tries each of these with every tool.
   the button must not find something else in its place.
 - Nobody should take another button for one of these. So an agent can't choose their
   pictures, and can't give a name that has one of the app's own names for them in it, in
-  any of its languages, whether in capitals, with spaces or with letters that look alike.
-  A few harmless names are refused with that, such as "Screen Recording". The person can
-  still give them.
+  any of its languages, whether in capitals, with spaces or marks, or with a number beside
+  it. A few harmless names are refused with that, such as "Screen Recording".
+- A name from an agent has only letters of the scripts of the app's languages (Latin,
+  Cyrillic, Arabic, Devanagari, Korean, Japanese and Chinese), digits, spaces and ordinary
+  punctuation, and no emoji. One word has letters of one script, so that none passes for
+  another. The answer names the character that isn't possible. The person can give any
+  name.
 - It can see whether touch and drawing mode are on, and can't change either.
 - Of a web page's button it reads the site's name, of a folder's the folder's name,
   of a drive its letter, never the whole address or path. A page on the network at home
