@@ -9,7 +9,7 @@ struct TabletView: View {
     @AppStorage("tablet.horizontal") private var horizontal = 0.5
     @AppStorage("tablet.vertical") private var vertical = 0.5
     @AppStorage("tablet.matchDisplay") private var matchDisplay = true
-    @AppStorage("tablet.tool") private var tool = TabletTool.pencil
+    @AppStorage("tablet.tool") private var tool = TabletTool.first
     @AppStorage("tablet.moveOnly") private var moveOnly = false
 
     private var layout: TabletLayout {

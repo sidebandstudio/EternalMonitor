@@ -103,7 +103,7 @@ final class SupportDiagnostics: @unchecked Sendable {
         return await withCheckedContinuation { continuation in
             queue.async {
                 self.lossLock.lock(); let dropped = self.dropped; self.lossLock.unlock()
-                var report = "EternalMonitor iPad support report, schema 1\nSupport ID: \(self.upload.installationID)\nLaunch: \(self.launchID)\nAutomatic upload: \(uploadStatus)\nOutput queue dropped events: \(dropped)\nStorage error: \(self.storageError ?? "none")\nLogs may contain PC names and local network addresses\(leavingOutNames ? ", replaced here" : "").\n\n--- Startup evidence ---\n\(self.startup.joined())"
+                var report = "EternalMonitor \(DeviceNoun.current) support report, schema 1\nSupport ID: \(self.upload.installationID)\nLaunch: \(self.launchID)\nAutomatic upload: \(uploadStatus)\nOutput queue dropped events: \(dropped)\nStorage error: \(self.storageError ?? "none")\nLogs may contain PC names and local network addresses\(leavingOutNames ? ", replaced here" : "").\n\n--- Startup evidence ---\n\(self.startup.joined())"
                 for suffix in [".2", ".1", ""] {
                     if let text = try? String(contentsOf: self.url(suffix), encoding: .utf8) {
                         report += "\n--- Log\(suffix) ---\n\(text)"
@@ -122,7 +122,7 @@ final class SupportDiagnostics: @unchecked Sendable {
         return try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 do {
-                    let url = FileManager.default.temporaryDirectory.appendingPathComponent("EternalMonitor-iPad-diagnostics.txt")
+                    let url = FileManager.default.temporaryDirectory.appendingPathComponent("EternalMonitor-\(DeviceNoun.current)-diagnostics.txt")
                     try text.write(to: url, atomically: true, encoding: .utf8)
                     continuation.resume(returning: url)
                 } catch { continuation.resume(throwing: error) }

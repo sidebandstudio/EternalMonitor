@@ -273,6 +273,8 @@ final class SettingsTests: UITestCase {
         let app = launch("mirror", ["-controlPC", "YES", "-uiTestProbe", "YES"])
         XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 15), app.debugDescription)
         func typeOnThePicture(_ message: String) {
+            // The iPhone Duo's simulator passes on no hardware keys.
+            if EMHingeAvailable() { return }
             let before = app.inputs ?? 0
             app.typeKey("a", modifierFlags: [])
             let sent = NSPredicate { _, _ in app.inputs ?? 0 > before }
@@ -291,7 +293,7 @@ final class SettingsTests: UITestCase {
         XCTAssertTrue(comment.waitForExistence(timeout: 10), app.debugDescription)
         comment.tap()
         comment.typeText("It went ")
-        for key in "dark" { app.typeKey(String(key), modifierFlags: []) }
+        app.typeKeys("dark", into: comment)
         let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value ==[c] %@", "It went dark"), object: comment)
         XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 30), .completed, "\(comment.value ?? "")")
         XCTAssertEqual(app.inputs, before)
@@ -339,7 +341,8 @@ final class SettingsTests: UITestCase {
     }
 
     /// Drawing needs the cable, so it turns the cable on.
-    func testDrawingModeTurnsTheCableOn() {
+    func testDrawingModeTurnsTheCableOn() throws {
+        try XCTSkipUnless(deviceTakesPencil, "No Apple Pencil page without an Apple Pencil")
         // Saved, not an argument, which would win over the switch.
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-settingsOnPC", "NO"]
@@ -356,7 +359,7 @@ final class SettingsTests: UITestCase {
         press(drawing, until: "1")
         capture("settings-pencil", app)
         press(drawing, until: "0")
-        app.navigationBars.buttons["Settings"].tap()
+        app.backToSettings.tap()
         XCTAssertTrue(app.swipeUp(toReveal: cable))
         XCTAssertEqual(cable.value as? String, "1")
     }
@@ -387,6 +390,8 @@ final class SettingsTests: UITestCase {
         let diagnostics = app.buttons["settings.diagnostics"]
         XCTAssertTrue(app.openAdvanced(toReveal: diagnostics))
         diagnostics.tap()
+        // Until the new page has slid in, both pages' lists are there.
+        XCTAssertTrue(diagnostics.waitForNonExistence(timeout: 5))
         let upload = app.switches["diagnostics.automaticUpload"]
         XCTAssertTrue(app.swipeUp(toReveal: upload))
         XCTAssertEqual(upload.value as? String, "0")

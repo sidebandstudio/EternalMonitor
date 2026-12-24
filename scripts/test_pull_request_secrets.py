@@ -304,8 +304,8 @@ class PullRequestSecretsTest(unittest.TestCase):
         pr, mark, trusted = text.partition("\n  archive:\n")
         archive = "        run: scripts/testflight-local.sh\n"
         cases = {
-            "xcode": (pr.replace("Xcode_26.3", "Xcode_26.4"), trusted, ["job settings"]),
-            "runner": (pr, trusted.replace("runs-on: macos-15", "runs-on: macos-26", 1), ["job settings"]),
+            "xcode": (pr.replace("Xcode_27.1", "Xcode_27.2"), trusted, ["job settings"]),
+            "runner": (pr, trusted.replace("runs-on: xcode-27", "runs-on: macos-26", 1), ["job settings"]),
             "setup": (pr, trusted.replace("brew install xcodegen", "brew install xcodegen swiftlint"), ["step 2"]),
             "versions": (pr.replace("          python3 scripts/testflight_notes.py --check\n", ""), trusted, ["step 4"]),
             "pull request flag": (pr.replace("--dry-run", "--dry-run --skip-archive"), trusted, ["step 5"]),

@@ -37,9 +37,12 @@ final class ControlPanelTests: UITestCase {
         XCTAssertEqual(turn.label, "Upright")
         turn.tap()
         wait(turn, "label == %@", "Sideways")
+        // Below the edge on a small iPhone.
+        XCTAssertTrue(app.swipeUp(toReveal: app.buttons["display.text.3"]))
         app.buttons["display.text.3"].tap()
         wait(app.buttons["display.text.3"], "isSelected == true AND value == %@", "Bigger and easier to tap")
         app.buttons["display.position"].tap()
+        XCTAssertTrue(app.swipeUp(toReveal: app.buttons["display.side.1"]))
         app.buttons["display.side.1"].tap()
         XCTAssertTrue(app.buttons["display.side.1"].isSelected)
         app.buttons["display.done"].tap()
@@ -115,6 +118,23 @@ final class ControlPanelTests: UITestCase {
         capture("mac-settings-moved", app: app)
     }
 
+    /// Where the panel fades out, a button is dark and can't be pressed.
+    func testNothingIsPressedInTheDarkEdge() throws {
+        let app = launch("mirror", ["EM_UI_PC_DRAWING": "1"])
+        app.openControls()
+        let panel = app.controlPanel, disconnect = app.buttons["display.disconnect"]
+        let edge = panel.frame.maxY
+        let row = disconnect.frame
+        try XCTSkipUnless(row.minY < edge - 4 && row.maxY > edge, "It isn't at the edge of this screen")
+        capture("panel-dark-edge", app: app)
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: row.midX, dy: (max(row.minY, edge - 32) + edge) / 2)).tap()
+        XCTAssertFalse(panel.waitForNonExistence(timeout: 3), "It was pressed all the same")
+        // The same button in the light.
+        XCTAssertTrue(app.swipeUp(toReveal: disconnect))
+        app.touch(disconnect)
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+    }
+
     /// A Mac that can't be controlled: no keyboard, and the rest stays.
     func testAMacThatCannotBeControlled() {
         let app = launch("mac-no-control", ["EM_UI_PC_REFUSES": "1"])
@@ -132,12 +152,14 @@ final class ControlPanelTests: UITestCase {
         let app = launch("second", ["EM_UI_PC_SLOW": "4000"])
         app.openControls()
         let bigger = app.buttons["display.text.3"]
+        XCTAssertTrue(app.swipeUp(toReveal: bigger))
         bigger.tap()
         wait(bigger, "isSelected == true AND value == %@", "Changing…", timeout: 3)
         XCTAssertEqual(app.buttons["display.text.1"].value as? String, "More room for windows")
         wait(bigger, "value == %@", "Bigger and easier to tap", timeout: 10)
         app.buttons["display.position"].tap()
         let left = app.buttons["display.side.1"]
+        XCTAssertTrue(app.swipeUp(toReveal: left))
         left.tap()
         wait(left, "isSelected == true AND value == %@", "Changing…", timeout: 3)
         wait(left, "isSelected == true AND value == %@", "", timeout: 10)
@@ -163,7 +185,7 @@ final class ControlPanelTests: UITestCase {
 
     /// With the panel closed there is only the picture, until the PC is done.
     func testAChangeOfModeShowsUntilThePCIsDone() {
-        let app = launch("mirror", ["EM_UI_PC_SLOW": "4000"])
+        let app = launch("mirror", ["EM_UI_PC_SLOW": "8000"])
         app.openControls()
         app.buttons["display.mode.1"].tap()
         let coming = app.descendants(matching: .any)["display.modeOnItsWay"].firstMatch
@@ -189,21 +211,42 @@ final class ControlPanelTests: UITestCase {
     /// leaves bars, so how it shows can be chosen; otherwise there is nothing
     /// to choose.
     func testThePictureCanBeChosenWhileTheSecondScreenHasBars() {
-        let device = XCUIDevice.shared
-        addTeardownBlock { @MainActor in device.orientation = .portrait }
-        device.orientation = .landscapeLeft
+        addTeardownBlock { @MainActor in self.rotate(.portrait) }
+        rotate(.landscapeLeft)
         let app = launch("second")
         app.openControls()
         let fit = app.buttons["display.pictureFit"]
         XCTAssertTrue(app.buttons["display.position"].exists)
         XCTAssertFalse(fit.exists)
-        device.orientation = .portrait
+        rotate(.portrait)
         XCTAssertTrue(fit.waitForExistence(timeout: 5))
         fit.tap()
         wait(fit, "value == %@", "Fill the screen")
         capture("second-screen-bars", app: app)
         fit.tap()
         wait(fit, "value == %@", "Show everything")
+    }
+
+    /// As a touchscreen's, all fingers go to the PC, three at once too. The
+    /// handle is then the only way to the panel, upright and sideways.
+    func testTheHandleOpensThePanelWhileFingersAreATouchscreen() throws {
+        addTeardownBlock { @MainActor in self.rotate(.portrait) }
+        let app = launch("second", ["EM_UI_PC_TOUCHSCREEN": "1"], ["-fingersAreTouch", "YES", "-uiTestProbe", "YES"])
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            rotate(orientation)
+            let before = try XCTUnwrap(app.inputs)
+            // XCUIElement's own finds nothing under a finger once the device is turned.
+            let middle = CGPoint(x: app.frame.width / 2, y: app.frame.height / 2)
+            let fingers = [-60.0, 0, 60].map { NSValue(cgPoint: CGPoint(x: middle.x + $0, y: middle.y)) }
+            var error: NSString?
+            XCTAssertTrue(EMTapFingersFromElement(app, fingers, &error), error as String? ?? "")
+            XCTAssertFalse(app.controlPanel.waitForExistence(timeout: 2))
+            XCTAssertGreaterThan(try XCTUnwrap(app.inputs), before)
+            // It comes back once nothing is touched.
+            app.openControls()
+            capture("touchscreen-handle", app: app)
+            app.closeControls()
+        }
     }
 
     /// Only what this iPad does by itself, and where the rest is.
@@ -225,7 +268,7 @@ final class ControlPanelTests: UITestCase {
         let app = launch("draw", [:], ["-tablet.tool", "finger", "-tablet.moveOnly", "YES", "-tablet.matchDisplay", "NO",
                                        "-tablet.scale", "0.54", "-tablet.horizontal", "0.82", "-tablet.vertical", "0.21"])
         app.openControls()
-        XCTAssertEqual(app.buttons["tablet.tool"].value as? String, "Finger")
+        if deviceTakesPencil { XCTAssertEqual(app.buttons["tablet.tool"].value as? String, "Finger") }
         XCTAssertEqual(app.buttons["tablet.moveOnly"].value as? String, "On")
         app.buttons["tablet.area"].tap()
         XCTAssertTrue(app.sliders.firstMatch.waitForExistence(timeout: 5))
@@ -256,7 +299,8 @@ final class ControlPanelTests: UITestCase {
         let app = launch("second", handle: nil)
         let start = app.controlsHandle.frame
         // An earlier run may have left it on the other side.
-        let by: CGFloat = start.midX < app.frame.midX - 2 ? 200 : -200
+        let far = min(200, app.frame.width / 4)
+        let by: CGFloat = start.midX < app.frame.midX - 2 ? far : -far
         XCTAssertGreaterThan(start.minY, 0, "the very edge is iPadOS' own")
         let handle = app.controlsHandle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         handle.press(forDuration: 0.05, thenDragTo: handle.withOffset(CGVector(dx: by, dy: 0)))
@@ -304,12 +348,17 @@ final class ControlPanelTests: UITestCase {
     /// The panel can stay open while the PC changes. It never lies over the
     /// words that say so, and they are on the screen.
     func testTheWordsAboutAChangeAreClearOfThePanel() {
-        let device = XCUIDevice.shared
-        addTeardownBlock { @MainActor in device.orientation = .portrait }
+        addTeardownBlock { @MainActor in self.rotate(.portrait) }
         for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
             for (name, orientation) in [("upright", UIDeviceOrientation.portrait), ("sideways", .landscapeLeft)] {
-                device.orientation = orientation
+                rotate(orientation)
                 let app = launch("mirror", ["EM_UI_PC_SLOW": "600000"], ["-UIPreferredContentSizeCategoryName", size])
+                if EMHingeAvailable(), (app.frame.width > app.frame.height) != orientation.isLandscape {
+                    // The Duo's simulator can miss a turn while an app starts,
+                    // and takes no second one the same way.
+                    rotate(orientation.isLandscape ? .portrait : .landscapeLeft)
+                    rotate(orientation)
+                }
                 app.openControls()
                 app.buttons["display.mode.1"].tap()
                 let words = app.descendants(matching: .any)["display.modeOnItsWay"].firstMatch
@@ -329,12 +378,15 @@ final class ControlPanelTests: UITestCase {
     }
 
     /// A hardware keyboard goes through the panel.
-    func testTheKeyboardWorksThePanel() {
+    func testTheKeyboardWorksThePanel() throws {
+        try XCTSkipIf(EMHingeAvailable(), "The iPhone Duo's simulator passes on no hardware keys")
         let app = launch("second")
         app.openControls()
-        let down = XCUIKeyboardKey.downArrow, right = XCUIKeyboardKey.rightArrow
-        // First Second screen, then Sound, then Upright.
-        for key in [down, down, right, right] { app.typeKey(key, modifierFlags: []) }
+        let down = XCUIKeyboardKey.downArrow, right = XCUIKeyboardKey.rightArrow, left = XCUIKeyboardKey.leftArrow
+        // First Second screen, then Sound, then Upright. On a narrow screen
+        // the modes are one under the other and the tiles in twos, both
+        // as near to the last mode.
+        for key in app.frame.width < 520 ? [down, down, down, down, left, down] : [down, down, right, right] { app.typeKey(key, modifierFlags: []) }
         // XCTest's Return and Escape never arrive in the simulator.
         app.typeKey(.space, modifierFlags: [])
         wait(app.buttons["display.turn"], "label == %@", "Sideways")

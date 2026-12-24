@@ -3,19 +3,32 @@ import SwiftUI
 // The pieces the connect screens share: one centred page, the PC as a
 // picture of its monitor, a list of steps, and the buttons.
 
+extension EnvironmentValues {
+    /// An iPhone on its side: wide, with little room from top to bottom.
+    @Entry var lowScreen = false
+}
+
+extension CGSize {
+    /// The room an iPhone on its side leaves. iPhone Duo has more both ways.
+    var isLowScreen: Bool { DeviceNoun.isPhone && height < 430 && width > height }
+}
+
 /// A connect screen: its content in the middle, scrolling when large text or
 /// a small window needs the room.
 struct ConnectPage<Content: View>: View {
     var glows = false
+    var margin: CGFloat = 54
     @ViewBuilder let content: Content
 
     var body: some View {
         GeometryReader { geometry in
+            let low = geometry.size.isLowScreen
             ScrollView {
                 VStack(spacing: 0) { content }
+                    .environment(\.lowScreen, low)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, geometry.size.width < 500 ? 24 : 60)
-                    .padding(.vertical, 54)
+                    .padding(.vertical, low ? min(margin, 16) : margin)
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -45,8 +58,11 @@ struct ConnectTitle: View {
     var body: some View {
         Text(text)
             .font(.app(size, .semibold, relativeTo: .largeTitle))
+            // Larger, the app's name doesn't fit across an iPhone. It needs some of the page's margin too.
+            .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))
             .foregroundStyle(Theme.text)
             .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, DeviceNoun.isPhone ? -8 : 0)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("connect.title")
     }
@@ -58,6 +74,8 @@ struct ConnectText: View {
     var body: some View {
         Text(text)
             .font(.app(19, relativeTo: .title3))
+            // The app's name in one piece on the narrowest iPhone.
+            .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility4 : .accessibility5))
             .lineSpacing(4)
             .foregroundStyle(Theme.textMuted)
             .fixedSize(horizontal: false, vertical: true)
@@ -70,12 +88,15 @@ struct ConnectText: View {
 /// Something is going on: a spinner and what it is.
 struct ConnectProgress: View {
     let text: String
+    @Environment(\.lowScreen) private var low
 
     var body: some View {
         HStack(spacing: 12) {
             ProgressView().tint(Theme.accent)
             Text(text)
                 .font(.app(17, relativeTo: .body))
+                // Larger, a long word breaks on an iPhone.
+                .dynamicTypeSize(...(low ? .accessibility1 : DeviceNoun.isPhone ? .accessibility2 : .accessibility5))
                 .foregroundStyle(Theme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -256,6 +277,26 @@ struct PCPicture: View {
     }
 }
 
+/// A PC's picture with what belongs to it below, or beside it on a low screen.
+struct PCAndWords<Content: View>: View {
+    var kind: Computer.Kind?
+    var empty = false
+    var width: CGFloat = 250
+    var spacing: CGFloat = 15
+    @ViewBuilder let content: Content
+    @Environment(\.lowScreen) private var low
+
+    var body: some View {
+        let layout = low ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: spacing))
+        layout {
+            PCPicture(kind: kind, empty: empty, width: low ? 150 : width)
+                .padding(.bottom, empty || low ? 0 : 4)
+            VStack(spacing: spacing) { content }
+                .frame(maxWidth: low ? .infinity : nil)
+        }
+    }
+}
+
 /// The computer's name. A new one, set on the computer, shows itself for a
 /// moment.
 struct ComputerNameText: View {
@@ -269,6 +310,9 @@ struct ComputerNameText: View {
             .foregroundStyle(isNew ? Theme.accent : Theme.text)
             .contentTransition(.opacity)
             .animation(Motion.fade, value: name)
+            // On an iPhone a long word gets smaller before it breaks.
+            .lineLimit(DeviceNoun.isPhone ? min(4, max(1, name.split(separator: " ").count)) : nil)
+            .minimumScaleFactor(DeviceNoun.isPhone ? 0.4 : 1)
             .fixedSize(horizontal: false, vertical: true)
             .onChange(of: name) { _, _ in
                 isNew = true
@@ -293,6 +337,8 @@ struct KindLine: View {
                 Text(words)
             }
             .font(.app(size, relativeTo: .callout))
+            // "Windows" stays in one piece in the narrow rows of an iPhone.
+            .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility2 : .accessibility5))
             .foregroundStyle(Theme.textMuted)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .combine)
@@ -327,8 +373,7 @@ struct PCCard: View {
 
     var body: some View {
         Button(action: connect) {
-            VStack(spacing: 15) {
-                PCPicture(kind: computer.kind, width: pictureWidth).padding(.bottom, 4)
+            PCAndWords(kind: computer.kind, width: pictureWidth) {
                 VStack(spacing: 4) {
                     ComputerNameText(name: computer.name)
                     KindLine(pc: computer, text: kind)

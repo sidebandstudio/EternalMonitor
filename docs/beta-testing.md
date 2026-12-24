@@ -135,16 +135,17 @@ DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
   BUILD=106 scripts/testflight-local.sh --dry-run
 ```
 
-App Store Connect has required Xcode 26 and the iOS 26 SDK since April 28, 2026.
-The hosted workflow selects Xcode 26.3. A local upload requires a separately
-installed supported Xcode and an explicit `DEVELOPER_DIR`; the simulator suite
+App Store Connect has required Xcode 26 and the iOS 26 SDK since April 28, 2026,
+and the app fills the screens of iPhone Duo from the iOS 27.1 SDK on.
+The hosted workflow selects Xcode 27.1. A local upload requires a separately
+installed Xcode 27.1 or later and an explicit `DEVELOPER_DIR`; the simulator suite
 uses Xcode 16.4 and iOS 18.6. [Apple's SDK requirements](https://developer.apple.com/news/upcoming-requirements/)
 
 Place the key at `~/private_keys/AuthKey_<ID>.p8`, then select an unused build
 number above the last uploaded build:
 
 ```bash
-DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer \
+DEVELOPER_DIR=/Applications/Xcode_27.1.app/Contents/Developer \
   ASC_KEY_ID=<ID> ASC_ISSUER_ID=<issuer-uuid> BUILD=<unused-number> \
   scripts/testflight-local.sh
 ```

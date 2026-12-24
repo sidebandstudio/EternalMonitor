@@ -42,6 +42,11 @@ final class PCNoticeTests: XCTestCase {
 
     /// Fingers are a touchscreen's only while the PC says that it takes them.
     func testFingersGoToAPCThatTakesThem() async throws {
+        for (key, value) in ["controlPC": true, "drawingMode": false] {
+            let saved = UserDefaults.standard.object(forKey: key)
+            addTeardownBlock { UserDefaults.standard.set(saved, forKey: key) }
+            UserDefaults.standard.set(value, forKey: key)
+        }
         let manager = ConnectionManager()
         addTeardownBlock { await MainActor.run { manager.cancel() } }
         let host = FakeUDPHost()

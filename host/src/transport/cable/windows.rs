@@ -258,9 +258,9 @@ pub struct ThisPc {
 
 impl Pc for ThisPc {
     fn plugged(&mut self) -> Vec<Plugged> {
-        let ids: Vec<String> = apple_usb::present_usb_ids()
+        let ids: Vec<(u16, String)> = apple_usb::present_usb_ids()
             .into_iter()
-            .filter(|id| apple_mobile_product(id) == Some(IPAD_PRODUCT))
+            .filter_map(|id| Some((apple_mobile_product(&id)?, id)))
             .collect();
         if ids.is_empty() {
             return Vec::new();
@@ -269,10 +269,11 @@ impl Pc for ThisPc {
             .filter_map(|path| Some((owner(&path)?, path)))
             .collect();
         ids.iter()
-            .map(|id| {
+            .map(|(product, id)| {
                 let port = ports.iter().position(|(of, _)| of.eq_ignore_ascii_case(id));
                 Plugged {
                     key: super::key(id.rsplit('\\').next().unwrap_or_default()),
+                    iphone: *product != IPAD_PRODUCT,
                     driver: has_driver(id),
                     port: port.map(|at| ports.swap_remove(at).1),
                     arrived: arrived(id),

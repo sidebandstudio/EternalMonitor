@@ -69,6 +69,15 @@ struct DiagnosticsView: View {
                 }
             }
             SettingsNote(text: L("Include this ID when you write to us, so we can find the diagnostics this iPad shared."))
+            if DeviceNoun.takesPencil {
+                SettingsCard {
+                    SettingsRow(title: "Apple Pencil",
+                                detail: PencilPressure.shared.report ?? L("Draw a line with your Pencil while connected, then come back here.")) { EmptyView() }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("diagnostics.pencil")
+                }
+                SettingsNote(text: L("What your Pencil reported for its last line. Include it when you write to us about drawing."))
+            }
             // Below the action rows: the status line grows from one line to
             // several when it loads, and above them it moved Copy and Export
             // down under a finger about to tap them.

@@ -71,6 +71,8 @@ pub struct View {
     pub apple_devices: bool,
     /// An iPad on a cable is being connected.
     pub trying: bool,
+    /// All of this is about an iPhone.
+    pub iphone: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -173,6 +175,7 @@ struct State {
     /// By our number.
     own: HashMap<u32, Own>,
     here: HashMap<String, u64>,
+    iphones: HashMap<String, bool>,
 }
 
 struct Own {
@@ -396,6 +399,12 @@ impl Cable {
         self.state.lock().here.clone()
     }
 
+    /// The iPhones among them, and whether our app has answered on each. The
+    /// others may only charge.
+    pub fn iphones(&self) -> HashMap<String, bool> {
+        self.state.lock().iphones.clone()
+    }
+
     /// Returns when an iPad has come or gone our way.
     pub async fn changed(&self) {
         self.changed.notified().await;
@@ -538,9 +547,12 @@ impl<P: Pc> Runner<P> {
         for key in answered {
             self.known.add(&key);
         }
-        for seen in plugged {
+        for seen in &mut *plugged {
             seen.known = self.known.has(&seen.key);
         }
+        let iphones = plugged.iter().filter(|seen| seen.iphone);
+        let iphones = iphones.map(|seen| (seen.key.clone(), seen.known));
+        self.cable.state.lock().iphones = iphones.collect();
         heard
     }
 
@@ -550,8 +562,8 @@ impl<P: Pc> Runner<P> {
         if self.settled || service == Service::Unknown {
             return service;
         }
-        let waits =
-            service == Service::Away && wish != Wish::Person && !asked && self.pc.service_comes();
+        let person = matches!(wish, Wish::Person { .. });
+        let waits = service == Service::Away && !person && !asked && self.pc.service_comes();
         if waits {
             return Service::Unknown;
         }
@@ -740,6 +752,7 @@ impl<P: Pc> Runner<P> {
             // Only asked for when it is said.
             apple_devices: say != Say::Nothing && self.pc.apple_devices(),
             trying: self.ways.trying(),
+            iphone: self.ways.about_iphone(),
         };
         if view.told != self.last.told {
             info!(

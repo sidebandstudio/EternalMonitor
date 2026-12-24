@@ -19,7 +19,7 @@ use super::{
 use crate::encoder::input::EncoderInput;
 use crate::fix::Problem;
 use crate::gpu_preference::{Change, GpuFacts, Preference};
-use crate::i18n::{join, tr, trf};
+use crate::i18n::{self, join, tr, trf};
 use crate::network::ListenOn;
 use crate::picture::Picture;
 use crate::transport::cable::{self, way::Say};
@@ -1143,17 +1143,19 @@ pub(super) fn usb_summary(
     }
     let failed = cable.say.failed();
     if failed || devices == 0 && cabled && cable.trying {
-        let (text, badge) = if failed {
-            (
-                tr("Your iPad is plugged in, but the cable didn't connect."),
-                "Unavailable",
-            )
-        } else {
-            (
-                tr("Your iPad is plugged in. The cable is connecting."),
-                "Checking",
-            )
-        };
+        let (text, badge) = i18n::about_device(cable.iphone, || {
+            if failed {
+                (
+                    tr("Your iPad is plugged in, but the cable didn't connect."),
+                    "Unavailable",
+                )
+            } else {
+                (
+                    tr("Your iPad is plugged in. The cable is connecting."),
+                    "Checking",
+                )
+            }
+        });
         return UsbSummary {
             text: text.into(),
             badge,

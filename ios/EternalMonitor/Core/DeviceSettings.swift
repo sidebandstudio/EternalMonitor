@@ -72,11 +72,15 @@ struct DeviceSettings: Equatable {
 // MARK: - Where they are kept
 
 extension DeviceSettings {
-    static func current(_ defaults: UserDefaults = .standard) -> Values {
+    /// Without a Pencil the finger is the only tool, so the PC has nothing to
+    /// choose there.
+    static let forPencil: Set<Kind> = [.drawWith, .drawingMode]
+
+    static func current(_ defaults: UserDefaults = .standard, takesPencil: Bool = DeviceNoun.takesPencil) -> Values {
         func byte(_ value: Int) -> Data { Data([UInt8(clamping: value)]) }
         func flag(_ on: Bool) -> Data { byte(on ? 1 : 0) }
         let area = defaults.object(forKey: "tablet.scale") == nil ? 1 : defaults.double(forKey: "tablet.scale")
-        return [
+        let all: Values = [
             .touch: flag(defaults.flag(forKey: "controlPC")),
             .screenOn: flag(defaults.flag(forKey: "keepScreenAwake")),
             .drawWith: byte(defaults.string(forKey: "tablet.tool") == TabletTool.finger.rawValue ? 2 : 1),
@@ -88,6 +92,7 @@ extension DeviceSettings {
             .fingers: byte(defaults.bool(forKey: fingersAreTouchKey) ? 2 : 1),
             .name: Data(DeviceName.current(defaults).utf8),
         ]
+        return takesPencil ? all : all.filter { !forPencil.contains($0.key) }
     }
 
     /// Fingers work as a Windows touchscreen's. Not saved, they work as the

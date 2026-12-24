@@ -410,6 +410,7 @@ struct World {
 
 struct FakeIpad {
     key: &'static str,
+    iphone: bool,
     known: bool,
     driver: bool,
     port: bool,
@@ -440,6 +441,7 @@ impl World {
     fn plug(&mut self, key: &'static str) {
         self.ipads.push(FakeIpad {
             key,
+            iphone: false,
             known: true,
             driver: true,
             port: false,
@@ -481,6 +483,7 @@ impl World {
         let plugged: Vec<Plugged> = (self.ipads.iter())
             .map(|ipad| Plugged {
                 key: ipad.key.into(),
+                iphone: ipad.iphone,
                 driver: ipad.driver,
                 port: ipad.port.then(|| format!("path of {}", ipad.key)),
                 arrived: Some(self.now - ipad.arrived),
@@ -955,7 +958,9 @@ fn an_ipad_nobody_asked_for_stays_with_windows() {
     assert_eq!(world.done(), ["hold", "open b"]);
 
     // Somebody opens our window to connect. It stays ours when they close it.
-    world.wish = Wish::Person;
+    world.wish = Wish::Person {
+        iphone: Some(false),
+    };
     world.until(6, |world| world.ours("a"));
     world.wish = Wish::Nobody;
     world.end("a");
@@ -975,7 +980,9 @@ fn with_our_window_open_a_new_ipad_is_like_a_known_one() {
     for answer in [Ok(()), Err(Trouble::Refused), Err(Trouble::Silent)] {
         let story = |known: bool| {
             let mut world = World::new();
-            world.wish = Wish::Person;
+            world.wish = Wish::Person {
+                iphone: Some(false),
+            };
             world.answer = answer;
             world.plug("a");
             world.ipads[0].known = known;
@@ -996,7 +1003,7 @@ fn with_our_window_open_a_new_ipad_is_like_a_known_one() {
 fn an_ipad_on_wifi_gets_its_cable_and_a_stranger_is_let_go_silently() {
     let new = || {
         let mut world = World::new();
-        world.wish = Wish::Wifi;
+        world.wish = Wish::Wifi { iphone: false };
         world.plug("a");
         world.ipads[0].known = false;
         world
@@ -1035,6 +1042,82 @@ fn an_ipad_on_wifi_gets_its_cable_and_a_stranger_is_let_go_silently() {
     world.ipads[1].known = false;
     world.run(120);
     assert!(world.done().is_empty());
+}
+
+/// An iPhone runs the app too, but many only charge at the PC. It is asked
+/// for like an iPad where our window waits for an iPhone, or once our app has
+/// answered on it. A PC that never met a device tries it without a word.
+#[test]
+fn an_iphone_goes_our_way_and_one_that_charges_is_left_alone() {
+    let new = |wish, known| {
+        let mut world = World::new();
+        world.wish = wish;
+        world.plug("phone");
+        (world.ipads[0].iphone, world.ipads[0].known) = (true, known);
+        world
+    };
+    let person = |iphone| Wish::Person { iphone };
+    let iphone = true;
+    for (wish, known) in [
+        (Wish::Nobody, true),
+        (Wish::Wifi { iphone }, false),
+        (person(Some(true)), false),
+        (person(None), false),
+    ] {
+        let mut world = new(wish, known);
+        world.until(6, |world| world.ours("phone"));
+    }
+
+    // Our app isn't on it: words only where the window waits for an iPhone.
+    for waits in [Some(true), None] {
+        for answer in [Trouble::Refused, Trouble::Silent] {
+            let mut world = new(person(waits), false);
+            world.answer = Err(answer);
+            let iphone = waits.is_some();
+            let mut said = false;
+            for _ in 0..400 {
+                world.step();
+                said |= world.say() != Say::Nothing;
+                assert_eq!(world.ways.about_iphone(), iphone);
+                assert!(iphone || !world.ways.trying());
+            }
+            assert_eq!(said, iphone, "{answer:?}");
+            if !iphone {
+                // Nothing is fetched and nothing of Apple's starts.
+                let mut done = world.done();
+                done.dedup();
+                assert_eq!(done, ["hold", "open phone", "let go"]);
+            }
+        }
+    }
+
+    // The window waits for an iPad: the phone isn't touched at all, however
+    // long it charges and whatever is done with an iPad beside it.
+    let mut world = new(person(Some(false)), false);
+    world.run(300);
+    assert!(world.done().is_empty());
+    world.plug("a");
+    world.until(6, |world| world.ours("a"));
+    world.run(120);
+    assert_eq!(world.done(), ["hold", "open a"]);
+
+    // An iPad shows its picture over Wi-Fi, and the iPhone charges.
+    let ipad = Wish::Wifi { iphone: false };
+    let mut world = new(ipad, false);
+    world.run(120);
+    assert!(world.done().is_empty());
+    // It doesn't hide which iPad is meant, nor the other way round.
+    world.plug("a");
+    world.ipads[1].known = false;
+    world.until(6, |world| world.ours("a"));
+    world.run(30);
+    assert!(!world.ours("phone"));
+    let mut world = new(Wish::Wifi { iphone }, false);
+    world.plug("a");
+    world.ipads[1].known = false;
+    world.until(6, |world| world.ours("phone"));
+    world.run(30);
+    assert!(!world.ours("a"));
 }
 
 /// One failed answer is no end of Apple's service.
@@ -1183,7 +1266,7 @@ fn never_comes_up(world: &mut World) {
 fn an_ipad_let_go_silently_is_tried_again_after_a_replug() {
     for away in [1, 2, 5, 12] {
         let mut world = World::new();
-        world.wish = Wish::Wifi;
+        world.wish = Wish::Wifi { iphone: false };
         world.answer = Err(Trouble::Refused);
         world.plug("a");
         world.ipads[0].known = false;
@@ -1211,7 +1294,7 @@ fn an_ipad_let_go_silently_is_tried_again_after_a_replug() {
 fn a_first_ipad_gets_a_minute_to_be_trusted() {
     for (trusted_after, comes) in [(5, true), (20, true), (55, true), (90, false)] {
         let mut world = World::new();
-        world.wish = Wish::Wifi;
+        world.wish = Wish::Wifi { iphone: false };
         world.answer = Err(Trouble::Silent);
         world.plug("a");
         world.ipads[0].known = false;
@@ -1279,7 +1362,9 @@ fn only_an_ipad_that_is_taken_is_said_to_connect() {
     world.ipads[0].known = false;
     world.run(30);
     assert!(!trying(&world), "nobody asked");
-    world.wish = Wish::Person;
+    world.wish = Wish::Person {
+        iphone: Some(false),
+    };
     world.step();
     assert!(trying(&world));
     world.until(6, |world| world.ours("a"));
@@ -1412,7 +1497,9 @@ fn after_a_thousand_random_worlds_a_replug_heals_everything() {
     for round in 0..1000 {
         let mut world = World::new();
         world.service_works = any(2) == 0;
-        world.wish = Wish::Person;
+        world.wish = Wish::Person {
+            iphone: Some(false),
+        };
         for _ in 0..40 {
             match any(12) {
                 0 | 1 if world.ipads.is_empty() => world.plug("a"),
@@ -1430,12 +1517,25 @@ fn after_a_thousand_random_worlds_a_replug_heals_everything() {
                 }
                 7 => world.end("a"),
                 8 => world.now += Duration::from_secs(any(40)),
-                9 => world.wish = [Wish::Nobody, Wish::Wifi, Wish::Person][any(3) as usize],
+                9 => {
+                    world.wish = [
+                        Wish::Nobody,
+                        Wish::Wifi { iphone: false },
+                        Wish::Person {
+                            iphone: Some(false),
+                        },
+                    ][any(3) as usize]
+                }
                 _ => {}
             }
             world.run(any(12));
         }
-        (world.answer, world.wish) = (Ok(()), Wish::Person);
+        (world.answer, world.wish) = (
+            Ok(()),
+            Wish::Person {
+                iphone: Some(false),
+            },
+        );
         (world.service, world.comes) = (None, None);
         if world.ipads.is_empty() {
             world.plug("a");
@@ -1498,7 +1598,15 @@ fn in_a_thousand_random_worlds_nobody_shares_an_ipad() {
                 }
                 9 => world.end("a"),
                 10 => world.now += Duration::from_secs(any(40)),
-                11 => world.wish = [Wish::Nobody, Wish::Wifi, Wish::Person][any(3) as usize],
+                11 => {
+                    world.wish = [
+                        Wish::Nobody,
+                        Wish::Wifi { iphone: false },
+                        Wish::Person {
+                            iphone: Some(false),
+                        },
+                    ][any(3) as usize]
+                }
                 _ => {}
             }
             for _ in 0..any(48) {
@@ -1570,7 +1678,9 @@ fn turned_off_a_connection_that_opens_is_let_go() {
         ways.look(
             now,
             Service::Away,
-            Wish::Person,
+            Wish::Person {
+                iphone: Some(false),
+            },
             std::slice::from_ref(&ipad),
         )
     };
@@ -1726,7 +1836,9 @@ async fn an_ipad_on_the_cable_gets_a_tunnel_to_its_app() {
     let seen = Arc::clone(&views);
     let show = move |view| seen.lock().push(view);
     let cable = Cable::start(pc.clone(), true, Known::default(), show);
-    cable.wish(Wish::Person);
+    cable.wish(Wish::Person {
+        iphone: Some(false),
+    });
     pc.0.lock().ipads.insert("a");
     cable.service(None);
     tokio::time::timeout(Duration::from_secs(30), cable.changed())
@@ -1772,7 +1884,9 @@ impl Steps {
         let pc = FakePc(Arc::new(Mutex::new(state)));
         let cable = Arc::new(Cable::new(true));
         cable.service(None);
-        cable.wish(Wish::Person);
+        cable.wish(Wish::Person {
+            iphone: Some(false),
+        });
         Self {
             runner: Runner::new(cable, pc.clone(), Known::default(), |_| {}),
             pc,
@@ -2136,7 +2250,9 @@ fn apple_s_service_gets_its_time_after_the_sign_in_unless_somebody_asks() {
     }
     assert_eq!(steps.own(), ["a"]);
 
-    let mut steps = new(Wish::Person);
+    let mut steps = new(Wish::Person {
+        iphone: Some(false),
+    });
     for _ in 0..4 {
         steps.step(0);
     }
@@ -2162,7 +2278,9 @@ fn an_ipad_that_used_our_app_is_known_until_it_is_forgotten() {
         steps.own().len()
     };
     assert_eq!(replug(&mut steps), 0);
-    cable.wish(Wish::Person);
+    cable.wish(Wish::Person {
+        iphone: Some(false),
+    });
     assert_eq!(replug(&mut steps), 1);
     cable.wish(Wish::Nobody);
     assert_eq!(replug(&mut steps), 0, "it never answered");
@@ -2178,7 +2296,9 @@ async fn an_ipad_that_goes_deaf_in_the_middle_is_opened_again() {
     let pc = FakePc::default();
     pc.0.lock().ipads.insert("a");
     let cable = Cable::start(pc.clone(), true, Known::default(), |_| {});
-    cable.wish(Wish::Person);
+    cable.wish(Wish::Person {
+        iphone: Some(false),
+    });
     cable.service(None);
     reaches("our own way", || !cable.own().is_empty()).await;
     let number = *cable.own().keys().next().unwrap();
@@ -2215,7 +2335,9 @@ async fn an_ipad_that_falls_asleep_keeps_its_connection() {
     let cable = Cable::start(pc.clone(), true, Known::default(), move |view| {
         *said.lock() = view.say;
     });
-    cable.wish(Wish::Person);
+    cable.wish(Wish::Person {
+        iphone: Some(false),
+    });
     cable.service(None);
     reaches("our own way", || !cable.own().is_empty()).await;
     let number = *cable.own().keys().next().unwrap();
@@ -2267,7 +2389,9 @@ pub(crate) fn cable_with_an_ipad() -> (Arc<Cable>, impl Fn()) {
     let pc = FakePc::default();
     pc.0.lock().ipads.insert("a");
     let cable = Cable::start(pc.clone(), true, Known::default(), |_| {});
-    cable.wish(Wish::Person);
+    cable.wish(Wish::Person {
+        iphone: Some(false),
+    });
     (cable, move || {
         let pipe = pc.0.lock().pipes.last().cloned();
         pipe.unwrap().close();
