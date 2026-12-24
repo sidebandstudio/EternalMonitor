@@ -87,10 +87,11 @@ class CheckWhatsNewTest(unittest.TestCase):
                 shutil.copy(check_whats_new.ROOT / name, root / name)
             file = root / "i18n/whats-new/0.4.0.json"
             right = file.read_text(encoding="utf-8")
+            title = json.loads(right)["things"][0]["title"]["en"]
             for said in ("Try the Beta", "TestFlight", "Essayez la bêta", "ベータ版", "测试版"):
-                file.write_text(right.replace("You feel every press", said), encoding="utf-8")
+                file.write_text(right.replace(title, said), encoding="utf-8")
                 self.assertIn("0.4.0.json: names", "\n".join(check_whats_new.problems(root)), said)
-            file.write_text(right.replace("You feel every press", "In alphabetical order"), encoding="utf-8")
+            file.write_text(right.replace(title, "In alphabetical order"), encoding="utf-8")
             self.assertEqual(list(check_whats_new.problems(root)), [])
 
     def test_the_offer_says_it_in_every_language(self):
