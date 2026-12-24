@@ -1321,5 +1321,8 @@
   "They can't connect privately. Update EternalMonitor on that device, then it connects.": "No pueden conectarse de forma privada. Actualiza EternalMonitor en ese dispositivo y se conectará.",
   "Older app versions share one key. Devices that will ask for the code once more: {number}": "Las versiones anteriores de la app comparten una misma clave. Dispositivos que pedirán el código una vez más: {number}",
   "Older app versions can't connect any more": "Las versiones anteriores de la app ya no pueden conectarse",
-  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Actualiza EternalMonitor en ese dispositivo y se conectará. En Ajustes puedes permitir las apps anteriores 30 días más."
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Actualiza EternalMonitor en ese dispositivo y se conectará. En Ajustes puedes permitir las apps anteriores 30 días más.",
+  "Deck": "Deck",
+  "Big buttons for your PC": "Botones grandes para tu PC",
+  "Big buttons for your Mac": "Botones grandes para tu Mac"
 }

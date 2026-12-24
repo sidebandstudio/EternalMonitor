@@ -294,6 +294,16 @@ fn home_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         eternal_host::capture::second_screen::set_test_second_screen(shared);
         let mut h = harness(shared, SMALLEST);
         state("connected", &mut h, "Text size");
+        // One card more, for a device that can be nothing but buttons.
+        shared.deck.sample_on_a_device(Some(false));
+        h.run_steps(6);
+        assert!(h.query(id("Deck")).is_some(), "{code}");
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, or a deck"));
+        if code == "de" {
+            snapshot(&mut h, shared, "lang-de-home-or-deck");
+            results.extend_harness(&mut h);
+        }
+        shared.deck.sample_on_a_device(None);
         shared.cables.plug_in_for_test(7);
         click(&mut h, Role::Button, "Disconnect");
         PIPELINE_STATS.lock().usb_service_reachable = true;

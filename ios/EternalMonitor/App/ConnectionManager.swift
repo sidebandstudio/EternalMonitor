@@ -2602,7 +2602,11 @@ final class ConnectionManager: ObservableObject {
     }
 
     private func startDeck(with computer: String, over channel: ControlChannel?) {
-        deck.start(with: computer, isMac: sessionHostIsMac) { [weak channel] in channel?.sendDeck($0) }
+        deck.onShow = { [weak self] full in
+            guard let self, full != self.sessionOnlyDeck || self.isSwitchingDeck else { return }
+            self.beOnlyDeck(full)
+        }
+        deck.start(with: computer, isMac: sessionHostIsMac, isFull: sessionOnlyDeck) { [weak channel] in channel?.sendDeck($0) }
     }
 
     /// Nothing goes on with this PC by itself: the person decides, on a screen

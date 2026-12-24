@@ -1067,7 +1067,7 @@ impl AnalyzerApp {
         now: f64,
     ) {
         if info.only_deck() {
-            self.live_deck(ui, info);
+            self.live_deck(ui, info, snap.pipeline_running);
             return;
         }
         let mode = self.screen_mode();
@@ -1182,7 +1182,7 @@ impl AnalyzerApp {
     }
 
     /// The device shows its buttons and no picture.
-    fn live_deck(&mut self, ui: &mut Ui, info: &ClientInfo) {
+    fn live_deck(&mut self, ui: &mut Ui, info: &ClientInfo, running: bool) {
         self.headline(
             ui,
             &about(
@@ -1192,6 +1192,10 @@ impl AnalyzerApp {
             ),
             tr("Press them there. Here you choose what each one does."),
         );
+        if self.control.shared.deck.fills_the_device().is_some() {
+            self.mode_cards(ui, self.screen_mode(), running);
+            ui.add_space(12.0);
+        }
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 10.0;
             let change = tr("Change the buttons");
@@ -1204,50 +1208,82 @@ impl AnalyzerApp {
         });
     }
 
+    /// How the device is used. One that can be told to show nothing but its
+    /// buttons has that as one more choice.
     fn mode_cards(&mut self, ui: &mut Ui, mode: ScreenMode, running: bool) {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Way {
+            Mode(ScreenMode),
+            Deck,
+        }
         let second = if self.windows_10() {
             tr("Works on some Windows 10 PCs")
         } else {
             tr("More room for your windows")
         };
-        let modes = [ScreenMode::Second, ScreenMode::Mirror, ScreenMode::Tablet];
-        let card = |of: ScreenMode, title, body| Card {
-            kind: CardKind::Choice(mode == of),
-            title,
-            body,
+        let full = self.control.shared.deck.fills_the_device();
+        let now = match full {
+            Some(true) => Way::Deck,
+            _ => Way::Mode(mode),
         };
-        let cards = [
-            card(ScreenMode::Second, tr("Second screen"), second),
-            card(
-                ScreenMode::Mirror,
-                tr("Mirror"),
-                self.platform.says(
-                    tr("Same picture as your PC"),
-                    tr("Same picture as your Mac"),
-                ),
+        let card = |way: Way, title, body| {
+            let kind = CardKind::Choice(now == way);
+            (way, Card { kind, title, body })
+        };
+        let second = card(Way::Mode(ScreenMode::Second), tr("Second screen"), second);
+        let mirror = card(
+            Way::Mode(ScreenMode::Mirror),
+            tr("Mirror"),
+            self.platform.says(
+                tr("Same picture as your PC"),
+                tr("Same picture as your Mac"),
             ),
-            card(
-                ScreenMode::Tablet,
-                tr("Graphics tablet"),
-                tr("Draw here, watch your PC"),
+        );
+        let tablet = card(
+            Way::Mode(ScreenMode::Tablet),
+            tr("Graphics tablet"),
+            tr("Draw here, watch your PC"),
+        );
+        let deck = card(
+            Way::Deck,
+            tr("Deck"),
+            self.platform.says(
+                tr("Big buttons for your PC"),
+                tr("Big buttons for your Mac"),
             ),
-        ];
-        let paint = |painter: &Painter, n: usize, at, color| {
-            paint_mode(painter, modes[n], at, color);
+        );
+        fn row<const N: usize>(ui: &mut Ui, cards: [(Way, Card<'_>); N]) -> Option<Way> {
+            let ways = cards.each_ref().map(|(way, _)| *way);
+            let cards = cards.map(|(_, card)| card);
+            let responses = widgets::card_row(
+                ui,
+                [1.0; N],
+                30.0,
+                cards,
+                |painter, n, at, color| match ways[n] {
+                    Way::Mode(mode) => paint_mode(painter, mode, at, color),
+                    Way::Deck => paint_deck(painter, at, color),
+                },
+            );
+            let clicked = responses.iter().position(|response| response.clicked());
+            clicked.map(|n| ways[n])
+        }
+        // The Mac host has no graphics tablet mode yet.
+        let chosen = match (self.platform, full.is_some()) {
+            (Platform::Windows, true) => row(ui, [second, mirror, tablet, deck]),
+            (Platform::Windows, false) => row(ui, [second, mirror, tablet]),
+            (Platform::Mac, true) => row(ui, [second, mirror, deck]),
+            (Platform::Mac, false) => row(ui, [second, mirror]),
         };
-        let responses = match self.platform {
-            Platform::Windows => widgets::card_row(ui, [1.0; 3], 30.0, cards, paint).to_vec(),
-            // The Mac host has no graphics tablet mode yet.
-            Platform::Mac => {
-                let [second, mirror, _] = cards;
-                widgets::card_row(ui, [1.0; 2], 30.0, [second, mirror], paint).to_vec()
-            }
-        };
-        for (response, chosen) in responses.iter().zip(modes) {
-            if response.clicked() {
+        match chosen {
+            Some(Way::Mode(chosen)) => {
                 self.home.explain = false;
+                // First: the stream may start anew for the other mode.
+                self.control.shared.deck.fill_the_device(false);
                 self.set_screen_mode(chosen, running);
             }
+            Some(Way::Deck) => self.control.shared.deck.fill_the_device(true),
+            None => {}
         }
     }
 
@@ -1722,16 +1758,27 @@ fn ways_to_connect(ui: &mut Ui, platform: Platform, name: &str) {
     );
 }
 
-/// The PC and the iPad in one mode, 62 by 30.
-fn paint_mode(painter: &Painter, mode: ScreenMode, at: Pos2, color: Color32) {
+/// The PC and the iPad, with nothing on them.
+fn paint_screens(painter: &Painter, at: Pos2, color: Color32) {
     let p = |x: f32, y: f32| at + vec2(x, y);
-    let r = |x, y, w, h| Rect::from_min_size(p(x, y), vec2(w, h));
     let stroke = Stroke::new(1.6, color);
-    for screen in [r(1.0, 1.0, 34.0, 22.0), r(41.0, 7.0, 20.0, 16.0)] {
+    for (corner, size) in [
+        (p(1.0, 1.0), vec2(34.0, 22.0)),
+        (p(41.0, 7.0), vec2(20.0, 16.0)),
+    ] {
+        let screen = Rect::from_min_size(corner, size);
         painter.rect_stroke(screen, 3.0, stroke, StrokeKind::Middle);
     }
     painter.line_segment([p(18.0, 23.0), p(18.0, 28.0)], stroke);
     painter.line_segment([p(12.0, 28.5), p(24.0, 28.5)], stroke);
+}
+
+/// The PC and the iPad in one mode, 62 by 30.
+fn paint_mode(painter: &Painter, mode: ScreenMode, at: Pos2, color: Color32) {
+    paint_screens(painter, at, color);
+    let p = |x: f32, y: f32| at + vec2(x, y);
+    let r = |x, y, w, h| Rect::from_min_size(p(x, y), vec2(w, h));
+    let stroke = Stroke::new(1.6, color);
     let line = |points: &[(f32, f32)]| {
         painter.add(Shape::line(
             points.iter().map(|&(x, y)| p(x, y)).collect(),
@@ -1769,6 +1816,20 @@ fn paint_mode(painter: &Painter, mode: ScreenMode, at: Pos2, color: Color32) {
                 (47.0, 19.0),
             ]);
         }
+    }
+}
+
+/// The PC, and the buttons on the iPad, 62 by 30.
+fn paint_deck(painter: &Painter, at: Pos2, color: Color32) {
+    paint_screens(painter, at, color);
+    for n in 0..6 {
+        let key = vec2(44.0 + (n % 3) as f32 * 5.0, 10.5 + (n / 3) as f32 * 5.0);
+        let faint = if n == 1 { 1.0 } else { 0.55 };
+        painter.rect_filled(
+            Rect::from_min_size(at + key, vec2(4.0, 4.0)),
+            1.0,
+            color.gamma_multiply(faint),
+        );
     }
 }
 

@@ -254,6 +254,61 @@ fn a_new_session_starts_from_nothing() {
     assert!(deck.next(1, Instant::now()).is_none());
 }
 
+/// The device takes a new session for it, and the old one can end before the
+/// message is there.
+#[test]
+fn the_buttons_fill_the_device_and_leave_it_from_here() {
+    let (deck, _) = deck();
+    assert_eq!(deck.fills_the_device(), None);
+    let mut hello = hello("en");
+    hello["hello"]["full"] = json!(false);
+    let mut device = Device::new(&deck, 1);
+    device.say(hello.clone());
+    device.until(|said| said.get("pages").is_some());
+    assert_eq!(deck.fills_the_device(), Some(false));
+    // Nothing to say, and nothing is kept for later.
+    deck.fill_the_device(false);
+
+    deck.fill_the_device(true);
+    let show = device.until(|said| said.get("show").is_some());
+    assert_eq!(show, json!({"show": {"full": true}}));
+    assert_eq!(deck.fills_the_device(), Some(true));
+
+    // Back before the first switch is done: the message is lost with the old
+    // session, and the new one hears it.
+    deck.fill_the_device(false);
+    deck.due([2]);
+    hello["hello"]["full"] = json!(true);
+    let mut device = Device::new(&deck, 2);
+    device.say(hello.clone());
+    let show = device.until(|said| said.get("show").is_some());
+    assert_eq!(show, json!({"show": {"full": false}}));
+
+    // It is done. What the device does next by itself stands.
+    for (session, full) in [(3, false), (4, true)] {
+        deck.due([session]);
+        hello["hello"]["full"] = json!(full);
+        let mut device = Device::new(&deck, session);
+        device.say(hello.clone());
+        device.until(|said| said.get("pages").is_some());
+        device.exchange();
+        assert!(device.heard.iter().all(|said| said.get("show").is_none()));
+        assert_eq!(deck.fills_the_device(), Some(full));
+    }
+}
+
+#[test]
+fn an_older_app_is_never_told_to_show_only_buttons() {
+    let (deck, _) = deck();
+    let mut device = Device::new(&deck, 1);
+    greeted(&mut device);
+    assert_eq!(deck.fills_the_device(), None);
+    deck.fill_the_device(true);
+    device.exchange();
+    assert!(device.heard.iter().all(|said| said.get("show").is_none()));
+    assert_eq!(deck.fills_the_device(), None);
+}
+
 #[test]
 fn the_device_hears_its_own_language() {
     let (deck, _) = deck();

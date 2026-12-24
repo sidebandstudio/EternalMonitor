@@ -38,6 +38,10 @@ final class DeckModel: ObservableObject {
     private var computer: String?
     /// It has a Mac's keys.
     private(set) var isMac = false
+    private var isFull = false
+    /// The computer wants to see nothing but the buttons here, or the screen
+    /// again.
+    var onShow: ((_ full: Bool) -> Void)?
     private var isSeen = false
     private var number: UInt32 = 0
     /// The button of each press that waits for its answer, and of those that
@@ -69,13 +73,16 @@ final class DeckModel: ObservableObject {
     // MARK: - The connection
 
     /// The session with a computer that has buttons for this device.
-    func start(with computer: String, isMac: Bool = false, language: AppLanguage = LanguageStore.shared.current, send: @escaping (Data) -> Void) {
+    /// `isFull`: the buttons are all this device shows.
+    func start(with computer: String, isMac: Bool = false, isFull: Bool = false, language: AppLanguage = LanguageStore.shared.current,
+               send: @escaping (Data) -> Void) {
         if computer != self.computer { forget() }
         self.computer = computer
         self.isMac = isMac
+        self.isFull = isFull
         self.send = send
         isConnected = true
-        say(.hello(language: language.rawValue))
+        say(.hello(language: language.rawValue, full: isFull))
     }
 
     /// The session is over. The buttons stay as they were, to see and not to
@@ -110,7 +117,7 @@ final class DeckModel: ObservableObject {
     }
 
     func changeLanguage(_ language: AppLanguage) {
-        if isConnected { say(.hello(language: language.rawValue)) }
+        if isConnected { say(.hello(language: language.rawValue, full: isFull)) }
     }
 
     private func say(_ said: DeckSaid) { send?(said.data) }
@@ -136,6 +143,7 @@ final class DeckModel: ObservableObject {
             deck.groups = groups
             isFinding = false
         case .unsaved(let says): tell(says)
+        case .show(let full): onShow?(full)
         case .picture(let id, let data): pictures[id] = UIImage(data: data)
         case nil: break
         }

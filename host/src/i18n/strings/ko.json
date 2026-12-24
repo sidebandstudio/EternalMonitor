@@ -1321,5 +1321,8 @@
   "They can't connect privately. Update EternalMonitor on that device, then it connects.": "비공개로 연결할 수 없습니다. 해당 기기에서 EternalMonitor를 업데이트하면 연결됩니다.",
   "Older app versions share one key. Devices that will ask for the code once more: {number}": "이전 버전 앱은 하나의 키를 함께 사용합니다. 코드를 한 번 더 요청할 기기: {number}",
   "Older app versions can't connect any more": "이전 버전 앱은 더 이상 연결할 수 없습니다",
-  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "해당 기기에서 EternalMonitor를 업데이트하면 연결됩니다. 설정에서 이전 버전 앱을 30일 더 허용할 수 있습니다."
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "해당 기기에서 EternalMonitor를 업데이트하면 연결됩니다. 설정에서 이전 버전 앱을 30일 더 허용할 수 있습니다.",
+  "Deck": "Deck",
+  "Big buttons for your PC": "PC용 큰 버튼",
+  "Big buttons for your Mac": "Mac용 큰 버튼"
 }

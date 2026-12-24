@@ -19,7 +19,14 @@ pub(crate) const VERSION: u32 = 1;
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Heard {
     /// Opens the talk: which version, and the language its owner reads.
-    Hello { v: u32, lang: String },
+    Hello {
+        v: u32,
+        lang: String,
+        /// The buttons are all it shows. An older app doesn't say, and
+        /// [`Said::Show`] means nothing to it.
+        #[serde(default)]
+        full: Option<bool>,
+    },
     /// Someone looks at the buttons, or no longer.
     Look { on: bool },
     Press {
@@ -141,6 +148,10 @@ pub(crate) enum Said {
     Unsaved {
         says: String,
     },
+    /// Show nothing but the buttons, or the screen again.
+    Show {
+        full: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -228,7 +239,16 @@ mod tests {
             heard(r#"{"hello":{"v":1,"lang":"de"}}"#),
             Heard::Hello {
                 v: 1,
-                lang: "de".into()
+                lang: "de".into(),
+                full: None
+            }
+        );
+        assert_eq!(
+            heard(r#"{"hello":{"full":true,"lang":"de","v":1}}"#),
+            Heard::Hello {
+                v: 1,
+                lang: "de".into(),
+                full: Some(true)
             }
         );
         assert_eq!(
@@ -298,6 +318,10 @@ mod tests {
         assert_eq!(
             String::from_utf8(state.bytes()).unwrap(),
             r#"{"state":{"of":{"3":{"look":"muted","says":"Muted","tap":"start"}}}}"#
+        );
+        assert_eq!(
+            String::from_utf8(Said::Show { full: true }.bytes()).unwrap(),
+            r#"{"show":{"full":true}}"#
         );
         let bytes = picture(&Picture {
             id: "ab".into(),
