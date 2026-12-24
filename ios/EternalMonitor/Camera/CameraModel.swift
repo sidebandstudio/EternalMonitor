@@ -275,14 +275,15 @@ final class CameraModel: ObservableObject {
     }
 }
 
-/// The screen stays on for the PC's picture, as Settings says, and always
-/// while the camera is on.
+/// The screen stays on for the PC's picture and the full-screen deck, as
+/// Settings says, and always while the camera is on.
 @MainActor
 enum StaysAwake {
     static var forPicture = false { didSet { update() } }
     static var forCamera = false { didSet { update() } }
+    static var forDeck = false { didSet { update() } }
 
-    private static func update() { UIApplication.shared.isIdleTimerDisabled = forPicture || forCamera }
+    private static func update() { UIApplication.shared.isIdleTimerDisabled = forPicture || forCamera || forDeck }
 }
 
 #if DEBUG

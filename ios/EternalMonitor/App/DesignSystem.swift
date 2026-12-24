@@ -318,6 +318,9 @@ struct RowButtonStyle: ButtonStyle {
 enum Motion {
     /// Button presses and other small state changes.
     static let press = Animation.spring(response: 0.28, dampingFraction: 0.7)
+    /// A key of the deck under the finger, and let go.
+    static let keyDown = Animation.easeOut(duration: 0.06)
+    static let keyUp = Animation.spring(response: 0.3, dampingFraction: 0.52)
     /// Cards and sections entering or leaving.
     static let gentle = Animation.spring(response: 0.5, dampingFraction: 0.86)
     /// Colour and opacity changes.

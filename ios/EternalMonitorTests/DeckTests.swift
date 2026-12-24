@@ -79,7 +79,7 @@ final class DeckTests: XCTestCase {
     /// The same lines as in `host/src/deck/messages.rs`.
     func testThePCIsUnderstoodAndUnderstands() {
         let model = model()
-        XCTAssertEqual(said, [#"{"hello":{"lang":"de","v":1}}"#, #"{"want":{"pictures":["ab12"]}}"#])
+        XCTAssertEqual(said, [#"{"hello":{"full":false,"lang":"de","v":1}}"#, #"{"want":{"pictures":["ab12"]}}"#])
         XCTAssertEqual(model.deck.pages?[0].buttons.map(\.form), [.level, .button, .button])
         XCTAssertEqual(model.deck.computer, "STUDIO-PC")
         XCTAssertEqual(model.deck.pages?[0].buttons[1].does, "Opens Firefox")
@@ -104,6 +104,22 @@ final class DeckTests: XCTestCase {
             #"{"change":{"do":"add_page","n":4}}"#,
             #"{"change":{"do":"undo","n":5}}"#,
         ])
+    }
+
+    /// The computer can make the buttons all this device shows, and bring the
+    /// screen back.
+    func testTheComputerFillsTheScreenWithButtons() {
+        let model = model()
+        var shown: [Bool] = []
+        model.onShow = { shown.append($0) }
+        model.hear(Data(#"{"show":{"full":true}}"#.utf8))
+        model.hear(Data(#"{"show":{"full":false}}"#.utf8))
+        model.hear(Data(#"{"show":{"sideways":true}}"#.utf8))
+        XCTAssertEqual(shown, [true, false])
+        said = []
+        model.start(with: "PC", isFull: true, language: .de) { [unowned self] in self.said.append(String(decoding: $0, as: UTF8.self)) }
+        model.changeLanguage(.en)
+        XCTAssertEqual(said, [#"{"hello":{"full":true,"lang":"de","v":1}}"#, #"{"hello":{"full":true,"lang":"en","v":1}}"#])
     }
 
     /// Once it is on its way nobody here knows whether it happened.

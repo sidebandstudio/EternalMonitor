@@ -82,6 +82,8 @@ enum DeckHeard: Equatable {
     case offers(n: UInt32, groups: [Deck.Group])
     /// The last change stays only until the computer's program ends.
     case unsaved(says: String)
+    /// Show nothing but the buttons, or the screen again.
+    case show(full: Bool)
     case picture(id: String, data: Data)
 
     /// Nil for what a later version says.
@@ -114,6 +116,9 @@ enum DeckHeard: Equatable {
         case "unsaved":
             guard let says = said["says"] as? String else { return nil }
             self = .unsaved(says: says)
+        case "show":
+            guard let full = said["full"] as? Bool else { return nil }
+            self = .show(full: full)
         default:
             return nil
         }
@@ -185,7 +190,8 @@ enum DeckSaid {
         case addPage, removePage(UInt32), undo
     }
 
-    case hello(language: String)
+    /// `full`: the buttons are all this device shows.
+    case hello(language: String, full: Bool)
     case look(Bool)
     case press(n: UInt32, button: UInt32, part: Deck.Part, atUs: UInt64, saw: String?)
     case want([String])
@@ -194,7 +200,7 @@ enum DeckSaid {
 
     var data: Data {
         let object: [String: Any] = switch self {
-        case .hello(let language): ["hello": ["v": Deck.version, "lang": language]]
+        case .hello(let language, let full): ["hello": ["v": Deck.version, "lang": language, "full": full] as [String: Any]]
         case .look(let on): ["look": ["on": on]]
         case .press(let n, let button, let part, let at, let saw):
             ["press": (["n": n, "button": button, "part": part.rawValue, "at": at, "saw": saw] as [String: Any?]).compactMapValues { $0 }]

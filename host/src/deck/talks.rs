@@ -26,6 +26,9 @@ const PATIENCE: Duration = Duration::from_secs(1);
 /// A title or a name can have any length. A device shows less than this.
 const LONGEST: usize = 100;
 const LONGEST_NAME: usize = 60;
+/// A device takes a few seconds to come back with its buttons or its screen.
+/// After this, what was chosen for it here is forgotten.
+const FULL_WISH: Duration = Duration::from_secs(10);
 
 /// The talk with the device of one session.
 #[derive(Default)]
@@ -34,6 +37,9 @@ pub(super) struct Conversation {
     /// From its hello on.
     lang: Option<Lang>,
     looks: bool,
+    /// The buttons are all it shows, or will be, as it heard last. None for
+    /// an app that can't be told.
+    full: Option<bool>,
     /// What it heard last, to say only what changed.
     pages: Vec<u8>,
     now: HashMap<u32, NowSaid>,
@@ -110,6 +116,14 @@ fn now_said(now: &Now, lang: Lang) -> NowSaid {
 impl Conversation {
     pub fn looks(&self) -> bool {
         self.looks
+    }
+
+    pub fn pretend(&mut self, full: Option<bool>) {
+        self.full = full;
+    }
+
+    pub fn full(&self) -> Option<bool> {
+        self.full
     }
 
     pub fn finds(&self) -> bool {
@@ -364,6 +378,29 @@ impl State {
         lists
     }
 
+    /// What was chosen here for the device, while it may still be on its way
+    /// there.
+    pub(super) fn full_wished(&self, now: Instant) -> Option<bool> {
+        self.full_wish
+            .filter(|(_, since)| now.saturating_duration_since(*since) < FULL_WISH)
+            .map(|(full, _)| full)
+    }
+
+    /// Tells the device to show nothing but its buttons, or its screen again.
+    /// It comes back in a new session for that, and so does the message if
+    /// the old one ended before it arrived.
+    pub(super) fn tell_full(&mut self, now: Instant) {
+        let Some(full) = self.full_wished(now) else {
+            return;
+        };
+        for talk in self.talks.values_mut() {
+            if talk.full == Some(!full) {
+                talk.say(&Said::Show { full }.bytes());
+                talk.full = Some(full);
+            }
+        }
+    }
+
     pub(super) fn tell_list(&mut self, list: &List, said: Vec<u8>) {
         if let Some(talk) = self.talks.get_mut(&list.session) {
             talk.tell_list(list, said);
@@ -390,10 +427,18 @@ impl State {
     ) {
         let talk = self.talks.entry(session).or_default();
         match heard {
-            Heard::Hello { v, lang } => {
+            Heard::Hello { v, lang, full } => {
                 info!(version = v, language = %lang, "The device shows its buttons");
                 talk.lang = Some(Lang::from_code(&lang).unwrap_or(Lang::En));
                 talk.looks = true;
+                talk.full = full;
+                if self.full_wished(now) == full {
+                    self.full_wish = None;
+                }
+                self.tell_full(now);
+                if let Some(wake) = &self.wake {
+                    wake();
+                }
                 self.look_again();
             }
             Heard::Look { on } => {

@@ -89,6 +89,10 @@ final class ConnectionManager: ObservableObject {
             #if DEBUG
             if state == .connected && oldValue != .connected { UITestProbe.shared.connected() }
             #endif
+            if state == .connected, isSwitchingDeck {
+                switchingDeck?.cancel()
+                isSwitchingDeck = false
+            }
         }
     }
     @Published var fps: Double = 0
@@ -113,6 +117,11 @@ final class ConnectionManager: ObservableObject {
     var attemptComputer: Computer? { attemptPCName.map(computers.computer) }
     /// The computer that accepted the session.
     var sessionComputer: Computer? { hostInfo.map { computers.computer(attemptPCName ?? $0.hostName) } }
+    /// The computer the buttons are from, also while it is away and another
+    /// one is asked.
+    var deckComputer: Computer? {
+        sessionComputer ?? (deck.deck.computer.isEmpty ? attemptComputer : computers.computer(deck.deck.computer))
+    }
     /// The name of the PC that was tapped last or answered since, and its
     /// address. Another one may be saved for that address.
     private var knownBy: (address: String, name: String)?
@@ -237,6 +246,10 @@ final class ConnectionManager: ObservableObject {
     @Published private(set) var sessionDrawingMode = false
     /// This session was asked for the buttons alone, without a picture.
     @Published private(set) var sessionWantsOnlyDeck = false
+    /// From the screen to nothing but buttons or back, until the computer is
+    /// there again.
+    @Published private(set) var isSwitchingDeck = false
+    private var switchingDeck: Task<Void, Never>?
     /// The chosen frame rate the PC knows of.
     @Published private(set) var sessionFrameRate = UserDefaults.standard.frameRatePreference()
     @Published private(set) var sessionWantsAudio = false
@@ -607,6 +620,7 @@ final class ConnectionManager: ObservableObject {
         // The same PC, back after a change of mode, took nothing over.
         cableTookOver = (state != .disconnected || reconnectCycleID != nil) && screen.changingTo == nil
         let returning = (isReturning && state == .connecting) || cableWait == .returning
+        let deckStays = showsOnlyDeck
         endReconnectCycle()
         if state != .disconnected {
             E2E.linkSwitch(from: "udp", to: "usb")
@@ -614,6 +628,7 @@ final class ConnectionManager: ObservableObject {
         }
         isReturning = returning
         connect(target: .usb(link))
+        deckStaysForCable = deckStays
     }
 
     /// Whether an older PC's call over the paused cable comes after a pause
@@ -853,7 +868,8 @@ final class ConnectionManager: ObservableObject {
     }
 
     /// Buttons that do nothing, in every state they have. `EM_UI_DECK` is
-    /// `asleep`, `locked`, `lost`, or `silent` for a PC that never answers.
+    /// `asleep`, `locked`, `lost`, `silent` for a PC that never answers, or
+    /// `one` and `full` for one page and for two with every key.
     func previewDeck(only: Bool, mac: Bool = false) {
         previewScreen(.mirror, mac: mac)
         sessionWantsOnlyDeck = only
@@ -869,7 +885,15 @@ final class ConnectionManager: ObservableObject {
             problem = trouble == "asleep" ? .pcAsleep : .reconnecting(attempt: 1, of: 6)
         }
         deck.previewPages(notReady: trouble == "locked" ? "Locked. Unlock it to use the buttons." : nil,
-                          connected: state == .connected, mac: mac, answers: trouble != "silent")
+                          connected: state == .connected, mac: mac, answers: trouble != "silent", keys: trouble)
+    }
+
+    private func previewSwitchingDeck(to only: Bool) {
+        state = .connecting
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            previewDeck(only: only, mac: screen.isMac)
+        }
     }
 
     private static func previewState(_ mode: ScreenControls.Mode, mac: Bool, side: UInt8 = 2, turn: UInt8 = 1, text: UInt8 = 2,
@@ -919,17 +943,43 @@ final class ConnectionManager: ObservableObject {
     /// to come back. Everything that needs an answer has its own screen.
     var showsOnlyDeck: Bool {
         if state == .connected { return sessionOnlyDeck }
+        // They stay until the screen is there, and are there before the
+        // computer answers.
+        if isSwitchingDeck, deck.deck.pages != nil, pairingPrompt == nil, versionMismatch == nil, problem == nil { return true }
         guard sessionWantsOnlyDeck, deck.deck.pages != nil, pairingPrompt == nil, versionMismatch == nil else { return false }
         return lostPC != nil && lostPC?.reason == nil || isReturning || watchingForPC || reconnectAttempt > 0 || problem.map(comesBack) == true
+            || deckStaysForCable && state == .connecting
     }
+
+    /// The cable is back while the buttons wait for it: they stay until the
+    /// computer has answered, as with every other try.
+    private var deckStaysForCable = false
+
     /// Buttons were asked for, and this computer has none.
     var missesDeck: Bool { state == .connected && sessionWantsOnlyDeck && !sessionHasDeck }
 
     /// What this device is: nothing but buttons, or a screen.
     static let onlyDeckKey = "onlyDeck"
 
+    /// Longest that the deck stays on the screen without the computer.
+    private static let secondsToSwitchDeck = 8.0
+
     func beOnlyDeck(_ only: Bool) {
         UserDefaults.standard.set(only, forKey: Self.onlyDeckKey)
+        guard state == .connected else {
+            // Without the computer the usual screen waits for it.
+            if !only { sessionWantsOnlyDeck = false }
+            return
+        }
+        isSwitchingDeck = true
+        switchingDeck?.cancel()
+        switchingDeck = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.secondsToSwitchDeck))
+            if !Task.isCancelled { self?.isSwitchingDeck = false }
+        }
+        #if DEBUG
+        if !UIPreview.mode.isEmpty { return previewSwitchingDeck(to: only) }
+        #endif
         reconnectToApply()
     }
 
@@ -1759,6 +1809,7 @@ final class ConnectionManager: ObservableObject {
         sessionMediaSize = nil
         mediaSizeFromStep = false
         mediaSizeKey = nil
+        deckStaysForCable = false
         let continuing = normalizedHost == debugState.host && port == debugState.port
             && firstFrameAt == nil && ProcessInfo.processInfo.systemUptime - attemptStartedAt < 600
         recentAttempts = continuing ? recentAttempts + 1 : 1
@@ -2117,6 +2168,9 @@ final class ConnectionManager: ObservableObject {
                     self.cableBusyInARow = 0
                 }
                 self.hostStreamConfig = info.streamConfig
+                // This try asked for the buttons alone, and somebody went back
+                // to the screen before the PC answered.
+                if onlyDeck, !self.sessionWantsOnlyDeck { return self.startOver() }
                 if hasDeck { self.startDeck(with: info.hostName, over: channel) }
                 if noPicture {
                     self.audioPlayer?.stop()
@@ -2582,7 +2636,11 @@ final class ConnectionManager: ObservableObject {
     }
 
     private func startDeck(with computer: String, over channel: ControlChannel?) {
-        deck.start(with: computer, isMac: sessionHostIsMac) { [weak channel] in channel?.sendDeck($0) }
+        deck.onShow = { [weak self] full in
+            guard let self, full != self.sessionOnlyDeck || self.isSwitchingDeck else { return }
+            self.beOnlyDeck(full)
+        }
+        deck.start(with: computer, isMac: sessionHostIsMac, isFull: sessionOnlyDeck) { [weak channel] in channel?.sendDeck($0) }
     }
 
     /// Nothing goes on with this PC by itself: the person decides, on a screen
@@ -3825,6 +3883,10 @@ final class ConnectionManager: ObservableObject {
     /// a new handshake. USB's listener accepts the retry on its own.
     func reconnectToApply() {
         guard state == .connected else { return }
+        startOver()
+    }
+
+    private func startOver() {
         let isUSB = mediaLink?.isUSB == true
         let target = lastTarget
         disconnect()

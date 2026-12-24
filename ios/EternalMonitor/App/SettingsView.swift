@@ -19,6 +19,7 @@ struct SettingsView: View {
     @ObservedObject private var computers = ComputerNames.shared
     @AppStorage(DiagnosticsUpload.enabledKey) private var sharesDetails = true
     @AppStorage(Tour.waitsKey) private var tourWaits = false
+    @AppStorage(Haptics.key) private var vibrates = true
     @State private var showsWhatsNew = false
     private let newest = WhatsNewSince.latest(upTo: WhatsNew.current)
     @State private var showsAdvanced = false
@@ -119,6 +120,7 @@ struct SettingsView: View {
                                id: "settings.drawingMode")
                 SettingsLine()
             }
+            vibration
             languages
         }
     }
@@ -134,7 +136,18 @@ struct SettingsView: View {
             touch
             SettingsLine()
             camera
+            vibration
             languages
+        }
+    }
+
+    @ViewBuilder
+    private var vibration: some View {
+        if Haptics.isOffered {
+            SettingsSwitch(title: L("Vibration"),
+                           detail: L("A short tap when you press something"),
+                           isOn: $vibrates, id: "settings.vibration")
+            SettingsLine()
         }
     }
 

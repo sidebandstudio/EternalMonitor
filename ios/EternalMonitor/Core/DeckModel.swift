@@ -17,6 +17,8 @@ final class DeckModel: ObservableObject {
 
     @Published private(set) var deck = Deck()
     @Published private(set) var presses: [UInt32: Press] = [:]
+    /// Counts for each button what the computer said it did.
+    @Published private(set) var confirmed: [UInt32: Int] = [:]
     @Published private(set) var pictures: [String: UIImage] = [:]
     /// The computer has buttons for this device and is there.
     @Published private(set) var isConnected = false
@@ -36,6 +38,10 @@ final class DeckModel: ObservableObject {
     private var computer: String?
     /// It has a Mac's keys.
     private(set) var isMac = false
+    private var isFull = false
+    /// The computer wants to see nothing but the buttons here, or the screen
+    /// again.
+    var onShow: ((_ full: Bool) -> Void)?
     private var isSeen = false
     private var number: UInt32 = 0
     /// The button of each press that waits for its answer, and of those that
@@ -67,13 +73,16 @@ final class DeckModel: ObservableObject {
     // MARK: - The connection
 
     /// The session with a computer that has buttons for this device.
-    func start(with computer: String, isMac: Bool = false, language: AppLanguage = LanguageStore.shared.current, send: @escaping (Data) -> Void) {
+    /// `isFull`: the buttons are all this device shows.
+    func start(with computer: String, isMac: Bool = false, isFull: Bool = false, language: AppLanguage = LanguageStore.shared.current,
+               send: @escaping (Data) -> Void) {
         if computer != self.computer { forget() }
         self.computer = computer
         self.isMac = isMac
+        self.isFull = isFull
         self.send = send
         isConnected = true
-        say(.hello(language: language.rawValue))
+        say(.hello(language: language.rawValue, full: isFull))
     }
 
     /// The session is over. The buttons stay as they were, to see and not to
@@ -108,7 +117,7 @@ final class DeckModel: ObservableObject {
     }
 
     func changeLanguage(_ language: AppLanguage) {
-        if isConnected { say(.hello(language: language.rawValue)) }
+        if isConnected { say(.hello(language: language.rawValue, full: isFull)) }
     }
 
     private func say(_ said: DeckSaid) { send?(said.data) }
@@ -134,6 +143,7 @@ final class DeckModel: ObservableObject {
             deck.groups = groups
             isFinding = false
         case .unsaved(let says): tell(says)
+        case .show(let full): onShow?(full)
         case .picture(let id, let data): pictures[id] = UIImage(data: data)
         case nil: break
         }
@@ -167,7 +177,9 @@ final class DeckModel: ObservableObject {
         if let button = sent.removeValue(forKey: n) ?? late.removeValue(forKey: n) {
             // A newer press of it speaks for itself.
             guard !sent.values.contains(button) else { return }
-            if let failure { fail(button, failure) } else { presses[button] = nil }
+            if let failure { return fail(button, failure) }
+            presses[button] = nil
+            confirmed[button, default: 0] += 1
         } else if let offer = changes.removeValue(forKey: n) {
             if let failure {
                 deck.pages = told
@@ -258,7 +270,7 @@ final class DeckModel: ObservableObject {
     }
 
     #if DEBUG
-    func previewPages(notReady: String?, connected: Bool, mac: Bool, answers: Bool) {
+    func previewPages(notReady: String?, connected: Bool, mac: Bool, answers: Bool, keys: String? = nil) {
         isMac = mac
         func button(_ id: UInt32, _ form: Deck.Form, _ name: String, _ symbol: String, _ picture: String? = nil) -> Deck.Button {
             .init(id: id, form: form, name: name, symbol: symbol, picture: picture)
@@ -290,6 +302,19 @@ final class DeckModel: ObservableObject {
             .init(id: "obs", name: "OBS", searching: false,
                   note: "Scenes, recording and going live. Connect it on your computer first.", offers: []),
         ])
+        if keys == "one" { deck.pages?.removeLast() }
+        if keys == "full" {
+            deck.pages = deck.pages?.map { page in
+                var page = page
+                let there = page.buttons.filter { $0.form == .button }
+                let free = Deck.columns * Deck.rows - page.buttons.reduce(0) { $0 + $1.form.width }
+                page.buttons += (0..<free).map { n in
+                    let same = there[n % there.count]
+                    return button(page.id * 20 + UInt32(n), .button, same.name, same.symbol, same.picture)
+                }
+                return page
+            }
+        }
         isConnected = connected
         // It does whatever it is told.
         send = { [weak self] _ in

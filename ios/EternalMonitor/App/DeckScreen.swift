@@ -23,28 +23,24 @@ struct DeckScreen: View {
         #endif
         return 60
     }
-    /// A page isn't wider, so that a thumb reaches all of it.
-    private static let widest: CGFloat = 640
+    /// One page at a time, also where they fit together.
+    @AppStorage("deck.largeKeys") private var largeKeys = false
+    @State private var fitsTwo = false
+    private static let headerHeight: CGFloat = 52
 
     private var pages: [Deck.Page] { model.deck.pages ?? [] }
 
     var body: some View {
-        GeometryReader { geometry in
-            let low = geometry.size.isLowScreen
-            let two = !low && pages.count > 1 && geometry.size.width > 700 && geometry.size.width > geometry.size.height * 0.95
-            VStack(spacing: 0) {
-                header.frame(maxWidth: two ? .infinity : Self.widest)
-                if let trouble { note(trouble) }
-                DeckEditing(model: model, isOn: editing) { editor in
-                    GeometryReader { room in
-                        if model.deck.pages == nil {
-                            ProgressView().tint(Theme.accent).frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .accessibilityLabel(L("Getting your buttons"))
-                        } else if two {
-                            sideBySide(editor, room.size)
-                        } else {
-                            oneByOne(editor, room.size, columns: low ? 2 * Deck.columns : Deck.columns)
-                        }
+        VStack(spacing: 0) {
+            header
+            if let trouble { note(trouble) }
+            DeckEditing(model: model, isOn: editing) { editor in
+                GeometryReader { room in
+                    if model.deck.pages == nil {
+                        ProgressView().tint(Theme.accent).frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .accessibilityLabel(L("Getting your buttons"))
+                    } else {
+                        keys(editor, room.size, room.safeAreaInsets)
                     }
                 }
             }
@@ -74,10 +70,27 @@ struct DeckScreen: View {
             if !Task.isCancelled, !editing, !controls.hasSheet, settings.keepScreenAwake { dimmed = true }
         }
         .statusBarHidden()
-        .onAppear { model.look(true) }
-        .onDisappear { model.look(false) }
+        .onAppear {
+            model.look(true)
+            Haptics.prepare(.key)
+        }
+        .onDisappear {
+            model.look(false)
+            StaysAwake.forDeck = false
+        }
+        // Dark after a minute, but there. A computer that is gone for long,
+        // for the night most likely, lets this device sleep too.
+        .task(id: StayingAwake(isOn: settings.keepScreenAwake, isConnected: model.isConnected)) {
+            StaysAwake.forDeck = settings.keepScreenAwake
+            guard !model.isConnected else { return }
+            try? await Task.sleep(for: .seconds(Self.secondsAwakeAlone))
+            if !Task.isCancelled { StaysAwake.forDeck = false }
+        }
         .sheet(isPresented: $controls.settings) { SettingsView().appLanguage() }
     }
+
+    private struct StayingAwake: Equatable { let isOn: Bool, isConnected: Bool }
+    private static let secondsAwakeAlone = 600.0
 
     private func touch() {
         dimmed = false
@@ -86,31 +99,36 @@ struct DeckScreen: View {
 
     /// Why the buttons can't be used now.
     private var trouble: String? {
+        if connection.isSwitchingDeck { return nil }
         if model.isConnected, !connection.signalLost { return model.deck.notReady }
         return connection.problem == .pcAsleep ? L("Asleep. The buttons come back when it wakes up.")
             : L("No connection. Trying again by itself.")
     }
 
     /// The same while the connection comes back.
-    private var computer: Computer? { connection.sessionComputer ?? connection.attemptComputer }
+    private var computer: Computer? { connection.deckComputer }
 
     private var header: some View {
         HStack(spacing: 10) {
             StatusDot(color: trouble == nil ? Theme.accent : Theme.warning, size: 8)
-            Image(systemName: computer?.kind?.symbol ?? "display").foregroundStyle(Theme.textMuted).accessibilityHidden(true)
-            Text(computer?.name ?? (model.deck.computer.isEmpty ? L("Your PC") : model.deck.computer))
-                .font(.app(17, .semibold, relativeTo: .headline))
-                .lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
+            // On a narrow screen the whole name says more than the picture.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    Image(systemName: computer?.kind?.symbol ?? "display").foregroundStyle(Theme.textMuted).accessibilityHidden(true)
+                    name
+                }
+                name
+            }
             Spacer(minLength: 8)
             if editing {
-                Button(L("Done")) { withAnimation(Motion.fade) { editing = false } }
+                Button(L("Done")) { edit(false) }
                     .font(.app(16, .semibold, relativeTo: .callout))
                     .foregroundStyle(Theme.accent)
                     .frame(minWidth: 44, minHeight: 44)
                     .accessibilityIdentifier("deck.done")
             } else {
-                Button { withAnimation(Motion.fade) { editing = true } } label: { symbol("pencil") }
+                backToTheScreen
+                Button { edit(true) } label: { symbol("pencil") }
                     .disabled(!model.isConnected)
                     .accessibilityLabel(L("Change the buttons"))
                     .accessibilityIdentifier("deck.change")
@@ -118,11 +136,11 @@ struct DeckScreen: View {
             Menu {
                 if editing {
                     Button { model.change(.addPage) } label: { Label(L("Add a page"), systemImage: "plus.rectangle.on.rectangle") }
-                    if pages.count > 1, let shown = shown ?? pages.first?.id {
-                        Button(role: .destructive) { model.change(.removePage(shown)) } label: { Label(L("Remove this page"), systemImage: "trash") }
-                    }
+                    if pages.count > 1 { removePage }
                 }
-                Button { connection.beOnlyDeck(false) } label: { Label(L("Show the screen here"), systemImage: "display") }
+                if fitsTwo {
+                    Toggle(isOn: $largeKeys.animation(reduceMotion ? nil : Motion.gentle)) { Label(L("Large keys"), systemImage: "square.grid.2x2") }
+                }
                 Button { controls.settings = true } label: { Label(L("Settings"), systemImage: "gearshape") }
                 Button(role: .destructive) { connection.cancel() } label: { Label(L("Disconnect"), systemImage: "xmark") }
             // The picture would lie over the menu for VoiceOver on iOS 17 and 18.
@@ -130,9 +148,60 @@ struct DeckScreen: View {
                 .accessibilityLabel(L("More"))
                 .accessibilityIdentifier("deck.more")
         }
-        .padding(.horizontal, 18)
-        .frame(minHeight: 52)
+        // The dot's light begins where the keys do, and the last symbol ends
+        // where they end: its place to touch is wider than it is.
+        .padding(.leading, DeckLayout.margin + 5)
+        .padding(.trailing, DeckLayout.margin - 12)
+        .frame(minHeight: Self.headerHeight)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private var name: some View {
+        Text(computer?.name ?? (model.deck.computer.isEmpty ? L("Your PC") : model.deck.computer))
+            .font(.app(17, .semibold, relativeTo: .headline))
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func edit(_ on: Bool) {
+        Haptics.play(.choice)
+        // The keys make room for every place of the page, and take it back.
+        withAnimation(reduceMotion ? Motion.fade : Motion.gentle) { editing = on }
+    }
+
+    /// The way back, as the panel's button for the full screen is the way
+    /// here.
+    private var backToTheScreen: some View {
+        Button {
+            Haptics.play(.choice)
+            connection.beOnlyDeck(false)
+        } label: {
+            Label(L("Screen"), systemImage: "arrow.down.right.and.arrow.up.left")
+                .lineLimit(1)
+                .opacity(connection.isSwitchingDeck ? 0 : 1)
+                .overlay { if connection.isSwitchingDeck { ProgressView().controlSize(.small).tint(Theme.accent) } }
+        }
+        .buttonStyle(PillButtonStyle(fill: Theme.surfaceRaised))
+        // The computer's name gives way, not the way back.
+        .fixedSize()
+        .disabled(connection.isSwitchingDeck)
+        .accessibilityLabel(L("Show the screen here"))
+        .accessibilityIdentifier("deck.screen")
+    }
+
+    /// Of two pages next to each other, somebody says which.
+    @ViewBuilder private var removePage: some View {
+        let seen = seen
+        if seen.count == 1, let only = seen.first {
+            Button(role: .destructive) { model.change(.removePage(pages[only].id)) } label: { Label(L("Remove this page"), systemImage: "trash") }
+        } else {
+            Menu {
+                ForEach(seen, id: \.self) { at in
+                    Button(L("Page \(at + 1)"), role: .destructive) { model.change(.removePage(pages[at].id)) }
+                }
+            } label: { Label(L("Remove this page"), systemImage: "trash") }
+        }
     }
 
     private func symbol(_ name: String) -> some View {
@@ -154,43 +223,101 @@ struct DeckScreen: View {
 
     // MARK: - Pages
 
-    private func oneByOne(_ editor: DeckEditor, _ size: CGSize, columns: Int) -> some View {
-        TabView(selection: $shown) {
-            ForEach(pages) { page in
-                grid(page, editor, CGSize(width: size.width, height: size.height - (pages.count > 1 ? 40 : 0)), columns: columns)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .tag(Optional(page.id))
-            }
-        }
-        .tabViewStyle(.page(indexDisplayMode: pages.count > 1 ? .always : .never))
+    @State private var together = false
+
+    /// The pages someone sees now, counted from the first.
+    private var seen: Range<Int> {
+        guard !together else { return pages.indices }
+        let at = min(pages.firstIndex { $0.id == shown } ?? 0, max(0, pages.count - 1))
+        return at..<min(pages.count, at + 1)
     }
 
-    private func sideBySide(_ editor: DeckEditor, _ size: CGSize) -> some View {
-        ScrollView(.horizontal) {
-            HStack(alignment: .top, spacing: 0) {
-                ForEach(pages) { page in grid(page, editor, CGSize(width: size.width / 2, height: size.height), columns: Deck.columns).frame(width: size.width / 2) }
-            }
-            .scrollTargetLayout()
-        }
-        .scrollTargetBehavior(.viewAligned)
-        .scrollIndicators(.hidden)
+    private func layout(in room: CGSize, largeKeys: Bool) -> DeckLayout {
+        // An iPhone's keys are never lower than what is on them.
+        DeckLayout.best(for: pages.map { $0.buttons.map(\.form.width) }, in: room, lowest: DeviceNoun.isPhone ? 96 : 76,
+                        changing: editing, largeKeys: largeKeys)
     }
 
-    /// Four rows of three, as large as there is room for. On an iPhone on its
-    /// side two rows of six, as in the panel.
-    private func grid(_ page: Deck.Page, _ editor: DeckEditor, _ size: CGSize, columns: Int) -> some View {
-        let spacing: CGFloat = 12, margin: CGFloat = 18
-        let rows = Deck.columns * Deck.rows / columns
-        let width = (min(size.width, Self.widest) - 2 * margin - CGFloat(columns - 1) * spacing) / CGFloat(columns)
-        let height = (size.height - margin - CGFloat(rows - 1) * spacing) / CGFloat(rows)
-        // An iPhone's are never lower than what is in them. It scrolls instead.
-        let cell = CGSize(width: max(60, width), height: max(DeviceNoun.isPhone ? 96 : 72, min(height, width)))
-        return ScrollView {
-            DeckGrid(model: model, page: page, columns: columns, cell: cell, spacing: spacing, editor: editor)
-                .frame(maxWidth: .infinity)
-                .padding(.bottom, margin)
+    /// The first row is as far from the header as from the second.
+    private static let top: CGFloat = 6
+    private static let dotsHeight: CGFloat = 26
+
+    /// Two pages at once where their keys stay large. Else every page as large
+    /// as there is room for, and the next one a swipe away.
+    @ViewBuilder private func keys(_ editor: DeckEditor, _ size: CGSize, _ edges: EdgeInsets) -> some View {
+        let room = CGSize(width: size.width - 2 * DeckLayout.margin, height: size.height - Self.top - DeckLayout.margin)
+        let all = layout(in: room, largeKeys: largeKeys)
+        Group {
+            if all.isTogether {
+                let stack = all.isBeside ? AnyLayout(HStackLayout(alignment: .top, spacing: DeckLayout.gap))
+                    : AnyLayout(VStackLayout(alignment: .leading, spacing: DeckLayout.gap))
+                stack {
+                    ForEach(Array(zip(pages, all.pages)), id: \.0.id) { page, layout in grid(page, editor, layout) }
+                }
+                .padding(.top, Self.top)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            } else {
+                let turns = pages.count > 1
+                let one = turns ? layout(in: CGSize(width: room.width, height: room.height - Self.dotsHeight + 10), largeKeys: true) : all
+                VStack(spacing: 0) {
+                    ScrollView(.horizontal) {
+                        // The next page is beyond the strip beside the camera.
+                        HStack(spacing: max(edges.leading, edges.trailing)) {
+                            ForEach(Array(zip(pages, one.pages)), id: \.0.id) { page, layout in
+                                ScrollView {
+                                    grid(page, editor, layout)
+                                        .padding(.top, Self.top)
+                                        .padding(.bottom, turns ? 6 : DeckLayout.margin)
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .scrollBounceBehavior(.basedOnSize)
+                                .frame(width: size.width)
+                            }
+                        }
+                        .scrollTargetLayout()
+                    }
+                    .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
+                    .scrollPosition(id: $shown)
+                    .scrollIndicators(.hidden)
+                    .scrollDisabled(!turns)
+                    if turns { dots }
+                }
+            }
         }
-        .scrollBounceBehavior(.basedOnSize)
+        .onChange(of: all.isTogether, initial: true) { _, all in together = all }
+        .onChange(of: layout(in: room, largeKeys: false).isTogether, initial: true) { _, fit in fitsTwo = fit }
+        .onChange(of: shown) { before, _ in if before != nil { Haptics.play(.page) } }
+    }
+
+    private func grid(_ page: Deck.Page, _ editor: DeckEditor, _ layout: DeckLayout.Page) -> some View {
+        DeckGrid(model: model, page: page, columns: layout.columns, cell: layout.cell, spacing: DeckLayout.spacing, keys: layout, editor: editor)
+            .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
+    }
+
+    /// Which pages these are. A tap goes to one.
+    private var dots: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(pages.enumerated()), id: \.element.id) { at, page in
+                Button { go(to: at) } label: {
+                    Capsule().fill(seen.contains(at) ? Theme.text : Theme.textFaint.opacity(0.7))
+                        .frame(width: seen.contains(at) ? 16 : 7, height: 7)
+                        .frame(minWidth: 30, minHeight: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("Page \(at + 1)"))
+                .accessibilityAddTraits(seen.contains(at) ? .isSelected : [])
+                .accessibilityIdentifier("deck.page.\(at + 1)")
+            }
+        }
+        .animation(Motion.fade, value: seen)
+        .frame(maxWidth: .infinity)
+        .frame(height: Self.dotsHeight)
+    }
+
+    private func go(to page: Int) {
+        guard pages.indices.contains(page) else { return }
+        withAnimation(reduceMotion ? nil : Motion.gentle) { shown = pages[page].id }
     }
 }
 
@@ -222,13 +349,13 @@ struct DeckPanel: View {
                         .accessibilityLabel(L("Getting your buttons"))
                 }
                 Button { act(.onlyDeck) } label: {
-                    Text(L("Show only the buttons on this iPad"))
-                        .font(.app(14, .medium, relativeTo: .footnote))
-                        .foregroundStyle(Theme.textMuted)
-                        .padding(.horizontal, 14)
-                        .frame(minHeight: 44)
+                    Label(L("Full screen"), systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(.app(16, .medium, relativeTo: .callout))
+                        .foregroundStyle(Theme.text)
+                        .frame(maxWidth: .infinity, minHeight: 48)
                 }
-                .buttonStyle(PanelButtonStyle(fill: .clear, radius: 12, focused: focus == .onlyDeck))
+                .buttonStyle(PanelButtonStyle(fill: Theme.surfaceRaised, border: Theme.borderStrong, radius: 14, focused: focus == .onlyDeck))
+                .accessibilityHint(L("Show only the buttons on this iPad"))
                 .accessibilityIdentifier("deck.only")
                 .panelItem(.onlyDeck, frames)
             }

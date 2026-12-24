@@ -56,7 +56,56 @@ final class HapticsTests: XCTestCase {
     }
 
     func testOnlyDevicesThatCanOfferIt() {
-        for model in ["iPhone12,1", "iPhone19,4", "iPad16,3", "iPad14,8", "iPad15,3", "iPad17,1"] { XCTAssertTrue(Haptics.isOffered(model: model), model) }
-        for model in ["iPad14,3", "iPad13,18", "iPad15,7", "iPad7,5", "iPad"] { XCTAssertFalse(Haptics.isOffered(model: model), model) }
+        XCTAssertTrue(Haptics.isOffered(noun: "iPhone"))
+        XCTAssertFalse(Haptics.isOffered(noun: "iPad"), "it has no motor")
+    }
+
+    func testAKeyFeelsWhatItIsAboutToDo() {
+        XCTAssertEqual(Deck.Now(look: .on).feel(.middle), .keyOff)
+        XCTAssertEqual(Deck.Now(look: .muted, level: 40).feel(.middle), .keyOn)
+        XCTAssertEqual(Deck.Now(level: 40).feel(.middle), .keyOff, "the sound goes off")
+        XCTAssertEqual(Deck.Now().feel(.middle), .key)
+        XCTAssertEqual([10, 5, 0].map { Deck.Now(level: $0).feel(.less) }, [.step, .end, .end])
+        XCTAssertEqual([90, 95, 100].map { Deck.Now(level: $0).feel(.more) }, [.step, .end, .end])
+    }
+
+    /// A key of the panel is felt when the finger comes down, so not again
+    /// when the panel carries it out. Neither is a switch of the system.
+    func testNothingIsFeltTwice() {
+        for action in [ControlPanel.Action.deck(1, .middle), .deckAdd(1), .matchDisplay, .slider(.size)] { XCTAssertNil(action.feel) }
+        XCTAssertEqual(ControlPanel.Action.sound.feel, .choice)
+        XCTAssertEqual(ControlPanel.Action.tab(.deck).feel, .page)
+    }
+
+    func testOnlyNewsOfTheConnectionIsFelt() {
+        var watch = ConnectionWatch()
+        XCTAssertNil(watch.hear(.lost, at: 0), "an address that never answered")
+        XCTAssertEqual(watch.hear(.there, at: 1), .connected)
+        XCTAssertNil(watch.hear(.changing, at: 2))
+        XCTAssertNil(watch.hear(.there, at: 3), "somebody changed the mode here")
+        XCTAssertEqual(watch.hear(.lost, at: 100), .lost)
+        XCTAssertEqual(watch.hear(.there, at: 101), .connected)
+        // Wi-Fi that comes and goes.
+        XCTAssertNil(watch.hear(.lost, at: 105))
+        XCTAssertNil(watch.hear(.there, at: 106))
+        XCTAssertEqual(watch.hear(.lost, at: 160), .lost)
+        // Disconnected here, and connected again.
+        XCTAssertEqual(watch.hear(.there, at: 170), .connected)
+        XCTAssertNil(watch.hear(.away, at: 171))
+        XCTAssertEqual(watch.hear(.there, at: 172), .connected)
+        // A change that ended in a loss.
+        XCTAssertNil(watch.hear(.changing, at: 300))
+        XCTAssertEqual(watch.hear(.lost, at: 301), .lost)
+    }
+
+    func testAFingerFeelsTheRightClickAndTheDragNotTheTap() {
+        func event(_ phase: UInt8, _ buttons: UInt8, kind: UInt8 = TouchRelayMachine.Kind.touch) -> WireInputEvent {
+            WireInputEvent(kind: kind, phase: phase, buttons: buttons, eventId: 1, xNorm: 0, yNorm: 0, pressureX1000: 0, clientTimeUs: 0)
+        }
+        XCTAssertEqual(TouchRelayMachine.feel(of: [event(0, 0b10)]), .hold)
+        XCTAssertEqual(TouchRelayMachine.feel(of: [event(0, 1), event(1, 1)]), .lift)
+        XCTAssertNil(TouchRelayMachine.feel(of: [event(0, 1), event(2, 1)]), "a tap")
+        XCTAssertNil(TouchRelayMachine.feel(of: [event(1, 1)]), "on the way")
+        XCTAssertNil(TouchRelayMachine.feel(of: [event(0, 1, kind: TouchRelayMachine.Kind.pencil), event(1, 1)]), "a stroke")
     }
 }

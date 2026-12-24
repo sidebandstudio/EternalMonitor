@@ -322,6 +322,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     an_off_that_cannot_be_saved_is_said_on_the_page(&pc);
     what_is_in_the_way_has_one_button(&pc, &mut results);
     the_window_of_a_cable_that_did_not_connect(&pc, &mut results);
+    a_device_becomes_a_deck_and_a_screen_again(&pc, &mut results);
     a_second_screen_that_failed_mirrors_and_says_so(&pc, &mut results);
     the_open_window_asks_for_the_cable(&pc);
     a_cable_goes_unused(&pc, &mut results);
@@ -1951,6 +1952,59 @@ fn the_open_window_asks_for_the_cable(pc: &Pc) {
         let (_home, _commands) = window(&shared, OPENS, 1.0);
         assert_eq!(wish(), wished);
     }
+    pc.afresh();
+}
+
+/// One more choice beside the three, for an app that can be told. An older
+/// one isn't offered it.
+fn a_device_becomes_a_deck_and_a_screen_again(pc: &Pc, results: &mut SnapshotResults) {
+    let chosen = |home: &Harness<'_, AnalyzerApp>, card: &str| {
+        let card = home.get_by_role_and_label(Role::RadioButton, card);
+        card.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+    };
+    pc.save(second_screen());
+    let shared = shared();
+    live(&shared, wifi());
+    let (mut home, commands) = window(&shared, OPENS, 1.0);
+    assert!(!shows(&home, "Deck"), "it can't be told");
+    shared.deck.sample_on_a_device(Some(false));
+    home.run_steps(4);
+    assert!(chosen(&home, "Second screen") && !chosen(&home, "Deck"));
+    snapshot(&mut home, "home-second-or-deck");
+
+    home.get_by_label("Deck").click();
+    home.run_steps(4);
+    assert_eq!(shared.deck.fills_the_device(), Some(true));
+    assert!(chosen(&home, "Deck") && !chosen(&home, "Second screen"));
+    assert!(commands.try_recv().is_err(), "the stream stays as it is");
+    results.extend_harness(&mut home);
+
+    // It is back with nothing but its buttons.
+    shared.disconnect_ipad();
+    let buttons = hello_with(
+        13,
+        TOKEN,
+        FEATURE_CHECKS_UPDATES | FEATURE_DECK | FEATURE_ONLY_DECK,
+    );
+    connect_with(&shared, wifi(), Duration::ZERO, buttons);
+    let (mut home, commands) = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "Test iPad has your buttons"));
+    assert!(chosen(&home, "Deck"));
+    snapshot(&mut home, "home-deck");
+
+    // The mode it had needs no new stream, another one does.
+    home.get_by_label("Second screen").click();
+    home.run_steps(4);
+    assert_eq!(shared.deck.fills_the_device(), Some(false));
+    assert!(chosen(&home, "Second screen"));
+    assert!(commands.try_recv().is_err());
+    shared.deck.sample_on_a_device(Some(true));
+    home.get_by_label("Graphics tablet").click();
+    home.run_steps(4);
+    assert_eq!(shared.deck.fills_the_device(), Some(false));
+    assert!(chosen(&home, "Graphics tablet") && pc.saved().tablet_mode);
+    assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+    results.extend_harness(&mut home);
     pc.afresh();
 }
 

@@ -14,7 +14,9 @@ final class StreamDiagnosticsTests: UITestCase {
         app.tapControl("display.hud", until: repaired)
         XCTAssertTrue(jitter.exists)
         let hasRepairs = NSPredicate { _, _ in
-            Int(repaired.value as? String ?? "") ?? 0 > 0
+            // From a thousand on, the number has a separator in it.
+            let digits = (repaired.value as? String ?? "").filter(\.isNumber)
+            return Int(digits) ?? 0 > 0
         }
         expectation(for: hasRepairs, evaluatedWith: repaired)
         waitForExpectations(timeout: 10)

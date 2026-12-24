@@ -187,6 +187,7 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
               let value = metadata.stringValue else { return }
         didFinish = true
         captureSession.stopRunning()
+        Haptics.play(.scanned)
         onScan?(value)
     }
 }

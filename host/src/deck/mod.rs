@@ -101,6 +101,9 @@ struct State {
     talks: BTreeMap<u32, Conversation>,
     /// The window shows the buttons.
     window: bool,
+    /// Nothing but the buttons on the device, or its screen again: what was
+    /// chosen here, and when.
+    full_wish: Option<(bool, Instant)>,
     /// When an agent asked for the buttons last.
     asked: Option<Instant>,
     wake: Option<Wake>,
@@ -227,6 +230,14 @@ impl Deck {
         Self::sample().turning_off(microphone)
     }
 
+    /// A device shows the buttons, and nothing else if `full`. None for one
+    /// that can't be told to change that.
+    #[doc(hidden)]
+    pub fn sample_on_a_device(&self, full: Option<bool>) {
+        let mut state = self.state.lock();
+        state.talks.entry(1).or_default().pretend(full);
+    }
+
     /// OBS of [`Self::sample`] wants its password.
     #[doc(hidden)]
     pub fn sample_asks_for_password(&self) {
@@ -255,6 +266,25 @@ impl Deck {
             state.look_again();
         }
         state.window = shown;
+    }
+
+    /// Whether the buttons are all the device shows, or will be. None without
+    /// a device that can be told.
+    pub fn fills_the_device(&self) -> Option<bool> {
+        let state = self.state.lock();
+        state.talks.values().find_map(Conversation::full)
+    }
+
+    /// Makes the buttons all the device shows, or brings its screen back.
+    pub fn fill_the_device(&self, full: bool) {
+        let now = Instant::now();
+        let mut state = self.state.lock();
+        if state.talks.values().any(|talk| talk.full() == Some(!full)) {
+            state.full_wish = Some((full, now));
+            state.tell_full(now);
+        }
+        drop(state);
+        self.changed.notify_one();
     }
 
     /// The pages as they are. The first one asked for starts the deck.
