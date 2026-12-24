@@ -898,7 +898,7 @@ fn help_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         for part in ["Tell us how it's going", "Close", "Copy email address"] {
             let rect = h.get(id(part)).rect();
             let window = egui::Rect::from_min_size(egui::Pos2::ZERO, SMALLEST);
-            let inside = window.shrink(12.0).contains_rect(rect);
+            let inside = window.shrink(28.0).contains_rect(rect);
             assert!(inside, "{code}: {part:?} at {rect:?}");
         }
     }
