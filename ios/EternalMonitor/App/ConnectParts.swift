@@ -77,7 +77,11 @@ extension View {
     /// the upper corner. What is there makes room for them, at the full size
     /// it stays where it is.
     @ViewBuilder func besideWindowButtons(_ edges: Edge.Set) -> some View {
+        #if compiler(>=6.2)
         if #available(iOS 26, *), !DeviceNoun.isPhone { containerCornerOffset(edges, sizeToFit: true) } else { self }
+        #else
+        self
+        #endif
     }
 }
 
