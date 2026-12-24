@@ -381,6 +381,13 @@ final class RelayTouchUIView: UIView {
         guard active, keyboardSupported else { return super.pressesBegan(presses, with: event) }
         for press in presses {
             guard let key = press.key else { continue }
+            if key.keyCode == .keyboardDownArrow, key.modifierFlags.isSuperset(of: [.control, .alternate, .command]) {
+                // The one key that is this app's, for the panel.
+                onEvents?(keyboard.cancel())
+                keyboardInput.updateSticky(keyboard.sticky)
+                onToggleControls?()
+                return
+            }
             onEvents?(keyboard.hardware(usage: UInt16(key.keyCode.rawValue), down: true,
                 modifiers: modifierBits(key.modifierFlags), commandAsControl: commandAsControl))
         }

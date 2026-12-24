@@ -4501,6 +4501,10 @@ final class AppSettings: ObservableObject {
     @Published var showHUD: Bool {
         didSet { UserDefaults.standard.set(showHUD, forKey: "showHUD") }
     }
+    /// The bar at the top of the picture goes away. See `HandleShows`.
+    @Published var hidesHandle: Bool {
+        didSet { UserDefaults.standard.set(hidesHandle, forKey: "hidesHandle") }
+    }
     /// Keep the display from dimming/locking while streaming (default on).
     @Published var keepScreenAwake: Bool {
         didSet { UserDefaults.standard.set(keepScreenAwake, forKey: "keepScreenAwake") }
@@ -4581,6 +4585,7 @@ final class AppSettings: ObservableObject {
         self.playPCaudio = defaults.flag(forKey: "playPCaudio")
         self.allowUSB = defaults.flag(forKey: "allowUSB")
         self.showHUD = defaults.flag(forKey: "showHUD")
+        self.hidesHandle = defaults.bool(forKey: "hidesHandle")
         self.keepScreenAwake = defaults.flag(forKey: "keepScreenAwake")
         self.autoResumeOnForeground =
             defaults.flag(forKey: "autoResumeOnForeground")

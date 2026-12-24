@@ -104,6 +104,8 @@ struct SettingsView: View {
             SettingsLine()
             resumes
             SettingsLine()
+            handle
+            SettingsLine()
             camera
             // While there is no PC to ask: the graphics tablet doesn't start
             // without it, and a PC may have turned it on.
@@ -137,12 +139,21 @@ struct SettingsView: View {
             SettingsSwitch(title: L("Keep the screen on"), detail: L("While you use your computer"),
                            isOn: $settings.keepScreenAwake, id: "settings.keepScreenAwake")
             SettingsLine()
+            handle
+            SettingsLine()
             touch
             SettingsLine()
             camera
             vibration
             languages
         }
+    }
+
+    private var handle: some View {
+        SettingsSwitch(title: L("Hide the bar over the picture"),
+                       detail: L("Hold a finger in its place to open the controls")
+                           + (Keyboards.isThere ? "\n" + L("On a keyboard, press \(HandleShows.key).") : ""),
+                       isOn: $settings.hidesHandle, id: "settings.hidesHandle")
     }
 
     @ViewBuilder

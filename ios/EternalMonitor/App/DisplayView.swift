@@ -30,7 +30,7 @@ struct DisplayView: View {
                     TouchRelayView(keyboardVisible: $controls.keyboard,
                                    active: !controls.takesInput && !connectionManager.signalLost
                                        && connectionManager.modeOnItsWay == nil,
-                                   onToggleControls: { controls.toggle() }, onTouching: { controls.touching($0) })
+                                   onToggleControls: { controls.open() }, onTouching: { controls.touching($0) })
                         .ignoresSafeArea()
                 }
             }

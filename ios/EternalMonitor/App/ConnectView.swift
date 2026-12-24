@@ -62,7 +62,7 @@ struct ConnectView: View {
                 })
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { starTop = $0 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, DeviceNoun.isPhone ? 12 : 24)
+                .padding(.bottom, DeviceNoun.isPhone ? 4 : 24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .opacity(starShows ? 1 : 0)
                 .modifier(Lowered(by: starShows || reduceMotion ? 0 : 12).ignoredByLayout())
@@ -358,6 +358,8 @@ struct ConnectView: View {
         switch action {
         case .retry: connectionManager.retry()
         case .useCable: useCable()
+        // The search shows the computer, if this Wi-Fi has it.
+        case .useWiFi: goHome()
         case .openSettings:
             if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
         case .editAddress:
@@ -365,8 +367,6 @@ struct ConnectView: View {
             typesAddress = true
         case .updateThisApp: IPadUpdate.open()
         case .pairAgain, .pair, .connect: connectionManager.pairAgain()
-        // The search shows the computer, if this Wi-Fi has it.
-        case .useWiFi: goHome()
         case .forgetPC: forgetsPC = true
         case .forgetAll: forgetsPairings = true
         }
@@ -523,7 +523,7 @@ enum FirstRun {
     /// versions had.
     static let upgradeKeys: Set<String> = [
         "didSeeOnboarding", "lastHost", "lastPort", "recentConnections", "deviceId",
-        "playPCaudio", "allowUSB", "showHUD", "keepScreenAwake", "autoResumeOnForeground",
+        "playPCaudio", "allowUSB", "showHUD", "hidesHandle", "keepScreenAwake", "autoResumeOnForeground",
         "controlPC", "drawingMode", "commandAsControl", DeviceSettings.fingersAreTouchKey, "autoReconnect", "targetFPS", "pictureFit", "cameraForCalls",
         "preferUSB", "promotionEnabled",
         "checkForUpdates", "updateDismissedBuild", "updatePopupClosedBuild",
