@@ -71,12 +71,12 @@ your iPad or iPhone.
 
 ### Good to know
 
-- After the update, look once at the list of paired devices on your PC and
-  remove any you don't know.
+- After the update your PC says **Paired with** and the name of each iPad or
+  iPhone that connects again. That's normal. Only remove one you don't know.
 - If you renamed your PC, it may ask for its code once.
 - On an older iPad, leave the quality limit at **Automatic**.
 - The code on the PC changes every 10 minutes. Paired iPads stay paired.
-- The camera needs Windows 11. A Mac needs the 0.4 app on your iPad or iPhone.
+- The camera needs Windows 11 and the 0.4 app. A Mac needs the 0.4 app on your iPad or iPhone.
 - Turning streaming off on the PC is in **Settings > Advanced**.
 
 This is a Beta. To go back, install the current version from eternalmonitor.dev
