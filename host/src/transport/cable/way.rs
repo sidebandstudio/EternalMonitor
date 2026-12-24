@@ -65,6 +65,8 @@ const WAKES: Duration = Duration::from_secs(10);
 pub struct Plugged {
     /// Its serial number, which stays in here: no `Debug`.
     pub key: String,
+    /// An iPhone. Many of them only charge here.
+    pub iphone: bool,
     /// Windows has set it up with Apple's driver.
     pub driver: bool,
     /// Where its second interface is, once Apple's driver shows it.
@@ -84,11 +86,12 @@ pub struct Plugged {
 pub enum Wish {
     #[default]
     Nobody,
-    /// An iPad is connected over Wi-Fi. When only one is on a cable, that is
-    /// probably it.
-    Wifi,
-    /// Somebody has our window open where an iPad is connected.
-    Person,
+    /// An iPad or iPhone is connected over Wi-Fi. When only one of its kind is
+    /// on a cable, that is probably it.
+    Wifi { iphone: bool },
+    /// Somebody has our window open where an iPad is connected, or where the
+    /// window waits for an iPhone.
+    Person { iphone: bool },
 }
 
 /// Apple's service, as the last look at it was.
@@ -283,7 +286,7 @@ impl Told {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Wanted {
     No,
-    /// [`Wish::Wifi`]: nobody asked, so nothing is said about it.
+    /// [`Wish::Wifi`], or an iPhone nobody named: nothing is said about it.
     Quietly,
     Yes,
 }
@@ -298,6 +301,7 @@ struct Ipad {
     port: bool,
     socket: Option<String>,
     since: Duration,
+    iphone: bool,
     /// Since it came or came back.
     came: Duration,
     /// Since Windows set it up.
@@ -344,6 +348,7 @@ impl Ipad {
             port: false,
             socket: None,
             since: now,
+            iphone: false,
             came: now,
             ready_since: None,
             port_since: now,
@@ -484,7 +489,7 @@ impl Ways {
         let mut acts = Vec::new();
         let mut passed = now.saturating_sub(self.last);
         self.last = now;
-        self.asked = wish == Wish::Person;
+        self.asked = matches!(wish, Wish::Person { .. });
         if passed > SLEPT {
             passed = Duration::ZERO;
             self.service_since = now;
@@ -602,6 +607,7 @@ impl Ways {
                 (ipad.port_since, ipad.retry) = (now, now);
             }
             (ipad.driver, ipad.port) = (seen.driver, seen.port.is_some());
+            ipad.iphone = seen.iphone;
             (ipad.socket, ipad.wakes) = (seen.socket.clone(), false);
         }
         self.ipads.retain(|key, ipad| {
@@ -645,9 +651,22 @@ impl Ways {
                 continue;
             };
             let before = ipad.wanted;
-            if seen.known || wish == Wish::Person {
+            let alone = || {
+                plugged
+                    .iter()
+                    .filter(|other| other.iphone == seen.iphone)
+                    .count()
+                    == 1
+            };
+            let (meant, perhaps) = match wish {
+                Wish::Nobody => (false, false),
+                Wish::Wifi { iphone } => (false, iphone == seen.iphone && alone()),
+                // An iPhone nobody waits for may only charge.
+                Wish::Person { iphone } => (iphone || !seen.iphone, alone()),
+            };
+            if seen.known || meant {
                 ipad.wanted = Wanted::Yes;
-            } else if before == Wanted::No && wish == Wish::Wifi && plugged.len() == 1 {
+            } else if before == Wanted::No && perhaps {
                 ipad.wanted = Wanted::Quietly;
             }
             if ipad.wanted != before {
@@ -817,8 +836,13 @@ impl Ways {
                 // Its service takes only an iPad that arrives while it runs.
                 // So it starts right after a look of the driver, and is up
                 // before the next one brings the interface.
+                let meant = |seen: &&Plugged| {
+                    let ipad = self.ipads.get(&seen.key);
+                    ipad.is_some_and(|ipad| ipad.wanted == Wanted::Yes)
+                };
                 let right = plugged
-                    .first()
+                    .iter()
+                    .find(meant)
                     .and_then(|seen| seen.arrived)
                     .is_none_or(|ago| {
                         let ms = ago.as_millis() % DRIVER_LOOKS.as_millis();
@@ -1067,6 +1091,14 @@ impl Ways {
         }
     }
 
+    /// What there is to say is about an iPhone, not an iPad.
+    pub fn about_iphone(&self) -> bool {
+        let mut meant = (self.ipads.values())
+            .filter(|ipad| ipad.wanted == Wanted::Yes)
+            .peekable();
+        meant.peek().is_some() && meant.all(|ipad| ipad.iphone)
+    }
+
     /// The iPads on a cable, with a number that changes each time somebody
     /// plugs one in. Also those that only leave because their second
     /// interface comes or goes.
@@ -1092,9 +1124,10 @@ impl Ways {
     }
 
     /// Somebody can expect an iPad here to connect. Not one that nobody
-    /// takes, and nothing that isn't an iPad.
+    /// takes, and not an iPhone that may only charge.
     pub fn trying(&self) -> bool {
-        let here = |ipad: &&Ipad| ipad.missing.is_none();
+        let charges = |ipad: &Ipad| ipad.iphone && ipad.wanted != Wanted::Yes;
+        let here = |ipad: &&Ipad| ipad.missing.is_none() && !charges(ipad);
         let sets_up = |ipad: &Ipad| !ipad.driver && ipad.wanted != Wanted::No;
         self.fallback == Fallback::Installing
             || self.handing_over()

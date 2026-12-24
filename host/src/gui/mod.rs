@@ -1385,9 +1385,10 @@ impl AnalyzerApp {
     /// device with only the buttons is none. A window that Windows opened at
     /// the sign-in is nobody's yet.
     fn cable_wish(&self, seen: bool, client: &ClientSnapshot) -> Wish {
+        let iphone = self.owner_has_iphone(client);
         match client.info.as_ref().filter(|info| !info.only_deck()) {
-            None if seen && self.sign_in.is_none() => Wish::Person,
-            Some(_) if !client.on_usb() => Wish::Wifi,
+            None if seen && self.sign_in.is_none() => Wish::Person { iphone },
+            Some(_) if !client.on_usb() => Wish::Wifi { iphone },
             _ => Wish::Nobody,
         }
     }

@@ -1827,21 +1827,29 @@ fn the_open_window_asks_for_the_cable(pc: &Pc) {
     let cable_of_the_pc = Cable::for_test();
     let wish = || cable_of_the_pc.heard().0;
     let (mut home, _commands) = window(&shared, OPENS, 1.0);
-    assert_eq!(wish(), Wish::Person);
+    assert_eq!(wish(), Wish::Person { iphone: false });
     cable_says(Say::Nothing);
     press(&mut home, "Settings");
     home.run_steps(4);
-    assert_eq!(wish(), Wish::Person, "on another page");
+    assert_eq!(wish(), Wish::Person { iphone: false }, "on another page");
     assert!(!cable_of_the_pc.heard().1);
     press(&mut home, "Forget");
     assert!(cable_of_the_pc.heard().1);
 
     // A device that only shows the buttons is no iPad with a picture.
     let buttons = hello_with(13, TOKEN, FEATURE_DECK | FEATURE_ONLY_DECK);
+    let ControlMessage::Hello2(iphone) = hello(14, TOKEN) else {
+        unreachable!()
+    };
+    let iphone = ControlMessage::Hello2(Hello2 {
+        device_name: "iPhone".into(),
+        ..iphone
+    });
     for (peer, hello, wished) in [
-        (wifi(), buttons, Wish::Person),
-        (wifi(), hello(12, TOKEN), Wish::Wifi),
+        (wifi(), buttons, Wish::Person { iphone: false }),
+        (wifi(), hello(12, TOKEN), Wish::Wifi { iphone: false }),
         (cable(), hello(12, TOKEN), Wish::Nobody),
+        (wifi(), iphone, Wish::Wifi { iphone: true }),
     ] {
         pc.afresh();
         let shared = self::shared();

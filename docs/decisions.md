@@ -801,6 +801,11 @@ which few people knew. Now the PC reaches the iPad by itself
   in `cable.json` beside the settings, not by their serial numbers but by what those
   become with a secret of this PC. "Forget all iPads" deletes that file, and lasts
   until an iPad connects over a cable the next time.
+- **Which iPhones.** They run the app too, but many only charge at the PC. One that has
+  used our app over a cable here is taken like such an iPad, and any while our window
+  is open and waits for an iPhone. While it waits for an iPad or doesn't know yet, a
+  single iPhone on a cable is tried and let go without a word. One that charges beside
+  an iPad on Wi-Fi is left alone, and so is an iPad beside an iPhone on Wi-Fi.
 - **What it changes for others.** Windows has one event for all Apple devices.
   While we hold it, an iPhone or a second iPad that is plugged in shows its second
   interface too, and its photos are gone from Windows for 5 to 15 seconds. Letting
