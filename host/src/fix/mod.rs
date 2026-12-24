@@ -489,6 +489,8 @@ pub trait Pc: Send {
     fn look(&mut self) -> Facts;
     /// The second screen's device. Windows can take seconds.
     fn driver(&mut self) -> Option<DeviceState>;
+    /// Whether Setup has another driver for this PC, whose own one fails.
+    fn other_driver(&mut self) -> bool;
     /// Another graphics card the stream could run on.
     fn other_card(&mut self) -> Option<Card>;
     /// The name of the one it runs on.

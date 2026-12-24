@@ -709,6 +709,8 @@
   "Didn't start": "N’a pas démarré",
   "Don't send": "Ne pas envoyer",
   "Download the EternalMonitor installer and run it again. It puts the driver back.": "Téléchargez l’installateur d’EternalMonitor et relancez-le. Il remet le pilote en place.",
+  "The second screen's driver doesn't work on this PC": "Le pilote du second écran ne fonctionne pas sur ce PC",
+  "Download the EternalMonitor installer and run it again. It tries a newer driver, and goes back to this one if that doesn't work either.": "Téléchargez l’installateur d’EternalMonitor et relancez-le. Il essaie un pilote plus récent et revient à celui-ci si l’autre ne fonctionne pas non plus.",
   "Draw": "Dessiner",
   "EternalMonitor is running": "EternalMonitor fonctionne",
   "EternalMonitor now uses the {card}": "EternalMonitor utilise maintenant cette carte : {card}",

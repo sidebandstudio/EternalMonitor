@@ -58,6 +58,10 @@ impl Pc for OnThisPc {
         Some(DeviceState::Problem(22))
     }
 
+    fn other_driver(&mut self) -> bool {
+        false
+    }
+
     fn other_card(&mut self) -> Option<Card> {
         None
     }

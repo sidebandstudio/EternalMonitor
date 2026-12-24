@@ -709,6 +709,8 @@
   "Didn't start": "시작되지 않음",
   "Don't send": "보내지 않기",
   "Download the EternalMonitor installer and run it again. It puts the driver back.": "EternalMonitor 설치 프로그램을 다운로드하여 다시 실행하세요. 드라이버가 다시 설치됩니다.",
+  "The second screen's driver doesn't work on this PC": "두 번째 화면 드라이버가 이 PC에서 작동하지 않습니다",
+  "Download the EternalMonitor installer and run it again. It tries a newer driver, and goes back to this one if that doesn't work either.": "EternalMonitor 설치 프로그램을 다운로드하여 다시 실행하세요. 더 새로운 드라이버를 시도하고, 그것도 작동하지 않으면 지금 드라이버로 되돌립니다.",
   "Draw": "그림 그리기",
   "EternalMonitor is running": "EternalMonitor 실행",
   "EternalMonitor now uses the {card}": "EternalMonitor가 이제 {card} 그래픽 카드를 사용합니다",

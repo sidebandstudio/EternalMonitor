@@ -931,6 +931,12 @@ pub(crate) fn last_turn_on_lost_panel() -> bool {
     GUARD.lock().panel_lost()
 }
 
+/// Whether the PC's built-in screen is on. `None` when Windows can't say.
+#[cfg(windows)]
+pub(crate) fn built_in_screen_on() -> Option<bool> {
+    windows_impl::screens().map(|screens| real(&screens).any(|screen| screen.internal))
+}
+
 #[cfg(windows)]
 mod windows_impl {
     use super::{BuiltIn, Layout, Screen};
@@ -1111,6 +1117,12 @@ mod windows_impl {
             watch();
             WATCH.lid()
         }
+    }
+
+    /// The screens that are on.
+    pub(super) fn screens() -> Option<Vec<Screen>> {
+        let (paths, modes) = crate::vdd_snapshot::display_config(QDC_ONLY_ACTIVE_PATHS)?;
+        Some(paths.iter().map(|path| screen(path, &modes)).collect())
     }
 
     impl super::Displays for Windows {

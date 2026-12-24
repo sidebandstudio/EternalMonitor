@@ -47,6 +47,17 @@ pub(super) const FILE_NAME: &str = "second-screen-state.json";
 #[cfg(any(windows, test))]
 pub(super) const RULE_FILE_NAME: &str = "second-screen-rule.json";
 
+/// The app's note about a driver that fails on this PC, in the driver's own
+/// folder, for whoever runs Setup next: only from [`DRIVER_FAILS`] failures
+/// in a row on does Setup change a driver that is there (`Get-KeepReason` in
+/// installer/scripts/vdd-driver-repair.ps1).
+#[cfg(any(windows, test))]
+pub(super) const NOTE_FILE: &str = "eternalmonitor-note.json";
+
+/// One slow start says nothing about the driver.
+#[cfg(any(windows, test))]
+const DRIVER_FAILS: u32 = 2;
+
 /// Saved for a manifest rule: nothing was tried.
 const HARDWARE_RULE: &str = "hardware_rule";
 
@@ -207,6 +218,18 @@ struct Record {
     panel_lost: bool,
 }
 
+/// [`NOTE_FILE`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Note {
+    format: u32,
+    /// The driver's version: another one starts at no failures.
+    driver: String,
+    /// Starts in a row in which the driver showed no screen.
+    failures: u32,
+    /// A start took the built-in panel away ([`PANEL_LOST`]). Stays.
+    panel_lost: bool,
+}
+
 /// Connections mirror without trying: why, and when the host tries again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Hold {
@@ -271,6 +294,9 @@ pub(crate) struct Memory {
     /// failure and its count stay for the next app run.
     excused: bool,
     rule: Option<Rule>,
+    /// Where the driver's note is and what it says, on a driver that Setup
+    /// installed.
+    note: Option<(PathBuf, Note)>,
     /// When Windows last started, in seconds since 1970, once known.
     booted_at: Option<u64>,
 }
@@ -336,6 +362,7 @@ impl Memory {
             failed,
             excused: false,
             rule: None,
+            note: None,
             booted_at: None,
         };
         if let Some(failed) = memory.failed {
@@ -349,6 +376,62 @@ impl Memory {
             );
         }
         memory
+    }
+
+    /// Read the driver's note at `path`.
+    #[cfg(any(windows, test))]
+    pub(crate) fn set_note(&mut self, path: PathBuf) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        let driver = store.fingerprint.display_driver.clone();
+        let saved = std::fs::read(&path)
+            .ok()
+            .and_then(|data| serde_json::from_slice::<Note>(&data).ok())
+            .filter(|note| note.format == FORMAT);
+        let note = Note {
+            format: FORMAT,
+            failures: saved
+                .as_ref()
+                .filter(|note| note.driver == driver)
+                .map_or(0, |note| note.failures),
+            panel_lost: saved.is_some_and(|note| note.panel_lost),
+            driver,
+        };
+        self.note = Some((path, note));
+    }
+
+    /// The driver showed no screen, and nothing else explains it.
+    pub(crate) fn note_driver_failed(&mut self) {
+        self.change_note(|note| note.failures = note.failures.saturating_add(1));
+    }
+
+    /// The second screen captured a picture.
+    pub(crate) fn note_driver_works(&mut self) {
+        self.change_note(|note| note.failures = 0);
+    }
+
+    fn change_note(&mut self, change: impl FnOnce(&mut Note)) {
+        let (Some((path, note)), Some(store)) = (self.note.as_mut(), &self.store) else {
+            return;
+        };
+        let before = note.clone();
+        change(note);
+        if *note == before {
+            return;
+        }
+        match serde_json::to_vec_pretty(note) {
+            Ok(data) => store.save(path.clone(), Save::Note(data), Instant::now()),
+            Err(error) => warn!(%error, "{}", NOTE_NOT_SAVED),
+        }
+    }
+
+    /// Whether the driver fails on this PC, and never took the panel away.
+    #[cfg(any(windows, test))]
+    pub(crate) fn driver_fails(&self) -> bool {
+        self.note
+            .as_ref()
+            .is_some_and(|(_, note)| note.failures >= DRIVER_FAILS && !note.panel_lost)
     }
 
     /// Whether a manifest rule names this PC. `path` holds the record of a
@@ -490,9 +573,12 @@ impl Memory {
     pub(crate) fn note_failure(&mut self, reason: &'static str, now: Instant) -> Option<Hold> {
         let reason = remembered(reason)?;
         let failed_at = self.wall(now)?;
-        let store = self.store.as_ref()?;
         let failures = self.failed.map_or(0, |f| f.failures).saturating_add(1);
         let panel_lost = reason == PANEL_LOST;
+        if panel_lost {
+            self.change_note(|note| note.panel_lost = true);
+        }
+        let store = self.store.as_ref()?;
         match encode(Some(Record {
             fingerprint: store.fingerprint.clone(),
             reason: if panel_lost { "attach_timeout" } else { reason }.to_string(),
@@ -670,9 +756,13 @@ enum Save {
     Clear,
     /// The [`Override`] of the manifest rules, encoded.
     Worked(Vec<u8>),
+    /// The driver's [`Note`], encoded.
+    Note(Vec<u8>),
 }
 
 const FAILURE_NOT_SAVED: &str = "Could not save the second screen record";
+
+const NOTE_NOT_SAVED: &str = "Could not save the note about the second screen's driver";
 
 const OVERRIDE_NOT_SAVED: &str = "Could not save that the second screen worked on this PC — an \
                                   update manifest rule may apply again at the next app run";
@@ -743,7 +833,7 @@ impl Saver {
             match job.save {
                 Save::Failure(_) => saving.uncleared = None,
                 Save::Clear => saving.uncleared = Some(job.now),
-                Save::Worked(_) => {}
+                Save::Worked(_) | Save::Note(_) => {}
             }
             saving.jobs.retain(|waiting| waiting.path != job.path);
             saving.jobs.push_back(job);
@@ -829,7 +919,7 @@ impl Job {
     /// old content or the new one.
     fn run(&self) -> std::io::Result<()> {
         match &self.save {
-            Save::Failure(data) | Save::Worked(data) => {
+            Save::Failure(data) | Save::Worked(data) | Save::Note(data) => {
                 self.path.parent().map_or(Ok(()), std::fs::create_dir_all)?;
                 (self.io.replace)(&self.path, data)
             }
@@ -865,6 +955,8 @@ impl Saving {
                  applies here"
             ),
             (Save::Worked(_), Err(error)) => warn!(%error, "{}", OVERRIDE_NOT_SAVED),
+            (Save::Note(_), Ok(())) => {}
+            (Save::Note(_), Err(error)) => warn!(%error, "{}", NOTE_NOT_SAVED),
         }
     }
 }
@@ -1311,6 +1403,99 @@ mod tests {
         let hold = shared.second_screen.lock().memory.hold(driver.now());
         assert_eq!(hold.map(|h| h.retry_in), Some(hours(6)));
         remove_folder(&path);
+    }
+
+    /// Setup changes a driver only where the note names failures of its own,
+    /// more than one in a row, and no start that took the panel away.
+    #[test]
+    fn the_drivers_own_failures_are_noted_for_setup() {
+        let path = temp_file("driver-note");
+        let note = path.with_file_name(NOTE_FILE);
+        let run = |version: &str| {
+            written(&path);
+            let fingerprint = Fingerprint {
+                display_driver: version.to_string(),
+                ..laptop()
+            };
+            let mut memory = Memory::load(path.clone(), fingerprint, T0, Instant::now());
+            memory.set_note(note.clone());
+            second_screen_with(memory)
+        };
+        let fails = |shared: &SharedControl| shared.second_screen.lock().memory.driver_fails();
+        let failed = |shared: &SharedControl, problem, blocked| {
+            shared.second_screen.lock().note_driver(problem, blocked);
+        };
+
+        // Nothing here says that the driver itself is at fault.
+        let shared = run("25.7.23");
+        for problem in [
+            None,
+            Some(VddProblem::NotExtended),
+            Some(VddProblem::NotInstalled),
+            Some(VddProblem::SignatureBlocked),
+            Some(VddProblem::DriverError(Some(14))),
+        ] {
+            failed(&shared, problem, false);
+        }
+        failed(&shared, Some(VddProblem::NoDisplay), true);
+        assert!(!exists(&note));
+
+        // Once is a slow start. A picture starts the count again.
+        failed(&shared, Some(VddProblem::NoDisplay), false);
+        assert_eq!(saved(&note)["failures"], 1);
+        assert_eq!(saved(&note)["format"], 1);
+        assert!(!fails(&shared));
+        shared.second_screen.lock().memory.note_driver_works();
+        assert_eq!(saved(&note)["failures"], 0);
+        failed(&shared, Some(VddProblem::NoDisplay), false);
+        assert!(!fails(&shared));
+
+        // Twice in a row, also in another app run. Trying again doesn't
+        // forget it.
+        let shared = run("25.7.23");
+        failed(&shared, Some(VddProblem::DriverError(Some(10))), false);
+        assert!(fails(&shared));
+        shared
+            .second_screen
+            .lock()
+            .memory
+            .forget(Instant::now(), false);
+        assert_eq!(saved(&note)["failures"], 2);
+
+        // Another driver starts at none. A lost panel stays, whichever.
+        let shared = run("26.12.3");
+        assert!(!fails(&shared));
+        failed(&shared, Some(VddProblem::NoDisplay), false);
+        failed(&shared, Some(VddProblem::NoDisplay), false);
+        assert!(fails(&shared));
+        shared
+            .second_screen
+            .lock()
+            .memory
+            .note_failure(PANEL_LOST, Instant::now());
+        assert!(!fails(&shared));
+        assert_eq!(saved(&note)["panel_lost"], true);
+        let shared = run("25.7.23");
+        shared.second_screen.lock().memory.note_driver_works();
+        failed(&shared, Some(VddProblem::NoDisplay), false);
+        failed(&shared, Some(VddProblem::NoDisplay), false);
+        assert!(!fails(&shared));
+        assert_eq!(saved(&note)["panel_lost"], true);
+        remove_folder(&path);
+    }
+
+    /// A PC whose driver Setup didn't install has no note.
+    #[test]
+    fn another_apps_driver_is_never_noted() {
+        let path = temp_file("no-note");
+        let (memory, _) = app_run(&path, Duration::ZERO);
+        let shared = second_screen_with(memory);
+        for _ in 0..3 {
+            let problem = Some(VddProblem::NoDisplay);
+            shared.second_screen.lock().note_driver(problem, false);
+        }
+        assert!(!shared.second_screen.lock().memory.driver_fails());
+        assert!(!exists(&path.with_file_name(NOTE_FILE)));
     }
 
     #[test]

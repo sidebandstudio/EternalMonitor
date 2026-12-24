@@ -1151,7 +1151,7 @@ pub enum RegValue {
 
 /// The settings folder the driver uses without `VDDPATH`, and the one this
 /// host writes to.
-const DRIVER_FOLDER: &str = r"C:\VirtualDisplayDriver";
+pub(crate) const DRIVER_FOLDER: &str = r"C:\VirtualDisplayDriver";
 
 /// The driver's folder, where it reads its settings and writes its log: its
 /// `VDDPATH` when set, else `C:\VirtualDisplayDriver`. None when `VDDPATH`
@@ -1617,6 +1617,48 @@ pub fn driver_owned(app_dir: &Path) -> bool {
         Some((location, version)) => marker_matches(&marker, &location, &version),
         None => marker == OWN_INSTALL,
     }
+}
+
+/// What Setup noted about the driver beside the app in `app_dir`, in one log
+/// line: which step it is in, and whether it gave up on the package it ships
+/// (`Read-Record` in installer/scripts/vdd-device.ps1).
+#[cfg(windows)]
+pub(crate) fn log_setup_record(app_dir: &Path) {
+    let Ok(text) = std::fs::read_to_string(app_dir.join("driver").join("setup-record.json")) else {
+        return;
+    };
+    tracing::info!(
+        driver = %driver_version().unwrap_or_else(|| "none".to_string()),
+        "Setup's record of the display driver: {}",
+        setup_record(&text)
+    );
+}
+
+/// Nothing from the file goes into the log as it is.
+#[cfg(any(windows, test))]
+fn setup_record(text: &str) -> String {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "PascalCase", default)]
+    #[derive(Default)]
+    struct Record {
+        step: String,
+        refused: String,
+        boot: u64,
+    }
+    let Ok(record) = serde_json::from_str::<Record>(text.trim_start_matches('\u{feff}')) else {
+        return "unreadable".to_string();
+    };
+    let step = match record.step.as_str() {
+        "" => "done",
+        "install" => "install",
+        "update" => "update",
+        _ => "other",
+    };
+    format!(
+        "step={step} refused={} waits_for_restart={}",
+        !record.refused.is_empty(),
+        record.boot != 0
+    )
 }
 
 /// The marker's text when Setup installed the driver package itself.
@@ -2120,6 +2162,27 @@ fn replace(path: &Path, contents: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setups_record_is_logged_without_what_names_the_pc() {
+        for (text, says) in [
+            (
+                "\u{feff}{\"Step\":\"\",\"Refused\":\"2CB2\",\"Boot\":0}",
+                "step=done refused=true waits_for_restart=false",
+            ),
+            (
+                r#"{"Step":"update","Boot":5,"Device":"ROOT"}"#,
+                "step=update refused=false waits_for_restart=true",
+            ),
+            (
+                r#"{"Step":"C:\\Users"}"#,
+                "step=other refused=false waits_for_restart=false",
+            ),
+            ("{", "unreadable"),
+        ] {
+            assert_eq!(setup_record(text), says);
+        }
+    }
 
     #[test]
     fn ipad_portrait_panel_becomes_landscape_lead_mode() {
