@@ -1397,6 +1397,7 @@ impl App {
             .env("APPDATA", &dir)
             .env("RUST_LOG", log)
             .env("ETERNAL_HEADLESS", "1")
+            .env("ETERNAL_TRANSPORT_V3", "0")
             .env("ETERNAL_USB_DIRECT", "127.0.0.1:0")
             .env("ETERNAL_CAPTURE", "synthetic")
             .env("ETERNAL_SYNTH_SIZE", "640x360")

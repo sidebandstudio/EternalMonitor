@@ -153,10 +153,9 @@ hand. Neither covers real Wi-Fi or a real display driver.
 
 ## Camera
 
-An iPad's camera for the programs on a Windows 11 PC. Nothing starts it yet, on
-either side: its pictures and messages are the bodies of a private connection's
-records, and that connection isn't there. Setup doesn't install its DLL yet
-either. On a Mac and on Windows 10 there is no such camera, and the app doesn't
+An iPad's camera for the programs on a Windows 11 PC. Its pictures and messages
+are the bodies of a private connection's records, so there is no camera without
+one. On a Mac and on Windows 10 there is no such camera, and the app doesn't
 mention one.
 
 ```
@@ -217,6 +216,12 @@ Up to 2 % the picture may get better, over 10 % it gets less, and so it does whe
 asking again wasn't enough: first fewer bits, then 720 lines instead of 1080, as
 also when the device gets warm. Never more than 8 pieces go at once, so that the
 second screen goes first.
+
+Setup registers the DLL, on Windows 11 with an Intel or AMD processor. It gives
+it a name from its contents, because Windows' service holds a used one for up to
+a minute: an update puts the new one beside it and changes where the class
+points. Uninstalling takes the camera, the class and the DLL away, also when an
+older Setup's uninstaller does it or a first install fails.
 
 `cargo run -p eternal-host --example test_camera -- start` shows a moving picture
 without a device, where the DLL is registered.

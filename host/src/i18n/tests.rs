@@ -180,7 +180,7 @@ fn the_source_and_the_english_file_agree() {
         "Choose a camera on your iPad",
         "The camera is switched off on your iPad",
         "Answer the question on your iPad",
-        "Another program is using the camera too",
+        "Close the other program to go on",
         // The kinds of feedback.
         "Problem",
         "Idea",

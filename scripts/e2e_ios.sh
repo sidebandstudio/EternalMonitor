@@ -259,7 +259,7 @@ PY
 MONITOR_PID=$!
 fi
 
-PRIVATE_ARGS=()
+PRIVATE_ARGS=(-privateConnection NO)
 if [ "$PRIVATE" = 1 ]; then
     PRIVATE_ARGS=(-privateConnection YES)
     if [ -n "$AUTOCONNECT" ]; then
@@ -278,7 +278,7 @@ SIMCTL_CHILD_EM_E2E_LOG=1 \
 SIMCTL_CHILD_EM_UDP_BACKEND="${EM_UDP_BACKEND:-}" \
     bounded 60 xcrun simctl launch "$UDID" com.eternal.monitor -didSeeOnboarding YES -allowUSB YES \
         -playPCaudio "$AUDIO" -targetFPS "${EM_TARGET_FPS:-60}" \
-        ${PRIVATE_ARGS[@]+"${PRIVATE_ARGS[@]}"})
+        "${PRIVATE_ARGS[@]}")
 APP_PID="${LAUNCH_RESULT##*: }"
 [[ "$APP_PID" =~ ^[0-9]+$ ]] || { echo "Missing app PID: $LAUNCH_RESULT" >&2; exit 1; }
 if [ "${EM_SOAK:-0}" = 1 ]; then

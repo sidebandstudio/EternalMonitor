@@ -80,6 +80,7 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_NSPrincipalClass: TestDefaults
         PRODUCT_BUNDLE_IDENTIFIER: com.eternal.monitor.tests
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/EternalMonitor.app/EternalMonitor"
         BUNDLE_LOADER: "$(TEST_HOST)"

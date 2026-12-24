@@ -4,53 +4,53 @@ use std::sync::OnceLock;
 
 use parking_lot::Mutex;
 
+use crate::camera::wishes::Device;
 use crate::camera::{Camera, SendTo};
+use crate::control::SharedControl;
 
-/// The one place that says whether this session may carry the camera: the way
-/// its messages take to the device, or `None`.
-///
-/// Only a private connection may, or the cable, and only with a device that
-/// was given the right to it. The messages aren't connected to the private
-/// connection yet, and have no form that could be sent without it. So none may.
-pub fn way(_session_id: u32) -> Option<SendTo> {
-    None
+/// Which device a session's camera is, and the way its messages take there.
+/// `None` for a session that may not carry the camera: only a private one may,
+/// also over the cable, with a device that was given the right to it
+/// ([`camera_device`](super::v3::V3Host::camera_device)).
+pub fn way(shared: &SharedControl, session_id: u32) -> Option<(Device, SendTo)> {
+    shared.v3.lock().as_ref()?.camera_way(session_id)
 }
 
 /// The sessions whose devices the camera's service knows. They outlive the
 /// transport's loop, which starts anew with each change of the stream.
 #[derive(Default)]
-pub struct CameraSessions(Mutex<Vec<u32>>);
+pub struct CameraSessions(Mutex<Vec<(u32, Device)>>);
 
 impl CameraSessions {
     /// These are all sessions now, each with its device's name. The service
-    /// hears of those that came and may carry the camera, and of those that
-    /// are gone.
+    /// hears of the devices that came and may be the camera, and of those that
+    /// are gone. One with a new session is still there: its camera goes on.
     pub fn follow(
         &self,
         camera: &OnceLock<Camera>,
         sessions: &[(u32, String)],
-        way: impl Fn(u32) -> Option<SendTo>,
+        way: impl Fn(u32) -> Option<(Device, SendTo)>,
     ) {
         let Some(camera) = camera.get() else {
             return;
         };
         let mut known = self.0.lock();
-        known.retain(|id| {
-            let is_there = sessions.iter().any(|(session, _)| session == id);
-            if !is_there {
-                camera.left(u64::from(*id));
-            }
-            is_there
-        });
-        for (id, name) in sessions {
-            if known.contains(id) {
+        let mut now = Vec::new();
+        for (session, name) in sessions {
+            let Some((device, send)) = way(*session) else {
                 continue;
+            };
+            if !known.contains(&(*session, device)) {
+                camera.came(device, name.clone(), send);
             }
-            if let Some(send) = way(*id) {
-                camera.came(u64::from(*id), name.clone(), send);
-                known.push(*id);
+            now.push((*session, device));
+        }
+        for (_, device) in known.iter() {
+            if !now.iter().any(|(_, there)| there == device) {
+                camera.left(*device);
             }
         }
+        *known = now;
     }
 }
 
@@ -95,7 +95,8 @@ mod tests {
         let camera = OnceLock::new();
         let sessions = CameraSessions::default();
         let ipad = [(7, "iPad".to_owned())];
-        let private = |id| (id == 7).then(|| Box::new(|_, _: &[u8]| {}) as SendTo);
+        let nowhere = || Box::new(|_, _: &[u8]| {}) as SendTo;
+        let private = |id| (id == 7).then(|| (70, nowhere()));
         // Without the service there is nobody to tell.
         sessions.follow(&camera, &ipad, private);
         let started = Camera::start(true, |on| Ok(on.then_some(Wants))).unwrap();
@@ -111,9 +112,10 @@ mod tests {
 
     /// Whatever its number is.
     #[test]
-    fn no_session_carries_it_yet() {
+    fn no_session_carries_it_without_a_private_connection() {
+        let shared = SharedControl::new(0, 10_000_000);
         for id in [0, 1, 7, 1 << 31, u32::MAX] {
-            assert!(way(id).is_none());
+            assert!(way(&shared, id).is_none());
         }
     }
 }

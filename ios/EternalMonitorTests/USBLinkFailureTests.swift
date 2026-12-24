@@ -1065,7 +1065,7 @@ final class USBLinkFailureTests: XCTestCase {
 
     /// Answers the iPad's HELLO2 on the cable's far end `fd` with `status`,
     /// reporting protocol `version`. False after five quiet seconds.
-    nonisolated private static func refuseSession(on fd: Int32, status: HelloStatus, version: UInt8 = 2) -> Bool {
+    nonisolated private static func refuseSession(on fd: Int32, status: HelloStatus, version: UInt8 = 2, reason: String = "") -> Bool {
         var timeout = timeval(tv_sec: 0, tv_usec: 300_000)
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         var framer = EMLinkFramer(expectsPreamble: false)
@@ -1077,7 +1077,7 @@ final class USBLinkFailureTests: XCTestCase {
             for datagram in datagrams {
                 guard case .hello2(let hello) = Wire.parseControl(datagram)?.message,
                       let framed = try? EMLinkFramer.encode(FakeUDPHost.ack(nonce: hello.clientNonce, status: status,
-                                                                           acceptedVersion: version)) else { continue }
+                                                                           acceptedVersion: version, reason: reason)) else { continue }
                 return framed.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, $0.count, 0) } == framed.count
             }
         }
@@ -1085,9 +1085,9 @@ final class USBLinkFailureTests: XCTestCase {
     }
 
     /// The newest cable's PC turns the iPad down with `status`.
-    private func refuse(_ status: HelloStatus, version: UInt8 = 2) async {
+    private func refuse(_ status: HelloStatus, version: UInt8 = 2, reason: String = "") async {
         let fd = peer
-        let refused = await Task.detached { Self.refuseSession(on: fd, status: status, version: version) }.value
+        let refused = await Task.detached { Self.refuseSession(on: fd, status: status, version: version, reason: reason) }.value
         XCTAssertTrue(refused, "the iPad never sent HELLO2")
     }
 
@@ -1198,6 +1198,42 @@ final class USBLinkFailureTests: XCTestCase {
         XCTAssertEqual(sleeper.requested, [], "no wait")
         await answer()
         try await until("the session") { manager.hostInfo != nil }
+    }
+
+    /// The cable comes in while there is a picture over Wi-Fi, and the PC on
+    /// it doesn't take this iPad, or is one that the user would be asked about.
+    /// Nobody is, and the picture goes on over Wi-Fi.
+    func testACableThatIsTurnedDownLeavesThePictureOnWiFi() async throws {
+        let saved = ["allowUSB", "privateConnection", "allowedPCs"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+        defer { saved.forEach { UserDefaults.standard.set($0.1, forKey: $0.0) } }
+        UserDefaults.standard.set(false, forKey: "allowUSB")
+        UserDefaults.standard.set(true, forKey: "privateConnection")
+        let ways: [(String, () async -> Void)] = [
+            ("locked", { await self.refuse(.failed, reason: "locked") }),
+            ("busy", { await self.refuse(.busy) }),
+            ("another PC", { await self.answer(as: "Another PC") }),
+            ("silent", {}),
+        ]
+        for (what, turnsDown) in ways {
+            KnownPCs.connectedWithoutKey("Test PC")
+            let wifi = FakeUDPHost()
+            var timing = answering
+            timing.connectTimeoutSeconds = what == "silent" ? 1.5 : 8
+            let manager = ConnectionManager(timing: timing)
+            manager.connect(host: "127.0.0.1", port: wifi.port)
+            try await finishConnecting(manager, to: wifi)
+            var cables = [try await plugIn(manager)]
+            defer { cables.forEach { $0.stop() }; manager.cancel() }
+            XCTAssertEqual(manager.transportMode, "USB")
+            let began = Date()
+            await turnsDown()
+            try await until("back to Wi-Fi: \(what)") { manager.transportMode == "WiFi" }
+            XCTAssertLessThan(Date().timeIntervalSince(began), 6, "it doesn't wait for the time limit: \(what)")
+            try await finishConnecting(manager, to: wifi)
+            // The PC calls again over the cable, and nothing changes.
+            cables.append(try await plugIn(manager))
+            XCTAssertEqual(manager.state, .connected, what)
+        }
     }
 
     /// Try again during the wait takes the PC's next dial at once.

@@ -657,23 +657,28 @@ struct TestDevice {
 impl TestDevice {
     fn connect(camera: &Camera, name: &str) -> Self {
         static NUMBER: AtomicU64 = AtomicU64::new(1);
-        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let mut device = Self {
+            number: NUMBER.fetch_add(1, Ordering::Relaxed),
+            camera: camera.clone(),
+            inbox: std::sync::mpsc::channel().1,
+            wanted: Wanted::default(),
+            films: None,
+            other: None,
+        };
+        device.has_a_new_session(name);
+        device
+    }
+
+    fn has_a_new_session(&mut self, name: &str) {
         let (send, inbox) = std::sync::mpsc::channel();
-        camera.came(
-            number,
+        self.inbox = inbox;
+        self.camera.came(
+            self.number,
             name.into(),
             Box::new(move |kind, body| {
                 let _ = send.send((kind, body.to_vec()));
             }),
         );
-        Self {
-            number,
-            camera: camera.clone(),
-            inbox,
-            wanted: Wanted::default(),
-            films: None,
-            other: None,
-        }
     }
 
     fn hear(&mut self) {
@@ -870,6 +875,24 @@ fn stop_and_a_lost_connection_end_the_picture() {
     again.shows(Status::Asking);
 }
 
+/// The private connection begins a new session by itself after half a day.
+#[test]
+fn a_new_session_of_the_same_device_goes_on_with_the_camera() {
+    let (camera, programs) = started();
+    let mut device = TestDevice::connect(&camera, "iPad");
+    takes(&programs, Some(1));
+    device.until("the wish", |device| device.wanted.wish > 0);
+    device.starts(1);
+    device.is_seen(&programs, 90);
+
+    let answered = std::mem::take(&mut device.wanted).wish;
+    device.has_a_new_session("iPad");
+    device.until("the wish", |device| device.wanted.wish > 0);
+    assert_eq!(device.wanted.wish, answered, "asked anew");
+    assert!(!is_dark(&programs));
+    device.is_seen(&programs, 170);
+}
+
 /// While this PC is busy with one picture, `waiting` more come, and `then`
 /// happens. Gives how many of those were shown, and the longest any of them can
 /// have waited.
@@ -973,6 +996,51 @@ fn a_camera_that_gives_no_picture_is_turned_off() {
     device.until("the question again", |device| device.wanted.wish > 0);
     device.starts(2);
     device.is_seen(&programs, 90);
+}
+
+/// This app stands still for as long as no picture may be missing. Gives the
+/// device, whose pictures wait here if it `sends_on`.
+fn stands_still(sends_on: bool) -> (TestDevice, TestPrograms) {
+    let (camera, programs) = started();
+    let mut device = TestDevice::connect(&camera, "iPad");
+    takes(&programs, Some(1));
+    device.until("the wish", |device| device.wanted.wish > 0);
+    device.starts(1);
+    device.is_seen(&programs, 90);
+
+    let busy = programs.1.clone();
+    let busy = lock(&busy);
+    let end = Instant::now() + NO_PICTURE_FOR + LOOK_EVERY;
+    while Instant::now() < end {
+        let is_busy = {
+            let seen = lock(&programs.0);
+            seen.pictures > seen.done
+        };
+        if sends_on || !is_busy {
+            device.film(90);
+        } else {
+            std::thread::sleep(PICTURE_TIME);
+        }
+    }
+    drop(busy);
+    (device, programs)
+}
+
+#[test]
+fn the_camera_stays_on_when_this_app_stood_still() {
+    let (mut device, programs) = stands_still(true);
+    let wish = device.wanted.wish;
+    device.is_seen(&programs, 170);
+    device.hear();
+    assert_eq!(device.wanted.wish, wish);
+}
+
+#[test]
+fn without_a_picture_it_is_turned_off_all_the_same() {
+    let (mut device, _programs) = stands_still(false);
+    device.until("the end", |device| device.wanted.wish == 0);
+    let name = "iPad".into();
+    device.shows(Status::NoPicture { device: name });
 }
 
 /// How long Stop takes on a PC that needs 45 ms more for each picture.
@@ -1107,7 +1175,8 @@ fn a_program_that_joins_sees_nothing_without_its_own_yes() {
         device.says(Doing::On);
         if !may_see {
             device.films_unseen(&programs, "the words", |device| {
-                says(&programs) == Some(OTHER_STAYS) && device.wanted.other.is_none()
+                let other = device.wanted.other.as_ref();
+                says(&programs) == Some(OTHER_STAYS) && other.is_some_and(|other| other.is_refused)
             });
             takes(&programs, Some(1));
         }
@@ -1121,6 +1190,37 @@ fn a_program_that_joins_sees_nothing_without_its_own_yes() {
         }
     }
     assert_eq!(camera.shown().other, None);
+}
+
+/// One that only looks at the cameras during a call interrupts nobody with a
+/// question.
+#[test]
+fn a_program_that_joins_for_a_moment_is_not_asked_about() {
+    in_time(|| {
+        let (camera, programs) = started();
+        let mut device = TestDevice::connect(&camera, "iPad");
+        takes(&programs, Some(1));
+        device.until("the wish", |device| device.wanted.wish > 0);
+        device.starts(1);
+        device.is_seen(&programs, 90);
+
+        let start = Instant::now();
+        share(&programs, &["Call", "Another"]);
+        while start.elapsed() < ASK_AFTER / 2 {
+            device.film(90);
+        }
+        takes(&programs, Some(1));
+        if start.elapsed() >= ASK_AFTER {
+            return false;
+        }
+        let end = Instant::now() + LOOK_EVERY * 4;
+        while Instant::now() < end {
+            device.film(90);
+        }
+        assert_eq!(device.wanted.other, None);
+        device.is_seen(&programs, 150);
+        true
+    });
 }
 
 /// Short looks are no wish, however close they are.
@@ -1229,7 +1329,11 @@ fn started_while_switched_off_nobody_has_the_camera() {
     let programs = TestPrograms::default();
     let (theirs, made) = (programs.clone(), Arc::new(Mutex::new(Vec::new())));
     let log = made.clone();
-    let camera = Camera::start(false, move |on| {
+    let settings = SettingsFile {
+        camera_for_calls: false,
+        ..SettingsFile::default()
+    };
+    let camera = Camera::as_left(&settings, move |on| {
         lock(&log).push(on);
         Ok(on.then(|| theirs.clone()))
     })

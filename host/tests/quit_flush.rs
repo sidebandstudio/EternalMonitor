@@ -36,6 +36,7 @@ fn quitting_writes_pending_repeat_counts() {
         .arg(port.to_string())
         .env("APPDATA", &dir)
         .env("ETERNAL_HEADLESS", "1")
+        .env("ETERNAL_TRANSPORT_V3", "0")
         .env("ETERNAL_CAPTURE", "synthetic")
         .env("ETERNAL_SYNTH_SIZE", "320x180")
         .env("ETERNAL_ENCODER", "libx264")

@@ -22,7 +22,9 @@ function Get-Failures([string]$Text) {
     $rename = Get-Routine $Text 'function Renames(const OldName, NewName: String): Boolean;'
     $others = Get-Routine $Text 'procedure RemoveOtherUninstallers;'
     $ours = Get-Routine $Text 'function IsOurs(const List: String): Boolean;'
-    if (!$steps -or !$person -or !$closed -or !$runs -or !$rename) { return @('The uninstaller has no steps of its own') }
+    $camera = Get-Routine $Text 'procedure RemoveCamera;'
+    $cameraFiles = Get-Routine $Text 'procedure RemoveCameraFiles;'
+    if (!$steps -or !$person -or !$closed -or !$runs -or !$rename -or !$camera -or !$cameraFiles) { return @('The uninstaller has no steps of its own') }
 
     if ($steps -notmatch "(?s)if \(CurUninstallStep = usAppMutexCheck\) and not UninstallSilent then\s+RemoveSettings := MsgBox\(CustomMessage\('RemoveSettings'\), mbConfirmation,\s+MB_YESNO or MB_DEFBUTTON2\) = IDYES;") {
         $failures += 'The question is not asked first, with No preselected, and only when someone can answer'
@@ -43,7 +45,7 @@ function Get-Failures([string]$Text) {
     }
 
     # In this order: close the app, stop if it is still open, and only then take something away.
-    $order = @('if not ClosedForGood(App, Renamed) then begin', 'Abort;', 'CleanUpForPerson(Renamed);', 'RegDeleteValue(') |
+    $order = @('if not ClosedForGood(App, Renamed) then begin', 'Abort;', 'CleanUpForPerson(Renamed);', 'RemoveCamera;', 'RegDeleteValue(') |
         ForEach-Object { $steps.IndexOf($_) }
     if ($order -contains -1 -or (Compare-Object $order @($order | Sort-Object) -SyncWindow 0)) {
         $failures += 'The uninstaller changes something before the app is closed'
@@ -67,12 +69,20 @@ function Get-Failures([string]$Text) {
     # What goes besides the files Setup put there: single files by name, and folders only when empty.
     # In a folder that somebody chose, another program's files stay.
     $deletes = @([regex]::Matches($Text, '\b(DeleteFile|DelTree|RemoveDir)\(.*') | ForEach-Object Value)
-    $known = 'DeleteFile(Renamed);', "DeleteFile(Other + '.exe');", "DeleteFile(Other + '.msg');", "DeleteFile(Other + '.dat');",
+    $known = 'DeleteFile(Path) then begin', "RemoveDir(ExpandConstant('{app}'));",
+        'DeleteFile(Renamed);', "DeleteFile(Other + '.exe');", "DeleteFile(Other + '.msg');", "DeleteFile(Other + '.dat');",
         'DeleteFile(FileName) then', "RemoveDir(ExpandConstant('{app}'));"
     if (Compare-Object $known $deletes -SyncWindow 0) { $failures += "The uninstaller deletes something else: $($deletes -join ' ')" }
     if ($others -notmatch "(?s)FindFirst\(ExpandConstant\('\{app\}\\unins\?\?\?\.dat'\).*if \(CompareText\(Other, Own\) <> 0\) and IsOurs\(Other \+ '\.dat'\) then begin\s+DeleteFile" -or
         $ours -notmatch "(?s)\nbegin\s+Result := LoadStringFromFile\(List, Text\);\s+if not Result then\s+exit;\s+Id := ExpandConstant\('\{#SetupSetting\(`"AppId`"\)\}'\);\s+if Length\(Text\) = 0 then\s+Result := InOwnFolder\s+else\s+Result := String\(Copy\(Text, 65, Length\(Id\) \+ 1\)\) = Id \+ #0;\s+end;$") {
         $failures += "Another program's uninstaller can go"
+    }
+    # Of the camera's DLLs, which only we name so, the registered one stays: Setup clears up after
+    # an update, too. The uninstaller takes the registration away first.
+    if ($cameraFiles -notmatch "(?s)FindFirst\(ExpandConstant\('\{app\}\\EternalMonitor-camera-\*\.dll'\), Found\).*if \(CompareText\(Found\.Name, Current\) <> 0\) and not DeleteFile\(Path\)" -or
+        $camera -notmatch "(?s)RegDeleteKeyIncludingSubkeys\(HKLM64, '\{#CameraClass\}'\);\s+RemoveCameraFiles;" -or
+        [regex]::Matches($camera + $cameraFiles, 'RegDelete').Count -ne 1) {
+        $failures += "More than the camera's old files goes"
     }
     $listed = [regex]::Matches($Text, '(?ms)^\[(Uni|I)nstallDelete\]\n(.*?)(?=^\[)') | ForEach-Object { $_.Groups[2].Value -split '\n' } |
         Where-Object { $_ -and $_ -notmatch '^[;#]' }
@@ -95,9 +105,15 @@ function Get-Failures([string]$Text) {
 
     # Setup, which also updates and repairs, has none of it.
     $rest = $Text
-    foreach ($routine in $steps, $person, $closed, $rename) { $rest = $rest.Replace($routine, '') }
+    foreach ($routine in $steps, $person, $closed, $rename, $camera, $cameraFiles) { $rest = $rest.Replace($routine, '') }
     if ($rest -match 'ClosedForGood\(|Renames\(|RenameFile\(') { $failures += 'Setup renames the program, too' }
-    if ($rest -match 'RegDelete|\[Registry\]') { $failures += 'Setup takes something out of the registry' }
+    if ($rest -match 'RegDelete') { $failures += 'Setup takes something out of the registry' }
+    if ($rest -match '\bRemoveCamera;') { $failures += 'Setup takes the camera away' }
+    $written = [regex]::Matches($Text, '(?ms)^\[Registry\]\n(.*?)(?=^\[)') | ForEach-Object { $_.Groups[1].Value -split '\n' } |
+        Where-Object { $_ -and $_ -notmatch '^[;#]' }
+    foreach ($line in $written) {
+        if (!$line.StartsWith('Root: HKLM64; Subkey: "{#StringChange(CameraClass, "{", "{{")}')) { $failures += "Setup writes more than the camera's class: $line" }
+    }
     if ($rest -match 'CleanUpForPerson|--clean-up') { $failures += 'Setup cleans up, too' }
     $lines = @($rest -split "\n" | Where-Object { $_ -match 'clean-up\.ps1' })
     if ($lines.Count -ne 1 -or $lines[0] -notmatch '^Source: ') { $failures += 'Setup does more with clean-up.ps1 than install it' }
@@ -136,6 +152,12 @@ $broken = [ordered]@{
     'Setup renames the program' = $iss.Replace("procedure CurStepChanged(CurStep: TSetupStep);`nbegin", "procedure CurStepChanged(CurStep: TSetupStep);`nbegin`n  ClosedForGood('', '');")
     'an update cleans up' = $iss.Replace("procedure CurStepChanged(CurStep: TSetupStep);`nbegin", "procedure CurStepChanged(CurStep: TSetupStep);`nbegin`n  CleanUpForPerson('');")
     'Setup starts the script' = $iss.Replace("[Run]`n", "[Run]`nFilename: `"powershell.exe`"; Parameters: `"-File clean-up.ps1`"`n")
+    'the camera goes before the app is closed' = $iss.Replace("  if not ClosedForGood(", "  RemoveCamera;`n  if not ClosedForGood(")
+    'the camera stays registered' = $iss.Replace("  CleanUpForPerson(Renamed);`n  RemoveCamera;`n", "  CleanUpForPerson(Renamed);`n")
+    'an update takes the camera away' = $iss.Replace("  if not InstallBegan then`n    Exit;`n", "  if not InstallBegan then`n    Exit;`n  RemoveCamera;`n")
+    "another program's DLL goes" = $iss.Replace('{app}\EternalMonitor-camera-*.dll', '{app}\*.dll')
+    'the registered DLL goes' = $iss.Replace('if (CompareText(Found.Name, Current) <> 0) and not DeleteFile(Path)', 'if not DeleteFile(Path)')
+    'Setup writes more into the registry' = $iss.Replace("[Registry]`n", "[Registry]`nRoot: HKCU; Subkey: `"Software\EternalMonitor`"; Flags: deletekey`n")
     'Setup deletes a folder' = $iss.Replace("[InstallDelete]`n", "[InstallDelete]`nType: filesandordirs; Name: `"{userappdata}\EternalMonitor`"`n")
 }
 foreach ($case in $broken.Keys) {

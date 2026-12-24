@@ -29,6 +29,10 @@ fn main() {
         format!("{hash}{}", if dirty { "+dirty" } else { "" })
     });
     println!("cargo:rustc-env=ETERNAL_BUILD_REVISION={revision}");
+    let built = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    println!("cargo:rustc-env=ETERNAL_BUILT={built}");
     println!("cargo:rerun-if-changed=src/ffmpeg_log.c");
     println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
     let mut native = cc::Build::new();

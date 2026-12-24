@@ -1166,9 +1166,17 @@ mod tests {
             .iter()
             .any(|o| matches!(o, ClientOutput::Deliver { inner_type, .. } if *inner_type == PacketType::Ping as u8)));
 
+        // So the camera's are delivered too.
+        for camera in [0x60, 0x6F] {
+            let record = host.seal(camera, &[7]).unwrap();
+            assert!(ipad.handle_datagram(T0, &record, 1_000).iter().any(
+                |o| matches!(o, ClientOutput::Deliver { inner_type, .. } if *inner_type == camera)
+            ));
+        }
+
         // Live: an unknown type isn't delivered, but it's still liveness.
         let at = T0 + Duration::from_secs(5);
-        let record = host.seal(0x60, &[9]).unwrap();
+        let record = host.seal(0x70, &[9]).unwrap();
         assert!(!ipad
             .handle_datagram(at, &record, 1_000)
             .iter()

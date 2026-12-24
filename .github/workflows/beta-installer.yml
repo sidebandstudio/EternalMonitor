@@ -225,6 +225,9 @@ jobs:
               "build\out\EternalMonitor-Setup.exe",
               "build\installer-staging\EternalMonitor-host.exe",
               "build\installer-staging\EternalMonitor-updater.exe")
+          # A source branch from before the camera has no DLL.
+          $files += Get-ChildItem "build\installer-staging\camera" -Filter *.dll -ErrorAction SilentlyContinue |
+              ForEach-Object FullName
           foreach ($file in $files) {
               $sig = Get-AuthenticodeSignature $file
               Write-Host "${file}: $($sig.Status), signed by $($sig.SignerCertificate.Subject)"

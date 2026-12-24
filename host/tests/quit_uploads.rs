@@ -137,6 +137,7 @@ fn quitting_does_not_wait_for_slow_uploads_and_keeps_the_rest() {
         .arg(port.to_string())
         .env("APPDATA", &dir)
         .env("ETERNAL_HEADLESS", "1")
+        .env("ETERNAL_TRANSPORT_V3", "0")
         .env("ETERNAL_CAPTURE", "synthetic")
         .env("ETERNAL_SYNTH_SIZE", "320x180")
         .env("ETERNAL_ENCODER", "libx264")

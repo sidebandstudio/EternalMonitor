@@ -669,7 +669,8 @@ pub async fn start_sender(
         abr,
         pointer: Default::default(),
     };
-    // Wakes the loop when the credential store finished a job (v3 only).
+    // Wakes the loop when the credential store finished a job, or the camera
+    // has something to say (v3 only).
     let mut v3_jobs = shared.v3.lock().as_ref().and_then(|v3| v3.notify());
     let mut audio_sender = audio::AudioSender::default();
     let pacing_clock = PacingClock::new()?;
@@ -758,7 +759,8 @@ pub async fn start_sender(
                 send_screen_state(&links, &shared).await;
                 send_computer(&links, &shared).await;
             }
-            // The credential store finished a job (v3 only).
+            // The credential store finished a job, or the camera has something
+            // to say (v3 only).
             _ = async { match &v3_jobs { Some(jobs) => jobs.notified().await, None => std::future::pending().await } } => {
                 beat.mark(Phase::Tick);
                 if let Some(actions) = v3::on_jobs_done(&shared, &config, now()) {
@@ -1863,7 +1865,9 @@ fn follow_camera(shared: &SharedControl) {
     };
     shared
         .camera_sessions
-        .follow(&shared.camera, &sessions, camera::way);
+        .follow(&shared.camera, &sessions, |session| {
+            camera::way(shared, session)
+        });
 }
 
 /// Tells a client that shows it what this computer is called and what kind it

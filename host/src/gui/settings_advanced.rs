@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use eframe::egui::{self, vec2, Sense, Ui};
 
-use super::home::code_pairing_paused_text;
+use super::home::{code_pairing_paused_text, older_paused_text};
 use super::icons::Icon;
 use super::renderer;
 use super::streaming::header_button;
@@ -634,15 +634,17 @@ impl AnalyzerApp {
         }
         widgets::rule(ui);
 
-        let (code, required, paused) = {
+        let (code, needed, paused, older) = {
             let pairing = self.control.shared.pairing.lock();
             (
                 format!("{:06}", pairing.code()),
-                pairing.required,
+                // A private connection starts with it, whatever that switch says.
+                pairing.required || pairing.is_private(),
                 pairing.code_pairing_paused(Instant::now()),
+                pairing.older_paused(Instant::now()),
             )
         };
-        let text = match (required, paused) {
+        let text = match (needed, paused) {
             (false, _) => platform
                 .says(
                     tr("Not needed. Ask new iPads for a code is off."),
@@ -650,6 +652,7 @@ impl AnalyzerApp {
                 )
                 .to_string(),
             (true, Some(left)) => code_pairing_paused_text(left, snap.usb_service_reachable),
+            (true, None) if older.is_some() => older_paused_text(older.unwrap_or_default()),
             (true, None) => platform
                 .says(
                     tr("A new iPad on Wi-Fi types it once."),
@@ -661,27 +664,26 @@ impl AnalyzerApp {
         let open = {
             let now = Instant::now();
             let mut pairing = self.control.shared.pairing.lock();
-            if required && paused.is_none() && widgets::in_front(ui) {
+            if needed && paused.is_none() && widgets::in_front(ui) {
                 pairing.code_is_shown(now);
             }
             pairing.code_counts(now)
         };
         widgets::setting_row(ui, tr("Pairing code"), &text, 180.0, |ui| {
-            if required && paused.is_some() {
+            if needed && paused.is_some() {
                 resume =
                     widgets::button(ui, Tone::Secondary, None, tr("Show a new code")).clicked();
-            } else if required && !open {
+            } else if needed && !open {
                 show = widgets::button(ui, Tone::Secondary, None, tr("Show the code")).clicked();
-            } else if required {
+            } else if needed {
                 rotate = widgets::icon_button(ui, Icon::Refresh, tr("New code")).clicked();
                 ui.label(mono(format!("{} {}", &code[..3], &code[3..]), 16.0));
             }
         });
-        if rotate {
-            self.new_pairing_code();
-        }
-        if resume {
+        if resume || rotate && older.is_some() {
             self.resume_code_pairing();
+        } else if rotate {
+            self.new_pairing_code();
         }
         if show {
             let mut pairing = self.control.shared.pairing.lock();

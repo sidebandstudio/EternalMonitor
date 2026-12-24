@@ -41,17 +41,17 @@ fn wants(shown: &Shown) -> String {
     }
 }
 
-/// Why no program sees a camera that is on: another one got a no.
+/// What helps when no program sees a camera that is on: another one got a no.
 fn hidden_by(program: &Program) -> String {
     match &program.name {
         Some(program) => {
             let program = i18n::name_in_text(program);
             trf(
-                "No program sees it while “{program}” is using it too.",
+                "No program sees it until you close “{program}”.",
                 &[("program", &program)],
             )
         }
-        None => tr("No program sees it while another one you didn't allow is using it too.").into(),
+        None => tr("No program sees it until you close the other one.").into(),
     }
 }
 

@@ -45,11 +45,14 @@ protocol MediaLink: AnyObject {
     var onClosed: (() -> Void)? { get set }
     @discardableResult func start(host: String) -> Bool
     func send(_ data: Data)
+    /// Whether what may get lost can go out now. Asked on `controlQueue`.
+    var hasRoom: Bool { get }
     func stop()
 }
 
 extension MediaLink {
     var isUSB: Bool { false }
+    var hasRoom: Bool { true }
     var assembler: FrameAssembler? {
         get { datagrams.assembler }
         set { datagrams.assembler = newValue }

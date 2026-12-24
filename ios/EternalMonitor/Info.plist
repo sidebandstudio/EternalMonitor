@@ -65,6 +65,6 @@
     <key>DiagnosticsIngestKey</key><string>$(ETERNAL_DIAGNOSTICS_INGEST_KEY)</string>
     <key>EMDistribution</key><string>$(ETERNAL_DISTRIBUTION)</string>
     <key>NSCameraUsageDescription</key>
-    <string>Scan the QR code shown in EternalMonitor on your PC to connect without typing its address.</string>
+    <string>Scan the QR code shown in EternalMonitor on your PC to connect without typing its address. Your PC can also use the camera for calls, only while you allow it.</string>
 </dict>
 </plist>

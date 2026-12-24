@@ -27,6 +27,8 @@ use eternal_wire::camera::wire::{State, PIECE, SPARE, STATE, WANTED};
 use ffmpeg_next::frame::Video;
 use tracing::{info, warn};
 
+#[cfg(any(windows, test))]
+use crate::settings::SettingsFile;
 use fit::Fit;
 use pc_camera::Problem;
 use receiver::Receiver;
@@ -34,7 +36,7 @@ use wishes::{Device, Other, Status, Wishes};
 
 /// Whether this app offers the camera at all. Off, nothing starts it, no
 /// program sees one, and the window says nothing about it.
-pub const IS_OFFERED: bool = false;
+pub const IS_OFFERED: bool = true;
 
 /// The most pieces of pictures that wait. A device never sends as much in
 /// [`TOO_FAR_BEHIND`].
@@ -83,7 +85,7 @@ const SWITCHED_OFF: &str = "The camera is switched off on your iPad";
 /// Another program takes the pictures too, and the question about it is on
 /// the device, or it got a no.
 const OTHER_ASKS: &str = "Answer the question on your iPad";
-const OTHER_STAYS: &str = "Another program is using the camera too";
+const OTHER_STAYS: &str = "Close the other program to go on";
 
 /// A program, as far as Windows says which one it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,13 +180,23 @@ impl Camera {
         Ok(camera)
     }
 
-    /// The camera for the programs on this PC, with the switch as it was left.
+    /// The camera for the programs on this PC.
     #[cfg(windows)]
-    pub fn on_this_pc(settings: &crate::settings::SettingsFile) -> std::io::Result<Self> {
-        Self::start(settings.camera_for_calls, pc_camera::make)
+    pub fn on_this_pc(settings: &SettingsFile) -> std::io::Result<Self> {
+        Self::as_left(settings, pc_camera::make)
     }
 
-    /// A device that can be a camera connected, over a private connection.
+    /// With the switch as it was left.
+    #[cfg(any(windows, test))]
+    fn as_left<P: Programs + 'static>(
+        settings: &SettingsFile,
+        make: impl FnMut(bool) -> Result<Option<P>, Problem> + Send + 'static,
+    ) -> std::io::Result<Self> {
+        Self::start(settings.camera_for_calls, make)
+    }
+
+    /// A device that can be a camera connected, over a private connection, or
+    /// has a new one in place of its last.
     pub fn came(&self, device: Device, name: String, send: SendTo) {
         self.tell(Event::Came(device, name, send));
     }
@@ -276,6 +288,8 @@ struct Service<P, M> {
     receiver: Option<Receiver>,
     /// When the camera was turned on or a program got its picture last.
     picture_at: Instant,
+    /// For how long there was none since, while this app ran.
+    dark_for: Duration,
     tick_at: Instant,
     picture: Video,
     fit: Fit,
@@ -305,6 +319,7 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
             on: None,
             receiver: None,
             picture_at: now,
+            dark_for: Duration::ZERO,
             tick_at: now,
             picture: Video::empty(),
             fit: Fit::default(),
@@ -325,13 +340,17 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
                 self.tell_devices(now);
             }
             if self.on.is_some() && now >= self.tick_at {
+                // While this app stands still the pictures wait, so that time
+                // hardly counts.
+                let late = now.duration_since(self.tick_at);
+                self.dark_for += TICK + late.min(OVERDUE);
                 self.tick_at = now + TICK;
                 // What still waits here came in time.
                 let at = lock(&self.pieces)
                     .front()
                     .map_or(now, |(_, came, ..)| *came);
                 self.receive(at, |receiver, picture| receiver.tick(at, picture));
-                if now.duration_since(self.picture_at) >= NO_PICTURE_FOR {
+                if self.dark_for >= NO_PICTURE_FOR {
                     warn!("The camera gave no picture, so it is off");
                     self.wishes.gave_no_picture();
                     self.changed(now);
@@ -474,8 +493,10 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
             }
             Event::Heard(..) | Event::Pieces => {}
             Event::Came(device, name, send) => {
-                self.devices.insert(device, send);
-                self.wishes.came(device, name);
+                // Or it has a new connection. What it said still counts.
+                if self.devices.insert(device, send).is_none() {
+                    self.wishes.came(device, name);
+                }
                 self.changed(now);
             }
             Event::Left(device) => {
@@ -532,7 +553,7 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
                     .inspect_err(|error| warn!(%error, "The camera's pictures can't be decoded"))
                     .ok()
             });
-            self.picture_at = now;
+            (self.picture_at, self.dark_for) = (now, Duration::ZERO);
             // Nor does the last picture stay in this app's memory.
             self.picture = Video::empty();
             self.fit = Fit::default();
@@ -579,7 +600,7 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
         if at.elapsed() >= OVERDUE && self.picture_at.elapsed() < OVERDUE {
             return;
         }
-        self.picture_at = Instant::now();
+        (self.picture_at, self.dark_for) = (Instant::now(), Duration::ZERO);
         // One of the programs has no yes.
         if self.takers != Takers::LetIn {
             return;

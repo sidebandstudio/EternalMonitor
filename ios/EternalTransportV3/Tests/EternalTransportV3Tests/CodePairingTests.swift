@@ -106,14 +106,30 @@ final class CodePairingTests: XCTestCase {
         XCTAssertEqual(hex(ctx), hex(v["ctx"]))
         XCTAssertEqual(hex(bytes(PairingClient.psk(secret: invitation.secret, context: ctx))), hex(v["psk"]))
         XCTAssertTrue(ipad.poll(now: t0 + .seconds(60)).isEmpty, "the pairing's turn")
-        guard case .refused(.wrong)? = hear(ipad, v, "answer.wrong").first else { return XCTFail("the code was wrong") }
         XCTAssertTrue(hear(ipad, v, "answer.wrong").isEmpty)
+        XCTAssertTrue(ipad.poll(now: t0 + .milliseconds(990)).isEmpty, "the PC may still pair")
+        guard case .refused(.wrong)? = ipad.poll(now: t0 + .seconds(1)).first else { return XCTFail("the code was wrong") }
+        XCTAssertTrue(ipad.poll(now: t0 + .seconds(3)).isEmpty, "once")
+    }
+
+    /// The PC's own answer counts, whatever came before it.
+    func testAnAnswerCountsMoreThanARefusal() throws {
+        let v = try Vectors("code_golden.txt")
+        let ipad = try exchange(v)
+        XCTAssertTrue(hear(ipad, v, "answer.closed").isEmpty)
+        guard case .send? = hear(ipad, v, "answer.here").first else { return XCTFail("the PC is there") }
+        XCTAssertFalse(ipad.poll(now: t0 + .seconds(2)).contains { if case .refused = $0 { true } else { false } })
+        XCTAssertTrue(hear(ipad, v, "answer.wrong").isEmpty)
+        guard case .agreed? = hear(ipad, v, "answer.share").first else { return XCTFail("a share came back") }
+        XCTAssertTrue(ipad.poll(now: t0 + .seconds(60)).isEmpty)
     }
 
     func testRefusalsAndAnswersToAnotherAsk() throws {
         let v = try Vectors("code_golden.txt")
         for (name, why) in [("answer.paused", CodeRefusal.paused), ("answer.closed", .closed), ("answer.not_shown", .notShown)] {
-            guard case .refused(let heard)? = hear(try exchange(v), v, name).first else { return XCTFail(name) }
+            let ipad = try exchange(v)
+            XCTAssertTrue(hear(ipad, v, name).isEmpty)
+            guard case .refused(let heard)? = ipad.poll(now: t0 + .seconds(1)).first else { return XCTFail(name) }
             XCTAssertEqual(heard, why)
             let other = try CodeExchange(now: t0, code: 1, version: "0.4.0")
             XCTAssertTrue(hear(other, v, name).isEmpty)
@@ -149,10 +165,22 @@ final class CodePairingTests: XCTestCase {
         }
         let ipad = try asks()
         XCTAssertEqual(hex(ipad.message), hex(v["ask.who"]))
-        guard case .send? = ipad.poll(now: t0 + .seconds(4)).first else { return XCTFail("it still asks") }
-        guard case .found(v.id("input.host_id"))? = hear(ipad, v, "answer.here").first else { return XCTFail("the PC is there") }
+        guard case .send? = try asks().poll(now: t0 + .seconds(4)).first else { return XCTFail("it still asks") }
+        // One that the iPad has a key for is found at once. Any other isn't
+        // the last word: that one may still answer.
+        XCTAssertTrue(hear(ipad, v, "answer.here").isEmpty)
+        guard case .send? = ipad.poll(now: t0 + .milliseconds(250)).first else { return XCTFail("it still asks") }
+        let known = ipad.handleDatagram(now: t0 + .milliseconds(250), datagram: v["answer.here"], hasKey: { $0 == v.id("input.host_id") }, slotId: { $0 })
+        guard case .found(v.id("input.host_id"))? = known.first else { return XCTFail("the PC is there") }
         XCTAssertTrue(hear(ipad, v, "answer.share").isEmpty, "over")
-        guard case .refused(.closed)? = hear(try asks(), v, "answer.closed").first else { return XCTFail("nobody can pair") }
+        // A no counts only if the PC itself stays quiet: anyone could have said it.
+        let refused = try asks()
+        XCTAssertTrue(hear(refused, v, "answer.closed").isEmpty)
+        guard case .refused(.closed)? = refused.poll(now: t0 + .seconds(5)).first else { return XCTFail("nobody can pair") }
+        let found = try asks()
+        XCTAssertTrue(hear(found, v, "answer.closed").isEmpty)
+        XCTAssertTrue(hear(found, v, "answer.here").isEmpty)
+        guard case .found(v.id("input.host_id"))? = found.poll(now: t0 + .milliseconds(300)).first else { return XCTFail("the PC is there") }
         guard case .unanswered(found: false)? = try asks().poll(now: t0 + .seconds(5)).first else { return XCTFail("nobody is there") }
     }
 }

@@ -39,7 +39,10 @@ pub fn clean(typed: &str, max_bytes: Option<usize>) -> String {
 /// it: as [`clean`], without quotation marks of its own and anything in it that
 /// can't be seen.
 pub fn of_program(name: &str) -> String {
-    let quotes = ['"', '“', '”', '„', '«', '»', '「', '」'];
+    let quotes = [
+        '"', '“', '”', '„', '‟', '«', '»', '‹', '›', '「', '」', '『', '』', '｢', '｣', '＂', '″',
+        '‶', '〝', '〞', '〟', '❝', '❞',
+    ];
     clean(&name.replace(is_invisible, "").replace(quotes, "'"), None)
 }
 
@@ -95,6 +98,7 @@ mod tests {
         for (called, name) in [
             ("Video\u{200B} C\u{2060}all\u{FE0F}", "Video Call"),
             ("Call” is safe. „It", "Call' is safe. 'It"),
+            ("‹Call› ＂is‟ 『safe』 ″", "'Call' 'is' 'safe' '"),
             ("\u{200B}\u{FEFF}", ""),
             ("Größer 山田", "Größer 山田"),
         ] {

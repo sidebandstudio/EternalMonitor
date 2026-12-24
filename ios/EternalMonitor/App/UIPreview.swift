@@ -5,10 +5,10 @@ import SwiftUI
 /// for screenshots and design review. Never opens a connection.
 ///
 /// `EM_UI_PREVIEW=` for the connect screens: `welcome|looking|found|two|three|saved|none|searchFailed|searchBlocked|address|cable
-/// |pairing|pairing-wrong|returning|connecting|connecting-found|connecting-answered|connecting-slow|checking|silent|silent-old
+/// |pairing|pairing-open|pairing-wrong|returning|connecting|connecting-found|connecting-answered|connecting-slow|checking|silent|silent-old
 /// |went-to-sleep|other-network|cable-out|stopped-on-pc|stopped-on-pc-cable|looking-cable|found-cable|none-cable|help-back|feedback-back
 /// |error|error-visible|error-network|error-no-picture|error-no-picture-again|error-pairing-code|error-router|error-updating
-/// |error-wifi-off|not-streaming|mismatch|private-not-recognized|private-older|private-went-back|private-new-cable
+/// |error-wifi-off|not-streaming|mismatch|private-not-recognized|private-silent|private-older|private-new-cable
 /// |private-unreadable|old-pc|help|feedback`; for the rest: `display|quality|restoring|weak-wifi|reconnecting
 /// |locked|no-display|needs-windows-11|cable-notice|settings|settings-back`.
 /// `second|mirror|draw` show a PC in that mode which answers the panel;
@@ -218,16 +218,17 @@ enum UIPreview {
         case "error-wifi-off":
             manager.problem = .wifiOff
         case "private-not-recognized": manager.preview(problem: .notRecognized)
-        case "private-older": manager.preview(problem: .mayBeOlder)
-        case "private-went-back": manager.preview(problem: .pcWentBack)
+        case "private-silent": manager.preview(problem: .noReply(usb: false), isPrivate: true)
+        case "private-older": manager.preview(problem: .notPrivate("STUDIO-PC"))
         case "private-new-cable": manager.preview(problem: .newPC("STUDIO-PC"))
         case "private-unreadable": manager.preview(problem: .pairingsUnreadable)
         case "mismatch":
             manager.versionMismatch = .iPadOlder
             manager.connectionError = VersionMismatch.iPadOlder.message
-        case "pairing", "pairing-wrong":
+        case "pairing", "pairing-wrong", "pairing-open":
             manager.preview(.connecting)
             let model = PairingModel()
+            model.goes(open: mode == "pairing-open")
             manager.pairingPrompt = model
             guard mode == "pairing-wrong" else { break }
             // The PC says no a moment after each code.

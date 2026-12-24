@@ -92,10 +92,6 @@ final class ComputerTests: XCTestCase {
         XCTAssertNil(host(["platform": "linux"]).kind)
         XCTAssertNil(host([:]).kind)
         XCTAssertNil(host(["platform": "windows"]).givenName)
-        // What it can do, whatever its version.
-        XCTAssertEqual(named.seals, false)
-        XCTAssertEqual(host(["version": "0.4.0", "proto": "3"]).seals, true)
-        XCTAssertNil(host(["version": "0.4.0"]).seals)
     }
 
     func testTheSearchRemembersWhatItHears() {
@@ -118,20 +114,43 @@ final class ComputerTests: XCTestCase {
         names.heard("A", name: "Sam's PC", kind: .windows)
         XCTAssertEqual(names.computer("A").kindWords, "Windows PC")
         XCTAssertEqual(names.computer("A").fullInText, "Sam's PC")
-        names.heard("B", name: "Sam's PC", kind: .mac)
-        XCTAssertNil(names.computer("A").network, "the kind tells them apart")
-        names.heard("C", name: "Sam's PC", kind: .windows)
-        XCTAssertEqual(names.computer("A").kindWords, "Windows PC, A")
-        XCTAssertEqual(names.computer("C").fullInText, "Sam's PC (C)")
-        XCTAssertNil(names.computer("B").network)
+        // Any computer can say that it is a Mac, or say nothing.
+        for kind in [Computer.Kind.mac, .windows, nil] {
+            names.heard("C", name: "SAM'S PC", kind: kind)
+            XCTAssertEqual(names.computer("A").kindWords, "Windows PC, A")
+            XCTAssertEqual(names.computer("C").fullInText, "SAM'S PC (C)")
+        }
         // Listed beside one that was only remembered.
         let host = service("D", 20, "Sam's PC", .windows)
         XCTAssertEqual(names.computer(host, among: [host]).network, "D")
+        // Listed beside an older one that has the name on the network.
+        let older = service("sam's pc", 21), new = service("E", 22, "Sam's PC", .windows)
+        XCTAssertEqual([older, new].map { names.computer($0, among: [older, new]).network }, ["sam's pc", "E"])
         names.heard("C", name: "Main PC", kind: .windows)
         XCTAssertNil(names.computer("A").network, "one was renamed")
         // Bonjour can number a computer whose old service lingers.
         names.heard("A (2)", name: "Sam's PC", kind: .windows)
         XCTAssertNil(names.computer("A").network)
+    }
+
+    /// Also where this iPad has no note of what that PC is called.
+    func testAPrivatePCsNameNeverStandsAloneForAnotherComputer() {
+        let saved = UserDefaults.standard.object(forKey: "privatePCNames")
+        defer { UserDefaults.standard.set(saved, forKey: "privatePCNames") }
+        KnownPCs.connectedPrivately(id16(0xB0), names: ["DESKTOP-1", "Main PC"])
+        let names = ComputerNames(defaults: defaults)
+        for name in ["Main PC", "main pc", "DESKTOP-1"] {
+            names.heard("LAPTOP", name: name, kind: .windows)
+            XCTAssertEqual(names.computer("LAPTOP").fullInText, "\(name) (LAPTOP)")
+        }
+        let listed = service("LAPTOP", 20, "Main PC", .windows)
+        XCTAssertEqual(names.computer(listed, among: [listed]).network, "LAPTOP")
+        names.heard("LAPTOP", name: "Laptop", kind: .windows)
+        XCTAssertNil(names.computer("LAPTOP").network)
+        for network in ["DESKTOP-1", "DESKTOP-1 (2)"] {
+            names.heard(network, name: "Main PC", kind: .windows)
+            XCTAssertNil(names.computer(network).network, "the PC itself")
+        }
     }
 
     func testTwoWithOneNameAreToldApartInTheList() {
@@ -151,7 +170,7 @@ final class ComputerTests: XCTestCase {
         XCTAssertEqual(kinds([("A", "Sam's PC", .windows, now - 3 * 86_400), ("B", "Sam's PC", .windows, nil)]),
                        ["Windows PC, A, used before", "Windows PC, B, new here"])
         XCTAssertEqual(kinds([("A", "Sam's PC", .windows, nil), ("B", "Sam's PC", .windows, nil)]), ["Windows PC, A", "Windows PC, B"])
-        XCTAssertEqual(kinds([("A", "Sam's", .windows, nil), ("B", "Sam's", .mac, nil)]), ["Windows PC", "Mac"])
+        XCTAssertEqual(kinds([("A", "Sam's", .windows, nil), ("B", "Sam's", .mac, nil)]), ["Windows PC, A", "Mac, B"])
     }
 
     /// Bonjour numbers the second of two with one network name; what that one

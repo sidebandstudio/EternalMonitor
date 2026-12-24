@@ -193,6 +193,23 @@ final class FakeUDPHost: @unchecked Sendable {
         return false
     }
 
+    /// Answers the next question who the PC is, as one with private
+    /// connections would. False after thirty quiet seconds.
+    func answerWho() -> Bool {
+        for _ in 0..<100 {
+            guard let (data, from, length) = receive() else { continue }
+            guard data.count >= 33, data[3] == 0x43 else { continue }
+            var body: [UInt8] = [1]
+            body += data[17..<33]
+            body += [UInt8](repeating: 0xB0, count: 16) + [UInt8](repeating: 0xC0, count: 16)
+            body += [5] + Array("0.4.0".utf8)
+            let header: [UInt8] = [0x45, 0x4D, 2, 0x44, 0, 0, UInt8(body.count), 0] + [UInt8](repeating: 0, count: 8)
+            send(Data(header + body), to: (from, length))
+            return true
+        }
+        return false
+    }
+
     /// Hands the next identify request to `pc` and gives the iPad whatever
     /// `pc` answers, from this fake's port. False after thirty quiet seconds.
     func forwardIdentify(to pc: FakeUDPHost) -> Bool {
@@ -298,8 +315,7 @@ final class FakeUDPHost: @unchecked Sendable {
         Self.datagrams(of: frame, seq: seq, isKeyframe: isKeyframe).forEach(send)
     }
 
-    static func datagrams(of frame: Data, seq: UInt32, isKeyframe: Bool) -> [Data] {
-        let size = MediaHeader.maxPayload
+    static func datagrams(of frame: Data, seq: UInt32, isKeyframe: Bool, size: Int = MediaHeader.maxPayload) -> [Data] {
         let count = (frame.count + size - 1) / size
         return (0..<count).map { index in
             let payload = Data(frame[(frame.startIndex + index * size)..<min(frame.endIndex, frame.startIndex + (index + 1) * size)])

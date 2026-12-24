@@ -308,13 +308,28 @@ struct ProofQuestion {
     }
 
     /// A pairing from before v3.
-    init(token: Data) {
-        self.init(devId: nil) { HMAC<SHA256>.isValidAuthenticationCode($0, authenticating: $1, using: SymmetricKey(data: token)) }
+    init(token: Data) { self.init(token: token, nonce: Self.random(16)) }
+
+    /// The question to a PC on the cable, one for each of `tokens`: they all
+    /// are the same datagram.
+    static func overCable(_ tokens: [Data]) -> [(key: Data, asks: ProofQuestion)] {
+        let nonce = random(16)
+        return tokens.map { ($0, ProofQuestion(token: $0, nonce: nonce)) }
     }
 
-    private init(devId: Data?, proves: @escaping (Data, Data) -> Bool) {
+    private init(token: Data, nonce: Data) {
+        self.init(nonce: nonce, devId: nil) {
+            HMAC<SHA256>.isValidAuthenticationCode($0, authenticating: $1, using: SymmetricKey(data: token))
+        }
+    }
+
+    private static func random(_ count: Int) -> Data {
         var generator = SystemRandomNumberGenerator()
-        nonce = Data((0..<16).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
+        return Data((0..<count).map { _ in UInt8.random(in: .min ... .max, using: &generator) })
+    }
+
+    private init(nonce: Data = Self.random(16), devId: Data?, proves: @escaping (Data, Data) -> Bool) {
+        self.nonce = nonce
         datagram = Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .identify(WireIdentify(nonce: nonce, devId: devId)))
         self.proves = proves
     }
@@ -328,4 +343,18 @@ struct ProofQuestion {
     }
 
     func isProof(_ data: Data) -> Bool? { read(data)?.isProof }
+
+    /// Whether it is the proof of a PC that receives at `address:port`. Over
+    /// the cable there is neither.
+    func isProof(_ data: Data, address: Data?, port: UInt16) -> Bool {
+        guard let (identity, isProof) = read(data), isProof, identity.port == port else { return false }
+        return address.map(identity.addresses.contains) ?? identity.addresses.isEmpty
+    }
+
+    /// What an iPad with `token` says over the cable instead of it, in the
+    /// HELLO2 with this nonce.
+    static func cableWord(_ token: Data, clientNonce: UInt32) -> Data {
+        let nonce = withUnsafeBytes(of: clientNonce.littleEndian) { Data($0) }
+        return Data(HMAC<SHA256>.authenticationCode(for: Data("EM v3 cable".utf8) + nonce, using: SymmetricKey(data: token)).prefix(16))
+    }
 }
