@@ -22,6 +22,9 @@ public static class Film {
   [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d);
   [DllImport("user32.dll", CharSet=CharSet.Ansi)] static extern bool EnumDisplaySettings(string d, int i, byte[] m);
   [DllImport("user32.dll", CharSet=CharSet.Ansi)] static extern int ChangeDisplaySettings(byte[] m, int f);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode, EntryPoint="SystemParametersInfoW")] static extern bool Wallpaper(uint a, uint b, string c, uint d);
+  [DllImport("user32.dll")] static extern bool SetSysColors(int n, int[] what, int[] colors);
+  public static void Calm() { Wallpaper(20, 0, "", 3); SetSysColors(1, new[] { 1 }, new[] { 0x1B1818 }); }
   // A server has these switched off, a PC has them on.
   public static void Ready() { SetProcessDpiAwareness(2); SystemParametersInfo(0x1043, 0, (IntPtr)1, 2); }
   public static string Size(int w, int h) {
@@ -32,7 +35,7 @@ public static class Film {
   static string Of(IntPtr w, bool cls) { var s = new StringBuilder(300); if (cls) GetClassName(w, s, 300); else GetWindowText(w, s, 300); return s.ToString(); }
   public static IntPtr Find(string cls, string title) {
     IntPtr found = IntPtr.Zero;
-    EnumWindows((w, p) => { int cloaked; DwmGetWindowAttribute(w, 14, out cloaked, 4); if (found == IntPtr.Zero && cloaked == 0 && IsWindowVisible(w) && (cls == null || Of(w, true) == cls) && (title == null || Of(w, false) == title)) found = w; return true; }, IntPtr.Zero);
+    EnumWindows((w, p) => { int cloaked; DwmGetWindowAttribute(w, 14, out cloaked, 4); if (found == IntPtr.Zero && cloaked == 0 && IsWindowVisible(w) && (String.IsNullOrEmpty(cls) || Of(w, true) == cls) && (String.IsNullOrEmpty(title) || Of(w, false) == title)) found = w; return true; }, IntPtr.Zero);
     return found;
   }
   public static string Shown() { var l = new List<string>(); EnumWindows((w, p) => { int c; DwmGetWindowAttribute(w, 14, out c, 4); R r; GetWindowRect(w, out r); if (c == 0 && IsWindowVisible(w) && r.Rt - r.L > 50 && Of(w, true) != "Progman" && Of(w, true) != "Shell_TrayWnd" && Of(w, true) != "WorkerW") l.Add(Of(w, true) + " '" + Of(w, false) + "'"); return true; }, IntPtr.Zero); return String.Join(", ", l); }

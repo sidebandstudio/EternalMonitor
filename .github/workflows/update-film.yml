@@ -82,6 +82,28 @@ jobs:
         with:
           name: update-film
           path: .github\update-film\out
+  # With the Setups of an earlier run, to see soon whether the filming works.
+  rehearsal:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: update-film-setups
+          path: film
+          run-id: 51523102999
+          github-token: ${{ github.token }}
+      - shell: powershell
+        run: .\.github\update-film\film.ps1 "$pwd\film\before.exe" "$pwd\film\after.exe" "$pwd\film\news.json" "What's in it"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rehearsal
+          path: .github\update-film\out
   pictures:
     runs-on: macos-15
     timeout-minutes: 45

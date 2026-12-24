@@ -1,5 +1,5 @@
 # Installs the version before, lets it offer this one, clicks Update now, and films what happens.
-param([string]$Before, [string]$After, [string]$News)
+param([string]$Before, [string]$After, [string]$News, [string]$More = "What's new")
 $ErrorActionPreference = 'Continue'
 $here = $PSScriptRoot; $out = "$here\out"; New-Item -ItemType Directory -Force $out | Out-Null
 Start-Transcript "$out\transcript.txt" | Out-Null
@@ -8,7 +8,7 @@ Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes, System.Windows.For
 [Film]::Ready(); (New-Object -ComObject Shell.Application).MinimizeAll(); [Film]::Size(1280, 800); Start-Sleep 1
 if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress | Out-Null; $env:PATH += ';C:\ProgramData\chocolatey\bin' }
 # A calm, dark desktop.
-Set-ItemProperty 'HKCU:\Control Panel\Colors' Background '24 24 27'; Set-ItemProperty 'HKCU:\Control Panel\Desktop' WallPaper ''; rundll32.exe user32.dll,UpdatePerUserSystemParameters 1, True
+Set-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' HideIcons 1; Get-Process explorer | Stop-Process -Force; Start-Sleep 4; [Film]::Calm()
 
 function Answer { if ([Film]::Find($null, 'Windows Security') -ne [IntPtr]::Zero) { Write-Output '  Windows asks about the driver'; [void][Film]::SetForegroundWindow([Film]::Find($null, 'Windows Security')); Start-Sleep -Milliseconds 400; [System.Windows.Forms.SendKeys]::SendWait('%i'); Start-Sleep -Milliseconds 400 } }
 function Button($name) {
@@ -29,14 +29,15 @@ Write-Output "The version before is installed: $($p.ExitCode) after $($t.Elapsed
 Get-Process 'EternalMonitor*' -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
 $data = "$env:APPDATA\EternalMonitor"; New-Item -ItemType Directory -Force $data | Out-Null
 Set-Content "$data\settings.json" '{"bitrate_mbps":15,"target_fps":60,"start_on_boot":false,"feedback_ask_done":true,"star_clicked":true,"language":"en","last_ipad":{"id":7,"name":"iPad Pro"}}' -Encoding ascii
-$site = Start-Process python -ArgumentList "$here\site.py", $After, $News, '0.4.0' -PassThru -WindowStyle Hidden -RedirectStandardOutput "$out\site.log"
+$site = Start-Process python -ArgumentList "$here\site.py", $After, $News, '0.4.0' -PassThru -WindowStyle Hidden -RedirectStandardOutput "$out\site.log" -RedirectStandardError "$out\site-errors.log"
+$t.Restart(); while ($t.Elapsed.TotalSeconds -lt 30) { try { Invoke-WebRequest 'http://127.0.0.1:8765/latest.json' -UseBasicParsing | Out-Null; break } catch { Start-Sleep -Milliseconds 300 } }
 $env:ETERNAL_UPDATE_BASE = 'http://127.0.0.1:8765'
 Start-Process 'C:\Program Files\EternalMonitor\EternalMonitor-host.exe'
 $t.Restart(); while (!(Button 'Update now') -and $t.Elapsed.TotalSeconds -lt 40) { Start-Sleep -Milliseconds 200 }
 [void][Film]::SetForegroundWindow([Film]::Find($null, 'EternalMonitor')); [Film]::SetCursorPos(1000, 700); Start-Sleep 1; [Film]::Shot("$out\offer.png")
 $film = Start-Process ffmpeg -ArgumentList "-y -f gdigrab -framerate 30 -t 75 -i desktop -c:v libx264 -preset ultrafast -crf 14 -pix_fmt yuv420p $out\film.mkv" -PassThru -WindowStyle Hidden
 Start-Sleep 4
-Press "What's in it"; Start-Sleep 2
+Press $More; Start-Sleep 3
 Press 'Update now'
 $t.Restart(); $said = ''; $new = $false
 while ($t.Elapsed.TotalSeconds -lt 60) {
@@ -54,3 +55,4 @@ Copy-Item "$data\logs\*", "$data\update-state.json" $out -ErrorAction SilentlyCo
 Get-ChildItem "$env:LOCALAPPDATA\EternalMonitor\updates" -Recurse -Include *.log, *.txt -ErrorAction SilentlyContinue | Copy-Item -Destination $out
 $site | Stop-Process -Force
 Stop-Transcript | Out-Null
+if (!$new) { throw 'The update did not come to its end' }
