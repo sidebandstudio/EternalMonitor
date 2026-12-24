@@ -516,6 +516,8 @@ struct RoleChoice: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.app(19, .semibold, relativeTo: .headline))
+                        // Larger, a long word doesn't fit across an iPhone.
+                        .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility3 : .accessibility5))
                     Text(detail).font(.app(15, relativeTo: .subheadline)).foregroundStyle(Theme.textMuted)
                 }
                 .fixedSize(horizontal: false, vertical: true)

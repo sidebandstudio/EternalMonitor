@@ -146,6 +146,8 @@ struct PairingScreen: View {
     private func message(_ text: String) -> some View {
         Text(text)
             .font(.app(15, relativeTo: .callout))
+            // An iPhone keeps most of its screen for the keys.
+            .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility2 : .accessibility5))
             .foregroundStyle(Theme.danger)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("pairing.error")

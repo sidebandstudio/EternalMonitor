@@ -180,6 +180,8 @@ struct ConnectButtonStyle: ButtonStyle {
         let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
         ButtonText { configuration.label }
             .font(.app(18, kind == .primary ? .semibold : .medium, relativeTo: .headline))
+            // Larger, a long word doesn't fit across an iPhone.
+            .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility3 : .accessibility5))
             .multilineTextAlignment(.center)
             .padding(.horizontal, 24)
             .padding(.vertical, 8)
