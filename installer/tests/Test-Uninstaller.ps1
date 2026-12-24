@@ -24,7 +24,8 @@ function Get-Failures([string]$Text) {
     $ours = Get-Routine $Text 'function IsOurs(const List: String): Boolean;'
     $camera = Get-Routine $Text 'procedure RemoveCamera;'
     $cameraFiles = Get-Routine $Text 'procedure RemoveCameraFiles;'
-    if (!$steps -or !$person -or !$closed -or !$runs -or !$rename -or !$camera -or !$cameraFiles) { return @('The uninstaller has no steps of its own') }
+    $everybody = Get-Routine $Text 'procedure RemoveCameraOfEverybody;'
+    if (!$steps -or !$person -or !$closed -or !$runs -or !$rename -or !$camera -or !$cameraFiles -or !$everybody) { return @('The uninstaller has no steps of its own') }
 
     if ($steps -notmatch "(?s)if \(CurUninstallStep = usAppMutexCheck\) and not UninstallSilent then\s+RemoveSettings := MsgBox\(CustomMessage\('RemoveSettings'\), mbConfirmation,\s+MB_YESNO or MB_DEFBUTTON2\) = IDYES;") {
         $failures += 'The question is not asked first, with No preselected, and only when someone can answer'
@@ -83,6 +84,18 @@ function Get-Failures([string]$Text) {
         $camera -notmatch "(?s)RegDeleteKeyIncludingSubkeys\(HKLM64, '\{#CameraClass\}'\);\s+RemoveCameraFiles;" -or
         [regex]::Matches($camera + $cameraFiles, 'RegDelete').Count -ne 1) {
         $failures += "More than the camera's old files goes"
+    }
+    # Everybody's camera, and only ours: one that a program made and that runs our class. Before the
+    # class goes, and never in Setup.
+    if ($everybody -notmatch "(?s)if not RegQueryStringValue\(HKLM64, Camera, 'DeviceInstance', Device\) or\s+\(Pos\(MadeByProgram, Uppercase\(Device\)\) <> 1\) or .*?then\s+Continue;" -or
+        $everybody -notmatch "(?s)'CustomCaptureSourceClsid', Runs\) and\s+\(CompareText\(Runs, ExtractFileName\('\{#CameraClass\}'\)\) = 0\) then begin\s+if not Exec\(ExpandConstant\('\{sysnative\}\\pnputil\.exe'\), '/remove-device `"' \+ Device \+ '`"'," -or
+        [regex]::Matches($everybody, '\bExec\w*\(').Count -ne 1 -or
+        !$Text.Contains("  MadeByProgram = 'SWD\VCAMDEVAPI\';`n")) {
+        $failures += "Another program's camera can go"
+    }
+    if ($camera -notmatch "(?s)Exit;\s+RemoveCameraOfEverybody;\s+RegDeleteKeyIncludingSubkeys" -or
+        [regex]::Matches($Text, 'RemoveCameraOfEverybody;').Count -ne 2) {
+        $failures += 'The camera of another person stays, or goes at another time'
     }
     $listed = [regex]::Matches($Text, '(?ms)^\[(Uni|I)nstallDelete\]\n(.*?)(?=^\[)') | ForEach-Object { $_.Groups[2].Value -split '\n' } |
         Where-Object { $_ -and $_ -notmatch '^[;#]' }
@@ -155,6 +168,11 @@ $broken = [ordered]@{
     'the camera goes before the app is closed' = $iss.Replace("  if not ClosedForGood(", "  RemoveCamera;`n  if not ClosedForGood(")
     'the camera stays registered' = $iss.Replace("  CleanUpForPerson(Renamed);`n  RemoveCamera;`n", "  CleanUpForPerson(Renamed);`n")
     'an update takes the camera away' = $iss.Replace("  if not InstallBegan then`n    Exit;`n", "  if not InstallBegan then`n    Exit;`n  RemoveCamera;`n")
+    "another person's camera stays" = $iss.Replace("  RemoveCameraOfEverybody;`n", '')
+    'every camera of a program goes' = $iss.Replace("CompareText(Runs, ExtractFileName('{#CameraClass}')) = 0", "Runs <> ''")
+    'a camera on a cable can go' = $iss.Replace("(Pos(MadeByProgram, Uppercase(Device)) <> 1) or ", '')
+    'any software device counts' = $iss.Replace("'SWD\VCAMDEVAPI\'", "'SWD\'")
+    "Setup takes everybody's camera" = $iss.Replace("procedure CurStepChanged(CurStep: TSetupStep);`nbegin", "procedure CurStepChanged(CurStep: TSetupStep);`nbegin`n  RemoveCameraOfEverybody;")
     "another program's DLL goes" = $iss.Replace('{app}\EternalMonitor-camera-*.dll', '{app}\*.dll')
     'the registered DLL goes' = $iss.Replace('if (CompareText(Found.Name, Current) <> 0) and not DeleteFile(Path)', 'if not DeleteFile(Path)')
     'Setup writes more into the registry' = $iss.Replace("[Registry]`n", "[Registry]`nRoot: HKCU; Subkey: `"Software\EternalMonitor`"; Flags: deletekey`n")
