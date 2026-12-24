@@ -84,7 +84,13 @@ struct ConnectionDebugState {
 final class ConnectionManager: ObservableObject {
     /// Only a private connection carries it: see `cameraWay`.
     let camera: CameraModel
-    @Published var state: ConnectionState = .disconnected
+    @Published var state: ConnectionState = .disconnected {
+        didSet {
+            #if DEBUG
+            if state == .connected && oldValue != .connected { UITestProbe.shared.connected() }
+            #endif
+        }
+    }
     @Published var fps: Double = 0
     @Published var transportMode: String = "WiFi"
     @Published var connectionError: String?
@@ -817,7 +823,8 @@ final class ConnectionManager: ObservableObject {
             streamConfig: .init(), hostCaps: HelloAck.hostCapScreenControls | (mac ? HelloAck.hostCapMac : 0)
                 | (control ? HelloAck.hostCapKeyboard | HelloAck.hostCapPen : 0)
                 | (hasSettings ? HelloAck.hostCapDeviceSettings : 0)
-                | (mode == .tablet ? HelloAck.hostCapTablet : 0), authToken: Data())
+                | (mode == .tablet ? HelloAck.hostCapTablet : 0),
+            more: environment["EM_UI_PC_TOUCHSCREEN"] == "1" ? HelloAck.moreTouch : 0, authToken: Data())
         hostStreamConfig = StreamConfig(width: 2560, height: 1440)
         // A second screen has this device's shape, lying on its side.
         let own = UIScreen.main.nativeBounds.size
@@ -1052,7 +1059,10 @@ final class ConnectionManager: ObservableObject {
     }
 
     /// Touch is what the graphics tablet and Drawing mode are made of.
-    private var fixedSettings: Set<DeviceSettings.Kind> { sessionTabletMode || sessionDrawingMode ? [.touch] : [] }
+    private var fixedSettings: Set<DeviceSettings.Kind> {
+        let fixed: Set<DeviceSettings.Kind> = sessionTabletMode || sessionDrawingMode ? [.touch] : []
+        return DeviceNoun.takesPencil ? fixed : fixed.union(DeviceSettings.forPencil)
+    }
 
     private func sayDeviceSettings() {
         guard preferenceWatch != nil else { return }
@@ -1122,7 +1132,7 @@ final class ConnectionManager: ObservableObject {
         } else if saysDrawingOff {
             saysDrawingOff = false
             show(.drawingOff)
-        } else if untold.contains(.touch), fixedSettings.isEmpty, pcFollowsSettings, sessionWantsInput {
+        } else if untold.contains(.touch), !fixedSettings.contains(.touch), pcFollowsSettings, sessionWantsInput {
             show(.touchOn)
         }
     }
@@ -2889,6 +2899,9 @@ final class ConnectionManager: ObservableObject {
     /// the link: the PC said goodbye) and reconnects if that is on.
     private func beginReconnect(_ reason: ConnectionProblem.LostReason, failure: ConnectionProblem? = nil,
                                 end: AttemptEnd? = nil) {
+        #if DEBUG
+        UITestProbe.shared.reconnecting()
+        #endif
         let target = mediaLink?.isUSB == true ? wifiForCablePC : lastTarget
         let auto = autoReconnectEnabled
         // Support logs keep the original wording so reports stay comparable.

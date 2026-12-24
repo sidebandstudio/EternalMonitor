@@ -138,8 +138,9 @@ struct MetricKitDiagnostic: Equatable {
         return shown.isEmpty ? "-" : shown
     }
 
-    /// `os=ipados:<major>.<minor>[.<patch>] os_build=<build>` from MetricKit's
-    /// "iPadOS 26.1 (23B85)" (older releases say "iPhone OS").
+    /// `os=ipados:<major>.<minor>[.<patch>] os_build=<build>`, `ios:` on an
+    /// iPhone, from MetricKit's "iPadOS 26.1 (23B85)" (older releases say
+    /// "iPhone OS").
     static func osTokens(_ text: String) -> [String] {
         var version = OperatingSystemVersion(majorVersion: -1, minorVersion: 0, patchVersion: 0)
         if let match = text.range(of: #"[0-9]{1,3}\.[0-9]{1,3}(\.[0-9]{1,3})?"#, options: .regularExpression) {

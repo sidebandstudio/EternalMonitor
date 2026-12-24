@@ -516,7 +516,7 @@ final class ComingBackTests: XCTestCase {
         let host = FakeUDPHost()
         let before = try manager(for: host)
         try await stream(before, host)
-        let manager = try reopened(host, connect: 0.5)
+        let manager = try reopened(host)
         defer { manager.cancel(); before.cancel() }
         try await until("silent") { manager.problem == .noReply(usb: false) }
         XCTAssertFalse(host.helloBeforeIdentify)

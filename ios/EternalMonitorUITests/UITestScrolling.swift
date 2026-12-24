@@ -26,8 +26,12 @@ extension XCUIApplication {
             // The list goes on under the title.
             let top = max(frame.minY, navigationBars.allElementsBoundByIndex.last.flatMap(Self.frame(of:))?.maxY ?? 0)
             // The middle of a row that is half off the sheet can count as
-            // hittable, and a tap there closes the sheet or presses Done.
-            if let row, row.midY - 22 >= top, row.midY + 22 <= frame.maxY, Self.settled(element, timeout: 3) { return true }
+            // hittable, and a tap there closes the sheet or presses Done. The
+            // panel's lower edge takes no taps.
+            let edge: CGFloat = controlPanel.exists ? 32 : 22
+            if let row, row.midY - 22 >= top, row.midY + edge <= frame.maxY, Self.settled(element, timeout: 3) { return true }
+            // It can also go while the row was given its time.
+            guard list.exists else { continue }
             let back = row.map { $0.midY - 22 < top } ?? false
             let start = list.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: 6, dy: frame.height * (back ? 0.35 : 0.65)))
@@ -52,6 +56,10 @@ extension XCUIApplication {
         }
         return swipeUp(toReveal: element ?? first)
     }
+
+    /// Back to the first page of Settings. On a closed iPhone Duo iOS puts the
+    /// button under the camera, outside the bar and without the page's name.
+    var backToSettings: XCUIElement { EMHingeAvailable() ? buttons["BackButton"] : navigationBars.buttons["Settings"] }
 
     /// With Settings open: forgets every paired PC and says yes to the question.
     func forgetPairedPCs() {

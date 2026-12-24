@@ -402,7 +402,7 @@ fn cable(on_usb: bool, on_wifi: bool, cables: Cables) -> Row {
         row(Good, tr("Your iPad is connected with the cable."))
     } else if cables.devices == 0 {
         row(Waiting, tr("No cable found. You don't need one on Wi-Fi."))
-    } else if let Some((title, _, fix)) = cable_window::card(cables.say) {
+    } else if let Some((title, _, fix)) = cable_window::card(cables.say, cables.iphone) {
         row(Attention, title)
             .action(Action::Cable { fix })
             .issue("usb_service")
@@ -545,6 +545,7 @@ struct Cables {
     devices: usize,
     ipads: usize,
     say: Say,
+    iphone: bool,
 }
 
 impl Cables {
@@ -554,6 +555,7 @@ impl Cables {
             devices: snap.usb_devices + snap.usb_cabled_devices,
             ipads: snap.usb_ipads,
             say: snap.cable.say,
+            iphone: snap.cable.iphone,
         }
     }
 }
@@ -618,7 +620,7 @@ fn in_the_way(
             firewall_notice(report, cables.reachable)?,
         ),
         Action::Cable { .. } => {
-            let (title, body, _) = cable_window::card(cables.say)?;
+            let (title, body, _) = cable_window::card(cables.say, cables.iphone)?;
             InTheWay {
                 still_connects: !wrong(&network) && !wrong(&firewall),
                 ..way(tr("The cable isn't ready"), (title, body))
@@ -1233,6 +1235,7 @@ mod tests {
             devices,
             ipads,
             say: if failed { Say::Failed } else { Say::Nothing },
+            iphone: false,
         }
     }
 

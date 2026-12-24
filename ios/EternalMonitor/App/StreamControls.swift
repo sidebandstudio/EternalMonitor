@@ -164,7 +164,7 @@ struct StreamControls: View {
     @AppStorage("tablet.horizontal") private var horizontal = 0.5
     @AppStorage("tablet.vertical") private var vertical = 0.5
     @AppStorage("tablet.matchDisplay") private var matchDisplay = true
-    @AppStorage("tablet.tool") private var tool = TabletTool.pencil
+    @AppStorage("tablet.tool") private var tool = TabletTool.first
     @AppStorage("tablet.moveOnly") private var moveOnly = false
     @State private var frames = PanelFrames()
     /// Where the open panel ends, and how much the words about a change of
@@ -181,6 +181,7 @@ struct StreamControls: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @AccessibilityFocusState private var handleFocused: Bool
+    @State private var low = false
 
     var body: some View {
         layers
@@ -202,7 +203,7 @@ struct StreamControls: View {
         !model.isOpen && model.tour == nil && connection.wifiIsWeak && connection.screenFailure == nil
     }
 
-    private func panelWidth(_ room: CGFloat) -> CGFloat { min(620, room - 28) }
+    private func panelWidth(_ room: CGFloat) -> CGFloat { min(low ? 720 : 620, room - 28) }
 
     /// While the panel comes or grows, where it is going to be isn't outside
     /// it. Only a second tap on the handle's place sends it back.
@@ -218,7 +219,7 @@ struct StreamControls: View {
             // the panel takes its height from it.
             GeometryReader { _ in
                 if let mode = connection.modeOnItsWay {
-                    ModeOnItsWay(words: mode.coming(mac: connection.screen.isMac), top: model.isOpen ? panelEnd : 0, height: $wordsHeight).transition(.opacity)
+                    ModeOnItsWay(words: mode.coming(mac: connection.screen.isMac), low: low, top: model.isOpen ? panelEnd : 0, height: $wordsHeight).transition(.opacity)
                 }
             }
             .animation(Motion.fade, value: connection.modeOnItsWay)
@@ -248,7 +249,7 @@ struct StreamControls: View {
             GeometryReader { geometry in
                 if model.isOpen {
                     ControlPanel(facts: facts(in: geometry), deck: connection.deck, page: model.page, focus: model.focus,
-                                 width: panelWidth(geometry.size.width), frames: frames, act: act, slide: slide)
+                                 width: panelWidth(geometry.size.width), low: low, frames: frames, act: act, slide: slide)
                         .equatable()
                         .environment(\.tourTarget, model.tour?.target(on: model.page))
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelEnd = 14 + $0 }
@@ -282,6 +283,7 @@ struct StreamControls: View {
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
+        .onGeometryChange(for: Bool.self) { $0.size.isLowScreen } action: { low = $0 }
         .animation(Motion.fade, value: connection.screenFailure)
         .animation(reduceMotion ? nil : Motion.fade, value: connection.wifiIsWeak)
         .animation(Motion.fade, value: connection.note)
@@ -492,7 +494,8 @@ private struct ControlsHandle: View {
     let sizesText: Bool
     let open: () -> Void
 
-    static let size = CGSize(width: 96, height: 30)
+    /// An iPhone is worked with the thumb of the hand that holds it.
+    static let size = CGSize(width: 96, height: DeviceNoun.isPhone ? 44 : 30)
     static let placeKey = "controls.handle"
     /// Where it sits, as a part of the edge's width.
     @AppStorage(Self.placeKey) private var place = 0.5
@@ -524,9 +527,20 @@ private struct ControlsHandle: View {
                     .anchorPreference(key: TourPlaces.self, value: .bounds) { TourPlaces(handle: $0) }
                     .position(x: x, y: top + Self.size.height / 2)
                 if hint {
-                    HandleHint(mac: mac, sizesText: sizesText, open: open)
-                        .position(x: min(max(x, 170), max(170, geometry.size.width - 170)), y: top + Self.size.height + 28)
-                        .transition(.opacity)
+                    Group {
+                        if DeviceNoun.isPhone {
+                            // It wraps, so it hangs from the handle.
+                            HandleHint(mac: mac, sizesText: sizesText, open: open)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: 340)
+                                .frame(height: 0, alignment: .top)
+                                .position(x: min(max(x, 184), max(184, geometry.size.width - 184)), y: top + Self.size.height + 2)
+                        } else {
+                            HandleHint(mac: mac, sizesText: sizesText, open: open)
+                                .position(x: min(max(x, 170), max(170, geometry.size.width - 170)), y: top + Self.size.height + 28)
+                        }
+                    }
+                    .transition(.opacity)
                 }
             }
         }
@@ -534,7 +548,8 @@ private struct ControlsHandle: View {
         .opacity(away ? 0 : 1)
         .offset(y: away && !reduceMotion ? -24 : 0)
         .allowsHitTesting(!away)
-        .ignoresSafeArea(edges: [.horizontal, .bottom])
+        // On a closed iPhone Duo the camera takes one side of the screen.
+        .ignoresSafeArea(edges: DeviceNoun.isPhone ? .bottom : [.horizontal, .bottom])
     }
 
     private func drag(_ width: CGFloat) -> some Gesture {
@@ -554,11 +569,13 @@ private struct ControlsHandle: View {
 
     /// The top 32 points are iPadOS' own, even where it reports no safe area:
     /// its three dots take the taps, and since iPadOS 26 a drag moves the window.
-    static func top(_ safeArea: CGFloat) -> CGFloat { 5 + max(0, 32 - safeArea) }
+    /// An iPhone pulls Notification Center down from its top edge.
+    static func top(_ safeArea: CGFloat) -> CGFloat { DeviceNoun.isPhone ? max(0, 30 - safeArea) : 5 + max(0, 32 - safeArea) }
 
-    /// Clear of the corners, where iPadOS has its own controls.
+    /// Clear of the corners, where iPadOS has its own controls. An iPhone has
+    /// none there, and the thumb comes from the side.
     static func x(_ place: Double, _ pull: CGFloat, _ width: CGFloat) -> CGFloat {
-        let margin = min(width / 2, 120)
+        let margin = min(width / 2, DeviceNoun.isPhone ? 64 : 120)
         return min(width - margin, max(margin, width * place + pull))
     }
 }
@@ -584,7 +601,7 @@ private struct HandleHint: View {
                 }
         }
         .buttonStyle(.plain)
-        .fixedSize()
+        .fixedSize(horizontal: !DeviceNoun.isPhone, vertical: true)
         // The handle itself says it.
         .accessibilityHidden(true)
     }
@@ -594,20 +611,24 @@ private struct HandleHint: View {
 /// did at the PC. The connection may close and open under it.
 private struct ModeOnItsWay: View {
     let words: String
+    let low: Bool
     /// Where the room for the words begins, and what they need of it.
     let top: CGFloat
     @Binding var height: CGFloat
 
     var body: some View {
-        VStack(spacing: 18) {
+        let layout = low ? AnyLayout(HStackLayout(spacing: 18)) : AnyLayout(VStackLayout(spacing: 18))
+        layout {
             ProgressView().controlSize(.large).tint(Theme.accent)
             Text(words)
                 .font(.app(24, .semibold, relativeTo: .title2))
                 .foregroundStyle(Theme.text)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+                // An iPhone on its side has little room left for the panel.
+                .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))
         }
-        .padding(24)
+        .padding(low ? 14 : 24)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("display.modeOnItsWay")

@@ -19,6 +19,7 @@ struct SettingsPage<Content: View>: View {
         .background(Self.background.ignoresSafeArea())
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+        .keepsNavigationBar()
         .toolbar {
             if first { heading }
             ToolbarItem(placement: .topBarTrailing) {
@@ -200,11 +201,27 @@ struct SettingsSwitch: View {
     var detail: String?
     @Binding var isOn: Bool
     let id: String
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        Toggle(isOn: $isOn) { SettingsLabel(title: title, detail: detail) }
-            .accessibilityIdentifier(id)
-            .modifier(SettingsRowSpace())
+        Group {
+            // Under very large words, which need an iPhone's whole width.
+            if DeviceNoun.isPhone, textSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 8) {
+                    label.accessibilityHidden(true)
+                    toggle.labelsHidden()
+                }
+            } else {
+                toggle
+            }
+        }
+        .modifier(SettingsRowSpace())
+    }
+
+    private var label: some View { SettingsLabel(title: title, detail: detail) }
+
+    private var toggle: some View {
+        Toggle(isOn: $isOn) { label }.accessibilityIdentifier(id)
     }
 }
 

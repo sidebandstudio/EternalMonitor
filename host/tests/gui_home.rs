@@ -325,6 +325,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     the_open_window_asks_for_the_cable(&pc);
     a_cable_goes_unused(&pc, &mut results);
     a_known_ipad_is_waited_for_by_name(&pc, &mut results);
+    an_iphone_is_never_called_an_ipad(&pc);
     a_code_nobody_here_asked_for_is_replaced(&pc);
     the_pc_gets_the_name_its_user_gives_it(&pc, &mut results);
     a_name_in_another_script_is_drawn(&pc, &mut results);
@@ -1826,21 +1827,35 @@ fn the_open_window_asks_for_the_cable(pc: &Pc) {
     let cable_of_the_pc = Cable::for_test();
     let wish = || cable_of_the_pc.heard().0;
     let (mut home, _commands) = window(&shared, OPENS, 1.0);
-    assert_eq!(wish(), Wish::Person);
+    assert_eq!(wish(), Wish::Person { iphone: None });
     cable_says(Say::Nothing);
     press(&mut home, "Settings");
     home.run_steps(4);
-    assert_eq!(wish(), Wish::Person, "on another page");
+    assert_eq!(wish(), Wish::Person { iphone: None }, "on another page");
     assert!(!cable_of_the_pc.heard().1);
     press(&mut home, "Forget");
     assert!(cable_of_the_pc.heard().1);
 
     // A device that only shows the buttons is no iPad with a picture.
     let buttons = hello_with(13, TOKEN, FEATURE_DECK | FEATURE_ONLY_DECK);
+    let ControlMessage::Hello2(iphone) = hello(14, TOKEN) else {
+        unreachable!()
+    };
+    let iphone = ControlMessage::Hello2(Hello2 {
+        device_name: "iPhone".into(),
+        ..iphone
+    });
     for (peer, hello, wished) in [
-        (wifi(), buttons, Wish::Person),
-        (wifi(), hello(12, TOKEN), Wish::Wifi),
+        (
+            wifi(),
+            buttons,
+            Wish::Person {
+                iphone: Some(false),
+            },
+        ),
+        (wifi(), hello(12, TOKEN), Wish::Wifi { iphone: false }),
         (cable(), hello(12, TOKEN), Wish::Nobody),
+        (wifi(), iphone, Wish::Wifi { iphone: true }),
     ] {
         pc.afresh();
         let shared = self::shared();
@@ -2811,6 +2826,41 @@ fn review_home() {
     home.drop_at(to);
     film.shoot(&mut home, 16);
     std::fs::remove_dir_all(&pc.dir).unwrap();
+}
+
+/// Connected, or waited for after it left.
+fn an_iphone_is_never_called_an_ipad(pc: &Pc) {
+    pc.save(known_ipad(mirror()));
+    let shared = shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "Connect another iPad"));
+    let ControlMessage::Hello2(ipad) = hello(13, TOKEN) else {
+        unreachable!()
+    };
+    let iphone = ControlMessage::Hello2(Hello2 {
+        device_name: "iPhone".into(),
+        device_id: 8,
+        ..ipad
+    });
+    let actions =
+        shared
+            .session
+            .lock()
+            .handle_control(wifi(), 0, iphone, &Fixture(&shared), Instant::now());
+    assert!(actions.new_target.is_some());
+    picture(&shared, wifi());
+    home.run_steps(4);
+    assert!(shows(&home, "Sound on iPhone"));
+
+    shared.disconnect_ipad();
+    drop(home);
+    let shared = self::shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "Connect another device"));
+    press(&mut home, "Settings");
+    assert!(shows(&home, "Your devices"));
+    assert!(home.query_by_label_contains("iPad").is_none());
+    pc.afresh();
 }
 
 fn known_ipad(settings: SettingsFile) -> SettingsFile {

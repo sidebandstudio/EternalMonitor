@@ -34,9 +34,10 @@ NEED_PAIRING=0
 SELECTED=0
 for argument in "$@"; do
     case "$argument" in
-        -only-testing:EternalMonitorTests*|-only-testing:EternalMonitorUITests/ConnectScreenTests*|-only-testing:EternalMonitorUITests/SettingsTests*|-only-testing:EternalMonitorUITests/WelcomeTests*|-only-testing:EternalMonitorUITests/UpdateBannerTests*|-only-testing:EternalMonitorUITests/DisplayStateTests*|-only-testing:EternalMonitorUITests/ControlPanelTests*|-only-testing:EternalMonitorUITests/DeckScreenTests*|-only-testing:EternalMonitorUITests/TourTests*) SELECTED=1 ;;
+        -only-testing:EternalMonitorTests*|-only-testing:EternalMonitorUITests/ConnectScreenTests*|-only-testing:EternalMonitorUITests/SettingsTests*|-only-testing:EternalMonitorUITests/WelcomeTests*|-only-testing:EternalMonitorUITests/UpdateBannerTests*|-only-testing:EternalMonitorUITests/DisplayStateTests*|-only-testing:EternalMonitorUITests/ControlPanelTests*|-only-testing:EternalMonitorUITests/PairingLandscapeTests*|-only-testing:EternalMonitorUITests/LowScreenTests*|-only-testing:EternalMonitorUITests/DeckScreenTests*|-only-testing:EternalMonitorUITests/TourTests*|-only-testing:EternalMonitorUITests/CameraScreenTests*) SELECTED=1 ;;
         -only-testing:EternalMonitorUITests/StreamLifecycleTests*) SELECTED=1; NEED_STREAM=1; NEED_LIFECYCLE=1 ;;
         -only-testing:EternalMonitorUITests/PairingFlowTests*) SELECTED=1; NEED_PAIRING=1 ;;
+        -only-testing:EternalMonitorUITests/DuoFoldTests*) SELECTED=1; NEED_STREAM=1; NEED_PAIRING=1 ;;
         -only-testing:EternalMonitorUITests/USBStreamTests*) SELECTED=1; NEED_STREAM=1; NEED_USB=1 ;;
         -only-testing:EternalMonitorUITests) SELECTED=0; break ;;
         -only-testing:*) SELECTED=1; NEED_STREAM=1 ;;
@@ -50,6 +51,9 @@ fi
 "$ROOT/scripts/pixels.sh" --prepare
 (cd "$ROOT/ios" && xcodegen generate)
 xcrun simctl bootstatus "$UDID" -b
+# A new iPhone simulator covers its first keyboard with an introduction to
+# slide-to-type, which takes the taps meant for the keyboard bar.
+xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
 # Compiling while a software encoder and a newly booting simulator compete
 # for the runner's three CPUs can starve both the host and UI automation.
 if ! xcodebuild build-for-testing -project "$ROOT/ios/EternalMonitor.xcodeproj" -scheme EternalMonitor \
@@ -60,8 +64,15 @@ if ! xcodebuild build-for-testing -project "$ROOT/ios/EternalMonitor.xcodeproj" 
 fi
 if [ "$NEED_STREAM" = 1 ] || [ "$NEED_PAIRING" = 1 ]; then
     export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:-/opt/homebrew/opt/ffmpeg@7/lib/pkgconfig}"
+    HOST_SOURCE="$ROOT"
+    if [ -n "${EM_HOST_COMMIT:-}" ]; then
+        # The app of this checkout with an older PC program.
+        HOST_SOURCE="$ROOT/build/older-host"
+        git -C "$ROOT" fetch -q --depth 1 origin "$EM_HOST_COMMIT"
+        git -C "$ROOT" worktree add --force --detach "$HOST_SOURCE" FETCH_HEAD
+    fi
     # usb-direct: the USB tests point the host at usb_proxy.py.
-    (cd "$ROOT" && cargo build -q --release -p eternal-host --features usb-direct,test-hooks --locked)
+    (cd "$HOST_SOURCE" && CARGO_TARGET_DIR="$ROOT/target" cargo build -q --release -p eternal-host --features usb-direct,test-hooks --locked)
     python3 - "$ROOT" <<'PYSETTINGS'
 import json,pathlib,sys
 for name in ['ui-state', 'ui-usb-state']:
@@ -182,6 +193,9 @@ blank=set()
 # The PC's own picture with words or the reconnecting card on it: hardly any
 # accent of ours is there.
 plain=set()
+# While the camera is on, the edge and the way to stop it are red, and
+# nothing else has a color.
+red=set()
 if (shots/'manifest.json').is_file():
     for test in json.loads((shots/'manifest.json').read_text()):
         for attachment in test.get('attachments', []):
@@ -193,6 +207,9 @@ if (shots/'manifest.json').is_file():
             if shot in [('TourTests/testSkipIsThereFromTheFirstMoment()', 'skipped'),
                         ('TourTests/testWhatWentWrongIsSaidInsteadOfTheTour()', 'refused, closed')]:
                 plain.add(attachment['exportedFileName'])
+            if shot in [('CameraScreenTests/testATapStartsTheCameraAndStopEndsIt()', 'camera-sideways'),
+                        ('CameraScreenTests/testNotNowLeavesTheScreenAsItWas()', 'camera-over-the-screen')]:
+                red.add(attachment['exportedFileName'])
             if shot == ('DisplayStateTests/testTabletAreaBlankAndReturn()', 'tablet-blank'):
                 blank.add(attachment['exportedFileName'])
             if shot in [('DisplayStateTests/testALockedPCSaysSoOverTheHeldPicture()', 'pc-locked'),
@@ -200,7 +217,7 @@ if (shots/'manifest.json').is_file():
                 plain.add(attachment['exportedFileName'])
 for path in paths:
     print(path, flush=True)
-    check=[] if path.name in blank | plain else ['--assert-ui']
+    check=[] if path.name in blank | plain | red else ['--assert-ui']
     result=subprocess.run([sys.argv[1],str(path),*check],text=True,capture_output=True)
     path.with_suffix('.pixels.json').write_text(result.stdout)
     if result.returncode:
@@ -210,6 +227,8 @@ for path in paths:
         sys.exit('FAIL: the blank tablet surface should be black')
     if path.name in plain and json.loads(result.stdout)['mean_luminance'] < 2:
         sys.exit('FAIL: the picture under the words is black')
+    if path.name in red and json.loads(result.stdout)['red_fraction'] < 0.02:
+        sys.exit('FAIL: the red of a running camera is missing')
 PY
 fi
 echo "Result bundle: $RESULT"

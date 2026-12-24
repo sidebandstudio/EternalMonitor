@@ -3,7 +3,7 @@
 
 use eframe::egui::Ui;
 
-use super::home::{about, problem_card, raised_card, split};
+use super::home::{about, is_iphone, problem_card, raised_card, split};
 use super::theme::{muted, strong, TEXT_MUTED};
 #[cfg(windows)]
 use super::tray::menu::{label, label_with};
@@ -86,16 +86,18 @@ fn card(shown: &Shown) -> Option<(String, String, Option<Button>)> {
             about(
                 device,
                 |device| trf("{device} can't use its camera", device),
-                tr("Your iPad can't use its camera"),
+                || tr("Your iPad can't use its camera"),
             ),
-            tr("Allow the camera for EternalMonitor in the iPad's Settings, then ask again."),
+            i18n::about_device(is_iphone(device), || {
+                tr("Allow the camera for EternalMonitor in the iPad's Settings, then ask again.")
+            }),
             Some(Button::AskAgain),
         ),
         Status::SwitchedOff { device } => (
             about(
                 device,
                 |device| trf("The camera of {device} is switched off", device),
-                tr("Your iPad's camera is switched off"),
+                || tr("Your iPad's camera is switched off"),
             ),
             tr("Switch on Camera for video calls in the app's settings there."),
             None,
@@ -104,21 +106,27 @@ fn card(shown: &Shown) -> Option<(String, String, Option<Button>)> {
             about(
                 device,
                 |device| trf("No picture from {device}", device),
-                tr("No picture from your iPad"),
+                || tr("No picture from your iPad"),
             ),
             tr("Its camera was turned off."),
             Some(Button::AskAgain),
         ),
-        Status::On { .. } if shown.other.as_ref().is_some_and(|other| !other.is_refused) => (
-            wants(),
-            tr("Answer on your iPad. No program sees the camera until then."),
-            Some(Button::Stop),
-        ),
+        Status::On { device, .. }
+            if shown.other.as_ref().is_some_and(|other| !other.is_refused) =>
+        {
+            (
+                wants(),
+                i18n::about_device(is_iphone(device), || {
+                    tr("Answer on your iPad. No program sees the camera until then.")
+                }),
+                Some(Button::Stop),
+            )
+        }
         Status::On { device, .. } => {
             let title = about(
                 device,
                 |device| trf("The camera of {device} is on", device),
-                tr("Your iPad's camera is on"),
+                || tr("Your iPad's camera is on"),
             );
             if let Some(other) = &shown.other {
                 return Some((title, hidden_by(&other.program), Some(Button::Stop)));
@@ -275,7 +283,7 @@ mod tests {
     use eternal_wire::camera::wire::Side;
 
     #[test]
-    fn an_ipad_without_a_name_of_its_own_is_your_ipad() {
+    fn a_device_without_a_name_of_its_own_is_yours() {
         let says = |status: Status| {
             let shown = Shown {
                 status,
@@ -303,6 +311,29 @@ mod tests {
                     side: Side::Front,
                 },
                 "Your iPad's camera is on",
+            ),
+        ] {
+            assert_eq!(says(status), title);
+        }
+        for (status, title) in [
+            (
+                Status::NotAllowed {
+                    device: "iPhone".into(),
+                },
+                "Your iPhone can't use its camera",
+            ),
+            (
+                Status::NoPicture {
+                    device: "iPhone".into(),
+                },
+                "No picture from your iPhone",
+            ),
+            (
+                Status::On {
+                    device: "iPhone".into(),
+                    side: Side::Front,
+                },
+                "Your iPhone's camera is on",
             ),
         ] {
             assert_eq!(says(status), title);
