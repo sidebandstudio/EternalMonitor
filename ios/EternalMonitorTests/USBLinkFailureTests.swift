@@ -1175,8 +1175,10 @@ final class USBLinkFailureTests: XCTestCase {
             var cables = [try await plugIn(manager)]
             defer { cables.forEach { $0.stop() }; manager.cancel() }
             XCTAssertEqual(manager.transportMode, "USB")
+            let began = Date()
             await turnsDown()
             try await until("back to Wi-Fi: \(what)") { manager.transportMode == "WiFi" }
+            XCTAssertLessThan(Date().timeIntervalSince(began), 6, "it doesn't wait for the time limit: \(what)")
             try await finishConnecting(manager, to: wifi)
             // The PC calls again over the cable, and nothing changes.
             cables.append(try await plugIn(manager))

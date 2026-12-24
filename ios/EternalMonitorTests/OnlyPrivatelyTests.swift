@@ -486,13 +486,15 @@ final class OnlyPrivatelyTests: XCTestCase {
         XCTAssertEqual(hellos(other), [])
         XCTAssertTrue(other.all.contains { OtherPC.kind($0) == CodeWire.askType })
         XCTAssertNil(manager.hostInfo)
-        // By its address alone, where the list has it by that name.
+        // By its address alone, where only the list has it by that name.
         manager.cancel()
+        let another = try app(for: pc); defer { another.cancel() }
         let scanner = NetworkScanner()
         scanner.hosts = [DiscoveredHost(name: "EternalMonitor (DESKTOP-1)", address: "127.0.0.1", port: other.port, givenName: "Test PC")]
-        manager.discoveryForHelp = scanner
-        manager.connect(host: "127.0.0.1", port: other.port)
-        try await until("no answer again") { manager.problem == .noReply(usb: false) }
+        another.discoveryForHelp = scanner
+        another.connect(host: "127.0.0.1", port: other.port)
+        try await until("no answer again") { another.problem == .noReply(usb: false) }
+        XCTAssertEqual(another.attemptPrivatePCs, [host])
         XCTAssertEqual(hellos(other), [])
     }
 
