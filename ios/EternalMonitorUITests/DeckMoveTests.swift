@@ -54,6 +54,19 @@ final class DeckMoveTests: UITestCase {
         }
     }
 
+    /// Dark, or with a sheet over it, nothing can be lifted. Afterwards it
+    /// can.
+    func testAfterASheetAButtonCanBeMoved() {
+        let app = launch()
+        app.buttons["deck.add"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["deck.add.done"].waitForExistence(timeout: 10))
+        app.buttons["deck.add.done"].tap()
+        XCTAssertTrue(app.buttons["deck.add.done"].waitForNonExistence(timeout: 10))
+        let browser = app.buttons["deck.4"], first = browser.frame, last = app.buttons["deck.6"].frame
+        move(browser, by: CGVector(dx: last.midX - first.midX, dy: last.midY - first.midY))
+        XCTAssertTrue(waitUntil { self.isAt(browser, last) })
+    }
+
     /// Unfolded in the middle of it.
     func testNothingStaysLiftedWhenTheDeviceUnfolds() throws {
         try XCTSkipUnless(EMHingeAvailable(), "Only the iPhone Duo has a hinge")

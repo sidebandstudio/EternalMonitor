@@ -26,6 +26,9 @@ final class DeckModel: ObservableObject {
     @Published private(set) var changeFailure: String?
     /// Undo is offered for a moment after a change made here.
     @Published private(set) var offersUndo = false
+    var showsUndo: Bool { offersUndo && deck.canUndo }
+    /// "Undo", or why something failed, stands on the lower edge.
+    var showsNote: Bool { changeFailure != nil || showsUndo }
     /// The computer's list is asked for and not here yet.
     @Published private(set) var isFinding = false
     /// What was put on a page from the computer's list since it was opened.

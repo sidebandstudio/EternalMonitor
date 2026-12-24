@@ -67,7 +67,8 @@ struct DeckGrid: View {
     }
 
     private func add(_ editor: DeckEditor, isFirst: Bool) -> some View {
-        FreePlace(isFirst: isFirst, dashed: keys?.isGrid != false, look: look, focused: isFirst && focus == .deckAdd(page.id)) {
+        FreePlace(isFirst: isFirst, dashed: keys?.isGrid != false, look: look, focused: isFirst && focus == .deckAdd(page.id),
+                  isUnderNote: keys?.add == .row && model.showsNote) {
             editor.edit(.add(page.id))
         }
             .modifier(FirstPlace(action: isFirst ? .deckAdd(page.id) : nil, frames: frames))
@@ -185,6 +186,8 @@ private struct FreePlace: View {
     let dashed: Bool
     let look: DeckTile.Look
     let focused: Bool
+    /// "Undo" stands on the low row. The plus would look out behind it.
+    let isUnderNote: Bool
     let add: () -> Void
 
     /// Darker than a key: nothing is on it.
@@ -197,6 +200,8 @@ private struct FreePlace: View {
                     Image(systemName: "plus")
                         .font(.system(size: 20 * look.scale, weight: .medium))
                         .foregroundStyle(Theme.textMuted)
+                        .opacity(isUnderNote ? 0 : 1)
+                        .animation(Motion.fade, value: isUnderNote)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .overlay(edge(Theme.textFaint))
                 }

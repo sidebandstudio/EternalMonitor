@@ -70,7 +70,6 @@ struct DeckScreen: View {
         .onChange(of: shown) { touch() }
         .onChange(of: editing) { touch() }
         .onChange(of: controls.hasSheet) { touch() }
-        .onChange(of: dimmed) { mover.isOff = dimmed }
         .animation(reduceMotion ? nil : .easeInOut(duration: dimmed ? 1.2 : 0.15), value: dimmed)
         .task(id: touched) {
             try? await Task.sleep(for: .seconds(secondsToDim))
@@ -278,7 +277,8 @@ struct DeckScreen: View {
     }
 
     private func whereTheyAre(_ size: CGSize) -> DeckMover.Room {
-        var room = DeckMover.Room(plans: { plans($0, in: size) }, seen: seen.map { pages[$0].id }, isMirrored: direction == .rightToLeft)
+        var room = DeckMover.Room(plans: { plans($0, in: size) }, seen: seen.map { pages[$0].id }, isMirrored: direction == .rightToLeft,
+                                  isOff: dimmed || controls.hasSheet)
         if !together, let at = seen.first {
             room.turn = { forward in
                 // The first page has no name until someone turned it.
@@ -381,6 +381,7 @@ struct DeckPanel: View {
     let focus: ControlPanel.Action?
     let frames: PanelFrames
     let act: (ControlPanel.Action) -> Void
+    @EnvironmentObject private var controls: StreamControlsModel
     @AppStorage(Self.pageKey) private var shown = 0
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.layoutDirection) private var direction
@@ -407,8 +408,12 @@ struct DeckPanel: View {
                     Label(L("Full screen"), systemImage: "arrow.up.left.and.arrow.down.right")
                         .font(.app(16, .medium, relativeTo: .callout))
                         .foregroundStyle(Theme.text)
+                        // It would look out behind the note.
+                        .opacity(model.showsNote ? 0 : 1)
+                        .animation(Motion.fade, value: model.showsNote)
                         .frame(maxWidth: .infinity, minHeight: 48)
                 }
+                .accessibilityLabel(L("Full screen"))
                 .buttonStyle(PanelButtonStyle(fill: Theme.surfaceRaised, border: Theme.borderStrong, radius: 14, focused: focus == .onlyDeck))
                 .accessibilityHint(L("Show only the buttons on this iPad"))
                 .accessibilityIdentifier("deck.only")
@@ -429,7 +434,7 @@ struct DeckPanel: View {
         }, seen: [pages[at].id], turn: { forward in
             let next = at + (forward ? 1 : -1)
             if pages.indices.contains(next) { act(.deckPage(next)) }
-        }, isMirrored: direction == .rightToLeft)
+        }, isMirrored: direction == .rightToLeft, isOff: controls.hasSheet)
     }
 
     private var columns: Int { width < 484 || textSize.isAccessibilitySize ? Deck.columns : 2 * Deck.columns }

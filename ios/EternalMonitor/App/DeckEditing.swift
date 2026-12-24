@@ -17,7 +17,6 @@ struct DeckEditing<Content: View>: View {
         }, change: change))
             .overlay(alignment: .bottom) { note }
             .onAppear { controls.deckMover.show(model) }
-            .onChange(of: controls.hasSheet) { _, has in controls.deckMover.isOff = has }
             .onChange(of: model.changeFailure) { _, failure in if failure != nil { Haptics.play(.failed) } }
             .sheet(isPresented: shows { if case .name = $0 { false } else { true } }) {
                 switch controls.deckEdit {
@@ -47,7 +46,7 @@ struct DeckEditing<Content: View>: View {
             if let failure = model.changeFailure {
                 pill { Text(failure).foregroundStyle(Theme.warning) }
                     .onAppear { AccessibilityNotification.Announcement(failure).post() }
-            } else if model.offersUndo, model.deck.canUndo {
+            } else if model.showsUndo {
                 Button { change(.undo) } label: {
                     pill { Label(L("Undo"), systemImage: "arrow.uturn.backward").foregroundStyle(Theme.text) }
                 }
@@ -57,7 +56,7 @@ struct DeckEditing<Content: View>: View {
                 .accessibilityIdentifier("deck.undo")
             }
         }
-        .animation(Motion.fade, value: model.offersUndo && model.deck.canUndo)
+        .animation(Motion.fade, value: model.showsUndo)
         .animation(Motion.fade, value: model.changeFailure)
         .padding(.bottom, 8)
     }

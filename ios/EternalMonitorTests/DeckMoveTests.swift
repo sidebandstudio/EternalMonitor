@@ -200,4 +200,38 @@ final class DeckMoveTests: XCTestCase {
         table.model.stop()
         XCTAssertNil(table.mover.button(at: at(50)))
     }
+
+    /// Dark, or a sheet over the keys. That goes with the view it is about.
+    func testWhatIsOffDoesNotOutlastItsView() async throws {
+        let table = table(), mover = table.mover
+        let spot = DeckSpot.Spot(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        spot.kind = .button(1)
+        mover.add(spot)
+        func room(isOff: Bool) -> DeckMover.Room { .init(plans: { [unowned self] in plans($0) }, seen: [1, 2], isOff: isOff) }
+        table.field.addSubview(spot)
+        XCTAssertTrue(mover.lift(1, at: at(40)))
+        mover.drag(to: at(150))
+        mover.field(table.field, is: room(isOff: true))
+        XCTAssertNil(mover.button(at: at(50)))
+        try await Task.sleep(for: .seconds(0.2))
+        XCTAssertEqual(mover.held?.to, mover.held?.from, "What was held goes back")
+        XCTAssertFalse(mover.lifted.isUp)
+        // Away with the sheet still open, and there again without one. The
+        // next view can come before the last one is gone.
+        for comesFirst in [false, true] {
+            mover.field(table.field, is: room(isOff: true))
+            let next = DeckField.Field(mover: mover)
+            next.frame = table.field.frame
+            if comesFirst { mover.field(next, is: room(isOff: false)) }
+            table.field.removeFromSuperview()
+            if !comesFirst { mover.field(next, is: room(isOff: false)) }
+            table.window.rootViewController?.view.addSubview(next)
+            next.addSubview(spot)
+            XCTAssertEqual(mover.button(at: at(50)), 1)
+            XCTAssertTrue(mover.lift(1, at: at(40)))
+            mover.end()
+            next.removeFromSuperview()
+            table.window.rootViewController?.view.addSubview(table.field)
+        }
+    }
 }

@@ -111,12 +111,12 @@ final class DeckMover: ObservableObject {
         /// To the next page or the one before. Nil: all of them are there.
         var turn: ((_ forward: Bool) -> Void)?
         var isMirrored = false
+        /// Nothing can be lifted: it is dark, or a sheet is over the keys.
+        var isOff = false
     }
 
     @Published private(set) var held: Held?
     let lifted = Lifted()
-    /// Nothing can be lifted now.
-    var isOff = false { didSet { if isOff { putBack() } } }
 
     private weak var model: DeckModel?
     private weak var field: DeckField.Field?
@@ -190,15 +190,18 @@ final class DeckMover: ObservableObject {
     func field(_ field: DeckField.Field, is room: Room) {
         let turned = room.seen != self.room.seen
         (self.field, self.room) = (field, room)
-        guard turned, held != nil, settling == nil else { return }
+        guard turned || room.isOff, held != nil, settling == nil else { return }
         // Not while the view is being drawn.
-        Task { @MainActor [weak self] in self?.look() }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if self.room.isOff { putBack() } else { look() }
+        }
     }
 
     func leave(_ field: DeckField.Field) {
         guard field === self.field else { return }
         end()
-        self.field = nil
+        (self.field, room) = (nil, Room())
     }
 
     func add(_ spot: DeckSpot.Spot) { spots.add(spot) }
@@ -213,7 +216,7 @@ final class DeckMover: ObservableObject {
 
     /// The button there, but for its own parts.
     func button(at point: CGPoint) -> UInt32? {
-        guard !isOff, model?.isConnected == true else { return nil }
+        guard !room.isOff, model?.isConnected == true else { return nil }
         let there = spots.allObjects.filter { $0.isSeen(at: point) }
         guard !there.contains(where: { $0.kind == .part }) else { return nil }
         return there.lazy.compactMap { if case .button(let id) = $0.kind { id } else { nil } }.first
@@ -423,11 +426,13 @@ struct DeckField: UIViewRepresentable {
     final class Field: UIView {
         private weak var mover: DeckMover?
         private let hold: DeckHold
+        private let fingers: DeckFingers
         private var size = CGSize.zero
 
         init(mover: DeckMover) {
             self.mover = mover
-            hold = DeckHold(mover: mover)
+            fingers = DeckFingers(mover: mover)
+            hold = DeckHold(mover: mover, fingers: fingers)
             super.init(frame: .zero)
             NotificationCenter.default.addObserver(self, selector: #selector(interrupted), name: UIApplication.willResignActiveNotification, object: nil)
         }
@@ -444,14 +449,16 @@ struct DeckField: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            hold.view?.removeGestureRecognizer(hold)
+            for own in [hold, fingers] { own.view?.removeGestureRecognizer(own) }
+            fingers.reset()
             guard window != nil else {
                 mover?.leave(self)
                 return
             }
             // On the whole page: the button's own view can go to another page
             // while it is held.
-            sequence(first: self as UIResponder, next: \.next).lazy.compactMap { $0 as? UIViewController }.first?.view.addGestureRecognizer(hold)
+            let page = sequence(first: self as UIResponder, next: \.next).lazy.compactMap { $0 as? UIViewController }.first?.view
+            for own in [hold, fingers] { page?.addGestureRecognizer(own) }
         }
 
         override func layoutSubviews() {
@@ -558,16 +565,19 @@ final class DeckHold: UIGestureRecognizer {
     static let seconds = 0.4
     private static let slop: CGFloat = 10
 
-    init(mover: DeckMover) {
+    private let fingers: DeckFingers
+
+    init(mover: DeckMover, fingers: DeckFingers) {
         self.mover = mover
+        self.fingers = fingers
         super.init(target: nil, action: nil)
         delaysTouchesEnded = false
     }
 
     private var isHolding: Bool { state == .began || state == .changed }
 
-    /// Only a swipe ends it before it began.
-    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { other.view is UIScrollView }
+    /// Only a swipe ends it, and only before it began.
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { !isHolding && other.view is UIScrollView }
 
     /// Something came in between.
     func stop() {
@@ -577,7 +587,6 @@ final class DeckHold: UIGestureRecognizer {
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        if event.allTouches?.count == 1 { mover?.newTouch() }
         guard touch == nil, touches.count == 1, let first = touches.first else { return stop() }
         from = first.location(in: nil)
         guard let mover, let button = mover.button(at: from) else { return state = .failed }
@@ -589,8 +598,7 @@ final class DeckHold: UIGestureRecognizer {
         waiting = Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.seconds))
             guard !Task.isCancelled, let self, self.state == .possible, let touch = self.touch else { return }
-            let isDown = { touch.phase != .ended && touch.phase != .cancelled }
-            self.state = mover.lift(button, at: touch.location(in: nil), while: isDown) ? .began : .failed
+            self.state = mover.lift(button, at: touch.location(in: nil), while: { [fingers = self.fingers] in fingers.areDown }) ? .began : .failed
         }
     }
 
@@ -618,7 +626,44 @@ final class DeckHold: UIGestureRecognizer {
     override func reset() {
         waiting?.cancel()
         touch = nil
+        // However it ended: nothing stays lifted.
+        mover?.putBack()
     }
+}
+
+/// Knows whether a finger is on the page, whatever became of its touch for
+/// everything else there. It takes none.
+final class DeckFingers: UIGestureRecognizer {
+    private weak var mover: DeckMover?
+    private var down: Set<ObjectIdentifier> = []
+    var areDown: Bool { !down.isEmpty }
+
+    init(mover: DeckMover) {
+        self.mover = mover
+        super.init(target: nil, action: nil)
+        cancelsTouchesInView = false
+        delaysTouchesBegan = false
+        delaysTouchesEnded = false
+    }
+
+    override func canPrevent(_ other: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if down.isEmpty { mover?.newTouch() }
+        down.formUnion(touches.map(ObjectIdentifier.init))
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { end(touches) }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { end(touches) }
+
+    private func end(_ touches: Set<UITouch>) {
+        down.subtract(touches.map(ObjectIdentifier.init))
+        // It never recognizes anything, so that it is never in the way.
+        if down.isEmpty { state = .failed }
+    }
+
+    override func reset() { down = [] }
 }
 
 // MARK: - What is lifted

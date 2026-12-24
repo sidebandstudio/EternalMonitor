@@ -61,6 +61,12 @@ static void EMPressFingers(NSString *name, NSArray<NSValue *> *points, NSTimeInt
                            interfaceOrientation:UIInterfaceOrientationPortrait];
     for (NSValue *point in points) {
         id path = [[pathClass alloc] initForTouchAtPoint:point.CGPointValue offset:0];
+        // Beside a finger that lies quite still, XCTest puts the later one
+        // down at the beginning too, for a moment.
+        for (NSTimeInterval at = 1 / 60.0; taps.count && at < seconds; at += 1 / 60.0) {
+            CGFloat aside = fmod(at, 0.2) < 0.1 ? 0 : 1;
+            [path moveToPoint:CGPointMake(point.CGPointValue.x + aside, point.CGPointValue.y) atOffset:at];
+        }
         [path liftUpAtOffset:seconds];
         [record addPointerEventPath:path];
     }
