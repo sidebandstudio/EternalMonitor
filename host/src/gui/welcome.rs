@@ -894,8 +894,8 @@ fn columns(
 }
 
 /// The steps in the middle of `strip`, the one at `at` lit and those before
-/// it checked, and that one too once it is `checked`. `turns` is the first of two the user can switch between. The
-/// one they chose.
+/// it checked, and that one too once it is `checked`. `turns` is the first of
+/// two the user can switch between. The one they chose.
 fn path(
     ui: &mut Ui,
     strip: Rect,
@@ -920,7 +920,10 @@ fn path(
     let line = ((room - fixed) / 2.0 - 2.0 * 12.0).clamp(8.0, 44.0);
     let whole = fixed + 2.0 * (line + 24.0);
     let y = strip.center().y;
-    let mut x = (strip.center().x - whole / 2.0).max(strip.left());
+    // In the middle, unless "Skip" needs the room there.
+    let mut x = (strip.center().x - whole / 2.0)
+        .min(strip.right() - skip - 14.0 - whole)
+        .max(strip.left());
     let seconds = widgets::moving(ui.ctx(), 0.24);
     let mut chosen = None;
     for (n, galley) in galleys.into_iter().enumerate() {

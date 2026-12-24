@@ -933,12 +933,23 @@ pub fn segmented_of<T: PartialEq + Copy>(
         response.widget_info(|| {
             WidgetInfo::selected(WidgetType::SelectableLabel, enabled, selected, label)
         });
-        match (of, i18n::automation(label)) {
-            (Some(of), Some(names)) => {
-                let named = |text| format!("{of}: {text}");
-                set_automation(&response, &named(names.id), &named(names.name));
-            }
-            _ => automation_id(&response, label),
+        if let Some(of) = of {
+            // A name such as "App Store" is the same in every language.
+            let names = |text: &str| {
+                i18n::automation(text).map_or_else(
+                    || (text.into(), text.into()),
+                    |names| (names.id, names.name),
+                )
+            };
+            let ((of_id, of), (id, name)): ((String, String), (String, String)) =
+                (names(of), names(label));
+            set_automation(
+                &response,
+                &format!("{of_id}: {id}"),
+                &format!("{of}: {name}"),
+            );
+        } else {
+            automation_id(&response, label);
         }
         let hover = ui.ctx().animate_bool_with_time(
             response.id.with("hover"),
