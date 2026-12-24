@@ -293,6 +293,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eternal_host::control::CaptureTarget::from_setting(persisted.capture_display.as_deref());
     *shared.tablet_target.lock() =
         eternal_host::control::CaptureTarget::from_setting(persisted.tablet_display.as_deref());
+    shared
+        .mark_pen
+        .store(persisted.tablet_ring, std::sync::atomic::Ordering::SeqCst);
     // The Mac host has no tablet mode yet.
     shared.tablet_requested.store(
         persisted.tablet_mode && !this_mac,
@@ -373,6 +376,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut wake_gate = eternal_host::gpu_wake::WakeGate::default();
     #[cfg(not(target_os = "macos"))]
     let on_browse = move || {
+        wake_shared
+            .ipad_looks
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         // The card of the encoder that streams, as its last open published.
         let Some(adapter_index) = *wake_shared.wake_adapter.lock() else {
             return;

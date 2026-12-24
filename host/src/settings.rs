@@ -79,6 +79,9 @@ pub struct SettingsFile {
     /// the primary monitor.
     #[serde(default)]
     pub tablet_display: Option<String>,
+    /// The tablet's Pencil has a ring around it on that monitor.
+    #[serde(default = "default_true")]
+    pub tablet_ring: bool,
     /// Prefer H.265/HEVC when the connected client can decode it.
     /// Off by default on Windows until verified on real encoder hardware; on
     /// by default on macOS, where the direct VideoToolbox encoder needs HEVC
@@ -118,6 +121,10 @@ pub struct SettingsFile {
     /// The last version What's new told about. `None` before there was one.
     #[serde(default)]
     pub whats_new_seen: Option<String>,
+    /// How far the first start of a new install has got. Older settings have
+    /// none, so nobody who already uses the app sees it.
+    #[serde(default, deserialize_with = "read_welcome")]
+    pub welcome: Welcome,
     /// An iPad without a size of its own chosen gets Normal text on the
     /// second screen, not the size with the most room. Only on a PC that
     /// started with it: older versions kept no list of the iPads they had
@@ -193,6 +200,18 @@ pub struct SettingsFile {
     /// suggestion (see `computer_name`).
     #[serde(default)]
     pub computer_name: Option<String>,
+}
+
+/// The first start leads from here to the first picture, once.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Welcome {
+    /// Seen, skipped or never due.
+    #[default]
+    Over,
+    /// The iPhone or iPad may not have the app yet.
+    GetApp,
+    Connect,
 }
 
 fn default_true() -> bool {
@@ -279,6 +298,10 @@ where
         .into_iter()
         .filter_map(|one| serde_json::from_value(one).ok())
         .collect())
+}
+
+fn read_welcome<'de, D: Deserializer<'de>>(d: D) -> Result<Welcome, D::Error> {
+    enum_or_default(d, "welcome")
 }
 
 fn read_window_drawing<'de, D: Deserializer<'de>>(
@@ -415,6 +438,7 @@ impl Default for SettingsFile {
             mirror_display: None,
             tablet_mode: false,
             tablet_display: None,
+            tablet_ring: true,
             hevc_enabled: default_hevc_enabled(),
             stream_audio: true,
             stream_mac_audio: false,
@@ -427,6 +451,7 @@ impl Default for SettingsFile {
             ask_start_on_boot: false,
             tour_due: false,
             whats_new_seen: None,
+            welcome: Welcome::Over,
             new_ipads_normal_text: false,
             last_ipad: None,
             ipad_fit: Vec::new(),
@@ -470,6 +495,7 @@ impl SettingsFile {
         self.tour_due = true;
         // Nothing is new to someone who never had another version.
         self.whats_new_seen = Some(env!("CARGO_PKG_VERSION").into());
+        self.welcome = Welcome::GetApp;
         self.new_ipads_normal_text = true;
     }
 
@@ -739,6 +765,9 @@ mod tests {
                 target
             );
             assert!(saved.ask_start_on_boot && saved.tour_due && saved.new_ipads_normal_text);
+            assert_eq!(saved.welcome, Welcome::GetApp);
+            let now = Some(env!("CARGO_PKG_VERSION"));
+            assert_eq!(saved.whats_new_seen.as_deref(), now, "nothing is new yet");
         }
         // Saved before the question existed: a mirror stays a mirror, and
         // nothing is asked.
@@ -746,6 +775,8 @@ mod tests {
         let old: SettingsFile = serde_json::from_str(old).unwrap();
         assert_eq!(old.capture_display, None);
         assert!(!old.ask_start_on_boot && !old.tour_due && !old.new_ipads_normal_text);
+        assert_eq!(old.welcome, Welcome::Over);
+        assert_eq!(old.whats_new_seen, None);
     }
 
     #[test]
@@ -924,6 +955,7 @@ mod tests {
             );
         };
         check("/picture", |s| s.picture = None);
+        check("/welcome", |s| s.welcome = Welcome::Over);
         check("/listen_on", |s| s.listen_on = ListenOn::All);
         check("/window_drawing", |s| {
             s.window_drawing = WindowDrawing::Automatic

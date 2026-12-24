@@ -450,7 +450,7 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     assert!(shared.tablet_requested.load(Ordering::SeqCst));
     assert!(SettingsFile::load().tablet_mode);
     advanced(&mut harness);
-    harness.get(menu("Map tablet to").value("Main display"));
+    assert!(harness.query(menu("Mirror this monitor")).is_none());
     show(&mut harness, "Performance");
     press(&mut harness, "Performance");
     harness.get_by_label("Round-trip time");
@@ -1268,6 +1268,7 @@ fn a_mode_chosen_during_a_restart_is_applied(shared: &SharedControl) {
 
 /// Where the tablet draws and which screen Mirror shares are two choices.
 fn mapping_the_tablet_leaves_the_mirrored_screen_alone(shared: &SharedControl) {
+    use eternal_host::arrangement::{MonitorName, Screen};
     use eternal_host::control::CaptureTarget;
     let before = SettingsFile::load();
     let mut saved = before.clone();
@@ -1275,6 +1276,21 @@ fn mapping_the_tablet_leaves_the_mirrored_screen_alone(shared: &SharedControl) {
     saved.tablet_display = Some(r"\\.\DISPLAY3".into());
     saved.save().unwrap();
     connect_ipad(shared);
+    let main = Screen {
+        id: (1, 1),
+        ipad: false,
+        left: 0,
+        top: 0,
+        width: 1920,
+        height: 1080,
+    };
+    shared.desk.seen(0, vec![main], None);
+    shared.desk.named(vec![MonitorName {
+        id: main.id,
+        device: r"\\.\DISPLAY1".into(),
+        name: "U2720Q".into(),
+        built_in: false,
+    }]);
     let mut window = harness(shared, egui::vec2(820.0, 900.0), 1.0);
     let shares = || shared.capture_target.lock().clone();
     let maps_to = || shared.tablet_target.lock().clone();
@@ -1284,13 +1300,11 @@ fn mapping_the_tablet_leaves_the_mirrored_screen_alone(shared: &SharedControl) {
     window.run_steps(4);
     assert_eq!(shares(), mirrored);
     assert_eq!(maps_to(), CaptureTarget::Output(r"\\.\DISPLAY3".into()));
-    advanced(&mut window);
-    window.get(menu("Map tablet to").value("DISPLAY3 (not connected)"));
-    pick(&mut window, "Map tablet to", "Main display");
+    // It isn't connected: said on the home page, with a way on.
+    press(&mut window, "Use the main monitor");
     assert_eq!(shares(), mirrored);
     assert_eq!(maps_to(), CaptureTarget::PrimaryAuto);
     assert_eq!(SettingsFile::load().tablet_display, None);
-    press(&mut window, "Back");
     window.get_by_label("Mirror").click();
     window.run_steps(4);
     assert_eq!(shares(), mirrored);

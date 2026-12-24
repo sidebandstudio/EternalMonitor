@@ -79,6 +79,20 @@ pub(super) struct Desk<'a> {
     /// A warning mark: between the two when the iPad can't connect, on the
     /// iPad when it doesn't show what it should.
     pub mark: Option<Mark>,
+    /// The monitors a graphics tablet can draw on. Empty where there is
+    /// nothing to choose.
+    pub monitors: &'a [Monitor],
+}
+
+/// A monitor the user can click to draw on it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Monitor {
+    /// As [`Screen::id`].
+    pub id: (u64, u32),
+    pub name: String,
+    pub size: (i32, i32),
+    /// The iPad draws on it.
+    pub chosen: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -103,18 +117,24 @@ struct Places {
 /// been read. Screens that show the same picture have the same place, and
 /// are one here.
 fn monitors(screens: &[Screen]) -> Vec<Rect> {
-    let mut own: Vec<Rect> = Vec::new();
-    for s in screens.iter().filter(|s| !s.ipad) {
-        let rect = desktop(s);
-        if rect.is_positive() && own.iter().all(|other| other.min != rect.min) {
-            own.push(rect);
-        }
-    }
+    let own = own_screens(screens);
     if own.is_empty() {
         vec![Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0))]
     } else {
-        own
+        own.iter().map(desktop).collect()
     }
+}
+
+/// The screens [`monitors`] draws, in the same order.
+pub(super) fn own_screens(screens: &[Screen]) -> Vec<Screen> {
+    let mut own: Vec<Screen> = Vec::new();
+    for s in screens.iter().filter(|s| !s.ipad) {
+        let copy = |other: &Screen| (other.left, other.top) == (s.left, s.top);
+        if desktop(s).is_positive() && !own.iter().any(copy) {
+            own.push(*s);
+        }
+    }
+    own
 }
 
 /// A screen's place on Windows' desktop.
@@ -465,6 +485,8 @@ pub(super) struct Shown {
     pub put: Option<Side>,
     /// The user wants to rename the PC: what they clicked.
     pub rename: Option<Id>,
+    /// The monitor the user wants to draw on.
+    pub picked: Option<(u64, u32)>,
 }
 
 /// Draws the desk `scale` times its canvas, across the width there is.
@@ -531,15 +553,32 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Shown {
     );
     glow(&painter.with_clip_rect(outer.shrink(1.0)), outer, live);
 
-    for monitor in &motion.monitors {
-        let rect = monitor.now(time, seconds);
+    // The chosen monitor over its neighbours, for its ring to be whole.
+    let choices: Vec<_> = own_screens(desk.screens)
+        .iter()
+        .map(|screen| desk.monitors.iter().find(|choice| choice.id == screen.id))
+        .collect();
+    let choice = |n: usize| choices.get(n).copied().flatten();
+    let mut order: Vec<usize> = (0..motion.monitors.len()).collect();
+    order.sort_by_key(|&n| choice(n).is_some_and(|choice| choice.chosen));
+    let mut picked = None;
+    for n in order {
+        let monitor = &motion.monitors[n];
+        let rect = to_window(monitor.now(time, seconds));
         let lowest = !motion
             .monitors
             .iter()
             .any(|other| other.to.top() >= monitor.to.bottom() - 1.0);
-        paint_monitor(&painter, to_window(rect), scale, lowest);
-        if matches!(desk.shows, Shows::Drawing) {
-            paint_pen(&painter, to_window(rect).shrink(4.0 * scale), scale);
+        paint_monitor(&painter, rect, scale, lowest);
+        if !matches!(desk.shows, Shows::Drawing) {
+            continue;
+        }
+        if let Some(choice) = choice(n) {
+            if choose_monitor(ui, &painter, id, choice, rect, scale) {
+                picked = Some(choice.id);
+            }
+        } else {
+            paint_pen(&painter, rect.shrink(4.0 * scale), scale, 1.0);
         }
     }
     if held.is_some() {
@@ -613,7 +652,104 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Shown {
         ipad: rect,
         put,
         rename,
+        picked,
     }
+}
+
+/// A monitor the iPad can draw on: the chosen one has the pen's line and
+/// the iPad's ring. Whether it was clicked.
+fn choose_monitor(
+    ui: &Ui,
+    painter: &Painter,
+    id: Id,
+    monitor: &Monitor,
+    rect: Rect,
+    scale: f32,
+) -> bool {
+    let response = ui.interact(rect, id.with(("monitor", monitor.id)), Sense::click());
+    let animate = |name: &str, on| {
+        let seconds = widgets::moving(ui.ctx(), FADE);
+        ui.ctx()
+            .animate_bool_with_time(response.id.with(name), on, seconds)
+    };
+    let chosen = animate("chosen", monitor.chosen);
+    let hover = animate("hover", response.hovered() && !monitor.chosen);
+    let radius = 7.0 * scale;
+    let shade = 0.5 * (1.0 - chosen) * (1.0 - 0.6 * hover);
+    let screen = rect.shrink(4.0 * scale);
+    painter.rect_filled(screen, 3.0 * scale, Color32::BLACK.gamma_multiply(shade));
+    // Over the name.
+    let drawn = Rect::from_min_max(screen.min, screen.max - vec2(0.0, 22.0 * scale));
+    paint_pen(painter, drawn, scale, chosen);
+    let ring = BORDER_STRONG
+        .lerp_to_gamma(TEXT_MUTED, hover)
+        .lerp_to_gamma(ACCENT, chosen);
+    painter.rect_stroke(
+        rect,
+        radius,
+        Stroke::new((1.0 + chosen) * scale, ring),
+        StrokeKind::Outside,
+    );
+    widgets::focus_ring(ui, &response, rect, radius);
+
+    // Too narrow a monitor has its name only once it is pointed at.
+    let pad = vec2(7.0, 3.0) * scale;
+    let room = screen.width() - 2.0 * (pad.x + 5.0 * scale);
+    if room >= 40.0 {
+        let color = TEXT_MUTED.lerp_to_gamma(TEXT, chosen.max(hover));
+        let line = |text: &str, room| name_galley(painter, text, medium(), color, scale, room);
+        let whole = line(&monitor.name, f32::INFINITY).size().x <= room;
+        // At the space nearest to its middle.
+        let halves = monitor
+            .name
+            .match_indices(' ')
+            .min_by_key(|(at, _)| (at * 2).abs_diff(monitor.name.len()))
+            .filter(|_| !whole)
+            .map(|(at, _)| monitor.name.split_at(at));
+        let lines = match halves {
+            Some((first, rest)) => vec![line(first, room), line(rest.trim_start(), room)],
+            None => vec![line(&monitor.name, room)],
+        };
+        let size = vec2(
+            lines.iter().map(|line| line.size().x).fold(0.0, f32::max),
+            lines.iter().map(|line| line.size().y).sum(),
+        );
+        let at = screen.center_bottom() - vec2(0.0, 6.0 * scale);
+        let label = Align2::CENTER_BOTTOM.anchor_size(at, size + 2.0 * pad);
+        painter.rect_filled(
+            label,
+            5.0 * scale,
+            Color32::from_rgb(10, 10, 11).gamma_multiply(0.82),
+        );
+        let mut top = label.top() + pad.y;
+        for line in lines {
+            let at = pos2(label.center().x - line.size().x / 2.0, top);
+            top += line.size().y;
+            painter.galley(at, line, color);
+        }
+    }
+
+    let size = format!("{} × {}", monitor.size.0, monitor.size.1);
+    response.widget_info(|| {
+        WidgetInfo::selected(
+            WidgetType::RadioButton,
+            true,
+            monitor.chosen,
+            i18n::reading_order(&monitor.name).unwrap_or_else(|| monitor.name.clone()),
+        )
+    });
+    widgets::automation_id(&response, &monitor.name);
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_description(size.as_str());
+    });
+    let about = format!("{} · {size}", monitor.name);
+    let response = if response.has_focus() {
+        response.show_tooltip_text(about);
+        response
+    } else {
+        response.on_hover_text(about)
+    };
+    response.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 
 /// Where the user holds the iPad now, and the side they put it on. Escape
@@ -879,7 +1015,7 @@ pub(super) fn paint_second(painter: &Painter, rect: Rect, zoom: f32) {
 }
 
 /// The same pen line wherever it is drawn.
-fn paint_pen(painter: &Painter, rect: Rect, scale: f32) {
+fn paint_pen(painter: &Painter, rect: Rect, scale: f32, shown: f32) {
     let points = (0..=60)
         .map(|step| {
             let x = step as f32 / 60.0;
@@ -889,7 +1025,8 @@ fn paint_pen(painter: &Painter, rect: Rect, scale: f32) {
             rect.lerp_inside(vec2(0.16 + 0.68 * x, y))
         })
         .collect();
-    painter.add(Shape::line(points, Stroke::new(2.4 * scale, ACCENT)));
+    let stroke = Stroke::new(2.4 * scale, ACCENT.gamma_multiply(shown));
+    painter.add(Shape::line(points, stroke));
 }
 
 /// Four rows of three, one of them in the accent colour.
@@ -1012,7 +1149,7 @@ fn paint_ipad(
                 Shows::Drawing => {
                     let inner = rect.shrink(rect.width() * 0.09);
                     paint_dots(painter, inner, scale);
-                    paint_pen(painter, rect.shrink(5.0 * scale), scale);
+                    paint_pen(painter, rect.shrink(5.0 * scale), scale, 1.0);
                 }
                 Shows::Buttons => paint_buttons(painter, rect.shrink(12.0 * scale)),
                 Shows::Code(_) | Shows::Outline | Shows::Dark => {}
@@ -1065,6 +1202,7 @@ pub(super) fn portrait(ui: &Ui, rect: Rect, screens: &[Screen], shows: Shows<'_>
         status_color: TEXT,
         status_dot: Dot::Idle,
         mark: None,
+        monitors: &[],
     };
     let id = ui.id().with("portrait");
     let live = if live { 1.0 } else { 0.0 };

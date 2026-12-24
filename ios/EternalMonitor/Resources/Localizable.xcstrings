@@ -9537,77 +9537,6 @@
         }
       }
     },
-    "In EternalMonitor on the PC, choose a connected display under Map to." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "في EternalMonitor على الكمبيوتر، اختر شاشة متصلة ضمن «شاشة التحكم»."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wähle in EternalMonitor auf dem PC unter „Zuordnen zu“ einen angeschlossenen Bildschirm."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "In EternalMonitor on the PC, choose a connected display under Map to."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "En EternalMonitor en el PC, elige una pantalla conectada en Asignar a."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dans EternalMonitor sur le PC, sélectionnez un écran connecté dans Associer à."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PC पर EternalMonitor में “कंट्रोल करें” में कोई जुड़ा हुआ डिस्प्ले चुनें।"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PC の EternalMonitor で、「割り当て先」から接続中のディスプレイを選択してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PC의 EternalMonitor에서 매핑 대상에 연결된 디스플레이를 선택하세요."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No EternalMonitor do PC, escolha uma tela conectada em Mapear para."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "В EternalMonitor на ПК выберите подключённый монитор в меню «На экран»."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在电脑上的 EternalMonitor 中，于“映射到”下选择已连接的显示器。"
-          }
-        }
-      }
-    },
     "Reconnecting to your PC…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -10247,144 +10176,286 @@
         }
       }
     },
-    "Waiting for a display" : {
+    "It appears on your PC's %@ × %@ monitor." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "في انتظار شاشة"
+            "value" : "يظهر الرسم على شاشة الكمبيوتر بدقة %1$@ × %2$@."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Warten auf einen Bildschirm"
+            "value" : "Es erscheint auf dem Monitor deines PCs mit %1$@ × %2$@."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Waiting for a display"
+            "value" : "It appears on your PC's %@ × %@ monitor."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esperando una pantalla"
+            "value" : "Aparece en el monitor de %1$@ × %2$@ de tu PC."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En attente d’un écran"
+            "value" : "Le dessin apparaît sur l’écran %1$@ × %2$@ de votre PC."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "डिस्प्ले का इंतज़ार है"
+            "value" : "यह आपके PC के %1$@ × %2$@ मॉनिटर पर दिखता है।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ディスプレイを待機中"
+            "value" : "PC の %1$@ × %2$@ のモニターに表示されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "디스플레이 대기 중"
+            "value" : "PC의 %1$@ × %2$@ 모니터에 나타납니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aguardando uma tela"
+            "value" : "Aparece no monitor de %1$@ × %2$@ do seu PC."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ожидание монитора"
+            "value" : "Рисунок появляется на мониторе ПК %1$@ × %2$@."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在等待显示器"
+            "value" : "绘图会显示在电脑的 %1$@ × %2$@ 显示器上。"
           }
         }
       }
     },
-    "Watch your PC display as you draw." : {
+    "Open a drawing app on the PC first, such as Paint." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "انظر إلى شاشة الكمبيوتر أثناء الرسم."
+            "value" : "افتح أولًا تطبيق رسم على الكمبيوتر، مثل Paint."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Schau beim Zeichnen auf den PC-Bildschirm."
+            "value" : "Öffne zuerst ein Zeichenprogramm auf dem PC, zum Beispiel Paint."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Watch your PC display as you draw."
+            "value" : "Open a drawing app on the PC first, such as Paint."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mira la pantalla del PC mientras dibujas."
+            "value" : "Abre primero una app de dibujo en el PC, como Paint."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Regardez l’écran du PC en dessinant."
+            "value" : "Ouvrez d’abord une app de dessin sur le PC, comme Paint."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ड्रॉ करते समय PC की स्क्रीन देखें।"
+            "value" : "पहले PC पर कोई ड्रॉइंग ऐप खोलें, जैसे Paint।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC の画面を見ながら描いてください。"
+            "value" : "先に PC でペイントなどのお絵描きアプリを開いてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "그리는 동안 PC 화면을 보세요."
+            "value" : "먼저 PC에서 그림판 같은 그리기 앱을 여세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Olhe para a tela do PC enquanto desenha."
+            "value" : "Primeiro, abra um app de desenho no PC, como o Paint."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Во время рисования смотрите на экран ПК."
+            "value" : "Сначала откройте на ПК программу для рисования, например Paint."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "绘图时请看电脑屏幕。"
+            "value" : "请先在电脑上打开绘图应用，例如“画图”。"
+          }
+        }
+      }
+    },
+    "The monitor you draw on isn't connected" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الشاشة التي ترسم عليها غير متصلة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Monitor, auf dem du zeichnest, ist nicht verbunden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The monitor you draw on isn't connected"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El monitor en el que dibujas no está conectado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’écran sur lequel vous dessinez n’est pas connecté"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आप जिस मॉनिटर पर ड्रॉ करते हैं, वह कनेक्ट नहीं है"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "描画先のモニターが接続されていません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그림을 그리는 모니터가 연결되어 있지 않습니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O monitor em que você desenha não está conectado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Монитор, на котором вы рисуете, не подключён"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "您绘图所用的显示器未连接"
+          }
+        }
+      }
+    },
+    "Connect it again, or click another monitor in EternalMonitor on the PC." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أعد توصيلها، أو انقر على شاشة أخرى في EternalMonitor على الكمبيوتر."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schließ ihn wieder an oder klick in EternalMonitor auf dem PC auf einen anderen Monitor."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect it again, or click another monitor in EternalMonitor on the PC."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vuelve a conectarlo o haz clic en otro monitor en EternalMonitor en el PC."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconnectez-le ou cliquez sur un autre écran dans EternalMonitor sur le PC."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "उसे फिर से कनेक्ट करें या PC पर EternalMonitor में किसी दूसरे मॉनिटर पर क्लिक करें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "もう一度接続するか、PC の EternalMonitor で別のモニターをクリックしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 연결하거나 PC의 EternalMonitor에서 다른 모니터를 클릭하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conecte-o de novo ou clique em outro monitor no EternalMonitor no PC."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключите его снова или нажмите на другой монитор в EternalMonitor на ПК."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请重新连接它，或在电脑上的 EternalMonitor 中点击另一台显示器。"
           }
         }
       }
@@ -12164,148 +12235,6 @@
         }
       }
     },
-    "EternalMonitor should say \"Ready for your iPad\"" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "يجب أن يعرض EternalMonitor «جاهز لاتصال iPad»"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "In EternalMonitor sollte „Bereit für dein iPad“ stehen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "EternalMonitor should say \"Ready for your iPad\""
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "EternalMonitor debería decir «Preparado para tu iPad»"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "EternalMonitor doit indiquer « Prêt pour votre iPad »"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "EternalMonitor में “आपके iPad के लिए तैयार” दिखना चाहिए"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "EternalMonitor に「iPadを接続できます」と表示されているはずです"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "EternalMonitor에 'iPad 연결 준비 완료'라고 표시되어야 합니다"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O EternalMonitor deve mostrar “Pronto para seu iPad”"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "В EternalMonitor должно быть написано «Готов к подключению iPad»"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "EternalMonitor 应显示“已准备好连接 iPad”"
-          }
-        }
-      }
-    },
-    "Find my PC" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "البحث عن الكمبيوتر"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Meinen PC suchen"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Find my PC"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Buscar mi PC"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Trouver mon PC"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "मेरा PC खोजें"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PC を探す"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "내 PC 찾기"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Procurar meu PC"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Найти мой ПК"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "查找我的电脑"
-          }
-        }
-      }
-    },
     "Found %@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -13864,77 +13793,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "与电脑的连接已中断。正在查找原因"
-          }
-        }
-      }
-    },
-    "Make this iPad your PC's second screen" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "اجعل هذا الـ iPad شاشة ثانية للكمبيوتر"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mach dieses iPad zum zweiten Bildschirm deines PCs"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Make this iPad your PC's second screen"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Convierte este iPad en la segunda pantalla de tu PC"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Faites de cet iPad le second écran de votre PC"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "इस iPad को अपने PC की दूसरी स्क्रीन बनाएँ"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "この iPad を PC のセカンドスクリーンに"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "이 iPad를 PC의 두 번째 화면으로 사용하세요"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Faça deste iPad a segunda tela do seu PC"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сделайте этот iPad вторым экраном вашего ПК"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "让这台 iPad 成为电脑的第二屏幕"
           }
         }
       }
@@ -20183,77 +20041,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Windows 无法从这块显卡共享屏幕。"
-          }
-        }
-      }
-    },
-    "You need EternalMonitor open on your Windows PC. It's free at eternalmonitor.dev" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "يجب أن يكون EternalMonitor مفتوحًا على كمبيوتر Windows. إنه مجاني على eternalmonitor.dev"
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "EternalMonitor muss auf deinem Windows-PC geöffnet sein. Du bekommst es kostenlos auf eternalmonitor.dev"
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "You need EternalMonitor open on your Windows PC. It's free at eternalmonitor.dev"
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Necesitas tener EternalMonitor abierto en tu PC con Windows. Es gratis en eternalmonitor.dev"
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "EternalMonitor doit être ouvert sur votre PC Windows. Il est gratuit sur eternalmonitor.dev"
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "आपके Windows PC पर EternalMonitor खुला होना चाहिए। यह eternalmonitor.dev पर मुफ़्त है"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Windows PC で EternalMonitor を開いておく必要があります。eternalmonitor.dev から無料で入手できます"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Windows PC에서 EternalMonitor가 열려 있어야 합니다. eternalmonitor.dev에서 무료로 받을 수 있습니다"
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "O EternalMonitor precisa estar aberto no seu PC com Windows. É grátis em eternalmonitor.dev"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "На ПК с Windows должен быть открыт EternalMonitor. Он бесплатный: eternalmonitor.dev"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "需要在 Windows 电脑上打开 EternalMonitor。可在 eternalmonitor.dev 免费获取"
           }
         }
       }
@@ -42533,7 +42320,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "„%1$@“\u200B möchte die Kamera dieses %2$@s verwenden."
+            "value" : "„%1$@“​ möchte die Kamera dieses %2$@s verwenden."
           }
         },
         "en" : {
@@ -42677,7 +42464,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "„%@“\u200B möchte die Kamera auch verwenden."
+            "value" : "„%@“​ möchte die Kamera auch verwenden."
           }
         },
         "en" : {
@@ -45721,6 +45508,787 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Pencil 为上一条线报告的数据。就绘图问题联系我们时，请一并附上。"
+          }
+        }
+      }
+    },
+    "Make this iPad your computer's second screen" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "اجعل هذا الـ iPad شاشة ثانية لجهازك"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mach dieses iPad zum zweiten Bildschirm deines Computers"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Make this iPad your computer's second screen"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Convierte este iPad en la segunda pantalla de tu computadora"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faites de cet iPad le second écran de votre ordinateur"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इस iPad को अपने कंप्यूटर की दूसरी स्क्रीन बनाएँ"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この iPad をパソコンのセカンドスクリーンに"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 iPad를 컴퓨터의 두 번째 화면으로 사용하세요"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Faça deste iPad a segunda tela do seu computador"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сделайте этот iPad вторым экраном вашего компьютера"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "让这台 iPad 成为电脑的第二屏幕"
+          }
+        }
+      }
+    },
+    "It finds your computer on your Wi-Fi by itself. If iPadOS asks, tap Allow." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يعثر على الكمبيوتر على شبكة Wi-Fi تلقائيًا. إذا سألك iPadOS، فاضغط على «السماح»."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Es findet deinen Computer im Wi-Fi von selbst. Wenn iPadOS fragt, tippe auf „Erlauben“."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It finds your computer on your Wi-Fi by itself. If iPadOS asks, tap Allow."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encuentra solo tu computadora en tu Wi-Fi. Si iPadOS pregunta, toca Permitir."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il trouve tout seul votre ordinateur sur votre Wi-Fi. Si iPadOS vous le demande, touchez Autoriser."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "यह आपके Wi-Fi पर कंप्यूटर को अपने आप ढूँढ लेता है। iPadOS पूछे तो “अनुमति दें” पर टैप करें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wi-Fi にあるパソコンを自動で見つけます。iPadOS に聞かれたら「許可」をタップしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Wi-Fi에서 컴퓨터를 자동으로 찾습니다. iPadOS가 물으면 '허용'을 탭하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ele encontra seu computador no Wi-Fi sozinho. Se o iPadOS perguntar, toque em Permitir."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оно само найдёт компьютер в вашей сети Wi-Fi. Если iPadOS спросит, нажмите «Разрешить»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它会自动在 Wi-Fi 上找到你的电脑。如果 iPadOS 询问，请轻点“允许”。"
+          }
+        }
+      }
+    },
+    "Find my computer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "البحث عن جهاز الكمبيوتر"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Meinen Computer suchen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find my computer"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Buscar mi computadora"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trouver mon ordinateur"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "मेरा कंप्यूटर खोजें"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パソコンを探す"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내 컴퓨터 찾기"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Procurar meu computador"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Найти мой компьютер"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查找我的电脑"
+          }
+        }
+      }
+    },
+    "It isn't on my computer yet" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ليس على الكمبيوتر بعد"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auf meinem Computer ist es noch nicht"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It isn't on my computer yet"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aún no está en mi computadora"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il n’est pas encore sur mon ordinateur"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "मेरे कंप्यूटर पर अभी नहीं है"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パソコンにはまだ入っていません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "내 컴퓨터에는 아직 없어요"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ainda não está no meu computador"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "На моём компьютере его ещё нет"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "我的电脑上还没有"
+          }
+        }
+      }
+    },
+    "Get EternalMonitor for your computer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "احصل على EternalMonitor للكمبيوتر"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hol dir EternalMonitor für deinen Computer"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Get EternalMonitor for your computer"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obtén EternalMonitor para tu computadora"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obtenez EternalMonitor pour votre ordinateur"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "अपने कंप्यूटर के लिए EternalMonitor पाएँ"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パソコン用の EternalMonitor を入手"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "컴퓨터용 EternalMonitor 받기"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Baixe o EternalMonitor no seu computador"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Установите EternalMonitor на компьютер"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "为电脑获取 EternalMonitor"
+          }
+        }
+      }
+    },
+    "Open this address there. It's free." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "افتح هذا العنوان هناك. إنه مجاني."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffne dort diese Adresse. Es ist kostenlos."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open this address there. It's free."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre allí esta dirección. Es gratis."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ouvrez-y cette adresse. C’est gratuit."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "वहाँ यह पता खोलें। यह मुफ़्त है।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パソコンでこのアドレスを開いてください。無料です。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "컴퓨터에서 이 주소를 여세요. 무료입니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abra este endereço nele. É grátis."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Откройте там этот адрес. Это бесплатно."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在电脑上打开这个网址。免费。"
+          }
+        }
+      }
+    },
+    "Send the address" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إرسال العنوان"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Adresse senden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send the address"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviar la dirección"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Envoyer l’adresse"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "पता भेजें"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アドレスを送る"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "주소 보내기"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviar o endereço"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Отправить адрес"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "发送网址"
+          }
+        }
+      }
+    },
+    "Not on your computer yet?" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ليس على الكمبيوتر بعد؟"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Noch nicht auf deinem Computer?"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not on your computer yet?"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Aún no está en tu computadora?"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pas encore sur votre ordinateur ?"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आपके कंप्यूटर पर अभी नहीं है?"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パソコンにまだありませんか？"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "컴퓨터에 아직 없나요?"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ainda não está no seu computador?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ещё нет на компьютере?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "电脑上还没有？"
+          }
+        }
+      }
+    },
+    "Here is where to get it, for free" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إليك مكان الحصول عليه مجانًا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hier siehst du, wo du es kostenlos bekommst"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Here is where to get it, for free"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aquí te decimos dónde obtenerlo gratis"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voici où l’obtenir gratuitement"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "यहाँ देखें कि इसे मुफ़्त में कहाँ से पाएँ"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "無料で入手できる場所はこちら"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "무료로 받을 수 있는 곳을 알려 드려요"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Veja onde baixar, de graça"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Покажем, где взять его бесплатно"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "看看在哪里可以免费获取"
+          }
+        }
+      }
+    },
+    "That code gets this app, and you have it already. Click \"I have it already\" on your computer and scan the next code." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "هذا الرمز للحصول على هذا التطبيق، وهو لديك بالفعل. انقر على «لديّ التطبيق بالفعل» على الكمبيوتر وامسح الرمز التالي."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Code ist für diese App, und die hast du schon. Klicke auf deinem Computer auf „Ich habe sie schon“ und scanne den nächsten Code."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "That code gets this app, and you have it already. Click \"I have it already\" on your computer and scan the next code."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ese código es para obtener esta app, y ya la tienes. Haz clic en “Ya la tengo” en tu computadora y escanea el código siguiente."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce code sert à obtenir cette app, et vous l’avez déjà. Cliquez sur « Je l’ai déjà » sur votre ordinateur et scannez le code suivant."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "वह कोड यह ऐप पाने के लिए है, जो आपके पास पहले से है। अपने कंप्यूटर पर “मेरे पास पहले से है” पर क्लिक करें और अगला कोड स्कैन करें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "それはこのアプリを入手するためのコードです。アプリはもう入っています。パソコンで「もう持っています」をクリックして、次のコードをスキャンしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그 코드는 이 앱을 받기 위한 코드이며, 앱은 이미 있습니다. 컴퓨터에서 '이미 있어요'를 클릭한 다음 나오는 코드를 스캔하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esse código serve para baixar este app, e você já tem. Clique em “Já tenho” no computador e escaneie o próximo código."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот код нужен, чтобы получить это приложение, а оно у вас уже есть. Нажмите «У меня оно уже есть» на компьютере и отсканируйте следующий код."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "那个二维码是用来获取这个 App 的，你已经有了。请在电脑上点击“我已经有了”，然后扫描下一个二维码。"
+          }
+        }
+      }
+    },
+    "EternalMonitor should be open there" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "يجب أن يكون EternalMonitor مفتوحًا عليه"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "EternalMonitor sollte dort geöffnet sein"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "EternalMonitor should be open there"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "EternalMonitor debe estar abierto allí"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "EternalMonitor doit y être ouvert"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "उस पर EternalMonitor खुला होना चाहिए"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "パソコンで EternalMonitor を開いておいてください"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC에서 EternalMonitor가 열려 있어야 합니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O EternalMonitor deve estar aberto nele"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "EternalMonitor должен быть там открыт"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "EternalMonitor 应该在上面打开着"
           }
         }
       }

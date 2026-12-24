@@ -24,6 +24,8 @@ struct ConnectView: View {
     @AppStorage("didSeeOnboarding") private var didSeeOnboarding = false
     /// The user opened the screen for an address.
     @State private var typesAddress = false
+    /// The user has no app on the computer yet.
+    @State private var getsApp = false
     /// The PCs shown when "It isn't here" was tapped. A new one brings
     /// the list back.
     @State private var notMine: Set<String>?
@@ -92,6 +94,7 @@ struct ConnectView: View {
             if UIPreview.opensHelp { getHelp() }
             if UIPreview.opensWelcome { didSeeOnboarding = false }
             if UIPreview.mode == "address" { typesAddress = true }
+            if UIPreview.mode == "get-app" { getsApp = true }
             #endif
             search()
             offerOldPC()
@@ -116,6 +119,7 @@ struct ConnectView: View {
             offerOldPC()
             guard state == .connecting, connectionManager.lostPC == nil else { return }
             typesAddress = false
+            getsApp = false
             // The cable can connect before the welcome screen is passed.
             didSeeOnboarding = true
         }
@@ -127,6 +131,7 @@ struct ConnectView: View {
     private var facts: ConnectFacts {
         var facts = ConnectFacts(connectionManager)
         facts.typesAddress = typesAddress
+        facts.getsApp = getsApp
         facts.welcomed = didSeeOnboarding
         facts.searchBlocked = scanner.searchProblem == .localNetworkOff
         let ids = Set(pcs.map(\.id))
@@ -137,7 +142,12 @@ struct ConnectView: View {
 
     @ViewBuilder private func content(_ screen: ConnectScreen) -> some View {
         switch screen {
-        case .welcome: WelcomeScreen(find: { didSeeOnboarding = true })
+        case .welcome: WelcomeScreen(find: { didSeeOnboarding = true }, getApp: { getsApp = true })
+        case .getApp:
+            GetAppScreen(find: {
+                getsApp = false
+                didSeeOnboarding = true
+            })
         case .looking: LookingScreen(cable: connectionManager.cableIsIn ? useCable : nil)
         case .pcs: pcsScreen
         case .none: noneScreen
@@ -222,7 +232,7 @@ struct ConnectView: View {
 
     private var noneScreen: some View {
         NoPCScreen(saved: saved, notices: { notices }, connect: connect(to:), scan: { showQRScanner = true },
-                   type: { typesAddress = true }, cable: useCable, cableIsIn: connectionManager.cableIsIn)
+                   type: { typesAddress = true }, getApp: { getsApp = true }, cable: useCable, cableIsIn: connectionManager.cableIsIn)
     }
 
     private func connect(to pc: HomePC) {
@@ -313,6 +323,7 @@ struct ConnectView: View {
 
     /// Back to the PCs, without what was in the way.
     private func goHome() {
+        getsApp = false
         connectionManager.cancel()
         connectionManager.problem = nil
         connectionManager.connectionError = nil
@@ -323,9 +334,13 @@ struct ConnectView: View {
 
     private func corners(_ screen: ConnectScreen) -> some View {
         HStack {
-            if screen == .trouble || (screen == .none && notMine != nil && !pcs.isEmpty) {
+            if screen == .trouble || screen == .getApp || (screen == .none && notMine != nil && !pcs.isEmpty) {
                 CornerButton(symbol: "chevron.backward", label: L("Back"), id: "connect.back") {
-                    if screen == .trouble { goHome() } else { notMine = nil }
+                    switch screen {
+                    case .trouble: goHome()
+                    case .getApp: getsApp = false
+                    default: notMine = nil
+                    }
                 }
             }
             Spacer()

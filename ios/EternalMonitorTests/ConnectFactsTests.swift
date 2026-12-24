@@ -77,6 +77,10 @@ final class ConnectFactsTests: XCTestCase {
     func testTheRestingScreens() {
         let table: [(ConnectScreen, (inout ConnectFacts) -> Void)] = [
             (.welcome, { $0.welcomed = false; $0.hasPCs = true }),
+            // The first start has no list of PCs to lose this to.
+            (.getApp, { $0.getsApp = true; $0.welcomed = false; $0.hasPCs = true }),
+            (.getApp, { $0.getsApp = true; $0.foundNone = true }),
+            (.pcs, { $0.getsApp = true; $0.hasPCs = true }),
             (.looking, { _ in }),
             (.pcs, { $0.hasPCs = true; $0.foundNone = true }),
             (.none, { $0.foundNone = true }),

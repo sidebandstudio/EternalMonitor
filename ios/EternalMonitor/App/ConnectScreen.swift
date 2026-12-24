@@ -2,7 +2,7 @@ import Foundation
 
 /// The screen before the PC's picture.
 enum ConnectScreen: Equatable {
-    case welcome, looking, pcs, none, blocked, address, cable
+    case welcome, getApp, looking, pcs, none, blocked, address, cable
     case pairing, returning, connecting, checking, trouble
 }
 
@@ -24,6 +24,8 @@ struct ConnectFacts {
     /// that don't fit.
     var refused = false
     var typesAddress = false
+    /// The person has nothing on the computer yet.
+    var getsApp = false
     var waitsForCable = false
     var welcomed = true
     var searchBlocked = false
@@ -62,6 +64,8 @@ struct ConnectFacts {
         if waitsForCable { return .cable }
         if obstacle != nil { return .trouble }
         if lost { return .checking }
+        // A computer that shows up has the app by now.
+        if getsApp && !(welcomed && hasPCs) { return .getApp }
         if !welcomed { return .welcome }
         if searchBlocked { return .blocked }
         if hasPCs { return .pcs }

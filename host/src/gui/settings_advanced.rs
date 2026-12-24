@@ -68,8 +68,10 @@ impl AnalyzerApp {
                     self.second_screen_size_row(ui);
                     widgets::rule(ui);
                     self.orientation_row(ui);
-                    widgets::rule(ui);
-                    self.monitor_row(ui);
+                    if !self.tablet_mode() {
+                        widgets::rule(ui);
+                        self.monitor_row(ui);
+                    }
                 }
                 section(ui, tr("Video"));
                 self.video_format_row(ui);
@@ -283,23 +285,12 @@ impl AnalyzerApp {
         }
     }
 
-    /// The monitor Mirror shows, or, as a graphics tablet, the one the iPad
-    /// draws on.
+    /// The monitor Mirror shows. A graphics tablet has its own choice, on the
+    /// home page.
     fn monitor_row(&mut self, ui: &mut Ui) {
-        let tablet = self.tablet_mode();
-        let (title, text, current) = if tablet {
-            (
-                tr("Map tablet to"),
-                tr("Choose the display your iPad controls."),
-                self.settings_tablet_display.clone(),
-            )
-        } else {
-            (
-                tr("Mirror this monitor"),
-                tr("What the iPad shows with Mirror."),
-                self.mirror_display.clone(),
-            )
-        };
+        let title = tr("Mirror this monitor");
+        let text = tr("What the iPad shows with Mirror.");
+        let current = self.mirror_display.clone();
         let second = self.control.shared.vdd_output.lock().clone();
         let outputs: Vec<_> = self
             .available_outputs
@@ -347,7 +338,6 @@ impl AnalyzerApp {
             self.refresh_outputs();
         }
         match picked {
-            Some(display) if tablet => self.set_tablet_display(display),
             Some(display) if display != CAPTURE_VIRTUAL_SENTINEL => {
                 self.set_mirror_display(display);
             }

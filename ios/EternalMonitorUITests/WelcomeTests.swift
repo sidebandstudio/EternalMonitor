@@ -27,15 +27,16 @@ final class WelcomeTests: UITestCase {
         add(shot)
     }
 
-    /// A fresh install opens with the welcome screen, which asks for one
-    /// thing and searches only once it is tapped. It isn't shown again.
+    /// A fresh install opens with the welcome screen, which has one main
+    /// button and searches only once it is tapped. It isn't shown again.
     func testAFreshInstallStartsWithOneButton() {
         let app = XCUIApplication()
         forgetPairings(app)
         launchFresh(app)
         let find = app.buttons["welcome.find"]
         XCTAssertTrue(find.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertEqual(app.buttons.count, 1, "nothing else to decide")
+        XCTAssertTrue(app.buttons["welcome.getApp"].exists)
+        XCTAssertEqual(app.buttons.count, 2, "nothing else to decide")
         XCTAssertFalse(app.descendants(matching: .any)["connect.progress"].exists, "searching before the button")
         capture("welcome", app)
         find.tap()
@@ -44,6 +45,35 @@ final class WelcomeTests: UITestCase {
         launchCleanly(app)
         XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 15))
         XCTAssertFalse(find.exists)
+    }
+
+    /// Somebody without the computer's app gets its address there, can go
+    /// back, and searches from there too. It is offered later as well.
+    func testTheComputersAppIsOneTapAway() {
+        let app = XCUIApplication()
+        forgetPairings(app)
+        launchFresh(app)
+        let getApp = app.buttons["welcome.getApp"]
+        XCTAssertTrue(getApp.waitForExistence(timeout: 15), app.debugDescription)
+        getApp.tap()
+        let address = app.staticTexts["getApp.address"]
+        XCTAssertTrue(address.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(address.label, "eternalmonitor.dev")
+        XCTAssertTrue(app.buttons["getApp.share"].isHittable)
+        capture("get-app", app)
+        app.buttons["connect.back"].tap()
+        XCTAssertTrue(getApp.waitForExistence(timeout: 5))
+        getApp.tap()
+        let find = app.buttons["getApp.find"]
+        XCTAssertTrue(find.waitForExistence(timeout: 5))
+        find.tap()
+        XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
+        XCTAssertFalse(address.exists)
+        let later = app.buttons["connect.getApp"]
+        XCTAssertTrue(later.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(app.swipeUp(toReveal: later))
+        later.tap()
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
     }
 
     /// Someone updating who only ever changed a setting (never connected,

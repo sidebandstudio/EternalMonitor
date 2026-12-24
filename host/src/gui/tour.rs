@@ -222,6 +222,7 @@ impl AnalyzerApp {
             && (self.screen_mode() != ScreenMode::Second || self.second_screen_problem().is_none())
             && self.fix.freezes().is_none()
             && self.page != Page::Fix
+            && self.welcome.is_none()
             && self.connection_check.is_none()
             && self.feedback.is_none()
             && !self.cable_window_open

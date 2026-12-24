@@ -137,6 +137,7 @@ fn languages_home_and_settings() {
     typed_text_stays_as_typed(&shared);
     help_fits_in_every_language(&shared, &mut results);
     nothing_stays_english(&shared);
+    the_first_start_fits_in_every_language(&shared, &mut results);
     std::fs::remove_dir_all(dir).unwrap();
     results.unwrap();
 }
@@ -875,6 +876,66 @@ fn dialog_fits(h: &Harness<'_, AnalyzerApp>, landmark: &str, width: f32, place: 
             );
         }
     }
+}
+
+/// Every page of the first start in the smallest window, with its path below
+/// and nothing to scroll to.
+fn the_first_start_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotResults) {
+    // Nothing is left from the pages before.
+    shared.cables.connect(None);
+    {
+        let mut stats = PIPELINE_STATS.lock();
+        stats.usb_service_reachable = false;
+        (stats.usb_devices, stats.usb_ipads) = (0, 0);
+    }
+    let steps = ["Get the app", "Connect it", "Done", "Skip"];
+    for (n, lang) in (200..).zip(eternal_host::i18n::Lang::ALL) {
+        let code = lang.code();
+        let mut first = SettingsFile {
+            language: Some(code.into()),
+            check_for_updates: false,
+            ..Default::default()
+        };
+        first.start_new_install(false);
+        first.save().unwrap();
+        let mut h = harness(shared, SMALLEST);
+        let mut fits = |h: &mut Harness<'_, AnalyzerApp>, name: &str, last: &str| {
+            h.run_steps(6);
+            nothing_is_covered(h, SMALLEST.x, &format!("{code}, first start, {name}"));
+            let path = steps.map(|step| h.get(id(step)).rect());
+            for pair in path.windows(2) {
+                assert!(
+                    pair[0].right() <= pair[1].left(),
+                    "{code}, {name}: {path:?}"
+                );
+            }
+            let bottom = h.get(id(last)).rect().bottom();
+            assert!(bottom <= path[0].top(), "{code}, {name}: ends at {bottom}");
+            if ["de", "ar"].contains(&code) {
+                snapshot(h, shared, &format!("lang-{code}-first-{name}"));
+                results.extend_harness(h);
+            }
+        };
+        click_any(&mut h, "Get the app: Beta");
+        fits(
+            &mut h,
+            "beta",
+            "Opens TestFlight, Apple's free app for trying Betas.",
+        );
+        click(&mut h, Role::Button, "I have it already");
+        fits(&mut h, "connect", "Plug in a cable");
+        ask_without_the_code(shared, n);
+        h.run_steps(6);
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, first start, code"));
+        click(&mut h, Role::Button, "That's not my iPad");
+        click(&mut h, Role::Button, "Skip");
+        assert!(h.query(id("Skip")).is_none());
+    }
+}
+
+fn click_any(h: &mut Harness<'_, AnalyzerApp>, name: &str) {
+    h.get(id(name)).click();
+    h.run_steps(4);
 }
 
 /// In German, whatever Home, Settings, Check connection and Send feedback

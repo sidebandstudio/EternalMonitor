@@ -80,67 +80,67 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يستقبل EternalMonitor صورة كمبيوتر Windows عبر الشبكة المحلية."
+            "value" : "اسمح بذلك حتى يعثر EternalMonitor على الكمبيوتر على شبكة Wi-Fi ويعرض شاشته هنا."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EternalMonitor empfängt das Bild deines Windows-PCs über das lokale Netzwerk."
+            "value" : "Erlaube es, damit EternalMonitor deinen Computer im Wi-Fi findet und seinen Bildschirm hier zeigt."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EternalMonitor receives video frames from your Windows PC over the local network."
+            "value" : "Allow this so EternalMonitor can find your computer on your Wi-Fi and show its screen here."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EternalMonitor recibe la imagen de tu PC con Windows a través de la red local."
+            "value" : "Permítelo para que EternalMonitor encuentre tu computadora en tu Wi-Fi y muestre aquí su pantalla."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EternalMonitor reçoit l'image de votre PC Windows via le réseau local."
+            "value" : "Autorisez-le pour qu’EternalMonitor trouve votre ordinateur sur votre Wi-Fi et affiche son écran ici."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EternalMonitor लोकल नेटवर्क पर आपके Windows PC से वीडियो फ़्रेम पाता है।"
+            "value" : "इसकी अनुमति दें, ताकि EternalMonitor आपके Wi-Fi पर कंप्यूटर को ढूँढकर उसकी स्क्रीन यहाँ दिखा सके।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EternalMonitor はローカルネットワーク経由で Windows PC の映像を受信します。"
+            "value" : "許可すると、EternalMonitor が Wi-Fi にあるパソコンを見つけて、その画面をここに表示できます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EternalMonitor는 로컬 네트워크를 통해 Windows PC의 화면을 받습니다."
+            "value" : "허용하면 EternalMonitor가 Wi-Fi에서 컴퓨터를 찾아 화면을 여기에 보여 줄 수 있습니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O EternalMonitor recebe a imagem do seu PC com Windows pela rede local."
+            "value" : "Permita para que o EternalMonitor encontre seu computador no Wi-Fi e mostre a tela dele aqui."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EternalMonitor получает изображение с ПК с Windows по локальной сети."
+            "value" : "Разрешите, чтобы EternalMonitor мог найти ваш компьютер в сети Wi-Fi и показать здесь его экран."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EternalMonitor 通过本地网络接收 Windows 电脑的画面。"
+            "value" : "允许后，EternalMonitor 才能在 Wi-Fi 上找到你的电脑，并在这里显示它的屏幕。"
           }
         }
       }
