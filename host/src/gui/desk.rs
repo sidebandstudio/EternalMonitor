@@ -692,20 +692,41 @@ fn choose_monitor(
     );
     widgets::focus_ring(ui, &response, rect, radius);
 
-    // Too narrow a monitor has its name only for a pointer that rests on it.
+    // Too narrow a monitor has its name only once it is pointed at.
     let pad = vec2(7.0, 3.0) * scale;
     let room = screen.width() - 2.0 * (pad.x + 5.0 * scale);
     if room >= 40.0 {
         let color = TEXT_MUTED.lerp_to_gamma(TEXT, chosen.max(hover));
-        let galley = name_galley(painter, &monitor.name, medium(), color, scale, room);
+        let line = |text: &str, room| name_galley(painter, text, medium(), color, scale, room);
+        let whole = line(&monitor.name, f32::INFINITY).size().x <= room;
+        // At the space nearest to its middle.
+        let halves = monitor
+            .name
+            .match_indices(' ')
+            .min_by_key(|(at, _)| (at * 2).abs_diff(monitor.name.len()))
+            .filter(|_| !whole)
+            .map(|(at, _)| monitor.name.split_at(at));
+        let lines = match halves {
+            Some((first, rest)) => vec![line(first, room), line(rest.trim_start(), room)],
+            None => vec![line(&monitor.name, room)],
+        };
+        let size = vec2(
+            lines.iter().map(|line| line.size().x).fold(0.0, f32::max),
+            lines.iter().map(|line| line.size().y).sum(),
+        );
         let at = screen.center_bottom() - vec2(0.0, 6.0 * scale);
-        let label = Align2::CENTER_BOTTOM.anchor_size(at, galley.size() + 2.0 * pad);
+        let label = Align2::CENTER_BOTTOM.anchor_size(at, size + 2.0 * pad);
         painter.rect_filled(
             label,
             5.0 * scale,
             Color32::from_rgb(10, 10, 11).gamma_multiply(0.82),
         );
-        painter.galley(label.min + pad, galley, color);
+        let mut top = label.top() + pad.y;
+        for line in lines {
+            let at = pos2(label.center().x - line.size().x / 2.0, top);
+            top += line.size().y;
+            painter.galley(at, line, color);
+        }
     }
 
     let size = format!("{} × {}", monitor.size.0, monitor.size.1);
@@ -721,10 +742,14 @@ fn choose_monitor(
     ui.ctx().accesskit_node_builder(response.id, |node| {
         node.set_description(size.as_str());
     });
-    response
-        .on_hover_text(format!("{} · {size}", monitor.name))
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .clicked()
+    let about = format!("{} · {size}", monitor.name);
+    let response = if response.has_focus() {
+        response.show_tooltip_text(about);
+        response
+    } else {
+        response.on_hover_text(about)
+    };
+    response.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 
 /// Where the user holds the iPad now, and the side they put it on. Escape

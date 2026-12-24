@@ -101,7 +101,7 @@ final class DisplayStateTests: UITestCase {
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO"]
         app.launchEnvironment["EM_UI_PREVIEW"] = "tablet-missing"
         launchCleanly(app)
-        XCTAssertTrue(app.staticTexts["Waiting for a display"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["The monitor you draw on isn't connected"].waitForExistence(timeout: 10))
         app.openControls()
         XCTAssertFalse(app.buttons["tablet.blank"].isEnabled)
         XCTAssertTrue(app.buttons["display.disconnect"].isHittable)

@@ -33,11 +33,11 @@ impl Monitors {
                 })
             })
             .collect();
+        tell_apart(&mut choices, names);
         let gone = !choices.is_empty() && !choices.iter().any(|choice| choice.chosen);
         if choices.len() < 2 && !gone {
             choices.clear();
         }
-        tell_apart(&mut choices);
         Self { choices, gone }
     }
 
@@ -57,13 +57,24 @@ fn name(monitor: &MonitorName) -> String {
     }
 }
 
-/// Two of the same model get a number, from left to right as they stand.
-fn tell_apart(choices: &mut [Monitor]) {
-    let names: Vec<_> = choices.iter().map(|choice| choice.name.clone()).collect();
-    for (n, choice) in choices.iter_mut().enumerate() {
-        if names.iter().filter(|name| **name == choice.name).count() > 1 {
-            let number = names[..=n].iter().filter(|name| **name == names[n]).count();
-            choice.name = format!("{} ({number})", choice.name);
+/// Two of the same model get a number, in the order Windows counts its
+/// displays in.
+fn tell_apart(choices: &mut [Monitor], names: &[MonitorName]) {
+    let place = |choice: &Monitor| {
+        let named = names.iter().find(|named| named.id == choice.id);
+        let device = named.map_or("", |named| &named.device);
+        // DISPLAY10 comes after DISPLAY9.
+        (device.len(), device.to_string())
+    };
+    let all: Vec<_> = choices
+        .iter()
+        .map(|choice| (choice.name.clone(), place(choice)))
+        .collect();
+    for (choice, (name, place)) in choices.iter_mut().zip(&all) {
+        let alike = || all.iter().filter(|(other, _)| other == name);
+        if alike().count() > 1 {
+            let number = alike().filter(|(_, other)| other <= place).count();
+            choice.name = format!("{name} {number}");
         }
     }
 }
@@ -71,9 +82,11 @@ fn tell_apart(choices: &mut [Monitor]) {
 impl AnalyzerApp {
     pub(super) fn tablet_monitors(&self) -> Monitors {
         let desk = &self.control.shared.desk;
-        let mut screens = desk.screens();
-        screens.sort_by_key(|screen| (screen.left, screen.top));
-        Monitors::new(&screens, &desk.names(), &self.settings_tablet_display)
+        Monitors::new(
+            &desk.screens(),
+            &desk.names(),
+            &self.settings_tablet_display,
+        )
     }
 
     /// Draw on the monitor with this [`Screen::id`]. The main one is saved
@@ -148,11 +161,11 @@ mod tests {
     }
 
     #[test]
-    fn two_of_a_kind_have_numbers_from_left_to_right() {
+    fn two_of_a_kind_have_numbers_in_windows_order() {
         let screens = [screen(3, -1920), screen(1, 0), screen(2, 1920)];
         let names = [named(1, "U2720Q"), named(2, ""), named(3, "U2720Q")];
         let monitors = Monitors::new(&screens, &names, "");
         let names: Vec<_> = monitors.choices.iter().map(|c| c.name.as_str()).collect();
-        assert_eq!(names, ["U2720Q (1)", "U2720Q (2)", "DISPLAY2"]);
+        assert_eq!(names, ["U2720Q 2", "U2720Q 1", "DISPLAY2"]);
     }
 }
