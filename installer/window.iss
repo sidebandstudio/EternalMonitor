@@ -220,6 +220,13 @@ begin
   Font.Color := Color;
 end;
 
+procedure CopyFont(const From, Into: TFont);
+begin
+  Into.Name := From.Name;
+  Into.Style := From.Style;
+  Into.Height := From.Height;
+end;
+
 { In a language that runs the other way, left is right. }
 procedure Place(const Control: TControl; const X, Y, W, H: Integer);
 begin
@@ -227,17 +234,6 @@ begin
     Control.SetBounds(Page.Width - X - W, Y, W, H)
   else
     Control.SetBounds(X, Y, W, H);
-end;
-
-procedure Say(const Control: TNewStaticText; const Text: String);
-begin
-  { The window itself keeps the direction Setup started with. }
-  if IsRightToLeft and not WizardForm.RightToLeft then
-    Control.Caption := #$202B + Text + #$202C
-  else if WizardForm.RightToLeft and not IsRightToLeft then
-    Control.Caption := #$202A + Text + #$202C
-  else
-    Control.Caption := Text;
 end;
 
 { ---- Drawing ------------------------------------------------------------- }
@@ -353,39 +349,64 @@ begin
   end;
 end;
 
-{ The box in front of the shortcut's text. }
+{ The shortcut's box and text, in front of the ones Windows draws. }
 procedure DrawTick;
 var
-  Large: TBitmap;
-  Whole, Side, At: Integer;
+  Large, Drawn: TBitmap;
+  Text: String;
+  Whole, Side, X, Y, W: Integer;
 begin
-  Whole := Tick.Width * Finer;
-  Side := Px(18) * Finer;
-  At := (Whole - Side) div 2;
-  Large := Sized(Whole, Whole, CanvasColor);
+  Text := T('Shortcut');
+  Whole := Px(18 + 2 * Halo);
+  Drawn := Sized(1, 1, CanvasColor);
+  Large := nil;
   try
+    SetFont(Drawn.Canvas.Font, 15, False, MutedColor);
+    W := Whole + Px(10 - Halo) + Drawn.Canvas.TextWidth(Text) + Px(4);
+    Large := Sized(W * Finer, Whole * Finer, CanvasColor);
+    X := 0;
+    if IsRightToLeft then
+      X := (W - Whole) * Finer;
     if RingOn = Shortcut then begin
-      RoundBox(Large, AccentColor, 0, 0, Whole, Whole, Whole * 5 div 9);
-      RoundBox(Large, CanvasColor, Px(2) * Finer, Px(2) * Finer, Whole - Px(4) * Finer, Whole - Px(4) * Finer,
-        Whole * 5 div 9 - Px(4) * Finer);
+      Side := Whole * Finer;
+      RoundBox(Large, AccentColor, X, 0, Side, Side, Side * 5 div 9);
+      RoundBox(Large, CanvasColor, X + Px(2) * Finer, Px(2) * Finer, Side - Px(4) * Finer, Side - Px(4) * Finer,
+        Side * 5 div 9 - Px(4) * Finer);
     end;
+    Side := Px(18) * Finer;
+    Y := (Whole * Finer - Side) div 2;
+    X := X + Y;
     if Shortcut.Checked then begin
-      RoundBox(Large, AccentColor, At, At, Side, Side, Side * 5 div 9);
+      RoundBox(Large, AccentColor, X, Y, Side, Side, Side * 5 div 9);
       Large.Canvas.Pen.Color := OnAccentColor;
       Large.Canvas.Pen.Width := Side div 10;
-      Large.Canvas.MoveTo(At + Side * 28 div 100, At + Side * 52 div 100);
-      Large.Canvas.LineTo(At + Side * 44 div 100, At + Side * 68 div 100);
-      Large.Canvas.LineTo(At + Side * 73 div 100, At + Side * 34 div 100);
+      Large.Canvas.MoveTo(X + Side * 28 div 100, Y + Side * 52 div 100);
+      Large.Canvas.LineTo(X + Side * 44 div 100, Y + Side * 68 div 100);
+      Large.Canvas.LineTo(X + Side * 73 div 100, Y + Side * 34 div 100);
     end else begin
-      RoundBox(Large, FaintColor, At, At, Side, Side, Side * 5 div 9);
-      At := At + Side div 12;
+      RoundBox(Large, FaintColor, X, Y, Side, Side, Side * 5 div 9);
+      X := X + Side div 12;
+      Y := Y + Side div 12;
       Side := Side - Side div 6;
-      RoundBox(Large, CanvasColor, At, At, Side, Side, Side * 4 div 9);
+      RoundBox(Large, CanvasColor, X, Y, Side, Side, Side * 4 div 9);
     end;
-    Shrink(Large, Tick.Bitmap);
-    Tick.Invalidate;
+
+    Drawn.Width := W;
+    Drawn.Height := Whole;
+    Shrink(Large, Drawn);
+    Drawn.Canvas.Brush.Style := bsClear;
+    Y := (Whole - Drawn.Canvas.TextHeight(Text)) div 2;
+    if IsRightToLeft then
+      Drawn.Canvas.TextOut(Px(4), Y, #$202B + Text + #$202C)
+    else
+      Drawn.Canvas.TextOut(Whole + Px(10 - Halo), Y, Text);
+    Tick.Bitmap := Drawn;
+    Tick.SetBounds(0, 0, W, Whole);
+    Place(TickArea, Px(Margin - Halo), Page.Height - Px(28) - Whole div 2, W, Whole);
   finally
-    Large.Free;
+    Drawn.Free;
+    if Large <> nil then
+      Large.Free;
   end;
 end;
 
@@ -410,6 +431,45 @@ begin
   finally
     Measure.Free;
   end;
+end;
+
+{ In the text's own direction. The window keeps the one Setup started with, and
+  Windows takes each line by itself: so each line says it. }
+procedure Say(const Control: TNewStaticText; const Text: String; const Width: Integer);
+var
+  Measure: TBitmap;
+  Mark, Rest, Words, Line, Lines: String;
+  Space: Integer;
+begin
+  if IsRightToLeft = WizardForm.RightToLeft then begin
+    Control.Caption := Text;
+    exit;
+  end;
+  Mark := #$202A;
+  if IsRightToLeft then
+    Mark := #$202B;
+  Lines := '';
+  Line := '';
+  Rest := Text + ' ';
+  Measure := Sized(1, 1, CanvasColor);
+  try
+    CopyFont(Control.Font, Measure.Canvas.Font);
+    while Rest <> '' do begin
+      Space := Pos(' ', Rest);
+      Words := Copy(Rest, 1, Space - 1);
+      Delete(Rest, 1, Space);
+      if (Line <> '') and (Measure.Canvas.TextWidth(Line + ' ' + Words) > Width) then begin
+        Lines := Lines + Mark + Line + #$202C#13#10;
+        Line := Words;
+      end else if Line = '' then
+        Line := Words
+      else
+        Line := Line + ' ' + Words;
+    end;
+  finally
+    Measure.Free;
+  end;
+  Control.Caption := Lines + Mark + Line + #$202C;
 end;
 
 { Centers the button around X, or ends it at X when it is the one for the language. }
@@ -574,7 +634,7 @@ procedure ShowStep(const Text: String);
 begin
   Now.Visible := Bar.Visible and (Turned >= WordsFrom);
   SetFont(Now.Font, 16, False, Shade(MutedColor, clWindowText));
-  Say(Now, Text);
+  Say(Now, Text, Page.Width - Px(100));
   Now.SetBounds(Px(50), Bar.Top + Px(BarTop + BarHeight + 13), Page.Width - Px(100), Px(24));
   Now.AdjustHeight;
 end;
@@ -678,18 +738,18 @@ begin
     Heading.Font.Name := 'Geist SemiBold';
     Heading.Font.Style := [];
   end;
-  Say(Heading, Title);
+  Say(Heading, Title, Page.Width - Px(64));
   Heading.SetBounds(Px(30), Px(TitleTop), Page.Width - Px(60), Px(40));
   Heading.AdjustHeight;
 
   SetFont(Line.Font, 18, False, Shade(MutedColor, clWindowText));
-  Say(Line, Text);
   Y := Page.Width - Px(100);
   if TextWidth(Text, 18) > Y then
     { Two lines of about the same length. }
     Y := (TextWidth(Text, 18) * 6) div 10;
   if Y > Page.Width - Px(100) then
     Y := Page.Width - Px(100);
+  Say(Line, Text, Y - 4);
   Line.SetBounds(Middle - Y div 2, Heading.Top + Heading.Height + Px(6), Y, Px(24));
   Line.AdjustHeight;
 
@@ -732,13 +792,11 @@ begin
   if Shortcut.Visible then begin
     SetFont(Shortcut.Font, 15, False, Shade(MutedColor, clWindowText));
     Shortcut.Caption := T('Shortcut');
-    { Our box is in front of the one Windows draws. }
-    Place(Shortcut, Px(Margin + 11), Page.Height - Px(41), Px(30) + TextWidth(Shortcut.Caption, 15), Px(26));
-    Place(TickArea, Px(Margin - Halo), Page.Height - Px(28) - Tick.Height div 2, Px(27) + Px(Halo), Tick.Height);
-    Tick.Left := 0;
-    if IsRightToLeft then
-      Tick.Left := TickArea.Width - Tick.Width;
+    Place(Shortcut, Px(Margin), Page.Height - Px(41), Px(30) + TextWidth(Shortcut.Caption, 15), Px(26));
     DrawTick;
+    { Ours covers all of it. }
+    if not HighContrast then
+      Shortcut.SetBounds(TickArea.Left + 1, Shortcut.Top, TickArea.Width - 2, Shortcut.Height);
   end;
 
   { It is behind the page. Enter presses it. }
@@ -1280,8 +1338,6 @@ begin
   Tick := TBitmapImage.Create(WizardForm);
   Bare(Tick);
   Tick.Parent := TickArea;
-  Tick.SetBounds(0, 0, Px(18 + 2 * Halo), Px(18 + 2 * Halo));
-  Tick.Bitmap := Sized(Tick.Width, Tick.Height, CanvasColor);
   Tick.OnClick := @PressTick;
   QuietButton := AddButton(@PressQuiet);
   LanguageButton := AddButton(@PickLanguage);

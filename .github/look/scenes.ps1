@@ -98,6 +98,15 @@ switch -Wildcard ($Scene) {
             $root.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | % { "$($_.Current.ControlType.ProgrammaticName) '$($_.Current.Name)' offscreen $($_.Current.IsOffscreen) focusable $($_.Current.IsKeyboardFocusable)" }
             Quit
         }
+        # Another direction than Windows' language: picked in the list.
+        foreach ($l in 'english', 'arabic') {
+            Start-Process $setup -ArgumentList "/LANG=$l"; $w = Wait-Wizard; Start-Sleep 1; $r = [Look]::Frame($w)
+            [Look]::Click($(if ($l -eq 'english') { $r.Rt - 60 } else { $r.L + 60 }), $r.B - 28); Start-Sleep -Milliseconds 400
+            $rows = if ($l -eq 'english') { 9 } else { 1 }; foreach ($i in 1..$rows) { [Look]::Key(0x28) }; Shot "list-$l"; [Look]::Key(0x0D); Start-Sleep -Milliseconds 500; Shot "picked-from-$l"; Quit
+        }
+        Start-Process $setup -ArgumentList '/VERYSILENT' -Wait
+        foreach ($c in ('arabic', 'en'), ('english', 'ar')) { Set-Content 'C:\Program Files\EternalMonitor\language.txt' $c[1]; Start-Process $setup -ArgumentList "/LANG=$($c[0])"; $null = Wait-Wizard; Start-Sleep 1; Shot "kept-$($c[1])-in-$($c[0])"; Quit }
+        Start-Process 'C:\Program Files\EternalMonitor\unins000.exe' -ArgumentList '/VERYSILENT' -Wait
         Write-Output "contrast $([Look]::Contrast($true))"; Start-Sleep 4
         foreach ($l in 'english', 'arabic') {
             Start-Process $setup -ArgumentList "/LANG=$l"; $w = Wait-Wizard; Start-Sleep 1; Shot "contrast-$l"
