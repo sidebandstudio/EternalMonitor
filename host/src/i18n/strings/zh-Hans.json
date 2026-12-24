@@ -1321,5 +1321,10 @@
   "They can't connect privately. Update EternalMonitor on that device, then it connects.": "它们无法建立私密连接。在该设备上更新 EternalMonitor 后即可连接。",
   "Older app versions share one key. Devices that will ask for the code once more: {number}": "旧版 App 共用一个密钥。还需要再输入一次配对码的设备：{number}",
   "Older app versions can't connect any more": "旧版 App 已无法连接",
-  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "在该设备上更新 EternalMonitor 后即可连接。你也可以在“设置”中再允许旧版 App 连接 30 天。"
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "在该设备上更新 EternalMonitor 后即可连接。你也可以在“设置”中再允许旧版 App 连接 30 天。",
+  "Get the app": "获取 App",
+  "Code for the app": "App 二维码",
+  "Beta": "测试版",
+  "New things first. It can still have bugs.": "抢先体验新功能，可能还有一些小问题。",
+  "Opens TestFlight, Apple's free app for trying Betas.": "会打开 TestFlight，Apple 用来试用测试版的免费 App。"
 }

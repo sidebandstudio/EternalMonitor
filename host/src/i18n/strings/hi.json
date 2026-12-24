@@ -1321,5 +1321,10 @@
   "They can't connect privately. Update EternalMonitor on that device, then it connects.": "वे निजी तौर पर कनेक्ट नहीं हो सकते। उस डिवाइस पर EternalMonitor अपडेट करें, फिर वह कनेक्ट हो जाएगा।",
   "Older app versions share one key. Devices that will ask for the code once more: {number}": "ऐप के पुराने वर्शन एक ही कुंजी इस्तेमाल करते हैं। एक बार और कोड माँगने वाले डिवाइस: {number}",
   "Older app versions can't connect any more": "ऐप के पुराने वर्शन अब कनेक्ट नहीं हो सकते",
-  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "उस डिवाइस पर EternalMonitor अपडेट करें, फिर वह कनेक्ट हो जाएगा। सेटिंग्स में पुराने ऐप को 30 दिन और कनेक्ट होने दिया जा सकता है।"
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "उस डिवाइस पर EternalMonitor अपडेट करें, फिर वह कनेक्ट हो जाएगा। सेटिंग्स में पुराने ऐप को 30 दिन और कनेक्ट होने दिया जा सकता है।",
+  "Get the app": "ऐप पाएँ",
+  "Code for the app": "ऐप का कोड",
+  "Beta": "बीटा",
+  "New things first. It can still have bugs.": "नई चीज़ें सबसे पहले। इसमें अभी गड़बड़ियाँ हो सकती हैं।",
+  "Opens TestFlight, Apple's free app for trying Betas.": "यह TestFlight खोलता है, बीटा आज़माने के लिए Apple का मुफ़्त ऐप।"
 }

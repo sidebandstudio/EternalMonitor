@@ -1321,5 +1321,10 @@
   "They can't connect privately. Update EternalMonitor on that device, then it connects.": "プライベート接続ができません。そのデバイスのEternalMonitorをアップデートすると接続できます。",
   "Older app versions share one key. Devices that will ask for the code once more: {number}": "古いバージョンのアプリは1つのキーを共有しています。もう一度コードが必要になるデバイス: {number}",
   "Older app versions can't connect any more": "古いバージョンのアプリは接続できなくなりました",
-  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "そのデバイスのEternalMonitorをアップデートすると接続できます。設定で、古いアプリをあと30日間許可できます。"
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "そのデバイスのEternalMonitorをアップデートすると接続できます。設定で、古いアプリをあと30日間許可できます。",
+  "Get the app": "アプリを入手",
+  "Code for the app": "アプリのコード",
+  "Beta": "ベータ版",
+  "New things first. It can still have bugs.": "新機能をいち早く。不具合が残っていることもあります。",
+  "Opens TestFlight, Apple's free app for trying Betas.": "ベータ版を試すためのAppleの無料アプリ、TestFlightが開きます。"
 }

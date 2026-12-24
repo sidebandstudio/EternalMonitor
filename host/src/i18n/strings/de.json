@@ -1321,5 +1321,10 @@
   "They can't connect privately. Update EternalMonitor on that device, then it connects.": "Sie können sich nicht privat verbinden. Aktualisiere EternalMonitor auf dem Gerät, dann verbindet es sich.",
   "Older app versions share one key. Devices that will ask for the code once more: {number}": "Ältere App-Versionen teilen sich einen Schlüssel. Geräte, die noch einmal nach dem Code fragen: {number}",
   "Older app versions can't connect any more": "Ältere App-Versionen können sich nicht mehr verbinden",
-  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Aktualisiere EternalMonitor auf dem Gerät, dann verbindet es sich. In den Einstellungen kannst du ältere Apps noch 30 Tage zulassen."
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Aktualisiere EternalMonitor auf dem Gerät, dann verbindet es sich. In den Einstellungen kannst du ältere Apps noch 30 Tage zulassen.",
+  "Get the app": "App holen",
+  "Code for the app": "Code für die App",
+  "Beta": "Beta",
+  "New things first. It can still have bugs.": "Neues zuerst. Es kann noch Fehler haben.",
+  "Opens TestFlight, Apple's free app for trying Betas.": "Öffnet TestFlight, Apples kostenlose App zum Testen von Betas."
 }
