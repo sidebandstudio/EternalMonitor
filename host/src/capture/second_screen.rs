@@ -7225,6 +7225,34 @@ mod tests {
         assert_eq!(shown(&shared), (normal, text, text));
     }
 
+    /// Without an iPad nothing is encoded. That is no slow PC, whether the
+    /// display is looked at meanwhile or not.
+    #[test]
+    fn a_connection_that_breaks_off_now_and_then_is_no_slow_pc() {
+        let on_sleep = |_| {};
+        for looked_at in [true, false] {
+            let (shared, driver) = sharp_for_ipad_1(&on_sleep);
+            shared
+                .sharp_text
+                .encoder_opened("h264_amf", 60, false, driver.now());
+            start(&shared, &driver);
+            for minute in 0..5 {
+                for _ in 0..70 {
+                    crate::sharp_text::count(&shared, 60, 60);
+                    look(&shared, &driver);
+                }
+                disconnect(&shared);
+                crate::sharp_text::count(&shared, 60, 0);
+                if looked_at {
+                    look(&shared, &driver);
+                }
+                connect_ipad(&shared, 1, (1488, 2266));
+                shared.sharp_text.connected();
+                assert_eq!(driver.size.get(), Some(OWN), "{looked_at} {minute}");
+            }
+        }
+    }
+
     /// The PC's monitors are read just before the display is turned on, and
     /// have their refresh rates back once it stands, before it is shown. Not
     /// again until it is turned on again: a rate changed meanwhile stays.
