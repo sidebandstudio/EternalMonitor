@@ -8,8 +8,10 @@
 	<key>CFBundleExecutable</key><string>EternalMonitor</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>@VERSION@</string>
-	<key>CFBundleVersion</key><string>@VERSION@</string>
+	<!-- macOS takes numbers only here. The next key has the whole version, such as 0.4.0-beta.20261224.232. -->
+	<key>CFBundleShortVersionString</key><string>@NUMBERS@</string>
+	<key>CFBundleVersion</key><string>@NUMBERS@</string>
+	<key>CFBundleGetInfoString</key><string>EternalMonitor @VERSION@</string>
 	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 	<!-- What build-app.sh and build-ffmpeg.sh build for; verify-app.sh checks it. -->
 	<key>LSMinimumSystemVersion</key><string>14.0</string>

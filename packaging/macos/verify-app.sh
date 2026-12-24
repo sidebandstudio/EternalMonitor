@@ -4,6 +4,8 @@
 #     them and macOS;
 #   - the Info.plist keys the host needs, and that LSMinimumSystemVersion
 #     is no older than the newest minos of any Mach-O file in the app;
+#   - the version: only numbers where macOS reads it, and whole beside that, the
+#     same as in the program;
 #   - the licences are in it, and nothing names a folder or user of the Mac it
 #     was built on;
 #   - every user of a Mac can read every file in it;
@@ -70,6 +72,15 @@ for key in CFBundleIdentifier CFBundleShortVersionString LSMinimumSystemVersion 
 done
 echo "     NSBonjourServices = $(plutil -extract NSBonjourServices json -o - "$plist" 2>/dev/null)"
 [[ $(plutil -extract CFBundleIdentifier raw -o - "$plist") == "$bundle_id" ]] || fail "wrong bundle ID"
+numbers=$(plutil -extract CFBundleShortVersionString raw -o - "$plist")
+version=$(plutil -extract CFBundleGetInfoString raw -o - "$plist" 2>/dev/null) || version=
+version=${version#EternalMonitor }
+if [[ $numbers == <->.<->.<-> && $numbers == ${version%%-*} && $numbers == $(plutil -extract CFBundleVersion raw -o - "$plist") ]] &&
+  grep -qaF -- "$version" "$app/Contents/MacOS/EternalMonitor"; then
+  ok "version $version, $numbers for macOS"
+else
+  fail "Info.plist says version ${numbers:-none} and \"$version\", which must be the program's"
+fi
 declared=$(plutil -extract LSMinimumSystemVersion raw -o - "$plist")
 needed=$("$here/scripts/min-macos.sh" "$app")
 if [[ $(print -l "$declared" "$needed" | sort -V | tail -1) == "$declared" ]]; then
