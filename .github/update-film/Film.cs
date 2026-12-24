@@ -40,9 +40,7 @@ public static class Film {
   }
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w, IntPtr a, int x, int y, int cx, int cy, uint f);
   public static void Middle(IntPtr w) { R r; GetWindowRect(w, out r); SetWindowPos(w, IntPtr.Zero, (GetSystemMetrics(0) - r.Rt + r.L) / 2, (GetSystemMetrics(1) - 48 - r.B + r.T) / 2, 0, 0, 5); }
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeoutW(IntPtr w, uint m, IntPtr a, IntPtr b, uint f, uint t, out IntPtr r);
   public static void Big() { foreach (var s in new[] { new[] { 1440, 900 }, new[] { 1280, 1024 }, new[] { 1280, 960 }, new[] { 1280, 800 } }) { var said = Size(s[0], s[1]); System.Threading.Thread.Sleep(800); Console.WriteLine(s[0] + "x" + s[1] + ": " + said + ", now " + GetSystemMetrics(0) + "x" + GetSystemMetrics(1)); if (GetSystemMetrics(0) == s[0] && GetSystemMetrics(1) == s[1]) return; } }
-  public static void CloseMessages() { for (int i = 0; i < 5; i++) { var w = Find("#32770", "System Properties"); if (w == IntPtr.Zero) return; IntPtr r; SendMessageTimeoutW(w, 0x111, (IntPtr)1, IntPtr.Zero, 2, 1000, out r); SendMessageTimeoutW(w, 0x10, IntPtr.Zero, IntPtr.Zero, 2, 1000, out r); System.Threading.Thread.Sleep(300); } }
   public static string Shown() { var l = new List<string>(); EnumWindows((w, p) => { int c; DwmGetWindowAttribute(w, 14, out c, 4); R r; GetWindowRect(w, out r); if (c == 0 && IsWindowVisible(w) && r.Rt - r.L > 50 && Of(w, true) != "Progman" && Of(w, true) != "Shell_TrayWnd" && Of(w, true) != "WorkerW") l.Add(Of(w, true) + " '" + Of(w, false) + "'"); return true; }, IntPtr.Zero); return String.Join(", ", l); }
   public static void Shot(string file) {
     using (var b = new Bitmap(GetSystemMetrics(0), GetSystemMetrics(1))) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(Point.Empty, Point.Empty, b.Size); b.Save(file, ImageFormat.Png); }
