@@ -19,7 +19,8 @@ final class SavedByEarlierVersionsTests: XCTestCase {
         var isBeta: Bool { version.hasPrefix("0.4") }
     }
 
-    private static let services = [KeychainPairingStorage.service, KeychainKeyStore.defaultService]
+    /// As they are in the files, whatever this version calls them.
+    private static let services = ["com.eternal.monitor.pairing", "com.eternal.monitor.transport-v3"]
     /// When the files were written, by the clock given to what wrote them.
     private let now = Date(timeIntervalSince1970: 1_766_500_000)
     private var domain: String { Bundle.main.bundleIdentifier! }
