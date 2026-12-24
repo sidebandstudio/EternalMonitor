@@ -606,6 +606,27 @@
    }
   },
   {
+   "id": "hold",
+   "kind": "better",
+   "for": [
+    "ipad",
+    "iphone"
+   ],
+   "title": {
+    "en": "Hold a button to move it",
+    "es": "Mantén pulsado un botón para moverlo",
+    "ar": "اضغط مطولًا على زر لنقله",
+    "zh-Hans": "按住按钮即可移动它",
+    "hi": "बटन को दबाए रखकर उसकी जगह बदलें",
+    "ru": "Удерживайте кнопку, чтобы переместить её",
+    "ja": "ボタンを長押しすると動かせます",
+    "pt-BR": "Segure um botão para movê-lo",
+    "fr": "Maintenez un bouton appuyé pour le déplacer",
+    "de": "Halt eine Taste gedrückt, um sie zu verschieben",
+    "ko": "버튼을 길게 누르면 옮길 수 있어요"
+   }
+  },
+  {
    "id": "name",
    "kind": "better",
    "for": [
