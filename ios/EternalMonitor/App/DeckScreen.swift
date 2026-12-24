@@ -163,7 +163,7 @@ struct DeckScreen: View {
     }
 
     private var name: some View {
-        Text(computer?.name ?? (model.deck.computer.isEmpty ? L("Your PC") : model.deck.computer))
+        Text(computer?.name ?? (model.deck.computer.isEmpty ? L("Your computer") : model.deck.computer))
             .font(.app(17, .semibold, relativeTo: .headline))
             .lineLimit(1)
             .minimumScaleFactor(0.8)
@@ -354,7 +354,10 @@ struct DeckScreen: View {
                     Capsule().fill(seen.contains(at) ? Theme.text : Theme.textFaint.opacity(0.7))
                         .frame(width: seen.contains(at) ? 16 : 7, height: 7)
                         .frame(minWidth: 30, minHeight: 26)
+                        // As high as a finger needs, into the space around it.
+                        .padding(.vertical, 9)
                         .contentShape(Rectangle())
+                        .padding(.vertical, -9)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(L("Page \(at + 1)"))

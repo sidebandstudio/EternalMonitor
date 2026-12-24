@@ -176,6 +176,7 @@ struct StreamControls: View {
     @State private var screenWidth: CGFloat = 0
     @State private var wordsHeight: CGFloat = 0
     /// The last session's answer counts until the next one's, so the panel's
+    @State private var numbersTop: CGFloat = 0
     /// tiles stay in place while the PC changes its mode.
     @State private var hasKeyboard = false
     @State private var saidWeakWiFi = false
@@ -247,7 +248,13 @@ struct StreamControls: View {
                                sizesText: connection.sessionChangesScreen) { model.open() }
                     .accessibilityFocused($handleFocused)
                     .transition(.opacity)
+                    let hidden = numbersTop < panelEnd + 8
             }
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(PanelFrames.space)).minY } action: { numbersTop = $0 }
+                        // Half of them behind the panel would tell nothing.
+                        .opacity(hidden ? 0 : 1)
+                        .allowsHitTesting(!hidden)
+                        .accessibilityHidden(hidden)
 
             GeometryReader { geometry in
                 if model.isOpen {
