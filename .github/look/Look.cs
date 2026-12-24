@@ -24,6 +24,9 @@ public static class Look {
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
   [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
   [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr w);
+  [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d);
+  // A server has these switched off, a PC has them on.
+  public static bool Animations(bool on) { return SystemParametersInfo(0x1043, 0, (IntPtr)(on ? 1 : 0), 2); }
   public static void Aware() { SetProcessDpiAwareness(2); SetProcessDPIAware(); }
   public static string ClassOf(IntPtr w) { var s = new StringBuilder(200); GetClassName(w, s, 200); return s.ToString(); }
   public static string TextOf(IntPtr w) { var s = new StringBuilder(500); GetWindowText(w, s, 500); return s.ToString(); }

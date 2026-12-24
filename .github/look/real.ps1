@@ -4,7 +4,7 @@ $repo = (Resolve-Path "$PSScriptRoot\..\..").Path
 $out = "$repo\build\look"; New-Item -ItemType Directory -Force $out | Out-Null
 Start-Transcript "$out\transcript.txt" | Out-Null
 Add-Type -ReferencedAssemblies System.Drawing, System.Windows.Forms -TypeDefinition (Get-Content -Raw "$PSScriptRoot\Look.cs")
-[Look]::Aware(); (New-Object -ComObject Shell.Application).MinimizeAll(); [Look]::Size(1920, 1080); Start-Sleep 1
+[Look]::Aware(); [void][Look]::Animations($true); (New-Object -ComObject Shell.Application).MinimizeAll(); [Look]::Size(1920, 1080); Start-Sleep 1
 if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress | Out-Null; $env:PATH += ';C:\ProgramData\chocolatey\bin' }
 
 # Says yes to Windows' question about the driver's publisher, as a person would.

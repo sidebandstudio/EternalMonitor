@@ -6,6 +6,7 @@ function Follow($name, $every) { for ($i = 0; $i -lt 160; $i++) { if ([Look]::Wi
 
 (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep -Milliseconds 500
 Write-Output ([Look]::Size(1920, 1080)); Start-Sleep 1
+Write-Output "animations $([Look]::Animations($Scene -ne 'again'))"
 $setup = Build '0.4.0' 'setup-new' $null
 switch -Wildcard ($Scene) {
     'fresh' {

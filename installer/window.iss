@@ -1006,7 +1006,7 @@ begin
   LastFrame := GetTickCount;
 
   if Bar.Visible and (Turned < 1) then begin
-    Turned := Turned + Part(Passed / TurnTakes);
+    Turned := Turned + Part(Passed * 1.0 / TurnTakes);
     if (Turned > 1) or StandsStill then
       Turned := 1;
     if not HighContrast then
