@@ -97,12 +97,10 @@ final class LanguageStore: ObservableObject, @unchecked Sendable {
 
 /// `key` in the app's language. Views that call this observe
 /// `LanguageStore.shared`, so they redraw when it changes. The catalog says
-/// "iPad"; an iPhone shows its own name there. `quotesPC`: the text repeats
-/// words on the PC's screen, which call every device an iPad.
-func L(_ key: String.LocalizationValue, quotesPC: Bool = false) -> String {
+/// "iPad"; an iPhone shows its own name there.
+func L(_ key: String.LocalizationValue) -> String {
     let store = LanguageStore.shared
-    let text = String(localized: key, bundle: store.bundle, locale: store.locale)
-    return quotesPC ? text : DeviceNoun.worded(text)
+    return DeviceNoun.worded(String(localized: key, bundle: store.bundle, locale: store.locale))
 }
 
 /// The chosen language's locale and layout direction. Sheets and covers

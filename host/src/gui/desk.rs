@@ -1210,7 +1210,8 @@ pub(super) fn portrait(ui: &Ui, rect: Rect, screens: &[Screen], shows: Shows<'_>
 }
 
 /// The code's squares on whole pixels, so a camera sees sharp edges.
-fn paint_code(ui: &Ui, painter: &Painter, tile: Rect, qr: &QrCode, shown: f32) {
+/// How wide one of them is.
+pub(super) fn paint_code(ui: &Ui, painter: &Painter, tile: Rect, qr: &QrCode, shown: f32) -> f32 {
     let pixels = ui.ctx().pixels_per_point();
     let width = qr.width();
     let quiet = tile.width() * 11.0 / CODE;
@@ -1230,6 +1231,18 @@ fn paint_code(ui: &Ui, painter: &Painter, tile: Rect, qr: &QrCode, shown: f32) {
             painter.rect_filled(Rect::from_min_size(min, Vec2::splat(square)), 0.0, black);
         }
     }
+    square
+}
+
+/// An iPad with nothing on its screen yet.
+pub(super) fn paint_frame(painter: &Painter, rect: Rect) {
+    painter.rect(
+        rect,
+        18.0,
+        Color32::from_rgb(13, 13, 15),
+        Stroke::new(6.0, IPAD_FRAME),
+        StrokeKind::Inside,
+    );
 }
 
 /// `name` on one line, cut at its end where `room` is short. "Your iPad" and

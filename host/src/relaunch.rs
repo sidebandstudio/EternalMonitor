@@ -331,14 +331,14 @@ impl Restart {
 pub use windows_impl::{hand_over_now, take_over_if_requested};
 
 #[cfg(target_os = "macos")]
-pub use mac_impl::hand_over_now;
+pub use mac_impl::{hand_over_now, move_to_applications, runs_from_the_download};
 
 /// macOS opens an app once: a shell outlives this process and then opens the
 /// app again, as Finder does, so that its permissions are its own.
 #[cfg(target_os = "macos")]
 mod mac_impl {
     use std::os::unix::process::CommandExt;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
 
     use super::Reason;
@@ -349,6 +349,88 @@ mod mac_impl {
         open_after(std::process::id(), Path::new("/usr/bin/open"), app)
             .map(drop)
             .map_err(|error| error.to_string())
+    }
+
+    /// Whether this app was opened where it was downloaded, and not from
+    /// Applications: its place is gone with the disk image.
+    pub fn runs_from_the_download() -> bool {
+        let home = std::env::var_os("HOME").map(PathBuf::from);
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| bundle(&exe).map(|app| is_a_download(app, home.as_deref())))
+            .unwrap_or(false)
+    }
+
+    /// `app` is on a disk image, in Downloads or where macOS runs a download
+    /// it hasn't seen in another folder yet.
+    pub(super) fn is_a_download(app: &Path, home: Option<&Path>) -> bool {
+        let in_folder = |name: &str| {
+            app.components()
+                .any(|part| part.as_os_str().to_str() == Some(name))
+        };
+        !in_folder("Applications")
+            && (app.starts_with("/Volumes")
+                || in_folder("AppTranslocation")
+                || home.is_some_and(|home| app.starts_with(home.join("Downloads"))))
+    }
+
+    /// Copies this app to Applications and opens it there once this one has
+    /// ended.
+    pub fn move_to_applications() -> Result<(), String> {
+        let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+        let app = bundle(&exe).ok_or("this copy doesn't run from an app bundle")?;
+        let home = std::env::var_os("HOME").ok_or("no home folder")?;
+        let home = Path::new(&home);
+        // Without the rights for the first one macOS uses the user's own.
+        let folders = [PathBuf::from("/Applications"), home.join("Applications")];
+        let mut failed = String::new();
+        for folder in folders {
+            match put(app, &folder) {
+                Ok(there) => {
+                    return open_after(std::process::id(), Path::new("/usr/bin/open"), &there)
+                        .map(drop)
+                        .map_err(|error| error.to_string());
+                }
+                Err(error) => failed = error,
+            }
+        }
+        Err(failed)
+    }
+
+    /// Copies `app` into `folder`, in place of one that is there already, but
+    /// only once the new one is whole.
+    pub(super) fn put(app: &Path, folder: &Path) -> Result<PathBuf, String> {
+        let name = app.file_name().ok_or("the app has no name")?;
+        let pid = std::process::id();
+        let there = folder.join(name);
+        let copy = folder.join(format!(".EternalMonitor-{pid}.app"));
+        let old = folder.join(format!(".EternalMonitor-{pid}-old.app"));
+        std::fs::create_dir_all(folder).map_err(|error| error.to_string())?;
+        // The user has let macOS open this app already.
+        let copied = Command::new("/usr/bin/ditto")
+            .arg("--noqtn")
+            .args([app, &copy])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let ready = match copied {
+            Ok(status) if status.success() => Ok(()),
+            Ok(status) => Err(format!("ditto ended with {status}")),
+            Err(error) => Err(error.to_string()),
+        };
+        let placed = ready.and_then(|()| {
+            if there.exists() {
+                std::fs::rename(&there, &old).map_err(|error| error.to_string())?;
+            }
+            std::fs::rename(&copy, &there).map_err(|error| {
+                let _ = std::fs::rename(&old, &there);
+                error.to_string()
+            })
+        });
+        let left = if placed.is_ok() { &old } else { &copy };
+        let _ = std::fs::remove_dir_all(left);
+        placed.map(|()| there)
     }
 
     /// `X.app` of `X.app/Contents/MacOS/x`.

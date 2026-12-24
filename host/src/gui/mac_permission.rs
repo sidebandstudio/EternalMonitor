@@ -11,7 +11,7 @@ use crate::i18n::tr;
 use crate::input::InputBlocked;
 
 /// A permission only the user can give, in System Settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(super) enum Permission {
     ScreenRecording,

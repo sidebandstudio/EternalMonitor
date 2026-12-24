@@ -376,6 +376,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut wake_gate = eternal_host::gpu_wake::WakeGate::default();
     #[cfg(not(target_os = "macos"))]
     let on_browse = move || {
+        wake_shared
+            .ipad_looks
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         // The card of the encoder that streams, as its last open published.
         let Some(adapter_index) = *wake_shared.wake_adapter.lock() else {
             return;

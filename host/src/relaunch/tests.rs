@@ -551,3 +551,52 @@ fn a_mac_app_opens_again_after_it_has_ended() {
     std::fs::remove_file(&opened).unwrap();
     std::fs::remove_dir(&folder).unwrap();
 }
+
+/// Only a copy that would be gone after a tidy-up is offered another place.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_app_knows_that_it_runs_from_its_download() {
+    use super::mac_impl::is_a_download;
+    use std::path::Path;
+
+    let home = Some(Path::new("/Users/me"));
+    for (app, download) in [
+        ("/Volumes/EternalMonitor/EternalMonitor.app", true),
+        ("/Users/me/Downloads/EternalMonitor.app", true),
+        (
+            "/private/var/folders/x/AppTranslocation/1/d/EternalMonitor.app",
+            true,
+        ),
+        ("/Applications/EternalMonitor.app", false),
+        ("/Users/me/Applications/EternalMonitor.app", false),
+        ("/Volumes/Work/Applications/EternalMonitor.app", false),
+        ("/Users/me/Desktop/EternalMonitor.app", false),
+    ] {
+        assert_eq!(is_a_download(Path::new(app), home), download, "{app}");
+    }
+}
+
+/// The copy takes the place of an older one, and a failed one changes nothing.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_app_moves_as_a_whole() {
+    use super::mac_impl::put;
+
+    let dir = std::env::temp_dir().join(format!("em-move {}", std::process::id()));
+    let (from, folder) = (dir.join("from"), dir.join("Applications"));
+    let app = from.join("EternalMonitor.app");
+    let there = folder.join("EternalMonitor.app");
+    let file = "Contents/MacOS/EternalMonitor";
+    std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+    for version in ["one", "two"] {
+        std::fs::write(app.join(file), version).unwrap();
+        assert_eq!(put(&app, &folder).unwrap(), there);
+        assert_eq!(std::fs::read_to_string(there.join(file)).unwrap(), version);
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    }
+    let gone = from.join("other/EternalMonitor.app");
+    assert!(put(&gone, &folder).is_err());
+    assert_eq!(std::fs::read_to_string(there.join(file)).unwrap(), "two");
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
+}

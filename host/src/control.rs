@@ -53,6 +53,9 @@ pub struct SharedControl {
     /// when a late detection is adopted, None for a CPU encoder or one on
     /// a card detection didn't choose.
     pub wake_adapter: Arc<Mutex<Option<u32>>>,
+    /// Another device on the network has looked for this PC, as the iPad app
+    /// does while it isn't connected. Never on a Mac.
+    pub ipad_looks: Arc<AtomicBool>,
     /// Which display output the capture loop should duplicate, applied on next pipeline
     /// restart. `PrimaryAuto` mirrors the primary monitor (today's behavior).
     pub capture_target: Arc<Mutex<CaptureTarget>>,
@@ -318,6 +321,7 @@ impl SharedControl {
             key_picture_ms: Default::default(),
             encoder_override: Arc::new(Mutex::new(None)),
             wake_adapter: Arc::new(Mutex::new(None)),
+            ipad_looks: Arc::new(AtomicBool::new(false)),
             capture_target: Arc::new(Mutex::new(CaptureTarget::PrimaryAuto)),
             tablet_requested: Arc::new(AtomicBool::new(false)),
             tablet_target: Arc::new(Mutex::new(CaptureTarget::PrimaryAuto)),
