@@ -616,9 +616,17 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Shown {
             };
             (at, room)
         });
-        let clicked = pc_name(ui, &painter, pc.0, align, desk, scale, pc.1, code);
-        rename = clicked.then(|| pc_name_id(ui));
-        paint_name(ui, &painter, ipad.0, align, desk.ipad, scale, ipad.1);
+        let named = pc_name(ui, &painter, pc.0, align, desk, scale, pc.1, code);
+        rename = named.clicked().then(|| pc_name_id(ui));
+        let room = if places.names_centred {
+            // What a short name leaves is for the other.
+            let edge = (ipad.0.x - outer.left()).min(outer.right() - ipad.0.x);
+            let free = 2.0 * between - named.rect.width();
+            free.min(2.0 * edge - 28.0).max(between)
+        } else {
+            ipad.1
+        };
+        paint_name(ui, &painter, ipad.0, align, desk.ipad, scale, room);
     }
     if let Some(mark) = desk.mark {
         let ipad = places.ipad;
@@ -1281,7 +1289,7 @@ fn pc_name_id(ui: &Ui) -> Id {
 }
 
 /// The PC's name, a button with a pencil that renames it. In a field beside
-/// the QR code, where a new user first sees it. Whether it was clicked.
+/// the QR code, where a new user first sees it.
 #[allow(clippy::too_many_arguments)]
 fn pc_name(
     ui: &Ui,
@@ -1292,7 +1300,7 @@ fn pc_name(
     scale: f32,
     room: f32,
     field: bool,
-) -> bool {
+) -> Response {
     const PAD: Vec2 = vec2(9.0, 5.0);
     const PENCIL: f32 = 12.0;
     const GAP: f32 = 7.0;
@@ -1343,7 +1351,6 @@ fn pc_name(
     response
         .on_hover_text(action)
         .on_hover_cursor(CursorIcon::PointingHand)
-        .clicked()
 }
 
 fn paint_name(
