@@ -112,6 +112,9 @@ pub struct SettingsFile {
     /// asked for in Help while no iPad was there.
     #[serde(default)]
     pub tour_due: bool,
+    /// The last version What's new told about. `None` before there was one.
+    #[serde(default)]
+    pub whats_new_seen: Option<String>,
     /// An iPad without a size of its own chosen gets Normal text on the
     /// second screen, not the size with the most room. Only on a PC that
     /// started with it: older versions kept no list of the iPads they had
@@ -419,6 +422,7 @@ impl Default for SettingsFile {
             start_on_boot: false,
             ask_start_on_boot: false,
             tour_due: false,
+            whats_new_seen: None,
             new_ipads_normal_text: false,
             last_ipad: None,
             ipad_fit: Vec::new(),
@@ -460,6 +464,8 @@ impl SettingsFile {
         }
         self.ask_start_on_boot = true;
         self.tour_due = true;
+        // Nothing is new to someone who never had another version.
+        self.whats_new_seen = Some(env!("CARGO_PKG_VERSION").into());
         self.new_ipads_normal_text = true;
     }
 

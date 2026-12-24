@@ -224,7 +224,6 @@ impl AnalyzerApp {
             && self.page != Page::Fix
             && self.connection_check.is_none()
             && self.feedback.is_none()
-            && !self.update_popup_open
             && !self.cable_window_open
     }
 

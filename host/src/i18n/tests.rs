@@ -188,14 +188,7 @@ fn the_source_and_the_english_file_agree() {
         // Titles and errors that come with an update, the firewall's repair
         // or an iPad.
         "Your iPad app is out of date",
-        "Update it on your iPad. It's highly recommended.",
-        "The update ",
-        "The downloaded update ",
-        "The installer could not ",
-        "Another copy of EternalMonitor was still ",
-        "Another program was using EternalMonitor's ",
-        "EternalMonitor updated, but ",
-        "Some parts of the update ",
+        "Update it on your iPad, and you get everything new.",
         "Windows didn't apply the whole fix. ",
         "Windows didn't let EternalMonitor add its firewall ",
     ];

@@ -98,7 +98,7 @@ impl super::AnalyzerApp {
                 },
             }
         }
-        crate::gui::update_toast::imp::show_camera(self.camera_on().is_some());
+        crate::gui::tray_icon::show_camera(self.camera_on().is_some());
         if show_at.is_none() && !popup::is_open() {
             return;
         }
@@ -178,7 +178,7 @@ mod imp {
         hides_on_close, menu::TraySnapshot, offer_note, popup, sign_in_target, Command, IconStatus,
         TrayCommand,
     };
-    use crate::gui::{renderer, update_toast::imp as icons};
+    use crate::gui::{renderer, tray_icon as icons};
     use crate::i18n::tr;
 
     const CALLBACK: u32 = WM_APP + 2;

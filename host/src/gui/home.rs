@@ -58,7 +58,7 @@ pub(super) struct Home {
     /// The iPad that has shown a picture, while it is connected.
     live: Option<Live>,
     /// The user wants the code though an iPad is known.
-    another: bool,
+    pub(super) another: bool,
     /// An unused cable has been in since.
     cable_since: Option<f64>,
     /// The first picture, or a second screen, has been on its way since.

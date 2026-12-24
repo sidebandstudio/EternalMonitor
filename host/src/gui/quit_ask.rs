@@ -2,12 +2,16 @@
 //! microphone off: "Your microphone is still off." It stays off after the
 //! end, and without EternalMonitor nobody would look for the reason here.
 //!
-//! Not asked when the computer shuts down, an update installs, or the app
+//! Asked once for each new version too, when nothing would be cut short:
+//! "Update before it closes?".
+//!
+//! Neither is asked when the computer shuts down, an update installs, or the app
 //! restarts or is told to end: then it stays off, and says so at the next
 //! start.
 //!
-//! Automation names: the dialog is "Your microphone is still off.", with
-//! "Leave it off" and "Turn it on".
+//! Automation names: the dialogs are "Your microphone is still off.", with
+//! "Leave it off" and "Turn it on", and "Update before it closes?", with "Just
+//! close" and "Update and close".
 
 use eframe::egui::{self, vec2, Color32, Frame, Id, Key, Margin, RichText, Stroke};
 
@@ -21,6 +25,7 @@ pub(super) enum QuitAsk {
     #[default]
     No,
     Open {
+        about: About,
         /// The window still hears of the close that opened it.
         opening: bool,
         /// Turning it on came to nothing.
@@ -28,6 +33,12 @@ pub(super) enum QuitAsk {
     },
     /// It is answered, or the app closes for a reason of its own.
     Over,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum About {
+    Microphone,
+    Update,
 }
 
 impl AnalyzerApp {
@@ -48,12 +59,16 @@ impl AnalyzerApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 }
             }
-            QuitAsk::No
-                if closes
-                    && !told_to_end()
-                    && self.control.shared.deck.keeps_a_microphone_off() =>
-            {
+            QuitAsk::No if closes && !told_to_end() => {
+                let about = if self.control.shared.deck.keeps_a_microphone_off() {
+                    About::Microphone
+                } else if self.updates.asks_at_close() {
+                    About::Update
+                } else {
+                    return;
+                };
                 self.quit_ask = QuitAsk::Open {
+                    about,
                     opening: true,
                     failed: false,
                 };
@@ -86,11 +101,22 @@ impl AnalyzerApp {
     }
 
     pub(super) fn quit_question(&mut self, ctx: &egui::Context) {
-        let QuitAsk::Open { failed, .. } = self.quit_ask else {
+        let QuitAsk::Open { about, failed, .. } = self.quit_ask else {
             return;
         };
-        let title = tr("Your microphone is still off.");
-        let mut turn_on = None;
+        let (title, no, yes) = match about {
+            About::Microphone => (
+                tr("Your microphone is still off."),
+                tr("Leave it off"),
+                tr("Turn it on"),
+            ),
+            About::Update => (
+                tr("Update before it closes?"),
+                tr("Just close"),
+                tr("Update and close"),
+            ),
+        };
+        let mut answer = None;
         egui::Modal::new(Id::new("quit-ask"))
             .backdrop_color(Color32::from_black_alpha(140))
             .frame(
@@ -116,6 +142,12 @@ impl AnalyzerApp {
                         .size(18.0)
                         .color(TEXT)
                 });
+                if about == About::Update {
+                    let says = tr("About half a minute. After that, EternalMonitor stays closed.");
+                    widgets::wrapped(ui, says, |text| {
+                        RichText::new(text).size(BODY).color(TEXT_MUTED)
+                    });
+                }
                 if failed {
                     let says = tr("The computer didn't change the sound.");
                     let note = widgets::wrapped(ui, says, |text| {
@@ -127,20 +159,26 @@ impl AnalyzerApp {
                 }
                 ui.add_space(14.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::button(ui, Tone::Primary, None, tr("Turn it on")).clicked() {
-                        turn_on = Some(true);
+                    if widgets::button(ui, Tone::Primary, None, yes).clicked() {
+                        answer = Some(true);
                     }
-                    if widgets::button(ui, Tone::Ghost, None, tr("Leave it off")).clicked() {
-                        turn_on = Some(false);
+                    if widgets::button(ui, Tone::Ghost, None, no).clicked() {
+                        answer = Some(false);
                     }
                 });
             });
         if ctx.input(|input| input.key_pressed(Key::Escape)) {
-            turn_on = Some(false);
+            answer = Some(false);
         }
-        match turn_on {
+        match answer {
+            Some(true) if about == About::Update => {
+                // The line shows how it goes, and the window closes after it.
+                self.quit_ask = QuitAsk::Over;
+                self.update_and_close();
+            }
             Some(true) if !self.control.shared.deck.turn_microphones_on() => {
                 self.quit_ask = QuitAsk::Open {
+                    about,
                     opening: false,
                     failed: true,
                 };

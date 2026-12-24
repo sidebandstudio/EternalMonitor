@@ -1364,15 +1364,10 @@ fn updates_are_off(shared: &SharedControl, dir: &Path, results: &mut SnapshotRes
     assert!(shared.session.lock().session_id().is_none());
 
     let mut window = window(shared, egui::vec2(1040.0, 720.0));
-    // Well past the time after launch when the Windows window opens its popup.
-    eternal_host::gui::set_popup_clock(Some(Instant::now() + Duration::from_secs(60)));
     window.run_steps(4);
-    assert!(window
-        .query_by_role_and_label(Role::Dialog, "Update ready")
-        .is_none());
-    assert!(window
-        .query_by_label("EternalMonitor 99.0.0 for Windows is available")
-        .is_none());
+    for offer in ["A new version is ready", "Update now", "Later"] {
+        assert!(window.query_by_label(offer).is_none(), "{offer}");
+    }
     // The updater never started: it would have rewritten its state file.
     assert_eq!(
         (

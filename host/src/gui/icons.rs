@@ -57,6 +57,10 @@ pub enum Icon {
     Star,
     Heart,
     Lightning,
+    /// Something new.
+    Spark,
+    /// Something better than before.
+    Up,
 }
 
 impl Icon {
@@ -223,6 +227,15 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             for y in [5.0, 8.0, 11.0] {
                 line(vec![p(5.6, y), p(10.4, y)]);
             }
+        }
+        Icon::Spark => {
+            for (x, y) in [(6.0, 0.0), (0.0, 6.0), (4.2, 4.2), (4.2, -4.2)] {
+                line(vec![p(8.0 - x, 8.0 - y), p(8.0 + x, 8.0 + y)]);
+            }
+        }
+        Icon::Up => {
+            line(vec![p(8.0, 13.5), p(8.0, 2.5)]);
+            line(vec![p(3.8, 6.7), p(8.0, 2.5), p(12.2, 6.7)]);
         }
         Icon::Chevron => {
             line(vec![p(4.0, 6.0), p(8.0, 10.0), p(12.0, 6.0)]);

@@ -68,6 +68,7 @@ pub mod vdd_settings;
 pub mod vdd_snapshot;
 #[cfg(any(target_os = "macos", test))]
 pub mod virtual_display;
+pub mod whats_new;
 
 #[cfg(windows)]
 pub mod gpu;

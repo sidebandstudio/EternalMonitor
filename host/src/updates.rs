@@ -13,18 +13,20 @@
 //! manifest signed with a pinned Ed25519 key that GitHub does not hold
 //! (scripts/sign_beta_manifest.py): the release body and the installer's
 //! digest are both written by whoever can publish releases.
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use eternal_updater::{quote_arg, UpdateResult};
+use eternal_updater::{quote_arg, UpdateResult, WindowWords};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::handoff::{Gate, Handoff};
-use crate::i18n::{tr, trf};
+use crate::i18n::{tr, Lang};
 use crate::remote_config::Rollout;
+use crate::whats_new::Kind;
 
 /// Where people can always get the installer by hand.
 pub const WEBSITE_DOWNLOAD: &str = "https://eternalmonitor.dev/download.html";
@@ -43,11 +45,6 @@ const BETA_PUBLIC_KEY: [u8; 32] = [
     0x82, 0xc2, 0xaf, 0x21, 0xc6, 0x85, 0xd2, 0xc0, 0x42, 0xc5, 0x1f, 0x72, 0xa3, 0x4c, 0x78, 0xbd,
     0xb5, 0xd0, 0x04, 0xba, 0xd8, 0x9e, 0x75, 0xa8, 0x30, 0x6a, 0x43, 0x22, 0x4d, 0x16, 0xec, 0x5a,
 ];
-/// What the popup says under a Beta's title.
-const BETA_NOTE: &str = "A Beta build with the newest fixes, for testing.";
-/// A new Beta comes out most nights. Its notification and popup come at
-/// most this often, and its Later covers every Beta for this long.
-const BETA_INTERVAL: u64 = 24 * 60 * 60;
 const CHECK_INTERVAL: u64 = 24 * 60 * 60;
 /// A relaunch checks again only when the last check is this old, so a crash
 /// loop or repeated restarts cannot hammer the website.
@@ -61,9 +58,10 @@ const RECHECK_OFFER: u64 = 5 * 60;
 /// How long the failure message waits for its check, the website's
 /// latest.json included.
 pub const FAILURE_CHECK: Duration = Duration::from_secs(3);
-const LATER_INTERVAL: u64 = 24 * 60 * 60;
-/// A closed update popup stays away this long for the same version.
-const POPUP_INTERVAL: u64 = 3 * 24 * 60 * 60;
+const DAY: u64 = 24 * 60 * 60;
+/// How long the offer stays away after its first and its second Later. After
+/// the third there is only a small "Update" at the top of the window.
+const LATERS: [u64; 2] = [7 * DAY, 30 * DAY];
 /// The stream must stay off this long before a waiting update starts, so a
 /// quick reconnect does not close the app under the user.
 const STREAM_IDLE: Duration = Duration::from_secs(3);
@@ -173,20 +171,22 @@ pub struct Release {
     pub version: String,
     pub installer: String,
     pub sha256: String,
-    /// `false` softens the popup's wording. Missing means recommended.
-    #[serde(default = "recommended")]
-    pub recommended: bool,
-    /// One short sentence the popup shows under its message.
+    /// What it says about itself, by language code. Without it the offer is
+    /// "A new version is ready".
     #[serde(default)]
-    pub note: Option<String>,
+    pub news: BTreeMap<String, News>,
     /// Spreads the automatic prompt for this release over a few days.
     /// Missing means everyone at once.
     #[serde(default, deserialize_with = "Rollout::saved")]
     pub rollout: Option<Rollout>,
 }
 
-fn recommended() -> bool {
-    true
+/// What gets better with a release, in one language.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct News {
+    /// The one thing the offer names.
+    pub reason: String,
+    pub things: Vec<(Kind, String)>,
 }
 
 impl Release {
@@ -209,17 +209,16 @@ struct ManifestWindows {
     sha256: String,
     /// Optional, and read leniently: a wrong type must not stop the update.
     #[serde(default)]
-    recommended: serde_json::Value,
-    #[serde(default)]
-    note: serde_json::Value,
+    news: serde_json::Value,
     #[serde(default)]
     rollout: serde_json::Value,
 }
 
-const MAX_NOTE_CHARS: usize = 200;
+const MAX_LINE_CHARS: usize = 200;
+const MAX_THINGS: usize = 20;
 
 /// Control, format (U+200B and the like) and line or paragraph separator
-/// characters: invisible, or a break the popup's one line can't show.
+/// characters: invisible, or a break that one line can't show.
 /// check-versions.sh and the iPad refuse the same categories.
 fn hidden(c: char) -> bool {
     use unicode_general_category::{get_general_category, GeneralCategory};
@@ -232,13 +231,34 @@ fn hidden(c: char) -> bool {
     )
 }
 
-/// A note the popup can show: one trimmed line, not empty and not too long.
+/// A text the window can show: one trimmed line, not empty and not too long.
 /// Anything else is dropped rather than failing the check.
-fn short_note(note: Option<&str>) -> Option<String> {
-    let note = note?.trim();
+fn one_line(text: &serde_json::Value) -> Option<String> {
+    let text = text.as_str()?.trim();
     let fits =
-        !note.is_empty() && note.chars().count() <= MAX_NOTE_CHARS && !note.chars().any(hidden);
-    fits.then(|| note.to_string())
+        !text.is_empty() && text.chars().count() <= MAX_LINE_CHARS && !text.chars().any(hidden);
+    fits.then(|| text.to_string())
+}
+
+/// `{"en": {"reason": "…", "things": [["new", "…"]]}}`. A language or a thing
+/// that can't be shown is left out.
+fn parse_news(news: &serde_json::Value) -> BTreeMap<String, News> {
+    let thing = |thing: &serde_json::Value| {
+        let kind = serde_json::from_value(thing.get(0)?.clone()).ok()?;
+        Some((kind, one_line(thing.get(1)?)?))
+    };
+    let one = |(lang, news): (&String, &serde_json::Value)| {
+        Lang::from_code(lang)?;
+        let things = news.get("things").and_then(|things| things.as_array());
+        let things = things.into_iter().flatten().filter_map(thing);
+        let news = News {
+            reason: one_line(news.get("reason")?)?,
+            things: things.take(MAX_THINGS).collect(),
+        };
+        Some((lang.clone(), news))
+    };
+    let news = news.as_object();
+    news.into_iter().flatten().filter_map(one).collect()
 }
 
 pub fn parse_manifest(data: &[u8], endpoints: &Endpoints) -> Result<Release, UpdateError> {
@@ -265,8 +285,7 @@ pub fn parse_manifest(data: &[u8], endpoints: &Endpoints) -> Result<Release, Upd
         version: version.to_string(),
         installer: expected,
         sha256,
-        recommended: windows.recommended.as_bool().unwrap_or(true),
-        note: short_note(windows.note.as_str()),
+        news: parse_news(&windows.news),
         rollout: Rollout::parse(&windows.rollout),
     })
 }
@@ -392,8 +411,7 @@ pub fn parse_beta(data: &[u8], endpoints: &Endpoints) -> Result<BetaListing, Upd
             version: version.to_string(),
             installer: installer.browser_download_url.clone(),
             sha256,
-            recommended: false,
-            note: Some(BETA_NOTE.into()),
+            news: BTreeMap::new(),
             rollout: None,
         },
         size: installer.size,
@@ -508,21 +526,8 @@ pub enum UpdateError {
     /// A hash, size or host check failed. Nothing is installed.
     UnsafeDownload(String),
     Launch(String),
-}
-
-impl UpdateError {
-    /// What the user reads. The detail goes to the log.
-    pub fn message(&self) -> &'static str {
-        match self {
-            Self::Network(_) | Self::BadManifest(_) => {
-                "The update could not be downloaded. Check your internet connection and try again."
-            }
-            Self::UnsafeDownload(_) => {
-                "The downloaded update did not pass its safety check, so it was not installed."
-            }
-            Self::Launch(_) => "The update could not start.",
-        }
-    }
+    /// The user said Cancel.
+    Cancelled,
 }
 
 impl std::fmt::Display for UpdateError {
@@ -532,6 +537,7 @@ impl std::fmt::Display for UpdateError {
             Self::BadManifest(why) => write!(f, "manifest: {why}"),
             Self::UnsafeDownload(why) => write!(f, "unsafe download: {why}"),
             Self::Launch(why) => write!(f, "launch: {why}"),
+            Self::Cancelled => write!(f, "cancelled"),
         }
     }
 }
@@ -845,12 +851,12 @@ fn fetch_by(endpoints: Endpoints, deadline: Instant) -> Result<Release, UpdateEr
 
 /// Downloads into a new, randomly named folder under `root`, verifies, and
 /// returns the installer path. A failed or unverified download leaves no
-/// installer behind.
+/// installer behind. `progress` says whether to go on.
 pub fn download(
     endpoints: &Endpoints,
     release: &Release,
     root: &Path,
-    progress: impl FnMut(u64, u64),
+    progress: impl FnMut(u64, u64) -> bool,
 ) -> Result<PathBuf, UpdateError> {
     let io = |error: std::io::Error| UpdateError::Network(error.to_string());
     let size = if release.is_beta() {
@@ -884,7 +890,7 @@ fn fetch_verified(
     release: &Release,
     size: u64,
     path: &Path,
-    mut progress: impl FnMut(u64, u64),
+    mut progress: impl FnMut(u64, u64) -> bool,
 ) -> Result<(), UpdateError> {
     let unsafe_download = |why: String| UpdateError::UnsafeDownload(why);
     let network = |error: &dyn std::fmt::Display| UpdateError::Network(error.to_string());
@@ -935,7 +941,9 @@ fn fetch_verified(
             }
             digest.update(&buffer[..read]);
             file.write_all(&buffer[..read]).map_err(|e| network(&e))?;
-            progress(received, size);
+            if !progress(received, size) {
+                return Err(UpdateError::Cancelled);
+            }
         }
         file.sync_all().map_err(|e| network(&e))?;
         if received != size {
@@ -1101,8 +1109,9 @@ pub fn await_ready(
     }
 }
 
-/// Starts the helper for `setup` and returns once it has taken over.
-fn start_install(setup: &Path, release: &Release) -> Result<(), UpdateError> {
+/// Starts the helper for `setup` and returns once it has taken over. `words`
+/// are for its small window.
+fn start_install(setup: &Path, release: &Release, words: &WindowWords) -> Result<(), UpdateError> {
     let launch = |error: &dyn std::fmt::Display| UpdateError::Launch(error.to_string());
     let app = std::env::current_exe().map_err(|e| launch(&e))?;
     let source = installed_helper(&app).ok_or_else(|| launch(&"the update helper is missing"))?;
@@ -1112,6 +1121,10 @@ fn start_install(setup: &Path, release: &Release) -> Result<(), UpdateError> {
     #[cfg(windows)]
     let _folder = eternal_updater::win::pin_dir(dir).map_err(UpdateError::UnsafeDownload)?;
     let (helper, held) = stage_helper(&source, dir)?;
+    // Without it the window speaks English, and the app opens again.
+    if let Err(error) = words.write(dir) {
+        tracing::warn!(%error, "The update window gets no words");
+    }
     let args = eternal_updater::HelperArgs {
         installer: setup.to_path_buf(),
         sha256: release.sha256.clone(),
@@ -1193,12 +1206,15 @@ pub fn helper_command_line(helper: &Path, args: &eternal_updater::HelperArgs) ->
 struct Saved {
     checked_at: Option<u64>,
     latest: Option<Release>,
-    /// "Later" for one version, with the time it was chosen.
+    /// The version Later was last said to, and when.
     later: Option<(String, u64)>,
-    /// The last version announced by a Windows notification.
-    notified: Option<String>,
-    /// The update popup was closed for one version, at this time.
-    popup: Option<(String, u64)>,
+    /// How many times it was said since the last update.
+    #[serde(default)]
+    laters: u8,
+    /// The version whose update was offered when the window closed. That is
+    /// asked once.
+    #[serde(default)]
+    asked_at_close: Option<String>,
     /// Written just before Setup starts: `(from, to)`.
     pending: Option<(String, String)>,
     /// Where the helper writes how that update ended.
@@ -1215,9 +1231,6 @@ struct Saved {
     /// The newest Beta, as last read. Offered only to a Beta build.
     #[serde(default)]
     beta: Option<Release>,
-    /// When a notification last announced a Beta.
-    #[serde(default)]
-    beta_notified: Option<u64>,
     /// The highest Beta whose signed manifest checked out. An older signed
     /// Beta served later is refused, so replaying one can't hold testers
     /// back on it.
@@ -1237,7 +1250,54 @@ pub enum Phase {
     /// Verified and ready; the GUI starts it when nobody is streaming.
     Ready(PathBuf),
     Installing,
-    Failed(String),
+    Failed(Failure),
+}
+
+/// Why an update did not finish. The window says it, and what is true then
+/// (`gui::update_banner`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Failure {
+    /// Before Setup ran: nothing was changed.
+    Download,
+    Damaged,
+    Start,
+    Refused,
+    StillOpen,
+    /// Setup may have replaced some files, and the old app still runs.
+    FilesInUse,
+    Stopped,
+    Setup,
+    /// Nothing is known but that the old version runs.
+    Unknown,
+}
+
+impl From<&UpdateError> for Failure {
+    fn from(error: &UpdateError) -> Self {
+        match error {
+            UpdateError::Network(_) | UpdateError::BadManifest(_) | UpdateError::Cancelled => {
+                Self::Download
+            }
+            UpdateError::UnsafeDownload(_) => Self::Damaged,
+            UpdateError::Launch(_) => Self::Start,
+        }
+    }
+}
+
+/// The new version runs, but part of its Setup failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeftOut {
+    /// The second screen's driver couldn't be installed or repaired.
+    SecondScreen,
+    Other,
+}
+
+/// After which Later this is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Again {
+    InAWeek,
+    InAMonth,
+    /// Only the small "Update" at the top stays.
+    Never,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1249,42 +1309,16 @@ pub enum CheckStatus {
     Failed,
 }
 
-/// What the banner shows.
+/// What the line about updates says.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Notice {
     Available(String),
-    Queued(String),
-    Downloading(String, Option<f32>),
-    Installing(String),
-    Failed(String),
-    Updated(String),
-    /// The new version runs, but part of the update failed: the message.
-    Incomplete(String),
-}
-
-/// The popup shown over the window when an automatic check finds an update.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Popup {
-    pub version: String,
-    pub recommended: bool,
-    pub note: Option<String>,
-}
-
-impl Popup {
-    pub fn title(&self) -> String {
-        trf(
-            "EternalMonitor {version} is ready",
-            &[("version", &self.version)],
-        )
-    }
-
-    pub fn message(&self) -> &'static str {
-        if self.recommended {
-            tr("Updating is highly recommended.")
-        } else {
-            tr("An update is available.")
-        }
-    }
+    Queued,
+    Downloading(Option<f32>),
+    Installing,
+    Failed(Failure),
+    Updated,
+    Incomplete(LeftOut),
 }
 
 pub enum Command {
@@ -1292,7 +1326,7 @@ pub enum Command {
         manual: bool,
     },
     Download(Release),
-    Install(PathBuf, Release),
+    Install(PathBuf, Release, WindowWords),
     /// See [`settings_wanted`].
     Settings,
 }
@@ -1312,10 +1346,11 @@ pub struct State {
     chosen: Option<Release>,
     phase: Phase,
     check: CheckStatus,
-    updated: Option<String>,
-    /// Shown once instead of `updated`: the new version runs, but part of
-    /// its Setup failed.
-    incomplete: Option<String>,
+    updated: bool,
+    /// The version it was before.
+    updated_from: Option<String>,
+    /// Shown once instead of `updated`.
+    incomplete: Option<LeftOut>,
     idle_since: Option<Instant>,
     force: bool,
     /// As of the last GUI frame.
@@ -1324,8 +1359,13 @@ pub struct State {
     close: bool,
     /// The saved release is not offered until the launch check answers.
     recheck: bool,
-    /// The popup's version already logged as shown in this run.
-    popup_logged: Option<String>,
+    /// "Update" at the top was clicked: the offer is back in this run.
+    reopened: bool,
+    /// Update and close: the app does not open again, and closes even when
+    /// the update can't start.
+    then_close: bool,
+    /// What the helper's window says, in the window's language.
+    words: WindowWords,
     /// Held from handing the installer over until it goes back to waiting
     /// or fails; never while a restart hands over (see `handoff`).
     gate: Gate,
@@ -1335,17 +1375,15 @@ pub struct State {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Previous {
     Updated,
-    /// The new version runs, but Setup failed after replacing it: the
-    /// banner's message.
-    Incomplete(String),
-    /// The banner's message.
-    Failed(String),
+    /// The new version runs, but Setup failed after replacing it.
+    Incomplete(LeftOut),
+    Failed(Failure),
 }
 
 /// Takes the update a previous run handed to Setup out of `saved`, logs how
-/// it ended, with the helper's result when it left one, and returns what the
-/// banner shows.
-fn take_pending(current: &str, saved: &mut Saved) -> Option<Previous> {
+/// it ended, with the helper's result when it left one, and returns that and
+/// the version it was before.
+fn take_pending(current: &str, saved: &mut Saved) -> Option<(String, Previous)> {
     let (from, to) = saved.pending.take()?;
     let result = saved
         .pending_result
@@ -1358,20 +1396,22 @@ fn take_pending(current: &str, saved: &mut Saved) -> Option<Previous> {
     if !newer(&to, current) {
         // Setup replaces the app before its last steps, so the new version
         // can run after Setup failed.
-        return Some(match exit {
+        saved.laters = 0;
+        let ended = match exit {
             Some(0) => {
                 tracing::info!(%from, %to, setup_exit = 0, "Update finished");
                 Previous::Updated
             }
             Some(setup_exit) => {
                 tracing::warn!(%from, %to, setup_exit, "Update finished with problems");
-                Previous::Incomplete(incomplete_message(setup_exit))
+                Previous::Incomplete(left_out(setup_exit))
             }
             None => {
                 tracing::info!(%from, %to, "Update finished");
                 Previous::Updated
             }
-        });
+        };
+        return Some((from, ended));
     }
     match &result {
         Some(UpdateResult::Setup { exit, files_in_use }) => {
@@ -1382,64 +1422,55 @@ fn take_pending(current: &str, saved: &mut Saved) -> Option<Previous> {
         }
         None => tracing::warn!(%from, %to, reason = "no-result", "Update did not finish"),
     }
-    Some(Previous::Failed(failure_message(current, result.as_ref())))
+    Some((from, Previous::Failed(failure(result.as_ref()))))
 }
 
-/// An AI agent that starts its helper again can be behind these three.
-pub const FILES_IN_USE: &str = "Another program was using EternalMonitor's files, so you still have version {version}. Restart the PC, then click Try again.";
-pub const OTHER_COPY: &str = "Another copy of EternalMonitor was still open, so you still have version {version}. Close it or restart the PC, then click Try again.";
-pub const NO_REASON: &str = "The update did not finish, so you still have version {version}. If Windows asks for permission, click Yes.";
-
-/// The banner's message for an update that did not finish. Setup's exit
-/// codes are Inno Setup's: 2 when the user cancels before it installs, which
-/// includes saying No to the Windows permission prompt, and 5 when they
-/// cancel while it installs, or when a file it must replace is in use. The
-/// banner translates it (`gui::update_banner`).
-fn failure_message(current: &str, result: Option<&UpdateResult>) -> String {
+/// Setup's exit codes are Inno Setup's: 2 when the user cancels before it
+/// installs, which includes saying No to the Windows permission prompt, and 5
+/// when they cancel while it installs, or when a file it must replace is in
+/// use.
+fn failure(result: Option<&UpdateResult>) -> Failure {
     use eternal_updater::reason;
     match result {
         Some(UpdateResult::Setup {
             files_in_use: true, ..
-        }) => FILES_IN_USE,
-        Some(UpdateResult::Setup { exit: 2 | 5, .. }) => {
-            "The update was cancelled, so you still have version {version}. Click Try again, then click Yes when Windows asks for permission."
+        }) => Failure::FilesInUse,
+        Some(UpdateResult::Setup { exit: 2, .. }) => Failure::Refused,
+        Some(UpdateResult::Setup { exit: 5, .. }) => Failure::Stopped,
+        Some(UpdateResult::Skipped(why))
+            if why == reason::HOST_OPEN || why == reason::OTHER_COPY =>
+        {
+            Failure::StillOpen
         }
-        Some(UpdateResult::Skipped(why)) if why == reason::HOST_OPEN || why == reason::OTHER_COPY => {
-            OTHER_COPY
-        }
+        Some(UpdateResult::Skipped(why)) if why != reason::HELPER_FAILED => Failure::Start,
         // An older helper leaves no result; Setup's 0 with the old version
         // still running says nothing either.
-        Some(UpdateResult::Setup { exit: 0, .. }) | None => {
-            NO_REASON
+        Some(UpdateResult::Setup { exit: 0, .. } | UpdateResult::Skipped(_)) | None => {
+            Failure::Unknown
         }
-        Some(_) => {
-            "The installer could not finish, so you still have version {version}. Click Try again, or download it from the website."
-        }
+        Some(_) => Failure::Setup,
     }
-    .replace("{version}", current)
 }
 
 /// The installer's exit code when the virtual display driver could not be
 /// installed or repaired (installer/EternalMonitor.iss).
 const SETUP_VDD_FAILED: i32 = 20;
 
-/// The banner's message for an update that installed the new version, but
-/// whose Setup failed afterwards.
-fn incomplete_message(setup_exit: i32) -> String {
+fn left_out(setup_exit: i32) -> LeftOut {
     if setup_exit == SETUP_VDD_FAILED {
-        "EternalMonitor updated, but the virtual display driver couldn't be repaired. Second screen may not work. Reinstall from the website to fix it.".into()
+        LeftOut::SecondScreen
     } else {
-        "Some parts of the update didn't finish. Reinstall from the website.".into()
+        LeftOut::Other
     }
 }
 
 /// How the update a previous run started ended, taken at launch by
-/// [`report_previous_update`] for the banner.
-static PREVIOUS: Mutex<Option<Previous>> = parking_lot::const_mutex(None);
+/// [`report_previous_update`] for the window.
+static PREVIOUS: Mutex<Option<(String, Previous)>> = parking_lot::const_mutex(None);
 
 /// Called at launch before the window and renderer: logs how an update the
 /// previous run handed to Setup ended, even if this version then fails to
-/// start. The banner shows it once the window is up.
+/// start. The window shows it once it is up.
 pub fn report_previous_update() {
     let path = state_path();
     let mut saved = load(path.as_deref());
@@ -1457,7 +1488,12 @@ impl State {
 
     /// `previous`: what [`report_previous_update`] already took out of
     /// `saved`. Anything still pending is taken here.
-    fn resume(current: &str, auto: bool, saved: Saved, previous: Option<Previous>) -> Self {
+    fn resume(
+        current: &str,
+        auto: bool,
+        saved: Saved,
+        previous: Option<(String, Previous)>,
+    ) -> Self {
         let mut state = Self {
             current: current.into(),
             auto,
@@ -1467,14 +1503,17 @@ impl State {
             chosen: None,
             phase: Phase::Idle,
             check: CheckStatus::NotChecked,
-            updated: None,
+            updated: false,
+            updated_from: None,
             incomplete: None,
             idle_since: None,
             force: false,
             streaming: false,
             close: false,
             recheck: false,
-            popup_logged: None,
+            reopened: false,
+            then_close: false,
+            words: WindowWords::default(),
             gate: Gate::default(),
         };
         if state.saved.rollout_id.is_none() {
@@ -1485,9 +1524,15 @@ impl State {
         }
         // A previous run started Setup. The relaunched version tells us how it went.
         match previous.or_else(|| take_pending(current, &mut state.saved)) {
-            Some(Previous::Updated) => state.updated = Some(state.current.clone()),
-            Some(Previous::Incomplete(message)) => state.incomplete = Some(message),
-            Some(Previous::Failed(message)) => state.phase = Phase::Failed(message),
+            Some((from, Previous::Updated)) => {
+                state.updated = true;
+                state.updated_from = Some(from);
+            }
+            Some((from, Previous::Incomplete(left_out))) => {
+                state.incomplete = Some(left_out);
+                state.updated_from = Some(from);
+            }
+            Some((_, Previous::Failed(failure))) => state.phase = Phase::Failed(failure),
             None => {}
         }
         state
@@ -1552,21 +1597,6 @@ impl State {
         }
     }
 
-    /// A Beta is not announced while a stream runs, nor within a day of
-    /// the last Beta notification.
-    fn beta_quiet(&mut self, now: u64, version: &str) -> bool {
-        // A time ahead of the clock counts as now, as for the popup.
-        if let Some(at) = self.saved.beta_notified.as_mut() {
-            *at = (*at).min(now);
-        }
-        is_beta(version)
-            && (self.streaming
-                || self
-                    .saved
-                    .beta_notified
-                    .is_some_and(|at| now - at < BETA_INTERVAL))
-    }
-
     /// The available release is staged and this install's turn has not come:
     /// automatic checks don't announce it yet. Asking always shows it.
     fn held_back(&self, now: u64) -> bool {
@@ -1614,14 +1644,7 @@ impl State {
         self.check = CheckStatus::Checking;
     }
 
-    /// Returns a version to announce with a Windows notification, at most
-    /// once per version and only for automatic checks.
-    fn finish_check(
-        &mut self,
-        now: u64,
-        manual: bool,
-        result: Result<Release, UpdateError>,
-    ) -> Option<String> {
+    fn finish_check(&mut self, now: u64, manual: bool, result: Result<Release, UpdateError>) {
         // Failures count too, so an offline PC is not asked again every launch.
         self.saved.checked_at = Some(now);
         // Offline, the saved release is offered as before.
@@ -1643,64 +1666,52 @@ impl State {
             }
         }
         if manual {
-            if let Some(version) = self.available().map(|r| r.version.clone()) {
-                // Asking explicitly overrides an earlier "Later".
-                self.saved.later = None;
-                self.saved.notified = Some(version);
-            }
-            return None;
+            // Asking explicitly overrides an earlier "Later".
+            self.reopened = true;
+        } else {
+            self.reach_rollout(now);
         }
-        self.reach_rollout(now);
-        let version = self.available()?.version.clone();
-        if !self.auto
-            || self.snoozed(now)
-            || self.held_back(now)
-            || self.saved.notified.as_deref() == Some(&version)
-            || self.beta_quiet(now, &version)
-        {
-            return None;
-        }
-        self.saved.notified = Some(version.clone());
-        if is_beta(&version) {
-            self.saved.beta_notified = Some(now);
-        }
-        Some(version)
     }
 
-    /// Later covers its version, and on a Beta every newer Beta, for a day.
+    /// Later is about whatever comes meanwhile too, except the last one: that
+    /// is about its version, and a newer one is offered a month later.
     fn snoozed(&self, now: u64) -> bool {
-        match (&self.saved.later, self.available()) {
-            (Some((version, at)), Some(latest)) => {
-                (*version == latest.version || (is_beta(version) && latest.is_beta()))
-                    && now.saturating_sub(*at) < LATER_INTERVAL
-                    && *at <= now
-            }
-            _ => false,
-        }
+        let (Some((version, at)), Some(latest)) = (&self.saved.later, self.available()) else {
+            return false;
+        };
+        // Also for a clock that was set back since.
+        let since = now.abs_diff(*at);
+        let quiet = self.saved.laters > 2 && *version == latest.version;
+        let pause = LATERS[usize::from(self.saved.laters.clamp(1, 2)) - 1];
+        !self.reopened && (quiet || since < pause)
+    }
+
+    /// The offer is gone for good, but for the small "Update" at the top.
+    fn quiet(&self, now: u64) -> bool {
+        self.phase == Phase::Idle
+            && self.saved.laters > 2
+            && self.snoozed(now)
+            && self.auto
+            && !self.recheck
+            && !self.held_back(now)
     }
 
     pub fn notice(&self, now: u64) -> Option<Notice> {
-        let version = || {
-            self.chosen
-                .as_ref()
-                .or(self.saved.latest.as_ref())
-                .map_or_else(String::new, |r| r.version.clone())
-        };
         match &self.phase {
-            Phase::Queued(_) => return Some(Notice::Queued(version())),
+            Phase::Queued(_) => return Some(Notice::Queued),
             Phase::Downloading { received, total } => {
                 let fraction = (*total > 0).then(|| *received as f32 / *total as f32);
-                return Some(Notice::Downloading(version(), fraction));
+                return Some(Notice::Downloading(fraction));
             }
-            Phase::Ready(_) | Phase::Installing => return Some(Notice::Installing(version())),
-            Phase::Failed(message) => return Some(Notice::Failed(message.clone())),
+            Phase::Ready(_) | Phase::Installing => return Some(Notice::Installing),
+            Phase::Failed(failure) => return Some(Notice::Failed(*failure)),
             Phase::Idle => {}
         }
-        if let Some(message) = &self.incomplete {
-            return Some(Notice::Incomplete(message.clone()));
+        if let Some(left_out) = self.incomplete {
+            return Some(Notice::Incomplete(left_out));
         }
-        if let Some(version) = &self.updated {
-            return Some(Notice::Updated(version.clone()));
+        if self.updated {
+            return Some(Notice::Updated);
         }
         let release = self.available()?;
         ((self.auto || self.manual_check)
@@ -1710,55 +1721,37 @@ impl State {
         .then(|| Notice::Available(release.version.clone()))
     }
 
-    /// Once per version while the banner offers it, then at most every
-    /// three days after it is closed; a Beta at most once a day, whichever
-    /// Beta was closed. Never when automatic checks are off.
-    fn popup(&mut self, now: u64) -> Option<Popup> {
-        self.reach_rollout(now);
-        // Closed "in the future" means the clock was set back: count it as
-        // closed now, so the next reminder is three days from this clock,
-        // neither at once nor never.
-        if let Some((_, at)) = self.saved.popup.as_mut() {
-            *at = (*at).min(now);
-        }
-        if !self.auto || !matches!(self.notice(now), Some(Notice::Available(_))) {
-            return None;
-        }
-        let release = self.available()?;
-        let closed = self.saved.popup.as_ref().is_some_and(|(version, at)| {
-            (*version == release.version && now - at < POPUP_INTERVAL)
-                || (is_beta(version) && release.is_beta() && now - at < BETA_INTERVAL)
-        });
-        (!closed).then(|| Popup {
-            version: release.version.clone(),
-            recommended: release.recommended,
-            note: release.note.clone(),
-        })
+    /// Whether to ask about the update now that the window closes, once per
+    /// version: it is offered, and nothing would be cut short.
+    fn asks_at_close(&mut self, now: u64) -> bool {
+        let Some(Notice::Available(version)) = self.notice(now) else {
+            return false;
+        };
+        !self.streaming
+            && self.saved.asked_at_close.replace(version.clone()).as_ref() != Some(&version)
     }
 
-    /// The GUI put the popup on screen. Logged once per version and run.
-    fn popup_shown(&mut self, version: &str) {
-        if self.popup_logged.as_deref() != Some(version) {
-            tracing::info!(%version, "Update popup shown");
-            self.popup_logged = Some(version.to_string());
-        }
-    }
-
-    fn popup_closed(&mut self, now: u64) {
-        if let Some(version) = self.available().map(|r| r.version.clone()) {
-            self.saved.popup = Some((version, now));
-        }
-    }
-
-    fn later(&mut self, now: u64) {
-        if let Some(version) = self.available().map(|r| r.version.clone()) {
-            self.saved.later = Some((version, now));
-        }
-        self.updated = None;
-        self.incomplete = None;
+    /// The user wants none of what the line says now. When an update is
+    /// offered again.
+    fn later(&mut self, now: u64) -> Option<Again> {
+        let ended = std::mem::take(&mut self.updated) | self.incomplete.take().is_some();
         if matches!(self.phase, Phase::Failed(_)) {
             self.phase = Phase::Idle;
+        } else if ended {
+            return None;
         }
+        let version = self.available()?.version.clone();
+        // Another version than last time is asked about once more at least.
+        let same = matches!(&self.saved.later, Some((last, _)) if *last == version);
+        let most = if same { 3 } else { 2 };
+        self.saved.laters = (self.saved.laters + 1).min(most);
+        self.saved.later = Some((version, now));
+        self.reopened = false;
+        Some(match self.saved.laters {
+            1 => Again::InAWeek,
+            2 => Again::InAMonth,
+            _ => Again::Never,
+        })
     }
 
     /// The launch check of a saved release has not answered yet. Until it
@@ -1767,25 +1760,42 @@ impl State {
         self.recheck
     }
 
-    /// The user chose Update now (or Try again).
-    fn update_now(&mut self, streaming: bool) -> Option<Command> {
+    /// The user chose Update now (or Try again). It goes ahead at once: the
+    /// download first, then a stream that runs is ended.
+    fn update_now(&mut self) -> Option<Command> {
         if !matches!(self.phase, Phase::Idle | Phase::Failed(_)) || self.recheck {
             return None;
         }
-        let release = self.available()?.clone();
-        tracing::info!(version = %release.version, streaming, "Update now clicked");
-        self.force = false;
-        self.chosen = Some(release.clone());
-        if streaming {
+        let command = self.download_offered();
+        // An iPad that connects from now on is not cut off.
+        self.force = self.streaming;
+        tracing::info!(
+            version = ?self.chosen.as_ref().map(|release| &release.version),
+            streaming = self.streaming,
+            "Update now clicked"
+        );
+        command
+    }
+
+    /// The user chose When I'm done: it waits for the stream to end.
+    fn when_done(&mut self) {
+        if !matches!(self.phase, Phase::Idle | Phase::Failed(_)) || self.recheck {
+            return;
+        }
+        self.chosen = self.available().cloned();
+        if self.chosen.is_some() {
+            tracing::info!("Update after the stream chosen");
             self.phase = Phase::Queued(None);
             self.idle_since = None;
-            return None;
+            self.force = false;
         }
-        self.phase = Phase::Downloading {
-            received: 0,
-            total: 0,
-        };
-        Some(Command::Download(release))
+    }
+
+    /// The user chose Update and close.
+    fn update_and_close(&mut self) -> Option<Command> {
+        let command = self.update_now();
+        self.then_close = command.is_some();
+        command
     }
 
     /// Downloads the release offered now, or goes back to offering nothing.
@@ -1803,7 +1813,7 @@ impl State {
     }
 
     /// Whether `release` is still the one offered. A check may have replaced
-    /// it since the user chose it: then the update stops, and the banner
+    /// it since the user chose it: then the update stops, and the window
     /// offers the new answer, if it names a newer version.
     fn still_offered(&mut self, release: &Release) -> bool {
         let offered = self.available().is_some_and(|latest| {
@@ -1846,8 +1856,9 @@ impl State {
     }
 
     fn cancel(&mut self) {
-        if matches!(self.phase, Phase::Queued(_)) {
+        if matches!(self.phase, Phase::Queued(_) | Phase::Downloading { .. }) {
             self.phase = Phase::Idle;
+            self.then_close = false;
         }
     }
 
@@ -1874,18 +1885,26 @@ impl State {
         }
     }
 
-    fn progress(&mut self, received: u64, total: u64) {
-        if let Phase::Downloading { .. } = self.phase {
+    /// Whether the download goes on.
+    fn progress(&mut self, received: u64, total: u64) -> bool {
+        let wanted = matches!(self.phase, Phase::Downloading { .. });
+        if wanted {
             self.phase = Phase::Downloading { received, total };
         }
+        wanted
     }
 
     fn download_finished(&mut self, result: Result<PathBuf, UpdateError>) {
+        if !matches!(self.phase, Phase::Downloading { .. }) {
+            // Cancelled meanwhile.
+            return;
+        }
         self.phase = match result {
             Ok(path) => Phase::Ready(path),
             Err(error) => {
                 tracing::warn!(%error, "Update download failed");
-                Phase::Failed(error.message().into())
+                self.close = self.then_close;
+                Phase::Failed((&error).into())
             }
         };
     }
@@ -1893,7 +1912,7 @@ impl State {
     /// Hands the installer to the GUI unless a stream would be cut. While a
     /// restart hands over it stays ready: if the restart works this copy
     /// closes, and if not the update goes ahead.
-    fn take_ready(&mut self, streaming: bool) -> Option<(PathBuf, Release)> {
+    fn take_ready(&mut self, streaming: bool) -> Option<Command> {
         let Phase::Ready(path) = &self.phase else {
             return None;
         };
@@ -1913,7 +1932,9 @@ impl State {
         self.saved.pending_result = path
             .parent()
             .map(|dir| dir.join(eternal_updater::RESULT_FILE));
-        Some((path, release))
+        let mut words = self.words.clone();
+        words.stays_closed = self.then_close;
+        Some(Command::Install(path, release, words))
     }
 
     /// A stream started before the handoff: wait for it again, keeping the
@@ -1937,10 +1958,10 @@ impl State {
 
     fn install_failed(&mut self, error: &UpdateError) {
         tracing::warn!(%error, "Could not start the update");
-        self.close = false;
+        self.close = self.then_close;
         self.saved.pending = None;
         self.saved.pending_result = None;
-        self.phase = Phase::Failed(error.message().into());
+        self.phase = Phase::Failed(error.into());
         self.gate.release(Handoff::Update);
     }
 }
@@ -1956,7 +1977,7 @@ pub fn ipad_app_out_of_date(feature_caps: u16) -> bool {
 /// Title and body of the PC's notice for [`ipad_app_out_of_date`].
 pub const IPAD_OUT_OF_DATE: (&str, &str) = (
     "Your iPad app is out of date",
-    "Update it on your iPad. It's highly recommended.",
+    "Update it on your iPad, and you get everything new.",
 );
 
 // ── Version mismatch ────────────────────────────────────────────────────────
@@ -2032,7 +2053,7 @@ pub fn clear_mismatch() {
     MISMATCH.clear();
 }
 
-/// Title and body for the PC's mismatch banner.
+/// Title and body for the PC's notice about a mismatch.
 pub fn mismatch_text(side: OlderSide) -> (&'static str, &'static str) {
     match side {
         OlderSide::Pc => (
@@ -2119,8 +2140,8 @@ fn handoff_pause() -> (Duration, Duration) {
     (Duration::from_millis(before), Duration::from_millis(after))
 }
 
-/// Called when something changed; `Some(version)` asks for a notification.
-pub type Wake = Arc<dyn Fn(Option<&str>) + Send + Sync>;
+/// Called when something changed.
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// The streaming session, shared with transport. The update handoff is
 /// decided under its lock so a client can't start streaming in between.
@@ -2218,7 +2239,7 @@ impl Updater {
     /// its own. There is no worker, so nothing is ever
     /// checked, downloaded or installed, and no state file is read or
     /// written; requests go nowhere. It has nothing to offer: no notice, no
-    /// popup, no version available.
+    /// version available.
     pub fn off() -> Self {
         let (tx, _) = mpsc::channel();
         Self {
@@ -2246,7 +2267,7 @@ impl Updater {
     }
 
     pub(crate) fn just_installed(&self) -> bool {
-        self.state.lock().updated.is_some()
+        self.state.lock().updated
     }
 
     /// The GUI harness uses its cached release without a download worker.
@@ -2256,6 +2277,18 @@ impl Updater {
         self.tx = mpsc::channel().0;
         self.path = None;
         self.in_place = true;
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn preview_download(&self, done: Option<f32>) {
+        const TOTAL: u64 = 1000;
+        self.state.lock().phase = match done {
+            Some(done) => Phase::Downloading {
+                received: (done * TOTAL as f32) as u64,
+                total: TOTAL,
+            },
+            None => Phase::Installing,
+        };
     }
 
     fn with<T>(&self, change: impl FnOnce(&mut State) -> T) -> T {
@@ -2276,18 +2309,34 @@ impl Updater {
         })
     }
 
-    pub fn popup(&self) -> Option<Popup> {
-        self.with(|state| state.popup(now_secs()))
+    /// The version before the update that has just ended.
+    pub fn updated_from(&self) -> Option<String> {
+        self.state.lock().updated_from.clone()
     }
 
-    /// Later, Update now or closing the popup.
-    pub fn popup_closed(&self) {
-        self.with(|state| state.popup_closed(now_secs()));
+    /// Whether only the small "Update" at the top offers it.
+    pub fn quiet(&self) -> bool {
+        self.state.lock().quiet(now_secs())
     }
 
-    /// The popup for `version` is on screen.
-    pub fn popup_shown(&self, version: &str) {
-        self.state.lock().popup_shown(version);
+    /// "Update" at the top was clicked.
+    pub fn reopen(&self) {
+        self.state.lock().reopened = true;
+    }
+
+    /// See [`State::asks_at_close`].
+    pub fn asks_at_close(&self) -> bool {
+        self.in_place && self.with(|state| state.asks_at_close(now_secs()))
+    }
+
+    /// Whether the app closes once the update has started, or can't.
+    pub fn then_closes(&self) -> bool {
+        self.state.lock().then_close
+    }
+
+    /// What the helper's window says from now on.
+    pub fn set_words(&self, words: WindowWords) {
+        self.state.lock().words = words;
     }
 
     pub fn check_status(&self) -> CheckStatus {
@@ -2299,18 +2348,21 @@ impl Updater {
         self.state.lock().rechecking()
     }
 
-    /// The banner may be drawing just as a check finishes. Never display a
-    /// different release's notes alongside the version the user can see.
-    pub fn note_for(&self, version: &str) -> Option<String> {
-        self.state
-            .lock()
+    /// What `version` says about itself in `lang`, and in English. The line may
+    /// be drawing just as a check finishes: never the words of another release.
+    pub fn news_for(&self, version: &str, lang: Lang) -> Option<(News, News)> {
+        let state = self.state.lock();
+        let release = state
             .available()
-            .filter(|release| release.version == version)
-            .and_then(|release| release.note.clone())
+            .filter(|release| release.version == version)?;
+        let english = release.news.get(Lang::En.code())?;
+        let here = release.news.get(lang.code()).unwrap_or(english);
+        Some((here.clone(), english.clone()))
     }
 
-    pub fn will_queue(&self) -> bool {
-        self.installs_in_place() && self.state.lock().streaming
+    /// An iPad is connected, and an update would cut it off.
+    pub fn would_interrupt(&self) -> bool {
+        self.in_place && self.state.lock().streaming
     }
 
     /// A newer version, unless automatic checks are off and nobody asked.
@@ -2355,7 +2407,16 @@ impl Updater {
     }
 
     pub fn update_now(&self) {
-        let command = self.with(|state| state.update_now(state.streaming));
+        let command = self.with(State::update_now);
+        self.send(command);
+    }
+
+    pub fn when_done(&self) {
+        self.with(State::when_done);
+    }
+
+    pub fn update_and_close(&self) {
+        let command = self.with(State::update_and_close);
         self.send(command);
     }
 
@@ -2368,18 +2429,19 @@ impl Updater {
         self.with(State::cancel);
     }
 
-    pub fn later(&self) {
-        self.with(|state| state.later(now_secs()));
+    pub fn later(&self) -> Option<Again> {
+        self.with(|state| state.later(now_secs()))
     }
 
     /// Advances a queued update and hands a ready installer to the worker,
-    /// which starts the helper. `true` means the helper has taken over: close
-    /// the app now. Until then the app stays open, whatever the helper does.
+    /// which starts the helper. `true` means close the app now: the helper has
+    /// taken over, or Update and close came to nothing. Until then the app
+    /// stays open, whatever the helper does.
     pub fn tick(&self, streaming: bool) -> bool {
         let command = self.with(|state| state.tick(streaming, Instant::now()));
         self.send(command);
         let ready = self.with(|state| state.take_ready(streaming));
-        self.send(ready.map(|(path, release)| Command::Install(path, release)));
+        self.send(ready);
         self.with(|state| std::mem::take(&mut state.close))
     }
 }
@@ -2426,18 +2488,18 @@ impl Worker {
                         state.begin_check(manual);
                         state.beta_channel()
                     };
-                    (self.wake)(None);
+                    (self.wake)();
                     wait_while_checks_held();
                     let beta = beta.then(|| fetch_beta(&self.endpoints));
                     let result = (self.read_manifest())
                         .and_then(|data| parse_manifest(&data, &self.endpoints));
-                    let notify = self.update(|state| {
+                    self.update(|state| {
                         if let Some(beta) = beta {
                             state.finish_beta(beta);
                         }
                         state.finish_check(now_secs(), manual, result)
                     });
-                    (self.wake)(notify.as_deref());
+                    (self.wake)();
                 }
                 Command::Settings => {
                     let now = now_secs();
@@ -2460,7 +2522,7 @@ impl Worker {
                         self.update(|state| state.finish_beta(latest));
                     }
                     if !self.update(|state| state.download_starts(&release)) {
-                        (self.wake)(None);
+                        (self.wake)();
                         continue;
                     }
                     let state = self.state.clone();
@@ -2471,19 +2533,20 @@ impl Worker {
                         &release,
                         &download_dir(),
                         |received, total| {
-                            state.lock().progress(received, total);
+                            let wanted = state.lock().progress(received, total);
                             if last.elapsed() > Duration::from_millis(100) {
                                 last = Instant::now();
-                                wake(None);
+                                wake();
                             }
+                            wanted
                         },
                     );
                     self.update(|state| state.download_finished(result));
-                    (self.wake)(None);
+                    (self.wake)();
                 }
-                Command::Install(path, release) => {
-                    self.install(&path, &release);
-                    (self.wake)(None);
+                Command::Install(path, release, words) => {
+                    self.install(&path, &release, &words);
+                    (self.wake)();
                 }
             }
         }
@@ -2504,7 +2567,7 @@ impl Worker {
     /// already streaming (go back to waiting, unless the user chose Stop and
     /// update, which ends that stream), or new clients are refused until the
     /// host closes or the handoff fails.
-    fn install(&self, path: &Path, release: &Release) {
+    fn install(&self, path: &Path, release: &Release, words: &WindowWords) {
         let (before, after) = handoff_pause();
         std::thread::sleep(before);
         // Read on its own: the update state is never locked inside the session.
@@ -2521,7 +2584,7 @@ impl Worker {
             self.update(|state| state.requeue(path.to_path_buf()));
             return;
         }
-        match start_install(path, release) {
+        match start_install(path, release, words) {
             Ok(()) => {
                 tracing::info!(version = %release.version, "Update helper took over; closing");
                 self.update(State::install_started);

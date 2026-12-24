@@ -309,6 +309,10 @@ impl AnalyzerApp {
             }
             widgets::rule(ui);
         }
+        if super::whats_new::exists(platform) {
+            self.whats_new_row(ui);
+            widgets::rule(ui);
+        }
         let write = tr("Write to us");
         let mut clicked = false;
         widgets::setting_row(

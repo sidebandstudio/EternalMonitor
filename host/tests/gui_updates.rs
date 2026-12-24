@@ -1,0 +1,455 @@
+#![cfg(target_os = "macos")]
+//! An update as people meet it: the line at the bottom of the window, how it
+//! goes, what it says when it goes wrong, and What's new after it. Driven
+//! through AccessKit, with a picture of every state in
+//! `snapshots/update-*.png` and `snapshots/whats-new-*.png`.
+
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use eframe::egui::{self, accesskit::Role, vec2, Key, Vec2};
+use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::{Harness, SnapshotResults};
+use eternal_host::arrangement::Screen;
+use eternal_host::control::{
+    CaptureTarget, GuiControl, SharedControl, SupervisorCommand, CAPTURE_VIRTUAL_SENTINEL,
+};
+use eternal_host::gui::{AnalyzerApp, Platform};
+use eternal_host::pairing::Pairing;
+use eternal_host::settings::{KnownIpad, SettingsFile};
+use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
+use eternal_host::transport::link::PeerId;
+use eternal_host::transport::session::ConfigSource;
+use eternal_wire::v2::control::{
+    ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES,
+    FEATURE_SCREEN_CONTROLS, FEATURE_TABLET,
+};
+use serde_json::{json, Value};
+
+/// The window as it first opens, and the smallest it gets.
+const OPENS: Vec2 = vec2(820.0, 640.0);
+const SMALLEST: Vec2 = vec2(760.0, 560.0);
+const TOKEN: [u8; 16] = [0x22; 16];
+const QR_KEY: [u8; 16] = [0x11; 16];
+const IPAD: &str = "Test iPad";
+const CURRENT: &str = env!("CARGO_PKG_VERSION");
+
+struct Fixture<'a>(&'a SharedControl);
+impl ConfigSource for Fixture<'_> {
+    fn host_name(&self) -> String {
+        "DESK-PC".into()
+    }
+    fn stream_config(&self) -> StreamConfig {
+        StreamConfig {
+            stream_epoch: 1,
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            codec: 1,
+            flags: 0,
+            bitrate_bps: 15_000_000,
+        }
+    }
+    fn pairing(&self) -> Option<&parking_lot::Mutex<Pairing>> {
+        Some(&self.0.pairing)
+    }
+}
+
+struct Pc {
+    dir: PathBuf,
+}
+
+impl Pc {
+    fn new() -> Self {
+        let dir = std::env::temp_dir().join(format!("eternal-gui-updates-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("EternalMonitor")).unwrap();
+        // This test never touches the user's real settings.
+        std::env::set_var("APPDATA", &dir);
+        std::env::set_var("HOME", &dir);
+        std::env::set_var("COMPUTERNAME", "DESK-PC");
+        Self { dir }
+    }
+
+    /// The app as somebody opens it who had `before`, with `update` in what it
+    /// keeps about updates.
+    fn opens(&self, before: Option<&str>, language: &str, update: Value) -> SharedControl {
+        SettingsFile {
+            capture_display: Some(CAPTURE_VIRTUAL_SENTINEL.into()),
+            language: Some(language.into()),
+            last_ipad: Some(KnownIpad {
+                id: 7,
+                name: IPAD.into(),
+                ..Default::default()
+            }),
+            whats_new_seen: before.map(Into::into),
+            ..Default::default()
+        }
+        .save()
+        .unwrap();
+        std::fs::write(self.state(), update.to_string()).unwrap();
+        let mut stats = PipelineStats::new();
+        stats.listen_addr = "192.0.2.10:9876".into();
+        stats.pipeline_running = true;
+        stats.capture_resolution = (1920, 1080);
+        stats.usb_service_reachable = true;
+        *PIPELINE_STATS.lock() = stats;
+        eternal_host::firewall::set_test_report(None);
+        let shared = SharedControl::new(9876, 15_000_000);
+        shared.pairing.lock().configure(true, TOKEN);
+        // The same QR code in every picture.
+        shared.pairing.lock().set_test_qr_key(QR_KEY);
+        *shared.capture_target.lock() = CaptureTarget::from_setting(Some(CAPTURE_VIRTUAL_SENTINEL));
+        shared.desk.seen(0, vec![pc_screen(0, 1920, 1080)], None);
+        shared
+    }
+
+    fn state(&self) -> PathBuf {
+        self.dir.join("EternalMonitor/update-state.json")
+    }
+
+    fn saved(&self) -> Value {
+        serde_json::from_slice(&std::fs::read(self.state()).unwrap()).unwrap()
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+/// A release that was found just now.
+fn offered() -> Value {
+    let news = |reason, first, second, fix| {
+        json!({
+            "reason": reason,
+            "things": [["new", first], ["better", second], ["fixed", fix]],
+        })
+    };
+    json!({
+        "checked_at": now(),
+        "latest": {
+            "version": "99.0.0",
+            "installer": "https://github.com/sidebandstudio/EternalMonitor/releases/download/v99.0.0/EternalMonitor-Setup.exe",
+            "sha256": "0".repeat(64),
+            "news": {
+                "en": news(
+                    "The picture is there twice as fast",
+                    "Two iPads at once",
+                    "The picture is there twice as fast",
+                    "The sound comes back after sleep",
+                ),
+                "de": news(
+                    "Das Bild ist doppelt so schnell da",
+                    "Zwei iPads gleichzeitig",
+                    "Das Bild ist doppelt so schnell da",
+                    "Der Ton kommt nach dem Ruhezustand zurück",
+                ),
+                "ar": news(
+                    "تظهر الصورة بضعف السرعة",
+                    "جهازا iPad في الوقت نفسه",
+                    "تظهر الصورة بضعف السرعة",
+                    "يعود الصوت بعد السكون",
+                ),
+            },
+        },
+    })
+}
+
+/// What the app finds after an update from `from` that ended with `result`.
+fn ended(pc: &Pc, from: &str, to: &str, result: &str) -> Value {
+    let file = pc.dir.join("update-result.txt");
+    std::fs::write(&file, result).unwrap();
+    json!({ "checked_at": now(), "pending": [from, to], "pending_result": file })
+}
+
+/// The window as the program opens it.
+fn window(shared: &SharedControl, size: Vec2, scale: f32) -> Harness<'static, AnalyzerApp> {
+    let (supervisor_tx, commands): (_, Receiver<SupervisorCommand>) = std::sync::mpsc::channel();
+    std::mem::forget(commands);
+    let control = GuiControl {
+        shared: shared.clone(),
+        supervisor_tx,
+    };
+    let mut harness = Harness::builder()
+        .with_size(size)
+        .with_pixels_per_point(scale)
+        .with_step_dt(1.0 / 4.0)
+        .with_theme(egui::Theme::Dark)
+        .wgpu()
+        .build_eframe(|cc| {
+            let mut app = AnalyzerApp::for_platform(cc, control, Platform::Windows);
+            app.preview_setup_copy();
+            app.telling_whats_new()
+        });
+    harness.run_steps(4);
+    harness
+}
+
+fn pc_screen(left: i32, width: i32, height: i32) -> Screen {
+    Screen {
+        id: (1, left as u32),
+        ipad: false,
+        left,
+        top: 0,
+        width,
+        height,
+    }
+}
+
+fn hello() -> ControlMessage {
+    ControlMessage::Hello2(Hello2 {
+        proto_min: 2,
+        proto_max: 2,
+        client_nonce: 12,
+        listen_port: 50000,
+        decoder_caps: 3,
+        feature_caps: 3 | FEATURE_CHECKS_UPDATES | FEATURE_TABLET | FEATURE_SCREEN_CONTROLS,
+        screen_px_w: 2420,
+        screen_px_h: 1668,
+        screen_pt_w: 1210,
+        screen_pt_h: 834,
+        refresh_hz: 120,
+        device_name: IPAD.into(),
+        device_id: 7,
+        preferred_fps: 60,
+        auth_token: TOKEN,
+        pairing_code: 0,
+    })
+}
+
+/// The iPad connects and shows its picture.
+fn live(shared: &SharedControl) {
+    let peer = PeerId::usb(7);
+    let mut session = shared.session.lock();
+    let actions = session.handle_control(peer, 0, hello(), &Fixture(shared), Instant::now());
+    assert_eq!(actions.new_target, Some(peer));
+    let id = session.session_id().unwrap();
+    let report = ControlMessage::ReceiverReport(ReceiverReport {
+        stream_epoch: 1,
+        frames_complete: 40,
+        frags_received: 900,
+        rtt_ms_x10: 32,
+        ..Default::default()
+    });
+    session.handle_control(peer, id, report, &Fixture(shared), Instant::now());
+    drop(session);
+    eternal_host::capture::second_screen::set_test_second_screen(shared);
+}
+
+/// Said in the window, in whichever language it speaks.
+fn shows(harness: &Harness<'_, AnalyzerApp>, text: &str) -> bool {
+    harness.query_all_by_label(text).next().is_some()
+}
+
+fn press(harness: &mut Harness<'_, AnalyzerApp>, button: &str) {
+    harness.get_by_role_and_label(Role::Button, button).click();
+    harness.run_steps(4);
+}
+
+fn snapshot(harness: &mut Harness<'_, AnalyzerApp>, name: &str) {
+    harness.run_steps(4);
+    harness.snapshot(name);
+}
+
+/// One test: the windows share the settings folder and the pipeline figures.
+#[test]
+fn an_update_from_the_offer_to_what_is_new() {
+    let pc = Pc::new();
+    let mut results = SnapshotResults::new();
+    the_offer_says_what_gets_better(&pc, &mut results);
+    later_waits_longer_each_time(&pc, &mut results);
+    a_connected_ipad_is_asked_about(&pc, &mut results);
+    one_bar_from_the_click_on(&pc, &mut results);
+    what_went_wrong_has_one_button(&pc, &mut results);
+    a_small_update_is_one_line(&pc, &mut results);
+    a_big_one_shows_whats_new_once(&pc, &mut results);
+    the_other_languages_and_sizes(&pc, &mut results);
+    eternal_host::i18n::activate(eternal_host::i18n::Lang::En);
+}
+
+fn the_offer_says_what_gets_better(pc: &Pc, results: &mut SnapshotResults) {
+    let shared = pc.opens(Some(CURRENT), "en", offered());
+    let mut home = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "The picture is there twice as fast"));
+    // The version is no reason to update.
+    assert!(home.query_by_label_contains("99.0.0").is_none());
+    snapshot(&mut home, "update-offer");
+    press(&mut home, "What's in it");
+    assert!(shows(&home, "Two iPads at once"));
+    assert!(!shows(&home, "The sound comes back after sleep"));
+    snapshot(&mut home, "update-offer-open");
+    results.extend_harness(&mut home);
+}
+
+fn later_waits_longer_each_time(pc: &Pc, results: &mut SnapshotResults) {
+    const WEEK: u64 = 7 * 24 * 60 * 60;
+    let mut kept = offered();
+    for (said, wait) in [
+        ("OK. We ask again in a week", Some(WEEK)),
+        ("OK. We ask again in a month", Some(30 * 24 * 60 * 60)),
+        ("OK. It waits up there under Update", None),
+    ] {
+        let shared = pc.opens(Some(CURRENT), "en", kept.clone());
+        let mut home = window(&shared, OPENS, 1.0);
+        press(&mut home, "Later");
+        assert!(shows(&home, said), "{said}");
+        if kept["laters"].is_null() {
+            snapshot(&mut home, "update-later");
+        }
+        home.run_steps(40);
+        assert!(!shows(&home, said));
+        assert!(!shows(&home, "Update now"));
+        assert_eq!(shows(&home, "Update"), wait.is_none());
+        if let Some(wait) = wait {
+            kept["laters"] = json!(kept["laters"].as_u64().unwrap_or(0) + 1);
+            kept["later"] = json!(["99.0.0", now() - wait - 1]);
+        } else {
+            snapshot(&mut home, "update-small-button");
+            press(&mut home, "Update");
+            assert!(shows(&home, "Update now"));
+        }
+        results.extend_harness(&mut home);
+    }
+}
+
+fn a_connected_ipad_is_asked_about(pc: &Pc, results: &mut SnapshotResults) {
+    let shared = pc.opens(Some(CURRENT), "en", offered());
+    live(&shared);
+    let mut home = window(&shared, OPENS, 1.0);
+    snapshot(&mut home, "update-offer-connected");
+    press(&mut home, "When I'm done");
+    assert!(shows(&home, "It updates when you disconnect"));
+    snapshot(&mut home, "update-when-done");
+    press(&mut home, "Cancel");
+    assert!(shows(&home, "Update now"));
+    results.extend_harness(&mut home);
+}
+
+fn one_bar_from_the_click_on(pc: &Pc, results: &mut SnapshotResults) {
+    let shared = pc.opens(Some(CURRENT), "en", offered());
+    let mut home = window(&shared, OPENS, 1.0);
+    home.state_mut().preview_download(Some(0.55));
+    home.run_steps(8);
+    assert!(shows(&home, "Getting the new version"));
+    snapshot(&mut home, "update-download");
+    home.state_mut().preview_download(None);
+    home.run_steps(8);
+    assert!(shows(&home, "Windows asks in a moment. Click Yes"));
+    snapshot(&mut home, "update-windows-asks");
+    results.extend_harness(&mut home);
+}
+
+fn what_went_wrong_has_one_button(pc: &Pc, results: &mut SnapshotResults) {
+    let went_wrong = [
+        (
+            "setup_exit=2\n",
+            "Not updated. Windows needs a Yes",
+            "Try again",
+            "refused",
+        ),
+        (
+            "setup_exit=5\nfiles_in_use=1\n",
+            "Another program was using EternalMonitor's files",
+            "Update again",
+            "",
+        ),
+        (
+            "setup_exit=5\n",
+            "The update was stopped halfway",
+            "Update again",
+            "",
+        ),
+        (
+            "reason=host-still-open\n",
+            "EternalMonitor was still open somewhere else",
+            "Try again",
+            "",
+        ),
+    ];
+    for (result, says, button, picture) in went_wrong {
+        let mut kept = offered();
+        let left = ended(pc, CURRENT, "99.0.0", result);
+        kept["pending"] = left["pending"].clone();
+        kept["pending_result"] = left["pending_result"].clone();
+        let shared = pc.opens(Some(CURRENT), "en", kept);
+        let mut home = window(&shared, OPENS, 1.0);
+        assert!(shows(&home, says), "{result}");
+        home.get_by_role_and_label(Role::Button, button);
+        if !picture.is_empty() {
+            snapshot(&mut home, &format!("update-{picture}"));
+        }
+        results.extend_harness(&mut home);
+    }
+}
+
+fn a_small_update_is_one_line(pc: &Pc, results: &mut SnapshotResults) {
+    let kept = ended(pc, CURRENT, CURRENT, "setup_exit=0\n");
+    let shared = pc.opens(Some(CURRENT), "en", kept);
+    let mut home = window(&shared, OPENS, 1.0);
+    home.state_mut().preview_small_update();
+    home.run_steps(4);
+    assert!(shows(&home, "2 fixes"));
+    snapshot(&mut home, "update-small");
+    home.get_by_label("2 fixes").click();
+    home.run_steps(4);
+    snapshot(&mut home, "update-small-open");
+    press(&mut home, "OK");
+    home.run_steps(4);
+    assert!(!shows(&home, "2 fixes"));
+    results.extend_harness(&mut home);
+}
+
+fn a_big_one_shows_whats_new_once(pc: &Pc, results: &mut SnapshotResults) {
+    let kept = ended(pc, "0.3.8", CURRENT, "setup_exit=0\n");
+    let shared = pc.opens(None, "en", kept);
+    let mut home = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "What's new in EternalMonitor"));
+    assert!(shows(&home, "Your iPad and your settings are still here."));
+    let saved = SettingsFile::load();
+    assert_eq!(saved.whats_new_seen.as_deref(), Some(CURRENT));
+    // Long enough for the scene to come to its end.
+    home.run_steps(80);
+    snapshot(&mut home, "whats-new");
+    // The fixes are one closed line.
+    let line = eternal_host::i18n::fixes(3);
+    assert!(!shows(&home, "Your monitors keep their own refresh rate"));
+    home.get_by_label(&line).click();
+    home.run_steps(4);
+    snapshot(&mut home, "whats-new-fixes");
+    home.get_by_label(&line).click();
+    home.run_steps(4);
+    press(&mut home, "All changes");
+    snapshot(&mut home, "whats-new-changes");
+    home.key_press(Key::Escape);
+    home.run_steps(4);
+    press(&mut home, "Try it");
+    // It is left for the page, and one click away.
+    press(&mut home, "What's new");
+    press(&mut home, "Done");
+    assert!(!shows(&home, "What's new"));
+    results.extend_harness(&mut home);
+    drop(home);
+    // Once only.
+    let mut again = window(&shared, OPENS, 1.0);
+    assert!(!shows(&again, "What's new in EternalMonitor"));
+    results.extend_harness(&mut again);
+}
+
+fn the_other_languages_and_sizes(pc: &Pc, results: &mut SnapshotResults) {
+    for (language, name) in [("de", "german"), ("ar", "arabic")] {
+        let shared = pc.opens(Some(CURRENT), language, offered());
+        let mut home = window(&shared, SMALLEST, 1.0);
+        snapshot(&mut home, &format!("update-offer-{name}"));
+        results.extend_harness(&mut home);
+        drop(home);
+        let kept = ended(pc, "0.3.8", CURRENT, "setup_exit=0\n");
+        let shared = pc.opens(None, language, kept);
+        let mut home = window(&shared, SMALLEST, 1.0);
+        home.run_steps(80);
+        snapshot(&mut home, &format!("whats-new-{name}"));
+        results.extend_harness(&mut home);
+    }
+}
