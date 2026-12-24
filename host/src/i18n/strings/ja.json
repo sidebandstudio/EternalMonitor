@@ -1312,5 +1312,15 @@
   "Show the code": "コードを表示",
   "EternalMonitor is still closing": "EternalMonitorはまだ終了処理中です",
   "It opens again in a moment.": "まもなく開き直します。",
-  "Too many wrong codes. Older iPad apps can try again in {minutes} min.": "間違ったコードが多すぎます。古いiPadアプリは{minutes}分後にもう一度試せます。"
+  "Too many wrong codes. Older app versions can try again in {minutes} min.": "間違ったコードが多すぎます。古いバージョンのアプリは{minutes}分後にもう一度試せます。",
+  "A new device on Wi-Fi types it once.": "Wi-Fiで新しく接続するデバイスで一度だけ入力します。",
+  "A smaller size makes everything larger. Each device keeps its own.": "小さくするほど、すべてが大きく表示されます。デバイスごとに保存されます。",
+  "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "今は、同じネットワークのどのデバイスでも接続して、このPCのマウスとキーボードを使えます。ネットワーク上の機器がすべて自分のものでなければ、オンにしてください。",
+  "This PC can't read its list of devices": "このPCはデバイスの一覧を読み込めません",
+  "Let older app versions connect": "古いバージョンのアプリも接続",
+  "They can't connect privately yet. This turns off by itself once all your devices have a newer app.": "まだプライベート接続ができません。すべてのデバイスが新しいアプリになると自動でオフになります。",
+  "They can't connect privately. Update EternalMonitor on that device, then it connects.": "プライベート接続ができません。そのデバイスのEternalMonitorをアップデートすると接続できます。",
+  "Older app versions share one key. Devices that will ask for the code once more: {number}": "古いバージョンのアプリは1つのキーを共有しています。もう一度コードが必要になるデバイス: {number}",
+  "Older app versions can't connect any more": "古いバージョンのアプリは接続できなくなりました",
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "そのデバイスのEternalMonitorをアップデートすると接続できます。設定で、古いアプリをあと30日間許可できます。"
 }

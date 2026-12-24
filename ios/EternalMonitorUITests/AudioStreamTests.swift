@@ -9,12 +9,13 @@ final class AudioStreamTests: UITestCase {
         app.launchEnvironment["EM_E2E_LOG"] = "1"
         launchCleanly(app)
         waitForHUD(app, containing: "PC audio playing")
-        setSound(app, from: "On this iPad", to: "On your PC")
+        let here = UIDevice.current.userInterfaceIdiom == .phone ? "On this iPhone" : "On this iPad"
+        setSound(app, from: here, to: "On your PC")
         waitForHUD(app, containing: "PC audio muted or unavailable")
         let disconnect = app.buttons["display.disconnect"]
         XCTAssertTrue(disconnect.exists)
         capture("audio-muted-hud", app: app)
-        setSound(app, from: "On your PC", to: "On this iPad")
+        setSound(app, from: "On your PC", to: here)
         openSettings(app)
         let audio = app.descendants(matching: .any)["settings.hostAudio"].firstMatch
         let diagnostics = app.buttons["settings.diagnostics"]

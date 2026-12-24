@@ -12,9 +12,9 @@ what has already shipped.
   people use: which setups work, how smooth they feel and the latency the apps
   report, published on the [compatibility page](https://eternalmonitor.dev/compatibility.html).
   Send yours with the [compatibility report](https://github.com/sidebandstudio/EternalMonitor/issues/new?template=compatibility.yml).
-- **Mac.** Use your iPad or iPhone Duo as a second screen for your Mac.
-- **iPhone Duo.** Use your iPhone Duo as a second screen, with a separate app,
-  EternalMonitor Duo, and its own TestFlight.
+- **Mac.** Use your iPad or iPhone as a second screen for your Mac.
+- **iPhone and iPhone Duo.** The iPad app also runs on iPhone, and on both
+  screens of iPhone Duo.
 
 ## Help build it
 

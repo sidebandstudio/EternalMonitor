@@ -176,6 +176,7 @@ struct FeedbackCopySheet: View {
             .background(Theme.canvas.ignoresSafeArea())
             .navigationTitle(L("Send feedback"))
             .navigationBarTitleDisplayMode(.inline)
+            .keepsNavigationBar()
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(L("Done")) { dismiss() }

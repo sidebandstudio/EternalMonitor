@@ -5,10 +5,10 @@ final class DisplayStateTests: UITestCase {
     func testTabletAreaBlankAndReturn() {
         let device = XCUIDevice.shared
         let original = device.orientation
-        device.orientation = .portrait
+        rotate(.portrait)
         // XCTest can report .unknown on first launch. Leaving that value
         // set keeps the simulator sideways for the rest of the suite.
-        defer { device.orientation = original.isValidInterfaceOrientation ? original : .portrait }
+        defer { rotate(original.isValidInterfaceOrientation ? original : .portrait) }
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-uiTestProbe", "YES"]
         app.launchEnvironment["EM_UI_PREVIEW"] = "tablet"
@@ -29,33 +29,42 @@ final class DisplayStateTests: UITestCase {
         /// A run that stopped halfway leaves its choices saved.
         func set(_ tile: String, to value: String) {
             app.openControls()
+            // Where a finger is all there is, nothing offers to change it.
+            if tile == "tablet.tool", !deviceTakesPencil { return XCTAssertFalse(app.buttons[tile].exists) }
             let tile = app.buttons[tile]
             if tile.value as? String != value { tile.tap() }
             let expected = NSPredicate(format: "value == %@", value)
             XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: expected, object: tile)], timeout: 5), .completed)
         }
+        /// A small iPhone shows it only after some scrolling.
+        func press(_ button: String) {
+            XCTAssertTrue(app.swipeUp(toReveal: app.buttons[button]))
+            app.buttons[button].tap()
+        }
         func resetArea() {
             app.openControls()
             app.buttons["tablet.area"].tap()
-            app.buttons["tablet.reset"].tap()
+            press("tablet.reset")
         }
         resetArea()
-        app.buttons["display.done"].tap()
+        press("display.done")
         set("tablet.moveOnly", to: "Off")
         set("tablet.tool", to: "Apple Pencil")
         app.closeControls()
-        let fingerHint = NSPredicate(format: "label CONTAINS %@", "To draw with a finger, tap the bar at the top.")
-        XCTAssertTrue(app.descendants(matching: .any).matching(fingerHint).firstMatch.waitForExistence(timeout: 5))
-        capture("graphics-tablet")
-        center.tap()
-        checkPresses(0)
+        if deviceTakesPencil {
+            let fingerHint = NSPredicate(format: "label CONTAINS %@", "To draw with a finger, tap the bar at the top.")
+            XCTAssertTrue(app.descendants(matching: .any).matching(fingerHint).firstMatch.waitForExistence(timeout: 5))
+            capture("graphics-tablet")
+            center.tap()
+            checkPresses(0)
+        }
         set("tablet.tool", to: "Finger")
         app.buttons["tablet.area"].tap()
         let slider = app.sliders["Size"]
         XCTAssertTrue(slider.waitForExistence(timeout: 5))
         slider.adjust(toNormalizedSliderPosition: 0.5)
         capture("tablet-area")
-        app.buttons["display.done"].tap()
+        press("display.done")
         app.closeControls()
         // The tap that closed the panel pressed nothing, nor does one beside
         // the smaller area.
@@ -79,7 +88,7 @@ final class DisplayStateTests: UITestCase {
         set("tablet.blank", to: "Off")
         app.closeControls()
         capture("tablet-finger")
-        device.orientation = .landscapeLeft
+        rotate(.landscapeLeft)
         let landscape = NSPredicate { view, _ in
             guard let window = view as? XCUIApplication else { return false }
             return window.frame.width > window.frame.height
@@ -90,7 +99,7 @@ final class DisplayStateTests: UITestCase {
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         checkPresses(3)
         resetArea()
-        app.buttons["display.done"].tap()
+        press("display.done")
         set("tablet.tool", to: "Apple Pencil")
         capture("tablet-landscape")
         app.tapControl("display.disconnect", until: app.buttons["settings.button"])

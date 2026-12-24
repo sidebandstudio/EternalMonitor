@@ -1371,9 +1371,12 @@ impl AnalyzerApp {
     }
 
     fn paired_with(&self, device: &NewPairing) -> String {
-        let ipad = tr("Paired with an iPad");
+        let ipad = || tr("Paired with an iPad");
         match device.name.as_str() {
-            "" => self.platform.says(ipad, tr("Paired with a device")).into(),
+            "" => self
+                .platform
+                .says(ipad(), tr("Paired with a device"))
+                .into(),
             name => home::about(name, |device| trf("Paired with {device}", device), ipad),
         }
     }
@@ -1382,18 +1385,21 @@ impl AnalyzerApp {
     /// device with only the buttons is none. A window that Windows opened at
     /// the sign-in is nobody's yet.
     fn cable_wish(&self, seen: bool, client: &ClientSnapshot) -> Wish {
+        let iphone = self.awaits_iphone(client);
         match client.info.as_ref().filter(|info| !info.only_deck()) {
-            None if seen && self.sign_in.is_none() => Wish::Person,
-            Some(_) if !client.on_usb() => Wish::Wifi,
+            None if seen && self.sign_in.is_none() => Wish::Person { iphone },
+            Some(_) if !client.on_usb() => Wish::Wifi {
+                iphone: iphone == Some(true),
+            },
             _ => Wish::Nobody,
         }
     }
 
     /// What the question before Remove says: the others that pair again too.
     fn remove_question(&self, device: &NewPairing) -> (String, String) {
-        let ipad = tr("Remove this iPad?");
+        let ipad = || tr("Remove this iPad?");
         let title = match device.name.as_str() {
-            "" => self.platform.says(ipad, tr("Remove this device?")).into(),
+            "" => self.platform.says(ipad(), tr("Remove this device?")).into(),
             name => home::about(name, |device| trf("Remove {device}?", device), ipad),
         };
         let mut text = tr("It can only connect after pairing again.").to_owned();
@@ -1837,6 +1843,7 @@ impl eframe::App for AnalyzerApp {
         // is started here, once its wait is over.
         crate::capture::second_screen::retry_saving(&self.control.shared);
         let client = ClientSnapshot::take(&self.control);
+        i18n::for_iphone(self.owner_has_iphone(&client));
         self.observe_session(&client);
         self.fix_logic();
         #[cfg(windows)]

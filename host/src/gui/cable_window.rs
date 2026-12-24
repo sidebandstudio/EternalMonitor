@@ -8,7 +8,7 @@ use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
 use super::{AnalyzerApp, StatsSnapshot};
-use crate::i18n::{tr, trf};
+use crate::i18n::{about_device, tr, trf};
 use crate::transport::apple_usb::APPLE_DEVICES_STORE_URL;
 use crate::transport::cable::way::{NotInstalled, Order, Say};
 use crate::transport::cable::{order, Progress, View, STORE_TERMS};
@@ -24,8 +24,12 @@ fn terms() -> [(&'static str, &'static str); 3] {
 }
 
 /// A card on the home page for what isn't said in the window: the title, the
-/// text, and whether **Fix it** helps.
-pub(super) fn card(say: Say) -> Option<(&'static str, &'static str, bool)> {
+/// text, and whether **Fix it** helps. About an `iphone`, or an iPad.
+pub(super) fn card(say: Say, iphone: bool) -> Option<(&'static str, &'static str, bool)> {
+    about_device(iphone, || card_words(say))
+}
+
+fn card_words(say: Say) -> Option<(&'static str, &'static str, bool)> {
     Some(match say {
         Say::GettingReady => (
             tr("Windows is still getting ready for your iPad"),
@@ -145,7 +149,7 @@ impl AnalyzerApp {
         if !self.cable_window_open {
             return;
         }
-        let words = words(&snap.cable);
+        let words = about_device(snap.cable.iphone, || words(&snap.cable));
         let mut answer = None;
         let modal = egui::Modal::new(egui::Id::new("cable-window"))
             .backdrop_color(Color32::from_black_alpha(140))
@@ -243,18 +247,21 @@ impl AnalyzerApp {
 
     /// Someone opened Apple Devices, and it can't see the iPad we hold.
     pub(super) fn cable_notice(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
-        let (title, body, button) = match snap.cable.say {
-            Say::CantSee => (
+        let words = || match snap.cable.say {
+            Say::CantSee => Some((
                 tr("Apple Devices can't see your iPad"),
                 tr("It can't while your iPad is your second screen here."),
                 Some(tr("Let Apple Devices use it")),
-            ),
-            Say::LetGo => (
+            )),
+            Say::LetGo => Some((
                 tr("Unplug the cable and plug it in again"),
                 tr("Then Apple Devices can use your iPad."),
                 None,
-            ),
-            _ => return,
+            )),
+            _ => None,
+        };
+        let Some((title, body, button)) = about_device(snap.cable.iphone, words) else {
+            return;
         };
         let width = button.map_or(0.0, |label| widgets::button_width(ui, None, label));
         widgets::banner(ui, ACCENT, Icon::Plug, title, body, width, |ui| {

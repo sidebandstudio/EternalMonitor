@@ -8,13 +8,18 @@ import SwiftUI
 struct WelcomeScreen: View {
     let find: () -> Void
     @ObservedObject private var language = LanguageStore.shared
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        ConnectPage(glows: true) {
-            WelcomeDrawing()
+        // Nothing sits in the corners here, so a low iPhone screen fits it all.
+        ConnectPage(glows: true, margin: DeviceNoun.isPhone ? 24 : 54) {
+            // Very large text needs an iPhone's whole screen.
+            if !DeviceNoun.isPhone || !textSize.isAccessibilitySize { WelcomeDrawing() }
             ConnectTitle(text: L("Make this iPad your PC's second screen")).padding(.top, 22)
             Text(sub)
                 .font(.app(19, relativeTo: .title3))
+                // The website's address in one piece.
+                .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility2 : .accessibility5))
                 .lineSpacing(4)
                 .foregroundStyle(Theme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -41,7 +46,14 @@ struct WelcomeScreen: View {
 
 /// A PC and an iPad with one window running across both.
 private struct WelcomeDrawing: View {
+    @Environment(\.lowScreen) private var low
+
     var body: some View {
+        // There, the button below it comes first.
+        if !low { drawing }
+    }
+
+    private var drawing: some View {
         Canvas { context, _ in
             let grey = GraphicsContext.Shading.color(Color(hex: 0x5C5D67))
             let line = StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round)
@@ -75,8 +87,7 @@ struct LookingScreen: View {
     var body: some View {
         ConnectPage {
             ConnectTitle(text: L("Looking for your PC"))
-            VStack(spacing: 22) {
-                PCPicture(empty: true)
+            PCAndWords(empty: true, spacing: 22) {
                 ConnectProgress(text: L("Looking on your Wi-Fi")).frame(minHeight: 54)
             }
             .modifier(PCCardBackground())
@@ -153,7 +164,7 @@ struct PCsScreen<Notices: View>: View {
     var cable: (() -> Void)?
 
     var body: some View {
-        GeometryReader { geometry in page(rows: geometry.size.width < 600) }
+        GeometryReader { geometry in page(rows: geometry.size.width < 600 || geometry.size.isLowScreen) }
     }
 
     private func page(rows: Bool) -> some View {
@@ -162,7 +173,7 @@ struct PCsScreen<Notices: View>: View {
             VStack(spacing: 12) { notices }
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: 560)
-                .padding(.bottom, 24)
+                .padding(.bottom, DeviceNoun.isPhone ? 8 : 24)
             if pcs.count == 1, let pc = pcs.first {
                 ConnectTitle(text: pc.lastUsed != nil ? L("Welcome back") : L("Is this your computer?"))
                 PCCard(computer: pc.computer, note: note(pc), ready: pc.host != nil) { connect(pc) }
@@ -175,7 +186,7 @@ struct PCsScreen<Notices: View>: View {
                 }
                 let kinds = pcs.map { $0.kindToTell(from: pcs) }
                 Group {
-                    // One under the other on a narrow window, or side by side.
+                    // One under the other on a narrow window or a low screen, or side by side.
                     if rows {
                         VStack(spacing: 10) {
                             ForEach(Array(zip(pcs, kinds)), id: \.0.id) { pc, kind in
@@ -234,12 +245,14 @@ struct NoPCScreen<Notices: View>: View {
             VStack(spacing: 12) { notices }
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: 560)
-                .padding(.bottom, 24)
+                .padding(.bottom, DeviceNoun.isPhone ? 8 : 24)
             ConnectTitle(text: L("Open EternalMonitor on your PC"))
             ConnectText(text: L("We'll keep looking. Your PC shows up here by itself."))
             ConnectProgress(text: L("Looking on your Wi-Fi")).padding(.top, 22)
             VStack(spacing: 0) {
-                tip("power", L("Is the PC on and awake?"), L("EternalMonitor should say \"Ready for your iPad\""))
+                // A PC this iPhone used before calls it an iPhone.
+                tip("power", L("Is the PC on and awake?"),
+                    L("EternalMonitor should say \"Ready for your iPad\"", quotesPC: saved.isEmpty))
                 divider
                 tip("wifi", L("Is the PC on the same Wi-Fi?"), L("A wired PC on the same router is fine"))
                 if !cableIsIn {
@@ -293,6 +306,8 @@ struct NoPCScreen<Notices: View>: View {
             }
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
+            // Larger, the app's name doesn't fit beside the icon on an iPhone.
+            .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility2 : .accessibility5))
             Spacer(minLength: 0)
             if opens {
                 Image(systemName: "chevron.forward")
@@ -342,38 +357,48 @@ struct AddressScreen: View {
     var body: some View {
         // Side by side, or one under the other when the text is very large.
         let fields = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
-        ConnectPage {
-            ConnectTitle(text: L("Type your PC's address"))
-            ConnectText(text: L("On the PC, open Settings, then Advanced. Copy the address you see there."))
-            fields {
-                field(.host, L("PC address"), "192.168.1.20", $entry.host, .URL)
-                    .onChange(of: entry.host) { old, new in
-                        if AddressEntry.isPaste(new, over: old) { split() }
-                    }
-                field(.port, L("Port"), "9876", $entry.port, .numberPad)
-                    .frame(width: textSize.isAccessibilitySize ? nil : 118)
+        // The keyboard leaves an iPhone on its side little room.
+        GeometryReader { geometry in
+            let tight = DeviceNoun.isPhone && geometry.size.height < 320
+            let beside = tight && geometry.size.width > 560 && !textSize.isAccessibilitySize
+            ConnectPage(margin: tight ? 10 : 54) {
+                ConnectTitle(text: L("Type your PC's address"), size: tight ? 26 : 34)
+                ConnectText(text: L("On the PC, open Settings, then Advanced. Copy the address you see there."))
+                fields {
+                    field(.host, L("PC address"), "192.168.1.20", $entry.host, .URL)
+                        .onChange(of: entry.host) { old, new in
+                            if AddressEntry.isPaste(new, over: old) { split() }
+                        }
+                    field(.port, L("Port"), "9876", $entry.port, .numberPad)
+                        .frame(width: textSize.isAccessibilitySize ? nil : 118)
+                    if beside { connectButton }
+                }
+                .environment(\.layoutDirection, .leftToRight)
+                .frame(maxWidth: beside ? 600 : 480)
+                .padding(.top, tight ? 12 : 26)
+                advice.padding(.top, 14)
+                ConnectButtons {
+                    Button(action: back) { Text(L("Back")) }
+                        .buttonStyle(ConnectButtonStyle(kind: .quiet))
+                        .keyboardShortcut(.cancelAction)
+                        .accessibilityIdentifier("connect.addressBack")
+                    if !beside { connectButton }
+                }
+                .padding(.top, tight ? 8 : 20)
             }
-            .environment(\.layoutDirection, .leftToRight)
-            .frame(maxWidth: 480)
-            .padding(.top, 26)
-            advice.padding(.top, 14)
-            ConnectButtons {
-                Button(action: back) { Text(L("Back")) }
-                    .buttonStyle(ConnectButtonStyle(kind: .quiet))
-                    .keyboardShortcut(.cancelAction)
-                    .accessibilityIdentifier("connect.addressBack")
-                Button(action: submit) { Text(L("Connect")) }
-                    .buttonStyle(ConnectButtonStyle(kind: .primary))
-                    .disabled(!isReady)
-                    .accessibilityLabel(L("Connect to PC"))
-                    .accessibilityIdentifier("connect.button")
-            }
-            .padding(.top, 20)
         }
         .onAppear {
             split()
             focused = .host
         }
+    }
+
+    private var connectButton: some View {
+        Button(action: submit) { Text(L("Connect")) }
+            .buttonStyle(ConnectButtonStyle(kind: .primary))
+            .disabled(!isReady)
+            .accessibilityLabel(L("Connect to PC"))
+            .accessibilityIdentifier("connect.button")
     }
 
     private var trimmed: String { entry.host.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -483,10 +508,9 @@ struct ReturningScreen: View {
     let cancel: () -> Void
 
     var body: some View {
-        ConnectPage(glows: true) {
+        ConnectPage(glows: true, margin: DeviceNoun.isPhone ? 24 : 54) {
             ConnectTitle(text: L("Welcome back"))
-            VStack(spacing: 15) {
-                PCPicture(kind: pc?.kind).padding(.bottom, 4)
+            PCAndWords(kind: pc?.kind) {
                 if let pc {
                     VStack(spacing: 4) {
                         ComputerNameText(name: pc.name)
@@ -582,6 +606,27 @@ struct CheckingScreen: View {
     }
 }
 
+/// The PC with what is wrong on the corner of its picture.
+private struct TroublePicture: View {
+    let kind: Computer.Kind?
+    let badge: String
+    @Environment(\.lowScreen) private var low
+
+    var body: some View {
+        PCPicture(kind: kind, width: low ? 76 : 170)
+            .overlay(alignment: .topTrailing) {
+                Image(systemName: badge)
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(Theme.warning)
+                    .frame(width: 38, height: 38)
+                    .background(Circle().fill(Color(hex: 0x2A2213)))
+                    .overlay(Circle().strokeBorder(Theme.warning, lineWidth: 1.5))
+                    .offset(x: 13, y: -13)
+                    .accessibilityHidden(true)
+            }
+    }
+}
+
 /// What happened, one thing to do, and two other ways on: the cable and help.
 struct TroubleScreen: View {
     let trouble: Trouble
@@ -596,7 +641,7 @@ struct TroubleScreen: View {
     var body: some View {
         ConnectPage {
             if let pc = trouble.pc {
-                PCPicture(kind: pc.kind, width: 170).overlay(alignment: .topTrailing) { badge }
+                TroublePicture(kind: pc.kind, badge: trouble.badge)
             } else {
                 Image(systemName: trouble.symbol)
                     .font(.system(size: 48, weight: .light))
@@ -636,18 +681,6 @@ struct TroubleScreen: View {
         .onChange(of: [trouble.shownTitle, trouble.detail.text] + [trouble.hint?.text].compactMap { $0 }) { _, words in
             AccessibilityNotification.Announcement(words.joined(separator: ". ")).post()
         }
-    }
-
-    /// What is wrong, on the corner of the PC's picture.
-    private var badge: some View {
-        Image(systemName: trouble.badge)
-            .font(.system(size: 17, weight: .medium))
-            .foregroundStyle(Theme.warning)
-            .frame(width: 38, height: 38)
-            .background(Circle().fill(Color(hex: 0x2A2213)))
-            .overlay(Circle().strokeBorder(Theme.warning, lineWidth: 1.5))
-            .offset(x: 13, y: -13)
-            .accessibilityHidden(true)
     }
 
     private func otherPC(_ pc: HomePC) -> some View {

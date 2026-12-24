@@ -1312,5 +1312,15 @@
   "Show the code": "Show the code",
   "EternalMonitor is still closing": "EternalMonitor is still closing",
   "It opens again in a moment.": "It opens again in a moment.",
-  "Too many wrong codes. Older iPad apps can try again in {minutes} min.": "Too many wrong codes. Older iPad apps can try again in {minutes} min."
+  "Too many wrong codes. Older app versions can try again in {minutes} min.": "Too many wrong codes. Older app versions can try again in {minutes} min.",
+  "A new device on Wi-Fi types it once.": "A new device on Wi-Fi types it once.",
+  "A smaller size makes everything larger. Each device keeps its own.": "A smaller size makes everything larger. Each device keeps its own.",
+  "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.",
+  "This PC can't read its list of devices": "This PC can't read its list of devices",
+  "Let older app versions connect": "Let older app versions connect",
+  "They can't connect privately yet. This turns off by itself once all your devices have a newer app.": "They can't connect privately yet. This turns off by itself once all your devices have a newer app.",
+  "They can't connect privately. Update EternalMonitor on that device, then it connects.": "They can't connect privately. Update EternalMonitor on that device, then it connects.",
+  "Older app versions share one key. Devices that will ask for the code once more: {number}": "Older app versions share one key. Devices that will ask for the code once more: {number}",
+  "Older app versions can't connect any more": "Older app versions can't connect any more",
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days."
 }

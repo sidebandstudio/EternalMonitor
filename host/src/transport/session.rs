@@ -3384,6 +3384,28 @@ mod tests {
         }
     }
 
+    /// Two of the apps on one iPhone, such as a test app and the released
+    /// one, are two devices at one address.
+    #[test]
+    fn a_second_app_on_the_same_phone_connects_once_the_first_left() {
+        let mut session = Session::new(100);
+        let now = Instant::now();
+        let (first, second) = (addr([10, 0, 0, 5], 50000), addr([10, 0, 0, 5], 50001));
+        let ack = |actions: &Actions| pair_ack(actions).status;
+        session.handle_control(first, 0, identified_hello(1, 77), &TestConfig, now);
+        let id = session.session_id().unwrap();
+        let early = session.handle_control(second, 0, identified_hello(2, 88), &TestConfig, now);
+        assert_eq!(ack(&early), HelloStatus::Busy);
+        assert_eq!(session.session_id(), Some(id), "the first one goes on");
+
+        // It says goodbye as it leaves the screen.
+        let bye = ControlMessage::Bye(ByeReason::AppBackground);
+        session.handle_control(first, id, bye, &TestConfig, now);
+        let next = session.handle_control(second, 0, identified_hello(3, 88), &TestConfig, now);
+        assert_eq!(ack(&next), HelloStatus::Ok);
+        assert_eq!(session.client_info().unwrap().device_id, 88);
+    }
+
     #[test]
     fn legacy_identity_stays_on_its_link_and_usb_never_requests_retransmits() {
         let mut session = Session::new(100);

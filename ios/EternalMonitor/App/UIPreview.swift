@@ -16,7 +16,8 @@ import SwiftUI
 /// opens the panel at once, and `EM_UI_TOUR=1` lets the short tour come.
 /// `EM_UI_PC_SETTINGS=1` is a PC that has this
 /// device's settings, `EM_UI_PC_TOUCH=1` one that turns touch on, and
-/// `EM_UI_PC_DRAWING=1` one that turned Drawing mode on.
+/// `EM_UI_PC_DRAWING=1` one that turned Drawing mode on. `EM_UI_PC_TOUCHSCREEN=1` takes
+/// fingers as a touchscreen's.
 /// `names|names-alike|names-long|names-arabic` list computers with the names
 /// their owners gave them, and `names-older` one without such a name.
 /// `EM_UI_GIVEN_NAME` gives the PC of every other mode one, and

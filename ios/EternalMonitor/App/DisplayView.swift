@@ -108,6 +108,9 @@ struct DisplayView: View {
         }
     }
 
+    /// Keeps a long notice off an iPhone's screen edges.
+    private static let pillMargin: CGFloat = DeviceNoun.isPhone ? 16 : 0
+
     private var pcLockedText: String {
         connectionManager.sessionHostIsMac ? L("Your Mac is locked. Unlock it to continue.")
             : L("Your PC is locked. Unlock it to continue.")
@@ -128,6 +131,7 @@ struct DisplayView: View {
         .padding(.horizontal, 18)
         .frame(minHeight: 44)
         .background(glass(Capsule()))
+        .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(pcLockedText)
         .accessibilityIdentifier("display.pcLocked")
@@ -148,6 +152,7 @@ struct DisplayView: View {
         .padding(.horizontal, 18)
         .frame(minHeight: 44)
         .background(glass(Capsule()))
+        .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Your PC has no active display. Turn on a screen to continue."))
         .accessibilityIdentifier("display.pcNoDisplay")
@@ -169,6 +174,7 @@ struct DisplayView: View {
         .padding(.vertical, 10)
         .frame(minHeight: 44)
         .background(glass(Capsule()))
+        .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Second screen is made for Windows 11 and works on some Windows 10 PCs. Showing your PC's screen instead."))
         .accessibilityIdentifier("display.needsWindows11")
@@ -211,6 +217,7 @@ struct DisplayView: View {
         .padding(.horizontal, 18)
         .frame(minHeight: 44)
         .background(glass(Capsule()))
+        .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Your PC is restarting the stream…"))
         .accessibilityIdentifier("display.pcRestarting")
@@ -229,6 +236,7 @@ struct DisplayView: View {
         .padding(.horizontal, 18)
         .frame(minHeight: 44)
         .background(glass(Capsule()))
+        .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Restoring the picture"))
         .accessibilityIdentifier("display.restoringPicture")
@@ -253,10 +261,12 @@ private struct ReconnectingCard: View {
     private static let ignoresTouches = Duration.seconds(0.5)
     @State private var takesTouches = false
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
         VStack(spacing: 12) {
-            PCPicture(kind: pc?.kind, width: 130)
+            // An iPhone on its side has no room for it.
+            if height != .compact { PCPicture(kind: pc?.kind, width: 130) }
             VStack(spacing: 6) {
                 Text(pc.map { L("Reconnecting to \($0.inText)") } ?? L("Reconnecting to your PC"))
                     .font(.app(21, .semibold, relativeTo: .headline))
@@ -282,6 +292,8 @@ private struct ReconnectingCard: View {
         .frame(maxWidth: textSize.isAccessibilitySize ? 640 : 440)
         .background(glass(RoundedRectangle(cornerRadius: 22, style: .continuous)))
         .padding(.horizontal, 16)
+        // Its button stays on an iPhone's screen.
+        .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))
         .allowsHitTesting(takesTouches)
         .task {
             #if DEBUG
