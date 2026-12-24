@@ -403,6 +403,7 @@ struct ConnectView: View {
         }
         .padding(.horizontal, 20)
         .padding(.top, 14)
+        .besideWindowButtons(.horizontal)
         .frame(maxHeight: .infinity, alignment: .top)
     }
 

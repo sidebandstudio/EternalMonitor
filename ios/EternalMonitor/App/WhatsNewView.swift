@@ -40,6 +40,7 @@ struct WhatsNewView: View {
                 bottom(wide: wide)
             }
         }
+        .besideWindowButtons(.top)
         .background(Theme.canvas.ignoresSafeArea())
         .animation(Motion.fade, value: showsAll)
         .accessibilityElement(children: .contain)

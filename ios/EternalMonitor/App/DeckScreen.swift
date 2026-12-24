@@ -159,6 +159,7 @@ struct DeckScreen: View {
         .padding(.leading, DeckLayout.margin + 5)
         .padding(.trailing, DeckLayout.margin - 12)
         .frame(minHeight: Self.headerHeight)
+        .besideWindowButtons(.horizontal)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 

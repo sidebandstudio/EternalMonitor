@@ -72,6 +72,13 @@ extension View {
                 .ignoresSafeArea(.container, edges: .horizontal)
         }
     }
+
+    /// In a window of its own on an iPad, the window's own buttons lie over
+    /// the upper corner. What is there makes room for them, at the full size
+    /// it stays where it is.
+    @ViewBuilder func besideWindowButtons(_ edges: Edge.Set) -> some View {
+        if #available(iOS 26, *), !DeviceNoun.isPhone { containerCornerOffset(edges, sizeToFit: true) } else { self }
+    }
 }
 
 /// Where the last thing on a connect screen's page ends, from the top of the
