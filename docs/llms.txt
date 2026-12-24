@@ -6,7 +6,7 @@
 
 - Price: free. No account, no subscription, no ads.
 - License: MIT. Source: https://github.com/sidebandstudio/EternalMonitor
-- Stable version: 0.3.9. For Windows and iPad.
+- Stable version: 0.3.9 for Windows. The Stable iPad app is on the App Store.
 - Beta version: 0.4 Beta, December 24, 2026. For Windows, Mac, iPad, iPhone and iPhone Duo.
 - Windows: 64-bit Windows 10 version 1809 or later, or Windows 11, with NVIDIA, AMD or Intel graphics. Second screen is built for Windows 11 and works on some Windows 10 PCs. Mirror works on both.
 - iPad: iPadOS 17 or later.

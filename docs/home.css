@@ -191,7 +191,7 @@
 .win-pdf .win-body { width: 100%; height: auto; }
 .win-list { width: calc(250 * var(--k) * var(--u)); transform: translate(calc(1078 * var(--u)), calc(398 * var(--u))); }
 .todo { padding: calc(9 * var(--k) * var(--u)) calc(14 * var(--k) * var(--u)) calc(12 * var(--k) * var(--u)); list-style: none; }
-.tick { display: flex; align-items: center; gap: calc(11 * var(--k) * var(--u)); width: 100%; padding: calc(7 * var(--k) * var(--u)) 0; border: 0; background: none; color: inherit; font: 500 calc(16 * var(--k) * var(--u)) / 1.2 var(--font); text-align: start; cursor: pointer; }
+.tick { display: flex; align-items: center; gap: calc(11 * var(--k) * var(--u)); width: 100%; min-height: 24px; padding: calc(7 * var(--k) * var(--u)) 0; border: 0; background: none; color: inherit; font: 500 calc(16 * var(--k) * var(--u)) / 1.2 var(--font); text-align: start; cursor: pointer; }
 .tick svg { flex: none; width: calc(20 * var(--k) * var(--u)); height: calc(20 * var(--k) * var(--u)); overflow: visible; }
 .tick rect { fill: transparent; stroke: #71717a; stroke-width: 2; transition: fill 0.15s ease-out, stroke 0.15s ease-out; }
 .tick path { fill: none; stroke: var(--on-accent); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 14; stroke-dashoffset: 14; transition: stroke-dashoffset 0.2s ease-out; }

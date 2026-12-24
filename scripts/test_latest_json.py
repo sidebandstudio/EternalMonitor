@@ -141,7 +141,7 @@ class LatestJsonTest(unittest.TestCase):
                      "EternalMonitor-Setup.exe · 59.9 MB", "Windows v0.3.2 · iPad v0.3.2, TestFlight build 316",
                      '"softwareVersion": "0.3.2"', '"downloadUrl": "https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.2/'):
             self.assertIn(text, page)
-        self.assertIn("- Stable version: 0.3.2. For ", (self.tmp / "docs/llms.txt").read_text())
+        self.assertIn("- Stable version: 0.3.2 for Windows.", (self.tmp / "docs/llms.txt").read_text())
         self.assertIn("Published update: Windows 0.3.2, iPad 0.3.2 build 316", out)
         self.assertIn("git switch -c rollback-windows-0.3.2-ipad-0.3.2-build-316", out)
         self.assertIn("gh pr create --base main", out)

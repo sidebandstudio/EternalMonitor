@@ -327,7 +327,7 @@ def update_page(html, latest, size):
 
 def update_facts(text, latest):
     """docs/llms.txt, the facts for AI assistants."""
-    return replace_once(text, r"(- Stable version: )\S+(\. For )", latest["windows"]["version"], "llms.txt's Stable version")
+    return replace_once(text, r"(- Stable version: )\S+( for Windows\.)", latest["windows"]["version"], "llms.txt's Stable version")
 
 
 def build_manifest(args, current, release, download, connect, root):
