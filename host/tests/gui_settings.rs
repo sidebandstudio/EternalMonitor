@@ -2,6 +2,9 @@
 //! Settings: the plain choices and Advanced opening under them, and Picture
 //! on the iPad's page, driven through AccessKit.
 
+#[path = "support/keyboard.rs"]
+mod keyboard;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::Receiver;
@@ -236,6 +239,8 @@ fn chosen(window: &Harness<'_, AnalyzerApp>) -> Vec<&'static str> {
 #[test]
 fn settings_say_and_do_what_they_are_for() {
     let dir = pc();
+    escape_goes_back_one_step_at_a_time();
+    every_page_works_without_a_mouse();
     the_plain_choices_come_first_and_the_numbers_stay_folded();
     a_picture_sets_its_two_numbers();
     numbers_of_your_own_are_kept_until_a_picture_is_chosen();
@@ -245,6 +250,66 @@ fn settings_say_and_do_what_they_are_for() {
     advanced_opens_without_moving_the_rows_above();
     a_stream_restart_is_offered_at_the_foot_of_the_window();
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Tab comes to everything, and shows where it is.
+fn every_page_works_without_a_mouse() {
+    let saved = SettingsFile {
+        last_ipad: Some(KnownIpad {
+            id: 7,
+            name: "Test iPad".into(),
+            ..Default::default()
+        }),
+        ..quiet()
+    };
+    let (shared, mut window) = settings(saved, OPENS);
+    connect(&shared, 120, 60);
+    fold(&mut window);
+    let nothing_is_missed = |window: &mut Harness<'_, AnalyzerApp>, page: &str| {
+        let missed = keyboard::missed_without_a_mouse(window);
+        assert!(missed.is_empty(), "{page}: {missed:#?}");
+    };
+    nothing_is_missed(&mut window, "Settings");
+    press(&mut window, "Back");
+    nothing_is_missed(&mut window, "Home");
+    press(&mut window, "Help");
+    nothing_is_missed(&mut window, "Help");
+    press(&mut window, "What's new");
+    window.run_steps(20);
+    nothing_is_missed(&mut window, "What's new");
+    press(&mut window, "Done");
+    press(&mut window, "iPad settings");
+    nothing_is_missed(&mut window, "iPad settings");
+    press(&mut window, "Back");
+    press(&mut window, "Help");
+    press(&mut window, "Fix a problem");
+    window.run_steps(20);
+    nothing_is_missed(&mut window, "Fix a problem");
+}
+
+fn escape_goes_back_one_step_at_a_time() {
+    let (_shared, mut window) = settings(quiet(), OPENS);
+    let escape = |window: &mut Harness<'_, AnalyzerApp>| {
+        window.key_press(egui::Key::Escape);
+        window.run_steps(4);
+    };
+    let shows = |window: &Harness<'_, AnalyzerApp>, text: &str| {
+        window.query_all_by_label(text).next().is_some()
+    };
+    window.get(menu("Language")).click();
+    window.run_steps(4);
+    assert!(shows(&window, "Deutsch"));
+    escape(&mut window);
+    assert!(!shows(&window, "Deutsch") && shows(&window, "Language"));
+    press(&mut window, "Open");
+    assert!(shows(&window, "Let AI agents use EternalMonitor"));
+    escape(&mut window);
+    assert!(shows(&window, "Language"));
+    escape(&mut window);
+    assert!(!shows(&window, "Language") && shows(&window, "Help"));
+    // There is nowhere to go back to.
+    escape(&mut window);
+    assert!(shows(&window, "Help"));
 }
 
 fn the_plain_choices_come_first_and_the_numbers_stay_folded() {

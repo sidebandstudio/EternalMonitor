@@ -572,7 +572,7 @@ impl AnalyzerApp {
         let changed = self.fix.drawn.state != Some(head.state);
         if changed {
             let top = ui.cursor().min;
-            scroll_to(ui, Rect::from_two_pos(top, top - vec2(0.0, 40.0)));
+            widgets::scroll_to(ui, Rect::from_two_pos(top, top - vec2(0.0, 40.0)));
         }
         self.small_desk(ui, snap, client);
         ui.add_space(8.0);
@@ -1131,7 +1131,7 @@ fn list(ui: &mut Ui, view: &View, new: bool) {
                     })
                     .response;
                 if new && at + 1 == view.lines.len() {
-                    scroll_to(ui, row.rect);
+                    widgets::scroll_to(ui, row.rect);
                 }
             }
             for text in &view.ahead {
@@ -1225,17 +1225,6 @@ fn row(
         mark(ui, mark_rect);
     });
     ui.add_space(12.0);
-}
-
-/// Brings something new into view where the window is too low for all of it.
-fn scroll_to(ui: &Ui, rect: Rect) {
-    let still = widgets::moving(ui.ctx(), 1.0) == 0.0;
-    let animation = if still {
-        egui::style::ScrollAnimation::none()
-    } else {
-        ui.style().scroll_animation
-    };
-    ui.scroll_to_rect_animation(rect, None, animation);
 }
 
 /// One line of "What's going wrong?", as wide as its card.

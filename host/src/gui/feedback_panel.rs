@@ -20,7 +20,7 @@ use super::theme::*;
 use super::widgets::{self, Tone};
 use super::{AnalyzerApp, ClientSnapshot, Copied, Platform, ScreenMode};
 use crate::feedback::{self, Kind, EMAIL};
-use crate::i18n::tr;
+use crate::i18n::{self, tr};
 use crate::transport::link::LinkId;
 
 const ASK_TITLE: &str = "How's EternalMonitor working for you? :)";
@@ -257,6 +257,7 @@ impl AnalyzerApp {
                             ),
                             faint,
                         );
+                        widgets::follow_focus(ui);
                     });
                 ui.add_space(10.0);
 
@@ -425,17 +426,19 @@ fn message_box(ui: &mut Ui, draft: &mut Draft) -> bool {
                 .max_height(MESSAGE_ROW * 8.0)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    changed = ui
-                        .add(
-                            egui::TextEdit::multiline(&mut draft.message)
-                                .id(id)
-                                .frame(Frame::NONE)
-                                .hint_text(egui::RichText::new(hint).color(TEXT_FAINT))
-                                .font(FontId::new(BODY, FontFamily::Proportional))
-                                .desired_rows(5)
-                                .desired_width(f32::INFINITY),
-                        )
-                        .changed();
+                    let field = ui.add(
+                        egui::TextEdit::multiline(&mut draft.message)
+                            .id(id)
+                            .frame(Frame::NONE)
+                            .hint_text(egui::RichText::new(hint).color(TEXT_FAINT))
+                            .font(FontId::new(BODY, FontFamily::Proportional))
+                            .desired_rows(5)
+                            .desired_width(f32::INFINITY),
+                    );
+                    let name = i18n::automation(hint).map_or(hint.into(), |names| names.name);
+                    ui.ctx()
+                        .accesskit_node_builder(field.id, |node| node.set_label(name));
+                    changed = field.changed();
                 });
         });
     changed

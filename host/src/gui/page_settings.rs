@@ -126,7 +126,8 @@ impl AnalyzerApp {
             widgets::combo_rich(ui.id().with("language"), label(chosen), width).show_ui(ui, |ui| {
                 ui.set_min_width(width);
                 for option in std::iter::once(None).chain(Lang::ALL.map(Some)) {
-                    let response = ui.selectable_label(option == chosen, label(option));
+                    let item = eframe::egui::Button::selectable(option == chosen, label(option));
+                    let response = widgets::menu_item(ui, item);
                     widgets::automation_id_as(&response, id(option), label(option).text());
                     if response.clicked() {
                         choice = Some(option.map_or(i18n::SYSTEM, Lang::code));

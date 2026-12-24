@@ -978,6 +978,7 @@ impl AnalyzerApp {
                             widgets::divider(ui);
                             check.beta_row(ui, issue, &self.updates);
                         }
+                        widgets::follow_focus(ui);
                     });
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {

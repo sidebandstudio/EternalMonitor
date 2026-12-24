@@ -925,7 +925,8 @@ fn pick<T: Clone>(
     for option in options {
         let label = label(option);
         let entry = ui.add_enabled_ui(offered(option), |ui| {
-            let entry = ui.selectable_label(chosen(option), &label);
+            let entry = egui::Button::selectable(chosen(option), &label);
+            let entry = widgets::menu_item(ui, entry);
             widgets::automation_id(&entry, &label);
             entry
         });

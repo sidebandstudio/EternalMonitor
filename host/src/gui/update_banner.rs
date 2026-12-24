@@ -915,7 +915,10 @@ fn in_sight(ui: &mut Ui, list: impl FnOnce(&mut Ui)) {
         // The panel around it is only as high as it was a frame ago.
         .min_scrolled_height(height)
         .auto_shrink([false, true])
-        .show(ui, list);
+        .show(ui, |ui| {
+            list(ui);
+            widgets::follow_focus(ui);
+        });
 }
 
 enum Action {

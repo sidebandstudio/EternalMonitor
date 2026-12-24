@@ -491,6 +491,8 @@ pub struct AnalyzerApp {
     settings_check_updates: bool,
     /// iPhones connect as well as iPads.
     goes_with_iphones: bool,
+    /// As the last pass ended, Escape was for something open on the page.
+    escape_is_taken: bool,
     settings_beta_updates: bool,
     settings_try_beta: bool,
     /// The code for the app's Beta, while Settings shows it.
@@ -775,6 +777,7 @@ impl AnalyzerApp {
             settings_try_beta: persisted.try_beta,
             goes_with_iphones: platform == Platform::Mac
                 || store_code::Store::of(env!("CARGO_PKG_VERSION")).has_iphone(),
+            escape_is_taken: false,
             beta_code: (false, store_code::StoreCode::new(store_code::Store::Beta)),
             update_video: update_banner::UpdateVideo {
                 waiting: updates.just_installed(),
@@ -1884,6 +1887,7 @@ impl eframe::App for AnalyzerApp {
                                 Page::Changes => self.changes_page(ui),
                             }
                             ui.add_space(12.0);
+                            widgets::follow_focus(ui);
                         });
                     });
             });
@@ -1894,6 +1898,7 @@ impl eframe::App for AnalyzerApp {
         self.tour(&ctx, &client);
         self.quit_question(&ctx);
         self.star_question(&ctx, &snap, &client);
+        self.escape_goes_back(&ctx);
         self.finish_sign_in_pass(&ctx);
     }
 
@@ -2099,7 +2104,7 @@ impl AnalyzerApp {
 impl AnalyzerApp {
     /// The app's name with Help and Settings, or the way back from a page.
     fn draw_bar(&mut self, ui: &mut egui::Ui, snap: &StatsSnapshot) {
-        let mut open = None;
+        let (mut open, mut back) = (None, false);
         egui::Panel::top("bar")
             .exact_size(44.0)
             .show_separator_line(false)
@@ -2138,30 +2143,46 @@ impl AnalyzerApp {
                                     },
                                 );
                             }
-                            page => {
+                            _ => {
                                 // The arrow lines up with the page under it.
                                 ui.add_space(-12.0);
-                                if widgets::tool_button(ui, Icon::Back, tr("Back")).clicked() {
-                                    open = Some(match page {
-                                        Page::Performance | Page::Agents => Page::Settings,
-                                        Page::Obs => Page::Buttons,
-                                        _ => Page::Home,
-                                    });
-                                }
+                                back = widgets::tool_button(ui, Icon::Back, tr("Back")).clicked();
                             }
                         }
                     },
                 );
             });
-        match open {
-            Some(_) if self.page == Page::Fix => self.leave_fix(),
-            Some(_) if self.page == Page::WhatsNew => self.leave_whats_new(),
-            Some(_) if self.page == Page::Changes => self.leave_changes(),
-            Some(page) => {
-                self.device.close();
-                self.page = page;
-            }
-            None => {}
+        if let Some(page) = open {
+            self.page = page;
+        } else if back {
+            self.go_back();
+        }
+    }
+
+    fn go_back(&mut self) {
+        match self.page {
+            Page::Fix => return self.leave_fix(),
+            Page::WhatsNew => return self.leave_whats_new(),
+            Page::Changes => return self.leave_changes(),
+            Page::Performance | Page::Agents => self.page = Page::Settings,
+            Page::Obs => self.page = Page::Buttons,
+            _ => self.page = Page::Home,
+        }
+        self.device.close();
+    }
+
+    /// Escape is Back, unless something else took it: what was open on the
+    /// page when it was pressed closes first, and only that.
+    fn escape_goes_back(&mut self, ctx: &egui::Context) {
+        let taken = egui::Popup::is_any_open(ctx)
+            || ctx.memory(|memory| memory.top_modal_layer().is_some())
+            || ctx.text_edit_focused()
+            || ctx.dragged_id().is_some();
+        let was_taken = std::mem::replace(&mut self.escape_is_taken, taken);
+        let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+        if escape && !was_taken && self.page != Page::Home {
+            self.go_back();
+            ctx.request_repaint();
         }
     }
 
@@ -2170,12 +2191,14 @@ impl AnalyzerApp {
         let button = widgets::tool_button(ui, Icon::Help, tr("Help"));
         self.tour.help = Some(button.rect);
         let mut stands = false;
-        let menu = egui::Popup::menu(&button).gap(4.0).show(|ui| {
+        // No stop for Tab itself.
+        let menu = egui::Popup::menu(&button).gap(4.0).sense(Sense::CLICK);
+        let menu = menu.show(|ui| {
             stands = !ui.is_sizing_pass();
             ui.set_min_width(190.0);
             let mut item = |label| {
-                let item =
-                    ui.add(egui::Button::selectable(false, label).min_size(vec2(190.0, 30.0)));
+                let item = egui::Button::selectable(false, label).min_size(vec2(190.0, 30.0));
+                let item = widgets::menu_item(ui, item);
                 widgets::automation_id(&item, label);
                 item.clicked()
             };

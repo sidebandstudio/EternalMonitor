@@ -1502,7 +1502,8 @@ impl AnalyzerApp {
                 let switch = widgets::toggle(ui, &mut on, &name);
                 let text = ui.add(
                     egui::Label::new(RichText::new(label).size(13.0).color(TEXT_MUTED))
-                        .sense(Sense::click()),
+                        // The keyboard has the switch.
+                        .sense(Sense::CLICK),
                 );
                 widgets::automation_id(&text, label);
                 if text.clicked() {

@@ -248,6 +248,8 @@ impl AnalyzerApp {
         let id = button.id;
         let popup = egui::Popup::menu(tile)
             .gap(4.0)
+            // No stop for Tab itself.
+            .sense(Sense::CLICK)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
         let shown = popup.show(|ui| {
             ui.set_width(228.0);
@@ -624,7 +626,8 @@ fn number(n: usize) -> String {
 
 fn item(ui: &mut Ui, label: &str) -> bool {
     let width = ui.available_width();
-    let item = ui.add(egui::Button::selectable(false, label).min_size(vec2(width, 30.0)));
+    let item = egui::Button::selectable(false, label).min_size(vec2(width, 30.0));
+    let item = widgets::menu_item(ui, item);
     widgets::automation_id(&item, label);
     item.clicked()
 }
