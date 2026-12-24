@@ -291,7 +291,7 @@
 
   <aside class="mac-notice" aria-label="Mac इस्तेमाल करने वालों के लिए नोट" data-i18n-aria-label="mac.label">
     <div class="container mac-notice-inner">
-      <p data-i18n="mac.line"><strong data-i18n="mac.title">Mac पर हैं?</strong>iPad और iPhone Duo के लिए Mac सपोर्ट <a href="index.html#coming">जल्द आ रहा है</a>। तब तक EternalMonitor Windows PC से स्ट्रीम करता है, और Apple का <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> iPad के साथ काम करता है।</p>
+      <p data-i18n="mac.line"><strong data-i18n="mac.title">Mac पर हैं?</strong>EternalMonitor का बीटा Apple चिप और macOS 14 या नए वाले Mac पर चलता है। <a href="download.html#mac">Mac के लिए बीटा पाएँ</a>।</p>
       <button type="button" class="mac-notice-close" aria-label="बंद करें" data-i18n-aria-label="mac.dismiss">&times;</button>
     </div>
   </aside>
@@ -554,7 +554,7 @@
               <span class="platform" aria-hidden="true"><img src="/assets/platform-windows.webp" srcset="/assets/platform-windows@2x.webp 2x" alt="" width="56" height="56"></span>
               <h3>Windows</h3>
             </div>
-            <p data-i18n="index.get.windowsText">इस पर अभी कोड साइनिंग नहीं है, इसलिए Windows चलाने से पहले पूछता है।</p>
+            <p data-i18n="index.get.windowsText">इस पर कोड साइनिंग है। कुछ समय तक Windows चलाने से पहले फिर भी पूछ सकता है।</p>
             <ul class="specs">
               <li data-i18n="common.req.windows">Windows 10 (1809 या नया) या 11, 64-बिट</li>
               <li data-i18n="common.req.secondScreen">दूसरी स्क्रीन Windows 11 के लिए बनी है और Windows 10 वाले कुछ PC पर ही काम करती है</li>
@@ -576,24 +576,32 @@
             <a href="https://apps.apple.com/app/id6774838098" class="btn btn-secondary" data-i18n="common.appStore">App Store से डाउनलोड करें</a>
           </article>
         </div>
-        <div class="soon reveal" id="coming">
-          <h3 data-i18n="coming.title">Mac और iPhone Duo पर जल्द आ रहा है</h3>
-          <div class="soon-grid">
-            <article class="soon-card">
-              <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
-              <div class="soon-body">
+        <div class="betas reveal" id="beta">
+          <h3 data-i18n="beta.title">अब बीटा में: Mac, iPhone और iPhone Duo</h3>
+          <div class="get">
+            <article class="card">
+              <div class="card-head">
+                <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
                 <h4>Mac</h4>
-                <p data-i18n="coming.mac.text">अपने iPad या iPhone Duo को Mac की दूसरी स्क्रीन की तरह इस्तेमाल करें।</p>
+                <span class="badge badge-accent" data-i18n="download.beta.badge">बीटा</span>
               </div>
+              <p data-i18n="beta.mac.text">अपने iPad या iPhone को Mac की दूसरी स्क्रीन की तरह इस्तेमाल करें, Wi-Fi पर या केबल से।</p>
+              <ul class="specs">
+                <li data-i18n="beta.mac.req">Apple चिप (M1 या नई) और macOS 14 या नए वाला Mac</li>
+              </ul>
+              <a href="download.html#mac" class="btn btn-secondary" data-i18n="beta.mac.get">Mac के लिए बीटा पाएँ</a>
             </article>
-            <article class="soon-card">
-              <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
-              <div class="soon-body">
-                <h4>iPhone Duo</h4>
-                <p data-i18n="coming.duo.text">अपने iPhone Duo को दूसरी स्क्रीन की तरह इस्तेमाल करें। यह अलग ऐप है, EternalMonitor Duo, जिसका अपना TestFlight बीटा है।</p>
-                <!-- Plain text until the Duo's public TestFlight link exists. -->
-                <p class="soon-link" data-i18n="coming.duo.soon">TestFlight लिंक जल्द आएगा</p>
+            <article class="card">
+              <div class="card-head">
+                <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
+                <h4 data-i18n="beta.phone.title">iPhone और iPhone Duo</h4>
+                <span class="badge badge-accent" data-i18n="download.beta.badge">बीटा</span>
               </div>
+              <p data-i18n="beta.phone.text">आपका फ़ोन भी दूसरी स्क्रीन है। Duo को मोड़ने और खोलने पर तस्वीर उसके हिसाब से बदलती है।</p>
+              <ul class="specs">
+                <li data-i18n="beta.phone.req">iOS 17 या नए वाला iPhone या iPhone Duo</li>
+              </ul>
+              <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="common.joinBeta">TestFlight बीटा से जुड़ें</a>
             </article>
           </div>
         </div>
@@ -612,7 +620,7 @@
           </details>
           <details>
             <summary data-i18n="index.faq.mac.q">क्या यह Mac के साथ चलता है?</summary>
-            <div><p data-i18n="index.faq.mac.answer">अभी नहीं। iPad और iPhone Duo के लिए Mac सपोर्ट <a href="#coming">जल्द आ रहा है</a>; Apple का Sidecar iPhone Duo के साथ काम नहीं करता। तब तक iPad के साथ <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> इस्तेमाल करें।</p></div>
+            <div><p data-i18n="index.faq.mac.answer">हाँ, बीटा के रूप में, Apple चिप और macOS 14 या नए वाले Mac पर। आपके iPad, iPhone या iPhone Duo पर भी बीटा होना चाहिए। <a href="download.html#mac">Mac के लिए बीटा पाएँ</a>।</p></div>
           </details>
           <details>
             <summary data-i18n="index.faq.usb.q">USB या Wi-Fi?</summary>
@@ -628,7 +636,7 @@
           </details>
           <details>
             <summary data-i18n="index.faq.encrypted.q">क्या स्ट्रीम एन्क्रिप्टेड है?</summary>
-            <div><p data-i18n="index.faq.encrypted.a">अभी नहीं। पेयरिंग दूसरे डिवाइस को बाहर रखती है, इसलिए भरोसेमंद नेटवर्क इस्तेमाल करें। केबल पर स्ट्रीम केबल में ही रहती है।</p></div>
+            <div><p data-i18n="index.faq.encrypted.a">दोनों तरफ़ सबसे नया बीटा हो, तो हाँ: तस्वीर, आवाज़ और जो आप टाइप करते हैं। स्थिर वर्शन में, या एक तरफ़ पुराना वर्शन होने पर, अभी नहीं। पेयरिंग दूसरे डिवाइस को बाहर रखती है, इसलिए भरोसेमंद नेटवर्क इस्तेमाल करें। केबल पर स्ट्रीम केबल में ही रहती है।</p></div>
           </details>
           <details>
             <summary data-i18n="index.faq.ipads.q">कौन-से iPad और Pencil?</summary>

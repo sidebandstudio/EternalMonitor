@@ -8,8 +8,9 @@ on:
         type: boolean
         default: false
   push:
-    # 0.3.8 fixes Windows display cleanup only. Keep the current iPad build.
-    tags: ["v*", "!v0.3.8"]
+    # 0.3.8 and 0.3.9 are Windows releases. The iPad build for 0.3.9 is already
+    # in TestFlight, so its tag uploads no second one.
+    tags: ["v*", "!v0.3.8", "!v0.3.9"]
   pull_request:
 
 permissions:

@@ -18,6 +18,8 @@ use eternal_wire::v2::control::{
 };
 use tracing::{info, warn};
 
+use crate::control::TabletLeft;
+
 /// Host-dictated timing, advertised to the client in HELLO_ACK.
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(1000);
 pub const REPORT_INTERVAL_MS: u16 = 500;
@@ -188,6 +190,8 @@ pub struct Actions {
     /// That input arrived over [`INPUT_LATE`] late: the relay drops it,
     /// except a release of what the PC still holds.
     pub input_late: bool,
+    /// The PC has to stop being a graphics tablet and share its screen again.
+    pub leave_tablet: Option<TabletLeft>,
     /// Negotiated and session-gated request; the transport checks frag_count
     /// against its stored datagrams before sending anything.
     pub retransmit: Option<Nack>,
@@ -1275,19 +1279,12 @@ impl Session {
         }
 
         // Check after authorization but before consuming a pairing code or
-        // replacing a live session. A legacy iPad would wait for video forever.
+        // replacing a live session.
         let tablet = config.tablet_mode();
-        if tablet {
-            let status = if hello.feature_caps & FEATURE_TABLET == 0 {
-                Some(HelloStatus::VersionUnsupported)
-            } else if hello.feature_caps & FEATURE_WANTS_INPUT == 0 {
-                Some(HelloStatus::TabletNeedsInput)
-            } else {
-                None
-            };
-            if let Some(status) = status {
-                return self.refuse(source, status, &hello, hello_len, config, now);
-            }
+        let can_be_tablet = hello.feature_caps & FEATURE_TABLET != 0;
+        if tablet && can_be_tablet && hello.feature_caps & FEATURE_WANTS_INPUT == 0 {
+            let status = HelloStatus::TabletNeedsInput;
+            return self.refuse(source, status, &hello, hello_len, config, now);
         }
 
         if let Some(session) = self.active.as_ref() {
@@ -1308,6 +1305,27 @@ impl Session {
             if session.peer.same_endpoint(source) {
                 source.local_ip = source.local_ip.or(session.peer.local_ip);
             }
+        }
+
+        // An app from before the graphics tablet would wait for video forever.
+        // So the PC shares its screen again. The iPad connects once it does:
+        // its code still works then.
+        if tablet && !can_be_tablet {
+            drop(pairing);
+            info!(peer = %source, "This iPad's app can't be a graphics tablet: going back to sharing the screen");
+            let mut actions = self.answer_not_streaming(
+                source,
+                NotStreaming::Restarting,
+                &hello,
+                hello_len,
+                config,
+                now,
+            );
+            let browser = matches!(source.link, LinkId::Browser { .. });
+            actions.leave_tablet = Some(TabletLeft {
+                ipad: (!browser).then_some(hello.device_id),
+            });
+            return actions;
         }
 
         if grant.used_code {
@@ -2713,26 +2731,85 @@ mod tests {
             HelloStatus::Unauthorized
         );
         hello.pairing_code = shared.pairing.lock().code();
-        for (caps, expected) in [
-            (FEATURE_WANTS_INPUT, HelloStatus::VersionUnsupported),
-            (FEATURE_TABLET, HelloStatus::TabletNeedsInput),
-        ] {
-            hello.client_nonce += 1;
-            hello.feature_caps = caps;
-            let rejected = send(hello.clone());
-            let ack = pair_ack(&rejected);
-            assert_eq!(ack.status, expected);
-            assert_eq!(ack.auth_token, [0; 16]);
-            assert_eq!(ack.host_caps, 0);
-            assert!(rejected.new_target.is_none());
-            assert_eq!(shared.pairing.lock().code(), hello.pairing_code);
-        }
+        hello.client_nonce += 1;
+        hello.feature_caps = FEATURE_TABLET;
+        let rejected = send(hello.clone());
+        let ack = pair_ack(&rejected);
+        assert_eq!(ack.status, HelloStatus::TabletNeedsInput);
+        assert_eq!(ack.auth_token, [0; 16]);
+        assert_eq!(ack.host_caps, 0);
+        assert!(rejected.new_target.is_none());
+        assert!(rejected.leave_tablet.is_none());
+        assert_eq!(shared.pairing.lock().code(), hello.pairing_code);
         hello.client_nonce += 1;
         hello.feature_caps = FEATURE_TABLET | FEATURE_WANTS_INPUT;
         let accepted = send(hello.clone());
         assert_eq!(pair_ack(&accepted).auth_token, [7; 16]);
         assert_ne!(shared.pairing.lock().code(), hello.pairing_code);
         assert_eq!(send(hello).replies, accepted.replies);
+    }
+
+    /// An iPad app from before the graphics tablet gets a picture, once it
+    /// may connect.
+    #[test]
+    fn a_tablet_shares_its_screen_again_for_an_ipad_that_cannot_be_one() {
+        use crate::control::TabletLeft;
+        let wifi = addr([192, 0, 2, 1], 50000);
+        for (peer, required) in [(wifi, true), (wifi, false), (PeerId::usb(17), true)] {
+            let mut shared = crate::control::SharedControl::new(9876, 1_000_000);
+            shared.tablet_mode = true;
+            *shared.pairing.lock() = crate::pairing::Pairing::new(required, [7; 16]).unwrap();
+            let mut session = Session::new(10);
+            let now = Instant::now();
+            let mut hello = pair_hello(1);
+            hello.feature_caps = FEATURE_WANTS_INPUT | FEATURE_STANDBY_STATUS;
+            let mut send = |shared: &_, hello: &Hello2| {
+                let hello = ControlMessage::Hello2(hello.clone());
+                session.handle_control(peer, 0, hello, &tablet_config(shared), now)
+            };
+            if required && peer.link == LinkId::Udp {
+                let stranger = send(&shared, &hello);
+                assert_eq!(pair_ack(&stranger).status, HelloStatus::Unauthorized);
+                assert_eq!(stranger.leave_tablet, None, "nobody unpaired changes it");
+                hello.client_nonce += 1;
+                hello.pairing_code = shared.pairing.lock().code();
+            }
+            let code = shared.pairing.lock().code();
+            let told = send(&shared, &hello);
+            assert_eq!(pair_ack(&told).status, HelloStatus::Restarting);
+            assert!(told.new_target.is_none());
+            assert_eq!(told.leave_tablet, Some(TabletLeft { ipad: Some(17) }));
+            assert_eq!(shared.pairing.lock().code(), code, "it still works");
+            // The same HELLO2 again, once the PC shares its screen.
+            shared.tablet_mode = false;
+            let accepted = send(&shared, &hello);
+            assert_eq!(pair_ack(&accepted).status, HelloStatus::Ok);
+            assert_eq!(accepted.new_target, Some(peer));
+            assert_eq!(accepted.leave_tablet, None);
+        }
+    }
+
+    /// Someone draws: another iPad doesn't end that.
+    #[test]
+    fn a_tablet_in_use_stays_one_when_another_ipad_asks() {
+        let mut shared = crate::control::SharedControl::new(9876, 1_000_000);
+        shared.tablet_mode = true;
+        shared.pairing.lock().required = false;
+        let config = tablet_config(&shared);
+        let mut session = Session::new(10);
+        let now = Instant::now();
+        let mut draws = pair_hello(1);
+        draws.feature_caps = FEATURE_TABLET | FEATURE_WANTS_INPUT;
+        let mut send = |last: u8, hello| {
+            let peer = addr([192, 0, 2, last], 50000);
+            session.handle_control(peer, 0, ControlMessage::Hello2(hello), &config, now)
+        };
+        assert_eq!(pair_ack(&send(1, draws)).status, HelloStatus::Ok);
+        let mut other = pair_hello(2);
+        other.device_id = 18;
+        let turned_away = send(2, other);
+        assert_eq!(pair_ack(&turned_away).status, HelloStatus::Busy);
+        assert_eq!(turned_away.leave_tablet, None);
     }
 
     #[test]

@@ -7,7 +7,7 @@ use eframe::egui;
 use eframe::egui::accesskit::Role;
 use egui_kittest::{kittest, kittest::Queryable, Harness, SnapshotResults};
 use eternal_host::capture::recovery::CaptureBlock;
-use eternal_host::control::{GuiControl, SharedControl, SupervisorCommand, VddStatus};
+use eternal_host::control::{GuiControl, SharedControl, SupervisorCommand, TabletLeft, VddStatus};
 use eternal_host::gui::AnalyzerApp;
 use eternal_host::settings::SettingsFile;
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
@@ -711,6 +711,7 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     reset_keeps_environment_overrides(&shared, &dir, &mut results);
     waiting_for_the_port_can_be_stopped(&shared, &mut results);
     mapping_the_tablet_leaves_the_mirrored_screen_alone(&shared);
+    an_ipad_that_cannot_be_a_tablet_ends_that_mode(&shared);
     code_pairing_pause_says_why_and_resumes(&shared, &mut results);
     setup_shows_the_code_pairing_pause(&shared, &mut results);
     listen_on_is_chosen_and_reset(&shared, &dir, &mut results);
@@ -1398,6 +1399,43 @@ fn mapping_the_tablet_leaves_the_mirrored_screen_alone(shared: &SharedControl) {
     assert_eq!(SettingsFile::load().capture_display, saved.capture_display);
     before.save().unwrap();
     *shared.capture_target.lock() = CaptureTarget::from_setting(before.capture_display.as_deref());
+}
+
+/// The transport leaves the tablet mode for it, whether or not the window is
+/// there yet. The Stream page says why, for that connection, and the PC stays
+/// out of that mode.
+fn an_ipad_that_cannot_be_a_tablet_ends_that_mode(shared: &SharedControl) {
+    let before = SettingsFile::load();
+    let why = "The app on this iPad can't be a graphics tablet yet.";
+    for before_the_window in [true, false] {
+        let mut saved = before.clone();
+        saved.tablet_mode = true;
+        saved.save().unwrap();
+        shared.tablet_requested.store(true, Ordering::SeqCst);
+        let left = TabletLeft { ipad: Some(7) };
+        if before_the_window {
+            shared.leave_tablet(left);
+        }
+        let mut window = harness(shared, egui::vec2(1040.0, 900.0), 1.0);
+        if !before_the_window {
+            window.run_steps(2);
+            assert!(SettingsFile::load().tablet_mode);
+            shared.leave_tablet(left);
+        }
+        connect_app(shared, "Test iPad Pro", 10, 20, 3);
+        window.run_steps(4);
+        assert!(!SettingsFile::load().tablet_mode, "it stays that way");
+        assert!(!shared.tablet_requested.load(Ordering::SeqCst));
+        window.get_by_label(why);
+
+        // The next connection has nothing to explain.
+        connect_ipad(shared);
+        window.run_steps(4);
+        assert!(window.query_by_label(why).is_none());
+        assert!(!SettingsFile::load().tablet_mode);
+    }
+    disconnect_ipad(shared);
+    before.save().unwrap();
 }
 
 /// A hybrid laptop: the panel on the Radeon iGPU, EternalMonitor on the

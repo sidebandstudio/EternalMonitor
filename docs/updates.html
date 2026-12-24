@@ -123,7 +123,7 @@
 
   <aside class="mac-notice" aria-label="Note for Mac visitors">
     <div class="container mac-notice-inner">
-      <p><a href="index.html#coming">EternalMonitor for Mac</a> is coming, with support for iPad and iPhone Duo.</p>
+      <p>On a Mac? <a href="download.html#mac">Get the Beta for Mac</a>. It needs an Apple chip and macOS 14 or later.</p>
       <button type="button" class="mac-notice-close" aria-label="Dismiss">&times;</button>
     </div>
   </aside>
@@ -132,31 +132,53 @@
     <section class="page-head">
       <div class="container">
         <h1>What’s new in EternalMonitor</h1>
-        <p class="lead">Release notes for Windows and iPad.</p>
+        <p class="lead">Everything new for Windows, Mac, iPad and iPhone.</p>
       </div>
     </section>
 
     <section class="container posts">
-      <!-- On release day: the version's last number, and
-           <time datetime="2027-01-31">January 31, 2027</time> after it. -->
-      <article class="post" id="v0-4" aria-labelledby="v0-4-title">
-        <p class="post-meta"><a href="#v0-4" class="post-version">0.4</a></p>
-        <h2 id="v0-4-title">Your desk in EternalMonitor</h2>
-        <p class="post-lead">Update both apps for the new design and controls, with your settings and pairings intact.</p>
-        <img class="post-shot" src="assets/windows-home.webp" width="820" height="572" alt="The EternalMonitor 0.4 home screen on Windows shows an iPad beside a monitor on a desk.">
+      <article class="post" id="v0-4-beta" aria-labelledby="v0-4-beta-title">
+        <p class="post-meta"><a href="#v0-4-beta" class="post-version">0.4 Beta</a><time datetime="2026-12-24">December 24, 2026</time></p>
+        <h2 id="v0-4-beta-title">Now on iPhone and Mac too.</h2>
         <ul class="post-list">
-          <li>Drag the iPad to its spot on your desk and move windows across that edge.</li>
-          <li>Pick <strong>Second screen</strong>, <strong>Mirror</strong> or <strong>Graphics tablet</strong> on the PC’s home screen.</li>
-          <li>Pull down on your iPad to turn the screen upright or change <strong>Text size</strong> and sound.</li>
-          <li>Fix it shows what worked and puts everything back if nothing did.</li>
-          <li>Choose <strong>Smoother</strong> for up to 120 fps on an iPad with ProMotion, or leave it on <strong>Automatic</strong>.</li>
-          <li>Your second screen comes back on its own after a crash or restart.</li>
+          <li>Use an iPhone or iPhone Duo as a second screen. On the Duo, the picture follows when you fold or unfold it.</li>
+          <li>Use a Mac with your iPad or iPhone, over Wi-Fi or with a cable.</li>
+          <li><strong>Private connection:</strong> picture, sound and what you type are encrypted when both sides have this Beta. There is nothing to set up.</li>
+          <li><strong>Camera:</strong> on Windows 11, choose the camera <strong>EternalMonitor</strong> in Zoom, Teams or Discord. Your iPad or iPhone asks first, and its camera stays off until you choose <strong>Front</strong> or <strong>Back</strong>.</li>
+          <li><strong>Buttons</strong> for volume, shortcuts, programs and OBS can fill the whole screen: tap <strong>Full screen</strong>, or choose <strong>Deck</strong> on the PC. Hold a button to move it. Your AI agent can add buttons for you, if you turn that on.</li>
+          <li>The first page shows your desk. Drag the iPad to where it stands, and windows move across that edge.</li>
+          <li>On Windows, Setup is one window with one button, and EternalMonitor opens by itself.</li>
+          <li>On Windows, the cable no longer needs an Apple app. Pull it out, and the picture goes on over Wi-Fi.</li>
+          <li>On Windows, your fingers can work as a touchscreen: <strong>iPad settings &gt; Fingers work as &gt; Touchscreen</strong>.</li>
+          <li>On Windows, <strong>Fix it</strong> repairs what it can and tells you what helped.</li>
+          <li>It uses far less graphics memory. Text is sharp at every text size, and an iPad with ProMotion shows up to 120 pictures a second.</li>
+        </ul>
+        <div class="post-update">
+          <h3>How to get the Beta</h3>
+          <dl>
+            <div><dt>Windows</dt><dd>Choose <strong>Beta</strong> on the <a href="download.html?channel=beta">download page</a>. To go back, install <a href="download.html">Stable</a> over it. Then choose <strong>Forget this PC</strong> on your iPad or iPhone and pair again.</dd></div>
+            <div><dt>Mac</dt><dd><a href="download.html#mac">Get the Beta for Mac</a>. It needs an Apple chip and macOS 14 or later.</dd></div>
+            <div><dt>iPad, iPhone</dt><dd><a href="https://testflight.apple.com/join/ppc9QfXc" target="_blank" rel="noopener">Get the Beta in TestFlight</a>.</dd></div>
+            <div><dt>Good to know</dt><dd>It's a Beta, so things can break. Update both sides to get everything, also if you already have an earlier 0.4 Beta. Your PC then says <strong>Paired with</strong> and the name of each iPad or iPhone that connects again. That's normal.</dd></div>
+          </dl>
+        </div>
+      </article>
+
+      <article class="post" id="v0-3-9" aria-labelledby="v0-3-9-title">
+        <p class="post-meta"><a href="#v0-3-9" class="post-version">0.3.9</a><time datetime="2026-12-24">December 24, 2026</time></p>
+        <h2 id="v0-3-9-title">Signed for Windows, and help when a connection stops.</h2>
+        <ul class="post-list">
+          <li>Setup and the app are signed. Windows shows the publisher as <strong>Ali Younes</strong>, the developer behind Sideband Studio. <strong>Windows protected your PC</strong> can still appear for a while.</li>
+          <li><strong>Check connection</strong> on the Stream page looks at the network, firewall, USB connection, Second screen and app versions, and says what to do.</li>
+          <li><strong>Update after streaming</strong> installs an update once you stop.</li>
+          <li>EternalMonitor uses less memory while it waits, and mirroring a monitor that is turned in Windows is much faster.</li>
+          <li>New: <strong>Graphics tablet</strong>. Draw on the iPad while you watch your PC's own monitor. It needs the <a href="download.html#ipad">iPad app from TestFlight</a> for now.</li>
         </ul>
         <div class="post-update">
           <h3>How to update</h3>
           <dl>
-            <div><dt>Windows</dt><dd>On your PC, click <strong>Update now</strong> in EternalMonitor or run the <a href="download.html">0.4 installer</a>.</dd></div>
-            <div><dt>iPad</dt><dd>On your iPad, open <a href="https://apps.apple.com/app/id6774838098">EternalMonitor in the App Store</a> and tap <strong>Update</strong>.</dd></div>
+            <div><dt>Windows</dt><dd>Click <strong>Update now</strong> in the app, or run the <a href="download.html">Windows installer</a>.</dd></div>
+            <div><dt>iPad</dt><dd>Nothing to install. The App Store app keeps working. Only Graphics tablet needs the TestFlight app.</dd></div>
           </dl>
         </div>
       </article>
@@ -332,10 +354,16 @@
           <li><a href="known-issues.html">Help</a></li>
         </ul>
         <ul class="footer-links">
-          <li><a href="ipad-second-monitor-windows.html">Second monitor guide</a></li>
-          <li><a href="ipad-drawing-tablet-windows.html">Drawing guide</a></li>
+          <li><a href="ipad-second-monitor-windows.html">Second monitor for Windows</a></li>
+          <li><a href="ipad-second-monitor-mac.html">Second monitor for Mac</a></li>
+          <li><a href="iphone-second-monitor.html">iPhone as a second monitor</a></li>
+          <li><a href="iphone-webcam-windows.html">iPhone as a webcam</a></li>
+        </ul>
+        <ul class="footer-links">
+          <li><a href="ipad-stream-deck.html">Stream Deck alternative</a></li>
+          <li><a href="ipad-drawing-tablet-windows.html">Drawing tablet</a></li>
           <li><a href="sidecar-for-windows.html">Sidecar alternative</a></li>
-          <li><a href="alternatives.html">Alternatives</a></li>
+          <li><a href="alternatives.html">Compare apps</a></li>
         </ul>
         <ul class="footer-links">
           <li><a href="press.html">Press kit</a></li>

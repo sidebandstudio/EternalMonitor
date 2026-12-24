@@ -132,6 +132,7 @@
   "EternalMonitor is still running": "EternalMonitor sigue en ejecución",
   "Your iPad stays connected. Click the icon near the clock to open the window. Right-click for stream controls or to quit.": "El iPad sigue conectado. Haz clic en el icono junto al reloj para abrir la ventana. Haz clic derecho para controlar la transmisión o salir.",
   "Graphics tablet": "Tableta gráfica",
+  "The app on this iPad can't be a graphics tablet yet.": "La app de este iPad todavía no puede ser una tableta gráfica.",
   "Connected to {device}": "Conectado a {device}",
   "Input only": "Solo entrada",
   "Main display": "Pantalla principal",

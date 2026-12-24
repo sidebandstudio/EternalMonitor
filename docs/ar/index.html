@@ -291,7 +291,7 @@
 
   <aside class="mac-notice" aria-label="ملاحظة لمستخدمي Mac" data-i18n-aria-label="mac.label">
     <div class="container mac-notice-inner">
-      <p data-i18n="mac.line"><strong data-i18n="mac.title">تستخدم Mac؟</strong>دعم Mac <a href="index.html#coming">قريبًا</a> لأجهزة iPad وiPhone Duo. حتى ذلك الحين، يبث EternalMonitor من أجهزة الكمبيوتر بنظام Windows، ويعمل <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> من Apple مع iPad.</p>
+      <p data-i18n="mac.line"><strong data-i18n="mac.title">تستخدم Mac؟</strong>تعمل النسخة التجريبية من EternalMonitor على أجهزة Mac بشريحة Apple ونظام macOS 14 أو أحدث. <a href="download.html#mac">احصل على النسخة التجريبية لـ Mac</a>.</p>
       <button type="button" class="mac-notice-close" aria-label="إغلاق" data-i18n-aria-label="mac.dismiss">&times;</button>
     </div>
   </aside>
@@ -554,7 +554,7 @@
               <span class="platform" aria-hidden="true"><img src="/assets/platform-windows.webp" srcset="/assets/platform-windows@2x.webp 2x" alt="" width="56" height="56"></span>
               <h3>Windows</h3>
             </div>
-            <p data-i18n="index.get.windowsText">لم يُوقَّع رقميًا بعد، لذلك يسألك Windows قبل تشغيله.</p>
+            <p data-i18n="index.get.windowsText">إنه موقّع رقميًا. قد يسألك Windows قبل تشغيله لبعض الوقت.</p>
             <ul class="specs">
               <li data-i18n="common.req.windows">Windows 10 (الإصدار 1809 أو أحدث) أو 11، بنظام 64 بت</li>
               <li data-i18n="common.req.secondScreen">صُمّم وضع الشاشة الثانية لـ Windows 11 ولا يعمل إلا على بعض أجهزة الكمبيوتر التي تعمل بنظام Windows 10</li>
@@ -576,24 +576,32 @@
             <a href="https://apps.apple.com/app/id6774838098" class="btn btn-secondary" data-i18n="common.appStore">تنزيل من App Store</a>
           </article>
         </div>
-        <div class="soon reveal" id="coming">
-          <h3 data-i18n="coming.title">قريبًا على Mac وiPhone Duo</h3>
-          <div class="soon-grid">
-            <article class="soon-card">
-              <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
-              <div class="soon-body">
+        <div class="betas reveal" id="beta">
+          <h3 data-i18n="beta.title">متاح الآن كنسخة تجريبية: Mac وiPhone وiPhone Duo</h3>
+          <div class="get">
+            <article class="card">
+              <div class="card-head">
+                <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
                 <h4>Mac</h4>
-                <p data-i18n="coming.mac.text">استخدم iPad أو iPhone Duo كشاشة ثانية لجهاز Mac.</p>
+                <span class="badge badge-accent" data-i18n="download.beta.badge">تجريبية</span>
               </div>
+              <p data-i18n="beta.mac.text">استخدم iPad أو iPhone كشاشة ثانية لجهاز Mac، عبر Wi-Fi أو بكابل.</p>
+              <ul class="specs">
+                <li data-i18n="beta.mac.req">جهاز Mac بشريحة Apple (M1 أو أحدث) ونظام macOS 14 أو أحدث</li>
+              </ul>
+              <a href="download.html#mac" class="btn btn-secondary" data-i18n="beta.mac.get">احصل على النسخة التجريبية لـ Mac</a>
             </article>
-            <article class="soon-card">
-              <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
-              <div class="soon-body">
-                <h4>iPhone Duo</h4>
-                <p data-i18n="coming.duo.text">استخدم iPhone Duo كشاشة ثانية. إنه تطبيق منفصل، EternalMonitor Duo، وله نسخة تجريبية خاصة على TestFlight.</p>
-                <!-- Plain text until the Duo's public TestFlight link exists. -->
-                <p class="soon-link" data-i18n="coming.duo.soon">رابط TestFlight قريبًا</p>
+            <article class="card">
+              <div class="card-head">
+                <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
+                <h4 data-i18n="beta.phone.title">iPhone وiPhone Duo</h4>
+                <span class="badge badge-accent" data-i18n="download.beta.badge">تجريبية</span>
               </div>
+              <p data-i18n="beta.phone.text">هاتفك شاشة ثانية أيضًا. على Duo، تتكيّف الصورة عند طيّ الجهاز وفتحه.</p>
+              <ul class="specs">
+                <li data-i18n="beta.phone.req">جهاز iPhone أو iPhone Duo بنظام iOS 17 أو أحدث</li>
+              </ul>
+              <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="common.joinBeta">انضم إلى النسخة التجريبية على TestFlight</a>
             </article>
           </div>
         </div>
@@ -612,7 +620,7 @@
           </details>
           <details>
             <summary data-i18n="index.faq.mac.q">هل يعمل مع Mac؟</summary>
-            <div><p data-i18n="index.faq.mac.answer">ليس بعد. دعم Mac <a href="#coming">قريبًا</a> لأجهزة iPad وiPhone Duo؛ لا يعمل Sidecar من Apple مع iPhone Duo. حتى ذلك الحين، استخدم <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> مع iPad.</p></div>
+            <div><p data-i18n="index.faq.mac.answer">نعم، كنسخة تجريبية، على جهاز Mac بشريحة Apple ونظام macOS 14 أو أحدث. يحتاج iPad أو iPhone أو iPhone Duo إلى النسخة التجريبية أيضًا. <a href="download.html#mac">احصل على النسخة التجريبية لـ Mac</a>.</p></div>
           </details>
           <details>
             <summary data-i18n="index.faq.usb.q">USB أم Wi-Fi؟</summary>
@@ -628,7 +636,7 @@
           </details>
           <details>
             <summary data-i18n="index.faq.encrypted.q">هل البث مشفّر؟</summary>
-            <div><p data-i18n="index.faq.encrypted.a">ليس بعد. الاقتران يمنع الأجهزة الأخرى، لذا استخدم شبكة تثق بها. عبر الكابل، يبقى البث داخل الكابل.</p></div>
+            <div><p data-i18n="index.faq.encrypted.a">مع أحدث نسخة تجريبية على الجانبين، نعم: الصورة والصوت وما تكتبه. في النسخة المستقرة، أو مع إصدار أقدم على أحد الجانبين، ليس بعد. الاقتران يمنع الأجهزة الأخرى، لذا استخدم شبكة تثق بها. عبر الكابل، يبقى البث داخل الكابل.</p></div>
           </details>
           <details>
             <summary data-i18n="index.faq.ipads.q">ما أجهزة iPad وPencil المدعومة؟</summary>

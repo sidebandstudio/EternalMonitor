@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="UTF-8">
+  <script>document.documentElement.className = 'js';</script>
+  <script>if (/Mac/.test(navigator.platform) && navigator.maxTouchPoints <= 1 && sessionStorage.getItem('mac-notice') !== 'off') document.documentElement.classList.add('mac');</script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <script>
+    /* The language, before anything shows. English needs nothing more; another
+       language starts loading here and the page waits for it, at most 3 s.
+       docs/i18n.js explains; every page has this same script. */
+    (function () {
+      var root = document.documentElement;
+      // A page already in its language (docs/<code>/, written by
+      // scripts/site_pages.py): nothing to load or wait for, and visiting it
+      // chooses nothing.
+      var fixed = root.getAttribute('data-page-lang');
+      if (fixed) {
+        root.classList.add('not-english');
+        window.emLang = { lang: fixed, translated: true, fixed: true };
+        return;
+      }
+      var match = function (tag) {
+        var p = String(tag || '').toLowerCase().split(/[-_]/);
+        // Traditional Chinese has no translation: null means English.
+        if (p[0] === 'zh') return p.indexOf('hans') < 0 && (p.indexOf('hant') > 0 || /^(tw|hk|mo)$/.test(p[1] || '')) ? null : 'zh-Hans';
+        if (p[0] === 'pt') return 'pt-BR';
+        return /^(en|es|ar|hi|ru|ja|fr|de|ko)$/.test(p[0]) ? p[0] : '';
+      };
+      var lang = match(new URLSearchParams(location.search).get('lang'));
+      try {
+        if (lang) localStorage.setItem('em-lang', lang);
+        else lang = match(localStorage.getItem('em-lang'));
+      } catch (e) {}
+      var list = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language];
+      for (var i = 0; !lang && i < list.length; i++) {
+        lang = match(list[i]);
+        if (lang === null) lang = 'en';
+      }
+      var boot = window.emLang = { lang: lang || 'en', translated: document.currentScript.hasAttribute('data-translated') };
+      if (boot.lang === 'en') return;
+      root.classList.add('not-english', 'i18n-wait');
+      if (boot.translated) { root.lang = boot.lang; root.dir = boot.lang === 'ar' ? 'rtl' : 'ltr'; }
+      // Too slow or no strings: English (docs/i18n.js does it once it runs).
+      var english = function () {
+        // Once only: a download that fails after the timeout must not undo a
+        // language the visitor has chosen since.
+        if (boot.done) return;
+        boot.done = true;
+        clearTimeout(boot.timer);
+        if (boot.fail) return boot.fail();
+        boot.lang = 'en';
+        boot.strings = null;
+        root.classList.remove('not-english', 'i18n-wait');
+        root.lang = 'en';
+        root.dir = 'ltr';
+      };
+      boot.timer = setTimeout(english, 3000);
+      boot.strings = fetch('/i18n/' + boot.lang + '.json').then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+      boot.strings.catch(english);
+    })();
+  </script>
+  <script src="i18n.js" async></script>
+  <title>Use an iPhone as a second monitor for Windows or Mac | EternalMonitor</title>
+  <meta name="description" content="Use an iPhone or iPhone Duo as a second monitor for a Windows PC or a Mac with EternalMonitor. Free and open source, over Wi-Fi or a cable. What you need and how to set it up.">
+  <link rel="canonical" href="https://eternalmonitor.dev/iphone-second-monitor.html">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="EternalMonitor">
+  <meta property="og:title" content="Use an iPhone as a second monitor for Windows or Mac | EternalMonitor">
+  <meta property="og:description" content="Use an iPhone or iPhone Duo as a second monitor for a Windows PC or a Mac with EternalMonitor. Free and open source, over Wi-Fi or a cable. What you need and how to set it up.">
+  <meta property="og:url" content="https://eternalmonitor.dev/iphone-second-monitor.html">
+  <meta property="og:image" content="https://eternalmonitor.dev/assets/og/iphone.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Use an iPhone as a second monitor for Windows or Mac | EternalMonitor">
+  <meta name="twitter:description" content="Use an iPhone or iPhone Duo as a second monitor for a Windows PC or a Mac with EternalMonitor. Free and open source, over Wi-Fi or a cable. What you need and how to set it up.">
+  <meta name="twitter:image" content="https://eternalmonitor.dev/assets/og/iphone.jpg">
+  <meta name="author" content="Sideband Studio">
+  <meta name="theme-color" content="#0a0a0b">
+  <link rel="icon" type="image/png" href="assets/favicon.png">
+  <link rel="apple-touch-icon" href="assets/icon.png">
+  <link rel="preload" href="assets/fonts/Geist-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/Geist-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Article",
+        "headline": "Use an iPhone as a second monitor for Windows or Mac",
+        "description": "Use an iPhone or iPhone Duo as a second monitor for a Windows PC or a Mac with EternalMonitor. Free and open source, over Wi-Fi or a cable. What you need and how to set it up.",
+        "url": "https://eternalmonitor.dev/iphone-second-monitor.html",
+        "image": "https://eternalmonitor.dev/assets/og/iphone.jpg",
+        "datePublished": "2026-12-24",
+        "dateModified": "2026-12-24",
+        "author": {
+          "@type": "Organization",
+          "name": "Sideband Studio",
+          "url": "https://sideband.studio"
+        },
+        "publisher": {
+          "@type": "Organization",
+          "name": "Sideband Studio",
+          "url": "https://sideband.studio"
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "EternalMonitor",
+            "item": "https://eternalmonitor.dev/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "iPhone as a second monitor",
+            "item": "https://eternalmonitor.dev/iphone-second-monitor.html"
+          }
+        ]
+      },
+      {
+        "@type": "FAQPage",
+        "url": "https://eternalmonitor.dev/iphone-second-monitor.html",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Is it free?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. EternalMonitor is open source and needs no account."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can Windows use an iPhone as a monitor on its own?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. Install EternalMonitor on both your PC and your iPhone."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Do I need a cable?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. Start with Wi-Fi. A cable gives a steadier picture and can charge your iPhone."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can I use the iPhone as a webcam too?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes, on Windows 11. Choose the camera EternalMonitor in your call."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does it work with an iPad?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. The same app works on iPad, iPhone and iPhone Duo."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="nav">
+    <nav class="container nav-inner" aria-label="Main">
+      <a href="./" class="brand" aria-label="EternalMonitor home">
+        <img src="assets/icon.png" alt="" width="28" height="28">
+        <span>EternalMonitor</span>
+      </a>
+      <div class="nav-links">
+        <a href="index.html#features" class="nav-link hide-sm">Features</a>
+        <a href="updates.html" class="nav-link hide-sm">Updates</a>
+        <a href="known-issues.html" class="nav-link hide-sm">Help</a>
+        <a href="https://github.com/sidebandstudio/EternalMonitor" class="nav-link" target="_blank" rel="noopener" title="Star on GitHub">
+          <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+          <span aria-hidden="true">GitHub</span>
+          <span class="visually-hidden">Star on GitHub</span>
+          <span class="count" data-stars></span>
+        </a>
+        <a href="https://discord.gg/Xc7NykBZ6z" class="nav-link" target="_blank" rel="noopener" aria-label="Sideband Studio on Discord">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg>
+          <span>Discord</span>
+        </a>
+        <div class="lang" data-lang>
+          <button type="button" class="nav-link lang-button" aria-expanded="false" aria-controls="lang-menu">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="6.4"/><path d="M1.6 8h12.8M8 1.6c1.7 1.8 2.5 3.9 2.5 6.4S9.7 12.6 8 14.4M8 1.6C6.3 3.4 5.5 5.5 5.5 8s.8 4.6 2.5 6.4"/></svg>
+            <span class="visually-hidden" data-i18n="lang.label">Language</span>
+            <span class="lang-name" data-lang-name>English</span>
+          </button>
+          <ul class="lang-menu" id="lang-menu" hidden></ul>
+        </div>
+        <a href="?lang=en" class="nav-link lang-english" lang="en" hreflang="en" data-lang-english hidden>English</a>
+        <a href="download.html" class="btn btn-primary btn-sm"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M3.5 16.5h13"/></svg><span>Download</span></a>
+      </div>
+    </nav>
+  </header>
+
+  <aside class="mac-notice" aria-label="Note for Mac visitors">
+    <div class="container mac-notice-inner">
+      <p>On a Mac? <a href="download.html#mac">Get the Beta for Mac</a>. It needs an Apple chip and macOS 14 or later.</p>
+      <button type="button" class="mac-notice-close" aria-label="Dismiss">&times;</button>
+    </div>
+  </aside>
+
+  <main id="main">
+    <section class="page-head has-art">
+      <div class="container">
+        <div>
+          <h1>iPhone as a second monitor</h1>
+          <p class="lead">EternalMonitor turns your iPhone or iPhone Duo into a second screen for your Windows PC or Mac. It’s free, over Wi‑Fi or a cable.</p>
+          <p class="head-get"><a href="download.html?channel=beta" class="btn btn-primary">Get the 0.4 Beta</a></p>
+        </div>
+        <div class="pair pair-phone" aria-hidden="true"><div class="pair-set">
+          <span class="gd gd-pc"><span class="gd-screen"><img class="gd-world" src="assets/world/bay.webp" srcset="assets/world/bay.webp 1600w, assets/world/bay@2x.webp 3200w" sizes="(max-width: 900px) 92vw, 780px" width="3200" height="1801" alt="" decoding="async"></span><img class="frame" src="assets/hardware/monitor.webp" alt="" width="1431" height="939" decoding="async"></span>
+          <span class="gd gd-phone"><span class="gd-screen"><img class="gd-world" src="assets/world/bay.webp" srcset="assets/world/bay.webp 1600w, assets/world/bay@2x.webp 3200w" sizes="(max-width: 900px) 92vw, 780px" width="3200" height="1801" alt="" decoding="async"></span><img class="frame" src="assets/hardware/iphone.webp" alt="" width="436" height="911" decoding="async"></span>
+          <span class="gd gd-duo"><span class="gd-half"><span class="gd-screen"><img class="gd-world" src="assets/world/bay.webp" srcset="assets/world/bay.webp 1600w, assets/world/bay@2x.webp 3200w" sizes="(max-width: 900px) 92vw, 780px" width="3200" height="1801" alt="" decoding="async"></span><img class="frame" src="assets/hardware/duo-left.webp" alt="" width="634" height="911" decoding="async"></span><span class="gd-half"><span class="gd-screen"><img class="gd-world" src="assets/world/bay.webp" srcset="assets/world/bay.webp 1600w, assets/world/bay@2x.webp 3200w" sizes="(max-width: 900px) 92vw, 780px" width="3200" height="1801" alt="" decoding="async"></span><img class="frame" src="assets/hardware/duo-right.webp" alt="" width="635" height="911" decoding="async"></span></span>
+        </div></div>
+      </div>
+    </section>
+
+    <section class="container posts policy">
+      <article class="post" id="what-you-need" aria-labelledby="what-you-need-title">
+        <h2 id="what-you-need-title">What you need</h2>
+        <ul class="post-list">
+          <li>An iPhone with iOS 17 or later. That’s iPhone XS, iPhone XR and newer, and iPhone SE (2nd generation) and newer.</li>
+          <li>A 64‑bit PC with Windows 11. Second screen also works on <a href="known-issues.html#second-screen-windows-10">some Windows 10 PCs</a>, and Mirror works on Windows 10 version 1809 or later.</li>
+          <li>Or a Mac with an Apple chip (M1 or later) and macOS 14 or later.</li>
+          <li>The free 0.4 Beta on both.</li>
+        </ul>
+      </article>
+
+      <article class="post" id="setup" aria-labelledby="setup-title">
+        <h2 id="setup-title">Set it up</h2>
+        <div class="post-update">
+          <h3>1. Install it on your computer</h3>
+          <p>Get the Beta for <a href="download.html?channel=beta">Windows</a> or <a href="download.html#mac">Mac</a>.</p>
+        </div>
+        <div class="post-update">
+          <h3>2. Install it on your iPhone</h3>
+          <p>Open the <a href="https://testflight.apple.com/join/ppc9QfXc" target="_blank" rel="noopener">Beta in TestFlight</a> on your iPhone, tap <strong>Accept</strong>, then <strong>Install</strong>.</p>
+        </div>
+        <div class="post-update">
+          <h3>3. Connect them once</h3>
+          <p>Open EternalMonitor on your iPhone and tap <strong>Find my computer</strong>. Tap your computer and type the six numbers it shows. Or plug in a cable.</p>
+        </div>
+        <div class="post-update">
+          <h3>4. Move a window over</h3>
+          <p>Drag the iPhone to its real spot in the picture of your desk. Then move a window past that edge of your monitor.</p>
+        </div>
+      </article>
+
+      <article class="post" id="duo" aria-labelledby="duo-title">
+        <h2 id="duo-title">On an iPhone Duo</h2>
+        <p>Fold or unfold it at any time. The picture follows.</p>
+      </article>
+
+      <article class="post" id="good-for" aria-labelledby="good-for-title">
+        <h2 id="good-for-title">What to put on it</h2>
+        <ul class="post-list">
+          <li>A chat or a video call, while you work on the big screen.</li>
+          <li>Your music, a timer or a stream chat.</li>
+          <li>Buttons. Choose <strong>Deck</strong> to turn it into <a href="ipad-stream-deck.html">buttons for your computer</a>.</li>
+        </ul>
+        <p>Text too small? Change <strong>Text size</strong> on your computer or in the controls on the iPhone.</p>
+      </article>
+
+      <article class="post" id="faq" aria-labelledby="faq-title">
+        <h2 id="faq-title">Questions</h2>
+        <div class="faq">
+          <details>
+            <summary>Is it free?</summary>
+            <div><p>Yes. EternalMonitor is open source and needs no account.</p></div>
+          </details>
+          <details>
+            <summary>Can Windows use an iPhone as a monitor on its own?</summary>
+            <div><p>No. Install EternalMonitor on both your PC and your iPhone.</p></div>
+          </details>
+          <details>
+            <summary>Do I need a cable?</summary>
+            <div><p>No. Start with Wi‑Fi. A cable gives a steadier picture and can charge your iPhone.</p></div>
+          </details>
+          <details>
+            <summary>Can I use the iPhone as a webcam too?</summary>
+            <div><p>Yes, on Windows 11. Choose the camera EternalMonitor in your call.</p></div>
+          </details>
+          <details>
+            <summary>Does it work with an iPad?</summary>
+            <div><p>Yes. The same app works on iPad, iPhone and iPhone Duo.</p></div>
+          </details>
+        </div>
+      </article>
+
+      <article class="post" id="next" aria-labelledby="next-title">
+        <h2 id="next-title">Next</h2>
+        <p>You can also use your iPhone <a href="iphone-webcam-windows.html">as a webcam</a>, or set up <a href="ipad-second-monitor-windows.html">an iPad as a second monitor</a>.</p>
+      </article>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <nav class="footer-inner" aria-label="Footer">
+        <p class="footer-copy">Made by <a href="https://sideband.studio" target="_blank" rel="noopener">Sideband Studio</a> · Open source under MIT</p>
+        <ul class="footer-links">
+          <li><a href="download.html">Download</a></li>
+          <li><a href="updates.html">Updates</a></li>
+          <li><a href="compatibility.html">Compatibility</a></li>
+          <li><a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener">Setup guide</a></li>
+          <li><a href="known-issues.html">Help</a></li>
+        </ul>
+        <ul class="footer-links">
+          <li><a href="ipad-second-monitor-windows.html">Second monitor for Windows</a></li>
+          <li><a href="ipad-second-monitor-mac.html">Second monitor for Mac</a></li>
+          <li><a href="iphone-second-monitor.html" aria-current="page">iPhone as a second monitor</a></li>
+          <li><a href="iphone-webcam-windows.html">iPhone as a webcam</a></li>
+        </ul>
+        <ul class="footer-links">
+          <li><a href="ipad-stream-deck.html">Stream Deck alternative</a></li>
+          <li><a href="ipad-drawing-tablet-windows.html">Drawing tablet</a></li>
+          <li><a href="sidecar-for-windows.html">Sidecar alternative</a></li>
+          <li><a href="alternatives.html">Compare apps</a></li>
+        </ul>
+        <ul class="footer-links">
+          <li><a href="press.html">Press kit</a></li>
+          <li><a href="privacy.html">Privacy</a></li>
+          <li><a href="https://github.com/sidebandstudio/EternalMonitor" target="_blank" rel="noopener">GitHub</a></li>
+          <li><a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a></li>
+          <li><a href="mailto:hello@sideband.studio">hello@sideband.studio</a></li>
+        </ul>
+      </nav>
+    </div>
+    <div class="footer-name" aria-hidden="true">
+      <span>EternalMonitor</span>
+      <div class="footer-pad"><img src="assets/world/bay.webp" alt="" width="1600" height="901" loading="lazy" decoding="async"><b>EternalMonitor</b></div>
+    </div>
+  </footer>
+
+  <script src="script.js" defer></script>
+</body>
+</html>

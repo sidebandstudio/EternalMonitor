@@ -1,5 +1,6 @@
-/* EternalMonitor home page: the desk, the lime canvas, the iPad's controls,
-   Fix it, 120, the folding phone and three things to try. No dependencies.
+/* EternalMonitor home page: the desk, the lime canvas, the deck, the webcam,
+   the iPad's controls, Fix it, 120, the folding phone and things to try. No
+   dependencies.
    docs/script.js carries what every page shares. Everything here adds to a
    page that already reads and works without it. */
 (function () {
@@ -33,6 +34,35 @@
     new IntersectionObserver(function (entries) {
       cb(entries[entries.length - 1].isIntersecting);
     }, { threshold: share || 0 }).observe(el);
+  };
+
+  /* A volume button: pull its edge, click where it should be, or use the arrow
+     keys. set(0..1) hears every change. */
+  var level = function (el, set) {
+    var v = 0.6, from = null;
+    var to = function (n) { v = clamp(n, 0, 1); el.style.setProperty('--v', v.toFixed(3)); el.setAttribute('aria-valuenow', String(Math.round(v * 100))); set(v); };
+    el.addEventListener('pointerdown', function (e) { if (!e.button) { from = { id: e.pointerId, x: e.clientX, v: v, moved: false }; try { el.setPointerCapture(e.pointerId); } catch (err) {} } });
+    el.addEventListener('pointermove', function (e) {
+      if (!from || e.pointerId !== from.id || el.classList.contains('is-lifted')) return;
+      if (Math.abs(e.clientX - from.x) > 4) from.moved = true;
+      if (from.moved) to(from.v + (e.clientX - from.x) / el.clientWidth);
+    });
+    el.addEventListener('pointerup', function (e) {
+      if (from && !from.moved && !el.classList.contains('is-lifted')) { var r = el.getBoundingClientRect(); to((e.clientX - r.left) / r.width); }
+      from = null;
+    });
+    el.addEventListener('pointercancel', function () { from = null; });
+    el.addEventListener('keydown', function (e) {
+      var d = { ArrowRight: 0.1, ArrowUp: 0.1, ArrowLeft: -0.1, ArrowDown: -0.1, Home: -1, End: 1 }[e.key];
+      if (d) { e.preventDefault(); to(v + d); }
+    });
+    return { to: to, get: function () { return v; } };
+  };
+  /* A recording's clock: 0:00, 0:01... Returns what stops it. */
+  var clockOn = function (show) {
+    var n = 0, t = setInterval(function () { n++; show(Math.floor(n / 60) + ':' + ('0' + n % 60).slice(-2)); }, 1000);
+    show('0:00');
+    return function () { clearInterval(t); };
   };
 
   /* A pen: a line whose width follows pressure, laid down as overlapping dots
@@ -231,7 +261,7 @@
     var grab = $('.pad-grab', pad);
     var held = null;
     pad.addEventListener('pointerdown', function (e) {
-      if (e.button || e.target.closest('.win') || (mode === 'tablet' && e.target.closest('.pad-tablet'))) return;
+      if (e.button || e.target.closest('.win, .dk') || (mode === 'tablet' && e.target.closest('.pad-tablet'))) return;
       mine(); moving++;
       held = { id: e.pointerId, x: e.clientX, y: e.clientY, px: P.x, py: P.y, far: 0 };
       try { pad.setPointerCapture(e.pointerId); } catch (err) {}
@@ -316,18 +346,22 @@
     };
 
     /* The song plays without a sound: only its bars. */
-    var playing = false;
+    var playing = false, keys = {};
+    $$('.pad-deck .dk', desk).forEach(function (b) { keys[b.getAttribute('data-dk')] = b; });
     var play = function (on) {
       playing = on;
       $$('.win-song', desk).forEach(function (el) {
         el.classList.toggle('is-playing', on);
         $('.song-play', el).setAttribute('aria-pressed', on ? 'true' : 'false');
       });
+      if (keys.song) keys.song.setAttribute('aria-pressed', on ? 'true' : 'false');
     };
     $$('.song-play', desk).forEach(function (b) { b.addEventListener('click', function () { mine(); play(!playing); }); });
 
     /* The list ticks, in both copies. */
     var lists = [monWorld, padWorld].map(function (w) { return $$('.tick', w); });
+    // Someone who has the webcam on further down has called Mom.
+    document.addEventListener('em:mom', function () { lists.forEach(function (l) { l[2].setAttribute('aria-checked', 'true'); }); });
     lists.forEach(function (own) {
       own.forEach(function (b, i) {
         b.addEventListener('click', function () {
@@ -393,6 +427,35 @@
     sheet.addEventListener('pointerup', lay);
     sheet.addEventListener('pointercancel', lay);
 
+    /* Deck: the iPad's buttons work the monitor. */
+    var shown = null, stopTape = null, flying = 0;
+    var open = function (id, on) { wins[id].els.forEach(function (c) { c.classList.toggle('is-closed', !on); if (on) c.style.zIndex = ++lift; }); if (shown) shown[id] = on; };
+    var volume = level(keys.vol, function (v) {
+      desk.style.setProperty('--v', v.toFixed(3));
+      var f = $('.flyout', desk); f.classList.add('on'); clearTimeout(flying); flying = setTimeout(function () { f.classList.remove('on'); }, 1300);
+    });
+    var hit = function (id) {
+      if (id === 'song') play(!playing);
+      else if (id === 'pdf' || id === 'list') open(id, !shown[id]);
+      else if (id === 'mic') { var off = desk.classList.toggle('is-muted'); keys.mic.setAttribute('aria-pressed', off ? 'true' : 'false'); }
+      else if (id === 'rec') {
+        var on = !stopTape; keys.rec.setAttribute('aria-pressed', on ? 'true' : 'false'); desk.classList.toggle('is-taping', on);
+        if (on) stopTape = clockOn(function (t) { $('.tb-rec', desk).lastChild.nodeValue = t; }); else { stopTape(); stopTape = null; }
+      }
+    };
+    Object.keys(keys).forEach(function (id) { if (id !== 'vol') keys[id].addEventListener('click', function () { shows++; mine(); hit(id); }); });
+    keys.vol.addEventListener('pointerdown', function () { shows++; mine(); });
+    keys.vol.addEventListener('keydown', function () { shows++; });
+    // The first time, it presses three of them itself.
+    var shows = 0, showed = false;
+    var presses = function () {
+      if (showed || still) return;
+      showed = true;
+      var id = ++shows, off = function () { return id !== shows || mode !== 'deck'; };
+      var tap = function (key) { return function () { if (off()) return; keys[key].classList.add('tapped'); return wait(170).then(function () { keys[key].classList.remove('tapped'); if (!off()) hit(key); return wait(800); }); }; };
+      wait(900).then(tap('pdf')).then(function () { return off() || playing || tap('song')(); }).then(function () { if (off()) return; var from = volume.get(); return tween(900, function (t) { volume.to(mix(from, 0.95, ease(t))); }, off); }).then(tap('list'));
+    };
+
     var setMode = function (to) {
       if (to === mode) return;
       var from = mode; mode = to;
@@ -408,6 +471,9 @@
       });
       tween(560, function (t) { mirror = mix(a, b, ease(t)); draw(); }, function () { return id !== moving; }).then(function (done) { if (!done && id !== moving) { mirror = mode === 'mirror' ? 1 : 0; draw(); } });
       if (to === 'tablet') sketch(); else sketching++;
+      // The deck starts with an empty desktop; the other modes have the windows back.
+      if (to === 'deck') { measure(); shown = {}; open('pdf', false); open('list', false); presses(); }
+      else if (from === 'deck') { shows++; open('pdf', true); open('list', true); shown = null; if (stopTape) hit('rec'); $('.flyout', desk).classList.remove('on'); }
     };
     $$('.modes input').forEach(function (input) {
       input.addEventListener('change', function () { mine(); setMode(input.value); });
@@ -593,6 +659,178 @@
     });
   })();
 
+  /* --- Deck ------------------------------------------------------------------------
+     Press a button, hold one to move it, or let an agent add one. */
+  var deck = $('.deck');
+  if (deck) (function () {
+    var grid = $('#deck-keys'), more = $('#deck-more'), WORDS = ['muted', 'opened', 'copied', 'done', 'again', 'islive'];
+    // Read when needed, so they follow the page's language.
+    var word = function (id) { return $$('.deck-words li', deck)[WORDS.indexOf(id)].textContent; };
+    var tell = function (el, text, ms) { var s = $('small', el), n = (el.told = (el.told || 0) + 1); s.textContent = text; if (ms) setTimeout(function () { if (el.told === n) s.textContent = ''; }, ms); };
+    var pressed = function (el) { return el.getAttribute('aria-pressed') === 'true'; };
+    var stops = {};
+    var press = function (el) {
+      var id = el.getAttribute('data-dk'), on = !pressed(el);
+      if (id === 'song' || id === 'mic' || id === 'rec') el.setAttribute('aria-pressed', on ? 'true' : 'false');
+      if (id === 'song') el.classList.toggle('is-playing', on);
+      else if (id === 'mic') tell(el, on ? word('muted') : '');
+      else if (id === 'rec') { if (on) stops.rec = clockOn(function (t) { tell(el, t); }); else { stops.rec(); tell(el, ''); } }
+      else if (id === 'live') {
+        // Going live takes a second tap, as in the app.
+        if (pressed(el)) { el.setAttribute('aria-pressed', 'false'); tell(el, ''); }
+        else if (el.sure) { el.sure = false; el.setAttribute('aria-pressed', 'true'); tell(el, word('islive')); }
+        else { el.sure = true; tell(el, word('again'), 4000); setTimeout(function () { el.sure = false; }, 4000); }
+      } else if (id !== 'vol') tell(el, word({ web: 'opened', calc: 'opened', copy: 'copied' }[id] || 'done'), 1400);
+    };
+    /* Others make room: each glides from where it was. */
+    var glide = function (change, but) {
+      var els = $$('.dk, .slot', grid), was = els.map(function (e) { return [e.offsetLeft, e.offsetTop]; });
+      change();
+      els.forEach(function (e, i) {
+        var x = was[i][0] - e.offsetLeft, y = was[i][1] - e.offsetTop;
+        if (e !== but && !still && e.isConnected && (x || y) && e.animate) e.animate([{ transform: 'translate(' + x + 'px,' + y + 'px)' }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+      });
+    };
+    var held = null, moved = false;
+    var follow = function () {
+      held.el.style.translate = '';
+      held.el.style.translate = (held.x - held.dx - held.el.offsetLeft) + 'px ' + (held.y - held.dy - held.el.offsetTop) + 'px';
+    };
+    var lift = function () {
+      moved = true; held.up = true; grid.classList.add('is-sorting'); held.el.classList.add('is-lifted');
+      if (navigator.vibrate) try { navigator.vibrate(8); } catch (err) {}
+    };
+    var ready = function (el) {
+      if (el.getAttribute('data-dk') === 'vol') { var l = level(el, function () {}); l.to(0.6); }
+      el.addEventListener('pointerdown', function (e) {
+        if (e.button) return;
+        var box = grid.getBoundingClientRect();
+        moved = false;
+        held = { el: el, id: e.pointerId, sx: e.clientX, sy: e.clientY, x: e.clientX - box.left, y: e.clientY - box.top, dx: e.clientX - box.left - el.offsetLeft, dy: e.clientY - box.top - el.offsetTop, up: false };
+        try { el.setPointerCapture(e.pointerId); } catch (err) {}
+        held.timer = setTimeout(function () { if (held) lift(); }, 380);
+      });
+      el.addEventListener('pointermove', function (e) {
+        if (!held || held.id !== e.pointerId) return;
+        var box = grid.getBoundingClientRect();
+        held.x = e.clientX - box.left; held.y = e.clientY - box.top;
+        if (!held.up) {
+          if (Math.hypot(e.clientX - held.sx, e.clientY - held.sy) < 9) return;
+          clearTimeout(held.timer);
+          // A mouse needn't wait; the volume's own pull and a scrolling finger go first.
+          if (e.pointerType === 'mouse' && el.getAttribute('data-dk') !== 'vol') lift(); else { held = null; return; }
+        }
+        follow();
+        var over = $$('.dk', grid).filter(function (o) { return o !== el && held.x > o.offsetLeft && held.x < o.offsetLeft + o.offsetWidth && held.y > o.offsetTop && held.y < o.offsetTop + o.offsetHeight && !(o.getAnimations && o.getAnimations().length); })[0];
+        if (over) { glide(function () { var all = $$('.dk', grid); grid.insertBefore(el, all.indexOf(el) < all.indexOf(over) ? over.nextSibling : over); }, el); follow(); }
+      });
+      var drop = function (e) {
+        if (!held || held.id !== e.pointerId) return;
+        clearTimeout(held.timer);
+        if (held.up) {
+          var from = el.style.translate; el.style.translate = ''; el.classList.remove('is-lifted'); grid.classList.remove('is-sorting');
+          if (!still && el.animate) el.animate([{ translate: from }, { translate: '0 0' }], { duration: 260, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' });
+        }
+        held = null;
+      };
+      el.addEventListener('pointerup', drop);
+      el.addEventListener('pointercancel', drop);
+      el.addEventListener('click', function () { if (!moved) press(el); moved = false; });
+      el.addEventListener('contextmenu', function (e) { if (held) e.preventDefault(); });
+    };
+    // A finger that has picked a button up doesn't scroll the page.
+    grid.addEventListener('touchmove', function (e) { if (held && held.up && e.cancelable) e.preventDefault(); }, { passive: false });
+    [1, 2, 3].forEach(function () { var slot = document.createElement('span'); slot.className = 'slot'; grid.appendChild(slot); });
+    $$('.dk', grid).forEach(ready);
+    $$('.dk-song', grid).forEach(function (el) { el.classList.add('is-playing'); });
+
+    var added = {}, used = false;
+    var add = function (b) {
+      var id = b.getAttribute('data-add');
+      if (b.classList.contains('is-busy')) return Promise.resolve();
+      if (added[id]) {
+        var old = added[id]; added[id] = null; b.classList.remove('is-added');
+        glide(function () { var slot = document.createElement('span'); slot.className = 'slot'; old.remove(); grid.appendChild(slot); });
+        return Promise.resolve();
+      }
+      b.classList.add('is-busy');
+      return wait(still ? 0 : 700).then(function () {
+        var el = $('[data-dk="' + id + '"]', more.content).cloneNode(true), slot = $('.slot', grid);
+        ready(el); el.classList.add('is-new'); added[id] = el;
+        glide(function () { grid.insertBefore(el, slot); slot.remove(); });
+        b.classList.remove('is-busy'); b.classList.add('is-added');
+      });
+    };
+    $$('.say', deck).forEach(function (b) { b.addEventListener('click', function () { used = true; add(b); }); });
+    var seen = still;
+    watch($('.says', deck), function (on) {
+      if (!on || seen) return;
+      seen = true;
+      wait(1100).then(function () { if (used) return; var b = $('.say', deck); b.classList.add('tapped'); return wait(180).then(function () { b.classList.remove('tapped'); if (!used) add(b); }); });
+    }, 0.9);
+    watch(deck, function (on) { deck.classList.toggle('is-away', !on); });
+  })();
+
+  /* --- Webcam ---------------------------------------------------------------------------
+     The PC asks, the phone answers. Moving the phone moves the picture. */
+  var cam = $('.cam');
+  if (cam) (function () {
+    var phone = $('.cam-phone', cam), me = $('.call-me', cam), P = { x: 0, y: 0 }, V = { x: 0, y: 0 }, base = null, used = false, away = true, ticking = false, t0 = 0;
+    var set = function (to) {
+      var inside = $('.cam-screen', cam).contains(document.activeElement);
+      cam.setAttribute('data-cam', to);
+      if (to === 'front') document.dispatchEvent(new CustomEvent('em:mom'));
+      if (inside) { var b = $(to === 'ask' ? '.cam-ask .btn' : to === 'off' ? '.cam-idle .btn' : '.cam-on .btn', cam); if (b) b.focus({ preventScroll: true }); }
+      kick();
+    };
+    $$('[data-cam-to]', cam).forEach(function (b) { b.addEventListener('click', function () { used = true; set(b.getAttribute('data-cam-to')); }); });
+    var on = function () { return /front|back/.test(cam.getAttribute('data-cam')); };
+    var place = function () { phone.style.transform = P.x || P.y ? 'translate(' + P.x.toFixed(1) + 'px,' + P.y.toFixed(1) + 'px) rotate(' + (P.x * 0.03).toFixed(2) + 'deg)' : ''; };
+    // The picture follows the phone a little late, and a held phone is never quite still.
+    var tick = function (now) {
+      if (away || !on()) { ticking = false; return; }
+      t0 = t0 || now;
+      var s = (now - t0) / 1000, r = phone.offsetWidth || 1;
+      var x = clamp(-P.x / r * 14, -6.5, 6.5) + Math.sin(s * 0.9) * 0.5, y = clamp(-P.y / r * 14, -9.5, 9.5) + Math.sin(s * 1.3 + 1) * 0.55;
+      V.x = mix(V.x, x, 0.16); V.y = mix(V.y, y, 0.16);
+      me.style.setProperty('--ax', V.x.toFixed(2)); me.style.setProperty('--ay', V.y.toFixed(2));
+      requestAnimationFrame(tick);
+    };
+    var kick = function () { if (!ticking && !still) { ticking = true; requestAnimationFrame(tick); } else if (still) { me.style.setProperty('--ax', clamp(-P.x / phone.offsetWidth * 14, -6.5, 6.5)); me.style.setProperty('--ay', clamp(-P.y / phone.offsetWidth * 14, -9.5, 9.5)); } };
+    phone.addEventListener('pointerdown', function (e) {
+      if (e.button || e.target.closest('button')) return;
+      base = { id: e.pointerId, x: e.clientX - P.x, y: e.clientY - P.y }; used = true;
+      try { phone.setPointerCapture(e.pointerId); } catch (err) {}
+      phone.classList.add('is-held');
+    });
+    phone.addEventListener('pointermove', function (e) {
+      if (!base || e.pointerId !== base.id) return;
+      P.x = clamp(e.clientX - base.x, -150, 60); P.y = clamp(e.clientY - base.y, -70, 90); place(); kick();
+      if (on()) phone.classList.add('was-tried');
+    });
+    ['pointerup', 'pointercancel'].forEach(function (n) {
+      phone.addEventListener(n, function (e) {
+        if (!base || e.pointerId !== base.id) return;
+        base = null; phone.classList.remove('is-held');
+        var x = P.x, y = P.y;
+        tween(500, function (t) { var q = 1 - Math.pow(1 - t, 3); P.x = mix(x, 0, q); P.y = mix(y, 0, q); if (t === 1) P.x = P.y = 0; place(); kick(); }, function () { return !!base; });
+      });
+    });
+    watch(cam, function (v) { away = !v; if (v) kick(); });
+    if (still) return;
+    set('ask');
+    var seen = false;
+    watch(phone, function (v) {
+      if (!v || seen) return;
+      seen = true;
+      wait(1500).then(function () {
+        if (used) return;
+        var b = $('[data-cam-to="front"]', cam); b.classList.add('tapped');
+        return wait(220).then(function () { b.classList.remove('tapped'); if (!used) set('front'); });
+      });
+    }, 0.6);
+  })();
+
   /* --- Controls on the iPad ---------------------------------------------------- */
   var ctl = $('.ctl');
   if (ctl) (function () {
@@ -614,7 +852,7 @@
       if (b) { busy = true; clearTimeout(timer); press(b); }
     });
     // Until someone does, it shows what each one does.
-    var TOUR = ['[data-set="text"][data-to="3"]', '[data-flip="turn"]', '[data-set="text"][data-to="2"]', '[data-set="mode"][data-to="tablet"]', '[data-flip="turn"]', '[data-flip="side"]', '[data-set="mode"][data-to="second"]', '[data-flip="sound"]', '[data-flip="side"]', '[data-flip="sound"]'];
+    var TOUR = ['[data-set="text"][data-to="3"]', '[data-flip="turn"]', '[data-set="text"][data-to="2"]', '[data-set="mode"][data-to="tablet"]', '[data-flip="turn"]', '[data-flip="side"]', '[data-set="mode"][data-to="deck"]', '[data-set="mode"][data-to="second"]', '[data-flip="sound"]', '[data-flip="side"]', '[data-flip="sound"]'];
     var step = 0;
     var tour = function () {
       clearTimeout(timer);
@@ -775,7 +1013,7 @@
     tell(); setInterval(tell, 20000);
   })();
 
-  /* --- Three things to try ----------------------------------------------------------------
+  /* --- Things to try ----------------------------------------------------------------
      Each picture is 1000 units wide (see --q in home.css). Each shows itself
      once when it comes into view, one after the other, then waits for a hand. */
   var toy = function (el, demo, turn) {
@@ -903,6 +1141,95 @@
     };
     var me = toy(back, run, 2);
     $('button', back).addEventListener('click', function () { me.touched = true; run(); });
+  })();
+
+  /* A touchscreen: slide, pinch, or the arrow keys, + and -. */
+  var touch = $('#touch');
+  if (touch) (function () {
+    var board = $('.touch-pad', touch), views = $$('.tp-in', touch), dots = $$('.finger', touch), id = 0;
+    var S = { x: -0.22, y: -0.14, z: 1.5 }, hands = {}, last = null;
+    var pic = $('.tp', board);
+    var set = function (x, y, z) {
+      z = clamp(z, 1, 3.4); S.z = z; S.x = clamp(x, 1 - z, 0); S.y = clamp(y, 1 - z, 0);
+      views.forEach(function (v) { v.style.setProperty('--tx', (S.x * 100).toFixed(2) + '%'); v.style.setProperty('--ty', (S.y * 100).toFixed(2) + '%'); v.style.setProperty('--tz', S.z.toFixed(3)); });
+    };
+    /* Grows around a point of the picture's window (0..1). */
+    var zoom = function (cx, cy, z) { z = clamp(z, 1, 3.4); var k = z / S.z; set(cx - (cx - S.x) * k, cy - (cy - S.y) * k, z); };
+    var dot = function (i, x, y, on) { var r = touch.getBoundingClientRect(); dots[i].style.transform = 'translate(' + (x - r.left) + 'px,' + (y - r.top) + 'px)'; dots[i].classList.toggle('on', on); };
+    var look = function () {
+      var all = Object.keys(hands).map(function (k) { return hands[k]; }), r = pic.getBoundingClientRect();
+      dots.forEach(function (d, i) { if (all[i]) dot(i, all[i].x, all[i].y, true); else d.classList.remove('on'); });
+      if (!all.length) return null;
+      var a = all[0], b = all[1] || a;
+      return { n: Math.min(all.length, 2), x: ((a.x + b.x) / 2 - r.left) / r.width, y: ((a.y + b.y) / 2 - r.top) / r.height, d: Math.hypot(a.x - b.x, a.y - b.y) };
+    };
+    board.addEventListener('pointerdown', function (e) {
+      if (e.button) return;
+      me.touched = true; id++; touch.classList.add('was-tried');
+      if (Object.keys(hands).length < 2) hands[e.pointerId] = { x: e.clientX, y: e.clientY };
+      try { board.setPointerCapture(e.pointerId); } catch (err) {}
+      last = look();
+    });
+    board.addEventListener('pointermove', function (e) {
+      if (!hands[e.pointerId]) return;
+      hands[e.pointerId] = { x: e.clientX, y: e.clientY };
+      var now = look();
+      if (last && now.n === last.n) { set(S.x + now.x - last.x, S.y + now.y - last.y, S.z); if (now.n === 2 && last.d > 8) zoom(now.x, now.y, S.z * now.d / last.d); }
+      last = now;
+    });
+    ['pointerup', 'pointercancel'].forEach(function (n) { board.addEventListener(n, function (e) { delete hands[e.pointerId]; last = look(); }); });
+    board.addEventListener('keydown', function (e) {
+      var d = { ArrowLeft: [0.12, 0], ArrowRight: [-0.12, 0], ArrowUp: [0, 0.12], ArrowDown: [0, -0.12] }[e.key];
+      if (d) set(S.x + d[0], S.y + d[1], S.z); else if (e.key === '+' || e.key === '=') zoom(0.5, 0.5, S.z * 1.25); else if (e.key === '-') zoom(0.5, 0.5, S.z / 1.25); else return;
+      e.preventDefault(); me.touched = true; id++;
+    });
+    var me = toy(touch, function () {
+      // Two fingers go apart over the clock tower, then one slides.
+      var mine = ++id, off = function () { return mine !== id; }, r = pic.getBoundingClientRect(), z = S.z;
+      var at = function (x, y) { r = pic.getBoundingClientRect(); return [r.left + x * r.width, r.top + y * r.height]; };
+      tween(1300, function (t) { t = ease(t); var g = mix(0.05, 0.2, t), a = at(0.42 - g, 0.45 + g), b = at(0.42 + g, 0.45 - g); dot(0, a[0], a[1], true); dot(1, b[0], b[1], true); zoom(0.42, 0.45, mix(z, 2.6, t)); }, off)
+        .then(function (ok) { if (ok) dots.forEach(function (d) { d.classList.remove('on'); }); return ok && wait(500); })
+        .then(function (ok) { if (ok === false || off()) return; var x = S.x, y = S.y; return tween(1200, function (t) { t = ease(t); var p = at(mix(0.7, 0.35, t), 0.6); dot(0, p[0], p[1], true); set(x - 0.35 * t, y, S.z); }, off); })
+        .then(function (ok) { if (ok) dots[0].classList.remove('on'); });
+    }, 3);
+    $('.play-hint', touch).addEventListener('click', function () { touch.classList.add('was-tried'); zoom(0.5, 0.5, S.z > 2.4 ? 1 : 2.8); });
+    set(S.x, S.y, S.z);
+  })();
+
+  /* Private: pull the line across. On its right is what the Wi-Fi carries. */
+  var priv = $('#private');
+  if (priv) (function () {
+    var line = $('.cut', priv), canvas = $('.snow', priv), ctx = canvas.getContext('2d'), cut = 50, id = 0, held = null, visible = false, timer = 0, labels = $$('.see', priv);
+    var W = 240, H = 134; canvas.width = W; canvas.height = H;
+    var set = function (v) {
+      cut = clamp(v, 0, 100); priv.style.setProperty('--cut', cut.toFixed(2) + '%'); line.setAttribute('aria-valuenow', String(Math.round(cut)));
+      // A label goes when its side has no room for it.
+      var w = priv.clientWidth, at = w * cut / 100;
+      priv.classList.toggle('hide-you', at < labels[0].offsetWidth + 24); priv.classList.toggle('hide-them', w - at < labels[1].offsetWidth + 24);
+    };
+    // New numbers every time, as in the real thing: nothing in it repeats.
+    var data = ctx.createImageData(W, H), words = new Uint32Array(data.data.buffer), rnd = new Uint32Array(W * H / 4);
+    var noise = function () {
+      for (var i = 0; i < rnd.length; i += 8192) crypto.getRandomValues(rnd.subarray(i, i + 8192));
+      var b = new Uint8Array(rnd.buffer);
+      for (var j = 0; j < words.length; j++) { var n = b[j]; words[j] = n > 250 ? 0xff47ffe8 : 0xff000000 | ((n >> 2) + 18) * 0x010101; }
+      ctx.putImageData(data, 0, 0);
+    };
+    var run = function () { clearTimeout(timer); if (!visible || still) return; noise(); timer = setTimeout(run, 90); };
+    var me = toy(priv, function () {
+      var mine = ++id, off = function () { return mine !== id; };
+      tween(900, function (t) { set(mix(50, 78, ease(t))); }, off).then(function (ok) { return ok && tween(1300, function (t) { set(mix(78, 30, ease(t))); }, off); }).then(function (ok) { return ok && tween(800, function (t) { set(mix(30, 52, ease(t))); }, off); });
+    }, 4);
+    var to = function (e) { var r = priv.getBoundingClientRect(); set((e.clientX - r.left) / r.width * 100); };
+    priv.addEventListener('pointerdown', function (e) { if (e.button) return; me.touched = true; id++; held = e.pointerId; try { priv.setPointerCapture(e.pointerId); } catch (err) {} if (e.pointerType === 'mouse' || e.target.closest('.cut')) to(e); });
+    priv.addEventListener('pointermove', function (e) { if (e.pointerId === held) to(e); });
+    ['pointerup', 'pointercancel'].forEach(function (n) { priv.addEventListener(n, function () { held = null; }); });
+    line.addEventListener('keydown', function (e) {
+      var d = { ArrowLeft: -6, ArrowDown: -6, ArrowRight: 6, ArrowUp: 6, Home: -100, End: 100 }[e.key];
+      if (d) { e.preventDefault(); me.touched = true; id++; set(cut + d); }
+    });
+    noise(); set(50);
+    watch(priv, function (on) { visible = on; run(); });
   })();
 
   /* --- Get it ---------------------------------------------------------------------------------- */

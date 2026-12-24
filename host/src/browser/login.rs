@@ -49,8 +49,6 @@ pub(super) enum Refusal {
     Unsupported,
     RateLimited,
     Busy,
-    /// The PC is set to Graphics tablet, which has no picture.
-    TabletMode,
     Stopped,
     Restarting,
     Failed,
@@ -67,7 +65,6 @@ impl Refusal {
             Self::Unsupported => "unsupported",
             Self::RateLimited => "rate_limited",
             Self::Busy => "busy",
-            Self::TabletMode => "tablet_mode",
             Self::Stopped => "stopped",
             Self::Restarting => "restarting",
             Self::Failed => "failed",
@@ -82,9 +79,11 @@ impl Refusal {
             HelloStatus::Busy => Self::Busy,
             HelloStatus::Stopped => Self::Stopped,
             HelloStatus::Restarting => Self::Restarting,
-            // The page comes with this host, so only the mode can differ.
-            HelloStatus::VersionUnsupported | HelloStatus::TabletNeedsInput => Self::TabletMode,
-            HelloStatus::Failed | HelloStatus::Error => Self::Failed,
+            // The page comes with this host, and is never a graphics tablet.
+            HelloStatus::VersionUnsupported
+            | HelloStatus::TabletNeedsInput
+            | HelloStatus::Failed
+            | HelloStatus::Error => Self::Failed,
             HelloStatus::Ok => Self::NoAnswer,
         }
     }

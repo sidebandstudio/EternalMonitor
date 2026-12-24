@@ -433,7 +433,7 @@ small { font-size: 0.875rem; }
    dragged, and the letters under it light up. */
 
 .footer { margin-top: clamp(80px, 8.6vw, 148px); overflow: hidden; overflow: clip; }
-.footer-inner { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 32px clamp(32px, 5vw, 88px); }
+.footer-inner { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, auto); gap: 32px clamp(28px, 3.6vw, 64px); }
 .footer-copy a { text-decoration: underline; text-decoration-color: rgba(255, 255, 255, 0.3); text-underline-offset: 0.18em; }
 .footer-links { display: flex; flex-direction: column; gap: 8px; list-style: none; }
 .footer-links a { text-decoration: none; }
@@ -490,7 +490,9 @@ small { font-size: 0.875rem; }
   .has-art .container { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); align-items: center; gap: clamp(32px, 4vw, 64px); }
   .has-art h1 { font-size: clamp(2.5rem, 0.9rem + 3.9vw, 5.25rem); }
 }
-@media (max-width: 900px) { .has-art .pair { margin-top: 36px; } }
+@media (max-width: 900px) { .has-art :is(.pair, .guide-art) { margin-top: 36px; } }
+.guide-art { display: block; width: 100%; height: auto; }
+.head-get { margin-top: 28px; }
 /* The drawing guide opens on lime, with the harbour its pencil drew. */
 .is-lime { position: relative; overflow: hidden; overflow: clip; background: var(--accent); color: var(--on-accent); }
 .is-lime .container { position: relative; display: flex; flex-direction: column; min-height: clamp(0px, 34vw, 560px); }
@@ -526,6 +528,13 @@ small { font-size: 0.875rem; }
 .gd-half .gd-screen { top: calc(9.2 * var(--s)); bottom: calc(9.2 * var(--s)); }
 .gd-half:first-child .gd-screen { --ox: 815; --oy: 224; left: calc(8.8 * var(--s)); right: 0; border-radius: calc(26 * var(--s)) 0 0 calc(26 * var(--s)); }
 .gd-half:last-child .gd-screen { --ox: 1038; --oy: 224; left: 0; right: calc(8.8 * var(--s)); border-radius: 0 calc(26 * var(--s)) calc(26 * var(--s)) 0; }
+
+/* A monitor, an iPhone and an iPhone Duo. */
+.gd-phone { left: calc(804 * var(--g)); top: calc(94 * var(--g)); width: calc(174.3 * var(--s)); height: calc(364.2 * var(--s)); }
+.gd-phone .gd-screen { --ox: 812; --oy: 160; left: 4.4%; top: 1.8%; width: 91.2%; height: 96.4%; border-radius: calc(29 * var(--s)); }
+.pair-phone .gd-duo { --s: calc(0.578 * var(--g)); left: calc(1002 * var(--g)); top: calc(265.5 * var(--g)); }
+.pair-phone .gd-half:first-child .gd-screen { --ox: 1007; --oy: 330; }
+.pair-phone .gd-half:last-child .gd-screen { --ox: 1136; --oy: 330; }
 
 /* Two cards side by side hold one desk: the computer stands at the end of the
    first and the iPad or phone at the start of the second. 700 units a card. */
@@ -728,21 +737,25 @@ html.js.channel-beta .beta-hint.reveal { opacity: 0; visibility: hidden; transit
 .soon-body { margin-top: 8px; }
 .soon-body h3 { font-size: clamp(1.75rem, 1.2rem + 1.5vw, 2.75rem); letter-spacing: -0.045em; line-height: 1.05; }
 .soon-body p { margin-top: 10px; max-width: 32em; color: var(--muted); }
-.soon-body .soon-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 32px;
-  margin-top: 14px;
-  padding: 6px 14px;
-  line-height: 1.4;
-  border-radius: 999px;
-  background: var(--raised);
-  color: var(--faint);
-  font-size: 0.875rem;
-  font-weight: 500;
-}
-a.soon-link { color: var(--text); text-decoration: none; }
-a.soon-link:hover { background: var(--border); }
+.soon-body .btn { margin-top: 22px; }
+.soon-body .specs, .soon-body .install-steps { margin-top: 20px; }
+.betas > .caption { max-width: 60em; margin-top: 24px; }
+/* The iPad's card follows the switch: the App Store on Stable, TestFlight on Beta. */
+.only-beta.only-beta, .channel-beta .only-stable, .on-phone, .channel-beta #app-store-link, .channel-beta .ipad-beta > summary { display: none; }
+.channel-beta .only-beta.only-beta:not(.qr) { display: revert; }
+@media (min-width: 761px) and (hover: hover) { .channel-beta .qr.only-beta.only-beta { display: flex; } }
+.channel-beta .badge.only-beta.only-beta { display: inline-flex; }
+.phone .on-phone { display: block; margin-top: 18px; }
+.channel-beta #ipad { display: flex; flex-direction: column; }
+.channel-beta #ipad .folds { order: 1; margin-top: 0; }
+.channel-beta #ipad .qr, .channel-beta #ipad .card-steps { order: 2; }
+.channel-beta #ipad .on-phone { order: 3; }
+.channel-beta #ipad .specs { order: 4; }
+.channel-beta .ipad-beta { background: none; }
+.channel-beta .ipad-beta .fold-in { padding: 0; }
+.channel-beta #testflight-link { background: #c3cbff; color: #0b0d1a; font-weight: 600; }
+.channel-beta #testflight-link:hover { background: #d9deff; }
+.fold .channel-note + .channel-note { margin-top: 10px; }
 @media (max-width: 760px) {
   .soon-grid { grid-template-columns: 1fr; }
 }
@@ -834,7 +847,6 @@ html:not(.channel-beta) #windows-beta,
 .channel-beta .dl-card a:not(.btn):hover { text-decoration-color: #c3cbff; }
 #windows-beta .channel-note { color: #c9cff5; }
 .channel-beta .qr svg { background: #c3cbff; }
-.channel-beta .soon-link { background: rgba(195, 203, 255, 0.1); color: #c3cbff; }
 
 @media (prefers-reduced-motion: no-preference) {
   /* About T3's pace: a quick start and a long settle, both ways. */

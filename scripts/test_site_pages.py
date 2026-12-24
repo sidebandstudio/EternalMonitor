@@ -64,6 +64,21 @@ class RealSiteTest(unittest.TestCase):
                     self.assertIn('id="testflight-link"', text.split('<details class="fold ipad-beta">')[1].split("</details>")[0])
                     self.assertTrue(buttons["common.joinBeta"].startswith("https://testflight.apple.com/join/"))
 
+    def test_the_betas_are_offered_in_every_language(self):
+        testflight = "https://testflight.apple.com/join/ppc9QfXc"
+        mac = "https://github.com/sidebandstudio/EternalMonitor/releases/tag/mac-beta"
+        for name, lang, text in self.pages():
+            with self.subTest(page=name, lang=lang):
+                nodes = list(site_i18n.Tree(text).root.walk())
+                section = next(n for n in nodes if "betas" in n.attrs.get("class", "").split())
+                buttons = [n.attrs["href"] for n in section.walk() if "btn" in n.attrs.get("class", "").split()]
+                home = name == "index.html"
+                self.assertEqual(buttons, ["download.html#mac" if home else mac, testflight])
+                if not home:
+                    joins = [n.attrs["href"] for n in nodes if "testflight.apple.com/join" in n.attrs.get("href", "")]
+                    self.assertEqual(set(joins), {testflight})
+                    self.assertEqual(sum(n.attrs.get("id") == "mac" for n in nodes), 1)
+
     def test_readmes_offer_current_windows_and_store_downloads_in_every_language(self):
         root = DOCS.parent
         for lang in LANGS:

@@ -123,7 +123,7 @@
 
   <aside class="mac-notice" aria-label="Note for Mac visitors">
     <div class="container mac-notice-inner">
-      <p><a href="index.html#coming">EternalMonitor for Mac</a> is coming, with support for iPad and iPhone Duo.</p>
+      <p>On a Mac? <a href="download.html#mac">Get the Beta for Mac</a>. It needs an Apple chip and macOS 14 or later.</p>
       <button type="button" class="mac-notice-close" aria-label="Dismiss">&times;</button>
     </div>
   </aside>
@@ -132,7 +132,7 @@
     <section class="page-head">
       <div class="container">
         <h1>Help with EternalMonitor</h1>
-        <p class="lead">If your iPad won’t connect, try <strong>Fix it</strong> in the Windows app first. You can also check the <a href="ipad-second-monitor-windows.html#tips">setup guide</a> or <a href="download.html#feedback">tell us what happened</a>.</p>
+        <p class="lead">In the 0.4 Beta, click <strong>Fix it</strong> on your PC and say what you see. In Stable, click <strong>Check connection</strong>. Still stuck? <a href="download.html#feedback">Tell us what happened</a>.</p>
       </div>
     </section>
 
@@ -143,6 +143,7 @@
           <ol>
               <li><a href="#connecting">Connecting</a></li>
               <li><a href="#picture-and-sound">Picture and sound</a></li>
+              <li><a href="#camera-and-buttons">Webcam and buttons</a></li>
               <li><a href="#apple-pencil-and-drawing">Apple Pencil and drawing</a></li>
               <li><a href="#safety-and-installing">Safety and installing</a></li>
           </ol>
@@ -159,13 +160,15 @@
         <article class="issue" id="wrong-address">
           <h3><a href="#wrong-address">The PC isn’t answering</a></h3>
           <p>Click <strong>Fix it</strong> if the PC shows a firewall warning. Otherwise, open <strong>Help</strong>, then <strong>Check connection</strong>.</p>
-          <p class="do">To enter the address by hand, open <strong>Settings</strong> on the PC, then <strong>Advanced</strong>. Find <strong>Address</strong> under <strong>Network</strong>. On the iPad, tap <strong>My PC isn’t here</strong>, then <strong>Type an address</strong>.</p>
+          <p class="do">To enter the address by hand, open <strong>Settings</strong> on the PC, then <strong>Advanced</strong>. Find <strong>Address</strong> under <strong>Network</strong>. On the iPad, tap <strong>It isn’t here</strong>, then <strong>Type an address</strong>.</p>
+          <p class="do">In Stable, the PC window shows the <strong>Address</strong>. Type it on the iPad and tap <strong>Connect</strong>.</p>
         </article>
 
         <article class="issue" id="usb-windows-version">
-          <h3><a href="#usb-windows-version">USB won’t connect</a></h3>
-          <p>Click <strong>Fix it</strong> if Apple Devices is closed. If it’s missing, click <strong>Get Apple Devices</strong>. Leave it open on the PC.</p>
-          <p class="do">Unlock the iPad, tap <strong>Trust</strong> if asked and reconnect with a data cable. Apple Devices needs Windows 10 version 22H2 or Windows 11. On older Windows 10 PCs, use Wi‑Fi.</p>
+          <h3><a href="#usb-windows-version">The cable won’t connect</a></h3>
+          <p>Use a cable that carries data. Unlock the iPad, tap <strong>Trust</strong> if it asks, then open EternalMonitor on it.</p>
+          <p class="do">In the 0.4 Beta, click <strong>Fix it</strong> on the PC. You don’t need an Apple app, but your PC needs the internet the first time.</p>
+          <p class="do">Stable needs Apple’s free <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a> app, open on the PC. That app needs Windows 10 version 22H2 or Windows 11. On older Windows 10, use Wi‑Fi.</p>
         </article>
 
         <article class="issue" id="run-as-administrator">
@@ -240,6 +243,20 @@
           <p class="do">If your connection slows down, EternalMonitor switches to <strong>Automatic</strong> for a while.</p>
         </article>
 
+        <h2 id="camera-and-buttons">Webcam and buttons</h2>
+
+        <article class="issue" id="webcam">
+          <h3><a href="#webcam">EternalMonitor isn’t in the camera list</a></h3>
+          <p>The webcam needs Windows 11 and the 0.4 Beta on both your PC and your iPad or iPhone.</p>
+          <p class="do">Connect your iPad or iPhone, then close Zoom, Teams or Discord completely and open it again. Choose the camera <strong>EternalMonitor</strong>. <a href="iphone-webcam-windows.html">How the webcam works</a>.</p>
+        </article>
+
+        <article class="issue" id="webcam-off">
+          <h3><a href="#webcam-off">The camera shows no picture</a></h3>
+          <p>Your iPad or iPhone asks first, and its camera stays off until you choose.</p>
+          <p class="do">Look at your iPad or iPhone and tap <strong>Front</strong> or <strong>Back</strong>.</p>
+        </article>
+
         <h2 id="apple-pencil-and-drawing">Apple Pencil and drawing</h2>
 
         <article class="issue" id="pencil-usb-c">
@@ -269,21 +286,34 @@
         <h2 id="safety-and-installing">Safety and installing</h2>
 
         <article class="issue" id="not-encrypted">
-          <h3><a href="#not-encrypted">The stream isn’t encrypted</a></h3>
-          <p>Pairing controls who can connect. It doesn’t encrypt the picture, sound or what you type.</p>
-          <p class="do">Use a USB cable or a network you trust. Avoid public Wi‑Fi.</p>
+          <h3><a href="#not-encrypted">Is my connection encrypted?</a></h3>
+          <p>Yes, with the newest 0.4 Beta on both devices. Picture, sound and what you type are encrypted, and there’s nothing to set up. In Stable, or with an older version on one side, they aren’t.</p>
+          <p class="do">With Stable, use a cable or a network you trust, not public Wi‑Fi. If you use Tailscale, open <strong>Settings</strong> on the PC, then <strong>Advanced</strong>, and choose the smaller <strong>Packet size</strong>.</p>
         </article>
 
         <article class="issue" id="smartscreen">
           <h3><a href="#smartscreen">Windows protected your PC</a></h3>
-          <p>Windows may show this warning because we haven’t signed the installer yet.</p>
-          <p class="do">Only continue if you downloaded the file from <a href="download.html">eternalmonitor.dev</a>. Check its SHA-256 against the download page, then click <strong>More info</strong> and <strong>Run anyway</strong>.</p>
+          <p>The installer is signed by <strong>Ali Younes</strong>, the developer behind Sideband Studio. Windows doesn’t know this signature well yet, so the blue window can still appear for a while.</p>
+          <p class="do">Only continue if you downloaded the file from <a href="download.html">eternalmonitor.dev</a>. Click <strong>More info</strong>, then <strong>Run anyway</strong>. To be extra careful, compare its SHA-256 with the one on the download page.</p>
         </article>
 
-        <article class="issue" id="windows-only">
-          <h3><a href="#windows-only">Mac and Windows on Arm</a></h3>
-          <p>We haven’t tested EternalMonitor on Windows PCs with Arm processors.</p>
-          <p class="do">EternalMonitor for Mac is coming, with support for iPad and iPhone Duo.</p>
+        <article class="issue" id="mac-beta">
+          <h3><a href="#mac-beta">EternalMonitor on a Mac</a></h3>
+          <p>The Mac app is a Beta. It needs an Apple chip (M1 or later) and macOS 14 or later, and the Beta on your iPad or iPhone. A Mac with an Intel chip won’t work.</p>
+          <p class="do">It doesn’t update itself yet. Get new versions from the <a href="download.html#mac">download page</a>.</p>
+          <p class="do">No sound on the Mac after the power went off? Turn it up with the volume keys.</p>
+        </article>
+
+        <article class="issue" id="windows-arm">
+          <h3><a href="#windows-arm">Windows PCs with Arm processors</a></h3>
+          <p>We haven’t tested EternalMonitor on them, for example on Snapdragon laptops.</p>
+          <p class="do">If you try it, <a href="download.html#feedback">tell us how it went</a>.</p>
+        </article>
+
+        <article class="issue" id="back-to-stable">
+          <h3><a href="#back-to-stable">Going back from the Beta</a></h3>
+          <p>Install <a href="download.html">Stable</a> over the Beta. Your settings stay.</p>
+          <p class="do">Then choose <strong>Forget this PC</strong> on your iPad or iPhone and pair again.</p>
         </article>
       </div>
       </div>
@@ -302,10 +332,16 @@
           <li><a href="known-issues.html" aria-current="page">Help</a></li>
         </ul>
         <ul class="footer-links">
-          <li><a href="ipad-second-monitor-windows.html">Second monitor guide</a></li>
-          <li><a href="ipad-drawing-tablet-windows.html">Drawing guide</a></li>
+          <li><a href="ipad-second-monitor-windows.html">Second monitor for Windows</a></li>
+          <li><a href="ipad-second-monitor-mac.html">Second monitor for Mac</a></li>
+          <li><a href="iphone-second-monitor.html">iPhone as a second monitor</a></li>
+          <li><a href="iphone-webcam-windows.html">iPhone as a webcam</a></li>
+        </ul>
+        <ul class="footer-links">
+          <li><a href="ipad-stream-deck.html">Stream Deck alternative</a></li>
+          <li><a href="ipad-drawing-tablet-windows.html">Drawing tablet</a></li>
           <li><a href="sidecar-for-windows.html">Sidecar alternative</a></li>
-          <li><a href="alternatives.html">Alternatives</a></li>
+          <li><a href="alternatives.html">Compare apps</a></li>
         </ul>
         <ul class="footer-links">
           <li><a href="press.html">Press kit</a></li>

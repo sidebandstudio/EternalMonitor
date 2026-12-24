@@ -110,7 +110,7 @@
         "name": "Wi-Fi or USB?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "Both work. Plug in a USB data cable for a steadier picture with Apple Devices open on your PC."
+          "text": "Both work. Start with Wi-Fi. A cable gives you a steadier picture and can charge your iPad."
         }
       },
       {
@@ -142,7 +142,7 @@
         "name": "Is there a Mac version?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "EternalMonitor for Mac is coming, with support for iPad and iPhone Duo."
+          "text": "Yes, as a Beta, for a Mac with an Apple chip and macOS 14 or later. Your iPad, iPhone or iPhone Duo needs the Beta too."
         }
       }
     ]
@@ -188,7 +188,7 @@
 
   <aside class="mac-notice" aria-label="Note for Mac visitors">
     <div class="container mac-notice-inner">
-      <p><a href="index.html#coming">EternalMonitor for Mac</a> is coming, with support for iPad and iPhone Duo.</p>
+      <p>On a Mac? <a href="download.html#mac">Get the Beta for Mac</a>. It needs an Apple chip and macOS 14 or later.</p>
       <button type="button" class="mac-notice-close" aria-label="Dismiss">&times;</button>
     </div>
   </aside>
@@ -215,32 +215,45 @@
           <li>NVIDIA, AMD or Intel graphics.</li>
           <li>iPadOS 17 or later (all iPads from 2018 onward and 2017 iPad Pro models)</li>
           <li>For Wi‑Fi, connect both devices to the same network. Avoid guest networks.</li>
-          <li>For USB, use a data cable and install <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a> on your PC. It needs Windows 10 version 22H2 (build 19045) or Windows 11.</li>
+          <li>For USB, use a cable that carries data. In the Beta that’s all. Stable also needs Apple’s free <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a> app on your PC, and that needs Windows 10 version 22H2 (build 19045) or Windows 11.</li>
         </ul>
         <p>See <a href="compatibility.html">which PCs and iPads we tested</a>.</p>
       </article>
 
       <article class="post" id="setup" aria-labelledby="setup-title">
         <h2 id="setup-title">Set it up</h2>
+        <p>These steps are for the <a href="download.html?channel=beta">0.4 Beta</a>. <a href="#stable">Here’s what’s different in Stable 0.3.9</a>.</p>
         <div class="post-update">
           <h3>1. Install EternalMonitor on the PC</h3>
-          <p>Click <strong>Download for Windows</strong> on the <a href="download.html">download page</a> and run <strong>EternalMonitor-Setup.exe</strong>. If you see <strong>Windows protected your PC</strong>, click <strong>More info</strong>, then <strong>Run anyway</strong>. If Windows asks to install device software, click <strong>Install</strong> for Second screen.</p>
+          <p>Click <strong>Download for Windows</strong> on the <a href="download.html?channel=beta">download page</a>, open the file and click <strong>Install</strong>. If Windows asks to install device software, click <strong>Install</strong> again. EternalMonitor opens by itself.</p>
+          <p>If you see <strong>Windows protected your PC</strong>, click <strong>More info</strong>, then <strong>Run anyway</strong>. <a href="known-issues.html#smartscreen">Why it appears</a>.</p>
         </div>
         <div class="post-update">
           <h3>2. Install the iPad app</h3>
-          <p>Open <a href="https://apps.apple.com/app/id6774838098">EternalMonitor in the App Store</a> and tap <strong>Get</strong>.</p>
+          <p>Open the <a href="https://testflight.apple.com/join/ppc9QfXc" target="_blank" rel="noopener">Beta in TestFlight</a> on your iPad, tap <strong>Accept</strong>, then <strong>Install</strong>. Using Stable? Get <a href="https://apps.apple.com/app/id6774838098">EternalMonitor in the App Store</a>.</p>
         </div>
         <div class="post-update">
           <h3>3. Find your PC</h3>
-          <p>Open EternalMonitor on both devices. On your iPad, tap <strong>Find my PC</strong>. If asked to allow access to your local network, tap <strong>Allow</strong>.</p>
+          <p>Open EternalMonitor on your iPad and tap <strong>Find my computer</strong>. If it asks to find devices on your local network, tap <strong>Allow</strong>. Then tap your PC.</p>
         </div>
         <div class="post-update">
-          <h3>4. Scan the code</h3>
-          <p>Tap <strong>Scan the code</strong>, then <strong>Allow</strong> to use the camera. Point your iPad at the QR code in the PC window to connect. You can also tap your PC in the list and type the six-digit code shown in its window. You only need to pair once.</p>
+          <h3>4. Type the code</h3>
+          <p>Type the six numbers from the PC window. You only do this once. Rather not type? Tap <strong>Scan the code</strong> and point your iPad at the QR code on the PC.</p>
         </div>
         <p>You can close the PC window and stay connected. Leave <strong>Keep running when I close the window</strong> on in <strong>Settings</strong>.</p>
-        <p>Click the EternalMonitor icon by the clock for <a href="updates.html#v0-3-7">stream controls</a>. Click <strong>Open</strong> to bring the window back or <strong>Quit</strong> to exit.</p>
-        <p>See the <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener">full setup guide</a> for more ways to connect.</p>
+        <p>Click the EternalMonitor icon by the clock to change what your iPad shows. Click <strong>Open</strong> to bring the window back or <strong>Quit</strong> to exit.</p>
+        </article>
+
+      <article class="post" id="stable" aria-labelledby="stable-title">
+        <h2 id="stable-title">In Stable 0.3.9</h2>
+        <p>The steps are the same, but some buttons have other names.</p>
+        <ul class="post-list">
+          <li><strong>Find your PC:</strong> tap it under <strong>Found on this network</strong>. Tap <strong>Find PCs</strong> to look again.</li>
+          <li><strong>The code:</strong> type the <strong>Pairing code</strong> and tap <strong>Pair iPad</strong>, or tap <strong>Scan QR code</strong>.</li>
+          <li><strong>Second screen:</strong> on the <strong>Stream</strong> page on your PC, choose <strong>Second screen</strong> or <strong>Mirror my screen</strong>. <strong>Arrange screens</strong> sets the side your iPad is on.</li>
+          <li><strong>The cable:</strong> open <strong>Apple Devices</strong> on your PC and leave it open.</li>
+        </ul>
+        <p>The <a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener">setup guide on GitHub</a> has every Stable step.</p>
       </article>
       <article class="post" id="extend-or-mirror" aria-labelledby="extend-or-mirror-title">
         <h2 id="extend-or-mirror-title">Extend or mirror</h2>
@@ -249,10 +262,11 @@
         <p><a href="sidecar-for-windows.html">Compare EternalMonitor with Sidecar</a>.</p>
         <p>To mirror a specific monitor, open <strong>Settings</strong> on the PC, then <strong>Advanced</strong>. Choose it under <strong>Mirror this monitor</strong>.</p>
       </article>
-      <article class="post" id="wifi-or-usb" aria-labelledby="wifi-or-usb-title">
+      <article class="post" id="usb" aria-labelledby="wifi-or-usb-title">
         <h2 id="wifi-or-usb-title">Wi‑Fi or USB</h2>
-        <p>A cable gives a steadier picture and can charge your iPad. Plug it in during a Wi‑Fi session and it takes over.</p>
-        <p>Keep <strong>Apple Devices</strong> open on your PC. Plug in your iPad, unlock it and tap <strong>Trust</strong> if asked. Open EternalMonitor on the iPad. USB skips pairing.</p>
+        <p id="wifi-or-usb">A cable gives a steadier picture and can charge your iPad. Plug it in at any time and it takes over. Pull it out and the picture goes on over Wi‑Fi.</p>
+        <p>Plug in your iPad, unlock it and tap <strong>Trust</strong> if it asks. Then open EternalMonitor on it. A cable needs no code. The first time, your PC needs the internet.</p>
+        <p>In Stable, also open <strong>Apple Devices</strong> on your PC and leave it open.</p>
         <p>In our <a href="compatibility.html#tested">30-minute tests</a>, Second screen over USB dropped no frames. Mirror over Wi‑Fi dropped 19 of 105,600.</p>
       </article>
 
@@ -270,8 +284,9 @@
       <article class="post" id="tips" aria-labelledby="tips-title">
         <h2 id="tips-title">Tips</h2>
         <ul class="post-list">
-          <li>If your PC doesn’t appear, click <strong>Help</strong>, then <strong>Check connection</strong> on the PC. Check <a href="known-issues.html#wrong-address">which address to use</a> if you’re connecting by hand.</li>
-          <li>If USB won’t connect, click <strong>Fix it</strong> if offered. Keep Apple Devices open on <a href="known-issues.html#usb-windows-version">Windows 10 version 22H2 or Windows 11</a>.</li>
+          <li>If your PC doesn’t appear, click <strong>Fix it</strong> on the PC and say what you see. You can also <a href="known-issues.html#wrong-address">connect by address</a>.</li>
+          <li>If the cable won’t connect, <a href="known-issues.html#usb-windows-version">check these steps</a>.</li>
+          <li>For the smoothest picture on an iPad with ProMotion, choose <strong>Smoother</strong> on your PC, under <strong>iPad settings</strong>.</li>
           <li>If Wi‑Fi stutters, move closer to the router or try a 5 GHz network.</li>
           <li><strong>For pressure in Clip Studio Paint,</strong> choose the <a href="known-issues.html#clip-studio-paint">Tablet PC setting</a>.</li>
         </ul>
@@ -291,7 +306,7 @@
           </details>
           <details>
             <summary>Wi‑Fi or USB?</summary>
-            <div><p>Both work. Plug in a USB data cable for a steadier picture with Apple Devices open on your PC.</p></div>
+            <div><p>Both work. Start with Wi‑Fi. A cable gives you a steadier picture and can charge your iPad.</p></div>
           </details>
           <details>
             <summary>Does Apple Pencil pressure work?</summary>
@@ -307,7 +322,7 @@
           </details>
           <details>
             <summary>Is there a Mac version?</summary>
-            <div><p>EternalMonitor for Mac is coming, with support for iPad and iPhone Duo.</p></div>
+            <div><p>Yes, as a Beta, for a Mac with an Apple chip and macOS 14 or later. Your iPad, iPhone or iPhone Duo needs the Beta too. <a href="ipad-second-monitor-mac.html">Set it up on a Mac</a>.</p></div>
           </details>
         </div>
       </article>
@@ -338,10 +353,16 @@
           <li><a href="known-issues.html">Help</a></li>
         </ul>
         <ul class="footer-links">
-          <li><a href="ipad-second-monitor-windows.html" aria-current="page">Second monitor guide</a></li>
-          <li><a href="ipad-drawing-tablet-windows.html">Drawing guide</a></li>
+          <li><a href="ipad-second-monitor-windows.html" aria-current="page">Second monitor for Windows</a></li>
+          <li><a href="ipad-second-monitor-mac.html">Second monitor for Mac</a></li>
+          <li><a href="iphone-second-monitor.html">iPhone as a second monitor</a></li>
+          <li><a href="iphone-webcam-windows.html">iPhone as a webcam</a></li>
+        </ul>
+        <ul class="footer-links">
+          <li><a href="ipad-stream-deck.html">Stream Deck alternative</a></li>
+          <li><a href="ipad-drawing-tablet-windows.html">Drawing tablet</a></li>
           <li><a href="sidecar-for-windows.html">Sidecar alternative</a></li>
-          <li><a href="alternatives.html">Alternatives</a></li>
+          <li><a href="alternatives.html">Compare apps</a></li>
         </ul>
         <ul class="footer-links">
           <li><a href="press.html">Press kit</a></li>

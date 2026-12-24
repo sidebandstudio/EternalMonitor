@@ -73,11 +73,13 @@ for name, (have, want) in checks.items():
     if have != want:
         fail(f"{name} is {have!r}; docs/download.html says {want!r}")
 # The iPad entry may trail Windows while its TestFlight build awaits Apple's
-# approval, but never lead it.
+# approval, but never lead it. One version may: TestFlight offers the 0.4 Beta
+# while Windows Stable is older. Set this to None once Windows Stable is 0.4.0.
+IPAD_BETA = "0.4.0"
 ipad_version = ipad.get("version", "")
 if not re.fullmatch(r"\d+\.\d+\.\d+", ipad_version):
     fail(f"invalid iPad version {ipad_version!r}")
-if tuple(map(int, ipad_version.split("."))) > tuple(map(int, published.split("."))):
+if ipad_version != IPAD_BETA and tuple(map(int, ipad_version.split("."))) > tuple(map(int, published.split("."))):
     fail(f"iPad {ipad_version} is newer than Windows {published}")
 shown = re.search(r"data-ipad-version>([^<]*)<", html)
 if not shown or shown[1] != f"v{ipad_version}, build {ipad.get('build')}":
