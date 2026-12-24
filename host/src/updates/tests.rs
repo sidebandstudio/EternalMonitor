@@ -2624,7 +2624,7 @@ fn old_settings_of_a_finished_version_never_lead_to_the_beta() {
     use crate::settings::SettingsFile;
     for beta_updates in ["true", "false"] {
         let old = format!(
-            r#"{{"bitrate_mbps":15,"target_fps":60,"start_on_boot":true,"auto_update":true,"beta_updates":{beta_updates}}}"#
+            r#"{{"bitrate_mbps":15,"target_fps":60,"start_on_boot":true,"check_for_updates":true,"beta_updates":{beta_updates}}}"#
         );
         let mut settings: SettingsFile = serde_json::from_str(&old).unwrap();
         for start in 1..=2 {
