@@ -561,7 +561,9 @@ fn fixes_in(lang: Lang, count: usize) -> String {
             .expect("the compiled-in words are valid JSON")
     });
     let forms = &WORDS["fixes"][lang.code()];
-    let form = forms.get(plural(lang, count)).unwrap_or_else(|| &forms["other"]);
+    let form = forms
+        .get(plural(lang, count))
+        .unwrap_or_else(|| &forms["other"]);
     form.replace("{n}", &count.to_string())
 }
 
