@@ -1,7 +1,7 @@
 //! "Try the Beta" in Settings: both halves of it in one place, this
 //! computer's and the iPhone's or iPad's.
 
-use eframe::egui::{self, Ui};
+use eframe::egui::{self, vec2, Align2, Sense, Ui};
 
 use super::theme::*;
 use super::widgets::{self, Tone};
@@ -62,6 +62,16 @@ impl AnalyzerApp {
             }
         }
         widgets::rule(ui);
+        let (title, opens) = (
+            tr("On your iPhone or iPad"),
+            tr("Opens TestFlight, Apple's free app for trying Betas."),
+        );
+        if widgets::fold_row(ui, title, opens, self.beta_code.0).clicked() {
+            self.beta_code.0 ^= true;
+        }
+        self.load_logo(ui.ctx());
+        widgets::fold(ui, "beta-code", self.beta_code.0, |ui| self.app_code(ui));
+        widgets::rule(ui);
         let write = tr("Write to us");
         let mut clicked = false;
         widgets::setting_row(
@@ -74,6 +84,28 @@ impl AnalyzerApp {
         if clicked {
             self.open_feedback();
         }
+    }
+
+    /// The code on an iPad, and what to do with it beside it.
+    fn app_code(&self, ui: &mut Ui) {
+        const IPAD: egui::Vec2 = vec2(214.0, 246.0);
+        ui.horizontal(|ui| {
+            let (ipad, _) = ui.allocate_exact_size(IPAD, Sense::hover());
+            let logo = |painter: &egui::Painter, at| self.paint_logo(painter, at);
+            self.beta_code.1.paint(ui, ipad, 1.0, logo);
+            ui.add_space(24.0);
+            let room = ui.available_rect_before_wrap();
+            let says = tr("Point its camera at the code.");
+            let text = widgets::wrapped_galley(ui, says, room.width(), strong);
+            let at = Align2::LEFT_CENTER
+                .align_size_within_rect(text.size(), room)
+                .min;
+            let place = egui::Rect::from_min_size(at, text.size());
+            ui.scope_builder(egui::UiBuilder::new().max_rect(place), |ui| {
+                widgets::wrapped(ui, says, strong);
+            });
+        });
+        ui.add_space(14.0);
     }
 
     /// What looking for one came to.

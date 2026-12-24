@@ -468,6 +468,8 @@ pub struct AnalyzerApp {
     settings_check_updates: bool,
     settings_beta_updates: bool,
     settings_try_beta: bool,
+    /// The code for the app's Beta, while Settings shows it.
+    beta_code: (bool, store_code::StoreCode),
     updates: crate::updates::Updater,
     /// The line about updates, also while it closes.
     update_line: Option<update_banner::Line>,
@@ -736,6 +738,7 @@ impl AnalyzerApp {
             settings_check_updates: persisted.check_for_updates,
             settings_beta_updates: persisted.beta_updates,
             settings_try_beta: persisted.try_beta,
+            beta_code: (false, store_code::StoreCode::new(store_code::Store::Beta)),
             update_video: update_banner::UpdateVideo {
                 waiting: updates.just_installed(),
             },

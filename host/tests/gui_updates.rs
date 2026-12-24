@@ -8,7 +8,11 @@ use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use eframe::egui::{self, accesskit::Role, vec2, Key, Vec2};
+use eframe::egui::{
+    self,
+    accesskit::{Role, Toggled},
+    vec2, Key, Vec2,
+};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotResults};
 use eternal_host::arrangement::Screen;
@@ -266,6 +270,7 @@ fn an_update_from_the_offer_to_what_is_new() {
     what_went_wrong_has_one_button(&pc, &mut results);
     a_small_update_is_one_line(&pc, &mut results);
     a_big_one_shows_whats_new_once(&pc, &mut results);
+    the_beta_is_one_switch_away(&pc, &mut results);
     the_other_languages_and_sizes(&pc, &mut results);
     eternal_host::i18n::activate(eternal_host::i18n::Lang::En);
 }
@@ -436,6 +441,33 @@ fn a_big_one_shows_whats_new_once(pc: &Pc, results: &mut SnapshotResults) {
     let mut again = window(&shared, OPENS, 1.0);
     assert!(!shows(&again, "What's new in EternalMonitor"));
     results.extend_harness(&mut again);
+}
+
+/// Off until somebody asks for it, also where the settings are older than the
+/// switch and say `beta_updates`.
+fn the_beta_is_one_switch_away(pc: &Pc, results: &mut SnapshotResults) {
+    const SWITCH: &str = "Get Beta updates";
+    let shared = pc.opens(Some(CURRENT), "en", json!({ "checked_at": now() }));
+    assert!(SettingsFile::load().beta_updates);
+    let mut home = window(&shared, vec2(820.0, 760.0), 1.0);
+    press(&mut home, "Settings");
+    let switch = home.get_by_role_and_label(Role::CheckBox, SWITCH);
+    assert_eq!(switch.accesskit_node().toggled(), Some(Toggled::False));
+    switch.scroll_to_me();
+    home.run_steps(4);
+    home.get_by_label("On your iPhone or iPad").click();
+    home.run_steps(8);
+    home.get_by_label("Point its camera at the code.")
+        .scroll_to_me();
+    snapshot(&mut home, "settings-beta");
+    home.get_by_role_and_label(Role::CheckBox, SWITCH).click();
+    home.run_steps(4);
+    assert!(SettingsFile::load().try_beta);
+    home.get_by_role_and_label(Role::CheckBox, SWITCH).click();
+    home.run_steps(4);
+    let saved = SettingsFile::load();
+    assert!(!saved.try_beta && !saved.beta_updates);
+    results.extend_harness(&mut home);
 }
 
 fn the_other_languages_and_sizes(pc: &Pc, results: &mut SnapshotResults) {
