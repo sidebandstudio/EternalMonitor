@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 # Run unit/UI tests and retain the result bundle, screenshots, and pixel checks.
+#
+# CI builds the app once and tests it on many simulators at the same time:
+#   EM_BUILD_ONLY=1  builds for any simulator into EM_DERIVED_DATA and stops.
+#   EM_PREBUILT=1    tests the app that is there. A test that streams uses the
+#                    PC program in target/release as it is.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
@@ -48,31 +53,44 @@ if [ "$NEED_LIFECYCLE" = 1 ]; then
     export EM_LIFECYCLE_DIR="${EM_LIFECYCLE_DIR:-$ROOT/build/ui-lifecycle-$STAMP}"
     mkdir -p "$EM_LIFECYCLE_DIR"
 fi
+PRODUCTS="$DERIVED/Build/Products"
+if [ "${EM_PREBUILT:-0}" = 1 ]; then
+    # Newer than its source now, so the next line does not compile it.
+    cp "$PRODUCTS/px" "$ROOT/build/px"
+fi
 "$ROOT/scripts/pixels.sh" --prepare
-(cd "$ROOT/ios" && xcodegen generate)
-xcrun simctl bootstatus "$UDID" -b
-# A new iPhone simulator covers its first keyboard with an introduction to
-# slide-to-type, which takes the taps meant for the keyboard bar.
-xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
-# Compiling while a software encoder and a newly booting simulator compete
-# for the runner's three CPUs can starve both the host and UI automation.
-if ! xcodebuild build-for-testing -project "$ROOT/ios/EternalMonitor.xcodeproj" -scheme EternalMonitor \
-    -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO \
-    -derivedDataPath "$DERIVED" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- "$@" > "$LOG" 2>&1; then
-    tail -60 "$LOG"
-    exit 1
+if [ "${EM_BUILD_ONLY:-0}" != 1 ]; then
+    xcrun simctl bootstatus "$UDID" -b
+    # A new iPhone simulator covers its first keyboard with an introduction to
+    # slide-to-type, which takes the taps meant for the keyboard bar.
+    xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
+fi
+if [ "${EM_PREBUILT:-0}" != 1 ]; then
+    (cd "$ROOT/ios" && xcodegen generate)
+    destination=(-destination "platform=iOS Simulator,id=$UDID")
+    if [ "${EM_BUILD_ONLY:-0}" = 1 ]; then destination=(-destination "generic/platform=iOS Simulator" ARCHS=arm64); fi
+    # Compiling while a software encoder and a newly booting simulator compete
+    # for the runner's three CPUs can starve both the host and UI automation.
+    if ! xcodebuild build-for-testing -project "$ROOT/ios/EternalMonitor.xcodeproj" -scheme EternalMonitor \
+        "${destination[@]}" -parallel-testing-enabled NO \
+        -derivedDataPath "$DERIVED" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- "$@" > "$LOG" 2>&1; then
+        tail -60 "$LOG"
+        exit 1
+    fi
+fi
+if [ "${EM_BUILD_ONLY:-0}" = 1 ]; then
+    cp "$ROOT/build/px" "$PRODUCTS/px"
+    echo "Built for testing: $PRODUCTS"
+    exit 0
 fi
 if [ "$NEED_STREAM" = 1 ] || [ "$NEED_PAIRING" = 1 ]; then
     export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:-/opt/homebrew/opt/ffmpeg@7/lib/pkgconfig}"
-    HOST_SOURCE="$ROOT"
-    if [ -n "${EM_HOST_COMMIT:-}" ]; then
-        # The app of this checkout with an older PC program.
-        HOST_SOURCE="$ROOT/build/older-host"
-        git -C "$ROOT" fetch -q --depth 1 origin "$EM_HOST_COMMIT"
-        git -C "$ROOT" worktree add --force --detach "$HOST_SOURCE" FETCH_HEAD
+    if [ "${EM_PREBUILT:-0}" != 1 ]; then
+        "$ROOT/scripts/build_test_host.sh"
+    elif [ ! -x "$ROOT/target/release/eternal-host" ]; then
+        echo "These tests stream, and there is no PC program in target/release" >&2
+        exit 1
     fi
-    # usb-direct: the USB tests point the host at usb_proxy.py.
-    (cd "$HOST_SOURCE" && CARGO_TARGET_DIR="$ROOT/target" cargo build -q --release -p eternal-host --features usb-direct,test-hooks --locked)
     python3 - "$ROOT" <<'PYSETTINGS'
 import json,pathlib,sys
 for name in ['ui-state', 'ui-usb-state']:
@@ -117,7 +135,7 @@ PYPAIR
 fi
 # Pass the startup code to the XCTest runner, not the application. This is
 # read from the real host log; there is no fixed code or app-side bypass.
-RUNFILE=$(python3 - "$DERIVED/Build/Products" "$PAIR_HOST_LOG" "$NEED_STREAM" "$ROOT/build/ios-ui-host-$STAMP.log" "$NEED_PAIRING" <<'PYRUN'
+RUNFILE=$(python3 - "$PRODUCTS" "$PAIR_HOST_LOG" "$NEED_STREAM" "$ROOT/build/ios-ui-host-$STAMP.log" "$NEED_PAIRING" <<'PYRUN'
 import os,pathlib,plistlib,re,sys,time
 products=pathlib.Path(sys.argv[1])
 runfile=max(products.glob('*.xctestrun'),key=lambda p:p.stat().st_mtime)
