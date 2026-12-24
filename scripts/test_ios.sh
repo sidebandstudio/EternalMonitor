@@ -64,8 +64,15 @@ if ! xcodebuild build-for-testing -project "$ROOT/ios/EternalMonitor.xcodeproj" 
 fi
 if [ "$NEED_STREAM" = 1 ] || [ "$NEED_PAIRING" = 1 ]; then
     export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:-/opt/homebrew/opt/ffmpeg@7/lib/pkgconfig}"
+    HOST_SOURCE="$ROOT"
+    if [ -n "${EM_HOST_COMMIT:-}" ]; then
+        # The app of this checkout with an older PC program.
+        HOST_SOURCE="$ROOT/build/older-host"
+        git -C "$ROOT" fetch -q --depth 1 origin "$EM_HOST_COMMIT"
+        git -C "$ROOT" worktree add --force --detach "$HOST_SOURCE" FETCH_HEAD
+    fi
     # usb-direct: the USB tests point the host at usb_proxy.py.
-    (cd "$ROOT" && cargo build -q --release -p eternal-host --features usb-direct,test-hooks --locked)
+    (cd "$HOST_SOURCE" && CARGO_TARGET_DIR="$ROOT/target" cargo build -q --release -p eternal-host --features usb-direct,test-hooks --locked)
     python3 - "$ROOT" <<'PYSETTINGS'
 import json,pathlib,sys
 for name in ['ui-state', 'ui-usb-state']:
