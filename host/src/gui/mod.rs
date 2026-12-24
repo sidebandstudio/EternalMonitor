@@ -478,7 +478,7 @@ pub struct AnalyzerApp {
     updates: crate::updates::Updater,
     /// The line about updates, also while it closes.
     update_line: Option<update_banner::Line>,
-    /// "What's in it" is open there.
+    /// "What's new" is open there.
     update_more: bool,
     update_fixes: bool,
     /// Later was just clicked, and what comes of it.
