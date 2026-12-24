@@ -324,6 +324,10 @@ fn what_stays_with_the_person_has_no_other_name() {
         "keys",
         "shortcut",
         "DEVICE_TOUCH",
+        "fingers",
+        "fingers_work_as",
+        "touchscreen",
+        "DEVICE_FINGERS",
         "kind",
         "1",
         "8",
@@ -352,7 +356,7 @@ fn what_stays_with_the_person_has_no_other_name() {
     assert_eq!(
         kinds,
         [2, 3, 4, 5, 6, 7, 9],
-        "neither touch nor drawing mode"
+        "neither touch, drawing mode nor what fingers work as"
     );
     let kinds: Vec<_> = (0..=u8::MAX)
         .filter(|kind| (0..=u8::MAX).any(|value| tools::can_be_set(*kind, value)))

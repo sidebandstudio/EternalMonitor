@@ -52,10 +52,12 @@ never the key.
 An agent can ask before it uses a tool, as its own settings say. EternalMonitor
 changes nothing about that.
 
-Uninstalling on Windows takes the entry out too. **On a Mac, disconnect your agents
-before you delete EternalMonitor**: an agent that is still connected would look for a
-program that is gone. If that happened, take the entry `eternalmonitor` out of its
-settings, or run `claude mcp remove eternalmonitor --scope user` for Claude Code.
+Uninstalling on Windows takes the entry out of every connected agent too, whether or not
+your settings stay. Only what you entered yourself with **Another agent** is yours to take
+out. **On a Mac, disconnect your agents before you delete EternalMonitor**: an agent that
+is still connected would look for a program that is gone. If that happened, take the entry
+`eternalmonitor` out of its settings, or run `claude mcp remove eternalmonitor --scope
+user` for Claude Code.
 
 After an update of EternalMonitor, an agent that was open can lose its connection,
 because the update ends the program it started, also when the update isn't installed
@@ -152,7 +154,8 @@ agent reads it first, and a test tries each of these with every tool.
   punctuation, and no emoji. One word has letters of one script, so that none passes for
   another. The answer names the character that isn't possible. The person can give any
   name.
-- It can see whether touch and drawing mode are on, and can't change either.
+- It can see whether touch and drawing mode are on, and can't change either. Whether
+  fingers work as a mouse or a touchscreen it neither sees nor changes.
 - Of a web page's button it reads the site's name, of a folder's the folder's name,
   of a drive its letter, never the whole address or path. A page on the network at home
   is only "a page in the home network".

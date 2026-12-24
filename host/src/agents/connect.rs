@@ -46,6 +46,7 @@ pub struct Folders {
     pub codex: Option<PathBuf>,
     pub copilot: Option<PathBuf>,
     pub gemini_home: Option<PathBuf>,
+    pub claude_code: Option<PathBuf>,
 }
 
 impl Folders {
@@ -72,6 +73,7 @@ impl Folders {
             codex: moved("CODEX_HOME"),
             copilot: moved("COPILOT_HOME"),
             gemini_home: moved("GEMINI_CLI_HOME"),
+            claude_code: moved("CLAUDE_CONFIG_DIR"),
             home,
         })
     }
@@ -274,16 +276,23 @@ pub fn add(agent: Agent, folders: &Folders, helper: &Helper) -> Result<(), Faile
     }
 }
 
+/// Fine, too, if this program isn't there any more, or the agent itself.
 pub fn remove(agent: Agent, folders: &Folders) -> Result<(), Failed> {
     match agent {
         Agent::ClaudeCode => {
-            let claude = folders.command("claude").ok_or("no claude command")?;
-            Ok(run(&claude, &folders.home, &removal())?)
+            let claude = folders.command("claude");
+            let removed = claude
+                .ok_or("no claude command".to_owned())
+                .and_then(|claude| run(&claude, &folders.home, &removal()));
+            match removed {
+                Err(why) if in_claude_code(folders) => Err(why.into()),
+                _ => Ok(()),
+            }
         }
         // Nobody knows where its settings are.
         Agent::Other => Ok(()),
         _ => {
-            let files = files(agent, folders)?.into_iter();
+            let files = folders.files(agent).into_iter();
             // Whatever comes of one: an entry that stays is worth nothing.
             let gone: Vec<_> = files
                 .map(|file| {
@@ -298,10 +307,29 @@ pub fn remove(agent: Agent, folders: &Folders) -> Result<(), Failed> {
     }
 }
 
+/// Whether this program is in Claude Code's settings, or could be: its command
+/// says the same when it finds nothing and when it can't do it.
+fn in_claude_code(folders: &Folders) -> bool {
+    let folder = folders.claude_code.as_ref().unwrap_or(&folders.home);
+    let agent = Agent::ClaudeCode;
+    let file = folder.join(".claude.json");
+    match file::read(&file) {
+        Ok(None) => file.is_symlink(),
+        Ok(Some(text)) => !std::str::from_utf8(&text).is_ok_and(|text| {
+            changed(agent, text, None).is_ok() && entry_of(agent, text).is_none()
+        }),
+        Err(_) => true,
+    }
+}
+
 /// All of the agent's files have the entry then, or none.
 fn add_to_files(agent: Agent, folders: &Folders, helper: &Helper) -> Result<(), Failed> {
     let mut done = Vec::new();
-    let added = files(agent, folders)?.into_iter().try_for_each(|file| {
+    let files = folders.files(agent);
+    if files.is_empty() {
+        return Err("no settings folder of this agent".into());
+    }
+    let added = files.into_iter().try_for_each(|file| {
         let file = Settings::at(agent, file, &folders.home)?;
         match file.change(|text| changed(agent, text, Some(helper))) {
             Ok(was) => done.extend(was.map(|was| (file, was))),
@@ -315,14 +343,6 @@ fn add_to_files(agent: Agent, folders: &Folders, helper: &Helper) -> Result<(), 
         }
     }
     added
-}
-
-fn files(agent: Agent, folders: &Folders) -> Result<Vec<PathBuf>, Failed> {
-    let found = folders.files(agent);
-    match found.is_empty() {
-        true => Err("no settings folder of this agent".into()),
-        false => Ok(found),
-    }
 }
 
 /// Where this program isn't any more in `agent`'s settings, it gets its new
@@ -1202,6 +1222,44 @@ mod tests {
         for unknown in [Agent::ClaudeCode, Agent::Other] {
             assert!(!is_gone(unknown, &folders, |_| true));
         }
+    }
+
+    /// Nothing to take out is not a failure, whoever took it out before.
+    #[test]
+    fn an_agent_that_is_gone_is_disconnected() {
+        for (at, (agent, file, before)) in everyone().into_iter().enumerate() {
+            let (dir, folders) = folder(&format!("connect-removed-{at}"));
+            assert_eq!(remove(agent, &folders), Ok(()), "{agent:?}: no folder");
+            let file = dir.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            assert_eq!(remove(agent, &folders), Ok(()), "{agent:?}: no file");
+            assert!(!file.exists());
+            std::fs::write(&file, before).unwrap();
+            assert_eq!(remove(agent, &folders), Ok(()), "{agent:?}: no entry");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), before);
+            std::fs::write(&file, "{ \"a\": ").unwrap();
+            assert!(remove(agent, &folders).is_err(), "nobody can tell");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+
+        let (dir, mut folders) = folder("connect-removed-code");
+        assert!(!in_claude_code(&folders));
+        std::fs::create_dir_all(dir.join("moved")).unwrap();
+        let entry = r#"{"mcpServers":{"eternalmonitor":{"command":"x"}}}"#;
+        for (text, there) in [
+            ("{}", false),
+            (r#"{"mcpServers":{"docs":{}}}"#, false),
+            (entry, true),
+            ("{ \"a\": ", true),
+        ] {
+            std::fs::write(dir.join(".claude.json"), text).unwrap();
+            assert_eq!(in_claude_code(&folders), there, "{text}");
+        }
+        folders.claude_code = Some(dir.join("moved"));
+        assert!(!in_claude_code(&folders));
+        std::fs::write(dir.join("moved/.claude.json"), entry).unwrap();
+        assert!(in_claude_code(&folders));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// As each agent itself finds its folder.
