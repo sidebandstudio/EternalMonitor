@@ -491,9 +491,10 @@ them before posting publicly. Keep the QR code private while it's on the
 screen, because anyone who scans it can connect. It changes after each use
 and every ten minutes, so an old picture of it stops working.
 
-Pairing keeps other people on your network from connecting, but the stream
-itself is not encrypted. Use EternalMonitor on networks you trust, such as
-your home Wi-Fi.
+Pairing keeps other people on your network from connecting. Between versions 0.4
+and newer, picture, sound and input are encrypted too. If one side is older, they
+are not: update both, and until then use EternalMonitor on networks you trust,
+such as your home Wi-Fi.
 
 ### Automatic diagnostics
 

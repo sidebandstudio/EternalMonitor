@@ -373,13 +373,14 @@ FFmpeg low-delay encoder uses CELT, which has no SILK in-band FEC; unavailable D
 options are not reported as active. Compact reset silence packets cover quiet
 periods. See `docs/audio-codec.md` for the probes, pins and license notices.
 
-### Pairing controls access; encryption is deferred
+### Pairing controls access
 
 A CSPRNG host token, rotating six-digit code, IP cooldown and Keychain persistence
 prevent an unauthenticated LAN peer from casually taking control. USB trusts
 physical access. This model does not hide the code, token or stream from a network
-observer. Adding encryption requires a separate authenticated key-exchange design;
-the current app is for trusted local networks.
+observer. Between versions 0.4 and newer the connection is encrypted with a key of
+the device's own. With an older version on either side it is only for trusted local
+networks.
 
 ### Keep Network.framework as the default UDP backend
 
@@ -877,7 +878,7 @@ which few people knew. Now the PC reaches the iPad by itself
 ## Deferred
 
 - Physical iPad and full reference-PC campaign results: tracked in the hardware runbook.
-- FEC, encryption, zero-copy GPU capture and dirty-rectangle encoding.
+- FEC, zero-copy GPU capture and dirty-rectangle encoding.
 - On a Mac: updates, and a Mirror choice of its own.
 - A first-party signed display driver.
 - Public App Store distribution; testers use TestFlight or source builds.

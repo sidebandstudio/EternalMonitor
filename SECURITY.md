@@ -21,10 +21,11 @@ before you publish details.
 
 Knowing these limits helps you judge whether a finding is new.
 
-- The stream is not encrypted. Video, audio and input cross the local network in
-  the clear. Until a future protocol version, someone who can watch the local
-  network can read the stream and the pairing token. This is documented and
-  intended to change; it does not need a report.
+- Between versions 0.4 and newer, the stream is encrypted, and every device has a
+  key of its own. With an older version on either side, video, audio and input
+  cross the local network in the clear, and someone who can watch the network can
+  read the stream and the pairing token. This is documented; it does not need a
+  report.
 - Pairing controls who may connect. A new iPad on Wi-Fi needs the host's six-digit
   code or its QR token. The host limits wrong guesses, and the iPad keeps the token
   in its Keychain. USB connections trust physical access and need no code.

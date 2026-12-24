@@ -382,7 +382,8 @@ LAN address. Use the packet/repair, encoder and decoder diagnostics to distingui
 network trouble from resource pressure or a codec problem.
 
 Video NACK repair, USB framing and audio are implemented. They do not replace the
-pending hardware campaign. FEC and encryption remain deferred; pairing is access
-control on a trusted network, not confidentiality. HEVC and BGRA remain opt-in.
+pending hardware campaign. FEC remains deferred. With a version older than 0.4 on
+either side the connection is not encrypted; pairing is then access control on a
+trusted network, not confidentiality. HEVC and BGRA remain opt-in.
 Neither the simulator's software decoder nor its refresh rate proves hardware
 decoding or 120 Hz on a physical iPad.
