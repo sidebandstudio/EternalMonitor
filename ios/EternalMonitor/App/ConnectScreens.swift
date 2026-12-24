@@ -4,9 +4,10 @@ import SwiftUI
 // are given; `ConnectView` chooses which one is up.
 
 /// First launch: what this is, and one button. iPadOS asks for Local
-/// Network once the button starts the search.
+/// Network once the button starts the search, so the reason stands above it.
 struct WelcomeScreen: View {
     let find: () -> Void
+    let getApp: () -> Void
     @ObservedObject private var language = LanguageStore.shared
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -15,32 +16,86 @@ struct WelcomeScreen: View {
         ConnectPage(glows: true, margin: DeviceNoun.isPhone ? 24 : 54) {
             // Very large text needs an iPhone's whole screen.
             if !DeviceNoun.isPhone || !textSize.isAccessibilitySize { WelcomeDrawing() }
-            ConnectTitle(text: L("Make this iPad your PC's second screen")).padding(.top, 22)
-            Text(sub)
-                .font(.app(19, relativeTo: .title3))
-                // The website's address in one piece.
-                .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility2 : .accessibility5))
-                .lineSpacing(4)
-                .foregroundStyle(Theme.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: 560)
-                .padding(.top, 12)
-            Button(action: find) { Text(L("Find my PC")).frame(minWidth: 232) }
-                .buttonStyle(ConnectButtonStyle(kind: .primary))
-                .keyboardShortcut(.defaultAction)
-                .padding(.top, 28)
-                .accessibilityIdentifier("welcome.find")
+            ConnectTitle(text: L("Make this iPad your computer's second screen")).padding(.top, 22)
+            ConnectText(text: L("It finds your computer on your Wi-Fi by itself. If iPadOS asks, tap Allow."))
+            VStack(spacing: 6) {
+                Button {
+                    Haptics.play(.choice)
+                    find()
+                } label: { Text(L("Find my computer")).frame(minWidth: 232) }
+                    .buttonStyle(ConnectButtonStyle(kind: .primary))
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("welcome.find")
+                Button {
+                    Haptics.play(.choice)
+                    getApp()
+                } label: { Text(L("It isn't on my computer yet")) }
+                    .buttonStyle(ConnectButtonStyle(kind: .quiet))
+                    .accessibilityIdentifier("welcome.getApp")
+            }
+            .padding(.top, 28)
+        }
+    }
+}
+
+/// Where the computer gets its app: the address, as large as it is in a
+/// browser's window, to type there or to send.
+struct GetAppScreen: View {
+    let find: () -> Void
+    @ObservedObject private var language = LanguageStore.shared
+    static let site = "eternalmonitor.dev"
+
+    var body: some View {
+        ConnectPage(glows: true) {
+            ConnectTitle(text: L("Get EternalMonitor for your computer"))
+            ConnectText(text: L("Open this address there. It's free."))
+            browser
+                .frame(maxWidth: 540)
+                .padding(.top, 30)
+            ConnectButtons {
+                Button {
+                    Haptics.play(.choice)
+                    find()
+                } label: { Text(L("Find my computer")).frame(minWidth: 200) }
+                    .buttonStyle(ConnectButtonStyle(kind: .primary))
+                    .accessibilityIdentifier("getApp.find")
+                ShareLink(item: URL(string: "https://\(Self.site)")!) {
+                    Label(L("Send the address"), systemImage: "square.and.arrow.up")
+                }
+                .buttonStyle(ConnectButtonStyle(kind: .secondary))
+                .accessibilityIdentifier("getApp.share")
+            }
+            .padding(.top, 28)
         }
     }
 
-    /// The address to get the PC app from stands out.
-    private var sub: AttributedString {
-        var text = AttributedString(L("You need EternalMonitor open on your Windows PC. It's free at eternalmonitor.dev"))
-        if let site = text.range(of: "eternalmonitor.dev") {
-            text[site].foregroundColor = Theme.text
-            text[site].font = .app(19, .medium, relativeTo: .title3)
+    private var browser: some View {
+        let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        return VStack(spacing: 0) {
+            HStack(spacing: 7) {
+                ForEach(0..<3, id: \.self) { _ in Circle().fill(Theme.borderStrong).frame(width: 10, height: 10) }
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 34)
+            .accessibilityHidden(true)
+            Text(verbatim: Self.site)
+                .font(.app(32, .semibold, relativeTo: .largeTitle))
+                .foregroundStyle(Theme.accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.4)
+                .textSelection(.enabled)
+                .environment(\.layoutDirection, .leftToRight)
+                .padding(.horizontal, 22)
+                .frame(maxWidth: .infinity, minHeight: 74)
+                .background(Capsule().fill(Theme.canvas))
+                .overlay(Capsule().strokeBorder(Theme.accent.opacity(0.45), lineWidth: 1.5))
+                .padding(.horizontal, 16)
+                .padding(.bottom, 20)
+                .accessibilityIdentifier("getApp.address")
         }
-        return text
+        .background(shape.fill(Theme.surface))
+        .overlay(shape.strokeBorder(Theme.borderStrong, lineWidth: 1))
     }
 }
 
@@ -235,6 +290,7 @@ struct NoPCScreen<Notices: View>: View {
     let connect: (HomePC) -> Void
     let scan: () -> Void
     let type: () -> Void
+    let getApp: () -> Void
     let cable: () -> Void
     /// A cable is in and waits for the user.
     let cableIsIn: Bool
@@ -252,7 +308,7 @@ struct NoPCScreen<Notices: View>: View {
             VStack(spacing: 0) {
                 // A PC this iPhone used before calls it an iPhone.
                 tip("power", L("Is the PC on and awake?"),
-                    L("EternalMonitor should say \"Ready for your iPad\"", quotesPC: saved.isEmpty))
+                    L("EternalMonitor should be open there"))
                 divider
                 tip("wifi", L("Is the PC on the same Wi-Fi?"), L("A wired PC on the same router is fine"))
                 if !cableIsIn {
@@ -262,6 +318,15 @@ struct NoPCScreen<Notices: View>: View {
                     }
                     .buttonStyle(RowButtonStyle())
                     .accessibilityIdentifier("connect.useCable")
+                }
+                // Whoever has used one has the app there.
+                if saved.isEmpty {
+                    divider
+                    Button(action: getApp) {
+                        tip("arrow.down.circle", L("Not on your computer yet?"), L("Here is where to get it, for free"), opens: true)
+                    }
+                    .buttonStyle(RowButtonStyle())
+                    .accessibilityIdentifier("connect.getApp")
                 }
                 ForEach(saved) { pc in
                     divider

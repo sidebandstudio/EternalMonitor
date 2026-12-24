@@ -71,9 +71,6 @@ final class DuoWordingTests: XCTestCase {
         // What a report says about the problem.
         XCTAssertEqual(Trouble(.receiverNotReady).title.english, "Something went wrong on this \(noun)")
         XCTAssertEqual(ConnectionHelp.mobileData.evidence, "The \(noun) uses mobile data. The address is one of a home network.")
-        // The PC's own words, which say iPad, are quoted as they are.
-        XCTAssertEqual(L("EternalMonitor should say \"Ready for your iPad\"", quotesPC: true),
-                       "EternalMonitor should say \"Ready for your iPad\"")
         let report = await SupportDiagnostics.shared.report()
         XCTAssertTrue(report.hasPrefix("EternalMonitor \(noun) support report"), String(report.prefix(60)))
     }

@@ -56,7 +56,7 @@
         <string>UIInterfaceOrientationLandscapeRight</string>
     </array>
     <key>NSLocalNetworkUsageDescription</key>
-    <string>EternalMonitor receives video frames from your Windows PC over the local network.</string>
+    <string>Allow this so EternalMonitor can find your computer on your Wi-Fi and show its screen here.</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_eternaldisplay._udp</string>
