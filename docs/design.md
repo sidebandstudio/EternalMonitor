@@ -41,6 +41,11 @@ under the SIL Open Font License 1.1.
 - Windows: `host/src/gui/theme.rs` (tokens and fonts) and
   `host/src/gui/widgets.rs` (buttons, toggle, segmented control, slider,
   setting rows, banners, charts).
+- Windows Setup: `installer/window.iss` (the one page) and
+  `installer/texts.iss` (its words in every language). `installer/assets/draw.py`
+  draws the logo in its light.
+- The Mac's disk image: `packaging/macos/disk-window.py` places the icons over
+  the background that `installer/assets/draw.py` draws.
 - iPad: `ios/EternalMonitor/App/DesignSystem.swift`.
 - Website: `docs/style.css`.
 
