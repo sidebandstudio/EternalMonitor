@@ -39,9 +39,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: lint and Setup
-          - part: streaming
+          # Lints too, and tests Setup: the other part takes as long as all of it.
+          - part: streaming, lint and Setup
             tests: --only e2e_synthetic
+            lint: true
           - part: everything else
             tests: --except e2e_synthetic
     env:
@@ -75,15 +76,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build workspace
-        if: ${{ !matrix.tests }}
+        if: matrix.lint
         run: cargo build --workspace --locked
 
       - name: Lint workspace
-        if: ${{ !matrix.tests }}
+        if: matrix.lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Test workspace
-        if: matrix.tests
+        if: ${{ !cancelled() }}
         env:
           # The runner has no AMD driver, so AMF must fail to open and the
           # encode stage must fall back to libx264 (host/tests/amf_encoder.rs).
@@ -91,42 +92,42 @@ jobs:
         run: python scripts/cargo_shard.py ${{ matrix.tests }}
 
       - name: Test virtual display task scripts
-        if: ${{ !cancelled() && !matrix.tests }}
+        if: ${{ !cancelled() && matrix.lint }}
         shell: powershell
         run: |
           ./scripts/win/Test-VddToggle.ps1
           ./scripts/win/Test-VddState.ps1
           ./scripts/win/Test-VddTask.ps1
       - name: Verify virtual display driver ownership on uninstall
-        if: ${{ !cancelled() && !matrix.tests }}
+        if: ${{ !cancelled() && matrix.lint }}
         shell: powershell
         run: ./installer/tests/Test-VddDriverRemoval.ps1
       - name: Verify virtual display driver binding checks
-        if: ${{ !cancelled() && !matrix.tests }}
+        if: ${{ !cancelled() && matrix.lint }}
         shell: powershell
         run: ./installer/tests/Test-VddDriverVerification.ps1
       - name: Verify Setup repairs a preserved virtual display driver
-        if: ${{ !cancelled() && !matrix.tests }}
+        if: ${{ !cancelled() && matrix.lint }}
         shell: powershell
         run: ./installer/tests/Test-VddDriverRepair.ps1
       - name: Verify Setup restores lost screens and never fails on it
-        if: ${{ !cancelled() && !matrix.tests }}
+        if: ${{ !cancelled() && matrix.lint }}
         shell: powershell
         run: ./installer/tests/Test-DisplayGuard.ps1
       - name: Verify Setup hands its language to the app
-        if: ${{ !cancelled() && !matrix.tests }}
+        if: ${{ !cancelled() && matrix.lint }}
         shell: powershell
         run: ./installer/tests/Test-InstallerLanguages.ps1
       - name: Verify Setup installs the virtual display driver on Windows 10
-        if: ${{ !cancelled() && !matrix.tests }}
+        if: ${{ !cancelled() && matrix.lint }}
         shell: powershell
         run: ./installer/tests/Test-InstallerWindows10.ps1
       - name: Verify the uninstaller asks first and Setup never runs it
-        if: ${{ !cancelled() && !matrix.tests }}
+        if: ${{ !cancelled() && matrix.lint }}
         shell: powershell
         run: ./installer/tests/Test-Uninstaller.ps1
       - name: Verify the app cleans up as the person who uses it
-        if: ${{ !cancelled() && !matrix.tests }}
+        if: ${{ !cancelled() && matrix.lint }}
         shell: powershell
         run: ./installer/tests/Test-CleanUp.ps1
 
@@ -151,7 +152,7 @@ jobs:
         run: brew install ffmpeg@7 pkgconf
       - uses: Swatinem/rust-cache@v2
       - name: Lint workspace
-        if: matrix.part == 'window'
+        if: matrix.part == 'streaming'
         env:
           PKG_CONFIG_PATH: /opt/homebrew/opt/ffmpeg@7/lib/pkgconfig
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
