@@ -1407,5 +1407,6 @@
   "Now connect again on that device.": "الآن اتصل مرة أخرى من ذلك الجهاز.",
   "Another iPad wants to connect": "يريد iPad آخر الاتصال",
   "Another device wants to connect": "يريد جهاز آخر الاتصال",
-  "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "يمكن توصيل جهاز واحد فقط في كل مرة. إذا قطعت اتصال هذا الجهاز، تتوقف صورته ويظهر هنا رمز الجهاز الآخر."
+  "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "يمكن توصيل جهاز واحد فقط في كل مرة. إذا قطعت اتصال هذا الجهاز، تتوقف صورته ويظهر هنا رمز الجهاز الآخر.",
+  "Another PC near you has this name too. Tap the one that says {name}.": "هناك كمبيوتر آخر قريب منك بهذا الاسم أيضًا. اضغط على الذي يظهر عليه {name}."
 }

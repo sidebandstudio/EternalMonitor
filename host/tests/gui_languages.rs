@@ -349,6 +349,11 @@ fn an_older_app_fits_in_every_language(shared: &SharedControl, results: &mut Sna
             snapshot(&mut h, shared, "lang-de-home-older-app");
             results.extend_harness(&mut h);
         }
+        // And another PC has this one's name.
+        shared.computer.set_test_nearby(&[&shared.computer.shown()]);
+        h.run_steps(6);
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, two of one name"));
+        shared.computer.set_test_nearby(&[]);
     }
     assert_eq!(long, []);
     shared.session.lock().set_connections(before);
@@ -969,6 +974,10 @@ fn the_first_start_fits_in_every_language(shared: &SharedControl, results: &mut 
         );
         click(&mut h, Role::Button, "I have it already");
         fits(&mut h, "connect", "Plug in a cable");
+        shared.computer.set_test_nearby(&[&shared.computer.shown()]);
+        h.run_steps(6);
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, first start, two"));
+        shared.computer.set_test_nearby(&[]);
         ask_without_the_code(shared, n);
         h.run_steps(6);
         nothing_is_covered(&h, SMALLEST.x, &format!("{code}, first start, code"));

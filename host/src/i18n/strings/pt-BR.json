@@ -1407,5 +1407,6 @@
   "Now connect again on that device.": "Agora conecte de novo nesse dispositivo.",
   "Another iPad wants to connect": "Outro iPad quer se conectar",
   "Another device wants to connect": "Outro dispositivo quer se conectar",
-  "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "Só um pode ficar conectado por vez. Se você desconectar este, a imagem dele para e o código para o outro aparece aqui."
+  "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "Só um pode ficar conectado por vez. Se você desconectar este, a imagem dele para e o código para o outro aparece aqui.",
+  "Another PC near you has this name too. Tap the one that says {name}.": "Outro PC perto de você também tem este nome. Toque no que mostra {name}."
 }

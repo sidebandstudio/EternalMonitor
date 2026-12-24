@@ -1407,5 +1407,6 @@
   "Now connect again on that device.": "Теперь подключитесь ещё раз на том устройстве.",
   "Another iPad wants to connect": "Другой iPad хочет подключиться",
   "Another device wants to connect": "Другое устройство хочет подключиться",
-  "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "Подключить можно только одно устройство. Если отключить это, его изображение пропадёт, а здесь появится код для другого."
+  "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "Подключить можно только одно устройство. Если отключить это, его изображение пропадёт, а здесь появится код для другого.",
+  "Another PC near you has this name too. Tap the one that says {name}.": "Рядом есть другой ПК с таким же именем. Нажмите на тот, где указано {name}."
 }

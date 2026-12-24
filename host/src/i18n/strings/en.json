@@ -1407,5 +1407,6 @@
   "Now connect again on that device.": "Now connect again on that device.",
   "Another iPad wants to connect": "Another iPad wants to connect",
   "Another device wants to connect": "Another device wants to connect",
-  "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here."
+  "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.",
+  "Another PC near you has this name too. Tap the one that says {name}.": "Another PC near you has this name too. Tap the one that says {name}."
 }
