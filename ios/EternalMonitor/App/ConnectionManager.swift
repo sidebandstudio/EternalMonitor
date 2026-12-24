@@ -1452,12 +1452,17 @@ final class ConnectionManager: ObservableObject {
     /// itself" is on while either of its two parts is.
     func returnToLastPC() {
         guard state == .disconnected, lastTarget == nil,
-              autoReconnectEnabled || UserDefaults.standard.flag(forKey: "autoResumeOnForeground"),
-              UserDefaults.standard.bool(forKey: Self.returnKey) else { return }
+              autoReconnectEnabled || UserDefaults.standard.flag(forKey: "autoResumeOnForeground") else { return }
+        // 0.3 never wrote it. The first start after the update goes back to
+        // the PC that was used last too, if it was paired.
+        let isUpdate = UserDefaults.standard.object(forKey: Self.returnKey) == nil
+        guard isUpdate || UserDefaults.standard.bool(forKey: Self.returnKey) else { return }
         if UserDefaults.standard.bool(forKey: Self.returnByCableKey) { return waitForCable(.returning) }
         guard let host = UserDefaults.standard.string(forKey: "lastHost"), !host.isEmpty else { return }
         let saved = UserDefaults.standard.integer(forKey: "lastPort")
-        returnTo(host: host, port: UInt16(exactly: saved).flatMap { $0 == 0 ? nil : $0 } ?? 9876)
+        let port = UInt16(exactly: saved).flatMap { $0 == 0 ? nil : $0 } ?? 9876
+        guard !isUpdate || savedPairing(host: host, port: port) != nil else { return }
+        returnTo(host: host, port: port)
     }
 
     /// Connects to the PC that was in use, without a tap. Another PC may have
