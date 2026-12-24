@@ -65,7 +65,8 @@ def main(args):
     elif action == "build" and all(a == "--release" for a in args):
         ps(script("Build-Host", "-Test -Lint" + (" -Release" if args else "")))
     elif action == "run-host":
-        environment = {"APPDATA": ROOT + r"\state", "ETERNAL_HEADLESS": "1", "ETERNAL_FPS": "60"}
+        environment = {"APPDATA": ROOT + r"\state", "ETERNAL_HEADLESS": "1", "ETERNAL_FPS": "60",
+                       "ETERNAL_TRANSPORT_V3": "0"}
         for arg in args:
             key, sep, value = arg.partition("=")
             if not sep or not (re.fullmatch(r"ETERNAL_[A-Z0-9_]+", key) or key == "RUST_LOG"):

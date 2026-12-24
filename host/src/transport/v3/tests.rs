@@ -3348,14 +3348,16 @@ fn only_a_device_with_the_right_talks_about_the_camera() {
         let mut rig = both(&[(dev, 2, None, true, 0)]);
         connect(&mut rig, &mut pad, dev);
         let session_id = pad.live().expect("live");
-        assert_eq!(rig.host.carries_camera(session_id), may);
+        let device = rig.host.camera_device(session_id);
+        assert_eq!(device.is_some(), may);
         for kind in PIECE - 1..=SPARE + 1 {
             let record = pad.client.seal(rig.now, kind, b"camera").expect("live");
             rig.receive(pad.addr, &record);
             let heard = std::mem::take(&mut rig.host.from_camera);
             let is_camera = may && (PIECE..=SPARE).contains(&kind);
-            let one = (session_id, kind, b"camera".to_vec());
-            assert_eq!(heard, Vec::from_iter(is_camera.then_some(one)), "{kind:#x}");
+            let one = device.filter(|_| is_camera);
+            let one = one.map(|device| (device, kind, b"camera".to_vec()));
+            assert_eq!(heard, Vec::from_iter(one), "{kind:#x}");
         }
     }
 }

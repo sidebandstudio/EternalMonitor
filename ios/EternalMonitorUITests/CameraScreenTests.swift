@@ -17,6 +17,10 @@ final class CameraScreenTests: UITestCase {
         add(attachment)
     }
 
+    private func says(_ app: XCUIApplication, _ words: String) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    }
+
     /// The edge at the middle of each side of the screen.
     private func assertRedEdge(_ isThere: Bool, _ what: String, file: StaticString = #filePath, line: UInt = #line) {
         var red: [Bool] = []
@@ -96,9 +100,24 @@ final class CameraScreenTests: UITestCase {
             XCTAssertTrue(allow.waitForNonExistence(timeout: 30))
             XCTAssertTrue(app.buttons["camera.stop"].isHittable, "the camera runs on")
             assertRedEdge(true, "after the question")
+            // It stays, and so no program sees the camera.
+            XCTAssertTrue(says(app, "No program sees the camera").waitForExistence(timeout: 5))
+            XCTAssertTrue(says(app, "Close “Recorder” on your PC").exists)
+            XCTAssertFalse(says(app, "Camera on").exists)
+            capture("\(preview)-stays")
             app.buttons["camera.stop"].tap()
             XCTAssertTrue(app.buttons["camera.askAgain"].waitForExistence(timeout: 30))
         }
+    }
+
+    func testAllowLetsTheOtherProgramSeeIt() {
+        let app = open("camera-over-other")
+        let allow = app.buttons["camera.allow"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 10))
+        allow.tap()
+        XCTAssertTrue(allow.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(says(app, "Camera on").waitForExistence(timeout: 5))
+        XCTAssertFalse(says(app, "No program sees the camera").waitForExistence(timeout: 1))
     }
 
     func testNotNowLeavesTheScreenAsItWas() {

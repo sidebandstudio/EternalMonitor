@@ -2220,7 +2220,7 @@ fn a_program_wants_the_camera(pc: &Pc, results: &mut SnapshotResults) {
     answer(Doing::On);
     comes(
         &mut harness,
-        "No program sees it while “Recorder” is using it too.",
+        "No program sees it until you close “Recorder”.",
     );
     assert!(shows(&harness, "The camera of Test iPad is on"));
     programs.is_shared.store(false, Ordering::Relaxed);

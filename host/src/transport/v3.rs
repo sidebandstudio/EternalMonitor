@@ -90,6 +90,7 @@ use super::session::{
     declined, Actions, ConfigSource, Connections, EndReason, Goodbye, NotStreaming, Session,
     HEARTBEAT_INTERVAL, HOLD_LIMIT, LIVENESS_TIMEOUT, REPORT_INTERVAL_MS,
 };
+use crate::camera::wishes::Device;
 use crate::pairing::NewPairing;
 
 /// How long the PC shows one QR code: a scan at the end still has time to
@@ -525,7 +526,7 @@ pub struct V3Host {
     /// Jobs for the writer, oldest first.
     outbox: VecDeque<StoreJob>,
     /// What devices said about their camera, for [`on_datagram`] to hand on.
-    from_camera: Vec<CameraMessage>,
+    from_camera: Vec<(Device, u8, Vec<u8>)>,
     /// QR pairing: the window and the pairing in flight.
     pairing: PairingHost<PeerId>,
     /// The QR shown before this one, for a scan just before it changed.
@@ -1269,8 +1270,8 @@ impl V3Host {
                 } => {
                     let from = Live { dev_id, session_id };
                     if (PIECE..=SPARE).contains(&inner_type) {
-                        if self.carries_camera(session_id) {
-                            self.from_camera.push((session_id, inner_type, body));
+                        if let Some(device) = self.camera_device(session_id) {
+                            self.from_camera.push((device, inner_type, body));
                         }
                         continue;
                     }
@@ -1809,10 +1810,13 @@ impl V3Host {
     }
 
     /// The one place that says whether a session may carry the camera: a live
-    /// one, of a device that has the right to it.
-    pub fn carries_camera(&self, session_id: u32) -> bool {
-        self.live(session_id)
-            .is_some_and(|live| self.creds.rights(&live.dev_id) & RIGHT_CAMERA != 0)
+    /// one, of a device that has the right to it. Its number for the camera's
+    /// service stays the same when the device begins a new session.
+    pub fn camera_device(&self, session_id: u32) -> Option<Device> {
+        let dev_id = self.live(session_id)?.dev_id;
+        // Random, so half of it is as good.
+        (self.creds.rights(&dev_id) & RIGHT_CAMERA != 0)
+            .then_some(u128::from_le_bytes(dev_id) as Device)
     }
 
     /// The live session with this id.
@@ -1981,7 +1985,8 @@ impl Writer {
     }
 }
 
-/// A message about the camera ([`eternal_wire::camera::wire`]): its session, type and body.
+/// A message about the camera ([`eternal_wire::camera::wire`]) that waits for
+/// the transport: its session, type and body.
 type CameraMessage = (u32, u8, Vec<u8>);
 
 /// How many of them wait for the transport. Any may get lost.
@@ -2036,25 +2041,25 @@ impl V3Runtime {
         self.sent.len() + self.dead.len()
     }
 
-    /// The way the camera's messages take to the device of this session, or
-    /// `None` if it may not carry them.
-    pub fn camera_way(&self, session_id: u32) -> Option<crate::camera::SendTo> {
+    /// The device of this session and the way the camera's messages take there,
+    /// or `None` if it may not carry them.
+    pub fn camera_way(&self, session_id: u32) -> Option<(Device, crate::camera::SendTo)> {
         let wake = self.notify()?;
         let waiting = self.camera.0.clone();
-        self.host.carries_camera(session_id).then(|| {
-            Box::new(move |kind, body: &[u8]| {
-                if waiting.try_send((session_id, kind, body.to_vec())).is_ok() {
-                    wake.notify_one();
-                }
-            }) as crate::camera::SendTo
-        })
+        let device = self.host.camera_device(session_id)?;
+        let send = move |kind, body: &[u8]| {
+            if waiting.try_send((session_id, kind, body.to_vec())).is_ok() {
+                wake.notify_one();
+            }
+        };
+        Some((device, Box::new(send)))
     }
 
     /// Seals what waits for a device that may still have it.
     fn seal_camera(&mut self, now: Instant, actions: &mut Actions) {
         let at = self.host.at(now);
         for (session_id, kind, body) in self.camera.1.try_iter() {
-            if !self.host.carries_camera(session_id) {
+            if self.host.camera_device(session_id).is_none() {
                 continue;
             }
             let sealed = self
@@ -2137,8 +2142,8 @@ pub fn on_datagram(
     let from_camera = std::mem::take(&mut runtime.host.from_camera);
     drop(v3);
     if let Some(camera) = shared.camera.get() {
-        for (session_id, kind, body) in from_camera {
-            camera.heard(session_id.into(), kind, &body);
+        for (device, kind, body) in from_camera {
+            camera.heard(device, kind, &body);
         }
     }
     actions

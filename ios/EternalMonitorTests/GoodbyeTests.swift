@@ -265,6 +265,19 @@ final class GoodbyeTests: XCTestCase {
         XCTAssertTrue(manager.isIdleOnConnect)
     }
 
+    /// Nobody is left who could hear Stop.
+    func testTheCameraEndsWithTheConnection() async throws {
+        let host = FakeUDPHost()
+        let manager = try await streaming(host)
+        defer { manager.cancel() }
+        manager.camera.connected(to: "PC") { _, _ in }
+        manager.camera.heard(CameraMessage.wanted, Data([1, 0, 0, 0, 0xD0, 2] + [UInt8](repeating: 0, count: 7)))
+        XCTAssertEqual(manager.camera.phase, .asking)
+        host.sendBye(.userDisconnect)
+        try await until("disconnected") { manager.state == .disconnected }
+        XCTAssertEqual(manager.camera.phase, .idle)
+    }
+
     /// Disconnected from the PC's side: the iPad stays away.
     func testAPCDisconnectingTheIPadStaysDisconnected() async throws {
         let host = FakeUDPHost()

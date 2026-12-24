@@ -50,12 +50,17 @@ extension XCTestCase {
     /// Nor does it go back to the PC an earlier test left, unless `returning`.
     /// Its cable takes a free port unless the test names one: simulators
     /// share the Mac's ports, and another test's PC may call at the usual one.
+    /// It connects without a private connection unless the test asks for one:
+    /// most tests' PC has none.
     func launchCleanly(_ app: XCUIApplication, returning: Bool = false) {
         let stay = ["-returnToLastPC", "NO"]
         if let index = app.launchArguments.firstIndex(of: stay[0]) { app.launchArguments.removeSubrange(index...index + 1) }
         if !returning { app.launchArguments += stay }
         if !app.launchArguments.contains("-appLanguage") {
             app.launchArguments += ["-appLanguage", ""]
+        }
+        if !app.launchArguments.contains("-privateConnection") {
+            app.launchArguments += ["-privateConnection", "NO"]
         }
         if app.launchEnvironment["EM_USB_PORT"] == nil { app.launchEnvironment["EM_USB_PORT"] = "0" }
         stopIfRunning(app)

@@ -30,7 +30,7 @@ The keys of paired devices are in the Keychain, in the app's own access group. m
 
 The app is then signed with `Keychain.entitlements`: the application identifier and the only keychain access group, both `9X79V37Q89.com.sidebandstudio.eternalmonitor.machost`, and the team. `verify-app.sh` checks that the profile allows them for this certificate and hasn't ended.
 
-A development copy has no profile and so no private connection. With `transport_v3` on in `settings.json` it takes no connection at all, and its window says why.
+A development copy has no profile and so no private connection. It takes no connection at all, and its window says why, unless `settings.json` has `"transport_v3": false`.
 
 ## For other people
 

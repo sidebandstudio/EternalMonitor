@@ -13,6 +13,7 @@ final class PrivateConnectionTests: XCTestCase {
     private let keys = InMemoryKeyStore()
     private let host = id16(0xB0)
     private var toPC: [[UInt8]] = []
+    private var linkHasRoom = true
     private var toApp: [Data] = []
     private var pairedWith: String?
     private var connection: PrivateConnection!
@@ -27,7 +28,8 @@ final class PrivateConnectionTests: XCTestCase {
         queue.sync { (toPC, toApp) = ([], []) }
         connection = PrivateConnection(hostId: hostId, scan: scan, isUSB: isUSB, pc: pc, known: known, decision: decision, keys: keys, queue: queue,
                                        send: { [unowned self] in toPC.append([UInt8]($0)) },
-                                       deliver: { [unowned self] in toApp.append($0) })
+                                       deliver: { [unowned self] in toApp.append($0) },
+                                       hasRoom: { [unowned self] in linkHasRoom })
         connection.onPaired = { [unowned self] in pairedWith = $0 }
     }
 
@@ -1435,8 +1437,6 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertNil(PrivateConnection.pairing(saved: nil, asked: nil, scan: nil))
     }
 
-    /// A PC that lost the session, with a new one before the app gives up:
-    /// the app's session goes on.
     /// Sealed, both ways, and only with a PC that gave this iPad the right.
     func testAPrivateSessionCarriesTheCamera() throws {
         let key = clientKey(1, 2)
@@ -1466,12 +1466,21 @@ final class PrivateConnectionTests: XCTestCase {
                 XCTAssertEqual(record.innerType, CameraMessage.state)
                 XCTAssertEqual(record.body, [7, 8])
             }
+            // While the link is full, only the pictures stay out.
+            queue.sync { linkHasRoom = false }
+            for kind in [CameraMessage.piece, CameraMessage.spare, CameraMessage.state] { way?(kind, Data([7])) }
+            XCTAssertEqual(try sent().map { try pc.opener.open($0).innerType }, carries ? [CameraMessage.state] : [])
+            queue.sync { linkHasRoom = true }
+            way?(CameraMessage.piece, Data([7]))
+            XCTAssertEqual(sent().count, carries ? 1 : 0)
             connection.stop()
             way?(CameraMessage.state, Data([9]))
             XCTAssertEqual(sent().count, 0)
         }
     }
 
+    /// A PC that lost the session, with a new one before the app gives up:
+    /// the app's session goes on.
     func testANewSessionGoesOnUnderTheOldOnesName() throws {
         let key = clientKey(1, 2)
         try hold(key)
@@ -1479,8 +1488,9 @@ final class PrivateConnectionTests: XCTestCase {
         queue.sync { connection.sendFromApp(hello()) }
         var renewals = 0
         connection.onRenewed = { renewals += 1 }
-        let first = try take(key, id: 41)
+        let first = try take(key, id: 41, rights: [.screen, .camera])
         try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), first.sealer)
+        let camera = try XCTUnwrap(queue.sync { connection.cameraWay })
         XCTAssertEqual(renewals, 0)
         try give(.pong(WirePong(t1Us: 1, t2Us: 1, t3Us: 1)), first.sealer)
         let before = try XCTUnwrap(toApp.last.flatMap(App.parseControl)).header
@@ -1490,8 +1500,8 @@ final class PrivateConnectionTests: XCTestCase {
         _ = sent()
         while queue.sync(execute: { toPC.isEmpty }), Date() < deadline { Thread.sleep(forTimeInterval: 0.02) }
         let second = try queue.sync { try TestResponder(msg1: XCTUnwrap(toPC.last), kDev: key.kDev, hostId: host) }
-        let (msg2, session) = second.writeMsg2(.accept(accept(77)))
-        let (sealer, _) = try XCTUnwrap(session).responder(sessionId: 77)
+        let (msg2, session) = second.writeMsg2(.accept(accept(77, rights: [.screen, .camera])))
+        let (sealer, opener) = try XCTUnwrap(session).responder(sessionId: 77)
         queue.sync { connection.receive(Data(msg2)) }
         try give(.pong(WirePong(t1Us: 2, t2Us: 2, t3Us: 2)), sealer)
         let datagram = try XCTUnwrap(queue.sync { toApp.last })
@@ -1500,6 +1510,10 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertEqual(after.sessionId, 41)
         XCTAssertGreaterThan(after.msgSeq, before.msgSeq)
         XCTAssertEqual(renewals, 1)
+        // So does a running camera.
+        _ = sent()
+        camera(CameraMessage.state, Data([7]))
+        XCTAssertEqual(try sent().map { try opener.open($0).body }, [[7]])
     }
 
     /// The PC's new session hears nothing that was left over from the old one,

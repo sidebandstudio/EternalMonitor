@@ -120,7 +120,7 @@ REQUIRE=$([ "$PAIRING" = on ] && echo true || echo false)
 echo "{\"bitrate_mbps\": 8, \"target_fps\": 30, \"start_on_boot\": false, \"stream_audio\": false, \"require_pairing\": $REQUIRE, \"auth_token_hex\": \"$TOKEN\"}" \
     > "$OUT/state/EternalMonitor/settings.json"
 start_host() {
-    APPDATA="$OUT/state" COMPUTERNAME="$PC_NAME" ETERNAL_HEADLESS=1 ETERNAL_E2E_LOG=1 ETERNAL_USB_DIRECT= \
+    APPDATA="$OUT/state" COMPUTERNAME="$PC_NAME" ETERNAL_HEADLESS=1 ETERNAL_TRANSPORT_V3=0 ETERNAL_E2E_LOG=1 ETERNAL_USB_DIRECT= \
     ETERNAL_CAPTURE=synthetic ETERNAL_AUDIO=synthetic ETERNAL_SYNTH_SIZE=640x360 ETERNAL_ENCODER=libx264 ETERNAL_FPS=30 \
         "$1" "$2" >>"$HOST_LOG" 2>&1 &
     HOST_PID=$!
@@ -150,7 +150,7 @@ LINK="$LAN:$PORT"
 # network interface stands in for the iPad's Wi-Fi.
 SIMCTL_CHILD_EM_AUTOCONNECT="$LINK" SIMCTL_CHILD_EM_AUTOCONNECT_FOUND=1 SIMCTL_CHILD_EM_E2E_LOG=1 SIMCTL_CHILD_EM_USB_PORT=0 \
     SIMCTL_CHILD_EM_ROUTE_INTERFACE="$IFACE" SIMCTL_CHILD_EM_ROUTE_ADDRESS="$LAN" \
-    xcrun simctl launch "$UDID" com.eternal.monitor -didSeeOnboarding YES -allowUSB NO -autoReconnect YES -playPCaudio NO >/dev/null
+    xcrun simctl launch "$UDID" com.eternal.monitor -didSeeOnboarding YES -privateConnection NO -allowUSB NO -autoReconnect YES -playPCaudio NO >/dev/null
 wait_for "no first stream" "$TIMEOUT_SECS" frames_at_least 1
 
 echo "==> Moving the PC to port $NEW_PORT; the old address goes silent"

@@ -1768,53 +1768,130 @@ impl Pc {
 
     fn camera_way(&self, session_id: u32) -> Option<crate::camera::SendTo> {
         let v3 = self.shared.v3.lock();
-        v3.as_ref().unwrap().camera_way(session_id)
+        Some(v3.as_ref().unwrap().camera_way(session_id)?.1)
+    }
+
+    /// The question's number, once there is one.
+    fn camera_wish(&self, pad: &mut Pad) -> u32 {
+        use eternal_wire::camera::wire::{Wanted, WANTED};
+        let end = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < end {
+            // At first it hasn't looked yet whether a program wants one.
+            let Some((kind, body)) = self.camera_says(pad) else {
+                continue;
+            };
+            assert_eq!(kind, WANTED);
+            let wish = Wanted::read(&body).unwrap().wish;
+            if wish != 0 {
+                return wish;
+            }
+        }
+        panic!("no question");
     }
 }
 
-/// Both ways, sealed, once it wakes the transport by itself.
+/// Both ways, sealed, once it wakes the transport by itself. A new session of
+/// the same iPad goes on where the last one was.
 #[test]
 fn a_private_session_carries_the_camera() {
     use crate::camera::wishes::Status;
-    use eternal_wire::camera::wire::{Doing, Side, State, Wanted, STATE, WANTED};
+    use eternal_wire::camera::wire::{Doing, Side, State, STATE};
     let pc = Pc::new("camera");
-    let camera = crate::camera::Camera::start(true, |on| Ok(on.then_some(WantsCamera)));
-    assert!(pc.shared.camera.set(camera.unwrap()).is_ok());
-    let camera = pc.shared.camera.get().unwrap();
     let key = pc.move_over(wifi(5), 77, 2);
     let mut pad = pc.connect(5, 50_000, 77, &key).unwrap();
-    let session = pad.live().unwrap();
-
-    // The right alone asks nobody.
+    // Nobody is asked while the camera is switched off for everybody.
+    crate::transport::follow_camera(&pc.shared);
     assert_eq!(pc.camera_says(&mut pad), None);
-    assert!(pc.camera_way(session + 1).is_none());
-    camera.came(
-        session.into(),
-        "iPad".into(),
-        pc.camera_way(session).unwrap(),
-    );
-    // At first it may not have looked yet whether a program wants one.
-    let wish = loop {
-        let (kind, body) = pc.camera_says(&mut pad).expect("the question");
-        assert_eq!(kind, WANTED);
-        match Wanted::read(&body).unwrap().wish {
-            0 => continue,
-            wish => break wish,
+
+    let camera = crate::camera::Camera::start(true, |on| Ok(on.then_some(WantsCamera)));
+    assert!(pc.shared.camera.set(camera.unwrap()).is_ok());
+    let becomes = |status| {
+        let end = Instant::now() + Duration::from_secs(20);
+        while pc.shared.camera.get().unwrap().shown().status != status {
+            assert!(Instant::now() < end, "never {status:?}");
+            std::thread::sleep(Duration::from_millis(5));
         }
     };
-    let answer = State {
-        wish,
-        doing: Doing::NotNow,
-        side: Side::Front,
-        epoch: 0,
-        other: None,
+    crate::transport::follow_camera(&pc.shared);
+    let wish = pc.camera_wish(&mut pad);
+    let says = |pad: &mut Pad, doing| {
+        let answer = State {
+            wish,
+            doing,
+            side: Side::Front,
+            epoch: 0,
+            other: None,
+        };
+        let record = pad.client.seal(Duration::ZERO, STATE, &answer.write());
+        pc.say(PeerId::udp(pad.addr), &record.unwrap());
     };
-    let record = pad.client.seal(Duration::ZERO, STATE, &answer.write());
-    pc.say(PeerId::udp(pad.addr), &record.unwrap());
-    let end = Instant::now() + Duration::from_secs(20);
-    while camera.shown().status != Status::Off {
-        assert!(Instant::now() < end, "{:?}", camera.shown());
-        std::thread::sleep(Duration::from_millis(5));
+    says(&mut pad, Doing::NotNow);
+    becomes(Status::Off);
+
+    let mut again = pc.connect(5, 50_001, 77, &key).unwrap();
+    assert_ne!(pad.live(), again.live());
+    crate::transport::follow_camera(&pc.shared);
+    assert_eq!(pc.camera_wish(&mut again), wish, "asked anew");
+    becomes(Status::Off);
+    says(&mut again, Doing::Asking);
+    becomes(Status::Asking);
+
+    pc.remove(Some(id(2)));
+    crate::transport::follow_camera(&pc.shared);
+    becomes(Status::NoDevice);
+}
+
+/// A program waits for the camera, and the iPad has a session that isn't
+/// private, over Wi-Fi or the cable: neither side's words about the camera get
+/// through.
+#[test]
+fn a_session_that_isnt_private_never_has_the_camera() {
+    use crate::camera::wishes::Status;
+    use eternal_wire::camera::wire::{Doing, Side, State, PIECE, SPARE, STATE};
+    for (name, from) in [("open-wifi", wifi(5)), ("open-cable", cable())] {
+        let pc = Pc::new(name);
+        let camera = crate::camera::Camera::start(true, |on| Ok(on.then_some(WantsCamera)));
+        assert!(pc.shared.camera.set(camera.unwrap()).is_ok());
+        let answer = pc.hello_of(from, 2, 77, TOKEN, 0);
+        assert_eq!(status(&answer), Some(HelloStatus::Ok));
+        let session = pc.shared.session.lock().session_id().unwrap();
+        let state = State {
+            wish: 1,
+            doing: Doing::On,
+            side: Side::Front,
+            epoch: 1,
+            other: None,
+        };
+        let state = state.write();
+
+        let status = || pc.shared.camera.get().unwrap().shown().status;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while status() != Status::NoDevice {
+            assert!(Instant::now() < deadline, "no program waits");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Longer than the service waits before it says something again.
+        let end = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < end {
+            crate::transport::follow_camera(&pc.shared);
+            assert!(pc.camera_way(session).is_none());
+            for kind in PIECE..=SPARE {
+                let body: &[u8] = if kind == STATE { &state } else { &[0; 40] };
+                let mut datagram = vec![0x45, 0x4D, 2, kind, 0, 0, body.len() as u8, 0];
+                datagram.extend(session.to_le_bytes());
+                datagram.extend(9u32.to_le_bytes());
+                datagram.extend(body);
+                let said = on_datagram(&pc.shared, from, &datagram, &Config(&pc), pc.now);
+                assert!(said.is_none_or(|actions| actions.replies.is_empty()));
+            }
+            let mut out = pc.tick();
+            if let Some(actions) = on_jobs_done(&pc.shared, &Config(&pc), pc.now) {
+                out.extend(actions.replies.into_iter().map(|(_, datagram)| datagram));
+            }
+            assert!(out.iter().all(|datagram| datagram[3] < PIECE), "{out:?}");
+            assert_eq!(status(), Status::NoDevice);
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 }
 

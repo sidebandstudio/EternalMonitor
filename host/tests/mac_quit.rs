@@ -78,6 +78,7 @@ fn every_quit_runs_the_whole_teardown() {
             app_dir.join("settings.json"),
             serde_json::to_vec(&SettingsFile {
                 require_pairing: false,
+                transport_v3: false,
                 ..SettingsFile::default()
             })
             .unwrap(),

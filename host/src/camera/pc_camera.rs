@@ -16,7 +16,7 @@ pub enum Problem {
 }
 
 #[cfg(windows)]
-pub use windows_impl::{make, remove, remove_if_requested, PcCamera};
+pub use windows_impl::{make, remove, PcCamera};
 
 #[cfg(windows)]
 mod windows_impl {
@@ -80,6 +80,10 @@ mod windows_impl {
     use crate::i18n::{self, Lang};
     use crate::startup::port;
 
+    /// Windows is asked anew when it stays unclear for this long who has the
+    /// camera. Sooner than a person is asked about a program.
+    const ASK_ANEW_AFTER: Duration = Duration::from_millis(500);
+
     /// The camera in every program's list, and the memory behind it.
     pub struct PcCamera {
         user: String,
@@ -89,14 +93,20 @@ mod windows_impl {
         /// The program that opened the camera, as Windows told the DLL, and
         /// whether it is the user's own. It may end while others go on.
         opener: Option<(u32, bool)>,
+        /// By which name Windows knows the camera.
+        link: Option<HSTRING>,
+        watch: Option<Watch>,
         users: Arc<Mutex<Users>>,
+        /// The next watch, until it has reported, and what it hears.
+        anew: Option<(Option<Watch>, Arc<Mutex<Users>>)>,
+        /// Since when it is unclear who has the camera, or Windows was asked.
+        unclear_at: Instant,
         /// The programs of the last answer.
         programs: Vec<u32>,
         /// What programs call themselves, by their file.
         names: BTreeMap<String, Arc<OnceLock<Option<String>>>>,
         /// The still picture with these words, and when it was last shown.
         said: Option<(Words, Vec<u8>, u64)>,
-        watch: Option<IMFSensorActivityMonitor>,
         // After their users: dropped last.
         sections: [Section; 2],
     }
@@ -112,9 +122,21 @@ mod windows_impl {
         stranger: bool,
         /// The user's own programs that take pictures.
         programs: Vec<u32>,
-        /// Another program opened the camera, and Windows didn't report it yet.
-        /// So these may be the ones before it, or those that go on after it.
-        is_unclear: bool,
+        /// Windows reported something.
+        is_told: bool,
+        /// The program that opened the camera, until Windows reports it. These
+        /// may be the ones before it, or those that go on after it.
+        unclear: Option<u32>,
+    }
+
+    /// Hears of every program that uses the camera.
+    struct Watch(IMFSensorActivityMonitor);
+
+    impl Drop for Watch {
+        fn drop(&mut self) {
+            // SAFETY: our own object. Nothing is reported after this.
+            let _ = unsafe { self.0.Stop() };
+        }
     }
 
     /// The camera for this user's programs, or with `false` none: it is out of
@@ -148,24 +170,29 @@ mod windows_impl {
             let made = find_or_make()?;
             // SAFETY: an object of our own.
             unsafe { made.Start(None) }.map_err(problem)?;
-            camera.watch(&made)?;
+            camera.link = Some(link(&made).map_err(problem)?);
+            camera.watch = camera.watch(&camera.users)?;
             Ok(camera)
         }
 
         /// Windows tells the DLL which program opened the camera. This hears of
-        /// every other one that uses it along with that.
-        fn watch(&mut self, camera: &IMFVirtualCamera) -> std::result::Result<(), Problem> {
+        /// every other one that uses it along with that, and at first of all
+        /// that use it now.
+        fn watch(&self, users: &Arc<Mutex<Users>>) -> std::result::Result<Option<Watch>, Problem> {
+            let Some(link) = &self.link else {
+                return Ok(None);
+            };
             // SAFETY: the types are those of Windows' headers. The pictures
-            // stay mapped until `drop` ended the watch.
+            // stay mapped until the watch is dropped.
             unsafe {
                 let create: CreateActivityMonitor =
                     from_windows(w!("mfsensorgroup.dll"), s!("MFCreateSensorActivityMonitor"))
                         .ok_or(Problem::NotHere)?;
                 let joined: IMFSensorActivitiesReportCallback = Joined {
-                    camera: link(camera).map_err(problem)?,
+                    camera: link.clone(),
                     user: self.user.clone(),
                     pictures: Pictures::new(self.sections[0].start),
-                    users: self.users.clone(),
+                    users: users.clone(),
                 }
                 .into();
                 let mut watch = std::ptr::null_mut();
@@ -173,9 +200,32 @@ mod windows_impl {
                 let watch = NonNull::new(watch).ok_or(Problem::Failed(0))?;
                 let watch = IMFSensorActivityMonitor::from_raw(watch.as_ptr());
                 watch.Start().map_err(problem)?;
-                self.watch = Some(watch);
+                Ok(Some(Watch(watch)))
             }
-            Ok(())
+        }
+
+        /// Ends the doubt who has the camera. The program that opened it may
+        /// have let go long ago, and then no report names it any more. A new
+        /// watch says who is there now. Until then the old one goes on.
+        fn ask_anew(&mut self) {
+            if let Some((_, users)) = &self.anew {
+                if lock(users).is_told {
+                    (self.watch, self.users) = self.anew.take().unwrap_or_default();
+                    return;
+                }
+            }
+            if self.unclear_at.elapsed() < ASK_ANEW_AFTER {
+                return;
+            }
+            self.unclear_at = Instant::now();
+            let users = Arc::new(Mutex::new(Users {
+                programs: lock(&self.users).programs.clone(),
+                ..Users::default()
+            }));
+            match self.watch(&users) {
+                Ok(watch) => self.anew = Some((watch, users)),
+                Err(problem) => tracing::warn!(?problem, "Can't ask who has the camera"),
+            }
         }
 
         /// The memory alone, as the DLL's tests need it.
@@ -200,11 +250,14 @@ mod windows_impl {
                 wish,
                 last_picture: 0,
                 opener: None,
+                link: None,
+                watch: None,
                 users: Arc::default(),
+                anew: None,
+                unclear_at: Instant::now(),
                 programs: Vec::new(),
                 names: BTreeMap::new(),
                 said: None,
-                watch: None,
                 sections,
             })
         }
@@ -263,15 +316,6 @@ mod windows_impl {
         Some(name::of_program(name)).filter(|name| !name.is_empty())
     }
 
-    impl Drop for PcCamera {
-        fn drop(&mut self) {
-            if let Some(watch) = self.watch.take() {
-                // SAFETY: our own object. Nothing is reported after this.
-                let _ = unsafe { watch.Stop() };
-            }
-        }
-    }
-
     impl Programs for PcCamera {
         fn wanted(&mut self) -> Option<Taken> {
             let now = now_ms();
@@ -289,16 +333,21 @@ mod windows_impl {
             let owner = belongs_to(asked.program, &self.user);
             let is_ours = owner.or(before) == Some(true);
             self.opener = Some((asked.program, is_ours));
+            if before.is_none() {
+                (self.anew, self.unclear_at) = (None, Instant::now());
+            } else if lock(&self.users).unclear.is_some() && owner.is_some() {
+                self.ask_anew();
+            }
             {
                 // Nobody joins while this lets the program in.
                 let users = self.users.clone();
                 let mut users = lock(&users);
                 let mut programs = users.programs.clone();
                 if before.is_none() {
-                    users.is_unclear = !programs.contains(&asked.program);
+                    users.unclear = Some(asked.program).filter(|new| !programs.contains(new));
                 }
                 // All of them count, until Windows says it or this one ended.
-                if programs.is_empty() || users.is_unclear && owner.is_some() {
+                if programs.is_empty() || users.unclear.is_some() && owner.is_some() {
                     programs.push(asked.program);
                 }
                 if programs != self.programs {
@@ -366,7 +415,10 @@ mod windows_impl {
 
     impl Joined {
         fn users(&self, report: Option<&IMFSensorActivitiesReport>) -> Result<Users> {
-            let mut users = Users::default();
+            let mut users = Users {
+                is_told: true,
+                ..Users::default()
+            };
             // SAFETY: live objects.
             unsafe {
                 let report = report.ok_or_else(Error::empty)?;
@@ -390,7 +442,7 @@ mod windows_impl {
             Ok(users)
         }
 
-        fn heard(&self, users: Users) {
+        fn heard(&self, mut users: Users) {
             let mut known = lock(&self.users);
             // The pictures may be another program's from now on. The app
             // empties the memory before it lets anyone in again.
@@ -400,6 +452,10 @@ mod windows_impl {
             if users.stranger && !known.stranger {
                 tracing::warn!("Another user's program opened the camera, so it shows nothing");
             }
+            // It may be from before that program opened the camera.
+            users.unclear = known
+                .unclear
+                .filter(|opener| !users.programs.contains(opener));
             *known = users;
         }
     }
@@ -411,6 +467,7 @@ mod windows_impl {
                 tracing::warn!(%error, "Windows doesn't say who has the camera open");
                 Users {
                     stranger: true,
+                    is_told: true,
                     ..Users::default()
                 }
             });
@@ -468,25 +525,6 @@ mod windows_impl {
             let link = text.to_hstring();
             CoTaskMemFree(Some(text.0.cast_const().cast()));
             link
-        }
-    }
-
-    /// The argument Setup starts the app with before it removes the DLL.
-    const REMOVE_ARG: &str = "--remove-camera";
-
-    /// Setup waits for the removal, and Windows' camera service may hang.
-    const REMOVE_WITHIN: Duration = Duration::from_secs(10);
-
-    /// Runs `REMOVE_ARG`, when this process was started for it, and ends it.
-    pub fn remove_if_requested() {
-        if std::env::args_os()
-            .nth(1)
-            .is_some_and(|arg| arg == REMOVE_ARG)
-        {
-            let (done, removed) = std::sync::mpsc::channel();
-            std::thread::spawn(move || done.send(remove()));
-            let removed = removed.recv_timeout(REMOVE_WITHIN);
-            std::process::exit(i32::from(!matches!(removed, Ok(Ok(())))));
         }
     }
 
@@ -813,6 +851,7 @@ mod windows_impl {
         fn using(programs: &[u32]) -> Users {
             Users {
                 programs: programs.to_vec(),
+                is_told: true,
                 ..Users::default()
             }
         }
@@ -889,6 +928,9 @@ mod windows_impl {
             camera.show(2, &mut |to| to.fill(90));
             assert_eq!(taken(&mut camera, me).unwrap().len(), 2);
             assert!(!has_picture(&camera));
+            // Late, and from before.
+            joined.heard(using(&[other]));
+            assert_eq!(taken(&mut camera, me).unwrap().len(), 2);
             joined.heard(using(&[me]));
             let one = taken(&mut camera, me).unwrap();
             assert_eq!(one.len(), 1);
@@ -901,6 +943,45 @@ mod windows_impl {
             another.0.wait().unwrap();
             let goes_on = taken(&mut camera, other).unwrap();
             assert_eq!((goes_on.len(), &goes_on[0].id), (1, &one[0].id));
+        }
+
+        /// The one that opened the camera let go before anybody looked. It must
+        /// not keep the others from it for as long as it runs.
+        #[test]
+        fn a_program_that_let_go_counts_only_until_windows_is_asked_anew() {
+            let _alone = lock(&ONE);
+            let ((mut camera, joined), another) = (camera(), Another::new());
+            let (me, other) = (std::process::id(), another.0.id());
+            joined.heard(using(&[me]));
+            assert_eq!(taken(&mut camera, other).unwrap().len(), 2);
+            assert!(camera.anew.is_none());
+            std::thread::sleep(ASK_ANEW_AFTER);
+            assert_eq!(taken(&mut camera, other).unwrap().len(), 2);
+            let hears = |camera: &PcCamera| Joined {
+                camera: HSTRING::new(),
+                user: camera.user.clone(),
+                // SAFETY: as above.
+                pictures: unsafe { Pictures::new(camera.sections[0].start) },
+                users: camera.anew.as_ref().unwrap().1.clone(),
+            };
+            let anew = hears(&camera);
+            assert_eq!(taken(&mut camera, other).unwrap().len(), 2, "no answer yet");
+            anew.heard(using(&[me]));
+            assert_eq!(taken(&mut camera, other).unwrap().len(), 1);
+            assert_eq!(taken(&mut camera, other).unwrap().len(), 1);
+            // The new watch is the one that counts now.
+            anew.heard(using(&[me, other]));
+            assert_eq!(taken(&mut camera, other).unwrap().len(), 2);
+
+            // An answer about one is none about the next that opens it.
+            anew.heard(using(&[other]));
+            assert_eq!(taken(&mut camera, me).unwrap().len(), 2);
+            std::thread::sleep(ASK_ANEW_AFTER);
+            taken(&mut camera, me);
+            let anew = hears(&camera);
+            taken(&mut camera, other);
+            anew.heard(using(&[other]));
+            assert_eq!(taken(&mut camera, me).unwrap().len(), 2);
         }
 
         #[test]

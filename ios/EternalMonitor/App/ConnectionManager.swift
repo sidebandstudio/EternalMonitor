@@ -82,9 +82,8 @@ struct ConnectionDebugState {
 
 @MainActor
 final class ConnectionManager: ObservableObject {
-    /// Off for everybody until a private connection carries it: see
-    /// `cameraWay`.
-    let camera = CameraModel.make()
+    /// Only a private connection carries it: see `cameraWay`.
+    let camera: CameraModel
     @Published var state: ConnectionState = .disconnected {
         didSet {
             #if DEBUG
@@ -550,7 +549,9 @@ final class ConnectionManager: ObservableObject {
     private var startingPCReturnTry = false
 
     init(timing: Timing = Timing(), udpReceiver: @escaping (UInt16) -> any MediaLink = { UDPReceiver(port: $0) },
-         pairingStore: PairingStore? = nil, computers: ComputerNames? = nil, privateKeys: any KeyStore = KeychainKeyStore()) {
+         pairingStore: PairingStore? = nil, computers: ComputerNames? = nil, privateKeys: any KeyStore = KeychainKeyStore(),
+         camera: CameraModel? = nil) {
+        self.camera = camera ?? .make()
         self.privateKeys = privateKeys
         self.timing = timing
         self.makeUDPLink = udpReceiver
@@ -2108,6 +2109,7 @@ final class ConnectionManager: ObservableObject {
             // Or it is one this iPad has a key for, met where an older pairing is saved.
             let isKnownPC = !isUSB && PairingStore.valid(pairingToken) && connection?.hadKey == true
             if let pairing { info.authToken = isSamePC || isKnownPC ? pairingToken : pairing }
+            let cameraWay = Self.cameraWay(in: connection)
             if let hostId = pairing.flatMap(PairingStore.privateHost) {
                 KnownPCs.connectedPrivately(hostId, names: [info.hostName])
             } else if PrivateConnection.isOn {
@@ -2153,7 +2155,9 @@ final class ConnectionManager: ObservableObject {
                                               at: isUSB ? nil : "\(normalizedHost):\(port)")
                 self.livenessTimeoutUs = UInt64(info.livenessTimeoutMs) * 1000
                 self.hostInfo = info
-                if let send = self.cameraWay(in: info) { self.camera.connected(to: info.hostName, send: send) }
+                if let cameraWay {
+                    self.camera.connected(to: self.sessionComputer?.fullInText ?? info.hostName, send: cameraWay)
+                }
                 self.notPrivate = pairing != nil || !PrivateConnection.isOn ? nil : NotPrivate(info)
                 let changesScreen = info.hostCaps & HelloAck.hostCapScreenControls != 0
                 self.screen.sessionStarted(supported: changesScreen, with: .init(
@@ -2641,7 +2645,8 @@ final class ConnectionManager: ObservableObject {
         guard hostId != nil || PrivateConnection.isOn, let known = knownPCs() else { return nil }
         let connection = PrivateConnection(hostId: hostId, scan: scan, isUSB: link.isUSB, pc: pc, known: known,
                                            decision: decision, keys: privateKeys, queue: link.controlQueue, send: send,
-                                           deliver: { [weak datagrams = link.datagrams] in datagrams?.deliver($0) })
+                                           deliver: { [weak datagrams = link.datagrams] in datagrams?.deliver($0) },
+                                           hasRoom: { [weak link] in link?.hasRoom ?? false })
         connection.onPaired = { [weak self, weak connection] hostName in
             if let paired = connection?.hostId { KnownPCs.connectedPrivately(paired, names: [hostName]) }
             guard let hostId, connection?.hostId == hostId else { return }
@@ -2654,6 +2659,12 @@ final class ConnectionManager: ObservableObject {
         }
         connection.onDiagnostic = { [weak self] message in
             Task { @MainActor in self?.record(.info, "private", message) }
+        }
+        connection.onCamera = { [weak self, weak connection] kind, body in
+            Task { @MainActor in
+                guard let self, let connection, self.privateConnection === connection else { return }
+                self.camera.heard(kind, body)
+            }
         }
         return connection
     }
@@ -4192,12 +4203,13 @@ final class ConnectionManager: ObservableObject {
         StaysAwake.forPicture = false
     }
 
-    /// The one place that says whether this session may carry the camera: the
-    /// way its messages take to the PC, or nil. Only a private connection may,
-    /// or the cable, with a PC that was given the right to it. The messages
-    /// aren't connected to the private connection yet, and have no form that
-    /// could be sent without it. So none may.
-    private func cameraWay(in session: ControlChannel.SessionInfo) -> CameraFeed.Send? { nil }
+    /// The one place that says whether a session may carry the camera: the way
+    /// its messages take to the PC, or nil. Only a private one may, also over
+    /// the cable, with a PC that gave this device the right to it. None may
+    /// while the camera is switched off for everybody.
+    nonisolated private static func cameraWay(in connection: PrivateConnection?) -> CameraFeed.Send? {
+        CameraModel.isOffered ? connection?.cameraWay : nil
+    }
 
     /// Records the summary of the HELLO2 that ends with `end`: one per nonce,
     /// whichever paths reach it.

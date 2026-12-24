@@ -37,7 +37,7 @@ Write-Host "[setup] ISCC: $iscc"
 
 # --- Build the release binary ----------------------------------------------------
 Write-Host "[1/5] Building release binary..."
-cargo build --release --locked -p eternal-host -p eternal-updater
+cargo build --release --locked -p eternal-host -p eternal-updater -p eternal-camera
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
 # --- Stage the payload -----------------------------------------------------------
@@ -49,6 +49,10 @@ New-Item -ItemType Directory -Path $outDir -Force | Out-Null
 Copy-Item "target\release\eternal-host.exe" (Join-Path $staging "EternalMonitor-host.exe")
 # Installs updates in place; see updater/src/lib.rs.
 Copy-Item "target\release\eternal-updater.exe" (Join-Path $staging "EternalMonitor-updater.exe")
+# The camera for the programs on Windows 11; see camera/src/lib.rs. In a folder of
+# its own, since Setup gives it another name.
+New-Item -ItemType Directory -Path (Join-Path $staging "camera") | Out-Null
+Copy-Item "target\release\eternal_camera.dll" (Join-Path $staging "camera\EternalMonitor-camera.dll")
 
 # The app needs Microsoft's C runtime, which isn't part of Windows: a PC where no
 # other program brought it would refuse to start the app. Microsoft allows it to

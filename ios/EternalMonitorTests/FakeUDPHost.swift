@@ -315,8 +315,7 @@ final class FakeUDPHost: @unchecked Sendable {
         Self.datagrams(of: frame, seq: seq, isKeyframe: isKeyframe).forEach(send)
     }
 
-    static func datagrams(of frame: Data, seq: UInt32, isKeyframe: Bool) -> [Data] {
-        let size = MediaHeader.maxPayload
+    static func datagrams(of frame: Data, seq: UInt32, isKeyframe: Bool, size: Int = MediaHeader.maxPayload) -> [Data] {
         let count = (frame.count + size - 1) / size
         return (0..<count).map { index in
             let payload = Data(frame[(frame.startIndex + index * size)..<min(frame.endIndex, frame.startIndex + (index + 1) * size)])

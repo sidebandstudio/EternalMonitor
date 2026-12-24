@@ -233,8 +233,10 @@ private struct CameraScreen: View {
     private var controls: some View {
         VStack(alignment: .leading) {
             VStack(alignment: .leading, spacing: 2) {
-                CameraOnLabel()
-                if let limit { Text(limit.words).font(.app(14, relativeTo: .footnote)).foregroundStyle(Theme.text) }
+                CameraOnLabel(model: model)
+                if let words = model.whatHelps ?? limit?.words {
+                    Text(words).font(.app(14, relativeTo: .footnote)).foregroundStyle(Theme.text)
+                }
             }
             .padding(.horizontal, 15)
             .padding(.vertical, 9)
@@ -250,6 +252,9 @@ private struct CameraScreen: View {
             .frame(maxWidth: 560)
             .frame(maxWidth: .infinity)
         }
+        // Any larger, and a narrow screen breaks a long word or cuts the
+        // sentence off.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility3)
         .padding(24)
     }
 }
@@ -283,10 +288,10 @@ private struct CameraBar: View {
 
     private var words: some View {
         VStack(alignment: .leading, spacing: 2) {
-            CameraOnLabel()
-            Text(limit?.words ?? side.fullName)
+            CameraOnLabel(model: model).lineLimit(1)
+            Text(model.whatHelps ?? limit?.words ?? side.fullName)
                 .font(.app(14, relativeTo: .footnote))
-                .foregroundStyle(Theme.textMuted)
+                .foregroundStyle(model.whatHelps == nil ? Theme.textMuted : Theme.text)
                 // Long words take a second line instead of oneself's place.
                 .frame(idealWidth: 90, alignment: .leading)
         }
@@ -313,12 +318,23 @@ private struct CameraBar: View {
     }
 }
 
+private extension CameraModel {
+    /// While no program sees a camera that is on.
+    var whatHelps: String? {
+        hiddenBy.map { other in
+            other.program.map { L("Close “\($0)” on your PC to go on.") } ?? L("Close the other program on your PC to go on.")
+        }
+    }
+}
+
 private struct CameraOnLabel: View {
+    @ObservedObject var model: CameraModel
+
     var body: some View {
         HStack(spacing: 9) {
             Circle().fill(CameraRed.light).frame(width: 9, height: 9)
-            Text(L("Camera on")).font(.app(16, .semibold, relativeTo: .body)).foregroundStyle(Theme.text)
-                .lineLimit(1)
+            Text(model.hiddenBy == nil ? L("Camera on") : L("No program sees the camera")).font(.app(16, .semibold, relativeTo: .body)).foregroundStyle(Theme.text)
+                .minimumScaleFactor(0.6)
         }
     }
 }
