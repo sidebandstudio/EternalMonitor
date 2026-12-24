@@ -53,8 +53,8 @@ under the SIL Open Font License 1.1.
   them as empty frames (`docs/assets/hardware`), so any picture fits any device.
   `.pair` and `.gd-*` in `style.css` place them.
 - Show the feature by letting people use it: move the windows and the iPad,
-  draw, open the controls, run Fix it, fold the phone, plug in the cable. A
-  picture of the app is the real app (`docs/assets/windows-home.webp`).
+  draw, press the deck, fold the phone, plug in the cable. A picture of the app
+  is the real app (`docs/assets/windows-home.webp`).
 - Lime fills a whole section only where someone draws. The ink there is
   `docs/assets/world/harbour.json`, drawn stroke by stroke.
 - Headings are Geist SemiBold, two lines or fewer, sentence case. No small
@@ -68,6 +68,14 @@ under the SIL Open Font License 1.1.
   a PC sits in a picture of the app's window, so nobody takes it for a check of
   their own. Where Windows or Edge shows a warning, the download page shows that
   window with the button to press circled (`.ask` in `style.css`).
+- The download page is one picker: your computer, your screen, a button for each.
+  Mac and iPhone are only in the Beta, so choosing one switches to it.
+- Beta is night (`docs/night.js`). It spreads from the Beta button and the moon
+  comes up from behind the picker, in the phase it has tonight. Dragging the moon
+  moves the date, clicking the sky sends a shooting star. The moon's face is from
+  NASA's CGI Moon Kit (public domain). It loads only when someone goes for Beta.
+- One thing on the site is handwritten: the note that points Stable visitors at
+  Beta, in Shantell Sans Bold, written once by an Apple Pencil.
 - On an iPad the iPad app comes first; on an iPad or a phone the Windows card
   says to open the site on the PC (`html.ipad`, `html.handheld`).
 - A guide page (`docs/i*.html`) answers its title in the first sentence, then

@@ -474,24 +474,97 @@
         .catch(function () { /* The card still links the newest Beta build. */ });
     };
 
-    // html.channel-beta shows the Beta card and the night sky (style.css). The
+    // The handwritten note on Stable: an Apple Pencil writes each line, then
+    // draws the arrow to Beta, once, when the note first comes into view.
+    var note = document.querySelector('.beta-hint'), words = note.querySelector('p'), pen = note.querySelector('.beta-pen');
+    var write = function () {
+      note.classList.remove('is-unwritten');
+      var box = note.getBoundingClientRect(), text = words.getBoundingClientRect(), range = document.createRange(), lines = [];
+      range.selectNodeContents(words);
+      [].forEach.call(range.getClientRects(), function (l) {
+        var top = lines[lines.length - 1];
+        if (top && l.top < top.y + 4) { top.a = Math.min(top.a, l.left); top.b = Math.max(top.b, l.right); } else lines.push({ y: l.top, h: l.height, a: l.left, b: l.right });
+      });
+      var arrow = [].filter.call(note.querySelectorAll('.beta-arrow'), function (a) { return a.getBoundingClientRect().width; })[0];
+      if (!lines.length || !arrow) return;
+      var rtl = getComputedStyle(words).direction === 'rtl', steps = [];
+      // Each step: how long it takes, and where the tip is once it is t through.
+      lines.forEach(function (l, i) {
+        steps.push({ ms: Math.max(260, (l.b - l.a) * 1.9), at: function (t) {
+          var x = rtl ? l.b - (l.b - l.a) * t : l.a + (l.b - l.a) * t;
+          words.style.maskImage = words.style.webkitMaskImage = lines.map(function (o, j) {
+            var to = j < i ? '100%' : j > i ? '-20px' : (rtl ? text.right - x : x - text.left) + 'px';
+            return 'linear-gradient(' + (rtl ? 270 : 90) + 'deg, #000 ' + to + ', transparent calc(' + to + ' + 9px))';
+          }).join(', ');
+          return [x, l.y + l.h * (0.62 + 0.2 * Math.sin(x / 3.1) * Math.sin(x / 13))];
+        } }, { ms: 110 });
+      });
+      words.style.maskSize = words.style.webkitMaskSize = '100% ' + 100 / lines.length + '%';
+      words.style.maskRepeat = words.style.webkitMaskRepeat = 'no-repeat';
+      words.style.maskPosition = words.style.webkitMaskPosition = lines.map(function (o, j) { return '0 ' + (lines.length > 1 ? j * 100 / (lines.length - 1) : 0) + '%'; }).join(', ');
+      words.style.maskImage = words.style.webkitMaskImage = 'linear-gradient(transparent, transparent)';
+      [].forEach.call(arrow.querySelectorAll('path'), function (path, i) {
+        path.style.strokeDasharray = '1 2'; path.style.strokeDashoffset = '1.02';
+        var long = path.getTotalLength();
+        steps.push({ ms: i ? 240 : 420, at: function (t) {
+          path.style.strokeDashoffset = 1.02 * (1 - t);
+          var q = path.getPointAtLength(long * t), m = path.getScreenCTM();
+          return [q.x * m.a + q.y * m.c + m.e, q.x * m.b + q.y * m.d + m.f];
+        } }, { ms: 90 });
+      });
+      note.classList.add('is-writing');
+      box = note.getBoundingClientRect();
+      var i = 0, start = 0, tip = steps[0].at(0), rest = null;
+      var done = function () {
+        words.removeAttribute('style'); note.querySelectorAll('path').forEach(function (p) { p.removeAttribute('style'); });
+        note.classList.remove('is-writing'); note.classList.add('has-written');
+      };
+      var move = function (now) {
+        if (root.classList.contains('channel-beta')) return done();
+        start = start || now;
+        while (i < steps.length && now - start >= steps[i].ms) { if (steps[i].at) steps[i].at(1); start += steps[i].ms; i++; rest = null; }
+        if (i >= steps.length) return done();
+        var t = (now - start) / steps[i].ms;
+        if (steps[i].at) tip = steps[i].at(steps[i].ms > 400 ? t : t * (2 - t));
+        else {
+          // Lifted, on the way to where the next stroke starts.
+          rest = rest || [tip, i + 1 < steps.length ? steps[i + 1].at(0) : [tip[0] + 26, tip[1] - 18]];
+          var e = t * t * (3 - 2 * t); tip = [rest[0][0] + (rest[1][0] - rest[0][0]) * e, rest[0][1] + (rest[1][1] - rest[0][1]) * e - 7 * Math.sin(Math.PI * t)];
+        }
+        pen.style.transform = 'translate(' + (tip[0] - box.left - pen.clientWidth / 2) + 'px,' + (tip[1] - box.top) + 'px) rotate(' + (-34 + 5 * Math.sin(tip[0] / 46)) + 'deg)';
+        requestAnimationFrame(move);
+      };
+      requestAnimationFrame(move);
+    };
+    if ('IntersectionObserver' in window && !reducedMotion) {
+      note.classList.add('is-unwritten');
+      var wait = new IntersectionObserver(function (seen) {
+        if (!seen[seen.length - 1].isIntersecting) return;
+        wait.disconnect();
+        // Its own font first, so the lines don't change under the pencil.
+        var go = function () { setTimeout(write, 500); };
+        if (document.fonts && document.fonts.load) document.fonts.load('700 21px "Shantell Sans"').then(go, go); else go();
+      }, { threshold: 0.6 });
+      wait.observe(note);
+    }
+
+    // html.channel-beta shows the Beta card and the night sky (style.css, night.js). The
     // inline script in <head> sets it before first paint for ?channel=beta.
     var root = document.documentElement, switchTimer = 0;
 
-    // The sky's animations pause while nobody can see them (.sky-paused).
-    var sky = document.querySelector('.night-sky');
-    if (sky) {
-      var skyInView = true;
-      var pauseSky = function () { root.classList.toggle('sky-paused', document.hidden || !skyInView); };
-      document.addEventListener('visibilitychange', pauseSky);
-      if ('IntersectionObserver' in window) {
-        new IntersectionObserver(function (entries) {
-          skyInView = entries[entries.length - 1].isIntersecting;
-          pauseSky();
-        }).observe(sky);
-      }
-      pauseSky();
-    }
+    // The sky itself (night.js), fetched as someone reaches for the switch.
+    var sky = document.querySelector('.night-sky'), here = document.querySelector('script[src$="script.js"]').src;
+    var night = function () {
+      if (!sky) return;
+      var s = document.createElement('script');
+      s.src = here.replace(/script\.js$/, 'night.js');
+      s.onerror = function () { document.querySelector('.night-sky').classList.add('no-gl'); };
+      document.head.appendChild(s);
+      sky = null;
+    };
+    ['pointerover', 'touchstart', 'focusin'].forEach(function (type) {
+      document.addEventListener(type, function (e) { if (sky && e.target.closest && e.target.closest('.channel-switch, .dl-names')) night(); }, { passive: true });
+    });
 
     var showChannel = function (channel) {
       var beta = channel === 'beta';
@@ -505,7 +578,7 @@
         if (a.getAttribute('data-channel') === channel) a.setAttribute('aria-current', 'page');
         else a.removeAttribute('aria-current');
       });
-      if (beta) loadBeta();
+      if (beta) { loadBeta(); night(); }
       else { choose('pc', 'windows'); choose('screen', 'ipad'); }
     };
     var switchTo = function (channel) {
