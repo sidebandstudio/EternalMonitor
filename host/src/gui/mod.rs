@@ -499,6 +499,8 @@ pub struct AnalyzerApp {
     fix: page_fix::FixIt,
     /// "Your iPad app is out of date" was dismissed for this run.
     ipad_notice_dismissed: bool,
+    /// "Let it connect" was clicked, and no iPad has tried again since.
+    older_let_in: Option<crate::ipads::Knock>,
     settings_packet_size: u32,
     /// Windows refused the last change to opening with Windows.
     start_refused: bool,
@@ -773,6 +775,7 @@ impl AnalyzerApp {
             connection_check: None,
             fix: page_fix::FixIt::new(&cc.egui_ctx, persisted.fix_resume),
             ipad_notice_dismissed: false,
+            older_let_in: None,
             settings_packet_size: u32::from(persisted.max_dgram.clamp(576, 1400)),
             control,
             platform,

@@ -1927,6 +1927,14 @@ impl Session {
             );
         }
         if self.connections == Connections::V3 && !matches!(source.link, LinkId::Browser { .. }) {
+            // The window says so. No older app can connect while another iPad
+            // is, whatever the person answers.
+            if !speaks_v3(&hello) && !self.taken(source, hello.device_id) {
+                if let Some(pairing) = config.pairing() {
+                    let ipads = &mut pairing.lock().ipads;
+                    ipads.turned_away(hello.device_id, &hello.device_name, crate::ipads::now_s());
+                }
+            }
             // The same with an iPad connected or not: who asks is a stranger.
             let status = HelloStatus::VersionUnsupported;
             return self.refuse(source, status, &hello, hello_len, config, now);

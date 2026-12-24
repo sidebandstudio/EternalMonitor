@@ -35,6 +35,11 @@ const MOVING: u64 = 180 * DAY;
 /// And from the switch in Settings.
 const LET_IN_AGAIN: u64 = 30 * DAY;
 const MAX_IPADS: usize = 64;
+/// The window says for this long that an iPad without v3 wants to connect.
+const SAID_FOR: u64 = 60 * 60;
+/// "Not now" this often within a day is for every iPad: whoever asks can
+/// make up another id each time.
+const NOT_NOWS: usize = 2;
 /// iPads that move to v3 over Wi-Fi with one token. Whoever comes after them
 /// pairs with the code.
 pub const FREE_MOVES: u32 = 8;
@@ -82,6 +87,19 @@ struct Saved {
     /// The last day came, and the window hasn't said so.
     #[serde(default)]
     unsaid: bool,
+    /// The iPads that wanted to connect and were told "Not now", and when.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    not_now: Vec<(u64, u64)>,
+}
+
+/// A device without v3 that was turned away.
+#[derive(Debug, Clone, Copy)]
+pub struct Knock {
+    id: u64,
+    /// When it last tried.
+    at: u64,
+    /// It calls itself an iPad. It may be an iPhone otherwise.
+    pub ipad: bool,
 }
 
 /// Why iPads without v3 are turned away from now on.
@@ -104,6 +122,8 @@ pub struct Ipads {
     jumped: bool,
     note: Option<PathBuf>,
     note_saver: Arc<RecordSaver>,
+    /// Who the window says wants to connect.
+    knocks: Option<Knock>,
 }
 
 /// The file's text, or `None` if there is no such file. One that another
@@ -283,10 +303,48 @@ impl Ipads {
         [self.saver.clone(), self.note_saver.clone()]
     }
 
+    /// The device `id` wanted to connect without v3 and was turned away. That
+    /// only makes the window say so, about one device at a time.
+    pub fn turned_away(&mut self, id: u64, name: &str, now_s: u64) {
+        let not_now = self.saved.not_now.iter();
+        let told: Vec<u64> = not_now
+            .filter(|(_, at)| now_s.abs_diff(*at) < DAY)
+            .map(|(id, _)| *id)
+            .collect();
+        if told.len() >= NOT_NOWS || told.contains(&id) {
+            return;
+        }
+        let ipad = name.contains("iPad");
+        let first = self.wants_in(now_s).unwrap_or(Knock { id, at: 0, ipad });
+        self.knocks = Some(Knock { at: now_s, ..first });
+    }
+
+    /// The device without v3 that the window has to say wants to connect.
+    pub fn wants_in(&self, now_s: u64) -> Option<Knock> {
+        self.knocks
+            .filter(|knock| now_s.abs_diff(knock.at) < SAID_FOR)
+    }
+
+    /// The person doesn't want to hear of that iPad today.
+    pub fn not_now(&mut self, now_s: u64) {
+        if let Some(Knock { id, .. }) = self.knocks.take() {
+            let told = &mut self.saved.not_now;
+            told.retain(|(_, at)| now_s.abs_diff(*at) < DAY);
+            told.push((id, now_s));
+            self.save();
+        }
+    }
+
+    /// The iPad `id` connected.
+    fn is_in(&mut self, id: u64) {
+        self.knocks.take_if(|knock| knock.id == id);
+    }
+
     /// The iPad `id` connected without v3. One that sends no id can't move,
     /// so nothing waits for it. Nor for one that moved, unless its user typed
     /// a code or scanned one (`paired`).
     pub fn seen(&mut self, id: u64, paired: bool, now_s: u64) {
+        self.is_in(id);
         if id == 0 || !paired && self.has_moved(id) {
             return;
         }
@@ -307,6 +365,7 @@ impl Ipads {
 
     /// The iPad `id` connected with v3, in `slot` of the pairings.
     pub fn moved(&mut self, id: u64, slot: &[u8; 16], now_s: u64) {
+        self.is_in(id);
         let slot = Some(crate::pairing::token_hex(slot));
         let ipads = &self.saved.ipads;
         if id == 0 || ipads.iter().any(|i| i.id == id && i.moved == slot) {
@@ -393,6 +452,7 @@ impl Ipads {
             self.saved.complete = false;
             self.saved.let_in = true;
             self.saved.last_day = (!self.jumped).then_some(now_s + LET_IN_AGAIN);
+            self.knocks = None;
         }
         self.saved.unsaid = false;
         self.save();
@@ -684,6 +744,78 @@ mod tests {
     }
 
     #[test]
+    fn an_ipad_that_was_turned_away_is_said_until_not_now() {
+        let mut ipads = list(true);
+        let now = 9 * DAY;
+        assert!(ipads.wants_in(now).is_none());
+        ipads.turned_away(1, "iPad", now);
+        assert!(ipads.wants_in(now + SAID_FOR - 1).is_some());
+        assert!(
+            ipads.wants_in(now + SAID_FOR).is_none(),
+            "nobody asks any more"
+        );
+
+        // "Not now" is for the day, however often it tries.
+        ipads.turned_away(1, "iPad", now);
+        ipads.not_now(now);
+        ipads.turned_away(1, "iPad", now + DAY - 1);
+        assert!(ipads.wants_in(now + DAY - 1).is_none());
+        // Another iPad may still be the person's own.
+        ipads.turned_away(2, "iPad", now + DAY - 1);
+        assert!(ipads
+            .wants_in(now + DAY - 1)
+            .is_some_and(|knock| knock.ipad));
+        ipads.turned_away(1, "iPad", now + DAY);
+        assert!(ipads.wants_in(now + DAY).is_some());
+    }
+
+    #[test]
+    fn only_a_device_that_says_so_is_called_an_ipad() {
+        for (name, ipad) in [("My iPad", true), ("iPhone", false), ("Desk", false)] {
+            let mut ipads = list(true);
+            ipads.turned_away(1, name, DAY);
+            assert_eq!(ipads.wants_in(DAY).unwrap().ipad, ipad, "{name}");
+        }
+    }
+
+    #[test]
+    fn made_up_ids_dont_bring_it_back_all_day() {
+        let mut ipads = list(true);
+        let now = 9 * DAY;
+        let mut said = 0;
+        for id in 0..500 {
+            ipads.turned_away(id, "iPad", now + id);
+            if ipads.wants_in(now + id).is_some() {
+                said += 1;
+                ipads.not_now(now + id);
+            }
+        }
+        assert_eq!(said, NOT_NOWS);
+        assert!(ipads.saved.not_now.len() <= NOT_NOWS);
+        assert!(ipads.takes_older() && ipads.saved.ipads.is_empty());
+    }
+
+    #[test]
+    fn nothing_is_said_any_more_once_it_is_in() {
+        let connects: [fn(&mut Ipads); 3] = [
+            |ipads| ipads.seen(1, true, DAY),
+            |ipads| ipads.moved(1, &SLOT, DAY),
+            |ipads| ipads.take_older(true, DAY),
+        ];
+        for connects in connects {
+            let mut ipads = list(true);
+            ipads.turned_away(1, "iPad", DAY);
+            connects(&mut ipads);
+            assert!(ipads.wants_in(DAY).is_none());
+        }
+        // Another one that connects changes nothing about it.
+        let mut ipads = list(true);
+        ipads.turned_away(1, "iPad", DAY);
+        ipads.moved(2, &SLOT, DAY);
+        assert!(ipads.wants_in(DAY).is_some());
+    }
+
+    #[test]
     fn the_list_outlives_a_restart() {
         let dir = std::env::temp_dir().join(format!("em-ipads-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -698,10 +830,12 @@ mod tests {
         }
         assert_eq!(ipads.close_in_time(true, DAY), None);
         ipads.take_older(false, DAY);
+        ipads.turned_away(3, "iPad", DAY);
+        ipads.not_now(DAY);
         for saver in ipads.savers() {
             assert!(saver.flush(std::time::Duration::from_secs(20)));
         }
-        let again = Ipads::open(path, false, 0, 2 * DAY);
+        let mut again = Ipads::open(path, false, 0, 2 * DAY);
         for saver in again.savers() {
             assert!(saver.flush(std::time::Duration::from_secs(20)));
         }
@@ -711,5 +845,7 @@ mod tests {
         assert_eq!(again.saved.since, DAY);
         assert_eq!(again.days_left(2 * DAY), Some(179));
         assert!(!again.more_may_move());
+        again.turned_away(3, "iPad", 2 * DAY - 1);
+        assert!(again.wants_in(2 * DAY - 1).is_none(), "it was told not now");
     }
 }

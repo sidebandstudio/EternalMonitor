@@ -1014,6 +1014,42 @@ fn a_code_that_came_unsealed_means_nothing_to_a_pc_with_sealed_connections() {
     assert!(pc.type_code(wifi(6), code, 6).is_ok());
 }
 
+/// The window hears of an iPad that is turned away for its older app, over
+/// Wi-Fi and over the cable. Nothing else about the PC changes by it.
+#[test]
+fn an_older_app_that_is_turned_away_is_said_in_the_window() {
+    let wants = |pc: &Pc| {
+        let pairing = pc.pairing.lock();
+        pairing.ipads.wants_in(crate::ipads::now_s()).is_some()
+    };
+    for from in [wifi(5), cable()] {
+        let pc = Pc::new("older-said");
+        pc.hello_of(from, 2, 77, NONE, 0);
+        assert!(!wants(&pc), "this PC takes it");
+        take_older(&pc.shared, false);
+        pc.hello_of(wifi(6), 3, 78, NONE, 0);
+        assert!(!wants(&pc), "a newer app asks for the code");
+        let code = pc.pairing.lock().code();
+        for _ in 0..3 {
+            let answer = pc.hello_of(from, 2, 77, NONE, 0);
+            assert_eq!(status(&answer), Some(HelloStatus::VersionUnsupported));
+        }
+        assert!(wants(&pc));
+        assert!(!pc.pairing.lock().ipads.takes_older());
+        assert_eq!(pc.pairing.lock().code(), code);
+        take_older(&pc.shared, true);
+        assert!(!wants(&pc));
+    }
+
+    // While an iPad is connected no other can be, so nothing is said.
+    let pc = Pc::new("older-taken");
+    let key = pc.move_over(wifi(5), 77, 2);
+    take_older(&pc.shared, false);
+    assert!(pc.connect(5, 50_000, 77, &key).is_some());
+    pc.hello_of(wifi(6), 2, 666, NONE, 0);
+    assert!(!wants(&pc));
+}
+
 /// Over the cable the PC shows that it has the token from before v3, too: for
 /// this question alone, in a form that no answer from Wi-Fi has. Who doesn't
 /// have the token can't tell whether that was the right one.

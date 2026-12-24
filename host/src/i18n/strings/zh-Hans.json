@@ -1394,5 +1394,15 @@
   "Show the first start again": "重新显示首次启动引导",
   "Beta": "测试版",
   "New things first. It can still have bugs.": "抢先体验新功能，可能还有一些小问题。",
-  "Opens TestFlight, Apple's free app for trying Betas.": "会打开 TestFlight，Apple 用来试用测试版的免费 App。"
+  "Opens TestFlight, Apple's free app for trying Betas.": "会打开 TestFlight，Apple 用来试用测试版的免费 App。",
+  "An iPad with an older app wants to connect": "一台装有旧版 App 的 iPad 想要连接",
+  "A device with an older app wants to connect": "一台装有旧版 App 的设备想要连接",
+  "You can let older apps in for 30 days, but that isn't private. The Beta app is.": "你可以允许旧版 App 连接 30 天，但连接不是私密的。测试版 App 是私密的。",
+  "This Mac only takes the private connection. The Beta app on that device has it.": "这台 Mac 只接受私密连接。那台设备上的测试版 App 支持私密连接。",
+  "Let it connect": "允许连接",
+  "Get the Beta app": "获取测试版 App",
+  "Older iPad apps can connect for 30 days": "旧版 iPad App 可以连接 30 天",
+  "Older app versions can connect for 30 days": "旧版 App 可以连接 30 天",
+  "Now connect again on the iPad.": "现在请在 iPad 上重新连接。",
+  "Now connect again on that device.": "现在请在那台设备上重新连接。"
 }
