@@ -367,8 +367,8 @@ struct Layout {
     scale: f32,
     size: SIZE,
     logo: RECT,
-    title: RECT,
-    body: RECT,
+    /// Room for the longest of the texts.
+    texts: RECT,
     bar: RECT,
 }
 
@@ -452,7 +452,6 @@ fn lay_out(words: &WindowWords, fonts: (HFONT, HFONT), scale: f32) -> Layout {
     } else {
         pad
     };
-    let top = pad + (block - texts) / 2;
     let bar = pad + block + px(18.0);
     let rect = |left, top, width, height| RECT {
         left,
@@ -467,9 +466,34 @@ fn lay_out(words: &WindowWords, fonts: (HFONT, HFONT), scale: f32) -> Layout {
             cy: bar + px(BAR) + pad,
         },
         logo: rect(logo_left, pad + (block - logo) / 2, logo, logo),
-        title: rect(left, top, column, title),
-        body: rect(left, top + title + px(4.0), column, body),
+        texts: rect(left, pad, column, block),
         bar: rect(pad, bar, width - 2 * pad, px(BAR)),
+    }
+}
+
+impl Layout {
+    /// Where the two texts go: right under each other, beside the middle of
+    /// the logo.
+    fn places(&self, says: (&str, &str), fonts: (HFONT, HFONT)) -> (RECT, RECT) {
+        let room = self.texts;
+        let column = room.right - room.left;
+        let height = |text: &str, font| match text {
+            "" => 0,
+            text => text_height(text, font, column),
+        };
+        let (title, body) = (height(says.0, fonts.0), height(says.1, fonts.1));
+        let gap = if body > 0 {
+            (4.0 * self.scale).round() as i32
+        } else {
+            0
+        };
+        let top = room.top + (room.bottom - room.top - title - gap - body) / 2;
+        let row = |top, height| RECT {
+            top,
+            bottom: top + height,
+            ..room
+        };
+        (row(top, title), row(top + title + gap, body))
     }
 }
 
@@ -650,9 +674,10 @@ fn run(words: WindowWords, host_pid: u32, opened: &mpsc::Sender<isize>) {
             SendMessageW(made, WM_SETFONT, WPARAM(font.0 as usize), LPARAM(0));
             made
         };
+        let places = layout.places((&words.title, words.line()), fonts);
         let (title, body) = (
-            text(&words.title, layout.title, fonts.0),
-            text(words.line(), layout.body, fonts.1),
+            text(&words.title, places.0, fonts.0),
+            text(words.line(), places.1, fonts.1),
         );
         let mut animates = BOOL(1);
         let _ = SystemParametersInfoW(
@@ -757,19 +782,29 @@ fn round_corners(hwnd: HWND) {
     }
 }
 
+fn move_to(text: HWND, place: RECT) {
+    let (width, height) = (place.right - place.left, place.bottom - place.top);
+    unsafe {
+        let _ = MoveWindow(text, place.left, place.top, width, height, true);
+        let _ = InvalidateRect(text, None, true);
+    }
+}
+
 /// Writes what the window says now, and lets screen readers say it.
 fn write_texts(hwnd: HWND) {
-    let Some((title, body, says)) = with_state(|state| {
+    let Some((title, body, says, places)) = with_state(|state| {
         let (first, second) = state.says();
-        (state.title, state.body, (wide(first), wide(second)))
+        let places = state.layout.places((first, second), state.fonts);
+        let says = (wide(first), wide(second));
+        (state.title, state.body, says, places)
     }) else {
         return;
     };
     unsafe {
         let _ = SetWindowTextW(title, PCWSTR(says.0.as_ptr()));
         let _ = SetWindowTextW(body, PCWSTR(says.1.as_ptr()));
-        let _ = InvalidateRect(title, None, true);
-        let _ = InvalidateRect(body, None, true);
+        move_to(title, places.0);
+        move_to(body, places.1);
         // The window is named by its title, read out as an alert.
         let _ = SetWindowTextW(hwnd, PCWSTR(says.0.as_ptr()));
         NotifyWinEvent(EVENT_SYSTEM_ALERT, hwnd, OBJID_WINDOW.0, 0);
@@ -873,9 +908,10 @@ fn move_to_its_screen(hwnd: HWND) {
             );
             state.layout = lay_out(&state.words, state.fonts, scale);
             state.logo = logo(state.layout.logo.right - state.layout.logo.left);
+            let places = state.layout.places(state.says(), state.fonts);
             let texts = [
-                (state.title, state.layout.title, state.fonts.0),
-                (state.body, state.layout.body, state.fonts.1),
+                (state.title, places.0, state.fonts.0),
+                (state.body, places.1, state.fonts.1),
             ];
             Some((texts, state.layout.size, old))
         });
@@ -884,8 +920,7 @@ fn move_to_its_screen(hwnd: HWND) {
         };
         for (text, place, font) in texts {
             SendMessageW(text, WM_SETFONT, WPARAM(font.0 as usize), LPARAM(1));
-            let (width, height) = (place.right - place.left, place.bottom - place.top);
-            let _ = MoveWindow(text, place.left, place.top, width, height, true);
+            move_to(text, place);
         }
         let _ = DeleteObject(old.0);
         let _ = DeleteObject(old.1);
@@ -1053,6 +1088,29 @@ mod tests {
         assert_eq!((at.x, at.y), (320, 355));
         let at = middle(app(-800, 900), screen, size);
         assert_eq!((at.x, at.y), (0, 910));
+    }
+
+    #[test]
+    fn the_texts_stay_together_in_the_middle() {
+        let room = RECT {
+            left: 80,
+            top: 20,
+            right: 350,
+            bottom: 120,
+        };
+        let layout = Layout {
+            scale: 1.0,
+            size: SIZE::default(),
+            logo: RECT::default(),
+            texts: room,
+            bar: RECT::default(),
+        };
+        let fonts = (HFONT::default(), HFONT::default());
+        let (title, body) = layout.places(("Updating", "About half a minute."), fonts);
+        assert_eq!(body.top - title.bottom, 4);
+        assert!((title.top - room.top - (room.bottom - body.bottom)).abs() <= 1);
+        let (alone, _) = layout.places(("Opening", ""), fonts);
+        assert!((alone.top - room.top - (room.bottom - alone.bottom)).abs() <= 1);
     }
 
     #[test]
