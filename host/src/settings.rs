@@ -182,9 +182,9 @@ pub struct SettingsFile {
     /// when the installer's choice applies (see `i18n::resolve`).
     #[serde(default)]
     pub language: Option<String>,
-    /// The v3 transport, for testing it. Off by default, and not written
-    /// while off, so the file stays as it was.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// The private connection (v3). On unless the file says no, which nothing
+    /// in the app writes, and not written while on.
+    #[serde(default = "default_true", skip_serializing_if = "Clone::clone")]
     pub transport_v3: bool,
     /// What the user calls this computer on their iPads, or none for the
     /// suggestion (see `computer_name`).
@@ -439,7 +439,7 @@ impl Default for SettingsFile {
             gpu_switch: None,
             fix_resume: None,
             language: None,
-            transport_v3: false,
+            transport_v3: true,
             computer_name: None,
         }
     }
@@ -708,24 +708,24 @@ mod tests {
     }
 
     #[test]
-    fn the_v3_setting_is_off_by_default_and_unwritten_while_off() {
+    fn the_v3_setting_is_on_by_default_and_unwritten_while_on() {
         let default = SettingsFile::default();
-        assert!(!default.transport_v3);
+        assert!(default.transport_v3);
         let json = serde_json::to_string(&default).unwrap();
         assert!(
             !json.contains("transport_v3"),
             "today's file, byte for byte"
         );
-        let on = SettingsFile {
-            transport_v3: true,
+        let off = SettingsFile {
+            transport_v3: false,
             ..Default::default()
         };
         let parsed: SettingsFile =
-            serde_json::from_str(&serde_json::to_string(&on).unwrap()).unwrap();
-        assert!(parsed.transport_v3);
+            serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
+        assert!(!parsed.transport_v3);
         let old = r#"{"bitrate_mbps":15,"target_fps":60,"start_on_boot":false}"#;
         assert!(
-            !serde_json::from_str::<SettingsFile>(old)
+            serde_json::from_str::<SettingsFile>(old)
                 .unwrap()
                 .transport_v3
         );

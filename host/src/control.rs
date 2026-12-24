@@ -76,7 +76,7 @@ pub struct SharedControl {
     /// can say what to do. Cleared at each attempt.
     pub vdd_problem: Arc<Mutex<Option<crate::vdd_device::VddProblem>>>,
     /// An iPad's camera for the programs on this PC, once it is started
-    /// ([`crate::camera::IS_OFFERED`]).
+    /// (never without the private connection).
     pub camera: Arc<std::sync::OnceLock<crate::camera::Camera>>,
     pub(crate) camera_sessions: Arc<crate::transport::camera::CameraSessions>,
     /// Set while Windows blocks screen capture (lock screen, UAC, a display

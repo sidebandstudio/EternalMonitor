@@ -42,8 +42,8 @@ import Foundation
 ///
 /// Everything runs on the link's queue.
 final class PrivateConnection {
-    /// Off until every part of it is there. `-privateConnection YES` turns it on.
-    static var isOn: Bool { UserDefaults.standard.bool(forKey: "privateConnection") }
+    /// On, except in tests with `-privateConnection NO`: nothing in the app turns it off.
+    static var isOn: Bool { UserDefaults.standard.flag(forKey: "privateConnection") }
 
     /// What the person decided on a screen that says so.
     enum Decision: Equatable {

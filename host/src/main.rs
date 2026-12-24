@@ -212,7 +212,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     shared
         .computer
         .suggest(eternal_host::i18n::resolve(persisted.language.as_deref()));
-    if persisted.transport_v3 {
+    // The tests that start this app with today's connection say 0.
+    let transport_v3 = match std::env::var("ETERNAL_TRANSPORT_V3") {
+        Ok(value) if value.trim() == "0" => false,
+        _ => persisted.transport_v3,
+    };
+    if transport_v3 {
         if let Some(dir) = eternal_host::settings::app_data_dir() {
             shared.pairing.lock().ipads = eternal_host::ipads::Ipads::open(
                 dir.join(eternal_host::ipads::RECORD),
@@ -306,7 +311,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eternal_host::capture::second_screen::check_windows(&shared);
     eternal_host::remote_config::log_launch();
     #[cfg(windows)]
-    if eternal_host::camera::IS_OFFERED {
+    if eternal_host::camera::IS_OFFERED && transport_v3 {
         match eternal_host::camera::Camera::on_this_pc(&persisted) {
             Ok(camera) => drop(shared.camera.set(camera)),
             Err(error) => tracing::warn!(%error, "The camera could not be started"),

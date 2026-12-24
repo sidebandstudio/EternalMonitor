@@ -36,7 +36,7 @@ use wishes::{Device, Other, Status, Wishes};
 
 /// Whether this app offers the camera at all. Off, nothing starts it, no
 /// program sees one, and the window says nothing about it.
-pub const IS_OFFERED: bool = false;
+pub const IS_OFFERED: bool = true;
 
 /// The most pieces of pictures that wait. A device never sends as much in
 /// [`TOO_FAR_BEHIND`].

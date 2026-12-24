@@ -85,7 +85,7 @@ PYSETTINGS
     if [ -n "${EM_LIFECYCLE_DIR:-}" ]; then
         HOST_COMMAND=(python3 "$ROOT/scripts/lifecycle_host.py" "$EM_LIFECYCLE_DIR" "${HOST_COMMAND[@]}")
     fi
-    APPDATA="$ROOT/build/ui-state" ETERNAL_HEADLESS=1 ETERNAL_CAPTURE=synthetic \
+    APPDATA="$ROOT/build/ui-state" ETERNAL_HEADLESS=1 ETERNAL_TRANSPORT_V3=0 ETERNAL_CAPTURE=synthetic \
         ETERNAL_SYNTH_SIZE=640x360 ETERNAL_ENCODER=libx264 ETERNAL_FPS=60 \
         ETERNAL_DROP=0.03 ETERNAL_REORDER=0.01 ETERNAL_INPUT_RECORDER_LOG=1 \
         "${HOST_COMMAND[@]}" > "$ROOT/build/ios-ui-host-$STAMP.log" 2>&1 &
@@ -94,7 +94,7 @@ PYSETTINGS
     if [ "$NEED_USB" = 1 ]; then
     python3 "$ROOT/scripts/usb_proxy.py" --control-port 19874 --target 19879 > "$ROOT/build/ios-usb-proxy-$STAMP.log" 2>&1 &
     USB_PROXY_PID=$!
-    APPDATA="$ROOT/build/ui-usb-state" ETERNAL_HEADLESS=1 ETERNAL_CAPTURE=synthetic \
+    APPDATA="$ROOT/build/ui-usb-state" ETERNAL_HEADLESS=1 ETERNAL_TRANSPORT_V3=0 ETERNAL_CAPTURE=synthetic \
         ETERNAL_SYNTH_SIZE=640x360 ETERNAL_ENCODER=libx264 ETERNAL_FPS=60 \
         ETERNAL_USB_DIRECT=127.0.0.1:19873 \
         "$ROOT/target/release/eternal-host" 19877 > "$ROOT/build/ios-ui-usb-host-$STAMP.log" 2>&1 &

@@ -23,6 +23,7 @@ fn start(app_data: &Path, value: &Path) -> ExitStatus {
         .arg("0")
         .env("APPDATA", app_data)
         .env("ETERNAL_HEADLESS", "1")
+        .env("ETERNAL_TRANSPORT_V3", "0")
         .env("ETERNAL_CAPTURE", "synthetic")
         .env("ETERNAL_ENCODER", "libx264")
         .env("ETERNAL_GPU_VALUE_FILE", value)

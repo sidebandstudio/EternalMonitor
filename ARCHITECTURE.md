@@ -153,10 +153,10 @@ hand. Neither covers real Wi-Fi or a real display driver.
 
 ## Camera
 
-An iPad's camera for the programs on a Windows 11 PC. Nothing starts it yet, on
-either side: its pictures and messages are the bodies of a private connection's
-records, and that connection isn't there. On a Mac and on Windows 10 there is no
-such camera, and the app doesn't mention one.
+An iPad's camera for the programs on a Windows 11 PC. Its pictures and messages
+are the bodies of a private connection's records, so there is no camera without
+one. On a Mac and on Windows 10 there is no such camera, and the app doesn't
+mention one.
 
 ```
 iPad camera → CameraEncoder → CameraSender ─ private connection ─▶ camera/receiver
