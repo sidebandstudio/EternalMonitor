@@ -44,9 +44,6 @@ struct ConnectView: View {
                 .id(screen)
                 .transition(reduceMotion ? .opacity : .modifier(active: Rise(shown: false), identity: Rise(shown: true)))
             corners(screen)
-            // One thing at a time.
-            UpdatePopup(allowed: facts.offersUpdate && didSeeOnboarding && !showSettings && !showQRScanner && help == nil
-                && feedback == nil && !preparingFeedback && !asksForFeedback)
         }
         .animation(reduceMotion ? .linear(duration: 0.1) : Motion.screen, value: screen)
         .tint(Theme.accent)
@@ -351,6 +348,7 @@ struct ConnectView: View {
     /// Small cards above the PCs: an update, the feedback ask, an old PC app,
     /// or the star. Never while something is happening.
     @ViewBuilder private var notices: some View {
+        UpdatedLine()
         UpdateBanner()
         if asksForFeedback {
             FeedbackAskCard(send: {

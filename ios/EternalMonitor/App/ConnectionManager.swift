@@ -541,9 +541,19 @@ final class ConnectionManager: ObservableObject {
         self.computers = computers ?? .shared
     }
 
+    /// What's new is on screen: the picture comes after it.
+    var waitsForWhatsNew = false
+
+    /// What's new was read, and the app goes on as at every launch.
+    func goOnAfterWhatsNew() {
+        waitsForWhatsNew = false
+        refreshUSBAvailability()
+        returnToLastPC()
+    }
+
     func refreshUSBAvailability() {
         let allowed = UserDefaults.standard.flag(forKey: "allowUSB")
-        guard allowed, isForeground else {
+        guard allowed, isForeground, !waitsForWhatsNew else {
             usbListener?.stop()
             usbListener = nil
             letGoOfCable()

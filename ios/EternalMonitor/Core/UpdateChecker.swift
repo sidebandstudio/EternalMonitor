@@ -9,15 +9,11 @@ struct UpdateManifest: Decodable, Equatable {
         let version: String
         let build: Int
         let testflight: String?
-        /// False softens the popup's wording. Missing means recommended.
-        var recommended: Bool? = nil
-        /// One short sentence the popup shows under its message.
+        /// One short sentence the banner shows.
         var note: String? = nil
-        /// Spreads the banner and popup for this build over a few days.
+        /// Spreads the banner for this build over a few days.
         /// Missing means everyone at once.
         var rollout: RemoteConfig.Rollout? = nil
-
-        var isRecommended: Bool { recommended ?? true }
     }
 
     let schema: Int
@@ -37,7 +33,7 @@ struct UpdateManifest: Decodable, Equatable {
         return ipad
     }
 
-    /// A note the popup can show: one trimmed line, not empty and not too
+    /// A note the banner can show: one trimmed line, not empty and not too
     /// long, without control, format (U+200B and the like) or line and
     /// paragraph separator characters, as the PC and check-versions.sh
     /// refuse them. Anything else is dropped rather than failing the check.
@@ -71,7 +67,7 @@ struct UpdateManifest: Decodable, Equatable {
 
 extension UpdateManifest.IPad {
     private enum CodingKeys: String, CodingKey {
-        case version, build, testflight, recommended, note, rollout
+        case version, build, testflight, note, rollout
     }
 
     private struct RawRollout: Decodable {
@@ -165,42 +161,6 @@ struct UpdateBannerModel: Equatable {
     }
 }
 
-/// The Connect screen's popup: once per build, then at most every three days
-/// after Later or Open TestFlight. The banner stays either way. A close time
-/// ahead of the clock (it was set back) counts as now, so the next popup is
-/// three days from this clock, neither at once nor never.
-struct UpdatePopupModel: Equatable {
-    static let closeInterval: TimeInterval = 3 * 24 * 60 * 60
-
-    let version: String
-    let build: Int
-    let recommended: Bool
-    let note: String?
-
-    var title: String { L("A new version of EternalMonitor is ready") }
-    var message: String { recommended ? L("Updating is highly recommended.") : L("An update is available.") }
-
-    static func make(
-        available: UpdateManifest.IPad?,
-        installed: InstalledApp,
-        automatic: Bool,
-        closed: (build: Int, at: Date)?,
-        now: Date
-    ) -> UpdatePopupModel? {
-        guard automatic, let available, installed.isOlder(than: available) else { return nil }
-        if let closed, closed.build == available.build,
-           now.timeIntervalSince(min(closed.at, now)) < closeInterval {
-            return nil
-        }
-        return UpdatePopupModel(
-            version: available.version,
-            build: available.build,
-            recommended: available.isRecommended,
-            note: available.note
-        )
-    }
-}
-
 /// Checks the manifest on launch and when the app returns to the foreground,
 /// at most every few hours, and stays quiet offline. Debug builds only check
 /// a manifest injected with `EM_UPDATE_MANIFEST`, so tests never see a banner
@@ -220,16 +180,13 @@ final class UpdateChecker: ObservableObject {
         static let testflight = "updateAvailableTestFlight"
         static let dismissedBuild = "updateDismissedBuild"
         static let dismissedAt = "updateDismissedAt"
-        static let recommended = "updateAvailableRecommended"
         static let note = "updateAvailableNote"
-        static let popupBuild = "updatePopupClosedBuild"
-        static let popupAt = "updatePopupClosedAt"
         static let rolloutStart = "updateAvailableRolloutStart"
         static let rolloutDays = "updateAvailableRolloutDays"
         /// The staged build whose prompt this iPad has reached.
         static let rolloutReached = "updateRolloutReachedBuild"
         static let windowsVersion = "updateWindowsVersion"
-        static let saved = [version, build, testflight, recommended, note, rolloutStart, rolloutDays]
+        static let saved = [version, build, testflight, note, rolloutStart, rolloutDays]
     }
 
     enum Source {
@@ -240,7 +197,6 @@ final class UpdateChecker: ObservableObject {
 
     @Published private(set) var available: UpdateManifest.IPad?
     @Published private(set) var dismissed: (build: Int, at: Date)?
-    @Published private(set) var popupClosed: (build: Int, at: Date)?
     /// The newest EternalMonitor for Windows, from the same manifest.
     @Published private(set) var windowsVersion: String?
     @Published var automatic: Bool {
@@ -261,7 +217,7 @@ final class UpdateChecker: ObservableObject {
     private let installationID: () -> String
 
     init(defaults: UserDefaults = .standard, source: Source = UpdateChecker.defaultSource, installed: InstalledApp = .current,
-         now: Date = Date(), installationID: @escaping () -> String = { DiagnosticsUpload.shared.installationID },
+         installationID: @escaping () -> String = { DiagnosticsUpload.shared.installationID },
          distribution: Distribution = .current) {
         self.defaults = defaults
         self.source = source
@@ -275,7 +231,6 @@ final class UpdateChecker: ObservableObject {
                 version: version,
                 build: defaults.integer(forKey: Key.build),
                 testflight: defaults.string(forKey: Key.testflight),
-                recommended: defaults.object(forKey: Key.recommended) as? Bool,
                 note: defaults.string(forKey: Key.note),
                 rollout: (defaults.object(forKey: Key.rolloutStart) as? Date).flatMap { start in
                     RemoteConfig.Rollout(start: start, days: defaults.integer(forKey: Key.rolloutDays))
@@ -287,19 +242,6 @@ final class UpdateChecker: ObservableObject {
         if dismissedBuild > 0, let at = defaults.object(forKey: Key.dismissedAt) as? Date {
             dismissed = (dismissedBuild, at)
         }
-        let popupBuild = defaults.integer(forKey: Key.popupBuild)
-        if popupBuild > 0, let at = defaults.object(forKey: Key.popupAt) as? Date {
-            popupClosed = (popupBuild, at)
-        }
-        settlePopupClock(now: now)
-    }
-
-    /// Rewrites a popup close time from a clock that was ahead as now, so it
-    /// can't hold the popup back for longer than three days.
-    private func settlePopupClock(now: Date) {
-        guard let closed = popupClosed, closed.at > now else { return }
-        popupClosed = (closed.build, now)
-        defaults.set(now, forKey: Key.popupAt)
     }
 
     nonisolated static var defaultSource: Source {
@@ -313,7 +255,7 @@ final class UpdateChecker: ObservableObject {
         #endif
     }
 
-    /// The update the banner and popup may offer at `now`: nil while a
+    /// The update the banner may offer at `now`: nil while a
     /// staged rollout hasn't reached this iPad.
     /// Once this iPad's turn comes for a build, its prompt keeps showing,
     /// whatever the clock does later.
@@ -325,26 +267,11 @@ final class UpdateChecker: ObservableObject {
         return available
     }
 
-    var banner: UpdateBannerModel? {
-        let now = Date()
-        return UpdateBannerModel.make(available: prompted(now: now), installed: installed, automatic: automatic,
-                                      dismissed: dismissed, now: now)
-    }
+    var banner: UpdateBannerModel? { banner(now: Date()) }
 
-    var popup: UpdatePopupModel? {
-        popup(now: Date())
-    }
-
-    func popup(now: Date) -> UpdatePopupModel? {
-        UpdatePopupModel.make(available: prompted(now: now), installed: installed, automatic: automatic,
-                              closed: popupClosed, now: now)
-    }
-
-    func closePopup(now: Date = Date()) {
-        guard let available else { return }
-        popupClosed = (available.build, now)
-        defaults.set(available.build, forKey: Key.popupBuild)
-        defaults.set(now, forKey: Key.popupAt)
+    func banner(now: Date) -> UpdateBannerModel? {
+        UpdateBannerModel.make(available: prompted(now: now), installed: installed, automatic: automatic,
+                               dismissed: dismissed, now: now)
     }
 
     /// A PC that announced `pcVersion` should update EternalMonitor. Only
@@ -371,7 +298,6 @@ final class UpdateChecker: ObservableObject {
     }
 
     func checkIfDue(now: Date = Date()) {
-        settlePopupClock(now: now)
         guard automatic, !checking else { return }
         switch source {
         case .disabled:
@@ -409,7 +335,6 @@ final class UpdateChecker: ObservableObject {
         defaults.set(found.version, forKey: Key.version)
         defaults.set(found.build, forKey: Key.build)
         defaults.set(found.testflight, forKey: Key.testflight)
-        defaults.set(found.recommended, forKey: Key.recommended)
         defaults.set(found.note, forKey: Key.note)
         defaults.set(found.rollout?.start, forKey: Key.rolloutStart)
         defaults.set(found.rollout?.days, forKey: Key.rolloutDays)

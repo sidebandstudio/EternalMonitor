@@ -19,6 +19,8 @@ struct SettingsView: View {
     @ObservedObject private var computers = ComputerNames.shared
     @AppStorage(DiagnosticsUpload.enabledKey) private var sharesDetails = true
     @AppStorage(Tour.waitsKey) private var tourWaits = false
+    @State private var showsWhatsNew = false
+    private let newest = WhatsNewSince.latest(upTo: WhatsNew.current)
     @State private var showsAdvanced = false
     /// Where the sheet ends on the page, and how long the page stays at
     /// least, so that closing Advanced moves nothing.
@@ -184,6 +186,18 @@ struct SettingsView: View {
                 .accessibilityIdentifier("settings.help")
             }
             SettingsLine()
+            if !newest.isEmpty {
+                SettingsRow(title: L("What's new"), detail: L("The best of this version, and all changes.")) {
+                    Button(L("Show")) { showsWhatsNew = true }
+                        .buttonStyle(SettingsButtonStyle())
+                        .accessibilityLabel(L("What's new"))
+                        .accessibilityIdentifier("settings.whatsNew")
+                }
+                .sheet(isPresented: $showsWhatsNew) {
+                    WhatsNewView(since: newest) { showsWhatsNew = false }.appLanguage()
+                }
+                SettingsLine()
+            }
             SettingsRow(title: L("Show the short tour"),
                         detail: tourWaits ? L("It comes with the next picture") : L("A few things worth trying")) {
                 Button(L("Show")) {

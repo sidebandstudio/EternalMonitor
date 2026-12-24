@@ -4,6 +4,7 @@ struct ContentView: View {
     @EnvironmentObject var connectionManager: ConnectionManager
     @StateObject private var controls = StreamControlsModel()
     @ObservedObject private var language = LanguageStore.shared
+    @ObservedObject private var whatsNew = WhatsNew.shared
     /// Whether this device shows only buttons. Nil until someone chose.
     @AppStorage(ConnectionManager.onlyDeckKey) private var onlyDeck: Bool?
 
@@ -67,6 +68,19 @@ struct ContentView: View {
             }
         }
         .animation(Motion.fade, value: asksForRole)
+        .accessibilityHidden(whatsNew.page != nil)
+        .overlay {
+            if let since = whatsNew.page {
+                WhatsNewView(since: since, afterUpdate: true) {
+                    whatsNew.leave()
+                    connectionManager.goOnAfterWhatsNew()
+                }
+                .transition(.opacity)
+            }
+        }
+        .animation(Motion.fade, value: whatsNew.page == nil)
+        // Never over the PC's picture. It stays in Settings.
+        .onChange(of: connectionManager.state) { _, state in if state == .connected { whatsNew.leave() } }
         .onChange(of: language.current) { _, language in connectionManager.deck.changeLanguage(language) }
         .modifier(CameraLayer(model: connectionManager.camera, overPicture: connectionManager.state == .connected))
         .environmentObject(controls)
