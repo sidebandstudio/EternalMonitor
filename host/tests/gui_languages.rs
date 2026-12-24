@@ -306,6 +306,18 @@ fn home_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
             results.extend_harness(&mut h);
         }
         shared.deck.sample_on_a_device(None);
+        // Another iPad wants to connect, and doesn't any more.
+        let session = shared.session.lock().session_id().unwrap();
+        let now_s = eternal_host::ipads::now_s();
+        let asks = |at| shared.pairing.lock().ipads.asks_beside(session, at);
+        asks(now_s);
+        h.run_steps(6);
+        let why = "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.";
+        let height = h.get(id(why)).rect().height();
+        assert!(height < 60.0, "{code}, another iPad: {height}");
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, another iPad"));
+        asks(now_s - 3600);
+        h.run_steps(6);
         shared.cables.plug_in_for_test(7);
         click(&mut h, Role::Button, "Disconnect");
         PIPELINE_STATS.lock().usb_service_reachable = true;
