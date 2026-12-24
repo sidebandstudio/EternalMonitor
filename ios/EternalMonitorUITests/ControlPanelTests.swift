@@ -235,7 +235,11 @@ final class ControlPanelTests: UITestCase {
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
             rotate(orientation)
             let before = try XCTUnwrap(app.inputs)
-            app.tap(withNumberOfTaps: 1, numberOfTouches: 3)
+            // XCUIElement's own puts a finger beside a phone that lies sideways.
+            let middle = CGPoint(x: app.frame.width / 2, y: app.frame.height / 2)
+            let fingers = [-60.0, 0, 60].map { NSValue(cgPoint: CGPoint(x: middle.x + $0, y: middle.y)) }
+            var error: NSString?
+            XCTAssertTrue(EMTapFingersFromElement(app, fingers, &error), error as String? ?? "")
             XCTAssertFalse(app.controlPanel.waitForExistence(timeout: 2))
             XCTAssertGreaterThan(try XCTUnwrap(app.inputs), before)
             // It comes back once nothing is touched.
