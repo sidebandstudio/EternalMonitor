@@ -1,14 +1,15 @@
 {
   "schema": 1,
   "windows": {
-    "version": "0.3.8",
-    "installer": "https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.8/EternalMonitor-Setup.exe",
-    "sha256": "2bbbfede96a2ab6bf83ce5b6a35d39b386089daa30e2e22094e3f63e4e13d10a",
-    "note": "Clicking Stop now removes the iPad's virtual monitor even when EternalMonitor stays open. Second screen also starts on PCs where PowerShell is missing from the search path."
+    "version": "0.3.9",
+    "installer": "https://github.com/sidebandstudio/EternalMonitor/releases/download/v0.3.9/EternalMonitor-Setup.exe",
+    "sha256": "a756440fb78ca632bd40188f94ea30f348e15620b4150f0e3363b8a82fcb2d3e",
+    "note": "Setup and the app are now signed by Ali Younes. Check connection helps when an iPad can't connect, and the PC uses less memory while it waits."
   },
   "ipad": {
-    "version": "0.3.7",
-    "build": 1129,
-    "testflight": "https://testflight.apple.com/join/ppc9QfXc"
+    "version": "0.3.9",
+    "build": 1174,
+    "testflight": "https://testflight.apple.com/join/ppc9QfXc",
+    "note": "New: Graphics tablet. Draw on your iPad while you watch your PC's own monitor, with 0.3.9 on the PC. Clearer help when your PC doesn't answer."
   }
 }

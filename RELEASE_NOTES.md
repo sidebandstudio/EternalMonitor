@@ -1,6 +1,6 @@
 ## EternalMonitor v0.3.9
 
-Released [date set at release].
+Released December 24, 2026.
 
 This is an update for the PC. It works with the free iPad app on the App
 Store, so your iPad needs nothing new. One feature is different: **Graphics
