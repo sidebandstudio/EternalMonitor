@@ -278,6 +278,9 @@
   "No thanks": "いいえ",
   "It's between your monitors. Drag it if it sits somewhere else on your desk.": "モニターの間にあります。机の上で別の場所に置いている場合は、ドラッグしてください。",
   "Draw here, watch your PC": "iPadで描き、PCで見る",
+  "Deck": "Deck",
+  "Big buttons for your PC": "PC用の大きなボタン",
+  "Big buttons for your Mac": "Mac用の大きなボタン",
   "Draw on the iPad and watch this screen.": "iPadで描きながら、この画面を見ます。",
   "The app on this iPad can't be a graphics tablet yet.": "このiPadのアプリは、まだペンタブレットとして使えません。",
   "EternalMonitor is already running": "EternalMonitorはすでに起動しています",
@@ -1321,8 +1324,5 @@
   "They can't connect privately. Update EternalMonitor on that device, then it connects.": "プライベート接続ができません。そのデバイスのEternalMonitorをアップデートすると接続できます。",
   "Older app versions share one key. Devices that will ask for the code once more: {number}": "古いバージョンのアプリは1つのキーを共有しています。もう一度コードが必要になるデバイス: {number}",
   "Older app versions can't connect any more": "古いバージョンのアプリは接続できなくなりました",
-  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "そのデバイスのEternalMonitorをアップデートすると接続できます。設定で、古いアプリをあと30日間許可できます。",
-  "Deck": "Deck",
-  "Big buttons for your PC": "PC用の大きなボタン",
-  "Big buttons for your Mac": "Mac用の大きなボタン"
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "そのデバイスのEternalMonitorをアップデートすると接続できます。設定で、古いアプリをあと30日間許可できます。"
 }

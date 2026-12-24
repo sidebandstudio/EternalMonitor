@@ -278,6 +278,9 @@
   "No thanks": "Нет, спасибо",
   "It's between your monitors. Drag it if it sits somewhere else on your desk.": "Он между вашими мониторами. Перетащите его, если на столе он стоит в другом месте.",
   "Draw here, watch your PC": "Рисуйте тут, смотрите на ПК",
+  "Deck": "Deck",
+  "Big buttons for your PC": "Большие кнопки для ПК",
+  "Big buttons for your Mac": "Большие кнопки для Mac",
   "Draw on the iPad and watch this screen.": "Рисуйте на iPad и смотрите на этот экран.",
   "The app on this iPad can't be a graphics tablet yet.": "Приложение на этом iPad пока не умеет работать как планшет для рисования.",
   "EternalMonitor is already running": "EternalMonitor уже запущен",
@@ -1321,8 +1324,5 @@
   "They can't connect privately. Update EternalMonitor on that device, then it connects.": "Они не могут создать личное подключение. Обновите EternalMonitor на этом устройстве, и оно подключится.",
   "Older app versions share one key. Devices that will ask for the code once more: {number}": "Старые версии приложения используют один общий ключ. Устройства, которые ещё раз запросят код: {number}",
   "Older app versions can't connect any more": "Старые версии приложения больше не подключаются",
-  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Обновите EternalMonitor на этом устройстве, и оно подключится. В настройках можно разрешить старые версии ещё на 30 дней.",
-  "Deck": "Deck",
-  "Big buttons for your PC": "Большие кнопки для ПК",
-  "Big buttons for your Mac": "Большие кнопки для Mac"
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Обновите EternalMonitor на этом устройстве, и оно подключится. В настройках можно разрешить старые версии ещё на 30 дней."
 }

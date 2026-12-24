@@ -278,6 +278,9 @@
   "No thanks": "No, gracias",
   "It's between your monitors. Drag it if it sits somewhere else on your desk.": "Está entre tus monitores. Arrástrala si está en otro lugar de tu escritorio.",
   "Draw here, watch your PC": "Dibuja aquí, mira tu PC",
+  "Deck": "Deck",
+  "Big buttons for your PC": "Botones grandes para tu PC",
+  "Big buttons for your Mac": "Botones grandes para tu Mac",
   "Draw on the iPad and watch this screen.": "Dibuja en el iPad y mira esta pantalla.",
   "The app on this iPad can't be a graphics tablet yet.": "La app de este iPad todavía no puede ser una tableta gráfica.",
   "EternalMonitor is already running": "EternalMonitor ya está abierto",
@@ -1321,8 +1324,5 @@
   "They can't connect privately. Update EternalMonitor on that device, then it connects.": "No pueden conectarse de forma privada. Actualiza EternalMonitor en ese dispositivo y se conectará.",
   "Older app versions share one key. Devices that will ask for the code once more: {number}": "Las versiones anteriores de la app comparten una misma clave. Dispositivos que pedirán el código una vez más: {number}",
   "Older app versions can't connect any more": "Las versiones anteriores de la app ya no pueden conectarse",
-  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Actualiza EternalMonitor en ese dispositivo y se conectará. En Ajustes puedes permitir las apps anteriores 30 días más.",
-  "Deck": "Deck",
-  "Big buttons for your PC": "Botones grandes para tu PC",
-  "Big buttons for your Mac": "Botones grandes para tu Mac"
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Actualiza EternalMonitor en ese dispositivo y se conectará. En Ajustes puedes permitir las apps anteriores 30 días más."
 }
