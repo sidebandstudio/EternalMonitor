@@ -1014,6 +1014,42 @@ fn a_code_that_came_unsealed_means_nothing_to_a_pc_with_sealed_connections() {
     assert!(pc.type_code(wifi(6), code, 6).is_ok());
 }
 
+/// The window hears of an iPad that is turned away for its older app, over
+/// Wi-Fi and over the cable. Nothing else about the PC changes by it.
+#[test]
+fn an_older_app_that_is_turned_away_is_said_in_the_window() {
+    let wants = |pc: &Pc| {
+        let pairing = pc.pairing.lock();
+        pairing.ipads.wants_in(crate::ipads::now_s()).is_some()
+    };
+    for from in [wifi(5), cable()] {
+        let pc = Pc::new("older-said");
+        pc.hello_of(from, 2, 77, NONE, 0);
+        assert!(!wants(&pc), "this PC takes it");
+        take_older(&pc.shared, false);
+        pc.hello_of(wifi(6), 3, 78, NONE, 0);
+        assert!(!wants(&pc), "a newer app asks for the code");
+        let code = pc.pairing.lock().code();
+        for _ in 0..3 {
+            let answer = pc.hello_of(from, 2, 77, NONE, 0);
+            assert_eq!(status(&answer), Some(HelloStatus::VersionUnsupported));
+        }
+        assert!(wants(&pc));
+        assert!(!pc.pairing.lock().ipads.takes_older());
+        assert_eq!(pc.pairing.lock().code(), code);
+        take_older(&pc.shared, true);
+        assert!(!wants(&pc));
+    }
+
+    // While an iPad is connected no other can be, so nothing is said.
+    let pc = Pc::new("older-taken");
+    let key = pc.move_over(wifi(5), 77, 2);
+    take_older(&pc.shared, false);
+    assert!(pc.connect(5, 50_000, 77, &key).is_some());
+    pc.hello_of(wifi(6), 2, 666, NONE, 0);
+    assert!(!wants(&pc));
+}
+
 /// Over the cable the PC shows that it has the token from before v3, too: for
 /// this question alone, in a form that no answer from Wi-Fi has. Who doesn't
 /// have the token can't tell whether that was the right one.
@@ -1605,6 +1641,53 @@ fn the_last_places_are_for_a_code() {
     assert!(pc.type_code(wifi(81), code, 101).is_ok());
 }
 
+/// While an iPad is connected, another one that asks for the code hears the
+/// same as ever. Only the window says so: whoever asks, and however often,
+/// changes nothing about the session.
+#[test]
+fn asking_for_the_code_leaves_the_connected_ipad_alone() {
+    let pc = Pc::new("beside");
+    let key = pc.move_over(wifi(5), 77, 2);
+    assert!(pc.connect(5, 50_000, 77, &key).is_some());
+    let session = pc.shared.session.lock().session_id().unwrap();
+    let is_said = |pc: &Pc| {
+        let pairing = pc.pairing.lock();
+        pairing
+            .ipads
+            .is_asked_beside(session, crate::ipads::now_s())
+    };
+    let asks = |from, times| {
+        for at in 0..times {
+            let ipad = CodeClient::new(1, "0.4.0", &mut SeededRandom::new(at));
+            let config = &Config(&pc);
+            let actions = on_datagram(&pc.shared, from, &ipad.ask(), config, pc.now).unwrap();
+            assert!(actions.replies.iter().all(|(to, _)| *to == from));
+            // Nothing ends or begins, no picture is made anew.
+            let only_answers = Actions {
+                replies: actions.replies.clone(),
+                ..Actions::default()
+            };
+            assert_eq!(format!("{actions:?}"), format!("{only_answers:?}"));
+        }
+        let live = pc.shared.session.lock();
+        assert_eq!(live.session_id(), Some(session));
+        assert_eq!(live.asking_for_code(pc.now), None);
+    };
+    asks(wifi(5), 1);
+    assert!(!is_said(&pc), "the connected one itself");
+    asks(wifi(6), 200);
+    assert!(is_said(&pc));
+    pc.pairing.lock().ipads.not_beside(crate::ipads::now_s());
+    for last in 7..60 {
+        asks(wifi(last), 2);
+    }
+    assert!(!is_said(&pc), "not again today");
+
+    pc.shared.session.lock().make_room(pc.now);
+    pc.shared.session.lock().disconnect(pc.now);
+    assert!(pc.shared.session.lock().asking_for_code(pc.now).is_some());
+}
+
 /// While its pairings can't be read, the PC says that nobody can pair, also
 /// when it takes older iPads.
 #[test]
@@ -1623,6 +1706,89 @@ fn a_pc_without_its_list_says_so() {
     );
 }
 
+/// Windows can refuse its key storage at the very first start. That start
+/// lets no older app in, and the next one looks again.
+#[test]
+fn a_first_start_without_its_keys_settles_nothing() {
+    let dir = std::env::temp_dir().join(format!("em-no-keys-{}", std::process::id()));
+    let keys = dir.join("credentials");
+    std::fs::create_dir_all(&keys).unwrap();
+    let start = |fresh, keyring| {
+        let shared = crate::control::SharedControl::new(0, 10_000_000);
+        shared.pairing.lock().configure(true, TOKEN);
+        let path = dir.join(crate::ipads::RECORD);
+        shared.pairing.lock().ipads = Ipads::open(path, fresh, 0, crate::ipads::now_s());
+        enable_in(&shared, &keys, keyring);
+        let list = std::mem::take(&mut shared.pairing.lock().ipads);
+        for saver in list.savers() {
+            assert!(saver.flush(Duration::from_secs(20)));
+        }
+        list.takes_older()
+    };
+    let refused = || {
+        let mut keyring = MemKeyring::flushing();
+        keyring.crash_at(0);
+        keyring
+    };
+    assert!(!start(true, refused()));
+    assert!(!start(false, refused()));
+    assert!(start(false, MemKeyring::flushing()), "nothing was paired");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// "Start over" in the same run: a PC where nothing was ever paired takes older
+/// apps again. One that may have had a pairing stays closed.
+#[test]
+fn starting_over_opens_only_a_pc_that_never_had_a_pairing() {
+    for (name, there, opens) in [
+        ("nothing", None, true),
+        ("database", Some("credentials-1.db"), false),
+        ("note", Some("older-apps"), false),
+        ("unknown", Some("something"), false),
+        ("keys", Some("keys"), false),
+    ] {
+        let dir = std::env::temp_dir().join(format!("em-over-{name}-{}", std::process::id()));
+        let keys = dir.join("credentials");
+        std::fs::create_dir_all(&keys).unwrap();
+        // They can't be written, or are there and can't be read.
+        let mut refused = MemKeyring::flushing();
+        refused.crash_at(0);
+        match there {
+            Some("keys") => refused.put(Some(b"damaged".to_vec())),
+            Some(file) => std::fs::write(keys.join(file), "x").unwrap(),
+            None => {}
+        }
+        let never = |keyring: &MemKeyring| never_paired(&keys, keyring);
+
+        let shared = crate::control::SharedControl::new(0, 10_000_000);
+        shared.pairing.lock().configure(true, TOKEN);
+        let path = dir.join(crate::ipads::RECORD);
+        let open = || Ipads::open(path.clone(), true, 0, crate::ipads::now_s());
+        shared.pairing.lock().ipads = open();
+        let looks = never(&refused);
+        assert_eq!(looks, opens, "{name}");
+        enable_in(&shared, &keys, refused.clone());
+        assert!(!shared.pairing.lock().ipads.takes_older(), "{name}");
+        assert_eq!(never(&refused), opens, "{name}: also after that start");
+
+        shared.pairing.lock().ipads.starts_over(never(&refused));
+        enable_in(&shared, &keys, MemKeyring::flushing());
+        let list = std::mem::take(&mut shared.pairing.lock().ipads);
+        assert_eq!(list.takes_older(), opens, "{name}");
+        for saver in list.savers() {
+            assert!(saver.flush(Duration::from_secs(20)));
+        }
+        let mut again = open();
+        again.beside_the_keys(&keys);
+        again.keys_opened(Some(false));
+        assert_eq!(again.takes_older(), opens, "{name}: at the next start");
+        for saver in again.savers() {
+            assert!(saver.flush(Duration::from_secs(20)));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 /// What a start makes of the list of iPads and the note beside the keys.
 #[test]
 fn a_damaged_list_lets_nobody_in_who_was_turned_away() {
@@ -1635,7 +1801,7 @@ fn a_damaged_list_lets_nobody_in_who_was_turned_away() {
     let start = |paired| {
         let mut list = Ipads::open(path.clone(), false, 0, now);
         list.beside_the_keys(&keys);
-        list.keys_opened(paired);
+        list.keys_opened(Some(paired));
         for saver in list.savers() {
             assert!(saver.flush(Duration::from_secs(20)));
         }

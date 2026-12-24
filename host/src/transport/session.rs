@@ -9,6 +9,7 @@
 
 use std::time::{Duration, Instant};
 
+use super::large_hevc;
 use super::link::{LinkId, PeerId};
 use eternal_wire::v2::control::{
     newer_wish, ByeReason, ControlHeader, ControlMessage, DeviceState, FailedReason, Fingers,
@@ -531,6 +532,8 @@ struct ActiveSession {
     /// Committed by the v3 session table, not by a HELLO2: its credential
     /// is the v3 record, not the pairing token.
     v3: bool,
+    /// Whether it shows the HEVC picture of a large screen.
+    large_hevc: large_hevc::Watch,
 }
 
 /// What a client sent last, for the liveness log lines.
@@ -803,6 +806,8 @@ pub struct Session {
     session_id_keys: std::collections::hash_map::RandomState,
     legacy_client_warned: bool,
     connections: Connections,
+    /// iPads that showed no HEVC picture of a large screen.
+    large_hevc_refusals: large_hevc::Refusals,
 }
 
 /// The connections a host takes from its iPads. A browser's link is
@@ -844,6 +849,7 @@ impl Session {
             session_id_keys: std::collections::hash_map::RandomState::new(),
             legacy_client_warned: false,
             connections: Connections::V2,
+            large_hevc_refusals: Default::default(),
         }
     }
 
@@ -982,6 +988,10 @@ impl Session {
             Some((session_id, EndReason::Shutdown)) => Some(session_id),
             _ => None,
         };
+        let large_hevc = large_hevc::Watch::new(
+            self.large_hevc_refusals
+                .limit(hello.device_id, large_hevc::unix_now()),
+        );
         self.active.insert(ActiveSession {
             session_id,
             after,
@@ -1053,6 +1063,7 @@ impl Session {
             restart_held_since: None,
             last_frame_at: None,
             v3,
+            large_hevc,
         })
     }
 
@@ -1116,6 +1127,7 @@ impl Session {
     /// Ends the active session for `reason`: remembers why, and returns
     /// its end for the summary line.
     fn end(&mut self, reason: EndReason, now: Instant) -> Option<SessionEnd> {
+        self.judge_large_hevc();
         let session = self.active.take()?;
         self.last_end = Some((session.session_id, reason));
         // One entry per address, its time refreshed. Once the memory is
@@ -1238,12 +1250,28 @@ impl Session {
             .map(|asking| asking.name.as_str())
     }
 
-    /// A device that says no name wants to pair with the code. None does any
-    /// good while another one is connected.
-    pub(super) fn someone_asks(&mut self, now: Instant) {
-        if self.active.as_ref().is_none_or(|s| s.held_since.is_some()) {
+    /// A device at `source` that says no name wants to pair with the code. None
+    /// does any good while another one is connected: this is that session then,
+    /// and nothing about it changes.
+    pub fn someone_asks(&mut self, source: PeerId, now: Instant) -> Option<u32> {
+        let connected = self.active.as_ref().filter(|s| s.held_since.is_none());
+        let Some(connected) = connected else {
             self.ask_for_code(String::new(), 0, now);
-        }
+            return None;
+        };
+        let ip = |peer: PeerId| peer.addr.map(|addr| addr.ip());
+        (ip(connected.peer) != ip(source)).then_some(connected.session_id)
+    }
+
+    /// The person disconnects a device for another one: the window asks for
+    /// the code next.
+    pub fn make_room(&mut self, now: Instant) {
+        self.asking = Some(Asking {
+            name: String::new(),
+            device: 0,
+            at: now,
+            since: now,
+        });
     }
 
     /// The window asks for the code, for the device that wants to pair now.
@@ -1429,16 +1457,108 @@ impl Session {
         }
     }
 
-    /// A keyframe went to `session_id`'s client as frame `frame_seq` of
-    /// `stream_epoch`.
-    pub fn note_keyframe_sent(&mut self, session_id: u32, stream_epoch: u32, frame_seq: u32) {
+    /// A keyframe goes to `session_id`'s client as frame `frame_seq` of
+    /// `stream_epoch`. `large_hevc` is [`crate::encoder::NALUnit`]'s.
+    pub fn note_keyframe_sent(
+        &mut self,
+        session_id: u32,
+        (stream_epoch, frame_seq): (u32, u32),
+        large_hevc: Option<(u32, u32)>,
+        now: Instant,
+    ) {
         if let Some(session) = self.active.as_mut() {
             if session.session_id == session_id {
                 session
                     .keyframe_since_grant
                     .get_or_insert((stream_epoch, frame_seq));
+                session
+                    .large_hevc
+                    .keyframe_sent((stream_epoch, frame_seq), large_hevc, now);
             }
         }
+    }
+
+    /// Keeps the iPads that show no HEVC of a large screen in `path`, and
+    /// reads the ones kept there.
+    pub fn keep_large_hevc_refusals(&mut self, path: std::path::PathBuf) {
+        self.large_hevc_refusals = large_hevc::Refusals::open(path);
+    }
+
+    /// The connected client doesn't show the HEVC picture of a screen of
+    /// `size`: it gets H.264 from the processor.
+    pub fn large_hevc_refused(&self, size: (u32, u32)) -> bool {
+        self.active
+            .as_ref()
+            .is_some_and(|session| session.large_hevc.refused(size))
+    }
+
+    /// HEVC was turned on or off in Settings. Off takes it from the
+    /// connected iPad for a large screen too, and on lets every iPad try
+    /// such a screen again.
+    pub fn hevc_chosen(&mut self, on: bool) {
+        if on {
+            self.forget_large_hevc_refusals();
+        } else if let Some(pixels) = self
+            .active
+            .as_ref()
+            .and_then(|session| session.large_hevc.streaming())
+        {
+            self.refuse_large_hevc(pixels, true);
+        }
+    }
+
+    /// Every iPad may try the HEVC picture of a large screen again.
+    pub fn forget_large_hevc_refusals(&mut self) {
+        self.large_hevc_refusals.clear();
+        if let Some(session) = self.active.as_mut() {
+            session.large_hevc.allow();
+        }
+    }
+
+    /// The session ends: what it says about the HEVC picture of a large
+    /// screen.
+    fn judge_large_hevc(&mut self) {
+        let Some(session) = self.active.as_ref() else {
+            return;
+        };
+        let watch = &session.large_hevc;
+        let Some(pixels) = watch.streaming() else {
+            return;
+        };
+        if watch.left_without_a_picture() {
+            self.refuse_large_hevc(pixels, false);
+        } else if watch.stopped_showing() {
+            info!(
+                session_id = session.session_id,
+                "The iPad stopped showing the HEVC picture of a large screen"
+            );
+            let device = session.info.device_id;
+            if let Some(from) = self.large_hevc_refusals.stopped_again(device, pixels) {
+                self.refuse_large_hevc(from, false);
+            }
+        }
+    }
+
+    /// From `pixels` on, for the connected iPad.
+    fn refuse_large_hevc(&mut self, pixels: u32, by_user: bool) {
+        let Some(session) = self.active.as_mut() else {
+            return;
+        };
+        if !session.large_hevc.refuse(pixels) {
+            return;
+        }
+        warn!(
+            session_id = session.session_id,
+            pixels,
+            by_user,
+            "HEVC isn't used for a large screen on this iPad any more: the processor encodes it as H.264"
+        );
+        self.large_hevc_refusals.add(
+            session.info.device_id,
+            pixels,
+            by_user,
+            large_hevc::unix_now(),
+        );
     }
 
     pub fn session_id(&self) -> Option<u32> {
@@ -1927,6 +2047,14 @@ impl Session {
             );
         }
         if self.connections == Connections::V3 && !matches!(source.link, LinkId::Browser { .. }) {
+            // The window says so. No older app can connect while another iPad
+            // is, whatever the person answers.
+            if !speaks_v3(&hello) && !self.taken(source, hello.device_id) {
+                if let Some(pairing) = config.pairing() {
+                    let ipads = &mut pairing.lock().ipads;
+                    ipads.turned_away(hello.device_id, &hello.device_name, crate::ipads::now_s());
+                }
+            }
             // The same with an iPad connected or not: who asks is a stranger.
             let status = HelloStatus::VersionUnsupported;
             return self.refuse(source, status, &hello, hello_len, config, now);
@@ -2166,6 +2294,12 @@ impl Session {
         };
         actions.force_idr = session.heard(Heard::Keyframe, now);
         info!(reason = ?request.reason, "Keyframe request received");
+        if let Some(pixels) = session.large_hevc.asked(request.reason, now) {
+            self.refuse_large_hevc(pixels, false);
+        }
+        let Some(session) = self.active.as_mut() else {
+            return actions;
+        };
         // Only a client that was told the host takes it asks; anything else
         // is ignored, as before. The first smaller sizes restart the picture
         // at once: the frames sent so far gave the client no picture.
@@ -2224,6 +2358,9 @@ impl Session {
                     .frames_sent
                     .saturating_sub(session.frames_sent_at_report);
                 session.frames_sent_at_report = session.frames_sent;
+            }
+            if let Some(pixels) = session.large_hevc.reported(&report, now) {
+                self.refuse_large_hevc(pixels, false);
             }
         }
         actions
@@ -4308,14 +4445,14 @@ mod tests {
         };
 
         // The session's opening keyframe, then the first loss.
-        session.note_keyframe_sent(id, 7, 1);
+        session.note_keyframe_sent(id, (7, 1), None, now);
         assert!(ask(&mut session, 0, 10));
         assert!(
             !ask(&mut session, 40, 11),
             "no keyframe has gone out since the grant"
         );
-        session.note_keyframe_sent(id, 7, 12);
-        session.note_keyframe_sent(id, 7, 20);
+        session.note_keyframe_sent(id, (7, 12), None, now);
+        session.note_keyframe_sent(id, (7, 20), None, now);
         assert!(
             !ask(&mut session, 60, 11),
             "a request from before the recovery waits"
@@ -4325,7 +4462,7 @@ mod tests {
             !ask(&mut session, 170, 14),
             "the same loss asks again before its keyframe went out"
         );
-        session.note_keyframe_sent(id, 7, 15);
+        session.note_keyframe_sent(id, (7, 15), None, now);
         assert!(
             !ask(&mut session, 200, 14),
             "a request from before the second recovery waits"
@@ -4361,7 +4498,7 @@ mod tests {
             (7, 10),
             KeyframeReason::GapLoss
         ));
-        session.note_keyframe_sent(id, 7, u32::MAX);
+        session.note_keyframe_sent(id, (7, u32::MAX), None, now);
         // The decoder's requests name no frame.
         for reason in [KeyframeReason::DecodeError, KeyframeReason::Resume] {
             assert!(!keyframe_asked(

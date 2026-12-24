@@ -361,6 +361,14 @@ impl AnalyzerApp {
             self.feedback_ask_card(ui, client);
             self.camera_card(ui);
         }
+        // Without it a first start can stand still here. The desk gets
+        // smaller for it, so that the ways to connect stay in sight.
+        let above = ui.cursor().top();
+        self.older_ipad_card(ui, &stage);
+        if !first {
+            self.another_card(ui, &stage);
+        }
+        let card = ui.cursor().top() - above;
         self.star.notice |= ui.cursor().top() > top;
 
         // The desk leaves room for what is under it in a low window.
@@ -370,7 +378,7 @@ impl AnalyzerApp {
         let (under, least) = if asks { (392.0, 0.65) } else { (372.0, 0.8) };
         let under = if first { FIRST_UNDER } else { under };
         let scale = (ui.available_width() / (desk::CANVAS.x + 2.0))
-            .min((window.y - under) / desk::CANVAS.y)
+            .min((window.y - under - card) / desk::CANVAS.y)
             .clamp(least, 1.25);
         let way = self.in_the_way(snap, client);
         self.draw_desk(ui, snap, client, &stage, way.as_ref(), scale);

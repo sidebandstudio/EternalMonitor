@@ -231,7 +231,7 @@ impl AnalyzerApp {
         let picked = combo_row(
             ui,
             tr("Second screen size"),
-            second_screen_size_text(matching, menu.is_some(), on),
+            second_screen_size_text(matching, menu.is_some(), on, self.second_screen_turns()),
             true,
             |option| *option == current,
             &options,
@@ -1094,11 +1094,17 @@ fn resolution_label((width, height): (u32, u32)) -> String {
 }
 
 /// What Second screen size does and when a change applies: a size picked
-/// for the iPad at once, going to and from Windows' own sizes only when the
-/// second screen starts, since the driver reads its sizes then.
-pub(super) fn second_screen_size_text(matching: bool, connected: bool, on: bool) -> &'static str {
+/// for the iPad at once, on a second screen that has the iPad's sizes and so
+/// `turns`. Going to and from Windows' own sizes only when the second screen
+/// starts, since the driver reads its sizes then.
+pub(super) fn second_screen_size_text(
+    matching: bool,
+    connected: bool,
+    on: bool,
+    turns: bool,
+) -> &'static str {
     match (matching, connected) {
-        (false, _) if on => tr(
+        _ if on && !(matching && turns) => tr(
             "Match the iPad is sharpest. A change here waits until the second screen starts again.",
         ),
         (false, _) => tr("Match the iPad is sharpest."),

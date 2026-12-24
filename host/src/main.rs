@@ -291,6 +291,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             });
         }
+        shared
+            .session
+            .lock()
+            .keep_large_hevc_refusals(dir.join(eternal_host::transport::LARGE_HEVC_RECORD));
     }
     *shared.capture_target.lock() =
         eternal_host::control::CaptureTarget::from_setting(persisted.capture_display.as_deref());

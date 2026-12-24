@@ -388,6 +388,7 @@ fn run_active_capture_loop(
     let mut dirty_rect_buf: Vec<RECT> = Vec::with_capacity(64);
     // Time of the last frame handed downstream — drives the idle keepalive (T1d).
     let mut last_send = Instant::now();
+    let mut last_look: Option<Instant> = None;
 
     // Desktop Duplication never bakes the mouse cursor into the desktop image — it sends
     // the position every frame and the shape only when it changes. Cache the shape and
@@ -604,6 +605,8 @@ fn run_active_capture_loop(
             },
         };
         let acquire_us = acquire_start.elapsed().as_micros();
+        let looked = Instant::now();
+        let since_last_look = looked.duration_since(last_look.replace(looked).unwrap_or(looked));
         if hr.is_ok()
             || hr
                 .as_ref()
@@ -703,7 +706,11 @@ fn run_active_capture_loop(
                 );
 
                 if second_screen && frame_info.LastPresentTime != 0 {
-                    shared.sharp_text.shown(frame_info.AccumulatedFrames);
+                    shared.sharp_text.shown(
+                        frame_info.AccumulatedFrames,
+                        since_last_look,
+                        frame_budget,
+                    );
                 }
 
                 // --- Copy desktop texture to staging and read pixels into a
