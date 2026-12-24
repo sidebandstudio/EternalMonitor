@@ -1396,5 +1396,19 @@
   "Show the first start again": "Show the first start again",
   "Beta": "Beta",
   "New things first. It can still have bugs.": "New things first. It can still have bugs.",
-  "Opens TestFlight, Apple's free app for trying Betas.": "Opens TestFlight, Apple's free app for trying Betas."
+  "Opens TestFlight, Apple's free app for trying Betas.": "Opens TestFlight, Apple's free app for trying Betas.",
+  "An iPad with an older app wants to connect": "An iPad with an older app wants to connect",
+  "A device with an older app wants to connect": "A device with an older app wants to connect",
+  "You can let older apps in for 30 days, but that isn't private. The Beta app is.": "You can let older apps in for 30 days, but that isn't private. The Beta app is.",
+  "This Mac only takes the private connection. The Beta app on that device has it.": "This Mac only takes the private connection. The Beta app on that device has it.",
+  "Let it connect": "Let it connect",
+  "Get the Beta app": "Get the Beta app",
+  "Older iPad apps can connect for 30 days": "Older iPad apps can connect for 30 days",
+  "Older app versions can connect for 30 days": "Older app versions can connect for 30 days",
+  "Now connect again on the iPad.": "Now connect again on the iPad.",
+  "Now connect again on that device.": "Now connect again on that device.",
+  "Another iPad wants to connect": "Another iPad wants to connect",
+  "Another device wants to connect": "Another device wants to connect",
+  "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.",
+  "Get the Beta on this PC too": "Get the Beta on this PC too"
 }

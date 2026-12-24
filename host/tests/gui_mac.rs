@@ -31,7 +31,7 @@ use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::input::InputBlocked;
 use eternal_host::pairing::Pairing;
 use eternal_host::screen_controls::Asker;
-use eternal_host::settings::{KnownIpad, SettingsFile};
+use eternal_host::settings::{KnownIpad, SettingsFile, Welcome};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::supervisor::{StreamStatus, CURRENT_GENERATION};
 use eternal_host::transport::link::PeerId;
@@ -344,6 +344,7 @@ fn the_mac_window_offers_what_the_mac_host_does_and_nothing_else() {
     the_device_asks_for_what_a_mac_can_do(&mac);
     each_permission_has_one_button(&mac, &mut results);
     a_mac_without_its_list_says_why(&mac);
+    an_older_app_needs_the_beta(&mac, &mut results);
     the_short_tour_speaks_of_a_mac(&mac, &mut results);
     a_second_screen_that_failed_mirrors_and_says_so(&mac, &mut results);
     a_picture_that_stops_offers_no_repair(&mac);
@@ -868,6 +869,39 @@ fn the_short_tour_speaks_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
     snapshot(&mut home, "mac-tour-offer");
     results.extend_harness(&mut home);
     mac.afresh();
+}
+
+/// A Mac never takes an app from before the private connection, so it offers
+/// only the Beta app. During the first start as well.
+fn an_older_app_needs_the_beta(mac: &Mac, results: &mut SnapshotResults) {
+    const WANTS: &str = "A device with an older app wants to connect";
+    for first in [false, true] {
+        let mut settings = settings();
+        if first {
+            settings.start_new_install(false);
+            settings.welcome = Welcome::Connect;
+        }
+        settings.save().unwrap();
+        let shared = shared();
+        shared.session.lock().set_connections(Connections::V3);
+        let mut home = window(&shared, OPENS);
+        assert!(!shows(&home, WANTS));
+        ask(&shared);
+        home.run_steps(4);
+        assert!(shows(&home, WANTS));
+        assert_eq!(buttons(&home, "Get the Beta app"), 1);
+        assert_eq!(buttons(&home, "Let it connect"), 0);
+        snapshot(
+            &mut home,
+            ["mac-older-app", "mac-older-app-first"][usize::from(first)],
+        );
+        press(&mut home, "Not now");
+        ask(&shared);
+        home.run_steps(4);
+        assert!(!shows(&home, WANTS), "not again today");
+        results.extend_harness(&mut home);
+        mac.afresh();
+    }
 }
 
 fn a_second_screen_that_failed_mirrors_and_says_so(mac: &Mac, results: &mut SnapshotResults) {

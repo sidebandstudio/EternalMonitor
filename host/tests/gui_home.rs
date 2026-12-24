@@ -29,7 +29,7 @@ use eternal_host::supervisor::CURRENT_GENERATION;
 use eternal_host::transport::cable::way::{NotInstalled, Say};
 use eternal_host::transport::cable::{Cable, Progress, View, Wish};
 use eternal_host::transport::link::PeerId;
-use eternal_host::transport::session::ConfigSource;
+use eternal_host::transport::session::{ConfigSource, Connections};
 use eternal_host::vdd_settings::Orientation;
 use eternal_wire::camera::wire::{self, Doing, State, Wanted};
 use eternal_wire::v2::control::{
@@ -329,6 +329,8 @@ fn home_from_the_code_to_the_picture_and_back() {
     a_known_ipad_is_waited_for_by_name(&pc, &mut results);
     an_iphone_is_never_called_an_ipad(&pc);
     a_code_nobody_here_asked_for_is_replaced(&pc);
+    an_older_app_is_let_in_with_a_click(&pc, &mut results);
+    another_ipad_gets_the_code_after_disconnect(&pc, &mut results);
     the_pc_gets_the_name_its_user_gives_it(&pc, &mut results);
     a_name_in_another_script_is_drawn(&pc, &mut results);
     the_short_tour_is_done_in_the_window(&pc, &mut results);
@@ -2124,6 +2126,107 @@ fn a_code_nobody_here_asked_for_is_replaced(pc: &Pc) {
     press(&mut home, "That's not my iPad");
     assert_ne!(shared.pairing.lock().code(), before);
     home.get_by_role_and_label(Role::Image, "QR code");
+}
+
+/// An iPad from before the private connection, at a PC that turns such away:
+/// one card says so, with a way out.
+fn an_older_app_is_let_in_with_a_click(pc: &Pc, results: &mut SnapshotResults) {
+    const WANTS: &str = "An iPad with an older app wants to connect";
+    let turns_away = || {
+        pc.afresh();
+        let shared = shared();
+        shared.session.lock().set_connections(Connections::V3);
+        shared
+    };
+    let takes = |shared: &SharedControl| shared.session.lock().connections() == Connections::Both;
+
+    let shared = turns_away();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    assert!(!shows(&home, WANTS));
+    ask(&shared);
+    home.run_steps(4);
+    assert!(shows(&home, WANTS));
+    home.get_by_role_and_label(Role::Button, "Get the Beta app");
+    // What the page has below stays in sight.
+    let last = home.get_by_role_and_label(Role::Button, "My iPad can't find this PC");
+    assert!(last.rect().bottom() < OPENS.y - 8.0, "{:?}", last.rect());
+    snapshot(&mut home, "home-older-app");
+    assert!(!takes(&shared), "only a click lets it in");
+    press(&mut home, "Let it connect");
+    assert!(takes(&shared) && !shows(&home, WANTS));
+    assert!(shows(&home, "Now connect again on the iPad."));
+    snapshot(&mut home, "home-older-app-let-in");
+    // Not once Settings has turned them away again.
+    eternal_host::transport::v3::take_older(&shared, false);
+    home.run_steps(4);
+    assert!(!shows(&home, "Now connect again on the iPad."));
+    ask(&shared);
+    home.run_steps(4);
+    press(&mut home, "Let it connect");
+    assert!(takes(&shared) && shows(&home, "Now connect again on the iPad."));
+    // It does, and types the code as every new one.
+    let mut again = hello(13, [0; 16]);
+    if let ControlMessage::Hello2(hello) = &mut again {
+        hello.client_nonce = 13;
+    }
+    let now = Instant::now();
+    let mut session = shared.session.lock();
+    session.handle_control(wifi(), 0, again, &Fixture(&shared), now);
+    drop(session);
+    home.run_steps(4);
+    assert!(shows(&home, "Type this code on Test iPad"));
+    assert!(!shows(&home, "Now connect again on the iPad."));
+    results.extend_harness(&mut home);
+
+    let shared = turns_away();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    ask(&shared);
+    home.run_steps(4);
+    press(&mut home, "Not now");
+    ask(&shared);
+    home.run_steps(4);
+    assert!(!shows(&home, WANTS), "not again today");
+    assert!(!takes(&shared));
+}
+
+/// A second iPad asks for the code while the first one shows the screen.
+fn another_ipad_gets_the_code_after_disconnect(pc: &Pc, results: &mut SnapshotResults) {
+    const WANTS: &str = "Another iPad wants to connect";
+    let other = PeerId::udp(SocketAddr::from(([192, 0, 2, 78], 50000)));
+    for lets_it in [false, true] {
+        pc.afresh();
+        let shared = shared();
+        connect(&shared, wifi(), Duration::from_secs(9));
+        picture(&shared, wifi());
+        let (mut home, _commands) = window(&shared, OPENS, 1.0);
+        eternal_host::capture::second_screen::set_test_second_screen(&shared);
+        home.run_steps(4);
+        assert!(!shows(&home, WANTS));
+        let asks = || {
+            let beside = shared.session.lock().someone_asks(other, Instant::now());
+            let ipads = &mut shared.pairing.lock().ipads;
+            ipads.asks_beside(beside.unwrap(), eternal_host::ipads::now_s());
+        };
+        asks();
+        home.run_steps(4);
+        assert!(shows(&home, WANTS));
+        if !lets_it {
+            snapshot(&mut home, "home-another-ipad");
+            press(&mut home, "Not now");
+            asks();
+            home.run_steps(4);
+            assert!(!shows(&home, WANTS));
+            assert!(shared.session.lock().session_id().is_some());
+        } else {
+            let buttons = home.get_all_by_role_and_label(Role::Button, "Disconnect");
+            let first = buttons.min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+            first.unwrap().click();
+            home.run_steps(4);
+            assert!(shared.session.lock().session_id().is_none());
+            assert!(shows(&home, "Type this code on your iPad"));
+        }
+        results.extend_harness(&mut home);
+    }
 }
 
 /// A program that takes pictures of 1280 by 720 all the time, and while it is

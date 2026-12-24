@@ -166,7 +166,7 @@ impl StoreCode {
     }
 
     /// How far the choice has gone from the App Store to the Beta.
-    fn beta(&self, ui: &Ui) -> f32 {
+    pub(super) fn beta(&self, ui: &Ui) -> f32 {
         ui.ctx().animate_bool_with_time(
             egui::Id::new("store-code-beta"),
             self.store == Store::Beta,

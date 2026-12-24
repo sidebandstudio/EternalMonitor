@@ -1396,5 +1396,19 @@
   "Show the first start again": "Mostrar de nuevo el primer inicio",
   "Beta": "Beta",
   "New things first. It can still have bugs.": "Lo nuevo, primero aquí. Aún puede tener errores.",
-  "Opens TestFlight, Apple's free app for trying Betas.": "Abre TestFlight, la app gratuita de Apple para probar betas."
+  "Opens TestFlight, Apple's free app for trying Betas.": "Abre TestFlight, la app gratuita de Apple para probar betas.",
+  "An iPad with an older app wants to connect": "Un iPad con una app anterior quiere conectarse",
+  "A device with an older app wants to connect": "Un dispositivo con una app anterior quiere conectarse",
+  "You can let older apps in for 30 days, but that isn't private. The Beta app is.": "Puedes permitir las apps anteriores 30 días, pero no es privado. La app beta sí lo es.",
+  "This Mac only takes the private connection. The Beta app on that device has it.": "Esta Mac solo acepta la conexión privada. La app beta en ese dispositivo la tiene.",
+  "Let it connect": "Permitir",
+  "Get the Beta app": "Obtener la app beta",
+  "Older iPad apps can connect for 30 days": "Las apps anteriores del iPad pueden conectarse durante 30 días",
+  "Older app versions can connect for 30 days": "Las versiones anteriores de la app pueden conectarse durante 30 días",
+  "Now connect again on the iPad.": "Ahora vuelve a conectarte desde el iPad.",
+  "Now connect again on that device.": "Ahora vuelve a conectarte desde ese dispositivo.",
+  "Another iPad wants to connect": "Otro iPad quiere conectarse",
+  "Another device wants to connect": "Otro dispositivo quiere conectarse",
+  "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "Solo puede haber uno conectado a la vez. Si desconectas este, su imagen se detiene y aquí aparece el código para el otro.",
+  "Get the Beta on this PC too": "Obtener la beta también en este PC"
 }

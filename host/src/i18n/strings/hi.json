@@ -1396,5 +1396,19 @@
   "Show the first start again": "पहली शुरुआत फिर दिखाएँ",
   "Beta": "बीटा",
   "New things first. It can still have bugs.": "नई चीज़ें सबसे पहले। इसमें अभी गड़बड़ियाँ हो सकती हैं।",
-  "Opens TestFlight, Apple's free app for trying Betas.": "यह TestFlight खोलता है, बीटा आज़माने के लिए Apple का मुफ़्त ऐप।"
+  "Opens TestFlight, Apple's free app for trying Betas.": "यह TestFlight खोलता है, बीटा आज़माने के लिए Apple का मुफ़्त ऐप।",
+  "An iPad with an older app wants to connect": "पुराने ऐप वाला एक iPad कनेक्ट होना चाहता है",
+  "A device with an older app wants to connect": "पुराने ऐप वाला एक डिवाइस कनेक्ट होना चाहता है",
+  "You can let older apps in for 30 days, but that isn't private. The Beta app is.": "पुराने ऐप को आप 30 दिन कनेक्ट होने दे सकते हैं, पर वह निजी नहीं होगा। बीटा ऐप निजी है।",
+  "This Mac only takes the private connection. The Beta app on that device has it.": "यह Mac सिर्फ़ निजी कनेक्शन लेता है। उस डिवाइस के बीटा ऐप में यह है।",
+  "Let it connect": "कनेक्ट होने दें",
+  "Get the Beta app": "बीटा ऐप पाएँ",
+  "Older iPad apps can connect for 30 days": "पुराने iPad ऐप 30 दिन तक कनेक्ट हो सकते हैं",
+  "Older app versions can connect for 30 days": "ऐप के पुराने वर्शन 30 दिन तक कनेक्ट हो सकते हैं",
+  "Now connect again on the iPad.": "अब iPad पर फिर से कनेक्ट करें।",
+  "Now connect again on that device.": "अब उस डिवाइस पर फिर से कनेक्ट करें।",
+  "Another iPad wants to connect": "एक और iPad कनेक्ट होना चाहता है",
+  "Another device wants to connect": "एक और डिवाइस कनेक्ट होना चाहता है",
+  "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "एक समय में एक ही कनेक्ट रह सकता है। इसे डिस्कनेक्ट करने पर इसकी तस्वीर रुक जाएगी और दूसरे का कोड यहाँ दिखेगा।",
+  "Get the Beta on this PC too": "इस PC पर भी बीटा पाएँ"
 }

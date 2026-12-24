@@ -218,7 +218,7 @@ pub(crate) fn system_tag() -> Option<String> {
 
 /// What an iPhone's owner reads where a text is about every device that may
 /// connect: an iPad may be among them.
-const EVERY_DEVICE: [(&str, &str); 17] = [
+const EVERY_DEVICE: [(&str, &str); 21] = [
     (
         "Forget all iPads",
         "Forget all devices",
@@ -286,6 +286,22 @@ const EVERY_DEVICE: [(&str, &str); 17] = [
     (
         "Update EternalMonitor on the iPad, then it connects. Settings can let older apps in for 30 more days.",
         "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.",
+    ),
+    (
+        "Another iPad wants to connect",
+        "Another device wants to connect",
+    ),
+    (
+        "An iPad with an older app wants to connect",
+        "A device with an older app wants to connect",
+    ),
+    (
+        "Older iPad apps can connect for 30 days",
+        "Older app versions can connect for 30 days",
+    ),
+    (
+        "Now connect again on the iPad.",
+        "Now connect again on that device.",
     ),
 ];
 
