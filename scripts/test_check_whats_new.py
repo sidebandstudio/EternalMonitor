@@ -25,7 +25,7 @@ def fix(name):
     return {"id": name, "kind": "fixed", "for": ["windows", "ipad"], "title": words(name)}
 
 
-BIG = {"size": "big", "reason": words("Two iPads at once"), "things": [card("a"), fix("b")]}
+BIG = {"size": "big", "reason": words("Two iPads work at once."), "things": [card("a"), fix("b")]}
 
 
 class CheckWhatsNewTest(unittest.TestCase):
@@ -52,7 +52,8 @@ class CheckWhatsNewTest(unittest.TestCase):
         del short["hi"]
         self.assertFound("has no hi", things=[card("a", title=short)])
         self.assertFound("de: 71 characters", things=[card("a", title={**words("One"), "de": "x" * 71})])
-        self.assertFound("names a version", reason=words("Everything new in 1.0"))
+        self.assertFound("names a version", reason=words("Everything new in 1.0."))
+        self.assertFound("ja: must be a sentence", reason={**words("One."), "ja": "One"})
         self.assertFound("unknown language xx", reason={**words("One"), "xx": "One"})
 
     def test_nothing_is_said_on_purpose_only(self):
