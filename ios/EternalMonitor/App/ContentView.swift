@@ -68,7 +68,8 @@ struct ContentView: View {
             }
         }
         .animation(Motion.fade, value: asksForRole)
-        .accessibilityHidden(whatsNew.page != nil)
+        // It is modal. Hiding the page behind it as well can leave that page's
+        // buttons without their place afterwards.
         .overlay {
             if let since = whatsNew.page {
                 WhatsNewView(since: since, afterUpdate: true) {

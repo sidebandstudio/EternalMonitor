@@ -46,10 +46,13 @@ final class WhatsNewUITests: UITestCase {
         attach(app, "whats-new-changes")
         done.tap()
         XCTAssertFalse(done.waitForExistence(timeout: 2))
-        XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
+        let settings = app.buttons["settings.button"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        // The page behind is where it is drawn, also for VoiceOver.
+        XCTAssertLessThan(settings.frame.width, 100)
 
         // And again from Settings.
-        app.buttons["settings.button"].tap()
+        settings.tap()
         let again = app.buttons["settings.whatsNew"]
         XCTAssertTrue(app.swipeUp(toReveal: again))
         again.tap()
