@@ -1292,7 +1292,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Schließe „%@“\u200B auf deinem PC, damit es weitergeht."
+            "value" : "Schließe „%@“​ auf deinem PC, damit es weitergeht."
           }
         },
         "en" : {
@@ -1492,7 +1492,7 @@
         }
       }
     },
-    "Connect to PC" : {
+    "Connect to computer" : {
       "comment" : "VoiceOver label of the Connect button",
       "extractionState" : "manual",
       "localizations" : {
@@ -1505,55 +1505,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mit PC verbinden"
+            "value" : "Mit Computer verbinden"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Connect to PC"
+            "value" : "Connect to computer"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Conectar al PC"
+            "value" : "Conectar a la computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Connecter au PC"
+            "value" : "Connecter à l’ordinateur"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC से कनेक्ट करें"
+            "value" : "कंप्यूटर से कनेक्ट करें"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC に接続"
+            "value" : "コンピューターに接続"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC에 연결"
+            "value" : "컴퓨터에 연결"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Conectar ao PC"
+            "value" : "Conectar ao computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Подключить к ПК"
+            "value" : "Подключить к компьютеру"
           }
         },
         "zh-Hans" : {
@@ -1849,7 +1849,7 @@
         }
       }
     },
-    "Connects to this PC" : {
+    "Connects to this computer" : {
       "comment" : "VoiceOver hint",
       "extractionState" : "manual",
       "localizations" : {
@@ -1862,55 +1862,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verbindet mit diesem PC"
+            "value" : "Verbindet mit diesem Computer"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Connects to this PC"
+            "value" : "Connects to this computer"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Se conecta a este PC"
+            "value" : "Se conecta a esta computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Se connecte à ce PC"
+            "value" : "Se connecte à cet ordinateur"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "इस PC से कनेक्ट करता है"
+            "value" : "इस कंप्यूटर से कनेक्ट करता है"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この PC に接続します"
+            "value" : "このコンピューターに接続します"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 PC에 연결합니다"
+            "value" : "이 컴퓨터에 연결합니다"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Conecta a este PC"
+            "value" : "Conecta a este computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Подключение к этому ПК"
+            "value" : "Подключение к этому компьютеру"
           }
         },
         "zh-Hans" : {
@@ -2632,7 +2632,7 @@
         }
       }
     },
-    "Forget paired PCs" : {
+    "Forget paired computers" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -2644,55 +2644,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gekoppelte PCs vergessen"
+            "value" : "Gekoppelte Computer vergessen"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Forget paired PCs"
+            "value" : "Forget paired computers"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Olvidar PC vinculados"
+            "value" : "Olvidar computadoras vinculadas"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Oublier les PC jumelés"
+            "value" : "Oublier les ordinateurs jumelés"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "पेयर किए गए PC भूल जाएँ"
+            "value" : "पेयर किए गए कंप्यूटर भूल जाएँ"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ペアリング済みの PC を削除"
+            "value" : "ペアリング済みのコンピューターを削除"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "페어링된 PC 지우기"
+            "value" : "페어링된 컴퓨터 지우기"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esquecer PCs pareados"
+            "value" : "Esquecer computadores pareados"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Забыть сопряжённые ПК"
+            "value" : "Забыть сопряжённые компьютеры"
           }
         },
         "zh-Hans" : {
@@ -4977,7 +4977,7 @@
         }
       }
     },
-    "PC address" : {
+    "Computer address" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -4989,55 +4989,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC-Adresse"
+            "value" : "Adresse des Computers"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC address"
+            "value" : "Computer address"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dirección del PC"
+            "value" : "Dirección de la computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Adresse du PC"
+            "value" : "Adresse de l’ordinateur"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC का पता"
+            "value" : "कंप्यूटर का पता"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC のアドレス"
+            "value" : "コンピューターのアドレス"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC 주소"
+            "value" : "컴퓨터 주소"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Endereço do PC"
+            "value" : "Endereço do computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Адрес ПК"
+            "value" : "Адрес компьютера"
           }
         },
         "zh-Hans" : {
@@ -5759,7 +5759,7 @@
         }
       }
     },
-    "Point at the QR code in EternalMonitor on your PC" : {
+    "Point at the QR code in EternalMonitor on your computer" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -5771,55 +5771,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Richte die Kamera auf den QR-Code in EternalMonitor auf deinem PC"
+            "value" : "Richte die Kamera auf den QR-Code in EternalMonitor auf deinem Computer"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Point at the QR code in EternalMonitor on your PC"
+            "value" : "Point at the QR code in EternalMonitor on your computer"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Apunta al código QR de EternalMonitor en tu PC"
+            "value" : "Apunta al código QR de EternalMonitor en tu computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Visez le code QR affiché dans EternalMonitor sur votre PC"
+            "value" : "Visez le code QR affiché dans EternalMonitor sur votre ordinateur"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "अपने PC पर EternalMonitor में दिख रहे QR कोड की ओर कैमरा करें"
+            "value" : "अपने कंप्यूटर पर EternalMonitor में दिख रहे QR कोड की ओर कैमरा करें"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC の EternalMonitor に表示された QR コードに向けてください"
+            "value" : "コンピューターの EternalMonitor に表示された QR コードに向けてください"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC의 EternalMonitor에 있는 QR 코드를 비추세요"
+            "value" : "컴퓨터의 EternalMonitor에 있는 QR 코드를 비추세요"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aponte para o código QR do EternalMonitor no seu PC"
+            "value" : "Aponte para o código QR do EternalMonitor no seu computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Наведите камеру на QR-код в EternalMonitor на ПК"
+            "value" : "Наведите камеру на QR-код в EternalMonitor на компьютере"
           }
         },
         "zh-Hans" : {
@@ -10955,7 +10955,7 @@
         }
       }
     },
-    "A wired PC on the same router is fine" : {
+    "A wired computer on the same router is fine" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -10967,55 +10967,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ein PC am Kabel desselben Routers geht auch"
+            "value" : "Ein Computer am Kabel desselben Routers geht auch"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A wired PC on the same router is fine"
+            "value" : "A wired computer on the same router is fine"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Un PC conectado por cable al mismo router también sirve"
+            "value" : "Una computadora conectada por cable al mismo router también sirve"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Un PC relié par câble à la même box convient aussi"
+            "value" : "Un ordinateur relié par câble à la même box convient aussi"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "उसी राउटर से तार से जुड़ा PC भी चलेगा"
+            "value" : "उसी राउटर से तार से जुड़ा कंप्यूटर भी चलेगा"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "同じルーターに有線でつながった PC でもかまいません"
+            "value" : "同じルーターに有線でつながったコンピューターでもかまいません"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "같은 공유기에 유선으로 연결된 PC도 괜찮아요"
+            "value" : "같은 공유기에 유선으로 연결된 컴퓨터도 괜찮아요"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Um PC ligado por cabo ao mesmo roteador também serve"
+            "value" : "Um computador ligado por cabo ao mesmo roteador também serve"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ПК, подключённый кабелем к тому же роутеру, тоже подойдёт"
+            "value" : "Компьютер, подключённый кабелем к тому же роутеру, тоже подойдёт"
           }
         },
         "zh-Hans" : {
@@ -12020,7 +12020,7 @@
         }
       }
     },
-    "Connecting to your PC" : {
+    "Connecting to your computer" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -12032,55 +12032,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verbindung mit deinem PC"
+            "value" : "Verbindung mit deinem Computer"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Connecting to your PC"
+            "value" : "Connecting to your computer"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Conectando con tu PC"
+            "value" : "Conectando con tu computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Connexion à votre PC"
+            "value" : "Connexion à votre ordinateur"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "आपके PC से कनेक्ट हो रहा है"
+            "value" : "आपके कंप्यूटर से कनेक्ट हो रहा है"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC に接続しています"
+            "value" : "コンピューターに接続しています"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC에 연결 중"
+            "value" : "컴퓨터에 연결 중"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Conectando ao seu PC"
+            "value" : "Conectando ao seu computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Подключаемся к ПК"
+            "value" : "Подключаемся к компьютеру"
           }
         },
         "zh-Hans" : {
@@ -12446,7 +12446,7 @@
         }
       }
     },
-    "Found your PC" : {
+    "Found your computer" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -12458,55 +12458,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC gefunden"
+            "value" : "Computer gefunden"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Found your PC"
+            "value" : "Found your computer"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Encontramos tu PC"
+            "value" : "Encontramos tu computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC trouvé"
+            "value" : "Ordinateur trouvé"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "आपका PC मिल गया"
+            "value" : "आपका कंप्यूटर मिल गया"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC が見つかりました"
+            "value" : "コンピューターが見つかりました"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC를 찾았습니다"
+            "value" : "컴퓨터를 찾았습니다"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Encontramos seu PC"
+            "value" : "Encontramos seu computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ПК найден"
+            "value" : "Компьютер найден"
           }
         },
         "zh-Hans" : {
@@ -12801,7 +12801,7 @@
         }
       }
     },
-    "Is the PC on and awake?" : {
+    "Is the computer on and awake?" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -12813,55 +12813,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ist der PC an und wach?"
+            "value" : "Ist der Computer an und wach?"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Is the PC on and awake?"
+            "value" : "Is the computer on and awake?"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "¿El PC está encendido y activo?"
+            "value" : "¿La computadora está encendida y activa?"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le PC est-il allumé et réveillé ?"
+            "value" : "L’ordinateur est-il allumé et réveillé ?"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "क्या PC चालू है और स्लीप में नहीं है?"
+            "value" : "क्या कंप्यूटर चालू है और स्लीप में नहीं है?"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC の電源が入っていて、スリープしていませんか？"
+            "value" : "コンピューターの電源が入っていて、スリープしていませんか？"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC가 켜져 있고 절전 상태가 아닌가요?"
+            "value" : "컴퓨터가 켜져 있고 절전 상태가 아닌가요?"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O PC está ligado e ativo?"
+            "value" : "O computador está ligado e ativo?"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ПК включён и не спит?"
+            "value" : "Компьютер включён и не спит?"
           }
         },
         "zh-Hans" : {
@@ -12872,7 +12872,7 @@
         }
       }
     },
-    "Is the PC on the same Wi-Fi?" : {
+    "Is the computer on the same Wi-Fi?" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -12884,55 +12884,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ist der PC im selben Wi-Fi?"
+            "value" : "Ist der Computer im selben Wi-Fi?"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Is the PC on the same Wi-Fi?"
+            "value" : "Is the computer on the same Wi-Fi?"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "¿El PC está en la misma red Wi-Fi?"
+            "value" : "¿La computadora está en la misma red Wi-Fi?"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le PC est-il sur le même réseau Wi-Fi ?"
+            "value" : "L’ordinateur est-il sur le même réseau Wi-Fi ?"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "क्या PC उसी Wi-Fi पर है?"
+            "value" : "क्या कंप्यूटर उसी Wi-Fi पर है?"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC は同じ Wi-Fi につながっていますか？"
+            "value" : "コンピューターは同じ Wi-Fi につながっていますか？"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC가 같은 Wi-Fi에 있나요?"
+            "value" : "컴퓨터가 같은 Wi-Fi에 있나요?"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O PC está na mesma rede Wi-Fi?"
+            "value" : "O computador está na mesma rede Wi-Fi?"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ПК в той же сети Wi-Fi?"
+            "value" : "Компьютер в той же сети Wi-Fi?"
           }
         },
         "zh-Hans" : {
@@ -13081,77 +13081,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已在你的电脑上停止"
-          }
-        }
-      }
-    },
-    "It's showing on your PC now. You only do this once." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "يظهر الآن على الكمبيوتر. تفعل ذلك مرة واحدة فقط."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Er steht jetzt auf deinem PC. Das machst du nur einmal."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "It's showing on your PC now. You only do this once."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ahora aparece en tu PC. Solo lo haces una vez."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Il s'affiche sur votre PC en ce moment. Vous ne le faites qu'une fois."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "यह अभी आपके PC पर दिख रहा है। यह सिर्फ़ एक बार करना है।"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PC に表示されています。入力は一度だけです。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "지금 PC에 표시되어 있습니다. 한 번만 하면 됩니다."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ele está aparecendo no seu PC agora. Você só faz isso uma vez."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сейчас он показан на ПК. Это нужно сделать только один раз."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "配对码正显示在你的电脑上。只需输入一次。"
           }
         }
       }
@@ -13369,7 +13298,7 @@
         }
       }
     },
-    "Plug in the cable and open EternalMonitor on your PC." : {
+    "Plug in the cable and open EternalMonitor on your computer." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -13381,55 +13310,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Steck das Kabel an und öffne EternalMonitor auf deinem PC."
+            "value" : "Steck das Kabel an und öffne EternalMonitor auf deinem Computer."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Plug in the cable and open EternalMonitor on your PC."
+            "value" : "Plug in the cable and open EternalMonitor on your computer."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Conecta el cable y abre EternalMonitor en tu PC."
+            "value" : "Conecta el cable y abre EternalMonitor en tu computadora."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Branchez le câble et ouvrez EternalMonitor sur votre PC."
+            "value" : "Branchez le câble et ouvrez EternalMonitor sur votre ordinateur."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "केबल लगाएँ और अपने PC पर EternalMonitor खोलें।"
+            "value" : "केबल लगाएँ और अपने कंप्यूटर पर EternalMonitor खोलें।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ケーブルを差し込み、PC で EternalMonitor を開いてください。"
+            "value" : "ケーブルを差し込み、コンピューターで EternalMonitor を開いてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "케이블을 꽂고 PC에서 EternalMonitor를 여세요."
+            "value" : "케이블을 꽂고 컴퓨터에서 EternalMonitor를 여세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Conecte o cabo e abra o EternalMonitor no seu PC."
+            "value" : "Conecte o cabo e abra o EternalMonitor no seu computador."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Подключите кабель и откройте EternalMonitor на ПК."
+            "value" : "Подключите кабель и откройте EternalMonitor на компьютере."
           }
         },
         "zh-Hans" : {
@@ -13511,7 +13440,7 @@
         }
       }
     },
-    "Leave out PC names and addresses" : {
+    "Leave out computer names and addresses" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -13523,55 +13452,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC-Namen und Adressen weglassen"
+            "value" : "Computernamen und Adressen weglassen"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Leave out PC names and addresses"
+            "value" : "Leave out computer names and addresses"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Omitir nombres y direcciones de PC"
+            "value" : "Omitir nombres y direcciones de computadoras"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Exclure les noms et adresses des PC"
+            "value" : "Exclure les noms et adresses des ordinateurs"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC के नाम और पते हटाएँ"
+            "value" : "कंप्यूटर के नाम और पते हटाएँ"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC の名前とアドレスを含めない"
+            "value" : "コンピューターの名前とアドレスを含めない"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC 이름과 주소 제외"
+            "value" : "컴퓨터 이름과 주소 제외"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Não incluir nomes e endereços de PCs"
+            "value" : "Não incluir nomes e endereços de computadores"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не включать имена и адреса ПК"
+            "value" : "Не включать имена и адреса компьютеров"
           }
         },
         "zh-Hans" : {
@@ -13724,7 +13653,7 @@
         }
       }
     },
-    "Looking for your PC" : {
+    "Looking for your computer" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -13736,55 +13665,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Suche nach deinem PC"
+            "value" : "Suche nach deinem Computer"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Looking for your PC"
+            "value" : "Looking for your computer"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Buscando tu PC"
+            "value" : "Buscando tu computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Recherche de votre PC"
+            "value" : "Recherche de votre ordinateur"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "आपका PC खोजा जा रहा है"
+            "value" : "आपका कंप्यूटर खोजा जा रहा है"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC を探しています"
+            "value" : "コンピューターを探しています"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC 찾는 중"
+            "value" : "컴퓨터 찾는 중"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Procurando seu PC"
+            "value" : "Procurando seu computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ищем ваш ПК"
+            "value" : "Ищем ваш компьютер"
           }
         },
         "zh-Hans" : {
@@ -13866,7 +13795,7 @@
         }
       }
     },
-    "Lost your PC. Checking why" : {
+    "Lost your computer. Checking why" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -13878,55 +13807,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verbindung zum PC verloren. Ursache wird gesucht"
+            "value" : "Verbindung zum Computer verloren. Ursache wird gesucht"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lost your PC. Checking why"
+            "value" : "Lost your computer. Checking why"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Se perdió la conexión con tu PC. Buscando la causa"
+            "value" : "Se perdió la conexión con tu computadora. Buscando la causa"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Connexion au PC perdue. Recherche de la cause"
+            "value" : "Connexion à l’ordinateur perdue. Recherche de la cause"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "आपके PC से कनेक्शन टूट गया। कारण जाँचा जा रहा है"
+            "value" : "आपके कंप्यूटर से कनेक्शन टूट गया। कारण जाँचा जा रहा है"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC との接続が切れました。原因を調べています"
+            "value" : "コンピューターとの接続が切れました。原因を調べています"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC와 연결이 끊겼습니다. 원인을 확인하는 중"
+            "value" : "컴퓨터와 연결이 끊겼습니다. 원인을 확인하는 중"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "A conexão com seu PC caiu. Verificando o motivo"
+            "value" : "A conexão com seu computador caiu. Verificando o motivo"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Связь с ПК потеряна. Выясняем почему"
+            "value" : "Связь с компьютером потеряна. Выясняем почему"
           }
         },
         "zh-Hans" : {
@@ -14008,7 +13937,7 @@
         }
       }
     },
-    "Mirror my PC" : {
+    "Mirror my computer" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -14020,55 +13949,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Meinen PC spiegeln"
+            "value" : "Meinen Computer spiegeln"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mirror my PC"
+            "value" : "Mirror my computer"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Duplicar mi PC"
+            "value" : "Duplicar mi computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Recopier l'écran de mon PC"
+            "value" : "Recopier l'écran de mon ordinateur"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "मेरे PC को मिरर करना"
+            "value" : "मेरे कंप्यूटर को मिरर करना"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC をミラーリング"
+            "value" : "コンピューターをミラーリング"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "내 PC 미러링"
+            "value" : "내 컴퓨터 미러링"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Espelhar meu PC"
+            "value" : "Espelhar meu computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Повторить экран ПК"
+            "value" : "Повторить экран компьютера"
           }
         },
         "zh-Hans" : {
@@ -14434,7 +14363,7 @@
         }
       }
     },
-    "On the PC, open Settings, then Advanced. Copy the address you see there." : {
+    "On the computer, open Settings, then Advanced. Copy the address you see there." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -14446,55 +14375,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Öffne auf dem PC die Einstellungen und dann „Erweitert“. Übernimm die Adresse, die dort steht."
+            "value" : "Öffne auf dem Computer die Einstellungen und dann „Erweitert“. Übernimm die Adresse, die dort steht."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "On the PC, open Settings, then Advanced. Copy the address you see there."
+            "value" : "On the computer, open Settings, then Advanced. Copy the address you see there."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En el PC, abre Ajustes y luego Avanzado. Copia la dirección que aparece allí."
+            "value" : "En la computadora, abre Ajustes y luego Avanzado. Copia la dirección que aparece allí."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sur le PC, ouvrez Paramètres, puis Avancé. Recopiez l'adresse affichée."
+            "value" : "Sur l’ordinateur, ouvrez Paramètres, puis Avancé. Recopiez l'adresse affichée."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC पर सेटिंग्स और फिर “उन्नत” खोलें। वहाँ दिख रहा पता यहाँ लिखें।"
+            "value" : "कंप्यूटर पर सेटिंग्स और फिर “उन्नत” खोलें। वहाँ दिख रहा पता यहाँ लिखें।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC で「設定」、「詳細」の順に開き、表示されたアドレスを入力してください。"
+            "value" : "コンピューターで「設定」、「詳細」の順に開き、表示されたアドレスを入力してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC에서 설정을 열고 고급을 여세요. 거기에 표시된 주소를 입력하세요."
+            "value" : "컴퓨터에서 설정을 열고 고급을 여세요. 거기에 표시된 주소를 입력하세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No PC, abra Configurações e depois Avançado. Copie o endereço que aparece ali."
+            "value" : "No computador, abra Configurações e depois Avançado. Copie o endereço que aparece ali."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "На ПК откройте «Настройки», затем «Дополнительно». Введите адрес, который там показан."
+            "value" : "На компьютере откройте «Настройки», затем «Дополнительно». Введите адрес, который там показан."
           }
         },
         "zh-Hans" : {
@@ -14789,7 +14718,7 @@
         }
       }
     },
-    "Open EternalMonitor on your PC" : {
+    "Open EternalMonitor on your computer" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -14801,55 +14730,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Öffne EternalMonitor auf deinem PC"
+            "value" : "Öffne EternalMonitor auf deinem Computer"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Open EternalMonitor on your PC"
+            "value" : "Open EternalMonitor on your computer"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Abre EternalMonitor en tu PC"
+            "value" : "Abre EternalMonitor en tu computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ouvrez EternalMonitor sur votre PC"
+            "value" : "Ouvrez EternalMonitor sur votre ordinateur"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "अपने PC पर EternalMonitor खोलें"
+            "value" : "अपने कंप्यूटर पर EternalMonitor खोलें"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC で EternalMonitor を開いてください"
+            "value" : "コンピューターで EternalMonitor を開いてください"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC에서 EternalMonitor를 여세요"
+            "value" : "컴퓨터에서 EternalMonitor를 여세요"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Abra o EternalMonitor no seu PC"
+            "value" : "Abra o EternalMonitor no seu computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Откройте EternalMonitor на ПК"
+            "value" : "Откройте EternalMonitor на компьютере"
           }
         },
         "zh-Hans" : {
@@ -15144,7 +15073,7 @@
         }
       }
     },
-    "Plug this iPad into the PC. No Wi-Fi needed" : {
+    "Plug this iPad into the computer. No Wi-Fi needed" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -15156,55 +15085,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Schließ dieses iPad an den PC an. Kein Wi-Fi nötig"
+            "value" : "Schließ dieses iPad an den Computer an. Kein Wi-Fi nötig"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Plug this iPad into the PC. No Wi-Fi needed"
+            "value" : "Plug this iPad into the computer. No Wi-Fi needed"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Conecta este iPad al PC. No hace falta Wi-Fi"
+            "value" : "Conecta este iPad a la computadora. No hace falta Wi-Fi"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Branchez cet iPad au PC. Pas besoin de Wi-Fi"
+            "value" : "Branchez cet iPad à l’ordinateur. Pas besoin de Wi-Fi"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "इस iPad को PC से जोड़ें। Wi-Fi की ज़रूरत नहीं"
+            "value" : "इस iPad को कंप्यूटर से जोड़ें। Wi-Fi की ज़रूरत नहीं"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この iPad を PC に接続します。Wi-Fi は不要です"
+            "value" : "この iPad をコンピューターに接続します。Wi-Fi は不要です"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 iPad를 PC에 연결하세요. Wi-Fi가 필요 없습니다"
+            "value" : "이 iPad를 컴퓨터에 연결하세요. Wi-Fi가 필요 없습니다"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Conecte este iPad ao PC. Não precisa de Wi-Fi"
+            "value" : "Conecte este iPad ao computador. Não precisa de Wi-Fi"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Подключите этот iPad к ПК. Wi-Fi не нужен"
+            "value" : "Подключите этот iPad к компьютеру. Wi-Fi не нужен"
           }
         },
         "zh-Hans" : {
@@ -15215,7 +15144,7 @@
         }
       }
     },
-    "Plug this iPad into your PC" : {
+    "Plug this iPad into your computer" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -15227,55 +15156,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Schließ dieses iPad an deinen PC an"
+            "value" : "Schließ dieses iPad an deinen Computer an"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Plug this iPad into your PC"
+            "value" : "Plug this iPad into your computer"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Conecta este iPad a tu PC"
+            "value" : "Conecta este iPad a tu computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Branchez cet iPad à votre PC"
+            "value" : "Branchez cet iPad à votre ordinateur"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "इस iPad को अपने PC से जोड़ें"
+            "value" : "इस iPad को अपने कंप्यूटर से जोड़ें"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この iPad を PC に接続してください"
+            "value" : "この iPad をコンピューターに接続してください"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 iPad를 PC에 연결하세요"
+            "value" : "이 iPad를 컴퓨터에 연결하세요"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Conecte este iPad ao seu PC"
+            "value" : "Conecte este iPad ao seu computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Подключите этот iPad к ПК"
+            "value" : "Подключите этот iPad к компьютеру"
           }
         },
         "zh-Hans" : {
@@ -16209,7 +16138,7 @@
         }
       }
     },
-    "That code isn't from EternalMonitor. Scan the one your PC shows." : {
+    "That code isn't from EternalMonitor. Scan the one your computer shows." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -16221,55 +16150,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dieser Code ist nicht von EternalMonitor. Scanne den, den dein PC zeigt."
+            "value" : "Dieser Code ist nicht von EternalMonitor. Scanne den, den dein Computer zeigt."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "That code isn't from EternalMonitor. Scan the one your PC shows."
+            "value" : "That code isn't from EternalMonitor. Scan the one your computer shows."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ese código no es de EternalMonitor. Escanea el que muestra tu PC."
+            "value" : "Ese código no es de EternalMonitor. Escanea el que muestra tu computadora."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ce code ne vient pas d'EternalMonitor. Scannez celui que votre PC affiche."
+            "value" : "Ce code ne vient pas d'EternalMonitor. Scannez celui que votre ordinateur affiche."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "यह कोड EternalMonitor का नहीं है। वह स्कैन करें जो आपका PC दिखा रहा है।"
+            "value" : "यह कोड EternalMonitor का नहीं है। वह स्कैन करें जो आपका कंप्यूटर दिखा रहा है।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EternalMonitor のコードではありません。PC に表示されたコードをスキャンしてください。"
+            "value" : "EternalMonitor のコードではありません。コンピューターに表示されたコードをスキャンしてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EternalMonitor의 코드가 아닙니다. PC에 표시된 코드를 스캔하세요."
+            "value" : "EternalMonitor의 코드가 아닙니다. 컴퓨터에 표시된 코드를 스캔하세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esse código não é do EternalMonitor. Escaneie o que aparece no seu PC."
+            "value" : "Esse código não é do EternalMonitor. Escaneie o que aparece no seu computador."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Это код не из EternalMonitor. Отсканируйте тот, что показывает ПК."
+            "value" : "Это код не из EternalMonitor. Отсканируйте тот, что показывает компьютер."
           }
         },
         "zh-Hans" : {
@@ -17203,7 +17132,7 @@
         }
       }
     },
-    "This app and EternalMonitor on your PC are different versions. Update both, then try again." : {
+    "This app and EternalMonitor on your computer are different versions. Update both, then try again." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -17215,55 +17144,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Diese App und EternalMonitor auf deinem PC haben verschiedene Versionen. Aktualisiere beide und versuch es dann noch einmal."
+            "value" : "Diese App und EternalMonitor auf deinem Computer haben verschiedene Versionen. Aktualisiere beide und versuch es dann noch einmal."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This app and EternalMonitor on your PC are different versions. Update both, then try again."
+            "value" : "This app and EternalMonitor on your computer are different versions. Update both, then try again."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esta app y EternalMonitor en tu PC tienen versiones distintas. Actualiza ambas y vuelve a intentarlo."
+            "value" : "Esta app y EternalMonitor en tu computadora tienen versiones distintas. Actualiza ambas y vuelve a intentarlo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cette app et EternalMonitor sur votre PC n'ont pas la même version. Mettez les deux à jour, puis réessayez."
+            "value" : "Cette app et EternalMonitor sur votre ordinateur n'ont pas la même version. Mettez les deux à jour, puis réessayez."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "इस ऐप और आपके PC पर EternalMonitor के संस्करण अलग हैं। दोनों को अपडेट करें, फिर कोशिश करें।"
+            "value" : "इस ऐप और आपके कंप्यूटर पर EternalMonitor के संस्करण अलग हैं। दोनों को अपडेट करें, फिर कोशिश करें।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このアプリと PC の EternalMonitor のバージョンが異なります。両方をアップデートしてから、もう一度お試しください。"
+            "value" : "このアプリとコンピューターの EternalMonitor のバージョンが異なります。両方をアップデートしてから、もう一度お試しください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 앱과 PC의 EternalMonitor 버전이 다릅니다. 둘 다 업데이트한 다음 다시 시도하세요."
+            "value" : "이 앱과 컴퓨터의 EternalMonitor 버전이 다릅니다. 둘 다 업데이트한 다음 다시 시도하세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Este app e o EternalMonitor do seu PC estão em versões diferentes. Atualize os dois e tente de novo."
+            "value" : "Este app e o EternalMonitor do seu computador estão em versões diferentes. Atualize os dois e tente de novo."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Версии этого приложения и EternalMonitor на ПК различаются. Обновите оба и повторите попытку."
+            "value" : "Версии этого приложения и EternalMonitor на компьютере различаются. Обновите оба и повторите попытку."
           }
         },
         "zh-Hans" : {
@@ -18481,7 +18410,7 @@
         }
       }
     },
-    "Type the code on your PC" : {
+    "Type the code on your computer" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -18493,55 +18422,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gib den Code von deinem PC ein"
+            "value" : "Gib den Code von deinem Computer ein"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Type the code on your PC"
+            "value" : "Type the code on your computer"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Escribe el código que muestra tu PC"
+            "value" : "Escribe el código que muestra tu computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Saisissez le code affiché sur votre PC"
+            "value" : "Saisissez le code affiché sur votre ordinateur"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "अपने PC पर दिख रहा कोड डालें"
+            "value" : "अपने कंप्यूटर पर दिख रहा कोड डालें"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC に表示されたコードを入力"
+            "value" : "コンピューターに表示されたコードを入力"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC에 표시된 코드를 입력하세요"
+            "value" : "컴퓨터에 표시된 코드를 입력하세요"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Digite o código que aparece no seu PC"
+            "value" : "Digite o código que aparece no seu computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Введите код, который показывает ПК"
+            "value" : "Введите код, который показывает компьютер"
           }
         },
         "zh-Hans" : {
@@ -18552,7 +18481,7 @@
         }
       }
     },
-    "Type your PC's address" : {
+    "Type your computer's address" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -18564,55 +18493,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gib die Adresse deines PCs ein"
+            "value" : "Gib die Adresse deines Computers ein"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Type your PC's address"
+            "value" : "Type your computer's address"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Escribe la dirección de tu PC"
+            "value" : "Escribe la dirección de tu computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Saisissez l'adresse de votre PC"
+            "value" : "Saisissez l'adresse de votre ordinateur"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "अपने PC का पता लिखें"
+            "value" : "अपने कंप्यूटर का पता लिखें"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC のアドレスを入力"
+            "value" : "コンピューターのアドレスを入力"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC 주소를 입력하세요"
+            "value" : "컴퓨터 주소를 입력하세요"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Digite o endereço do seu PC"
+            "value" : "Digite o endereço do seu computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Введите адрес вашего ПК"
+            "value" : "Введите адрес вашего компьютера"
           }
         },
         "zh-Hans" : {
@@ -18832,6 +18761,77 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用线缆"
+          }
+        }
+      }
+    },
+    "Use Wi-Fi instead" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "استخدام Wi-Fi بدلاً من ذلك"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stattdessen Wi-Fi verwenden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use Wi-Fi instead"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar Wi-Fi"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Utiliser le Wi-Fi"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "इसके बजाय Wi-Fi इस्तेमाल करें"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "代わりに Wi-Fi を使う"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "대신 Wi-Fi 사용"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar o Wi-Fi"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перейти на Wi-Fi"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "改用 Wi-Fi"
           }
         }
       }
@@ -19617,7 +19617,7 @@
         }
       }
     },
-    "We'll keep looking. Your PC shows up here by itself." : {
+    "We'll keep looking. Your computer shows up here by itself." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -19629,55 +19629,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wir suchen weiter. Dein PC erscheint hier von selbst."
+            "value" : "Wir suchen weiter. Dein Computer erscheint hier von selbst."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "We'll keep looking. Your PC shows up here by itself."
+            "value" : "We'll keep looking. Your computer shows up here by itself."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Seguiremos buscando. Tu PC aparecerá aquí solo."
+            "value" : "Seguiremos buscando. Tu computadora aparecerá aquí sola."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La recherche continue. Votre PC apparaîtra ici tout seul."
+            "value" : "La recherche continue. Votre ordinateur apparaîtra ici tout seul."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "हम खोजते रहेंगे। आपका PC यहाँ अपने आप दिख जाएगा।"
+            "value" : "हम खोजते रहेंगे। आपका कंप्यूटर यहाँ अपने आप दिख जाएगा।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "引き続き探します。PC が見つかると、ここに自動で表示されます。"
+            "value" : "引き続き探します。コンピューターが見つかると、ここに自動で表示されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "계속 찾고 있습니다. PC가 여기에 자동으로 나타납니다."
+            "value" : "계속 찾고 있습니다. 컴퓨터가 여기에 자동으로 나타납니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vamos continuar procurando. Seu PC aparece aqui sozinho."
+            "value" : "Vamos continuar procurando. Seu computador aparece aqui sozinho."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Мы продолжаем искать. Ваш ПК появится здесь сам."
+            "value" : "Мы продолжаем искать. Ваш компьютер появится здесь сам."
           }
         },
         "zh-Hans" : {
@@ -20185,7 +20185,7 @@
         }
       }
     },
-    "You used this PC before" : {
+    "You used this computer before" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -20197,55 +20197,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Du hast diesen PC schon benutzt"
+            "value" : "Du hast diesen Computer schon benutzt"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You used this PC before"
+            "value" : "You used this computer before"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ya usaste este PC"
+            "value" : "Ya usaste esta computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vous avez déjà utilisé ce PC"
+            "value" : "Vous avez déjà utilisé cet ordinateur"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "आपने यह PC पहले इस्तेमाल किया है"
+            "value" : "आपने यह कंप्यूटर पहले इस्तेमाल किया है"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "以前に使った PC です"
+            "value" : "以前に使ったコンピューターです"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이전에 사용한 PC입니다"
+            "value" : "이전에 사용한 컴퓨터입니다"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Você já usou este PC"
+            "value" : "Você já usou este computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Вы уже пользовались этим ПК"
+            "value" : "Вы уже пользовались этим компьютером"
           }
         },
         "zh-Hans" : {
@@ -20327,7 +20327,7 @@
         }
       }
     },
-    "Your PC answered" : {
+    "Your computer answered" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -20339,55 +20339,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dein PC hat geantwortet"
+            "value" : "Dein Computer hat geantwortet"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your PC answered"
+            "value" : "Your computer answered"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tu PC respondió"
+            "value" : "Tu computadora respondió"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Votre PC a répondu"
+            "value" : "Votre ordinateur a répondu"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "आपके PC ने जवाब दिया"
+            "value" : "आपके कंप्यूटर ने जवाब दिया"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC が応答しました"
+            "value" : "コンピューターが応答しました"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC가 응답했습니다"
+            "value" : "컴퓨터가 응답했습니다"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Seu PC respondeu"
+            "value" : "Seu computador respondeu"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ПК отвечает"
+            "value" : "Компьютер отвечает"
           }
         },
         "zh-Hans" : {
@@ -23735,7 +23735,7 @@
         }
       }
     },
-    "Your PC" : {
+    "Your computer" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -23747,55 +23747,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dein PC"
+            "value" : "Dein Computer"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your PC"
+            "value" : "Your computer"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tu PC"
+            "value" : "Tu computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Votre PC"
+            "value" : "Votre ordinateur"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "आपका PC"
+            "value" : "आपका कंप्यूटर"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC"
+            "value" : "コンピューター"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "내 PC"
+            "value" : "내 컴퓨터"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Seu PC"
+            "value" : "Seu computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ваш ПК"
+            "value" : "Ваш компьютер"
           }
         },
         "zh-Hans" : {
@@ -29418,7 +29418,7 @@
         }
       }
     },
-    "To the PC you used last" : {
+    "To the computer you used last" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -29430,55 +29430,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mit dem zuletzt verwendeten PC"
+            "value" : "Mit dem zuletzt verwendeten Computer"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "To the PC you used last"
+            "value" : "To the computer you used last"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Al último PC que usaste"
+            "value" : "A la última computadora que usaste"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Au dernier PC utilisé"
+            "value" : "Au dernier ordinateur utilisé"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "पिछली बार इस्तेमाल किए गए PC से"
+            "value" : "पिछली बार इस्तेमाल किए गए कंप्यूटर से"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "最後に使った PC に接続します"
+            "value" : "最後に使ったコンピューターに接続します"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "마지막으로 사용한 PC에 연결"
+            "value" : "마지막으로 사용한 컴퓨터에 연결"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ao último PC que você usou"
+            "value" : "Ao último computador que você usou"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "К ПК, который вы использовали последним"
+            "value" : "К компьютеру, который вы использовали последним"
           }
         },
         "zh-Hans" : {
@@ -30057,7 +30057,7 @@
         }
       }
     },
-    "Automatic follows your PC" : {
+    "Automatic follows your computer" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -30069,55 +30069,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "„Automatisch“ richtet sich nach dem PC"
+            "value" : "„Automatisch“ richtet sich nach dem Computer"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Automatic follows your PC"
+            "value" : "Automatic follows your computer"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Automática sigue la configuración del PC"
+            "value" : "Automática sigue la configuración de la computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Automatique suit le réglage du PC"
+            "value" : "Automatique suit le réglage de l’ordinateur"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "“ऑटोमैटिक” आपके PC के हिसाब से चलता है"
+            "value" : "“ऑटोमैटिक” आपके कंप्यूटर के हिसाब से चलता है"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「自動」は PC の設定に従います"
+            "value" : "「自動」はコンピューターの設定に従います"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "‘자동’은 PC 설정을 따릅니다"
+            "value" : "‘자동’은 컴퓨터 설정을 따릅니다"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Automática segue o seu PC"
+            "value" : "Automática segue o seu computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "«Автоматически» — как задано на ПК"
+            "value" : "«Автоматически» — как задано на компьютере"
           }
         },
         "zh-Hans" : {
@@ -30341,7 +30341,7 @@
         }
       }
     },
-    "When you plug this iPad into the PC" : {
+    "When you plug this iPad into the computer" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -30353,55 +30353,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wenn du dieses iPad an den PC anschließt"
+            "value" : "Wenn du dieses iPad an den Computer anschließt"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "When you plug this iPad into the PC"
+            "value" : "When you plug this iPad into the computer"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Al enchufar este iPad al PC"
+            "value" : "Al enchufar este iPad a la computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quand vous branchez cet iPad au PC"
+            "value" : "Quand vous branchez cet iPad à l’ordinateur"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "जब आप इस iPad को PC से जोड़ें"
+            "value" : "जब आप इस iPad को कंप्यूटर से जोड़ें"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この iPad を PC につないだとき"
+            "value" : "この iPad をコンピューターにつないだとき"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 iPad를 PC에 꽂으면 연결"
+            "value" : "이 iPad를 컴퓨터에 꽂으면 연결"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quando você liga este iPad ao PC"
+            "value" : "Quando você liga este iPad ao computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Когда этот iPad подключён к ПК"
+            "value" : "Когда этот iPad подключён к компьютеру"
           }
         },
         "zh-Hans" : {
@@ -31619,7 +31619,7 @@
         }
       }
     },
-    "The report has device and app versions, connection history, stream statistics and errors, also from before the app was restarted. It includes the name and address of the PC you connect to. Pairing codes and tokens are removed." : {
+    "The report has device and app versions, connection history, stream statistics and errors, also from before the app was restarted. It includes the name and address of the computer you connect to. Pairing codes and tokens are removed." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -31631,55 +31631,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Der Bericht enthält Geräte- und App-Versionen, den Verbindungsverlauf, Streaming-Statistiken und Fehler, auch von vor dem Neustart der App. Er enthält Name und Adresse des PCs, mit dem du dich verbindest. Kopplungscodes und Schlüssel werden entfernt."
+            "value" : "Der Bericht enthält Geräte- und App-Versionen, den Verbindungsverlauf, Streaming-Statistiken und Fehler, auch von vor dem Neustart der App. Er enthält Name und Adresse des Computers, mit dem du dich verbindest. Kopplungscodes und Schlüssel werden entfernt."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The report has device and app versions, connection history, stream statistics and errors, also from before the app was restarted. It includes the name and address of the PC you connect to. Pairing codes and tokens are removed."
+            "value" : "The report has device and app versions, connection history, stream statistics and errors, also from before the app was restarted. It includes the name and address of the computer you connect to. Pairing codes and tokens are removed."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El informe incluye las versiones del dispositivo y de la app, el historial de conexiones, las estadísticas de transmisión y los errores, también de antes de reiniciar la app. Contiene el nombre y la dirección del PC al que te conectas. Los códigos de vinculación y las claves se eliminan."
+            "value" : "El informe incluye las versiones del dispositivo y de la app, el historial de conexiones, las estadísticas de transmisión y los errores, también de antes de reiniciar la app. Contiene el nombre y la dirección de la computadora a la que te conectas. Los códigos de vinculación y las claves se eliminan."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le rapport contient les versions de l'appareil et de l'app, l'historique des connexions, les statistiques de diffusion et les erreurs, y compris d'avant le redémarrage de l'app. Il contient le nom et l'adresse du PC auquel vous vous connectez. Les codes de jumelage et les clés sont retirés."
+            "value" : "Le rapport contient les versions de l'appareil et de l'app, l'historique des connexions, les statistiques de diffusion et les erreurs, y compris d'avant le redémarrage de l'app. Il contient le nom et l'adresse de l’ordinateur auquel vous vous connectez. Les codes de jumelage et les clés sont retirés."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "रिपोर्ट में डिवाइस और ऐप के वर्ज़न, कनेक्शन का इतिहास, स्ट्रीम के आँकड़े और गड़बड़ियाँ होती हैं, ऐप दोबारा खोलने से पहले की भी। इसमें उस PC का नाम और पता होता है जिससे आप कनेक्ट करते हैं। पेयरिंग कोड और टोकन हटा दिए जाते हैं।"
+            "value" : "रिपोर्ट में डिवाइस और ऐप के वर्ज़न, कनेक्शन का इतिहास, स्ट्रीम के आँकड़े और गड़बड़ियाँ होती हैं, ऐप दोबारा खोलने से पहले की भी। इसमें उस कंप्यूटर का नाम और पता होता है जिससे आप कनेक्ट करते हैं। पेयरिंग कोड और टोकन हटा दिए जाते हैं।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "レポートには、デバイスと App のバージョン、接続履歴、ストリーミングの統計、エラーが含まれます。App を再起動する前のものも含まれます。接続先の PC の名前とアドレスも含まれます。ペアリングコードとトークンは取り除かれます。"
+            "value" : "レポートには、デバイスと App のバージョン、接続履歴、ストリーミングの統計、エラーが含まれます。App を再起動する前のものも含まれます。接続先のコンピューターの名前とアドレスも含まれます。ペアリングコードとトークンは取り除かれます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "보고서에는 기기 및 앱 버전, 연결 기록, 스트리밍 통계, 오류가 들어 있으며 앱을 다시 시작하기 전의 내용도 포함됩니다. 연결하는 PC의 이름과 주소도 들어 있습니다. 페어링 코드와 토큰은 제거됩니다."
+            "value" : "보고서에는 기기 및 앱 버전, 연결 기록, 스트리밍 통계, 오류가 들어 있으며 앱을 다시 시작하기 전의 내용도 포함됩니다. 연결하는 컴퓨터의 이름과 주소도 들어 있습니다. 페어링 코드와 토큰은 제거됩니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O relatório traz as versões do dispositivo e do app, o histórico de conexões, estatísticas de transmissão e erros, também de antes de o app ser reiniciado. Ele inclui o nome e o endereço do PC ao qual você se conecta. Códigos de pareamento e chaves são removidos."
+            "value" : "O relatório traz as versões do dispositivo e do app, o histórico de conexões, estatísticas de transmissão e erros, também de antes de o app ser reiniciado. Ele inclui o nome e o endereço do computador ao qual você se conecta. Códigos de pareamento e chaves são removidos."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "В отчёте есть версии устройства и приложения, история подключений, статистика трансляции и ошибки, в том числе до перезапуска приложения. В нём есть имя и адрес ПК, к которому вы подключаетесь. Коды сопряжения и ключи удаляются."
+            "value" : "В отчёте есть версии устройства и приложения, история подключений, статистика трансляции и ошибки, в том числе до перезапуска приложения. В нём есть имя и адрес компьютера, к которому вы подключаетесь. Коды сопряжения и ключи удаляются."
           }
         },
         "zh-Hans" : {
@@ -31974,7 +31974,7 @@
         }
       }
     },
-    "Device details, app errors and stream statistics go to EternalMonitor support while the app runs. What couldn't be sent is sent later. The PC's address is in them. Your screen, sound and pairing codes never are." : {
+    "Device details, app errors and stream statistics go to EternalMonitor support while the app runs. What couldn't be sent is sent later. The computer's address is in them. Your screen, sound and pairing codes never are." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -31986,55 +31986,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gerätedetails, App-Fehler und Streaming-Statistiken gehen an den EternalMonitor-Support, solange die App läuft. Was nicht gesendet werden konnte, wird später gesendet. Die Adresse des PCs ist dabei. Dein Bildschirm, Ton und Kopplungscodes nie."
+            "value" : "Gerätedetails, App-Fehler und Streaming-Statistiken gehen an den EternalMonitor-Support, solange die App läuft. Was nicht gesendet werden konnte, wird später gesendet. Die Adresse des Computers ist dabei. Dein Bildschirm, Ton und Kopplungscodes nie."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Device details, app errors and stream statistics go to EternalMonitor support while the app runs. What couldn't be sent is sent later. The PC's address is in them. Your screen, sound and pairing codes never are."
+            "value" : "Device details, app errors and stream statistics go to EternalMonitor support while the app runs. What couldn't be sent is sent later. The computer's address is in them. Your screen, sound and pairing codes never are."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Los detalles del dispositivo, los errores de la app y las estadísticas de transmisión se envían al soporte de EternalMonitor mientras la app está abierta. Lo que no se pudo enviar se envía después. Incluyen la dirección del PC. Nunca incluyen tu pantalla, el sonido ni los códigos de vinculación."
+            "value" : "Los detalles del dispositivo, los errores de la app y las estadísticas de transmisión se envían al soporte de EternalMonitor mientras la app está abierta. Lo que no se pudo enviar se envía después. Incluyen la dirección de la computadora. Nunca incluyen tu pantalla, el sonido ni los códigos de vinculación."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les détails de l'appareil, les erreurs de l'app et les statistiques de diffusion sont envoyés à l'assistance d'EternalMonitor pendant que l'app est ouverte. Ce qui n'a pas pu partir est envoyé plus tard. L'adresse du PC y figure. Votre écran, le son et les codes de jumelage n'y sont jamais."
+            "value" : "Les détails de l'appareil, les erreurs de l'app et les statistiques de diffusion sont envoyés à l'assistance d'EternalMonitor pendant que l'app est ouverte. Ce qui n'a pas pu partir est envoyé plus tard. L'adresse de l’ordinateur y figure. Votre écran, le son et les codes de jumelage n'y sont jamais."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ऐप चलते समय डिवाइस की जानकारी, ऐप की गड़बड़ियाँ और स्ट्रीम के आँकड़े EternalMonitor सपोर्ट को भेजे जाते हैं। जो नहीं भेजा जा सका, वह बाद में भेजा जाता है। इनमें PC का पता होता है। आपकी स्क्रीन, आवाज़ और पेयरिंग कोड कभी नहीं होते।"
+            "value" : "ऐप चलते समय डिवाइस की जानकारी, ऐप की गड़बड़ियाँ और स्ट्रीम के आँकड़े EternalMonitor सपोर्ट को भेजे जाते हैं। जो नहीं भेजा जा सका, वह बाद में भेजा जाता है। इनमें कंप्यूटर का पता होता है। आपकी स्क्रीन, आवाज़ और पेयरिंग कोड कभी नहीं होते।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "App の使用中、デバイス情報、App のエラー、ストリーミングの統計が EternalMonitor のサポートに送信されます。送れなかったものは後で送信されます。PC のアドレスは含まれますが、画面、音声、ペアリングコードは決して含まれません。"
+            "value" : "App の使用中、デバイス情報、App のエラー、ストリーミングの統計が EternalMonitor のサポートに送信されます。送れなかったものは後で送信されます。コンピューターのアドレスは含まれますが、画面、音声、ペアリングコードは決して含まれません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "앱이 실행되는 동안 기기 정보, 앱 오류, 스트리밍 통계가 EternalMonitor 지원팀으로 전송됩니다. 보내지 못한 내용은 나중에 전송됩니다. PC 주소는 포함되지만 화면, 소리, 페어링 코드는 절대 포함되지 않습니다."
+            "value" : "앱이 실행되는 동안 기기 정보, 앱 오류, 스트리밍 통계가 EternalMonitor 지원팀으로 전송됩니다. 보내지 못한 내용은 나중에 전송됩니다. 컴퓨터 주소는 포함되지만 화면, 소리, 페어링 코드는 절대 포함되지 않습니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Detalhes do dispositivo, erros do app e estatísticas de transmissão vão para o suporte do EternalMonitor enquanto o app está aberto. O que não pôde ser enviado é enviado depois. Eles incluem o endereço do PC. Nunca incluem sua tela, o som nem os códigos de pareamento."
+            "value" : "Detalhes do dispositivo, erros do app e estatísticas de transmissão vão para o suporte do EternalMonitor enquanto o app está aberto. O que não pôde ser enviado é enviado depois. Eles incluem o endereço do computador. Nunca incluem sua tela, o som nem os códigos de pareamento."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сведения об устройстве, ошибки приложения и статистика трансляции отправляются в поддержку EternalMonitor, пока приложение работает. То, что не удалось отправить, уходит позже. В них есть адрес ПК, но никогда нет вашего экрана, звука и кодов сопряжения."
+            "value" : "Сведения об устройстве, ошибки приложения и статистика трансляции отправляются в поддержку EternalMonitor, пока приложение работает. То, что не удалось отправить, уходит позже. В них есть адрес компьютера, но никогда нет вашего экрана, звука и кодов сопряжения."
           }
         },
         "zh-Hans" : {
@@ -32116,7 +32116,7 @@
         }
       }
     },
-    "Also tells you when your PC needs an update" : {
+    "Also tells you when your computer needs an update" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -32128,55 +32128,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sagt dir auch, wenn dein PC ein Update braucht"
+            "value" : "Sagt dir auch, wenn dein Computer ein Update braucht"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Also tells you when your PC needs an update"
+            "value" : "Also tells you when your computer needs an update"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "También te avisa cuando tu PC necesita una actualización"
+            "value" : "También te avisa cuando tu computadora necesita una actualización"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Vous prévient aussi quand votre PC doit être mis à jour"
+            "value" : "Vous prévient aussi quand votre ordinateur doit être mis à jour"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "यह भी बताता है कि आपके PC को कब अपडेट चाहिए"
+            "value" : "यह भी बताता है कि आपके कंप्यूटर को कब अपडेट चाहिए"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC のアップデートが必要なときもお知らせします"
+            "value" : "コンピューターのアップデートが必要なときもお知らせします"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC에 업데이트가 필요할 때도 알려 줍니다"
+            "value" : "컴퓨터에 업데이트가 필요할 때도 알려 줍니다"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Também avisa quando seu PC precisa de uma atualização"
+            "value" : "Também avisa quando seu computador precisa de uma atualização"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Также сообщает, когда обновление нужно ПК"
+            "value" : "Также сообщает, когда обновление нужно компьютеру"
           }
         },
         "zh-Hans" : {
@@ -32471,7 +32471,7 @@
         }
       }
     },
-    "While you use your PC" : {
+    "While you use your computer" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -32483,55 +32483,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Während du deinen PC benutzt"
+            "value" : "Während du deinen Computer benutzt"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "While you use your PC"
+            "value" : "While you use your computer"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mientras usas tu PC"
+            "value" : "Mientras usas tu computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pendant que vous utilisez votre PC"
+            "value" : "Pendant que vous utilisez votre ordinateur"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "जब तक आप अपना PC इस्तेमाल करते हैं"
+            "value" : "जब तक आप अपना कंप्यूटर इस्तेमाल करते हैं"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC を使っている間"
+            "value" : "コンピューターを使っている間"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC를 사용하는 동안"
+            "value" : "컴퓨터를 사용하는 동안"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enquanto você usa seu PC"
+            "value" : "Enquanto você usa seu computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Пока вы пользуетесь ПК"
+            "value" : "Пока вы пользуетесь компьютером"
           }
         },
         "zh-Hans" : {
@@ -32613,7 +32613,7 @@
         }
       }
     },
-    "Reconnecting to your PC" : {
+    "Reconnecting to your computer" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -32625,55 +32625,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verbindung zum PC wird wiederhergestellt"
+            "value" : "Verbindung zum Computer wird wiederhergestellt"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reconnecting to your PC"
+            "value" : "Reconnecting to your computer"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Volviendo a conectar con tu PC"
+            "value" : "Volviendo a conectar con tu computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reconnexion à votre PC"
+            "value" : "Reconnexion à votre ordinateur"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "आपके PC से फिर से कनेक्ट हो रहा है"
+            "value" : "आपके कंप्यूटर से फिर से कनेक्ट हो रहा है"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC に再接続中"
+            "value" : "コンピューターに再接続中"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC에 다시 연결하는 중"
+            "value" : "컴퓨터에 다시 연결하는 중"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reconectando ao seu PC"
+            "value" : "Reconectando ao seu computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Повторное подключение к ПК"
+            "value" : "Повторное подключение к компьютеру"
           }
         },
         "zh-Hans" : {
@@ -35169,7 +35169,7 @@
         }
       }
     },
-    "Forgetting your paired PCs can't be undone." : {
+    "Forgetting your paired computers can't be undone." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -35181,55 +35181,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wenn du die gekoppelten PCs entfernst, lässt sich das nicht rückgängig machen."
+            "value" : "Wenn du die gekoppelten Computer entfernst, lässt sich das nicht rückgängig machen."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Forgetting your paired PCs can't be undone."
+            "value" : "Forgetting your paired computers can't be undone."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Olvidar los PC vinculados no se puede deshacer."
+            "value" : "Olvidar las computadoras vinculadas no se puede deshacer."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "L'oubli des PC jumelés est irréversible."
+            "value" : "L'oubli des ordinateurs jumelés est irréversible."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "पेयर किए गए PC भूल जाने के बाद इसे वापस नहीं लिया जा सकता।"
+            "value" : "पेयर किए गए कंप्यूटर भूल जाने के बाद इसे वापस नहीं लिया जा सकता।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ペアリング済みの PC を削除すると、元に戻せません。"
+            "value" : "ペアリング済みのコンピューターを削除すると、元に戻せません。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "페어링된 PC를 삭제하면 되돌릴 수 없습니다."
+            "value" : "페어링된 컴퓨터를 삭제하면 되돌릴 수 없습니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Não é possível desfazer depois de esquecer os PCs pareados."
+            "value" : "Não é possível desfazer depois de esquecer os computadores pareados."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Забыть сопряжённые ПК — это действие нельзя отменить."
+            "value" : "Забыть сопряжённые компьютеры — это действие нельзя отменить."
           }
         },
         "zh-Hans" : {
@@ -35666,7 +35666,7 @@
         }
       }
     },
-    "Touch now controls your PC" : {
+    "Touch now controls your computer" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -35678,55 +35678,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Touch steuert jetzt deinen PC"
+            "value" : "Touch steuert jetzt deinen Computer"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Touch now controls your PC"
+            "value" : "Touch now controls your computer"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El tacto ahora controla tu PC"
+            "value" : "El tacto ahora controla tu computadora"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le toucher contrôle maintenant votre PC"
+            "value" : "Le toucher contrôle maintenant votre ordinateur"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "टच अब आपके PC को नियंत्रित करता है"
+            "value" : "टच अब आपके कंप्यूटर को नियंत्रित करता है"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "タッチで PC を操作できます"
+            "value" : "タッチでコンピューターを操作できます"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이제 터치로 PC 제어"
+            "value" : "이제 터치로 컴퓨터 제어"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O toque agora controla seu PC"
+            "value" : "O toque agora controla seu computador"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Касания теперь управляют ПК"
+            "value" : "Касания теперь управляют компьютером"
           }
         },
         "zh-Hans" : {
@@ -35879,7 +35879,7 @@
         }
       }
     },
-    "Touch, picture and drawing are on your PC while you're connected." : {
+    "Touch, picture and drawing are on your computer while you're connected." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -35891,55 +35891,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Touch, Bild und Zeichnen sind auf deinem PC, solange du verbunden bist."
+            "value" : "Touch, Bild und Zeichnen sind auf deinem Computer, solange du verbunden bist."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Touch, picture and drawing are on your PC while you're connected."
+            "value" : "Touch, picture and drawing are on your computer while you're connected."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El tacto, la imagen y el dibujo están en tu PC mientras estás conectado."
+            "value" : "El tacto, la imagen y el dibujo están en tu computadora mientras estás conectado."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le toucher, l’image et le dessin sont sur votre PC tant que vous êtes connecté."
+            "value" : "Le toucher, l’image et le dessin sont sur votre ordinateur tant que vous êtes connecté."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "कनेक्ट रहने पर टच, तस्वीर और ड्रॉइंग की सेटिंग्स आपके PC पर हैं।"
+            "value" : "कनेक्ट रहने पर टच, तस्वीर और ड्रॉइंग की सेटिंग्स आपके कंप्यूटर पर हैं।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "接続中は、タッチ、画面、描画の設定は PC にあります。"
+            "value" : "接続中は、タッチ、画面、描画の設定はコンピューターにあります。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "연결되어 있는 동안 터치, 화면, 그리기 설정은 PC에 있습니다."
+            "value" : "연결되어 있는 동안 터치, 화면, 그리기 설정은 컴퓨터에 있습니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toque, imagem e desenho ficam no seu PC enquanto você está conectado."
+            "value" : "Toque, imagem e desenho ficam no seu computador enquanto você está conectado."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Пока вы подключены, касания, изображение и рисование — на вашем ПК."
+            "value" : "Пока вы подключены, касания, изображение и рисование — на вашем компьютере."
           }
         },
         "zh-Hans" : {
@@ -36092,7 +36092,7 @@
         }
       }
     },
-    "Drawing mode is on. Apple Pencil and keyboard control your PC, your fingers don't" : {
+    "Drawing mode is on. Apple Pencil and keyboard control your computer, your fingers don't" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -36104,55 +36104,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Der Zeichenmodus ist an. Apple Pencil und Tastatur steuern deinen PC, deine Finger nicht"
+            "value" : "Der Zeichenmodus ist an. Apple Pencil und Tastatur steuern deinen Computer, deine Finger nicht"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Drawing mode is on. Apple Pencil and keyboard control your PC, your fingers don't"
+            "value" : "Drawing mode is on. Apple Pencil and keyboard control your computer, your fingers don't"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El modo de dibujo está activado. Apple Pencil y el teclado controlan tu PC, los dedos no"
+            "value" : "El modo de dibujo está activado. Apple Pencil y el teclado controlan tu computadora, los dedos no"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le mode dessin est activé. L'Apple Pencil et le clavier contrôlent votre PC, mais pas vos doigts"
+            "value" : "Le mode dessin est activé. L'Apple Pencil et le clavier contrôlent votre ordinateur, mais pas vos doigts"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ड्रॉइंग मोड चालू है। Apple Pencil और कीबोर्ड आपके PC को नियंत्रित करते हैं, उँगलियाँ नहीं"
+            "value" : "ड्रॉइंग मोड चालू है। Apple Pencil और कीबोर्ड आपके कंप्यूटर को नियंत्रित करते हैं, उँगलियाँ नहीं"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "描画モードがオンです。Apple Pencil とキーボードで PC を操作できます。指では操作できません"
+            "value" : "描画モードがオンです。Apple Pencil とキーボードでコンピューターを操作できます。指では操作できません"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "그리기 모드가 켜졌습니다. Apple Pencil과 키보드로 PC 제어, 손가락으로는 제어 안 됨"
+            "value" : "그리기 모드가 켜졌습니다. Apple Pencil과 키보드로 컴퓨터 제어, 손가락으로는 제어 안 됨"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O modo de desenho está ativado. O Apple Pencil e o teclado controlam seu PC, os dedos não"
+            "value" : "O modo de desenho está ativado. O Apple Pencil e o teclado controlam seu computador, os dedos não"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Режим рисования включён. Apple Pencil и клавиатура управляют вашим ПК, а пальцы — нет"
+            "value" : "Режим рисования включён. Apple Pencil и клавиатура управляют вашим компьютером, а пальцы — нет"
           }
         },
         "zh-Hans" : {
@@ -36301,77 +36301,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "触控操作 Mac"
-          }
-        }
-      }
-    },
-    "While it's on, your fingers do nothing on the picture and the Mac's sound is off." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "أثناء تشغيله، لا يؤثر لمس الصورة بأصابعك ويكون صوت الـ Mac متوقفًا."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Solange er an ist, bewirken deine Finger auf dem Bild nichts und der Mac-Ton ist aus."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "While it's on, your fingers do nothing on the picture and the Mac's sound is off."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Mientras está activado, los dedos no hacen nada sobre la imagen y el sonido de la Mac está desactivado."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Tant qu'il est activé, vos doigts n'ont aucun effet sur l'image et le son du Mac est coupé."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "इसके चालू रहने पर तस्वीर पर उँगलियों का असर नहीं होता और Mac की आवाज़ बंद रहती है।"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "オンの間は、画面を指で触っても反応せず、Mac の音も出ません。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "켜져 있는 동안에는 화면을 손가락으로 만져도 반응하지 않고 Mac 소리도 나지 않습니다."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enquanto ele está ativado, os dedos não fazem nada na imagem e o som do Mac fica desligado."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Пока он включён, касания пальцами на изображении не действуют, а звук Mac выключен."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "开启时，手指在画面上不起作用，Mac 声音也会关闭。"
           }
         }
       }
@@ -39865,78 +39794,6 @@
         }
       }
     },
-    "It's showing there now. You only do this once." : {
-      "comment" : "The code is on the computer that the title names",
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "يظهر هناك الآن. تفعل ذلك مرة واحدة فقط."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Er wird dort gerade angezeigt. Das machst du nur einmal."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "It's showing there now. You only do this once."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Aparece ahí ahora. Solo lo haces una vez."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Il s'y affiche en ce moment. Vous ne le faites qu'une fois."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "यह अभी वहाँ दिख रहा है। यह सिर्फ़ एक बार करना है।"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "いま表示されています。入力は一度だけです。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "지금 표시되어 있습니다. 한 번만 하면 됩니다."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ele está aparecendo lá agora. Você só faz isso uma vez."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сейчас он показан там. Это нужно сделать только один раз."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "配对码现在就显示在那里。只需输入一次。"
-          }
-        }
-      }
-    },
     "The picture comes back as soon as it answers." : {
       "comment" : "Over the held picture, under \"Reconnecting to\" and the computer's name",
       "extractionState" : "manual",
@@ -43021,7 +42878,7 @@
         }
       }
     },
-    "For programs on your PC. You are asked each time." : {
+    "For programs on your computer. You are asked each time." : {
       "comment" : "Under the switch Camera for video calls",
       "extractionState" : "manual",
       "localizations" : {
@@ -43034,55 +42891,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Für Programme auf deinem PC. Du wirst jedes Mal gefragt."
+            "value" : "Für Programme auf deinem Computer. Du wirst jedes Mal gefragt."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "For programs on your PC. You are asked each time."
+            "value" : "For programs on your computer. You are asked each time."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Para los programas de tu PC. Se te pregunta cada vez."
+            "value" : "Para los programas de tu computadora. Se te pregunta cada vez."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pour les programmes de votre PC. On vous le demande à chaque fois."
+            "value" : "Pour les programmes de votre ordinateur. On vous le demande à chaque fois."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "आपके PC के प्रोग्राम के लिए। हर बार आपसे पूछा जाता है।"
+            "value" : "आपके कंप्यूटर के प्रोग्राम के लिए। हर बार आपसे पूछा जाता है।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC のプログラム用です。毎回確認します。"
+            "value" : "コンピューターのプログラム用です。毎回確認します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC의 프로그램용입니다. 매번 물어봅니다."
+            "value" : "컴퓨터의 프로그램용입니다. 매번 물어봅니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Para programas no seu PC. Você é consultado a cada vez."
+            "value" : "Para programas no seu computador. Você é consultado a cada vez."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Для программ на вашем ПК. Вопрос появляется каждый раз."
+            "value" : "Для программ на вашем компьютере. Вопрос появляется каждый раз."
           }
         },
         "zh-Hans" : {
@@ -44089,7 +43946,7 @@
         }
       }
     },
-    "Forget this PC?" : {
+    "Forget this computer?" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
@@ -44101,55 +43958,55 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Diesen PC vergessen?"
+            "value" : "Diesen Computer vergessen?"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Forget this PC?"
+            "value" : "Forget this computer?"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "¿Olvidar este PC?"
+            "value" : "¿Olvidar esta computadora?"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Oublier ce PC ?"
+            "value" : "Oublier cet ordinateur ?"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "इस PC को भूल जाएँ?"
+            "value" : "इस कंप्यूटर को भूल जाएँ?"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "この PC を削除しますか？"
+            "value" : "このコンピューターを削除しますか？"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 PC를 지울까요?"
+            "value" : "이 컴퓨터를 지울까요?"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esquecer este PC?"
+            "value" : "Esquecer este computador?"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Забыть этот ПК?"
+            "value" : "Забыть этот компьютер?"
           }
         },
         "zh-Hans" : {
@@ -46854,6 +46711,77 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "按下时轻轻振动一下"
+          }
+        }
+      }
+    },
+    "Look at EternalMonitor on your PC for the code. You only do this once." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ابحث عن الرمز في EternalMonitor على الكمبيوتر. تفعل ذلك مرة واحدة فقط."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sieh für den Code in EternalMonitor auf deinem PC nach. Das machst du nur einmal."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Look at EternalMonitor on your PC for the code. You only do this once."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Busca el código en EternalMonitor en tu PC. Solo lo haces una vez."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cherchez le code dans EternalMonitor sur votre PC. Vous ne le faites qu'une fois."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "कोड के लिए अपने PC पर EternalMonitor देखें। यह सिर्फ़ एक बार करना है।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コードは PC の EternalMonitor で確認してください。入力は一度だけです。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC의 EternalMonitor에서 코드를 확인하세요. 한 번만 하면 됩니다."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Veja o código no EternalMonitor no seu PC. Você só faz isso uma vez."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Код смотрите в EternalMonitor на ПК. Это нужно сделать только один раз."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在电脑上的 EternalMonitor 中查看配对码。只需输入一次。"
           }
         }
       }

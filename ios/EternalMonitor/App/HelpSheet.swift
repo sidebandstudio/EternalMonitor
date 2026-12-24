@@ -30,7 +30,7 @@ struct HelpSheet: View {
         var title: Phrase {
             switch self {
             case .secondScreen: return Phrase("Use a second screen")
-            case .mirror: return Phrase("Mirror my PC")
+            case .mirror: return Phrase("Mirror my computer")
             case .draw: return Phrase("Draw")
             case .cable: return Phrase("Use a cable")
             case .connect: return Phrase("Just connect")
@@ -132,7 +132,7 @@ struct HelpSheet: View {
             .accessibilityIdentifier("help.details")
             Rectangle().fill(Theme.border).frame(height: 1)
             Toggle(isOn: $leavesOutNames) {
-                Text(L("Leave out PC names and addresses")).font(.app(17, relativeTo: .body)).foregroundStyle(Theme.text)
+                Text(L("Leave out computer names and addresses")).font(.app(17, relativeTo: .body)).foregroundStyle(Theme.text)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)

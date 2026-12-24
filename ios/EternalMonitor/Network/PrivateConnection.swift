@@ -947,10 +947,10 @@ enum NotPrivate {
         self = info.hostCaps & HelloAck.hostCapV3 == 0 ? .olderPC : .notThisTime
     }
 
-    var text: String {
+    func text(on kind: Computer.Kind?) -> String {
         switch self {
-        case .olderPC: return L("Your PC has an older version. It becomes private once you update EternalMonitor there.")
-        case .notThisTime: return L("Your PC couldn't make it private this time. Restart EternalMonitor there, then connect again.")
+        case .olderPC: return L("Your PC has an older version. It becomes private once you update EternalMonitor there.", on: kind)
+        case .notThisTime: return L("Your PC couldn't make it private this time. Restart EternalMonitor there, then connect again.", on: kind)
         }
     }
 }

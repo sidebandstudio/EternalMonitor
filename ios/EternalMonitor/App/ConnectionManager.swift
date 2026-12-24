@@ -1023,6 +1023,10 @@ final class ConnectionManager: ObservableObject {
     var sessionHostIsMac: Bool {
         (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapMac != 0
     }
+    /// What the connected computer is. One that says nothing is an older PC.
+    var sessionKind: Computer.Kind? {
+        hostInfo == nil ? nil : sessionHostIsMac ? .mac : .windows
+    }
     /// Touches control the computer. A Mac says when they can't.
     var sessionHasControl: Bool {
         sessionWantsInput && (!sessionHostIsMac || sessionHasKeyboard)
@@ -1404,7 +1408,7 @@ final class ConnectionManager: ObservableObject {
         problem = nil
         connectionError = switch error {
         case .thisApp: L("That code gets this app, and you have it already. Click \"I have it already\" on your computer and scan the next code.")
-        case .wrongScheme: L("That code isn't from EternalMonitor. Scan the one your PC shows.")
+        case .wrongScheme: L("That code isn't from EternalMonitor. Scan the one your computer shows.")
         default: L("That code couldn't be read. Scan it again, or type the address.")
         }
     }
@@ -2305,6 +2309,7 @@ final class ConnectionManager: ObservableObject {
                     // may belong to another PC that had this address.
                     self.awaitingPairing = true
                     let prompt = self.pairingPrompt ?? PairingModel()
+                    prompt.kind = self.attemptComputer?.kind
                     prompt.goes(open: connection?.codeIsOpen == true)
                     if showsNoCode { prompt.showsNoCode() } else { prompt.reject(status) }
                     self.pairingPrompt = prompt
@@ -2315,12 +2320,12 @@ final class ConnectionManager: ObservableObject {
                 case .busy:
                     self.problem = .pcBusy
                 case .tabletNeedsInput:
-                    self.connectionError = L("Graphics tablet needs input. In Settings on this iPad, turn on \"Touch controls the PC\", then reconnect.")
+                    self.connectionError = L("Graphics tablet needs input. In Settings on this iPad, turn on \"Touch controls the PC\", then reconnect.", on: nil)
                 case .versionUnsupported:
                     self.versionMismatch = mismatch
                     self.connectionError = self.versionMismatch?.message ?? VersionMismatch.unknownMessage
                 default:
-                    self.connectionError = L("Your PC turned down the connection. Look at EternalMonitor on the PC.")
+                    self.connectionError = L("Your PC turned down the connection. Look at EternalMonitor on the PC.", on: self.attemptComputer?.kind)
                 }
                 self.record(.error, "ctrl", self.connectionError ?? self.problem.map { "\($0)" } ?? "rejected")
                 switch status {

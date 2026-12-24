@@ -692,10 +692,10 @@ extension ConnectionManager.Note {
 
     func sentence(pc: String?) -> String {
         switch self {
-        case .touchOn: pc.map { L("Touch now controls \($0)") } ?? L("Touch now controls your PC")
+        case .touchOn: pc.map { L("Touch now controls \($0)") } ?? L("Touch now controls your computer")
         case .touchOff: L("Touch is off. You can only look")
         case .drawingOn: pc.map { L("Drawing mode is on. Apple Pencil and keyboard control \($0), your fingers don't") }
-            ?? L("Drawing mode is on. Apple Pencil and keyboard control your PC, your fingers don't")
+            ?? L("Drawing mode is on. Apple Pencil and keyboard control your computer, your fingers don't")
         case .drawingOff: L("Drawing mode is off")
         }
     }

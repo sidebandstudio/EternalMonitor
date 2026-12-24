@@ -101,14 +101,14 @@ struct ConnectView: View {
                 scanned(value)
             }, onCancel: { showQRScanner = false })
         }
-        .alert(L("Forgetting your paired PCs can't be undone."), isPresented: $forgetsPairings) {
+        .alert(L("Forgetting your paired computers can't be undone."), isPresented: $forgetsPairings) {
             Button(L("Forget"), role: .destructive) {
                 // The screen stays if the iPad still can't.
                 if connectionManager.forgetPairedHosts() { goHome() }
             }
             Button(L("Cancel"), role: .cancel) {}
         }
-        .alert(connectionManager.attemptComputer.map { L("Forget \($0.inText)?") } ?? L("Forget this PC?"), isPresented: $forgetsPC) {
+        .alert(connectionManager.attemptComputer.map { L("Forget \($0.inText)?") } ?? L("Forget this computer?"), isPresented: $forgetsPC) {
             Button(L("Forget"), role: .destructive) {
                 connectionManager.forgetThisPC()
                 search()
@@ -234,13 +234,13 @@ struct ConnectView: View {
         if connectionManager.hostInfo != nil { return L("Almost there") }
         if connectionManager.transportMode == "USB" { return L("Connecting by cable") }
         // Mobile data and a VPN aren't Wi-Fi.
-        return connectionManager.attemptIsAtHome ? L("Connecting over Wi-Fi") : L("Connecting to your PC")
+        return connectionManager.attemptIsAtHome ? L("Connecting over Wi-Fi") : L("Connecting to your computer")
     }
 
     /// The PC answered; why there is no picture yet.
     private var slowNote: String? {
         if let card = connectionManager.pcGraphicsCard { return card.short }
-        return connectionManager.pictureIsSlow ? L("Your PC is still working on it.") : nil
+        return connectionManager.pictureIsSlow ? L("Your PC is still working on it.", on: connectionManager.sessionKind) : nil
     }
 
     // MARK: - The PCs
@@ -358,6 +358,8 @@ struct ConnectView: View {
             typesAddress = true
         case .updateThisApp: IPadUpdate.open()
         case .pairAgain, .pair, .connect: connectionManager.pairAgain()
+        // The search shows the computer, if this Wi-Fi has it.
+        case .useWiFi: goHome()
         case .forgetPC: forgetsPC = true
         case .forgetAll: forgetsPairings = true
         }

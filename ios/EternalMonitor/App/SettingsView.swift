@@ -44,7 +44,7 @@ struct SettingsView: View {
                 VStack(spacing: 14) {
                     if let why = connectionManager.notPrivate {
                         SettingsCard {
-                            SettingsRow(title: L("This connection isn't private yet"), detail: why.text) {}
+                            SettingsRow(title: L("This connection isn't private yet"), detail: why.text(on: connectionManager.sessionKind)) {}
                                 .accessibilityIdentifier("settings.notPrivate")
                         }
                     }
@@ -115,9 +115,8 @@ struct SettingsView: View {
             // off here.
             if offersDrawingMode {
                 SettingsSwitch(title: L("Drawing mode"),
-                               detail: connectionManager.sessionHostIsMac
-                                   ? L("While it's on, your fingers do nothing on the picture and the Mac's sound is off.")
-                                   : L("While it's on, your fingers do nothing on the picture and the PC's sound is off."),
+                               detail: L("While it's on, your fingers do nothing on the picture and the PC's sound is off.",
+                                         on: connectionManager.sessionKind),
                                isOn: .init { settings.drawingMode } set: {
                                    settings.drawingMode = $0
                                    connectionManager.applyDrawingMode()
@@ -135,7 +134,7 @@ struct SettingsView: View {
             connectsByItself
             SettingsLine()
             // The controls over the picture have it too.
-            SettingsSwitch(title: L("Keep the screen on"), detail: L("While you use your PC"),
+            SettingsSwitch(title: L("Keep the screen on"), detail: L("While you use your computer"),
                            isOn: $settings.keepScreenAwake, id: "settings.keepScreenAwake")
             SettingsLine()
             touch
@@ -166,12 +165,12 @@ struct SettingsView: View {
 
     // Advanced has the part about switching apps on its own.
     private var connectsByItself: some View {
-        SettingsSwitch(title: L("Connect by itself"), detail: L("To the PC you used last"),
+        SettingsSwitch(title: L("Connect by itself"), detail: L("To the computer you used last"),
                        isOn: $settings.connectsByItself, id: "settings.connectByItself")
     }
 
     private var touch: some View {
-        SettingsSwitch(title: L("Touch controls the PC"), detail: touchDetail, isOn: $settings.controlPC, id: "settings.controlPC")
+        SettingsSwitch(title: L("Touch controls the PC", on: connectionManager.sessionKind), detail: touchDetail, isOn: $settings.controlPC, id: "settings.controlPC")
     }
 
     private var languages: some View {
@@ -185,7 +184,7 @@ struct SettingsView: View {
     }
 
     private var byCable: some View {
-        SettingsSwitch(title: L("Connect by cable"), detail: L("When you plug this iPad into the PC"),
+        SettingsSwitch(title: L("Connect by cable"), detail: L("When you plug this iPad into the computer"),
                        isOn: $settings.allowUSB, id: "settings.allowUSB")
     }
 
@@ -265,7 +264,7 @@ struct SettingsView: View {
     private var advancedRows: some View {
         VStack(spacing: 0) {
             SettingsLine()
-            SettingsMenu(title: L("Frame rate"), detail: frameRateWaits ? nextConnection : L("Automatic follows your PC"),
+            SettingsMenu(title: L("Frame rate"), detail: frameRateWaits ? nextConnection : L("Automatic follows your computer"),
                          selection: $settings.targetFPS,
                          value: settings.targetFPS == FrameRate.automatic ? L("Automatic") : "\(settings.targetFPS) fps",
                          id: "settings.targetFPS") {
@@ -298,15 +297,15 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings.typeAddress")
                 SettingsLine()
             }
-            SettingsRow(title: L("Forget paired PCs"), detail: forgetDetail, controlSpeaks: true) {
+            SettingsRow(title: L("Forget paired computers"), detail: forgetDetail, controlSpeaks: true) {
                 Button(forgot ? L("Forgotten") : L("Forget")) { asksToForget = true }
                 .buttonStyle(SettingsButtonStyle())
                 .disabled(forgot)
-                .accessibilityLabel(L("Forget paired PCs"))
+                .accessibilityLabel(L("Forget paired computers"))
                 .accessibilityValue(forgot ? L("Forgotten") : "")
                 .accessibilityHint(forgetDetail)
                 .accessibilityIdentifier("settings.forgetPairings")
-                .alert(L("Forgetting your paired PCs can't be undone."), isPresented: $asksToForget) {
+                .alert(L("Forgetting your paired computers can't be undone."), isPresented: $asksToForget) {
                     Button(L("Forget"), role: .destructive) {
                         forgot = connectionManager.forgetPairedHosts()
                         couldNotForget = !forgot
@@ -365,7 +364,7 @@ private struct SettingsMoved: View {
     let isMac: Bool
 
     private var words: String {
-        guard let pc else { return L("Touch, picture and drawing are on your PC while you're connected.") }
+        guard let pc else { return L("Touch, picture and drawing are on your computer while you're connected.") }
         return isMac ? L("Touch and picture are now on \(pc): open EternalMonitor there and click Device settings.")
             : L("Touch, picture and drawing are now on \(pc): open EternalMonitor there and click iPad settings.")
     }
@@ -418,7 +417,7 @@ struct PencilSettings: View {
                 if connectionManager.state == .connected {
                     SettingsLine()
                     SettingsValue(title: "Apple Pencil",
-                                  value: connectionManager.sessionHasPen ? L("Ready to draw") : L("Not available from this PC"),
+                                  value: connectionManager.sessionHasPen ? L("Ready to draw") : L("Not available from this PC", on: connectionManager.sessionKind),
                                   id: "settings.pencilNow")
                     SettingsLine()
                     SettingsValue(title: L("Drawing mode now"), value: connectionManager.sessionDrawingMode ? L("On") : L("Off"),
@@ -433,7 +432,8 @@ struct PencilSettings: View {
                     }
                 }
             }
-            SettingsNote(text: L("While it's on, your fingers do nothing on the picture and the PC's sound is off."))
+            SettingsNote(text: L("While it's on, your fingers do nothing on the picture and the PC's sound is off.",
+                                 on: connectionManager.sessionKind))
             SettingsNote(text: L("In Clip Studio Paint, choose Preferences > Tablet > Tablet PC."))
         }
     }

@@ -61,9 +61,39 @@ final class TroubleTests: XCTestCase {
         let new = Trouble(.newPC("Den\u{202E}"), pc: studio)
         XCTAssertEqual(new.shownTitle, "Pair with Den?")
         XCTAssertFalse(new.title.english.contains("Den"))
-        XCTAssertEqual(Trouble(.newPC("")).shownTitle, "Pair with this PC?")
+        XCTAssertEqual(Trouble(.newPC("")).shownTitle, "Pair with this computer?")
         XCTAssertEqual(Trouble(.notPrivate("Den"), pc: studio).shownTitle, "Connect to Den?")
-        XCTAssertEqual(Trouble(.notPrivate("")).shownTitle, "Connect to this PC?")
+        XCTAssertEqual(Trouble(.notPrivate("")).shownTitle, "Connect to this computer?")
+    }
+
+    /// A Mac is a Mac, and a computer that doesn't say what it is no PC.
+    func testTheWordForTheComputerIsRight() {
+        let mac = Computer(name: "Studio", kind: .mac), unknown = Computer(name: "Studio")
+        XCTAssertEqual(Trouble(.couldNotConnect, pc: mac).detail.text, "Open EternalMonitor on your Mac, then try again.")
+        XCTAssertEqual(Trouble(.couldNotConnect, pc: unknown).detail.text, "Open EternalMonitor on your computer, then try again.")
+        XCTAssertEqual(Trouble(.couldNotConnect, pc: Computer(name: "Studio", kind: .windows)).detail.text,
+                       "Open EternalMonitor on your PC, then try again.")
+        XCTAssertEqual(Trouble(.badAddress("studio"), pc: mac).detail.text, "Check studio against the address on your Mac.")
+        XCTAssertEqual(Trouble(.newPC("Den"), pc: mac).detail.text,
+                       DeviceNoun.worded("This iPad doesn't know the computer on the cable. Pair only with a computer you trust."), "it is another one")
+        let word = try! NSRegularExpression(pattern: #"\bPCs?\b"#)
+        let saysPC = { (text: String) in word.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil }
+        for problem in Self.problems {
+            // Only Windows has these.
+            if case .pcGraphicsCard = problem { continue }
+            for pc in [mac, unknown, nil] {
+                for comesBack in [true, false] {
+                    let trouble = Trouble(problem, pc: pc, comesBack: comesBack, isPrivate: true)
+                    for phrase in [trouble.detail, trouble.hint, trouble.waiting].compactMap({ $0 }) {
+                        XCTAssertFalse(saysPC(phrase.text), "\(problem): \(phrase.text)")
+                    }
+                    XCTAssertFalse(saysPC(trouble.shownTitle), "\(problem): \(trouble.shownTitle)")
+                }
+            }
+        }
+        for mismatch in [VersionMismatch.pcOlder, .pcLegacy] {
+            XCTAssertFalse(saysPC(Trouble(mismatch, pc: mac).detail.text))
+        }
     }
 
     /// Try again could only answer the cable, which the person turned off.
@@ -71,6 +101,10 @@ final class TroubleTests: XCTestCase {
         XCTAssertEqual(Trouble(.lost(.usbTurnedOff)).action, .useCable)
         XCTAssertFalse(Trouble(.lost(.usbTurnedOff)).offersCable, "once is enough")
         XCTAssertEqual(Trouble(.lost(.cableUnplugged)).action, .retry, "this one is only out")
+        for problem: ConnectionProblem in [.lost(.cableUnplugged), .usbFailed, .noReply(usb: true)] {
+            XCTAssertEqual(Trouble(problem).otherwise, .useWiFi, "\(problem): another cable is no other way")
+            XCTAssertFalse(Trouble(problem).offersCable, "\(problem)")
+        }
     }
 
     /// Only an iPad that is still watching for the PC says it will connect
@@ -145,7 +179,7 @@ final class TroubleTests: XCTestCase {
             XCTAssertEqual(waiting.action, .retry, "also while this iPad asks the PC by itself")
             XCTAssertEqual(itself.title, Trouble(.noReply(usb: false), pc: Computer(name: "Studio")).title)
             XCTAssertNil(Trouble(problem).hint)
-            XCTAssertNil(Trouble(problem).otherwise)
+            XCTAssertNotEqual(Trouble(problem).otherwise, .forgetPC)
         }
         XCTAssertNil(Trouble(.reconnecting(attempt: 1, of: 6), isPrivate: true).otherwise, "it still tries")
         XCTAssertNil(Trouble(.pcAsleep, isPrivate: true).otherwise, "that PC did answer")

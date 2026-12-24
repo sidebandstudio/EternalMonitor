@@ -81,7 +81,7 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Help | Ayuda | مساعدة | 帮助 | सहायता | Справка | ヘルプ | Ajuda | Aide | Hilfe | 도움말 |
 | Get help | Obtener ayuda | الحصول على مساعدة | 获取帮助 | मदद लें | Получить помощь | サポートに連絡 | Obter ajuda | Obtenir de l'aide | Hilfe holen | 도움받기 |
 | Use a second screen (in Get help) | Usar una segunda pantalla | استخدام شاشة ثانية | 使用第二屏幕 | दूसरी स्क्रीन इस्तेमाल करना | Использовать второй экран | セカンドスクリーンを使う | Usar uma segunda tela | Utiliser un second écran | Zweiten Bildschirm nutzen | 두 번째 화면 사용 |
-| Mirror my PC (in Get help) | Duplicar mi PC | عكس شاشة الكمبيوتر | 镜像我的电脑 | मेरे PC को मिरर करना | Повторить экран ПК | PC をミラーリング | Espelhar meu PC | Recopier l'écran de mon PC | Meinen PC spiegeln | 내 PC 미러링 |
+| Mirror my computer (in Get help) | Duplicar mi computadora | عكس شاشة الكمبيوتر | 镜像我的电脑 | मेरे कंप्यूटर को मिरर करना | Повторить экран компьютера | コンピューターをミラーリング | Espelhar meu computador | Recopier l'écran de mon ordinateur | Meinen Computer spiegeln | 내 컴퓨터 미러링 |
 | Draw (in Get help) | Dibujar | الرسم | 绘画 | ड्रॉ करना | Рисовать | 絵を描く | Desenhar | Dessiner | Zeichnen | 그림 그리기 |
 | Just connect (in Get help) | Solo conectarme | مجرد الاتصال | 只是连接 | बस कनेक्ट करना | Просто подключиться | 接続するだけ | Só conectar | Juste me connecter | Nur verbinden | 연결만 하기 |
 | Advanced | Avanzado | متقدم | 高级 | उन्नत | Дополнительно | 詳細 | Avançado | Avancé | Erweitert | 고급 |

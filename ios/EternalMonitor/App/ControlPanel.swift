@@ -96,6 +96,7 @@ struct ControlPanel: View, Equatable {
     private var compact: Bool { low && !narrow }
     private var screen: ScreenControls { facts.screen }
     private var mac: Bool { screen.isMac }
+    private var kind: Computer.Kind { mac ? .mac : .windows }
     /// Second screen's own tiles stay in place while it comes.
     private var comes: Bool { screen.isChanging(.mode) }
     /// A Mac's screen can't be turned, and has no text size to set.
@@ -201,8 +202,7 @@ struct ControlPanel: View, Equatable {
             }
             if let drawing = facts.drawingMode {
                 switchRow(.drawingMode, L("Drawing mode"),
-                          mac ? L("While it's on, your fingers do nothing on the picture and the Mac's sound is off.")
-                              : L("While it's on, your fingers do nothing on the picture and the PC's sound is off."),
+                          L("While it's on, your fingers do nothing on the picture and the PC's sound is off.", on: kind),
                           on: drawing, id: "display.drawingMode")
             }
             if facts.pcDecides {
@@ -218,7 +218,7 @@ struct ControlPanel: View, Equatable {
 
     @ViewBuilder private var streamTiles: some View {
         if facts.hasSound {
-            tile(.sound, L("Sound"), facts.soundHere ? L("On this iPad") : L("On your PC"),
+            tile(.sound, L("Sound"), facts.soundHere ? L("On this iPad") : L("On your PC", on: kind),
                  facts.soundHere ? "speaker.wave.2" : "speaker.slash", on: facts.soundHere, id: "display.sound")
         }
         if facts.hasKeyboard {
@@ -309,7 +309,7 @@ struct ControlPanel: View, Equatable {
         return layout {
             VStack(alignment: .leading, spacing: 3) {
                 Text(L("Text size")).font(.app(15, .medium, relativeTo: .subheadline))
-                Text(changing ? L("Changing…") : screen.text?.words ?? L("Set on your PC"))
+                Text(changing ? L("Changing…") : screen.text?.words ?? L("Set on your PC", on: kind))
                     .font(.app(13.5, relativeTo: .footnote))
                     .foregroundStyle(Theme.textMuted)
             }
@@ -647,7 +647,7 @@ extension ControlPanel.Facts.Link {
     }
 
     func words(pc: Computer?) -> String {
-        let pc = pc?.fullInText ?? L("Your PC")
+        let pc = pc?.fullInText ?? L("Your computer")
         return switch self {
         case .cable: L("\(pc), cable")
         case .wifi(3...): L("\(pc), strong Wi-Fi")

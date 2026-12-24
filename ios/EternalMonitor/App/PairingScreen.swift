@@ -73,9 +73,10 @@ struct PairingScreen: View {
     }
 
     @ViewBuilder private var title: some View {
-        ConnectTitle(text: pc.map { L("Type the code on \($0.inText)") } ?? L("Type the code on your PC"), size: 30)
+        ConnectTitle(text: pc.map { L("Type the code on \($0.inText)") } ?? L("Type the code on your computer"), size: 30)
         KindLine(pc: pc).padding(.top, 8)
-        Text(pc == nil ? L("It's showing on your PC now. You only do this once.") : L("It's showing there now. You only do this once."))
+        // It shows no code while another iPad is connected.
+        Text(L("Look at EternalMonitor on your PC for the code. You only do this once.", on: pc?.kind))
             .font(.app(17, relativeTo: .body))
             // An iPhone keeps most of its screen for the keys.
             .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))
@@ -83,7 +84,7 @@ struct PairingScreen: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 10)
         if model.isOpen {
-            Text(L("This connection isn't private: others on your network could look on. Update EternalMonitor on the PC to make it private."))
+            Text(L("This connection isn't private: others on your network could look on. Update EternalMonitor on the PC to make it private.", on: pc?.kind))
                 .font(.app(15, relativeTo: .callout))
                 .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))
                 .foregroundStyle(Theme.textMuted)

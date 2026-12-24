@@ -226,7 +226,7 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertTrue(report.waitForExistence(timeout: 5))
         let whole = expectation(for: NSPredicate(format: "value CONTAINS 'support report'"), evaluatedWith: report)
         XCTAssertEqual(XCTWaiter().wait(for: [whole], timeout: 15), .completed, report.value as? String ?? "")
-        XCTAssertTrue((report.value as? String ?? "").contains("Trying to: Mirror my PC"))
+        XCTAssertTrue((report.value as? String ?? "").contains("Trying to: Mirror my computer"))
         capture("help", app)
         app.buttons["help.cancel"].tap()
         XCTAssertTrue(app.buttons["connect.help"].waitForExistence(timeout: 5))
@@ -349,7 +349,7 @@ final class ConnectScreenTests: UITestCase {
         launchCleanly(app)
         let card = app.descendants(matching: .any)["connect.oldPC"]
         XCTAssertTrue(card.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertTrue(card.label.contains("Your PC app is out of date"), card.label)
+        XCTAssertTrue(card.label.contains("EternalMonitor on your computer is out of date"), card.label)
         XCTAssertTrue(card.label.contains("Update EternalMonitor on Studio PC for faster, steadier streaming."), card.label)
         XCTAssertTrue(card.label.contains("eternalmonitor.dev"), card.label)
         XCTAssertTrue(app.buttons["connect.type"].exists, "connecting isn't blocked")

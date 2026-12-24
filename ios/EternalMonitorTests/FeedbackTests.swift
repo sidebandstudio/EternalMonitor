@@ -69,7 +69,7 @@ final class FeedbackTests: XCTestCase {
     /// What people read before sending is what goes.
     func testThePreviewIsTheWholeMessage() {
         var request = FeedbackRequest(kind: .problem("Your PC didn't answer"), context: context,
-                                      answers: .init(goal: "Mirror my PC", comment: "Black screen"), route: .mail,
+                                      answers: .init(goal: "Mirror my computer", comment: "Black screen"), route: .mail,
                                       attachment: Data("the report".utf8))
         XCTAssertEqual(request.preview, """
             \(Feedback.attachmentNotice)
@@ -77,7 +77,7 @@ final class FeedbackTests: XCTestCase {
 
 
             --
-            Trying to: Mirror my PC
+            Trying to: Mirror my computer
             Problem: Your PC didn't answer
             App: EternalMonitor 0.3.2 (7) for iPad
             iPadOS: 26.2

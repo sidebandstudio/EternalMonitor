@@ -145,7 +145,7 @@ struct DisplayView: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.text)
                 .accessibilityHidden(true)
-            Text(L("Your PC has no active display. Turn on a screen to continue."))
+            Text(L("Your PC has no active display. Turn on a screen to continue.", on: connectionManager.sessionKind))
                 .font(.app(15, .semibold, relativeTo: .subheadline))
                 .foregroundStyle(Theme.text)
         }
@@ -154,7 +154,7 @@ struct DisplayView: View {
         .background(glass(Capsule()))
         .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L("Your PC has no active display. Turn on a screen to continue."))
+        .accessibilityLabel(L("Your PC has no active display. Turn on a screen to continue.", on: connectionManager.sessionKind))
         .accessibilityIdentifier("display.pcNoDisplay")
     }
 
@@ -210,7 +210,7 @@ struct DisplayView: View {
             ProgressView()
                 .tint(Theme.text)
                 .accessibilityHidden(true)
-            Text(L("Your PC is restarting the stream…"))
+            Text(L("Your PC is restarting the stream…", on: connectionManager.sessionKind))
                 .font(.app(15, .semibold, relativeTo: .subheadline))
                 .foregroundStyle(Theme.text)
         }
@@ -219,7 +219,7 @@ struct DisplayView: View {
         .background(glass(Capsule()))
         .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L("Your PC is restarting the stream…"))
+        .accessibilityLabel(L("Your PC is restarting the stream…", on: connectionManager.sessionKind))
         .accessibilityIdentifier("display.pcRestarting")
     }
 
@@ -268,7 +268,7 @@ private struct ReconnectingCard: View {
             // An iPhone on its side has no room for it.
             if height != .compact { PCPicture(kind: pc?.kind, width: 130) }
             VStack(spacing: 6) {
-                Text(pc.map { L("Reconnecting to \($0.inText)") } ?? L("Reconnecting to your PC"))
+                Text(pc.map { L("Reconnecting to \($0.inText)") } ?? L("Reconnecting to your computer"))
                     .font(.app(21, .semibold, relativeTo: .headline))
                     .foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
