@@ -75,6 +75,7 @@ pub(crate) mod renderer;
 mod screen_asks;
 mod settings_advanced;
 mod sign_in;
+mod star_ask;
 mod store_code;
 mod streaming;
 mod tablet_monitor;
@@ -558,6 +559,7 @@ pub struct AnalyzerApp {
     feedback: Option<feedback_panel::Draft>,
     feedback_ask: crate::feedback::Ask,
     star_clicked: bool,
+    star: star_ask::StarQuestion,
     /// Settings > Advanced is open.
     advanced_open: bool,
     /// What Share technical details sends is spelled out.
@@ -827,6 +829,7 @@ impl AnalyzerApp {
                 persisted.feedback_ask_done,
             ),
             star_clicked: persisted.star_clicked,
+            star: star_ask::StarQuestion::new(persisted.star_ask),
             advanced_open: false,
             diagnostics_open: false,
             listen_choices: Default::default(),
@@ -975,6 +978,7 @@ impl AnalyzerApp {
             feedback_sessions: self.feedback_ask.long_sessions,
             feedback_ask_done: self.feedback_ask.done,
             star_clicked: self.star_clicked,
+            star_ask: self.star.kept.clone(),
             window_drawing: self.settings_window_drawing,
             gpu_switch: self.control.shared.gpu_switch.lock().clone(),
             fix_resume: self.fix.resume(),
@@ -1838,8 +1842,10 @@ impl eframe::App for AnalyzerApp {
                             ui.set_opacity(shown);
                             ui.spacing_mut().item_spacing.y = 10.0;
                             self.tick_updates(ui.ctx(), &client);
+                            let top = ui.cursor().top();
                             self.mismatch_notice(ui, &client);
                             self.restart_banner(ui);
+                            self.star.notice = ui.cursor().top() > top;
                             // Rated at every report, whichever page shows it.
                             self.quality
                                 .update(client.session_id, client.report.as_ref());
@@ -1865,6 +1871,7 @@ impl eframe::App for AnalyzerApp {
         self.draw_feedback_panel(&ctx, &client);
         self.tour(&ctx, &client);
         self.quit_question(&ctx);
+        self.star_question(&ctx, &snap, &client);
         self.finish_sign_in_pass(&ctx);
     }
 
@@ -1891,6 +1898,7 @@ impl eframe::App for AnalyzerApp {
         let client = ClientSnapshot::take(&self.control);
         i18n::for_iphone(self.owner_has_iphone(&client));
         self.observe_session(&client);
+        self.star_logic(ctx, &client);
         self.fix_logic();
         #[cfg(windows)]
         {
@@ -2134,6 +2142,7 @@ impl AnalyzerApp {
     }
 
     fn help_menu(&mut self, ui: &mut egui::Ui, snap: &StatsSnapshot) {
+        let ctx = ui.ctx().clone();
         let button = widgets::tool_button(ui, Icon::Help, tr("Help"));
         self.tour.help = Some(button.rect);
         let mut stands = false;
@@ -2160,6 +2169,9 @@ impl AnalyzerApp {
             }
             if whats_new::exists(self.platform) && item(tr("What's new")) {
                 self.open_whats_new();
+            }
+            if item(tr("Star on GitHub")) {
+                self.open_star(&ctx);
             }
             if item(tr("Show the short tour")) {
                 self.tour.asked = true;

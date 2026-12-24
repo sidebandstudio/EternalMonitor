@@ -11,6 +11,15 @@ pub fn day_and_time(unix: u64) -> Option<(bool, String, String)> {
     Some((today, imp::time(&then)?, imp::date(&then)?))
 }
 
+/// The day it is here, as 20261224. 0 if this computer doesn't say.
+pub fn today() -> u32 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|now| imp::local(now.as_secs()))
+        .map_or(0, |now| imp::day(&now))
+}
+
 #[cfg(windows)]
 mod imp {
     use windows::core::PCWSTR;
@@ -40,6 +49,10 @@ mod imp {
 
     pub fn same_day(a: &SYSTEMTIME, b: &SYSTEMTIME) -> bool {
         (a.wYear, a.wMonth, a.wDay) == (b.wYear, b.wMonth, b.wDay)
+    }
+
+    pub fn day(at: &SYSTEMTIME) -> u32 {
+        u32::from(at.wYear) * 10_000 + u32::from(at.wMonth) * 100 + u32::from(at.wDay)
     }
 
     pub fn time(at: &SYSTEMTIME) -> Option<String> {
@@ -97,6 +110,11 @@ mod imp {
         (a.tm_year, a.tm_yday) == (b.tm_year, b.tm_yday)
     }
 
+    pub fn day(at: &libc::tm) -> u32 {
+        let day = (at.tm_year + 1900) * 10_000 + (at.tm_mon + 1) * 100 + at.tm_mday;
+        u32::try_from(day).unwrap_or(0)
+    }
+
     pub fn time(at: &libc::tm) -> Option<String> {
         format(at, c"%H:%M")
     }
@@ -128,5 +146,9 @@ mod tests {
         assert!(today && !time.is_empty() && !date.is_empty());
         let (today, _, date) = day_and_time(1_000_000_000).unwrap();
         assert!(!today && date.contains("2001"), "{date}");
+        // The ninth, or still the eighth to the west.
+        let day = imp::day(&imp::local(1_000_000_000).unwrap());
+        assert!(day == 20010908 || day == 20010909, "{day}");
+        assert!(super::today() > 20260000);
     }
 }

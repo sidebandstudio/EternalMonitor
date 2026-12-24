@@ -354,12 +354,14 @@ impl AnalyzerApp {
         }
         // One thing at a time: these come once the first start is over.
         let first = self.welcome.is_some();
+        let top = ui.cursor().top();
         if !first {
             self.notices(ui, snap);
             self.ipad_update_notice(ui, client);
             self.feedback_ask_card(ui, client);
             self.camera_card(ui);
         }
+        self.star.notice |= ui.cursor().top() > top;
 
         // The desk leaves room for what is under it in a low window.
         // A Mac's permission card takes more of it.
@@ -577,9 +579,11 @@ impl AnalyzerApp {
 
     /// And while something is under way.
     fn ipad_settings_foot(&mut self, ui: &mut Ui) {
-        if self.last_ipad.is_some() && self.welcome.is_none() {
+        if self.welcome.is_none() {
             self.foot(ui, |app, ui| {
-                if widgets::quiet_link(ui, app.ipad_settings_label()).clicked() {
+                if app.last_ipad.is_some()
+                    && widgets::quiet_link(ui, app.ipad_settings_label()).clicked()
+                {
                     app.page = super::Page::Device;
                 }
             });
@@ -1593,6 +1597,9 @@ impl AnalyzerApp {
                     app.open_feedback();
                 }
             });
+        } else if room_at_the_foot(ui) >= 14.0 {
+            // Only the star, which is in Help as well: nobody scrolls for it.
+            self.foot(ui, |_, _| {});
         }
     }
 
@@ -1718,13 +1725,16 @@ impl AnalyzerApp {
     }
 
     /// Small print at the bottom of the window, or under the rest when there
-    /// is no room to spare.
+    /// is no room to spare, with the star at its end.
     fn foot(&mut self, ui: &mut Ui, add: impl FnOnce(&mut Self, &mut Ui)) {
-        let spare = ui.clip_rect().bottom() - 48.0 - ui.cursor().top();
-        ui.add_space(spare.max(14.0));
+        ui.add_space(room_at_the_foot(ui).max(14.0));
+        ui.spacing_mut().interact_size.y = 22.0;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(18.0, 4.0);
             add(self, ui);
+            if self.welcome.is_none() {
+                self.star_button(ui);
+            }
         });
     }
 }
@@ -2027,6 +2037,12 @@ pub(super) fn problem_card(ui: &mut Ui, title: &str, body: &str, action: impl Fn
                 );
             });
         });
+}
+
+/// What is free between the page and its foot, which ends the page without
+/// making it scroll.
+fn room_at_the_foot(ui: &Ui) -> f32 {
+    ui.clip_rect().bottom() - 46.0 - ui.cursor().top()
 }
 
 fn foot_text(ui: &mut Ui, text: &str) {

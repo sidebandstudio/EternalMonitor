@@ -1735,6 +1735,34 @@ pub fn quiet_link(ui: &mut Ui, label: &str) -> Response {
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// The GitHub star among small text, filled once it was clicked.
+pub fn star_link(ui: &mut Ui, filled: bool, label: &str) -> Response {
+    const STAR: f32 = 14.0;
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        FontId::new(SMALL, FontFamily::Proportional),
+        Color32::PLACEHOLDER,
+    );
+    let size = vec2(STAR + 6.0 + galley.size().x, galley.size().y.max(22.0));
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    automation_id(&response, label);
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    let color = TEXT_MUTED.lerp_to_gamma(TEXT, hover);
+    let star = pos2(rect.left() + STAR / 2.0, rect.center().y);
+    let tone = if filled { ACCENT } else { color };
+    icons::paint_star(ui.painter(), star, 6.0, 0.0, tone, filled);
+    let text = pos2(
+        rect.left() + STAR + 6.0,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    ui.painter().galley(text, galley, color);
+    focus_ring(ui, &response, rect.expand2(vec2(3.0, 0.0)), 5.0);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
 /// An icon with its name, for the bar at the top of the window.
 pub fn tool_button(ui: &mut Ui, icon: Icon, label: &str) -> Response {
     let galley = ui.painter().layout_no_wrap(

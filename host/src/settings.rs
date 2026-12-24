@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Deserializer, Serialize};
 use tracing::{info, warn};
 
+use crate::star::StarAsk;
+
 const SETTINGS_FILE_NAME: &str = "settings.json";
 const APP_FOLDER: &str = "EternalMonitor";
 
@@ -157,9 +159,13 @@ pub struct SettingsFile {
     /// sent another way. It never shows again.
     #[serde(default)]
     pub feedback_ask_done: bool,
-    /// The GitHub star card in Settings was clicked; it says thank you since.
+    /// The GitHub star was clicked, in Settings or anywhere else: it is
+    /// filled since, and nobody asks for it.
     #[serde(default)]
     pub star_clicked: bool,
+    /// The days counted up to the question about a star, and its answers.
+    #[serde(default, skip_serializing_if = "StarAsk::is_new")]
+    pub star_ask: StarAsk,
     /// macOS: capture the real screen, on a second-screen virtual display
     /// while a client is connected (mirroring the main display otherwise).
     /// Off by default: the macOS host then streams its synthetic test
@@ -461,6 +467,7 @@ impl Default for SettingsFile {
             feedback_sessions: 0,
             feedback_ask_done: false,
             star_clicked: false,
+            star_ask: StarAsk::default(),
             // On a new Mac install. A saved file without the key means off.
             mac_second_screen: cfg!(target_os = "macos"),
             mac_second_screen_grace_secs: default_second_screen_grace_secs(),
@@ -1199,6 +1206,7 @@ mod tests {
         let old = r#"{"bitrate_mbps":15,"target_fps":60,"start_on_boot":false}"#;
         let parsed: SettingsFile = serde_json::from_str(old).unwrap();
         assert!(!parsed.star_clicked);
+        assert!(parsed.star_ask.is_new());
         assert!(!parsed.feedback_ask_done);
         assert_eq!(parsed.feedback_sessions, 0);
 
@@ -1207,6 +1215,11 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let settings = SettingsFile {
             star_clicked: true,
+            star_ask: StarAsk {
+                days: 4,
+                last_day: 20261224,
+                ..Default::default()
+            },
             feedback_sessions: 2,
             feedback_ask_done: true,
             ..Default::default()
@@ -1215,6 +1228,7 @@ mod tests {
         let parsed: SettingsFile =
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert!(parsed.star_clicked);
+        assert_eq!(parsed.star_ask, settings.star_ask);
         assert!(parsed.feedback_ask_done);
         assert_eq!(parsed.feedback_sessions, 2);
         fs::remove_dir_all(dir).unwrap();

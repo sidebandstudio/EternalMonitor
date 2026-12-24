@@ -41,6 +41,12 @@ pub(super) enum About {
     Update,
 }
 
+impl QuitAsk {
+    pub(super) fn is_open(self) -> bool {
+        matches!(self, Self::Open { .. })
+    }
+}
+
 impl AnalyzerApp {
     /// Closes the window without a question: an update or a restart goes on.
     pub(super) fn close_without_asking(&mut self, ctx: &egui::Context) {
