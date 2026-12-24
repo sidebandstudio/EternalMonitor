@@ -1315,5 +1315,6 @@
   "The monitor you draw on isn't connected": "您绘图所用的显示器未连接",
   "Connect it again, or click another monitor above.": "请重新连接它，或点击上方的另一台显示器。",
   "Use the main monitor": "使用主显示器",
-  "You draw on {monitor}. To draw on another monitor, click it above.": "您正在 {monitor} 上绘图。要在另一台显示器上绘图，请在上方点击它。"
+  "You draw on {monitor}. To draw on another monitor, click it above.": "您正在 {monitor} 上绘图。要在另一台显示器上绘图，请在上方点击它。",
+  "Show a ring where the Pencil is": "在 Pencil 所在位置显示圆环"
 }

@@ -835,6 +835,15 @@ fn a_click_on_a_monitor_draws_on_it(pc: &Pc, results: &mut SnapshotResults) {
         .query_by_role_and_label(Role::RadioButton, "Odyssey G8")
         .is_none());
 
+    let ring = "Show a ring where the Pencil is";
+    assert!(shared.mark_pen.load(Ordering::SeqCst), "on by itself");
+    home.get_by_role_and_label(Role::CheckBox, ring).click();
+    home.run_steps(4);
+    assert!(!shared.mark_pen.load(Ordering::SeqCst) && !pc.saved().tablet_ring);
+    home.get_by_role_and_label(Role::CheckBox, ring).click();
+    home.run_steps(4);
+    assert!(pc.saved().tablet_ring);
+
     let left = pc_screen(-1440, 1440, 2560);
     shared.desk.seen(0, vec![left, wide, full], None);
     shared.desk.named(names(&[

@@ -1680,6 +1680,7 @@ async fn act(
                         event,
                         geometry,
                         actions.input_late,
+                        shared.mark_pen.load(Ordering::Relaxed),
                     );
                 }
             }

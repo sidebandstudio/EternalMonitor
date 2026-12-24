@@ -1315,5 +1315,6 @@
   "The monitor you draw on isn't connected": "L’écran sur lequel vous dessinez n’est pas connecté",
   "Connect it again, or click another monitor above.": "Reconnectez-le ou cliquez sur un autre écran ci-dessus.",
   "Use the main monitor": "Utiliser l’écran principal",
-  "You draw on {monitor}. To draw on another monitor, click it above.": "Vous dessinez sur {monitor}. Pour dessiner sur un autre écran, cliquez dessus ci-dessus."
+  "You draw on {monitor}. To draw on another monitor, click it above.": "Vous dessinez sur {monitor}. Pour dessiner sur un autre écran, cliquez dessus ci-dessus.",
+  "Show a ring where the Pencil is": "Afficher un cercle à l’endroit du Pencil"
 }

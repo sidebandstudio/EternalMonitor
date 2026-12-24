@@ -1315,5 +1315,6 @@
   "The monitor you draw on isn't connected": "Монитор, на котором вы рисуете, не подключён",
   "Connect it again, or click another monitor above.": "Подключите его снова или нажмите выше на другой монитор.",
   "Use the main monitor": "Рисовать на основном мониторе",
-  "You draw on {monitor}. To draw on another monitor, click it above.": "Вы рисуете на {monitor}. Чтобы рисовать на другом мониторе, нажмите на него выше."
+  "You draw on {monitor}. To draw on another monitor, click it above.": "Вы рисуете на {monitor}. Чтобы рисовать на другом мониторе, нажмите на него выше.",
+  "Show a ring where the Pencil is": "Показывать кольцо там, где Pencil"
 }

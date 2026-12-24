@@ -76,6 +76,9 @@ pub struct SettingsFile {
     /// the primary monitor.
     #[serde(default)]
     pub tablet_display: Option<String>,
+    /// The tablet's Pencil has a ring around it on that monitor.
+    #[serde(default = "default_true")]
+    pub tablet_ring: bool,
     /// Prefer H.265/HEVC when the connected client can decode it.
     /// Off by default on Windows until verified on real encoder hardware; on
     /// by default on macOS, where the direct VideoToolbox encoder needs HEVC
@@ -408,6 +411,7 @@ impl Default for SettingsFile {
             mirror_display: None,
             tablet_mode: false,
             tablet_display: None,
+            tablet_ring: true,
             hevc_enabled: default_hevc_enabled(),
             stream_audio: true,
             stream_mac_audio: false,

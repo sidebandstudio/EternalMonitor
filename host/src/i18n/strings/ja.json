@@ -1315,5 +1315,6 @@
   "The monitor you draw on isn't connected": "描画先のモニターが接続されていません",
   "Connect it again, or click another monitor above.": "もう一度接続するか、上にある別のモニターをクリックしてください。",
   "Use the main monitor": "メインモニターを使う",
-  "You draw on {monitor}. To draw on another monitor, click it above.": "{monitor} に描いています。別のモニターに描くには、上でそのモニターをクリックしてください。"
+  "You draw on {monitor}. To draw on another monitor, click it above.": "{monitor} に描いています。別のモニターに描くには、上でそのモニターをクリックしてください。",
+  "Show a ring where the Pencil is": "Pencil の位置に円を表示"
 }

@@ -1323,10 +1323,10 @@ impl AnalyzerApp {
                     self.platform.says(tr("Sound on PC"), tr("Sound on Mac")),
                 ),
             };
-            let hears = mode != ScreenMode::Tablet;
+            let tablet = mode == ScreenMode::Tablet;
             // The Mac host's second screen always lies on its side.
             let mac = self.platform == Platform::Mac;
-            if widgets::button_ex(ui, Tone::Secondary, Some(icon), label, hears, 0.0).clicked() {
+            if !tablet && widgets::button(ui, Tone::Secondary, Some(icon), label).clicked() {
                 self.set_stream_audio(!sound);
             }
             if info.feature_caps & FEATURE_DECK != 0
@@ -1337,7 +1337,10 @@ impl AnalyzerApp {
             if mode == ScreenMode::Mirror {
                 self.fill_button(ui, info);
             }
-            if mode == ScreenMode::Mirror {
+            if tablet {
+                self.pen_ring_switch(ui);
+            }
+            if mode != ScreenMode::Second {
                 return;
             }
             let label = if upright {
@@ -1370,6 +1373,33 @@ impl AnalyzerApp {
                 }
             }
         });
+    }
+
+    /// Windows' own dot is hard to find on a large monitor.
+    fn pen_ring_switch(&mut self, ui: &mut Ui) {
+        let label = tr("Show a ring where the Pencil is");
+        let mut on = self.control.shared.mark_pen.load(Ordering::SeqCst);
+        // As tall as the buttons beside it.
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), 34.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.set_min_height(34.0);
+                let name = i18n::automation(label).map_or(label.to_string(), |names| names.name);
+                let switch = widgets::toggle(ui, &mut on, &name);
+                let text = ui.add(
+                    egui::Label::new(RichText::new(label).size(13.0).color(TEXT_MUTED))
+                        .sense(Sense::click()),
+                );
+                widgets::automation_id(&text, label);
+                if text.clicked() {
+                    on = !on;
+                }
+                if switch.changed() || text.clicked() {
+                    self.set_mark_pen(on);
+                }
+            },
+        );
     }
 
     /// Mirror on a screen of another shape: bars, or the edges cut off. An

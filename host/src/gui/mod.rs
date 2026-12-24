@@ -646,6 +646,10 @@ impl AnalyzerApp {
         control
             .shared
             .restore_tablet_mode(persisted.tablet_mode && platform == Platform::Windows);
+        control
+            .shared
+            .mark_pen
+            .store(persisted.tablet_ring, Ordering::SeqCst);
         let settings_tablet_display = persisted.tablet_display.clone().unwrap_or_default();
         *control.shared.tablet_target.lock() =
             CaptureTarget::from_setting(persisted.tablet_display.as_deref());
@@ -906,6 +910,7 @@ impl AnalyzerApp {
             tablet_mode: self.control.shared.tablet_requested.load(Ordering::SeqCst),
             tablet_display: (!self.settings_tablet_display.is_empty())
                 .then(|| self.settings_tablet_display.clone()),
+            tablet_ring: self.control.shared.mark_pen.load(Ordering::SeqCst),
             hevc_enabled: self.settings_hevc_enabled,
             stream_audio: if mac {
                 on_disk.stream_audio
@@ -1091,6 +1096,12 @@ impl AnalyzerApp {
         *self.control.shared.tablet_target.lock() =
             CaptureTarget::from_setting(Some(&self.settings_tablet_display));
         info!(display = %self.settings_tablet_display, "Graphics tablet display selected");
+        self.persist_settings();
+    }
+
+    fn set_mark_pen(&mut self, on: bool) {
+        self.control.shared.mark_pen.store(on, Ordering::SeqCst);
+        info!(on, "Ring around the Pencil changed");
         self.persist_settings();
     }
 

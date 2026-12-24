@@ -1315,5 +1315,6 @@
   "The monitor you draw on isn't connected": "그림을 그리는 모니터가 연결되어 있지 않습니다",
   "Connect it again, or click another monitor above.": "다시 연결하거나 위에서 다른 모니터를 클릭하세요.",
   "Use the main monitor": "기본 모니터 사용",
-  "You draw on {monitor}. To draw on another monitor, click it above.": "{monitor}에 그리고 있습니다. 다른 모니터에 그리려면 위에서 그 모니터를 클릭하세요."
+  "You draw on {monitor}. To draw on another monitor, click it above.": "{monitor}에 그리고 있습니다. 다른 모니터에 그리려면 위에서 그 모니터를 클릭하세요.",
+  "Show a ring where the Pencil is": "Pencil 위치에 고리 표시"
 }

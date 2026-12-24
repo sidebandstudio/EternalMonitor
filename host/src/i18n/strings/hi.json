@@ -1315,5 +1315,6 @@
   "The monitor you draw on isn't connected": "आप जिस मॉनिटर पर ड्रॉ करते हैं, वह कनेक्ट नहीं है",
   "Connect it again, or click another monitor above.": "उसे फिर से कनेक्ट करें या ऊपर किसी दूसरे मॉनिटर पर क्लिक करें।",
   "Use the main monitor": "मुख्य मॉनिटर इस्तेमाल करें",
-  "You draw on {monitor}. To draw on another monitor, click it above.": "आप {monitor} पर ड्रॉ करते हैं। किसी दूसरे मॉनिटर पर ड्रॉ करने के लिए, ऊपर उस पर क्लिक करें।"
+  "You draw on {monitor}. To draw on another monitor, click it above.": "आप {monitor} पर ड्रॉ करते हैं। किसी दूसरे मॉनिटर पर ड्रॉ करने के लिए, ऊपर उस पर क्लिक करें।",
+  "Show a ring where the Pencil is": "Pencil की जगह पर एक घेरा दिखाएँ"
 }

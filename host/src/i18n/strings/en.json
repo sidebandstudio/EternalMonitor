@@ -1315,5 +1315,6 @@
   "The monitor you draw on isn't connected": "The monitor you draw on isn't connected",
   "Connect it again, or click another monitor above.": "Connect it again, or click another monitor above.",
   "Use the main monitor": "Use the main monitor",
-  "You draw on {monitor}. To draw on another monitor, click it above.": "You draw on {monitor}. To draw on another monitor, click it above."
+  "You draw on {monitor}. To draw on another monitor, click it above.": "You draw on {monitor}. To draw on another monitor, click it above.",
+  "Show a ring where the Pencil is": "Show a ring where the Pencil is"
 }

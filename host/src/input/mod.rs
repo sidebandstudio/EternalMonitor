@@ -27,12 +27,15 @@ pub use touch::{TouchContact, TouchPhase};
 #[cfg(windows)]
 pub mod windows_inject;
 #[cfg(windows)]
+mod windows_mark;
+#[cfg(windows)]
 mod windows_touch;
 
 #[cfg(any(windows, test))]
 mod pen_contact;
 #[cfg(any(windows, test))]
 mod pen_device;
+mod pen_mark;
 mod pen_taps;
 #[cfg(any(windows, test))]
 mod probe_guard;
@@ -595,6 +598,7 @@ pub struct InputRelay {
     /// The capture rect the last batch was mapped onto.
     output: Option<CaptureGeometry>,
     logged_mapping: Option<InputMapping>,
+    mark: pen_mark::PenMark,
     #[cfg(windows)]
     pen_device: windows_inject::PenDevice,
     #[cfg(windows)]
@@ -910,6 +914,17 @@ impl InputRelay {
             recorder::record(injections);
             log_injections(injections);
         }
+        // Once Windows has the sample: the ring never comes before the pen.
+        for injection in injections {
+            if let Injection::Pen(sample) = injection {
+                self.mark.follow(*sample);
+            }
+        }
+    }
+
+    /// Whether the PC shows a ring where the Pencil is, from here on.
+    pub fn mark_pen(&mut self, on: bool) {
+        self.mark.turn(on);
     }
 
     /// Release keys/buttons when a session ends, expires, or is superseded.
@@ -934,6 +949,7 @@ impl InputRelay {
                 .collect()
         };
         self.inject(&releases);
+        self.mark.leave();
         self.touch.reset();
         self.dropped = DroppedPresses::default();
         self.session = None;
