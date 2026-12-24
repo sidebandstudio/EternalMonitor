@@ -203,6 +203,10 @@ if (shots/'manifest.json').is_file():
             # Nobody touched the deck for a while.
             if shot == ('DeckScreenTests/testTheFirstTouchInTheDarkOnlyWakesIt()', 'deck-dark'):
                 plain.add(attachment['exportedFileName'])
+            # Evidence of a simulator that got stuck while opening, on whatever
+            # screen that happened.
+            if shot[1].endswith('never-finished-opening'):
+                plain.add(attachment['exportedFileName'])
             # The short tour has just gone.
             if shot in [('TourTests/testSkipIsThereFromTheFirstMoment()', 'skipped'),
                         ('TourTests/testWhatWentWrongIsSaidInsteadOfTheTour()', 'refused, closed')]:

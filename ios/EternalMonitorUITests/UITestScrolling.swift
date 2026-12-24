@@ -48,13 +48,19 @@ extension XCUIApplication {
         if let element, buttons["settings.done"].waitForExistence(timeout: 15),
            descendants(matching: .any)["settings.moved"].exists { return swipeUp(toReveal: element) }
         let advanced = buttons["settings.advanced"], first = buttons["settings.targetFPS"]
-        guard swipeUp(toReveal: advanced) else { return false }
-        // A busy simulator can lose a tap.
-        for _ in 0..<3 where !first.exists {
-            advanced.tap()
-            _ = first.waitForExistence(timeout: 5)
+        // Once, and at most twice more: on a busy simulator a drag that starts
+        // beside the row can press it, and Advanced is folded again.
+        for _ in 0..<3 {
+            guard swipeUp(toReveal: advanced) else { return false }
+            // A busy simulator can lose a tap.
+            for _ in 0..<3 where !first.exists {
+                advanced.tap()
+                _ = first.waitForExistence(timeout: 5)
+            }
+            if swipeUp(toReveal: element ?? first) { return true }
+            if first.exists { return false }
         }
-        return swipeUp(toReveal: element ?? first)
+        return false
     }
 
     /// Back to the first page of Settings. On a closed iPhone Duo iOS puts the
