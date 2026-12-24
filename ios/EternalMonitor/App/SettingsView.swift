@@ -68,6 +68,11 @@ struct SettingsView: View {
                         advanced
                     }
                     SettingsCard {
+                        StarLink(id: "settings.githubStar") {
+                            SettingsAction(title: L("Star on GitHub"), symbol: connectionManager.starAsk.tapped ? "star.fill" : "star",
+                                           tint: connectionManager.starAsk.tapped ? Theme.accent : Theme.textMuted, symbolSize: 16)
+                        }
+                        SettingsLine()
                         NavigationLink { AboutPage(done: { dismiss() }) } label: {
                             SettingsAction(title: L("About EternalMonitor"),
                                            detail: updates.waiting == nil ? L("Version \(AboutPage.version)")
@@ -481,7 +486,9 @@ struct AboutPage: View {
                 .accessibilityIdentifier("settings.sendFeedback")
             }
             SettingsCard {
-                SettingsLink(title: L("Star EternalMonitor on GitHub"), url: Feedback.repoURL, id: "settings.star")
+                StarLink(id: "settings.star") {
+                    SettingsAction(title: L("Star EternalMonitor on GitHub"), symbol: "arrow.up.forward")
+                }
                 SettingsLine()
                 SettingsLink(title: L("Source code"), detail: "GitHub", url: Feedback.repoURL, id: "settings.source")
                 SettingsLine()

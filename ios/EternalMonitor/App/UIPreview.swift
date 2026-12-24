@@ -34,6 +34,8 @@ import SwiftUI
 /// `mac|mac-mirror` show a Mac in that mode which answers the panel,
 /// `mac-locked` a locked one, `mac-no-control` one without Accessibility, and
 /// `mac-deck` its buttons.
+/// `EM_UI_STAR=1` is a stream that was ended just now, on the day the star
+/// is asked for.
 /// Launch with `-feedbackLongSessions 3` to show the one-time feedback card.
 /// Launch with `-allowUSB NO` to keep the USB listener off. For the modes
 /// with `cable` in their name, use `-allowUSB YES` and `EM_USB_PORT=0` so it
@@ -114,6 +116,7 @@ enum UIPreview {
                 ComputerNames.shared.heard(network, name: givenName, kind: kind)
             }
         }
+        if ProcessInfo.processInfo.environment["EM_UI_STAR"] == "1" { manager.previewStar() }
         switch mode {
         case "names-alike":
             RecentConnectionStore.shared.connections = [
