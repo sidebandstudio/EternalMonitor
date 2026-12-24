@@ -831,87 +831,11 @@
     }, 0.6);
   })();
 
-  /* --- Controls on the iPad ---------------------------------------------------- */
-  var ctl = $('.ctl');
-  if (ctl) (function () {
-    var viewEl = $('.tab-view', ctl), panel = $('.panel', ctl), busy = false, timer = 0, inView = false;
-    var OTHER = { right: 'left', left: 'right', side: 'up', up: 'side', ipad: 'pc', pc: 'ipad' };
-    var set = function (what, to) {
-      if (ctl.getAttribute('data-' + what) === to) return;
-      ctl.setAttribute('data-' + what, to);
-      $$('[data-set="' + what + '"]', panel).forEach(function (b) { b.setAttribute('aria-pressed', b.getAttribute('data-to') === to ? 'true' : 'false'); });
-      if (what === 'turn') { viewEl.classList.remove('swap'); void viewEl.offsetWidth; viewEl.classList.add('swap'); }
-      if (what === 'sound' && to === 'ipad') { ctl.classList.remove('sings'); void ctl.offsetWidth; ctl.classList.add('sings'); }
-    };
-    var press = function (b) {
-      if (b.hasAttribute('data-flip')) { var what = b.getAttribute('data-flip'); set(what, OTHER[ctl.getAttribute('data-' + what)]); }
-      else set(b.getAttribute('data-set'), b.getAttribute('data-to'));
-    };
-    panel.addEventListener('click', function (e) {
-      var b = e.target.closest('button');
-      if (b) { busy = true; clearTimeout(timer); press(b); }
-    });
-    // Until someone does, it shows what each one does.
-    var TOUR = ['[data-set="text"][data-to="3"]', '[data-flip="turn"]', '[data-set="text"][data-to="2"]', '[data-set="mode"][data-to="tablet"]', '[data-flip="turn"]', '[data-flip="side"]', '[data-set="mode"][data-to="deck"]', '[data-set="mode"][data-to="second"]', '[data-flip="sound"]', '[data-flip="side"]', '[data-flip="sound"]'];
-    var step = 0;
-    var tour = function () {
-      clearTimeout(timer);
-      if (busy || still || !inView) return;
-      timer = setTimeout(function () {
-        if (busy || !inView) return;
-        var b = $(TOUR[step++ % TOUR.length], panel), tile = b.closest('.tile') || b;
-        tile.classList.add('tapped');
-        setTimeout(function () { tile.classList.remove('tapped'); if (!busy) press(b); tour(); }, 170);
-      }, step ? 1900 : 1400);
-    };
-    panel.addEventListener('pointerenter', function () { busy = true; clearTimeout(timer); });
-    panel.addEventListener('focusin', function () { busy = true; clearTimeout(timer); });
-    watch($('.ctl-stage', ctl), function (on) { inView = on; if (on) tour(); else clearTimeout(timer); }, 0.45);
-  })();
-
-  /* --- Fix it --------------------------------------------------------------------- */
-  var fix = $('.fix');
-  if (fix) (function () {
-    var tabs = $$('[role="tab"]', fix), run = $('.fix-run', fix), round = 0, begun = false, chosen = false;
-    var open = function (i, live) {
-      var id = ++round, box = $('#' + tabs[i].getAttribute('aria-controls'));
-      tabs.forEach(function (t, n) { t.setAttribute('aria-selected', n === i ? 'true' : 'false'); t.tabIndex = n === i ? 0 : -1; });
-      $$('.fix-case', fix).forEach(function (c) { c.hidden = c !== box; });
-      run.setAttribute('data-case', String(i + 1));
-      var rows = $$('li', box), done = $('.fixed', box);
-      if (!live || still) { run.classList.remove('is-broken'); run.classList.add('is-fixed'); return; }
-      run.classList.add('is-broken'); run.classList.remove('is-fixed');
-      rows.forEach(function (r) { r.classList.remove('run'); r.classList.add('wait'); });
-      done.classList.add('wait');
-      var n = 0;
-      var next = function () {
-        if (id !== round) return;
-        if (n === rows.length) {
-          done.classList.remove('wait'); run.classList.remove('is-broken'); run.classList.add('is-fixed');
-          return;
-        }
-        rows[n].classList.remove('wait'); rows[n].classList.add('run');
-        setTimeout(function () { if (id !== round) return; rows[n].classList.remove('run'); n++; setTimeout(next, 160); }, 560 + n * 130);
-      };
-      setTimeout(next, 420);
-    };
-    tabs.forEach(function (t, i) {
-      t.addEventListener('click', function () { chosen = true; open(i, true); });
-      t.addEventListener('keydown', function (e) {
-        var to = { ArrowDown: i + 1, ArrowRight: i + 1, ArrowUp: i - 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
-        if (to === undefined) return;
-        e.preventDefault(); chosen = true; to = (to + tabs.length) % tabs.length; tabs[to].focus(); open(to, true);
-      });
-    });
-    open(0, false);
-    watch(run, function (on) { if (on && !begun) { begun = true; if (!chosen) open(0, true); } }, 0.5);
-  })();
-
   /* --- 120: the number leaves its frames behind it ----------------------------------- */
   var speed = $('.speed');
   if (speed) (function () {
     var canvas = $('#speed-trail'), num = $('#speed-n'), ctx = null, w = 0, h = 0, font = '', x = 0, y = 0, on = false, pull = null, now = 0, ticking = false;
-    var FRAMES = 16;
+    var FRAMES = 16, wide = window.matchMedia('(min-width: 761px)');
     var size = function () {
       var a = speed.getBoundingClientRect(), b = num.getBoundingClientRect(), css = getComputedStyle(num);
       w = a.width; h = a.height; ctx = fit(canvas, w, h);
@@ -936,7 +860,7 @@
       if (still) return 0.014 * w;
       if (pull !== null) return pull;
       var r = speed.getBoundingClientRect(), t = clamp((window.innerHeight - r.top) / (window.innerHeight + r.height), 0, 1);
-      return mix(0.3, 2.5, Math.sin(Math.PI * t)) * w / 100;
+      return mix(0.3, wide.matches ? 1.15 : 2.5, Math.sin(Math.PI * t)) * w / 100;
     };
     var tick = function () {
       ticking = false;
@@ -952,7 +876,7 @@
       size();
       watch(speed, function (v) { on = v; if (v) kick(); });
       window.addEventListener('scroll', function () { if (on) kick(); }, { passive: true });
-      speed.addEventListener('pointermove', function (e) { if (still || e.pointerType === 'touch') return; pull = (e.clientX / w - 0.32) * w * 0.05; kick(); });
+      speed.addEventListener('pointermove', function (e) { if (still || e.pointerType === 'touch') return; pull = clamp((e.clientX / w - 0.32) * 0.05, -0.012, 0.014) * w; kick(); });
       speed.addEventListener('pointerleave', function () { pull = null; kick(); });
       window.addEventListener('resize', function () { size(); kick(); });
       document.addEventListener('em:language', function () { size(); kick(); });
@@ -1090,57 +1014,6 @@
     if ('ResizeObserver' in window) new ResizeObserver(again).observe(wire); else window.addEventListener('resize', again);
     if (!still) { P = { x: REST.x, y: REST.y, a: REST.a }; set(false); }
     draw();
-  })();
-
-  /* Scan to pair: the iPad's camera shows what is behind it. */
-  var scan = $('#scan');
-  if (scan) (function () {
-    var pad = $('.scan-pad', scan), view = $('.scan-view', scan);
-    var REST = { x: 500, y: 655 }, CODE = { x: 500, y: 370 }, W = 430, H = 297; // the iPad, and the middle of the code
-    var P = { x: REST.x, y: REST.y }, base = null, id = 0;
-    var draw = function () {
-      var q = me.q();
-      pad.style.transform = 'translate(' + P.x * q + 'px,' + P.y * q + 'px)';
-      view.style.transform = 'translate(' + -(P.x + W * 0.0353) * q + 'px,' + -(P.y + H * 0.0542) * q + 'px)';
-      if (!scan.classList.contains('is-paired') && Math.hypot(P.x + W / 2 - CODE.x, P.y + H / 2 - CODE.y) < 62) scan.classList.add('is-paired');
-    };
-    var go = function (to, ms) {
-      var mine = ++id, a = { x: P.x, y: P.y };
-      return tween(ms, function (t) { t = ease(t); P.x = mix(a.x, to.x, t); P.y = mix(a.y, to.y, t); draw(); }, function () { return mine !== id; });
-    };
-    var demo = function () {
-      scan.classList.remove('is-paired');
-      return go({ x: CODE.x - W / 2, y: CODE.y - H / 2 }, 1300).then(function (ok) { return ok && wait(900); }).then(function (ok) { return ok !== false && !base && go(REST, 900); })
-        // Shown on arrival, the code comes back for the visitor to scan.
-        .then(function (ok) { return ok && !me.touched && wait(1600); }).then(function () { if (!me.touched) scan.classList.remove('is-paired'); });
-    };
-    view.appendChild($('.dv-mon', scan).cloneNode(true));
-    var me = toy(scan, demo, 1);
-    pull(pad, me.q, {
-      start: function () { me.touched = true; id++; base = { x: P.x, y: P.y }; scan.classList.add('is-held', 'was-tried'); },
-      move: function (x, y) {
-        if (base.x === REST.x && base.y === REST.y && !base.fresh) { base.fresh = true; scan.classList.remove('is-paired'); }
-        P.x = clamp(base.x + x, -40, 610); P.y = clamp(base.y + y, 20, 690); draw();
-      },
-      end: function (moved) { base = null; scan.classList.remove('is-held'); if (moved) go(REST, 700); else demo(); }
-    });
-    $('.play-hint', scan).addEventListener('click', function () { me.touched = true; scan.classList.add('was-tried'); demo(); });
-    var again = function () { draw(); };
-    if ('ResizeObserver' in window) new ResizeObserver(again).observe(scan); else window.addEventListener('resize', again);
-    if (!still) scan.classList.remove('is-paired');
-    draw();
-  })();
-
-  /* Back after a restart: switch the PC off and on. */
-  var back = $('#back');
-  if (back) (function () {
-    var id = 0;
-    var run = function () {
-      var mine = ++id, step = function (name, ms) { return function () { if (mine !== id) return; back.setAttribute('data-power', name); return wait(ms); }; };
-      Promise.resolve().then(step('off', still ? 500 : 750)).then(step('starts', still ? 900 : 1500)).then(step('pc', 850)).then(step('on', 0));
-    };
-    var me = toy(back, run, 2);
-    $('button', back).addEventListener('click', function () { me.touched = true; run(); });
   })();
 
   /* A touchscreen: slide, pinch, or the arrow keys, + and -. */

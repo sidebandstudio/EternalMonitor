@@ -203,23 +203,7 @@
         "name": "Should I get Stable or the Beta?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "The Beta has everything on this page. It’s new, so things can break. Stable has the second screen, Mirror and the graphics tablet for Windows and iPad. You can switch between them."
-        }
-      },
-      {
-        "@type": "Question",
-        "name": "Does it work with a Mac?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "Yes, with the Beta. You need a Mac with an Apple chip and macOS 14 or later, and the Beta on your iPad or iPhone. Set it up on a Mac."
-        }
-      },
-      {
-        "@type": "Question",
-        "name": "Can I use my iPhone as a second screen?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "Yes, with the Beta. It works on every iPhone with iOS 17 or later. On iPhone Duo, the picture follows when you fold and unfold it. Set it up on an iPhone."
+          "text": "The Beta has everything on this page. It’s new, so things can break. Stable has the second screen, Mirror and Apple Pencil drawing for Windows and iPad. You can switch between them."
         }
       },
       {
@@ -228,22 +212,6 @@
         "acceptedAnswer": {
           "@type": "Answer",
           "text": "Start with Wi-Fi. A cable gives you a steadier picture and can charge your iPad. In the Beta, a cable needs no Apple app on your PC. The first time, your PC needs the internet. Stable needs Apple’s free Apple Devices app."
-        }
-      },
-      {
-        "@type": "Question",
-        "name": "Can I use my iPhone or iPad as a webcam?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "Yes, with the Beta on Windows 11. In Zoom, Teams, Discord or another app, choose EternalMonitor as the camera. Then choose the front or back camera on your device. It doesn’t send sound, so keep using your microphone. See how to set it up."
-        }
-      },
-      {
-        "@type": "Question",
-        "name": "Can I draw in my art app?",
-        "acceptedAnswer": {
-          "@type": "Answer",
-          "text": "Yes. Apps that use Windows Ink can respond to Apple Pencil pressure and tilt. Our drawing guide covers Clip Studio Paint, Krita and Photoshop."
         }
       },
       {
@@ -275,7 +243,7 @@
         "name": "What if something isn’t working?",
         "acceptedAnswer": {
           "@type": "Answer",
-          "text": "On your computer, open Help and pick what’s wrong. Check our Help page and the setup guide, or tell us what happened."
+          "text": "In the Beta on a PC, open Help, then Fix a problem. Check our Help page and the setup guide, or tell us what happened."
         }
       }
     ]
@@ -484,13 +452,13 @@
           <h3 data-i18n="index.agent.title">Or ask your AI agent for one</h3>
           <div class="says">
             <button type="button" class="say" data-add="calc"><span data-i18n="index.agent.say1">Put a calculator on my iPad</span><em class="say-undo" data-i18n="index.agent.undo">Undo</em></button>
-            <button type="button" class="say" data-add="shot"><span data-i18n="index.agent.say2">Add a screenshot button</span><em class="say-undo" data-i18n="index.agent.undo">Undo</em></button>
+            <button type="button" class="say" data-add="save"><span data-i18n="index.agent.say2">Add a save button</span><em class="say-undo" data-i18n="index.agent.undo">Undo</em></button>
             <button type="button" class="say" data-add="live"><span data-i18n="index.agent.say3">Help me go live on OBS</span><em class="say-undo" data-i18n="index.agent.undo">Undo</em></button>
           </div>
           <p data-i18n="index.agent.text">Works with Claude Code, Codex, Cursor and others. It stays off until you turn it on, and you can undo every change.</p>
           <template id="deck-more">
             <button type="button" class="dk" data-dk="calc"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2.500"/><path d="M8.500 7.500h7M8.500 12h.010M12 12h.010M15.500 12h.010M8.500 16.500h.010M12 16.500h.010M15.500 16.500h.010" stroke-width="2"/></svg><b data-i18n="index.dk.calc">Calculator</b><small aria-live="polite"></small></button>
-            <button type="button" class="dk" data-dk="shot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3.500"/></svg><b data-i18n="index.dk.shot">Screenshot</b><small aria-live="polite"></small></button>
+            <button type="button" class="dk" data-dk="save"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11l3.5 3.5V20H5zM8.500 4v4.500h6V4M8.500 20v-6.500h7V20"/></svg><b data-i18n="index.dk.save">Save</b><small aria-live="polite"></small></button>
             <button type="button" class="dk dk-live" data-dk="live" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M8.200 15.800a5.400 5.400 0 0 1 0-7.600M15.800 8.200a5.400 5.400 0 0 1 0 7.600M5.300 18.700a9.500 9.500 0 0 1 0-13.400M18.700 5.300a9.500 9.500 0 0 1 0 13.400"/></svg><b data-i18n="index.dk.live">Go live</b><small aria-live="polite"></small></button>
           </template>
           <ul class="deck-words" hidden>
@@ -503,7 +471,7 @@
     <!-- Camera: a video call on the PC, the phone in front of it. -->
     <section class="cam" id="camera" data-cam="front" aria-labelledby="cam-title">
       <div class="container">
-        <div class="fix-head reveal">
+        <div class="row-head reveal">
           <h2 id="cam-title" data-i18n="index.cam.title">Your iPhone is a webcam</h2>
           <p data-i18n="index.cam.text">Choose EternalMonitor as the camera in Zoom, Teams or Discord. An iPad works too. For Windows 11.</p>
         </div>
@@ -536,144 +504,26 @@
     </section>
 
     <!-- The iPad's own controls: every tile changes the iPad behind it. -->
-    <section class="ctl" id="controls" data-side="right" data-turn="side" data-text="2" data-mode="second" data-sound="ipad" aria-labelledby="ctl-title">
-      <div class="container ctl-in">
-        <div class="ctl-text reveal">
-          <h2 id="ctl-title" data-i18n="index.controls.title">Stay on the iPad</h2>
-          <p data-i18n="index.controls.text">Pull down to switch modes, move or rotate the screen, change text size or choose where sound plays.</p>
-        </div>
-        <div class="ctl-stage reveal">
-          <div class="tab" aria-hidden="true">
-            <div class="tab-screen">
-              <div class="tab-view">
-                <img src="assets/world/beach.webp" srcset="assets/world/beach.webp 1000w, assets/world/beach@2x.webp 2000w" sizes="(max-width: 760px) 90vw, 900px" width="2000" height="1126" alt="" loading="lazy" decoding="async">
-                <div class="reader" lang="en" dir="ltr">
-                  <b>Call me Ishmael.</b>
-                  <p>I thought I would sail about a little and see the watery part of the world. It is a way I have of driving off the spleen, and regulating the circulation.</p>
-                  <p>Whenever it is a damp, drizzly November in my soul, I account it high time to get to sea as soon as I can.</p>
-                </div>
-                <div class="tab-pc"><img src="assets/world/bay.webp" width="1600" height="901" alt="" loading="lazy" decoding="async"></div>
-                <div class="tab-draw"><svg viewBox="0 0 400 260" fill="none" stroke="#e8ff47" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"><path pathLength="1" d="M70 176c26-92 52-92 66-22s34 62 56-14 44-70 56-6 34 62 52 6 24-30 34-22"/></svg></div>
-                <div class="tab-deck"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
-              </div>
-            </div>
-            <img class="frame" src="assets/hardware/ipad.webp" alt="" width="1417" height="979" loading="lazy" decoding="async">
-            <span class="tab-sound tab-sound-l"></span><span class="tab-sound tab-sound-r"></span>
-          </div>
-          <div class="panel" data-ui>
-            <div class="panel-modes" role="group" data-i18n-aria-label="index.modes.label" aria-label="What the iPad does">
-              <button type="button" data-set="mode" data-to="second" aria-pressed="true" data-i18n="index.mode.second">Second screen</button>
-              <button type="button" data-set="mode" data-to="mirror" aria-pressed="false" data-i18n="index.mode.mirror">Mirror</button>
-              <button type="button" data-set="mode" data-to="tablet" aria-pressed="false" data-i18n="index.mode.tablet">Graphics tablet</button>
-              <button type="button" data-set="mode" data-to="deck" aria-pressed="false" data-i18n="index.mode.deck">Deck</button>
-            </div>
-            <div class="panel-tiles">
-              <button type="button" class="tile" data-flip="side">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="11" height="9" rx="1.5"/><path d="M8 14v3.5M5.5 17.5h5"/><rect class="fill" x="16.5" y="8" width="5" height="7" rx="1.2"/></svg>
-                <span data-i18n="index.panel.position">Position</span>
-                <small data-is="right" data-i18n="index.panel.right">Right of PC</small><small data-is="left" data-i18n="index.panel.left">Left of PC</small>
-              </button>
-              <button type="button" class="tile" data-flip="turn">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="3" width="8" height="12" rx="1.8"/><path d="M4 13c0 4.5 3.5 7 8 7h3M12.6 17.4 15.2 20l-2.6 2.6"/></svg>
-                <span data-is="side" data-i18n="index.panel.upright">Turn upright</span><span data-is="up" data-i18n="index.panel.sideways">Turn sideways</span>
-              </button>
-              <div class="tile tile-text" role="group" aria-labelledby="tile-text">
-                <span id="tile-text" data-i18n="index.panel.text">Text size</span>
-                <div class="aaa">
-                  <button type="button" data-set="text" data-to="1" aria-pressed="false" data-i18n-aria-label="index.panel.text1" aria-label="Smaller text">A</button>
-                  <button type="button" data-set="text" data-to="2" aria-pressed="true" data-i18n-aria-label="index.panel.text2" aria-label="Normal">A</button>
-                  <button type="button" data-set="text" data-to="3" aria-pressed="false" data-i18n-aria-label="index.panel.text3" aria-label="Bigger text">A</button>
-                </div>
-              </div>
-              <button type="button" class="tile" data-flip="sound">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path class="waves" d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></svg>
-                <span data-i18n="index.panel.sound">Sound</span>
-                <small data-is="ipad" data-i18n="index.panel.soundIpad">On this iPad</small><small data-is="pc" data-i18n="index.panel.soundPc">On your PC</small>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Fix it: the Windows app's own steps, in plainer words. -->
-    <section class="fix" id="fix" aria-labelledby="fix-title">
-      <div class="container">
-        <div class="fix-head reveal">
-          <h2 id="fix-title" data-i18n="index.fix.title">Pick what’s wrong</h2>
-          <p data-i18n="index.fix.text">Fix it tries one fix at a time and shows you what worked. If nothing works, it undoes its changes.</p>
-        </div>
-        <div class="fix-grid">
-          <div class="fix-list" role="tablist" aria-orientation="vertical" aria-labelledby="fix-title">
-            <button type="button" role="tab" id="fix-t1" aria-controls="fix-1" aria-selected="true" data-i18n="index.fix.screen">The second screen doesn’t appear</button>
-            <button type="button" role="tab" id="fix-t2" aria-controls="fix-2" aria-selected="false" tabindex="-1" data-i18n="index.fix.find">My iPad can’t find this PC</button>
-            <button type="button" role="tab" id="fix-t3" aria-controls="fix-3" aria-selected="false" tabindex="-1" data-i18n="index.fix.picture">The picture freezes, lags or looks wrong</button>
-            <button type="button" role="tab" id="fix-t4" aria-controls="fix-4" aria-selected="false" tabindex="-1" data-i18n="index.fix.cable">The cable doesn’t work</button>
-          </div>
-          <div class="fix-run" data-ui>
-            <p class="fix-bar"><img src="assets/icon.png" alt="" width="22" height="22" loading="lazy" decoding="async"><b>EternalMonitor</b><span data-i18n="index.fix.window">Fix it demo</span></p>
-            <div class="fix-desk" aria-hidden="true">
-              <span class="fx-mon"><span><img src="assets/world/bay.webp" width="1600" height="901" alt="" loading="lazy" decoding="async"></span><img class="frame" src="assets/hardware/monitor.webp" alt="" width="1431" height="939" loading="lazy" decoding="async"></span>
-              <span class="fx-pad"><span><img src="assets/world/beach.webp" width="1000" height="563" alt="" loading="lazy" decoding="async"><i></i></span><img class="frame" src="assets/hardware/ipad.webp" alt="" width="1417" height="979" loading="lazy" decoding="async"></span>
-            </div>
-            <div class="fix-cases">
-            <div class="fix-case" role="tabpanel" id="fix-1" aria-labelledby="fix-t1">
-              <ol>
-                <li><span data-i18n="index.check.running">EternalMonitor is running</span><em data-i18n="index.check.yes">Yes</em></li>
-                <li><span data-i18n="index.check.driver">Software for the second screen</span><em data-i18n="index.check.installed">Installed</em></li>
-                <li class="no"><span data-i18n="index.check.again">Restarting the second screen</span><em data-i18n="index.check.noPicture">No picture</em></li>
-                <li><span data-i18n="index.check.smaller">Trying a smaller picture</span><em>2048 × 1536</em></li>
-              </ol>
-              <p class="fixed" data-i18n="index.fixed.screen">Fixed. Your second screen is back</p>
-            </div>
-            <div class="fix-case" role="tabpanel" id="fix-2" aria-labelledby="fix-t2" hidden>
-              <ol>
-                <li><span data-i18n="index.check.running">EternalMonitor is running</span><em data-i18n="index.check.yes">Yes</em></li>
-                <li><span data-i18n="index.check.network">This PC is connected to a network</span><em data-i18n="index.check.yes">Yes</em></li>
-                <li class="no"><span data-i18n="index.check.firewall">Windows Firewall</span><em data-i18n="index.check.blocking">Blocking your iPad</em></li>
-                <li><span data-i18n="index.check.firewall">Windows Firewall</span><em data-i18n="index.check.allowed">Now allowed</em></li>
-              </ol>
-              <p class="fixed" data-i18n="index.fixed.find">Fixed. Your iPad can reach this PC</p>
-            </div>
-            <div class="fix-case" role="tabpanel" id="fix-3" aria-labelledby="fix-t3" hidden>
-              <ol>
-                <li><span data-i18n="index.check.connection">Connection to the iPad</span><em data-i18n="index.check.good">Good</em></li>
-                <li class="no"><span data-i18n="index.check.restart">Restarting the picture</span><em data-i18n="index.check.froze">Froze again</em></li>
-                <li class="no"><span data-i18n="index.check.quality">Lowering the quality</span><em data-i18n="index.check.noHelp">Didn’t help</em></li>
-                <li><span data-i18n="index.check.format">Trying another way to send the picture</span><em data-i18n="index.check.smooth">Smooth for 30 seconds</em></li>
-              </ol>
-              <p class="fixed" data-i18n="index.fixed.picture">Fixed. The picture is smooth again</p>
-            </div>
-            <div class="fix-case" role="tabpanel" id="fix-4" aria-labelledby="fix-t4" hidden>
-              <ol>
-                <li><span data-i18n="index.check.running">EternalMonitor is running</span><em data-i18n="index.check.yes">Yes</em></li>
-                <li><span data-i18n="index.check.plugged">The cable is plugged in</span><em data-i18n="index.check.yes">Yes</em></li>
-                <li class="no"><span data-i18n="index.check.onCable">Your iPad on the cable</span><em data-i18n="index.check.trust">Tap Trust on it</em></li>
-                <li><span data-i18n="index.check.onCable">Your iPad on the cable</span><em data-i18n="index.check.found">Found</em></li>
-              </ol>
-              <p class="fixed" data-i18n="index.fixed.cable">Your cable is ready</p>
-            </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <section class="speed" id="speed" aria-labelledby="speed-title">
       <canvas class="speed-trail" id="speed-trail" aria-hidden="true"></canvas>
       <div class="container speed-in">
         <h2 id="speed-title"><span data-i18n="index.speed.title">Up to</span> <b class="speed-n" id="speed-n">120<sup>*</sup></b></h2>
-        <p class="speed-text" data-i18n="index.speed.text">frames per second for smoother motion.</p>
-        <p class="speed-note" data-i18n="index.speed.note">*Choose Smoother on an iPad or iPhone with ProMotion. Both devices need to keep up.</p>
+        <div class="speed-say">
+          <p class="speed-text" data-i18n="index.speed.text">frames per second for smoother motion.</p>
+          <p class="speed-note" data-i18n="index.speed.note">*Choose Smoother on an iPad or iPhone with ProMotion. Both devices need to keep up.</p>
+        </div>
       </div>
     </section>
 
     <!-- Mac and iPhone Duo: the phone unfolds onto the same painting as the Mac. -->
     <section class="family betas" id="mac-iphone" aria-labelledby="family-title">
       <div class="container">
-        <div class="family-head reveal">
+        <div class="row-head reveal">
           <h2 id="family-title" data-i18n="index.family.title">Now on Mac and iPhone</h2>
-          <p data-i18n="index.family.text">Both are in the 0.4 Beta.</p>
+          <div class="family-go">
+            <a href="download.html#mac" class="btn btn-primary btn-lg" data-i18n="beta.mac.get">Get the Beta for Mac</a>
+            <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-primary btn-lg" target="_blank" rel="noopener" data-i18n="beta.phone.get">Get the Beta for iPhone</a>
+          </div>
         </div>
         <div class="family-stage" id="family">
           <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="tower" viewBox="0 0 210 252"><rect width="210" height="252" rx="9" fill="#1c4f8c"/><path d="M0 28h210V9a9 9 0 0 0-9-9H9a9 9 0 0 0-9 9z" fill="#26262b"/><text x="13" y="18.6" fill="#e4e4e7" font-size="12.5" font-weight="500">Clock Tower</text><path d="M189 10l8 8m0-8l-8 8" stroke="#a1a1aa" stroke-width="1.4"/><g transform="translate(0 32)" fill="none" stroke="#dcebfb" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M105 6v9M105 15l27 48H78zM80 63h50v39H80zM88 102V84a7 7 0 0 1 14 0v18M108 102V84a7 7 0 0 1 14 0v18M75 102h60M80 107h50v45H80zM76 152h58M80 152v54h50v-54M97 206v-20a8 8 0 0 1 16 0v20M105 161v13M50 206h110"/><circle cx="105" cy="129.5" r="17"/><path d="M105 129.500V118M105 129.500l8 5"/><g stroke-width="1" opacity=".75"><path d="M56 15v191M52 15h8M52 206h8M80 213h50M80 210v6M130 210v6M118 118l30-24h16"/></g></g></symbol></svg>
@@ -692,20 +542,6 @@
           </button>
           <p class="duo-hint" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l-6 6 6 6M3 12h18"/></svg><span data-i18n="index.family.fold">Try unfolding it</span></p>
         </div>
-        <div class="family-foot">
-          <div>
-            <h3>Mac</h3>
-            <p data-i18n="beta.mac.text">Use your iPad or iPhone as a second screen for your Mac, over Wi‑Fi or with a cable.</p>
-            <p class="family-req" data-i18n="beta.mac.req">A Mac with an Apple chip (M1 or later) and macOS 14 or later</p>
-            <a href="download.html#mac" class="btn btn-primary" data-i18n="beta.mac.get">Get the Beta for Mac</a>
-          </div>
-          <div>
-            <h3 data-i18n="beta.phone.title">iPhone and iPhone Duo</h3>
-            <p data-i18n="beta.phone.text">Your phone is a second screen too. On the Duo, the picture follows when you fold and unfold.</p>
-            <p class="family-req" data-i18n="beta.phone.req">An iPhone or iPhone Duo with iOS 17 or later</p>
-            <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-primary" target="_blank" rel="noopener" data-i18n="beta.phone.get">Get the Beta for iPhone</a>
-          </div>
-        </div>
       </div>
     </section>
 
@@ -715,7 +551,7 @@
         <!-- Three things to try. As they stand here, each shows how it ends;
              home.js sets them back and lets people do it. -->
         <div class="plays-row reveal">
-          <article class="play play-wide">
+          <article class="play">
             <div class="play-pic is-plugged" id="wire" data-ui>
               <svg class="wire-lines" viewBox="0 0 1000 714" fill="none" aria-hidden="true"><path class="wire-cable" d="M322 440C322 590 793 730 793 558"/></svg>
               <span class="dv dv-mon"><span><img src="assets/world/bay.webp" srcset="assets/world/bay.webp 1600w, assets/world/bay@2x.webp 3200w" sizes="(max-width: 760px) 120vw, 760px" width="3200" height="1801" alt="" loading="lazy" decoding="async"></span><img class="frame" src="assets/hardware/monitor.webp" alt="" width="1431" height="939" loading="lazy" decoding="async"></span>
@@ -727,35 +563,6 @@
             <p data-i18n="index.extras.wireText">Pull the cable out, and the picture carries on over Wi‑Fi.</p>
           </article>
           <article class="play">
-            <div class="play-pic is-paired" id="scan" data-ui>
-              <svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="qr" viewBox="0 0 27 27"><rect width="27" height="27" rx="1.600" fill="#fff"/><path fill="#0a0a0b" shape-rendering="crispEdges" d="M1 1h7v1h-7zM11 1h1v1h-1zM14 1h3v1h-3zM19 1h7v1h-7zM1 2h1v1h-1zM7 2h1v1h-1zM10 2h1v1h-1zM15 2h3v1h-3zM19 2h1v1h-1zM25 2h1v1h-1zM1 3h1v1h-1zM3 3h3v1h-3zM7 3h1v1h-1zM9 3h1v1h-1zM12 3h1v1h-1zM15 3h2v1h-2zM19 3h1v1h-1zM21 3h3v1h-3zM25 3h1v1h-1zM1 4h1v1h-1zM3 4h3v1h-3zM7 4h1v1h-1zM10 4h1v1h-1zM13 4h1v1h-1zM15 4h1v1h-1zM19 4h1v1h-1zM21 4h3v1h-3zM25 4h1v1h-1zM1 5h1v1h-1zM3 5h3v1h-3zM7 5h1v1h-1zM10 5h1v1h-1zM13 5h4v1h-4zM19 5h1v1h-1zM21 5h3v1h-3zM25 5h1v1h-1zM1 6h1v1h-1zM7 6h1v1h-1zM11 6h4v1h-4zM16 6h2v1h-2zM19 6h1v1h-1zM25 6h1v1h-1zM1 7h7v1h-7zM9 7h1v1h-1zM11 7h1v1h-1zM13 7h1v1h-1zM15 7h1v1h-1zM17 7h1v1h-1zM19 7h7v1h-7zM9 8h1v1h-1zM12 8h1v1h-1zM14 8h4v1h-4zM1 9h3v1h-3zM5 9h5v1h-5zM13 9h2v1h-2zM16 9h4v1h-4zM23 9h1v1h-1zM2 10h1v1h-1zM4 10h1v1h-1zM6 10h1v1h-1zM8 10h3v1h-3zM12 10h4v1h-4zM17 10h1v1h-1zM19 10h1v1h-1zM25 10h1v1h-1zM5 11h1v1h-1zM7 11h1v1h-1zM11 11h3v1h-3zM17 11h5v1h-5zM23 11h3v1h-3zM2 12h1v1h-1zM5 12h2v1h-2zM8 12h1v1h-1zM10 12h2v1h-2zM13 12h2v1h-2zM16 12h3v1h-3zM24 12h1v1h-1zM3 13h2v1h-2zM6 13h2v1h-2zM9 13h1v1h-1zM11 13h4v1h-4zM16 13h4v1h-4zM22 13h1v1h-1zM24 13h2v1h-2zM2 14h3v1h-3zM6 14h1v1h-1zM8 14h2v1h-2zM11 14h2v1h-2zM17 14h3v1h-3zM22 14h1v1h-1zM25 14h1v1h-1zM1 15h1v1h-1zM6 15h3v1h-3zM11 15h1v1h-1zM13 15h2v1h-2zM18 15h3v1h-3zM23 15h3v1h-3zM2 16h4v1h-4zM8 16h1v1h-1zM11 16h1v1h-1zM13 16h4v1h-4zM21 16h1v1h-1zM24 16h1v1h-1zM1 17h1v1h-1zM5 17h7v1h-7zM14 17h1v1h-1zM17 17h6v1h-6zM9 18h2v1h-2zM13 18h5v1h-5zM21 18h2v1h-2zM24 18h2v1h-2zM1 19h7v1h-7zM9 19h1v1h-1zM11 19h1v1h-1zM14 19h4v1h-4zM19 19h1v1h-1zM21 19h2v1h-2zM24 19h2v1h-2zM1 20h1v1h-1zM7 20h1v1h-1zM9 20h2v1h-2zM12 20h3v1h-3zM17 20h1v1h-1zM21 20h2v1h-2zM24 20h2v1h-2zM1 21h1v1h-1zM3 21h3v1h-3zM7 21h1v1h-1zM9 21h1v1h-1zM13 21h3v1h-3zM17 21h6v1h-6zM1 22h1v1h-1zM3 22h3v1h-3zM7 22h1v1h-1zM11 22h1v1h-1zM13 22h1v1h-1zM16 22h2v1h-2zM20 22h4v1h-4zM1 23h1v1h-1zM3 23h3v1h-3zM7 23h1v1h-1zM9 23h3v1h-3zM13 23h2v1h-2zM16 23h1v1h-1zM18 23h1v1h-1zM21 23h1v1h-1zM25 23h1v1h-1zM1 24h1v1h-1zM7 24h1v1h-1zM9 24h1v1h-1zM12 24h3v1h-3zM16 24h3v1h-3zM21 24h2v1h-2zM24 24h1v1h-1zM1 25h7v1h-7zM9 25h1v1h-1zM11 25h1v1h-1zM13 25h2v1h-2zM16 25h2v1h-2zM20 25h1v1h-1zM24 25h2v1h-2z"/></symbol></svg>
-              <span class="dv dv-mon"><span><img src="assets/world/town.webp" srcset="assets/world/town.webp 1200w, assets/world/town@2x.webp 2400w" sizes="(max-width: 760px) 120vw, 760px" width="2400" height="1351" alt="" loading="lazy" decoding="async"><svg class="scan-code" viewBox="0 0 27 27" aria-hidden="true"><use href="#qr"/></svg></span><img class="frame" src="assets/hardware/monitor.webp" alt="" width="1431" height="939" loading="lazy" decoding="async"></span>
-              <button type="button" class="scan-pad" data-i18n-aria-label="index.extras.scanMove" aria-label="Scan the code with the iPad"><span class="dv dv-pad"><span><span class="scan-view"></span><span class="scan-done"><img src="assets/world/town.webp" srcset="assets/world/town.webp 1200w, assets/world/town@2x.webp 2400w" sizes="(max-width: 760px) 120vw, 760px" width="2400" height="1351" alt="" loading="lazy" decoding="async"></span><svg class="scan-marks" viewBox="0 0 120 80" fill="none" stroke="#e8ff47" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M36 26v-8h8M76 18h8v8M84 54v8h-8M44 62h-8v-8"/></svg></span><img class="frame" src="assets/hardware/ipad.webp" alt="" width="1417" height="979" loading="lazy" decoding="async"></span></button>
-              <p class="play-hint" aria-hidden="true" data-i18n="index.extras.scanHint">Drag the iPad over the code</p>
-            </div>
-            <h3 data-i18n="index.extras.scan">Scan to connect</h3>
-            <p data-i18n="index.extras.scanText">Point your iPad at the code on your computer. That’s it.</p>
-          </article>
-          <article class="play">
-            <div class="play-pic" id="back" data-power="on" data-ui>
-              <span class="dv dv-mon"><span><img src="assets/world/beach.webp" srcset="assets/world/beach.webp 1000w, assets/world/beach@2x.webp 2000w" sizes="(max-width: 760px) 120vw, 760px" width="2000" height="1126" alt="" loading="lazy" decoding="async"><i></i><b></b></span><img class="frame" src="assets/hardware/monitor.webp" alt="" width="1431" height="939" loading="lazy" decoding="async"></span>
-              <span class="dv dv-pad"><span><img src="assets/world/beach.webp" srcset="assets/world/beach.webp 1000w, assets/world/beach@2x.webp 2000w" sizes="(max-width: 760px) 120vw, 760px" width="2000" height="1126" alt="" loading="lazy" decoding="async"><i></i><b></b></span><img class="frame" src="assets/hardware/ipad.webp" alt="" width="1417" height="979" loading="lazy" decoding="async"></span>
-              <button type="button" class="power" data-i18n-aria-label="index.extras.power" aria-label="Restart the PC"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 3v8M6.600 6.600a7.600 7.600 0 1 0 10.800 0"/></svg></button>
-            </div>
-            <h3 data-i18n="index.extras.back">Back after a restart</h3>
-            <p data-i18n="index.extras.backText">Your second screen comes back on its own, even after a crash.</p>
-          </article>
-          <article class="play play-half">
-            <div class="play-pic" id="touch" data-ui>
-              <span class="dv dv-mon"><span><span class="tp"><span class="tp-in"><img src="assets/world/town.webp" srcset="assets/world/town.webp 1200w, assets/world/town@2x.webp 2400w" sizes="(max-width: 760px) 160vw, 900px" width="2400" height="1351" alt="" loading="lazy" decoding="async"></span></span></span><img class="frame" src="assets/hardware/monitor.webp" alt="" width="1431" height="939" loading="lazy" decoding="async"></span>
-              <button type="button" class="touch-pad" data-i18n-aria-label="index.extras.touchMove" aria-label="Move the picture. Use plus and minus to zoom"><span class="dv dv-pad"><span><span class="tp"><span class="tp-in"><img src="assets/world/town.webp" srcset="assets/world/town.webp 1200w, assets/world/town@2x.webp 2400w" sizes="(max-width: 760px) 160vw, 900px" width="2400" height="1351" alt="" loading="lazy" decoding="async"></span></span></span><img class="frame" src="assets/hardware/ipad.webp" alt="" width="1417" height="979" loading="lazy" decoding="async"></span></button>
-              <i class="finger" aria-hidden="true"></i><i class="finger finger-2" aria-hidden="true"></i>
-              <p class="play-hint" aria-hidden="true" data-i18n="index.extras.touchHint">Slide on the iPad</p>
-            </div>
-            <h3 data-i18n="index.extras.touch">A touchscreen for Windows</h3>
-            <p data-i18n="index.extras.touchText">Scroll, pinch and tap with your fingers.</p>
-          </article>
-          <article class="play play-half">
             <div class="play-pic" id="private" style="--cut: 50%" data-ui>
               <img src="assets/world/bay.webp" srcset="assets/world/bay.webp 1600w, assets/world/bay@2x.webp 3200w" sizes="(max-width: 760px) 120vw, 760px" width="3200" height="1801" alt="" loading="lazy" decoding="async">
               <canvas class="snow" aria-hidden="true"></canvas>
@@ -766,14 +573,17 @@
             <h3 data-i18n="index.extras.private">Only your devices can see it</h3>
             <p data-i18n="index.extras.privateText">Picture, sound and typing are encrypted. There’s nothing to set up.</p>
           </article>
+          <article class="play play-last">
+            <div class="play-pic" id="touch" data-ui>
+              <span class="dv dv-mon"><span><span class="tp"><span class="tp-in"><img src="assets/world/town.webp" srcset="assets/world/town.webp 1200w, assets/world/town@2x.webp 2400w" sizes="(max-width: 760px) 160vw, 900px" width="2400" height="1351" alt="" loading="lazy" decoding="async"></span></span></span><img class="frame" src="assets/hardware/monitor.webp" alt="" width="1431" height="939" loading="lazy" decoding="async"></span>
+              <button type="button" class="touch-pad" data-i18n-aria-label="index.extras.touchMove" aria-label="Move the picture. Use plus and minus to zoom"><span class="dv dv-pad"><span><span class="tp"><span class="tp-in"><img src="assets/world/town.webp" srcset="assets/world/town.webp 1200w, assets/world/town@2x.webp 2400w" sizes="(max-width: 760px) 160vw, 900px" width="2400" height="1351" alt="" loading="lazy" decoding="async"></span></span></span><img class="frame" src="assets/hardware/ipad.webp" alt="" width="1417" height="979" loading="lazy" decoding="async"></span></button>
+              <i class="finger" aria-hidden="true"></i><i class="finger finger-2" aria-hidden="true"></i>
+              <p class="play-hint" aria-hidden="true" data-i18n="index.extras.touchHint">Slide on the iPad</p>
+            </div>
+            <h3 data-i18n="index.extras.touch">A touchscreen for Windows</h3>
+            <p data-i18n="index.extras.touchText">Scroll, pinch and tap with your fingers.</p>
+          </article>
         </div>
-        <ul class="plus reveal">
-          <li><h3 data-i18n="index.extras.sound">Sound on your iPad</h3><p data-i18n="index.extras.soundText">Hear your PC through your iPad’s speakers.</p></li>
-          <li><h3 data-i18n="index.extras.sharp">Sharp text</h3><p data-i18n="index.extras.sharpText">Make text bigger or smaller. It stays crisp.</p></li>
-          <li><h3 data-i18n="index.extras.light">Light on your PC</h3><p data-i18n="index.extras.lightText">It needs far less graphics memory than before.</p></li>
-          <li><h3 data-i18n="index.extras.gpu">Your graphics card</h3><p data-i18n="index.extras.gpuText">NVIDIA, AMD and Intel all work.</p></li>
-          <li><h3 data-i18n="index.extras.lang">11 languages</h3><p class="tongues"><span lang="en">English</span> <span lang="es">Español</span> <span lang="ar" dir="rtl">العربية</span> <span lang="zh-Hans">简体中文</span> <span lang="hi">हिन्दी</span> <span lang="ru">Русский</span> <span lang="ja">日本語</span> <span lang="pt-BR">Português</span> <span lang="fr">Français</span> <span lang="de">Deutsch</span> <span lang="ko">한국어</span></p></li>
-        </ul>
       </div>
     </section>
 
@@ -824,18 +634,14 @@
           <div>
             <details><summary data-i18n="index.faq.what.q">What is EternalMonitor?</summary><div><p data-i18n="index.faq.what.a">It’s a free, open source app that turns an iPad or iPhone into a second screen for a Windows PC or Mac. It can also mirror your screen, work as a <a href="ipad-drawing-tablet-windows.html">graphics tablet</a>, show <a href="ipad-stream-deck.html">buttons for your PC</a> and be your <a href="iphone-webcam-windows.html">webcam</a>.</p></div></details>
             <details><summary data-i18n="index.faq.free.q">Is it free?</summary><div><p data-i18n="index.faq.free.a">Yes. All the apps are free and open source. You don’t need an account.</p></div></details>
-            <details><summary data-i18n="index.faq.beta.q">Should I get Stable or the Beta?</summary><div><p data-i18n="index.faq.beta.a">The Beta has everything on this page. It’s new, so things can break. Stable has the second screen, Mirror and the graphics tablet for Windows and iPad. You can <a href="download.html">switch between them</a>.</p></div></details>
-            <details><summary data-i18n="index.faq.mac.q">Does it work with a Mac?</summary><div><p data-i18n="index.faq.mac.a">Yes, with the Beta. You need a Mac with an Apple chip and macOS 14 or later, and the Beta on your iPad or iPhone. <a href="ipad-second-monitor-mac.html">Set it up on a Mac</a>.</p></div></details>
-            <details><summary data-i18n="index.faq.phone.q">Can I use my iPhone as a second screen?</summary><div><p data-i18n="index.faq.phone.a">Yes, with the Beta. It works on every iPhone with iOS 17 or later. On iPhone Duo, the picture follows when you fold and unfold it. <a href="iphone-second-monitor.html">Set it up on an iPhone</a>.</p></div></details>
+            <details><summary data-i18n="index.faq.beta.q">Should I get Stable or the Beta?</summary><div><p data-i18n="index.faq.beta.a">The Beta has everything on this page. It’s new, so things can break. Stable has the second screen, Mirror and Apple Pencil drawing for Windows and iPad. You can <a href="download.html">switch between them</a>.</p></div></details>
             <details><summary data-i18n="index.faq.usb.q">Should I use a cable or Wi‑Fi?</summary><div><p data-i18n="index.faq.usb.a">Start with Wi‑Fi. A cable gives you a steadier picture and can charge your iPad. In the Beta, a cable needs no Apple app on your PC. The first time, your PC needs the internet. Stable needs Apple’s free <a href="ipad-second-monitor-windows.html#usb">Apple Devices</a> app.</p></div></details>
           </div>
           <div>
-            <details><summary data-i18n="index.faq.camera.q">Can I use my iPhone or iPad as a webcam?</summary><div><p data-i18n="index.faq.camera.a">Yes, with the Beta on Windows 11. In Zoom, Teams, Discord or another app, choose EternalMonitor as the camera. Then choose the front or back camera on your device. It doesn’t send sound, so keep using your microphone. <a href="iphone-webcam-windows.html">See how to set it up</a>.</p></div></details>
-            <details><summary data-i18n="index.faq.draw.q">Can I draw in my art app?</summary><div><p data-i18n="index.faq.draw.a">Yes. Apps that use Windows Ink can respond to Apple Pencil pressure and tilt. Our <a href="ipad-drawing-tablet-windows.html">drawing guide</a> covers Clip Studio Paint, Krita and Photoshop.</p></div></details>
             <details><summary data-i18n="index.faq.encrypted.q">Can others on my Wi‑Fi see my screen?</summary><div><p data-i18n="index.faq.encrypted.a">No, if both devices have the newest Beta. Picture, sound and typing are then encrypted. Older versions, including Stable, don’t encrypt them, so use Wi‑Fi you trust.</p></div></details>
             <details><summary data-i18n="index.faq.compare.q">How does it compare with Sidecar, Duet Display and spacedesk?</summary><div><p data-i18n="index.faq.compare.a">Sidecar needs a Mac and an iPad with the same Apple Account. EternalMonitor works with Windows and Mac, and it’s free. See the <a href="sidecar-for-windows.html">Sidecar comparison</a> or <a href="alternatives.html">compare Windows apps</a>.</p></div></details>
             <details><summary data-i18n="index.faq.data.q">What do the apps send you?</summary><div><p data-i18n="index.faq.data.a">The apps send us device details, errors and connection information, including network addresses. We never receive your screen, sound or pairing codes. We remove your Windows username and device names. We keep reports for up to 30 days, plus up to 7 more in backups. Turn this off in Settings. <a href="privacy.html">Read the details</a>.</p></div></details>
-            <details><summary data-i18n="index.faq.broken.q">What if something isn’t working?</summary><div><p data-i18n="index.faq.broken.a">On your computer, open Help and pick what’s wrong. Check our <a href="known-issues.html">Help page</a> and the <a href="ipad-second-monitor-windows.html#tips">setup guide</a>, or <a href="download.html#feedback">tell us</a> what happened.</p></div></details>
+            <details><summary data-i18n="index.faq.broken.q">What if something isn’t working?</summary><div><p data-i18n="index.faq.broken.a">In the Beta on a PC, open <strong>Help</strong>, then <strong>Fix a problem</strong>. Check our <a href="known-issues.html">Help page</a> and the <a href="ipad-second-monitor-windows.html#tips">setup guide</a>, or <a href="download.html#feedback">tell us</a> what happened.</p></div></details>
           </div>
         </div>
       </div>
@@ -864,7 +670,7 @@
           <li><a href="download.html" data-i18n="nav.download">Download</a></li>
           <li><a href="updates.html" data-i18n="nav.updates">Updates</a></li>
           <li><a href="compatibility.html" data-i18n="footer.compatibility">Compatibility</a></li>
-          <li><a href="https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md" target="_blank" rel="noopener" data-i18n="footer.setup">Setup guide</a></li>
+          <li><a href="ipad-second-monitor-windows.html#setup" data-i18n="footer.setup">Setup guide</a></li>
           <li><a href="known-issues.html" data-i18n="nav.help">Help</a></li>
         </ul>
         <ul class="footer-links">

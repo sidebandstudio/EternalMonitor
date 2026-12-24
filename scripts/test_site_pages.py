@@ -60,9 +60,10 @@ class RealSiteTest(unittest.TestCase):
                     self.assertEqual(buttons["common.appStore"], store)
                     primary = next(link for link in links if link.get("id") == "app-store-link")
                     self.assertEqual(primary["href"], store)
-                    self.assertIn("btn-primary", primary["class"].split())
-                    self.assertIn('id="testflight-link"', text.split('<details class="fold ipad-beta">')[1].split("</details>")[0])
-                    self.assertTrue(buttons["common.joinBeta"].startswith("https://testflight.apple.com/join/"))
+                    self.assertTrue({"btn-primary", "only-stable"} <= set(primary["class"].split()))
+                    beta = next(link for link in links if link.get("id") == "testflight-link")
+                    self.assertIn("only-beta", beta["class"].split())
+                    self.assertTrue(beta["href"].startswith("https://testflight.apple.com/join/"))
 
     def test_the_betas_are_offered_in_every_language(self):
         testflight = "https://testflight.apple.com/join/ppc9QfXc"
@@ -70,9 +71,12 @@ class RealSiteTest(unittest.TestCase):
         for name, lang, text in self.pages():
             with self.subTest(page=name, lang=lang):
                 nodes = list(site_i18n.Tree(text).root.walk())
-                section = next(n for n in nodes if "betas" in n.attrs.get("class", "").split())
-                buttons = [n.attrs["href"] for n in section.walk() if "btn" in n.attrs.get("class", "").split()]
                 home = name == "index.html"
+                # Home has them in one section; the download page has a card for each.
+                sections = [n for n in nodes if ("betas" in n.attrs.get("class", "").split() if home
+                                                 else n.attrs.get("id") in ("mac", "iphone"))]
+                buttons = [n.attrs["href"] for section in sections for n in section.walk()
+                           if n.tag == "a" and "btn" in n.attrs.get("class", "").split()]
                 self.assertEqual(buttons, ["download.html#mac" if home else mac, testflight])
                 if not home:
                     joins = [n.attrs["href"] for n in nodes if "testflight.apple.com/join" in n.attrs.get("href", "")]

@@ -373,7 +373,6 @@
      date, commit and SHA-256, kept for half an hour. */
   var channelLinks = document.querySelectorAll('[data-channel]');
   var betaCard = document.getElementById('windows-beta');
-  var ipadBeta = document.querySelector('.ipad-beta');
   if (channelLinks.length && betaCard) {
     var BETA_KEY = 'gh-beta-v1', BETA_TTL = 1800000;
     var betaLoaded = false;
@@ -502,26 +501,36 @@
         void root.offsetWidth;
       }
       root.classList.toggle('channel-beta', beta);
-      if (ipadBeta) ipadBeta.open = beta;
       channelLinks.forEach(function (a) {
         if (a.getAttribute('data-channel') === channel) a.setAttribute('aria-current', 'page');
         else a.removeAttribute('aria-current');
       });
       if (beta) loadBeta();
     };
+    var switchTo = function (channel) {
+      history.replaceState(null, '', document.querySelector('[data-channel="' + channel + '"]').getAttribute('href'));
+      // Lets the newly shown card ease in; the sky has its own transition.
+      root.classList.add('channel-switching');
+      clearTimeout(switchTimer);
+      switchTimer = setTimeout(function () { root.classList.remove('channel-switching'); }, 600);
+      showChannel(channel);
+    };
     var asked = new URLSearchParams(window.location.search).get('channel');
-    showChannel(asked === 'beta' || asked === 'nightly' ? 'beta' : 'stable');
+    // Mac and iPhone need the Beta on both sides, so choosing one of them shows it.
+    showChannel(asked === 'beta' || asked === 'nightly' || /^#(mac|iphone)$/.test(window.location.hash) ? 'beta' : 'stable');
+    document.querySelectorAll('.dl-actions .btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var card = btn.closest('.dl-card');
+        // What to do next, once the download starts.
+        if (!btn.hasAttribute('data-share')) card.querySelector('.dl-how').open = true;
+        if (/^(mac|iphone)$/.test(card.id) && !root.classList.contains('channel-beta')) switchTo('beta');
+      });
+    });
     channelLinks.forEach(function (a) {
       a.addEventListener('click', function (e) {
         e.preventDefault();
         var channel = a.getAttribute('data-channel');
-        if ((channel === 'beta') === root.classList.contains('channel-beta')) return;
-        history.replaceState(null, '', a.getAttribute('href'));
-        // Lets the newly shown card ease in; the sky has its own transition.
-        root.classList.add('channel-switching');
-        clearTimeout(switchTimer);
-        switchTimer = setTimeout(function () { root.classList.remove('channel-switching'); }, 600);
-        showChannel(channel);
+        if ((channel === 'beta') !== root.classList.contains('channel-beta')) switchTo(channel);
       });
     });
   }
