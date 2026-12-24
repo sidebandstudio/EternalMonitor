@@ -1304,6 +1304,8 @@
   "Go on as long as you like.": "想用多久就用多久。",
   "It goes on by itself after that.": "之后会自动继续。",
   "It opens again by itself. About half a minute.": "它会自动重新打开，大约半分钟。",
+  "Still working. If Windows asks about a screen driver, choose Install.": "仍在进行。如果 Windows 询问屏幕驱动程序，请选择“安装”。",
+  "Still working. This can take another minute.": "仍在进行，可能还需要一分钟。",
   "It updates when you disconnect": "断开连接后会更新",
   "Just close": "直接关闭",
   "New": "新功能",

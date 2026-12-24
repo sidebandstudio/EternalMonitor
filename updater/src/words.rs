@@ -16,6 +16,10 @@ pub struct WindowWords {
     pub body: String,
     /// Instead of `body` when EternalMonitor stays closed afterwards.
     pub closing: String,
+    /// Instead of either once it takes longer.
+    pub slow: String,
+    /// While Windows may ask about a driver.
+    pub driver: String,
     /// While Windows asks for permission.
     pub asks: String,
     /// While the app starts again.
@@ -33,6 +37,8 @@ impl Default for WindowWords {
             title: "Updating EternalMonitor".into(),
             body: "It opens again by itself. About half a minute.".into(),
             closing: "After that it stays closed. Leave the PC on until then.".into(),
+            slow: "Still working. This can take another minute.".into(),
+            driver: "Still working. If Windows asks about a screen driver, choose Install.".into(),
             asks: "Windows asks now. Click Yes".into(),
             opens: "Opening EternalMonitor".into(),
             by_hand: "Open EternalMonitor from the Start menu".into(),
@@ -59,6 +65,8 @@ impl WindowWords {
             ("title", self.title.clone()),
             ("body", self.body.clone()),
             ("closing", self.closing.clone()),
+            ("slow", self.slow.clone()),
+            ("driver", self.driver.clone()),
             ("asks", self.asks.clone()),
             ("opens", self.opens.clone()),
             ("by_hand", self.by_hand.clone()),
@@ -91,6 +99,8 @@ impl WindowWords {
                 "title" => &mut words.title,
                 "body" => &mut words.body,
                 "closing" => &mut words.closing,
+                "slow" => &mut words.slow,
+                "driver" => &mut words.driver,
                 "asks" => &mut words.asks,
                 "opens" => &mut words.opens,
                 "by_hand" => &mut words.by_hand,

@@ -664,6 +664,10 @@ impl AnalyzerApp {
             closing: written(tr(
                 "After that it stays closed. Leave the PC on until then.",
             )),
+            slow: written(tr("Still working. This can take another minute.")),
+            driver: written(tr(
+                "Still working. If Windows asks about a screen driver, choose Install.",
+            )),
             asks: written(tr("Windows asks now. Click Yes")),
             opens: written(tr("Opening EternalMonitor")),
             by_hand: written(tr("Open EternalMonitor from the Start menu")),

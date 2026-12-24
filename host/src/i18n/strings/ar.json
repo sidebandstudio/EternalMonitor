@@ -1304,6 +1304,8 @@
   "Go on as long as you like.": "تابع ما شئت من الوقت.",
   "It goes on by itself after that.": "بعدها يكمل من تلقاء نفسه.",
   "It opens again by itself. About half a minute.": "سيُفتح مجددًا من تلقاء نفسه. نحو نصف دقيقة.",
+  "Still working. If Windows asks about a screen driver, choose Install.": "ما زال العمل جاريًا. إذا سألك Windows عن برنامج تشغيل للشاشة، فاختر «تثبيت».",
+  "Still working. This can take another minute.": "ما زال العمل جاريًا. قد يستغرق ذلك دقيقة أخرى.",
   "It updates when you disconnect": "سيُحدَّث عندما تقطع الاتصال",
   "Just close": "إغلاق فقط",
   "New": "جديد",

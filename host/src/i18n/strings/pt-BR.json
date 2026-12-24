@@ -1304,6 +1304,8 @@
   "Go on as long as you like.": "Continue pelo tempo que quiser.",
   "It goes on by itself after that.": "Depois disso, continua sozinho.",
   "It opens again by itself. About half a minute.": "Ele abre de novo sozinho. Leva cerca de meio minuto.",
+  "Still working. If Windows asks about a screen driver, choose Install.": "Ainda trabalhando. Se o Windows perguntar sobre um driver de tela, escolha “Instalar”.",
+  "Still working. This can take another minute.": "Ainda trabalhando. Pode levar mais um minuto.",
   "It updates when you disconnect": "Atualiza quando você desconectar",
   "Just close": "Só fechar",
   "New": "Novo",
