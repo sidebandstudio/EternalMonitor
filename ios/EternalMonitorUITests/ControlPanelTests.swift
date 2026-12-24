@@ -234,6 +234,8 @@ final class ControlPanelTests: UITestCase {
         let app = launch("second", ["EM_UI_PC_TOUCHSCREEN": "1"], ["-fingersAreTouch", "YES", "-uiTestProbe", "YES"])
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
             rotate(orientation)
+            // iOS passes on no touch while the screen turns, and XCTest doesn't always wait for it.
+            Thread.sleep(forTimeInterval: 1.5)
             let before = try XCTUnwrap(app.inputs)
             // XCUIElement's own finds nothing under a finger once the device is turned.
             let middle = CGPoint(x: app.frame.width / 2, y: app.frame.height / 2)
