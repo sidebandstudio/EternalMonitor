@@ -497,6 +497,11 @@ impl AnalyzerApp {
 
     /// The device in use is an iPhone, or the one waited for.
     pub(super) fn owner_has_iphone(&self, client: &ClientSnapshot) -> bool {
+        self.awaits_iphone(client) == Some(true)
+    }
+
+    /// The same, or `None` while it can't be known.
+    pub(super) fn awaits_iphone(&self, client: &ClientSnapshot) -> Option<bool> {
         let session = self.control.shared.session.lock();
         client
             .info
@@ -504,7 +509,7 @@ impl AnalyzerApp {
             .map(|info| info.device_name.as_str())
             .or_else(|| session.asking_for_code(Instant::now()))
             .or_else(|| self.expected_ipad().map(|known| known.name.as_str()))
-            .is_some_and(is_iphone)
+            .map(is_iphone)
     }
 
     /// The iPad this page waits for by name.

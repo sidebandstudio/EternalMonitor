@@ -1827,11 +1827,11 @@ fn the_open_window_asks_for_the_cable(pc: &Pc) {
     let cable_of_the_pc = Cable::for_test();
     let wish = || cable_of_the_pc.heard().0;
     let (mut home, _commands) = window(&shared, OPENS, 1.0);
-    assert_eq!(wish(), Wish::Person { iphone: false });
+    assert_eq!(wish(), Wish::Person { iphone: None });
     cable_says(Say::Nothing);
     press(&mut home, "Settings");
     home.run_steps(4);
-    assert_eq!(wish(), Wish::Person { iphone: false }, "on another page");
+    assert_eq!(wish(), Wish::Person { iphone: None }, "on another page");
     assert!(!cable_of_the_pc.heard().1);
     press(&mut home, "Forget");
     assert!(cable_of_the_pc.heard().1);
@@ -1846,7 +1846,13 @@ fn the_open_window_asks_for_the_cable(pc: &Pc) {
         ..iphone
     });
     for (peer, hello, wished) in [
-        (wifi(), buttons, Wish::Person { iphone: false }),
+        (
+            wifi(),
+            buttons,
+            Wish::Person {
+                iphone: Some(false),
+            },
+        ),
         (wifi(), hello(12, TOKEN), Wish::Wifi { iphone: false }),
         (cable(), hello(12, TOKEN), Wish::Nobody),
         (wifi(), iphone, Wish::Wifi { iphone: true }),

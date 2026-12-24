@@ -89,9 +89,9 @@ pub enum Wish {
     /// An iPad or iPhone is connected over Wi-Fi. When only one of its kind is
     /// on a cable, that is probably it.
     Wifi { iphone: bool },
-    /// Somebody has our window open where an iPad is connected, or where the
-    /// window waits for an iPhone.
-    Person { iphone: bool },
+    /// Somebody has our window open and no iPad is connected. It waits for an
+    /// iPad or an iPhone, or can't know because this PC never met one.
+    Person { iphone: Option<bool> },
 }
 
 /// Apple's service, as the last look at it was.
@@ -661,8 +661,11 @@ impl Ways {
             let (meant, perhaps) = match wish {
                 Wish::Nobody => (false, false),
                 Wish::Wifi { iphone } => (false, iphone == seen.iphone && alone()),
-                // An iPhone nobody waits for may only charge.
-                Wish::Person { iphone } => (iphone || !seen.iphone, alone()),
+                // An iPhone may only charge, and our event makes it connect anew.
+                Wish::Person { iphone } => (
+                    iphone == Some(true) || !seen.iphone,
+                    iphone.is_none() && alone(),
+                ),
             };
             if seen.known || meant {
                 ipad.wanted = Wanted::Yes;

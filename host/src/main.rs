@@ -550,7 +550,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             eternal_host::capture::second_screen::retry_saving(&gui_control.shared);
             // Whoever starts it like that wants its cable.
             eternal_host::transport::cable::wish(eternal_host::transport::cable::Wish::Person {
-                iphone: true,
+                iphone: Some(true),
             });
             if log_e2e && last_sample.elapsed() >= std::time::Duration::from_secs(1) {
                 last_sample = std::time::Instant::now();
