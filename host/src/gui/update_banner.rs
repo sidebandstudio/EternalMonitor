@@ -279,7 +279,9 @@ impl AnalyzerApp {
         if open && self.update_line != line {
             let offers =
                 |line: &Option<Line>| matches!(line, Some(Line::Update(Notice::Available(_))));
-            self.update_more &= offers(&self.update_line) && offers(&line);
+            let same = offers(&self.update_line) && offers(&line);
+            self.update_more &= same;
+            self.update_fixes &= same;
             self.update_line = line;
         }
         if let Some((_, since)) = self.update_said {
@@ -295,7 +297,7 @@ impl AnalyzerApp {
             .show_separator_line(false)
             .frame(Frame::new().fill(CANVAS))
             .show(ui, |ui| {
-                let side = ((ui.available_width() - super::PAGE_WIDTH) / 2.0).max(28.0);
+                let side = super::page_side(ui.available_width());
                 let page = ui.available_rect_before_wrap().shrink2(vec2(side, 0.0));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
@@ -340,8 +342,8 @@ impl AnalyzerApp {
             Line::Update(notice) => notice,
             Line::Said(again) => {
                 let title = match again {
-                    Again::InAWeek => tr("OK. We ask again in a week"),
-                    Again::InAMonth => tr("OK. We ask again in a month"),
+                    Again::InAWeek => tr("OK. We'll ask again in a week"),
+                    Again::InAMonth => tr("OK. We'll ask again in a month"),
                     Again::Never => tr("OK. It waits up there under Update"),
                 };
                 let look = Look {
@@ -355,10 +357,14 @@ impl AnalyzerApp {
         };
         match notice {
             Notice::Available(version) => {
-                let news = self.updates.news_for(version, i18n::active());
+                let beta = crate::updates::is_beta(version);
+                let news = self
+                    .updates
+                    .news_for(version, i18n::active())
+                    .filter(|_| !beta);
                 let title = match &news {
                     Some((here, english)) => i18n::given(&here.reason, &english.reason),
-                    None if crate::updates::is_beta(version) => tr("A new Beta is ready").into(),
+                    None if beta => tr("A new Beta is ready").into(),
                     None => tr("A new version is ready").into(),
                 };
                 let connected = self.updates.would_interrupt();
@@ -795,10 +801,11 @@ fn whats_in_it(ui: &mut Ui, things: &[(Kind, String)], open: &mut bool, fixes: &
     };
     if widgets::quiet_link(ui, label).clicked() {
         *open = !*open;
+        *fixes = false;
     }
     widgets::fold(ui, "whats-in-it", *open, |ui| {
         ui.add_space(6.0);
-        things_list(ui, things, fixes);
+        in_sight(ui, |ui| things_list(ui, things, fixes));
     });
 }
 
@@ -810,7 +817,7 @@ fn whats_changed(ui: &mut Ui, things: &[(Kind, String)], open: &mut bool, fixes:
     }
     if fixed.count() == things.len() {
         let list: Vec<_> = things.iter().map(|(_, text)| text.clone()).collect();
-        whats_new::fixes(ui, "small-fixes", &list, open);
+        in_sight(ui, |ui| whats_new::fixes_line(ui, &list, open));
     } else {
         whats_in_it(ui, things, open, fixes);
     }
@@ -834,8 +841,19 @@ fn things_list(ui: &mut Ui, things: &[(Kind, String)], open: &mut bool) {
         .map(|(_, text)| text.clone())
         .collect();
     if !fixed.is_empty() {
-        whats_new::fixes(ui, "offered-fixes", &fixed, open);
+        whats_new::fixes_line(ui, &fixed, open);
     }
+}
+
+/// A long list scrolls in its place, and leaves room for the rest of the page.
+fn in_sight(ui: &mut Ui, list: impl FnOnce(&mut Ui)) {
+    let height = ui.ctx().content_rect().height() * 0.28;
+    egui::ScrollArea::vertical()
+        .max_height(height)
+        // The panel around it is only as high as it was a frame ago.
+        .min_scrolled_height(height)
+        .auto_shrink([false, true])
+        .show(ui, list);
 }
 
 enum Action {

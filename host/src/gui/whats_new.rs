@@ -8,8 +8,8 @@
 //! "All changes" and "Done".
 
 use eframe::egui::{
-    self, pos2, vec2, CornerRadius, CursorIcon, FontId, Key, Rect, Response, RichText, Sense,
-    Stroke, StrokeKind, Ui, WidgetInfo, WidgetType,
+    self, pos2, vec2, CornerRadius, CursorIcon, FontId, Frame, Key, Rect, Response, RichText,
+    Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType,
 };
 
 use super::icons::{self, Icon};
@@ -41,6 +41,7 @@ pub(super) struct WhatsNew {
     /// When the scene began, in the window's time.
     began: Option<f64>,
     fixes_open: bool,
+    fixes_opened: Option<f64>,
     /// The releases whose fixes are open in All changes.
     open: Vec<usize>,
 }
@@ -92,18 +93,35 @@ pub(super) fn tag(ui: &mut Ui, kind: Kind) -> Response {
     response
 }
 
-/// The fixes in one line, closed until it is clicked.
-pub(super) fn fixes(ui: &mut Ui, id: &str, fixes: &[String], open: &mut bool) {
-    if widgets::fold_row(ui, &i18n::fixes(fixes.len()), "", *open).clicked() {
+/// The fixes in one row of a list, closed until it is clicked.
+fn fixes(ui: &mut Ui, fixes: &[String], open: &mut bool) -> Response {
+    let row = widgets::fold_row(ui, &i18n::fixes(fixes.len()), "", *open);
+    if row.clicked() {
         *open = !*open;
     }
-    widgets::fold(ui, id, *open, |ui| {
-        ui.spacing_mut().item_spacing.y = 9.0;
-        for fix in fixes {
-            check_line(ui, fix, TEXT_MUTED);
-        }
-        ui.add_space(6.0);
+    widgets::fold(ui, "fixes", *open, |ui| {
+        fix_lines(ui, fixes);
+        ui.add_space(12.0);
     });
+    row
+}
+
+/// The same between other text.
+pub(super) fn fixes_line(ui: &mut Ui, fixes: &[String], open: &mut bool) {
+    if widgets::fold_line(ui, &i18n::fixes(fixes.len()), *open).clicked() {
+        *open = !*open;
+    }
+    widgets::fold(ui, "fixes", *open, |ui| {
+        ui.add_space(5.0);
+        fix_lines(ui, fixes);
+    });
+}
+
+fn fix_lines(ui: &mut Ui, fixes: &[String]) {
+    ui.spacing_mut().item_spacing.y = 9.0;
+    for fix in fixes {
+        check_line(ui, fix, TEXT_MUTED);
+    }
 }
 
 fn check_line(ui: &mut Ui, text: &str, color: egui::Color32) {
@@ -144,6 +162,14 @@ impl AnalyzerApp {
             self.news.by_itself = true;
         }
         self
+    }
+
+    /// What's new of a release with a great many fixes.
+    #[cfg(debug_assertions)]
+    #[doc(hidden)]
+    pub fn preview_many_fixes(&mut self) {
+        let few = self.news.shown.fixes.clone();
+        self.news.shown.fixes = few.into_iter().cycle().take(12).collect();
     }
 
     /// From Help, Settings or the bar at the top.
@@ -222,27 +248,60 @@ impl AnalyzerApp {
             .map(|f| said(&f.title))
             .collect();
         if !list.is_empty() {
-            widgets::list_card().show(ui, |ui| {
+            let card = widgets::list_card().show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                fixes(ui, "fixes", &list, &mut self.news.fixes_open);
+                fixes(ui, &list, &mut self.news.fixes_open)
             });
-            ui.add_space(14.0);
+            let now = ui.input(|input| input.time);
+            if card.inner.clicked() {
+                self.news.fixes_opened = self.news.fixes_open.then_some(now);
+            }
+            // What opens stays in sight, also below the edge of the window.
+            if self.news.fixes_opened.is_some_and(|at| now - at < 0.4) {
+                ui.scroll_to_rect_animation(
+                    card.response.rect,
+                    None,
+                    egui::style::ScrollAnimation::none(),
+                );
+            }
         }
-        let (mut all, mut done) = (false, false);
-        ui.horizontal(|ui| {
-            all = widgets::quiet_link(ui, tr("All changes")).clicked();
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                done = widgets::button(ui, Tone::Primary, None, tr("Done")).clicked();
-            });
-        });
         let escape =
             ui.input(|input| input.key_pressed(Key::Escape)) && !egui::Popup::is_any_open(ui.ctx());
-        if all {
-            self.open_changes();
-        } else if done || escape {
+        if escape {
             self.leave_whats_new();
         } else if let Some(leads_to) = leads_to {
             self.try_it(leads_to);
+        }
+    }
+
+    /// Under What's new, where a long list can't push it away.
+    pub(super) fn whats_new_end(&mut self, ui: &mut Ui) {
+        if self.page != Page::WhatsNew {
+            return;
+        }
+        let (mut all, mut done) = (false, false);
+        egui::Panel::bottom("whats-new-end")
+            .show_separator_line(false)
+            .frame(Frame::new().fill(CANVAS))
+            .show(ui, |ui| {
+                let side = super::page_side(ui.available_width());
+                let page = ui.available_rect_before_wrap().shrink2(vec2(side, 0.0));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        all = widgets::quiet_link(ui, tr("All changes")).clicked();
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            done = widgets::button(ui, Tone::Primary, None, tr("Done")).clicked();
+                        });
+                    });
+                    ui.add_space(14.0);
+                });
+            });
+        if all {
+            self.open_changes();
+        } else if done {
+            self.leave_whats_new();
         }
     }
 
@@ -292,7 +351,7 @@ impl AnalyzerApp {
                     let list: Vec<_> = fixed.iter().map(|thing| said(&thing.title)).collect();
                     let was = self.news.open.contains(&at);
                     let mut open = was;
-                    ui.push_id(at, |ui| fixes(ui, "fixes", &list, &mut open));
+                    ui.push_id(at, |ui| fixes(ui, &list, &mut open));
                     if open != was {
                         self.news.open.retain(|release| *release != at);
                         self.news.open.extend(open.then_some(at));

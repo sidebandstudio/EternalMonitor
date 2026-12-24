@@ -404,6 +404,11 @@ const WINDOW_SIZE: egui::Vec2 = vec2(820.0, 640.0);
 /// Pages grow with the window up to this.
 const PAGE_WIDTH: f32 = 880.0;
 
+/// What a wide window leaves on each side of a page.
+fn page_side(window: f32) -> f32 {
+    ((window - PAGE_WIDTH) / 2.0).max(28.0)
+}
+
 const HISTORY_SAMPLES: usize = 240; // one minute at 4 Hz
 
 impl History {
@@ -1784,6 +1789,7 @@ impl eframe::App for AnalyzerApp {
         }
         let bar = ui.cursor().top();
         self.update_line(ui);
+        self.whats_new_end(ui);
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(CANVAS))
@@ -1795,7 +1801,7 @@ impl eframe::App for AnalyzerApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         // A wide window centres the page.
-                        let side = ((ui.available_width() - PAGE_WIDTH) / 2.0).max(28.0);
+                        let side = page_side(ui.available_width());
                         let page = ui.available_rect_before_wrap().shrink2(vec2(side, 0.0));
                         ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
                             // Each page fades and settles in when opened.

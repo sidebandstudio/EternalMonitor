@@ -147,6 +147,18 @@ fn offered() -> Value {
                     "Das Bild ist doppelt so schnell da",
                     "Der Ton kommt nach dem Ruhezustand zurück",
                 ),
+                "fr": news(
+                    "L’image s’affiche deux fois plus vite",
+                    "Deux iPad en même temps",
+                    "L’image s’affiche deux fois plus vite",
+                    "Le son revient après la mise en veille",
+                ),
+                "ru": news(
+                    "Изображение появляется вдвое быстрее",
+                    "Два iPad одновременно",
+                    "Изображение появляется вдвое быстрее",
+                    "Звук возвращается после сна",
+                ),
                 "ar": news(
                     "تظهر الصورة بضعف السرعة",
                     "جهازا iPad في الوقت نفسه",
@@ -261,6 +273,7 @@ fn an_update_from_the_offer_to_what_is_new() {
     let mut results = SnapshotResults::new();
     the_offer_says_what_gets_better(&pc, &mut results);
     later_waits_longer_each_time(&pc, &mut results);
+    a_long_list_scrolls_in_its_place(&pc, &mut results);
     a_connected_ipad_is_asked_about(&pc, &mut results);
     one_bar_from_the_click_on(&pc, &mut results);
     what_went_wrong_has_one_button(&pc, &mut results);
@@ -285,12 +298,34 @@ fn the_offer_says_what_gets_better(pc: &Pc, results: &mut SnapshotResults) {
     results.extend_harness(&mut home);
 }
 
+/// Nor does it push away the buttons.
+fn a_long_list_scrolls_in_its_place(pc: &Pc, results: &mut SnapshotResults) {
+    let mut kept = offered();
+    let things = kept["latest"]["news"]["en"]["things"]
+        .as_array_mut()
+        .unwrap();
+    things.extend((1..=8).map(|n| json!(["fixed", format!("Something small, number {n}")])));
+    let shared = pc.opens(Some(CURRENT), "en", kept);
+    let mut home = window(&shared, SMALLEST, 1.0);
+    press(&mut home, "What's in it");
+    press(&mut home, "9 fixes");
+    let update = home.get_by_role_and_label(Role::Button, "Update now");
+    assert!(
+        update.rect().top() > SMALLEST.y / 3.0,
+        "{:?}",
+        update.rect()
+    );
+    assert!(update.rect().bottom() < SMALLEST.y);
+    snapshot(&mut home, "update-offer-long");
+    results.extend_harness(&mut home);
+}
+
 fn later_waits_longer_each_time(pc: &Pc, results: &mut SnapshotResults) {
     const WEEK: u64 = 7 * 24 * 60 * 60;
     let mut kept = offered();
     for (said, wait) in [
-        ("OK. We ask again in a week", Some(WEEK)),
-        ("OK. We ask again in a month", Some(30 * 24 * 60 * 60)),
+        ("OK. We'll ask again in a week", Some(WEEK)),
+        ("OK. We'll ask again in a month", Some(30 * 24 * 60 * 60)),
         ("OK. It waits up there under Update", None),
     ] {
         let shared = pc.opens(Some(CURRENT), "en", kept.clone());
@@ -422,6 +457,13 @@ fn a_big_one_shows_whats_new_once(pc: &Pc, results: &mut SnapshotResults) {
     snapshot(&mut home, "whats-new-fixes");
     home.get_by_role_and_label(Role::Button, &line).click();
     home.run_steps(4);
+    home.state_mut().preview_many_fixes();
+    home.run_steps(2);
+    press(&mut home, &eternal_host::i18n::fixes(12));
+    // They scroll into sight, and Done stays where it is.
+    let done = home.get_by_role_and_label(Role::Button, "Done").rect();
+    assert!(done.bottom() < OPENS.y, "{done:?}");
+    snapshot(&mut home, "whats-new-many-fixes");
     press(&mut home, "All changes");
     snapshot(&mut home, "whats-new-changes");
     home.key_press(Key::Escape);
@@ -468,8 +510,14 @@ fn the_beta_is_one_switch_away(pc: &Pc, results: &mut SnapshotResults) {
 }
 
 fn the_other_languages_and_sizes(pc: &Pc, results: &mut SnapshotResults) {
-    for (language, name) in [("de", "german"), ("ar", "arabic")] {
+    for (language, name) in [
+        ("de", "german"),
+        ("fr", "french"),
+        ("ru", "russian"),
+        ("ar", "arabic"),
+    ] {
         let shared = pc.opens(Some(CURRENT), language, offered());
+        live(&shared);
         let mut home = window(&shared, SMALLEST, 1.0);
         snapshot(&mut home, &format!("update-offer-{name}"));
         results.extend_harness(&mut home);
