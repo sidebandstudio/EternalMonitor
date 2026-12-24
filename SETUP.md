@@ -36,8 +36,8 @@ These versions work together even when their version numbers differ.
    Your browser saves **EternalMonitor-Setup.exe**.
 2. Open **EternalMonitor-Setup.exe**.
 3. If a blue **Windows protected your PC** window appears, click
-   **More info**, then **Run anyway**. It appears because the installer is not
-   code-signed yet.
+   **More info**, then **Run anyway**. The installer is signed by **Ali Younes**,
+   but the window can still appear for a while, until Windows knows the signature.
 4. Windows asks **Do you want to allow this app to make changes to your
    device?** Click **Yes**.
 5. The installer asks for a language, with your Windows language already
@@ -397,7 +397,7 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 
 | What you see | What it means | What to do |
 | --- | --- | --- |
-| **Windows protected your PC** when installing | The installer isn't code-signed yet. | Click **More info**, then **Run anyway**, for a file you downloaded from eternalmonitor.dev. |
+| **Windows protected your PC** when installing | Windows doesn't know the installer's signature yet. | Click **More info**, then **Run anyway**, for a file you downloaded from eternalmonitor.dev. |
 | **Windows Security Alert** about EternalMonitor (Windows 10) | Windows Firewall is asking whether EternalMonitor may use the network. | Tick **Private networks** and click **Allow access**. |
 | **Windows Security**: **Do you want to allow public and private networks to access this app?** (Windows 11) | Windows Firewall is asking whether EternalMonitor may use the network. The prompt has only **Allow** and **Cancel**. | Click **Allow**. If you clicked **Cancel** and the iPad can't find the PC, run EternalMonitor-Setup.exe again. |
 | The iPad never connects over USB | Usually Apple Devices is closed, the iPad isn't trusted, or the cable only charges. Apple Devices also needs Windows 10 version 22H2 (build 19045) or Windows 11. | Open Apple Devices on the PC and leave it open. Unlock the iPad, tap **Trust**, and try another cable. Then unplug and plug in again. |
