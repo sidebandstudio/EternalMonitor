@@ -21,6 +21,8 @@ use crate::supervisor::Publisher;
 
 pub mod input;
 use input::{select_input, EncoderInput};
+mod keeping_up;
+use keeping_up::{SleepingCard, WideScreen};
 mod nvenc;
 #[cfg(target_os = "macos")]
 pub mod videotoolbox;
@@ -51,6 +53,9 @@ pub struct NALUnit {
     pub timestamp: Instant,
     pub encode_duration_us: u128,
     pub is_keyframe: bool,
+    /// The screen's size, when it is HEVC because the graphics card can't
+    /// encode that size as H.264.
+    pub large_hevc: Option<(u32, u32)>,
 }
 
 /// Runs the H.264 encode loop on the CURRENT thread until the capture slot
@@ -192,8 +197,19 @@ fn run_encode_loop(
         publisher.publish(|_| shared.sharp_text.encoder_chosen(&encoder_name));
     }
     // The processor stands in for a graphics card, unless it was the choice.
+    // For a screen too large for the card that is no problem to report: no
+    // driver update helps, except for a driver known to be too old.
     let software_chosen = is_software_encoder(&encoder_name) && !detection_stalled;
-    let is_fallback = |opened: &str| is_software_encoder(opened) && !software_chosen;
+    let note_opened = |opened: &str, fps: u32, too_large: bool| {
+        let on_processor = if !is_software_encoder(opened) || software_chosen {
+            None
+        } else if too_large && publisher.stats.lock().nvidia_driver_notice.is_none() {
+            Some(OnProcessor::ForTheSize)
+        } else {
+            Some(OnProcessor::StandsIn)
+        };
+        note_encoder_opened(publisher, opened, fps, &gpu, on_processor)
+    };
     // Failed opens count for the launch until Restart forgets them.
     let resets = LAUNCH_FAILURES.lock().resets;
 
@@ -225,6 +241,9 @@ fn run_encode_loop(
     // session changes (hevc_wanted going false resets it).
     let mut hevc_unavailable_warned = false;
     let mut hevc_open_failed = false;
+    let mut last_size = (0, 0);
+    let mut sleeping_card = SleepingCard::new();
+    let mut wide_screen = WideScreen::new();
     let mut stall_recovery = StallRecovery::default();
     // An open in the lane going on in the background while libx264 streams.
     let mut background: Option<Behind> = None;
@@ -257,8 +276,12 @@ fn run_encode_loop(
     let mut owed_keyframe: Option<OwedKeyframe> = None;
     let mut cadence = CaptureCadence::default();
     let mut idle_since: Option<Instant> = None;
+    // A frame whose encoder failed to open goes to the next one: on a still
+    // desktop another could be most of a second away.
+    let mut kept_frame: Option<RawFrame> = None;
     loop {
         let (raw_frame, given_again) = match owed_keyframe.as_mut() {
+            _ if kept_frame.is_some() => (kept_frame.take().expect("just checked"), true),
             None if encoder_state.is_none() && background.is_none() => match frames.blocking_take()
             {
                 Some(frame) => {
@@ -384,13 +407,29 @@ fn run_encode_loop(
 
         // HEVC negotiation, re-checked every frame so a settings toggle or a
         // new session takes effect at the next frame boundary: the user's
-        // preference AND the connected client's advertised decode capability.
+        // preference, or a screen the card can't encode as H.264, AND the
+        // connected client's advertised decode capability.
+        let size = (raw_frame.width, raw_frame.height);
+        let too_large = too_large_for_h264(&encoder_name, size);
         let (client_hevc, session_id) = {
             let session = shared.session.lock();
-            (session.client_supports_hevc(), session.session_id())
+            let refused = too_large && session.large_hevc_refused(size);
+            (
+                session.client_supports_hevc() && !refused,
+                session.session_id(),
+            )
         };
-        let hevc_wanted = shared.hevc_enabled.load(Ordering::SeqCst) && client_hevc;
-        if !hevc_wanted {
+        // A card can refuse a tall screen as HEVC and take the same one wide.
+        let resized = std::mem::replace(&mut last_size, size) != size;
+        if resized {
+            wide_screen = WideScreen::new();
+        }
+        let hevc_wanted = wants_hevc(
+            too_large,
+            shared.hevc_enabled.load(Ordering::SeqCst),
+            session_id.map(|_| client_hevc),
+        ) && !(too_large && wide_screen.on_processor());
+        if !hevc_wanted || (too_large && resized) {
             hevc_open_failed = false;
         }
         let preferred = preferred_encoder(
@@ -399,6 +438,11 @@ fn run_encode_loop(
             hevc_open_failed,
             &mut hevc_unavailable_warned,
         );
+        let preferred = if too_large && !is_hevc_encoder(&preferred) {
+            "libx264".to_string()
+        } else {
+            preferred
+        };
         // An HEVC open going on in the background is of no use once this
         // frame wants H.264: the stream goes on, and reopens from there.
         if drop_obsolete_background(&mut background, &preferred) {
@@ -505,13 +549,7 @@ fn run_encode_loop(
                     first_picture_by = None;
                     bitrate_pacer.opened(Instant::now());
                     stall_recovery.opened(&desired_encoder, &preferred);
-                    if !note_encoder_opened(
-                        publisher,
-                        &desired_encoder,
-                        target_fps,
-                        &gpu,
-                        is_fallback(&desired_encoder),
-                    ) {
+                    if !note_opened(&desired_encoder, target_fps, too_large) {
                         return Ok(());
                     }
                 }
@@ -539,13 +577,7 @@ fn run_encode_loop(
                     encoder_state = Some(state);
                     first_picture_by = None;
                     bitrate_pacer.opened(Instant::now());
-                    if !note_encoder_opened(
-                        publisher,
-                        "libx264",
-                        target_fps,
-                        &gpu,
-                        is_fallback("libx264"),
-                    ) {
+                    if !note_opened("libx264", target_fps, too_large) {
                         return Ok(());
                     }
                 }
@@ -557,9 +589,11 @@ fn run_encode_loop(
                     );
                     // After a stall HEVC is tried again later.
                     let stalled = is_open_stall(e.as_ref());
-                    if !stall_recovery.failed(stalled, &preferred, &encoder_name, Instant::now()) {
+                    let using = if too_large { "libx264" } else { &encoder_name };
+                    if !stall_recovery.failed(stalled, &preferred, using, Instant::now()) {
                         hevc_open_failed = true;
                     }
+                    kept_frame = Some(raw_frame);
                     continue;
                 }
                 Err(e) if desired_encoder != "libx264" => {
@@ -616,7 +650,7 @@ fn run_encode_loop(
                     encoder_state = Some(state);
                     first_picture_by = None;
                     bitrate_pacer.opened(Instant::now());
-                    if !note_encoder_opened(publisher, name, target_fps, &gpu, is_fallback(name)) {
+                    if !note_opened(name, target_fps, too_large) {
                         return Ok(());
                     }
                 }
@@ -769,15 +803,28 @@ fn run_encode_loop(
                     failed_reopen = None;
                     pending_keyframe = true;
                     stall_recovery.opened(&reopen.encoder, &preferred);
-                    if !note_encoder_opened(
-                        publisher,
-                        &reopen.encoder,
-                        opened_fps,
-                        &gpu,
-                        is_fallback(&reopen.encoder),
-                    ) {
+                    if !note_opened(&reopen.encoder, opened_fps, too_large) {
                         return Ok(());
                     }
+                }
+                // The card refuses the new size as HEVC: the processor goes on
+                // with this frame, without a pipeline restart.
+                Some((Err(e), reopen))
+                    if reopen.size_changed && too_large && is_hevc_encoder(&reopen.encoder) =>
+                {
+                    warn!(
+                        encoder = %reopen.encoder,
+                        error = %e,
+                        "HEVC encoder failed to open at the new size — staying on H.264"
+                    );
+                    let stalled = is_open_stall(e.as_ref());
+                    if !stall_recovery.failed(stalled, &preferred, "libx264", Instant::now()) {
+                        hevc_open_failed = true;
+                    }
+                    encoder_state = None;
+                    owed_keyframe = None;
+                    kept_frame = Some(raw_frame);
+                    continue;
                 }
                 // The old session cannot take a frame of the new size. A
                 // pipeline restart opens a fresh encoder, with the software
@@ -876,6 +923,7 @@ fn run_encode_loop(
         // Conversion finished synchronously. Recycle capture's buffer before
         // the codec or sender can block, including on the direct macOS path.
         drop(raw_frame.data);
+        let converted = convert_start.elapsed();
         // A reopen can wait on the driver until this pipeline is over.
         let live = publisher.publish(|stats| {
             stats.record_convert(convert_start.elapsed().as_micros());
@@ -934,6 +982,7 @@ fn run_encode_loop(
         }
 
         let mut keyframe_out = false;
+        let mut encoded = None;
         while reset_refused.is_none() {
             let received = {
                 let _inside = calling();
@@ -942,6 +991,7 @@ fn run_encode_loop(
             match received {
                 Ok(()) => {
                     let encode_us = encode_start.elapsed().as_micros();
+                    encoded.get_or_insert_with(|| encode_start.elapsed());
                     let packet_bytes = encoder.packet.data().unwrap_or_default();
                     let packet_is_key = encoder.packet.is_key();
                     let (nal_data, is_keyframe) = if opened_is_hevc {
@@ -1042,6 +1092,8 @@ fn run_encode_loop(
                         timestamp,
                         encode_duration_us: encode_us,
                         is_keyframe,
+                        large_hevc: (opened_is_hevc && too_large)
+                            .then_some((raw_frame.width, raw_frame.height)),
                     };
 
                     if tx.capacity() == 0 {
@@ -1088,6 +1140,30 @@ fn run_encode_loop(
         }
         if qsv_change {
             encoder.bitrate_change = None;
+        }
+        if !given_again {
+            let busy = converted + encoded.unwrap_or_else(|| encode_start.elapsed());
+            let (number, now) = (raw_frame.frame_number, Instant::now());
+            if session_id.is_some()
+                && encoder.opened_encoder.ends_with("_nvenc")
+                && sleeping_card.picture(number, busy, now)
+            {
+                if let Some(card) = *shared.wake_adapter.lock() {
+                    debug!("The graphics card encodes slowly; waking it");
+                    crate::gpu_wake::wake(card, || true);
+                }
+            }
+            let by_card = is_hardware_encoder(&encoder.opened_encoder);
+            if too_large && wide_screen.picture(by_card, number, busy, now) {
+                info!(
+                    now = if by_card {
+                        "processor"
+                    } else {
+                        "graphics card"
+                    },
+                    "The encoder does not keep up with this large screen; the other one takes over"
+                );
+            }
         }
         owed_keyframe = OwedKeyframe::after_encode(
             owed_keyframe.take(),
@@ -1841,10 +1917,39 @@ fn open_limits(encoder_name: &str, opening: Opening) -> crate::stall::Limits {
     }
 }
 
+/// The longest side a graphics card encodes as H.264: a Radeon RX 7600S, the
+/// graphics part of a Ryzen 7 7800X3D and a GeForce RTX 5080 all open
+/// 4096x4096 and refuse 4098x1440. As HEVC they take 8192x4320. Both AMD
+/// ones refuse a tall screen, 1440x5120, as HEVC too, and the NVIDIA one
+/// takes it (measured December 2026).
+const H264_HARDWARE_MAX_SIDE: u32 = 4096;
+
+fn exceeds_h264_hardware((width, height): (u32, u32)) -> bool {
+    let (width, height) = encoded_size(width, height);
+    width.max(height) > H264_HARDWARE_MAX_SIDE
+}
+
+/// Whether a capture of `size` is too large for `encoder_name`, a graphics
+/// card's H.264 encoder. Its HEVC encoder takes such a screen. The processor
+/// does when the card refuses that too, and for a client that doesn't show
+/// it: no H.264 open is tried that is known to fail.
+fn too_large_for_h264(encoder_name: &str, size: (u32, u32)) -> bool {
+    exceeds_h264_hardware(size)
+        && is_hardware_encoder(encoder_name)
+        && !is_hevc_encoder(encoder_name)
+}
+
+/// Whether a frame is to be encoded as HEVC: the user prefers it, or the
+/// screen is `too_large` for H.264 on the card, and the connected client
+/// decodes it (`client`, None while there is none). A frame left over once
+/// the client went doesn't take a large screen's session from it.
+fn wants_hevc(too_large: bool, preferred: bool, client: Option<bool>) -> bool {
+    client.map_or(too_large, |decodes| decodes && (preferred || too_large))
+}
+
 /// The encoder a frame prefers: the H.265 encoder for `encoder_name` when
-/// HEVC is wanted (the user's preference and the client's decoding) and has
-/// not failed, if FFmpeg has it; else `encoder_name`. `warned` says once
-/// that there is none.
+/// HEVC is wanted (see [`wants_hevc`]) and has not failed, if FFmpeg has it;
+/// else `encoder_name`. `warned` says once that there is none.
 fn preferred_encoder(
     encoder_name: &str,
     hevc_wanted: bool,
@@ -2438,6 +2543,10 @@ fn note_open_failure(
         if remembered != Some(true) {
             return;
         }
+    }
+    // A card refuses a size like this whatever its driver.
+    if exceeds_h264_hardware(size) {
+        return;
     }
     // Listing the cards can stall in DXGI, and a new pipeline locks
     // `failures` as it starts: no lock is held meanwhile.
@@ -3204,6 +3313,15 @@ fn note_encoder_starting(
     });
 }
 
+/// Why the processor encodes on a PC that has a graphics card for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OnProcessor {
+    /// The card's encoder failed.
+    StandsIn,
+    /// The screen is too large for the card, which encodes any other.
+    ForTheSize,
+}
+
 /// Reports a running pipeline's encoder on the wire and in the GUI, with
 /// whether it is the processor standing in for a graphics card, and
 /// remembers which adapter to wake when an iPad browses for hosts. Returns
@@ -3214,9 +3332,10 @@ pub(crate) fn note_encoder_opened(
     encoder_name: &str,
     fps: u32,
     gpu: &GpuInfo,
-    software_fallback: bool,
+    on_processor: Option<OnProcessor>,
 ) -> bool {
     let shared = publisher.shared;
+    let software_fallback = on_processor == Some(OnProcessor::StandsIn);
     let codec = if is_hevc_encoder(encoder_name) {
         eternal_wire::v2::control::CODEC_HEVC
     } else {
@@ -3229,9 +3348,13 @@ pub(crate) fn note_encoder_opened(
         }
         *wake_adapter = crate::gpu_wake::wake_adapter_for(encoder_name, gpu);
         shared.active_codec.store(codec, Ordering::SeqCst);
-        shared
-            .sharp_text
-            .encoder_opened(encoder_name, fps, software_fallback, Instant::now());
+        // What the processor does with a screen too large for the card says
+        // nothing about the second screen, which is smaller.
+        if on_processor != Some(OnProcessor::ForTheSize) {
+            shared
+                .sharp_text
+                .encoder_opened(encoder_name, fps, software_fallback, Instant::now());
+        }
         stats.set_software_fallback(software_fallback);
         stats.set_codec_name(codec_display_name_for(encoder_name));
         true
@@ -8148,14 +8271,14 @@ mod tests {
             adapter_index: 1,
             ..GpuInfo::software_fallback()
         };
-        note_encoder_opened(publisher, "h264_nvenc", 60, &gpu, false);
+        note_encoder_opened(publisher, "h264_nvenc", 60, &gpu, None);
         assert_eq!(*shared.wake_adapter.lock(), Some(1));
-        note_encoder_opened(publisher, "h264_qsv", 60, &gpu, false);
+        note_encoder_opened(publisher, "h264_qsv", 60, &gpu, None);
         assert_eq!(*shared.wake_adapter.lock(), None, "a cross-vendor fallback");
-        note_encoder_opened(publisher, "libx264", 60, &gpu, true);
+        note_encoder_opened(publisher, "libx264", 60, &gpu, Some(OnProcessor::StandsIn));
         assert_eq!(*shared.wake_adapter.lock(), None, "the CPU");
         assert!(publisher.stats.lock().using_software_fallback);
-        note_encoder_opened(publisher, "hevc_nvenc", 60, &gpu, false);
+        note_encoder_opened(publisher, "hevc_nvenc", 60, &gpu, None);
         assert_eq!(*shared.wake_adapter.lock(), Some(1), "back on the card");
         assert!(!publisher.stats.lock().using_software_fallback);
     }
@@ -8172,8 +8295,14 @@ mod tests {
             ..GpuInfo::software_fallback()
         };
 
-        note_encoder_opened(live, "hevc_nvenc", 60, &gpu, false);
-        note_encoder_opened(live.replaced(), "libx264", 60, &gpu, true);
+        note_encoder_opened(live, "hevc_nvenc", 60, &gpu, None);
+        note_encoder_opened(
+            live.replaced(),
+            "libx264",
+            60,
+            &gpu,
+            Some(OnProcessor::StandsIn),
+        );
 
         assert_eq!(shared.active_codec.load(Ordering::SeqCst), CODEC_HEVC);
         assert_eq!(*shared.wake_adapter.lock(), Some(1));
@@ -8306,6 +8435,414 @@ mod tests {
         assert_eq!(failures.lock().vendors, [GpuVendor::Amd]);
     }
 
+    #[test]
+    fn hevc_is_for_who_prefers_it_and_for_screens_too_large_for_h264() {
+        for encoder in ["h264_nvenc", "h264_amf", "h264_qsv"] {
+            for size in [(5120, 1440), (1440, 5120), (4098, 1440), (7680, 2160)] {
+                assert!(too_large_for_h264(encoder, size), "{encoder} {size:?}");
+            }
+            // An odd last column isn't encoded.
+            for size in [(3840, 2160), (4096, 4096), (4097, 1440)] {
+                assert!(!too_large_for_h264(encoder, size), "{encoder} {size:?}");
+            }
+        }
+        assert!(!too_large_for_h264("libx264", (5120, 1440)));
+        assert!(!too_large_for_h264("hevc_nvenc", (5120, 1440)));
+
+        for preferred in [false, true] {
+            assert!(wants_hevc(true, preferred, Some(true)));
+            assert!(!wants_hevc(true, preferred, Some(false)));
+            assert!(wants_hevc(true, preferred, None));
+            assert_eq!(wants_hevc(false, preferred, Some(true)), preferred);
+            assert!(!wants_hevc(false, preferred, Some(false)));
+            assert!(!wants_hevc(false, preferred, None));
+        }
+    }
+
+    /// Mirror of a 5120-pixel screen, HEVC not chosen in Settings. An iPad
+    /// gets it as HEVC from the card. A client that decodes only H.264 gets
+    /// it from the processor. The card's H.264 encoder is never asked: it
+    /// would fail, and the window would ask for a driver update.
+    #[test]
+    fn a_screen_too_large_for_h264_streams_as_hevc_from_the_card() {
+        use eternal_wire::v2::control::{CAP_DECODE_H264, CAP_DECODE_HEVC};
+        ffmpeg_next::init().unwrap();
+        if ffmpeg_next::encoder::find_by_name("hevc_nvenc").is_none() {
+            eprintln!("no hevc_nvenc in this FFmpeg build");
+            return;
+        }
+        let connected = parking_lot::Mutex::new(None);
+        let mut tried = Vec::new();
+        let named = stream_size_until(
+            || (5120, 64),
+            GpuInfo {
+                encoder_name: "h264_nvenc".to_string(),
+                ..GpuInfo::software_fallback()
+            },
+            |shared| {
+                crate::transport::test_client(shared, CAP_DECODE_H264 | CAP_DECODE_HEVC);
+                *connected.lock() = Some(shared.clone());
+            },
+            |name| {
+                tried.push(name.to_string());
+                None
+            },
+            |encoder| {
+                if encoder == "hevc_nvenc" {
+                    if let Some(shared) = connected.lock().take() {
+                        crate::transport::test_client(&shared, CAP_DECODE_H264);
+                    }
+                }
+                encoder == "libx264"
+            },
+        );
+        assert_eq!(
+            named,
+            [
+                ("hevc_nvenc".to_string(), false),
+                ("libx264".to_string(), false)
+            ]
+        );
+        assert_eq!(tried, ["hevc_nvenc", "libx264"]);
+    }
+
+    fn nvenc_card() -> GpuInfo {
+        GpuInfo {
+            encoder_name: "h264_nvenc".to_string(),
+            ..GpuInfo::software_fallback()
+        }
+    }
+
+    fn no_hevc_nvenc() -> bool {
+        ffmpeg_next::init().unwrap();
+        let missing = ffmpeg_next::encoder::find_by_name("hevc_nvenc").is_none();
+        if missing {
+            // The app's own FFmpeg has it, with or without such a card.
+            if cfg!(windows) {
+                panic!("no hevc_nvenc in this FFmpeg build");
+            }
+            eprintln!("no hevc_nvenc in this FFmpeg build");
+        }
+        missing
+    }
+
+    /// The iPad doesn't show the HEVC picture of a large screen (see
+    /// `transport::large_hevc`): the processor encodes it as H.264, which is
+    /// no fallback to report.
+    #[test]
+    fn an_ipad_that_shows_no_large_hevc_gets_h264_from_the_processor() {
+        if no_hevc_nvenc() {
+            return;
+        }
+        let connected = parking_lot::Mutex::new(None);
+        let mut tried = Vec::new();
+        let named = stream_size_until(
+            || (5120, 64),
+            nvenc_card(),
+            |shared| {
+                crate::transport::test_hevc_session(shared);
+                *connected.lock() = Some(shared.clone());
+            },
+            |name| {
+                tried.push(name.to_string());
+                None
+            },
+            |encoder| {
+                if encoder == "hevc_nvenc" {
+                    if let Some(shared) = connected.lock().take() {
+                        let mut session = shared.session.lock();
+                        let id = session.session_id().unwrap();
+                        let now = Instant::now();
+                        session.note_keyframe_sent(id, (1, 0), Some((5120, 64)), now);
+                        session.hevc_chosen(false);
+                        assert!(session.large_hevc_refused((5120, 64)));
+                    }
+                }
+                encoder == "libx264"
+            },
+        );
+        assert_eq!(
+            named,
+            [
+                ("hevc_nvenc".to_string(), false),
+                ("libx264".to_string(), false)
+            ]
+        );
+        assert_eq!(tried, ["hevc_nvenc", "libx264"]);
+    }
+
+    /// The whole way back, through the real transport: the frames say that
+    /// they are HEVC of a large screen, an iPad reports them and shows no
+    /// picture, and the processor takes over on the same connection. Only
+    /// the card is a stand-in.
+    #[test]
+    fn an_ipad_that_reports_no_large_hevc_gets_h264_from_the_processor() {
+        use eternal_wire::v2::control::{
+            encode_control, parse_control, ControlMessage, Hello2, KeyframeReason, KeyframeRequest,
+            ReceiverReport, CAP_DECODE_H264, CAP_DECODE_HEVC,
+        };
+        use eternal_wire::v2::media::MediaHeader;
+        use std::time::Duration;
+        if no_hevc_nvenc() {
+            return;
+        }
+        // The transport's session starts through `act`, which uses it.
+        let _slot = crate::diagnostics::tests::FALLBACK_SLOT.lock();
+        let ipad = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        ipad.set_read_timeout(Some(Duration::from_millis(20)))
+            .unwrap();
+        let port = std::net::UdpSocket::bind("127.0.0.1:0")
+            .and_then(|socket| socket.local_addr())
+            .unwrap()
+            .port();
+        let hello = ControlMessage::Hello2(Hello2 {
+            proto_min: 2,
+            proto_max: 2,
+            client_nonce: 1,
+            listen_port: 0,
+            decoder_caps: CAP_DECODE_H264 | CAP_DECODE_HEVC,
+            feature_caps: 0,
+            screen_px_w: 2388,
+            screen_px_h: 1668,
+            screen_pt_w: 1194,
+            screen_pt_h: 834,
+            refresh_hz: 60,
+            device_name: "no large HEVC".into(),
+            device_id: 1,
+            preferred_fps: 0,
+            auth_token: [0; 16],
+            pairing_code: 0,
+        });
+        let mut sessions = std::collections::BTreeSet::new();
+        // Whether HEVC is refused at the size, and at a smaller large one.
+        let mut refused = (false, false);
+        let deliver = |nals: mpsc::Receiver<NALUnit>, shared: &SharedControl| {
+            let transport = {
+                let shared = shared.clone();
+                std::thread::spawn(move || {
+                    let (_audio_tx, audio_rx) = mpsc::channel(4);
+                    let (supervisor_tx, _supervisor_rx) = std::sync::mpsc::channel();
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .unwrap()
+                        .block_on(crate::transport::start_sender(
+                            nals,
+                            audio_rx,
+                            port,
+                            shared,
+                            supervisor_tx,
+                            1,
+                        ))
+                        .map_err(|error| error.to_string())
+                        .unwrap();
+                })
+            };
+            let mut id = 0;
+            let mut msg_seq = 0;
+            let mut report = ReceiverReport::default();
+            let mut spoke = Instant::now() - Duration::from_secs(1);
+            let mut bytes = [0u8; 2048];
+            while shared.running.load(Ordering::SeqCst) {
+                if spoke.elapsed() >= Duration::from_millis(200) {
+                    spoke = Instant::now();
+                    let mut say = |message: &ControlMessage| {
+                        msg_seq += 1;
+                        // The transport may not listen yet.
+                        let _ = ipad
+                            .send_to(&encode_control(id, msg_seq, message), ("127.0.0.1", port));
+                    };
+                    if id == 0 {
+                        say(&hello);
+                    } else {
+                        say(&ControlMessage::ReceiverReport(report));
+                        say(&ControlMessage::KeyframeRequest(KeyframeRequest {
+                            stream_epoch: report.stream_epoch,
+                            last_complete_seq: 0,
+                            reason: KeyframeReason::DecodeError,
+                            max_media_dgram: 0,
+                        }));
+                    }
+                }
+                let Ok(len) = ipad.recv(&mut bytes) else {
+                    continue;
+                };
+                if let Ok((_, ControlMessage::HelloAck(ack))) = parse_control(&bytes[..len]) {
+                    id = ack.session_id;
+                } else if let Ok((header, _)) = MediaHeader::decode(&bytes[..len]) {
+                    sessions.insert(header.session_id);
+                    report.stream_epoch = header.stream_epoch;
+                    report.highest_seq = header.frame_seq;
+                    report.frames_complete += u32::from(header.frag_index + 1 == header.frag_count);
+                }
+            }
+            let session = shared.session.lock();
+            refused = (
+                session.large_hevc_refused((5120, 64)),
+                session.large_hevc_refused((5120, 62)),
+            );
+            drop(session);
+            transport.join().unwrap();
+        };
+        let mut tried = Vec::new();
+        let named = stream_to(
+            deliver,
+            || (5120, 64),
+            nvenc_card(),
+            |shared| shared.pairing.lock().required = false,
+            |name| {
+                tried.push(name.to_string());
+                None
+            },
+            |encoder| encoder == "libx264",
+        );
+        assert_eq!(
+            named,
+            [
+                ("hevc_nvenc".to_string(), false),
+                ("libx264".to_string(), false)
+            ]
+        );
+        assert_eq!(tried, ["hevc_nvenc", "libx264"]);
+        assert_eq!(sessions.len(), 1, "it had to connect again");
+        assert_eq!(refused, (true, false));
+    }
+
+    /// The card refuses a tall screen as HEVC, or its driver doesn't answer.
+    /// The processor encodes the very frame it was opened for, as a still
+    /// desktop has no other for a while. The card's H.264 encoder isn't
+    /// asked.
+    #[test]
+    fn a_large_screen_the_card_refuses_as_hevc_goes_to_the_processor() {
+        if no_hevc_nvenc() {
+            return;
+        }
+        for stalls in [false, true] {
+            let mut tried = Vec::new();
+            let mut asked = 0;
+            let named = stream_size_until(
+                || (64, 5120),
+                nvenc_card(),
+                crate::transport::test_hevc_session,
+                |name| {
+                    tried.push(name.to_string());
+                    (name == "hevc_nvenc").then(|| {
+                        if stalls {
+                            Err(Box::new(OpenStalled("open timed out".into())) as _)
+                        } else {
+                            Err("refused".into())
+                        }
+                    })
+                },
+                |encoder| {
+                    // Called before each frame: only one is published until
+                    // the processor has it.
+                    asked += 1;
+                    let until = Instant::now() + std::time::Duration::from_secs(10);
+                    while asked == 2 && Instant::now() < until {
+                        if PIPELINE_STATS.lock().active_encoder == "libx264" {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    encoder == "libx264" || asked == 3
+                },
+            );
+            assert_eq!(named, [("libx264".to_string(), false)], "stalls: {stalls}");
+            assert_eq!(tried, ["hevc_nvenc", "libx264"], "stalls: {stalls}");
+        }
+    }
+
+    /// A monitor turns while it streams: the card refuses it tall and takes
+    /// it wide. The stream goes on without a pipeline restart both times.
+    #[test]
+    fn a_large_screen_that_turns_goes_to_the_processor_and_back() {
+        if no_hevc_nvenc() {
+            return;
+        }
+        let size = parking_lot::Mutex::new((5120, 64));
+        let mut tried = Vec::new();
+        let mut turned = false;
+        let named = stream_size_until(
+            || *size.lock(),
+            nvenc_card(),
+            crate::transport::test_hevc_session,
+            |name| {
+                tried.push(name.to_string());
+                let tall = *size.lock() == (64, 5120);
+                (name == "hevc_nvenc" && tall).then(|| Err("refused".into()))
+            },
+            |encoder| match encoder {
+                "hevc_nvenc" if turned => true,
+                "hevc_nvenc" => {
+                    *size.lock() = (64, 5120);
+                    false
+                }
+                "libx264" => {
+                    turned = true;
+                    *size.lock() = (5120, 64);
+                    false
+                }
+                _ => false,
+            },
+        );
+        assert_eq!(
+            named,
+            [
+                ("hevc_nvenc".to_string(), false),
+                ("libx264".to_string(), false),
+                ("hevc_nvenc".to_string(), false)
+            ]
+        );
+        assert_eq!(tried, ["hevc_nvenc", "hevc_nvenc", "libx264", "hevc_nvenc"]);
+    }
+
+    /// A very wide screen on the processor says nothing about the second
+    /// screen, which the card encodes: it still gets the iPad's own pixels.
+    #[test]
+    fn a_large_screen_on_the_processor_keeps_the_second_screens_sharp_text() {
+        let publisher = a_publisher();
+        let sharp = &publisher.shared.sharp_text;
+        sharp.turn_on();
+        sharp.encoder_chosen("h264_amf");
+        for (on_processor, fits) in [(Some(OnProcessor::ForTheSize), true), (None, false)] {
+            assert!(note_encoder_opened(
+                publisher,
+                "libx264",
+                60,
+                &nvenc_card(),
+                on_processor
+            ));
+            assert!(!publisher.stats.lock().using_software_fallback);
+            assert_eq!(sharp.fits((2732, 2048), 60, Instant::now()), fits);
+        }
+    }
+
+    /// The card refuses a screen like this whatever its driver, so the
+    /// window doesn't ask for a driver update. The size is remembered.
+    #[test]
+    fn a_refused_large_screen_asks_for_no_driver_update() {
+        let publisher = a_publisher();
+        let failures = parking_lot::Mutex::new(LaunchFailures::default());
+        let error: Box<dyn std::error::Error + Send + Sync> = "refused".into();
+        for (size, noted) in [((1440, 5120), false), ((1920, 1080), true)] {
+            note_open_failure(
+                publisher,
+                (&failures, 0),
+                "hevc_amf",
+                size,
+                error.as_ref(),
+                || Some(vec![GpuVendor::Amd]),
+            );
+            assert!(failures.lock().earlier("hevc_amf", size).is_some());
+            assert_eq!(!failures.lock().vendors.is_empty(), noted, "{size:?}");
+        }
+        assert_eq!(
+            publisher.stats.lock().driver_update_vendors,
+            [GpuVendor::Amd]
+        );
+    }
+
     /// The encode loop, streaming 64x64 from encoders that `open` names a
     /// result for or that open as libx264, until `done` with the encoder the
     /// stats name. Returns each encoder they named, and whether as a
@@ -8313,6 +8850,40 @@ mod tests {
     fn stream_until(
         gpu: GpuInfo,
         client_hevc: bool,
+        open: impl FnMut(&str) -> Option<OpenSessionResult> + Send,
+        done: impl FnMut(&str) -> bool,
+    ) -> Vec<(String, bool)> {
+        let connect = |shared: &SharedControl| {
+            shared.hevc_enabled.store(client_hevc, Ordering::SeqCst);
+            if client_hevc {
+                crate::transport::test_hevc_session(shared);
+            }
+        };
+        stream_size_until(|| (64, 64), gpu, connect, open, done)
+    }
+
+    /// [`stream_until`] at each frame's `size`, with the client `connect`
+    /// brings.
+    fn stream_size_until(
+        size: impl Fn() -> (u32, u32),
+        gpu: GpuInfo,
+        connect: impl FnOnce(&SharedControl),
+        open: impl FnMut(&str) -> Option<OpenSessionResult> + Send,
+        done: impl FnMut(&str) -> bool,
+    ) -> Vec<(String, bool)> {
+        let deliver = |mut nals: mpsc::Receiver<NALUnit>, _: &SharedControl| {
+            while nals.blocking_recv().is_some() {}
+        };
+        stream_to(deliver, size, gpu, connect, open, done)
+    }
+
+    /// [`stream_size_until`] with what is encoded given to `deliver`, on a
+    /// thread of its own, until the stream stops running.
+    fn stream_to(
+        deliver: impl FnOnce(mpsc::Receiver<NALUnit>, &SharedControl) + Send,
+        size: impl Fn() -> (u32, u32),
+        gpu: GpuInfo,
+        connect: impl FnOnce(&SharedControl),
         mut open: impl FnMut(&str) -> Option<OpenSessionResult> + Send,
         mut done: impl FnMut(&str) -> bool,
     ) -> Vec<(String, bool)> {
@@ -8322,19 +8893,17 @@ mod tests {
         let _audio = crate::audio::STATS_TEST_LOCK.lock();
         let shared = SharedControl::new(0, 8_000_000);
         shared.running.store(true, Ordering::SeqCst);
-        shared.hevc_enabled.store(client_hevc, Ordering::SeqCst);
-        if client_hevc {
-            crate::transport::test_hevc_session(&shared);
-        }
+        connect(&shared);
         let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
         let stats = &*PIPELINE_STATS;
         let previous = stats.lock().clone();
         stats.lock().mark_pipeline_started();
         let (producer, consumer) = crate::capture::frame_slot();
-        let (tx, mut rx) = mpsc::channel(NAL_CHANNEL_CAPACITY);
+        let (tx, rx) = mpsc::channel(NAL_CHANNEL_CAPACITY);
         let mut named: Vec<(String, bool)> = Vec::new();
+        let stream = shared.clone();
         std::thread::scope(|scope| {
-            scope.spawn(move || while rx.blocking_recv().is_some() {});
+            scope.spawn(|| deliver(rx, &stream));
             let stage = scope.spawn(move || {
                 run_encode_loop(
                     consumer,
@@ -8377,12 +8946,15 @@ mod tests {
                     break;
                 }
                 frame_number += 1;
+                let (width, height) = size();
                 producer.publish(RawFrame {
                     frame_number,
                     timestamp: Instant::now(),
-                    data: std::sync::Arc::new(crate::capture::frame_buffer(64 * 64 * 4)),
-                    width: 64,
-                    height: 64,
+                    data: std::sync::Arc::new(crate::capture::frame_buffer(
+                        (width * height * 4) as usize,
+                    )),
+                    width,
+                    height,
                     cached: false,
                     #[cfg(target_os = "macos")]
                     surface: None,
@@ -8390,7 +8962,9 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
             producer.close();
-            assert_eq!(stage.join().unwrap(), Ok(()));
+            let stopped = stage.join().unwrap();
+            stream.running.store(false, Ordering::SeqCst);
+            assert_eq!(stopped, Ok(()));
         });
         *stats.lock() = previous;
         named
