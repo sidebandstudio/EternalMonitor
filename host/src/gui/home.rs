@@ -31,14 +31,18 @@ use crate::arrangement::Failed;
 use crate::control::{SharedControl, VddStatus};
 use crate::discovery::NearbyNames;
 use crate::fix::Problem;
-use crate::i18n::{self, tr, trf};
+use crate::i18n::{self, tr, trf, Device};
 use crate::settings::KnownIpad;
 use crate::transport::session::ClientInfo;
 use crate::vdd_settings::{Orientation, TextSize};
 
-/// What the first start leaves of a low window for the desk: its strip has
-/// the room of the links at the bottom.
-const FIRST_UNDER: f32 = 372.0;
+/// What a low window leaves for everything but the desk and the cards above
+/// it. The first start's strip has the room of the links at the bottom.
+const AROUND_THE_DESK: f32 = 372.0;
+/// The bar at the top and the gap under it.
+const BAR: f32 = 48.0;
+/// The desk in a window with no room to spare.
+const LEAST_DESK: f32 = 0.65;
 /// Windows usually has the second screen up well before this.
 const LATE: f64 = 6.0;
 /// The first picture is on the iPad for this long before the one question.
@@ -88,6 +92,9 @@ pub(super) struct Home {
     pub(super) renamed: Option<f64>,
     qr: Option<(Zeroizing<String>, QrCode)>,
     room: Option<Room>,
+    /// The height from the desk to the end of the row with "Disconnect", as
+    /// last drawn.
+    under_desk: f32,
 }
 
 /// Where a card was that a click just answered. "Disconnect" is below it, and
@@ -308,29 +315,23 @@ fn mirror_text(platform: Platform, pc: (u32, u32), ipad: (u16, u16), fills: bool
     let short = f32::from(ipad.0.min(ipad.1)).max(1.0);
     let wider = pc.0.max(1) as f32 / pc.1.max(1) as f32 / (long / short);
     if fills && wider > 1.02 {
-        platform.says(
-            tr("It fills the iPad, so the left and right edges are trimmed."),
-            tr("It fills your device, so the left and right edges are trimmed."),
-        )
+        tr("It fills the iPad, so the left and right edges are trimmed.")
     } else if fills && wider < 0.98 {
-        platform.says(
-            tr("It fills the iPad, so the top and bottom edges are trimmed."),
-            tr("It fills your device, so the top and bottom edges are trimmed."),
-        )
+        tr("It fills the iPad, so the top and bottom edges are trimmed.")
     } else if wider > 1.02 {
         platform.says(
             tr("Your PC screen is wider than the iPad, so there are bars above and below."),
-            tr("Your Mac's screen is wider than your device, so there are bars above and below."),
+            tr("Your Mac's screen is wider than the iPad, so there are bars above and below."),
         )
     } else if wider < 0.98 {
         platform.says(
             tr("Your PC screen is taller than the iPad, so there are bars on both sides."),
-            tr("Your Mac's screen is taller than your device, so there are bars on both sides."),
+            tr("Your Mac's screen is taller than the iPad, so there are bars on both sides."),
         )
     } else {
         platform.says(
             tr("The iPad shows the same picture as your PC."),
-            tr("Your device shows the same picture as your Mac."),
+            tr("The iPad shows the same picture as your Mac."),
         )
     }
 }
@@ -365,9 +366,7 @@ impl AnalyzerApp {
             self.feedback_ask_card(ui, client);
             self.camera_card(ui);
         }
-        // Without it a first start can stand still here. The desk gets
-        // smaller for it, so that the ways to connect stay in sight.
-        let above = ui.cursor().top();
+        // Without it a first start can stand still here.
         self.older_ipad_card(ui, &stage);
         if stage != Stage::Waiting {
             self.home.nearby = None;
@@ -375,20 +374,21 @@ impl AnalyzerApp {
         if !first {
             self.another_card(ui, &stage);
         }
-        let card = ui.cursor().top() - above;
-        self.star.notice |= ui.cursor().top() > top;
+        let cards = ui.cursor().top() - top;
+        self.star.notice |= cards > 0.0;
 
-        // The desk leaves room for what is under it in a low window.
-        // A Mac's permission card takes more of it.
-        let asks =
-            self.platform == Platform::Mac && stage == Stage::Live && client.permission.is_some();
-        let (under, least) = if asks { (392.0, 0.65) } else { (372.0, 0.8) };
-        let under = if first { FIRST_UNDER } else { under };
-        let scale = (ui.available_width() / (desk::CANVAS.x + 2.0))
-            .min((window.y - under - card) / desk::CANVAS.y)
-            .clamp(least, 1.25);
+        // In a low window the desk gets smaller for the cards above it and
+        // what is under it, and still smaller before "Disconnect" is cut off.
+        let mut scale = (ui.available_width() / (desk::CANVAS.x + 2.0))
+            .min((window.y - AROUND_THE_DESK - cards) / desk::CANVAS.y)
+            .clamp(0.8, 1.25);
+        if stage == Stage::Live {
+            let room = window.y - BAR - cards - self.home.under_desk;
+            scale = scale.min(room / (desk::CANVAS.y + 2.0)).max(LEAST_DESK);
+        }
         let way = self.in_the_way(snap, client);
         self.draw_desk(ui, snap, client, &stage, way.as_ref(), scale);
+        let desk = ui.cursor().top();
         ui.add_space(6.0);
         let shown = widgets::appear(ui, ui.id().with(("under-desk", stage_id(&stage))), 0.24);
         ui.add_space((1.0 - shown) * 8.0);
@@ -407,7 +407,12 @@ impl AnalyzerApp {
                 }
                 Stage::Live => {
                     if let Some(info) = &client.info {
-                        self.live(ui, snap, client, info, now);
+                        let end = self.live(ui, snap, client, info, now);
+                        let under = end + 14.0 - desk;
+                        if (under - self.home.under_desk).abs() > 0.5 {
+                            self.home.under_desk = under;
+                            ui.ctx().request_repaint();
+                        }
                     }
                 }
             }
@@ -530,13 +535,38 @@ impl AnalyzerApp {
         self.persist_settings();
     }
 
-    /// The device in use is an iPhone, or the one waited for.
-    pub(super) fn owner_has_iphone(&self, client: &ClientSnapshot) -> bool {
-        self.awaits_iphone(client) == Some(true)
+    /// Whom the window's texts are about: the device in use, or the one waited
+    /// for.
+    pub(super) fn owners_device(&self, client: &ClientSnapshot) -> Device {
+        match self.awaited(client) {
+            Some(name) if is_iphone(&name) => Device::Iphone,
+            Some(name) if self.goes_with_iphones && name.contains("iPad") => {
+                Device::IpadAmongOthers
+            }
+            // The first start also welcomes who has the Beta on an iPhone.
+            None if self.welcome.is_some() => Device::Either,
+            // Its owner may have given it any name.
+            _ => self.some_device(),
+        }
     }
 
-    /// The same, or `None` while it can't be known.
+    /// One nobody knows yet.
+    pub(super) fn some_device(&self) -> Device {
+        if self.goes_with_iphones {
+            Device::Either
+        } else {
+            Device::Ipad
+        }
+    }
+
+    /// Whether the device in use is an iPhone, or the one waited for. `None`
+    /// while it can't be known.
     pub(super) fn awaits_iphone(&self, client: &ClientSnapshot) -> Option<bool> {
+        self.awaited(client).map(|name| is_iphone(&name))
+    }
+
+    /// The name of the device in use, or of the one waited for.
+    fn awaited(&self, client: &ClientSnapshot) -> Option<String> {
         let session = self.control.shared.session.lock();
         client
             .info
@@ -544,7 +574,8 @@ impl AnalyzerApp {
             .map(|info| info.device_name.as_str())
             .or_else(|| session.asking_for_code(Instant::now()))
             .or_else(|| self.expected_ipad().map(|known| known.name.as_str()))
-            .map(is_iphone)
+            .filter(|name| !name.is_empty())
+            .map(str::to_owned)
     }
 
     /// The iPad this page waits for by name.
@@ -573,8 +604,7 @@ impl AnalyzerApp {
     }
 
     fn ipad_settings_label(&self) -> &'static str {
-        self.platform
-            .says(tr("iPad settings"), tr("Device settings"))
+        tr("iPad settings")
     }
 
     fn ipad_settings_button(&mut self, ui: &mut Ui) {
@@ -584,10 +614,14 @@ impl AnalyzerApp {
         }
     }
 
-    /// The same way where a problem has the headline's place.
+    /// The same way, at the same side, where a problem has the headline's
+    /// place.
     fn ipad_settings_below(&mut self, ui: &mut Ui) {
         if self.last_ipad.is_some() {
-            self.ipad_settings_button(ui);
+            let row = vec2(ui.available_width(), 34.0);
+            ui.allocate_ui_with_layout(row, Layout::right_to_left(Align::Center), |ui| {
+                self.ipad_settings_button(ui)
+            });
             ui.add_space(12.0);
         }
     }
@@ -654,18 +688,15 @@ impl AnalyzerApp {
             Stage::Live => Shows::Mirror,
         };
         let connected = client.info.as_ref();
-        // Until the first one has connected, it can be either.
-        let either = platform == Platform::Mac || self.welcome.is_some();
-        let says = |ipad, device| if either { device } else { ipad };
         let ipad = match (stage, connected, &expected) {
             (Stage::Pairing(name), ..) if !name.is_empty() => name.clone(),
             (_, Some(info), _) => info.device_name.clone(),
             (_, _, Some(known)) => known.name.clone(),
-            (Stage::Pairing(_), ..) => says(tr("Your iPad"), tr("Your device")).to_string(),
-            _ if blocked.is_some() || disconnected => {
-                says(tr("Your iPad"), tr("Your device")).to_string()
+            (Stage::Pairing(_), ..) => {
+                i18n::about_device(self.some_device(), || tr("Your iPad")).to_string()
             }
-            _ => says(tr("Your iPad goes here"), tr("Your device goes here")).to_string(),
+            _ if blocked.is_some() || disconnected => tr("Your iPad").to_string(),
+            _ => tr("Your iPad goes here").to_string(),
         };
         let id = connected
             .map(|info| info.device_id)
@@ -707,14 +738,7 @@ impl AnalyzerApp {
                 Some(way) => (way.status, WARNING, Dot::Idle),
                 None if disconnected => (tr("Disconnected"), TEXT_MUTED, Dot::Idle),
                 None if state != StreamState::Ready => (tr("Starting"), WARNING, Dot::Idle),
-                None => (
-                    says(
-                        tr("Ready for your iPad"),
-                        tr("Ready for your iPhone or iPad"),
-                    ),
-                    ACCENT,
-                    Dot::Ready,
-                ),
+                None => (tr("Ready for your iPad"), ACCENT, Dot::Ready),
             },
         };
         let screens = shared.desk.screens();
@@ -882,7 +906,7 @@ impl AnalyzerApp {
             let device = expected
                 .as_deref()
                 .filter(|name| has_own_name(name))
-                .unwrap_or(platform.says(tr("Your iPad"), tr("Your device")));
+                .unwrap_or(tr("Your iPad"));
             let title = trf("{device} is disconnected", &[("device", device)]);
             let body = tr("It stays that way until you connect it again.");
             self.headline(ui, &title, body);
@@ -909,8 +933,7 @@ impl AnalyzerApp {
                         },
                     ),
                     None if self.last_ipad.is_some() => (
-                        platform
-                            .says(tr("Connect another iPad"), tr("Connect another device"))
+                        tr("Connect another iPad")
                             .to_string(),
                         tr("Pick whichever is easiest. This window waits for you.").to_string(),
                     ),
@@ -925,11 +948,7 @@ impl AnalyzerApp {
                         tr("Pick whichever is easiest. This window waits for you.").to_string(),
                     ),
                     None => (
-                        platform
-                            .says(
-                                tr("Turn your iPad into a second screen"),
-                                tr("Turn your iPhone or iPad into a second screen"),
-                            )
+                        tr("Turn your iPad into a second screen")
                             .to_string(),
                         tr("Pick whichever is easiest. This window waits for you.").to_string(),
                     ),
@@ -963,11 +982,7 @@ impl AnalyzerApp {
                 }
             } else if (disconnected || app.last_ipad.is_some())
                 && !blocked
-                && widgets::quiet_link(
-                    ui,
-                    platform.says(tr("Connect another iPad"), tr("Connect another device")),
-                )
-                .clicked()
+                && widgets::quiet_link(ui, tr("Connect another iPad")).clicked()
             {
                 app.home.another = true;
             }
@@ -1004,13 +1019,7 @@ impl AnalyzerApp {
             )
         };
         let type_it = match device {
-            "" => self
-                .platform
-                .says(
-                    tr("Type this code on your iPad"),
-                    tr("Type this code on your device"),
-                )
-                .to_owned(),
+            "" => tr("Type this code on your iPad").to_owned(),
             name => about(
                 name,
                 |device| trf("Type this code on {device}", device),
@@ -1056,9 +1065,7 @@ impl AnalyzerApp {
                 }
             }
             ui.add_space(8.0);
-            let label = self
-                .platform
-                .says(tr("That's not my iPad"), tr("That's not my device"));
+            let label = tr("That's not my iPad");
             not_mine = widgets::button(ui, Tone::Ghost, None, label).clicked();
             if self.home.code_failed {
                 ui.add_space(6.0);
@@ -1132,10 +1139,9 @@ impl AnalyzerApp {
         client: &ClientSnapshot,
         info: &ClientInfo,
         now: f64,
-    ) {
+    ) -> f32 {
         if info.only_deck() {
-            self.live_deck(ui, info, snap.pipeline_running);
-            return;
+            return self.live_deck(ui, info, snap.pipeline_running);
         }
         let mode = self.screen_mode();
         let arrives = self
@@ -1171,28 +1177,28 @@ impl AnalyzerApp {
                 self.set_tablet_display(String::new());
             }
             self.ipad_settings_below(ui);
-        } else if let Some(stops) = self
-            .fix
-            .freezes()
-            .filter(|_| self.platform == Platform::Windows)
-        {
-            ui.add_space(8.0);
-            let mut fix = false;
-            problem_card(
-                ui,
-                tr("The picture keeps freezing"),
-                &trf(
-                    "It stopped {number} times in the last minute.",
-                    &[("number", &stops.to_string())],
-                ),
-                |ui| fix = widgets::button(ui, Tone::Primary, None, tr("Fix it")).clicked(),
-            );
-            ui.add_space(12.0);
-            if fix {
-                self.fix_a_problem(Some(Problem::Picture));
-            }
-            self.ipad_settings_below(ui);
         } else {
+            if let Some(stops) = self
+                .fix
+                .freezes()
+                .filter(|_| self.platform == Platform::Windows)
+            {
+                ui.add_space(8.0);
+                let mut fix = false;
+                problem_card(
+                    ui,
+                    tr("The picture keeps freezing"),
+                    &trf(
+                        "It stopped {number} times in the last minute.",
+                        &[("number", &stops.to_string())],
+                    ),
+                    |ui| fix = widgets::button(ui, Tone::Primary, None, tr("Fix it")).clicked(),
+                );
+                ui.add_space(8.0);
+                if fix {
+                    self.fix_a_problem(Some(Problem::Picture));
+                }
+            }
             let name = info.device_name.as_str();
             let (title, body) = match mode {
                 ScreenMode::Second => (
@@ -1259,7 +1265,7 @@ impl AnalyzerApp {
         self.mode_cards(ui, mode, snap.pipeline_running);
         ui.add_space(12.0);
         if arrives {
-            return;
+            return ui.cursor().top();
         }
 
         if self.ask_start_on_boot && self.settings_start_on_boot {
@@ -1283,12 +1289,14 @@ impl AnalyzerApp {
         let card = ui.cursor().top() - top;
         self.home.keep_room(ui, card, answered, now);
         let silent = silence(snap, self.stream_audio(mode)).is_some();
-        self.everyday_controls(ui, mode, info, silent);
+        self.beside_disconnect(ui, |app, ui| app.picture_and_sound(ui, mode, info, silent));
+        let end = ui.cursor().top();
         self.live_foot(ui, snap, client, mode, now);
+        end
     }
 
     /// The device shows its buttons and no picture.
-    fn live_deck(&mut self, ui: &mut Ui, info: &ClientInfo, running: bool) {
+    fn live_deck(&mut self, ui: &mut Ui, info: &ClientInfo, running: bool) -> f32 {
         self.headline(
             ui,
             &about(
@@ -1302,16 +1310,13 @@ impl AnalyzerApp {
             self.mode_cards(ui, self.screen_mode(), running);
             ui.add_space(12.0);
         }
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
+        self.beside_disconnect(ui, |app, ui| {
             let change = tr("Change the buttons");
             if widgets::button(ui, Tone::Primary, Some(Icon::Grid), change).clicked() {
-                self.page = Page::Buttons;
-            }
-            if widgets::button(ui, Tone::Danger, None, tr("Disconnect")).clicked() {
-                self.control.shared.disconnect_ipad();
+                app.page = Page::Buttons;
             }
         });
+        ui.cursor().top()
     }
 
     /// How the device is used. One that can be told to show nothing but its
@@ -1393,15 +1398,9 @@ impl AnalyzerApp {
         }
     }
 
-    /// Sound, turning and text size, on as many rows as they need in this
-    /// language, and Disconnect across from them.
-    fn everyday_controls(
-        &mut self,
-        ui: &mut Ui,
-        mode: ScreenMode,
-        info: &ClientInfo,
-        silent: bool,
-    ) {
+    /// What the device can do, on as many rows as that needs in this language,
+    /// and Disconnect across from it, always at the same place.
+    fn beside_disconnect(&mut self, ui: &mut Ui, controls: impl FnOnce(&mut Self, &mut Ui)) {
         let disconnect = tr("Disconnect");
         let width = widgets::button_width(ui, None, disconnect);
         let mut leave = false;
@@ -1410,12 +1409,22 @@ impl AnalyzerApp {
             let room = ui.available_width() - width - 14.0;
             ui.allocate_ui_with_layout(vec2(room, 0.0), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(room);
-                self.picture_and_sound(ui, mode, info, silent);
+                controls(self, ui);
             });
             leave = widgets::button(ui, Tone::Danger, None, disconnect).clicked();
         });
         if leave {
             self.control.shared.disconnect_ipad();
+        }
+    }
+
+    /// After sound that stopped working.
+    pub(super) fn sound_again(&self, ui: &mut Ui) {
+        if widgets::quiet_link(ui, tr("Try again")).clicked() {
+            self.control
+                .shared
+                .audio_again
+                .store(true, Ordering::SeqCst);
         }
     }
 
@@ -1439,8 +1448,8 @@ impl AnalyzerApp {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(10.0, 8.0);
             let (icon, label) = match (sound, silent) {
-                (true, true) => (Icon::Warning, no_sound_on(self.platform, info)),
-                (true, false) => (Icon::Speaker, sound_on(self.platform, info)),
+                (true, true) => (Icon::Warning, tr("No sound on iPad")),
+                (true, false) => (Icon::Speaker, tr("Sound on iPad")),
                 (false, _) => (
                     Icon::Speaker,
                     self.platform.says(tr("Sound on PC"), tr("Sound on Mac")),
@@ -1460,7 +1469,8 @@ impl AnalyzerApp {
             if mode == ScreenMode::Mirror {
                 self.fill_button(ui, info);
             }
-            if tablet {
+            // No iPhone takes a Pencil.
+            if tablet && !is_iphone(&info.device_name) {
                 self.pen_ring_switch(ui);
             }
             if mode != ScreenMode::Second {
@@ -1535,8 +1545,7 @@ impl AnalyzerApp {
         let label = if fills {
             tr("Show everything")
         } else {
-            self.platform
-                .says(tr("Fill the iPad"), tr("Fill your device"))
+            tr("Fill the iPad")
         };
         if widgets::button(ui, Tone::Secondary, Some(Icon::Fit), label).clicked() {
             self.set_fills(info.device_id, !fills);
@@ -1586,9 +1595,12 @@ impl AnalyzerApp {
                 }
             });
         } else if let Some(why) = silence(snap, self.stream_audio(mode)) {
-            self.foot(ui, |_, ui| {
+            self.foot(ui, |app, ui| {
                 foot_dot(ui, WARNING);
                 foot_text(ui, why);
+                if snap.audio.error.is_some() {
+                    app.sound_again(ui);
+                }
             });
         } else if unused {
             self.foot(ui, |app, ui| {
@@ -1686,10 +1698,7 @@ impl AnalyzerApp {
         problem_card(
             ui,
             tr("The second screen didn't start"),
-            self.platform.says(
-                tr("Your iPad shows your main screen until this is fixed."),
-                tr("Your device shows your main screen until this is fixed."),
-            ),
+            tr("Your iPad shows your main screen until this is fixed."),
             |ui| {
                 // A Mac has no "Fix it".
                 if warned || self.platform == Platform::Mac && notice.retry {
@@ -1808,36 +1817,8 @@ pub(super) fn about(
     if has_own_name(device) {
         named(&[("device", &i18n::name_in_text(device))])
     } else {
-        i18n::about_device(is_iphone(device), unnamed).to_string()
+        i18n::about_device(Device::of(is_iphone(device)), unnamed).to_string()
     }
-}
-
-/// The sound's button names the device: a Mac's is an iPhone as often. A name
-/// the user gave it may say neither.
-fn sound_on(platform: Platform, info: &ClientInfo) -> &'static str {
-    match device_kind(platform, info) {
-        "iPad" => tr("Sound on iPad"),
-        "iPhone" => tr("Sound on iPhone"),
-        _ => tr("Sound on your device"),
-    }
-}
-
-fn no_sound_on(platform: Platform, info: &ClientInfo) -> &'static str {
-    match device_kind(platform, info) {
-        "iPad" => tr("No sound on iPad"),
-        "iPhone" => tr("No sound on iPhone"),
-        _ => tr("No sound on your device"),
-    }
-}
-
-fn device_kind(platform: Platform, info: &ClientInfo) -> &'static str {
-    if platform == Platform::Windows {
-        return "iPad";
-    }
-    ["iPhone", "iPad"]
-        .into_iter()
-        .find(|kind| info.device_name.contains(kind))
-        .unwrap_or("")
 }
 
 /// Why the iPad plays no sound though it should (`wanted`), if something
@@ -1850,9 +1831,7 @@ fn silence(snap: &StatsSnapshot, wanted: bool) -> Option<&'static str> {
             "Another app is using your speakers. The sound comes back when it lets go.",
         ))
     } else if snap.audio.error.is_some() {
-        Some(tr(
-            "The sound stopped working. Click its button twice to try again.",
-        ))
+        Some(tr("The sound stopped working."))
     } else {
         None
     }
@@ -1890,10 +1869,7 @@ fn ways_to_connect(ui: &mut Ui, platform: Platform, name: &str, twin: Option<Str
             card(
                 true,
                 tr("Scan the code"),
-                platform.says(
-                    tr("Open EternalMonitor on your iPad and tap Scan the code."),
-                    tr("Open EternalMonitor on your iPhone or iPad and tap Scan the code."),
-                ),
+                tr("Open EternalMonitor on your iPad and tap Scan the code."),
             ),
             card(
                 false,
@@ -2103,15 +2079,15 @@ mod tests {
         assert_eq!(shows("Kitchen iPad"), "Kitchen iPad shows this screen");
         assert_eq!(shows("Sam's iPhone"), "Sam's iPhone shows this screen");
         // Whoever the window's other texts are for.
-        for owner_has_iphone in [false, true] {
-            i18n::for_iphone(owner_has_iphone);
+        for owners in [Device::Ipad, Device::Iphone, Device::Either] {
+            i18n::set_device(owners);
             assert_eq!(shows("iPad"), "Your iPad shows this screen");
             let iphone = shows("iPhone");
             assert_eq!(iphone, "Your iPhone shows this screen");
             let id = i18n::automation(&iphone).unwrap().id;
             assert_eq!(id, "Your iPad shows this screen");
         }
-        i18n::for_iphone(false);
+        i18n::set_device(Device::Ipad);
     }
 
     /// The code in the window carries a key that runs out, never the one

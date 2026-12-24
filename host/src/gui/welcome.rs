@@ -10,8 +10,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Frame, Margin, Painter, Pos2, Rect,
-    RichText, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType,
+    self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Frame, Painter, Pos2, Rect, RichText,
+    Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType,
 };
 
 use super::connection_check::Action;
@@ -23,7 +23,7 @@ use super::theme::*;
 use super::widgets::{self, Card, CardKind, Tone};
 use super::{AnalyzerApp, ClientSnapshot, Page, Platform, StatsSnapshot};
 use crate::fix::Problem;
-use crate::i18n::{self, tr, trf};
+use crate::i18n::{self, about_device, tr, trf, Device};
 use crate::relaunch::Reason;
 use crate::settings::Welcome as Saved;
 
@@ -254,19 +254,15 @@ impl AnalyzerApp {
         egui::Panel::bottom("welcome")
             .exact_size(STRIP)
             .show_separator_line(false)
-            .frame(Frame::new().fill(CANVAS).inner_margin(Margin {
-                left: 28,
-                right: 18,
-                top: 0,
-                bottom: 0,
-            }))
+            .frame(Frame::new().fill(CANVAS))
             .show(ui, |ui| {
-                let all = ui.max_rect();
+                let all = super::over_the_page(ui);
                 ui.painter()
                     .hline(all.x_range(), all.top(), Stroke::new(1.0, BORDER));
                 chosen = path(ui, all, steps, at, checked, turns);
                 if !done {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let end = egui::Layout::right_to_left(egui::Align::Center);
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(all).layout(end), |ui| {
                         skip = widgets::button(ui, Tone::Ghost, None, tr("Skip")).clicked();
                     });
                 }
@@ -414,18 +410,19 @@ impl AnalyzerApp {
         let Some(mut welcome) = self.welcome.take() else {
             return;
         };
-        let titles = if self.windows_10() {
-            [
-                tr("Use your iPhone or iPad as a screen for this PC"),
-                tr("Use your iPad as a screen for this PC"),
-            ]
-        } else {
-            [
-                tr("Turn your iPhone or iPad into a second screen"),
-                tr("Turn your iPad into a second screen"),
-            ]
+        let title = |iphones: bool| {
+            let device = if iphones {
+                Device::Either
+            } else {
+                Device::Ipad
+            };
+            about_device(device, || match self.windows_10() {
+                true => tr("Use your iPad as a screen for this PC"),
+                false => tr("Turn your iPad into a second screen"),
+            })
         };
-        let title = usize::from(!welcome.app.store.has_iphone());
+        let iphones = welcome.app.store.has_iphone();
+        let titles = (title(iphones), title(!iphones));
         let (mut has_it, mut here_too) = (false, false);
         // Whoever wants the Beta on their iPad finds this PC's here too.
         let beta = if self.can_get_the_beta() {
@@ -438,7 +435,7 @@ impl AnalyzerApp {
             ui,
             height,
             shown,
-            (titles[title], titles[1 - title]),
+            titles,
             tr("Point its camera at this code to get the free app."),
             |painter, at| self.paint_logo(painter, at),
             |ui| {

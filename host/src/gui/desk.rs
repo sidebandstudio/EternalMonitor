@@ -831,10 +831,7 @@ fn side_name(platform: Platform, side: Option<Side>) -> &'static str {
 
 /// For a screen reader the iPad is a slider whose value is its side.
 fn describe(response: &Response, desk: &Desk<'_>) {
-    let label = desk.platform.says(
-        tr("Where your iPad sits. Use the arrow keys."),
-        tr("Where your device sits. Use the arrow keys."),
-    );
+    let label = tr("Where your iPad sits. Use the arrow keys.");
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Slider, true, label));
     widgets::automation_id(response, label);
     let side = side_name(desk.platform, desk.side);

@@ -249,10 +249,7 @@ impl AnalyzerApp {
         widgets::automation_id(&heading, tr("What's new in EternalMonitor"));
         if self.news.by_itself && self.last_ipad.is_some() {
             ui.add_space(7.0);
-            let calm = self.platform.says(
-                tr("Your iPad and your settings are still here."),
-                tr("Your devices and your settings are still here."),
-            );
+            let calm = tr("Your iPad and your settings are still here.");
             calm_line(ui, calm);
         }
         ui.add_space(14.0);

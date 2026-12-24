@@ -12,7 +12,7 @@ use super::{open_windows_page, AnalyzerApp};
 use crate::camera::pc_camera::Problem;
 use crate::camera::wishes::Status;
 use crate::camera::{Camera, Program, Shown};
-use crate::i18n::{self, tr, trf};
+use crate::i18n::{self, tr, trf, Device};
 
 #[derive(Clone, Copy)]
 enum Button {
@@ -88,7 +88,7 @@ fn card(shown: &Shown) -> Option<(String, String, Option<Button>)> {
                 |device| trf("{device} can't use its camera", device),
                 || tr("Your iPad can't use its camera"),
             ),
-            i18n::about_device(is_iphone(device), || {
+            i18n::about_device(Device::of(is_iphone(device)), || {
                 tr("Allow the camera for EternalMonitor in the iPad's Settings, then ask again.")
             }),
             Some(Button::AskAgain),
@@ -116,7 +116,7 @@ fn card(shown: &Shown) -> Option<(String, String, Option<Button>)> {
         {
             (
                 wants(),
-                i18n::about_device(is_iphone(device), || {
+                i18n::about_device(Device::of(is_iphone(device)), || {
                     tr("Answer on your iPad. No program sees the camera until then.")
                 }),
                 Some(Button::Stop),

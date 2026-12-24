@@ -113,7 +113,7 @@ mod windows_impl {
 
     /// For which size, which words, their language, and whether they are for
     /// somebody with an iPhone.
-    type Words = (usize, &'static str, Lang, bool);
+    type Words = (usize, &'static str, Lang, i18n::Device);
 
     /// Who has the camera open, as Windows reports it.
     #[derive(Default)]
@@ -381,12 +381,12 @@ mod windows_impl {
         fn say(&mut self, size: usize, words: &'static str) {
             let (now, wanted) = (
                 now_ms(),
-                (size, words, i18n::window(), i18n::window_for_iphone()),
+                (size, words, i18n::window(), i18n::window_device()),
             );
             let mut said = self.said.take().filter(|(words, ..)| *words == wanted);
             let (_, picture, at) = said.get_or_insert_with(|| {
-                let (_, _, lang, iphone) = wanted;
-                let words = i18n::about_device(iphone, || i18n::text_in(lang, words, &[]));
+                let (_, _, lang, device) = wanted;
+                let words = i18n::about_device(device, || i18n::text_in(lang, words, &[]));
                 (wanted, words::picture(SIZES[size], &words, lang), 0)
             });
             // The DLL shows no picture that is old.

@@ -631,12 +631,6 @@ fn review_settings() {
             window.run_steps(8);
             save(&mut window, &out.join(format!("{n}-advanced.png")));
         }
-        pick(&mut window, "Quality limit", "20 Mbps");
-        window
-            .get_by_role_and_label(Role::Button, "Sharper")
-            .scroll_to_me();
-        window.run_steps(8);
-        save(&mut window, &out.join("8-own.png"));
     }
     // The whole page at once, closed and open.
     let (shared, mut window) = settings_at(quiet(), vec2(820.0, 2400.0), 2.0, 1.0 / 4.0);

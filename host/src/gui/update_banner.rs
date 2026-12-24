@@ -851,7 +851,7 @@ fn mac_mismatch_text(side: OlderSide) -> (&'static str, &'static str) {
         ),
         OlderSide::Ipad => (
             tr("Update the app on your iPhone or iPad to connect"),
-            tr("The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta."),
+            tr("The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the Beta."),
         ),
     }
 }

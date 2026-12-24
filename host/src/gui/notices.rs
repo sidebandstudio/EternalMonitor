@@ -191,10 +191,7 @@ impl AnalyzerApp {
         if !shared.pairing.lock().ipads.is_asked_beside(session, now_s) {
             return;
         }
-        let title = self.platform.says(
-            tr("Another iPad wants to connect"),
-            tr("Another device wants to connect"),
-        );
+        let title = tr("Another iPad wants to connect");
         let body = tr("Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.");
         let (disconnect, not_now) = (tr("Disconnect"), tr("Not now"));
         let width = widgets::buttons_width(ui, &[not_now, disconnect]);
@@ -573,10 +570,7 @@ impl AnalyzerApp {
             ACCENT,
             Icon::Refresh,
             tr("Restart the stream to use your changes"),
-            self.platform.says(
-                tr("Your iPad reconnects by itself."),
-                tr("Your device reconnects by itself."),
-            ),
+            tr("Your iPad reconnects by itself."),
             width,
             |ui| {
                 restart = widgets::button(ui, Tone::Primary, None, label).clicked();

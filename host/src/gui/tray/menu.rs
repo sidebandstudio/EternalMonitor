@@ -176,7 +176,7 @@ impl TraySnapshot {
             Some(device) if has_own_name(device) => {
                 label_with("The camera of {device} is on", ("device", device))
             }
-            Some(device) => i18n::about_device(is_iphone(device), || {
+            Some(device) => i18n::about_device(i18n::Device::of(is_iphone(device)), || {
                 label(tr("Your iPad's camera is on")).into()
             }),
         }
