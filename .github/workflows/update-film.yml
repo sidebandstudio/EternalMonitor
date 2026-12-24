@@ -4,7 +4,7 @@ name: Update Setups
 on:
   push:
     branches: [feat/0.4-updates-look]
-    paths: [host/src/gui/**, updater/src/**, i18n/whats-new/**]
+    paths: [.github/workflows/update-film.yml]
 permissions:
   contents: read
 concurrency:
