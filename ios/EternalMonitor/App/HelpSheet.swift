@@ -227,6 +227,7 @@ struct HelpSheet: View {
 /// Buttons in rows, as many to a row as fit.
 struct FlowRow: Layout {
     var spacing: CGFloat
+    var centered = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let rows = rows(width: proposal.width ?? .infinity, subviews)
@@ -237,7 +238,7 @@ struct FlowRow: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var y = bounds.minY
         for row in rows(width: bounds.width, subviews) {
-            var x = bounds.minX
+            var x = bounds.minX + (centered ? (bounds.width - row.width) / 2 : 0)
             for index in row.items {
                 let size = subviews[index].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
                 subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))

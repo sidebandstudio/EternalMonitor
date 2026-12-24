@@ -35,6 +35,9 @@ struct ConnectView: View {
     @State private var preparingFeedback = false
     @State private var star: StarQuestion.Phase?
     @State private var starShows = false
+    /// The upper edge of the star's card, and where the page under it ends.
+    @State private var starTop: CGFloat = 0
+    @State private var pageEnd: CGFloat = 0
     @State private var touches = TouchCount.Count()
     @ObservedObject private var whatsNew = WhatsNew.shared
     /// The iPad can't read its pairings, and the person starts over.
@@ -48,21 +51,25 @@ struct ConnectView: View {
         ZStack {
             Theme.canvas.ignoresSafeArea()
             content(screen)
+                .onPreferenceChange(PageEnd.self) { pageEnd = $0 }
                 .id(screen)
                 .transition(reduceMotion ? .opacity : .modifier(active: Rise(shown: false), identity: Rise(shown: true)))
             corners(screen)
             if let star {
-                StarQuestion(phase: star, star: openRepository, notNow: {
+                StarQuestion(phase: star, shows: starShows, star: openRepository, notNow: {
                     connectionManager.starNotNow()
                     starGoes()
                 })
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { starTop = $0 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, DeviceNoun.isPhone ? 12 : 24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .opacity(starShows ? 1 : 0)
                 .modifier(Lowered(by: starShows || reduceMotion ? 0 : 12).ignoredByLayout())
                 .allowsHitTesting(starShows)
-                .onAppear { withAnimation(StarQuestion.comes) { starShows = true } }
+                .accessibilityHidden(!starShows)
+                .onChange(of: starTop < pageEnd + 4, initial: true) { _, covers in if starShows, covers { starGoes() } }
+                .task { starComes() }
             }
         }
         .background(TouchCount(count: touches))
@@ -466,8 +473,19 @@ struct ConnectView: View {
         guard left > -1 else { return }
         try? await Task.sleep(for: .seconds(max(0, left)))
         guard !Task.isCancelled, touches.touches == before, UIApplication.shared.applicationState == .active,
-              connectionManager.asksForStar(around: around(facts.screen)) else { return }
+              connectionManager.starIsDue(around: around(facts.screen)) else { return }
         star = .asks
+    }
+
+    /// The card has its place now. Without room under the page it would lie on
+    /// a button: nobody saw it then, and it waits for another time.
+    private func starComes() {
+        guard !starShows, star == .asks else { return }
+        guard starTop >= pageEnd + 4, connectionManager.asksForStar(around: around(facts.screen)) else {
+            star = nil
+            return
+        }
+        withAnimation(StarQuestion.comes) { starShows = true }
     }
 
     /// From wherever it is, also while it comes in.

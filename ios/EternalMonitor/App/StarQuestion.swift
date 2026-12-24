@@ -2,7 +2,8 @@ import SwiftUI
 import UIKit
 
 /// "Enjoying EternalMonitor?" at the lower edge of the connect screen, over
-/// the page and without holding it up. When it comes is up to `StarAsk`.
+/// the page and without holding it up, where nothing is under it. When it
+/// comes is up to `StarAsk`.
 struct StarQuestion: View {
     enum Phase { case asks, thanks }
 
@@ -10,6 +11,7 @@ struct StarQuestion: View {
     static let goes = Animation.easeOut(duration: 0.16)
 
     let phase: Phase
+    let shows: Bool
     let star: () -> Void
     let notNow: () -> Void
     @ObservedObject private var language = LanguageStore.shared
@@ -23,19 +25,16 @@ struct StarQuestion: View {
     }
 
     var body: some View {
-        // Very large words on a phone held sideways need more than its height.
-        ViewThatFits(in: .vertical) {
-            card
-            ScrollView { card }.scrollBounceBehavior(.basedOnSize)
-        }
-        .frame(maxWidth: DeviceNoun.isPhone ? 520 : 420)
-        // It stays a small card: the page is for something else.
-        .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility2))
-        .onAppear {
-            var said = AttributedString("\(title) \(spoken)")
-            said.accessibilitySpeechAnnouncementPriority = .low
-            AccessibilityNotification.Announcement(said).post()
-        }
+        card
+            .frame(maxWidth: DeviceNoun.isPhone ? 520 : 420)
+            // It stays a small card: the page is for something else.
+            .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility2))
+            .onChange(of: shows) { _, shows in
+                guard shows else { return }
+                var said = AttributedString("\(title) \(spoken)")
+                said.accessibilitySpeechAnnouncementPriority = .low
+                AccessibilityNotification.Announcement(said).post()
+            }
     }
 
     private var card: some View {
@@ -57,7 +56,7 @@ struct StarQuestion: View {
                 .transition(.opacity)
             }
         }
-        .padding(18)
+        .padding(DeviceNoun.isPhone ? 14 : 18)
         .background(shape.fill(Theme.surfaceRaised))
         .overlay(shape.strokeBorder(Theme.borderStrong, lineWidth: 1))
         .shadow(color: .black.opacity(0.4), radius: 24, y: 10)
@@ -67,8 +66,8 @@ struct StarQuestion: View {
     }
 
     private var question: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: DeviceNoun.isPhone ? 10 : 14) {
+            VStack(alignment: .leading, spacing: DeviceNoun.isPhone ? 2 : 4) {
                 Text(title)
                     .font(.app(18, .semibold, relativeTo: .headline))
                     .foregroundStyle(Theme.text)

@@ -4131,11 +4131,14 @@ final class ConnectionManager: ObservableObject {
 
     /// Whether to ask for a star now. If so, this counts as one of the times.
     func asksForStar(around: StarAround) -> Bool {
-        let today = StarAsk.day(of: Date())
-        guard around.isCalm, starAsk.due(on: today, feedbackDue: feedbackAsk.due(streaming: false)) else { return false }
-        starAsk.asked(on: today)
+        guard starIsDue(around: around) else { return false }
+        starAsk.asked(on: StarAsk.day(of: Date()))
         record(.info, "feedback", "Asked for a GitHub star times=\(starAsk.kept.asked)")
         return true
+    }
+
+    func starIsDue(around: StarAround) -> Bool {
+        around.isCalm && starAsk.due(on: StarAsk.day(of: Date()), feedbackDue: feedbackAsk.due(streaming: false))
     }
 
     func starNotNow() { starAsk.notNow() }

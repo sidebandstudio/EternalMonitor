@@ -19,12 +19,15 @@ struct ConnectPage<Content: View>: View {
     var glows = false
     var margin: CGFloat = 54
     @ViewBuilder let content: Content
+    /// Where the last thing on it ends, from the top of the page.
+    @State private var end: CGFloat = 0
 
     var body: some View {
         GeometryReader { geometry in
             let low = geometry.size.isLowScreen
             ScrollView {
                 VStack(spacing: 0) { content }
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).maxY } action: { end = $0 }
                     .environment(\.lowScreen, low)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, geometry.size.width < 500 ? 24 : 60)
@@ -32,9 +35,28 @@ struct ConnectPage<Content: View>: View {
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicatorsFlash(onAppear: true)
             .background { if glows { ConnectGlow() } }
+            .overlay(alignment: .bottom) { if end > geometry.size.height + 4 { goesOn } }
+            .preference(key: PageEnd.self, value: end + geometry.frame(in: .global).minY)
         }
     }
+
+    /// The page fades out where it goes on, also when a row ends at the edge.
+    private var goesOn: some View {
+        LinearGradient(colors: [Theme.canvas.opacity(0), Theme.canvas.opacity(0.92)], startPoint: .top, endPoint: .bottom)
+            .frame(height: 44)
+            .ignoresSafeArea(edges: .bottom)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Where the last thing on a connect screen's page ends, from the top of the
+/// app's window.
+struct PageEnd: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 /// The logo's lime, very faint, from the top edge.
@@ -149,14 +171,20 @@ struct ButtonText: Layout {
     }
 }
 
-/// Buttons side by side, or one under the other when they don't fit.
+/// Buttons side by side, or one under the other when they don't fit. A phone
+/// on its side has no height for that, so they take a second row.
 struct ConnectButtons<Content: View>: View {
     @ViewBuilder let content: Content
+    @Environment(\.lowScreen) private var low
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 12) { content }
-            VStack(spacing: 10) { content }
+            if low {
+                FlowRow(spacing: 10, centered: true) { content }
+            } else {
+                VStack(spacing: 10) { content }
+            }
         }
     }
 }
@@ -478,7 +506,7 @@ private struct PCButton: ViewModifier {
         content
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: label.compactMap { $0 }.joined(separator: ". ")))
-            .accessibilityHint(ready ? L("Connects to this PC") : "")
+            .accessibilityHint(ready ? L("Connects to this computer") : "")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(.default, connect)
             .accessibilityIdentifier("connect.pc")
