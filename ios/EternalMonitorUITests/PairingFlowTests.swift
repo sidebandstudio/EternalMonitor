@@ -21,6 +21,8 @@ final class PairingFlowTests: UITestCase {
         let error = app.staticTexts["pairing.error"]
         XCTAssertTrue(error.waitForExistence(timeout: 5), "No refusal; the digits show \(value(of: digits))")
         XCTAssertEqual(value(of: digits), "", "a wrong code clears")
+        // The refused code shakes in red for a third of a second first.
+        Thread.sleep(forTimeInterval: 1)
         capture("pairing-wrong-code", app: app)
         enter(code, app)
         let connected = app.controlsHandle.waitForExistence(timeout: 10)
