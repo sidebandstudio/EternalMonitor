@@ -1,7 +1,7 @@
 //! What the small window next to the clock says and offers. It uses the home
 //! page's words and its rules.
 //! Coordinates are physical pixels, including on displays left of the primary.
-use super::super::home::{has_own_name, is_iphone};
+use super::super::home::{about_this, has_own_name};
 use super::super::ScreenMode;
 use crate::i18n::{self, tr};
 
@@ -176,9 +176,7 @@ impl TraySnapshot {
             Some(device) if has_own_name(device) => {
                 label_with("The camera of {device} is on", ("device", device))
             }
-            Some(device) => i18n::about_device(i18n::Device::of(is_iphone(device)), || {
-                label(tr("Your iPad's camera is on")).into()
-            }),
+            Some(device) => about_this(device, || label(tr("Your iPad's camera is on")).into()),
         }
     }
 

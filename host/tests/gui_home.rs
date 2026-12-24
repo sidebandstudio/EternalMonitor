@@ -423,6 +423,7 @@ fn a_new_ipad_goes_from_the_code_to_the_second_screen(pc: &Pc, results: &mut Sna
         Some(KnownIpad {
             id: 7,
             name: IPAD.into(),
+            iphone: Some(false),
             ..Default::default()
         })
     );
@@ -3160,28 +3161,47 @@ fn a_beta_waits_for_an_iphone_or_an_ipad(pc: &Pc, results: &mut SnapshotResults)
     assert!(shows(&home, "Sound on iPad") && shows(&home, "iPad settings"));
     results.extend_harness(&mut home);
 
-    // A name of its own says neither.
-    pc.save(mirror());
-    let shared = self::shared();
-    let ControlMessage::Hello2(ipad) = hello(14, TOKEN) else {
-        unreachable!()
-    };
-    let named = ControlMessage::Hello2(Hello2 {
-        device_name: "Sketchpad".into(),
-        ..ipad
-    });
-    shared
-        .session
-        .lock()
-        .handle_control(wifi(), 0, named, &Fixture(&shared), Instant::now());
-    picture(&shared, wifi());
-    let (mut home, _commands) = window(&shared, vec2(760.0, 560.0), 1.0);
-    assert!(shows(&home, "Sound on iPad"));
-    home.state_mut().go_with_iphones();
-    home.run_steps(4);
-    assert!(shows(&home, "Sound on iPhone or iPad"));
-    snapshot(&mut home, "home-either-connected");
-    results.extend_harness(&mut home);
+    // A name of its own says neither, but the screen does. It is still known
+    // while the device is away.
+    for (nonce, (width, height), sound, settings) in [
+        (14, (1210, 834), "Sound on iPad", "iPad settings"),
+        (15, (402, 874), "Sound on iPhone", "iPhone settings"),
+    ] {
+        pc.save(mirror());
+        let shared = self::shared();
+        let ControlMessage::Hello2(ipad) = hello(nonce, TOKEN) else {
+            unreachable!()
+        };
+        let named = ControlMessage::Hello2(Hello2 {
+            device_name: "Sketchpad".into(),
+            screen_pt_w: width,
+            screen_pt_h: height,
+            ..ipad
+        });
+        let actions = shared.session.lock().handle_control(
+            wifi(),
+            0,
+            named,
+            &Fixture(&shared),
+            Instant::now(),
+        );
+        assert!(actions.new_target.is_some());
+        picture(&shared, wifi());
+        let (mut home, _commands) = window(&shared, OPENS, 1.0);
+        home.state_mut().go_with_iphones();
+        home.run_steps(4);
+        assert!(shows(&home, sound) && shows(&home, settings));
+        let mut either = home.query_all_by_label_contains("iPhone or iPad");
+        assert!(either.next().is_none());
+        drop(either);
+        drop(home);
+
+        let (mut home, _commands) = window(&self::shared(), OPENS, 1.0);
+        home.state_mut().go_with_iphones();
+        home.run_steps(4);
+        assert!(shows(&home, settings));
+        assert!(!shows(&home, "iPhone or iPad settings"));
+    }
     pc.afresh();
 }
 

@@ -31,7 +31,7 @@ use crate::control::{SharedControl, VddStatus};
 use crate::fix::Problem;
 use crate::i18n::{self, tr, trf, Device};
 use crate::settings::KnownIpad;
-use crate::transport::session::ClientInfo;
+use crate::transport::session::{named_iphone, ClientInfo};
 use crate::vdd_settings::{Orientation, TextSize};
 
 /// What a low window leaves for everything but the desk and the cards above
@@ -332,11 +332,6 @@ fn mirror_text(platform: Platform, pc: (u32, u32), ipad: (u16, u16), fills: bool
     }
 }
 
-/// Apps get Apple's own name of the device, not the one its owner chose.
-pub(super) fn is_iphone(name: &str) -> bool {
-    name.contains("iPhone")
-}
-
 impl AnalyzerApp {
     pub(super) fn home_page(
         &mut self,
@@ -506,8 +501,9 @@ impl AnalyzerApp {
 
     pub(super) fn remember_ipad(&mut self, info: &ClientInfo) {
         let known = self.last_ipad.as_ref();
-        if known.is_some_and(|known| (known.id, &known.name) == (info.device_id, &info.device_name))
-        {
+        let iphone = Some(info.is_iphone());
+        let same = (info.device_id, &info.device_name, iphone);
+        if known.is_some_and(|known| (known.id, &known.name, known.iphone) == same) {
             return;
         }
         if known.is_none_or(|known| known.id != info.device_id) {
@@ -523,6 +519,7 @@ impl AnalyzerApp {
         self.last_ipad = Some(KnownIpad {
             id: info.device_id,
             name: info.device_name.clone(),
+            iphone,
             ..known
         });
         self.persist_settings();
@@ -531,14 +528,11 @@ impl AnalyzerApp {
     /// Whom the window's texts are about: the device in use, or the one waited
     /// for.
     pub(super) fn owners_device(&self, client: &ClientSnapshot) -> Device {
-        match self.awaited(client) {
-            Some(name) if is_iphone(&name) => Device::Iphone,
-            Some(name) if self.goes_with_iphones && name.contains("iPad") => {
-                Device::IpadAmongOthers
-            }
+        match self.awaits_iphone(client) {
+            Some(true) => Device::Iphone,
+            Some(false) if self.goes_with_iphones => Device::IpadAmongOthers,
             // The first start also welcomes who has the Beta on an iPhone.
             None if self.welcome.is_some() => Device::Either,
-            // Its owner may have given it any name.
             _ => self.some_device(),
         }
     }
@@ -555,20 +549,15 @@ impl AnalyzerApp {
     /// Whether the device in use is an iPhone, or the one waited for. `None`
     /// while it can't be known.
     pub(super) fn awaits_iphone(&self, client: &ClientSnapshot) -> Option<bool> {
-        self.awaited(client).map(|name| is_iphone(&name))
-    }
-
-    /// The name of the device in use, or of the one waited for.
-    fn awaited(&self, client: &ClientSnapshot) -> Option<String> {
+        if let Some(info) = &client.info {
+            return Some(info.is_iphone());
+        }
         let session = self.control.shared.session.lock();
-        client
-            .info
-            .as_ref()
-            .map(|info| info.device_name.as_str())
-            .or_else(|| session.asking_for_code(Instant::now()))
-            .or_else(|| self.expected_ipad().map(|known| known.name.as_str()))
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned)
+        if let Some(name) = session.asking_for_code(Instant::now()) {
+            return named_iphone(name);
+        }
+        let known = self.expected_ipad()?;
+        known.iphone.or_else(|| named_iphone(&known.name))
     }
 
     /// The iPad this page waits for by name.
@@ -1461,8 +1450,7 @@ impl AnalyzerApp {
             if mode == ScreenMode::Mirror {
                 self.fill_button(ui, info);
             }
-            // No iPhone takes a Pencil.
-            if tablet && !is_iphone(&info.device_name) {
+            if tablet && info.takes_pencil() {
                 self.pen_ring_switch(ui);
             }
             if mode != ScreenMode::Second {
@@ -1809,7 +1797,16 @@ pub(super) fn about(
     if has_own_name(device) {
         named(&[("device", &i18n::name_in_text(device))])
     } else {
-        i18n::about_device(Device::of(is_iphone(device)), unnamed).to_string()
+        about_this(device, unnamed).to_string()
+    }
+}
+
+/// `text` about the device of this name. One that says no kind is taken for
+/// the one the window is about.
+pub(super) fn about_this<T>(device: &str, text: impl FnOnce() -> T) -> T {
+    match named_iphone(device) {
+        Some(iphone) => i18n::about_device(Device::of(iphone), text),
+        None => text(),
     }
 }
 
@@ -2049,12 +2046,42 @@ mod tests {
             device_name: "Test iPad".into(),
             device_id: id,
             screen_px: (2420, 1668),
+            screen_pt: (1210, 834),
             refresh_hz: 120,
             preferred_fps: 60,
             decoder_caps: 0,
             feature_caps: 0,
             connected_at: Instant::now(),
         }
+    }
+
+    /// The short sides are those of an iPad mini and of an iPhone's widest and
+    /// narrowest screens, the Duo's two among them.
+    #[test]
+    fn a_device_with_any_name_is_known_by_its_screen() {
+        let kind = |name: &str, screen_pt| {
+            let device = ClientInfo {
+                device_name: name.into(),
+                screen_pt,
+                ..ipad(1)
+            };
+            (device.is_iphone(), device.takes_pencil())
+        };
+        let (iphone, duo, ipad) = ((true, false), (true, true), (false, true));
+        for (screen, expected) in [
+            ((744, 1133), ipad),
+            ((1366, 1024), ipad),
+            ((375, 812), iphone),
+            ((956, 440), iphone),
+            ((466, 678), duo),
+            ((890, 626), duo),
+            // Never said: only an iPad's app is that old.
+            ((0, 0), ipad),
+        ] {
+            assert_eq!(kind("Sketchpad", screen), expected, "{screen:?}");
+        }
+        assert_eq!(kind("iPhone", (0, 0)), iphone);
+        assert_eq!(kind("Desk iPad", (0, 0)), ipad);
     }
 
     #[test]

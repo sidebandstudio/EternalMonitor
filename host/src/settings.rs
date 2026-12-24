@@ -15,6 +15,9 @@ const APP_FOLDER: &str = "EternalMonitor";
 pub struct KnownIpad {
     pub id: u64,
     pub name: String,
+    /// `None` in a file from before this was kept.
+    #[serde(default)]
+    pub iphone: Option<bool>,
     /// When it was connected last, in seconds since 1970.
     #[serde(default)]
     pub last_seen: Option<u64>,
@@ -933,6 +936,7 @@ mod tests {
             last_ipad: Some(KnownIpad {
                 id: 1,
                 name: "iPad".into(),
+                iphone: Some(false),
                 last_seen: Some(1),
                 settings: [1, 2]
                     .map(|kind| KnownSetting {

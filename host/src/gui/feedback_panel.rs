@@ -15,7 +15,6 @@ use eframe::egui::{
 };
 use tracing::info;
 
-use super::home::is_iphone;
 use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Tone};
@@ -86,7 +85,7 @@ pub(super) fn details(
             ScreenMode::Tablet => "Graphics tablet",
         },
         ipad: client.info.as_ref().map(|info| feedback::Ipad {
-            iphone: is_iphone(&info.device_name),
+            iphone: info.is_iphone(),
             usb: client
                 .peer
                 .is_some_and(|p| matches!(p.link, LinkId::Usb { .. })),

@@ -3,7 +3,7 @@
 
 use eframe::egui::Ui;
 
-use super::home::{about, is_iphone, problem_card, raised_card, split};
+use super::home::{about, about_this, problem_card, raised_card, split};
 use super::theme::{muted, strong, TEXT_MUTED};
 #[cfg(windows)]
 use super::tray::menu::{label, label_with};
@@ -12,7 +12,7 @@ use super::{open_windows_page, AnalyzerApp};
 use crate::camera::pc_camera::Problem;
 use crate::camera::wishes::Status;
 use crate::camera::{Camera, Program, Shown};
-use crate::i18n::{self, tr, trf, Device};
+use crate::i18n::{self, tr, trf};
 
 #[derive(Clone, Copy)]
 enum Button {
@@ -88,7 +88,7 @@ fn card(shown: &Shown) -> Option<(String, String, Option<Button>)> {
                 |device| trf("{device} can't use its camera", device),
                 || tr("Your iPad can't use its camera"),
             ),
-            i18n::about_device(Device::of(is_iphone(device)), || {
+            about_this(device, || {
                 tr("Allow the camera for EternalMonitor in the iPad's Settings, then ask again.")
             }),
             Some(Button::AskAgain),
@@ -116,7 +116,7 @@ fn card(shown: &Shown) -> Option<(String, String, Option<Button>)> {
         {
             (
                 wants(),
-                i18n::about_device(Device::of(is_iphone(device)), || {
+                about_this(device, || {
                     tr("Answer on your iPad. No program sees the camera until then.")
                 }),
                 Some(Button::Stop),
