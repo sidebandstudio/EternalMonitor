@@ -1,14 +1,12 @@
 # EternalMonitor 0.4.0: What to Test
 
+**EternalMonitor now runs on the iPhone and the iPhone Duo, too.** Almost
+everything here for the iPad works there.
+
 EternalMonitor looks new on both sides, and the everyday things take fewer
-steps. Your paired PCs and settings stay. For everything here, update both the
-PC and the iPad. An older app on one side keeps working, without the new
-parts.
-
-### Now on the iPhone too
-
-- The app now runs on the iPhone and the iPhone Duo. Almost everything here for
-  the iPad works there, too.
+steps. Your paired PCs and settings stay. For everything here, update it on the
+PC and on your iPad or iPhone. An older app on one side keeps working, without
+the new parts.
 
 ### A new home on your PC
 
@@ -75,8 +73,8 @@ parts.
 
 ### Please try
 
-- Connect by cable and over Wi-Fi, move the iPad to another side, turn it, and
-  try your fingers as a touchscreen.
+- Connect your iPad, iPhone or iPhone Duo by cable and over Wi-Fi, move it to
+  another side, turn it, and try your fingers as a touchscreen.
 - If something breaks, try **Fix it** first and tell us what it said.
 
 ### Known issues
