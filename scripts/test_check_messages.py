@@ -44,19 +44,6 @@ SETUP = '''# Set up
 | --- | --- | --- |
 | **Windows protected your PC** | Not from the apps. | Click **Run anyway**. |
 '''
-QUICKSTART = '''Quick Start
-
-If something goes wrong
------------------------
-- "{quick}": do this,
-  over two lines.
-- "The update did not finish": try again.
-
-Getting help
-------------
-- "Not checked here": fine.
-'''
-
 
 class CheckMessagesTest(unittest.TestCase):
     def setUp(self):
@@ -69,10 +56,8 @@ class CheckMessagesTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.root)
 
-    def problems(self, ipad="**That code didn’t match. Check the PC and try again.**",
-                 quick="That code didn't match. Check the PC and try again."):
+    def problems(self, ipad="**That code didn’t match. Check the PC and try again.**"):
         (self.root / "SETUP.md").write_text(SETUP.format(ipad=ipad), encoding="utf-8")
-        (self.root / "scripts/QUICKSTART.txt").write_text(QUICKSTART.format(quick=quick), encoding="utf-8")
         return check_messages.check(self.root)
 
     def test_exact_quotes_pass(self):
@@ -90,11 +75,6 @@ class CheckMessagesTest(unittest.TestCase):
     def test_placeholders_are_written_as_an_ellipsis(self):
         self.assertEqual(self.problems(ipad="**Reaching …**"), [])
         self.assertEqual(len(self.problems(ipad="**Reaching 192.168.1.20**")), 1)
-
-    def test_quickstart_is_checked_in_ascii(self):
-        self.assertEqual(len(self.problems(quick="That code didn't match")), 1)
-        problems = self.problems(quick="That code didn’t match. Check the PC and try again.")
-        self.assertIn("scripts/QUICKSTART.txt: must be ASCII", problems)
 
     def test_an_exact_whole_message_passes_even_when_a_longer_one_starts_with_it(self):
         # "No PCs found." is a message of its own (the scan status), so quoting
@@ -256,7 +236,6 @@ class RepositoryMutationTest(unittest.TestCase):
             shutil.copytree(root / folder, self.root / folder, ignore=sources_only)
         (self.root / "scripts").mkdir()
         shutil.copy(root / "SETUP.md", self.root / "SETUP.md")
-        shutil.copy(root / "scripts/QUICKSTART.txt", self.root / "scripts/QUICKSTART.txt")
         (self.root / "host/src/zz_probe.rs").write_text(self.PROBE, encoding="utf-8")
 
     def tearDown(self):
@@ -276,13 +255,6 @@ class RepositoryMutationTest(unittest.TestCase):
         problems = check_messages.check(self.root)
         self.assertEqual(len(problems), 1, problems)
         self.assertTrue(problems[0].startswith("SETUP.md:"))
-
-    def test_a_shortened_quickstart_quote_fails(self):
-        self.shorten("scripts/QUICKSTART.txt", '"That isn\'t the code. Try again.":',
-                     '"That isn\'t the code.":')
-        problems = check_messages.check(self.root)
-        self.assertEqual(len(problems), 1, problems)
-        self.assertTrue(problems[0].startswith("scripts/QUICKSTART.txt:"))
 
 
 if __name__ == "__main__":

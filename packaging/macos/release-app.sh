@@ -18,14 +18,23 @@
 set -euo pipefail
 here=${0:A:h}
 
-# A disk image with the app, a link to Applications and what to know first.
+# A disk image that opens as a window: the app, an arrow, and Applications.
 # Nothing is shown on the screen while it is made.
 pack() { # APP DMG
   local work=$(mktemp -d "${TMPDIR:-/tmp}/em-dmg.XXXXXX")
-  ditto "$1" "$work/EternalMonitor.app"
-  ln -s /Applications "$work/Applications"
-  cp "$here/Read me first.txt" "$work/"
-  hdiutil create -quiet -ov -volname EternalMonitor -fs HFS+ -format UDZO -srcfolder "$work" "$2"
+  mkdir "$work/files" "$work/volume"
+  ditto "$1" "$work/files/EternalMonitor.app"
+  ln -s /Applications "$work/files/Applications"
+  # One picture for both kinds of screens.
+  tiffutil -cathidpicheck "$here"/disk-window-{1,2}x.png -out "$work/files/.background.tiff" 2>/dev/null
+  # The image has to be writable first: Finder's notes about the window name the picture on the volume.
+  hdiutil create -quiet -volname EternalMonitor -fs HFS+ -format UDRW -srcfolder "$work/files" "$work/image.dmg"
+  hdiutil attach -quiet -nobrowse -noautoopen -owners off -mountpoint "$work/volume" "$work/image.dmg"
+  local ok=0
+  xcrun python3 -I "$here/disk-window.py" "$work/volume" || ok=$?
+  hdiutil detach -quiet "$work/volume" || { sleep 2; hdiutil detach -quiet -force "$work/volume"; }
+  [[ $ok == 0 ]] || return $ok
+  hdiutil convert -quiet -ov -format UDZO -imagekey zlib-level=9 "$work/image.dmg" -o "$2"
   echo "packed $2"
 }
 
