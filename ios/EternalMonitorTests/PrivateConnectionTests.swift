@@ -33,7 +33,15 @@ final class PrivateConnectionTests: XCTestCase {
         connection.onPaired = { [unowned self] in pairedWith = $0 }
     }
 
+    /// `KnownPCs` notes that it looked at this iPad.
+    private var allowed: Any?
+
+    override func setUp() {
+        allowed = UserDefaults.standard.object(forKey: "allowedPCs")
+    }
+
     override func tearDown() {
+        UserDefaults.standard.set(allowed, forKey: "allowedPCs")
         connection?.stop()
         queue.sync {}
         connection = nil
@@ -118,7 +126,7 @@ final class PrivateConnectionTests: XCTestCase {
         }
     }
 
-    private func accept(_ id: UInt32, rights: DeviceRights = []) -> Accept {
+    private func accept(_ id: UInt32, rights: DeviceRights = [], name: String = "PC") -> Accept {
         var accept = Accept()
         accept.rights = rights
         accept.sessionId = id
@@ -128,16 +136,16 @@ final class PrivateConnectionTests: XCTestCase {
         accept.streamConfig.width = 2420
         accept.streamConfig.fps = 60
         accept.hostCaps = 3
-        accept.hostName = "PC"
+        accept.hostName = name
         return accept
     }
 
     /// The PC takes `msg1`, or the one that went out last, as session `id`.
-    private func take(_ key: ClientKey, id: UInt32, msg1: [UInt8]? = nil, rights: DeviceRights = []) throws
+    private func take(_ key: ClientKey, id: UInt32, msg1: [UInt8]? = nil, rights: DeviceRights = [], name: String = "PC") throws
         -> (hello: HelloPayload, sealer: Sealer, opener: Opener) {
         let msg1 = try XCTUnwrap(msg1 ?? sent().last)
         let pc = try TestResponder(msg1: msg1, kDev: key.kDev, hostId: host)
-        let (msg2, session) = pc.writeMsg2(.accept(accept(id, rights: rights)))
+        let (msg2, session) = pc.writeMsg2(.accept(accept(id, rights: rights, name: name)))
         let (sealer, opener) = try XCTUnwrap(session).responder(sessionId: id)
         queue.sync { connection.receive(Data(msg2)) }
         let confirm = try opener.open(XCTUnwrap(sent().last))
@@ -495,7 +503,7 @@ final class PrivateConnectionTests: XCTestCase {
 
     // MARK: - Private PCs, met without a key for the address
 
-    private var asPrivate: KnownPCs { KnownPCs(privateNames: ["PC"], oldKeys: [token: ["PC"]]) }
+    private var asPrivate: KnownPCs { KnownPCs(pairings: ([host: ["PC"]], [token: ["PC"]], ["PC"]), recents: []) }
 
     /// It is asked who it is, and no HELLO2 leaves, whatever comes unsealed.
     func testAPrivatePCIsAskedForItsCodeAtAnotherAddress() throws {
@@ -541,7 +549,7 @@ final class PrivateConnectionTests: XCTestCase {
         let typed = try type(4711, nonce: 9)
         queue.sync { connection.receive(answer(3, nonce: typed.nonce, [3])) }
         XCTAssertEqual(try status(), .error)
-        XCTAssertFalse(sent().contains { $0[3] == App.PacketType.hello2.rawValue })
+        XCTAssertNil(sent().compactMap(unsealed).first)
         XCTAssertTrue(connection.isPrivate)
     }
 
@@ -870,6 +878,83 @@ final class PrivateConnectionTests: XCTestCase {
         }
     }
 
+    /// An older key pairs the PC it was saved for. One with any other name
+    /// shows its code, and on the cable the person says yes to it.
+    func testAnOlderKeyPairsOnlyThePCItWasSavedFor() throws {
+        let known = KnownPCs(oldKeys: [token: ["Laptop"], Data(17...32): ["Living room"]])
+        func offered(to name: String, isUSB: Bool, isScanned: Bool = false, _ decision: PrivateConnection.Decision = .none) throws {
+            try keys.deleteAll()
+            pairedWith = nil
+            var pc = isUSB ? KnownPCs.PC() : KnownPCs.PC(names: ["Laptop"], key: token)
+            pc.isScanned = isScanned
+            open(to: nil, isUSB: isUSB, pc: pc, known: known, decision: decision)
+            queue.sync { connection.sendFromApp(hello(token: token)) }
+            if isUSB { try proveOverCable() }
+            _ = sent()
+            queue.sync { connection.receive(offer(withToken: true)) }
+            let pairing = try TestPairing(msg1: XCTUnwrap(sent().last), invitation: invitation(token: token), key: clientKey(1, 2), hostName: name, sessionId: 5)
+            queue.sync { connection.receive(Data(pairing.msg2)) }
+        }
+        for isUSB in [false, true] {
+            for name in ["Living room", "A new name", ""] {
+                try offered(to: name, isUSB: isUSB)
+                XCTAssertEqual(try stops(), isUSB ? .newPC(host, name) : .notRecognized(host), name)
+                XCTAssertNil(try keys.load(hostId: host), name)
+                XCTAssertNil(pairedWith, name)
+            }
+            try offered(to: "laptop", isUSB: isUSB)
+            XCTAssertEqual(pairedWith, "laptop")
+        }
+        try offered(to: "A new name", isUSB: true, .pair(host))
+        XCTAssertEqual(pairedWith, "A new name", "the person said yes to it")
+        try offered(to: "A new name", isUSB: false, isScanned: true)
+        XCTAssertEqual(pairedWith, "A new name", "its code was scanned just now")
+    }
+
+    /// A PC this iPad has a key for gives its session a name. Another PC's name
+    /// opens none until the person paired the two.
+    func testASessionHasNoOtherPCsName() throws {
+        let known = KnownPCs(pairings: ([host: ["PC"], id16(0xB1): ["Studio"]], [token: ["Laptop"]], ["PC", "Studio", "Laptop"]), recents: [])
+        let key = clientKey(1, 2)
+        for (isUSB, name) in [false, true].flatMap({ usb in ["Studio", "studio (2)", "Laptop", "PC", "A new name"].map { (usb, $0) } }) {
+            for decision in [PrivateConnection.Decision.none] + (isUSB ? [.pair(host)] : []) {
+                try hold(key)
+                open(to: isUSB ? nil : host, isUSB: isUSB, known: known, decision: decision)
+                queue.sync { connection.sendFromApp(hello()) }
+                if isUSB { queue.sync { connection.receive(offer(withToken: false)) } }
+                let session = try take(key, id: 41, name: name)
+                try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), session.sealer)
+                let opens = ["PC", "A new name"].contains(name) || decision != .none
+                XCTAssertEqual(queue.sync { connection.hasSession }, opens, name)
+                XCTAssertEqual(try status(), opens ? .ok : .error, name)
+                guard !opens else { continue }
+                XCTAssertEqual(hears(), isUSB ? .newPC(host, name) : .notRecognized(host), name)
+                XCTAssertEqual(try session.opener.open(XCTUnwrap(sent().last)).innerType, App.PacketType.bye.rawValue, "the PC hears that it's over")
+                XCTAssertTrue(try XCTUnwrap(keys.load(hostId: host)).holds(key.devId), "its key stays")
+            }
+        }
+        // The one that has the older PC's key is that PC.
+        try hold(key)
+        open(to: nil, pc: KnownPCs.PC(names: ["Laptop"], key: token), known: known)
+        queue.sync { connection.sendFromApp(hello(token: token)) }
+        queue.sync { connection.receive(offer(withToken: true)) }
+        var session = try take(key, id: 41, name: "Laptop")
+        try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), session.sealer)
+        XCTAssertEqual(try status(), .ok)
+        // The person scanned this one's code, whatever it is called.
+        try keys.deleteAll()
+        let scan = try XCTUnwrap(Invitation(qr: "eternaldisplay://192.0.2.10:9876?v=3&h=\(host)&n=\(id16(3))&s=\(id16(4))\(id16(5))&hv=0.4.0"))
+        open(to: host, scan: scan, known: known)
+        queue.sync { connection.sendFromApp(hello()) }
+        let pc = try TestPairing(msg1: XCTUnwrap(sent().last), invitation: scan, key: key, hostName: "Studio", sessionId: 5)
+        queue.sync { connection.receive(Data(pc.msg2)) }
+        let done = try pc.done(SlotStatus(held: [(key.devId, .pending)]))
+        queue.sync { connection.receive(Data(done)) }
+        session = try take(key, id: 42, name: "Studio")
+        try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), session.sealer)
+        XCTAssertEqual(try status(), .ok)
+    }
+
     /// The PC on the cable proves that it has `token`.
     private func proveOverCable() throws {
         guard case .identify(let ask)? = App.parseControl(Data(try XCTUnwrap(sent().first)))?.message else { return XCTFail("no question") }
@@ -1006,12 +1091,12 @@ final class PrivateConnectionTests: XCTestCase {
         open(to: nil)
         let (_, _, nonce) = try type(4711)
         queue.sync { connection.receive(answer(3, nonce: nonce, [4])) }
-        guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
-        XCTAssertEqual(ack.status, .unauthorized)
+        XCTAssertEqual(try status(), .unauthorized)
         XCTAssertTrue(queue.sync { connection.showsNoCode })
         let again = try type(4712, nonce: 9)
         XCTAssertFalse(queue.sync { connection.showsNoCode })
         queue.sync { connection.receive(answer(3, nonce: again.nonce, [1])) }
+        XCTAssertEqual(try status(), .unauthorized)
         XCTAssertFalse(queue.sync { connection.showsNoCode })
     }
 
@@ -1059,9 +1144,12 @@ final class PrivateConnectionTests: XCTestCase {
     }
 
     /// Types `code` and gives back what the PC, which shows 004711, has then.
-    private func type(_ code: UInt32, nonce: UInt32 = 8) throws -> (msg1: [UInt8], invitation: Invitation, nonce: ArraySlice<UInt8>) {
+    /// With a `refusal`, one comes before each of its answers.
+    private func type(_ code: UInt32, nonce: UInt32 = 8, refusal: UInt8? = nil) throws -> (msg1: [UInt8], invitation: Invitation, nonce: ArraySlice<UInt8>) {
         queue.sync { connection.sendFromApp(hello(nonce: nonce, code: code)) }
         let asked = try who()[17..<33], sid = Array(asked) + id16(0xC0).bytes
+        let refuse = { [self] in if let refusal { connection.receive(answer(3, nonce: asked, [refusal])) } }
+        queue.sync { refuse() }
         queue.sync { connection.receive(answer(1, nonce: asked, host.bytes + id16(0xC0).bytes + [5] + Array("0.4.0".utf8))) }
         let share = try XCTUnwrap(sent().last)
         XCTAssertEqual(Array(share[33..<49]), id16(0xC0).bytes, "the cookie")
@@ -1076,6 +1164,7 @@ final class PrivateConnectionTests: XCTestCase {
         let isk = try XCTUnwrap(ours.isk(theirs: theirs, sid: sid, transcript: said))
         let secret = HKDF<SHA256>.deriveKey(inputKeyMaterial: SymmetricKey(data: bytes(isk)), salt: Array("EM v3 cpace psk".utf8),
                                             info: Array("pair".utf8), outputByteCount: 32)
+        queue.sync { refuse() }
         queue.sync { connection.receive(answer(2, nonce: asked, nonceR.bytes + ours.point)) }
         let msg1 = try XCTUnwrap(sent().last)
         return (msg1, Invitation(method: .code, hostId: host, nonceR: nonceR, secret: SecretBytes(copying: secret), hostVersion: "0.4.0"), asked)
@@ -1128,15 +1217,41 @@ final class PrivateConnectionTests: XCTestCase {
         open(to: nil)
         let (msg1, invitation, sid) = try type(4712)
         XCTAssertThrowsError(try TestPairing(msg1: msg1, invitation: invitation, key: clientKey(1, 2), hostName: "PC", sessionId: 5))
+        let began = Date()
         queue.sync { connection.receive(answer(3, nonce: sid, [1])) }
+        while queue.sync(execute: { toApp.isEmpty }), Date() < began + 20 { Thread.sleep(forTimeInterval: 0.01) }
+        XCTAssertLessThan(Date().timeIntervalSince(began), 1.5, "nobody waits long for that")
         guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
         XCTAssertEqual(ack.status, .unauthorized)
         XCTAssertEqual(ack.clientNonce, 8)
         let again = try type(4711, nonce: 9)
         XCTAssertNoThrow(try TestPairing(msg1: again.msg1, invitation: again.invitation, key: clientKey(1, 2), hostName: "PC", sessionId: 5))
         queue.sync { connection.receive(answer(3, nonce: again.nonce, [2])) }
-        guard case .helloAck(let ack)? = try heard().first else { return XCTFail("no answer") }
-        XCTAssertEqual(ack.status, .rateLimited)
+        XCTAssertEqual(try status(), .rateLimited)
+    }
+
+    /// The PC's own answer counts, whatever says no before it.
+    func testAPCPairsWhateverSaysNoBefore() throws {
+        let key = clientKey(1, 2)
+        for known in [KnownPCs(), asPrivate] {
+            for why in [CodeRefusal.wrong, .closed].map(\.rawValue) {
+                open(to: nil, pc: KnownPCs.PC(names: ["PC"]), known: known, decision: .pair(host))
+                let (msg1, invitation, nonce) = try type(4711, refusal: why)
+                queue.sync { connection.receive(answer(3, nonce: nonce, [why])) }
+                let pc = try TestPairing(msg1: msg1, invitation: invitation, key: key, hostName: "PC", sessionId: 5)
+                queue.sync { connection.receive(Data(pc.msg2)) }
+                Thread.sleep(forTimeInterval: 1.1)
+                XCTAssertEqual(try heard(), [])
+                let done = try pc.done(SlotStatus(held: [(key.devId, .pending)]))
+                _ = sent()
+                queue.sync { connection.receive(Data(done)) }
+                let session = try take(key, id: 41)
+                try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), session.sealer)
+                XCTAssertEqual(try status(), .ok)
+                queue.sync { connection.stop() }
+                try keys.delete(hostId: host)
+            }
+        }
     }
 
     /// A code typed on a screen that doesn't say so never goes out unsealed,

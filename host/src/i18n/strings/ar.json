@@ -223,8 +223,6 @@
   "Quit": "إنهاء",
   "Graphics tablet": "لوح رسم",
   "Main display": "الشاشة الرئيسية",
-  "Map tablet to": "شاشة لوح الرسم",
-  "Choose the display your iPad controls.": "اختر الشاشة التي تتحكم بها من iPad.",
   "Round-trip time": "زمن الذهاب والإياب",
   "Adjust the active area or blank the screen on your iPad.": "اضبط مساحة الرسم أو اجعل الشاشة سوداء على iPad.",
   "Mapped display": "الشاشة المحددة",
@@ -1312,7 +1310,7 @@
   "Show the code": "عرض الرمز",
   "EternalMonitor is still closing": "لا يزال EternalMonitor قيد الإغلاق",
   "It opens again in a moment.": "سيُفتح مجددًا بعد لحظات.",
-  "Too many wrong codes. Older iPad apps can try again in {minutes} min.": "رموز خاطئة كثيرة. يمكن لتطبيقات iPad الأقدم المحاولة مجددًا بعد {minutes} دقيقة.",
+  "Too many wrong codes. Older app versions can try again in {minutes} min.": "رموز خاطئة كثيرة. يمكن لإصدارات التطبيق الأقدم المحاولة مجددًا بعد {minutes} دقيقة.",
   "A new device on Wi-Fi types it once.": "يُكتب مرة واحدة على كل جهاز جديد يتصل عبر Wi-Fi.",
   "A smaller size makes everything larger. Each device keeps its own.": "الحجم الأصغر يجعل كل شيء أكبر. يحتفظ كل جهاز بحجمه.",
   "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "يمكن الآن لأي جهاز على شبكتك الاتصال واستخدام فأرة هذا الكمبيوتر ولوحة مفاتيحه. شغّل هذا الخيار إلا إذا كانت كل الأجهزة على شبكتك لك.",
@@ -1322,5 +1320,12 @@
   "They can't connect privately. Update EternalMonitor on that device, then it connects.": "لا يمكنها الاتصال بشكل خاص. حدّث EternalMonitor على ذلك الجهاز، ثم سيتصل.",
   "Older app versions share one key. Devices that will ask for the code once more: {number}": "تتشارك إصدارات التطبيق الأقدم مفتاحًا واحدًا. الأجهزة التي ستطلب الرمز مرة أخرى: {number}",
   "Older app versions can't connect any more": "لم يعد بإمكان إصدارات التطبيق الأقدم الاتصال",
-  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "حدّث EternalMonitor على ذلك الجهاز، ثم سيتصل. يمكن للإعدادات السماح للتطبيقات الأقدم لمدة 30 يومًا أخرى."
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "حدّث EternalMonitor على ذلك الجهاز، ثم سيتصل. يمكن للإعدادات السماح للتطبيقات الأقدم لمدة 30 يومًا أخرى.",
+  "Built-in screen": "الشاشة المدمجة",
+  "Monitor not connected": "الشاشة غير متصلة",
+  "The monitor you draw on isn't connected": "الشاشة التي ترسم عليها غير متصلة",
+  "Connect it again, or click another monitor above.": "أعد توصيلها، أو انقر على شاشة أخرى في الأعلى.",
+  "Use the main monitor": "استخدام الشاشة الرئيسية",
+  "You draw on {monitor}. To draw on another monitor, click it above.": "أنت ترسم على {monitor}. للرسم على شاشة أخرى، انقر عليها في الأعلى.",
+  "Show a ring where the Pencil is": "إظهار حلقة عند موضع القلم"
 }

@@ -190,10 +190,14 @@ function Get-SetupFailures([string]$Text) {
         $verify -notmatch "vdd-driver-verify\.ps1'\) \+ '`" -KeptPath `"' \+ ExpandConstant\(VddKeptPath\)") {
         $failures += 'Setup does not check the device the repair step kept'
     }
-    if ($repair -notmatch "10: Message := 'Another app installed" -or $repair -notmatch '11: Message' -or
+    # Each message is the name of a text on Setup's last page.
+    $says = Get-Content -Raw -Encoding UTF8 (Join-Path $PSScriptRoot '..\texts.iss')
+    if ($repair -notmatch "10: Message := 'ProblemOtherApp';" -or $says -notmatch "(?m)^ProblemOtherApp_english=Another app's " -or
+        $repair -notmatch "11: Message := 'ProblemFilesMissing';" -or $says -notmatch '(?m)^ProblemFilesMissing_english=Parts of the second screen are missing\. ' -or
+        $repair -notmatch "else\s+Message := 'ProblemRestart';" -or $says -notmatch '(?m)^ProblemRestart_english=Restart your PC, ' -or
         $repair -notmatch 'FailVddStep\(Message\);' -or $repair -notmatch '(?s)if ExitCode = 12 then begin\s*Log\([^;]*\);\s*exit;\s*end;' -or
         $repair -notmatch '13: Message := VddNotBoundMessage;' -or $verify -notmatch 'FailVddStep\(VddNotBoundMessage\);' -or
-        $Text -notmatch "(?m)^\s*VddNotBoundMessage = '[^']*approve its publisher prompt[^']*';") {
+        $Text -notmatch "(?m)^\s*VddNotBoundMessage = 'ProblemNotAllowed';" -or $says -notmatch '(?m)^ProblemNotAllowed_english=[^\n]*choose Install when Windows asks\.') {
         $failures += 'Setup does not report each repair failure, or fails when extra devices are kept'
     }
     $failures

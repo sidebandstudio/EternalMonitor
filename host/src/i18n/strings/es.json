@@ -223,8 +223,6 @@
   "Quit": "Salir",
   "Graphics tablet": "Tableta gráfica",
   "Main display": "Pantalla principal",
-  "Map tablet to": "Asignar la tableta a",
-  "Choose the display your iPad controls.": "Elige la pantalla que controlas con el iPad.",
   "Round-trip time": "Tiempo de ida y vuelta",
   "Adjust the active area or blank the screen on your iPad.": "Ajusta el área activa o pon la pantalla en negro en el iPad.",
   "Mapped display": "Pantalla asignada",
@@ -1312,7 +1310,7 @@
   "Show the code": "Mostrar el código",
   "EternalMonitor is still closing": "EternalMonitor todavía se está cerrando",
   "It opens again in a moment.": "Se vuelve a abrir en un momento.",
-  "Too many wrong codes. Older iPad apps can try again in {minutes} min.": "Demasiados códigos incorrectos. Las apps anteriores del iPad pueden volver a intentarlo en {minutes} min.",
+  "Too many wrong codes. Older app versions can try again in {minutes} min.": "Demasiados códigos incorrectos. Las versiones anteriores de la app pueden volver a intentarlo en {minutes} min.",
   "A new device on Wi-Fi types it once.": "Un dispositivo nuevo por Wi-Fi lo escribe una sola vez.",
   "A smaller size makes everything larger. Each device keeps its own.": "Un tamaño menor hace que todo se vea más grande. Cada dispositivo conserva el suyo.",
   "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "Ahora cualquier dispositivo de tu red puede conectarse y usar el ratón y el teclado de este PC. Activa esto, salvo que todos los dispositivos de tu red sean tuyos.",
@@ -1322,5 +1320,12 @@
   "They can't connect privately. Update EternalMonitor on that device, then it connects.": "No pueden conectarse de forma privada. Actualiza EternalMonitor en ese dispositivo y se conectará.",
   "Older app versions share one key. Devices that will ask for the code once more: {number}": "Las versiones anteriores de la app comparten una misma clave. Dispositivos que pedirán el código una vez más: {number}",
   "Older app versions can't connect any more": "Las versiones anteriores de la app ya no pueden conectarse",
-  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Actualiza EternalMonitor en ese dispositivo y se conectará. En Ajustes puedes permitir las apps anteriores 30 días más."
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Actualiza EternalMonitor en ese dispositivo y se conectará. En Ajustes puedes permitir las apps anteriores 30 días más.",
+  "Built-in screen": "Pantalla integrada",
+  "Monitor not connected": "Monitor no conectado",
+  "The monitor you draw on isn't connected": "El monitor en el que dibujas no está conectado",
+  "Connect it again, or click another monitor above.": "Vuelve a conectarlo o haz clic arriba en otro monitor.",
+  "Use the main monitor": "Usar el monitor principal",
+  "You draw on {monitor}. To draw on another monitor, click it above.": "Dibujas en {monitor}. Para dibujar en otro monitor, haz clic en él arriba.",
+  "Show a ring where the Pencil is": "Mostrar un círculo donde está el Pencil"
 }

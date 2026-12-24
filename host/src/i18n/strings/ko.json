@@ -223,8 +223,6 @@
   "Quit": "종료",
   "Graphics tablet": "그래픽 태블릿",
   "Main display": "기본 디스플레이",
-  "Map tablet to": "태블릿 매핑 대상",
-  "Choose the display your iPad controls.": "iPad로 제어할 디스플레이를 선택하세요.",
   "Round-trip time": "왕복 시간",
   "Adjust the active area or blank the screen on your iPad.": "iPad에서 활성 영역을 조정하거나 화면을 검게 설정하세요.",
   "Mapped display": "매핑된 디스플레이",
@@ -1312,7 +1310,7 @@
   "Show the code": "코드 표시",
   "EternalMonitor is still closing": "EternalMonitor가 아직 닫히는 중입니다",
   "It opens again in a moment.": "잠시 후 다시 열립니다.",
-  "Too many wrong codes. Older iPad apps can try again in {minutes} min.": "잘못된 코드가 너무 많습니다. 이전 버전 iPad 앱은 {minutes}분 후에 다시 시도할 수 있습니다.",
+  "Too many wrong codes. Older app versions can try again in {minutes} min.": "잘못된 코드가 너무 많습니다. 이전 버전 앱은 {minutes}분 후에 다시 시도할 수 있습니다.",
   "A new device on Wi-Fi types it once.": "Wi-Fi로 처음 연결하는 기기에서 한 번만 입력합니다.",
   "A smaller size makes everything larger. Each device keeps its own.": "크기가 작을수록 모든 것이 더 크게 보입니다. 기기마다 따로 저장됩니다.",
   "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "지금은 네트워크의 어떤 기기든 연결해서 이 PC의 마우스와 키보드를 쓸 수 있습니다. 네트워크의 모든 기기가 본인 것이 아니라면 켜 두세요.",
@@ -1322,5 +1320,12 @@
   "They can't connect privately. Update EternalMonitor on that device, then it connects.": "비공개로 연결할 수 없습니다. 해당 기기에서 EternalMonitor를 업데이트하면 연결됩니다.",
   "Older app versions share one key. Devices that will ask for the code once more: {number}": "이전 버전 앱은 하나의 키를 함께 사용합니다. 코드를 한 번 더 요청할 기기: {number}",
   "Older app versions can't connect any more": "이전 버전 앱은 더 이상 연결할 수 없습니다",
-  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "해당 기기에서 EternalMonitor를 업데이트하면 연결됩니다. 설정에서 이전 버전 앱을 30일 더 허용할 수 있습니다."
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "해당 기기에서 EternalMonitor를 업데이트하면 연결됩니다. 설정에서 이전 버전 앱을 30일 더 허용할 수 있습니다.",
+  "Built-in screen": "내장 화면",
+  "Monitor not connected": "모니터가 연결되지 않음",
+  "The monitor you draw on isn't connected": "그림을 그리는 모니터가 연결되어 있지 않습니다",
+  "Connect it again, or click another monitor above.": "다시 연결하거나 위에서 다른 모니터를 클릭하세요.",
+  "Use the main monitor": "기본 모니터 사용",
+  "You draw on {monitor}. To draw on another monitor, click it above.": "{monitor}에 그리고 있습니다. 다른 모니터에 그리려면 위에서 그 모니터를 클릭하세요.",
+  "Show a ring where the Pencil is": "Pencil 위치에 고리 표시"
 }

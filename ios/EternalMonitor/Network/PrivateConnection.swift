@@ -179,6 +179,8 @@ final class PrivateConnection {
     /// PC there proved.
     private var cableQuestions: [(key: Data, asks: ProofQuestion)] = []
     private var cableKey: Data?
+    /// The key from before v3 that the offer is made with.
+    private var offerKey: Data?
     /// What the PC said before it heard that this iPad has the key.
     private var hasLeftAnswer = false
 
@@ -469,6 +471,7 @@ final class PrivateConnection {
         else { return }
         takesOffer = false
         self.hostId = hostId
+        offerKey = token
         guard loadRing() else { return halt(.unreadable) }
         self.offer = invitation
         speaksV2 = false
@@ -721,10 +724,12 @@ final class PrivateConnection {
                 self.pairing = nil
                 return halt(.newPC(hostId, hostName))
             }
-            // An older key says nothing about the name of a private PC. This
-            // one shows its code first.
-            if invitation?.method == .offer, invitation?.vouchesForHost == true, known.isPrivate([hostName]) {
-                onDiagnostic?("Another PC has the name of a private one")
+            // An older key speaks for the name it was saved with, and never
+            // for a private PC's. One with another name shows its code first,
+            // or the person says yes to it.
+            if invitation?.method == .offer, invitation?.vouchesForHost == true, decision != .pair(hostId),
+               known.isPrivate([hostName]) || !isKeySaved(for: hostName) {
+                onDiagnostic?("The older key was saved for another PC")
                 act(pairing.couldNotStore())
                 self.pairing = nil
                 return halt(isUSB ? .newPC(hostId, hostName) : .notRecognized(hostId))
@@ -742,6 +747,12 @@ final class PrivateConnection {
         scan = nil
         onPaired?(hostName)
         act(pairing.stored(now: now, replace: replace))
+    }
+
+    /// Whether the key the offer was made with is the one saved for this name,
+    /// or was scanned just now.
+    private func isKeySaved(for name: String) -> Bool {
+        offerKey.map { pc.isScanned || known.isOldKey($0, of: name) } == true
     }
 
     // MARK: - The session
@@ -848,6 +859,15 @@ final class PrivateConnection {
             onDiagnostic?("Session \(id) goes on from session \(sessionId)")
             onRenewed?()
             return
+        }
+        // Another PC's name needs the person: they paired this one just now,
+        // or they do it next.
+        let isPairedByPerson = invitation.map { $0.method != .offer } == true || decision == .pair(hostId)
+        if let hostId, !isPairedByPerson, known.isAnothers(accept.hostName, than: hostId, hasKey: isKeySaved(for: accept.hostName)) {
+            onDiagnostic?("The PC says it has the name of another one")
+            sendFromApp(Wire.encodeControl(sessionId: id, msgSeq: 1, message: .bye(.userDisconnect)))
+            client = nil
+            return halt(isUSB ? .newPC(hostId, accept.hostName) : .notRecognized(hostId))
         }
         sessionId = id
         let config = accept.streamConfig

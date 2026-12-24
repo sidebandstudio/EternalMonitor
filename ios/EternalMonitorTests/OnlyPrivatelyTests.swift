@@ -205,6 +205,72 @@ private final class SealedPC: OtherPC, @unchecked Sendable {
     }
 }
 
+/// A PC with this version that has `token` from before: it offers a sealed
+/// connection for it and pairs under the name `pairs`. Its sessions say the
+/// name `says`, and in them it is called `computer`.
+private final class UpdatedPC: OtherPC, @unchecked Sendable {
+    private var pairing: TestPairing?
+    private var session: (Sealer, Opener)?
+
+    init(host: Id16, key: ClientKey, token: Data, pairs: String, says: String? = nil, computer: String? = nil) {
+        super.init()
+        let port = port
+        let invitation = Invitation(offerFrom: host, nonceR: id16(9), secret: [UInt8](repeating: 6, count: 32), hostVersion: "0.4.0", token: [UInt8](token))!
+        answer = { [unowned self] data in
+            let bytes = [UInt8](data)
+            if case .hello2(let hello)? = App.parseControl(data)?.message, !hello.deviceName.isEmpty {
+                guard hello.authToken == token else { return [] }
+                return [App.encodeControl(sessionId: 0, msgSeq: 1, message: .offer(WireOffer(
+                    withToken: true, clientNonce: hello.clientNonce, hostId: Data(host.bytes), nonce: Data(id16(9).bytes),
+                    secret: Data(repeating: 6, count: 32), hostVersion: "0.4.0")))]
+            }
+            switch bytes[3] {
+            case App.PacketType.identify.rawValue:
+                guard case .identify(let ask)? = App.parseControl(data)?.message else { return [] }
+                let addresses = [Data([127, 0, 0, 1])]
+                return [App.encodeControl(sessionId: 0, msgSeq: 1, message: .identity(WireIdentity(
+                    nonce: ask.nonce, port: port, addresses: addresses,
+                    proof: MovedPC.proof(token: token, nonce: ask.nonce, port: port, addresses: addresses))))]
+            case CodeWire.askType:
+                var body: [UInt8] = [1]
+                for part in [Array(bytes[17..<33]), host.bytes, id16(0xC0).bytes, [5], Array("0.4.0".utf8)] { body += part }
+                return [Data([0x45, 0x4D, 2, CodeWire.answerType, 0, 0, UInt8(body.count), 0] + [UInt8](repeating: 0, count: 8) + body)]
+            case V3.sealedType:
+                if let session, let record = try? session.1.open(bytes) {
+                    guard case .confirm? = try? SessionMessage.parse(innerType: record.innerType, body: record.body) else { return [] }
+                    let ack = SessionMessage.confirmAck(SlotStatus(held: [(key.devId, .active)]))
+                    var out = [Data(try! session.0.seal(innerType: ack.innerType, body: ack.encodeBody()))]
+                    if let computer {
+                        let clear = [UInt8](App.encodeControl(sessionId: 1, msgSeq: 1, message: .computer(WireComputer(kind: WireComputer.windows, name: computer))))
+                        out.append(Data(try! session.0.seal(innerType: clear[3], body: Array(clear[ControlHeader.size...]))))
+                    }
+                    return out
+                }
+                guard let pairing, let record = try? pairing.opener.open(bytes), record.innerType == PairMessage.innerConfirm else { return [] }
+                return [Data(try! pairing.done(SlotStatus(held: [(key.devId, .pending)])))]
+            default:
+                if let made = try? TestResponder(msg1: bytes, kDev: key.kDev, hostId: host) {
+                    var accept = Accept()
+                    accept.sessionId = 41
+                    accept.heartbeatIntervalMs = 1000
+                    accept.reportIntervalMs = 500
+                    accept.livenessTimeoutMs = 3000
+                    accept.streamConfig.width = 64
+                    accept.streamConfig.height = 64
+                    accept.streamConfig.fps = 60
+                    accept.hostCaps = 3
+                    accept.hostName = says ?? pairs
+                    let (msg2, keys) = made.writeMsg2(.accept(accept))
+                    session = keys!.responder(sessionId: 41)
+                    return [Data(msg2)]
+                }
+                pairing = try? TestPairing(msg1: bytes, invitation: invitation, key: key, hostName: pairs, sessionId: 5)
+                return pairing.map { [Data($0.msg2)] } ?? []
+            }
+        }
+    }
+}
+
 /// An iPad that has, or had, a sealed pairing with its PC speaks to it that way
 /// only, unless the person decides otherwise on a screen that says so. Here
 /// the whole app meets a PC that can't show its key, or itself can't read
@@ -371,7 +437,7 @@ final class OnlyPrivatelyTests: XCTestCase {
         XCTAssertEqual(try pairings.token(address: "10.0.0.6:9876"), old)
         XCTAssertEqual(try pairings.token(address: "10.0.0.7:9876"), new)
         XCTAssertEqual(try pairings.token(address: "10.0.0.9:9876"), PairingStore.reference(id16(0xB1)))
-        XCTAssertEqual(try pairings.known().privateNames, ["Test PC"])
+        XCTAssertEqual(try pairings.known().privatePCs, [host: ["Test PC"], id16(0xB1): ["Test PC"]])
         XCTAssertEqual(try pairings.known().oldKeys, [old: ["Laptop"]])
         XCTAssertEqual(Set(try pairings.privateHosts(names: ["TEST PC (2)"])), [host, id16(0xB1)])
         try pairings.forget([host])
@@ -687,7 +753,7 @@ final class OnlyPrivatelyTests: XCTestCase {
             XCTAssertNil(manager.pairingPrompt)
             XCTAssertFalse(pc.all.contains { OtherPC.kind($0) == CodeWire.askType }, "nor is there a wait")
             XCTAssertEqual(storage.values.count, hasKey ? 2 : 1)
-            XCTAssertEqual(UserDefaults.standard.dictionary(forKey: "allowedPCs")?["Test PC"] == nil, hasKey, "a key is more than a yes")
+            XCTAssertNotNil(UserDefaults.standard.dictionary(forKey: "allowedPCs")?["Test PC"], "it showed no key, so the yes stays")
         }
     }
 
@@ -865,6 +931,276 @@ final class OnlyPrivatelyTests: XCTestCase {
             XCTAssertEqual(manager.attemptPCName, "Test PC")
             if !taps { XCTAssertEqual(hellos(pc), []) }
             XCTAssertEqual(storage.values["Laptop|127.0.0.1:\(pc.port)"], old)
+        }
+    }
+
+    // MARK: - Whose name it is
+
+    /// A PC that has the older key of "Laptop" is Laptop, and no other PC:
+    /// neither when it pairs nor in its session, nor at another address later.
+    func testAPCWithAnOlderKeyIsOnlyThePCOfThatKey() async throws {
+        let laptop = Data(33...48), living = Data(49...64)
+        for (n, (pairs, says)) in [("Laptop", "Laptop"), ("Living room", "Living room"), ("Test PC", "Test PC"), ("New name", "New name"),
+                                   ("Laptop", "Test PC"), ("Laptop", "Living room")].enumerated() {
+            let id = id16(0xE0 + UInt8(n)), isLaptop = pairs == "Laptop" && says == "Laptop"
+            KnownPCs.forgetAll()
+            storage.values = [:]
+            let elsewhere = OtherPC(), pc = UpdatedPC(host: id, key: theirs, token: laptop, pairs: pairs, says: says)
+            pc.start(); defer { pc.stop() }
+            let manager = try app(for: elsewhere); defer { manager.cancel() }
+            KnownPCs.connectedPrivately(host, names: ["Test PC"])
+            storage.values["Laptop|127.0.0.1:\(pc.port)"] = laptop
+            storage.values["Living room|10.0.0.9:9876"] = living
+            manager.connect(host: "127.0.0.1", port: pc.port, name: "Laptop")
+            if isLaptop {
+                try await until("the session") { manager.hostInfo != nil }
+                XCTAssertNil(manager.problem)
+            } else {
+                try await until("the code: \(pairs), \(says)") { manager.problem == .notRecognized }
+                XCTAssertNil(manager.hostInfo)
+            }
+            XCTAssertEqual(KnownPCs.names(of: id), pairs == "Laptop" ? ["Laptop"] : [], "the name it was paired by")
+            XCTAssertEqual(try keys.load(hostId: id) != nil, pairs == "Laptop")
+            XCTAssertEqual(KnownPCs.privatePCs(called: ["Test PC"]), [host])
+            XCTAssertEqual(storage.values["Living room|10.0.0.9:9876"], living)
+            manager.cancel()
+            guard isLaptop else { continue }
+            for name in ["Test PC", "Living room", "Laptop"] {
+                let later = UpdatedPC(host: id, key: theirs, token: laptop, pairs: name)
+                later.start(); defer { later.stop() }
+                manager.connect(host: "127.0.0.1", port: later.port, name: name)
+                try await until("an end for \(name)") { manager.hostInfo != nil || manager.problem == .notRecognized }
+                XCTAssertEqual(manager.hostInfo?.hostName, name == "Laptop" ? name : nil)
+                manager.cancel()
+            }
+        }
+    }
+
+    /// What a computer is called in a session is shown and kept, unless another
+    /// PC has that name: not at all if it is an older one's, and only beside
+    /// its network name if it is a private one's.
+    func testWhatAComputerIsCalledIsNoOtherPCsName() async throws {
+        ComputerNames.shared.forgetAll()
+        addTeardownBlock { @MainActor in ComputerNames.shared.forgetAll() }
+        let old = Data(33...48)
+        for (n, called) in ["Test PC", "Living room", "Main PC"].enumerated() {
+            let id = id16(0xE0 + UInt8(n)), pc = UpdatedPC(host: id, key: theirs, token: old, pairs: "Laptop", computer: called)
+            KnownPCs.forgetAll()
+            storage.values = [:]
+            pc.start(); defer { pc.stop() }
+            let manager = try app(for: OtherPC()); defer { manager.cancel() }
+            KnownPCs.connectedPrivately(host, names: ["Test PC"])
+            storage.values["Laptop|127.0.0.1:\(pc.port)"] = old
+            storage.values["Living room|10.0.0.9:9876"] = Data(49...64)
+            manager.connect(host: "127.0.0.1", port: pc.port, name: "Laptop")
+            try await until("its name") { manager.sessionComputer?.kind == .windows }
+            XCTAssertEqual(manager.sessionComputer?.name, called == "Living room" ? "Laptop" : called)
+            XCTAssertEqual(manager.sessionComputer?.network, called == "Test PC" ? "Laptop" : nil, called)
+            XCTAssertEqual(KnownPCs.names(of: id), called == "Main PC" ? ["Laptop", "Main PC"] : ["Laptop"])
+            XCTAssertEqual(KnownPCs.privatePCs(called: ["Test PC"]), [host])
+        }
+        // The same from a PC that isn't private.
+        ComputerNames.shared.forgetAll()
+        KnownPCs.forgetAll()
+        storage.values = [:]
+        let pc = olderPC(.ok, name: "Laptop"); defer { pc.stop() }
+        let manager = try app(for: OtherPC()); defer { manager.cancel() }
+        KnownPCs.connectedPrivately(host, names: ["Test PC"])
+        KnownPCs.connectedWithoutKey("Laptop")
+        manager.connect(host: "127.0.0.1", port: pc.port, name: "Laptop")
+        try await until("the session") { manager.hostInfo != nil }
+        pc.say(App.encodeControl(sessionId: 41, msgSeq: 5, message: .computer(WireComputer(kind: WireComputer.windows, name: "Test PC"))))
+        try await until("its name") { manager.sessionComputer?.name == "Test PC" }
+        XCTAssertEqual(manager.sessionComputer?.network, "Laptop")
+        XCTAssertEqual(manager.notPrivate, .olderPC)
+        XCTAssertEqual(KnownPCs.privatePCs(called: ["Laptop"]), [])
+    }
+
+    /// A PC that takes `token` and doesn't send it back, as 0.3.8 and 0.3.9.
+    private func olderPC(name: String, token: Data) -> OtherPC {
+        let pc = OtherPC(), port = pc.port
+        pc.answer = { data in
+            if case .identify(let ask)? = App.parseControl(data)?.message {
+                let addresses = [Data([127, 0, 0, 1])]
+                return [App.encodeControl(sessionId: 0, msgSeq: 1, message: .identity(WireIdentity(
+                    nonce: ask.nonce, port: port, addresses: addresses,
+                    proof: MovedPC.proof(token: token, nonce: ask.nonce, port: port, addresses: addresses))))]
+            }
+            guard let hello = Self.hello(data) else { return [] }
+            return [FakeUDPHost.ack(nonce: hello.clientNonce, status: hello.authToken == token ? .ok : .unauthorized, hostName: name,
+                                    authToken: Data(count: 16))]
+        }
+        pc.start()
+        return pc
+    }
+
+    /// The PC has a new Windows name, or its code was scanned and it never
+    /// connected: one question, and from then on its key goes by that name.
+    func testAPCWithANewNameIsAskedAboutOnce() async throws {
+        let token = Data(17...32)
+        for (saved, hasPicture) in [("Test PC", false), ("Test PC", true), ("", false)] {
+            let pc = olderPC(name: "New name", token: token); defer { pc.stop() }
+            KnownPCs.forgetAll()
+            storage.values = ["\(saved)|127.0.0.1:\(pc.port)": token]
+            let manager = try app(for: pc, paired: false); defer { manager.cancel() }
+            if saved.isEmpty { RecentConnectionStore.shared.connections = [] }
+            var asked = 0
+            for _ in 1...3 {
+                manager.connect(host: "127.0.0.1", port: pc.port, name: RecentConnectionStore.shared.connections.first?.name)
+                try await until("a session or the question") { manager.hostInfo != nil || manager.problem != nil }
+                if manager.problem == .notPrivate("New name") {
+                    asked += 1
+                    manager.pairAgain()
+                    try await until("the session") { manager.hostInfo != nil }
+                }
+                if hasPicture {
+                    for datagram in FakeUDPHost.datagrams(of: try FakeUDPHost.keyframe(), seq: 1, isKeyframe: true) { pc.say(datagram) }
+                    try await until("the picture") { manager.state == .connected }
+                }
+                manager.cancel()
+            }
+            XCTAssertEqual(asked, 1, "\(saved), \(hasPicture)")
+            XCTAssertEqual(storage.values, ["New name|127.0.0.1:\(pc.port)": token])
+        }
+    }
+
+    /// The same PC has this version now. Its key was saved for another name,
+    /// so it shows its code once.
+    func testAnUpdatedPCWithANewNameShowsItsCode() async throws {
+        let token = Data(17...32), pc = UpdatedPC(host: host, key: real, token: token, pairs: "New name")
+        pc.start(); defer { pc.stop() }
+        storage.values = ["Test PC|127.0.0.1:\(pc.port)": token]
+        let manager = try app(for: pc, paired: false); defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: pc.port, name: "Test PC")
+        try await until("the end") { manager.problem == .notRecognized }
+        XCTAssertNil(manager.hostInfo)
+        XCTAssertNil(try keys.load(hostId: host))
+        manager.pairAgain()
+        try await until("its code") { manager.pairingPrompt != nil }
+        XCTAssertEqual(storage.values, ["Test PC|127.0.0.1:\(pc.port)": token])
+    }
+
+    /// The yes for the cable was for a PC that shows no key there. Over Wi-Fi
+    /// it takes one that this iPad still has, and shows none either.
+    func testTheYesForTheCableStaysAfterWiFi() async throws {
+        let token = Data(17...32), pc = olderPC(name: "Test PC", token: token); defer { pc.stop() }
+        storage.values = ["Test PC|127.0.0.1:\(pc.port)": token]
+        let manager = try app(for: pc, paired: false); defer { manager.cancel() }
+        func onCable() throws -> KnownPCs.Opening {
+            KnownPCs(pairings: try PairingStore(storage: storage).known(), recents: []).opening(by: "Test PC", shown: nil, to: .init(), isUSB: true)
+        }
+        XCTAssertEqual(try onCable(), .needsYes)
+        KnownPCs.connectedWithoutKey("Test PC")
+        manager.connect(host: "127.0.0.1", port: pc.port, name: "Test PC")
+        try await until("the session") { manager.hostInfo != nil }
+        XCTAssertEqual(try onCable(), .goesOn)
+    }
+
+    // MARK: - A PC whose code was scanned in 0.3.8 or 0.3.9
+
+    /// They saved its key without a name, and it never got one: only the list
+    /// of PCs has it. Nothing is asked, whether the iPad alone is updated or
+    /// the PC too, also at another address since.
+    func testAPCWhoseCodeWasScannedBeforeGoesOn() async throws {
+        let token = Data(17...32)
+        for (n, (isUpdated, hasMoved)) in [(false, false), (true, false), (false, true), (true, true)].enumerated() {
+            let id = id16(0xD0 + UInt8(n)), what = "updated \(isUpdated), moved \(hasMoved)"
+            let pc = isUpdated ? UpdatedPC(host: id, key: real, token: token, pairs: "Test PC") : olderPC(name: "Test PC", token: token)
+            if isUpdated { pc.start() }
+            defer { pc.stop() }
+            let before = hasMoved ? OtherPC() : pc
+            KnownPCs.forgetAll()
+            UserDefaults.standard.removeObject(forKey: "allowedPCs")
+            storage.values = ["|127.0.0.1:\(before.port)": token]
+            let manager = try app(for: before, paired: false); defer { manager.cancel() }
+            if hasMoved {
+                RecentConnectionStore.shared.connections = [
+                    RecentConnection(host: "127.0.0.1", port: before.port, lastUsed: .now, isUSB: false, name: "Test PC", found: true)]
+                let port = pc.port
+                manager.findPCs = { _ in [DiscoveredHost(name: "EternalMonitor (Test PC)", address: "127.0.0.1", port: port)] }
+            }
+            for round in 1...3 {
+                let port = round == 1 ? before.port : pc.port
+                manager.connect(host: "127.0.0.1", port: port)
+                try await until("session \(round), \(what)") { manager.hostInfo != nil || manager.problem != nil }
+                XCTAssertNil(manager.problem, what)
+                XCTAssertNil(manager.pairingPrompt, what)
+                XCTAssertEqual(manager.notPrivate, isUpdated ? nil : .olderPC, what)
+                if hasMoved, !isUpdated {
+                    for datagram in FakeUDPHost.datagrams(of: try FakeUDPHost.keyframe(), seq: 1, isKeyframe: true) { pc.say(datagram) }
+                    try await until("the picture") { manager.state == .connected }
+                }
+                manager.cancel()
+            }
+            XCTAssertEqual(storage.values["Test PC|127.0.0.1:\(pc.port)"], isUpdated ? PairingStore.reference(id) : token, what)
+            XCTAssertNil(storage.values["|127.0.0.1:\(before.port)"], what)
+            XCTAssertNil(UserDefaults.standard.dictionary(forKey: "allowedPCs")?["Test PC"], "\(what): it has a key")
+        }
+    }
+
+    /// The list gives a key its name when this version starts for the first
+    /// time, and never again.
+    func testTheListNamesAKeyOnlyOnce() async throws {
+        let token = Data(17...32), pc = olderPC(name: "Test PC", token: token); defer { pc.stop() }
+        storage.values = ["|127.0.0.1:\(pc.port)": token]
+        XCTAssertTrue(KnownPCs.hasTakenOver)
+        let manager = try app(for: pc, paired: false); defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: pc.port)
+        try await until("the question") { manager.problem == .notPrivate("Test PC") }
+        XCTAssertEqual(storage.values, ["|127.0.0.1:\(pc.port)": token])
+    }
+
+    /// A key gets the name of the entry at its own address, if no other PC has
+    /// that name.
+    func testWhichNameAScannedKeyGets() throws {
+        let key = Data(17...32), other = Data(33...48)
+        func entry(_ host: String, _ name: String?, port: UInt16 = 9876, isUSB: Bool = false) -> RecentConnection {
+            RecentConnection(host: host, port: port, lastUsed: .now, isUSB: isUSB, name: name)
+        }
+        func named(_ saved: [String: Data], _ recents: [RecentConnection]) throws -> [String: Data] {
+            storage.values = saved
+            try PairingStore(storage: storage).nameScannedKeys(from: recents)
+            return storage.values
+        }
+        let scanned = ["|10.0.0.5:9876": key]
+        XCTAssertEqual(try named(scanned, [entry("10.0.0.5", "Desk")]), ["Desk|10.0.0.5:9876": key])
+        XCTAssertEqual(try named(["|[fe80::1]:9876": key], [entry("FE80::1", "Desk")]), ["Desk|[fe80::1]:9876": key])
+        for recents in [[], [entry("10.0.0.5", nil)], [entry("10.0.0.5", "\u{200B} ")], [entry("10.0.0.5", "Desk", port: 9877)],
+                        [entry("10.0.0.50", "Desk")], [entry("10.0.0.5", "Desk", isUSB: true)]] {
+            XCTAssertEqual(try named(scanned, recents), scanned)
+        }
+        // One that has a name keeps it, whatever is listed there now.
+        let hasName = ["Desk|10.0.0.5:9876": key]
+        XCTAssertEqual(try named(hasName, [entry("10.0.0.5", "Laptop")]), hasName)
+        // Another PC has the name: one with a key of its own, or a private one.
+        for taken in [["desk|10.0.0.9:9876": other], ["Desk|10.0.0.9:9876": PairingStore.reference(host)]] {
+            let saved = scanned.merging(taken) { first, _ in first }
+            XCTAssertEqual(try named(saved, [entry("10.0.0.5", "Desk")]), saved)
+        }
+        KnownPCs.connectedPrivately(host, names: ["Desk"])
+        XCTAssertEqual(try named(scanned, [entry("10.0.0.5", "Desk")]), scanned)
+        KnownPCs.forgetAll()
+        // The same PC at two addresses, and two PCs with one name.
+        let both = [entry("10.0.0.5", "Desk"), entry("10.0.0.6", "Desk")]
+        XCTAssertEqual(try named(["|10.0.0.5:9876": key, "|10.0.0.6:9876": key], both), ["Desk|10.0.0.5:9876": key, "Desk|10.0.0.6:9876": key])
+        let two = ["|10.0.0.5:9876": key, "|10.0.0.6:9876": other]
+        XCTAssertEqual(try named(two, both), two)
+        // Two PCs had one address, one after the other: the second one's code
+        // was typed or scanned there, which left no key of the first.
+        XCTAssertEqual(try named(["|10.0.0.5:9876": other], [entry("10.0.0.5", "Laptop")]), ["Laptop|10.0.0.5:9876": other])
+    }
+
+    /// This version writes the name down as soon as the PC answered the scan.
+    func testAScannedKeyIsSavedWithItsName() async throws {
+        let token = Data(17...32), pc = olderPC(name: "Test PC", token: token); defer { pc.stop() }
+        let manager = try app(for: pc, paired: false); defer { manager.cancel() }
+        RecentConnectionStore.shared.connections = []
+        for scans in [true, false] {
+            manager.connect(host: "127.0.0.1", port: pc.port, token: scans ? token : nil)
+            try await until("the session") { manager.hostInfo != nil || manager.problem != nil }
+            XCTAssertNil(manager.problem)
+            XCTAssertEqual(storage.values, ["Test PC|127.0.0.1:\(pc.port)": token])
+            manager.cancel()
         }
     }
 

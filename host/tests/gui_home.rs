@@ -13,7 +13,7 @@ use eframe::egui::{self, accesskit::Role, vec2, Key, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotResults};
 use eternal_host::agents::{channel::Request, Agent, Answer, What};
-use eternal_host::arrangement::{Screen, Side};
+use eternal_host::arrangement::{MonitorName, Screen, Side};
 use eternal_host::camera::pc_camera::Problem;
 use eternal_host::camera::wishes::Status;
 use eternal_host::camera::{Camera, Program, Programs, Taken};
@@ -302,6 +302,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     the_network_comes_back(&pc, &mut results);
     the_ipad_moves_where_the_user_puts_it(&pc, &mut results);
     each_mode_says_what_it_does(&pc, &mut results);
+    a_click_on_a_monitor_draws_on_it(&pc, &mut results);
     an_ipad_that_cannot_be_a_tablet_ends_that_mode(&pc);
     the_button_turns_the_screen_and_says_how_it_stands(&pc, &mut results);
     the_ipad_changes_what_this_page_shows(&pc, &mut results);
@@ -771,6 +772,89 @@ fn each_mode_says_what_it_does(pc: &Pc, results: &mut SnapshotResults) {
     assert!(turned.saved.0 * 10 < turned.sizes[0].0 * 6, "{turned:?}");
     snapshot(&mut home, "home-upright-bigger-text");
     home.get_by_label("Turn sideways");
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// The iPad as a graphics tablet on a PC with several monitors: each is a
+/// choice in the picture.
+fn a_click_on_a_monitor_draws_on_it(pc: &Pc, results: &mut SnapshotResults) {
+    let monitor = |home: &Harness<'_, AnalyzerApp>, name: &str| {
+        let node = home.get_by_role_and_label(Role::RadioButton, name);
+        node.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+    };
+    let names = |names: &[(i32, &str)]| -> Vec<MonitorName> {
+        let named = |&(left, name): &(i32, &str)| MonitorName {
+            id: (1, left as u32),
+            device: format!(r"\\.\AT{left}"),
+            name: name.into(),
+            built_in: name.is_empty(),
+        };
+        names.iter().map(named).collect()
+    };
+    let tablet = SettingsFile {
+        tablet_mode: true,
+        ..mirror()
+    };
+    pc.save(tablet.clone());
+    let shared = shared();
+    let wide = pc_screen(0, 3440, 1440);
+    let full = pc_screen(3440, 1920, 1080);
+    shared.desk.seen(0, vec![wide, full], None);
+    let two = [(0, "Odyssey G8"), (3440, "DELL U2419H")];
+    shared.desk.named(names(&two));
+    live(&shared, cable());
+    let (mut home, commands) = window(&shared, OPENS, 1.0);
+    snapshot(&mut home, "home-tablet-two-monitors");
+    assert!(monitor(&home, "Odyssey G8") && !monitor(&home, "DELL U2419H"));
+    home.get_by_label("DELL U2419H").click();
+    home.run_steps(4);
+    assert!(monitor(&home, "DELL U2419H") && !monitor(&home, "Odyssey G8"));
+    home.get_by_label_contains("You draw on DELL U2419H.");
+    let there = CaptureTarget::Output(r"\\.\AT3440".into());
+    assert_eq!(*shared.tablet_target.lock(), there);
+    assert_eq!(pc.saved().tablet_display.as_deref(), Some(r"\\.\AT3440"));
+    assert!(commands.try_recv().is_err(), "the iPad stays connected");
+
+    // Unplugged, nothing is drawn anywhere until somebody chooses.
+    shared.desk.seen(0, vec![wide], None);
+    shared.desk.named(names(&two[..1]));
+    snapshot(&mut home, "home-tablet-monitor-gone");
+    home.get_by_label("The monitor you draw on isn't connected");
+    assert!(!monitor(&home, "Odyssey G8"));
+    assert_eq!(*shared.tablet_target.lock(), there);
+    // With the keyboard. The main monitor is saved as that.
+    home.get_by_role_and_label(Role::RadioButton, "Odyssey G8")
+        .focus();
+    home.run_steps(1);
+    home.key_press(Key::Space);
+    home.run_steps(4);
+    assert_eq!(*shared.tablet_target.lock(), CaptureTarget::PrimaryAuto);
+    assert_eq!(pc.saved().tablet_display, None);
+    // It is the only one now, so there is nothing to choose.
+    assert!(home
+        .query_by_role_and_label(Role::RadioButton, "Odyssey G8")
+        .is_none());
+
+    let ring = "Show a ring where the Pencil is";
+    assert!(shared.mark_pen.load(Ordering::SeqCst), "on by itself");
+    home.get_by_role_and_label(Role::CheckBox, ring).click();
+    home.run_steps(4);
+    assert!(!shared.mark_pen.load(Ordering::SeqCst) && !pc.saved().tablet_ring);
+    home.get_by_role_and_label(Role::CheckBox, ring).click();
+    home.run_steps(4);
+    assert!(pc.saved().tablet_ring);
+
+    let left = pc_screen(-1440, 1440, 2560);
+    shared.desk.seen(0, vec![left, wide, full], None);
+    shared.desk.named(names(&[
+        (-1440, ""),
+        (0, "Odyssey G8"),
+        (3440, "DELL U2419H"),
+    ]));
+    home.run_steps(4);
+    home.get_by_role_and_label(Role::RadioButton, "Built-in screen");
+    snapshot(&mut home, "home-tablet-three-monitors");
     results.extend_harness(&mut home);
     pc.afresh();
 }

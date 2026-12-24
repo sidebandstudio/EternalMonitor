@@ -223,8 +223,6 @@
   "Quit": "Quit",
   "Graphics tablet": "Graphics tablet",
   "Main display": "Main display",
-  "Map tablet to": "Map tablet to",
-  "Choose the display your iPad controls.": "Choose the display your iPad controls.",
   "Round-trip time": "Round-trip time",
   "Adjust the active area or blank the screen on your iPad.": "Adjust the active area or blank the screen on your iPad.",
   "Mapped display": "Mapped display",
@@ -1312,7 +1310,7 @@
   "Show the code": "Show the code",
   "EternalMonitor is still closing": "EternalMonitor is still closing",
   "It opens again in a moment.": "It opens again in a moment.",
-  "Too many wrong codes. Older iPad apps can try again in {minutes} min.": "Too many wrong codes. Older iPad apps can try again in {minutes} min.",
+  "Too many wrong codes. Older app versions can try again in {minutes} min.": "Too many wrong codes. Older app versions can try again in {minutes} min.",
   "A new device on Wi-Fi types it once.": "A new device on Wi-Fi types it once.",
   "A smaller size makes everything larger. Each device keeps its own.": "A smaller size makes everything larger. Each device keeps its own.",
   "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.",
@@ -1322,5 +1320,12 @@
   "They can't connect privately. Update EternalMonitor on that device, then it connects.": "They can't connect privately. Update EternalMonitor on that device, then it connects.",
   "Older app versions share one key. Devices that will ask for the code once more: {number}": "Older app versions share one key. Devices that will ask for the code once more: {number}",
   "Older app versions can't connect any more": "Older app versions can't connect any more",
-  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days."
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.",
+  "Built-in screen": "Built-in screen",
+  "Monitor not connected": "Monitor not connected",
+  "The monitor you draw on isn't connected": "The monitor you draw on isn't connected",
+  "Connect it again, or click another monitor above.": "Connect it again, or click another monitor above.",
+  "Use the main monitor": "Use the main monitor",
+  "You draw on {monitor}. To draw on another monitor, click it above.": "You draw on {monitor}. To draw on another monitor, click it above.",
+  "Show a ring where the Pencil is": "Show a ring where the Pencil is"
 }

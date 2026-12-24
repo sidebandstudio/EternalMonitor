@@ -154,10 +154,11 @@ final class ComputerNames: ObservableObject {
 
     /// With the network name if there is another of the same name. What kind
     /// each says it is proves nothing. A computer that Bonjour gave a number
-    /// for a while is no other one.
+    /// for a while is no other one. A private PC's name never stands alone for
+    /// another computer.
     private func telling(_ computer: Computer, _ network: String, hasTwin: Bool = false) -> Computer {
         let own = Computer.withoutNumber(network), form = KnownPCs.form(computer.name)
-        let twin = hasTwin || entries.contains {
+        let twin = hasTwin || KnownPCs.isPrivate(computer.name, otherThan: network) || entries.contains {
             KnownPCs.form($0.name ?? $0.network) == form && Computer.withoutNumber($0.network) != own
         }
         return twin ? Computer(name: computer.name, kind: computer.kind, network: network) : computer

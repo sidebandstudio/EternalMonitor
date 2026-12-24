@@ -32,18 +32,7 @@ $staging = Join-Path $repo "build\installer-staging"
 $outDir  = Join-Path $repo "build\out"
 
 # --- Locate the Inno Setup compiler ---------------------------------------------
-$iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
-if (-not $iscc) {
-    foreach ($c in @(
-        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
-        "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
-        "C:\Program Files\Inno Setup 6\ISCC.exe")) {
-        if (Test-Path $c) { $iscc = $c; break }
-    }
-}
-if (-not $iscc) {
-    throw "Inno Setup compiler (ISCC.exe) not found. Install it with: winget install JRSoftware.InnoSetup"
-}
+$iscc = & (Join-Path $PSScriptRoot "get-inno.ps1")
 Write-Host "[setup] ISCC: $iscc"
 
 # --- Build the release binary ----------------------------------------------------
@@ -103,9 +92,7 @@ if (Test-Path $ffmpegLicence) {
     Write-Warning "FFmpeg's LICENSE was not found in $ffmpegDir."
 }
 
-foreach ($doc in @("README.md", "LICENSE", "scripts\QUICKSTART.txt")) {
-    if (Test-Path $doc) { Copy-Item $doc $staging }
-}
+Copy-Item "LICENSE" $staging
 # The Geist fonts are embedded in the exe; the OFL requires their licence to ship with them.
 Copy-Item "host\assets\fonts\OFL.txt" (Join-Path $staging "Geist-OFL.txt")
 Copy-Item "host\assets\fonts\Noto-OFL.txt" (Join-Path $staging "Noto-OFL.txt")

@@ -140,12 +140,37 @@ final class PairingStore: ObservableObject {
         revision += 1
     }
 
+    /// Up to 0.3.9 the key of a scanned code was saved without a name. It gets
+    /// the one of the PC whose picture came from that address (`recents`), if
+    /// no other pairing has it. `KnownPCs` asks for this once: from then on a
+    /// key gets its name from the PC's own session.
+    func nameScannedKeys(from recents: [RecentConnection]) throws {
+        let records = try storage.records().filter { Self.valid($0.token) }.map { record in
+            let recent = recents.first { !$0.isUSB && record.account == "|" + Self.address(host: $0.host, port: $0.port) }
+            return (record, name: recent?.name ?? Self.name(record), isNew: recent != nil)
+        }
+        for (record, name, isNew) in records where isNew {
+            let names = KnownPCs.forms(name)
+            guard !names.isEmpty, KnownPCs.privatePCs(called: [name]).isEmpty,
+                  !records.contains(where: { $0.0.token != record.token && !names.isDisjoint(with: KnownPCs.forms($0.name)) }) else { continue }
+            try storage.save(account: name + record.account, token: record.token)
+            try storage.remove(account: record.account)
+        }
+    }
+
     /// The PCs this iPad is paired with, for `KnownPCs`.
-    func known() throws -> (privateNames: Set<String>, oldKeys: [Data: Set<String>], names: Set<String>) {
-        let records = try storage.records().filter { Self.valid($0.token) }
-        let sealed = records.filter { Self.privateHost($0.token) != nil }
-        let older = records.filter { Self.privateHost($0.token) == nil }
-        return (Set(sealed.map(Self.name)), Dictionary(grouping: older, by: \.token).mapValues { Set($0.map(Self.name)) }, Set(records.map(Self.name)))
+    func known() throws -> (privatePCs: [Id16: Set<String>], oldKeys: [Data: Set<String>], names: Set<String>) {
+        var known: (privatePCs: [Id16: Set<String>], oldKeys: [Data: Set<String>], names: Set<String>) = ([:], [:], [])
+        for record in try storage.records() where Self.valid(record.token) {
+            let name = Self.name(record)
+            known.names.insert(name)
+            if let hostId = Self.privateHost(record.token) {
+                known.privatePCs[hostId, default: []].insert(name)
+            } else {
+                known.oldKeys[record.token, default: []].insert(name)
+            }
+        }
+        return known
     }
 
     private static func name(_ record: PairingRecord) -> String {
