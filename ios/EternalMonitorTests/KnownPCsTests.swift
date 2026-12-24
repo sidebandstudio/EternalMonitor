@@ -17,8 +17,9 @@ final class KnownPCsTests: XCTestCase {
     }
 
     /// As the app sees it, `now` or later.
-    private func known(oldKeys: [Data: Set<String>] = [:], names: Set<String> = [], recents: [RecentConnection] = [], now: Date = .now) -> KnownPCs {
-        KnownPCs(pairings: (privateNames: [], oldKeys: oldKeys, names: names), recents: recents, now: now)
+    private func known(privatePCs: [Id16: Set<String>] = [:], oldKeys: [Data: Set<String>] = [:], names: Set<String> = [], recents: [RecentConnection] = [],
+                       now: Date = .now) -> KnownPCs {
+        KnownPCs(pairings: (privatePCs: privatePCs, oldKeys: oldKeys, names: names), recents: recents, now: now)
     }
 
     // MARK: - Who it is
@@ -166,6 +167,25 @@ final class KnownPCsTests: XCTestCase {
         XCTAssertTrue(known().isPrivate(["LAPTOP"]))
         KnownPCs.forgetAll()
         XCTAssertFalse(known().isPrivate(["LAPTOP"]))
+    }
+
+    /// A name belongs to the PC that has it. An older one's goes with its key.
+    func testWhoseNameItIs() {
+        let another = id16(0xB1)
+        KnownPCs.connectedPrivately(host, names: ["STUDIO-PC", "Main PC"])
+        let known = known(privatePCs: [another: ["DESK-PC"]], oldKeys: [key: ["OLD-PC", "STUDIO-PC"]])
+        for name in ["STUDIO-PC", "main pc", "Studio-PC (2)"] {
+            XCTAssertFalse(known.isAnothers(name, than: host), name)
+            for hasKey in [false, true] { XCTAssertTrue(known.isAnothers(name, than: another, hasKey: hasKey), name) }
+        }
+        XCTAssertFalse(known.isAnothers("DESK-PC", than: another), "as it was paired")
+        XCTAssertTrue(known.isAnothers("DESK-PC", than: host))
+        XCTAssertTrue(known.isAnothers("old-pc", than: host))
+        XCTAssertFalse(known.isAnothers("OLD-PC", than: host, hasKey: true))
+        for name in ["NEW-PC", ""] { XCTAssertFalse(known.isAnothers(name, than: host), name) }
+        // Once two have one name by the person's choice, it is both PCs'.
+        KnownPCs.connectedPrivately(another, names: ["Main PC"])
+        for id in [host, another] { XCTAssertFalse(self.known().isAnothers("Main PC", than: id)) }
     }
 
     // MARK: - People who only update the iPad

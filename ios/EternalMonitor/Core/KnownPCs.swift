@@ -4,12 +4,12 @@ import Foundation
 /// Which PCs this iPad knows, and when it may connect to one without
 /// encryption. The whole rule is here:
 ///
-/// - A **private** PC finished a sealed connection with this iPad. It is known
-///   by the names it gave inside of that, and connects sealed or not at all
+/// - A **private** PC paired with this iPad for sealed connections. It is known
+///   by the names it gave inside of them, and connects sealed or not at all
 ///   until the person forgets it. Nothing else goes on under its name.
 /// - An **older** PC has a key from before sealed connections, and so has this
 ///   iPad. It connects as it always did. The key counts for the name it was
-///   saved with, and for no other.
+///   saved with, and for no other, sealed or not.
 /// - An **allowed** PC asks for no code, so there is no key. It is known by its
 ///   network name alone, once the person said yes, until 30 days after its
 ///   last connection.
@@ -21,7 +21,9 @@ import Foundation
 /// Over the cable a PC shows its key and the iPad compares. The iPad never says
 /// one there, and any PC it doesn't know needs a yes.
 ///
-/// What a PC says or announces unsealed never changes what is kept here.
+/// What a PC says or announces unsealed never changes what is kept here. Nor
+/// does a sealed connection give a PC the name of another one that is known
+/// (`isAnothers`), unless the person paired it just now.
 struct KnownPCs {
     /// How long an unknown PC has to answer the sealed question. A PC with an
     /// older version costs this once: from then on it is known.
@@ -51,6 +53,7 @@ struct KnownPCs {
     }
 
     private(set) var privateNames: Set<String> = []
+    private var privatePCs: [Id16: Set<String>] = [:]
     private(set) var allowedNames: Set<String> = []
     /// The keys from before sealed connections, with the names of their PCs.
     private(set) var oldKeys: [Data: Set<String>] = [:]
@@ -84,6 +87,14 @@ struct KnownPCs {
         return !names.isDisjoint(with: Self.forms(name))
     }
 
+    /// Whether `name` is the one of another PC than the private `hostId`. An
+    /// older PC's isn't, once this one showed the key saved for it (`hasKey`).
+    func isAnothers(_ name: String, than hostId: Id16, hasKey: Bool = false) -> Bool {
+        let names = Self.forms(name), owners = privatePCs.filter { !$0.value.isDisjoint(with: names) }
+        guard owners.isEmpty else { return owners[hostId] == nil }
+        return !hasKey && oldKeys.values.contains { !$0.isDisjoint(with: names) }
+    }
+
     // MARK: - What is kept
 
     /// By the PC's id, the names a private PC gave.
@@ -97,10 +108,11 @@ struct KnownPCs {
     /// `recents`: the PCs it showed the picture of. Those without a key are
     /// taken over once, from a version that asked no question about them. An
     /// iPad without any key asks: it may have lost them, as a restored one has.
-    init(pairings: (privateNames: Set<String>, oldKeys: [Data: Set<String>], names: Set<String>), recents: [RecentConnection], now: Date = Date()) {
-        let kept = Self.privateKept.values.joined()
-        privateNames = Set(kept.flatMap(Self.forms)).union(pairings.privateNames.flatMap(Self.forms))
-        if UserDefaults.standard.object(forKey: Self.allowedKey) == nil {
+    init(pairings: (privatePCs: [Id16: Set<String>], oldKeys: [Data: Set<String>], names: Set<String>), recents: [RecentConnection], now: Date = Date()) {
+        for (id, names) in Self.privateKept { if let id = Self.id(id) { privatePCs[id] = Set(names.flatMap(Self.forms)) } }
+        for (id, names) in pairings.privatePCs { privatePCs[id, default: []].formUnion(names.flatMap(Self.forms)) }
+        privateNames = Set(privatePCs.values.joined())
+        if !Self.hasTakenOver {
             let paired = Set(pairings.names.flatMap(Self.forms))
             let known = pairings.names.isEmpty ? [] : recents
             let names = known.compactMap { $0.isUSB ? $0.host : $0.name }.filter { paired.isDisjoint(with: Self.forms($0)) }
@@ -115,6 +127,10 @@ struct KnownPCs {
         self.allowedNames = Set(allowedNames.flatMap(Self.forms))
         self.oldKeys = oldKeys.mapValues { Set($0.flatMap(Self.forms)) }
     }
+
+    /// What an earlier version left on this iPad was looked at. That happens
+    /// once.
+    static var hasTakenOver: Bool { UserDefaults.standard.object(forKey: allowedKey) != nil }
 
     /// The PC gave these names inside a sealed connection.
     static func connectedPrivately(_ hostId: Id16, names: [String]) {
@@ -147,6 +163,14 @@ struct KnownPCs {
     static func privatePCs(called names: [String]) -> [Id16] {
         let names = Set(names.flatMap(forms))
         return privateKept.filter { !names.isDisjoint(with: $0.value.flatMap(forms)) }.keys.compactMap(id)
+    }
+
+    /// Whether a private PC goes by `name` that has another network name.
+    static func isPrivate(_ name: String, otherThan network: String) -> Bool {
+        privateKept.values.contains { kept in
+            let kept = Set(kept.flatMap(forms))
+            return !kept.isDisjoint(with: forms(name)) && kept.isDisjoint(with: forms(network))
+        }
     }
 
     /// The names that this private PC gave, the last one at the end.

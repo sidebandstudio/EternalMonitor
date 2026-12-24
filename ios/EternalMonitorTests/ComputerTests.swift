@@ -133,6 +133,26 @@ final class ComputerTests: XCTestCase {
         XCTAssertNil(names.computer("A").network)
     }
 
+    /// Also where this iPad has no note of what that PC is called.
+    func testAPrivatePCsNameNeverStandsAloneForAnotherComputer() {
+        let saved = UserDefaults.standard.object(forKey: "privatePCNames")
+        defer { UserDefaults.standard.set(saved, forKey: "privatePCNames") }
+        KnownPCs.connectedPrivately(id16(0xB0), names: ["DESKTOP-1", "Main PC"])
+        let names = ComputerNames(defaults: defaults)
+        for name in ["Main PC", "main pc", "DESKTOP-1"] {
+            names.heard("LAPTOP", name: name, kind: .windows)
+            XCTAssertEqual(names.computer("LAPTOP").fullInText, "\(name) (LAPTOP)")
+        }
+        let listed = service("LAPTOP", 20, "Main PC", .windows)
+        XCTAssertEqual(names.computer(listed, among: [listed]).network, "LAPTOP")
+        names.heard("LAPTOP", name: "Laptop", kind: .windows)
+        XCTAssertNil(names.computer("LAPTOP").network)
+        for network in ["DESKTOP-1", "DESKTOP-1 (2)"] {
+            names.heard(network, name: "Main PC", kind: .windows)
+            XCTAssertNil(names.computer(network).network, "the PC itself")
+        }
+    }
+
     func testTwoWithOneNameAreToldApartInTheList() {
         let now = Date()
         func kinds(_ pcs: [(network: String, name: String, kind: Computer.Kind, lastUsed: Date?)]) -> [String?] {
