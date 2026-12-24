@@ -31,8 +31,8 @@ use tracing::{debug, error, info, warn};
 
 use self::bitstream::ProfileTierLevel;
 use self::config::{
-    plan_change, plan_session, Codec, HevcLimit, Limits, PlanChange, PlanError, SessionPlan, Tier,
-    VT_HEVC_MAIN_TIER_MAX_LUMA_RATE,
+    plan_change, plan_session, Codec, HevcLimit, Limits, PlanChange, PlanError, SessionPlan,
+    Thinning, Tier, VT_HEVC_MAIN_TIER_MAX_LUMA_RATE,
 };
 use self::session::{FrameInfo, OutputQueue, Tuning, VtError, VtSession};
 use super::NALUnit;
@@ -341,7 +341,7 @@ pub(super) fn run_encode_loop(
     let mut failed_opens = 0u32;
     let mut failed_frames = 0u32;
     let mut reopen_after: Option<Instant> = None;
-    let mut last_submitted: Option<Instant> = None;
+    let mut thinning = Thinning::default();
     let mut level_checked = false;
     // The stream configuration (frame size, requested rate) VideoToolbox
     // wrote an HEVC tier `hevc_limit` rules out for, and what that led to
@@ -488,10 +488,8 @@ pub(super) fn run_encode_loop(
 
         // A level that cannot carry the target rate (H.264 at full size and
         // 120 Hz) thins frames to the planned rate.
-        if let (Some(gap), Some(last)) = (plan.min_frame_interval(), last_submitted) {
-            if raw_frame.timestamp.saturating_duration_since(last) < gap {
-                continue;
-            }
+        if !thinning.takes(&plan, raw_frame.timestamp) {
+            continue;
         }
 
         // Backpressure: wait for the encoder and transport to catch up.
@@ -538,7 +536,7 @@ pub(super) fn run_encode_loop(
         match result {
             Ok(()) => {
                 failed_frames = 0;
-                last_submitted = Some(info.captured);
+                thinning.took(&plan, info.captured);
             }
             Err(VtError::SessionLost(status)) => {
                 warn!(status, "VideoToolbox session invalidated; reopening");
@@ -776,7 +774,7 @@ mod tests {
         let (reopens, state, plan) = drive(FULL, 90, HevcLimit::MainTier, 40, always_high);
         assert!(reopens <= 3, "{reopens} reopens");
         assert_eq!(state, TierFallback::H264);
-        assert_eq!((plan.codec, plan.encode_fps), (Codec::H264, 45));
+        assert_eq!((plan.codec, plan.encode_fps), (Codec::H264, 60));
         // After the terminal state nothing changes, however long it runs.
         let (more, _, _) = drive(FULL, 60, HevcLimit::MainTier, 400, always_high);
         assert_eq!(more, 1);
@@ -834,7 +832,7 @@ mod tests {
         );
         assert_eq!(
             (plan.codec, plan.encode_fps, plan.tier),
-            (Codec::Hevc, 45, Tier::Main)
+            (Codec::Hevc, 60, Tier::Main)
         );
     }
 
