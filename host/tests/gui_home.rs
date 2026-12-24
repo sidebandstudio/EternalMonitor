@@ -3112,7 +3112,7 @@ fn the_first_start_goes_on_by_itself(pc: &Pc) {
     leaves_the_app(&mut home);
     assert!(shows(&home, "Your iPhone or iPad is plugged in"));
 
-    // Cancelled before the first picture: there is no code, but a way back.
+    // Cancelled before the first picture: no code, but a way back.
     shared.cables.plug_in_for_test(7);
     connect(&shared, cable(), Duration::ZERO);
     seconds(&mut home, 1);
@@ -3122,8 +3122,15 @@ fn the_first_start_goes_on_by_itself(pc: &Pc) {
     assert!(!shows(&home, "Now scan this code"));
     press(&mut home, "Connect again");
     seconds(&mut home, 1);
-    assert!(shows_image(&home, "QR code"));
+    assert!(shows(&home, "Ready when you are"));
+    assert!(!shows(&home, "Now scan this code"));
     assert!(shows(&home, "Skip"));
+    // Another one gets the code.
+    press(&mut home, "Connect another iPad");
+    assert!(shows_image(&home, "QR code"));
+    assert!(
+        shows(&home, "Now scan this code") || shows(&home, "Your iPhone or iPad is plugged in")
+    );
     pc.afresh();
 }
 
