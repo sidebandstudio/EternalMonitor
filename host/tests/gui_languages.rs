@@ -880,8 +880,13 @@ fn dialog_fits(h: &Harness<'_, AnalyzerApp>, landmark: &str, width: f32, place: 
 /// Every page of the first start in the smallest window, with its path below
 /// and nothing to scroll to.
 fn the_first_start_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotResults) {
-    // No cable is left from the pages before.
-    PIPELINE_STATS.lock().usb_ipads = 0;
+    // Nothing is left from the pages before.
+    shared.cables.connect(None);
+    {
+        let mut stats = PIPELINE_STATS.lock();
+        stats.usb_service_reachable = false;
+        (stats.usb_devices, stats.usb_ipads) = (0, 0);
+    }
     let steps = ["Get the app", "Connect it", "Done", "Skip"];
     for (n, lang) in (200..).zip(eternal_host::i18n::Lang::ALL) {
         let code = lang.code();

@@ -834,7 +834,8 @@ impl AnalyzerApp {
                 self.ipad_settings_below(ui);
             }
         }
-        if self.welcome.is_some() {
+        // An iPad that was disconnected here has no code, but a way back.
+        if self.welcome.is_some() && !disconnected {
             if !blocked {
                 self.first_connection(ui, snap, now);
             }
