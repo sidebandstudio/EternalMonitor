@@ -3012,7 +3012,9 @@ final class ConnectionManager: ObservableObject {
             return cableTookOver || (defaults.flag(forKey: Self.returnKey) && !defaults.bool(forKey: Self.returnByCableKey))
                 ? target : nil
         }
-        let token = PairingStore.valid(info.authToken) ? info.authToken : (try? pairingStore.token(address: "USB")) ?? nil
+        // The pairing saved for the cable may be another PC's: one that
+        // doesn't ask for a pairing sends none. Then its name has to do.
+        let token = PairingStore.valid(info.authToken) ? info.authToken : nil
         // An iPad that got its keys over the cable may still have the token
         // from before them for the same PC.
         if let token, let saved = savedPairing(host: target.host, port: target.port),
