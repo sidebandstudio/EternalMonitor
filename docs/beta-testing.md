@@ -34,7 +34,7 @@ back to Stable by running the Stable installer over it.
   Stable users are never offered a Beta build.
 - **Updates on Beta:** a Beta build also reads the `beta` release below and
   offers the newer of that Beta and the next Stable release, with the same
-  banner, popup and helper as a Stable update. Beta updates are signed and
+  question and helper as a Stable update. Beta updates are signed and
   verified against a public key pinned in the app: the release must carry
   `beta-manifest.txt` and its Ed25519 signature `beta-manifest.sig`, and the
   manifest's version, SHA-256 and size must match the release body
@@ -52,7 +52,7 @@ back to Stable by running the Stable installer over it.
   `--verify-only` checks what is published. A signed Beta older than one an
   install has already seen is refused, so taking a bad Beta back means
   signing a newer build, not re-signing an older one.
-  A new Beta is announced at most once a day, never during a stream. Settings, Advanced, **Get Beta updates** (shown only on a
+  Later covers the Betas of the next nights too. Settings, Advanced, **Get Beta updates** (shown only on a
   Beta build) turns this off. Taking a Stable release leaves the Beta channel.
   Betas built before this arrived can't update themselves, so their testers
   install one newer Beta by hand.
@@ -231,6 +231,9 @@ even if the App Store has a newer build.
    It also reads https://eternalmonitor.dev/latest.json and refuses anything
    older than what is live there, since this checkout's copy may be behind;
    `--skip-live-check` goes ahead when the site cannot be read.
+   What the update brings, in all 11 languages, comes from
+   `i18n/whats-new/<version>.json`. `scripts/check_whats_new.py` checks that
+   file, and CI fails when the host's version has none.
 2. It runs `scripts/check-versions.sh`, which fails when the two files
    disagree (CI runs it on every pull request), and prints the git commands
    for the pull request.

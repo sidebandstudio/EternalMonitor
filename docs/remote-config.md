@@ -44,6 +44,7 @@ top-level `schema` stays 1; a newer one would stop old apps' update checks.
 | Field | Type | Range | Default (missing or bad) |
 | --- | --- | --- | --- |
 | `windows.note`, `ipad.note` | string | 1–200 characters, no control, format or line/paragraph separator characters (Unicode Cc, Cf, Zl, Zp) | no note |
+| `windows.news` | `{ "en": { "reason": "…", "things": [["new", "…"]] }, … }` | the 11 languages; each text as for `note`; `new`, `better` or `fixed`; at most 20 things | "A new version is ready" |
 | `windows.rollout`, `ipad.rollout` | `{ "start": "YYYY-MM-DDTHH:MM:SSZ", "days": N }` | `days` 0–14 | everyone at once |
 | `windows.config.schema`, `ipad.config.schema` | integer | 1 | whole `config` ignored |
 | `windows.config.attach_timeout_s` | integer seconds | 30–60 | 30 |
@@ -68,10 +69,17 @@ Once an install's prompt has shown for a release, it keeps showing for that
 release, whatever the clock does later. A rollout saved with an earlier
 check is held to the same limits when it is read back.
 
-Only the automatic prompt waits: the PC's banner, popup and notification,
-and the iPad's banner and popup. Check now, Update now, the PC's
-version-mismatch banner, Settings on both apps and the download page always
-offer the newest version.
+Only the automatic prompt waits: the PC's line about the update and the
+iPad's banner. Check now, Update now, the PC's notice about a version
+mismatch, Settings on both apps and the download page always offer the newest
+version.
+
+### What the update brings
+
+`news` is what the PC says about the update before it is installed. Nobody
+writes it by hand: `scripts/latest_json.py publish` takes it from the
+release's file in `i18n/whats-new/`, which also is the app's What's new page.
+PCs from before it, and iPads, ignore it.
 
 ### Attach and first-picture timeouts
 
