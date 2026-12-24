@@ -81,6 +81,11 @@ extension View {
     }
 }
 
+private extension String {
+    /// No line ends inside "Wi-Fi".
+    var keptTogether: String { replacingOccurrences(of: "Wi-Fi", with: "Wi\u{2060}-\u{2060}Fi") }
+}
+
 /// Where the last thing on a connect screen's page ends, from the top of the
 /// app's window.
 struct PageEnd: PreferenceKey {
@@ -108,7 +113,8 @@ struct ConnectTitle: View {
     @Environment(\.lowScreen) private var low
 
     var body: some View {
-        Text(text)
+        Text(text.keptTogether)
+            .accessibilityLabel(text)
             .font(.app(size, .semibold, relativeTo: .largeTitle))
             // Larger, the app's name doesn't fit across an iPhone. It needs some of the page's margin too.
             .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))
@@ -125,7 +131,8 @@ struct ConnectText: View {
     let text: String
 
     var body: some View {
-        Text(text)
+        Text(text.keptTogether)
+            .accessibilityLabel(text)
             .font(.app(19, relativeTo: .title3))
             // The app's name in one piece on the narrowest iPhone.
             .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility4 : .accessibility5))
