@@ -274,6 +274,12 @@ impl Ipads {
         }
     }
 
+    /// The person starts over with new keys. `never_paired`: the old ones held
+    /// no iPad's for certain, so what is closed for this run only opens again.
+    pub fn starts_over(&mut self, never_paired: bool) {
+        self.saved.closed &= !(self.saved.unknown && never_paired);
+    }
+
     fn write_note(&self) {
         if let Some(note) = &self.note {
             let says = if self.saved.closed {
