@@ -351,17 +351,17 @@
     "ko": "손가락을 터치스크린처럼 쓰세요"
    },
    "text": {
-    "en": "Scroll, zoom and tap. In Settings, choose Touchscreen under Fingers work as.",
-    "es": "Desplázate, haz zoom y toca. En Ajustes, elige Pantalla táctil en Los dedos funcionan como.",
-    "ar": "مرّر وكبّر والمس. في الإعدادات، اختر شاشة لمس ضمن تعمل الأصابع كـ.",
-    "zh-Hans": "滚动、缩放和轻点。在设置的“手指用作”中选择“触摸屏”。",
-    "hi": "स्क्रॉल, ज़ूम और टैप करें। सेटिंग्स में “उँगलियाँ किसका काम करें” के नीचे टचस्क्रीन चुनें।",
-    "ru": "Прокручивайте, масштабируйте и касайтесь. В настройках в пункте «Пальцы работают как» выберите «Сенсорный экран».",
-    "ja": "スクロール、拡大縮小、タップができます。設定の「指の役割」でタッチスクリーンを選びます。",
-    "pt-BR": "Role, amplie e toque. Em Configurações, escolha Tela sensível ao toque em Os dedos funcionam como.",
-    "fr": "Faites défiler, zoomez et touchez. Dans Paramètres, choisissez Écran tactile sous Les doigts servent de.",
-    "de": "Scrollen, zoomen und tippen. Wähl in den Einstellungen unter Finger wirken als die Option Touchscreen.",
-    "ko": "스크롤하고 확대하고 탭하세요. 설정의 손가락 역할에서 터치스크린을 고르세요."
+    "en": "Scroll, zoom and tap. On your PC, open iPad settings and choose Touchscreen under Fingers work as.",
+    "es": "Desplázate, haz zoom y toca. En el PC, abre Ajustes del iPad y elige Pantalla táctil en Los dedos funcionan como.",
+    "ar": "مرّر وكبّر والمس. على الكمبيوتر، افتح إعدادات iPad واختر شاشة لمس ضمن تعمل الأصابع كـ.",
+    "zh-Hans": "滚动、缩放和轻点。在电脑上打开“iPad 设置”，在“手指用作”中选择“触摸屏”。",
+    "hi": "स्क्रॉल, ज़ूम और टैप करें। PC पर “iPad की सेटिंग्स” में “उँगलियाँ किसका काम करें” के नीचे टचस्क्रीन चुनें।",
+    "ru": "Прокручивайте, масштабируйте и касайтесь. На ПК в настройках iPad выберите «Сенсорный экран» в «Пальцы работают как».",
+    "ja": "スクロール、拡大縮小、タップができます。PCの「iPadの設定」を開き、「指の役割」でタッチスクリーンを選びます。",
+    "pt-BR": "Role, amplie e toque. No PC, abra Configurações do iPad e escolha Tela sensível ao toque em Os dedos funcionam como.",
+    "fr": "Faites défiler, zoomez, touchez. Sur le PC, ouvrez Paramètres de l’iPad et choisissez Écran tactile sous Les doigts servent de.",
+    "de": "Scrollen, zoomen und tippen. Öffne am PC die iPad-Einstellungen und wähl unter Finger wirken als die Option Touchscreen.",
+    "ko": "스크롤하고 확대하고 탭하세요. PC에서 iPad 설정을 열고 손가락 역할에서 터치스크린을 고르세요."
    }
   },
   {
@@ -461,6 +461,27 @@
    }
   },
   {
+   "id": "camera",
+   "kind": "new",
+   "for": [
+    "windows",
+    "ipad"
+   ],
+   "title": {
+    "en": "Your iPad can be the camera for calls on Windows 11",
+    "es": "Tu iPad puede ser la cámara de tus llamadas en Windows 11",
+    "ar": "يمكن أن يكون iPad كاميرا لمكالماتك على Windows 11",
+    "zh-Hans": "在 Windows 11 上通话时，iPad 可以当摄像头",
+    "hi": "Windows 11 पर कॉल के लिए आपका iPad कैमरा बन सकता है",
+    "ru": "iPad может быть камерой для звонков в Windows 11",
+    "ja": "Windows 11での通話で、iPadをカメラとして使えます",
+    "pt-BR": "Seu iPad pode ser a câmera das chamadas no Windows 11",
+    "fr": "Votre iPad peut servir de caméra pour vos appels sous Windows 11",
+    "de": "Dein iPad kann die Kamera für Anrufe auf Windows 11 sein",
+    "ko": "Windows 11에서 통화할 때 iPad를 카메라로 쓸 수 있어요"
+   }
+  },
+  {
    "id": "deck-ipad",
    "kind": "new",
    "for": [
@@ -507,17 +528,37 @@
     "iphone"
    ],
    "title": {
-    "en": "You feel every press",
-    "es": "Sientes cada pulsación",
-    "ar": "تشعر بكل ضغطة",
-    "zh-Hans": "每次按下都有触感",
-    "hi": "हर बार दबाने पर कंपन महसूस होता है",
-    "ru": "Каждое нажатие чувствуется",
-    "ja": "押すたびに指に伝わります",
-    "pt-BR": "Você sente cada toque",
-    "fr": "Vous sentez chaque appui",
-    "de": "Du spürst jeden Tastendruck",
-    "ko": "누를 때마다 손끝에 느껴져요"
+    "en": "Buttons answer with a short vibration",
+    "es": "Los botones responden con una vibración corta",
+    "ar": "تستجيب الأزرار باهتزاز قصير",
+    "zh-Hans": "按下按钮时会有短促的振动",
+    "hi": "बटन दबाने पर हल्का कंपन होता है",
+    "ru": "Кнопки отвечают короткой вибрацией",
+    "ja": "ボタンを押すと短く振動します",
+    "pt-BR": "Os botões respondem com uma vibração curta",
+    "fr": "Les boutons répondent par une courte vibration",
+    "de": "Tasten antworten mit einer kurzen Vibration",
+    "ko": "버튼을 누르면 짧게 진동해요"
+   }
+  },
+  {
+   "id": "camera-iphone",
+   "kind": "new",
+   "for": [
+    "iphone"
+   ],
+   "title": {
+    "en": "Your iPhone can be the camera for calls on Windows 11",
+    "es": "Tu iPhone puede ser la cámara de tus llamadas en Windows 11",
+    "ar": "يمكن أن يكون iPhone كاميرا لمكالماتك على Windows 11",
+    "zh-Hans": "在 Windows 11 上通话时，iPhone 可以当摄像头",
+    "hi": "Windows 11 पर कॉल के लिए आपका iPhone कैमरा बन सकता है",
+    "ru": "iPhone может быть камерой для звонков в Windows 11",
+    "ja": "Windows 11での通話で、iPhoneをカメラとして使えます",
+    "pt-BR": "Seu iPhone pode ser a câmera das chamadas no Windows 11",
+    "fr": "Votre iPhone peut servir de caméra pour vos appels sous Windows 11",
+    "de": "Dein iPhone kann die Kamera für Anrufe auf Windows 11 sein",
+    "ko": "Windows 11에서 통화할 때 iPhone을 카메라로 쓸 수 있어요"
    }
   },
   {
@@ -668,6 +709,29 @@
     "fr": "Débranchez le câble, l’image continue en Wi-Fi",
     "de": "Zieh das Kabel ab, und das Bild läuft über Wi-Fi weiter",
     "ko": "케이블을 뽑아도 화면은 Wi-Fi로 이어져요"
+   }
+  },
+  {
+   "id": "private",
+   "kind": "better",
+   "for": [
+    "windows",
+    "mac",
+    "ipad",
+    "iphone"
+   ],
+   "title": {
+    "en": "Your connection is private once both sides are updated",
+    "es": "Tu conexión es privada cuando ambos lados están actualizados",
+    "ar": "يصبح اتصالك خاصًا بعد تحديث الجهازين",
+    "zh-Hans": "两端都更新后，你的连接会受到加密保护",
+    "hi": "दोनों तरफ़ अपडेट होते ही आपका कनेक्शन निजी हो जाता है",
+    "ru": "Подключение защищено, когда обновлены обе стороны",
+    "ja": "両方をアップデートすると、接続が保護されます",
+    "pt-BR": "Sua conexão fica privada quando os dois lados estão atualizados",
+    "fr": "Votre connexion est privée dès que les deux côtés sont à jour",
+    "de": "Deine Verbindung ist privat, sobald beide Seiten aktuell sind",
+    "ko": "양쪽을 모두 업데이트하면 연결이 비공개가 돼요"
    }
   },
   {
