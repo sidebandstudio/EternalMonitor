@@ -322,10 +322,10 @@ fn load_our_fonts() {
         &include_bytes!("../../host/assets/fonts/Geist-Regular.ttf")[..],
         &include_bytes!("../../host/assets/fonts/Geist-SemiBold.ttf")[..],
     ] {
-        let mut count = 0;
+        let count = 0u32;
         // Only this process sees them, and Windows forgets them with it.
         unsafe {
-            AddFontMemResourceEx(font.as_ptr().cast(), font.len() as u32, None, &mut count);
+            AddFontMemResourceEx(font.as_ptr().cast(), font.len() as u32, None, &count);
         }
     }
 }
@@ -852,8 +852,13 @@ fn move_to_its_screen(hwnd: HWND) {
         } else {
             here
         };
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let _ = GetMonitorInfoW(monitor, &mut info);
         let scale = if lost {
-            scale_of(monitor)
+            scale_at(info.rcMonitor)
         } else {
             GetDpiForWindow(hwnd) as f32 / 96.0
         };
@@ -884,12 +889,7 @@ fn move_to_its_screen(hwnd: HWND) {
         }
         let _ = DeleteObject(old.0);
         let _ = DeleteObject(old.1);
-        let mut info = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
-        };
         let mut over = RECT::default();
-        let _ = GetMonitorInfoW(monitor, &mut info);
         if lost || GetWindowRect(hwnd, &mut over).is_err() {
             over = info.rcWork;
         }
