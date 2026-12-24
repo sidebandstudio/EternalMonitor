@@ -270,7 +270,7 @@ final class DeckModel: ObservableObject {
     }
 
     #if DEBUG
-    func previewPages(notReady: String?, connected: Bool, mac: Bool, answers: Bool) {
+    func previewPages(notReady: String?, connected: Bool, mac: Bool, answers: Bool, keys: String? = nil) {
         isMac = mac
         func button(_ id: UInt32, _ form: Deck.Form, _ name: String, _ symbol: String, _ picture: String? = nil) -> Deck.Button {
             .init(id: id, form: form, name: name, symbol: symbol, picture: picture)
@@ -302,6 +302,19 @@ final class DeckModel: ObservableObject {
             .init(id: "obs", name: "OBS", searching: false,
                   note: "Scenes, recording and going live. Connect it on your computer first.", offers: []),
         ])
+        if keys == "one" { deck.pages?.removeLast() }
+        if keys == "full" {
+            deck.pages = deck.pages?.map { page in
+                var page = page
+                let there = page.buttons.filter { $0.form == .button }
+                let free = Deck.columns * Deck.rows - page.buttons.reduce(0) { $0 + $1.form.width }
+                page.buttons += (0..<free).map { n in
+                    let same = there[n % there.count]
+                    return button(page.id * 20 + UInt32(n), .button, same.name, same.symbol, same.picture)
+                }
+                return page
+            }
+        }
         isConnected = connected
         // It does whatever it is told.
         send = { [weak self] _ in

@@ -74,7 +74,7 @@ struct DeckLayout: Equatable {
 
     private static func below(_ pages: [[Int]], in room: CGSize, changing: Bool) -> DeckLayout? {
         choices(pages, changing: changing).map { columns in
-            var all = pages.map { page($0, columns: columns, changing: changing) }
+            var all = pages.indices.map { page(pages[$0], columns: columns, changing: changing, adds: $0 == adding(pages)) }
             let extra = all.map { $0.add == .row ? spacing + addHeight : 0 }.reduce(0, +) + CGFloat(all.count - 1) * (gap - spacing)
             var cell = CGSize(width: share(room.width, columns), height: share(room.height - extra, all.map(\.rows).reduce(0, +)))
             cell.height = highest(cell)
@@ -87,8 +87,10 @@ struct DeckLayout: Equatable {
     private static func beside(_ pages: [[Int]], in room: CGSize, changing: Bool) -> DeckLayout? {
         (1...6).compactMap { rows -> DeckLayout? in
             var all: [Page] = []
-            for widths in pages {
-                let ways = choices([widths], changing: changing).map { page(widths, columns: $0, changing: changing) }
+            for (at, widths) in pages.enumerated() {
+                let ways = choices([widths], changing: changing).map {
+                    page(widths, columns: $0, changing: changing, adds: at == adding(pages))
+                }
                 guard let page = ways.first(where: { $0.rows <= rows }) else { return nil }
                 all.append(page)
             }
@@ -100,6 +102,10 @@ struct DeckLayout: Equatable {
             return DeckLayout(pages: all, isTogether: true, isBeside: true)
         }.max { score($0.pages[0].cell) < score($1.pages[0].cell) }
     }
+
+    /// Pages that show together have one place for one more button between
+    /// them: on the last page with room for it.
+    private static func adding(_ pages: [[Int]]) -> Int? { pages.lastIndex { DeckFlow.free(after: $0) > 0 } }
 
     private static func choices(_ pages: [[Int]], changing: Bool) -> [Int] {
         // Every row of three fits these too.
@@ -120,7 +126,7 @@ struct DeckLayout: Equatable {
         return width * height / (1 + 0.05 * abs(log(max(1, cell.width) / max(1, cell.height))))
     }
 
-    static func page(_ widths: [Int], columns: Int, changing: Bool) -> Page {
+    static func page(_ widths: [Int], columns: Int, changing: Bool, adds: Bool = true) -> Page {
         let places = DeckFlow.places(widths, columns: columns)
         let last = places.last.map { $0.row } ?? 0
         let isFull = DeckFlow.free(after: widths) == 0
@@ -132,7 +138,7 @@ struct DeckLayout: Equatable {
         for row in 0...last {
             let these = places.indices.filter { places[$0].row == row }
             let left = columns - these.map { widths[$0] }.reduce(0, +)
-            if row == last, !isFull {
+            if row == last, !isFull, adds || widths.isEmpty {
                 page.add = widths.isEmpty ? .key(1) : left > 0 ? .key(left) : .row
             } else if left > 0, let widest = these.max(by: { widths[$0] < widths[$1] }), widths[widest] > 1 {
                 page.widths[widest] += left

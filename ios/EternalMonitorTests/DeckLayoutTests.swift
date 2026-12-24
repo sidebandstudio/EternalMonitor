@@ -67,6 +67,18 @@ final class DeckLayoutTests: XCTestCase {
         XCTAssertFalse(best([usual, eight, full], rooms[0]).isTogether, "three: each has the screen")
     }
 
+    /// Two pages on one screen have one place for one more button between
+    /// them. While changing, each has its own.
+    func testPagesThatShowTogetherAddInOnePlace() {
+        for room in rooms {
+            for (pages, last) in [([usual, [1, 1, 1]], 1), ([usual, full], 0), ([usual, []], 1), ([full, full], nil)] as [([[Int]], Int?)] {
+                let layout = best(pages, room)
+                guard layout.isTogether else { continue }
+                XCTAssertEqual(layout.pages.indices.filter { layout.pages[$0].add != .none }, last.map { [$0] } ?? [], room.name)
+            }
+        }
+    }
+
     /// Whatever is on a page, it has a place, in its order, and so does one
     /// more. While changing, that is every place there is.
     func testNothingIsLeftOffThePage() {
