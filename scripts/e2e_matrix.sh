@@ -3,7 +3,9 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MODE="${1:-}"
-case "$MODE" in ""|--ci|--real) ;; *) echo "Usage: $0 [--ci|--real]" >&2; exit 2;; esac
+# CI runs the two halves on two machines.
+PART="${2:-}"
+case "$MODE:$PART" in :|--ci:|--ci:streams|--ci:screens|--real:) ;; *) echo "Usage: $0 [--ci [streams|screens]|--real]" >&2; exit 2;; esac
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 OUT="$ROOT/build/e2e"
 REPORT="$ROOT/build/e2e-report.md"
@@ -52,7 +54,13 @@ else
     scenarios=(h264-udp hevc-udp h264-udp-loss3 h264-udp-burst h264-udp-burst-bsd h264-usb usb-takeover h264-udp-audio h264-usb-audio private-udp-loss3 private-usb private-usb-takeover pairing private-pairing keyboard reconnect background-resume stream-ui)
     if [ "$MODE" = --ci ]; then
         # The full local gate also compares both socket paths and USB audio.
-        scenarios=(h264-udp hevc-udp h264-udp-loss3 h264-udp-burst usb-takeover h264-udp-audio private-udp-loss3 private-usb-takeover pairing private-pairing keyboard reconnect background-resume stream-ui)
+        streams=(h264-udp hevc-udp h264-udp-loss3 h264-udp-burst usb-takeover h264-udp-audio private-udp-loss3 private-usb-takeover)
+        screens=(pairing private-pairing keyboard reconnect background-resume stream-ui)
+        case "$PART" in
+            streams) scenarios=("${streams[@]}") ;;
+            screens) scenarios=("${screens[@]}") ;;
+            *) scenarios=("${streams[@]}" "${screens[@]}") ;;
+        esac
     fi
     for scenario in "${scenarios[@]}"; do
         runner=""; private=0
