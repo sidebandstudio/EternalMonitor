@@ -21,15 +21,16 @@ use windows::Win32::UI::HiDpi::{
     MDT_EFFECTIVE_DPI,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, MsgWaitForMultipleObjectsEx,
-    PeekMessageW, RegisterClassW, SetWindowDisplayAffinity, SetWindowPos, ShowWindow,
-    UpdateLayeredWindow, HTTRANSPARENT, HWND_TOPMOST, MSG, MWMO_INPUTAVAILABLE, PM_REMOVE,
-    QS_ALLINPUT, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SW_HIDE, ULW_ALPHA, WDA_EXCLUDEFROMCAPTURE, WM_NCHITTEST, WNDCLASSW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, IsWindow,
+    MsgWaitForMultipleObjectsEx, PeekMessageW, RegisterClassW, SetWindowDisplayAffinity,
+    SetWindowPos, ShowWindow, UpdateLayeredWindow, HTTRANSPARENT, HWND_TOPMOST, MSG,
+    MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, SWP_NOACTIVATE, SWP_NOOWNERZORDER,
+    SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE, ULW_ALPHA,
+    WDA_EXCLUDEFROMCAPTURE, WM_NCHITTEST, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-use super::pen_mark::{picture, side, Look, Newest, Pen, Place, Ring};
+use super::pen_mark::{picture, side, Look, Newest, Pen, Place, Ring, Shown, Step};
 
 /// How much of the ring is left under a tip that draws, of 255.
 const FAINT: u8 = 70;
@@ -72,7 +73,8 @@ impl Window {
 unsafe fn run(newest: &Newest, news: &Window) -> Result<()> {
     // The pen's places are real pixels on every monitor.
     SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    let mut shown = Shown::new()?;
+    let mut window = RingWindow::new()?;
+    let mut refused = false;
     let mut ring = Ring::default();
     let mut again: Option<Instant> = None;
     loop {
@@ -92,7 +94,18 @@ unsafe fn run(newest: &Newest, news: &Window) -> Result<()> {
         }
         let look;
         (look, again) = ring.look(place.pen, Instant::now());
-        shown.show(look, place)?;
+        // Refused while the PC is locked, or while its monitors or their
+        // driver change: the next place tries again.
+        if let Err(error) = window.show(look, place) {
+            if !std::mem::replace(&mut refused, true) {
+                debug!(%error, "Windows refused the ring around the Pencil");
+            }
+            if IsWindow(window.hwnd).as_bool() {
+                window.shown.forget();
+            } else {
+                window = RingWindow::new()?;
+            }
+        }
     }
 }
 
@@ -109,14 +122,12 @@ unsafe extern "system" fn procedure(
 }
 
 /// The window, and what it shows.
-struct Shown {
+struct RingWindow {
     hwnd: HWND,
-    look: Look,
-    at: (i32, i32),
-    dpi: u32,
+    shown: Shown,
 }
 
-impl Shown {
+impl RingWindow {
     unsafe fn new() -> Result<Self> {
         let instance = GetModuleHandleW(None)?.into();
         let class = w!("EternalMonitor.PenRing");
@@ -149,44 +160,36 @@ impl Shown {
         }
         Ok(Self {
             hwnd,
-            look: Look::Hidden,
-            at: (0, 0),
-            dpi: 0,
+            shown: Shown::default(),
         })
     }
 
     unsafe fn show(&mut self, look: Look, place: Place) -> Result<()> {
-        if look == Look::Hidden {
-            if self.look != look {
-                self.look = look;
-                let _ = ShowWindow(self.hwnd, SW_HIDE);
-            }
-            return Ok(());
-        }
         let at = (place.x, place.y);
-        let dpi = dpi_at(at);
-        let moved = at != self.at;
-        self.at = at;
-        if look != self.look || dpi != self.dpi {
-            let appears = self.look == Look::Hidden;
-            (self.look, self.dpi) = (look, dpi);
-            self.paint()?;
-            if appears {
-                // Over a window that came to the top meanwhile.
-                self.place(HWND_TOPMOST, SWP_SHOWWINDOW)?;
+        match self.shown.step(look, at, dpi_at(at)) {
+            Step::Nothing => Ok(()),
+            Step::Hide => {
+                let _ = ShowWindow(self.hwnd, SW_HIDE);
+                Ok(())
             }
-        } else if moved {
-            self.place(HWND::default(), SWP_NOZORDER)?;
+            Step::Move => self.place(HWND::default(), SWP_NOZORDER),
+            Step::Paint { appears } => {
+                self.paint(look)?;
+                if appears {
+                    // Over a window that came to the top meanwhile.
+                    self.place(HWND_TOPMOST, SWP_SHOWWINDOW)?;
+                }
+                Ok(())
+            }
         }
-        Ok(())
     }
 
     /// The window's corner, for its middle to be where the pen is.
     fn corner(&self) -> POINT {
-        let half = side(self.dpi) / 2;
+        let half = side(self.shown.dpi) / 2;
         POINT {
-            x: self.at.0 - half,
-            y: self.at.1 - half,
+            x: self.shown.at.0 - half,
+            y: self.shown.at.1 - half,
         }
     }
 
@@ -201,8 +204,8 @@ impl Shown {
     }
 
     /// Gives Windows the picture, with the window where it belongs.
-    unsafe fn paint(&self) -> Result<()> {
-        let side = side(self.dpi);
+    unsafe fn paint(&self, look: Look) -> Result<()> {
+        let side = side(self.shown.dpi);
         let info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -216,7 +219,7 @@ impl Shown {
         };
         let mut bits = std::ptr::null_mut();
         let bitmap = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
-        let picture = picture(self.dpi);
+        let picture = picture(self.shown.dpi);
         // SAFETY: the bitmap has `side * side` pixels of four bytes, as many
         // as the picture.
         std::ptr::copy_nonoverlapping(picture.as_ptr(), bits.cast(), picture.len());
@@ -224,7 +227,7 @@ impl Shown {
         let before = SelectObject(canvas, bitmap);
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
-            SourceConstantAlpha: if self.look == Look::Faint { FAINT } else { 255 },
+            SourceConstantAlpha: if look == Look::Faint { FAINT } else { 255 },
             AlphaFormat: AC_SRC_ALPHA as u8,
             ..Default::default()
         };
@@ -246,7 +249,7 @@ impl Shown {
     }
 }
 
-impl Drop for Shown {
+impl Drop for RingWindow {
     fn drop(&mut self) {
         let _ = unsafe { DestroyWindow(self.hwnd) };
     }

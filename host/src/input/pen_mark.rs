@@ -201,6 +201,58 @@ impl Ring {
     }
 }
 
+/// What the ring's window has to do next.
+#[cfg(any(windows, test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Step {
+    Nothing,
+    Hide,
+    /// A new picture, and above everything again if it wasn't there.
+    Paint {
+        appears: bool,
+    },
+    Move,
+}
+
+/// What the ring's window showed last.
+#[cfg(any(windows, test))]
+#[derive(Debug, Default)]
+pub(super) struct Shown {
+    /// `None` while nobody knows, before the first step and after a refusal.
+    look: Option<Look>,
+    pub at: (i32, i32),
+    pub dpi: u32,
+}
+
+#[cfg(any(windows, test))]
+impl Shown {
+    pub(super) fn step(&mut self, look: Look, at: (i32, i32), dpi: u32) -> Step {
+        let before = self.look.replace(look);
+        if look == Look::Hidden {
+            return if before == Some(look) {
+                Step::Nothing
+            } else {
+                Step::Hide
+            };
+        }
+        let moved = std::mem::replace(&mut self.at, at) != at;
+        let scaled = std::mem::replace(&mut self.dpi, dpi) != dpi;
+        if before != Some(look) || scaled {
+            let appears = matches!(before, None | Some(Look::Hidden));
+            Step::Paint { appears }
+        } else if moved {
+            Step::Move
+        } else {
+            Step::Nothing
+        }
+    }
+
+    /// Windows refused a step: the next one starts afresh.
+    pub(super) fn forget(&mut self) {
+        self.look = None;
+    }
+}
+
 /// The ring's radius and the width of its line, in pixels at 96 dpi.
 #[cfg(any(windows, test))]
 const RADIUS: f32 = 17.0;
@@ -318,6 +370,24 @@ mod tests {
         ring.look(Pen::Touches, at(2000));
         assert_eq!(ring.look(Pen::Away, at(2001)), (Look::Hidden, None));
         assert_eq!(ring.look(Pen::Hovers, at(2002)), (Look::Clear, None));
+    }
+
+    #[test]
+    fn after_a_refusal_the_ring_is_painted_anew_or_hidden() {
+        let (here, there) = ((400, 300), (401, 300));
+        let mut shown = Shown::default();
+        let anew = Step::Paint { appears: true };
+        assert_eq!(shown.step(Look::Clear, here, 96), anew);
+        assert_eq!(shown.step(Look::Clear, here, 96), Step::Nothing);
+        assert_eq!(shown.step(Look::Clear, there, 96), Step::Move);
+        shown.forget();
+        assert_eq!(shown.step(Look::Clear, there, 96), anew);
+        let steps_back = Step::Paint { appears: false };
+        assert_eq!(shown.step(Look::Faint, there, 96), steps_back);
+        // It may still be on the screen.
+        shown.forget();
+        assert_eq!(shown.step(Look::Hidden, there, 96), Step::Hide);
+        assert_eq!(shown.step(Look::Hidden, here, 96), Step::Nothing);
     }
 
     #[test]
