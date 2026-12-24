@@ -300,7 +300,7 @@ jobs:
       matrix:
         include:
           - part: connecting
-            tests: EternalMonitorTests EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests EternalMonitorUITests/PairingLandscapeTests
+            tests: EternalMonitorTests EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests EternalMonitorUITests/PairingLandscapeTests EternalMonitorUITests/CameraScreenTests
           - part: controls
             tests: EternalMonitorUITests/SettingsTests EternalMonitorUITests/ControlPanelTests EternalMonitorUITests/DeckScreenTests EternalMonitorUITests/TourTests EternalMonitorUITests/LowScreenTests
     env:
@@ -368,6 +368,8 @@ jobs:
               EternalMonitorUITests/ConnectScreenTests/testHelpShowsTheReportBeforeItGoes
               EternalMonitorUITests/PairingLandscapeTests
               EternalMonitorUITests/ControlPanelTests
+              EternalMonitorUITests/CameraScreenTests/testATapStartsTheCameraAndStopEndsIt
+              EternalMonitorUITests/CameraScreenTests/testTheAnswersStayInViewUnderTheLargestText
               EternalMonitorUITests/SettingsTests/testAdvancedIsFoldedAndHoldsTheRest
               EternalMonitorUITests/SettingsTests/testSettingsOverThePicture
     env:
