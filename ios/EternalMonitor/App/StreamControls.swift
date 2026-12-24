@@ -256,7 +256,7 @@ struct StreamControls: View {
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelEnd = 14 + $0 }
                         // It scrolls sooner to leave room for the words.
                         .frame(maxWidth: .infinity, maxHeight: geometry.size.height - 28 - (connection.modeOnItsWay == nil ? 0 : wordsHeight)
-                                   - (model.tour == nil ? 0 : bubbleHeight + 14), alignment: .top)
+                                   - (model.tour == nil && model.tourEnding == nil ? 0 : bubbleHeight + 14), alignment: .top)
                         .padding(.top, 14)
                         .accessibilityElement(children: .contain)
                         .accessibilityAction(.escape) { model.close() }

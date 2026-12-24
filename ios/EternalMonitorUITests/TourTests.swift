@@ -163,7 +163,14 @@ final class TourTests: UITestCase {
         app.buttons["display.tab.screen"].tap()
         says(app, "Black bars?")
         app.buttons["tour.skip"].tap()
-        ends(app, saying: true)
+        XCTAssertTrue(words(app).waitForNonExistence(timeout: 5))
+        // Below the panel, and all of it on the screen.
+        let ending = app.staticTexts["tour.ending"]
+        XCTAssertTrue(ending.waitForExistence(timeout: 1.5))
+        let (place, panel) = (ending.frame, app.controlPanel.frame)
+        XCTAssertGreaterThanOrEqual(place.minY, panel.maxY)
+        XCTAssertLessThanOrEqual(place.maxY, app.frame.maxY)
+        capture("after Skip", app)
     }
 
     /// A phone is asked first what it is to be.
@@ -191,7 +198,8 @@ final class TourTests: UITestCase {
     }
 
     /// Its buttons come after the panel's own for a hardware keyboard.
-    func testTheKeyboardReachesIt() {
+    func testTheKeyboardReachesIt() throws {
+        try XCTSkipIf(EMHingeAvailable(), "The iPhone Duo's simulator passes on no hardware keys")
         let app = launch("second")
         app.openControls()
         says(app, "Too small to read?")
@@ -224,15 +232,25 @@ final class TourTests: UITestCase {
         XCTAssertTrue(tablet.controlPanel.exists)
     }
 
+    /// Without this, a simulator that ignores the turn looks like a fault in the tour.
+    private func isOnItsSide(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let wide = NSPredicate { _, _ in app.frame.width > app.frame.height }
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: wide, object: nil)], timeout: 10), .completed,
+                       "The \(device) didn't turn: the app is still \(app.frame.size)", file: file, line: line)
+    }
+
     /// Whatever comes in between, it goes away without a word and stays away.
     func testWhatComesInBetweenEndsIt() {
-        let device = XCUIDevice.shared
-        addTeardownBlock { @MainActor in device.orientation = .portrait }
-        device.orientation = .portrait
+        addTeardownBlock { @MainActor in self.rotate(.portrait) }
+        rotate(.portrait)
         let between: [(String, (XCUIApplication) -> Void)] = [
             ("another mode", { app in app.openControls(); app.buttons["display.mode.2"].tap() }),
-            ("turned", { _ in device.orientation = .landscapeLeft }),
-            ("another app", { app in device.press(.home); sleep(1); app.activate() }),
+            ("turned", { app in
+                self.rotate(.landscapeLeft)
+                self.isOnItsSide(app)
+            }),
+            // The simulated iPhone Duo has no Home button to press.
+            ("another app", { app in XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate(); sleep(1); app.activate() }),
             ("Settings", { app in
                 app.tapControl("display.settings", until: app.buttons["settings.done"])
                 app.buttons["settings.done"].tap()
@@ -254,7 +272,7 @@ final class TourTests: UITestCase {
     func testOnlyANewInstallGetsItByItself() {
         let app = XCUIApplication()
         app.launchArguments = arguments
-        app.launchEnvironment = ["EM_UI_PREVIEW": "help-back", "EM_FRESH_INSTALL": "1"]
+        app.launchEnvironment = ["EM_UI_PREVIEW": "help-back", "EM_FRESH_INSTALL": "1", "EM_NO_PAIRINGS": "1"]
         launchCleanly(app)
         let close = app.buttons["help.cancel"]
         XCTAssertTrue(close.waitForExistence(timeout: 15))
@@ -277,11 +295,11 @@ final class TourTests: UITestCase {
 
     /// In the largest text, upright and on its side.
     func testTheLargestTextLeavesRoomForThePanel() {
-        let device = XCUIDevice.shared
-        addTeardownBlock { @MainActor in device.orientation = .portrait }
+        addTeardownBlock { @MainActor in self.rotate(.portrait) }
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
-            device.orientation = orientation
+            rotate(orientation)
             let app = launch("second", [:], ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+            if orientation.isLandscape { isOnItsSide(app) }
             says(app, "Tap this small bar")
             app.touch(app.controlsHandle)
             says(app, "Too small to read?")

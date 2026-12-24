@@ -51,8 +51,9 @@ final class DeckScreenTests: UITestCase {
         app.buttons["deck.own.keys"].tap()
         XCTAssertTrue(app.switches["deck.keys.ctrl"].waitForExistence(timeout: 5))
         capture("deck-keys")
-        // Back. On an iPhone Duo the bar's own Add comes before it.
-        app.navigationBars.buttons.matching(NSPredicate(format: "label != 'Add' AND label != ''")).firstMatch.tap()
+        // On an iPhone Duo the way back is outside the bar, whose first button is Add.
+        let back = app.buttons["BackButton"].firstMatch
+        (back.exists ? back : app.navigationBars.buttons.firstMatch).tap()
         app.buttons["deck.add.done"].tap()
         app.buttons["deck.done"].tap()
         XCTAssertTrue(app.buttons["deck.6"].waitForExistence(timeout: 5))
