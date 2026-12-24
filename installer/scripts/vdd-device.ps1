@@ -19,6 +19,9 @@ $registrationKeys = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\V
 $shortcuts = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'VDDbyMTT'
 # What Setup did and is doing to the driver: see Read-Record.
 $recordFile = Join-Path $driver 'setup-record.json'
+# The app's note about a driver that fails on this PC (Get-KeepReason in vdd-driver-repair.ps1).
+$noteName = 'eternalmonitor-note.json'
+$noteFile = Join-Path $settingsFolder $noteName
 
 $NativeSource = @'
 using System;
@@ -181,6 +184,21 @@ function Add-RootDevice { Use-Native; [EternalMonitor.RootDevice]::Add($hardware
 function Remove-RootDevice([string]$Id) { Use-Native; [EternalMonitor.RootDevice]::Remove($Id) }
 function Install-RootDevice([string]$Id, [string]$Inf) { Use-Native; [EternalMonitor.RootDevice]::Install($Id, $Inf) }
 
+# The screens that are on. In a scope of its own: the guard's script has names in common with this one.
+function Read-Screens { & { . (Join-Path $PSScriptRoot 'display-guard.ps1'); Read-Screens } }
+# The app's record of its last failed start, for everyone who has a profile on this PC.
+function Get-StateFiles {
+    Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' |
+        ForEach-Object { Join-Path $_.GetValue('ProfileImagePath') 'AppData\Roaming\EternalMonitor\second-screen-state.json' }
+}
+# Whether Windows adds the package without a question: its publisher is trusted already.
+function Test-Trusted {
+    try {
+        $signer = (Get-AuthenticodeSignature (Join-Path $driver 'mttvdd.cat')).SignerCertificate.Thumbprint
+        $signer -and @(Get-ChildItem Cert:\LocalMachine\TrustedPublisher | Where-Object { $_.Thumbprint -eq $signer })
+    } catch { $false }
+}
+
 # Every class, present or not. A query that fails stops the run: it is not an absent device.
 function Get-VddDevices {
     @(Get-PnpDevice | Where-Object { $_.HardwareID -contains $hardwareId } | Sort-Object InstanceId)
@@ -299,7 +317,7 @@ function Undo-Install {
     Restore-Settings
     if (!$record.Devices) {
         if (Test-Path $marker) { Remove-Item $marker }
-        $record.Step = ''; $record.Boot = 0; $record.Marker = ''
+        $record.Step = ''; $record.Boot = 0; $record.Device = ''; $record.Marker = ''
     }
     Save-Record
 }
@@ -371,6 +389,11 @@ function Repair-Settings {
     if ((Test-Path $file) -and !(Test-Link $file) -and !@([IO.File]::ReadAllBytes($file) | Select-Object -First 64 | Where-Object { $_ })) { Write-DefaultSettings }
 }
 
+# What a JSON file says. Nothing when there is none, or a link in its place.
+function Read-Json([string]$Path) {
+    if ((Test-Path -LiteralPath $Path -PathType Leaf) -and !(Test-Link $Path)) { [IO.File]::ReadAllText($Path) | ConvertFrom-Json }
+}
+
 # Whether this file is a link of any kind (a reparse point).
 function Test-Link([string]$Path) { try { [bool]([IO.File]::GetAttributes($Path) -band 'ReparsePoint') } catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { $false } }
 
@@ -399,6 +422,7 @@ function Restore-Settings {
         Remove-Files $settingsFolder 'vdd_settings.xml', 'vdd_settings.xml.tmp', 'vdd_settings.xml.bak-*'
         $record.Settings = $false
     }
+    Remove-Files $settingsFolder $noteName
     if ($record.VddPath) {
         if (!(Test-Path $settingsKey)) { New-Item $settingsKey -Force | Out-Null }
         Set-ItemProperty $settingsKey -Name VDDPATH -Value $record.VddPath

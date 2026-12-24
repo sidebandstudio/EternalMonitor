@@ -658,6 +658,8 @@ const
   VddPromptSeconds = 360;
   { A step that asks nothing. A driver that hangs when it stops takes a minute. }
   VddStepSeconds = 120;
+  { The driver step needs Windows to take the package first. }
+  VddPackageFirst = 15;
   { The driver script prints this right before Windows may ask. }
   VddAsksLine = 'Windows may ask about the driver''s publisher now.';
 
@@ -685,8 +687,10 @@ end;
 procedure VddScriptSays(const Line: String; const Error, FirstLine: Boolean);
 begin
   Log(Line);
-  if Line = VddAsksLine then
+  if Line = VddAsksLine then begin
     WizardForm.StatusLabel.Caption := VddAsksStatus;
+    WindowsAsksNow;
+  end;
 end;
 
 { Runs a driver script with a deadline (vdd-run.ps1), logs its output and
@@ -716,12 +720,21 @@ begin
 end;
 
 { The step that installs, repairs or updates the driver. The page says that it
-  checks the second screen, and Asks once Windows may ask. }
+  checks the second screen, and Asks once Windows may ask. That happens in a
+  step of its own: only it has the time for an answer, so a driver that hangs
+  holds nobody up that long. }
 function RunVddDriverStep(const Args, Asks: String): Integer;
 begin
   VddAsksStatus := Asks;
   WizardForm.StatusLabel.Caption := 'check';
-  Result := RunVddScript('vdd-driver-repair.ps1', VddSilentArgument + Args, VddPromptSeconds);
+  Result := RunVddScript('vdd-driver-repair.ps1', VddSilentArgument + Args, VddStepSeconds);
+  if Result = VddPackageFirst then begin
+    Result := RunVddScript('vdd-driver-repair.ps1', '-Package', VddPromptSeconds);
+    WindowsAskedAll;
+    WizardForm.StatusLabel.Caption := 'check';
+    if Result = 0 then
+      Result := RunVddScript('vdd-driver-repair.ps1', VddSilentArgument + Args, VddStepSeconds);
+  end;
   WizardForm.StatusLabel.Caption := 'display';
 end;
 
@@ -771,16 +784,17 @@ begin
   FailVddStep(Message);
 end;
 
-{ With the display off, move a driver Setup installed to the package it ships.
-  When that doesn't work, the earlier driver is back and Setup goes on. When it
-  can't be brought back either, Setup says so. }
+{ With the display off, move a driver that Setup installed and that fails on this
+  PC to the package it ships. When Windows doesn't take that (13), nothing has
+  changed. When it doesn't work, the earlier driver is back. Setup goes on after
+  both. When the earlier one can't be brought back either, Setup says so. }
 procedure UpdateVddDriver;
 var
   ExitCode: Integer;
 begin
   ExitCode := RunVddDriverStep('-Update', 'update');
   VddNeedsRestart := ExitCode = 14;
-  if (ExitCode <> 0) and not VddNeedsRestart then
+  if (ExitCode <> 0) and (ExitCode <> 13) and not VddNeedsRestart then
     FailVddStep('ProblemRestart');
 end;
 
@@ -816,7 +830,10 @@ begin
   if VddInstallFailed or VddNeedsRestart or VddRefusedBefore then
     exit;
   UpdateVddDriver;
-  if not VddNeedsRestart then
+  { The update turned it on, and what Windows does at the restart starts it again. }
+  if VddNeedsRestart then
+    RunVddTaskStep('vdd-toggle.ps1', '-Action disable', 'Virtual display device disable before the restart');
+  if not (VddNeedsRestart or VddInstallFailed) then
     VerifyVddDriver;
 end;
 

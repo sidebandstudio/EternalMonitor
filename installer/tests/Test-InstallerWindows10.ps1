@@ -69,7 +69,7 @@ function Get-Failures([string]$Text) {
     if ($finish -notmatch "(?s)if not FileExists\(Marker\) then begin.*?RunVddTaskStep\('vdd-tasks-setup\.ps1', '-ResultMarker `"' \+ Marker" -or
         $runner -notmatch '(?s)ExecAndLogOutput\(.*?ewWaitUntilTerminated.*?try\s*Log\([^\n]*RunVddScript\(Script, Args, VddStepSeconds\)' -or
         $finish -notmatch '(?s)VddTasksFailed := not FileExists\(Marker\);\s*if VddTasksFailed then\s*Log\([^\n]*after two attempts' -or
-        $finish -notmatch '(?s)if VddInstallFailed or VddNeedsRestart or VddRefusedBefore then\s*exit;\s*UpdateVddDriver;\s*if not VddNeedsRestart then\s*VerifyVddDriver;\s*end;' -or
+        $finish -notmatch '(?s)if VddInstallFailed or VddNeedsRestart or VddRefusedBefore then\s*exit;\s*UpdateVddDriver;\s*(?:\{[^}]*\}\s*)*if VddNeedsRestart then\s*RunVddTaskStep\([^\n]*\n\s*if not \(VddNeedsRestart or VddInstallFailed\) then\s*VerifyVddDriver;\s*end;' -or
         $finish -match 'FailVddStep\(|VddInstallFailed\s*:=|RaiseException\(') {
         $failures += 'Setup does not retry unverified registration once and log the result independently of the driver'
     }
@@ -78,8 +78,8 @@ function Get-Failures([string]$Text) {
         $failures += 'Setup does not report task failure only to a silent caller or preserve driver failure priority'
     }
     if ($finish -notmatch "(?s)Log\('Both virtual display tasks were verified\.'\);\s*(?:\{[^}]*\}\s*)*RunVddTaskStep\('vdd-toggle\.ps1', '-Action disable'" -or
-        [regex]::Matches($finish, "RunVddTaskStep\('vdd-toggle\.ps1'").Count -ne 1) {
-        $failures += 'Setup does not attempt one device disable after the task registration outcome'
+        [regex]::Matches($finish, "RunVddTaskStep\('vdd-toggle\.ps1'").Count -ne 2) {
+        $failures += 'Setup does not attempt one device disable after the task registration outcome, and one more before a restart'
     }
 
     # A failed step fails Setup on Windows 11 only (build 22000 and later): it sets the failure
@@ -91,10 +91,10 @@ function Get-Failures([string]$Text) {
     # Repair, update and verify run their scripts on every Windows, with nothing before them, and hand
     # every failure to FailVddStep: a script that can't start (-1) or exits non-zero. Repair: any code
     # but 0, 12 (extra devices kept), 14 (a restart is needed) and 16 (refused before), with its
-    # message for 10 and 13. Update: any but 0 and 14.
+    # message for 10 and 13. Update: any but 0, 13 (Windows didn't take the package) and 14.
     $steps = [ordered]@{
         'procedure RepairVddDriver;' = '(?s)\nbegin\s*(?:\{[^}]*\}\s*)*ExitCode := RunVddDriverStep\([^;]*;\s*if ExitCode = 0 then\s*exit;\s*(?:\{[^}]*\}\s*)*if ExitCode = 12 then begin\s*Log\([^;]*\);\s*exit;\s*end;\s*(?:\{[^}]*\}\s*)*VddNeedsRestart := ExitCode = 14;\s*VddRefusedBefore := ExitCode = 16;\s*if VddNeedsRestart or VddRefusedBefore then\s*exit;\s*case ExitCode of\s*10: Message := [^\n]*\n\s*13: Message := VddNotBoundMessage;\s*else\s*Message := [^\n]*\n\s*end;\s*FailVddStep\(Message\);\s*end;$'
-        'procedure UpdateVddDriver;' = '(?s)\nbegin\s*ExitCode := RunVddDriverStep\([^;]*-Update[^;]*;\s*VddNeedsRestart := ExitCode = 14;\s*if \(ExitCode <> 0\) and not VddNeedsRestart then\s*FailVddStep\([^\n]*\);\s*end;$'
+        'procedure UpdateVddDriver;' = '(?s)\nbegin\s*ExitCode := RunVddDriverStep\([^;]*-Update[^;]*;\s*VddNeedsRestart := ExitCode = 14;\s*if \(ExitCode <> 0\) and \(ExitCode <> 13\) and not VddNeedsRestart then\s*FailVddStep\([^\n]*\);\s*end;$'
         'procedure VerifyVddDriver;' = '(?s)\nbegin\s*(?:\{[^}]*\}\s*)*if RunVddScript\([^;]*?vdd-driver-verify\.ps1[^;]*?\) <> 0 then\s*FailVddStep\(VddNotBoundMessage\);\s*end;$'
     }
     if ($runner -notmatch '(?s)ewWaitUntilTerminated, Result, @VddScriptSays\) then\s*Result := -1;') { $failures += 'A driver script that can''t start counts as done' }
@@ -144,7 +144,7 @@ $broken = [ordered]@{
     'failure exit code dropped' = [regex]::Replace($iss, '\r?\n  VddInstallFailed := True;', '')
     'repair accepts failures' = $iss.Replace('  if ExitCode = 0 then', '  if ExitCode <> 0 then')
     'script that cannot start accepted' = $iss.Replace('    Result := -1;', '    Result := 0;')
-    'failed update accepted' = $iss.Replace('  if (ExitCode <> 0) and not VddNeedsRestart then', '  if ExitCode = 1 then')
+    'failed update accepted' = $iss.Replace('  if (ExitCode <> 0) and (ExitCode <> 13) and not VddNeedsRestart then', '  if ExitCode = 1 then')
     'update skipped on Windows 10' = Add-AfterBegin $iss 'procedure UpdateVddDriver;' '  if not IsWindows11 then exit;'
     'kept extra devices fail Setup' = [regex]::Replace($iss, '(?s)\r?\n  if ExitCode = 12 then begin.*?\n  end;', '')
     'any repair failure accepted as kept extras' = $iss.Replace('  if ExitCode = 12 then begin', '  if ExitCode <> 0 then begin')

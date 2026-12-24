@@ -14,6 +14,9 @@ $bundledFile = "$root\driver\MttVDD.inf"
 $markerFile = "$root\driver\installed-by-eternalmonitor.txt"
 $recordPath = "$root\driver\setup-record.json"
 $settings = "$root\settings\vdd_settings.xml"
+# The app's note about a driver that fails, and its record of the last failed start.
+$noteFile = "$root\settings\eternalmonitor-note.json"
+$stateFile = "$root\driver\state.json"
 $vendorMarker = "$vendorFolder\unins000.exe`r`n25.05.03"
 $d1 = 'ROOT\DISPLAY\0001'; $d2 = 'ROOT\DISPLAY\0002'; $d3 = 'ROOT\DISPLAY\0003'; $d4 = 'ROOT\DISPLAY\0004'
 
@@ -24,8 +27,12 @@ function New-Scratch([string]$ScriptsPath) {
     [IO.File]::WriteAllText("$root\scripts\vdd-device.ps1", [IO.File]::ReadAllText("$ScriptsPath\vdd-device.ps1") + @'
 
 $settingsFolder = (Split-Path $PSScriptRoot) + '\settings'
+$noteFile = Join-Path $settingsFolder $noteName
 $settingsKey = (Split-Path $PSScriptRoot) + '\windows'
 $shortcuts = (Split-Path $PSScriptRoot) + '\shortcuts'
+function Get-StateFiles { $driver + '\state.json' }
+function Read-Screens { [pscustomobject]@{Screens=$global:EMPC.Screens} }
+function Test-Trusted { $global:EMPC.Trusted }
 function Add-RootDevice { Invoke-AddFake }
 function Remove-Registration { Step 'unregister'; $global:EMPC.Registration = $null }
 $formerHash = $global:EMPC.FormerHash
@@ -55,7 +62,7 @@ function Reset-PC {
     [IO.File]::WriteAllText("$store\oem33.inf", 'MttVDD 25.05.03')
     [IO.File]::WriteAllText("$store\oem77.inf", 'another package')
     [IO.File]::WriteAllText($markerFile, $vendorMarker)
-    Remove-Item "$store\oem50.inf", $recordPath, "$recordPath.new" -ErrorAction SilentlyContinue
+    Remove-Item "$store\oem50.inf", $recordPath, "$recordPath.new", $stateFile -ErrorAction SilentlyContinue
     if (Test-Path "$root\settings") { Remove-Item "$root\settings" -Recurse }
     $global:EMPC = @{
         FormerHash = (Get-FileHash $inf).Hash
@@ -64,6 +71,8 @@ function Reset-PC {
         # pnputil: what adding the shipped package returns (0, 3010 and 259 still add it, the last two
         # without a device), what deleting one returns, and whether it says 0 and keeps it.
         Stage = 0; Delete = 0; DeleteLies = $false
+        # Whether Windows takes the package without a question, and the screens that are on.
+        Trusted = $false; Screens = @([pscustomobject]@{Internal=$true})
         # Putting the shipped package on a device: 'ok', 'restart' (nothing until then), 'nothing' or
         # 'throws'. The vendor's: the same.
         Install = 'ok'; InstallOld = 'ok'
@@ -80,6 +89,23 @@ function Reset-PC {
         OnRemove = @{}; OnPackageCheck = $null; OnRunningCheck = $null
         Devices = @([pscustomobject]@{InstanceId='PCI\GPU';HardwareID=@('PCI\GPU');Class='Display';Inf='oem1.inf';Problem=0;Present=$true;Status='OK'})
     }
+}
+# The app's note: the driver failed this often in a row.
+function Set-Note([int]$Failures, [bool]$PanelLost = $false) {
+    New-Item -ItemType Directory -Force "$root\settings" | Out-Null
+    [IO.File]::WriteAllText($noteFile, (@{format=1; driver='25.7.23'; failures=$Failures; panel_lost=$PanelLost} | ConvertTo-Json))
+}
+# Runs the driver step as Setup does: a step that needs the package first says so before it changes
+# anything, and runs again once Windows has it (RunVddDriverStep in EternalMonitor.iss).
+function Invoke-DriverStep([hashtable]$Arguments = @{}) {
+    $record = "$(if (Test-Path $recordPath) { [IO.File]::ReadAllText($recordPath) })"
+    & "$root\scripts\vdd-driver-repair.ps1" @Arguments
+    if ($LASTEXITCODE -ne 15) { return }
+    if ($global:EMPC.Calls -or "$(if (Test-Path $recordPath) { [IO.File]::ReadAllText($recordPath) })" -ne $record) { throw 'The step changed something before it had the package' }
+    & "$root\scripts\vdd-driver-repair.ps1" -Package
+    if ($LASTEXITCODE -ne 0) { return }
+    & "$root\scripts\vdd-driver-repair.ps1" @Arguments
+    if ($LASTEXITCODE -eq 15) { throw 'The step asked for the package again' }
 }
 # A PC that never had the driver.
 function Reset-NewPC { Reset-PC; $global:EMPC.Registration = $null; Remove-Item $markerFile, "$store\oem33.inf" }

@@ -11,7 +11,6 @@ $root = Join-Path $env:TEMP ('em-driver-repair-test-' + [guid]::NewGuid().ToStri
 New-Scratch $ScriptsPath
 $windir = $env:windir
 $env:windir = "$root\windows"
-$script = "$root\scripts\vdd-driver-repair.ps1"
 $keptFile = "$root\kept.txt"
 $update = @{Update=$true}; $undo = @{Undo=$true}
 $silentUpdate = @{Update=$true; Silent=$true}; $silent = @{Silent=$true; KeptPath=$keptFile}
@@ -23,7 +22,7 @@ function Expect([string]$Case, $Code, [string]$Calls, [string]$Kept, [scriptbloc
     [IO.File]::WriteAllText($keptFile, 'left by an earlier run')
     $global:EMPC.Calls = @(); $global:LASTEXITCODE = 0
     $said = ''
-    try { $said = & $script @Arguments 2>&1 | Out-String } catch { $global:LASTEXITCODE = "threw: $($_.Exception.Message)" }
+    try { $said = Invoke-DriverStep $Arguments *>&1 | Out-String } catch { $global:LASTEXITCODE = "threw: $($_.Exception.Message)" }
     $actual = $LASTEXITCODE
     $ran = $global:EMPC.Calls -join ', '
     $named = if (Test-Path $keptFile) { [IO.File]::ReadAllText($keptFile) } else { '' }
@@ -70,18 +69,20 @@ function Get-SetupFailures([string]$Text) {
     $asks = [regex]::Match($Text, "(?m)^\s*VddAsksLine = '(.+)';").Groups[1].Value.Replace("''", "'")
     $adds = Get-Content -Raw (Join-Path $PSScriptRoot '..\scripts\vdd-driver-repair.ps1')
     if (!$asks -or $adds -notmatch ('Write-Host "' + [regex]::Escape($asks) + '"[^\n]*\n\s*pnputil\.exe /add-driver')) { $failures += "Setup's page does not hear when Windows may ask" }
+    if ((Get-Routine $Text 'procedure VddScriptSays(const Line: String; const Error, FirstLine: Boolean);') -notmatch '(?s)if Line = VddAsksLine then begin.*WindowsAsksNow;\s*end;') { $failures += "Setup's window does not come forward when Windows may ask" }
     $prompt = [regex]::Match($Text, '(?m)^\s*VddPromptSeconds = (\d+);')
     if (!$prompt.Success -or [int]$prompt.Groups[1].Value -lt 180 -or [int]$prompt.Groups[1].Value -gt 600) { $failures += 'Setup leaves no time to read the prompt, or waits too long for it' }
     $finish = Get-Routine $Text 'procedure FinishVddTasks;'
-    if ($finish -notmatch "(?s)'-Action disable'[^;]*;\s*if VddInstallFailed or VddNeedsRestart or VddRefusedBefore then\s*exit;\s*UpdateVddDriver;\s*if not VddNeedsRestart then\s*VerifyVddDriver;\s*end;") {
-        $failures += 'Setup does not update the driver once the display is off, before the check'
+    if ($finish -notmatch "(?s)'-Action disable'[^;]*;\s*if VddInstallFailed or VddNeedsRestart or VddRefusedBefore then\s*exit;\s*UpdateVddDriver;\s*(?:\{[^}]*\}\s*)*if VddNeedsRestart then\s*RunVddTaskStep\('vdd-toggle\.ps1', '-Action disable'[^;]*;\s*if not \(VddNeedsRestart or VddInstallFailed\) then\s*VerifyVddDriver;\s*end;") {
+        $failures += 'Setup does not update the driver once the display is off, before the check, leave it off for a restart, or checks a driver that failed already'
     }
     $change = Get-Routine $Text 'procedure UpdateVddDriver;'
     if ($change -notmatch "RunVddDriverStep\('-Update', 'update'\);" -or
-        $change -notmatch '(?s)VddNeedsRestart := ExitCode = 14;\s*if \(ExitCode <> 0\) and not VddNeedsRestart then\s*FailVddStep\(') {
+        $change -notmatch '(?s)VddNeedsRestart := ExitCode = 14;\s*if \(ExitCode <> 0\) and \(ExitCode <> 13\) and not VddNeedsRestart then\s*FailVddStep\(') {
         $failures += 'Setup does not fail when the update leaves a driver that does not work'
     }
-    if ((Get-Routine $Text 'function RunVddDriverStep(const Args, Asks: String): Integer;') -notmatch "Result := RunVddScript\('vdd-driver-repair\.ps1', VddSilentArgument \+ Args, VddPromptSeconds\);") { $failures += 'The driver step has no time for the prompt, or does not know an in-app update' }
+    if ((Get-Routine $Text 'function RunVddDriverStep(const Args, Asks: String): Integer;') -notmatch "(?s)Result := RunVddScript\('vdd-driver-repair\.ps1', VddSilentArgument \+ Args, VddStepSeconds\);\s*if Result = VddPackageFirst then begin\s*Result := RunVddScript\('vdd-driver-repair\.ps1', '-Package', VddPromptSeconds\);\s*WindowsAskedAll;.*?if Result = 0 then\s*Result := RunVddScript\('vdd-driver-repair\.ps1', VddSilentArgument \+ Args, VddStepSeconds\);\s*end;" -or
+        $Text -notmatch '(?m)^\s*VddPackageFirst = 15;') { $failures += 'Only the step that adds the package has the time for the prompt, or it does not know an in-app update' }
     if ((Get-Routine $Text 'function VddSilentArgument: String;') -notmatch "(?s)if WizardSilent then\s*Result := '-Silent ';") { $failures += 'Setup does not tell an in-app update from a run by hand' }
     if ((Get-Routine $Text 'function NeedRestart: Boolean;') -notmatch 'Result := VddNeedsRestart;') { $failures += 'Setup does not offer the restart Windows needs' }
     $tasks = ($Text -split "\r?\n") | Where-Object { $_ -match 'vdd-tasks-setup\.ps1' -and $_ -match '^Filename:' }
@@ -304,7 +305,7 @@ try {
     Expect 'new PC, package put on no device' 13 "stage new, add, install new, $(Removes $d1), delete new" '' { (Nothing) -and (Refused) }
     # The settings folder is a link: Setup writes nothing there, and takes the install back.
     Reset-NewPC; New-Item -ItemType Directory "$root\elsewhere" | Out-Null; New-Item -ItemType Junction "$root\settings" -Target "$root\elsewhere" | Out-Null
-    Expect 'new PC, settings folder is a link' 1 '' '' { !(Get-ChildItem "$root\elsewhere") -and !(Get-Vdd) -and !(Test-Path $markerFile) }
+    Expect 'new PC, settings folder is a link' 1 'stage new, delete new' '' { !(Get-ChildItem "$root\elsewhere") -and !(Get-Vdd) -and !(Test-Path $markerFile) }
     (Get-Item "$root\settings").Delete()
     # Windows finishes after a restart: a device that works on the package then is kept.
     Reset-NewPC; $global:EMPC.Install = 'restart'
@@ -331,13 +332,52 @@ try {
 
     # The update: a device that is off on the vendor's package this install registered moves to
     # Setup's, starts on it, shows a monitor and is off again.
-    function Reset-Update { Reset-PC; Add-Vdd $old 22 | Out-Null }
+    # Only where the app noted that the driver fails here.
+    function Reset-Update { Reset-PC; Set-Note 2; Add-Vdd $old 22 | Out-Null }
+    # Nothing at all changed: no call, no record, no file written.
+    function Untouched { (On $old) -and $global:EMPC.Steps -eq 0 -and !(Test-Path $recordPath) -and (Stored) -eq 'oem33 oem77' }
+    foreach ($arguments in $update, $silentUpdate) {
+        Reset-PC; Add-Vdd $old 22 | Out-Null
+        Expect 'no update, the driver works' 0 '' '*' { (Untouched) -and !(Test-Path "$root\settings") } $arguments
+        Reset-Update; Set-Note 1
+        Expect 'no update, the driver failed once' 0 '' '*' { Untouched } $arguments
+        Reset-Update; Set-Note 5 $true
+        Expect 'no update, the panel was lost' 0 '' '*' { Untouched } $arguments
+        Reset-Update; [IO.File]::WriteAllText($stateFile, '{"format":1,"failure":{"reason":"attach_timeout","panel_lost":true}}')
+        Expect 'no update, the panel was lost with an older app' 0 '' '*' { Untouched } $arguments
+        # More than one graphics card, and the built-in screen is on or Windows can't tell.
+        $second = [pscustomobject]@{InstanceId='PCI\GPU2';HardwareID=@('PCI\GPU2');Class='Display';Inf='oem2.inf';Problem=0;Present=$true;Status='OK'}
+        Reset-Update; $global:EMPC.Devices += $second
+        Expect 'no update, two graphics cards and the built-in screen' 0 '' '*' { Untouched } $arguments
+        Reset-Update; $global:EMPC.Devices += $second; $global:EMPC.Screens = $null
+        Expect 'no update, two graphics cards and screens not read' 0 '' '*' { Untouched } $arguments
+        Reset-Update; ($global:EMPC.Devices | Where-Object InstanceId -eq 'PCI\GPU').Class = 'System'; $global:EMPC.Screens = @([pscustomobject]@{Internal=$false})
+        Expect 'no update, no graphics card seen' 0 '' '*' { Untouched } $arguments
+        foreach ($bad in '{', '', '{"failures":"many"}') {
+            Reset-Update; [IO.File]::WriteAllText($noteFile, $bad)
+            Expect "no update, note says '$bad'" 0 '' '*' { Untouched } $arguments
+        }
+        Reset-Update; [IO.File]::WriteAllText($stateFile, '{')
+        Expect 'no update, the app''s record can''t be read' 0 '' '*' { Untouched } $arguments
+    }
+    Reset-Update; $global:EMPC.Devices += $second; $global:EMPC.Screens = @([pscustomobject]@{Internal=$false})
+    Expect 'update, two graphics cards without a built-in screen' 0 'stage new, install new, off' '*' { (On $new) -and (Finished) } $update
+    # An update that stopped half way, on a PC that must keep its driver: it goes back.
+    Reset-Update; Copy-Item $bundledFile "$store\$new"; Set-Vdd $d1 Inf $new; Set-Note 2 $true
+    [IO.File]::WriteAllText($recordPath, (@{Step='update'; Device=$d1; Devices=@($d1); Packages=@($bundledHash)} | ConvertTo-Json))
+    Expect 'unfinished update, then the panel was lost' 0 'install old, off, delete new' '*' { (On $old) -and !(Saved).Step -and (Stored) -eq 'oem33 oem77' } $update
+    # Setup hears that Windows may ask only where it does.
+    foreach ($trusted in $false, $true) {
+        Reset-NewPC; $global:EMPC.Trusted = $trusted
+        $said = Invoke-DriverStep 6>&1 | Out-String
+        if (($said -match "Windows may ask about the driver's publisher now\.") -eq $trusted) { $failures += "publisher trusted $trusted, said $said" }
+    }
     function Back { (On $old) -and (Refused) }
     $there = 'stage new, install new, off'; $backAgain = 'install old, off, delete new'
     Reset-Update; Expect 'update' 0 $there '*' { (On $new) -and (Stored) -eq 'oem33 oem50 oem77' -and (Finished) } $update
     Expect 'update, next Setup' 0 '' '*' { On $new } $update
     # The app's own settings file stays as it is.
-    Reset-Update; New-Item -ItemType Directory "$root\settings" | Out-Null; [IO.File]::WriteAllText($settings, '<vdd_settings>')
+    Reset-Update; [IO.File]::WriteAllText($settings, '<vdd_settings>')
     Expect 'update, settings there' 0 $there '*' { [IO.File]::ReadAllText($settings) -eq '<vdd_settings>' } $update
     # Another program holds the record for a moment.
     Reset-Update; [IO.File]::WriteAllText($recordPath, '{}'); $global:Held = [IO.File]::Open($recordPath, 'Open', 'Read', 'Read')
@@ -347,7 +387,7 @@ try {
     # start, no monitor on this driver, or none on any.
     foreach ($code in 0xE0000242, 1223, 5) {
         Reset-Update; $global:EMPC.Stage = $code
-        Expect "update refused with $code" 0 'stage new' '*' { (Back) -and (Stored) -eq 'oem33 oem77' } $update
+        Expect "update refused with $code" 13 'stage new' '*' { (Back) -and (Stored) -eq 'oem33 oem77' } $update
     }
     foreach ($way in 'nothing', 'throws') {
         Reset-Update; $global:EMPC.Install = $way
@@ -402,17 +442,17 @@ try {
     # Setup's package, and its driver gets settings it can read.
     Reset-NewPC
     [IO.File]::WriteAllText($markerFile, 'EternalMonitor'); [IO.File]::WriteAllText($recordPath, (@{Devices=@($d2); Settings=$true} | ConvertTo-Json))
-    New-Item -ItemType Directory "$root\settings" | Out-Null; [IO.File]::WriteAllBytes($settings, (New-Object byte[] 2789))
+    Set-Note 2; [IO.File]::WriteAllBytes($settings, (New-Object byte[] 2789))
     [IO.File]::WriteAllText("$store\$old", 'MttVDD 25.05.03'); Add-Vdd $old 0 | Out-Null
     Expect '0.3.8 cut short, next Setup' 0 '' $d1 { Only $d1 }
     Turn-Off; Expect '0.3.8 cut short, then the update' 0 $there '*' { (On $new) -and (Finished) -and (Saved).Devices -contains $d1 -and [IO.File]::ReadAllText($settings).Contains('<D3D12SwapChain>false<') } $update
     # Left alone: a device that runs, none, two, a broken one, another package, another app's.
     foreach ($left in @(@($old, 0), @($old, 43), @('oem77.inf', 22))) {
-        Reset-PC; Add-Vdd $left[0] $left[1] | Out-Null
+        Reset-PC; Set-Note 2; Add-Vdd $left[0] $left[1] | Out-Null
         Expect "no update, $left" 0 '' '*' { On $left[0] $left[1] } $update
     }
-    Reset-PC; Expect 'no update, no device' 0 '' '*' { !(Get-Vdd) } $update
-    Reset-PC; Add-Vdd $old 22 | Out-Null; Add-Vdd $old 22 | Out-Null
+    Reset-PC; Set-Note 2; Expect 'no update, no device' 0 '' '*' { !(Get-Vdd) } $update
+    Reset-PC; Set-Note 2; Add-Vdd $old 22 | Out-Null; Add-Vdd $old 22 | Out-Null
     Expect 'no update, two devices' 0 '' '*' { @(Working).Count -eq 2 } $update
     Reset-Update; Remove-Item $markerFile
     Expect 'no update, not owned' 0 '' '*' { On $old } $update
@@ -420,9 +460,16 @@ try {
     # Setup stops dead before each step of a new install and of an update, as at a crash or when its
     # deadline ends it. The next Setup finishes. If the deadline takes the step back instead, the PC is
     # as before. If the driver turns out not to start, an updated PC has its driver back.
-    Reset-NewPC; $global:EMPC.VddPath = 'D:\Gone'
+    # The step that adds the package has nothing to take back.
+    Reset-NewPC
+    foreach ($pc in Get-StoppedPCs 'vdd-driver-repair.ps1' @{Package=$true}) {
+        $at = "package stopped before step $($pc.Split('-')[-1])"
+        Restore-PC $pc; Expect "$at, next Setup" 0 'stage new, add, install new' $d1 { (Only $d1) -and (Finished) -and (Saved).Packages -contains $bundledHash }
+    }
+    $package = @{Package=$true}
+    Reset-NewPC; $global:EMPC.VddPath = 'D:\Gone'; Expect 'package first' 0 'stage new' '*' { !(Get-Vdd) -and !(Test-Path $markerFile) } $package
     $stopped = @(Get-StoppedPCs 'vdd-driver-repair.ps1' @{})
-    if ($stopped.Count -lt 10) { $failures += "The new install stopped at only $($stopped.Count) steps: update this test" }
+    if ($stopped.Count -lt 9) { $failures += "The new install stopped at only $($stopped.Count) steps: update this test" }
     foreach ($pc in $stopped) {
         $at = "new PC stopped before step $($pc.Split('-')[-1])"
         Restore-PC $pc; Expect "$at, next Setup" 0 '*' '*' { @(Get-Vdd).Count -eq 1 -and @(Working).Count -eq 1 -and (Finished) -and (OwnInstall) -and (Test-Path $settings) -and !$global:EMPC.VddPath }
@@ -430,11 +477,11 @@ try {
         Restore-PC $pc
         # A stop between adding the device and recording it leaves one without a driver, which the
         # next Setup removes.
-        if ((Saved).Step) { Expect "$at, taken back" 13 '*' '*' { (Show-Vdd) -in '', "$d1`:Display::28" -and !(Test-Path $markerFile) -and !(Test-Path "$root\settings") -and (Stored) -eq 'oem77' -and (Refused) -and $global:EMPC.VddPath -eq 'D:\Gone' } $undo }
+        if ((Saved).Step) { Expect "$at, taken back" 1 '*' '*' { (Show-Vdd) -in '', "$d1`:Display::28" -and !(Test-Path $markerFile) -and !(Test-Path "$root\settings") -and (Stored) -eq 'oem77' -and (Refused) -and $global:EMPC.VddPath -eq 'D:\Gone' } $undo }
     }
-    Reset-Update
+    Reset-Update; Expect 'package first, for an update' 0 'stage new' '*' { On $old } $package
     $stopped = @(Get-StoppedPCs 'vdd-driver-repair.ps1' $update 16)
-    if ($stopped.Count -lt 6) { $failures += "The update stopped at only $($stopped.Count) steps: update this test" }
+    if ($stopped.Count -lt 4) { $failures += "The update stopped at only $($stopped.Count) steps: update this test" }
     foreach ($pc in $stopped) {
         $at = "update stopped before step $($pc.Split('-')[-1])"
         Restore-PC $pc; Expect "$at, next Setup" 0 '*' '*' { @(Working).Count -eq 1 }
@@ -452,6 +499,14 @@ try {
     # The prompt stays open, and a late answer adds the package, which stays Setup's.
     Reset-NewPC; [IO.File]::WriteAllText($markerFile, 'EternalMonitor'); [IO.File]::WriteAllText($recordPath, (@{Step='install'; Packages=@($bundledHash)} | ConvertTo-Json))
     Expect 'deadline passed at the prompt' 13 '' '*' { (Refused) -and (Saved).Packages -contains $bundledHash -and !(Test-Path $markerFile) } $undo
+    # Running out of time with the package there is a driver that hangs, not a refusal by Windows.
+    Reset-NewPC; [IO.File]::WriteAllText($markerFile, 'EternalMonitor'); Copy-Item $bundledFile "$store\$new"
+    [IO.File]::WriteAllText($recordPath, (@{Step='install'; Packages=@($bundledHash)} | ConvertTo-Json))
+    Expect 'deadline passed with the package there' 1 'delete new' '*' { (Refused) -and !(Test-Path $markerFile) } $undo
+    # The same while an update asked: nothing has changed on the device.
+    Reset-Update; [IO.File]::WriteAllText($recordPath, (@{Packages=@($bundledHash)} | ConvertTo-Json))
+    Expect 'update, deadline passed at the prompt, taken back' 13 '' '*' { Back } $undo
+    Reset-NewPC; [IO.File]::WriteAllText($recordPath, (@{Refused=$bundledHash; Packages=@($bundledHash)} | ConvertTo-Json))
     # An in-app update meanwhile asks nothing, and still knows the package once it is there.
     Expect 'deadline passed at the prompt, in-app update' 16 '' '' { (Refused) -and (Saved).Packages -contains $bundledHash } $silent
     Copy-Item $bundledFile "$store\$new"
@@ -494,7 +549,11 @@ $ping = Start-Process -PassThru -WindowStyle Hidden ping.exe '-n 60 127.0.0.1'
     $broken = [ordered]@{
         'vendor setup back' = $iss.Replace('; Check the screens after the display steps', "Filename: `"{app}\driver\vdd-setup-x64.exe`"`r`n; Check the screens after the display steps")
         'no update' = [regex]::Replace($iss, '(?m)^  UpdateVddDriver;\r?\n', '')
-        'failed update passes' = $iss.Replace('if (ExitCode <> 0) and not VddNeedsRestart then', 'if ExitCode = -1 then')
+        'driver checked after it failed' = $iss.Replace('if not (VddNeedsRestart or VddInstallFailed) then', 'if not VddNeedsRestart then')
+        'on over the restart' = [regex]::Replace($iss, "(?m)^    RunVddTaskStep\('vdd-toggle\.ps1'[^\n]*\n", "    Log('');`n")
+        'the driver step waits as long as the prompt' = $iss.Replace("RunVddScript('vdd-driver-repair.ps1', VddSilentArgument + Args, VddStepSeconds)", "RunVddScript('vdd-driver-repair.ps1', VddSilentArgument + Args, VddPromptSeconds)")
+        'window stays behind' = [regex]::Replace($iss, '(?m)^    WindowsAsksNow;\r?\n', '')
+        'failed update passes' = $iss.Replace('if (ExitCode <> 0) and (ExitCode <> 13) and not VddNeedsRestart then', 'if ExitCode = -1 then')
         'in-app updates ask again' = $iss.Replace("    Result := '-Silent ';", "    Result := '';")
         'no deadline' = $iss.Replace('scripts\vdd-run.ps1', 'scripts\vdd-driver-repair.ps1')
         'uninstall without a deadline' = $iss.Replace('vdd-run.ps1"" -Seconds 300 -Script vdd-driver-remove.ps1"', 'vdd-driver-remove.ps1"""')
