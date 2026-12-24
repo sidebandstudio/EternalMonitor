@@ -10,15 +10,19 @@ concurrency:
   cancel-in-progress: true
 jobs:
   look:
+    strategy:
+      fail-fast: false
+      matrix:
+        scene: [fresh, again, languages-1, languages-2, scale-125, scale-150, scale-200]
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Look
         shell: powershell
-        run: .\.github\look\look.ps1
+        run: .\.github\look\look.ps1 ${{ matrix.scene }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: look
+          name: ${{ matrix.scene }}
           path: build\look

@@ -1,3 +1,4 @@
+param([string]$Scene)
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path "$PSScriptRoot\..\..").Path
 $out = "$repo\build\look"; New-Item -ItemType Directory -Force $out | Out-Null

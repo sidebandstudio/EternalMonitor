@@ -12,9 +12,6 @@ type
   TEdges = record
     Left, Top, Right, Bottom: Longint;
   end;
-  TContrast = record
-    Size, Flags, Scheme: Longword;
-  end;
 
 { What the page shows. }
 type
@@ -33,8 +30,6 @@ function GetTickCount: Longword;
 function GetDpiForSystem: Longword;
   external 'GetDpiForSystem@user32.dll stdcall setuponly';
 function ReadWorkArea(Action, Param: Longword; var Area: TEdges; Update: Longword): Boolean;
-  external 'SystemParametersInfoW@user32.dll stdcall setuponly';
-function ReadContrast(Action, Param: Longword; var Contrast: TContrast; Update: Longword): Boolean;
   external 'SystemParametersInfoW@user32.dll stdcall setuponly';
 function ReadSwitch(Action, Param: Longword; var IsOn: Longword; Update: Longword): Boolean;
   external 'SystemParametersInfoW@user32.dll stdcall setuponly';
@@ -247,24 +242,17 @@ begin
   Result.Canvas.Rectangle(0, 0, W, H);
 end;
 
-{ One of our pictures at W x H pixels, on the page's color. }
-function Picture(const Name: String; const W, H: Integer): TBitmap;
+{ One of our pictures, as large as the control. }
+procedure ShowPicture(const Image: TBitmapImage; const Name: String);
 var
   Png: TPngImage;
-  Large: TBitmap;
 begin
   ExtractTemporaryFile(Name);
   Png := TPngImage.Create;
   try
     Png.LoadFromFile(ExpandConstant('{tmp}\') + Name);
-    Large := Sized(Png.Width, Png.Height, Shade(CanvasColor, clWindow));
-    try
-      Large.Canvas.Draw(0, 0, Png);
-      Result := Sized(W, H, CanvasColor);
-      Shrink(Large, Result);
-    finally
-      Large.Free;
-    end;
+    Image.Stretch := True;
+    Image.PngImage := Png;
   finally
     Png.Free;
   end;
@@ -1010,12 +998,9 @@ end;
 
 procedure ReadHowWindowsLooks;
 var
-  Contrast: TContrast;
   Moves: Longword;
 begin
-  { SPI_GETHIGHCONTRAST, HCF_HIGHCONTRASTON. }
-  Contrast.Size := 12;
-  HighContrast := ReadContrast($42, 12, Contrast, 0) and (Contrast.Flags and 1 <> 0);
+  HighContrast := HighContrastActive;
   { SPI_GETCLIENTAREAANIMATION }
   Moves := 1;
   StandsStill := ReadSwitch($1042, 0, Moves, 0) and (Moves = 0);
@@ -1084,10 +1069,10 @@ begin
   Light.Parent := Page;
   if HighContrast then begin
     Light.SetBounds((Page.Width - Px(LogoSize)) div 2, Px(LogoTop), Px(LogoSize), Px(LogoSize));
-    Light.Bitmap := Picture('icon_256.png', Light.Width, Light.Height);
+    ShowPicture(Light, 'icon_256.png');
   end else begin
     Light.SetBounds(0, 0, Page.Width, Px(PictureHeight));
-    Light.Bitmap := Picture('logo.png', Light.Width, Light.Height);
+    ShowPicture(Light, 'logo.png');
   end;
 
   Heading := AddText;
