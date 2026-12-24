@@ -66,7 +66,7 @@ class SiteSeo(unittest.TestCase):
 
     def test_llms_txt_is_current(self):
         stable = json.loads((DOCS / "latest.json").read_text(encoding="utf-8"))["windows"]["version"]
-        self.assertIn(f"Stable version: {stable},", LLMS)
+        self.assertIn(f"Stable version: {stable}. For ", LLMS)
         for url in re.findall(re.escape(SITE) + r"([\w./-]*)", LLMS):
             self.assertTrue((DOCS / (url or "index.html")).is_file(), url)
 

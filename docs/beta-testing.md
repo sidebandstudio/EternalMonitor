@@ -224,9 +224,9 @@ even if the App Store has a newer build.
    characters) and `--not-recommended`. It reads the SHA-256 from the GitHub
    release and checks it against the asset's digest, checks in App Store
    Connect that Apple approved the build (set `ASC_KEY_ID`, `ASC_ISSUER_ID`
-   and `ASC_KEY_PATH`), and writes both `docs/download.html` and
-   `docs/latest.json`. For Windows alone, omit `--ipad` and `--build`.
-   For TestFlight alone, omit `--windows`.
+   and `ASC_KEY_PATH`), and writes `docs/download.html`, `docs/latest.json`
+   and the Stable version in `docs/llms.txt`. For Windows alone, omit
+   `--ipad` and `--build`. For TestFlight alone, omit `--windows`.
    It also reads https://eternalmonitor.dev/latest.json and refuses anything
    older than what is live there, since this checkout's copy may be behind;
    `--skip-live-check` goes ahead when the site cannot be read.
@@ -240,7 +240,7 @@ even if the App Store has a newer build.
 ### Roll back a bad release
 
 `python3 scripts/latest_json.py rollback --windows 0.3.2 --ipad 0.3.2` points
-both files at an earlier published release: the Windows SHA-256 from its
+the same files at an earlier published release: the Windows SHA-256 from its
 GitHub release, the iPad build from the history of `docs/latest.json`.
 Nobody already on the bad release is prompted, since the apps only offer a
 newer version; it stops new prompts for the bad one. The iPad may not lead

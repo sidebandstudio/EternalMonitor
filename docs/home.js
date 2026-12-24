@@ -747,6 +747,14 @@
     $$('.dk-song', grid).forEach(function (el) { el.classList.add('is-playing'); });
 
     var added = {}, used = false;
+    // A button added from the template, which stays as the page was written, says its
+    // name in the language shown.
+    var name = function (id) {
+      if (!added[id]) return;
+      var b = $('b', added[id]), own = $('[data-dk="' + id + '"] b', more.content).textContent;
+      b.textContent = window.emI18n ? window.emI18n.t(b.getAttribute('data-i18n'), own) : own;
+    };
+    document.addEventListener('em:language', function () { Object.keys(added).forEach(name); });
     var add = function (b) {
       var id = b.getAttribute('data-add');
       if (b.classList.contains('is-busy')) return Promise.resolve();
@@ -758,7 +766,7 @@
       b.classList.add('is-busy');
       return wait(still ? 0 : 700).then(function () {
         var el = $('[data-dk="' + id + '"]', more.content).cloneNode(true), slot = $('.slot', grid);
-        ready(el); el.classList.add('is-new'); added[id] = el;
+        ready(el); el.classList.add('is-new'); added[id] = el; name(id);
         glide(function () { grid.insertBefore(el, slot); slot.remove(); });
         b.classList.remove('is-busy'); b.classList.add('is-added');
       });

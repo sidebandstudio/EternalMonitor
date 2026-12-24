@@ -6,7 +6,7 @@
 
 - Price: free. No account, no subscription, no ads.
 - License: MIT. Source: https://github.com/sidebandstudio/EternalMonitor
-- Stable version: 0.3.9, December 24, 2026. For Windows and iPad.
+- Stable version: 0.3.9. For Windows and iPad.
 - Beta version: 0.4 Beta, December 24, 2026. For Windows, Mac, iPad, iPhone and iPhone Duo.
 - Windows: 64-bit Windows 10 version 1809 or later, or Windows 11, with NVIDIA, AMD or Intel graphics. Second screen is built for Windows 11 and works on some Windows 10 PCs. Mirror works on both.
 - iPad: iPadOS 17 or later.
@@ -15,7 +15,7 @@
 - Connection: Wi-Fi or a USB cable. In the 0.4 Beta the cable needs no Apple app on the PC. Stable needs Apple's free Apple Devices app.
 - Frame rate: up to 120 fps on an iPad with ProMotion.
 - Apple Pencil: pressure and tilt reach Windows apps through Windows Ink, for example Clip Studio Paint, Krita and Photoshop.
-- Encryption: in the 0.4 Beta, picture, sound and typing are encrypted when both devices have the newest version. Stable 0.3.9 does not encrypt them.
+- Encryption: in the 0.4 Beta, picture, sound and typing are encrypted when both devices have the newest version. Stable does not encrypt them.
 - Languages: the apps and the website come in 11 languages.
 
 ## New in the 0.4 Beta

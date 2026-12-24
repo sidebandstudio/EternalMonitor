@@ -162,22 +162,30 @@
     document.querySelectorAll('[data-share]').forEach(function (btn) {
       btn.hidden = false;
       btn.addEventListener('click', function () {
-        navigator.share({ title: 'EternalMonitor', url: 'https://eternalmonitor.dev/download.html' }).catch(function () {});
+        // This page in its language, with the Beta if that is what it shows.
+        var page = document.querySelector('link[rel="canonical"]').href;
+        if (document.documentElement.classList.contains('channel-beta')) page += '?channel=beta';
+        navigator.share({ title: 'EternalMonitor', url: page }).catch(function () {});
       });
     });
   }
 
   /* --- Help: highlight the section in view ------------------------------------ */
   var tocLinks = Array.prototype.slice.call(document.querySelectorAll('.toc a[href^="#"]'));
-  if (tocLinks.length && 'IntersectionObserver' in window) {
+  if (tocLinks.length) {
     var heads = tocLinks.map(function (a) { return document.getElementById(a.getAttribute('href').slice(1)); });
-    // Fires as a heading crosses the line 30% down the window, in either direction.
-    var sectionObserver = new IntersectionObserver(function () {
+    var tocFrame = 0;
+    // The last heading above the line 30% down the window.
+    var markSection = function () {
       var now = 0;
+      tocFrame = 0;
       heads.forEach(function (h, i) { if (h.getBoundingClientRect().top < window.innerHeight * 0.3) now = i; });
       tocLinks.forEach(function (a, i) { a.classList.toggle('active', i === now); });
-    }, { rootMargin: '0px 0px -70% 0px' });
-    heads.forEach(function (h) { sectionObserver.observe(h); });
+    };
+    var sectionsMoved = function () { tocFrame = tocFrame || requestAnimationFrame(markSection); };
+    window.addEventListener('scroll', sectionsMoved, { passive: true });
+    window.addEventListener('resize', sectionsMoved);
+    markSection();
   }
 
   /* --- Copy buttons ------------------------------------------------------------ */
@@ -608,16 +616,17 @@
       if (e.target.closest('.dl-opt a.btn')) pick.querySelector('.dl-how').open = true;
     });
     // download.html#mac and #iphone choose for you, and so does holding an iPhone.
+    // Release notes use #ipad for the iPad app in TestFlight, so it shows the Beta.
     var fromLink = function () {
       var to = window.location.hash.slice(1);
       if (to === 'mac' || to === 'windows') choose('pc', to);
       if (to === 'ipad' || to === 'iphone') choose('screen', to);
+      return to === 'ipad' || root.classList.contains('needs-beta');
     };
     var asks = asked === 'beta' || asked === 'nightly';
     if (/iPhone/.test(navigator.userAgent) && !(asked === 'stable')) choose('screen', 'iphone');
-    fromLink();
-    showChannel(asks || root.classList.contains('needs-beta') ? 'beta' : 'stable');
-    window.addEventListener('hashchange', function () { fromLink(); if (root.classList.contains('needs-beta')) showChannel('beta'); });
+    showChannel(fromLink() || asks ? 'beta' : 'stable');
+    window.addEventListener('hashchange', function () { if (fromLink()) showChannel('beta'); });
     channelLinks.forEach(function (a) {
       a.addEventListener('click', function (e) {
         e.preventDefault();

@@ -578,15 +578,17 @@ small { font-size: 0.875rem; }
 .gd-phone .dl-qr { width: 122px; }
 .dl-qr svg { display: block; width: 100%; height: auto; padding: 11px; border-radius: 18px; background: var(--accent); color: var(--on-accent); }
 @media (max-width: 900px), not (hover: hover) { .dl-qr { visibility: hidden; } .dl-scan.dl-scan { display: none; } }
-[data-pc="windows"] .for-mac.for-mac.for-mac, [data-pc="mac"] .for-windows.for-windows.for-windows,
-[data-screen="ipad"] .for-iphone.for-iphone.for-iphone, [data-screen="iphone"] .for-ipad.for-ipad.for-ipad { display: none; }
+/* Without JavaScript there is no choosing, so all four show. */
+.js [data-pc="windows"] .for-mac.for-mac.for-mac, .js [data-pc="mac"] .for-windows.for-windows.for-windows,
+.js [data-screen="ipad"] .for-iphone.for-iphone.for-iphone, .js [data-screen="iphone"] .for-ipad.for-ipad.for-ipad { display: none; }
 .dl-opt .btn { width: 100%; margin: 0; }
 .dl-for { margin-top: 12px; color: var(--muted); text-align: center; }
 .dl-scan::before { content: " · "; }
 .dl-meta { margin-top: 18px; font-size: 0.875rem; color: var(--faint); }
 .dl-meta + .dl-meta { margin-top: 6px; }
 .dl-meta a { color: var(--muted); }
-.no-js .dl-names { display: none; }
+.no-js :is(.dl-names, .for-iphone .dl-scan) { display: none; }
+.no-js .dl-opt + .dl-opt { margin-top: 24px; }
 /* Both buttons on a small laptop's first screen. */
 @media (min-width: 761px) and (max-height: 800px) {
   .dl-pick { --cp: 22px; }
@@ -727,7 +729,6 @@ html.js .beta-hint.reveal { transform: none; transition: none; }
 /* Waiting for the pencil: nothing written yet. */
 .is-unwritten :is(p, .beta-arrow) { opacity: 0; }
 .is-writing .beta-pen { opacity: 1; }
-[dir="rtl"] .beta-arrow { scale: -1 1; }
 html.js.channel-beta .beta-hint.reveal { opacity: 0; visibility: hidden; transition: opacity 0.12s ease, visibility 0s 0.12s; }
 @media (prefers-reduced-motion: no-preference) {
   .has-written p { animation: note-hop 0.9s ease-in-out; }
