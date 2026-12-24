@@ -55,6 +55,11 @@ struct WhatsNewRelease {
     }()
 }
 
+extension [WhatsNewRelease.Thing] {
+    /// New things first, then what is better, each in the order of the release.
+    var grouped: Self { [.new, .better, .fixed].flatMap { kind in filter { $0.kind == kind } } }
+}
+
 /// What a page or the line after an update shows.
 struct WhatsNewSince {
     var cards: [WhatsNewRelease.Thing] = []
@@ -75,7 +80,7 @@ struct WhatsNewSince {
                 }
             }
         }
-        cards = Array(cards.prefix(5))
+        cards = Array(cards.prefix(5)).grouped
     }
 
     /// What came after `before`, up to `current`.

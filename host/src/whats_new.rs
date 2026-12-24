@@ -19,7 +19,8 @@ use crate::i18n::Lang;
 /// Every release with a file, the newest first.
 const FILES: &[(&str, &str)] = &[("0.4.0", include_str!("../../i18n/whats-new/0.4.0.json"))];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// In the order in which a list groups them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     New,
@@ -192,6 +193,7 @@ fn of(releases: &[&'static Release], platform: Platform) -> Since {
         }
     }
     since.cards.truncate(5);
+    since.cards.sort_by_key(|thing| thing.kind);
     since
 }
 

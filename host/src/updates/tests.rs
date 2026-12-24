@@ -2584,30 +2584,58 @@ fn a_finished_version_that_wants_betas_gets_only_signed_ones() {
 }
 
 /// Through the worker: with the switch off no request goes to the Betas.
+/// The pages an automatic check of `version` asks the website and GitHub for.
+fn asked_by(version: &str, gets_betas: bool) -> Vec<String> {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let seen = asked.clone();
+    let site = serve(Box::new(move |_, path| {
+        seen.lock().push(path.to_string());
+        (404, vec![], Vec::new())
+    }));
+    let mut s = State::new(version, true, Saved::default());
+    s.beta_updates = gets_betas;
+    let mut worker = worker(
+        s,
+        Arc::new(Mutex::new(crate::transport::session::Session::new(1))),
+    );
+    worker.endpoints = Endpoints::local(&site).unwrap();
+    let (tx, rx) = mpsc::channel();
+    tx.send(Command::Check { manual: false }).unwrap();
+    drop(tx);
+    worker.run(rx);
+    let asked = asked.lock().clone();
+    assert!(asked.contains(&"/latest.json".to_string()), "{asked:?}");
+    asked
+}
+
 #[test]
 fn a_finished_version_never_asks_for_betas_by_itself() {
     for wants in [false, true] {
-        let asked = Arc::new(Mutex::new(Vec::new()));
-        let seen = asked.clone();
-        let site = serve(Box::new(move |_, path| {
-            seen.lock().push(path.to_string());
-            (404, vec![], Vec::new())
-        }));
-        let mut s = State::new("0.3.4", true, Saved::default());
-        s.beta_updates = wants;
-        let mut worker = worker(
-            s,
-            Arc::new(Mutex::new(crate::transport::session::Session::new(1))),
-        );
-        worker.endpoints = Endpoints::local(&site).unwrap();
-        let (tx, rx) = mpsc::channel();
-        tx.send(Command::Check { manual: false }).unwrap();
-        drop(tx);
-        worker.run(rx);
-        let asked = asked.lock();
-        assert!(asked.contains(&"/latest.json".to_string()), "{asked:?}");
+        let asked = asked_by("0.3.4", wants);
         let betas = asked.iter().any(|path| path.contains("beta"));
         assert_eq!(betas, wants, "{asked:?}");
+    }
+}
+
+/// From the settings a finished version left behind to what the next one asks
+/// for, at its first start and at every one after it.
+#[test]
+fn old_settings_of_a_finished_version_never_lead_to_the_beta() {
+    use crate::settings::SettingsFile;
+    for beta_updates in ["true", "false"] {
+        let old = format!(
+            r#"{{"bitrate_mbps":15,"target_fps":60,"start_on_boot":true,"auto_update":true,"beta_updates":{beta_updates}}}"#
+        );
+        let mut settings: SettingsFile = serde_json::from_str(&old).unwrap();
+        for start in 1..=2 {
+            assert!(!settings.try_beta, "start {start} of {old}");
+            let asked = asked_by("0.4.0", settings.gets_betas("0.4.0"));
+            println!("start {start}, beta_updates {beta_updates}: asked for {asked:?}");
+            assert!(!asked.iter().any(|path| path.contains("beta")), "{asked:?}");
+            // As the window saves them.
+            let saved = serde_json::to_string(&settings).unwrap();
+            settings = serde_json::from_str(&saved).unwrap();
+        }
     }
 }
 

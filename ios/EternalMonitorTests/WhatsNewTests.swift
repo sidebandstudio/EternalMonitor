@@ -29,6 +29,7 @@ final class WhatsNewTests: XCTestCase {
         let since = WhatsNewSince.after("0.4.0", upTo: "0.5.0", in: releases)
         XCTAssertEqual(since.cards.map(\.id), ["a"])
         XCTAssertEqual(since.fixes.map(\.id), ["c"])
+        XCTAssertEqual(try release("0.5.0", "big", [fix, row, card].joined(separator: ",")).things.grouped.map(\.id), ["a", "b", "c"])
         // What has no card is in All changes only.
         XCTAssertTrue(since.others.isEmpty)
     }

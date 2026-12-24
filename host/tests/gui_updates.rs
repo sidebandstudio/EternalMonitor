@@ -490,6 +490,9 @@ fn a_big_one_shows_whats_new_once(pc: &Pc, results: &mut SnapshotResults) {
     assert!(done.bottom() < OPENS.y, "{done:?}");
     snapshot(&mut home, "whats-new-many-fixes");
     press(&mut home, "All changes");
+    let rows = |kind| home.query_all_by_label(kind).map(|row| row.rect().top());
+    let last_new = rows("New").fold(0.0, f32::max);
+    assert!(rows("Better").all(|better| better > last_new));
     snapshot(&mut home, "whats-new-changes");
     home.key_press(Key::Escape);
     home.run_steps(4);

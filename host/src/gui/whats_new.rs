@@ -112,6 +112,9 @@ pub(super) fn grid(
         });
     };
     ui.spacing_mut().item_spacing.y = 9.0;
+    // New things first, then what is better, each in the order of the release.
+    let mut things: Vec<_> = things.iter().collect();
+    things.sort_by_key(|(kind, ..)| *kind);
     for (kind, title, text) in things {
         row(ui, *kind, &mut |ui, _| {
             widgets::wrapped(ui, title, |title| {

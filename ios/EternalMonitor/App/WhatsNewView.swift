@@ -297,7 +297,7 @@ private struct ThingsGrid: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ForEach(things) { thing in
+            ForEach(things.grouped) { thing in
                 row(thing.kind) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(thing.title.said)
