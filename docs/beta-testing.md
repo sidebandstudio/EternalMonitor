@@ -54,9 +54,10 @@ back to Stable by running the Stable installer over it.
   signing a newer build, not re-signing an older one.
   Later covers the Betas of the next nights too. Settings, **Try the Beta**,
   **Get Beta updates** turns this on in a Stable build, where it is off until
-  someone asks for it, and off in a Beta build. The choice stays when a Stable
-  release replaces the Beta. Whoever never touched it leaves the Beta channel
-  with that release.
+  someone asks for it, and off in a Beta build. A choice made there stays when
+  a Stable release replaces the Beta. For everybody else the switch is on
+  in the Beta and off after that release, on purpose: many install a Beta for
+  one fix and don't want the next one.
   Betas built before this arrived can't update themselves, so their testers
   install one newer Beta by hand.
 - **On GitHub:** each build is a pre-release tagged `beta-<YYYYMMDD>-<sha>`,
