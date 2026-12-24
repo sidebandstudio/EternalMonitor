@@ -194,6 +194,10 @@ final class RelayTouchUIView: UIView {
             }
         }
         onEvents?(events)
+        // Once the computer has it, and never in the way of the next touch.
+        if let moment = TouchRelayMachine.feel(of: events) {
+            DispatchQueue.main.async { Haptics.play(moment) }
+        }
     }
 
     /// Tells the PC how the fingers are, and goes on until it needn't know.

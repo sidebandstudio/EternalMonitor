@@ -1292,6 +1292,8 @@ fn home_fits_in_every_language(mac: &Mac, results: &mut SnapshotResults) {
             .map(|button| button.rect().bottom())
             .fold(0.0, f32::max);
         assert!(bottom <= SMALLEST.y, "{code}: Disconnect ends at {bottom}");
+        shared.deck.sample_on_a_device(Some(false));
+        fits(&mut home, "second-or-deck");
         results.extend_harness(&mut home);
     }
     mac.afresh();

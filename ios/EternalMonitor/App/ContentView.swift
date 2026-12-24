@@ -7,6 +7,8 @@ struct ContentView: View {
     /// Whether this device shows only buttons. Nil until someone chose.
     @AppStorage(ConnectionManager.onlyDeckKey) private var onlyDeck: Bool?
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     /// Also between two sessions, while the PC changes its mode.
     private var showsControls: Bool {
         !connectionManager.showsOnlyDeck && !connectionManager.missesDeck
@@ -33,6 +35,8 @@ struct ContentView: View {
             // It stays while the connection comes back.
             if connectionManager.showsOnlyDeck {
                 DeckScreen(model: connectionManager.deck)
+                    // The panel's keys grow to the whole screen.
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.9, anchor: .top).combined(with: .opacity))
             } else { switch connectionManager.state {
             case .disconnected, .connecting:
                 if connectionManager.modeOnItsWay != nil {
@@ -55,6 +59,8 @@ struct ContentView: View {
                 }
             } }
         }
+        .animation(Motion.screen, value: connectionManager.showsOnlyDeck)
+        .modifier(ConnectionFeel())
         // The panel and a change of mode are all there is to hear.
         .accessibilityHidden(showsControls && (controls.isOpen || connectionManager.modeOnItsWay != nil))
         .overlay { if showsControls { StreamControls(asksForRole: asksForRole) } }
@@ -83,6 +89,56 @@ struct ContentView: View {
         #if DEBUG
         .overlay(alignment: .topLeading) { UITestProbe.Element() }
         #endif
+    }
+}
+
+/// Connected and lost are felt, also by somebody who looks at the computer.
+private struct ConnectionFeel: ViewModifier {
+    @EnvironmentObject private var connection: ConnectionManager
+    @State private var watch = ConnectionWatch()
+
+    private var now: ConnectionWatch.Now {
+        let isThere = connection.state == .connected && !connection.signalLost
+        if isThere { return .there }
+        if connection.isSwitchingDeck || connection.modeOnItsWay != nil { return .changing }
+        return connection.signalLost || connection.reconnectAttempt > 0 || connection.lostPC != nil || connection.problem != nil ? .lost : .away
+    }
+
+    func body(content: Content) -> some View {
+        content.onChange(of: now, initial: true) { _, now in
+            if let moment = watch.hear(now, at: ProcessInfo.processInfo.systemUptime) { Haptics.play(moment) }
+        }
+    }
+}
+
+/// Which changes of the connection are news. A Wi-Fi that comes and goes is
+/// news once, and a change somebody made here is none.
+struct ConnectionWatch {
+    enum Now: Equatable { case away, there, changing, lost }
+
+    private var now = Now.away
+    private var isChanging = false
+    private var isQuiet = false
+    private var lastLoss: TimeInterval?
+    static let secondsBetweenLosses = 30.0
+
+    mutating func hear(_ next: Now, at time: TimeInterval) -> Haptics.Moment? {
+        defer { now = next }
+        switch next {
+        case .changing: isChanging = true
+        case .away: break
+        case .lost:
+            // Not an address that never answered.
+            guard now == .there || now == .changing else { return nil }
+            isChanging = false
+            isQuiet = lastLoss.map { time - $0 < Self.secondsBetweenLosses } ?? false
+            lastLoss = time
+            return isQuiet ? nil : .lost
+        case .there:
+            defer { (isChanging, isQuiet) = (false, false) }
+            return now == .there || isChanging || isQuiet ? nil : .connected
+        }
+        return nil
     }
 }
 

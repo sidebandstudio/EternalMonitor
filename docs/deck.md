@@ -2,7 +2,7 @@
 
 Buttons on the phone or tablet that act on the computer: volume, microphone,
 music, shortcuts, programs, folders, web pages and OBS. They are a page of the
-panel over the picture, or all the device shows (**Show only the buttons**).
+panel over the picture, or all the device shows (**Full screen**).
 
 ## Who knows what
 
@@ -65,7 +65,7 @@ The messages are JSON objects with one name each (`messages.rs` and
 
 | From the device | |
 | --- | --- |
-| `hello` | the version and the language of its texts |
+| `hello` | the version, the language of its texts, and whether the buttons are all it shows (`full`) |
 | `look` | whether someone sees the buttons |
 | `press` | the press's number, the button, which part, when, and what the person saw (`saw`) |
 | `want` | pictures it doesn't have yet |
@@ -80,12 +80,18 @@ The messages are JSON objects with one name each (`messages.rs` and
 | `done` | what came of a press or a change |
 | `offers` | what could be added |
 | `unsaved` | that the change just made couldn't be saved |
+| `show` | nothing but the buttons, or the screen again (`full`). Only for a device that said `full` in its `hello` |
 | a picture | a 1, the length of its id, the id, a PNG |
 
 A press is looked at once more right before it is carried out. Nothing happens
 if it is older than two seconds, if its session has ended, or while the
 computer is locked. The device says "Not sent" only for a press that never left
 it, and "No answer" when it can't know.
+
+**Deck** on the computer's home page sends `show`. The device does what its own
+button does: it comes back in a new session, with or without
+`FEATURE_ONLY_DECK`. The choice is said again in that session if the message was
+lost with the old one, for ten seconds. An older app gets no such card.
 
 Each picture goes to a device once. Titles and names are cut to what a button
 could ever show, and a list too long for one message ends with a note.

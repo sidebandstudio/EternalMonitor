@@ -42,7 +42,10 @@ final class DeckRealPCTests: UITestCase {
         // Nothing but buttons: the picture is away.
         if !app.controlPanel.exists { app.openControls() }
         app.buttons["deck.only"].tap()
+        // Full screen shows at once; "Change" can be pressed once the PC has agreed.
         XCTAssertTrue(app.buttons["deck.change"].waitForExistence(timeout: 20))
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: app.buttons["deck.change"])
+        XCTAssertEqual(XCTWaiter().wait(for: [ready], timeout: 20), .completed, "The PC didn't agree")
         XCTAssertTrue(shortcut.waitForExistence(timeout: 20))
         XCTAssertTrue(app.staticTexts["deck.trouble"].waitForNonExistence(timeout: 20))
         capture("real-only-buttons")
@@ -71,8 +74,7 @@ final class DeckRealPCTests: UITestCase {
     }
 
     private func showScreen() {
-        app.buttons["deck.more"].tap()
-        app.buttons["Show the screen here"].tap()
+        app.buttons["deck.screen"].tap()
     }
 
     private func pair(_ code: String?) {

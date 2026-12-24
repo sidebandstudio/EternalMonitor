@@ -89,21 +89,12 @@ final class Haptics {
         }
     }
 
-    /// Every iPhone the app runs on vibrates. An iPad has no motor: there it
-    /// is felt in an Apple Pencil Pro or on a keyboard's haptic trackpad, by
-    /// the models that take them.
-    static let isOffered = isOffered(model: Feedback.Context.modelIdentifier())
+    /// Every iPhone the app runs on vibrates. An iPad has no motor, so it has
+    /// no switch for it either. What an Apple Pencil Pro or a haptic trackpad
+    /// does there, the system's own switch turns off.
+    static var isOffered: Bool { isOffered(noun: DeviceNoun.current) }
 
-    static func isOffered(model: String) -> Bool {
-        if DeviceNoun.noun(forModel: model) == "iPhone" { return true }
-        let numbers = model.drop { !$0.isNumber }.split(separator: ",").compactMap { Int($0) }
-        guard numbers.count == 2 else { return false }
-        switch numbers[0] {
-        case 14: return (8...11).contains(numbers[1])
-        case 15: return (3...6).contains(numbers[1])
-        default: return numbers[0] >= 16
-        }
-    }
+    static func isOffered(noun: String) -> Bool { noun == "iPhone" }
 }
 
 extension Haptics.Kind {
