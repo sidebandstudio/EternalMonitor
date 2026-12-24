@@ -560,7 +560,9 @@
         var phone = w < 760, foot = $('.draw-note', field).offsetHeight;
         var s = phone ? w / 1310 : Math.min(w * 0.8 / 1536, (h - foot) * 0.98 / 1024);
         var ox = phone ? -236 * s : w - 1530 * s, oy = h - foot - 1006 * s;
-        var X = function (p) { return ox + p[0] * s; }, Y = function (p) { return oy + p[1] * s; }, R = function (p) { return Math.max(0.7, p[2] * s); };
+        // Right to left, the words are on the right, so the picture is mirrored.
+        var flip = document.documentElement.dir === 'rtl';
+        var X = function (p) { var x = ox + p[0] * s; return flip ? w - x : x; }, Y = function (p) { return oy + p[1] * s; }, R = function (p) { return Math.max(0.7, p[2] * s); };
         var lay = function (pts, from, to) { for (; from < to; from++) line[from ? 'move' : 'down'](X(pts[from]), Y(pts[from]), 0, R(pts[from])); };
         // A phone has no sea to the left of the boat.
         var strokes = phone ? art.strokes.filter(function (pts, n) { return n < art.left[0] || n >= art.left[1]; }) : art.strokes;

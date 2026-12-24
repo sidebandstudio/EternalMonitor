@@ -649,6 +649,11 @@ small { font-size: 0.875rem; }
 .js .reveal.visible .ring path { stroke-dashoffset: 0; transition: stroke-dashoffset 0.7s ease-in-out 0.7s; }
 .js .reveal.visible li + li .ring path { transition-delay: 1.5s; }
 @container (max-width: 400px) { .ask-pics { grid-auto-flow: row; } }
+/* The pictures show English Windows. Away from English each one says which
+   button to press by the name Windows gives it there. */
+.not-english .ask-pics .visually-hidden { position: static !important; display: block; width: auto; height: auto; margin: 0 0 8px; overflow: visible; clip: auto; clip-path: none; white-space: normal; font-size: 1rem; line-height: 1.4; }
+.not-english .ask-pics { align-items: end; }
+@container (max-width: 400px) { .not-english .ask-pics { gap: 18px; } }
 /* On an iPad or a phone the Windows card says where to go instead. */
 .on-pc { display: none; font-size: 1.125rem; line-height: 1.4; }
 .on-pc strong { font-weight: 600; }
@@ -1523,6 +1528,10 @@ html:lang(zh-Hans) { --font: 'Geist', 'PingFang SC', 'Hiragino Sans GB', 'Micros
 html:lang(ja) { --font: 'Geist', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN', 'Yu Gothic UI', Meiryo, 'Noto Sans JP', sans-serif; }
 html:lang(ko) { --font: 'Geist', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Noto Sans KR', sans-serif; }
 html:is(:lang(ar), :lang(hi), :lang(zh), :lang(ja), :lang(ko)) * { letter-spacing: 0; }
+/* The name and the big number are Latin in every language. */
+html[lang] :is(.brand, .brand *) { letter-spacing: -0.03em; }
+html[lang] :is(.footer-name, .footer-name *) { letter-spacing: -0.065em; }
+html[lang] .speed-n { letter-spacing: -0.07em; }
 html:is(:lang(ar), :lang(hi)) :is(h1, h2) { line-height: 1.3; }
 html:is(:lang(zh), :lang(ja), :lang(ko)) :is(h1, h2) { line-height: 1.2; }
 html:lang(ja) :is(h1, h2, h3) { word-break: auto-phrase; }
@@ -1583,6 +1592,12 @@ html:lang(ko) { word-break: keep-all; }
 /* English phones under 400px: the GitHub link (also in the footer) goes too. */
 @media (max-width: 400px) {
   .nav-links > a[href*="github.com"] { display: none; }
+}
+/* Phones, away from English: a gap keeps the two buttons apart, and one long
+   word in a footer column takes room from the other column. */
+@media (max-width: 480px) {
+  .lang-english { margin-inline-end: 4px; }
+  .not-english .footer-inner { grid-template-columns: auto auto; column-gap: 16px; }
 }
 /* Longer translated labels may wrap on phones rather than widen the page. */
 @media (max-width: 560px) {

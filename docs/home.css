@@ -94,6 +94,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  width: max-content;
   padding: 8px 14px 8px 11px;
   border-radius: 99px;
   background: var(--accent);
@@ -109,7 +110,7 @@
   user-select: none;
   transition: opacity 0.25s ease-out, transform 0.35s var(--ease-out);
 }
-.pad-hint svg { width: 18px; height: 18px; }
+.pad-hint svg { flex: none; width: 18px; height: 18px; }
 .was-moved .pad-hint { opacity: 0; pointer-events: none; transform: translateX(-50%) translateY(-6px); }
 .no-js .pad-hint { display: none; }
 
@@ -403,7 +404,7 @@
 .modes label:hover:not(:has(:checked)) { background: var(--raised); }
 .modes input { position: absolute; opacity: 0; pointer-events: none; }
 .modes strong { display: block; font-size: clamp(1.125rem, 0.9rem + 0.7vw, 1.5rem); font-weight: 600; letter-spacing: -0.02em; line-height: 1.25; }
-.modes label span { display: block; margin-top: 2px; color: var(--muted); font-size: 1rem; line-height: 1.35; transition: color 0.2s ease-out; }
+.modes label span { display: block; margin-top: 2px; text-wrap: balance; color: var(--muted); font-size: 1rem; line-height: 1.35; transition: color 0.2s ease-out; }
 .modes label:has(:checked), .modes label:has(:checked) span { color: var(--on-accent); }
 .modes label:has(:focus-visible) { outline: 2px solid var(--text); outline-offset: 2px; }
 .no-js .modes { display: none; }
@@ -425,7 +426,8 @@
   .pad-hint { top: 50%; left: auto; right: calc(100% + 12px); transform: translateY(-50%); }
   .was-moved .pad-hint { transform: translateY(-50%) translateX(6px); }
   .pad-hint svg { display: none; }
-  .pad-hint { padding: 8px 13px; }
+  /* As wide as the space beside the iPad; longer languages take two lines. */
+  .pad-hint { max-width: calc(300 * var(--u) - 2px); padding: 8px 13px; text-align: center; text-wrap: balance; white-space: normal; }
   .win-bar { height: calc(46 * var(--k) * var(--u)); font-size: calc(15 * var(--k) * var(--u)); }
   .song-play { width: calc(46 * var(--k) * var(--u)); height: calc(46 * var(--k) * var(--u)); }
   [data-side="left"] .pad-hint { right: auto; left: calc(100% + 12px); }
@@ -507,12 +509,14 @@
 .draw.has-pencil .pencil { opacity: 1; }
 .draw-hint { position: absolute; left: 60%; top: clamp(40px, 5vw, 80px); padding: 8px 14px; border-radius: 99px; background: var(--on-accent); color: var(--accent); font-size: 0.9375rem; font-weight: 600; line-height: 1.2; white-space: nowrap; pointer-events: none; transition: opacity 0.25s ease-out; }
 .was-drawn .draw-hint, .no-js .draw-hint { opacity: 0; }
+[dir="rtl"] .draw-hint { left: auto; right: 60%; }
 .draw-note { position: relative; z-index: 1; padding-bottom: 28px; font-size: 1rem; pointer-events: none; }
 .no-js .draw-text, .no-js .draw-foot, .no-js .pencil { display: none; }
 .no-js .draw { background: var(--accent) url("assets/world/harbour.webp") right 0 bottom 56px / auto 86% no-repeat; }
 @media (max-width: 760px) {
   .draw-in { min-height: 620px; }
   .draw-hint { left: var(--pad); top: auto; bottom: calc(62vw + 80px); }
+  [dir="rtl"] .draw-hint { right: var(--pad); }
   .feel dd { width: 60px; height: 60px; }
   .feel-press i { width: 60px; height: 60px; }
   .feel-tilt i { height: 60px; }
@@ -563,7 +567,10 @@
   .deck-stage .dv-pad > span { left: 5.42%; top: 3.53%; width: 89.6%; height: 93.1%; border-radius: 3.8% / 2.6%; }
   .deck-stage .dv-pad .frame { inset: auto; left: 50%; top: 50%; width: 144.74%; height: 69.1%; transform: translate(-50%, -50%) rotate(-90deg); }
   .deck-stage .dks { grid-template-columns: repeat(3, minmax(0, 1fr)); font-size: 3.7cqw; }
-  .dk small { left: 0.9em; right: auto; top: auto; bottom: 2.3em; max-width: none; text-align: start; }
+  .dk-song .bars { top: 0.9em; bottom: auto; }
+  /* There is room for one text: a message takes the label's place. */
+  .dk small { left: 0.9em; right: 0.7em; top: auto; bottom: 0.9em; max-width: none; line-height: 1.25; text-align: start; }
+  .dk:has(small:not(:empty)) b { opacity: 0; }
 }
 
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -628,6 +635,7 @@
 .speed-in { position: relative; display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 48px; }
 .speed h2 { font-size: clamp(1.75rem, 1.1rem + 2vw, 2.75rem); letter-spacing: -0.035em; line-height: 1.1; }
 .speed-n { display: block; width: fit-content; margin: 0.02em 0 0 -0.045em; color: var(--accent); font-size: clamp(9.5rem, 25vw, 25rem); font-weight: 600; letter-spacing: -0.07em; line-height: 0.82; padding-block: 0.03em 0.05em; }
+[dir="rtl"] .speed-n { margin-inline: 0.03em 0; }
 .speed-n sup { font-size: 0.3em; letter-spacing: 0; line-height: 0; vertical-align: 1.62em; margin-inline-start: 0.16em; }
 .speed-text { font-size: clamp(1.375rem, 1rem + 1.2vw, 2rem); font-weight: 500; letter-spacing: -0.02em; line-height: 1.25; }
 .speed-say { flex: 0 1 21em; padding-bottom: 1.6vw; }
@@ -647,7 +655,8 @@
 .family-stage { --f: calc((min(100vw, var(--measure) + 2 * var(--pad)) - 2 * var(--pad)) / 1376); --m: calc(0.92 * var(--f)); --d: calc(1.12 * var(--f)); --wx: 1023; --wy: 216; position: relative; height: calc(484 * var(--f)); margin-top: clamp(32px, 4vw, 56px); direction: ltr; -webkit-user-select: none; user-select: none; }
 .town { position: absolute; left: calc(var(--ox) * var(--f) * -1); top: calc(var(--oy) * var(--f) * -1); display: block; width: calc(1440 * var(--f)); height: calc(810.6 * var(--f)); }
 .town img { width: 100%; height: 100%; max-width: none; }
-.mac { position: absolute; left: 0; top: 0; width: calc(890 * var(--m)); height: calc(524.8 * var(--m)); }
+/* div: <html> also carries .mac, on a Mac. */
+div.mac { position: absolute; left: 0; top: 0; width: calc(890 * var(--m)); height: calc(524.8 * var(--m)); }
 .mac-screen { --f: var(--m); --ox: 0; --oy: 122; position: absolute; left: calc(49 * var(--f)); top: calc(17.8 * var(--f)); width: calc(791 * var(--f)); height: calc(473 * var(--f)); overflow: hidden; border-radius: calc(7 * var(--f)) calc(7 * var(--f)) 0 0; background: #000; }
 /* The tower tells your time (home.js). */
 .clock { position: absolute; left: 39.1%; top: 20.9%; width: 1.7%; translate: -50% -50%; opacity: 0; }
@@ -728,6 +737,9 @@
 .play-hint { position: absolute; left: 0; top: 0; padding: 8px 14px; border-radius: 99px; background: var(--accent); color: var(--on-accent); font-size: 0.9375rem; font-weight: 600; line-height: 1.2; white-space: nowrap; cursor: pointer; transition: opacity 0.25s ease-out, scale 0.25s ease-out; }
 .play .play-hint { margin: 0; font-size: 0.9375rem; line-height: 1.2; text-wrap: nowrap; }
 #wire .play-hint { left: calc(26 * var(--q)); top: calc(612 * var(--q)); }
+/* The pictures stay left to right; a line of Arabic in one still reads its own way. */
+[dir="rtl"] :is(.play-hint, .pad-hint span, .cam-ask :is(strong, p)) { direction: rtl; }
+[dir="rtl"] .pad-hint span { unicode-bidi: isolate; }
 .was-tried .play-hint, .is-plugged .play-hint, .no-js .play-hint { opacity: 0; scale: 0.9; pointer-events: none; }
 .wire-lines { position: absolute; left: 0; top: 0; width: 100%; height: calc(714 * var(--q)); overflow: visible; }
 .wire-cable { stroke: #d9d9de; stroke-width: 11; stroke-linecap: round; }
