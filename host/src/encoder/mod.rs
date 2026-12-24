@@ -22,7 +22,7 @@ use crate::supervisor::Publisher;
 pub mod input;
 use input::{select_input, EncoderInput};
 mod keeping_up;
-use keeping_up::SleepingCard;
+use keeping_up::{SleepingCard, WideScreen};
 mod nvenc;
 #[cfg(target_os = "macos")]
 pub mod videotoolbox;
@@ -243,6 +243,7 @@ fn run_encode_loop(
     let mut hevc_open_failed = false;
     let mut last_size = (0, 0);
     let mut sleeping_card = SleepingCard::new();
+    let mut wide_screen = WideScreen::new();
     let mut stall_recovery = StallRecovery::default();
     // An open in the lane going on in the background while libx264 streams.
     let mut background: Option<Behind> = None;
@@ -418,13 +419,16 @@ fn run_encode_loop(
                 session.session_id(),
             )
         };
+        // A card can refuse a tall screen as HEVC and take the same one wide.
+        let resized = std::mem::replace(&mut last_size, size) != size;
+        if resized {
+            wide_screen = WideScreen::new();
+        }
         let hevc_wanted = wants_hevc(
             too_large,
             shared.hevc_enabled.load(Ordering::SeqCst),
             session_id.map(|_| client_hevc),
-        );
-        // A card can refuse a tall screen as HEVC and take the same one wide.
-        let resized = std::mem::replace(&mut last_size, size) != size;
+        ) && !(too_large && wide_screen.on_processor());
         if !hevc_wanted || (too_large && resized) {
             hevc_open_failed = false;
         }
@@ -1139,13 +1143,25 @@ fn run_encode_loop(
         }
         if !given_again {
             let busy = converted + encoded.unwrap_or_else(|| encode_start.elapsed());
+            let (number, now) = (raw_frame.frame_number, Instant::now());
             if encoder.opened_encoder.ends_with("_nvenc")
-                && sleeping_card.picture(busy, Instant::now())
+                && sleeping_card.picture(number, busy, now)
             {
                 if let Some(card) = *shared.wake_adapter.lock() {
                     debug!("The graphics card encodes slowly; waking it");
                     crate::gpu_wake::wake(card, || true);
                 }
+            }
+            let by_card = is_hardware_encoder(&encoder.opened_encoder);
+            if too_large && wide_screen.picture(by_card, number, busy, now) {
+                info!(
+                    now = if by_card {
+                        "processor"
+                    } else {
+                        "graphics card"
+                    },
+                    "The encoder does not keep up with this large screen; the other one takes over"
+                );
             }
         }
         owed_keyframe = OwedKeyframe::after_encode(
