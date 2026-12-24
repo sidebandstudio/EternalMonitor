@@ -754,13 +754,14 @@ final class USBLinkFailureTests: XCTestCase {
     }
 
     /// Streaming over the cable, with automatic reconnecting on.
-    private func streamOverCable(timing: ConnectionManager.Timing, hostCaps: UInt16 = 0,
+    private func streamOverCable(timing: ConnectionManager.Timing, hostCaps: UInt16 = 0, token: Data = Data(17...32),
+                                 pairings: PairingStore = .shared,
                                  wifi: @escaping (UInt16) -> any MediaLink = { UDPReceiver(port: $0) })
         async throws -> (ConnectionManager, FramedLink) {
         UserDefaults.standard.set(true, forKey: "autoReconnect")
-        let manager = ConnectionManager(timing: timing, udpReceiver: wifi)
+        let manager = ConnectionManager(timing: timing, udpReceiver: wifi, pairingStore: pairings)
         let cable = try await plugIn(manager)
-        await answer(hostCaps: hostCaps)
+        await answer(token: token, hostCaps: hostCaps)
         try await until("the cable's session") { manager.hostInfo != nil }
         try sendKeyframeOverCable()
         try await until("streaming over the cable") { manager.state == .connected }
@@ -1045,6 +1046,32 @@ final class USBLinkFailureTests: XCTestCase {
         try await until("the cable failed") { manager.state == .disconnected }
         let more = await Task.detached { wifi.helloAttempts(within: 1.5) }.value
         XCTAssertEqual(more, 0)
+    }
+
+    /// The last PC on Wi-Fi was on the cable before, too. Its pairing says
+    /// nothing about the PC that is on the cable now, also when that one
+    /// doesn't ask for a pairing and sends none.
+    func testThePairingOfAnEarlierPCOnTheCableIsNotTheOneThatIsIn() async throws {
+        let attic = Data(33...48), none = Data(count: 16)
+        // What the PC on the cable sends, and the name of the one on Wi-Fi.
+        for (sent, last, falls) in [(none, "Attic PC", false), (Data(17...32), "Attic PC", false),
+                                    (none, "Test PC", true), (attic, "Attic PC", true)] {
+            let what = "sent \(sent.first ?? 0), last \(last)"
+            let wifi = FakeUDPHost()
+            enableWiFiFallback(to: wifi)
+            RecentConnectionStore.shared.connections = [
+                RecentConnection(host: "127.0.0.1", port: wifi.port, lastUsed: .now, isUSB: false, name: last, found: false)]
+            let pairings = PairingStore(storage: MemoryPairingStorage())
+            try pairings.save(token: attic, hostName: last, address: PairingStore.address(host: "127.0.0.1", port: wifi.port))
+            try pairings.save(token: attic, hostName: last, address: "USB")
+            let (manager, link) = try await streamOverCable(timing: fast, token: sent, pairings: pairings)
+            defer { link.stop(); manager.cancel() }
+            unplug()
+            try await until("the cable came out") { manager.state == .disconnected }
+            if !falls { XCTAssertEqual(manager.problem, .lost(.cableUnplugged), what) }
+            let attempts = await Task.detached { wifi.helloAttempts(within: falls ? 3 : 1) }.value
+            XCTAssertEqual(attempts > 0, falls, what)
+        }
     }
 
     /// The same PC is looked for over Wi-Fi. With Wi-Fi off too, what the
@@ -1357,6 +1384,15 @@ final class USBLinkFailureTests: XCTestCase {
         XCTAssertEqual(manager.problem, .pcUpdating(.reconnecting))
         XCTAssertEqual(manager.reconnectAttempt, 1, "a restarting PC keeps the automatic cycle")
         try await finishConnecting(manager, to: wifi)
+    }
+}
+
+private final class MemoryPairingStorage: PairingStorage {
+    private var values: [String: Data] = [:]
+    func records() throws -> [PairingRecord] { values.map { PairingRecord(account: $0.key, token: $0.value) } }
+    func save(account: String, token: Data) throws { values[account] = token }
+    func remove(account: String?) throws {
+        if let account { values.removeValue(forKey: account) } else { values.removeAll() }
     }
 }
 
