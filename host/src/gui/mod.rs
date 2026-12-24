@@ -48,6 +48,7 @@ mod connection_check;
 mod desk;
 mod driver_wait;
 mod feedback_panel;
+mod first_look;
 mod fonts;
 mod home;
 mod icons;
@@ -597,6 +598,7 @@ impl AnalyzerApp {
         platform: Platform,
     ) -> Self {
         renderer::remember_window(cc);
+        first_look::dark(cc);
         widgets::set_reduced_motion(&cc.egui_ctx, reduced_motion(platform));
         // Load persisted settings first; values fall back to the live runtime state when the
         // file is missing or unreadable.
