@@ -1283,7 +1283,6 @@
   "Older app versions can't connect any more": "旧版 App 已无法连接",
   "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "在该设备上更新 EternalMonitor 后即可连接。你也可以在“设置”中再允许旧版 App 连接 30 天。",
   "A new Beta is ready": "新的 Beta 版已就绪",
-  "A new version is ready": "新版本已就绪",
   "About half a minute. After that, EternalMonitor stays closed.": "大约半分钟。之后 EternalMonitor 会保持关闭。",
   "After that it stays closed. Leave the PC on until then.": "之后会保持关闭。在那之前请不要关电脑。",
   "All changes": "所有更改",
@@ -1357,7 +1356,7 @@
   "Beta": "测试版",
   "On your iPhone or iPad": "在你的 iPhone 或 iPad 上",
   "Point its camera at the code.": "用它的相机对准二维码。",
-  "EternalMonitor {version} is ready": "EternalMonitor {version} 已就绪",
+  "{name} is ready": "{name} 已就绪",
   "Takes about half a minute.": "大约需要半分钟。",
   "Windows asks you first.": "Windows 会先询问你。"
 }

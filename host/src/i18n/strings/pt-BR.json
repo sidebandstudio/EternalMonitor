@@ -1283,7 +1283,6 @@
   "Older app versions can't connect any more": "Versões antigas do app não podem mais se conectar",
   "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Atualize o EternalMonitor nesse dispositivo e ele se conecta. Nos Ajustes você pode permitir apps mais antigos por mais 30 dias.",
   "A new Beta is ready": "Uma nova Beta está pronta",
-  "A new version is ready": "Uma nova versão está pronta",
   "About half a minute. After that, EternalMonitor stays closed.": "Leva cerca de meio minuto. Depois, o EternalMonitor fica fechado.",
   "After that it stays closed. Leave the PC on until then.": "Depois ele fica fechado. Deixe o PC ligado até lá.",
   "All changes": "Todas as mudanças",
@@ -1357,7 +1356,7 @@
   "Beta": "Beta",
   "On your iPhone or iPad": "No seu iPhone ou iPad",
   "Point its camera at the code.": "Aponte a câmera dele para o código.",
-  "EternalMonitor {version} is ready": "O EternalMonitor {version} está pronto",
+  "{name} is ready": "O {name} está pronto",
   "Takes about half a minute.": "Leva cerca de meio minuto.",
   "Windows asks you first.": "O Windows pergunta antes."
 }

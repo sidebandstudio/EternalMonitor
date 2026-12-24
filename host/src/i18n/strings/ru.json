@@ -1283,7 +1283,6 @@
   "Older app versions can't connect any more": "Старые версии приложения больше не подключаются",
   "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Обновите EternalMonitor на этом устройстве, и оно подключится. В настройках можно разрешить старые версии ещё на 30 дней.",
   "A new Beta is ready": "Готова новая Beta",
-  "A new version is ready": "Готова новая версия",
   "About half a minute. After that, EternalMonitor stays closed.": "Около полминуты. После этого EternalMonitor останется закрытым.",
   "After that it stays closed. Leave the PC on until then.": "После этого он останется закрытым. До тех пор не выключайте ПК.",
   "All changes": "Все изменения",
@@ -1357,7 +1356,7 @@
   "Beta": "Бета-версия",
   "On your iPhone or iPad": "На вашем iPhone или iPad",
   "Point its camera at the code.": "Наведите его камеру на код.",
-  "EternalMonitor {version} is ready": "Готова версия EternalMonitor {version}",
+  "{name} is ready": "Готова версия {name}",
   "Takes about half a minute.": "Займёт около полминуты.",
   "Windows asks you first.": "Сначала Windows спросит вас."
 }

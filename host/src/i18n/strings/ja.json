@@ -1283,7 +1283,6 @@
   "Older app versions can't connect any more": "古いバージョンのアプリは接続できなくなりました",
   "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "そのデバイスのEternalMonitorをアップデートすると接続できます。設定で、古いアプリをあと30日間許可できます。",
   "A new Beta is ready": "新しいベータ版の準備ができました",
-  "A new version is ready": "新しいバージョンの準備ができました",
   "About half a minute. After that, EternalMonitor stays closed.": "30秒ほどです。そのあとEternalMonitorは閉じたままになります。",
   "After that it stays closed. Leave the PC on until then.": "そのあとは閉じたままになります。それまでPCの電源を切らないでください。",
   "All changes": "すべての変更",
@@ -1357,7 +1356,7 @@
   "Beta": "ベータ版",
   "On your iPhone or iPad": "iPhoneまたはiPadで",
   "Point its camera at the code.": "そのカメラをコードに向けてください。",
-  "EternalMonitor {version} is ready": "EternalMonitor {version}の準備ができました",
+  "{name} is ready": "{name}の準備ができました",
   "Takes about half a minute.": "30秒ほどかかります。",
   "Windows asks you first.": "最初にWindowsが確認します。"
 }

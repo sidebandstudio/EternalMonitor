@@ -1365,7 +1365,7 @@ fn updates_are_off(shared: &SharedControl, dir: &Path, results: &mut SnapshotRes
 
     let mut window = window(shared, egui::vec2(1040.0, 720.0));
     window.run_steps(4);
-    for offer in ["A new version is ready", "Update now", "Later"] {
+    for offer in ["EternalMonitor 99.0 is ready", "Update now", "Later"] {
         assert!(window.query_by_label(offer).is_none(), "{offer}");
     }
     // The updater never started: it would have rewritten its state file.

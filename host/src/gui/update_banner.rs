@@ -110,10 +110,11 @@ struct Look<'a> {
     icon: Icon,
     color: Color32,
     title: &'a str,
-    body: &'a str,
+    /// Sentences. Where they don't fit on one line, only the first is said.
+    body: &'a [&'a str],
     /// What `body` says in its other state. The taller of the two makes the
     /// height, so that nothing moves when it changes.
-    or_body: &'a str,
+    or_body: &'a [&'a str],
     /// How far the whole update is, from the click until the app is back.
     part: Option<f32>,
     buttons: &'a [&'a str],
@@ -153,7 +154,21 @@ fn line(ui: &mut Ui, look: Look<'_>, under: impl FnOnce(&mut Ui), buttons: impl 
         let title_height = widgets::wrapped_galley(ui, look.title, width, title)
             .size()
             .y;
-        let body_height = [look.body, look.or_body]
+        let said = |ui: &Ui, sentences: &[&str]| match sentences {
+            [] => String::new(),
+            [only] => only.to_string(),
+            [first, ..] => {
+                let all = join(sentences);
+                let fits = widgets::wrapped_galley(ui, &all, width, body).rows.len() == 1;
+                if fits {
+                    all
+                } else {
+                    first.to_string()
+                }
+            }
+        };
+        let text = said(ui, look.body);
+        let body_height = [&text, &said(ui, look.or_body)]
             .into_iter()
             .filter(|text| !text.is_empty())
             .map(|text| 3.0 + widgets::wrapped_galley(ui, text, width, body).size().y)
@@ -181,9 +196,9 @@ fn line(ui: &mut Ui, look: Look<'_>, under: impl FnOnce(&mut Ui), buttons: impl 
         ui.ctx().accesskit_node_builder(heading.id, |node| {
             node.set_live(egui::accesskit::Live::Polite);
         });
-        if !look.body.is_empty() {
+        if !text.is_empty() {
             words.add_space(3.0);
-            widgets::wrapped(&mut words, look.body, body);
+            widgets::wrapped(&mut words, &text, body);
         }
         let place = if below {
             ui.add_space(12.0);
@@ -365,8 +380,8 @@ impl AnalyzerApp {
             icon: Icon::Download,
             color: ACCENT,
             title: "",
-            body: "",
-            or_body: "",
+            body: &[],
+            or_body: &[],
             part: None,
             buttons: &[],
         };
@@ -402,11 +417,8 @@ impl AnalyzerApp {
                 let title = if beta {
                     tr("A new Beta is ready").to_string()
                 } else {
-                    let version = short_version(version);
-                    trf(
-                        "EternalMonitor {version} is ready",
-                        &[("version", &version)],
-                    )
+                    let name = format!("EternalMonitor {}", short_version(version));
+                    trf("{name} is ready", &[("name", &name)])
                 };
                 let connected = self.updates.would_interrupt();
                 let takes = tr("Takes about half a minute.");
@@ -414,15 +426,15 @@ impl AnalyzerApp {
                 let in_place = self.updates.installs_in_place();
                 // Once the list is open, the best of it stands there.
                 let opened = match (in_place, connected) {
-                    (false, _) => page.to_string(),
-                    (true, false) => join(&[takes, tr("Windows asks you first.")]),
-                    (true, true) => join(&[takes, tr("Your iPad's picture comes back by itself.")]),
+                    (false, _) => vec![page],
+                    (true, false) => vec![takes, tr("Windows asks you first.")],
+                    (true, true) => vec![takes, tr("Your iPad's picture comes back by itself.")],
                 };
-                let closed = match &news {
-                    Some((here, english)) => {
-                        let reason = i18n::given(&here.reason, &english.reason);
-                        join(&[&reason, if in_place { takes } else { page }])
-                    }
+                let reason = news
+                    .as_ref()
+                    .map(|(here, english)| i18n::given(&here.reason, &english.reason));
+                let closed = match &reason {
+                    Some(reason) => vec![reason.as_str(), if in_place { takes } else { page }],
                     None => opened.clone(),
                 };
                 let (body, or_body) = if self.update_more {
@@ -466,7 +478,7 @@ impl AnalyzerApp {
                 let (cancel, now) = (tr("Cancel"), tr("Do it now"));
                 let look = Look {
                     title: tr("It updates when you disconnect"),
-                    body: tr("Go on as long as you like."),
+                    body: &[tr("Go on as long as you like.")],
                     buttons: &[cancel, now],
                     ..look
                 };
@@ -484,11 +496,11 @@ impl AnalyzerApp {
                 let cancel = tr("Cancel");
                 let look = Look {
                     title: tr("Getting the new version"),
-                    body: if self.updates.then_closes() {
+                    body: &[if self.updates.then_closes() {
                         tr("EternalMonitor updates, then it stays closed.")
                     } else {
                         tr("You can go on working.")
-                    },
+                    }],
                     part: Some(part.unwrap_or(0.0) * eternal_updater::DOWNLOADED),
                     buttons: &[cancel],
                     ..look
@@ -505,7 +517,7 @@ impl AnalyzerApp {
             Notice::Installing => {
                 let look = Look {
                     title: tr("Windows asks in a moment. Click Yes"),
-                    body: tr("It goes on by itself after that."),
+                    body: &[tr("It goes on by itself after that.")],
                     part: Some(eternal_updater::DOWNLOADED),
                     ..look
                 };
@@ -522,7 +534,7 @@ impl AnalyzerApp {
                     icon: Icon::Warning,
                     color: WARNING,
                     title,
-                    body,
+                    body: &[body],
                     buttons: &[later, again],
                     ..look
                 };
@@ -564,7 +576,7 @@ impl AnalyzerApp {
                     icon: Icon::Warning,
                     color: WARNING,
                     title,
-                    body,
+                    body: &[body],
                     buttons: &[later, button],
                     ..look
                 };

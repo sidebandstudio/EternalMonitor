@@ -536,11 +536,13 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
         .get_by_role_and_label(Role::CheckBox, "Check for updates automatically")
         .click();
     harness.run_steps(4);
-    // The offer is on every page, Settings included.
-    harness.get_by_label("A new version is ready");
+    // The offer is on the home page. Settings has its own row for it.
+    assert!(harness
+        .query_by_label("EternalMonitor 99.0 is ready")
+        .is_none());
     harness.get_by_label("Version 99.0.0 is ready.");
     press(&mut harness, "Back");
-    harness.get_by_label("A new version is ready");
+    harness.get_by_label("EternalMonitor 99.0 is ready");
     // Setup did not install this test binary, so Update now only opens the
     // download page.
     harness.get_by_label_contains("Update now opens the download page.");

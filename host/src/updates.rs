@@ -173,8 +173,7 @@ pub struct Release {
     pub version: String,
     pub installer: String,
     pub sha256: String,
-    /// What it says about itself, by language code. Without it the offer is
-    /// "A new version is ready".
+    /// What it says about itself, by language code.
     #[serde(default)]
     pub news: BTreeMap<String, News>,
     /// Spreads the automatic prompt for this release over a few days.
@@ -1767,7 +1766,7 @@ impl State {
         // An iPad that connects from now on is not cut off.
         self.force = self.streaming;
         tracing::info!(
-            version = ?self.chosen.as_ref().map(|release| &release.version),
+            version = %self.chosen.as_ref().map_or("none", |release| &release.version),
             streaming = self.streaming,
             "Update now clicked"
         );

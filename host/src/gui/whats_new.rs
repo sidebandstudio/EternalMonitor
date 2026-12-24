@@ -465,15 +465,14 @@ fn thing_card(ui: &mut Ui, thing: &Thing, chosen: bool) -> Response {
     );
     widgets::focus_ring(ui, &response, rect, 12.0);
     let inside = rect.shrink2(vec2(PAD, PAD - 1.0));
-    ui.scope_builder(egui::UiBuilder::new().max_rect(inside), |ui| {
-        ui.spacing_mut().item_spacing.y = 4.0;
-        let kind = kind_word(ui, thing.kind, 0.0);
-        ui.ctx().accesskit_node_builder(response.id, |node| {
-            node.set_described_by(vec![kind.id.accesskit_id()])
-        });
-        let at = pos2(inside.left(), ui.cursor().top());
-        ui.painter().galley(at, galley, TEXT);
+    // Not a scope: the next card begins under this one, not under its texts.
+    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(inside));
+    let kind = kind_word(&mut inner, thing.kind, 0.0);
+    ui.ctx().accesskit_node_builder(response.id, |node| {
+        node.set_described_by(vec![kind.id.accesskit_id()])
     });
+    let at = pos2(inside.left(), kind.rect.bottom() + 4.0);
+    ui.painter().galley(at, galley, TEXT);
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -487,11 +486,10 @@ fn chosen_thing(ui: &mut Ui, thing: &Thing, at: usize, began: &mut Option<f64>) 
         scenes::show(ui, rect, scene, now - since);
         if widgets::moving(ui.ctx(), 1.0) > 0.0 {
             let corner = Rect::from_min_size(rect.max - vec2(40.0, 40.0), vec2(30.0, 30.0));
-            ui.scope_builder(egui::UiBuilder::new().max_rect(corner), |ui| {
-                if widgets::icon_button(ui, Icon::Refresh, tr("Play again")).clicked() {
-                    *began = None;
-                }
-            });
+            let mut corner = ui.new_child(egui::UiBuilder::new().max_rect(corner));
+            if widgets::icon_button(&mut corner, Icon::Refresh, tr("Play again")).clicked() {
+                *began = None;
+            }
         }
     }
     ui.add_space(14.0);

@@ -712,8 +712,10 @@ fn a_newer_version_waits_out_the_pause_and_is_offered_again() {
 
     s.saved.laters = 3;
     s.saved.later = Some(("0.3.2".into(), 1000));
-    assert!(!s.quiet(2000));
+    // The small "Update" at the top stays until then.
+    assert!(s.quiet(2000));
     assert_eq!(s.notice(1000 + 30 * DAY), next);
+    assert!(!s.quiet(1000 + 30 * DAY));
     assert_eq!(s.later(31 * DAY), Some(Again::InAMonth));
 }
 

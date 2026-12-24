@@ -703,15 +703,14 @@ mod tests {
     #[test]
     fn a_finished_version_gets_betas_only_when_the_user_asked() {
         let (finished, beta) = ("0.4.0", "0.4.0-beta.20261224.60");
-        for saved in [
-            "{}",
-            r#"{"beta_updates":true}"#,
-            r#"{"beta_updates":false}"#,
-        ] {
-            let old: SettingsFile = serde_json::from_str(saved).unwrap();
-            assert!(!old.gets_betas(finished), "{saved}");
+        let saved = |more: &str| -> SettingsFile {
+            let old = r#"{"bitrate_mbps":15,"target_fps":60,"start_on_boot":false"#;
+            serde_json::from_str(&format!("{old}{more}}}")).unwrap()
+        };
+        for more in ["", r#","beta_updates":true"#, r#","beta_updates":false"#] {
+            assert!(!saved(more).gets_betas(finished), "{more}");
         }
-        let mut settings: SettingsFile = serde_json::from_str("{}").unwrap();
+        let mut settings = saved("");
         assert!(settings.gets_betas(beta));
         assert!(!SettingsFile::default().gets_betas(finished));
         // It lasts through the Beta and the next finished version.

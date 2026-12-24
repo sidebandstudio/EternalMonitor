@@ -44,7 +44,7 @@ top-level `schema` stays 1; a newer one would stop old apps' update checks.
 | Field | Type | Range | Default (missing or bad) |
 | --- | --- | --- | --- |
 | `windows.note`, `ipad.note` | string | 1–200 characters, no control, format or line/paragraph separator characters (Unicode Cc, Cf, Zl, Zp) | no note |
-| `windows.news` | `{ "en": { "reason": "…", "things": [["new", "…"]] }, … }` | the 11 languages; each text as for `note`; `new`, `better` or `fixed`; at most 20 things | "A new version is ready" |
+| `windows.news` | `{ "en": { "reason": "…", "things": [["new", "…"]] }, … }` | the 11 languages; each text as for `note`; `new`, `better` or `fixed`; at most 20 things | the offer says only that the version is ready |
 | `windows.rollout`, `ipad.rollout` | `{ "start": "YYYY-MM-DDTHH:MM:SSZ", "days": N }` | `days` 0–14 | everyone at once |
 | `windows.config.schema`, `ipad.config.schema` | integer | 1 | whole `config` ignored |
 | `windows.config.attach_timeout_s` | integer seconds | 30–60 | 30 |
