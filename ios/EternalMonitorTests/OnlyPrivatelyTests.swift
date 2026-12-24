@@ -1,5 +1,7 @@
 import CryptoKit
 import Darwin
+import Network
+import os
 import XCTest
 @testable import EternalMonitor
 @testable import EternalTransportV3
@@ -27,7 +29,8 @@ private class OtherPC: @unchecked Sendable {
     private var heard: [Data] = []
     private var isOpen = true
     var answer: (Data) -> [Data] = { _ in [] }
-    private var last: (sockaddr_storage, socklen_t)?
+    /// To whoever spoke last, over Wi-Fi or the cable.
+    private var reply: ((Data) -> Void)?
 
     init() {
         var address = sockaddr_in()
@@ -59,7 +62,9 @@ private class OtherPC: @unchecked Sendable {
                 guard count > 0 else { continue }
                 let data = Data(buffer.prefix(count))
                 lock.withLock { heard.append(data) }
-                if Self.kind(data) != App.PacketType.identify.rawValue { last = (from, length) }
+                if Self.kind(data) != App.PacketType.identify.rawValue {
+                    lock.withLock { reply = { [self, from, length] in send($0, to: (from, length)) } }
+                }
                 for reply in answer(data) { send(reply, to: (from, length)) }
             }
             Darwin.close(fd)
@@ -69,7 +74,59 @@ private class OtherPC: @unchecked Sendable {
     func stop() { lock.withLock { isOpen = false } }
     static func kind(_ data: Data) -> UInt8 { data.count > 3 ? data[data.startIndex + 3] : 0 }
     var all: [Data] { lock.withLock { heard } }
-    func say(_ data: Data) { if let last { send(data, to: last) } }
+    func say(_ data: Data) { lock.withLock { reply }?(data) }
+
+    /// The same PC on a cable: a link past its first bytes, as the app takes it.
+    @MainActor
+    func plugIn() async throws -> FramedLink {
+        let server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP)
+        defer { Darwin.close(server) }
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var size = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let bindSize = size
+        let port = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                XCTAssertEqual(Darwin.bind(server, $0, bindSize), 0)
+                XCTAssertEqual(getsockname(server, $0, &size), 0)
+            }
+            return UInt16(bigEndian: pointer.pointee.sin_port)
+        }
+        XCTAssertEqual(listen(server, 1), 0)
+        var timeout = timeval(tv_sec: 5, tv_usec: 0)
+        setsockopt(server, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        let link = FramedLink(connection: NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp))
+        let isReady = OSAllocatedUnfairLock(initialState: false)
+        link.onPreambleReady = { isReady.withLock { $0 = true } }
+        link.validatePreamble()
+        let cable = accept(server, nil, nil)
+        XCTAssertGreaterThanOrEqual(cable, 0)
+        var on: Int32 = 1
+        setsockopt(cable, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        let write = { (data: Data) in _ = data.withUnsafeBytes { Darwin.send(cable, $0.baseAddress, $0.count, 0) } }
+        write(EMLinkFramer.preamble)
+        let say = { (data: Data) in if let framed = try? EMLinkFramer.encode(data) { write(framed) } }
+        lock.withLock { reply = say }
+        Thread.detachNewThread { [self] in
+            var framer = EMLinkFramer(expectsPreamble: false)
+            var buffer = [UInt8](repeating: 0, count: 65_536)
+            while true {
+                let count = recv(cable, &buffer, buffer.count, 0)
+                guard count > 0, let datagrams = try? framer.append(Data(buffer.prefix(count))) else { break }
+                for data in datagrams {
+                    lock.withLock { heard.append(data) }
+                    answer(data).forEach(say)
+                }
+            }
+            Darwin.close(cable)
+        }
+        let end = Date() + 5
+        while !isReady.withLock({ $0 }), Date() < end { try await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertTrue(isReady.withLock { $0 })
+        return link
+    }
 
     private func send(_ data: Data, to client: (sockaddr_storage, socklen_t)) {
         var (to, length) = client
@@ -104,6 +161,10 @@ private final class SealedPC: OtherPC, @unchecked Sendable {
                 var body: [UInt8] = [1]
                 for part in [Array(bytes[17..<33]), host.bytes, id16(0xC0).bytes, [5], Array("0.4.0".utf8)] { body += part }
                 return [Data([0x45, 0x4D, 2, CodeWire.answerType, 0, 0, UInt8(body.count), 0] + [UInt8](repeating: 0, count: 8) + body)]
+            case App.PacketType.hello2.rawValue:
+                // Over the cable it is locked, until the iPad has shown its key.
+                guard case .hello2(let hello)? = App.parseControl(data)?.message else { return [] }
+                return [FakeUDPHost.ack(nonce: hello.clientNonce, status: .failed, hostName: name, reason: "locked")]
             case V3.sealedType:
                 guard let session, let record = try? session.1.open(bytes) else { return [] }
                 lock.withLock { said.append((record.innerType, record.body)) }
@@ -174,7 +235,7 @@ final class OnlyPrivatelyTests: XCTestCase {
     }
 
     /// An app that was paired with "Test PC", which had `pc`'s address.
-    private func app(for pc: OtherPC, paired: Bool = true) throws -> ConnectionManager {
+    private func app(for pc: OtherPC, paired: Bool = true, camera: CameraModel? = nil) throws -> ConnectionManager {
         let pairings = PairingStore(storage: storage)
         if paired {
             var ring = KeyRing.fresh(hostId: host)
@@ -183,6 +244,7 @@ final class OnlyPrivatelyTests: XCTestCase {
             try keys.save(ring)
             let address = PairingStore.address(host: "127.0.0.1", port: pc.port)
             try pairings.save(token: PairingStore.reference(host), hostName: "Test PC", address: address)
+            try pairings.save(token: PairingStore.reference(host), hostName: "Test PC", address: "USB", replaces: false)
             ProvenPCs.remember(address, pairing: PairingStore.reference(host))
         }
         RecentConnectionStore.shared.connections = [
@@ -193,7 +255,7 @@ final class OnlyPrivatelyTests: XCTestCase {
         var timing = ConnectionManager.Timing(connectTimeoutSeconds: 8, reconnectGraceSeconds: 0.1, reconnectBackoffSeconds: { _ in 0.05 },
                                               pcReturnDebounceSeconds: 0.1, pcReturnProbeSeconds: 0.5)
         timing.reconnectAskSeconds = 0.2
-        let manager = ConnectionManager(timing: timing, pairingStore: pairings, privateKeys: keys)
+        let manager = ConnectionManager(timing: timing, pairingStore: pairings, privateKeys: keys, camera: camera)
         let route = MovedPC.Route(interface: "en0", direct: true, address: "127.0.0.1", netmask: "255.0.0.0")
         manager.localRoute = { _, _ in route }
         manager.logPath = { _, _ in MovedPC.Path(kind: "wifi", route: route) }
@@ -345,13 +407,10 @@ final class OnlyPrivatelyTests: XCTestCase {
         XCTAssertEqual(hellos(pc), [])
     }
 
-    /// The picture was up and the PC went quiet; what answers after that has
-    /// no key.
     /// Through the whole app and back, and nobody's while it is switched off
     /// for everybody.
     func testASessionCarriesTheCameraOnceItIsOffered() async throws {
-        addTeardownBlock { CameraModel.isOffered = false }
-        XCTAssertFalse(CameraModel.isOffered)
+        offerTheCamera()
         for isOffered in [false, true] {
             CameraModel.isOffered = isOffered
             let pc = SealedPC(host: host, key: real, rights: [.screen, .controls, .camera])
@@ -359,8 +418,7 @@ final class OnlyPrivatelyTests: XCTestCase {
             let manager = try app(for: pc); defer { manager.cancel() }
             manager.connect(host: "127.0.0.1", port: pc.port)
             try await until("the session") { manager.hostInfo != nil }
-            let wanted: [UInt8] = [1, 0, 0, 0, 0xD0, 2, 0, 0, 0, 0, 0, 0, 0]
-            pc.say(Data(try pc.sealer().seal(innerType: CameraMessage.wanted, body: wanted)))
+            pc.say(Data(try pc.sealer().seal(innerType: CameraMessage.wanted, body: Self.wanted)))
             // It comes after that.
             try pc.showPicture()
             try await until("the picture") { manager.state == .connected }
@@ -374,6 +432,125 @@ final class OnlyPrivatelyTests: XCTestCase {
         }
     }
 
+    /// Every datagram the iPad sends while its camera runs, over Wi-Fi and over
+    /// the cable: all of them are sealed, and no picture can be read in one.
+    func testARunningCameraIsOnlyHeardSealed() async throws {
+        offerTheCamera()
+        for overCable in [false, true] {
+            let pc = SealedPC(host: host, key: real, rights: [.screen, .controls, .camera])
+            pc.start(); defer { pc.stop() }
+            let camera = filming()
+            let manager = try app(for: pc, camera: camera); defer { manager.cancel() }
+            try await connect(manager, to: pc, overCable: overCable)
+            try pc.showPicture()
+            try await until("the picture") { manager.state == .connected }
+            let before = pc.all.count
+            pc.say(Data(try pc.sealer().seal(innerType: CameraMessage.wanted, body: Self.wanted)))
+            try await until("the question") { camera.phase == .asking }
+            camera.start(.front)
+            try await until("the camera's pictures") { pc.heard(CameraMessage.piece).count > 30 }
+            camera.stop()
+            try await until("the end") { pc.heard(CameraMessage.state).last?[4] == CameraState.Doing.off.rawValue }
+
+            let all = pc.all
+            XCTAssertEqual(all.filter(Self.isAboutTheCamera), [])
+            XCTAssertEqual(all.dropFirst(before).filter { OtherPC.kind($0) != V3.sealedType }, [])
+            for piece in pc.heard(CameraMessage.piece) {
+                let start = Data(piece.prefix(CameraPiece.headerSize))
+                XCTAssertFalse(all.contains { $0.range(of: start) != nil }, "it can be read")
+            }
+        }
+    }
+
+    /// A PC without a private connection hears nothing about the camera,
+    /// whatever it says and whatever the person taps.
+    func testAnUnsealedSessionHearsNothingAboutTheCamera() async throws {
+        offerTheCamera()
+        for isOn in [true, false] {
+            for overCable in [false, true] {
+                UserDefaults.standard.set(isOn, forKey: "privateConnection")
+                KnownPCs.connectedWithoutKey("Test PC")
+                let pc = olderPC(.ok); defer { pc.stop() }
+                let camera = filming()
+                let manager = try app(for: pc, paired: false, camera: camera); defer { manager.cancel() }
+                try await connect(manager, to: pc, overCable: overCable)
+                try await listens(to: pc, manager, camera)
+            }
+        }
+    }
+
+    /// The camera runs, and the person goes on to a PC without a private
+    /// connection: the camera is off, and that PC hears nothing about it.
+    func testTheCameraEndsBeforeAnUnsealedSession() async throws {
+        offerTheCamera()
+        for overCable in [false, true] {
+            let pc = SealedPC(host: host, key: real, rights: [.screen, .controls, .camera])
+            pc.start(); defer { pc.stop() }
+            let camera = filming()
+            let manager = try app(for: pc, camera: camera); defer { manager.cancel() }
+            try await connect(manager, to: pc, overCable: false)
+            pc.say(Data(try pc.sealer().seal(innerType: CameraMessage.wanted, body: Self.wanted)))
+            try await until("the question") { camera.phase == .asking }
+            camera.start(.front)
+            try await until("the camera's pictures") { !pc.heard(CameraMessage.piece).isEmpty }
+
+            KnownPCs.connectedWithoutKey("Older PC")
+            let older = olderPC(.ok, name: "Older PC"); defer { older.stop() }
+            manager.disconnect()
+            try await connect(manager, to: older, overCable: overCable)
+            try await listens(to: older, manager, camera)
+            XCTAssertEqual(pc.all.filter(Self.isAboutTheCamera), [])
+        }
+    }
+
+    private static let wanted: [UInt8] = [1, 0, 0, 0, 0xD0, 2, 0, 0, 0, 0, 0, 0, 0]
+
+    private func offerTheCamera() {
+        let before = CameraModel.isOffered
+        addTeardownBlock { @MainActor in
+            CameraModel.isOffered = before
+            StaysAwake.forCamera = false
+        }
+        CameraModel.isOffered = true
+    }
+
+    /// A camera with pictures made here, which iPadOS allows.
+    private func filming() -> CameraModel {
+        CameraModel(access: .init(status: { .authorized }, request: { true }), silence: .seconds(60), settling: .zero) { TestCamera() }
+    }
+
+    private func connect(_ manager: ConnectionManager, to pc: OtherPC, overCable: Bool) async throws {
+        if overCable {
+            manager.connect(target: .usb(try await pc.plugIn()))
+        } else {
+            manager.connect(host: "127.0.0.1", port: pc.port)
+        }
+        try await until("the session") { manager.hostInfo != nil }
+    }
+
+    nonisolated private static func isAboutTheCamera(_ data: Data) -> Bool {
+        EternalTransportV3.V3.cameraInnerTypes.contains(OtherPC.kind(data))
+    }
+
+    /// This PC has an unsealed session. It asks for the camera, and so does
+    /// the person.
+    private func listens(to pc: OtherPC, _ manager: ConnectionManager, _ camera: CameraModel) async throws {
+        let header: [UInt8] = [0x45, 0x4D, 2, CameraMessage.wanted, 0, 0, UInt8(Self.wanted.count), 0, 41, 0, 0, 0, 9, 0, 0, 0]
+        for _ in 0..<5 {
+            pc.say(Data(header + Self.wanted))
+            camera.heard(CameraMessage.wanted, Data(Self.wanted))
+            camera.ask()
+            camera.start(.front)
+            XCTAssertEqual(camera.phase, .idle)
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        XCTAssertFalse(hellos(pc).isEmpty)
+        XCTAssertTrue(pc.all.contains { OtherPC.kind($0) == App.PacketType.receiverReport.rawValue }, "the session is there")
+        XCTAssertEqual(pc.all.filter(Self.isAboutTheCamera), [])
+    }
+
+    /// The picture was up and the PC went quiet; what answers after that has
+    /// no key.
     func testAfterADropOnlyThePCItselfGoesOn() async throws {
         let pc = SealedPC(host: host, key: real), port = pc.port
         let lock = NSLock()

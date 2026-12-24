@@ -83,7 +83,7 @@ struct ConnectionDebugState {
 @MainActor
 final class ConnectionManager: ObservableObject {
     /// Only a private connection carries it: see `cameraWay`.
-    let camera = CameraModel.make()
+    let camera: CameraModel
     @Published var state: ConnectionState = .disconnected
     @Published var fps: Double = 0
     @Published var transportMode: String = "WiFi"
@@ -530,7 +530,9 @@ final class ConnectionManager: ObservableObject {
     private var startingPCReturnTry = false
 
     init(timing: Timing = Timing(), udpReceiver: @escaping (UInt16) -> any MediaLink = { UDPReceiver(port: $0) },
-         pairingStore: PairingStore? = nil, computers: ComputerNames? = nil, privateKeys: any KeyStore = KeychainKeyStore()) {
+         pairingStore: PairingStore? = nil, computers: ComputerNames? = nil, privateKeys: any KeyStore = KeychainKeyStore(),
+         camera: CameraModel? = nil) {
+        self.camera = camera ?? .make()
         self.privateKeys = privateKeys
         self.timing = timing
         self.makeUDPLink = udpReceiver

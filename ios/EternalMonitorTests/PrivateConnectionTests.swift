@@ -1322,8 +1322,6 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertNil(PrivateConnection.pairing(saved: nil, asked: nil, scan: nil))
     }
 
-    /// A PC that lost the session, with a new one before the app gives up:
-    /// the app's session goes on.
     /// Sealed, both ways, and only with a PC that gave this iPad the right.
     func testAPrivateSessionCarriesTheCamera() throws {
         let key = clientKey(1, 2)
@@ -1366,6 +1364,8 @@ final class PrivateConnectionTests: XCTestCase {
         }
     }
 
+    /// A PC that lost the session, with a new one before the app gives up:
+    /// the app's session goes on.
     func testANewSessionGoesOnUnderTheOldOnesName() throws {
         let key = clientKey(1, 2)
         try hold(key)
