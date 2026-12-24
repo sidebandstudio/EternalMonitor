@@ -182,6 +182,8 @@ struct WhatsNewView: View {
             Button(showsAll ? L("Back") : L("All changes")) { showsAll.toggle() }
                 .buttonStyle(ConnectButtonStyle(kind: .quiet))
                 .accessibilityIdentifier("whatsNew.all")
+                // Its words start where the page's do.
+                .padding(.leading, -24)
             Button(L("Done"), action: done)
                 .buttonStyle(ConnectButtonStyle(kind: .primary))
                 .keyboardShortcut(.defaultAction)
