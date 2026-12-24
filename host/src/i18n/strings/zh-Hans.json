@@ -223,8 +223,6 @@
   "Quit": "退出",
   "Graphics tablet": "数位板",
   "Main display": "主显示器",
-  "Map tablet to": "数位板映射到",
-  "Choose the display your iPad controls.": "选择用 iPad 控制的显示器。",
   "Round-trip time": "往返时间",
   "Adjust the active area or blank the screen on your iPad.": "在 iPad 上调整有效区域或将屏幕设为黑屏。",
   "Mapped display": "映射的显示器",
@@ -1321,5 +1319,12 @@
   "They can't connect privately. Update EternalMonitor on that device, then it connects.": "它们无法建立私密连接。在该设备上更新 EternalMonitor 后即可连接。",
   "Older app versions share one key. Devices that will ask for the code once more: {number}": "旧版 App 共用一个密钥。还需要再输入一次配对码的设备：{number}",
   "Older app versions can't connect any more": "旧版 App 已无法连接",
-  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "在该设备上更新 EternalMonitor 后即可连接。你也可以在“设置”中再允许旧版 App 连接 30 天。"
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "在该设备上更新 EternalMonitor 后即可连接。你也可以在“设置”中再允许旧版 App 连接 30 天。",
+  "Built-in screen": "内置屏幕",
+  "Monitor not connected": "显示器未连接",
+  "The monitor you draw on isn't connected": "您绘图所用的显示器未连接",
+  "Connect it again, or click another monitor above.": "请重新连接它，或点击上方的另一台显示器。",
+  "Use the main monitor": "使用主显示器",
+  "You draw on {monitor}. To draw on another monitor, click it above.": "您正在 {monitor} 上绘图。要在另一台显示器上绘图，请在上方点击它。",
+  "Show a ring where the Pencil is": "在 Pencil 所在位置显示圆环"
 }

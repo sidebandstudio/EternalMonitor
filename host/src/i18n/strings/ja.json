@@ -223,8 +223,6 @@
   "Quit": "終了",
   "Graphics tablet": "ペンタブレット",
   "Main display": "メインディスプレイ",
-  "Map tablet to": "タブレットの割り当て先",
-  "Choose the display your iPad controls.": "iPad で操作するディスプレイを選びます。",
   "Round-trip time": "往復時間",
   "Adjust the active area or blank the screen on your iPad.": "iPad で操作エリアを調整したり、画面を黒くしたりできます。",
   "Mapped display": "割り当てた画面",
@@ -1321,5 +1319,12 @@
   "They can't connect privately. Update EternalMonitor on that device, then it connects.": "プライベート接続ができません。そのデバイスのEternalMonitorをアップデートすると接続できます。",
   "Older app versions share one key. Devices that will ask for the code once more: {number}": "古いバージョンのアプリは1つのキーを共有しています。もう一度コードが必要になるデバイス: {number}",
   "Older app versions can't connect any more": "古いバージョンのアプリは接続できなくなりました",
-  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "そのデバイスのEternalMonitorをアップデートすると接続できます。設定で、古いアプリをあと30日間許可できます。"
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "そのデバイスのEternalMonitorをアップデートすると接続できます。設定で、古いアプリをあと30日間許可できます。",
+  "Built-in screen": "内蔵ディスプレイ",
+  "Monitor not connected": "モニターが接続されていません",
+  "The monitor you draw on isn't connected": "描画先のモニターが接続されていません",
+  "Connect it again, or click another monitor above.": "もう一度接続するか、上にある別のモニターをクリックしてください。",
+  "Use the main monitor": "メインモニターを使う",
+  "You draw on {monitor}. To draw on another monitor, click it above.": "{monitor} に描いています。別のモニターに描くには、上でそのモニターをクリックしてください。",
+  "Show a ring where the Pencil is": "Pencil の位置に円を表示"
 }

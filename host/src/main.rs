@@ -293,6 +293,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         eternal_host::control::CaptureTarget::from_setting(persisted.capture_display.as_deref());
     *shared.tablet_target.lock() =
         eternal_host::control::CaptureTarget::from_setting(persisted.tablet_display.as_deref());
+    shared
+        .mark_pen
+        .store(persisted.tablet_ring, std::sync::atomic::Ordering::SeqCst);
     // The Mac host has no tablet mode yet.
     shared.tablet_requested.store(
         persisted.tablet_mode && !this_mac,

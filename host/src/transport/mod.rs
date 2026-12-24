@@ -1662,7 +1662,7 @@ async fn act(
     if let Some((session_id, event)) = actions.input.take() {
         shared.transport_beat.mark(Phase::Input);
         shared.sharp_text.touched(Instant::now());
-        // A click on Map to, or an unplugged monitor, can precede the next
+        // A click on another monitor, or an unplugged monitor, can precede the next
         // liveness tick. Don't send the user's stroke to the wrong screen in
         // that window.
         if shared.tablet_mode {
@@ -1680,6 +1680,7 @@ async fn act(
                         event,
                         geometry,
                         actions.input_late,
+                        shared.mark_pen.load(Ordering::Relaxed),
                     );
                 }
             }
