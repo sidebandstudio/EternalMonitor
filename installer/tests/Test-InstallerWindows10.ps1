@@ -44,15 +44,6 @@ function Get-Failures([string]$Text) {
         $failures += 'Setup reads the Windows version outside FailVddStep and the camera'
     }
 
-    # A fresh install installs the driver on every Windows; a registered one is kept.
-    $needs = Get-Routine $Text 'function NeedsVddInstall: Boolean;'
-    if ($needs -notmatch '(?s)\nbegin\s*Result := not ReadVddRegistration\(Directory, Version\);\s*if not Result then\s*Log\([^;]*\);\s*end;$') {
-        $failures += 'NeedsVddInstall does not install the driver wherever none is registered'
-    }
-    if ($Text -notmatch '(?m)^Filename: "\{app\}\\driver\\vdd-setup-x64\.exe";.*Check: NeedsVddInstall; AfterInstall: RecordVddOwnership') {
-        $failures += 'The vendor setup does not run under NeedsVddInstall'
-    }
-
     # A PC can have Windows PowerShell installed without it being on PATH.
     $scripts = $Text -split "\r?\n" | Where-Object { $_ -match '^Filename: .*\.ps1""' }
     if (!$Text.Contains('#define WindowsPowerShell "{sys}\WindowsPowerShell\v1.0\powershell.exe"') -or
@@ -60,16 +51,11 @@ function Get-Failures([string]$Text) {
         $failures += 'Setup and Uninstall must launch scripts with the system copy of Windows PowerShell'
     }
 
-    # A driver failure must never skip task registration. Keep the existing
-    # repair/verify path gated by the failure state before registration.
+    # A driver failure must never skip task registration.
     $tasks = $scripts | Where-Object { $_ -match 'vdd-tasks-setup\.ps1' }
     if (@($tasks).Count -ne 1 -or $tasks -match 'Check:|skipifsilent|postinstall' -or
-        $tasks -notmatch 'BeforeInstall: PrepareVddTasks; AfterInstall: FinishVddTasks') {
+        $tasks -notmatch 'BeforeInstall: RepairVddDriver; AfterInstall: FinishVddTasks') {
         $failures += 'Setup does not register and check the tasks on every driver-bundled install'
-    }
-    $prepare = Get-Routine $Text 'procedure PrepareVddTasks;'
-    if ($prepare -notmatch '(?s)begin\s*VddFailedBeforeTasks := VddInstallFailed;\s*if not VddFailedBeforeTasks then\s*RepairVddDriver;\s*end;') {
-        $failures += 'Setup does not repair the driver when the earlier driver step succeeded'
     }
     $finish = Get-Routine $Text 'procedure FinishVddTasks;'
     $runMarker = [regex]::Match(($tasks -join "`n"), '-ResultMarker ""([^"]+)""')
@@ -78,11 +64,12 @@ function Get-Failures([string]$Text) {
         $runMarker.Groups[1].Value -cne $checkedMarker.Groups[1].Value) {
         $failures += 'The task [Run] entry and its completion check use different marker paths'
     }
-    $runner = Get-Routine $Text 'procedure RunVddTaskStep(const Script, Args, Step: String);'
+    $runner = (Get-Routine $Text 'function RunVddScript(const Script, Args: String; Seconds: Integer): Integer;') +
+        (Get-Routine $Text 'procedure RunVddTaskStep(const Script, Args, Step: String);')
     if ($finish -notmatch "(?s)if not FileExists\(Marker\) then begin.*?RunVddTaskStep\('vdd-tasks-setup\.ps1', '-ResultMarker `"' \+ Marker" -or
-        $runner -notmatch '(?s)ExecAndLogOutput\(.*?ewWaitUntilTerminated' -or
+        $runner -notmatch '(?s)ExecAndLogOutput\(.*?ewWaitUntilTerminated.*?try\s*Log\([^\n]*RunVddScript\(Script, Args, VddStepSeconds\)' -or
         $finish -notmatch '(?s)VddTasksFailed := not FileExists\(Marker\);\s*if VddTasksFailed then\s*Log\([^\n]*after two attempts' -or
-        $finish -notmatch '(?s)if not VddFailedBeforeTasks then\s*VerifyVddDriver;\s*end;' -or
+        $finish -notmatch '(?s)if VddInstallFailed or VddNeedsRestart or VddRefusedBefore then\s*exit;\s*UpdateVddDriver;\s*if not VddNeedsRestart then\s*VerifyVddDriver;\s*end;' -or
         $finish -match 'FailVddStep\(|VddInstallFailed\s*:=|RaiseException\(') {
         $failures += 'Setup does not retry unverified registration once and log the result independently of the driver'
     }
@@ -101,13 +88,16 @@ function Get-Failures([string]$Text) {
         $failures += 'FailVddStep does not fail Setup on Windows 11 only'
     }
 
-    # Repair and verify run their scripts on every Windows, with nothing before them, and hand
-    # every failure to FailVddStep: a script that can't start or exits non-zero (repair: any
-    # code but 0 and 12, with its message for 10, 11 and 13; 12, extra devices kept, is logged).
+    # Repair, update and verify run their scripts on every Windows, with nothing before them, and hand
+    # every failure to FailVddStep: a script that can't start (-1) or exits non-zero. Repair: any code
+    # but 0, 12 (extra devices kept), 14 (a restart is needed) and 16 (refused before), with its
+    # message for 10 and 13. Update: any but 0 and 14.
     $steps = [ordered]@{
-        'procedure RepairVddDriver;' = '(?s)\nbegin\s*(?:\{[^}]*\}\s*)*if not ExecAndLogOutput\([^;]*?vdd-driver-repair\.ps1[^;]*?, ewWaitUntilTerminated, ExitCode, nil\) then\s*ExitCode := -1;\s*if ExitCode = 0 then\s*exit;\s*(?:\{[^}]*\}\s*)*if ExitCode = 12 then begin\s*Log\([^;]*\);\s*exit;\s*end;\s*case ExitCode of\s*10: Message := [^\n]*\n\s*11: Message := [^\n]*\n\s*13: Message := VddNotBoundMessage;\s*else\s*Message := [^\n]*\n\s*end;\s*FailVddStep\(Message\);\s*end;$'
-        'procedure VerifyVddDriver;' = '(?s)\nbegin\s*(?:\{[^}]*\}\s*)*if not Exec\([^;]*?vdd-driver-verify\.ps1[^;]*?, ewWaitUntilTerminated, ExitCode\) or \(ExitCode <> 0\) then\s*FailVddStep\(VddNotBoundMessage\);\s*end;$'
+        'procedure RepairVddDriver;' = '(?s)\nbegin\s*(?:\{[^}]*\}\s*)*ExitCode := RunVddDriverStep\([^;]*;\s*if ExitCode = 0 then\s*exit;\s*(?:\{[^}]*\}\s*)*if ExitCode = 12 then begin\s*Log\([^;]*\);\s*exit;\s*end;\s*(?:\{[^}]*\}\s*)*VddNeedsRestart := ExitCode = 14;\s*VddRefusedBefore := ExitCode = 16;\s*if VddNeedsRestart or VddRefusedBefore then\s*exit;\s*case ExitCode of\s*10: Message := [^\n]*\n\s*13: Message := VddNotBoundMessage;\s*else\s*Message := [^\n]*\n\s*end;\s*FailVddStep\(Message\);\s*end;$'
+        'procedure UpdateVddDriver;' = '(?s)\nbegin\s*ExitCode := RunVddDriverStep\([^;]*-Update[^;]*;\s*VddNeedsRestart := ExitCode = 14;\s*if \(ExitCode <> 0\) and not VddNeedsRestart then\s*FailVddStep\([^\n]*\);\s*end;$'
+        'procedure VerifyVddDriver;' = '(?s)\nbegin\s*(?:\{[^}]*\}\s*)*if RunVddScript\([^;]*?vdd-driver-verify\.ps1[^;]*?\) <> 0 then\s*FailVddStep\(VddNotBoundMessage\);\s*end;$'
     }
+    if ($runner -notmatch '(?s)ewWaitUntilTerminated, Result, @VddScriptSays\) then\s*Result := -1;') { $failures += 'A driver script that can''t start counts as done' }
     foreach ($routine in $steps.Keys) {
         if ((Get-Routine $Text $routine) -notmatch $steps[$routine]) {
             $failures += "$($routine.Split(' ')[1].TrimEnd(';')) does not run its script on every Windows and hand each failure to FailVddStep"
@@ -126,16 +116,14 @@ function Add-AfterBegin([string]$Text, [string]$Header, [string]$Line) {
 $broken = [ordered]@{
     'Windows 10 build' = $iss.Replace('FirstWindows11Build = 22000;', 'FirstWindows11Build = 19041;')
     'build not read' = $iss.Replace('Result := Windows.Build >= FirstWindows11Build;', 'Result := True;')
-    'fresh install skipped on Windows 10' = $iss.Replace('Result := not ReadVddRegistration(Directory, Version);', 'Result := IsWindows11 and not ReadVddRegistration(Directory, Version);')
     'app on Windows 11 only' = $iss.Replace('DestDir: "{app}"; Flags: ignoreversion sign', 'DestDir: "{app}"; Flags: ignoreversion sign; Check: IsWindows11')
     'camera file on Windows 10' = $iss.Replace('onlyifdoesntexist sign; Check: IsWindows11 and not IsArm64', 'onlyifdoesntexist sign')
     'camera registered on Windows 10' = $iss.Replace('ValueData: "{app}\{#CameraDll}"; Check: IsWindows11 and not IsArm64', 'ValueData: "{app}\{#CameraDll}"')
     'camera stays registered' = $iss.Replace('Flags: uninsdeletekey; ', '')
-    'vendor setup unchecked' = $iss.Replace('Check: NeedsVddInstall;', 'Check: VddInstallSucceeded;')
     'PowerShell depends on PATH' = $iss.Replace('Filename: "{#WindowsPowerShell}"', 'Filename: "powershell.exe"')
     'incorrect PowerShell directory' = $iss.Replace('{sys}\WindowsPowerShell', '{app}\WindowsPowerShell')
-    'tasks on Windows 11 only' = $iss.Replace('BeforeInstall: PrepareVddTasks;', 'Check: IsWindows11; BeforeInstall: PrepareVddTasks;')
-    'tasks skipped after a driver failure' = $iss.Replace('BeforeInstall: PrepareVddTasks;', 'Check: VddInstallSucceeded; BeforeInstall: PrepareVddTasks;')
+    'tasks on Windows 11 only' = $iss.Replace('BeforeInstall: RepairVddDriver;', 'Check: IsWindows11; BeforeInstall: RepairVddDriver;')
+    'tasks skipped after a driver failure' = $iss.Replace('BeforeInstall: RepairVddDriver;', 'Check: VddInstallSucceeded; BeforeInstall: RepairVddDriver;')
     'retry skipped' = $iss.Replace('if not FileExists(Marker) then begin', 'if False then begin')
     'retry failure not logged' = $iss.Replace('could not be verified after two attempts', 'done')
     'marker paths differ' = $iss.Replace("Marker := ExpandConstant('{tmp}\vdd-tasks-verified');", "Marker := ExpandConstant('{tmp}\other-marker');")
@@ -155,11 +143,12 @@ $broken = [ordered]@{
     'failure logged on Windows 11 and fails Windows 10' = $iss.Replace('  if not IsWindows11 then begin', '  if IsWindows11 then begin')
     'failure exit code dropped' = [regex]::Replace($iss, '\r?\n  VddInstallFailed := True;', '')
     'repair accepts failures' = $iss.Replace('  if ExitCode = 0 then', '  if ExitCode <> 0 then')
-    'repair that cannot start accepted' = $iss.Replace('    ExitCode := -1;', '    ExitCode := 0;')
+    'script that cannot start accepted' = $iss.Replace('    Result := -1;', '    Result := 0;')
+    'failed update accepted' = $iss.Replace('  if (ExitCode <> 0) and not VddNeedsRestart then', '  if ExitCode = 1 then')
+    'update skipped on Windows 10' = Add-AfterBegin $iss 'procedure UpdateVddDriver;' '  if not IsWindows11 then exit;'
     'kept extra devices fail Setup' = [regex]::Replace($iss, '(?s)\r?\n  if ExitCode = 12 then begin.*?\n  end;', '')
     'any repair failure accepted as kept extras' = $iss.Replace('  if ExitCode = 12 then begin', '  if ExitCode <> 0 then begin')
-    'verify accepts failures' = $iss.Replace('or (ExitCode <> 0) then', 'or (ExitCode = 0) then')
-    'verify that cannot start accepted' = [regex]::Replace($iss, '(?s)(procedure VerifyVddDriver;.*?)if not Exec\(', '$1if Exec(')
+    'verify accepts failures' = $iss.Replace('VddStepSeconds) <> 0 then', 'VddStepSeconds) = 0 then')
 }
 foreach ($case in $broken.Keys) {
     if ($broken[$case] -ceq $iss) { throw "The '$case' copy is the real script; update this test" }

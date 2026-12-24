@@ -4,15 +4,13 @@
 #
 # Usage:  .\scripts\build-installer.ps1
 #
-# To bundle the virtual display driver, drop the signed setup into
+# To bundle the virtual display driver, drop its driver-only zip into
 #   installer\vendor\vdd\   (see that folder's README.txt for the exact file).
 # Without it, the build still succeeds and produces an app-only installer.
 
 param(
-    # Fail the build on a driver whose Authenticode signature isn't Valid.
-    # Today's upstream setup wrapper is unsigned (CI pins its SHA-256 in
-    # release.yml instead), so leave this off unless you are bundling a
-    # signed driver build and want the signature enforced.
+    # Fail the build on a driver package whose catalog signature isn't Valid.
+    # The workflows check it, and the zip's pinned SHA-256, themselves.
     [switch]$StrictSignature,
 
     # Authenticode-sign Setup, its uninstaller and our two exes. Inno Setup runs
@@ -107,28 +105,30 @@ Copy-Item "host\assets\winget\LICENSE.txt" (Join-Path $staging "winget-LICENSE.t
 # --- Stage the bundled virtual display driver, if supplied -----------------------
 Write-Host "[3/5] Looking for the virtual display driver..."
 $vddDir = Join-Path $repo "installer\vendor\vdd"
-$driverSetup = Get-ChildItem $vddDir -Filter "*setup*x64*.exe" -ErrorAction SilentlyContinue |
+$driverZip = Get-ChildItem $vddDir -Filter "*x64*Driver.Only*.zip" -ErrorAction SilentlyContinue |
     Select-Object -First 1
 $includeDriver = $false
-if ($driverSetup) {
-    $sig = Get-AuthenticodeSignature $driverSetup.FullName
+if ($driverZip) {
+    $driverStage = Join-Path $staging "driver"
+    Expand-Archive $driverZip.FullName $driverStage
+    foreach ($file in "MttVDD.inf", "MttVDD.cat", "MttVDD.dll", "vdd_settings.xml") {
+        if (!(Test-Path (Join-Path $driverStage $file))) { throw "$($driverZip.Name) has no $file." }
+    }
+    $sig = Get-AuthenticodeSignature (Join-Path $driverStage "MttVDD.cat")
     if ($sig.Status -ne "Valid") {
         if ($StrictSignature) {
-            throw "Driver setup signature is '$($sig.Status)', expected 'Valid'. Refusing to bundle an unverified driver in a release build."
+            throw "Driver catalog signature is '$($sig.Status)', expected 'Valid'. Refusing to bundle an unverified driver in a release build."
         }
-        Write-Warning "Driver setup signature is '$($sig.Status)', expected 'Valid'. Bundling anyway. Verify the source."
+        Write-Warning "Driver catalog signature is '$($sig.Status)', expected 'Valid'. Bundling anyway. Verify the source."
     }
-    $driverStage = Join-Path $staging "driver"
-    New-Item -ItemType Directory -Path $driverStage | Out-Null
-    Copy-Item $driverSetup.FullName (Join-Path $driverStage "vdd-setup-x64.exe")
     # Redistribute the driver's license alongside it (it's a separate MIT
     # project we bundle, not code we link).
     Get-ChildItem $vddDir -Filter "LICENSE*" -ErrorAction SilentlyContinue |
         ForEach-Object { Copy-Item $_.FullName $driverStage }
     $includeDriver = $true
-    Write-Host "      Bundling driver: $($driverSetup.Name)  [signature: $($sig.Status)]"
+    Write-Host "      Bundling driver: $($driverZip.Name)  [signature: $($sig.Status)]"
 } else {
-    Write-Warning "No driver found in installer\vendor\vdd\ (expected *setup*x64*.exe)."
+    Write-Warning "No driver found in installer\vendor\vdd\ (expected *x64*Driver.Only*.zip)."
     Write-Warning "Building an APP-ONLY installer. See installer\vendor\vdd\README.txt to bundle the driver."
 }
 

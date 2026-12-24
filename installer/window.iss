@@ -621,9 +621,15 @@ begin
   end;
 end;
 
+{ These wait for the person, and say what to choose for as long as it takes. }
+function WindowsMayAsk: Boolean;
+begin
+  Result := (Step = 'StepDriver') or (Step = 'StepNewDriver');
+end;
+
 function StepText: String;
 begin
-  if (Step <> 'StepDriver') and (GetTickCount - StepSince >= SlowAfter) then
+  if not WindowsMayAsk and (GetTickCount - StepSince >= SlowAfter) then
     Result := T('StepSlow')
   else
     Result := T(Step);
@@ -818,11 +824,13 @@ end;
 
 { The bar goes on to Goal and gets most of the way in Takes milliseconds. A
   step that ends early lets the bar catch up, one that takes longer never
-  makes it stand still. }
+  makes it stand still. It never goes back. }
 procedure Begins(const Name: String; const Goal: Extended; const Takes: Integer);
 begin
-  ProgressGoal := Goal;
-  ProgressTakes := Takes;
+  if Goal > ProgressGoal then begin
+    ProgressGoal := Goal;
+    ProgressTakes := Takes;
+  end;
   if Name = Step then
     exit;
   Step := Name;
@@ -1088,10 +1096,12 @@ begin
   if Shows = shWorking then begin
     { [Run] names its steps in StatusMsg. }
     case WizardForm.StatusLabel.Caption of
+      'check': Begins('StepDisplay', 0.75, 3000);
       'driver': Begins('StepDriver', 0.9, 12000);
-      'display': Begins('StepDisplay', 0.98, 8000);
+      'display': Begins('StepDisplay', 0.93, 5000);
+      'update': Begins('StepNewDriver', 0.98, 12000);
     end;
-    if (Step <> 'StepDriver') and not SaidSlow and (GetTickCount - StepSince >= SlowAfter) then begin
+    if not WindowsMayAsk and not SaidSlow and (GetTickCount - StepSince >= SlowAfter) then begin
       SaidSlow := True;
       ShowStep(StepText);
       Announce(Now);
@@ -1423,7 +1433,7 @@ begin
           'ProblemNotAllowed':
             { As the person at the screen: Windows asks again, and the app opens as them. }
             ShellExecAsOriginalUser('', ExpandConstant('{srcexe}'), '', '', SW_SHOWNORMAL, ewNoWait, Error);
-          'ProblemOtherApp', 'ProblemFilesMissing':
+          'ProblemOtherApp':
             ShellExecAsOriginalUser('', 'ms-settings:appsfeatures', '', '', SW_SHOWNORMAL, ewNoWait, Error);
         end;
     end;

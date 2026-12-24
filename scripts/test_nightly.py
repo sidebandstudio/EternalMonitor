@@ -695,6 +695,18 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(ours[name], theirs[name], name)
         self.assertLessEqual(theirs.keys(), ours.keys(), "beta-installer.yml lacks a pin release.yml has")
 
+    def test_no_build_goes_out_without_the_driver(self):
+        # build-installer.ps1 makes an app-only installer when it finds no driver.
+        for name, text in (("beta", self.installer), ("release", self.release)):
+            build = text.index("      - name: Build the installer\n")
+            check = text.index("      - name: Check the installer contains the driver\n")
+            step = text[check:].partition("\n\n")[0]
+            self.assertIn("MttVDD.cat", step, name)
+            self.assertIn("throw", step, name)
+            self.assertNotIn("        if:", step, name)
+            self.assertLess(build, check, name)
+            self.assertLess(check, text.index("Compute SHA-256"), name)
+
     def test_publishing_needs_main_and_no_dry_run(self):
         self.assertIn('"$GITHUB_REF" != refs/heads/main ]]; then dry=true', self.text)
         self.assertIn("inputs.dry_run", self.text)
