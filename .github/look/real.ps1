@@ -38,7 +38,9 @@ $p = Start-Process $setup -ArgumentList "/LOG=$out\new.log" -PassThru
 while (($w = [Look]::Wizard()) -eq [IntPtr]::Zero -and $clock.Elapsed.TotalSeconds -lt 20) { Start-Sleep -Milliseconds 50 }
 Write-Output "Setup's window after $($clock.ElapsedMilliseconds) ms"
 Start-Sleep -Milliseconds 1500; [Look]::Shot($w, "$out\home.png")
-$r = [Look]::Frame($w); $clock.Restart(); [Look]::Click(($r.L + $r.Rt) / 2, $r.T + [int](($r.B - $r.T) * 0.64))
+$r = [Look]::Frame($w); $x = [int](($r.L + $r.Rt) / 2); $y = $r.T + [int](($r.B - $r.T) * 0.64)
+foreach ($i in 0..40) { $e = 1 - [Math]::Pow(1 - $i / 40, 3); [void][Look]::SetCursorPos($x + 420 - 420 * $e, $y + 260 - 260 * $e); Start-Sleep -Milliseconds 14 }
+Start-Sleep -Milliseconds 700; $clock.Restart(); [Look]::Click($x, $y)
 $said = ''
 while (!$p.HasExited -and $clock.Elapsed.TotalSeconds -lt 120) {
     $w = [Look]::Wizard()
