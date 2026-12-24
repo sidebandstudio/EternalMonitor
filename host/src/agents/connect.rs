@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{json, Value};
 use tracing::{info, warn};
 
-use super::file::{self, New};
+use super::file::{self, New, HALF_WRITTEN};
 use super::{bridge, Agent};
 
 mod codex;
@@ -26,8 +26,6 @@ const NAME: &str = "eternalmonitor";
 const BEFORE: [&str; 2] = [".before-eternalmonitor", ".before-eternalmonitor-2"];
 /// How often a change begins again when the agent writes its file meanwhile.
 const ROUNDS: usize = 10;
-/// Another program has written its file by then.
-const HALF_WRITTEN: Duration = Duration::from_millis(100);
 /// An empty file younger than this is one that is being written.
 const YOUNG: Duration = Duration::from_secs(3);
 const COMMAND_TAKES: Duration = Duration::from_secs(20);
@@ -540,8 +538,12 @@ impl Settings {
                 // Nobody is writing this one, should the person connect again.
                 new.was_written(SystemTime::now() - YOUNG)?;
             }
-            let still = || Ok(file::look(&self.file)? == before);
-            if new.takes_the_place_of(&self.file, still).map_err(held)? {
+            let still = || Ok(file::look(&self.file)?.is_none());
+            let done = match &before {
+                Some(before) => new.replaces(&self.file, before),
+                None => new.takes_the_place_of(&self.file, still),
+            };
+            if done.map_err(held)? {
                 return Ok(Some(Was {
                     before,
                     after,
@@ -604,7 +606,7 @@ impl Settings {
         let still = || Ok(file::look(&self.file)?.as_ref() == Some(&was.after));
         let back = match &was.before {
             Some(before) => New::beside(&self.file, before, Some(&self.file))
-                .and_then(|old| old.takes_the_place_of(&self.file, still)),
+                .and_then(|old| old.replaces(&self.file, &was.after)),
             None => still().and_then(|still| match still {
                 true => std::fs::remove_file(&self.file).map(|()| true),
                 false => Ok(false),
@@ -1001,6 +1003,35 @@ mod tests {
             assert!(written(Agent::Cursor, &file).is_some());
             remove(Agent::Cursor, &folders).unwrap();
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The agent opened its file before this program's came, and saves into it
+    /// right after.
+    #[test]
+    fn what_an_agent_saves_into_the_file_that_was_there_is_kept() {
+        use std::io::Write;
+        const SAVED: &str = "{\"new\": 1, \"mcpServers\": {\"docs\": {\"saved\": \"since\"}}}";
+        let (dir, folders, file) = cursor("connect-was-open", DOCS);
+        let mut held = std::fs::File::options().write(true).open(&file).unwrap();
+        std::thread::scope(|scope| {
+            let added = scope.spawn(|| add(Agent::Cursor, &folders, &helper()));
+            while std::fs::read_to_string(&file).unwrap() == DOCS && !added.is_finished() {
+                std::thread::yield_now();
+            }
+            held.set_len(0).unwrap();
+            held.write_all(SAVED.as_bytes()).unwrap();
+            drop(held);
+            assert_eq!(added.join().unwrap(), Ok(()));
+        });
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(parsed(&text)["new"], 1, "{text}");
+        assert!(written(Agent::Cursor, &file).is_some(), "{text}");
+        let beside = files_in(file.parent().unwrap());
+        assert!(
+            !beside.iter().any(|name| name.ends_with(".tmp")),
+            "{beside:?}"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
