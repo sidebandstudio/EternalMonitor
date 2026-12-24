@@ -2606,9 +2606,6 @@ final class ConnectionManager: ObservableObject {
         if let name = privateConnection?.turnedDown {
             attemptPCName = name
             attemptPrivatePCs = stop == .unanswered ? privatePCs(called: [name], saved: nil) : []
-        } else if stop == .unanswered, attemptPrivatePCs.isEmpty, privateConnection?.hadKey == true, let hostId = privateConnection?.hostId {
-            attemptPCName = KnownPCs.names(of: hostId).last ?? attemptPCName
-            attemptPrivatePCs = [hostId]
         }
         if !attemptPrivatePCs.isEmpty { attemptPCKnown = true }
         disconnect(stop == .unanswered ? .connectTimeout : .pcRefused)
