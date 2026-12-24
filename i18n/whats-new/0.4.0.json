@@ -481,6 +481,46 @@
    }
   },
   {
+   "id": "deck-full",
+   "kind": "new",
+   "for": [
+    "ipad"
+   ],
+   "title": {
+    "en": "Your buttons can fill the whole screen",
+    "es": "Tus botones pueden ocupar toda la pantalla",
+    "ar": "يمكن لأزرارك أن تملأ الشاشة كلها",
+    "zh-Hans": "快捷按钮可以铺满整个屏幕",
+    "hi": "आपके बटन पूरी स्क्रीन पर आ सकते हैं",
+    "ru": "Кнопки можно открыть на весь экран",
+    "ja": "ボタンを画面いっぱいに表示できます",
+    "pt-BR": "Seus botões podem ocupar a tela inteira",
+    "fr": "Vos boutons peuvent remplir tout l’écran",
+    "de": "Deine Tasten können den ganzen Bildschirm füllen",
+    "ko": "버튼을 전체 화면으로 볼 수 있어요"
+   }
+  },
+  {
+   "id": "feel",
+   "kind": "new",
+   "for": [
+    "iphone"
+   ],
+   "title": {
+    "en": "You feel every press",
+    "es": "Sientes cada pulsación",
+    "ar": "تشعر بكل ضغطة",
+    "zh-Hans": "每次按下都有触感",
+    "hi": "हर बार दबाने पर कंपन महसूस होता है",
+    "ru": "Каждое нажатие чувствуется",
+    "ja": "押すたびに指に伝わります",
+    "pt-BR": "Você sente cada toque",
+    "fr": "Vous sentez chaque appui",
+    "de": "Du spürst jeden Tastendruck",
+    "ko": "누를 때마다 손끝에 느껴져요"
+   }
+  },
+  {
    "id": "turn",
    "kind": "new",
    "for": [
@@ -541,6 +581,48 @@
     "fr": "Changez les réglages de votre iPad sur l’ordinateur",
     "de": "Ändere die Einstellungen deines iPads am Computer",
     "ko": "컴퓨터에서 iPad 설정을 바꾸세요"
+   }
+  },
+  {
+   "id": "draw-where",
+   "kind": "better",
+   "for": [
+    "windows"
+   ],
+   "title": {
+    "en": "Choose on the first page which monitor you draw on",
+    "es": "Elige en la primera página en qué monitor dibujas",
+    "ar": "اختر الشاشة التي ترسم عليها من الصفحة الأولى",
+    "zh-Hans": "在首页选择在哪个显示器上绘画",
+    "hi": "पहले पेज पर चुनें कि किस मॉनिटर पर ड्रॉ करना है",
+    "ru": "Монитор для рисования выбирается на первой странице",
+    "ja": "描くモニターを最初のページで選べます",
+    "pt-BR": "Escolha na primeira página em qual monitor você desenha",
+    "fr": "Choisissez dès la première page l’écran où vous dessinez",
+    "de": "Wähle auf der ersten Seite, auf welchem Monitor du zeichnest",
+    "ko": "첫 페이지에서 그림을 그릴 모니터를 골라요"
+   }
+  },
+  {
+   "id": "taskbar",
+   "kind": "better",
+   "for": [
+    "windows",
+    "ipad",
+    "iphone"
+   ],
+   "title": {
+    "en": "Taps on the taskbar react at once",
+    "es": "Los toques en la barra de tareas responden al instante",
+    "ar": "تستجيب النقرات على شريط المهام فورًا",
+    "zh-Hans": "点按任务栏会立即响应",
+    "hi": "टास्कबार पर टैप तुरंत काम करता है",
+    "ru": "Касания панели задач срабатывают сразу",
+    "ja": "タスクバーのタップにすぐ反応します",
+    "pt-BR": "Toques na barra de tarefas respondem na hora",
+    "fr": "Les appuis sur la barre des tâches réagissent aussitôt",
+    "de": "Tippen auf die Taskleiste wirkt sofort",
+    "ko": "작업 표시줄을 탭하면 바로 반응해요"
    }
   },
   {

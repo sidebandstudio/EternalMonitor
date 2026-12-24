@@ -11,7 +11,7 @@ latest_json.py. "size" is "big" (a page with cards), "small" (one line) or
 a whole sentence for the offer. Each of the "things" is new, better or fixed, "for" some of the apps,
 with a "title". One with a "scene" and a "text" has a card on the page. Fixes
 never have one: they are listed together, in one closed line. "try" names the
-place "Try it" leads to.
+place "Try it" leads to. No file names a Beta or TestFlight.
 """
 import json
 import pathlib
@@ -39,6 +39,8 @@ CARDS = 5
 FIXES = 8
 LONGEST = {"title": 70, "text": 130, "reason": 64}
 VERSION = re.compile(r"\d+\.\d+")
+# The files are inside the App Store app, which must not speak of test versions.
+BETA = re.compile(r"\bbeta|\bbêta|testflight|\bбета|ベータ|베타|बीटा|بيتا|تجريبي|测试版", re.I)
 PLURALS = {
     "en": {"one", "other"}, "es": {"one", "other"}, "ar": {"one", "two", "few", "many", "other"},
     "zh-Hans": {"other"}, "hi": {"one", "other"}, "ru": {"one", "few", "many"}, "ja": {"other"},
@@ -147,8 +149,9 @@ def problems(root=ROOT):
     for name, path in sorted(files.items()):
         if not re.fullmatch(r"\d+\.\d+\.\d+", name):
             yield f"{path.name}: must be named after a release"
+        text = path.read_text(encoding="utf-8")
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(text)
         except ValueError as error:
             yield f"{path.name}: {error}"
             continue
@@ -156,6 +159,9 @@ def problems(root=ROOT):
         for app, form in apps.items():
             if form.format(name) not in (root / app).read_text(encoding="utf-8"):
                 yield f"{app} does not name {path.name}"
+    for path in sorted(folder.iterdir()):
+        if named := BETA.search(path.read_text(encoding="utf-8")):
+            yield f"{path.name}: names {named[0]}, and the App Store app carries this file"
     yield from check_plurals(json.loads((folder / "words.json").read_text(encoding="utf-8")))
 
 

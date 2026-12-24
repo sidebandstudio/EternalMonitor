@@ -79,6 +79,20 @@ class CheckWhatsNewTest(unittest.TestCase):
             (root / "i18n/whats-new/7.0.0.json").write_text(json.dumps(BIG))
             self.assertIn("does not name 7.0.0.json", "\n".join(check_whats_new.problems(root)))
 
+    def test_no_file_in_the_app_names_a_test_version(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            for name in ("i18n/whats-new/words.json", "i18n/whats-new/0.4.0.json", "host/src/whats_new.rs", "host/Cargo.toml"):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(check_whats_new.ROOT / name, root / name)
+            file = root / "i18n/whats-new/0.4.0.json"
+            right = file.read_text(encoding="utf-8")
+            for said in ("Try the Beta", "TestFlight", "Essayez la bêta", "ベータ版", "测试版"):
+                file.write_text(right.replace("You feel every press", said), encoding="utf-8")
+                self.assertIn("0.4.0.json: names", "\n".join(check_whats_new.problems(root)), said)
+            file.write_text(right.replace("You feel every press", "In alphabetical order"), encoding="utf-8")
+            self.assertEqual(list(check_whats_new.problems(root)), [])
+
     def test_the_offer_says_it_in_every_language(self):
         news = check_whats_new.news("0.4.0")
         self.assertEqual(set(news), set(check_whats_new.LANGUAGES))
