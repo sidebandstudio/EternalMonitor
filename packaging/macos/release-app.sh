@@ -16,6 +16,9 @@
 #
 #   packaging/macos/release-app.sh --pack APP OUT.dmg    only pack
 set -euo pipefail
+# Whoever runs this may keep new files to themselves. Those in the app and the
+# image are for every user of a Mac.
+umask 022
 here=${0:A:h}
 
 # A disk image that opens as a window: the app, an arrow, and Applications.

@@ -6,6 +6,7 @@
 #     is no older than the newest minos of any Mach-O file in the app;
 #   - the licences are in it, and nothing names a folder or user of the Mac it
 #     was built on;
+#   - every user of a Mac can read every file in it;
 #   - the signature, deep and strict, and the designated requirement;
 #   - the hardened runtime and team on the app and on every library;
 #   - no entitlements, or with a provisioning profile those of
@@ -53,6 +54,12 @@ if named=$(find "$app" -type f -exec strings -a {} + | grep -E "/Users/[A-Za-z0-
   fail "names a folder or user of a Mac: $named"
 else
   ok "no folder or user of a Mac named"
+fi
+
+if private=$(find "$app" ! -type l ! -perm -o+r) && [[ -z $private ]]; then
+  ok "every user of a Mac can read it"
+else
+  fail "only its owner can read: $private"
 fi
 
 plist=$app/Contents/Info.plist
