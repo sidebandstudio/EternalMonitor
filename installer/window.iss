@@ -1,6 +1,6 @@
 ; Setup's window: one page that stays from the first question until the app is
 ; there (docs/design.md has the look, texts.iss the words, assets\draw.py the
-; picture). Inno Setup still does all the work behind it: the page only covers
+; logo's light). Inno Setup still does all the work behind it: the page only covers
 ; the wizard, presses its Next button and shows what it reports. A silent run
 ; shows the same page, or nothing when the app's own update window is there.
 
@@ -67,9 +67,6 @@ function SetStretchBltMode(Canvas: Longword; Mode: Longint): Longint;
 function StretchBlt(Into: Longword; X, Y, W, H: Longint; From: Longword; FromX, FromY, FromW, FromH: Longint;
   How: Longword): Boolean;
   external 'StretchBlt@gdi32.dll stdcall setuponly';
-function AlphaBlend(Into: Longword; X, Y, W, H: Longint; From: Longword; FromX, FromY, FromW, FromH: Longint;
-  How: Longword): Boolean;
-  external 'AlphaBlend@msimg32.dll stdcall setuponly';
 function AddFontResourceEx(FileName: String; Flags, Reserved: Longword): Longint;
   external 'AddFontResourceExW@gdi32.dll stdcall setuponly';
 
@@ -84,24 +81,22 @@ const
   AccentHotColor = $8AFFF0;
   OnAccentColor = $040D0C;
 
-  { The page at 100 % scaling. It is as wide as the app's window, and the
-    logo is where the app has it. }
-  PageWidth = 820;
-  PageHeight = 560;
-  DeskLeft = 130;
-  DeskTop = 56;
-  DeskWidth = 560;
-  DeskHeight = 216;
-  { The part of the picture with the iPad (PATCH in assets\draw.py). }
-  IpadLeft = 338;
-  IpadTop = 22;
-  IpadWidth = 196;
-  IpadHeight = 158;
-  BarWidth = 320;
-  BarHeight = 6;
-  TextTop = 288;
-  ButtonTop = 404;
-  ButtonHeight = 46;
+  { The page at 100 % scaling. }
+  PageWidth = 700;
+  PageHeight = 456;
+  PictureHeight = 250;
+  LogoTop = 22;
+  LogoSize = 104;
+  TitleTop = 148;
+  { The button is here, and turns into the bar. }
+  ActionTop = 252;
+  ActionWidth = 340;
+  ActionHeight = 58;
+  ButtonWidth = 216;
+  BarTop = 6;
+  BarHeight = 7;
+  { From the edges to the shortcut and the languages. }
+  Margin = 24;
 
   { Shapes are drawn so much larger and made smaller, which smooths them. }
   Finer = 4;
@@ -109,8 +104,10 @@ const
   CopyPixels = $CC0020;
 
   FramesEvery = 30;
-  { The page says that the app opens for at least so long. }
-  DoneFor = 700;
+  { The button becomes the bar in so many milliseconds. }
+  TurnTakes = 280;
+  { The bar is full for at least so long. }
+  DoneFor = 600;
   { By then the app has a window, or something keeps it from opening. }
   AppOpensWithin = 15000;
   { A step without a new word gets one after so long. }
@@ -131,12 +128,13 @@ const
 
 var
   Page: TPanel;
-  Logo, Desk, Bar: TBitmapImage;
-  Brand, Heading, Line, Version: TNewStaticText;
+  Light, Bar, Tick: TBitmapImage;
+  { The title, what is below it, and what is below the bar. }
+  Heading, Line, Now: TNewStaticText;
   MainButton, QuietButton, LanguageButton: TBitmapButton;
   Shortcut: TNewCheckBox;
-  { The picture's parts in the right size. }
-  EmptyDesk, DarkIpad, LitIpad: TBitmap;
+  { In front of the box Windows draws. }
+  TickArea: TPanel;
 
   Shows: TShows;
   Does: TDoes;
@@ -153,8 +151,9 @@ var
   { From 0 to 1: what the bar shows, how far the step may take it, and in how
     many milliseconds it gets most of the way. }
   Progress, ProgressGoal, ProgressTakes: Extended;
-  IpadThere, IpadLit: Extended;
-  DrawnBar, DrawnThere, DrawnLit: Integer;
+  { From 0, the button, to 1, the bar. }
+  Turned: Extended;
+  DrawnBar, DrawnTurn: Integer;
   HotButton: TBitmapButton;
   Timer: Longword;
   PressNext, StartApp, SaidSlow: Boolean;
@@ -221,9 +220,10 @@ end;
 procedure Say(const Control: TNewStaticText; const Text: String);
 begin
   { The window itself keeps the direction Setup started with. }
-  Control.ForceLTRReading := not IsRightToLeft;
   if IsRightToLeft and not WizardForm.RightToLeft then
     Control.Caption := #$202B + Text + #$202C
+  else if WizardForm.RightToLeft and not IsRightToLeft then
+    Control.Caption := #$202A + Text + #$202C
   else
     Control.Caption := Text;
 end;
@@ -270,30 +270,73 @@ begin
   end;
 end;
 
+{ Between two colors: 0 is From, 1 is Into. }
+function Mixed(const From, Into: TColor; const Amount: Extended): TColor;
+var
+  Index, Shift: Integer;
+  A, B: Extended;
+begin
+  Result := 0;
+  for Index := 0 to 2 do begin
+    Shift := Index * 8;
+    A := (From shr Shift) and 255;
+    B := (Into shr Shift) and 255;
+    Result := Result or (Round(A + (B - A) * Amount) shl Shift);
+  end;
+end;
+
+function Between(const From, Into: Integer; const Amount: Extended): Integer;
+begin
+  Result := Round(From + (Into - From) * Amount);
+end;
+
+procedure RoundBox(const Large: TBitmap; const Color: TColor; const X, Y, W, H, Corner: Integer);
+begin
+  Large.Canvas.Pen.Color := Color;
+  Large.Canvas.Brush.Color := Color;
+  Large.Canvas.RoundRect(X, Y, X + W, Y + H, Corner, Corner);
+end;
+
+{ The button's shape on its way to the bar, and then what the bar shows. }
 procedure DrawBar;
 var
   Large: TBitmap;
-  Filled: Integer;
+  Filled, Turn, W, H, Y, X: Integer;
 begin
+  if not Bar.Visible then
+    exit;
   Filled := Round(Progress * Bar.Width);
-  if Filled = DrawnBar then
+  Turn := Round(Turned * 1000);
+  if (Filled = DrawnBar) and (Turn = DrawnTurn) then
     exit;
   DrawnBar := Filled;
+  DrawnTurn := Turn;
   Large := Sized(Bar.Width * Finer, Bar.Height * Finer, Shade(CanvasColor, clWindow));
   try
-    Large.Canvas.Pen.Color := Shade(TrackColor, clGrayText);
-    Large.Canvas.Brush.Color := Shade(TrackColor, clGrayText);
-    Large.Canvas.RoundRect(0, 0, Large.Width, Large.Height, Large.Height, Large.Height);
-    if Filled > 0 then begin
-      { Never shorter than its round ends. }
-      if Filled < Bar.Height then
-        Filled := Bar.Height;
-      Large.Canvas.Pen.Color := Shade(AccentColor, clHighlight);
-      Large.Canvas.Brush.Color := Shade(AccentColor, clHighlight);
-      if IsRightToLeft then
-        Large.Canvas.RoundRect(Large.Width - Filled * Finer, 0, Large.Width, Large.Height, Large.Height, Large.Height)
+    if Turn < 1000 then begin
+      W := Between(Px(ButtonWidth) * Finer, Large.Width, Turned);
+      H := Between(Large.Height, Px(BarHeight) * Finer, Turned);
+      Y := Between(0, Px(BarTop) * Finer, Turned);
+      X := (Large.Width - W) div 2;
+      Filled := Between(Px(24) * Finer, H, Turned);
+      if HighContrast then
+        RoundBox(Large, clHighlight, X, Y, W, H, Filled)
       else
-        Large.Canvas.RoundRect(0, 0, Filled * Finer, Large.Height, Large.Height, Large.Height);
+        RoundBox(Large, Mixed(AccentColor, TrackColor, Turned), X, Y, W, H, Filled);
+    end else begin
+      Y := Px(BarTop) * Finer;
+      H := Px(BarHeight) * Finer;
+      RoundBox(Large, Shade(TrackColor, clGrayText), 0, Y, Large.Width, H, H);
+      if Filled > 0 then begin
+        W := Filled * Finer;
+        { Never shorter than its round ends. }
+        if W < H then
+          W := H;
+        X := 0;
+        if IsRightToLeft then
+          X := Large.Width - W;
+        RoundBox(Large, Shade(AccentColor, clHighlight), X, Y, W, H, H);
+      end;
     end;
     Shrink(Large, Bar.Bitmap);
     Bar.Invalidate;
@@ -302,29 +345,41 @@ begin
   end;
 end;
 
-procedure BlendIpad(const Ipad: TBitmap; const Strength: Integer);
+{ The box in front of the shortcut's text. }
+procedure DrawTick;
+var
+  Large: TBitmap;
+  Side: Integer;
 begin
-  AlphaBlend(Desk.Bitmap.Canvas.Handle, Px(IpadLeft), Px(IpadTop), Ipad.Width, Ipad.Height,
-    Ipad.Canvas.Handle, 0, 0, Ipad.Width, Ipad.Height, Strength shl 16);
+  Side := Tick.Width * Finer;
+  Large := Sized(Side, Side, Shade(CanvasColor, clWindow));
+  try
+    if Shortcut.Checked then begin
+      RoundBox(Large, AccentColor, 0, 0, Side, Side, Side * 5 div 9);
+      Large.Canvas.Pen.Color := OnAccentColor;
+      Large.Canvas.Pen.Width := Side div 10;
+      Large.Canvas.MoveTo(Side * 28 div 100, Side * 52 div 100);
+      Large.Canvas.LineTo(Side * 44 div 100, Side * 68 div 100);
+      Large.Canvas.LineTo(Side * 73 div 100, Side * 34 div 100);
+    end else begin
+      RoundBox(Large, FaintColor, 0, 0, Side, Side, Side * 5 div 9);
+      RoundBox(Large, CanvasColor, Side div 12, Side div 12, Side - Side div 6, Side - Side div 6, Side * 4 div 9);
+    end;
+    Shrink(Large, Tick.Bitmap);
+    Tick.Invalidate;
+  finally
+    Large.Free;
+  end;
 end;
 
-{ The iPad's place is empty at first. Then the iPad comes, and then its picture. }
-procedure DrawDesk;
-var
-  There, Lit: Integer;
+procedure ShortcutChanged(Sender: TObject);
 begin
-  There := Round(IpadThere * 255);
-  Lit := Round(IpadLit * 255);
-  if (There = DrawnThere) and (Lit = DrawnLit) then
-    exit;
-  DrawnThere := There;
-  DrawnLit := Lit;
-  Desk.Bitmap.Canvas.Draw(0, 0, EmptyDesk);
-  if There > 0 then
-    BlendIpad(DarkIpad, There);
-  if Lit > 0 then
-    BlendIpad(LitIpad, Lit);
-  Desk.Invalidate;
+  DrawTick;
+end;
+
+procedure PressTick(Sender: TObject);
+begin
+  Shortcut.Checked := not Shortcut.Checked;
 end;
 
 function TextWidth(const Text: String; const Size: Integer): Integer;
@@ -351,16 +406,16 @@ begin
   Large := nil;
   try
     if Button = MainButton then begin
-      SetFont(Drawn.Canvas.Font, 15, True, Shade(OnAccentColor, clHighlightText));
-      W := Drawn.Canvas.TextWidth(Text) + Px(64);
-      if W < Px(200) then
-        W := Px(200);
-      H := Px(ButtonHeight);
+      SetFont(Drawn.Canvas.Font, 19, True, Shade(OnAccentColor, clHighlightText));
+      W := Drawn.Canvas.TextWidth(Text) + Px(72);
+      if W < Px(ButtonWidth) then
+        W := Px(ButtonWidth);
+      H := Px(ActionHeight);
     end else begin
       Ink := MutedColor;
       if Button = HotButton then
         Ink := TextColor;
-      SetFont(Drawn.Canvas.Font, 13, False, Shade(Ink, clWindowText));
+      SetFont(Drawn.Canvas.Font, 15, False, Shade(Ink, clWindowText));
       W := Drawn.Canvas.TextWidth(Text) + Px(24);
       if Button = LanguageButton then
         W := W + Px(16);
@@ -374,7 +429,7 @@ begin
         Ink := AccentHotColor;
       Large.Canvas.Pen.Color := Shade(Ink, clHighlight);
       Large.Canvas.Brush.Color := Shade(Ink, clHighlight);
-      Large.Canvas.RoundRect(0, 0, Large.Width, Large.Height, Px(20) * Finer, Px(20) * Finer);
+      Large.Canvas.RoundRect(0, 0, Large.Width, Large.Height, Px(24) * Finer, Px(24) * Finer);
     end else if Button = LanguageButton then begin
       { An arrow down says that there is a list. }
       Edge := Px(17) * Finer;
@@ -481,18 +536,35 @@ begin
     Result := T(Step);
 end;
 
+{ Below the bar. }
+procedure ShowStep(const Text: String);
+begin
+  SetFont(Now.Font, 16, False, Shade(Mixed(CanvasColor, MutedColor, Turned), clWindowText));
+  Say(Now, Text);
+  Now.SetBounds(Px(50), Bar.Top + Px(BarTop + BarHeight + 13), Page.Width - Px(100), Px(24));
+  Now.AdjustHeight;
+end;
+
 procedure ShowPage;
 var
   Title, Text, MainText, QuietText: String;
-  Middle, Y, W: Integer;
+  Middle, Y: Integer;
+  Home: TShows;
 begin
   Title := '';
   Text := '';
   MainText := '';
   QuietText := '';
-  case Shows of
+  Home := Shows;
+  { The page stays as it is while Setup works. Only the button turns into the bar. }
+  if (Shows = shWorking) or (Shows = shOpening) then
+    Home := shHome;
+  case Home of
     shHome: begin
-      Title := T(Doing + 'Title');
+      if Does = doInstall then
+        Title := AppTitle
+      else
+        Title := T(Doing + 'Title');
       Text := FmtMessage(T(Doing + 'Line'), ['{#AppVersion}']);
       MainText := FmtMessage(T(Doing + 'Button'), ['{#AppVersion}']);
     end;
@@ -500,17 +572,6 @@ begin
       Title := T('SpaceTitle');
       Text := FmtMessage(T('SpaceLine'), [IntToStr(SpaceNeeded), ExtractFileDrive(WizardDirValue)]);
       MainText := T('TryAgainButton');
-    end;
-    shWorking: begin
-      Title := FmtMessage(T(Doing + 'Work'), ['{#AppVersion}']);
-      Text := StepText;
-      { Halfway through an update neither the old nor the new one would work. }
-      if (Does = doInstall) and WizardForm.CancelButton.Enabled then
-        QuietText := T('CancelButton');
-    end;
-    shOpening: begin
-      Title := T('DoneTitle');
-      Text := T('DoneLine');
     end;
     shReady: begin
       Title := T('DoneTitle');
@@ -520,12 +581,12 @@ begin
     shProblem: begin
       Title := T('ProblemTitle');
       Text := T(Problem);
-      case Problem of
-        'ProblemNotAllowed': MainText := T('TryAgainButton');
-        'ProblemRestart': MainText := T('CloseButton');
+      if Problem = 'ProblemNotAllowed' then
+        MainText := T('TryAgainButton')
+      else if Problem = 'ProblemRestart' then
+        MainText := T('CloseButton')
       else
         MainText := T('SettingsButton');
-      end;
       QuietText := T('OpenWithout');
     end;
     shRestart: begin
@@ -544,33 +605,39 @@ begin
   WizardForm.Caption := T('Caption');
   Middle := Page.Width div 2;
 
-  Place(Logo, Px(28), Px(13), Logo.Width, Logo.Height);
-  SetFont(Brand.Font, 14, False, Shade(MutedColor, clWindowText));
-  Place(Brand, Px(57), Logo.Top + (Logo.Height - Brand.Height) div 2, Brand.Width, Brand.Height);
-  SetFont(Version.Font, 12, False, Shade(FaintColor, clWindowText));
-  Place(Version, Px(28), Page.Height - Px(20) - Version.Height, Version.Width, Version.Height);
-
-  SetFont(Heading.Font, 26, True, Shade(TextColor, clWindowText));
+  { The name is large, a sentence is smaller. }
+  if Title = AppTitle then
+    SetFont(Heading.Font, 36, True, Shade(TextColor, clWindowText))
+  else
+    SetFont(Heading.Font, 28, True, Shade(TextColor, clWindowText));
   Say(Heading, Title);
-  Heading.SetBounds(Px(60), Px(TextTop), Page.Width - Px(120), Px(34));
+  Heading.SetBounds(Px(30), Px(TitleTop), Page.Width - Px(60), Px(40));
   Heading.AdjustHeight;
-  Y := Heading.Top + Heading.Height + Px(8);
 
-  Bar.Visible := (Shows = shWorking) or (Shows = shOpening);
-  if Bar.Visible then begin
-    Bar.SetBounds(Middle - Bar.Width div 2, Y + Px(14), Bar.Width, Bar.Height);
-    Y := Bar.Top + Bar.Height + Px(14);
-  end;
-  SetFont(Line.Font, 14, False, Shade(MutedColor, clWindowText));
+  SetFont(Line.Font, 18, False, Shade(MutedColor, clWindowText));
   Say(Line, Text);
-  Line.SetBounds(Px(130), Y, Page.Width - Px(260), Px(20));
+  Line.SetBounds(Px(50), Heading.Top + Heading.Height + Px(6), Page.Width - Px(100), Px(24));
   Line.AdjustHeight;
 
-  Y := Px(ButtonTop);
+  Y := Px(ActionTop);
+  if Line.Top + Line.Height + Px(20) > Y then
+    Y := Line.Top + Line.Height + Px(20);
+
+  Bar.Visible := (Shows = shWorking) or (Shows = shOpening);
+  Now.Visible := Bar.Visible;
+  if Bar.Visible then begin
+    MainText := '';
+    Bar.SetBounds(Middle - Bar.Width div 2, Y, Bar.Width, Bar.Height);
+    if Shows = shWorking then
+      ShowStep(StepText)
+    else
+      ShowStep(T('DoneLine'));
+  end;
+
   MainButton.Visible := MainText <> '';
   if MainButton.Visible then begin
     DrawButton(MainButton, MainText, Middle, Y);
-    Y := Y + Px(ButtonHeight) + Px(12);
+    Y := Y + Px(ActionHeight) + Px(10);
   end;
   QuietButton.Visible := QuietText <> '';
   if QuietButton.Visible then
@@ -578,15 +645,20 @@ begin
 
   LanguageButton.Visible := (Shows = shHome) or (Shows = shNoSpace);
   if LanguageButton.Visible then
-    DrawButton(LanguageButton, LanguageName(Language), Page.Width - Px(16), Px(8));
+    DrawButton(LanguageButton, LanguageName(Language), Page.Width - Px(Margin - 12), Page.Height - Px(44));
 
   Shortcut.Visible := (Shows = shHome) and (Does = doInstall);
+  TickArea.Visible := Shortcut.Visible and not HighContrast;
   if Shortcut.Visible then begin
-    SetFont(Shortcut.Font, 13, False, Shade(MutedColor, clWindowText));
+    SetFont(Shortcut.Font, 15, False, Shade(MutedColor, clWindowText));
     Shortcut.Caption := T('Shortcut');
     { The box, and what it says. }
-    W := Px(26) + TextWidth(Shortcut.Caption, 13);
-    Place(Shortcut, Middle - W div 2, Y + Px(4), W, Px(24));
+    Place(Shortcut, Px(Margin), Page.Height - Px(40), Px(30) + TextWidth(Shortcut.Caption, 15), Px(24));
+    Place(TickArea, Px(Margin), Page.Height - Px(38), Px(22), Px(20));
+    Tick.Left := 0;
+    if IsRightToLeft then
+      Tick.Left := TickArea.Width - Tick.Width;
+    DrawTick;
   end;
 
   { It is behind the page. Enter presses it. }
@@ -618,11 +690,10 @@ begin
   Step := Name;
   StepSince := GetTickCount;
   SaidSlow := False;
-  Say(Line, StepText);
-  Line.AdjustHeight;
+  ShowStep(StepText);
   { Some steps wait for something without letting anything be drawn. }
-  Line.Update;
-  Announce(Line);
+  Now.Update;
+  Announce(Now);
 end;
 
 procedure PickLanguage(Sender: TObject);
@@ -642,10 +713,10 @@ begin
       AppendMenu(Menu, Flags, Index + 1, LanguageName(LanguageAt(Index)));
       Index := Index + 1;
     end;
-    { TPM_RETURNCMD, and TPM_RIGHTALIGN where the button is on the right. }
-    Flags := $100;
+    { TPM_RETURNCMD and TPM_BOTTOMALIGN, and TPM_RIGHTALIGN where the button is on the right. }
+    Flags := $120;
     Spot.X := 0;
-    Spot.Y := LanguageButton.Height;
+    Spot.Y := 0;
     if not IsRightToLeft then begin
       Flags := Flags or 8;
       Spot.X := LanguageButton.Width;
@@ -682,7 +753,6 @@ end;
 procedure PressQuiet(Sender: TObject);
 begin
   case Shows of
-    shWorking: WizardForm.CancelButton.OnClick(WizardForm.CancelButton);
     shProblem: begin
       OpenApp;
       Leave := True;
@@ -765,7 +835,7 @@ begin
   if (Button = nil) or not Button.Visible then
     exit;
   if Button = LanguageButton then
-    DrawButton(Button, Button.Caption, Page.Width - Px(16), Button.Top + 2)
+    DrawButton(Button, Button.Caption, Page.Width - Px(Margin - 12), Button.Top + 2)
   else
     DrawButton(Button, Button.Caption, Page.Width div 2, Button.Top + 2);
 end;
@@ -794,10 +864,17 @@ end;
 procedure NextFrame(Window, Message, Id, Time: Longword);
 var
   Passed: Longword;
-  There, Lit: Extended;
 begin
   Passed := GetTickCount - LastFrame;
   LastFrame := GetTickCount;
+
+  if Bar.Visible and (Turned < 1) then begin
+    Turned := Turned + Part(Passed / TurnTakes);
+    if (Turned > 1) or StandsStill then
+      Turned := 1;
+    if not HighContrast then
+      Now.Font.Color := Mixed(CanvasColor, MutedColor, Turned);
+  end;
 
   if Shows = shWorking then begin
     { [Run] names its steps in StatusMsg. }
@@ -807,31 +884,13 @@ begin
     end;
     if (Step <> 'StepDriver') and not SaidSlow and (GetTickCount - StepSince >= SlowAfter) then begin
       SaidSlow := True;
-      Say(Line, StepText);
-      Announce(Line);
+      ShowStep(StepText);
+      Announce(Now);
     end;
     Progress := Closer(Progress, ProgressGoal, ProgressTakes, Passed);
   end else if Shows = shOpening then
     Progress := Closer(Progress, 1, 300, Passed);
   DrawBar;
-
-  { Before an install nothing is there. Then the iPad comes, and then its picture. }
-  There := 1;
-  Lit := 1;
-  if (Shows = shHome) or (Shows = shNoSpace) or (Shows = shBlocked) then begin
-    if Does = doInstall then begin
-      There := 0;
-      Lit := 0;
-    end;
-  end else if Shows = shWorking then begin
-    if Does = doInstall then
-      There := Part(Progress * 2);
-    Lit := Part(Progress * 2 - 1);
-  end else if Shows = shProblem then
-    Lit := 0;
-  IpadThere := Closer(IpadThere, There, 300, Passed);
-  IpadLit := Closer(IpadLit, Lit, 300, Passed);
-  DrawDesk;
 
   Hover;
   { The wizard gives the focus to its own button behind the page. }
@@ -971,7 +1030,8 @@ end;
 function AddText: TNewStaticText;
 begin
   Result := TNewStaticText.Create(WizardForm);
-  Bare(Result);
+  { Its own color, and what is behind it. }
+  Result.StyleElements := [seClient];
   Result.AutoSize := False;
   Result.WordWrap := True;
   Result.ShowAccelChar := False;
@@ -1019,52 +1079,49 @@ begin
   WizardForm.BackButton.TabStop := False;
   Page.BringToFront;
 
-  Logo := TBitmapImage.Create(WizardForm);
-  Bare(Logo);
-  Logo.Parent := Page;
-  Logo.SetBounds(0, 0, Px(24), Px(24));
-  Logo.Bitmap := Picture('icon_256.png', Logo.Width, Logo.Height);
-
-  Brand := AddText;
-  Brand.WordWrap := False;
-  Brand.Alignment := taLeftJustify;
-  SetFont(Brand.Font, 14, False, clWindowText);
-  Brand.AutoSize := True;
-  Brand.Caption := AppTitle;
-
-  Desk := TBitmapImage.Create(WizardForm);
-  Bare(Desk);
-  Desk.Parent := Page;
-  Desk.SetBounds(Px(DeskLeft), Px(DeskTop), Px(DeskWidth), Px(DeskHeight));
-  Desk.Bitmap := Sized(Desk.Width, Desk.Height, CanvasColor);
-  Desk.Visible := not HighContrast;
-  EmptyDesk := Picture('desk.png', Desk.Width, Desk.Height);
-  DarkIpad := Picture('ipad-dark.png', Px(IpadWidth), Px(IpadHeight));
-  LitIpad := Picture('ipad-second.png', Px(IpadWidth), Px(IpadHeight));
-  DrawnThere := -1;
+  Light := TBitmapImage.Create(WizardForm);
+  Bare(Light);
+  Light.Parent := Page;
+  if HighContrast then begin
+    Light.SetBounds((Page.Width - Px(LogoSize)) div 2, Px(LogoTop), Px(LogoSize), Px(LogoSize));
+    Light.Bitmap := Picture('icon_256.png', Light.Width, Light.Height);
+  end else begin
+    Light.SetBounds(0, 0, Page.Width, Px(PictureHeight));
+    Light.Bitmap := Picture('logo.png', Light.Width, Light.Height);
+  end;
 
   Heading := AddText;
+  Line := AddText;
   Bar := TBitmapImage.Create(WizardForm);
   Bare(Bar);
   Bar.Parent := Page;
-  Bar.SetBounds(0, 0, Px(BarWidth), Px(BarHeight));
-  Bar.Bitmap := Sized(Bar.Width, Bar.Height, CanvasColor);
+  Bar.SetBounds(0, 0, Px(ActionWidth), Px(ActionHeight));
+  Bar.Bitmap := Sized(Bar.Width, Bar.Height, Shade(CanvasColor, clWindow));
+  Bar.Visible := False;
   DrawnBar := -1;
-  Line := AddText;
+  Now := AddText;
 
   MainButton := AddButton(@PressMain);
   Shortcut := TNewCheckBox.Create(WizardForm);
   Shortcut.Parent := Page;
   Shortcut.Checked := WizardIsTaskSelected('desktopicon');
+  Shortcut.OnClick := @ShortcutChanged;
+  TickArea := TPanel.Create(WizardForm);
+  Bare(TickArea);
+  TickArea.BevelOuter := bvNone;
+  TickArea.ParentBackground := False;
+  TickArea.Color := CanvasColor;
+  TickArea.OnClick := @PressTick;
+  TickArea.Parent := Page;
+  Tick := TBitmapImage.Create(WizardForm);
+  Bare(Tick);
+  Tick.Parent := TickArea;
+  Tick.SetBounds(0, 0, Px(18), Px(18));
+  Tick.Bitmap := Sized(Tick.Width, Tick.Height, CanvasColor);
+  Tick.OnClick := @PressTick;
   QuietButton := AddButton(@PressQuiet);
   LanguageButton := AddButton(@PickLanguage);
 
-  Version := AddText;
-  Version.WordWrap := False;
-  Version.Alignment := taLeftJustify;
-  SetFont(Version.Font, 12, False, clWindowText);
-  Version.AutoSize := True;
-  Version.Caption := '{#AppVersion}';
 end;
 
 { The app's own update window is there instead: this one never appears. }
@@ -1090,18 +1147,14 @@ begin
   ChooseLanguage;
   MakePage;
   Shows := shHome;
-  if Does <> doInstall then begin
-    IpadThere := 1;
-    IpadLit := 1;
-  end;
   if WizardSilent then begin
     Shows := shWorking;
+    Turned := 1;
     Step := 'StepFiles';
     StepSince := GetTickCount;
     ProgressTakes := 1000;
   end;
   ShowPage;
-  DrawDesk;
   DrawBar;
   if WizardSilent and (FindWindowByClassName(UpdateWindowClass) <> 0) then
     StayOutOfSight;
@@ -1229,8 +1282,6 @@ end;
 procedure FilesAreThere;
 begin
   Tell(UpdateStep, StepFilesInPlace);
-  { It can no longer be cancelled. }
-  QuietButton.Visible := False;
   Begins('StepFirewall', 0.62, 1500);
 end;
 

@@ -146,9 +146,7 @@ Name: "desktopicon"; Description: "{cm:Shortcut_english}"
 [Files]
 ; Only for Setup's window (window.iss), none of it is installed. They come
 ; first: Setup unpacks everything before a file to get at it.
-Source: "assets\desk.png";                       Flags: dontcopy
-Source: "assets\ipad-dark.png";                  Flags: dontcopy
-Source: "assets\ipad-second.png";                Flags: dontcopy
+Source: "assets\logo.png";                       Flags: dontcopy
 Source: "..\host\assets\icon_256.png";           Flags: dontcopy
 Source: "..\host\assets\fonts\Geist-Medium.ttf";   Flags: dontcopy
 Source: "..\host\assets\fonts\Geist-SemiBold.ttf"; Flags: dontcopy
