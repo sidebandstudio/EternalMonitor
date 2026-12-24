@@ -16,7 +16,7 @@ final class ChangingTheScreenTests: XCTestCase {
         let store = RecentConnectionStore.shared
         let saved = store.connections
         let defaults = ["recentConnections", "lastHost", "lastPort", "allowUSB", "autoReconnect", "returnToLastPC", "returnByCable",
-                        "pictureFit", "controlPC", "drawingMode", "autoResumeOnForeground"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+                        "pictureFit", "controlPC", "drawingMode", "autoResumeOnForeground", "onlyDeck"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
         UserDefaults.standard.set(false, forKey: "allowUSB")
         UserDefaults.standard.set(true, forKey: "autoReconnect")
         UserDefaults.standard.set("fit", forKey: "pictureFit")
@@ -139,6 +139,48 @@ final class ChangingTheScreenTests: XCTestCase {
         XCTAssertFalse(manager.deck.isConnected)
         XCTAssertTrue(manager.sessionTabletMode)
         XCTAssertEqual(manager.state, .connected)
+    }
+
+    /// The full screen of buttons waits for its PC. The way back works then
+    /// too, also for a try that already asked for the buttons alone.
+    func testTheWayBackFromTheDeckNeedsNoPC() async throws {
+        for (reason, name) in [(ByeReason.hostSleeping, "asleep"), (.error, "lost")] {
+            UserDefaults.standard.set(true, forKey: "onlyDeck")
+            let host = FakeUDPHost(), caps = Self.caps | HelloAck.hostCapDeck
+            let timing = ConnectionManager.Timing(connectTimeoutSeconds: 5, reconnectGraceSeconds: 0.1, reconnectBackoffSeconds: { _ in 0.05 })
+            let manager = ConnectionManager(timing: timing, pairingStore: PairingStore(storage: MemoryPairingStorage()))
+            defer { manager.cancel() }
+            manager.findPCs = { _ in [] }
+            manager.connect(host: "127.0.0.1", port: host.port)
+            func accept() async -> UInt16 {
+                let accepted = await Task.detached { host.acceptSession(hostCaps: caps) }.value
+                XCTAssertTrue(accepted, name)
+                return host.lastHello?.featureCaps ?? 0
+            }
+            let first = await accept()
+            XCTAssertNotEqual(first & Hello2.featureOnlyDeck, 0, name)
+            try await until("the buttons, \(name)") { manager.showsOnlyDeck }
+            manager.deck.previewPages(notReady: nil, connected: true, mac: false, answers: false)
+
+            host.sendBye(reason)
+            try await until(name) { reason == .error ? manager.state == .connecting : manager.problem == .pcAsleep }
+            XCTAssertTrue(manager.showsOnlyDeck, "the buttons wait, \(name)")
+            manager.beOnlyDeck(false)
+            XCTAssertFalse(manager.showsOnlyDeck, name)
+            XCTAssertFalse(manager.isSwitchingDeck, name)
+
+            if reason == .error {
+                let asked = await accept()
+                XCTAssertNotEqual(asked & Hello2.featureOnlyDeck, 0, "this try was on its way")
+            } else {
+                manager.retry()
+            }
+            let last = await accept()
+            XCTAssertEqual(last & Hello2.featureOnlyDeck, 0, "with a picture, \(name)")
+            host.sendKeyframe(try FakeUDPHost.keyframe())
+            try await until("the screen, \(name)") { manager.state == .connected }
+            XCTAssertFalse(manager.showsOnlyDeck, name)
+        }
     }
 
     func testAChangeThePCCouldNotMakeSaysSoForAMoment() async throws {

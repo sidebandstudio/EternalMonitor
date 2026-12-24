@@ -943,7 +943,11 @@ final class ConnectionManager: ObservableObject {
 
     func beOnlyDeck(_ only: Bool) {
         UserDefaults.standard.set(only, forKey: Self.onlyDeckKey)
-        guard state == .connected else { return }
+        guard state == .connected else {
+            // Without the computer the usual screen waits for it.
+            if !only { sessionWantsOnlyDeck = false }
+            return
+        }
         isSwitchingDeck = true
         switchingDeck?.cancel()
         switchingDeck = Task { [weak self] in
@@ -2138,6 +2142,9 @@ final class ConnectionManager: ObservableObject {
                     self.cableBusyInARow = 0
                 }
                 self.hostStreamConfig = info.streamConfig
+                // This try asked for the buttons alone, and somebody went back
+                // to the screen before the PC answered.
+                if onlyDeck, !self.sessionWantsOnlyDeck { return self.startOver() }
                 if hasDeck { self.startDeck(with: info.hostName, over: channel) }
                 if noPicture {
                     self.audioPlayer?.stop()
@@ -3850,6 +3857,10 @@ final class ConnectionManager: ObservableObject {
     /// a new handshake. USB's listener accepts the retry on its own.
     func reconnectToApply() {
         guard state == .connected else { return }
+        startOver()
+    }
+
+    private func startOver() {
         let isUSB = mediaLink?.isUSB == true
         let target = lastTarget
         disconnect()

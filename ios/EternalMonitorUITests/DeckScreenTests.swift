@@ -82,6 +82,19 @@ final class DeckScreenTests: UITestCase {
         XCTAssertTrue(back.waitForNonExistence(timeout: 5))
     }
 
+    /// A PC that is gone keeps nobody on its buttons.
+    func testTheWayBackNeedsNoPC() {
+        for trouble in ["asleep", "lost"] {
+            let app = launch("deck", trouble)
+            let back = app.buttons["deck.screen"]
+            XCTAssertTrue(back.waitForExistence(timeout: 15), trouble)
+            back.tap()
+            XCTAssertTrue(back.waitForNonExistence(timeout: 5), trouble)
+            XCTAssertTrue(app.descendants(matching: .any)["connect.title"].firstMatch.waitForExistence(timeout: 5), trouble)
+            capture("deck-left-\(trouble)")
+        }
+    }
+
     /// Large keys show one page at a time, and a swipe the next one.
     func testASwipeShowsTheNextPage() {
         let app = launch("deck", largeKeys: true)
