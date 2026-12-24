@@ -89,6 +89,10 @@ final class ConnectionManager: ObservableObject {
             #if DEBUG
             if state == .connected && oldValue != .connected { UITestProbe.shared.connected() }
             #endif
+            if state == .connected, isSwitchingDeck {
+                switchingDeck?.cancel()
+                isSwitchingDeck = false
+            }
         }
     }
     @Published var fps: Double = 0
@@ -237,6 +241,10 @@ final class ConnectionManager: ObservableObject {
     @Published private(set) var sessionDrawingMode = false
     /// This session was asked for the buttons alone, without a picture.
     @Published private(set) var sessionWantsOnlyDeck = false
+    /// From the screen to nothing but buttons or back, until the computer is
+    /// there again.
+    @Published private(set) var isSwitchingDeck = false
+    private var switchingDeck: Task<Void, Never>?
     /// The chosen frame rate the PC knows of.
     @Published private(set) var sessionFrameRate = UserDefaults.standard.frameRatePreference()
     @Published private(set) var sessionWantsAudio = false
@@ -862,6 +870,14 @@ final class ConnectionManager: ObservableObject {
                           connected: state == .connected, mac: mac, answers: trouble != "silent")
     }
 
+    private func previewSwitchingDeck(to only: Bool) {
+        state = .connecting
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(500))
+            previewDeck(only: only, mac: screen.isMac)
+        }
+    }
+
     private static func previewState(_ mode: ScreenControls.Mode, mac: Bool, side: UInt8 = 2, turn: UInt8 = 1, text: UInt8 = 2,
                                      fit: UInt8 = 1) -> ScreenState {
         let second = mode == .secondScreen, turns = second && !mac
@@ -909,6 +925,9 @@ final class ConnectionManager: ObservableObject {
     /// to come back. Everything that needs an answer has its own screen.
     var showsOnlyDeck: Bool {
         if state == .connected { return sessionOnlyDeck }
+        // They stay until the screen is there, and are there before the
+        // computer answers.
+        if isSwitchingDeck, deck.deck.pages != nil, pairingPrompt == nil, versionMismatch == nil, problem == nil { return true }
         guard sessionWantsOnlyDeck, deck.deck.pages != nil, pairingPrompt == nil, versionMismatch == nil else { return false }
         return lostPC != nil && lostPC?.reason == nil || isReturning || watchingForPC || reconnectAttempt > 0 || problem.map(comesBack) == true
     }
@@ -918,8 +937,21 @@ final class ConnectionManager: ObservableObject {
     /// What this device is: nothing but buttons, or a screen.
     static let onlyDeckKey = "onlyDeck"
 
+    /// Longest that the deck stays on the screen without the computer.
+    private static let secondsToSwitchDeck = 8.0
+
     func beOnlyDeck(_ only: Bool) {
         UserDefaults.standard.set(only, forKey: Self.onlyDeckKey)
+        guard state == .connected else { return }
+        isSwitchingDeck = true
+        switchingDeck?.cancel()
+        switchingDeck = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.secondsToSwitchDeck))
+            if !Task.isCancelled { self?.isSwitchingDeck = false }
+        }
+        #if DEBUG
+        if !UIPreview.mode.isEmpty { return previewSwitchingDeck(to: only) }
+        #endif
         reconnectToApply()
     }
 

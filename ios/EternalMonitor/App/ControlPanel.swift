@@ -16,6 +16,16 @@ struct ControlPanel: View, Equatable {
         case tab(Page), deck(UInt32, Deck.Part), deckAdd(UInt32), deckPage(Int), onlyDeck
         /// On the tour's bubble below the panel.
         case tourNext, tourSkip
+
+        /// A key feels its own press, and a switch or a slider of the system
+        /// has one already.
+        var feel: Haptics.Moment? {
+            switch self {
+            case .deck, .deckAdd, .matchDisplay, .slider: nil
+            case .tab, .deckPage, .position, .area, .done: .page
+            default: .choice
+            }
+        }
     }
 
     enum Slider: CaseIterable {

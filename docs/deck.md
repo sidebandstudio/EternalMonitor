@@ -2,7 +2,7 @@
 
 Buttons on the phone or tablet that act on the computer: volume, microphone,
 music, shortcuts, programs, folders, web pages and OBS. They are a page of the
-panel over the picture, or all the device shows (**Show only the buttons**).
+panel over the picture, or all the device shows (**Full screen**).
 
 ## Who knows what
 

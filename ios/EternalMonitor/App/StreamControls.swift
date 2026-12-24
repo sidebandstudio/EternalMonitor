@@ -38,6 +38,7 @@ final class StreamControlsModel: ObservableObject {
 
     func open() {
         guard !isOpen else { return }
+        Haptics.play(.open)
         // The tour is about the screen's own controls.
         page = hasDeck && tour == nil && UserDefaults.standard.bool(forKey: Self.deckKey) ? .deck : .tiles
         focus = nil
@@ -383,6 +384,7 @@ struct StreamControls: View {
     }
 
     private func act(_ action: ControlPanel.Action) {
+        if let moment = action.feel { Haptics.play(moment) }
         switch action {
         case .mode(let mode): connection.choose(.mode, mode.rawValue)
         case .side(let side):

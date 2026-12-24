@@ -17,6 +17,8 @@ final class DeckModel: ObservableObject {
 
     @Published private(set) var deck = Deck()
     @Published private(set) var presses: [UInt32: Press] = [:]
+    /// Counts for each button what the computer said it did.
+    @Published private(set) var confirmed: [UInt32: Int] = [:]
     @Published private(set) var pictures: [String: UIImage] = [:]
     /// The computer has buttons for this device and is there.
     @Published private(set) var isConnected = false
@@ -167,7 +169,9 @@ final class DeckModel: ObservableObject {
         if let button = sent.removeValue(forKey: n) ?? late.removeValue(forKey: n) {
             // A newer press of it speaks for itself.
             guard !sent.values.contains(button) else { return }
-            if let failure { fail(button, failure) } else { presses[button] = nil }
+            if let failure { return fail(button, failure) }
+            presses[button] = nil
+            confirmed[button, default: 0] += 1
         } else if let offer = changes.removeValue(forKey: n) {
             if let failure {
                 deck.pages = told

@@ -4,10 +4,11 @@ import XCTest
 /// (`EM_UI_PREVIEW=deck|deck-panel`).
 final class DeckScreenTests: UITestCase {
     private func launch(_ preview: String, _ trouble: String? = nil, dimsAfter seconds: Int? = nil,
-                        named name: String? = nil, drawing: Bool = false) -> XCUIApplication {
+                        named name: String? = nil, drawing: Bool = false, largeKeys: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO", "-controlsFound", "YES"]
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO", "-controlsFound", "YES",
+                               "-deck.largeKeys", largeKeys ? "YES" : "NO"]
         app.launchEnvironment = ["EM_UI_PREVIEW": preview, "EM_UI_PANEL": "deck"]
         app.launchEnvironment["EM_UI_DECK"] = trouble
         app.launchEnvironment["EM_UI_DIM"] = seconds.map(String.init)
@@ -55,8 +56,49 @@ final class DeckScreenTests: UITestCase {
         app.buttons["deck.add.done"].tap()
         app.buttons["deck.done"].tap()
         XCTAssertTrue(app.buttons["deck.6"].waitForExistence(timeout: 5))
-        app.buttons["deck.more"].tap()
-        XCTAssertTrue(app.buttons["Show the screen here"].waitForExistence(timeout: 5))
+    }
+
+    /// From the panel to nothing but keys, and back to the screen.
+    func testTheDeckFillsTheScreenAndGoesBack() {
+        let app = launch("deck-panel")
+        let open = app.buttons["deck.only"]
+        XCTAssertTrue(open.waitForExistence(timeout: 15))
+        capture("deck-panel-button")
+        XCTAssertTrue(app.swipeUp(toReveal: open))
+        open.tap()
+        let back = app.buttons["deck.screen"], paint = app.buttons["deck.6"]
+        XCTAssertTrue(back.waitForExistence(timeout: 10))
+        XCTAssertTrue(paint.waitForExistence(timeout: 5))
+        capture("deck-full")
+        // Nothing of the keys is outside the screen, and they aren't small.
+        let screen = app.windows.firstMatch.frame
+        XCTAssertTrue(screen.contains(paint.frame), "\(paint.frame)")
+        XCTAssertGreaterThan(min(paint.frame.width, paint.frame.height), 90)
+        XCTAssertGreaterThan(app.buttons["deck.2"].frame.maxX, screen.width * 0.4)
+        XCTAssertTrue(back.isHittable)
+        back.tap()
+        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 10))
+        XCTAssertFalse(back.exists)
+    }
+
+    /// Large keys show one page at a time, and a swipe the next one.
+    func testASwipeShowsTheNextPage() {
+        let app = launch("deck", largeKeys: true)
+        let notes = app.buttons["deck.5"], record = app.buttons["deck.8"]
+        XCTAssertTrue(notes.waitForExistence(timeout: 15))
+        XCTAssertFalse(record.isHittable)
+        XCTAssertTrue(app.buttons["deck.page.1"].isSelected)
+        capture("deck-large")
+        // On a key, where a swipe most likely begins. It presses nothing.
+        notes.swipeLeft()
+        XCTAssertTrue(record.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitUntil { record.isHittable && app.buttons["deck.page.2"].isSelected })
+        app.buttons["deck.page.1"].tap()
+        XCTAssertTrue(waitUntil { notes.isHittable })
+    }
+
+    private func waitUntil(_ condition: @escaping () -> Bool) -> Bool {
+        XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)], timeout: 10) == .completed
     }
 
     /// A Mac's keys, with the one most of its shortcuts begin with.
