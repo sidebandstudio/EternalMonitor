@@ -23,7 +23,7 @@ struct PairingScreen: View {
             } else {
                 ConnectPage {
                     title
-                    digits
+                    digits(narrow: size.width < 480)
                         .padding(.top, 28)
                     status
                     keypad
@@ -61,7 +61,7 @@ struct PairingScreen: View {
         return layout {
             VStack(spacing: 0) {
                 ConnectPage(margin: 16) { title }
-                digits
+                digits(narrow: true)
                 status
             }
             keypad
@@ -96,7 +96,8 @@ struct PairingScreen: View {
 
     private var shown: [Character] { Array(model.code.isEmpty ? leaving : model.code) }
 
-    private var digits: some View {
+    /// `narrow`: the places share what there is.
+    private func digits(narrow: Bool) -> some View {
         let shown = shown
         let wrong = model.code.isEmpty && !leaving.isEmpty
         return HStack(spacing: 11) {
@@ -107,7 +108,7 @@ struct PairingScreen: View {
                     .minimumScaleFactor(0.5)
                     .foregroundStyle(wrong ? Theme.danger : Theme.text)
                     .frame(maxWidth: 58, minHeight: 72)
-                    .frame(width: DeviceNoun.isPhone ? nil : 58)
+                    .frame(width: narrow ? nil : 58)
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.surface))
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
