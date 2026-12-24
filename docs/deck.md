@@ -120,7 +120,8 @@ button turns off every real microphone. On brings back those it turned off, and
 no other; if all were off for another reason, the one in use. A microphone goes
 live only when somebody taps for it: those turned off here stay off when the
 program ends, and `microphones-off.json` beside the settings tells the next
-start which ones they are. Whoever quits meanwhile is asked once
+start which ones they are. After uninstalling they stay off too, until somebody
+turns them on in Windows. Whoever quits meanwhile is asked once
 (`gui/quit_ask.rs`), but not when the computer shuts down or an update installs.
 
 Windows brings a program to the front only for one that is in front itself or

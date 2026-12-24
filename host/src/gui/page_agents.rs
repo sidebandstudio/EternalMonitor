@@ -160,10 +160,8 @@ impl AnalyzerApp {
             );
             widgets::row_note(ui, browser, TEXT_MUTED);
         });
-        if Agent::ALL
-            .iter()
-            .any(|agent| agents.connection(*agent).is_some())
-        {
+        // The Windows uninstaller disconnects them; a Mac has none.
+        if self.platform == Platform::Mac && agents.any_connected() {
             widgets::rule(ui);
             ui.add_space(11.0);
             let before = tr("Disconnect your agents here before you uninstall EternalMonitor.");

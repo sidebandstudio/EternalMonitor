@@ -424,6 +424,11 @@ impl Agents {
         self.0.lock().record.agents.get(&agent).cloned()
     }
 
+    /// Whether any agent is connected, open or not.
+    pub fn any_connected(&self) -> bool {
+        !self.0.lock().record.agents.is_empty()
+    }
+
     /// `agent` gets `key`, and an older one of its own no longer works.
     pub fn connected(&self, agent: Agent, key: &str) {
         let mut state = self.0.lock();

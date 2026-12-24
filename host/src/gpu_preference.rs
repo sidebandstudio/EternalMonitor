@@ -849,9 +849,14 @@ mod windows_impl {
     impl OwnValue {
         pub fn new() -> Result<Self, String> {
             let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-            Ok(Self {
+            Ok(Self::of(&exe))
+        }
+
+        /// The value of the program at `exe`.
+        pub fn of(exe: &std::path::Path) -> Self {
+            Self {
                 name: exe.as_os_str().encode_wide().chain([0]).collect(),
-            })
+            }
         }
 
         /// The key, read-only. `None` when it doesn't exist: reading must
@@ -1732,6 +1737,7 @@ mod tests {
                 "{line}"
             );
         }
-        assert!(iss.contains(r"RegDeleteValue(HKEY_CURRENT_USER, GpuPreferencesKey, ExpandConstant('{app}\EternalMonitor-host.exe'))"));
+        assert!(iss.contains(r"App := ExpandConstant('{app}\EternalMonitor-host.exe');"));
+        assert!(iss.contains("RegDeleteValue(HKEY_CURRENT_USER, GpuPreferencesKey, App);"));
     }
 }

@@ -52,15 +52,16 @@ never the key.
 An agent can ask before it uses a tool, as its own settings say. EternalMonitor
 changes nothing about that.
 
-**Disconnect your agents before you uninstall EternalMonitor.** The uninstaller
-leaves their settings alone, so an agent that is still connected would look for a
+Uninstalling on Windows takes the entry out too. **On a Mac, disconnect your agents
+before you delete EternalMonitor**: an agent that is still connected would look for a
 program that is gone. If that happened, take the entry `eternalmonitor` out of its
 settings, or run `claude mcp remove eternalmonitor --scope user` for Claude Code.
 
 After an update of EternalMonitor, an agent that was open can lose its connection,
 because the update ends the program it started, also when the update isn't installed
 in the end. Close the agent completely and open it again. The page says "Almost
-done" until it has called.
+done" until it has called. If an update didn't finish while an agent was open, close
+the agent and try the update again.
 
 ### The copy of the old settings
 
