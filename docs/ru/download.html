@@ -63,7 +63,7 @@
   </script>
   <script src="/i18n.js" async></script>
   <title data-i18n="download.title">Скачать EternalMonitor для Windows и iPad</title>
-  <meta name="description" content="Скачайте EternalMonitor для Windows и установите приложение для iPad из App Store. Бесплатно, с открытым исходным кодом." data-i18n-content="download.description">
+  <meta name="description" content="Скачайте EternalMonitor для Windows и установите приложение для iPad из App Store. Бета для Mac, iPhone и iPhone Duo. Бесплатно, с открытым исходным кодом." data-i18n-content="download.description">
   <link rel="canonical" href="https://eternalmonitor.dev/ru/download.html">
   <link rel="alternate" hreflang="en" href="https://eternalmonitor.dev/download.html">
   <link rel="alternate" hreflang="es" href="https://eternalmonitor.dev/es/download.html">
@@ -80,7 +80,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="EternalMonitor">
   <meta property="og:title" content="Скачать EternalMonitor для Windows и iPad" data-i18n-content="download.title">
-  <meta property="og:description" content="Скачайте EternalMonitor для Windows и установите приложение для iPad из App Store. Бесплатно, с открытым исходным кодом." data-i18n-content="download.description">
+  <meta property="og:description" content="Скачайте EternalMonitor для Windows и установите приложение для iPad из App Store. Бета для Mac, iPhone и iPhone Duo. Бесплатно, с открытым исходным кодом." data-i18n-content="download.description">
   <meta property="og:locale" content="ru_RU" data-i18n-content="meta.ogLocale">
   <meta property="og:url" content="https://eternalmonitor.dev/ru/download.html">
   <meta property="og:image" content="https://eternalmonitor.dev/assets/og.png">
@@ -88,7 +88,7 @@
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Скачать EternalMonitor для Windows и iPad" data-i18n-content="download.title">
-  <meta name="twitter:description" content="Скачайте EternalMonitor для Windows и установите приложение для iPad из App Store. Бесплатно, с открытым исходным кодом." data-i18n-content="download.description">
+  <meta name="twitter:description" content="Скачайте EternalMonitor для Windows и установите приложение для iPad из App Store. Бета для Mac, iPhone и iPhone Duo. Бесплатно, с открытым исходным кодом." data-i18n-content="download.description">
   <meta name="twitter:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta name="author" content="Sideband Studio">
   <meta name="theme-color" content="#0a0a0b">
@@ -170,7 +170,7 @@
 
   <aside class="mac-notice" aria-label="Примечание для пользователей Mac" data-i18n-aria-label="mac.label">
     <div class="container mac-notice-inner">
-      <p data-i18n="mac.line"><strong data-i18n="mac.title">У вас Mac?</strong>Поддержка Mac <a href="index.html#coming">скоро появится</a> для iPad и iPhone Duo. Пока EternalMonitor транслирует изображение с ПК под Windows, а <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> от Apple работает с iPad.</p>
+      <p data-i18n="mac.line"><strong data-i18n="mac.title">У вас Mac?</strong>Бета-версия EternalMonitor работает на Mac с чипом Apple и macOS 14 или новее. <a href="download.html#mac">Скачать бету для Mac</a>.</p>
       <button type="button" class="mac-notice-close" aria-label="Закрыть" data-i18n-aria-label="mac.dismiss">&times;</button>
     </div>
   </aside>
@@ -244,7 +244,7 @@
           <li data-i18n="common.req.windows">Windows 10 (1809 или новее) или 11, 64-разрядная</li>
           <li data-i18n="common.req.secondScreen">Режим «Второй экран» рассчитан на Windows 11 и работает лишь на некоторых ПК с Windows 10</li>
           <li data-i18n="common.req.gpu">Видеокарта NVIDIA, AMD или Intel</li>
-          <li data-i18n="download.usb">Для USB: бесплатное приложение Apple <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a>, открытое во время трансляции (Windows 10 22H2 или 11)</li>
+          <li data-i18n="download.beta.usb">Для USB: кабель, который передаёт данные. Бете не нужны для этого приложения Apple. В первый раз ПК нужен интернет.</li>
         </ul>
         <p class="channel-note win10-note" data-i18n="download.win10.note">Пользуетесь Windows 10? Повтор экрана работает без ограничений. Режим «Второй экран» использует драйвер дисплея, разработанный для Windows 11. Поэтому в Windows 10 этот режим работает только на некоторых ПК, и даже на них не всегда. Вы всё равно можете его попробовать. Если режим не запустится, EternalMonitor автоматически включит повтор экрана. Если второй экран у вас не работает, напишите нам по <a href="mailto:hello@sideband.studio">электронной почте</a> или в <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>. Мы сделаем всё, что сможем, чтобы помочь.</p>
         <div class="dl-actions">
@@ -297,6 +297,44 @@
         </details>
       </article>
     </section>
+    <section class="container betas reveal" aria-labelledby="betas-title">
+      <h2 id="betas-title" data-i18n="beta.title">Уже в бете: Mac, iPhone и iPhone Duo</h2>
+      <div class="dl-grid">
+        <article class="card dl-card" id="mac">
+          <div class="card-head">
+            <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-mac-night.webp" srcset="/assets/platform-mac-night@2x.webp 2x" alt="" width="56" height="56"></span>
+            <h3>Mac</h3>
+            <span class="badge badge-accent" data-i18n="download.beta.badge">Бета</span>
+          </div>
+          <p data-i18n="beta.mac.text">Используйте iPad или iPhone как второй экран для Mac, по Wi-Fi или по кабелю.</p>
+          <ul class="specs" aria-label="Requirements">
+            <li data-i18n="beta.mac.req">Mac с чипом Apple (M1 или новее) и macOS 14 или новее</li>
+            <li data-i18n="beta.mac.device"><a href="https://testflight.apple.com/join/ppc9QfXc" target="_blank" rel="noopener">Бета в TestFlight</a> на iPad, iPhone или iPhone Duo</li>
+          </ul>
+          <div class="dl-actions">
+            <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/mac-beta" class="btn btn-secondary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="beta.mac.get">Скачать бету для Mac</a>
+            <p class="dl-meta" data-i18n="beta.mac.update">Приложение для Mac пока есть только в виде беты и ещё не обновляется само. Новые версии появляются на той же странице.</p>
+          </div>
+        </article>
+        <article class="card dl-card" id="iphone">
+          <div class="card-head">
+            <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-iphone-duo-night.webp" srcset="/assets/platform-iphone-duo-night@2x.webp 2x" alt="" width="56" height="56"></span>
+            <h3 data-i18n="beta.phone.title">iPhone и iPhone Duo</h3>
+            <span class="badge badge-accent" data-i18n="download.beta.badge">Бета</span>
+          </div>
+          <p data-i18n="beta.phone.text">Ваш телефон тоже может быть вторым экраном. На Duo изображение подстраивается, когда вы складываете и раскладываете его.</p>
+          <ul class="specs" aria-label="Requirements">
+            <li data-i18n="beta.phone.req">iPhone или iPhone Duo с iOS 17 или новее</li>
+            <li data-i18n="beta.phone.computer">Бета-версия EternalMonitor на ПК с Windows или на Mac</li>
+          </ul>
+          <div class="dl-actions">
+            <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-secondary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="common.joinBeta">Присоединиться к бете в TestFlight</a>
+            <p class="dl-meta" data-i18n="beta.phone.link">Одна ссылка и одно приложение для iPad, iPhone и iPhone Duo.</p>
+          </div>
+        </article>
+      </div>
+      <p class="caption" data-i18n="beta.limits">Это бета, поэтому возможны сбои. Трансляция пока не зашифрована, поэтому используйте сеть, которой доверяете. Управлять пальцами, как на сенсорном экране, можно только с ПК с Windows.</p>
+    </section>
     <p class="container caption dl-all" data-i18n="download.allBuilds">Все сборки, стабильные и бета, доступны на <a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">странице выпусков GitHub</a>.</p>
     <div class="container dl-star">
       <p data-i18n="download.star.text">EternalMonitor бесплатен. Звезда на GitHub помогает другим узнать о нём.</p>
@@ -314,30 +352,6 @@
           <li><img class="logo-summit-partners" src="/assets/logos/summit-partners.svg" alt="Summit Partners" width="232" height="44" decoding="async" loading="lazy"></li>
           <li><img class="logo-philips" src="/assets/logos/philips.svg" alt="Philips" width="500" height="92" decoding="async" loading="lazy"></li>
         </ul>
-      </div>
-    </section>
-
-    <section class="container soon reveal" aria-labelledby="soon-title">
-      <h2 id="soon-title" data-i18n="coming.title">Скоро на Mac и iPhone Duo</h2>
-      <div class="soon-grid">
-        <article class="soon-card" id="mac">
-          <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-mac-night.webp" srcset="/assets/platform-mac-night@2x.webp 2x" alt="" width="56" height="56"></span>
-          <div class="soon-body">
-            <h3>Mac</h3>
-            <p data-i18n="coming.mac.text">Используйте iPad или iPhone Duo как второй экран для Mac.</p>
-          </div>
-        </article>
-        <article class="soon-card" id="iphone-duo">
-          <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-iphone-duo-night.webp" srcset="/assets/platform-iphone-duo-night@2x.webp 2x" alt="" width="56" height="56"></span>
-          <div class="soon-body">
-            <h3>iPhone Duo</h3>
-            <p data-i18n="coming.duo.text">Используйте iPhone Duo как второй экран. Это отдельное приложение EternalMonitor Duo со своей бета-версией в TestFlight.</p>
-            <!-- The Duo's public TestFlight link goes here. Until it exists, keep this
-                 plain text; then replace it with
-                 <a href="https://testflight.apple.com/join/…" class="soon-link" target="_blank" rel="noopener">Join the Duo TestFlight beta</a> -->
-            <p class="soon-link" id="duo-testflight" data-i18n="coming.duo.soon">Ссылка на TestFlight скоро появится</p>
-          </div>
-        </article>
       </div>
     </section>
 

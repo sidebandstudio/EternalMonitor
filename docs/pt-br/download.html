@@ -63,7 +63,7 @@
   </script>
   <script src="/i18n.js" async></script>
   <title data-i18n="download.title">Baixe o EternalMonitor para Windows e iPad</title>
-  <meta name="description" content="Baixe o EternalMonitor para Windows e obtenha o app para iPad na App Store. Grátis e de código aberto." data-i18n-content="download.description">
+  <meta name="description" content="Baixe o EternalMonitor para Windows e obtenha o app para iPad na App Store. Em beta para Mac, iPhone e iPhone Duo. Grátis e de código aberto." data-i18n-content="download.description">
   <link rel="canonical" href="https://eternalmonitor.dev/pt-br/download.html">
   <link rel="alternate" hreflang="en" href="https://eternalmonitor.dev/download.html">
   <link rel="alternate" hreflang="es" href="https://eternalmonitor.dev/es/download.html">
@@ -80,7 +80,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="EternalMonitor">
   <meta property="og:title" content="Baixe o EternalMonitor para Windows e iPad" data-i18n-content="download.title">
-  <meta property="og:description" content="Baixe o EternalMonitor para Windows e obtenha o app para iPad na App Store. Grátis e de código aberto." data-i18n-content="download.description">
+  <meta property="og:description" content="Baixe o EternalMonitor para Windows e obtenha o app para iPad na App Store. Em beta para Mac, iPhone e iPhone Duo. Grátis e de código aberto." data-i18n-content="download.description">
   <meta property="og:locale" content="pt_BR" data-i18n-content="meta.ogLocale">
   <meta property="og:url" content="https://eternalmonitor.dev/pt-br/download.html">
   <meta property="og:image" content="https://eternalmonitor.dev/assets/og.png">
@@ -88,7 +88,7 @@
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Baixe o EternalMonitor para Windows e iPad" data-i18n-content="download.title">
-  <meta name="twitter:description" content="Baixe o EternalMonitor para Windows e obtenha o app para iPad na App Store. Grátis e de código aberto." data-i18n-content="download.description">
+  <meta name="twitter:description" content="Baixe o EternalMonitor para Windows e obtenha o app para iPad na App Store. Em beta para Mac, iPhone e iPhone Duo. Grátis e de código aberto." data-i18n-content="download.description">
   <meta name="twitter:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta name="author" content="Sideband Studio">
   <meta name="theme-color" content="#0a0a0b">
@@ -170,7 +170,7 @@
 
   <aside class="mac-notice" aria-label="Aviso para quem usa Mac" data-i18n-aria-label="mac.label">
     <div class="container mac-notice-inner">
-      <p data-i18n="mac.line"><strong data-i18n="mac.title">Está no Mac?</strong>O suporte a Mac <a href="index.html#coming">chega em breve</a>, para iPad e iPhone Duo. Até lá, o EternalMonitor transmite de PCs com Windows, e o <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> da Apple funciona com um iPad.</p>
+      <p data-i18n="mac.line"><strong data-i18n="mac.title">Está no Mac?</strong>O beta do EternalMonitor funciona em um Mac com chip da Apple e macOS 14 ou posterior. <a href="download.html#mac">Baixar o beta para Mac</a>.</p>
       <button type="button" class="mac-notice-close" aria-label="Fechar" data-i18n-aria-label="mac.dismiss">&times;</button>
     </div>
   </aside>
@@ -244,7 +244,7 @@
           <li data-i18n="common.req.windows">Windows 10 (1809 ou posterior) ou 11, 64 bits</li>
           <li data-i18n="common.req.secondScreen">A segunda tela foi feita para Windows 11 e só funciona em alguns PCs com Windows 10</li>
           <li data-i18n="common.req.gpu">Placa de vídeo NVIDIA, AMD ou Intel</li>
-          <li data-i18n="download.usb">Para USB: o app gratuito <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a> da Apple, aberto enquanto você transmite (Windows 10 22H2 ou 11)</li>
+          <li data-i18n="download.beta.usb">Para USB: um cabo que transmita dados. O beta não precisa de nenhum app da Apple para isso. Na primeira vez, o PC precisa de internet.</li>
         </ul>
         <p class="channel-note win10-note" data-i18n="download.win10.note">Você usa Windows 10? O espelhamento funciona sem limitações. A segunda tela usa um driver de vídeo feito para Windows 11. Por isso, no Windows 10, ela só funciona em alguns PCs e, mesmo nesses, nem sempre funciona. Ainda assim, você pode experimentar. Se a segunda tela não iniciar, o EternalMonitor passa a espelhar sua tela automaticamente. Se a segunda tela não funcionar no seu PC, fale com a gente por <a href="mailto:hello@sideband.studio">e-mail</a> ou pelo <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a>. Vamos ajudar no que pudermos.</p>
         <div class="dl-actions">
@@ -297,6 +297,44 @@
         </details>
       </article>
     </section>
+    <section class="container betas reveal" aria-labelledby="betas-title">
+      <h2 id="betas-title" data-i18n="beta.title">Agora em beta: Mac, iPhone e iPhone Duo</h2>
+      <div class="dl-grid">
+        <article class="card dl-card" id="mac">
+          <div class="card-head">
+            <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-mac-night.webp" srcset="/assets/platform-mac-night@2x.webp 2x" alt="" width="56" height="56"></span>
+            <h3>Mac</h3>
+            <span class="badge badge-accent" data-i18n="download.beta.badge">Beta</span>
+          </div>
+          <p data-i18n="beta.mac.text">Use seu iPad ou iPhone como segunda tela para seu Mac, por Wi-Fi ou com um cabo.</p>
+          <ul class="specs" aria-label="Requirements">
+            <li data-i18n="beta.mac.req">Um Mac com chip da Apple (M1 ou posterior) e macOS 14 ou posterior</li>
+            <li data-i18n="beta.mac.device">O <a href="https://testflight.apple.com/join/ppc9QfXc" target="_blank" rel="noopener">beta do TestFlight</a> no seu iPad, iPhone ou iPhone Duo</li>
+          </ul>
+          <div class="dl-actions">
+            <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/mac-beta" class="btn btn-secondary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="beta.mac.get">Baixar o beta para Mac</a>
+            <p class="dl-meta" data-i18n="beta.mac.update">Por enquanto, o app para Mac existe só como beta e ainda não se atualiza sozinho. As versões novas aparecem na mesma página.</p>
+          </div>
+        </article>
+        <article class="card dl-card" id="iphone">
+          <div class="card-head">
+            <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-iphone-duo-night.webp" srcset="/assets/platform-iphone-duo-night@2x.webp 2x" alt="" width="56" height="56"></span>
+            <h3 data-i18n="beta.phone.title">iPhone e iPhone Duo</h3>
+            <span class="badge badge-accent" data-i18n="download.beta.badge">Beta</span>
+          </div>
+          <p data-i18n="beta.phone.text">Seu celular também é uma segunda tela. No Duo, a imagem acompanha quando você dobra e desdobra.</p>
+          <ul class="specs" aria-label="Requirements">
+            <li data-i18n="beta.phone.req">Um iPhone ou iPhone Duo com iOS 17 ou posterior</li>
+            <li data-i18n="beta.phone.computer">O beta do EternalMonitor no seu PC com Windows ou Mac</li>
+          </ul>
+          <div class="dl-actions">
+            <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-secondary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="common.joinBeta">Entrar no beta do TestFlight</a>
+            <p class="dl-meta" data-i18n="beta.phone.link">Um só link e um só app para iPad, iPhone e iPhone Duo.</p>
+          </div>
+        </article>
+      </div>
+      <p class="caption" data-i18n="beta.limits">É um beta, então algo pode falhar. A transmissão ainda não é criptografada, então use uma rede de confiança. Usar os dedos como em uma tela sensível ao toque só funciona com um PC com Windows.</p>
+    </section>
     <p class="container caption dl-all" data-i18n="download.allBuilds">Todas as builds, Estável e Beta, estão na <a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">página de releases do GitHub</a>.</p>
     <div class="container dl-star">
       <p data-i18n="download.star.text">EternalMonitor é grátis. Uma estrela no GitHub ajuda outras pessoas a encontrá-lo.</p>
@@ -314,30 +352,6 @@
           <li><img class="logo-summit-partners" src="/assets/logos/summit-partners.svg" alt="Summit Partners" width="232" height="44" decoding="async" loading="lazy"></li>
           <li><img class="logo-philips" src="/assets/logos/philips.svg" alt="Philips" width="500" height="92" decoding="async" loading="lazy"></li>
         </ul>
-      </div>
-    </section>
-
-    <section class="container soon reveal" aria-labelledby="soon-title">
-      <h2 id="soon-title" data-i18n="coming.title">Em breve para Mac e iPhone Duo</h2>
-      <div class="soon-grid">
-        <article class="soon-card" id="mac">
-          <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-mac-night.webp" srcset="/assets/platform-mac-night@2x.webp 2x" alt="" width="56" height="56"></span>
-          <div class="soon-body">
-            <h3>Mac</h3>
-            <p data-i18n="coming.mac.text">Use seu iPad ou iPhone Duo como segunda tela para seu Mac.</p>
-          </div>
-        </article>
-        <article class="soon-card" id="iphone-duo">
-          <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-iphone-duo-night.webp" srcset="/assets/platform-iphone-duo-night@2x.webp 2x" alt="" width="56" height="56"></span>
-          <div class="soon-body">
-            <h3>iPhone Duo</h3>
-            <p data-i18n="coming.duo.text">Use seu iPhone Duo como segunda tela. É um app separado, EternalMonitor Duo, com seu próprio beta no TestFlight.</p>
-            <!-- The Duo's public TestFlight link goes here. Until it exists, keep this
-                 plain text; then replace it with
-                 <a href="https://testflight.apple.com/join/…" class="soon-link" target="_blank" rel="noopener">Join the Duo TestFlight beta</a> -->
-            <p class="soon-link" id="duo-testflight" data-i18n="coming.duo.soon">Link do TestFlight em breve</p>
-          </div>
-        </article>
       </div>
     </section>
 

@@ -63,7 +63,7 @@
   </script>
   <script src="/i18n.js" async></script>
   <title data-i18n="download.title">下载 EternalMonitor Windows 版和 iPad 版</title>
-  <meta name="description" content="下载 Windows 版 EternalMonitor，并从 App Store 获取 iPad 版。免费且开源。" data-i18n-content="download.description">
+  <meta name="description" content="下载 Windows 版 EternalMonitor，并从 App Store 获取 iPad 版。Mac、iPhone 和 iPhone Duo 现有测试版。免费且开源。" data-i18n-content="download.description">
   <link rel="canonical" href="https://eternalmonitor.dev/zh-hans/download.html">
   <link rel="alternate" hreflang="en" href="https://eternalmonitor.dev/download.html">
   <link rel="alternate" hreflang="es" href="https://eternalmonitor.dev/es/download.html">
@@ -80,7 +80,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="EternalMonitor">
   <meta property="og:title" content="下载 EternalMonitor Windows 版和 iPad 版" data-i18n-content="download.title">
-  <meta property="og:description" content="下载 Windows 版 EternalMonitor，并从 App Store 获取 iPad 版。免费且开源。" data-i18n-content="download.description">
+  <meta property="og:description" content="下载 Windows 版 EternalMonitor，并从 App Store 获取 iPad 版。Mac、iPhone 和 iPhone Duo 现有测试版。免费且开源。" data-i18n-content="download.description">
   <meta property="og:locale" content="zh_CN" data-i18n-content="meta.ogLocale">
   <meta property="og:url" content="https://eternalmonitor.dev/zh-hans/download.html">
   <meta property="og:image" content="https://eternalmonitor.dev/assets/og.png">
@@ -88,7 +88,7 @@
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="下载 EternalMonitor Windows 版和 iPad 版" data-i18n-content="download.title">
-  <meta name="twitter:description" content="下载 Windows 版 EternalMonitor，并从 App Store 获取 iPad 版。免费且开源。" data-i18n-content="download.description">
+  <meta name="twitter:description" content="下载 Windows 版 EternalMonitor，并从 App Store 获取 iPad 版。Mac、iPhone 和 iPhone Duo 现有测试版。免费且开源。" data-i18n-content="download.description">
   <meta name="twitter:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta name="author" content="Sideband Studio">
   <meta name="theme-color" content="#0a0a0b">
@@ -170,7 +170,7 @@
 
   <aside class="mac-notice" aria-label="给 Mac 用户的提示" data-i18n-aria-label="mac.label">
     <div class="container mac-notice-inner">
-      <p data-i18n="mac.line"><strong data-i18n="mac.title">在用 Mac？</strong>iPad 和 iPhone Duo 的 Mac 支持<a href="index.html#coming">即将推出</a>。在此之前，EternalMonitor 从 Windows 电脑串流，Apple 的 <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> 可与 iPad 配合使用。</p>
+      <p data-i18n="mac.line"><strong data-i18n="mac.title">在用 Mac？</strong>EternalMonitor 测试版可在搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac 上使用。<a href="download.html#mac">获取 Mac 测试版</a>。</p>
       <button type="button" class="mac-notice-close" aria-label="关闭" data-i18n-aria-label="mac.dismiss">&times;</button>
     </div>
   </aside>
@@ -244,7 +244,7 @@
           <li data-i18n="common.req.windows">Windows 10（1809 或更高版本）或 11，64 位</li>
           <li data-i18n="common.req.secondScreen">第二屏幕是为 Windows 11 设计的，仅在部分 Windows 10 电脑上可用</li>
           <li data-i18n="common.req.gpu">NVIDIA、AMD 或 Intel 显卡</li>
-          <li data-i18n="download.usb">使用 USB：Apple 免费的 <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a> 应用，串流时保持打开（Windows 10 22H2 或 11）</li>
+          <li data-i18n="download.beta.usb">使用 USB：一根能传输数据的线缆。测试版不需要任何 Apple 应用。首次连接时，电脑需要联网。</li>
         </ul>
         <p class="channel-note win10-note" data-i18n="download.win10.note">你用的是 Windows 10 吗？镜像功能可以照常使用。第二屏幕使用为 Windows 11 开发的显示驱动程序，所以在 Windows 10 上只有部分电脑能用，而且在这些电脑上也不一定每次都能启动。你还是可以试试。如果第二屏幕无法启动，EternalMonitor 会自动切换到镜像模式。如果你用不了第二屏幕，可以通过<a href="mailto:hello@sideband.studio">邮件</a>或在 <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a> 上联系我们，我们会尽力帮你。</p>
         <div class="dl-actions">
@@ -297,6 +297,44 @@
         </details>
       </article>
     </section>
+    <section class="container betas reveal" aria-labelledby="betas-title">
+      <h2 id="betas-title" data-i18n="beta.title">测试版现已推出：Mac、iPhone 和 iPhone Duo</h2>
+      <div class="dl-grid">
+        <article class="card dl-card" id="mac">
+          <div class="card-head">
+            <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-mac-night.webp" srcset="/assets/platform-mac-night@2x.webp 2x" alt="" width="56" height="56"></span>
+            <h3>Mac</h3>
+            <span class="badge badge-accent" data-i18n="download.beta.badge">测试版</span>
+          </div>
+          <p data-i18n="beta.mac.text">通过 Wi-Fi 或数据线，将 iPad 或 iPhone 用作 Mac 的第二屏幕。</p>
+          <ul class="specs" aria-label="Requirements">
+            <li data-i18n="beta.mac.req">搭载 Apple 芯片（M1 或更新）、运行 macOS 14 或更高版本的 Mac</li>
+            <li data-i18n="beta.mac.device">iPad、iPhone 或 iPhone Duo 上的 <a href="https://testflight.apple.com/join/ppc9QfXc" target="_blank" rel="noopener">TestFlight 测试版</a></li>
+          </ul>
+          <div class="dl-actions">
+            <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/mac-beta" class="btn btn-secondary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="beta.mac.get">获取 Mac 测试版</a>
+            <p class="dl-meta" data-i18n="beta.mac.update">Mac 版目前只有测试版，还不能自动更新。新版本会发布在同一页面。</p>
+          </div>
+        </article>
+        <article class="card dl-card" id="iphone">
+          <div class="card-head">
+            <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-iphone-duo-night.webp" srcset="/assets/platform-iphone-duo-night@2x.webp 2x" alt="" width="56" height="56"></span>
+            <h3 data-i18n="beta.phone.title">iPhone 和 iPhone Duo</h3>
+            <span class="badge badge-accent" data-i18n="download.beta.badge">测试版</span>
+          </div>
+          <p data-i18n="beta.phone.text">你的手机也能当第二屏幕。在 Duo 上，折叠或展开时画面会随之调整。</p>
+          <ul class="specs" aria-label="Requirements">
+            <li data-i18n="beta.phone.req">运行 iOS 17 或更高版本的 iPhone 或 iPhone Duo</li>
+            <li data-i18n="beta.phone.computer">Windows 电脑或 Mac 上的 EternalMonitor 测试版</li>
+          </ul>
+          <div class="dl-actions">
+            <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-secondary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="common.joinBeta">加入 TestFlight 测试版</a>
+            <p class="dl-meta" data-i18n="beta.phone.link">iPad、iPhone 和 iPhone Duo 共用一个链接、一个应用。</p>
+          </div>
+        </article>
+      </div>
+      <p class="caption" data-i18n="beta.limits">这是测试版，可能会出问题。串流尚未加密，请使用你信任的网络。把手指当触摸屏使用，目前仅支持 Windows 电脑。</p>
+    </section>
     <p class="container caption dl-all" data-i18n="download.allBuilds">稳定版和测试版的所有构建都在 <a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">GitHub 发布页面</a>。</p>
     <div class="container dl-star">
       <p data-i18n="download.star.text">EternalMonitor 免费使用。在 GitHub 上加星可以帮助更多人发现它。</p>
@@ -314,30 +352,6 @@
           <li><img class="logo-summit-partners" src="/assets/logos/summit-partners.svg" alt="Summit Partners" width="232" height="44" decoding="async" loading="lazy"></li>
           <li><img class="logo-philips" src="/assets/logos/philips.svg" alt="Philips" width="500" height="92" decoding="async" loading="lazy"></li>
         </ul>
-      </div>
-    </section>
-
-    <section class="container soon reveal" aria-labelledby="soon-title">
-      <h2 id="soon-title" data-i18n="coming.title">即将支持 Mac 和 iPhone Duo</h2>
-      <div class="soon-grid">
-        <article class="soon-card" id="mac">
-          <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-mac-night.webp" srcset="/assets/platform-mac-night@2x.webp 2x" alt="" width="56" height="56"></span>
-          <div class="soon-body">
-            <h3>Mac</h3>
-            <p data-i18n="coming.mac.text">将 iPad 或 iPhone Duo 用作 Mac 的第二屏幕。</p>
-          </div>
-        </article>
-        <article class="soon-card" id="iphone-duo">
-          <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-iphone-duo-night.webp" srcset="/assets/platform-iphone-duo-night@2x.webp 2x" alt="" width="56" height="56"></span>
-          <div class="soon-body">
-            <h3>iPhone Duo</h3>
-            <p data-i18n="coming.duo.text">将 iPhone Duo 用作第二屏幕。它是独立应用 EternalMonitor Duo，有自己的 TestFlight 测试版。</p>
-            <!-- The Duo's public TestFlight link goes here. Until it exists, keep this
-                 plain text; then replace it with
-                 <a href="https://testflight.apple.com/join/…" class="soon-link" target="_blank" rel="noopener">Join the Duo TestFlight beta</a> -->
-            <p class="soon-link" id="duo-testflight" data-i18n="coming.duo.soon">TestFlight 链接即将推出</p>
-          </div>
-        </article>
       </div>
     </section>
 

@@ -291,7 +291,7 @@
 
   <aside class="mac-notice" aria-label="Mac をお使いの方へ" data-i18n-aria-label="mac.label">
     <div class="container mac-notice-inner">
-      <p data-i18n="mac.line"><strong data-i18n="mac.title">Mac をお使いですか？</strong>iPad と iPhone Duo 向けの Mac 対応は<a href="index.html#coming">近日公開</a>です。それまでは EternalMonitor は Windows PC から配信し、Apple の <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> は iPad で使えます。</p>
+      <p data-i18n="mac.line"><strong data-i18n="mac.title">Mac をお使いですか？</strong>EternalMonitor のベータは、Apple チップ搭載で macOS 14 以降の Mac で使えます。<a href="download.html#mac">Mac 版ベータを入手</a>。</p>
       <button type="button" class="mac-notice-close" aria-label="閉じる" data-i18n-aria-label="mac.dismiss">&times;</button>
     </div>
   </aside>
@@ -576,24 +576,32 @@
             <a href="https://apps.apple.com/app/id6774838098" class="btn btn-secondary" data-i18n="common.appStore">App Store からダウンロード</a>
           </article>
         </div>
-        <div class="soon reveal" id="coming">
-          <h3 data-i18n="coming.title">Mac と iPhone Duo に近日対応</h3>
-          <div class="soon-grid">
-            <article class="soon-card">
-              <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
-              <div class="soon-body">
+        <div class="betas reveal" id="beta">
+          <h3 data-i18n="beta.title">ベータ公開中：Mac、iPhone、iPhone Duo</h3>
+          <div class="get">
+            <article class="card">
+              <div class="card-head">
+                <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
                 <h4>Mac</h4>
-                <p data-i18n="coming.mac.text">iPad または iPhone Duo を Mac のセカンドスクリーンとして使えます。</p>
+                <span class="badge badge-accent" data-i18n="download.beta.badge">ベータ</span>
               </div>
+              <p data-i18n="beta.mac.text">iPad や iPhone を Mac のセカンドスクリーンとして、Wi-Fi でもケーブルでも使えます。</p>
+              <ul class="specs">
+                <li data-i18n="beta.mac.req">Apple チップ（M1 以降）を搭載した macOS 14 以降の Mac</li>
+              </ul>
+              <a href="download.html#mac" class="btn btn-secondary" data-i18n="beta.mac.get">Mac 版ベータを入手</a>
             </article>
-            <article class="soon-card">
-              <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
-              <div class="soon-body">
-                <h4>iPhone Duo</h4>
-                <p data-i18n="coming.duo.text">iPhone Duo をセカンドスクリーンとして使えます。別アプリの EternalMonitor Duo で、専用の TestFlight ベータがあります。</p>
-                <!-- Plain text until the Duo's public TestFlight link exists. -->
-                <p class="soon-link" data-i18n="coming.duo.soon">TestFlight リンクは近日公開</p>
+            <article class="card">
+              <div class="card-head">
+                <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
+                <h4 data-i18n="beta.phone.title">iPhone と iPhone Duo</h4>
+                <span class="badge badge-accent" data-i18n="download.beta.badge">ベータ</span>
               </div>
+              <p data-i18n="beta.phone.text">iPhone もセカンドスクリーンになります。Duo では、折りたたんでも開いても画面がぴったり切り替わります。</p>
+              <ul class="specs">
+                <li data-i18n="beta.phone.req">iOS 17 以降の iPhone または iPhone Duo</li>
+              </ul>
+              <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="common.joinBeta">TestFlight ベータに参加</a>
             </article>
           </div>
         </div>
@@ -612,7 +620,7 @@
           </details>
           <details>
             <summary data-i18n="index.faq.mac.q">Mac で使えますか？</summary>
-            <div><p data-i18n="index.faq.mac.answer">まだ使えません。iPad と iPhone Duo 向けの Mac 対応は<a href="#coming">近日公開</a>です。Apple の Sidecar は iPhone Duo では使えません。それまでは iPad で <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> をお使いください。</p></div>
+            <div><p data-i18n="index.faq.mac.answer">はい、ベータとして使えます。Apple チップ搭載で macOS 14 以降の Mac が必要です。iPad、iPhone、iPhone Duo 側にもベータが必要です。<a href="download.html#mac">Mac 版ベータを入手</a>。</p></div>
           </details>
           <details>
             <summary data-i18n="index.faq.usb.q">USB と Wi-Fi、どちらがいいですか？</summary>

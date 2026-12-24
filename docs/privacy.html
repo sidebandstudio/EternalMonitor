@@ -123,7 +123,7 @@
 
   <aside class="mac-notice" aria-label="Note for Mac visitors">
     <div class="container mac-notice-inner">
-      <p><strong>On a Mac?</strong>Mac support is <a href="index.html#coming">coming soon</a>, for iPad and iPhone Duo. Until then, EternalMonitor streams from Windows PCs, and Apple's <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> works with an iPad.</p>
+      <p><strong>On a Mac?</strong>The EternalMonitor Beta runs on a Mac with an Apple chip and macOS 14 or later. <a href="download.html#mac">Get the Beta for Mac</a>.</p>
       <button type="button" class="mac-notice-close" aria-label="Dismiss">&times;</button>
     </div>
   </aside>
@@ -139,9 +139,9 @@
     <section class="container posts policy">
       <article class="post" id="what-is-sent" aria-labelledby="what-is-sent-title">
         <h2 id="what-is-sent-title">What the apps send</h2>
-        <p>Automatic sharing is on by default in both the Windows app and the iPad app. While the apps run, they send diagnostics to EternalMonitor support. If an upload can't get through, it is kept on the device and sent after reconnecting or the next time the app opens.</p>
+        <p>Automatic sharing is on by default in the Windows app and in the app for iPad and iPhone. The Mac Beta sends nothing by itself. While the other apps run, they send diagnostics to EternalMonitor support. If an upload can't get through, it is kept on the device and sent after reconnecting or the next time the app opens.</p>
         <ul class="post-list">
-          <li>Device details, such as app version, iPad model, Windows version and graphics hardware.</li>
+          <li>Device details, such as app version, iPad or iPhone model, Windows version and graphics hardware.</li>
           <li>Session and connection attempt summaries, including whether a picture appeared, how long it took, and why a connection ended. After a timeout, the iPad can report the connection type, whether it found the PC and whether the address looked local. After a Windows update, the PC can report when the iPad first confirms it received video.</li>
           <li>Warnings and errors. Routine logs stay on the device in current builds. Older builds may still send them.</li>
           <li>Reports of crashes, hangs and unexpected exits: where in the app it happened, with device details.</li>
@@ -180,6 +180,7 @@
           <dl>
             <div><dt>Windows</dt><dd>Open <strong>Settings</strong>. Under <strong>Support diagnostics</strong>, turn off <strong>Automatically share diagnostics</strong>.</dd></div>
             <div><dt>iPad</dt><dd>Open <strong>Settings</strong>, then <strong>Support</strong>, then <strong>Diagnostics</strong>, and turn off <strong>Automatically share diagnostics</strong>.</dd></div>
+            <div><dt>0.4 Beta</dt><dd>Turn off <strong>Share technical details</strong>. On the PC it is in <strong>Settings</strong>. On the iPad or iPhone, open <strong>Settings</strong>, then <strong>Advanced</strong>, then <strong>Diagnostics</strong>.</dd></div>
           </dl>
         </div>
         <p>Turning it off clears anything waiting to upload. Diagnostics already sent are deleted on the schedule above. You can still export or copy a report yourself, and it only reaches us if you send it.</p>

@@ -291,7 +291,7 @@
 
   <aside class="mac-notice" aria-label="给 Mac 用户的提示" data-i18n-aria-label="mac.label">
     <div class="container mac-notice-inner">
-      <p data-i18n="mac.line"><strong data-i18n="mac.title">在用 Mac？</strong>iPad 和 iPhone Duo 的 Mac 支持<a href="index.html#coming">即将推出</a>。在此之前，EternalMonitor 从 Windows 电脑串流，Apple 的 <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> 可与 iPad 配合使用。</p>
+      <p data-i18n="mac.line"><strong data-i18n="mac.title">在用 Mac？</strong>EternalMonitor 测试版可在搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac 上使用。<a href="download.html#mac">获取 Mac 测试版</a>。</p>
       <button type="button" class="mac-notice-close" aria-label="关闭" data-i18n-aria-label="mac.dismiss">&times;</button>
     </div>
   </aside>
@@ -576,24 +576,32 @@
             <a href="https://apps.apple.com/app/id6774838098" class="btn btn-secondary" data-i18n="common.appStore">在 App Store 下载</a>
           </article>
         </div>
-        <div class="soon reveal" id="coming">
-          <h3 data-i18n="coming.title">即将支持 Mac 和 iPhone Duo</h3>
-          <div class="soon-grid">
-            <article class="soon-card">
-              <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
-              <div class="soon-body">
+        <div class="betas reveal" id="beta">
+          <h3 data-i18n="beta.title">测试版现已推出：Mac、iPhone 和 iPhone Duo</h3>
+          <div class="get">
+            <article class="card">
+              <div class="card-head">
+                <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
                 <h4>Mac</h4>
-                <p data-i18n="coming.mac.text">将 iPad 或 iPhone Duo 用作 Mac 的第二屏幕。</p>
+                <span class="badge badge-accent" data-i18n="download.beta.badge">测试版</span>
               </div>
+              <p data-i18n="beta.mac.text">通过 Wi-Fi 或数据线，将 iPad 或 iPhone 用作 Mac 的第二屏幕。</p>
+              <ul class="specs">
+                <li data-i18n="beta.mac.req">搭载 Apple 芯片（M1 或更新）、运行 macOS 14 或更高版本的 Mac</li>
+              </ul>
+              <a href="download.html#mac" class="btn btn-secondary" data-i18n="beta.mac.get">获取 Mac 测试版</a>
             </article>
-            <article class="soon-card">
-              <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
-              <div class="soon-body">
-                <h4>iPhone Duo</h4>
-                <p data-i18n="coming.duo.text">将 iPhone Duo 用作第二屏幕。它是独立应用 EternalMonitor Duo，有自己的 TestFlight 测试版。</p>
-                <!-- Plain text until the Duo's public TestFlight link exists. -->
-                <p class="soon-link" data-i18n="coming.duo.soon">TestFlight 链接即将推出</p>
+            <article class="card">
+              <div class="card-head">
+                <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
+                <h4 data-i18n="beta.phone.title">iPhone 和 iPhone Duo</h4>
+                <span class="badge badge-accent" data-i18n="download.beta.badge">测试版</span>
               </div>
+              <p data-i18n="beta.phone.text">你的手机也能当第二屏幕。在 Duo 上，折叠或展开时画面会随之调整。</p>
+              <ul class="specs">
+                <li data-i18n="beta.phone.req">运行 iOS 17 或更高版本的 iPhone 或 iPhone Duo</li>
+              </ul>
+              <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="common.joinBeta">加入 TestFlight 测试版</a>
             </article>
           </div>
         </div>
@@ -612,7 +620,7 @@
           </details>
           <details>
             <summary data-i18n="index.faq.mac.q">能在 Mac 上用吗？</summary>
-            <div><p data-i18n="index.faq.mac.answer">暂时不能。iPad 和 iPhone Duo 的 Mac 支持<a href="#coming">即将推出</a>；Apple 的 Sidecar 不支持 iPhone Duo。在此之前，可在 iPad 上使用 <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a>。</p></div>
+            <div><p data-i18n="index.faq.mac.answer">可以，目前是测试版，需要搭载 Apple 芯片、运行 macOS 14 或更高版本的 Mac。你的 iPad、iPhone 或 iPhone Duo 也需要安装测试版。<a href="download.html#mac">获取 Mac 测试版</a>。</p></div>
           </details>
           <details>
             <summary data-i18n="index.faq.usb.q">USB 还是 Wi-Fi？</summary>

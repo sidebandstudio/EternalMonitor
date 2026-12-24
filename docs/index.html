@@ -290,7 +290,7 @@
 
   <aside class="mac-notice" aria-label="Note for Mac visitors" data-i18n-aria-label="mac.label">
     <div class="container mac-notice-inner">
-      <p data-i18n="mac.line"><strong data-i18n="mac.title">On a Mac?</strong>Mac support is <a href="index.html#coming">coming soon</a>, for iPad and iPhone Duo. Until then, EternalMonitor streams from Windows PCs, and Apple's <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> works with an iPad.</p>
+      <p data-i18n="mac.line"><strong data-i18n="mac.title">On a Mac?</strong>The EternalMonitor Beta runs on a Mac with an Apple chip and macOS 14 or later. <a href="download.html#mac">Get the Beta for Mac</a>.</p>
       <button type="button" class="mac-notice-close" aria-label="Dismiss" data-i18n-aria-label="mac.dismiss">&times;</button>
     </div>
   </aside>
@@ -578,24 +578,32 @@
             <a href="https://apps.apple.com/app/id6774838098" class="btn btn-secondary" data-i18n="common.appStore">Download on the App Store</a>
           </article>
         </div>
-        <div class="soon reveal" id="coming">
-          <h3 data-i18n="coming.title">Coming to Mac and iPhone Duo</h3>
-          <div class="soon-grid">
-            <article class="soon-card">
-              <span class="platform" aria-hidden="true"><img src="assets/platform-mac.webp" srcset="assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
-              <div class="soon-body">
+        <div class="betas reveal" id="beta">
+          <h3 data-i18n="beta.title">Now in Beta: Mac, iPhone and iPhone Duo</h3>
+          <div class="get">
+            <article class="card">
+              <div class="card-head">
+                <span class="platform" aria-hidden="true"><img src="assets/platform-mac.webp" srcset="assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
                 <h4>Mac</h4>
-                <p data-i18n="coming.mac.text">Use your iPad or iPhone Duo as a second screen for your Mac.</p>
+                <span class="badge badge-accent" data-i18n="download.beta.badge">Beta</span>
               </div>
+              <p data-i18n="beta.mac.text">Use your iPad or iPhone as a second screen for your Mac, over Wi-Fi or with a cable.</p>
+              <ul class="specs">
+                <li data-i18n="beta.mac.req">A Mac with an Apple chip (M1 or later) and macOS 14 or later</li>
+              </ul>
+              <a href="download.html#mac" class="btn btn-secondary" data-i18n="beta.mac.get">Get the Beta for Mac</a>
             </article>
-            <article class="soon-card">
-              <span class="platform" aria-hidden="true"><img src="assets/platform-iphone-duo.webp" srcset="assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
-              <div class="soon-body">
-                <h4>iPhone Duo</h4>
-                <p data-i18n="coming.duo.text">Use your iPhone Duo as a second screen. It's a separate app, EternalMonitor Duo, with its own TestFlight beta.</p>
-                <!-- Plain text until the Duo's public TestFlight link exists. -->
-                <p class="soon-link" data-i18n="coming.duo.soon">TestFlight link soon</p>
+            <article class="card">
+              <div class="card-head">
+                <span class="platform" aria-hidden="true"><img src="assets/platform-iphone-duo.webp" srcset="assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
+                <h4 data-i18n="beta.phone.title">iPhone and iPhone Duo</h4>
+                <span class="badge badge-accent" data-i18n="download.beta.badge">Beta</span>
               </div>
+              <p data-i18n="beta.phone.text">Your phone is a second screen too. On the Duo, the picture follows when you fold and unfold.</p>
+              <ul class="specs">
+                <li data-i18n="beta.phone.req">An iPhone or iPhone Duo with iOS 17 or later</li>
+              </ul>
+              <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="common.joinBeta">Join the TestFlight beta</a>
             </article>
           </div>
         </div>
@@ -614,7 +622,7 @@
           </details>
           <details>
             <summary data-i18n="index.faq.mac.q">Does it work with a Mac?</summary>
-            <div><p data-i18n="index.faq.mac.answer">Not yet. Mac support is <a href="#coming">coming soon</a>, for iPad and iPhone Duo; Apple's Sidecar doesn't work with an iPhone Duo. Until then, use <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> with an iPad.</p></div>
+            <div><p data-i18n="index.faq.mac.answer">Yes, as a Beta, on a Mac with an Apple chip and macOS 14 or later. Your iPad, iPhone or iPhone Duo needs the Beta too. <a href="download.html#mac">Get the Beta for Mac</a>.</p></div>
           </details>
           <details>
             <summary data-i18n="index.faq.usb.q">USB or Wi-Fi?</summary>
