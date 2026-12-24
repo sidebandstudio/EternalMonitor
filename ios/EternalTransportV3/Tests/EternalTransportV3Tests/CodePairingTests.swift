@@ -106,14 +106,30 @@ final class CodePairingTests: XCTestCase {
         XCTAssertEqual(hex(ctx), hex(v["ctx"]))
         XCTAssertEqual(hex(bytes(PairingClient.psk(secret: invitation.secret, context: ctx))), hex(v["psk"]))
         XCTAssertTrue(ipad.poll(now: t0 + .seconds(60)).isEmpty, "the pairing's turn")
-        guard case .refused(.wrong)? = hear(ipad, v, "answer.wrong").first else { return XCTFail("the code was wrong") }
         XCTAssertTrue(hear(ipad, v, "answer.wrong").isEmpty)
+        XCTAssertTrue(ipad.poll(now: t0 + .milliseconds(990)).isEmpty, "the PC may still pair")
+        guard case .refused(.wrong)? = ipad.poll(now: t0 + .seconds(1)).first else { return XCTFail("the code was wrong") }
+        XCTAssertTrue(ipad.poll(now: t0 + .seconds(3)).isEmpty, "once")
+    }
+
+    /// The PC's own answer counts, whatever came before it.
+    func testAnAnswerCountsMoreThanARefusal() throws {
+        let v = try Vectors("code_golden.txt")
+        let ipad = try exchange(v)
+        XCTAssertTrue(hear(ipad, v, "answer.closed").isEmpty)
+        guard case .send? = hear(ipad, v, "answer.here").first else { return XCTFail("the PC is there") }
+        XCTAssertFalse(ipad.poll(now: t0 + .seconds(2)).contains { if case .refused = $0 { true } else { false } })
+        XCTAssertTrue(hear(ipad, v, "answer.wrong").isEmpty)
+        guard case .agreed? = hear(ipad, v, "answer.share").first else { return XCTFail("a share came back") }
+        XCTAssertTrue(ipad.poll(now: t0 + .seconds(60)).isEmpty)
     }
 
     func testRefusalsAndAnswersToAnotherAsk() throws {
         let v = try Vectors("code_golden.txt")
         for (name, why) in [("answer.paused", CodeRefusal.paused), ("answer.closed", .closed), ("answer.not_shown", .notShown)] {
-            guard case .refused(let heard)? = hear(try exchange(v), v, name).first else { return XCTFail(name) }
+            let ipad = try exchange(v)
+            XCTAssertTrue(hear(ipad, v, name).isEmpty)
+            guard case .refused(let heard)? = ipad.poll(now: t0 + .seconds(1)).first else { return XCTFail(name) }
             XCTAssertEqual(heard, why)
             let other = try CodeExchange(now: t0, code: 1, version: "0.4.0")
             XCTAssertTrue(hear(other, v, name).isEmpty)

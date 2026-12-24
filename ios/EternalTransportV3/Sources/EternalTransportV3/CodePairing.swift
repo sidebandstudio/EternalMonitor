@@ -46,6 +46,9 @@ public struct CodeConfig: Sendable {
     /// Without a code: how long a PC that the iPad has a key for may still
     /// answer after another one did. Anyone can answer.
     public var betterWindow: Duration = .milliseconds(300)
+    /// With a code: how long the PC's own answer may still come after a
+    /// refusal. Anyone can refuse.
+    public var refusalWindow: Duration = .seconds(1)
 
     public init() {}
 }
@@ -70,8 +73,9 @@ public final class CodeExchange {
     private var ask: [UInt8]
     private var started: Duration
     private var lastSent: Duration
-    /// Something turned the question down. The PC itself may still answer.
-    private var refusal: CodeRefusal?
+    /// Something turned the question down, and since when. The PC itself may
+    /// still answer.
+    private var refusal: (why: CodeRefusal, at: Duration)?
     /// The first PC that answered, one without a key here, and since when.
     private var found: (hostId: Id16, at: Duration)?
 
@@ -101,12 +105,9 @@ public final class CodeExchange {
         switch (answer, step) {
         case (_, .over):
             return []
-        case (.refused(let why), .finding) where code == nil:
-            refusal = why
-            return []
         case (.refused(let why), _):
-            step = .over
-            return [.refused(why)]
+            refusal = (why, refusal?.at ?? now)
+            return []
         case (.here(let hostId, _, _), .finding) where code == nil:
             guard hasKey(hostId) else {
                 found = found ?? (hostId, now)
@@ -124,6 +125,7 @@ public final class CodeExchange {
                 step = .over
                 return [.unanswered(found: true)]
             }
+            refusal = nil
             step = .sharing(share, sid: sid, hostId: hostId, hostVersion: hostVersion)
             ask = CodeWire.share(nonce: nonce, cookie: cookie, slotId: slotId, version: version, point: share.point)
             started = now
@@ -134,6 +136,7 @@ public final class CodeExchange {
             let adb = V3.lvCat([Array(hostVersion.utf8), nonceR.bytes])
             let said = CPace.transcript(ya: share.point, ada: ada, yb: point, adb: adb)
             guard let isk = share.isk(theirs: point, sid: sid, transcript: said) else { return [] }
+            refusal = nil
             step = .agreed
             let secret = HKDF<SHA256>.deriveKey(inputKeyMaterial: isk.symmetricKey, salt: Array("EM v3 cpace psk".utf8),
                                                 info: Array("pair".utf8), outputByteCount: 32)
@@ -146,6 +149,11 @@ public final class CodeExchange {
 
     /// Runs the retries. Call it every 10-50 ms.
     public func poll(now: Duration) -> [CodeOutput] {
+        if case .over = step { return [] }
+        if code != nil, let refusal, elapsed(now, since: refusal.at) >= config.refusalWindow {
+            step = .over
+            return [.refused(refusal.why)]
+        }
         if let found, case .finding = step, elapsed(now, since: found.at) >= config.betterWindow {
             step = .over
             return [.found(found.hostId)]
@@ -158,7 +166,7 @@ public final class CodeExchange {
         }
         if elapsed(now, since: started) >= window, found == nil {
             step = .over
-            return [refusal.map(CodeOutput.refused) ?? .unanswered(found: isThere)]
+            return [refusal.map { .refused($0.why) } ?? .unanswered(found: isThere)]
         }
         guard elapsed(now, since: lastSent) >= config.retryInterval else { return [] }
         lastSent = now
