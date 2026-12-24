@@ -292,6 +292,7 @@ final class ConnectScreenTests: UITestCase {
         let card = app.otherElements["star.question"].frame, screen = app.frame
         XCTAssertGreaterThan(card.midY, screen.midY)
         XCTAssertLessThanOrEqual(card.maxY, screen.maxY)
+        liesOnNoButton(app)
         Thread.sleep(forTimeInterval: 0.6)  // It has faded in.
         capture("star-question", app)
         app.buttons["star.notNow"].tap()
@@ -319,13 +320,26 @@ final class ConnectScreenTests: UITestCase {
         capture("star-settings-filled", app)
     }
 
-    /// In the longest words, the largest text and another language.
-    func testTheStarFitsInLargeTextAndGerman() {
-        let app = launchWithStar(["-appLanguage", "de", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
-        XCTAssertTrue(app.staticTexts["star.words"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["star.yes"].isHittable && app.buttons["star.notNow"].isHittable)
-        Thread.sleep(forTimeInterval: 0.6)  // It has faded in.
-        capture("star-question-de-largest", app)
+    /// In the longest words, the largest text and another language: where the
+    /// page needs the room, the question waits for another time.
+    func testTheStarNeverLiesOnTheLargestPage() {
+        for language in ["en", "de"] {
+            let app = launchWithStar(["-appLanguage", language, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+            XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 15))
+            if app.staticTexts["star.words"].waitForExistence(timeout: 6) {
+                XCTAssertTrue(app.buttons["star.yes"].isHittable && app.buttons["star.notNow"].isHittable)
+                liesOnNoButton(app)
+            }
+            Thread.sleep(forTimeInterval: 0.6)  // It has faded in.
+            capture("star-question-\(language)-largest", app)
+        }
+    }
+
+    private func liesOnNoButton(_ app: XCUIApplication) {
+        let card = app.otherElements["star.question"].frame
+        for button in app.buttons.allElementsBoundByIndex where !button.identifier.hasPrefix("star.") {
+            XCTAssertFalse(button.frame.intersects(card), "\(button.identifier) \(button.label) is under the question")
+        }
     }
 
     private func launchWithStar(_ arguments: [String] = []) -> XCUIApplication {
