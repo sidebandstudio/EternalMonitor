@@ -223,8 +223,6 @@
   "Quit": "終了",
   "Graphics tablet": "ペンタブレット",
   "Main display": "メインディスプレイ",
-  "Map tablet to": "タブレットの割り当て先",
-  "Choose the display your iPad controls.": "iPad で操作するディスプレイを選びます。",
   "Round-trip time": "往復時間",
   "Adjust the active area or blank the screen on your iPad.": "iPad で操作エリアを調整したり、画面を黒くしたりできます。",
   "Mapped display": "割り当てた画面",
@@ -1311,5 +1309,11 @@
   "They came from a device on your Wi-Fi. None of them let it in.": "同じWi-Fiのデバイスから入力されました。どのコードでも接続は許可されていません。",
   "Show the code": "コードを表示",
   "EternalMonitor is still closing": "EternalMonitorはまだ終了処理中です",
-  "It opens again in a moment.": "まもなく開き直します。"
+  "It opens again in a moment.": "まもなく開き直します。",
+  "Built-in screen": "内蔵ディスプレイ",
+  "Monitor not connected": "モニターが接続されていません",
+  "The monitor you draw on isn't connected": "描画先のモニターが接続されていません",
+  "Connect it again, or click another monitor above.": "もう一度接続するか、上にある別のモニターをクリックしてください。",
+  "Use the main monitor": "メインモニターを使う",
+  "You draw on {monitor}. To draw on another monitor, click it above.": "{monitor} に描いています。別のモニターに描くには、上でそのモニターをクリックしてください。"
 }

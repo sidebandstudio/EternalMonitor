@@ -223,8 +223,6 @@
   "Quit": "Quit",
   "Graphics tablet": "Graphics tablet",
   "Main display": "Main display",
-  "Map tablet to": "Map tablet to",
-  "Choose the display your iPad controls.": "Choose the display your iPad controls.",
   "Round-trip time": "Round-trip time",
   "Adjust the active area or blank the screen on your iPad.": "Adjust the active area or blank the screen on your iPad.",
   "Mapped display": "Mapped display",
@@ -1311,5 +1309,11 @@
   "They came from a device on your Wi-Fi. None of them let it in.": "They came from a device on your Wi-Fi. None of them let it in.",
   "Show the code": "Show the code",
   "EternalMonitor is still closing": "EternalMonitor is still closing",
-  "It opens again in a moment.": "It opens again in a moment."
+  "It opens again in a moment.": "It opens again in a moment.",
+  "Built-in screen": "Built-in screen",
+  "Monitor not connected": "Monitor not connected",
+  "The monitor you draw on isn't connected": "The monitor you draw on isn't connected",
+  "Connect it again, or click another monitor above.": "Connect it again, or click another monitor above.",
+  "Use the main monitor": "Use the main monitor",
+  "You draw on {monitor}. To draw on another monitor, click it above.": "You draw on {monitor}. To draw on another monitor, click it above."
 }

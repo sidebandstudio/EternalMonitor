@@ -65,6 +65,7 @@ mod screen_asks;
 mod settings_advanced;
 mod sign_in;
 mod streaming;
+mod tablet_monitor;
 mod theme;
 mod tour;
 #[cfg(any(windows, test))]

@@ -72,17 +72,15 @@ impl AnalyzerApp {
         ui.add_space(GAP - 10.0);
 
         if self.tablet_mode() {
+            let monitors = self.tablet_monitors();
+            let monitor = match monitors.chosen() {
+                Some(monitor) => monitor.name.as_str(),
+                None if monitors.gone => tr("Monitor not connected"),
+                None => tr("Main display"),
+            };
             widgets::card().show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                widgets::stat_line(
-                    ui,
-                    tr("Mapped display"),
-                    self.settings_tablet_display
-                        .rsplit('\\')
-                        .next()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| tr("Main display")),
-                );
+                widgets::stat_line(ui, tr("Mapped display"), monitor);
             });
             return;
         }

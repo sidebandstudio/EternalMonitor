@@ -214,10 +214,10 @@ iPad whose app doesn't have it, the PC goes back to Second screen or Mirror.
 1. In the PC window, click **iPad settings** and turn on **Touch controls this
    PC**. **Drawing mode** also allows input.
 2. On the iPad, tap the bar at the top and choose **Graphics tablet**. Or
-   click it in the PC window, with the iPad connected. To draw on another
-   monitor, open **Settings** there, click **Advanced** and choose it under
-   **Map tablet to**. Connect the iPad again if it doesn't reconnect. This
-   doesn't change which monitor **Mirror** shows.
+   click it in the PC window, with the iPad connected. Connect the iPad again
+   if it doesn't reconnect. With more than one monitor, click the one you want
+   to draw on in the picture at the top of the PC window. This doesn't change
+   which monitor **Mirror** shows.
 3. Tap the bar at the top again. **Draw with** switches between **Apple
    Pencil**, which lets you rest your hand on the iPad, and **Finger**.
    Turn on **Move without clicking** to aim with the pointer and click with your
@@ -231,8 +231,7 @@ and so does the bar at the top. **Reset area** returns the pad to its full,
 centered size.
 
 If the selected monitor disconnects, input pauses. Reconnect the monitor or
-choose another one under **Map tablet to**. Click **Refresh displays** if the list
-is out of date. To see the PC on the iPad again, choose **Mirror** or
+click another one in the picture at the top of the PC window. To see the PC on the iPad again, choose **Mirror** or
 **Second screen** on the PC.
 
 ## Change the iPad's settings on the PC

@@ -449,8 +449,11 @@ impl AnalyzerApp {
                 Action::Start | Action::Network | Action::Cable { fix: false }
             )
         }) || client.info.as_ref().is_some_and(|info| !info.only_deck())
-            && self.screen_mode() == ScreenMode::Second
-            && self.second_screen_problem().is_some()
+            && match self.screen_mode() {
+                ScreenMode::Second => self.second_screen_problem().is_some(),
+                ScreenMode::Tablet => self.tablet_monitors().gone,
+                ScreenMode::Mirror => false,
+            }
     }
 
     fn second_screen_is_up(&self) -> bool {
@@ -627,6 +630,7 @@ impl AnalyzerApp {
         });
 
         let state = StreamState::of(snap, client);
+        let monitor_gone = mode == ScreenMode::Tablet && !only_deck && self.tablet_monitors().gone;
         // "Fix it" can do something about it on a PC.
         let freezing = platform == Platform::Windows && self.fix.freezes().is_some();
         let (status, status_color, status_dot) = match stage {
@@ -636,6 +640,7 @@ impl AnalyzerApp {
             Stage::Live if only_deck => (tr("Connected over Wi-Fi"), ACCENT, Dot::Live),
             Stage::Live if denied.is_some() => (tr("Screen Recording is off"), WARNING, Dot::Idle),
             Stage::Live if failed => (tr("Mirroring for now"), WARNING, Dot::Idle),
+            Stage::Live if monitor_gone => (tr("Monitor not connected"), WARNING, Dot::Idle),
             Stage::Live if state == StreamState::Paused => (tr("Paused"), WARNING, Dot::Idle),
             Stage::Live if freezing => (tr("Picture keeps freezing"), WARNING, Dot::Idle),
             Stage::Live if client.on_usb() => (tr("Connected by cable"), ACCENT, Dot::Live),
@@ -658,8 +663,14 @@ impl AnalyzerApp {
             },
         };
         let screens = shared.desk.screens();
+        let monitors = if matches!(shows, Shows::Drawing) && !small {
+            self.tablet_monitors()
+        } else {
+            Default::default()
+        };
         let pc = shared.computer.shown();
         let mut names = vec![pc.as_str(), &ipad];
+        names.extend(monitors.choices.iter().map(|choice| choice.name.as_str()));
         names.extend(
             self.home
                 .naming
@@ -689,6 +700,7 @@ impl AnalyzerApp {
                     Stage::Live if failed || denied.is_some() || freezing => Some(Mark::OnIpad),
                     _ => None,
                 },
+                monitors: &monitors.choices,
             },
             scale,
         );
@@ -696,6 +708,9 @@ impl AnalyzerApp {
         if let Some(side) = shown.put {
             self.put_ipad(side);
             self.tour.put(now);
+        }
+        if let Some(monitor) = shown.picked {
+            self.draw_on(monitor);
         }
         if let Some(pencil) = shown.rename {
             self.open_name_box(pencil);
@@ -1055,6 +1070,23 @@ impl AnalyzerApp {
         } else if mode == ScreenMode::Second && self.second_screen_problem().is_some() {
             self.second_screen_card(ui);
             self.ipad_settings_below(ui);
+        } else if mode == ScreenMode::Tablet && self.tablet_monitors().gone {
+            ui.add_space(8.0);
+            let mut main = false;
+            problem_card(
+                ui,
+                tr("The monitor you draw on isn't connected"),
+                tr("Connect it again, or click another monitor above."),
+                |ui| {
+                    let label = tr("Use the main monitor");
+                    main = widgets::button(ui, Tone::Primary, None, label).clicked();
+                },
+            );
+            ui.add_space(12.0);
+            if main {
+                self.set_tablet_display(String::new());
+            }
+            self.ipad_settings_below(ui);
         } else if let Some(stops) = self
             .fix
             .freezes()
@@ -1113,12 +1145,21 @@ impl AnalyzerApp {
                     tr("Draw on the iPad and watch this screen."),
                 ),
             };
-            let body = if self.home.no_tablet(info) {
-                tr("The app on this iPad can't be a graphics tablet yet.")
+            let monitors = self.tablet_monitors();
+            let monitor = monitors.chosen().filter(|_| mode == ScreenMode::Tablet);
+            if self.home.no_tablet(info) {
+                let body = tr("The app on this iPad can't be a graphics tablet yet.");
+                self.headline(ui, &title, body);
+            } else if let Some(monitor) = monitor {
+                let name = [("monitor", i18n::name_in_text(&monitor.name))];
+                let body = trf(
+                    "You draw on {monitor}. To draw on another monitor, click it above.",
+                    &name.each_ref().map(|(key, name)| (*key, name.as_str())),
+                );
+                self.headline(ui, &title, &body);
             } else {
-                body
-            };
-            self.headline(ui, &title, body);
+                self.headline(ui, &title, body);
+            }
         }
         if let Some(permission) = client.permission {
             let way = permission.in_the_way(self.sent_for_screen_recording);

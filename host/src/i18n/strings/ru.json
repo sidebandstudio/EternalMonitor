@@ -223,8 +223,6 @@
   "Quit": "Выход",
   "Graphics tablet": "Планшет",
   "Main display": "Основной экран",
-  "Map tablet to": "Экран планшета",
-  "Choose the display your iPad controls.": "Выберите экран для управления с iPad.",
   "Round-trip time": "Время отклика",
   "Adjust the active area or blank the screen on your iPad.": "На iPad можно настроить рабочую область или сделать экран чёрным.",
   "Mapped display": "Выбранный экран",
@@ -1311,5 +1309,11 @@
   "They came from a device on your Wi-Fi. None of them let it in.": "Их отправило устройство в вашей сети Wi-Fi. Ни один из них не дал ему доступа.",
   "Show the code": "Показать код",
   "EternalMonitor is still closing": "EternalMonitor ещё закрывается",
-  "It opens again in a moment.": "Он сейчас откроется снова."
+  "It opens again in a moment.": "Он сейчас откроется снова.",
+  "Built-in screen": "Встроенный экран",
+  "Monitor not connected": "Монитор не подключён",
+  "The monitor you draw on isn't connected": "Монитор, на котором вы рисуете, не подключён",
+  "Connect it again, or click another monitor above.": "Подключите его снова или нажмите выше на другой монитор.",
+  "Use the main monitor": "Рисовать на основном мониторе",
+  "You draw on {monitor}. To draw on another monitor, click it above.": "Вы рисуете на {monitor}. Чтобы рисовать на другом мониторе, нажмите на него выше."
 }

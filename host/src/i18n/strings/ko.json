@@ -223,8 +223,6 @@
   "Quit": "종료",
   "Graphics tablet": "그래픽 태블릿",
   "Main display": "기본 디스플레이",
-  "Map tablet to": "태블릿 매핑 대상",
-  "Choose the display your iPad controls.": "iPad로 제어할 디스플레이를 선택하세요.",
   "Round-trip time": "왕복 시간",
   "Adjust the active area or blank the screen on your iPad.": "iPad에서 활성 영역을 조정하거나 화면을 검게 설정하세요.",
   "Mapped display": "매핑된 디스플레이",
@@ -1311,5 +1309,11 @@
   "They came from a device on your Wi-Fi. None of them let it in.": "Wi-Fi에 있는 기기에서 입력한 코드입니다. 어떤 코드로도 연결되지 않았습니다.",
   "Show the code": "코드 표시",
   "EternalMonitor is still closing": "EternalMonitor가 아직 닫히는 중입니다",
-  "It opens again in a moment.": "잠시 후 다시 열립니다."
+  "It opens again in a moment.": "잠시 후 다시 열립니다.",
+  "Built-in screen": "내장 화면",
+  "Monitor not connected": "모니터가 연결되지 않음",
+  "The monitor you draw on isn't connected": "그림을 그리는 모니터가 연결되어 있지 않습니다",
+  "Connect it again, or click another monitor above.": "다시 연결하거나 위에서 다른 모니터를 클릭하세요.",
+  "Use the main monitor": "기본 모니터 사용",
+  "You draw on {monitor}. To draw on another monitor, click it above.": "{monitor}에 그리고 있습니다. 다른 모니터에 그리려면 위에서 그 모니터를 클릭하세요."
 }

@@ -223,8 +223,6 @@
   "Quit": "إنهاء",
   "Graphics tablet": "لوح رسم",
   "Main display": "الشاشة الرئيسية",
-  "Map tablet to": "شاشة لوح الرسم",
-  "Choose the display your iPad controls.": "اختر الشاشة التي تتحكم بها من iPad.",
   "Round-trip time": "زمن الذهاب والإياب",
   "Adjust the active area or blank the screen on your iPad.": "اضبط مساحة الرسم أو اجعل الشاشة سوداء على iPad.",
   "Mapped display": "الشاشة المحددة",
@@ -1311,5 +1309,11 @@
   "They came from a device on your Wi-Fi. None of them let it in.": "جاءت من جهاز على شبكة Wi-Fi لديك. لم يسمح له أي منها بالدخول.",
   "Show the code": "عرض الرمز",
   "EternalMonitor is still closing": "لا يزال EternalMonitor قيد الإغلاق",
-  "It opens again in a moment.": "سيُفتح مجددًا بعد لحظات."
+  "It opens again in a moment.": "سيُفتح مجددًا بعد لحظات.",
+  "Built-in screen": "الشاشة المدمجة",
+  "Monitor not connected": "الشاشة غير متصلة",
+  "The monitor you draw on isn't connected": "الشاشة التي ترسم عليها غير متصلة",
+  "Connect it again, or click another monitor above.": "أعد توصيلها، أو انقر على شاشة أخرى في الأعلى.",
+  "Use the main monitor": "استخدام الشاشة الرئيسية",
+  "You draw on {monitor}. To draw on another monitor, click it above.": "أنت ترسم على {monitor}. للرسم على شاشة أخرى، انقر عليها في الأعلى."
 }

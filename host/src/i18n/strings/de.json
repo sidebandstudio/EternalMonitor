@@ -223,8 +223,6 @@
   "Quit": "Beenden",
   "Graphics tablet": "Grafiktablett",
   "Main display": "Hauptbildschirm",
-  "Map tablet to": "Tablett zuordnen zu",
-  "Choose the display your iPad controls.": "Wähle den Bildschirm, den du mit dem iPad steuerst.",
   "Round-trip time": "Hin- und Rücklaufzeit",
   "Adjust the active area or blank the screen on your iPad.": "Passe den aktiven Bereich an oder schalte den Bildschirm auf dem iPad schwarz.",
   "Mapped display": "Zugeordneter Bildschirm",
@@ -1311,5 +1309,11 @@
   "They came from a device on your Wi-Fi. None of them let it in.": "Sie kamen von einem Gerät in deinem Wi-Fi. Keiner davon hat ihm Zugang gegeben.",
   "Show the code": "Code anzeigen",
   "EternalMonitor is still closing": "EternalMonitor wird noch geschlossen",
-  "It opens again in a moment.": "Es öffnet sich gleich wieder."
+  "It opens again in a moment.": "Es öffnet sich gleich wieder.",
+  "Built-in screen": "Eingebauter Bildschirm",
+  "Monitor not connected": "Monitor nicht verbunden",
+  "The monitor you draw on isn't connected": "Der Monitor, auf dem du zeichnest, ist nicht verbunden",
+  "Connect it again, or click another monitor above.": "Schließ ihn wieder an oder klick oben auf einen anderen Monitor.",
+  "Use the main monitor": "Hauptmonitor verwenden",
+  "You draw on {monitor}. To draw on another monitor, click it above.": "Du zeichnest auf {monitor}. Um auf einem anderen Monitor zu zeichnen, klick ihn oben an."
 }

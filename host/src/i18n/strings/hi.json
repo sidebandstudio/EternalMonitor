@@ -223,8 +223,6 @@
   "Quit": "ऐप बंद करें",
   "Graphics tablet": "ग्राफ़िक्स टैबलेट",
   "Main display": "मुख्य डिस्प्ले",
-  "Map tablet to": "टैबलेट का डिस्प्ले",
-  "Choose the display your iPad controls.": "वह डिस्प्ले चुनें जिसे iPad से कंट्रोल करना है।",
   "Round-trip time": "आने-जाने का समय",
   "Adjust the active area or blank the screen on your iPad.": "iPad पर सक्रिय क्षेत्र बदलें या स्क्रीन काली करें।",
   "Mapped display": "चुना हुआ डिस्प्ले",
@@ -1311,5 +1309,11 @@
   "They came from a device on your Wi-Fi. None of them let it in.": "वे आपके Wi-Fi के किसी डिवाइस से आए। किसी से भी उसे पहुँच नहीं मिली।",
   "Show the code": "कोड दिखाएँ",
   "EternalMonitor is still closing": "EternalMonitor अभी बंद हो रहा है",
-  "It opens again in a moment.": "यह थोड़ी देर में फिर खुलेगा।"
+  "It opens again in a moment.": "यह थोड़ी देर में फिर खुलेगा।",
+  "Built-in screen": "बिल्ट-इन स्क्रीन",
+  "Monitor not connected": "मॉनिटर कनेक्ट नहीं है",
+  "The monitor you draw on isn't connected": "आप जिस मॉनिटर पर ड्रॉ करते हैं, वह कनेक्ट नहीं है",
+  "Connect it again, or click another monitor above.": "उसे फिर से कनेक्ट करें या ऊपर किसी दूसरे मॉनिटर पर क्लिक करें।",
+  "Use the main monitor": "मुख्य मॉनिटर इस्तेमाल करें",
+  "You draw on {monitor}. To draw on another monitor, click it above.": "आप {monitor} पर ड्रॉ करते हैं। किसी दूसरे मॉनिटर पर ड्रॉ करने के लिए, ऊपर उस पर क्लिक करें।"
 }

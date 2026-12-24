@@ -223,8 +223,6 @@
   "Quit": "Sair",
   "Graphics tablet": "Mesa digitalizadora",
   "Main display": "Tela principal",
-  "Map tablet to": "Mapear a mesa para",
-  "Choose the display your iPad controls.": "Escolha a tela que o iPad controla.",
   "Round-trip time": "Tempo de ida e volta",
   "Adjust the active area or blank the screen on your iPad.": "Ajuste a área ativa ou deixe a tela preta no iPad.",
   "Mapped display": "Tela mapeada",
@@ -1311,5 +1309,11 @@
   "They came from a device on your Wi-Fi. None of them let it in.": "Eles vieram de um dispositivo na sua rede Wi-Fi. Nenhum deu acesso a ele.",
   "Show the code": "Mostrar o código",
   "EternalMonitor is still closing": "O EternalMonitor ainda está fechando",
-  "It opens again in a moment.": "Ele abre de novo em instantes."
+  "It opens again in a moment.": "Ele abre de novo em instantes.",
+  "Built-in screen": "Tela integrada",
+  "Monitor not connected": "Monitor não conectado",
+  "The monitor you draw on isn't connected": "O monitor em que você desenha não está conectado",
+  "Connect it again, or click another monitor above.": "Conecte-o de novo ou clique em outro monitor acima.",
+  "Use the main monitor": "Usar o monitor principal",
+  "You draw on {monitor}. To draw on another monitor, click it above.": "Você desenha em {monitor}. Para desenhar em outro monitor, clique nele acima."
 }

@@ -223,8 +223,6 @@
   "Quit": "退出",
   "Graphics tablet": "数位板",
   "Main display": "主显示器",
-  "Map tablet to": "数位板映射到",
-  "Choose the display your iPad controls.": "选择用 iPad 控制的显示器。",
   "Round-trip time": "往返时间",
   "Adjust the active area or blank the screen on your iPad.": "在 iPad 上调整有效区域或将屏幕设为黑屏。",
   "Mapped display": "映射的显示器",
@@ -1311,5 +1309,11 @@
   "They came from a device on your Wi-Fi. None of them let it in.": "它们来自你 Wi-Fi 上的一台设备。没有一个配对码让它连接成功。",
   "Show the code": "显示配对码",
   "EternalMonitor is still closing": "EternalMonitor 仍在关闭",
-  "It opens again in a moment.": "稍后会重新打开。"
+  "It opens again in a moment.": "稍后会重新打开。",
+  "Built-in screen": "内置屏幕",
+  "Monitor not connected": "显示器未连接",
+  "The monitor you draw on isn't connected": "您绘图所用的显示器未连接",
+  "Connect it again, or click another monitor above.": "请重新连接它，或点击上方的另一台显示器。",
+  "Use the main monitor": "使用主显示器",
+  "You draw on {monitor}. To draw on another monitor, click it above.": "您正在 {monitor} 上绘图。要在另一台显示器上绘图，请在上方点击它。"
 }
