@@ -57,6 +57,8 @@ final class DisplayStateTests: UITestCase {
             capture("graphics-tablet")
             center.tap()
             checkPresses(0)
+        } else {
+            capture("graphics-tablet")
         }
         set("tablet.tool", to: "Finger")
         app.buttons["tablet.area"].tap()

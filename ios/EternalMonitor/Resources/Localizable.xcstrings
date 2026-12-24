@@ -9472,67 +9472,67 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يظهر الرسم على شاشة الكمبيوتر بدقة %1$@ × %2$@."
+            "value" : "يظهر الرسم على شاشة الكمبيوتر بدقة %1$@ × %2$@."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Es erscheint auf dem Monitor deines PCs mit %1$@ × %2$@."
+            "value" : "Es erscheint auf dem Monitor deines PCs mit %1$@ × %2$@."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "It appears on your PC's %@ × %@ monitor."
+            "value" : "It appears on your PC's %@ × %@ monitor."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aparece en el monitor de %1$@ × %2$@ de tu PC."
+            "value" : "Aparece en el monitor de %1$@ × %2$@ de tu PC."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le dessin apparaît sur l’écran %1$@ × %2$@ de votre PC."
+            "value" : "Le dessin apparaît sur l’écran %1$@ × %2$@ de votre PC."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "यह आपके PC के %1$@ × %2$@ मॉनिटर पर दिखता है।"
+            "value" : "यह आपके PC के %1$@ × %2$@ मॉनिटर पर दिखता है।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC の %1$@ × %2$@ のモニターに表示されます。"
+            "value" : "PC の %1$@ × %2$@ のモニターに表示されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC의 %1$@ × %2$@ 모니터에 나타납니다."
+            "value" : "PC의 %1$@ × %2$@ 모니터에 나타납니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aparece no monitor de %1$@ × %2$@ do seu PC."
+            "value" : "Aparece no monitor de %1$@ × %2$@ do seu PC."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Рисунок появляется на мониторе ПК %1$@ × %2$@."
+            "value" : "Рисунок появляется на мониторе ПК %1$@ × %2$@."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "绘图会显示在电脑的 %1$@ × %2$@ 显示器上。"
+            "value" : "绘图会显示在电脑的 %1$@ × %2$@ 显示器上。"
           }
         }
       }
