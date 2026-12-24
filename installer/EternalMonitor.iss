@@ -485,15 +485,21 @@ begin
 end;
 
 { Whether an uninstaller's list is ours: 64 characters say what it is, then
-  comes the AppId. }
+  comes the AppId. A Setup that was ended halfway leaves it empty: that is
+  ours only in Setup's own folder. }
 function IsOurs(const List: String): Boolean;
 var
   Text: AnsiString;
   Id: String;
 begin
+  Result := LoadStringFromFile(List, Text);
+  if not Result then
+    exit;
   Id := ExpandConstant('{#SetupSetting("AppId")}');
-  Result := LoadStringFromFile(List, Text) and
-    (String(Copy(Text, 65, Length(Id) + 1)) = Id + #0);
+  if Length(Text) = 0 then
+    Result := InOwnFolder
+  else
+    Result := String(Copy(Text, 65, Length(Id) + 1)) = Id + #0;
 end;
 
 { A Setup that was ended halfway leaves an uninstaller Windows doesn't know,

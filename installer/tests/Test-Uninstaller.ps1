@@ -71,7 +71,7 @@ function Get-Failures([string]$Text) {
         'DeleteFile(FileName) then', "RemoveDir(ExpandConstant('{app}'));"
     if (Compare-Object $known $deletes -SyncWindow 0) { $failures += "The uninstaller deletes something else: $($deletes -join ' ')" }
     if ($others -notmatch "(?s)FindFirst\(ExpandConstant\('\{app\}\\unins\?\?\?\.dat'\).*if \(CompareText\(Other, Own\) <> 0\) and IsOurs\(Other \+ '\.dat'\) then begin\s+DeleteFile" -or
-        $ours -notmatch "(?s)Id := ExpandConstant\('\{#SetupSetting\(`"AppId`"\)\}'\);\s+Result := LoadStringFromFile\(List, Text\) and\s+\(String\(Copy\(Text, 65, Length\(Id\) \+ 1\)\) = Id \+ #0\);") {
+        $ours -notmatch "(?s)\nbegin\s+Result := LoadStringFromFile\(List, Text\);\s+if not Result then\s+exit;\s+Id := ExpandConstant\('\{#SetupSetting\(`"AppId`"\)\}'\);\s+if Length\(Text\) = 0 then\s+Result := InOwnFolder\s+else\s+Result := String\(Copy\(Text, 65, Length\(Id\) \+ 1\)\) = Id \+ #0;\s+end;$") {
         $failures += "Another program's uninstaller can go"
     }
     $listed = [regex]::Matches($Text, '(?ms)^\[(Uni|I)nstallDelete\]\n(.*?)(?=^\[)') | ForEach-Object { $_.Groups[2].Value -split '\n' } |
@@ -125,6 +125,8 @@ $broken = [ordered]@{
     'cleans up as administrator' = $iss.Replace("Exec(ExpandConstant('{#WindowsPowerShell}'),`n      '-NoProfile -ExecutionPolicy Bypass -File `"' + ExpandConstant('{app}\scripts\clean-up.ps1')", "Exec(App,`n      '--clean-up `"' + ExpandConstant('{app}\scripts\clean-up.ps1')")
     'every file of the folder goes' = $iss.Replace("'{app}\unins???.dat'", "'{app}\*.*'")
     "another program's uninstaller goes" = $iss.Replace(" and IsOurs(Other + '.dat') then", ' then')
+    'an empty list counts as ours in any folder' = $iss.Replace("    Result := InOwnFolder`n", "    Result := True`n")
+    "in Setup's own folder every list counts as ours" = $iss.Replace('  if Length(Text) = 0 then', '  if InOwnFolder then')
     'the whole folder goes' = $iss.Replace("Type: dirifempty; Name: `"{app}`"", "Type: filesandordirs; Name: `"{app}`"")
     "another program's temporary files go" = $iss.Replace("Name: `"{app}\is-*.tmp`"; Check: InOwnFolder", "Name: `"{app}\is-*.tmp`"")
     'Setup deletes the key of the pairings' = $iss.Replace("procedure CurStepChanged(CurStep: TSetupStep);`nbegin", "procedure CurStepChanged(CurStep: TSetupStep);`nbegin`n  RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\Classes\Local Settings\Software\EternalMonitor');")
