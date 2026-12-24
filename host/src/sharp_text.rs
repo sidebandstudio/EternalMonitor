@@ -202,8 +202,8 @@ impl State {
 pub struct SharpText {
     /// On Windows, once [`Self::turn_on`] ran.
     on: AtomicBool,
-    /// How many pictures the second screen showed, and how many left the
-    /// encoder.
+    /// How many pictures the second screen showed that the stream had room
+    /// for, and how many left the encoder.
     shown: AtomicU32,
     encoded: AtomicU32,
     state: Mutex<State>,
@@ -342,13 +342,19 @@ impl SharpText {
         self.state.lock().at_own_pixels = at_own_pixels.map(long_side_first);
     }
 
-    /// The second screen showed `pictures` more.
-    #[cfg(windows)]
-    pub(crate) fn shown(&self, pictures: u32) {
+    /// The second screen showed `pictures` more in the time since capture
+    /// last looked. The stream has room for one each `frame_time`. While
+    /// someone draws in short strokes, a screen at 120 shows twice as many as
+    /// a stream of 60 takes, and in the pauses none: over a second that looks
+    /// like a PC that misses half of them.
+    #[cfg(any(windows, test))]
+    pub(crate) fn shown(&self, pictures: u32, since: Duration, frame_time: Duration) {
+        let room = (since.as_secs_f64() / frame_time.as_secs_f64()).round();
+        let pictures = pictures.min((room as u32).max(1));
         self.shown.fetch_add(pictures, Ordering::Relaxed);
     }
 
-    /// How many pictures the second screen showed so far, wrapping around.
+    /// How many of those so far, wrapping around.
     pub(crate) fn shown_so_far(&self) -> u32 {
         self.shown.load(Ordering::Relaxed)
     }
@@ -821,6 +827,42 @@ mod tests {
         }
         sharp.picked(OWN);
         assert!(!stretch(&sharp, &mut now, 70), "from the start");
+    }
+
+    /// Strokes of the Pencil, each half a second: the screen shows 120
+    /// pictures a second and then none, and capture looks `each` so often.
+    /// Every picture it takes is encoded. How many slow stretches that is.
+    fn strokes(each: Duration, pause: bool) -> usize {
+        let sharp = SharpText::default();
+        let mut now = Instant::now();
+        sharp.encoder_opened("h264_nvenc", 60, false, now);
+        sharp.stands(Some(OWN));
+        let frame_time = SECOND / 60;
+        for half in 0..40 {
+            for _ in 0..(SECOND / 2).div_duration_f64(each).round() as u32 {
+                if half % 2 == 0 || !pause {
+                    let pictures = (each.as_secs_f64() * 120.0).round() as u32;
+                    sharp.shown(pictures, each, frame_time);
+                    sharp.encoded();
+                }
+            }
+            now += SECOND / 2;
+            if half % 2 == 1 {
+                assert!(!sharp.look(60, 60, now), "one stretch is not enough");
+            }
+        }
+        let slow = sharp.state.lock().slow.take();
+        slow.map_or(0, |(_, stretches)| stretches.len())
+    }
+
+    #[test]
+    fn strokes_on_a_faster_screen_are_no_slow_pc() {
+        let keeps_up = SECOND / 60;
+        assert_eq!(strokes(keeps_up, true), 0);
+        assert_eq!(strokes(keeps_up, false), 0);
+        // Capture gets every second one of the 60: that is a slow PC.
+        assert_eq!(strokes(keeps_up * 2, true), 1);
+        assert_eq!(strokes(keeps_up * 2, false), 1);
     }
 
     #[test]
