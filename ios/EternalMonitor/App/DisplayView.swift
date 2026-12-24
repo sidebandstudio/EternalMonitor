@@ -295,10 +295,10 @@ private struct ReconnectingCard: View {
 
 extension View {
     /// Touches at the bottom edge, where the PC has its taskbar, come before
-    /// iPadOS's own swipe from there. Otherwise iPadOS can hold back their
-    /// lift, and a tap becomes a press. Going to the Home Screen then takes a
-    /// second swipe. SwiftUI asks for the sides by itself, but only as long as
-    /// nobody names an edge. The bar at the bottom stays: hidden, it can win
-    /// over this.
+    /// iPadOS's own swipe from there. Otherwise iPadOS holds them back, and a
+    /// tap can lift late. Going to the Home Screen then takes a second swipe.
+    /// The bar at the bottom stays for this: with it hidden, the first swipe
+    /// goes Home and cuts off a stroke that began there. SwiftUI asks for the
+    /// sides by itself, but only as long as nobody names an edge.
     func edgeTouchesFirst() -> some View { defersSystemGestures(on: [.horizontal, .bottom]) }
 }
