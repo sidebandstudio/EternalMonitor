@@ -37,16 +37,19 @@ struct ConnectPage<Content: View>: View {
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicatorsFlash(onAppear: true)
             .background { if glows { ConnectGlow() } }
-            .overlay(alignment: .bottom) { if end > geometry.size.height + 4 { goesOn } }
+            .overlay(alignment: .bottom) {
+                if end > geometry.size.height + 4 { goesOn(below: geometry.safeAreaInsets.bottom) }
+            }
             .preference(key: PageEnd.self, value: end + geometry.frame(in: .global).minY)
         }
     }
 
     /// The page fades out where it goes on, also when a row ends at the edge.
-    private var goesOn: some View {
-        LinearGradient(colors: [Theme.canvas.opacity(0), Theme.canvas.opacity(0.92)], startPoint: .top, endPoint: .bottom)
-            .frame(height: 44)
-            .ignoresSafeArea(edges: .bottom)
+    private func goesOn(below: CGFloat) -> some View {
+        LinearGradient(stops: [.init(color: Theme.canvas.opacity(0), location: 0), .init(color: Theme.canvas.opacity(0.92), location: 0.8)],
+                       startPoint: .top, endPoint: .bottom)
+            .frame(height: 44 + below)
+            .offset(y: below)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
@@ -76,6 +79,7 @@ struct ConnectGlow: View {
 struct ConnectTitle: View {
     let text: String
     var size: CGFloat = 34
+    @Environment(\.lowScreen) private var low
 
     var body: some View {
         Text(text)
@@ -84,7 +88,8 @@ struct ConnectTitle: View {
             .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))
             .foregroundStyle(Theme.text)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.horizontal, DeviceNoun.isPhone ? -8 : 0)
+            // On its side the buttons in the corners are beside it.
+            .padding(.horizontal, low ? 24 : DeviceNoun.isPhone ? -8 : 0)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("connect.title")
     }

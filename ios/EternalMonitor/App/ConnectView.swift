@@ -62,8 +62,10 @@ struct ConnectView: View {
                 })
                 .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { starTop = $0 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, DeviceNoun.isPhone ? 4 : 24)
+                // On an iPhone it goes down beside the line at the lower edge.
+                .padding(.bottom, DeviceNoun.isPhone ? 22 : 24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .ignoresSafeArea(.container, edges: DeviceNoun.isPhone ? .bottom : [])
                 .opacity(starShows ? 1 : 0)
                 .modifier(Lowered(by: starShows || reduceMotion ? 0 : 12).ignoredByLayout())
                 .allowsHitTesting(starShows)

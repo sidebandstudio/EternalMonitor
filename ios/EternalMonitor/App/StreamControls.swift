@@ -249,12 +249,11 @@ struct StreamControls: View {
                 // About the picture, so not while that is covered.
                 if settings.showHUD, connection.state == .connected, !connection.sessionTabletMode, connection.modeOnItsWay == nil {
                     let hidden = numbersTop < panelEnd + 8
-                    StreamNumbers()
-                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(PanelFrames.space)).minY } action: { numbersTop = $0 }
+                    ZStack {
                         // Half of them behind the panel would tell nothing.
-                        .opacity(hidden ? 0 : 1)
-                        .allowsHitTesting(!hidden)
-                        .accessibilityHidden(hidden)
+                        if hidden { StreamNumbers().hidden() } else { StreamNumbers() }
+                    }
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(PanelFrames.space)).minY } action: { numbersTop = $0 }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                         .padding(16)
                         .transition(.opacity)
