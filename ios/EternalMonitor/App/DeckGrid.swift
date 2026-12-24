@@ -4,6 +4,7 @@ import SwiftUI
 /// pressed. Used in the panel over the picture and on a screen of its own.
 struct DeckGrid: View {
     @ObservedObject var model: DeckModel
+    @ObservedObject var mover: DeckMover
     let page: Deck.Page
     let columns: Int
     let cell: CGSize
@@ -16,20 +17,17 @@ struct DeckGrid: View {
     var focus: ControlPanel.Action?
     var frames: PanelFrames?
 
-    private var large: Bool { cell.width > 105 && cell.height > 105 }
-    /// A cell doesn't grow with the text, so the text stops where it is full.
-    private var largestText: DynamicTypeSize {
-        guard large else { return .xLarge }
-        let least = keys == nil ? cell.height : min(cell.width, cell.height)
-        return least < 170 ? .xxxLarge : least < 240 ? .accessibility1 : .accessibility3
-    }
-    private var look: DeckTile.Look { keys == nil ? .tile(large: large) : .key(cell) }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var look: DeckTile.Look { .init(cell: cell, isKeys: keys != nil) }
     private var widths: [Int] { keys?.widths ?? page.buttons.map(\.form.width) }
 
     var body: some View {
         VStack(spacing: spacing) {
             flow
-            if keys?.add == .row, let editor { add(editor, isFirst: true).frame(height: DeckLayout.addHeight) }
+            if keys?.add == .row, let editor {
+                add(editor, isFirst: true).frame(height: DeckLayout.addHeight).givesWay(toNote: model.showsNote)
+            }
         }
         .background(alignment: .topLeading) {
             if let keys, keys.isGrid {
@@ -37,14 +35,30 @@ struct DeckGrid: View {
                     .transition(.opacity)
             }
         }
-        .dynamicTypeSize(...largestText)
+        .background(DeckSpot(mover: mover, kind: .grid(page.id)))
+        .dynamicTypeSize(...look.largestText)
+    }
+
+    private struct Slot: Identifiable {
+        let id: String
+        let at: Int
+        let button: Deck.Button
+    }
+
+    /// With reduced motion a button fades where it was and where it goes.
+    private var slots: [Slot] {
+        page.buttons.enumerated().map { at, button in Slot(id: reduceMotion ? "\(button.id) \(at)" : "\(button.id)", at: at, button: button) }
     }
 
     private var flow: some View {
         DeckFlow(columns: columns, cell: cell, spacing: spacing) {
-            ForEach(Array(page.buttons.enumerated()), id: \.element.id) { at, button in
-                DeckTile(model: model, button: button, editor: editor, page: page, at: at, look: look, focus: focus, frames: frames)
-                    .layoutValue(key: DeckFlow.Width.self, value: at < widths.count ? widths[at] : button.form.width)
+            ForEach(slots) { slot in
+                DeckTile(model: model, mover: mover, button: slot.button, editor: editor, page: page, at: slot.at, look: look, focus: focus, frames: frames)
+                    // It is lifted, and this is the room for it. The two change
+                    // places at once: a fade would show both.
+                    .opacity(mover.held?.button == slot.button.id ? 0 : 1)
+                    .animation(nil, value: mover.held?.button == slot.button.id)
+                    .layoutValue(key: DeckFlow.Width.self, value: slot.at < widths.count ? widths[slot.at] : slot.button.form.width)
             }
             if let editor {
                 ForEach(0..<free, id: \.self) { slot in
@@ -57,7 +71,7 @@ struct DeckGrid: View {
     private func add(_ editor: DeckEditor, isFirst: Bool) -> some View {
         FreePlace(isFirst: isFirst, dashed: keys?.isGrid != false, look: look, focused: isFirst && focus == .deckAdd(page.id)) {
             editor.edit(.add(page.id))
-        } drop: { editor.drop($0, page.id, page.buttons.count) }
+        }
             .modifier(FirstPlace(action: isFirst ? .deckAdd(page.id) : nil, frames: frames))
     }
 
@@ -110,13 +124,6 @@ struct DeckEditor {
     var isOn: Bool
     let edit: (DeckEdit) -> Void
     let change: (DeckSaid.Change) -> Void
-
-    @MainActor func drop(_ ids: [String], _ page: UInt32, _ at: Int) -> Bool {
-        guard let id = ids.first.flatMap(UInt32.init) else { return false }
-        withAnimation(Motion.gentle) { change(.move(id, page: page, at: at)) }
-        Haptics.play(.drop)
-        return true
-    }
 }
 
 /// Rows of cells, one form after the other. One that doesn't fit beside the
@@ -152,6 +159,9 @@ struct DeckFlow: Layout {
         return max(0, Deck.columns * Deck.rows - last.row * Deck.columns - last.column - (widths.last ?? 0))
     }
 
+    /// As the computer counts it.
+    static func fits(_ forms: [Deck.Form]) -> Bool { (places(forms.map(\.width), columns: Deck.columns).last?.row ?? 0) < Deck.rows }
+
     private func size(_ columns: Int, _ rows: Int) -> CGSize {
         CGSize(width: CGFloat(columns) * (cell.width + spacing) - spacing, height: CGFloat(rows) * (cell.height + spacing) - spacing)
     }
@@ -178,7 +188,6 @@ private struct FreePlace: View {
     let look: DeckTile.Look
     let focused: Bool
     let add: () -> Void
-    let drop: ([String]) -> Bool
 
     /// Darker than a key: nothing is on it.
     static let plate = Color(hex: 0x101012)
@@ -200,7 +209,6 @@ private struct FreePlace: View {
                 Color.clear.contentShape(Rectangle()).overlay(edge(Theme.border)).accessibilityHidden(true)
             }
         }
-        .modifier(DropPlace(radius: look.radius, drop: drop))
     }
 
     private func edge(_ color: Color) -> some View {
@@ -219,33 +227,16 @@ private struct FirstPlace: ViewModifier {
     }
 }
 
-/// Lights up while something is held over it.
-private struct DropPlace: ViewModifier {
-    let radius: CGFloat
-    let drop: ([String]) -> Bool
-    @State private var isTarget = false
-
-    func body(content: Content) -> some View {
-        content
-            .dropDestination(for: String.self) { ids, _ in drop(ids) } isTargeted: { over in
-                isTarget = over
-                if over { Haptics.play(.choice) }
-            }
-            .overlay {
-                RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Theme.accent, lineWidth: 2)
-                    .opacity(isTarget ? 1 : 0)
-                    .allowsHitTesting(false)
-            }
-            .animation(Motion.fade, value: isTarget)
-    }
-}
-
 // MARK: - A button
 
 struct DeckTile: View {
     /// A tile of the panel, or a key of the screen that is all keys.
     enum Look: Equatable {
         case tile(large: Bool), key(CGSize)
+
+        init(cell: CGSize, isKeys: Bool) { self = isKeys ? .key(cell) : .tile(large: Self.isLarge(cell)) }
+
+        private static func isLarge(_ cell: CGSize) -> Bool { cell.width > 105 && cell.height > 105 }
 
         /// What is on a key grows with it.
         var scale: CGFloat {
@@ -258,9 +249,17 @@ struct DeckTile: View {
         }
         var large: Bool { self != .tile(large: false) }
         var isKey: Bool { if case .key = self { true } else { false } }
+        /// A cell doesn't grow with the text, so the text stops where it is full.
+        var largestText: DynamicTypeSize {
+            guard case .key(let cell) = self else { return large ? .xxxLarge : .xLarge }
+            guard Self.isLarge(cell) else { return .xLarge }
+            let least = min(cell.width, cell.height)
+            return least < 170 ? .xxxLarge : least < 240 ? .accessibility1 : .accessibility3
+        }
     }
 
     @ObservedObject var model: DeckModel
+    let mover: DeckMover
     let button: Deck.Button
     let editor: DeckEditor?
     let page: Deck.Page
@@ -268,6 +267,8 @@ struct DeckTile: View {
     let look: Look
     let focus: ControlPanel.Action?
     let frames: PanelFrames?
+    /// The one that is over the others while it is held. Nothing can touch it.
+    var isLifted = false
 
     /// The computer did it: the edge lights up for a moment.
     @State private var glow = 0.0
@@ -311,9 +312,10 @@ struct DeckTile: View {
                 }
             }
             .opacity(now.look == .gone || !model.isConnected || model.deck.notReady != nil ? 0.5 : 1)
-            .contextMenu { if let editor { menu(editor) } }
-            .modifier(Movable(id: button.id, on: editor != nil, radius: look.radius) { editor?.drop($0, page.id, at) ?? false })
-            .accessibilityActions { if let editor { menu(editor) } }
+            .background { if let editor, !isLifted { DeckSpot(mover: mover, kind: .button(button.id)) { menu(editor) } } }
+            .accessibilityActions {
+                if let editor { ForEach(menu(editor).flat) { item in Button(item.spoken ?? item.title, action: item.act) } }
+            }
             .animation(Motion.fade, value: press)
             .animation(Motion.fade, value: now)
             .overlay {
@@ -342,7 +344,7 @@ struct DeckTile: View {
     @ViewBuilder private var content: some View {
         if editing {
             // The whole tile is one thing to move or change.
-            Menu { if let editor { menu(editor) } } label: { shape(face) }
+            Button { if mover.takesPresses { mover.openMenu(button.id) } } label: { shape(face) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(button.name)
                 .accessibilityIdentifier("deck.edit.\(button.id)")
@@ -358,8 +360,8 @@ struct DeckTile: View {
     // MARK: Forms
 
     private var single: some View {
-        Button { model.press(button.id) } label: { face }
-            .buttonStyle(KeyStyle(fill: fill, edge: edge, radius: look.radius, focused: focus == .deck(button.id, .middle), moment: feel()))
+        Button { press() } label: { face }
+            .buttonStyle(KeyStyle(fill: fill, edge: edge, radius: look.radius, focused: focus == .deck(button.id, .middle), moment: feel(), isStill: isLifted))
             .accessibilityLabel(button.name)
             .accessibilityValue(says ?? "")
             .accessibilityHint(button.does == button.name ? "" : button.does)
@@ -367,6 +369,9 @@ struct DeckTile: View {
             .accessibilityIdentifier("deck.\(button.id)")
             .deckItem(.deck(button.id, .middle), frames)
     }
+
+    /// Not by the touch that lifted it.
+    private func press(_ part: Deck.Part = .middle) { if mover.takesPresses { model.press(button.id, part) } }
 
     /// What a finger feels when this part goes down. Nothing where the press
     /// isn't sent: then it feels that.
@@ -466,14 +471,18 @@ struct DeckTile: View {
         return content.background(shape.fill(fill)).overlay(shape.strokeBorder(edge, lineWidth: 1).allowsHitTesting(false))
     }
 
-    private func part(_ part: Deck.Part, _ symbol: String, _ label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    /// Has its own use for a finger that stays.
+    @ViewBuilder private var spot: some View { if !isLifted { DeckSpot(mover: mover, kind: .part) } }
+
+    private func part(_ part: Deck.Part, _ symbol: String, _ label: String) -> some View {
+        Button { press(part) } label: {
             Image(systemName: symbol)
                 .font(.system(size: 20 * look.scale, weight: .medium))
                 .foregroundStyle(Theme.text)
                 .frame(minWidth: 44 * max(1, look.scale), maxHeight: .infinity)
         }
-        .buttonStyle(KeyStyle(fill: .clear, radius: look.radius - 4, focused: focus == .deck(button.id, part), moment: feel(part)))
+        .buttonStyle(KeyStyle(fill: .clear, radius: look.radius - 4, focused: focus == .deck(button.id, part), moment: feel(part), isStill: isLifted))
+        .background(spot)
         .accessibilityLabel(label)
         .accessibilityIdentifier("deck.\(button.id).\(part.rawValue)")
         .deckItem(.deck(button.id, part), frames)
@@ -481,8 +490,8 @@ struct DeckTile: View {
 
     private var level: some View {
         shape(HStack(spacing: 0) {
-            part(.less, "minus", L("Quieter")) { model.press(button.id, .less) }
-            Button { model.press(button.id) } label: {
+            part(.less, "minus", L("Quieter"))
+            Button { press() } label: {
                 VStack(spacing: 7 * look.scale) {
                     DeckPicture(model: model, picture: button.picture, symbol: now.look == .muted ? "muted" : button.symbol,
                                 color: now.look == .muted ? Theme.danger : Theme.textMuted, size: (look.isKey ? 22 : 18) * look.scale)
@@ -501,14 +510,14 @@ struct DeckTile: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .buttonStyle(KeyStyle(fill: .clear, radius: look.radius - 4, focused: focus == .deck(button.id, .middle), moment: feel()))
+            .buttonStyle(KeyStyle(fill: .clear, radius: look.radius - 4, focused: focus == .deck(button.id, .middle), moment: feel(), isStill: isLifted))
             .accessibilityLabel(button.name)
             .accessibilityValue(says ?? "")
             .accessibilityHint(L("Turns the sound off or on"))
             .accessibilityAdjustableAction { model.press(button.id, $0 == .increment ? .more : .less) }
             .accessibilityIdentifier("deck.\(button.id)")
             .deckItem(.deck(button.id, .middle), frames)
-            part(.more, "plus", L("Louder")) { model.press(button.id, .more) }
+            part(.more, "plus", L("Louder"))
         }
         .padding(4))
         .environment(\.layoutDirection, .leftToRight)
@@ -549,8 +558,8 @@ struct DeckTile: View {
     private var controls: some View {
         let play = 44 * max(1, look.scale)
         return HStack(spacing: (large ? 14 : 6) * look.scale) {
-            part(.back, "backward.end.fill", L("Previous title")) { model.press(button.id, .back) }
-            Button { model.press(button.id) } label: {
+            part(.back, "backward.end.fill", L("Previous title"))
+            Button { press() } label: {
                 Image(systemName: now.look == .on ? "pause.fill" : "play.fill")
                     .font(.system(size: play * 0.37))
                     .foregroundStyle(Theme.onAccent)
@@ -558,11 +567,12 @@ struct DeckTile: View {
                     .background(Circle().fill(Theme.text))
                     .frame(width: play, height: play)
             }
-            .buttonStyle(KeyStyle(fill: .clear, radius: play / 2, focused: focus == .deck(button.id, .middle), moment: feel()))
+            .buttonStyle(KeyStyle(fill: .clear, radius: play / 2, focused: focus == .deck(button.id, .middle), moment: feel(), isStill: isLifted))
+            .background(spot)
             .accessibilityLabel(now.look == .on ? L("Pause") : L("Play"))
             .accessibilityIdentifier("deck.\(button.id)")
             .deckItem(.deck(button.id, .middle), frames)
-            part(.next, "forward.end.fill", L("Next title")) { model.press(button.id, .next) }
+            part(.next, "forward.end.fill", L("Next title"))
         }
         .frame(height: play)
         // As on every player, whatever the language.
@@ -571,41 +581,23 @@ struct DeckTile: View {
 
     // MARK: Changing it
 
-    @ViewBuilder private func menu(_ editor: DeckEditor) -> some View {
-        if !button.does.isEmpty { Text(button.does) }
-        Button { editor.edit(.name(button)) } label: { Label(L("Name"), systemImage: "character.cursor.ibeam") }
-        Button { editor.edit(.picture(button)) } label: { Label(L("Picture"), systemImage: "photo") }
-        if at > 0 {
-            Button { editor.change(.move(button.id, page: page.id, at: at - 1)) } label: { Label(L("Move back"), systemImage: "arrow.backward") }
+    private func menu(_ editor: DeckEditor) -> DeckMenu {
+        func move(_ to: UInt32, _ at: Int) -> () -> Void { { editor.change(.move(button.id, page: to, at: at)) } }
+        var items: [DeckMenu.Item] = [
+            .init(title: L("Name"), symbol: "character.cursor.ibeam") { editor.edit(.name(button)) },
+            .init(title: L("Picture"), symbol: "photo") { editor.edit(.picture(button)) },
+        ]
+        if at > 0 { items.append(.init(title: L("Move back"), symbol: "arrow.backward", act: move(page.id, at - 1))) }
+        if at < page.buttons.count - 1 { items.append(.init(title: L("Move on"), symbol: "arrow.forward", act: move(page.id, at + 1))) }
+        let others = (model.deck.pages ?? []).enumerated().filter { $1.id != page.id }
+        if !others.isEmpty {
+            let title = L("Move to page")
+            items.append(.init(title: title, symbol: "square.stack", items: others.map { number, other in
+                .init(title: L("Page \(number + 1)"), spoken: "\(title), \(L("Page \(number + 1)"))", act: move(other.id, other.buttons.count))
+            }))
         }
-        if at < page.buttons.count - 1 {
-            Button { editor.change(.move(button.id, page: page.id, at: at + 1)) } label: { Label(L("Move on"), systemImage: "arrow.forward") }
-        }
-        if let pages = model.deck.pages, pages.count > 1 {
-            Menu {
-                ForEach(Array(pages.enumerated()), id: \.element.id) { number, other in
-                    if other.id != page.id {
-                        Button(L("Page \(number + 1)")) { editor.change(.move(button.id, page: other.id, at: other.buttons.count)) }
-                    }
-                }
-            } label: { Label(L("Move to page"), systemImage: "square.stack") }
-        }
-        Button(role: .destructive) { editor.change(.remove(button.id)) } label: { Label(L("Remove"), systemImage: "trash") }
-    }
-}
-
-private struct Movable: ViewModifier {
-    let id: UInt32
-    let on: Bool
-    let radius: CGFloat
-    let drop: ([String]) -> Bool
-
-    func body(content: Content) -> some View {
-        if on {
-            content.draggable(String(id)).modifier(DropPlace(radius: radius, drop: drop))
-        } else {
-            content
-        }
+        items.append(.init(title: L("Remove"), symbol: "trash", removes: true) { editor.change(.remove(button.id)) })
+        return DeckMenu(says: button.does, items: items)
     }
 }
 
@@ -640,6 +632,8 @@ struct KeyStyle: ButtonStyle {
     var focused = false
     /// What a finger feels when it goes down.
     var moment: Haptics.Moment?
+    /// Only its picture.
+    var isStill = false
 
     func makeBody(configuration: Configuration) -> some View { Face(style: self, configuration: configuration) }
 
@@ -665,10 +659,14 @@ struct KeyStyle: ButtonStyle {
                 .scaleEffect(pressed && !reduceMotion ? 0.93 : 1)
                 .animation(pressed ? Motion.keyDown : Motion.keyUp, value: pressed)
                 // Outside what gets smaller, so that its edge stays its edge.
-                .background(KeyTouch { point in
-                    isDown = point != nil
-                    if let point, isEnabled, let moment = style.moment { Haptics.play(moment, at: point) }
-                })
+                .background {
+                    if !style.isStill {
+                        KeyTouch { point in
+                            isDown = point != nil
+                            if let point, isEnabled, let moment = style.moment { Haptics.play(moment, at: point) }
+                        }
+                    }
+                }
         }
     }
 }

@@ -153,7 +153,7 @@ final class DeckTests: XCTestCase {
     /// A slow program answers after the button gave up.
     func testALateAnswerStillCounts() async throws {
         let model = model()
-        model.change(.move(4, page: 1, at: 0))
+        model.change(.addPage)
         model.press(3)
         try await Task.sleep(for: .seconds(DeckModel.secondsToAnswer + 0.3))
         XCTAssertEqual(model.presses[3], .failed(L("No answer")))
@@ -164,7 +164,6 @@ final class DeckTests: XCTestCase {
         try await Task.sleep(for: .seconds(DeckModel.secondsToAnswer + 0.3))
         model.hear(Data(#"{"done":{"n":3,"ok":false,"says":"OBS is closed"}}"#.utf8))
         XCTAssertEqual(model.presses[3], .failed("OBS is closed"))
-        XCTAssertEqual(model.deck.pages?[0].buttons.map(\.id), [4, 2, 3])
         XCTAssertNil(model.changeFailure)
     }
 
@@ -245,5 +244,26 @@ final class DeckTests: XCTestCase {
         model.hear(Data(#"{"done":{"n":2,"ok":false,"says":"It isn't there any more."}}"#.utf8))
         XCTAssertEqual(model.deck.pages?[0].buttons.map(\.id), [2, 3, 4])
         XCTAssertEqual(model.changeFailure, "It isn't there any more.")
+        // Undo would take back something else.
+        XCTAssertFalse(model.offersUndo)
+    }
+
+    /// A button that was moved doesn't look saved when nobody saved it.
+    func testAMoveNobodyAnsweredIsTakenBack() async throws {
+        for leaves in [true, false] {
+            let model = model()
+            model.change(.move(4, page: 1, at: 0))
+            XCTAssertEqual(model.deck.pages?[0].buttons.map(\.id), [4, 2, 3])
+            if leaves { model.stop() } else { try await Task.sleep(for: .seconds(DeckModel.secondsToAnswer + 0.5)) }
+            XCTAssertEqual(model.deck.pages?[0].buttons.map(\.id), [2, 3, 4], "\(leaves)")
+            XCTAssertEqual(model.changeFailure, L("No answer"), "\(leaves)")
+        }
+        // With an answer it stays.
+        let model = model()
+        model.change(.move(4, page: 1, at: 0))
+        model.hear(Data(#"{"done":{"n":1,"ok":true}}"#.utf8))
+        model.stop()
+        XCTAssertEqual(model.deck.pages?[0].buttons.map(\.id), [4, 2, 3])
+        XCTAssertNil(model.changeFailure)
     }
 }
