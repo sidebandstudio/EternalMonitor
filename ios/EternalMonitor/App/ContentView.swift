@@ -80,7 +80,11 @@ struct ContentView: View {
         }
         .animation(Motion.fade, value: whatsNew.page == nil)
         // Never over the PC's picture. It stays in Settings.
-        .onChange(of: connectionManager.state) { _, state in if state == .connected { whatsNew.leave() } }
+        .onChange(of: connectionManager.state) { _, state in
+            guard state == .connected else { return }
+            whatsNew.leave()
+            connectionManager.waitsForWhatsNew = false
+        }
         .onChange(of: language.current) { _, language in connectionManager.deck.changeLanguage(language) }
         .modifier(CameraLayer(model: connectionManager.camera, overPicture: connectionManager.state == .connected))
         .environmentObject(controls)
