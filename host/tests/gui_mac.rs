@@ -66,6 +66,7 @@ const TOKEN: [u8; 16] = [0x22; 16];
 const QR_KEY: [u8; 16] = [0x11; 16];
 const DEVICE: &str = "Test iPhone";
 const DEVICE_ID: u64 = 7;
+const MAC_DOWNLOAD: &str = "https://eternalmonitor.dev/download.html?channel=beta";
 const SIDE: &str = "Where your iPhone sits. Use the arrow keys.";
 const ASK_PICTURE: &str = "Your Mac can't share its screen yet";
 const ASK_NETWORK: &str = "Your iPhone or iPad can't find this Mac on the network";
@@ -327,6 +328,18 @@ fn buttons(window: &Harness<'_, AnalyzerApp>, label: &str) -> usize {
 fn press(window: &mut Harness<'_, AnalyzerApp>, button: &str) {
     window.get_by_role_and_label(Role::Button, button).click();
     window.run_steps(4);
+}
+
+/// The page the click before this opens in the browser.
+fn opened(window: &mut Harness<'_, AnalyzerApp>) -> Option<String> {
+    (0..4).find_map(|_| {
+        window.step();
+        let commands = &window.output().platform_output.commands;
+        commands.iter().find_map(|command| match command {
+            egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+            _ => None,
+        })
+    })
 }
 
 /// The rows nobody needs every day, on the Settings page.
@@ -1427,7 +1440,7 @@ fn updates_are_off(shared: &SharedControl, dir: &Path, results: &mut SnapshotRes
     press(&mut window, "Settings");
     open_advanced(&mut window);
     window
-        .get_by_label("This Mac doesn't update itself yet. Ask for a new build to update it.")
+        .get_by_label("This Mac doesn't update itself yet. New versions are on the website.")
         .scroll_to_me();
     window.run_steps(4);
     for control in [
@@ -1438,8 +1451,14 @@ fn updates_are_off(shared: &SharedControl, dir: &Path, results: &mut SnapshotRes
     ] {
         assert!(window.query_by_label(control).is_none(), "{control}");
     }
+    // "Try the Beta", further up, has its own Download.
+    let lowest = window
+        .get_all_by_role_and_label(Role::Button, "Download")
+        .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+    lowest.unwrap().click();
+    assert_eq!(opened(&mut window).as_deref(), Some(MAC_DOWNLOAD));
 
-    // This Mac is older than the app: it says so, with nothing to download.
+    // This Mac is older than the app: it says so, and where the new one is.
     press(&mut window, "Back");
     eternal_host::updates::note_ipad_protocol(3, 3);
     assert_eq!(
@@ -1449,7 +1468,7 @@ fn updates_are_off(shared: &SharedControl, dir: &Path, results: &mut SnapshotRes
     window.run_steps(4);
     window.get_by_label("EternalMonitor on this Mac is out of date");
     window.get_by_label(
-        "The app on your iPhone or iPad is newer, so they can't connect. Ask for a new EternalMonitor build for this Mac.",
+        "The app on your iPhone or iPad is newer, so they can't connect. Download the new EternalMonitor for this Mac.",
     );
     for offer in [
         "Download from the website",
@@ -1459,6 +1478,10 @@ fn updates_are_off(shared: &SharedControl, dir: &Path, results: &mut SnapshotRes
         assert!(window.query_by_label(offer).is_none(), "{offer}");
     }
     snapshot(&mut window, "mac-version-mismatch");
+    window
+        .get_by_role_and_label(Role::Button, "Download")
+        .click();
+    assert_eq!(opened(&mut window).as_deref(), Some(MAC_DOWNLOAD));
     window.get_by_role_and_label(Role::Button, "OK").click();
     window.run_steps(4);
     assert!(window

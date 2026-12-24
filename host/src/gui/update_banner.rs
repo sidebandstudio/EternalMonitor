@@ -23,7 +23,8 @@ use crate::fix::Problem;
 use crate::handoff::Handoff;
 use crate::i18n::{self, join, tr, trf};
 use crate::updates::{
-    Again, CheckStatus, Failure, LeftOut, Notice, OlderSide, IPAD_OUT_OF_DATE, WEBSITE_DOWNLOAD,
+    Again, CheckStatus, Failure, LeftOut, Notice, OlderSide, IPAD_OUT_OF_DATE, WEBSITE_BETA,
+    WEBSITE_DOWNLOAD,
 };
 use crate::whats_new::Kind;
 
@@ -731,11 +732,16 @@ impl AnalyzerApp {
         };
         let mut update = false;
         match side {
-            // The Mac host has no updates to offer (no Windows installer, no
-            // download page for it): it says what is older, and that's all.
+            // The Mac app doesn't update itself yet.
             OlderSide::Pc if self.platform == Platform::Mac => {
-                widgets::banner(ui, WARNING, Icon::Warning, title, body, 60.0, |ui| {
-                    if widgets::button(ui, Tone::Secondary, None, tr("OK")).clicked() {
+                let (ok, download) = (tr("OK"), tr("Download"));
+                let width = widgets::buttons_width(ui, &[ok, download]);
+                widgets::banner(ui, WARNING, Icon::Warning, title, body, width, |ui| {
+                    if widgets::button(ui, Tone::Primary, None, download).clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(WEBSITE_BETA));
+                    }
+                    ui.add_space(8.0);
+                    if widgets::button(ui, Tone::Secondary, None, ok).clicked() {
                         crate::updates::clear_mismatch();
                     }
                 });
@@ -778,19 +784,24 @@ impl AnalyzerApp {
         }
     }
 
-    /// The rows in Settings > Advanced. The Mac host shows only its version:
-    /// it has no updates yet.
+    /// The rows in Settings > Advanced. The Mac app doesn't update itself yet:
+    /// its row says where new versions are.
     pub(super) fn update_rows(&mut self, ui: &mut Ui) {
         if self.platform == Platform::Mac {
+            let download = tr("Download");
             widgets::setting_row(
                 ui,
                 &trf(
                     "Version {version}",
                     &[("version", env!("CARGO_PKG_VERSION"))],
                 ),
-                tr("This Mac doesn't update itself yet. Ask for a new build to update it."),
-                0.0,
-                |_| {},
+                tr("This Mac doesn't update itself yet. New versions are on the website."),
+                widgets::button_width(ui, None, download),
+                |ui| {
+                    if widgets::button(ui, Tone::Secondary, None, download).clicked() {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(WEBSITE_BETA));
+                    }
+                },
             );
             return;
         }
@@ -851,7 +862,7 @@ fn mac_mismatch_text(side: OlderSide) -> (&'static str, &'static str) {
     match side {
         OlderSide::Pc => (
             tr("EternalMonitor on this Mac is out of date"),
-            tr("The app on your iPhone or iPad is newer, so they can't connect. Ask for a new EternalMonitor build for this Mac."),
+            tr("The app on your iPhone or iPad is newer, so they can't connect. Download the new EternalMonitor for this Mac."),
         ),
         OlderSide::Ipad => (
             tr("Update the app on your iPhone or iPad to connect"),
