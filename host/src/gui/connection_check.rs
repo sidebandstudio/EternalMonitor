@@ -936,50 +936,46 @@ impl AnalyzerApp {
                     done = widgets::button(ui, Tone::Secondary, None, tr("Done")).clicked();
                 });
                 ui.add_space(6.0);
-                egui::ScrollArea::vertical()
-                    .id_salt("connection-results")
-                    .max_height((ctx.content_rect().height() - 188.0).max(120.0))
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        for row in &rows {
-                            widgets::divider(ui);
-                            let (icon, color) = match row.state {
-                                State::Attention => (Icon::Warning, WARNING),
-                                State::Good => (Icon::Check, ACCENT),
-                                State::Checking => (Icon::Activity, TEXT_MUTED),
-                                _ => (row.icon, TEXT_MUTED),
-                            };
-                            // A badge's text is smaller than a button's.
-                            let label = action_label(row.action).unwrap_or(row.state.label());
-                            let width = widgets::button_width(ui, None, tr(label));
-                            widgets::icon_row(
-                                ui,
-                                icon,
-                                color,
-                                tr(row.title),
-                                row.detail,
-                                width,
-                                |ui| match row.action {
-                                    Action::None => {
-                                        widgets::badge(ui, tr(row.state.label()), color);
-                                    }
-                                    action => self.action_button(ui, action, snap),
-                                },
-                            );
-                        }
-                        if let Some(issue) =
-                            rows.iter().rev().filter_map(|row| row.issue).find(|issue| {
-                                matches!(
-                                    *issue,
-                                    "second_screen_tasks" | "second_screen" | "usb_service"
-                                )
-                            })
-                        {
-                            widgets::divider(ui);
-                            check.beta_row(ui, issue, &self.updates);
-                        }
-                        widgets::follow_focus(ui);
-                    });
+                let height = (ctx.content_rect().height() - 188.0).max(120.0);
+                results(ui, height, |ui| {
+                    for row in &rows {
+                        widgets::divider(ui);
+                        let (icon, color) = match row.state {
+                            State::Attention => (Icon::Warning, WARNING),
+                            State::Good => (Icon::Check, ACCENT),
+                            State::Checking => (Icon::Activity, TEXT_MUTED),
+                            _ => (row.icon, TEXT_MUTED),
+                        };
+                        // A badge's text is smaller than a button's.
+                        let label = action_label(row.action).unwrap_or(row.state.label());
+                        let width = widgets::button_width(ui, None, tr(label));
+                        widgets::icon_row(
+                            ui,
+                            icon,
+                            color,
+                            tr(row.title),
+                            row.detail,
+                            width,
+                            |ui| match row.action {
+                                Action::None => {
+                                    widgets::badge(ui, tr(row.state.label()), color);
+                                }
+                                action => self.action_button(ui, action, snap),
+                            },
+                        );
+                    }
+                    if let Some(issue) =
+                        rows.iter().rev().filter_map(|row| row.issue).find(|issue| {
+                            matches!(
+                                *issue,
+                                "second_screen_tasks" | "second_screen" | "usb_service"
+                            )
+                        })
+                    {
+                        widgets::divider(ui);
+                        check.beta_row(ui, issue, &self.updates);
+                    }
+                });
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
                     recheck = widgets::button_ex(
@@ -1007,6 +1003,27 @@ impl AnalyzerApp {
             });
         }
     }
+}
+
+/// The rows, which scroll where the window is too low for them, and then keep
+/// clear of the scroll bar.
+fn results(ui: &mut egui::Ui, height: f32, rows: impl FnOnce(&mut egui::Ui)) {
+    let scrolls = ui.id().with("results-scroll");
+    let bar = match ui.data(|data| data.get_temp(scrolls)) {
+        Some(true) => 14.0,
+        _ => 0.0,
+    };
+    let part = egui::ScrollArea::vertical()
+        .id_salt("connection-results")
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.set_max_width(ui.available_width() - bar);
+            rows(ui);
+            widgets::follow_focus(ui);
+        });
+    let now = part.content_size.y > part.inner_rect.height() + 0.5;
+    ui.data_mut(|data| data.insert_temp(scrolls, now));
 }
 
 impl Check {

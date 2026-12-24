@@ -892,6 +892,15 @@ fn help_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
             snapshot(&mut h, shared, &format!("lang-{code}-feedback"));
             results.extend_harness(&mut h);
         }
+        // In a low window the middle scrolls, and the rest stays in sight.
+        h.set_size(SMALLEST);
+        h.run_steps(8);
+        for part in ["Tell us how it's going", "Close", "Copy email address"] {
+            let rect = h.get(id(part)).rect();
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, SMALLEST);
+            let inside = window.shrink(12.0).contains_rect(rect);
+            assert!(inside, "{code}: {part:?} at {rect:?}");
+        }
     }
 }
 

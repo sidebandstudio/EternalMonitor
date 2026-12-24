@@ -882,12 +882,26 @@ fn columns(
     let left = (width * 0.52 - gap / 2.0).min(400.0);
     let picture_width = (width - left - gap).min(330.0);
     let from = all.left() + (width - left - gap - picture_width) / 2.0;
-    let big = |text: String| {
-        RichText::new(text)
-            .family(semibold())
-            .size(27.0)
-            .color(TEXT)
+    let sized = |size: f32| {
+        move |text: String| {
+            RichText::new(text)
+                .family(semibold())
+                .size(size)
+                .color(TEXT)
+        }
     };
+    // A little smaller rather than a letter or two alone on the last line.
+    let lines = widgets::wrapped_galley(ui, title, left, sized(27.0));
+    let last = lines
+        .rows
+        .last()
+        .map(|row| row.char_count_excluding_newline().0);
+    let big = sized(if lines.rows.len() == 2 && last < Some(3) {
+        let line = widgets::wrapped_galley(ui, title, f32::INFINITY, sized(27.0));
+        (27.0 * left / line.size().x).floor()
+    } else {
+        27.0
+    });
     let small = |text: String| RichText::new(text).size(15.0).color(TEXT_MUTED);
     let title_height = |title| widgets::wrapped_galley(ui, title, left, big).size().y;
     let spare = (title_height(other) - title_height(title)).max(0.0);

@@ -2663,7 +2663,9 @@ pub fn run_gui(
         viewport: egui::ViewportBuilder::default()
             .with_title("EternalMonitor")
             .with_inner_size(WINDOW_SIZE)
-            .with_min_inner_size([760.0, 560.0])
+            // The pages are laid out for 560. Lower they scroll, for a screen
+            // with no room for that, such as a small one at 200 %.
+            .with_min_inner_size([760.0, 480.0])
             .with_icon(std::sync::Arc::new(icon)),
         ..Default::default()
     };

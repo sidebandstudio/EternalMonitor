@@ -205,7 +205,22 @@ impl AnalyzerApp {
                 // Everything between the greeting and the buttons scrolls, so
                 // a long message or a small window never pushes the buttons
                 // off screen.
-                let pinned = PINNED_HEIGHT + if draft.note.is_some() { 40.0 } else { 0.0 };
+                let mut pinned = PINNED_HEIGHT;
+                if draft.note.is_some() {
+                    pinned += 40.0;
+                }
+                let copies = [
+                    (Icon::Copy, tr("Copy message")),
+                    (Icon::Logs, tr("Copy with logs")),
+                ];
+                let row: f32 = copies
+                    .map(|(icon, label)| widgets::button_width(ui, Some(icon), label) + 8.0)
+                    .iter()
+                    .sum();
+                // Close goes under them.
+                if row + widgets::button_width(ui, None, tr("Close")) > ui.available_width() {
+                    pinned += 40.0;
+                }
                 let body_height = (ui.ctx().content_rect().height() - pinned).max(110.0);
                 egui::ScrollArea::vertical()
                     .id_salt("feedback-body")
