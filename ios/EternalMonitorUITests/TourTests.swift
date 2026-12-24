@@ -163,7 +163,14 @@ final class TourTests: UITestCase {
         app.buttons["display.tab.screen"].tap()
         says(app, "Black bars?")
         app.buttons["tour.skip"].tap()
-        ends(app, saying: true)
+        XCTAssertTrue(words(app).waitForNonExistence(timeout: 5))
+        // Below the panel, and all of it on the screen.
+        let ending = app.staticTexts["tour.ending"]
+        XCTAssertTrue(ending.waitForExistence(timeout: 1.5))
+        let (place, panel) = (ending.frame, app.controlPanel.frame)
+        XCTAssertGreaterThanOrEqual(place.minY, panel.maxY)
+        XCTAssertLessThanOrEqual(place.maxY, app.frame.maxY)
+        capture("after Skip", app)
     }
 
     /// A phone is asked first what it is to be.
@@ -232,7 +239,8 @@ final class TourTests: UITestCase {
         let between: [(String, (XCUIApplication) -> Void)] = [
             ("another mode", { app in app.openControls(); app.buttons["display.mode.2"].tap() }),
             ("turned", { _ in device.orientation = .landscapeLeft }),
-            ("another app", { app in device.press(.home); sleep(1); app.activate() }),
+            // The simulated iPhone Duo has no Home button to press.
+            ("another app", { app in XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate(); sleep(1); app.activate() }),
             ("Settings", { app in
                 app.tapControl("display.settings", until: app.buttons["settings.done"])
                 app.buttons["settings.done"].tap()
