@@ -72,6 +72,14 @@ struct DeckEditing<Content: View>: View {
     }
 }
 
+extension View {
+    /// "Undo", or why something failed, stands where this is. It keeps its
+    /// room, and can't be seen or pressed meanwhile.
+    func givesWay(toNote showsNote: Bool) -> some View {
+        opacity(showsNote ? 0 : 1).allowsHitTesting(!showsNote).animation(Motion.fade, value: showsNote)
+    }
+}
+
 /// What can go on a button. The computer says what there is.
 private struct DeckAdd: View {
     @ObservedObject var model: DeckModel

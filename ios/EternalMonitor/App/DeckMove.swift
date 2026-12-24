@@ -650,6 +650,8 @@ final class DeckFingers: UIGestureRecognizer {
     override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        // Nothing else is down, also when the end of an earlier one was missed.
+        if event.allTouches?.count == touches.count { down = [] }
         if down.isEmpty { mover?.newTouch() }
         down.formUnion(touches.map(ObjectIdentifier.init))
     }

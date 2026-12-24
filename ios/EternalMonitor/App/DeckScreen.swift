@@ -408,16 +408,13 @@ struct DeckPanel: View {
                     Label(L("Full screen"), systemImage: "arrow.up.left.and.arrow.down.right")
                         .font(.app(16, .medium, relativeTo: .callout))
                         .foregroundStyle(Theme.text)
-                        // It would look out behind the note.
-                        .opacity(model.showsNote ? 0 : 1)
-                        .animation(Motion.fade, value: model.showsNote)
                         .frame(maxWidth: .infinity, minHeight: 48)
                 }
-                .accessibilityLabel(L("Full screen"))
                 .buttonStyle(PanelButtonStyle(fill: Theme.surfaceRaised, border: Theme.borderStrong, radius: 14, focused: focus == .onlyDeck))
                 .accessibilityHint(L("Show only the buttons on this iPad"))
                 .accessibilityIdentifier("deck.only")
                 .panelItem(.onlyDeck, frames)
+                .givesWay(toNote: model.showsNote)
             }
             .frame(maxWidth: .infinity)
         }
