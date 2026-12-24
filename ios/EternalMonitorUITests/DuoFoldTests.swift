@@ -213,6 +213,7 @@ final class DuoFoldTests: UITestCase {
                         withVelocity: 40, thenHoldForDuration: 3)
             wait(for: [folded], timeout: 20)
             waitUntil(app, isOn: screen, stream: stream)
+            if screen == .inner { finishOpening(app, to: degrees, stream: stream) }
             let lifted = NSPredicate { _, _ in
                 self.count("LeftUp", in: log, after: before) == self.count("LeftDown", in: log, after: before)
             }
@@ -241,9 +242,9 @@ final class DuoFoldTests: UITestCase {
             for (degrees, screen) in [(0.0, Screen.outer), (180, .inner), (110, .inner), (0, .outer)] {
                 fold(to: degrees, app: app, expecting: screen)
                 XCTAssertTrue(app.controlPanel.exists, "\(mode) \(page): the panel closed at \(Int(degrees))°")
-                // On a slow machine the panel still slides into place here.
+                // On a slow machine the panel still slides into place here, and one look at it can take 4 s.
                 let reachable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: control)
-                XCTAssertEqual(XCTWaiter().wait(for: [reachable], timeout: 5), .completed, "\(mode) \(page) at \(Int(degrees))°")
+                XCTAssertEqual(XCTWaiter().wait(for: [reachable], timeout: 15), .completed, "\(mode) \(page) at \(Int(degrees))°")
                 capture("panel-\(mode)-\(page)-\(Int(degrees))", on: screen, app: app)
             }
             // The tool is saved, so another run may have left either.
@@ -412,6 +413,48 @@ final class DuoFoldTests: UITestCase {
         XCTAssertTrue(EMSetHingeAngle(degrees, 5, &error), error as String? ?? "", file: file, line: line)
         if let stream { assertUnbroken(stream, "folding to \(Int(degrees))°", file: file, line: line) }
         if let app, let screen { waitUntil(app, isOn: screen, stream: stream, file: file, line: line) }
+        if let app, screen == .inner { finishOpening(app, to: degrees, stream: stream, file: file, line: line) }
+    }
+
+    /// Now and then the fade that brings in the inner screen never ends in the
+    /// simulator, whatever the app shows. The app is laid out on the inner
+    /// screen, but its lower corners stay cut, and iOS keeps every touch from
+    /// it. One more fold is the second chance. It leaves a picture and a line
+    /// in the log, so it shows how often this happens.
+    private func finishOpening(_ app: XCUIApplication, to degrees: Double, stream: Stream? = nil,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        if cornersBecomeWhole(app) { return }
+        print("The inner screen never finished opening: folding once more")
+        capture("never-finished-opening", on: .inner, app: app)
+        let stuck = "iOS never finished opening the inner screen: the app's corners stayed cut for 15 s, and it gets no touches until they are whole."
+        var error: NSString?
+        XCTAssertTrue(EMSetHingeAngle(0, 5, &error), error as String? ?? "", file: file, line: line)
+        let closed = NSPredicate { _, _ in self.screenShowing(app) == .outer }
+        guard XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: closed, object: nil)], timeout: 10) == .completed else {
+            return XCTFail("\(stuck) Folding the phone didn't free it.", file: file, line: line)
+        }
+        XCTAssertTrue(EMSetHingeAngle(degrees, 5, &error), error as String? ?? "", file: file, line: line)
+        waitUntil(app, isOn: .inner, stream: stream, file: file, line: line)
+        if cornersBecomeWhole(app) { return print("The second fold opened it") }
+        capture("never-finished-opening-twice", on: .inner, app: app)
+        XCTFail("\(stuck) The same after folding once more.", file: file, line: line)
+    }
+
+    /// Whether the app fills the inner screen into its lower corners within
+    /// 15 s. A cut corner is pure black beside a bar or a picture that isn't.
+    /// The upper corners don't tell: the picture's frame counter is black.
+    private func cornersBecomeWhole(_ app: XCUIApplication) -> Bool {
+        let window = interfaceSize(app), deadline = Date().addingTimeInterval(15)
+        repeat {
+            let pixels = Pixels(upright(screenshot(of: .inner), like: window), window: window)
+            let y = window.height - 2
+            let cut = [(1, 120), (window.width - 2, window.width - 121)].contains { corner, beside in
+                pixels.green(at: CGPoint(x: corner, y: y)) <= 1 && pixels.green(at: CGPoint(x: beside, y: y)) >= 5
+            }
+            if !cut { return true }
+            Thread.sleep(forTimeInterval: 0.5)
+        } while Date() < deadline
+        return false
     }
 
     /// The outer screen is iPhone-sized (466 x 678 points); the inner one
@@ -512,18 +555,26 @@ final class DuoFoldTests: UITestCase {
     }
 
     /// Session IDs the host established since `offset`, and its lines about
-    /// a session ending or a new HELLO arriving while one runs.
+    /// a session ending or a new HELLO arriving while one runs. The end of a
+    /// session from before `offset` is left out: the host notices only after
+    /// 10 s that the app of an earlier try is gone.
     private func hostEvents(in log: String, after offset: Int) -> (sessions: [String], breaks: [String]) {
         guard let data = try? Data(contentsOf: URL(fileURLWithPath: log)), data.count > offset else { return ([], []) }
         // The host colours its console log.
         let text = String(decoding: data.dropFirst(offset), as: UTF8.self)
             .replacingOccurrences(of: "\u{1B}\\[[0-9;]*m", with: "", options: .regularExpression)
         let breaking = ["superseding session", "Second client rejected", "said goodbye", "liveness expired", "turned away"]
-        var sessions: [String] = [], breaks: [String] = []
+        func peer(_ line: String) -> String? {
+            line.range(of: #"peer=\S+"#, options: .regularExpression).map { String(line[$0]) }
+        }
+        var sessions: [String] = [], breaks: [String] = [], peers: Set<String> = []
         for line in text.split(separator: "\n").map(String.init) {
             if line.contains("Client session established") {
                 let id = line.range(of: #"session_id=\d+"#, options: .regularExpression)
                 sessions.append(id.map { String(line[$0].dropFirst("session_id=".count)) } ?? line)
+                if let peer = peer(line) { peers.insert(peer) }
+            } else if ["said goodbye", "liveness expired"].contains(where: line.contains), let peer = peer(line), !peers.contains(peer) {
+                continue
             } else if breaking.contains(where: line.contains) {
                 breaks.append(line)
             }
