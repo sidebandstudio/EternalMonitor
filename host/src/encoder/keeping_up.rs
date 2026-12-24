@@ -1,0 +1,214 @@
+//! Whether the encoder keeps up with the screen, and what is done when it
+//! doesn't.
+//!
+//! An NVIDIA card with little else to do lowers its clocks, and doesn't count
+//! encoding as a reason to raise them. A picture then takes 24 ms instead of
+//! 7 (RTX 5080, 5120x1440 HEVC) and only 40 of 60 come. The desktop alone
+//! keeps a card awake on some PCs and not on others, for example when the
+//! monitor hangs on another card. Opening a device wakes it for about 7 s, so
+//! that is done while pictures take too long ([`SleepingCard`]).
+
+use std::time::{Duration, Instant};
+
+/// What an encoder did in a while.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Span {
+    /// How much of the time it worked. Close to 1 when pictures wait for it.
+    busy: f64,
+    per_picture: Duration,
+}
+
+/// Adds up pictures to a [`Span`].
+#[derive(Debug)]
+struct Work {
+    length: Duration,
+    from: Option<Instant>,
+    busy: Duration,
+    taken: u32,
+}
+
+impl Work {
+    fn new(length: Duration) -> Self {
+        Self {
+            length,
+            from: None,
+            busy: Duration::ZERO,
+            taken: 0,
+        }
+    }
+
+    /// A picture is through after `busy`.
+    fn picture(&mut self, busy: Duration, now: Instant) -> Option<Span> {
+        let Some(from) = self.from else {
+            self.from = Some(now);
+            return None;
+        };
+        self.busy += busy;
+        self.taken += 1;
+        let took = now.saturating_duration_since(from);
+        if took < self.length {
+            return None;
+        }
+        let span = Span {
+            busy: self.busy.as_secs_f64() / took.as_secs_f64(),
+            per_picture: self.busy / self.taken,
+        };
+        *self = Self::new(self.length);
+        self.from = Some(now);
+        Some(span)
+    }
+}
+
+/// Says when to wake an NVIDIA card that sleeps while it encodes.
+#[derive(Debug)]
+pub(super) struct SleepingCard {
+    work: Work,
+    /// The last time, how long a picture took then, and the least since.
+    woken: Option<(Instant, Duration, Duration)>,
+    wait: Duration,
+}
+
+impl SleepingCard {
+    /// The shortest time between two. The card is awake for longer.
+    const AGAIN: Duration = Duration::from_secs(3);
+    /// The longest, when it doesn't help: the card is slow, not asleep.
+    const AGAIN_AT_MOST: Duration = Duration::from_secs(600);
+    /// Little enough that no picture is missed yet.
+    const BUSY: f64 = 0.75;
+
+    pub fn new() -> Self {
+        Self {
+            work: Work::new(Duration::from_millis(500)),
+            woken: None,
+            wait: Self::AGAIN,
+        }
+    }
+
+    /// As for [`Work::picture`]. Whether to wake the card now.
+    pub fn picture(&mut self, busy: Duration, now: Instant) -> bool {
+        let Some(span) = self.work.picture(busy, now) else {
+            return false;
+        };
+        if let Some((_, _, least)) = self.woken.as_mut() {
+            *least = span.per_picture.min(*least);
+            if span.per_picture > least.mul_f64(1.5) {
+                // It was awake and has dozed off since.
+                self.wait = Self::AGAIN;
+            }
+        }
+        if span.busy < Self::BUSY {
+            return false;
+        }
+        if let Some((at, before, least)) = self.woken {
+            if now.saturating_duration_since(at) < self.wait {
+                return false;
+            }
+            self.wait = if least < before.mul_f64(0.8) {
+                Self::AGAIN
+            } else {
+                (self.wait * 2).min(Self::AGAIN_AT_MOST)
+            };
+        }
+        self.woken = Some((now, span.per_picture, span.per_picture));
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A screen of 60 pictures a second and an encoder that takes one at a
+    /// time and always the newest.
+    struct Screen {
+        start: Instant,
+        ms: f64,
+        last: f64,
+    }
+
+    impl Screen {
+        fn new() -> Self {
+            Self {
+                start: Instant::now(),
+                ms: 0.0,
+                last: -1.0,
+            }
+        }
+
+        /// The next picture, once the encoder is done with it.
+        fn picture(&mut self, per_picture: f64) -> (Duration, Instant) {
+            const EVERY: f64 = 1000.0 / 60.0;
+            let number = (self.ms / EVERY).floor().max(self.last + 1.0);
+            self.last = number;
+            self.ms = self.ms.max(number * EVERY) + per_picture;
+            let at = self.start + Duration::from_secs_f64(self.ms / 1000.0);
+            (Duration::from_secs_f64(per_picture / 1000.0), at)
+        }
+    }
+
+    #[test]
+    fn a_card_that_is_awake_or_has_time_is_left_alone() {
+        // RTX 5080, awake: 7.4 ms. And one asleep with 30 of 60 to encode.
+        for (per_picture, every) in [(7.4, 1), (11.5, 1), (23.4, 2)] {
+            let (mut card, mut screen) = (SleepingCard::new(), Screen::new());
+            for _ in 0..3600 / every {
+                let (busy, at) = screen.picture(per_picture);
+                assert!(!card.picture(busy, at), "{per_picture} ms");
+                screen.last += (every - 1) as f64;
+            }
+        }
+    }
+
+    #[test]
+    fn a_card_that_sleeps_is_woken_in_time_whenever_it_dozes_off() {
+        // As measured: 7 s after a device opened the card slows down in
+        // steps, and it takes about 0.3 s to wake.
+        let (mut card, mut screen) = (SleepingCard::new(), Screen::new());
+        let mut woken: Vec<f64> = Vec::new();
+        let mut pictures = 0;
+        while screen.ms < 60_000.0 {
+            let since = woken.last().map_or(f64::MAX, |at| screen.ms - at);
+            let per_picture = match since {
+                0.0..300.0 if woken.len() == 1 => 23.4,
+                300.0..7_000.0 => 7.4,
+                0.0..9_000.0 => 14.0,
+                _ => 23.4,
+            };
+            let (busy, at) = screen.picture(per_picture);
+            pictures += u32::from(screen.ms > 2_000.0);
+            if card.picture(busy, at) {
+                woken.push(screen.ms);
+            }
+        }
+        assert!((7..=9).contains(&woken.len()), "{woken:?}");
+        assert!(woken[0] < 700.0, "{woken:?}");
+        assert!(pictures >= 58 * 60, "{pictures} of 3480");
+    }
+
+    #[test]
+    fn a_card_that_is_only_slow_is_woken_ever_less_often() {
+        let (mut card, mut screen) = (SleepingCard::new(), Screen::new());
+        let mut woken = 0;
+        while screen.ms < 3_600_000.0 {
+            let (busy, at) = screen.picture(23.4);
+            woken += u32::from(card.picture(busy, at));
+        }
+        assert!((8..=14).contains(&woken), "{woken} times in an hour");
+    }
+
+    #[test]
+    fn a_card_that_was_busy_but_awake_is_still_woken_once_it_sleeps() {
+        // 14 ms awake: waking doesn't help, and the wait grows to minutes.
+        let (mut card, mut screen) = (SleepingCard::new(), Screen::new());
+        while screen.ms < 600_000.0 {
+            let (busy, at) = screen.picture(14.0);
+            card.picture(busy, at);
+        }
+        let mut woken = None;
+        while screen.ms < 610_000.0 && woken.is_none() {
+            let (busy, at) = screen.picture(40.0);
+            woken = card.picture(busy, at).then_some(screen.ms);
+        }
+        assert!(woken.is_some_and(|at| at < 601_500.0), "{woken:?}");
+    }
+}

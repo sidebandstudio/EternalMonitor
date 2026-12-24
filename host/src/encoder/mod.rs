@@ -21,6 +21,8 @@ use crate::supervisor::Publisher;
 
 pub mod input;
 use input::{select_input, EncoderInput};
+mod keeping_up;
+use keeping_up::SleepingCard;
 mod nvenc;
 #[cfg(target_os = "macos")]
 pub mod videotoolbox;
@@ -240,6 +242,7 @@ fn run_encode_loop(
     let mut hevc_unavailable_warned = false;
     let mut hevc_open_failed = false;
     let mut last_size = (0, 0);
+    let mut sleeping_card = SleepingCard::new();
     let mut stall_recovery = StallRecovery::default();
     // An open in the lane going on in the background while libx264 streams.
     let mut background: Option<Behind> = None;
@@ -916,6 +919,7 @@ fn run_encode_loop(
         // Conversion finished synchronously. Recycle capture's buffer before
         // the codec or sender can block, including on the direct macOS path.
         drop(raw_frame.data);
+        let converted = convert_start.elapsed();
         // A reopen can wait on the driver until this pipeline is over.
         let live = publisher.publish(|stats| {
             stats.record_convert(convert_start.elapsed().as_micros());
@@ -974,6 +978,7 @@ fn run_encode_loop(
         }
 
         let mut keyframe_out = false;
+        let mut encoded = None;
         while reset_refused.is_none() {
             let received = {
                 let _inside = calling();
@@ -982,6 +987,7 @@ fn run_encode_loop(
             match received {
                 Ok(()) => {
                     let encode_us = encode_start.elapsed().as_micros();
+                    encoded.get_or_insert_with(|| encode_start.elapsed());
                     let packet_bytes = encoder.packet.data().unwrap_or_default();
                     let packet_is_key = encoder.packet.is_key();
                     let (nal_data, is_keyframe) = if opened_is_hevc {
@@ -1130,6 +1136,17 @@ fn run_encode_loop(
         }
         if qsv_change {
             encoder.bitrate_change = None;
+        }
+        if !given_again {
+            let busy = converted + encoded.unwrap_or_else(|| encode_start.elapsed());
+            if encoder.opened_encoder.ends_with("_nvenc")
+                && sleeping_card.picture(busy, Instant::now())
+            {
+                if let Some(card) = *shared.wake_adapter.lock() {
+                    debug!("The graphics card encodes slowly; waking it");
+                    crate::gpu_wake::wake(card, || true);
+                }
+            }
         }
         owed_keyframe = OwedKeyframe::after_encode(
             owed_keyframe.take(),
