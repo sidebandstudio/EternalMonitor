@@ -6,6 +6,11 @@
 //! - in the bar at the top, "Help" and "Settings", or "Back" on a page
 //!   opened from them; Help offers "Fix a problem", "Check connection" and
 //!   "Send feedback";
+//! - on a new install, until the first picture, "Skip" at the bottom ends
+//!   the first start ([`welcome`]). It begins with the image "Code for the
+//!   app" and "I have it already", which leads to the image "QR code"; there
+//!   the button for help is "It can't find this PC". In Help, "Show the first
+//!   start again" brings it back;
 //! - on the home page while no iPad is connected, the image "QR code", or
 //!   "Connect another iPad" to get it, and "My iPad can't find this PC";
 //! - on "Fix it", its title, "Stop" while it looks, "Done" once it works,
@@ -43,6 +48,7 @@ mod connection_check;
 mod desk;
 mod driver_wait;
 mod feedback_panel;
+mod first_look;
 mod fonts;
 mod home;
 mod icons;
@@ -64,7 +70,9 @@ pub(crate) mod renderer;
 mod screen_asks;
 mod settings_advanced;
 mod sign_in;
+mod store_code;
 mod streaming;
+mod tablet_monitor;
 mod theme;
 mod tour;
 #[cfg(any(windows, test))]
@@ -73,6 +81,7 @@ mod tray;
 pub(crate) use tray::ClosingSign;
 mod update_banner;
 mod update_toast;
+mod welcome;
 mod widgets;
 
 #[cfg(debug_assertions)]
@@ -483,6 +492,8 @@ pub struct AnalyzerApp {
     /// The short tour is still to come with a picture.
     tour_due: bool,
     tour: tour::Tour,
+    /// The first start, until the first picture.
+    welcome: Option<welcome::Welcome>,
     settings_keep_running_in_tray: bool,
     settings_camera: bool,
     tray_icon_used: bool,
@@ -588,6 +599,7 @@ impl AnalyzerApp {
         platform: Platform,
     ) -> Self {
         renderer::remember_window(cc);
+        first_look::dark(cc);
         widgets::set_reduced_motion(&cc.egui_ctx, reduced_motion(platform));
         // Load persisted settings first; values fall back to the live runtime state when the
         // file is missing or unreadable.
@@ -645,6 +657,10 @@ impl AnalyzerApp {
         control
             .shared
             .restore_tablet_mode(persisted.tablet_mode && platform == Platform::Windows);
+        control
+            .shared
+            .mark_pen
+            .store(persisted.tablet_ring, Ordering::SeqCst);
         let settings_tablet_display = persisted.tablet_display.clone().unwrap_or_default();
         *control.shared.tablet_target.lock() =
             CaptureTarget::from_setting(persisted.tablet_display.as_deref());
@@ -753,6 +769,7 @@ impl AnalyzerApp {
             ask_start_on_boot: persisted.ask_start_on_boot,
             tour_due: persisted.tour_due,
             tour: Default::default(),
+            welcome: welcome::Welcome::saved(persisted.welcome, platform),
             settings_keep_running_in_tray: persisted.keep_running_in_tray,
             settings_camera: persisted.camera_for_calls,
             tray_icon_used: persisted.tray_icon_used,
@@ -905,6 +922,7 @@ impl AnalyzerApp {
             tablet_mode: self.control.shared.tablet_requested.load(Ordering::SeqCst),
             tablet_display: (!self.settings_tablet_display.is_empty())
                 .then(|| self.settings_tablet_display.clone()),
+            tablet_ring: self.control.shared.mark_pen.load(Ordering::SeqCst),
             hevc_enabled: self.settings_hevc_enabled,
             stream_audio: if mac {
                 on_disk.stream_audio
@@ -921,6 +939,10 @@ impl AnalyzerApp {
             start_on_boot: self.settings_start_on_boot,
             ask_start_on_boot: self.ask_start_on_boot,
             tour_due: self.tour_due,
+            welcome: self
+                .welcome
+                .as_ref()
+                .map_or_else(Default::default, |welcome| welcome.to_save()),
             last_ipad: self.last_ipad.clone(),
             ipad_fit: self.ipad_fit.clone(),
             keep_running_in_tray: self.settings_keep_running_in_tray,
@@ -1090,6 +1112,12 @@ impl AnalyzerApp {
         *self.control.shared.tablet_target.lock() =
             CaptureTarget::from_setting(Some(&self.settings_tablet_display));
         info!(display = %self.settings_tablet_display, "Graphics tablet display selected");
+        self.persist_settings();
+    }
+
+    fn set_mark_pen(&mut self, on: bool) {
+        self.control.shared.mark_pen.store(on, Ordering::SeqCst);
+        info!(on, "Ring around the Pencil changed");
         self.persist_settings();
     }
 
@@ -1770,6 +1798,7 @@ impl eframe::App for AnalyzerApp {
         if self.page == Page::Settings {
             self.restart_bar(ui);
         }
+        self.welcome_strip(ui, &client);
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(CANVAS))
@@ -2075,7 +2104,11 @@ impl AnalyzerApp {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     match self.page {
                         Page::Home => {
-                            self.draw_brand(ui);
+                            // The first pages have the logo themselves.
+                            let has_logo = |welcome: &welcome::Welcome| welcome.has_logo();
+                            if !self.welcome.as_ref().is_some_and(has_logo) {
+                                self.draw_brand(ui);
+                            }
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
@@ -2139,6 +2172,10 @@ impl AnalyzerApp {
             }
             if item(tr("Show the short tour")) {
                 self.tour.asked = true;
+            }
+            let alone = !self.control.shared.client_connected();
+            if alone && self.welcome.is_none() && item(tr("Show the first start again")) {
+                self.show_welcome_again();
             }
         });
         let menu = menu.filter(|_| stands);

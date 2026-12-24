@@ -88,25 +88,41 @@ struct TabletView: View {
             }
             Rectangle().strokeBorder(Theme.borderStrong)
             if size.width > 250 && size.height > 125 {
-                VStack(spacing: 8) {
-                    Image(systemName: tool == .pencil ? "applepencil" : "hand.point.up.left")
-                        .font(.system(size: 26))
-                        .foregroundStyle(Theme.accent)
-                        .accessibilityHidden(true)
-                    Text(tool == .pencil ? L("Use Apple Pencil here") : L("Use your finger here"))
-                        .font(.app(17, .medium))
-                    Text(tool == .pencil ? L("To draw with a finger, tap the bar at the top.")
-                         : L("Watch your PC display as you draw."))
-                        .font(.app(14))
-                        .foregroundStyle(Theme.textMuted)
+                // The whole of it, or on a small area its first line.
+                ViewThatFits(in: .vertical) {
+                    hint(whole: true)
+                    hint(whole: false)
                 }
-                .multilineTextAlignment(.center)
-                .padding(12)
-                .background(Theme.surface)
+                .padding(3) // Beside the frame, not over it.
             }
         }
         .clipped()
         .accessibilityElement(children: .combine)
+    }
+
+    private func hint(whole: Bool) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: tool == .pencil ? "applepencil" : "hand.point.up.left")
+                .font(.system(size: 26))
+                .foregroundStyle(Theme.accent)
+                .accessibilityHidden(true)
+            Text(tool == .pencil ? L("Use Apple Pencil here") : L("Use your finger here"))
+                .font(.app(17, .medium))
+            if whole {
+                VStack(spacing: 3) {
+                    Text(L("It appears on your PC's \(String(Int(display.width))) × \(String(Int(display.height))) monitor."))
+                    Text(L("Open a drawing app on the PC first, such as Paint."))
+                    if tool == .pencil {
+                        Text(L("To draw with a finger, tap the bar at the top."))
+                    }
+                }
+                .font(.app(14))
+                .foregroundStyle(Theme.textMuted)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(12)
+        .background(Theme.surface)
     }
 
     private var unavailable: some View {
@@ -114,10 +130,10 @@ struct TabletView: View {
             Image(systemName: connection.signalLost ? "wifi.slash" : "display.trianglebadge.exclamationmark")
                 .font(.title)
                 .foregroundStyle(Theme.warning)
-            Text(connection.signalLost ? L("Reconnecting to your PC…") : L("Waiting for a display"))
+            Text(connection.signalLost ? L("Reconnecting to your PC…") : L("The monitor you draw on isn't connected"))
                 .font(.app(20, .semibold))
             Text(connection.signalLost ? L("Input is paused until the connection returns.")
-                 : L("In EternalMonitor on the PC, choose a connected display under Map to."))
+                 : L("Connect it again, or click another monitor in EternalMonitor on the PC."))
                 .font(.app(15))
                 .foregroundStyle(Theme.textMuted)
         }

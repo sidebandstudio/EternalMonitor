@@ -1346,9 +1346,11 @@ final class ConnectionManager: ObservableObject {
         // The old timeout card takes precedence over connectionError. Dismiss
         // it and its reconnect watch before explaining the failed scan.
         problem = nil
-        connectionError = error == .wrongScheme
-            ? L("That code isn't from EternalMonitor. Scan the one your PC shows.")
-            : L("That code couldn't be read. Scan it again, or type the address.")
+        connectionError = switch error {
+        case .thisApp: L("That code gets this app, and you have it already. Click \"I have it already\" on your computer and scan the next code.")
+        case .wrongScheme: L("That code isn't from EternalMonitor. Scan the one your PC shows.")
+        default: L("That code couldn't be read. Scan it again, or type the address.")
+        }
     }
 
     /// `found`: the address is the one Bonjour listed for the PC, so the PC

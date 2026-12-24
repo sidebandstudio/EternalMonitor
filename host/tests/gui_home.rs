@@ -13,7 +13,7 @@ use eframe::egui::{self, accesskit::Role, vec2, Key, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotResults};
 use eternal_host::agents::{channel::Request, Agent, Answer, What};
-use eternal_host::arrangement::{Screen, Side};
+use eternal_host::arrangement::{MonitorName, Screen, Side};
 use eternal_host::camera::pc_camera::Problem;
 use eternal_host::camera::wishes::Status;
 use eternal_host::camera::{Camera, Program, Programs, Taken};
@@ -23,7 +23,7 @@ use eternal_host::control::{
 };
 use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::pairing::Pairing;
-use eternal_host::settings::{KnownIpad, SettingsFile};
+use eternal_host::settings::{KnownIpad, SettingsFile, Welcome};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::supervisor::CURRENT_GENERATION;
 use eternal_host::transport::cable::way::{NotInstalled, Say};
@@ -302,6 +302,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     the_network_comes_back(&pc, &mut results);
     the_ipad_moves_where_the_user_puts_it(&pc, &mut results);
     each_mode_says_what_it_does(&pc, &mut results);
+    a_click_on_a_monitor_draws_on_it(&pc, &mut results);
     an_ipad_that_cannot_be_a_tablet_ends_that_mode(&pc);
     the_button_turns_the_screen_and_says_how_it_stands(&pc, &mut results);
     the_ipad_changes_what_this_page_shows(&pc, &mut results);
@@ -341,6 +342,10 @@ fn home_from_the_code_to_the_picture_and_back() {
     the_window_stays_when_its_place_is_gone(&pc);
     an_answered_card_leaves_nothing_under_the_pointer(&pc);
     a_program_wants_the_camera(&pc, &mut results);
+    the_first_start_ends_with_the_first_picture(&pc, &mut results);
+    the_first_start_goes_on_by_itself(&pc);
+    the_first_start_can_be_skipped_and_shown_again(&pc);
+    a_camera_reads_the_code_for_the_app(&pc);
     std::fs::remove_dir_all(&pc.dir).unwrap();
     results.unwrap();
 }
@@ -772,6 +777,89 @@ fn each_mode_says_what_it_does(pc: &Pc, results: &mut SnapshotResults) {
     assert!(turned.saved.0 * 10 < turned.sizes[0].0 * 6, "{turned:?}");
     snapshot(&mut home, "home-upright-bigger-text");
     home.get_by_label("Turn sideways");
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// The iPad as a graphics tablet on a PC with several monitors: each is a
+/// choice in the picture.
+fn a_click_on_a_monitor_draws_on_it(pc: &Pc, results: &mut SnapshotResults) {
+    let monitor = |home: &Harness<'_, AnalyzerApp>, name: &str| {
+        let node = home.get_by_role_and_label(Role::RadioButton, name);
+        node.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+    };
+    let names = |names: &[(i32, &str)]| -> Vec<MonitorName> {
+        let named = |&(left, name): &(i32, &str)| MonitorName {
+            id: (1, left as u32),
+            device: format!(r"\\.\AT{left}"),
+            name: name.into(),
+            built_in: name.is_empty(),
+        };
+        names.iter().map(named).collect()
+    };
+    let tablet = SettingsFile {
+        tablet_mode: true,
+        ..mirror()
+    };
+    pc.save(tablet.clone());
+    let shared = shared();
+    let wide = pc_screen(0, 3440, 1440);
+    let full = pc_screen(3440, 1920, 1080);
+    shared.desk.seen(0, vec![wide, full], None);
+    let two = [(0, "Odyssey G8"), (3440, "DELL U2419H")];
+    shared.desk.named(names(&two));
+    live(&shared, cable());
+    let (mut home, commands) = window(&shared, OPENS, 1.0);
+    snapshot(&mut home, "home-tablet-two-monitors");
+    assert!(monitor(&home, "Odyssey G8") && !monitor(&home, "DELL U2419H"));
+    home.get_by_label("DELL U2419H").click();
+    home.run_steps(4);
+    assert!(monitor(&home, "DELL U2419H") && !monitor(&home, "Odyssey G8"));
+    home.get_by_label_contains("You draw on DELL U2419H.");
+    let there = CaptureTarget::Output(r"\\.\AT3440".into());
+    assert_eq!(*shared.tablet_target.lock(), there);
+    assert_eq!(pc.saved().tablet_display.as_deref(), Some(r"\\.\AT3440"));
+    assert!(commands.try_recv().is_err(), "the iPad stays connected");
+
+    // Unplugged, nothing is drawn anywhere until somebody chooses.
+    shared.desk.seen(0, vec![wide], None);
+    shared.desk.named(names(&two[..1]));
+    snapshot(&mut home, "home-tablet-monitor-gone");
+    home.get_by_label("The monitor you draw on isn't connected");
+    assert!(!monitor(&home, "Odyssey G8"));
+    assert_eq!(*shared.tablet_target.lock(), there);
+    // With the keyboard. The main monitor is saved as that.
+    home.get_by_role_and_label(Role::RadioButton, "Odyssey G8")
+        .focus();
+    home.run_steps(1);
+    home.key_press(Key::Space);
+    home.run_steps(4);
+    assert_eq!(*shared.tablet_target.lock(), CaptureTarget::PrimaryAuto);
+    assert_eq!(pc.saved().tablet_display, None);
+    // It is the only one now, so there is nothing to choose.
+    assert!(home
+        .query_by_role_and_label(Role::RadioButton, "Odyssey G8")
+        .is_none());
+
+    let ring = "Show a ring where the Pencil is";
+    assert!(shared.mark_pen.load(Ordering::SeqCst), "on by itself");
+    home.get_by_role_and_label(Role::CheckBox, ring).click();
+    home.run_steps(4);
+    assert!(!shared.mark_pen.load(Ordering::SeqCst) && !pc.saved().tablet_ring);
+    home.get_by_role_and_label(Role::CheckBox, ring).click();
+    home.run_steps(4);
+    assert!(pc.saved().tablet_ring);
+
+    let left = pc_screen(-1440, 1440, 2560);
+    shared.desk.seen(0, vec![left, wide, full], None);
+    shared.desk.named(names(&[
+        (-1440, ""),
+        (0, "Odyssey G8"),
+        (3440, "DELL U2419H"),
+    ]));
+    home.run_steps(4);
+    home.get_by_role_and_label(Role::RadioButton, "Built-in screen");
+    snapshot(&mut home, "home-tablet-three-monitors");
     results.extend_harness(&mut home);
     pc.afresh();
 }
@@ -3079,4 +3167,252 @@ fn a_name_in_another_script_is_drawn(pc: &Pc, results: &mut SnapshotResults) {
         results.extend_harness(&mut home);
     }
     pc.afresh();
+}
+
+fn first_start() -> SettingsFile {
+    let mut settings = second_screen();
+    settings.start_new_install(true);
+    settings
+}
+
+fn shows_image(home: &Harness<'_, AnalyzerApp>, name: &str) -> bool {
+    home.query_by_role_and_label(Role::Image, name).is_some()
+}
+
+fn the_first_start_ends_with_the_first_picture(pc: &Pc, results: &mut SnapshotResults) {
+    pc.save(first_start());
+    let shared = shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    assert!(shows_image(&home, "Code for the app"));
+    assert!(
+        !shows_image(&home, "QR code"),
+        "the two codes never stand together"
+    );
+    snapshot(&mut home, "home-first-app");
+    press(&mut home, "I have it already");
+    assert!(shows_image(&home, "QR code"));
+    assert!(!shows_image(&home, "Code for the app"));
+    assert!(shows(&home, "Now scan this code"));
+    assert_eq!(pc.saved().welcome, Welcome::Connect);
+    snapshot(&mut home, "home-first-connect");
+
+    assert!(!shows(&home, "Nothing yet?"));
+    seconds(&mut home, 46);
+    assert!(shows(&home, "Nothing yet?"));
+    assert!(shows(&home, "It can't find this PC"));
+    shared.ipad_looks.store(true, Ordering::SeqCst);
+    home.run_steps(4);
+    assert!(shows(&home, "Your iPhone or iPad is looking for this PC"));
+    assert!(!shows(&home, "Nothing yet?"), "that is news");
+
+    live(&shared, wifi());
+    home.run_steps(4);
+    assert!(shows(&home, "You're connected"));
+    assert!(!shows(&home, "Skip"), "nothing is left to skip");
+    assert_eq!(pc.saved().welcome, Welcome::Over);
+    snapshot(&mut home, "home-first-done");
+    seconds(&mut home, 7);
+    assert!(!shows(&home, "You're connected"));
+    assert!(!shows(&home, "Get the app"), "the path is gone");
+    results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// Each page that is over by itself has its check mark first.
+fn the_first_start_goes_on_by_itself(pc: &Pc) {
+    let leaves_the_app = |home: &mut Harness<'_, AnalyzerApp>| {
+        home.run_steps(1);
+        assert!(shows_image(home, "Code for the app"));
+        seconds(home, 2);
+        assert!(!shows_image(home, "Code for the app"));
+        assert!(shows_image(home, "QR code"));
+    };
+    pc.save(first_start());
+    let shared = shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    shared.ipad_looks.store(true, Ordering::SeqCst);
+    leaves_the_app(&mut home);
+    assert!(shows(&home, "Your iPhone or iPad is looking for this PC"));
+    // Whoever goes back stays there.
+    home.get_by_label("Get the app").click();
+    seconds(&mut home, 3);
+    assert!(shows_image(&home, "Code for the app"));
+    // A code to type is there at once.
+    ask(&shared);
+    home.run_steps(2);
+    assert!(!shows_image(&home, "Code for the app"));
+
+    pc.afresh();
+    pc.save(first_start());
+    let shared = self::shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    PIPELINE_STATS.lock().usb_ipads = 1;
+    leaves_the_app(&mut home);
+    assert!(shows(&home, "Your iPhone or iPad is plugged in"));
+
+    // Cancelled before the first picture: no code, but a way back.
+    shared.cables.plug_in_for_test(7);
+    connect(&shared, cable(), Duration::ZERO);
+    seconds(&mut home, 1);
+    shared.disconnect_ipad();
+    seconds(&mut home, 1);
+    assert!(!shows_image(&home, "QR code"));
+    assert!(!shows(&home, "Now scan this code"));
+    press(&mut home, "Connect again");
+    seconds(&mut home, 1);
+    assert!(shows(&home, "Ready when you are"));
+    assert!(!shows(&home, "Now scan this code"));
+    assert!(shows(&home, "Skip"));
+    // Another one gets the code.
+    press(&mut home, "Connect another iPad");
+    assert!(shows_image(&home, "QR code"));
+    assert!(
+        shows(&home, "Now scan this code") || shows(&home, "Your iPhone or iPad is plugged in")
+    );
+    pc.afresh();
+}
+
+fn the_first_start_can_be_skipped_and_shown_again(pc: &Pc) {
+    // Somebody who has used the app before never sees it.
+    let shared = shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    assert!(!shows(&home, "Skip"));
+    assert!(shows_image(&home, "QR code"));
+    drop(home);
+
+    pc.save(first_start());
+    let shared = self::shared();
+    (home, _) = window(&shared, OPENS, 1.0);
+    press(&mut home, "Skip");
+    assert!(!shows(&home, "Skip"));
+    assert!(shows_image(&home, "QR code"));
+    assert_eq!(pc.saved().welcome, Welcome::Over);
+
+    press(&mut home, "Help");
+    press(&mut home, "Show the first start again");
+    assert!(shows_image(&home, "Code for the app"));
+    assert_eq!(pc.saved().welcome, Welcome::Over, "only for now");
+    press(&mut home, "Skip");
+    assert!(shows_image(&home, "QR code"));
+
+    live(&shared, wifi());
+    home.run_steps(4);
+    press(&mut home, "Help");
+    assert!(!shows(&home, "Show the first start again"));
+    pc.afresh();
+}
+
+/// What a camera reads in the window.
+fn codes(home: &mut Harness<'_, AnalyzerApp>) -> Vec<String> {
+    let picture = home.render().unwrap();
+    let (width, height) = picture.dimensions();
+    let gray = |x: usize, y: usize| {
+        let [r, g, b, _] = picture.get_pixel(x as u32, y as u32).0;
+        ((u32::from(r) + u32::from(g) + u32::from(b)) / 3) as u8
+    };
+    let (width, height) = (width as usize, height as usize);
+    rqrr::PreparedImage::prepare_from_greyscale(width, height, gray)
+        .detect_grids()
+        .iter()
+        .map(|code| code.decode().unwrap().1)
+        .collect()
+}
+
+/// The logo in its middle leaves enough of it, at every scale.
+fn a_camera_reads_the_code_for_the_app(pc: &Pc) {
+    // The PC's own version decides which one is there first.
+    let mut stores = [
+        ("App Store", "https://apps.apple.com/app/id6774838098"),
+        ("Beta", "https://testflight.apple.com/join/ppc9QfXc"),
+    ];
+    if env!("CARGO_PKG_VERSION").contains("-beta.") {
+        stores.reverse();
+    }
+    pc.save(first_start());
+    for scale in [1.0, 1.5, 2.0] {
+        let shared = shared();
+        let (mut home, _commands) = window(&shared, OPENS, scale);
+        home.run_steps(4);
+        assert_eq!(codes(&mut home), [stores[0].1], "at {scale}");
+        // Nothing but the code and its words changes.
+        let stands = |home: &Harness<'_, AnalyzerApp>| {
+            ["Code for the app", "I have it already", "Skip"]
+                .map(|name| home.get_by_label(name).rect())
+        };
+        let before = stands(&home);
+        home.get_by_label(&format!("Get the app: {}", stores[1].0))
+            .click();
+        home.run_steps(4);
+        assert_eq!(codes(&mut home), [stores[1].1], "at {scale}");
+        assert_eq!(stands(&home), before);
+    }
+    pc.afresh();
+}
+
+/// The first start, to look at: `EM_UI_REVIEW_DIR` says where to.
+#[test]
+#[ignore = "writes review images; run explicitly"]
+fn review_first_start() {
+    let folder = std::env::var("EM_UI_REVIEW_DIR").expect("EM_UI_REVIEW_DIR");
+    let folder = Path::new(&folder);
+    let pc = Pc::new();
+    for (size, scale, name) in [
+        (OPENS, 1.0, ""),
+        (SMALLEST, 1.0, "-smallest"),
+        (vec2(1280.0, 800.0), 1.0, "-large"),
+    ] {
+        let at = |step: &str| folder.join(format!("first-{step}{name}.png"));
+        pc.save(first_start());
+        let shared = shared();
+        let (mut home, _commands) = window(&shared, size, scale);
+        home.run_steps(4);
+        save(&mut home, &at("1-app"));
+        home.get_by_label("Get the app: Beta").click();
+        home.run_steps(4);
+        save(&mut home, &at("1-beta"));
+        press(&mut home, "I have it already");
+        save(&mut home, &at("2-connect"));
+        seconds(&mut home, 46);
+        save(&mut home, &at("3-help"));
+        shared.ipad_looks.store(true, Ordering::SeqCst);
+        home.run_steps(4);
+        save(&mut home, &at("4-looks"));
+        ask(&shared);
+        home.run_steps(8);
+        save(&mut home, &at("5-code"));
+        connect(&shared, wifi(), Duration::ZERO);
+        home.run_steps(4);
+        save(&mut home, &at("6-starting"));
+        picture(&shared, wifi());
+        eternal_host::capture::second_screen::set_test_second_screen(&shared);
+        home.run_steps(8);
+        save(&mut home, &at("7-done"));
+        seconds(&mut home, 7);
+        save(&mut home, &at("8-after"));
+        pc.afresh();
+    }
+}
+
+/// The first start as it moves, at 30 frames a second.
+#[test]
+#[ignore = "writes review images; run explicitly"]
+fn film_first_start() {
+    let out = std::env::var("EM_UI_REVIEW_DIR").expect("EM_UI_REVIEW_DIR");
+    let pc = Pc::new();
+    let mut film = Film::new(Path::new(&out).join("film-pc"));
+    pc.save(first_start());
+    let shared = shared();
+    let (mut home, _commands) = window_at(&shared, vec2(854.0, 640.0), 1.5, 1.0 / 30.0);
+    home.run_steps(20);
+    film.shoot(&mut home, 45);
+    home.get_by_label("Get the app: Beta").click();
+    film.shoot(&mut home, 60);
+    shared.ipad_looks.store(true, Ordering::SeqCst);
+    film.shoot(&mut home, 105);
+    connect(&shared, wifi(), Duration::ZERO);
+    film.shoot(&mut home, 24);
+    picture(&shared, wifi());
+    eternal_host::capture::second_screen::set_test_second_screen(&shared);
+    film.shoot(&mut home, 225);
+    std::fs::remove_dir_all(&pc.dir).unwrap();
 }

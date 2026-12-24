@@ -36,14 +36,12 @@ These versions work together even when their version numbers differ.
    code-signed yet.
 4. Windows asks **Do you want to allow this app to make changes to your
    device?** Click **Yes**.
-5. The installer asks for a language, with your Windows language already
-   chosen. Click **OK**; EternalMonitor opens in the same language. Click
-   through the installer. Leave **Create a desktop shortcut** ticked if you
-   want an icon on your desktop.
+5. Setup opens in your Windows language. You can choose another one in the
+   corner; EternalMonitor opens in the same language. Click **Install**. Leave
+   **Create a desktop shortcut** ticked if you want an icon on your desktop.
 6. If Windows asks **Would you like to install this device software?**, click
    **Install**. This is the driver that lets the iPad be a second screen.
-7. On the last page, leave **Launch EternalMonitor now** ticked and click
-   **Finish**.
+7. When Setup is done, it closes and EternalMonitor opens by itself.
 
 The EternalMonitor window opens with a QR code and three ways to connect your
 iPad. There is nothing to set up first. **Language** and everything else are in
@@ -79,10 +77,14 @@ starts**.
 
 ## Step 2: Install EternalMonitor on your iPad
 
+The first time you open EternalMonitor on the PC, it shows a code for this step.
+Point the iPad's camera at it, or:
+
 1. On your iPad, open [EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098).
 2. Tap **Get**, then **Open**.
 
-To try beta versions instead, install **TestFlight** and open the
+To try beta versions instead, choose **Beta** under that code, or install
+**TestFlight** and open the
 [EternalMonitor beta invite](https://testflight.apple.com/join/ppc9QfXc)
 on your iPad. Tap **Accept**, then **Install**.
 
@@ -90,7 +92,7 @@ on your iPad. Tap **Accept**, then **Install**.
 
 1. Make sure the PC and iPad are on the same network, and EternalMonitor is
    open on the PC.
-2. Open EternalMonitor on the iPad and tap **Find my PC**. When iPadOS asks
+2. Open EternalMonitor on the iPad and tap **Find my computer**. When iPadOS asks
    whether EternalMonitor can **find and connect to devices on your local
    network**, tap **Allow**. Without this, the iPad cannot see your PC.
    The app uses your iPad's language; to change it, open **Language** in the
@@ -98,7 +100,8 @@ on your iPad. Tap **Accept**, then **Install**.
 3. Tap your PC. The iPad finds it by itself. If your PC isn't there, tap
    **It isn't here** for the other ways to connect:
    - **Scan the code.** On the iPad, tap **Scan the code**, allow the
-     camera, and point it at the code in the PC window.
+     camera, and point it at the code in the PC window. If the PC still shows
+     the code for the app, click **I have it already** first.
    - **Use a cable.** See Step 4.
    - **Type an address.** On the PC, open **Settings**, click **Advanced** and
      find **Address** under **Network**. Type it into the iPad, then tap
@@ -214,10 +217,10 @@ iPad whose app doesn't have it, the PC goes back to Second screen or Mirror.
 1. In the PC window, click **iPad settings** and turn on **Touch controls this
    PC**. **Drawing mode** also allows input.
 2. On the iPad, tap the bar at the top and choose **Graphics tablet**. Or
-   click it in the PC window, with the iPad connected. To draw on another
-   monitor, open **Settings** there, click **Advanced** and choose it under
-   **Map tablet to**. Connect the iPad again if it doesn't reconnect. This
-   doesn't change which monitor **Mirror** shows.
+   click it in the PC window, with the iPad connected. Connect the iPad again
+   if it doesn't reconnect. With more than one monitor, click the one you want
+   to draw on in the picture at the top of the PC window. This doesn't change
+   which monitor **Mirror** shows.
 3. Tap the bar at the top again. **Draw with** switches between **Apple
    Pencil**, which lets you rest your hand on the iPad, and **Finger**.
    Turn on **Move without clicking** to aim with the pointer and click with your
@@ -231,8 +234,7 @@ and so does the bar at the top. **Reset area** returns the pad to its full,
 centered size.
 
 If the selected monitor disconnects, input pauses. Reconnect the monitor or
-choose another one under **Map tablet to**. Click **Refresh displays** if the list
-is out of date. To see the PC on the iPad again, choose **Mirror** or
+click another one in the picture at the top of the PC window. To see the PC on the iPad again, choose **Mirror** or
 **Second screen** on the PC.
 
 ## Change the iPad's settings on the PC

@@ -1,8 +1,8 @@
 # Beta testing (organizer notes)
 
 Notes for coordinating a beta test across mixed hardware. Testers follow
-`SETUP.md`, and the installer adds the shorter `scripts/QUICKSTART.txt` to the
-Start menu. This file is for you, the person handing the build out.
+`SETUP.md`, and the app itself shows how to connect. This file is for you, the
+person handing the build out.
 
 ## Hand out the installer, not the zip
 

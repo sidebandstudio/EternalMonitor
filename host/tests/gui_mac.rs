@@ -352,6 +352,8 @@ fn the_mac_window_offers_what_the_mac_host_does_and_nothing_else() {
     the_other_pages_speak_of_a_mac(&mac, &mut results);
     the_devices_page_has_what_a_mac_has(&mac, &mut results);
     the_page_for_ai_agents_speaks_of_a_mac(&mac, &mut results);
+    the_first_start_of_a_mac(&mac, &mut results);
+    a_macs_first_start_fits_in_every_language(&mac);
     home_fits_in_every_language(&mac, &mut results);
     every_quit_saves_and_cleans_up(&mac);
     updates_are_off(&shared(), &mac.dir, &mut results);
@@ -1510,4 +1512,217 @@ fn no_windows_wording(window: &mut Harness<'_, AnalyzerApp>, page: &str) {
         .filter_map(|node| node.accesskit_node().label())
         .collect();
     assert!(found.is_empty(), "{page} says: {found:#?}");
+}
+
+/// What only the user can give comes first, one at a time.
+fn the_first_start_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
+    let mut first = settings();
+    first.start_new_install(false);
+    first.save().unwrap();
+    let shared = shared();
+    *shared.capture_block.lock() = Some(CaptureBlock::ScreenRecordingDenied);
+    *shared.input_blocked.lock() = Some(InputBlocked::NoPermission);
+    let mut home = window_of(&shared, OPENS, |mut app| {
+        app.opened_from_the_download();
+        app
+    });
+    let image = |home: &Harness<'_, AnalyzerApp>, name: &str| {
+        home.query_by_role_and_label(Role::Image, name).is_some()
+    };
+    assert_eq!(buttons(&home, "Move it there"), 1);
+    snapshot(&mut home, "mac-first-move");
+    press(&mut home, "Not now");
+    assert!(shows(&home, "Let EternalMonitor show your screen"));
+    assert_eq!(buttons(&home, "Open System Settings"), 1);
+    assert_eq!(
+        buttons(&home, "Not now"),
+        0,
+        "there is no picture without it"
+    );
+    snapshot(&mut home, "mac-first-screen");
+    home.state_mut().sent_for_screen_recording();
+    home.run_steps(4);
+    assert_eq!(buttons(&home, "Reopen EternalMonitor"), 1);
+
+    *shared.capture_block.lock() = None;
+    home.run_steps(8);
+    assert!(shows(&home, "Let your iPhone or iPad control this Mac"));
+    *shared.input_blocked.lock() = None;
+    home.run_steps(8);
+    assert!(image(&home, "Code for the app"));
+    snapshot(&mut home, "mac-first-app");
+    shared.local_network_refused.store(true, Ordering::SeqCst);
+    home.run_steps(8);
+    assert!(shows(&home, "Let your iPhone or iPad find this Mac"));
+    press(&mut home, "Not now");
+    assert!(image(&home, "Code for the app"));
+    press(&mut home, "I have it already");
+    // The code would lead nowhere yet.
+    assert!(!image(&home, "QR code"));
+    shared.local_network_refused.store(false, Ordering::SeqCst);
+    home.run_steps(4);
+    assert!(image(&home, "QR code"));
+    snapshot(&mut home, "mac-first-connect");
+    iphone(&shared);
+    home.run_steps(4);
+    assert!(shows(&home, "You're connected"));
+    snapshot(&mut home, "mac-first-done");
+    results.extend_harness(&mut home);
+    mac.afresh();
+}
+
+/// The pages only a Mac has, in the smallest window.
+fn a_macs_first_start_fits_in_every_language(mac: &Mac) {
+    use eternal_host::i18n::Lang;
+    for lang in Lang::ALL {
+        let code = lang.code();
+        let mut first = SettingsFile {
+            language: Some(code.into()),
+            ..settings()
+        };
+        first.start_new_install(false);
+        first.save().unwrap();
+        let shared = shared();
+        *shared.capture_block.lock() = Some(CaptureBlock::ScreenRecordingDenied);
+        let mut home = window_of(&shared, SMALLEST, |mut app| {
+            app.opened_from_the_download();
+            app
+        });
+        let fits = |home: &mut Harness<'_, AnalyzerApp>, page: &str| {
+            home.run_steps(8);
+            nothing_is_covered(home, SMALLEST.x, &format!("{code}, first start, {page}"));
+        };
+        let press = |home: &mut Harness<'_, AnalyzerApp>, button: &'static str| {
+            let id = By::new()
+                .role(Role::Button)
+                .predicate(move |node| node.author_id().unwrap_or("Not now") == button);
+            home.get(id).click();
+            home.run_steps(4);
+        };
+        fits(&mut home, "move");
+        press(&mut home, "Not now");
+        fits(&mut home, "screen");
+        home.state_mut().sent_for_screen_recording();
+        fits(&mut home, "reopen");
+        *shared.capture_block.lock() = None;
+        *shared.input_blocked.lock() = Some(InputBlocked::NoPermission);
+        fits(&mut home, "control");
+        *shared.input_blocked.lock() = None;
+        shared.local_network_refused.store(true, Ordering::SeqCst);
+        fits(&mut home, "network");
+        shared.local_network_refused.store(false, Ordering::SeqCst);
+        fits(&mut home, "app");
+    }
+    mac.afresh();
+}
+
+/// An iPhone with its second screen up.
+fn iphone(shared: &SharedControl) {
+    let mut hello = hello(12, TOKEN);
+    if let ControlMessage::Hello2(hello) = &mut hello {
+        (hello.screen_px_w, hello.screen_px_h) = (2622, 1206);
+        (hello.screen_pt_w, hello.screen_pt_h) = (874, 402);
+    }
+    let actions =
+        shared
+            .session
+            .lock()
+            .handle_control(wifi(), 0, hello, &Fixture(shared), Instant::now());
+    assert_eq!(actions.new_target, Some(wifi()));
+    picture(shared, wifi());
+    *shared.mac_second_screen.lock() = SecondScreenStatus::Active(9);
+    shared.vdd_live.lock().size = Some((1748, 804));
+}
+
+/// The first start of a new install, to look at: `EM_UI_REVIEW_DIR` says
+/// where to.
+#[test]
+#[ignore = "writes review images; run explicitly"]
+fn review_first_start() {
+    let folder = std::env::var("EM_UI_REVIEW_DIR").expect("EM_UI_REVIEW_DIR");
+    let folder = Path::new(&folder);
+    let mac = Mac::new();
+    let mut first = settings();
+    first.start_new_install(false);
+    first.save().unwrap();
+    let shared = shared();
+    *shared.capture_block.lock() = Some(CaptureBlock::ScreenRecordingDenied);
+    let mut home = window_of(&shared, OPENS, |mut app| {
+        app.opened_from_the_download();
+        app
+    });
+    let save = |home: &mut Harness<'_, AnalyzerApp>, name: &str| {
+        home.run_steps(8);
+        let path = folder.join(format!("first-mac-{name}.png"));
+        home.render().unwrap().save(path).unwrap();
+    };
+    save(&mut home, "1-move");
+    press(&mut home, "Not now");
+    save(&mut home, "2-screen");
+    drop(home);
+    let mut home = window_of(&shared, OPENS, |mut app| {
+        app.sent_for_screen_recording();
+        app
+    });
+    save(&mut home, "3-reopen");
+    *shared.capture_block.lock() = None;
+    *shared.input_blocked.lock() = Some(InputBlocked::NoPermission);
+    save(&mut home, "4-control");
+    *shared.input_blocked.lock() = None;
+    save(&mut home, "5-app");
+    press(&mut home, "I have it already");
+    save(&mut home, "6-connect");
+    iphone(&shared);
+    save(&mut home, "7-done");
+    mac.afresh();
+}
+
+/// The first start as it moves, at 30 frames a second.
+#[test]
+#[ignore = "writes review images; run explicitly"]
+fn film_first_start() {
+    let out = std::env::var("EM_UI_REVIEW_DIR").expect("EM_UI_REVIEW_DIR");
+    let out = Path::new(&out).join("film-mac");
+    std::fs::create_dir_all(&out).unwrap();
+    let mac = Mac::new();
+    // As it moves for most people.
+    std::env::remove_var("ETERNAL_REDUCED_MOTION");
+    let mut first = settings();
+    first.start_new_install(false);
+    first.save().unwrap();
+    let shared = shared();
+    *shared.capture_block.lock() = Some(CaptureBlock::ScreenRecordingDenied);
+    *shared.input_blocked.lock() = Some(InputBlocked::NoPermission);
+    let control = GuiControl {
+        shared: shared.clone(),
+        supervisor_tx: std::sync::mpsc::channel().0,
+    };
+    let mut home = Harness::builder()
+        .with_size(vec2(854.0, 640.0))
+        .with_pixels_per_point(1.5)
+        .with_step_dt(1.0 / 30.0)
+        .with_theme(egui::Theme::Dark)
+        .wgpu()
+        .build_eframe(|cc| AnalyzerApp::for_platform(cc, control, Platform::Mac));
+    let mut frame = 0;
+    let mut shoot = |home: &mut Harness<'_, AnalyzerApp>, frames: usize| {
+        for _ in 0..frames {
+            home.run_steps(1);
+            let path = out.join(format!("{frame:03}.png"));
+            home.render().unwrap().save(path).unwrap();
+            frame += 1;
+        }
+    };
+    home.run_steps(2);
+    shoot(&mut home, 75);
+    *shared.capture_block.lock() = None;
+    shoot(&mut home, 75);
+    *shared.input_blocked.lock() = None;
+    shoot(&mut home, 75);
+    home.get_by_role_and_label(Role::Button, "I have it already")
+        .click();
+    shoot(&mut home, 60);
+    iphone(&shared);
+    shoot(&mut home, 225);
+    mac.afresh();
 }
