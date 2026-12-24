@@ -5,6 +5,11 @@ steps. Your paired PCs and settings stay. For everything here, update both the
 PC and the iPad. An older app on one side keeps working, without the new
 parts.
 
+### Now on the iPhone too
+
+- The app now runs on the iPhone and the iPhone Duo. Almost everything here for
+  the iPad works there, too.
+
 ### A new home on your PC
 
 - The first page shows your desk. Drag the iPad to where it stands, and
@@ -40,8 +45,8 @@ parts.
 
 - Tap the small handle at the top of the picture. Change the mode, the
   position, the text size, the sound and more without going to the PC.
-- Turn the second screen upright or sideways. It takes about a second.
-- Settings are short now. What you rarely need is under **Advanced**.
+- Turn the second screen upright or sideways.
+- Settings are short now. The rest is under **Advanced**.
 - A short tour shows the most useful controls. Start it in **Settings**, or
   under **Help** on the PC.
 
@@ -56,7 +61,6 @@ parts.
 ### Smoother and steadier
 
 - **Smoother** shows up to 120 pictures a second on an iPad with ProMotion.
-  **Automatic** picks a good balance by itself.
 - Text on the second screen is sharp at all three sizes.
 - Monitors keep their own refresh rate while the second screen is on.
 - After a crash or a restart, the second screen comes back by itself.
@@ -67,8 +71,7 @@ parts.
   monitor, with Apple Pencil or a finger.
 - The connect screens say what is wrong and what to do next, and find your PC
   again when it wakes up.
-- Uninstalling on the PC closes the app first and cleans up after itself. It asks
-  whether your settings and paired devices should go too.
+- Uninstalling on the PC cleans up and asks about your settings.
 
 ### Please try
 
