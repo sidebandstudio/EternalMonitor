@@ -1144,7 +1144,8 @@ fn run_encode_loop(
         if !given_again {
             let busy = converted + encoded.unwrap_or_else(|| encode_start.elapsed());
             let (number, now) = (raw_frame.frame_number, Instant::now());
-            if encoder.opened_encoder.ends_with("_nvenc")
+            if session_id.is_some()
+                && encoder.opened_encoder.ends_with("_nvenc")
                 && sleeping_card.picture(number, busy, now)
             {
                 if let Some(card) = *shared.wake_adapter.lock() {
