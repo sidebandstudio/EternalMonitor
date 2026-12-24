@@ -1,0 +1,24 @@
+# Temporary: pictures of Setup's window. Removed before the pull request.
+name: Setup look
+on:
+  push:
+    branches: [feat/0.4-setup-look]
+permissions:
+  contents: read
+concurrency:
+  group: setup-look
+  cancel-in-progress: true
+jobs:
+  look:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Look
+        shell: powershell
+        run: .\.github\look\look.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: look
+          path: build\look
