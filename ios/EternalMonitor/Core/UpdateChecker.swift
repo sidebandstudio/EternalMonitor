@@ -81,7 +81,6 @@ extension UpdateManifest.IPad {
         version = try container.decode(String.self, forKey: .version)
         build = try container.decode(Int.self, forKey: .build)
         testflight = try container.decodeIfPresent(String.self, forKey: .testflight)
-        recommended = (try? container.decodeIfPresent(Bool.self, forKey: .recommended)) ?? nil
         note = (try? container.decodeIfPresent(String.self, forKey: .note)) ?? nil
         let raw = (try? container.decodeIfPresent(RawRollout.self, forKey: .rollout)) ?? nil
         rollout = raw.flatMap { RemoteConfig.Rollout(start: $0.start, days: $0.days) }

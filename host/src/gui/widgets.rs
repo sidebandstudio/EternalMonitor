@@ -165,25 +165,25 @@ pub fn fold_row(ui: &mut Ui, title: &str, description: &str, open: bool) -> Resp
 
 /// A [`fold_row`] in the middle of other text: the words, and the arrow right
 /// behind them.
-pub fn fold_line(ui: &mut Ui, title: &str, open: bool) -> Response {
-    let galley = ui.painter().layout_no_wrap(
-        title.to_owned(),
-        FontId::new(BODY, FontFamily::Proportional),
-        Color32::PLACEHOLDER,
-    );
-    let size = vec2(galley.size().x + 24.0, galley.size().y.max(24.0));
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+pub fn fold_line(ui: &mut Ui, title: &str, family: FontFamily, open: bool) -> Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(title.to_owned(), FontId::new(BODY, family), TEXT);
+    let size = galley.size() + vec2(20.0, 0.0);
+    let (line, _) = ui.allocate_exact_size(size, Sense::hover());
+    // As high as the gaps around it allow.
+    let rect = line.expand2(vec2(4.0, 4.0));
+    let response = ui.interact(rect, ui.id().with(("fold", title)), Sense::click());
     let color = fold_state(ui, &response, title, open);
-    let text = egui::Align2::LEFT_CENTER.anchor_size(rect.left_center(), galley.size());
-    ui.painter().galley(text.min, galley, color);
-    let arrow = pos2(rect.right() - 8.0, rect.center().y);
+    ui.painter().galley(line.min, galley, TEXT);
+    let arrow = pos2(line.right() - 7.0, line.center().y + 0.5);
     fold_arrow(ui, &response, arrow, color, open);
-    focus_ring(ui, &response, rect.expand2(vec2(3.0, 0.0)), 5.0);
+    focus_ring(ui, &response, rect.shrink2(vec2(0.0, 2.0)), 5.0);
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 /// Tells a screen reader what opens there and whether it is open. Returns the
-/// colour, brighter under the mouse.
+/// arrow's colour, brighter under the mouse.
 fn fold_state(ui: &Ui, response: &Response, title: &str, open: bool) -> Color32 {
     response.widget_info(|| WidgetInfo::labeled(WidgetType::CollapsingHeader, true, title));
     automation_id(response, title);
@@ -214,7 +214,7 @@ fn fold_arrow(ui: &Ui, response: &Response, center: Pos2, color: Color32, open: 
 /// is.
 pub fn fold(ui: &mut Ui, id: &str, open: bool, content: impl FnOnce(&mut Ui)) {
     let id = ui.id().with(id);
-    let shown = glide(ui, id.with("shown"), open, 0.2);
+    let shown = glide(ui, id.with("shown"), open, 0.18);
     if shown == 0.0 && !open {
         return;
     }

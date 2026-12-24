@@ -1284,7 +1284,6 @@
   "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Aktualisiere EternalMonitor auf dem Gerät, dann verbindet es sich. In den Einstellungen kannst du ältere Apps noch 30 Tage zulassen.",
   "A new Beta is ready": "Eine neue Beta ist da",
   "A new version is ready": "Eine neue Version ist da",
-  "About half a minute, and Windows asks you first.": "Etwa eine halbe Minute, und Windows fragt dich vorher.",
   "About half a minute. After that, EternalMonitor stays closed.": "Etwa eine halbe Minute. Danach bleibt EternalMonitor geschlossen.",
   "After that it stays closed. Leave the PC on until then.": "Danach bleibt es geschlossen. Lass den PC so lange an.",
   "All changes": "Alle Änderungen",
@@ -1319,8 +1318,6 @@
   "Restart the PC, then update again.": "Starte den PC neu und aktualisiere dann noch einmal.",
   "Setup couldn't finish": "Die Installation konnte nicht fertig werden",
   "Show": "Anzeigen",
-  "Show less": "Weniger zeigen",
-  "That's in the new version.": "Das steckt in der neuen Version.",
   "The best of this version, and all changes.": "Das Beste an dieser Version und alle Änderungen.",
   "The download didn't come through": "Der Download hat nicht geklappt",
   "The download was damaged, so we threw it away": "Der Download war beschädigt, wir haben ihn weggeworfen",
@@ -1340,7 +1337,6 @@
   "Updated, but the second screen needs a repair": "Aktualisiert, aber der zweite Bildschirm braucht eine Reparatur",
   "Updated. Everything is as it was": "Aktualisiert. Alles ist, wie es war",
   "Updating EternalMonitor": "EternalMonitor wird aktualisiert",
-  "What's in it": "Was drin ist",
   "What's new": "Was ist neu",
   "What's new in EternalMonitor": "Neu in EternalMonitor",
   "When I'm done": "Wenn ich fertig bin",
@@ -1360,5 +1356,8 @@
   "Code for the app": "Code für die App",
   "Beta": "Beta",
   "On your iPhone or iPad": "Auf deinem iPhone oder iPad",
-  "Point its camera at the code.": "Richte seine Kamera auf den Code."
+  "Point its camera at the code.": "Richte seine Kamera auf den Code.",
+  "EternalMonitor {version} is ready": "EternalMonitor {version} ist da",
+  "Takes about half a minute.": "Dauert etwa eine halbe Minute.",
+  "Windows asks you first.": "Windows fragt dich vorher."
 }

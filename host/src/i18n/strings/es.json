@@ -1284,7 +1284,6 @@
   "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Actualiza EternalMonitor en ese dispositivo y se conectará. En Ajustes puedes permitir las apps anteriores 30 días más.",
   "A new Beta is ready": "Hay una nueva Beta lista",
   "A new version is ready": "Hay una nueva versión lista",
-  "About half a minute, and Windows asks you first.": "Tarda medio minuto y Windows te pregunta antes.",
   "About half a minute. After that, EternalMonitor stays closed.": "Tarda medio minuto. Después, EternalMonitor se queda cerrado.",
   "After that it stays closed. Leave the PC on until then.": "Después se queda cerrado. Deja el PC encendido hasta entonces.",
   "All changes": "Todos los cambios",
@@ -1319,8 +1318,6 @@
   "Restart the PC, then update again.": "Reinicia el PC y actualiza de nuevo.",
   "Setup couldn't finish": "El instalador no pudo terminar",
   "Show": "Mostrar",
-  "Show less": "Mostrar menos",
-  "That's in the new version.": "Eso trae la nueva versión.",
   "The best of this version, and all changes.": "Lo mejor de esta versión y todos los cambios.",
   "The download didn't come through": "La descarga no se completó",
   "The download was damaged, so we threw it away": "La descarga estaba dañada, así que la descartamos",
@@ -1340,7 +1337,6 @@
   "Updated, but the second screen needs a repair": "Se actualizó, pero la segunda pantalla necesita una reparación",
   "Updated. Everything is as it was": "Actualizado. Todo está como antes",
   "Updating EternalMonitor": "Actualizando EternalMonitor",
-  "What's in it": "Qué incluye",
   "What's new": "Novedades",
   "What's new in EternalMonitor": "Novedades de EternalMonitor",
   "When I'm done": "Cuando termine",
@@ -1360,5 +1356,8 @@
   "Code for the app": "Código de la app",
   "Beta": "Beta",
   "On your iPhone or iPad": "En tu iPhone o iPad",
-  "Point its camera at the code.": "Apunta con su cámara al código."
+  "Point its camera at the code.": "Apunta con su cámara al código.",
+  "EternalMonitor {version} is ready": "EternalMonitor {version} está listo",
+  "Takes about half a minute.": "Tarda alrededor de medio minuto.",
+  "Windows asks you first.": "Windows te pregunta antes."
 }

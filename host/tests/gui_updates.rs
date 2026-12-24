@@ -136,31 +136,31 @@ fn offered() -> Value {
             "sha256": "0".repeat(64),
             "news": {
                 "en": news(
-                    "The picture is there twice as fast",
+                    "Your iPhone works as a second screen now.",
                     "Two iPads at once",
                     "The picture is there twice as fast",
                     "The sound comes back after sleep",
                 ),
                 "de": news(
-                    "Das Bild ist doppelt so schnell da",
+                    "Dein iPhone geht jetzt auch als zweiter Bildschirm.",
                     "Zwei iPads gleichzeitig",
                     "Das Bild ist doppelt so schnell da",
                     "Der Ton kommt nach dem Ruhezustand zurück",
                 ),
                 "fr": news(
-                    "L’image s’affiche deux fois plus vite",
+                    "Votre iPhone sert maintenant de second écran.",
                     "Deux iPad en même temps",
                     "L’image s’affiche deux fois plus vite",
                     "Le son revient après la mise en veille",
                 ),
                 "ru": news(
-                    "Изображение появляется вдвое быстрее",
+                    "Теперь iPhone тоже может быть вторым экраном.",
                     "Два iPad одновременно",
                     "Изображение появляется вдвое быстрее",
                     "Звук возвращается после сна",
                 ),
                 "ar": news(
-                    "تظهر الصورة بضعف السرعة",
+                    "يعمل iPhone الآن كشاشة ثانية.",
                     "جهازا iPad في الوقت نفسه",
                     "تظهر الصورة بضعف السرعة",
                     "يعود الصوت بعد السكون",
@@ -287,14 +287,38 @@ fn an_update_from_the_offer_to_what_is_new() {
 fn the_offer_says_what_gets_better(pc: &Pc, results: &mut SnapshotResults) {
     let shared = pc.opens(Some(CURRENT), "en", offered());
     let mut home = window(&shared, OPENS, 1.0);
-    assert!(shows(&home, "The picture is there twice as fast"));
-    // The version is no reason to update.
-    assert!(home.query_by_label_contains("99.0.0").is_none());
+    assert!(shows(&home, "EternalMonitor 99.0 is ready"));
+    let closed = "Your iPhone works as a second screen now. Takes about half a minute.";
+    assert!(shows(&home, closed));
+    let places = |home: &Harness<'_, AnalyzerApp>| {
+        ["What's new", "Later", "Update now"].map(|button| {
+            let button = home.get_by_role_and_label(Role::Button, button).rect();
+            button.translate(vec2(
+                0.0,
+                -home
+                    .get_by_label("EternalMonitor 99.0 is ready")
+                    .rect()
+                    .top(),
+            ))
+        })
+    };
+    let before = places(&home);
     snapshot(&mut home, "update-offer");
-    press(&mut home, "What's in it");
+    press(&mut home, "What's new");
     assert!(shows(&home, "Two iPads at once"));
+    // The best of it stands in the list now, and is not said twice.
+    assert!(!shows(&home, closed));
     assert!(!shows(&home, "The sound comes back after sleep"));
+    assert_eq!(places(&home), before, "the buttons stay where they are");
     snapshot(&mut home, "update-offer-open");
+    press(&mut home, "1 small thing");
+    assert!(shows(&home, "The sound comes back after sleep"));
+    snapshot(&mut home, "update-offer-fixes");
+    // Closed again, also the fixes.
+    press(&mut home, "What's new");
+    assert!(shows(&home, closed) && !shows(&home, "Two iPads at once"));
+    press(&mut home, "What's new");
+    assert!(!shows(&home, "The sound comes back after sleep"));
     results.extend_harness(&mut home);
 }
 
@@ -307,8 +331,8 @@ fn a_long_list_scrolls_in_its_place(pc: &Pc, results: &mut SnapshotResults) {
     things.extend((1..=8).map(|n| json!(["fixed", format!("Something small, number {n}")])));
     let shared = pc.opens(Some(CURRENT), "en", kept);
     let mut home = window(&shared, SMALLEST, 1.0);
-    press(&mut home, "What's in it");
-    press(&mut home, "9 fixes");
+    press(&mut home, "What's new");
+    press(&mut home, "9 small things");
     let update = home.get_by_role_and_label(Role::Button, "Update now");
     assert!(
         update.rect().top() > SMALLEST.y / 3.0,
@@ -427,14 +451,15 @@ fn a_small_update_is_one_line(pc: &Pc, results: &mut SnapshotResults) {
     let mut home = window(&shared, OPENS, 1.0);
     home.state_mut().preview_small_update();
     home.run_steps(4);
-    assert!(shows(&home, "2 fixes"));
+    assert!(shows(&home, "2 small things"));
     snapshot(&mut home, "update-small");
-    home.get_by_role_and_label(Role::Button, "2 fixes").click();
+    home.get_by_role_and_label(Role::Button, "2 small things")
+        .click();
     home.run_steps(4);
     snapshot(&mut home, "update-small-open");
     press(&mut home, "OK");
     home.run_steps(4);
-    assert!(!shows(&home, "2 fixes"));
+    assert!(!shows(&home, "2 small things"));
     results.extend_harness(&mut home);
 }
 

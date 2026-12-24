@@ -478,7 +478,7 @@ fn download_case(endpoints: &Endpoints, release: &Release) -> Result<PathBuf, Up
         std::process::id(),
         &sha_of(release.installer.as_bytes())[..12]
     ));
-    let result = download(endpoints, release, &dir, |_, _| {});
+    let result = download(endpoints, release, &dir, |_, _| true);
     if result.is_err() {
         let leftovers = std::fs::read_dir(&dir).map(|d| d.count()).unwrap_or(0);
         assert_eq!(leftovers, 0, "a failed download must leave nothing to run");
@@ -494,7 +494,8 @@ fn download_follows_redirects_and_verifies_the_installer() {
     let mut progress = Vec::new();
     let dir = std::env::temp_dir().join(format!("eternal-update-ok-{}", std::process::id()));
     let path = download(&endpoints, &release, &dir, |received, total| {
-        progress.push((received, total))
+        progress.push((received, total));
+        true
     })
     .unwrap();
     assert_eq!(progress.last(), Some(&(17, 17)));
@@ -503,7 +504,7 @@ fn download_follows_redirects_and_verifies_the_installer() {
     let folder = path.parent().unwrap();
     assert_eq!(folder.parent(), Some(dir.as_path()));
     assert_eq!(folder.file_name().unwrap().len(), 16);
-    let again = download(&endpoints, &release, &dir, |_, _| {}).unwrap();
+    let again = download(&endpoints, &release, &dir, |_, _| true).unwrap();
     assert_ne!(again.parent(), path.parent());
     assert!(!path.exists(), "the previous update's folder is removed");
     assert!(eternal_updater::open_verified(&again, &release.sha256).is_ok());
@@ -908,7 +909,7 @@ fn a_saved_rollout_out_of_range_is_no_rollout() {
         let loaded = saved(bad.clone());
         assert_eq!(loaded.latest.as_ref().unwrap().rollout, None, "{bad}");
         assert_eq!(loaded.checked_at, Some(10), "the rest loads");
-        let mut s = state(Saved {
+        let s = state(Saved {
             rollout_id: Some("0".repeat(32)),
             ..loaded
         });
@@ -1504,7 +1505,7 @@ fn worker(state: State, session: SharedSession) -> Worker {
         path: None,
         endpoints: Endpoints::production(),
         session,
-        wake: Arc::new(|_| {}),
+        wake: Arc::new(|| {}),
     }
 }
 
@@ -3022,7 +3023,7 @@ fn the_worker_reads_the_beta_only_for_a_beta_build_and_again_before_downloading(
             path: None,
             endpoints: endpoints.clone(),
             session: Arc::new(Mutex::new(crate::transport::session::Session::new(1))),
-            wake: Arc::new(|_| {}),
+            wake: Arc::new(|| {}),
         }
         .run(rx);
     };

@@ -1284,7 +1284,6 @@
   "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "उस डिवाइस पर EternalMonitor अपडेट करें, फिर वह कनेक्ट हो जाएगा। सेटिंग्स में पुराने ऐप को 30 दिन और कनेक्ट होने दिया जा सकता है।",
   "A new Beta is ready": "नया Beta तैयार है",
   "A new version is ready": "नया वर्शन तैयार है",
-  "About half a minute, and Windows asks you first.": "करीब आधा मिनट, और Windows पहले आपसे पूछेगा।",
   "About half a minute. After that, EternalMonitor stays closed.": "करीब आधा मिनट। उसके बाद EternalMonitor बंद रहेगा।",
   "After that it stays closed. Leave the PC on until then.": "उसके बाद यह बंद रहेगा। तब तक PC चालू रखें।",
   "All changes": "सभी बदलाव",
@@ -1319,8 +1318,6 @@
   "Restart the PC, then update again.": "PC को रीस्टार्ट करें, फिर दोबारा अपडेट करें।",
   "Setup couldn't finish": "इंस्टॉलर पूरा नहीं हो सका",
   "Show": "देखें",
-  "Show less": "कम दिखाएँ",
-  "That's in the new version.": "यह नए वर्शन में है।",
   "The best of this version, and all changes.": "इस वर्शन की खास बातें और सभी बदलाव।",
   "The download didn't come through": "डाउनलोड पूरा नहीं हुआ",
   "The download was damaged, so we threw it away": "डाउनलोड खराब था, इसलिए हमने उसे हटा दिया",
@@ -1340,7 +1337,6 @@
   "Updated, but the second screen needs a repair": "अपडेट हो गया, लेकिन दूसरी स्क्रीन को ठीक करना है",
   "Updated. Everything is as it was": "अपडेट हो गया। सब कुछ वैसा ही है",
   "Updating EternalMonitor": "EternalMonitor अपडेट हो रहा है",
-  "What's in it": "इसमें क्या है",
   "What's new": "नया क्या है",
   "What's new in EternalMonitor": "EternalMonitor में नया क्या है",
   "When I'm done": "जब मेरा काम हो जाए",
@@ -1360,5 +1356,8 @@
   "Code for the app": "ऐप का कोड",
   "Beta": "बीटा",
   "On your iPhone or iPad": "आपके iPhone या iPad पर",
-  "Point its camera at the code.": "उसका कैमरा कोड की तरफ़ करें।"
+  "Point its camera at the code.": "उसका कैमरा कोड की तरफ़ करें।",
+  "EternalMonitor {version} is ready": "EternalMonitor {version} तैयार है",
+  "Takes about half a minute.": "करीब आधा मिनट लगेगा।",
+  "Windows asks you first.": "Windows पहले आपसे पूछेगा।"
 }

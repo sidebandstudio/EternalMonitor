@@ -2,7 +2,8 @@
 //! Settings, and the notices shown when an iPad cannot connect because of a
 //! version difference or runs an older app.
 //!
-//! The line says what gets better, how long it takes, and has one main button.
+//! The line says what is ready, the best thing about it and how long it takes,
+//! and has one main button.
 //! Later puts it away for a week, then for a month, and then there is only a
 //! small "Update" at the top. Nothing else asks: no dialog over the window and
 //! no notification.
@@ -110,66 +111,101 @@ struct Look<'a> {
     color: Color32,
     title: &'a str,
     body: &'a str,
+    /// What `body` says in its other state. The taller of the two makes the
+    /// height, so that nothing moves when it changes.
+    or_body: &'a str,
     /// How far the whole update is, from the click until the app is back.
     part: Option<f32>,
     buttons: &'a [&'a str],
 }
 
 fn line(ui: &mut Ui, look: Look<'_>, under: impl FnOnce(&mut Ui), buttons: impl FnOnce(&mut Ui)) {
+    /// The icon and the gap behind it. Everything else begins there.
+    const EDGE: f32 = 31.0;
+    /// Less than this next to the buttons, and they get a line of their own.
+    const NARROWEST: f32 = 240.0;
     if look.color == WARNING {
         widgets::note_warning(ui.ctx());
     }
     let frame = Frame::new()
         .fill(mix(SURFACE, look.color, 6))
-        .stroke(Stroke::new(1.0, mix(SURFACE, look.color, 24)))
+        .stroke(Stroke::new(1.0, mix(SURFACE, look.color, 18)))
         .corner_radius(12.0)
-        .inner_margin(Margin::symmetric(16, 13));
+        .inner_margin(Margin::same(16));
+    let title = |text: String| {
+        RichText::new(text)
+            .family(semibold())
+            .size(14.5)
+            .color(TEXT)
+    };
+    let body = |text: String| RichText::new(text).size(BODY).color(TEXT_MUTED);
     let drawn = frame.show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        let actions = widgets::buttons_width(ui, look.buttons);
-        let width = (ui.available_width() - 28.0 - actions - 16.0).max(160.0);
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            let (icon, _) = ui.allocate_exact_size(vec2(28.0, 20.0), Sense::hover());
-            icons::paint(
-                ui.painter(),
-                Rect::from_min_size(icon.min + vec2(0.0, 1.0), vec2(17.0, 17.0)),
-                look.icon,
-                look.color,
-            );
-            let text = ui
-                .allocate_ui_with_layout(
-                    vec2(width, 0.0),
-                    egui::Layout::top_down(egui::Align::Min),
-                    |ui| {
-                        ui.set_width(width);
-                        ui.spacing_mut().item_spacing.y = 3.0;
-                        let title = widgets::wrapped(ui, look.title, |title| {
-                            RichText::new(title)
-                                .family(semibold())
-                                .size(BODY)
-                                .color(TEXT)
-                        });
-                        ui.ctx().accesskit_node_builder(title.id, |node| {
-                            node.set_live(egui::accesskit::Live::Polite);
-                        });
-                        if !look.body.is_empty() {
-                            widgets::wrapped(ui, look.body, muted);
-                        }
-                        under(ui);
-                    },
-                )
-                .response;
-            ui.add_space(16.0);
-            ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), text.rect.height().clamp(34.0, 60.0)),
-                egui::Layout::right_to_left(egui::Align::Center),
-                |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    buttons(ui);
-                },
-            );
+        let inner = ui.available_width();
+        ui.set_width(inner);
+        ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+        let beside = inner - EDGE - widgets::buttons_width(ui, look.buttons) - 16.0;
+        let below = !look.buttons.is_empty() && beside < NARROWEST;
+        let width = if below || look.buttons.is_empty() {
+            inner - EDGE
+        } else {
+            beside
+        };
+        let title_height = widgets::wrapped_galley(ui, look.title, width, title)
+            .size()
+            .y;
+        let body_height = [look.body, look.or_body]
+            .into_iter()
+            .filter(|text| !text.is_empty())
+            .map(|text| 3.0 + widgets::wrapped_galley(ui, text, width, body).size().y)
+            .fold(0.0, f32::max);
+        let texts = title_height + body_height;
+        let height = if below || look.buttons.is_empty() {
+            texts
+        } else {
+            texts.max(34.0)
+        };
+        let (head, _) = ui.allocate_exact_size(vec2(inner, height), Sense::hover());
+        let top = head.top() + (height - texts) / 2.0;
+        let first_line =
+            ui.fonts_mut(|fonts| fonts.row_height(&egui::FontId::new(14.5, semibold())) / 2.0);
+        let icon =
+            Rect::from_center_size(pos2(head.left() + 9.0, top + first_line), vec2(18.0, 18.0));
+        icons::paint(ui.painter(), icon, look.icon, look.color);
+        let place = Rect::from_min_size(pos2(head.left() + EDGE, top), vec2(width, texts));
+        let mut words = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(place)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        let heading = widgets::wrapped(&mut words, look.title, title);
+        ui.ctx().accesskit_node_builder(heading.id, |node| {
+            node.set_live(egui::accesskit::Live::Polite);
         });
+        if !look.body.is_empty() {
+            words.add_space(3.0);
+            widgets::wrapped(&mut words, look.body, body);
+        }
+        let place = if below {
+            ui.add_space(12.0);
+            ui.allocate_exact_size(vec2(inner, 34.0), Sense::hover()).0
+        } else {
+            head
+        };
+        if !look.buttons.is_empty() {
+            let mut right = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(place)
+                    .layout(egui::Layout::right_to_left(egui::Align::Center)),
+            );
+            right.spacing_mut().item_spacing.x = 8.0;
+            buttons(&mut right);
+        }
+        Frame::new()
+            .inner_margin(Margin {
+                left: EDGE as i8,
+                ..Margin::ZERO
+            })
+            .show(ui, under);
     });
     if let Some(part) = look.part {
         progress(ui, drawn.response.rect, part);
@@ -330,6 +366,7 @@ impl AnalyzerApp {
             color: ACCENT,
             title: "",
             body: "",
+            or_body: "",
             part: None,
             buttons: &[],
         };
@@ -362,30 +399,44 @@ impl AnalyzerApp {
                     .updates
                     .news_for(version, i18n::active())
                     .filter(|_| !beta);
-                let title = match &news {
-                    Some((here, english)) => i18n::given(&here.reason, &english.reason),
-                    None if beta => tr("A new Beta is ready").into(),
-                    None => tr("A new version is ready").into(),
+                let title = if beta {
+                    tr("A new Beta is ready").to_string()
+                } else {
+                    let version = short_version(version);
+                    trf(
+                        "EternalMonitor {version} is ready",
+                        &[("version", &version)],
+                    )
                 };
                 let connected = self.updates.would_interrupt();
-                let mut says = Vec::new();
-                if news.is_some() {
-                    says.push(tr("That's in the new version."));
-                }
-                if self.updates.installs_in_place() {
-                    says.push(tr("About half a minute, and Windows asks you first."));
+                let takes = tr("Takes about half a minute.");
+                let page = tr("Update now opens the download page.");
+                let in_place = self.updates.installs_in_place();
+                // Once the list is open, the best of it stands there.
+                let opened = match (in_place, connected) {
+                    (false, _) => page.to_string(),
+                    (true, false) => join(&[takes, tr("Windows asks you first.")]),
+                    (true, true) => join(&[takes, tr("Your iPad's picture comes back by itself.")]),
+                };
+                let closed = match &news {
+                    Some((here, english)) => {
+                        let reason = i18n::given(&here.reason, &english.reason);
+                        join(&[&reason, if in_place { takes } else { page }])
+                    }
+                    None => opened.clone(),
+                };
+                let (body, or_body) = if self.update_more {
+                    (&opened, &closed)
                 } else {
-                    says.push(tr("Update now opens the download page."));
-                }
-                if connected {
-                    says.push(tr("Your iPad's picture comes back by itself."));
-                }
+                    (&closed, &opened)
+                };
                 let (later, done, update) = (tr("Later"), tr("When I'm done"), tr("Update now"));
                 let all = [later, done, update];
                 let buttons: &[&str] = if connected { &all } else { &[later, update] };
                 let look = Look {
                     title: &title,
-                    body: &join(&says),
+                    body,
+                    or_body,
                     buttons,
                     ..look
                 };
@@ -394,16 +445,13 @@ impl AnalyzerApp {
                     let here = here.things.into_iter();
                     here.zip(english)
                         .map(|((kind, text), english)| (kind, i18n::given(&text, &english)))
-                        // The line above says it already.
-                        .filter(|(_, text)| *text != title)
                         .collect::<Vec<_>>()
                 });
                 let things = things.filter(|things| !things.is_empty());
                 let (more, fixes) = (&mut self.update_more, &mut self.update_fixes);
                 let under = |ui: &mut Ui| {
                     if let Some(things) = &things {
-                        ui.add_space(3.0);
-                        whats_in_it(ui, things, more, fixes);
+                        whats_new_in_it(ui, things, more, fixes);
                     }
                 };
                 line(ui, look, under, |ui| {
@@ -480,7 +528,7 @@ impl AnalyzerApp {
                 };
                 let website = |ui: &mut Ui| {
                     if *failure == Failure::Setup {
-                        ui.add_space(3.0);
+                        ui.add_space(9.0);
                         widgets::link(ui, tr("Download from the website"), WEBSITE_DOWNLOAD);
                     }
                 };
@@ -792,62 +840,60 @@ fn mac_mismatch_text(side: OlderSide) -> (&'static str, &'static str) {
     }
 }
 
-/// What the new version brings, under "What's in it".
-fn whats_in_it(ui: &mut Ui, things: &[(Kind, String)], open: &mut bool, fixes: &mut bool) {
-    let label = if *open {
-        tr("Show less")
-    } else {
-        tr("What's in it")
-    };
-    if widgets::quiet_link(ui, label).clicked() {
+/// "0.4" for 0.4.0, as people say it.
+fn short_version(version: &str) -> String {
+    version.strip_suffix(".0").unwrap_or(version).to_string()
+}
+
+/// "What's new", and what it opens: the same words in the same place, whether
+/// it is open or not.
+fn whats_new_in_it(ui: &mut Ui, things: &[(Kind, String)], open: &mut bool, fixes: &mut bool) {
+    ui.add_space(9.0);
+    if widgets::fold_line(ui, tr("What's new"), medium(), *open).clicked() {
         *open = !*open;
         *fixes = false;
     }
     widgets::fold(ui, "whats-in-it", *open, |ui| {
-        ui.add_space(6.0);
-        in_sight(ui, |ui| things_list(ui, things, fixes));
+        let width = ui.available_width();
+        let (gap, _) = ui.allocate_exact_size(vec2(width, 24.0), Sense::hover());
+        ui.painter().hline(
+            gap.x_range(),
+            gap.center().y,
+            Stroke::new(1.0, mix(SURFACE, ACCENT, 14)),
+        );
+        things_list(ui, things, fixes);
     });
 }
 
-/// After a small update: what it was, closed.
+/// After a small update: what it was. Fixes alone are one closed row.
 fn whats_changed(ui: &mut Ui, things: &[(Kind, String)], open: &mut bool, fixes: &mut bool) {
-    let fixed = things.iter().filter(|(kind, _)| *kind == Kind::Fixed);
     if things.is_empty() {
         return;
     }
-    if fixed.count() == things.len() {
-        let list: Vec<_> = things.iter().map(|(_, text)| text.clone()).collect();
-        in_sight(ui, |ui| whats_new::fixes_line(ui, &list, open));
+    if things.iter().all(|(kind, _)| *kind == Kind::Fixed) {
+        ui.add_space(9.0);
+        things_list(ui, things, fixes);
     } else {
-        whats_in_it(ui, things, open, fixes);
+        whats_new_in_it(ui, things, open, fixes);
     }
 }
 
 fn things_list(ui: &mut Ui, things: &[(Kind, String)], open: &mut bool) {
-    ui.spacing_mut().item_spacing.y = 7.0;
-    for (kind, text) in things.iter().filter(|(kind, _)| *kind != Kind::Fixed) {
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
-            whats_new::tag(ui, *kind);
-            ui.vertical(|ui| {
-                ui.add_space(2.0);
-                widgets::wrapped(ui, text, |text| RichText::new(text).size(BODY).color(TEXT));
-            });
-        });
-    }
-    let fixed: Vec<_> = things
+    let (fixed, others): (Vec<_>, Vec<_>) = things
         .iter()
-        .filter(|(kind, _)| *kind == Kind::Fixed)
-        .map(|(_, text)| text.clone())
+        .cloned()
+        .partition(|(kind, _)| *kind == Kind::Fixed);
+    let fixed: Vec<_> = fixed.into_iter().map(|(_, text)| text).collect();
+    let others: Vec<_> = others
+        .into_iter()
+        .map(|(kind, text)| (kind, text, String::new()))
         .collect();
-    if !fixed.is_empty() {
-        whats_new::fixes_line(ui, &fixed, open);
-    }
+    in_sight(ui, |ui| whats_new::grid(ui, &others, &fixed, open));
 }
 
 /// A long list scrolls in its place, and leaves room for the rest of the page.
 fn in_sight(ui: &mut Ui, list: impl FnOnce(&mut Ui)) {
-    let height = ui.ctx().content_rect().height() * 0.28;
+    let height = ui.ctx().content_rect().height() * 0.45;
     egui::ScrollArea::vertical()
         .max_height(height)
         // The panel around it is only as high as it was a frame ago.
@@ -868,7 +914,7 @@ enum Action {
 
 #[cfg(test)]
 mod tests {
-    use super::{did_not_finish, UpdateVideo};
+    use super::{did_not_finish, short_version, UpdateVideo};
     use crate::gui::ReceiverReport;
     use crate::updates::Failure;
 
@@ -890,6 +936,13 @@ mod tests {
             let (_, body, _) = did_not_finish(failure, false);
             let says = body.contains("as before") || body.contains("Nothing was changed");
             assert_eq!(says, untouched, "{failure:?}");
+        }
+    }
+
+    #[test]
+    fn a_version_is_said_as_short_as_people_say_it() {
+        for (version, said) in [("0.4.0", "0.4"), ("0.4.1", "0.4.1"), ("0.4.10", "0.4.10")] {
+            assert_eq!(short_version(version), said);
         }
     }
 

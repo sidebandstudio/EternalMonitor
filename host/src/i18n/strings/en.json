@@ -1284,7 +1284,6 @@
   "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.",
   "A new Beta is ready": "A new Beta is ready",
   "A new version is ready": "A new version is ready",
-  "About half a minute, and Windows asks you first.": "About half a minute, and Windows asks you first.",
   "About half a minute. After that, EternalMonitor stays closed.": "About half a minute. After that, EternalMonitor stays closed.",
   "After that it stays closed. Leave the PC on until then.": "After that it stays closed. Leave the PC on until then.",
   "All changes": "All changes",
@@ -1319,8 +1318,6 @@
   "Restart the PC, then update again.": "Restart the PC, then update again.",
   "Setup couldn't finish": "Setup couldn't finish",
   "Show": "Show",
-  "Show less": "Show less",
-  "That's in the new version.": "That's in the new version.",
   "The best of this version, and all changes.": "The best of this version, and all changes.",
   "The download didn't come through": "The download didn't come through",
   "The download was damaged, so we threw it away": "The download was damaged, so we threw it away",
@@ -1340,7 +1337,6 @@
   "Updated, but the second screen needs a repair": "Updated, but the second screen needs a repair",
   "Updated. Everything is as it was": "Updated. Everything is as it was",
   "Updating EternalMonitor": "Updating EternalMonitor",
-  "What's in it": "What's in it",
   "What's new": "What's new",
   "What's new in EternalMonitor": "What's new in EternalMonitor",
   "When I'm done": "When I'm done",
@@ -1360,5 +1356,8 @@
   "Code for the app": "Code for the app",
   "Beta": "Beta",
   "On your iPhone or iPad": "On your iPhone or iPad",
-  "Point its camera at the code.": "Point its camera at the code."
+  "Point its camera at the code.": "Point its camera at the code.",
+  "EternalMonitor {version} is ready": "EternalMonitor {version} is ready",
+  "Takes about half a minute.": "Takes about half a minute.",
+  "Windows asks you first.": "Windows asks you first."
 }

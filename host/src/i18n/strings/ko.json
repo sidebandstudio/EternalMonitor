@@ -1284,7 +1284,6 @@
   "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "해당 기기에서 EternalMonitor를 업데이트하면 연결됩니다. 설정에서 이전 버전 앱을 30일 더 허용할 수 있습니다.",
   "A new Beta is ready": "새 베타가 준비되었습니다",
   "A new version is ready": "새 버전이 준비되었습니다",
-  "About half a minute, and Windows asks you first.": "30초쯤 걸리며, Windows에서 먼저 물어봅니다.",
   "About half a minute. After that, EternalMonitor stays closed.": "30초쯤 걸립니다. 그다음에는 EternalMonitor가 닫힌 채로 있습니다.",
   "After that it stays closed. Leave the PC on until then.": "그다음에는 닫힌 채로 있습니다. 그때까지 PC를 켜 두세요.",
   "All changes": "모든 변경 사항",
@@ -1319,8 +1318,6 @@
   "Restart the PC, then update again.": "PC를 다시 시작한 뒤 다시 업데이트하세요.",
   "Setup couldn't finish": "설치를 끝내지 못했습니다",
   "Show": "표시",
-  "Show less": "간단히 보기",
-  "That's in the new version.": "새 버전에 들어 있습니다.",
   "The best of this version, and all changes.": "이 버전의 핵심과 모든 변경 사항.",
   "The download didn't come through": "다운로드하지 못했습니다",
   "The download was damaged, so we threw it away": "다운로드한 파일이 손상되어 삭제했습니다",
@@ -1340,7 +1337,6 @@
   "Updated, but the second screen needs a repair": "업데이트했지만 두 번째 화면을 수리해야 합니다",
   "Updated. Everything is as it was": "업데이트했습니다. 모든 것이 그대로입니다",
   "Updating EternalMonitor": "EternalMonitor 업데이트 중",
-  "What's in it": "들어 있는 것",
   "What's new": "새로운 점",
   "What's new in EternalMonitor": "EternalMonitor의 새로운 점",
   "When I'm done": "다 쓴 다음에",
@@ -1360,5 +1356,8 @@
   "Code for the app": "앱 코드",
   "Beta": "베타",
   "On your iPhone or iPad": "iPhone 또는 iPad에서",
-  "Point its camera at the code.": "기기의 카메라로 코드를 비추세요."
+  "Point its camera at the code.": "기기의 카메라로 코드를 비추세요.",
+  "EternalMonitor {version} is ready": "EternalMonitor {version}이 준비되었습니다",
+  "Takes about half a minute.": "30초쯤 걸립니다.",
+  "Windows asks you first.": "Windows에서 먼저 물어봅니다."
 }

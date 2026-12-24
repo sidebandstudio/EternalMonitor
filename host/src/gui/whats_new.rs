@@ -61,75 +61,101 @@ pub(super) fn said(words: &Words) -> String {
     i18n::given(here, english)
 }
 
-/// "New", "Better" or "Fixed", with its sign.
-pub(super) fn tag(ui: &mut Ui, kind: Kind) -> Response {
-    let (icon, text) = match kind {
-        Kind::New => (Icon::Spark, tr("New")),
-        Kind::Better => (Icon::Up, tr("Better")),
-        Kind::Fixed => (Icon::Check, tr("Fixed")),
-    };
-    let (fill, line, color) = match kind {
-        Kind::New => (ACCENT, Stroke::NONE, ON_ACCENT),
-        Kind::Better => (
-            mix(SURFACE, ACCENT, 5),
-            Stroke::new(1.0, mix(SURFACE, ACCENT, 55)),
-            ACCENT,
-        ),
-        Kind::Fixed => (SURFACE_HOVER, Stroke::NONE, TEXT_MUTED),
-    };
-    let galley =
-        ui.painter()
-            .layout_no_wrap(text.to_owned(), FontId::new(CAPTION, semibold()), color);
-    let size = vec2(galley.size().x + 28.0, 21.0);
+/// Between the words "New", "Better" and "Fixed" and what they are about.
+const WORD_GAP: f32 = 18.0;
+
+fn word(kind: Kind) -> (&'static str, egui::Color32) {
+    match kind {
+        Kind::New => (tr("New"), ACCENT),
+        Kind::Better => (tr("Better"), mix(TEXT_MUTED, ACCENT, 48)),
+        Kind::Fixed => (tr("Fixed"), TEXT_MUTED),
+    }
+}
+
+/// "New", "Better" or "Fixed" in its colour, in a column at least `width`
+/// wide.
+fn kind_word(ui: &mut Ui, kind: Kind, width: f32) -> Response {
+    let (text, color) = word(kind);
+    let font = FontId::new(BODY, semibold());
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
+    let size = vec2(galley.size().x.max(width), galley.size().y);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, text));
     widgets::automation_id(&response, text);
-    let painter = ui.painter();
-    painter.rect(rect, 6.0, fill, line, StrokeKind::Inside);
-    let sign = Rect::from_center_size(rect.left_center() + vec2(13.0, 0.0), vec2(11.0, 11.0));
-    icons::paint(painter, sign, icon, color);
-    let at = pos2(rect.left() + 21.0, rect.center().y - galley.size().y / 2.0);
-    painter.galley(at, galley, color);
+    ui.painter().galley(rect.min, galley, color);
     response
 }
 
-/// The fixes in one row of a list, closed until it is clicked.
-fn fixes(ui: &mut Ui, fixes: &[String], open: &mut bool) -> Response {
-    let row = widgets::fold_row(ui, &i18n::fixes(fixes.len()), "", *open);
-    if row.clicked() {
-        *open = !*open;
-    }
-    widgets::fold(ui, "fixes", *open, |ui| {
-        fix_lines(ui, fixes);
-        ui.add_space(12.0);
-    });
-    row
-}
-
-/// The same between other text.
-pub(super) fn fixes_line(ui: &mut Ui, fixes: &[String], open: &mut bool) {
-    if widgets::fold_line(ui, &i18n::fixes(fixes.len()), *open).clicked() {
-        *open = !*open;
-    }
-    widgets::fold(ui, "fixes", *open, |ui| {
-        ui.add_space(5.0);
-        fix_lines(ui, fixes);
-    });
-}
-
-fn fix_lines(ui: &mut Ui, fixes: &[String]) {
+/// What a release brings, in one grid wherever it is listed: the kind, as wide
+/// as the longest of the three words, then the thing. `things` are titles with
+/// what there is to say about them. The fixes are the last row, closed until
+/// it is clicked, and stand at the same edge.
+pub(super) fn grid(
+    ui: &mut Ui,
+    things: &[(Kind, String, String)],
+    fixes: &[String],
+    open: &mut bool,
+) {
+    let width = [Kind::New, Kind::Better, Kind::Fixed]
+        .map(|kind| {
+            widgets::text_width(ui, word(kind).0, |text| {
+                RichText::new(text).size(BODY).family(semibold())
+            })
+        })
+        .into_iter()
+        .fold(0.0, f32::max);
+    let row = |ui: &mut Ui, kind, content: &mut dyn FnMut(&mut Ui, Response)| {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing = vec2(WORD_GAP, 0.0);
+            let kind = kind_word(ui, kind, width);
+            ui.vertical(|ui| content(ui, kind));
+        });
+    };
     ui.spacing_mut().item_spacing.y = 9.0;
-    for fix in fixes {
-        check_line(ui, fix, TEXT_MUTED);
+    for (kind, title, text) in things {
+        row(ui, *kind, &mut |ui, _| {
+            widgets::wrapped(ui, title, |title| {
+                RichText::new(title).size(BODY).color(TEXT)
+            });
+            if !text.is_empty() {
+                ui.add_space(2.0);
+                widgets::wrapped(ui, text, muted);
+            }
+        });
     }
+    if fixes.is_empty() {
+        return;
+    }
+    row(ui, Kind::Fixed, &mut |ui, kind| {
+        let regular = egui::FontFamily::Proportional;
+        let line = widgets::fold_line(ui, &i18n::fixes(fixes.len()), regular, *open);
+        ui.ctx().accesskit_node_builder(line.id, |node| {
+            node.set_described_by(vec![kind.id.accesskit_id()])
+        });
+        if line.clicked() {
+            *open = !*open;
+        }
+        widgets::fold(ui, "fixes", *open, |ui| {
+            ui.add_space(7.0);
+            for (n, fix) in fixes.iter().enumerate() {
+                if n > 0 {
+                    ui.add_space(5.0);
+                }
+                widgets::wrapped(ui, fix, |fix| {
+                    RichText::new(fix).size(BODY).color(TEXT_MUTED)
+                });
+            }
+        });
+    });
 }
 
-fn check_line(ui: &mut Ui, text: &str, color: egui::Color32) {
+/// "Your iPad and your settings are still here."
+fn calm_line(ui: &mut Ui, text: &str) {
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         let (sign, _) = ui.allocate_exact_size(vec2(14.0, 17.0), Sense::hover());
         let sign = Rect::from_center_size(sign.center(), vec2(13.0, 13.0));
-        icons::paint(ui.painter(), sign, Icon::Check, color);
+        icons::paint(ui.painter(), sign, Icon::Check, ACCENT);
         ui.vertical(|ui| {
             widgets::wrapped(ui, text, |text| {
                 RichText::new(text).size(BODY).color(TEXT_MUTED)
@@ -212,7 +238,7 @@ impl AnalyzerApp {
                 tr("Your iPad and your settings are still here."),
                 tr("Your devices and your settings are still here."),
             );
-            check_line(ui, calm, ACCENT);
+            calm_line(ui, calm);
         }
         ui.add_space(14.0);
         let chosen = self.news.chosen;
@@ -248,12 +274,13 @@ impl AnalyzerApp {
             .map(|f| said(&f.title))
             .collect();
         if !list.is_empty() {
-            let card = widgets::list_card().show(ui, |ui| {
+            let was = self.news.fixes_open;
+            let card = list_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                fixes(ui, &list, &mut self.news.fixes_open)
+                grid(ui, &[], &list, &mut self.news.fixes_open);
             });
             let now = ui.input(|input| input.time);
-            if card.inner.clicked() {
+            if self.news.fixes_open != was {
                 self.news.fixes_opened = self.news.fixes_open.then_some(now);
             }
             // What opens stays in sight, also below the edge of the window.
@@ -329,35 +356,40 @@ impl AnalyzerApp {
         {
             ui.add_space(GAP);
             let version = release.version.to_string();
-            widgets::group(
-                ui,
+            let heading = trf("Version {version}", &[("version", &version)]);
+            let heading = ui.label(muted(&heading).family(medium()));
+            widgets::automation_id(
+                &heading,
                 &trf("Version {version}", &[("version", &version)]),
-                |ui| {
-                    let (fixed, others): (Vec<_>, Vec<_>) = release
-                        .things(self.platform)
-                        .partition(|thing| thing.kind == Kind::Fixed);
-                    for (n, thing) in others.iter().enumerate() {
-                        if n > 0 {
-                            widgets::rule(ui);
-                        }
-                        change_row(ui, thing);
-                    }
-                    if fixed.is_empty() {
-                        return;
-                    }
-                    if !others.is_empty() {
-                        widgets::rule(ui);
-                    }
-                    let list: Vec<_> = fixed.iter().map(|thing| said(&thing.title)).collect();
-                    let was = self.news.open.contains(&at);
-                    let mut open = was;
-                    ui.push_id(at, |ui| fixes(ui, &list, &mut open));
-                    if open != was {
-                        self.news.open.retain(|release| *release != at);
-                        self.news.open.extend(open.then_some(at));
-                    }
-                },
             );
+            ui.add_space(8.0);
+            let (fixed, others): (Vec<_>, Vec<_>) = release
+                .things(self.platform)
+                .partition(|thing| thing.kind == Kind::Fixed);
+            let fixed: Vec<_> = fixed.iter().map(|thing| said(&thing.title)).collect();
+            let others: Vec<_> = others
+                .iter()
+                .map(|thing| {
+                    let text = if thing.text.is_empty() {
+                        String::new()
+                    } else {
+                        said(&thing.text)
+                    };
+                    (thing.kind, said(&thing.title), text)
+                })
+                .collect();
+            let was = self.news.open.contains(&at);
+            let mut open = was;
+            ui.push_id(at, |ui| {
+                list_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    grid(ui, &others, &fixed, &mut open);
+                });
+            });
+            if open != was {
+                self.news.open.retain(|release| *release != at);
+                self.news.open.extend(open.then_some(at));
+            }
         }
         if ui.input(|input| input.key_pressed(Key::Escape)) {
             self.leave_changes();
@@ -399,28 +431,9 @@ impl AnalyzerApp {
     }
 }
 
-fn change_row(ui: &mut Ui, thing: &Thing) {
-    ui.add_space(11.0);
-    ui.horizontal_top(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        let top = ui.cursor().left_top();
-        // The titles line up, whichever tag is before them.
-        let width = [tr("New"), tr("Better")]
-            .map(|text| widgets::text_width(ui, text, |text| faint(text).family(semibold())))
-            .into_iter()
-            .fold(0.0, f32::max);
-        tag(ui, thing.kind);
-        ui.add_space((top.x + width + 44.0 - ui.cursor().left()).max(10.0));
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 3.0;
-            ui.add_space(2.0);
-            widgets::wrapped(ui, &said(&thing.title), strong);
-            if !thing.text.is_empty() {
-                widgets::wrapped(ui, &said(&thing.text), muted);
-            }
-        });
-    });
-    ui.add_space(11.0);
+/// Around a [`grid`] on a page.
+fn list_frame() -> Frame {
+    widgets::list_card().inner_margin(egui::Margin::symmetric(16, 14))
 }
 
 /// One thing on the left, a radio button.
@@ -429,7 +442,8 @@ fn thing_card(ui: &mut Ui, thing: &Thing, chosen: bool) -> Response {
     let text = said(&thing.title);
     let width = ui.available_width();
     let galley = widgets::wrapped_galley(ui, &text, width - 2.0 * PAD, strong);
-    let height = 2.0 * PAD - 2.0 + 21.0 + 6.0 + galley.size().y;
+    let word = ui.fonts_mut(|fonts| fonts.row_height(&FontId::new(BODY, semibold())));
+    let height = 2.0 * PAD - 2.0 + word + 4.0 + galley.size().y;
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     response.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, chosen, &text));
     widgets::automation_id(&response, &text);
@@ -452,8 +466,8 @@ fn thing_card(ui: &mut Ui, thing: &Thing, chosen: bool) -> Response {
     widgets::focus_ring(ui, &response, rect, 12.0);
     let inside = rect.shrink2(vec2(PAD, PAD - 1.0));
     ui.scope_builder(egui::UiBuilder::new().max_rect(inside), |ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        let kind = tag(ui, thing.kind);
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let kind = kind_word(ui, thing.kind, 0.0);
         ui.ctx().accesskit_node_builder(response.id, |node| {
             node.set_described_by(vec![kind.id.accesskit_id()])
         });

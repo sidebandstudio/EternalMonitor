@@ -1284,7 +1284,6 @@
   "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "そのデバイスのEternalMonitorをアップデートすると接続できます。設定で、古いアプリをあと30日間許可できます。",
   "A new Beta is ready": "新しいベータ版の準備ができました",
   "A new version is ready": "新しいバージョンの準備ができました",
-  "About half a minute, and Windows asks you first.": "30秒ほどです。最初にWindowsが確認します。",
   "About half a minute. After that, EternalMonitor stays closed.": "30秒ほどです。そのあとEternalMonitorは閉じたままになります。",
   "After that it stays closed. Leave the PC on until then.": "そのあとは閉じたままになります。それまでPCの電源を切らないでください。",
   "All changes": "すべての変更",
@@ -1319,8 +1318,6 @@
   "Restart the PC, then update again.": "PCを再起動してから、もう一度アップデートしてください。",
   "Setup couldn't finish": "インストーラーを完了できませんでした",
   "Show": "表示",
-  "Show less": "閉じて短く表示",
-  "That's in the new version.": "新しいバージョンの内容です。",
   "The best of this version, and all changes.": "このバージョンの見どころと、すべての変更。",
   "The download didn't come through": "ダウンロードできませんでした",
   "The download was damaged, so we threw it away": "ダウンロードが壊れていたので削除しました",
@@ -1340,7 +1337,6 @@
   "Updated, but the second screen needs a repair": "アップデートしましたが、セカンドスクリーンの修復が必要です",
   "Updated. Everything is as it was": "アップデートしました。すべて元のままです",
   "Updating EternalMonitor": "EternalMonitorをアップデートしています",
-  "What's in it": "内容を見る",
   "What's new": "新着情報",
   "What's new in EternalMonitor": "EternalMonitorの新着情報",
   "When I'm done": "終わってから",
@@ -1360,5 +1356,8 @@
   "Code for the app": "アプリのコード",
   "Beta": "ベータ版",
   "On your iPhone or iPad": "iPhoneまたはiPadで",
-  "Point its camera at the code.": "そのカメラをコードに向けてください。"
+  "Point its camera at the code.": "そのカメラをコードに向けてください。",
+  "EternalMonitor {version} is ready": "EternalMonitor {version}の準備ができました",
+  "Takes about half a minute.": "30秒ほどかかります。",
+  "Windows asks you first.": "最初にWindowsが確認します。"
 }

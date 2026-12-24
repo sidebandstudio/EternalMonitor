@@ -53,7 +53,7 @@ struct WhatsNewView: View {
     @ViewBuilder private func page(wide: Bool) -> some View {
         heading(L("What's new in EternalMonitor"))
         if afterUpdate {
-            CheckLine(text: L("Your computers and your settings are still here."), color: Theme.accent)
+            CalmLine(text: L("Your computers and your settings are still here."))
                 .padding(.top, 8)
         }
         Group {
@@ -86,10 +86,8 @@ struct WhatsNewView: View {
         }
         .padding(.top, 22)
         if !since.fixes.isEmpty {
-            FixesFold(fixes: since.fixes, isOpen: $opensFixes)
-                .padding(.horizontal, 16)
-                .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.surface))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+            ThingsGrid(things: [], fixes: since.fixes, isOpen: $opensFixes)
+                .modifier(ThingsFrame())
                 .padding(.top, 14)
         }
     }
@@ -102,8 +100,8 @@ struct WhatsNewView: View {
                 withAnimation(reduceMotion ? nil : Motion.screen) { chosen = at }
                 plays += 1
             } label: {
-                VStack(alignment: .leading, spacing: 7) {
-                    KindTag(kind: thing.kind)
+                VStack(alignment: .leading, spacing: 5) {
+                    KindWord(kind: thing.kind)
                     Text(thing.title.said)
                         .font(.app(17, .semibold, relativeTo: .body))
                         .foregroundStyle(Theme.text)
@@ -115,7 +113,7 @@ struct WhatsNewView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(thing.title.said), \(KindTag.word(thing.kind))")
+            .accessibilityLabel("\(thing.title.said), \(thing.kind.word)")
             .accessibilityHint(thing.detail.said)
             .accessibilityAddTraits(isChosen ? .isSelected : [])
             .accessibilityIdentifier("whatsNew.\(thing.id)")
@@ -211,43 +209,45 @@ extension [String: String] {
     }
 }
 
-/// "New" or "Better", with its sign.
-struct KindTag: View {
-    let kind: WhatsNewRelease.Kind
-
-    static func word(_ kind: WhatsNewRelease.Kind) -> String {
-        switch kind {
+extension WhatsNewRelease.Kind {
+    var word: String {
+        switch self {
         case .new: L("New")
         case .better: L("Better")
         case .fixed: L("Fixed")
         }
     }
+}
+
+/// "New", "Better" or "Fixed" in its colour.
+private struct KindWord: View {
+    let kind: WhatsNewRelease.Kind
+    /// In a column that is as wide as the longest of the three.
+    var inColumn = false
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        HStack(spacing: 5) {
-            Image(systemName: kind == .new ? "asterisk" : kind == .better ? "arrow.up" : "checkmark")
-                .font(.system(size: 10, weight: .bold))
-            Text(Self.word(kind)).font(.app(13, .semibold, relativeTo: .caption))
+        ZStack(alignment: .leading) {
+            if inColumn {
+                ForEach([WhatsNewRelease.Kind.new, .better, .fixed], id: \.self) { text($0).hidden() }
+            }
+            text(kind).foregroundStyle(kind == .new ? Theme.accent : kind == .better ? Theme.accentMuted : Theme.textMuted)
         }
-        .foregroundStyle(kind == .new ? Theme.onAccent : kind == .better ? Theme.accent : Theme.textMuted)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4)
-        .background(shape.fill(kind == .new ? Theme.accent : kind == .better ? Theme.accent.opacity(0.06) : Theme.surfaceRaised))
-        .overlay(shape.strokeBorder(kind == .better ? Theme.accent.opacity(0.6) : .clear, lineWidth: 1))
         .accessibilityHidden(true)
+    }
+
+    private func text(_ kind: WhatsNewRelease.Kind) -> some View {
+        Text(kind.word).font(.app(15, .semibold, relativeTo: .callout)).fixedSize()
     }
 }
 
-private struct CheckLine: View {
+private struct CalmLine: View {
     let text: String
-    var color = Theme.textMuted
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Image(systemName: "checkmark")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(color)
+                .foregroundStyle(Theme.accent)
                 .accessibilityHidden(true)
             Text(text)
                 .font(.app(16, relativeTo: .callout))
@@ -257,42 +257,111 @@ private struct CheckLine: View {
     }
 }
 
-/// All fixes in one line, closed until it is tapped.
-struct FixesFold: View {
-    let fixes: [WhatsNewRelease.Thing]
+/// Words that open what is under them, with the arrow right behind them.
+private struct FoldLine: View {
+    let text: String
+    var weight = AppFontFace.regular
     @Binding var isOpen: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Button {
-                withAnimation(reduceMotion ? nil : Motion.screen) { isOpen.toggle() }
-            } label: {
-                HStack(spacing: 12) {
-                    Text(FixesCount.text(fixes.count))
-                        .font(.app(17, .medium, relativeTo: .body))
-                        .foregroundStyle(Theme.text)
-                    Spacer(minLength: 0)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Theme.textMuted)
-                        .rotationEffect(.degrees(isOpen ? 180 : 0))
-                }
-                .frame(minHeight: 52)
-                .contentShape(Rectangle())
+        Button {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { isOpen.toggle() }
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(text)
+                    .font(.app(16, weight, relativeTo: .callout))
+                    .foregroundStyle(Theme.text)
+                    .multilineTextAlignment(.leading)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Theme.textMuted)
+                    .rotationEffect(.degrees(isOpen ? 180 : 0))
             }
-            .buttonStyle(.plain)
-            .accessibilityValue(isOpen ? L("Open") : L("Closed"))
-            .accessibilityIdentifier("whatsNew.fixes")
-            if isOpen {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(fixes) { CheckLine(text: $0.title.said) }
+            // A finger's worth, without moving the rows apart.
+            .contentShape(Rectangle().inset(by: -12))
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(isOpen ? L("Open") : L("Closed"))
+    }
+}
+
+/// What a release brings, in one grid wherever it is listed: the kind, as wide
+/// as the longest of the three words, then the thing. The fixes are the last
+/// row, closed until it is tapped, and stand at the same edge.
+private struct ThingsGrid: View {
+    let things: [WhatsNewRelease.Thing]
+    let fixes: [WhatsNewRelease.Thing]
+    @Binding var isOpen: Bool
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ForEach(things) { thing in
+                row(thing.kind) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(thing.title.said)
+                            .font(.app(16, relativeTo: .callout))
+                            .foregroundStyle(Theme.text)
+                        if !thing.detail.isEmpty {
+                            Text(thing.detail.said)
+                                .font(.app(15, relativeTo: .callout))
+                                .foregroundStyle(Theme.textMuted)
+                        }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(.bottom, 16)
-                .transition(.opacity)
+                .accessibilityElement(children: .combine)
+                .accessibilityValue(thing.kind.word)
+            }
+            if !fixes.isEmpty {
+                row(.fixed) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        FoldLine(text: FixesCount.text(fixes.count), isOpen: $isOpen)
+                            .accessibilityHint(L("Fixed"))
+                            .accessibilityIdentifier("whatsNew.fixes")
+                        if isOpen {
+                            VStack(alignment: .leading, spacing: 8) {
+                                ForEach(fixes) { fix in
+                                    Text(fix.title.said)
+                                        .font(.app(16, relativeTo: .callout))
+                                        .foregroundStyle(Theme.textMuted)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .padding(.top, 10)
+                            .transition(.opacity)
+                        }
+                    }
+                }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .clipped()
+    }
+
+    @ViewBuilder private func row(_ kind: WhatsNewRelease.Kind, @ViewBuilder content: () -> some View) -> some View {
+        if textSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) {
+                KindWord(kind: kind)
+                content()
+            }
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 18) {
+                KindWord(kind: kind, inColumn: true)
+                content()
+            }
+        }
+    }
+}
+
+private struct ThingsFrame: ViewModifier {
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        content
+            .padding(16)
+            .background(shape.fill(Theme.surface))
+            .overlay(shape.strokeBorder(Theme.border, lineWidth: 1))
     }
 }
 
@@ -302,35 +371,10 @@ private struct ReleaseChanges: View {
     @State private var opensFixes = false
 
     var body: some View {
-        let others = release.things.filter { $0.kind != .fixed }
-        let fixes = release.things.filter { $0.kind == .fixed }
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(others.enumerated()), id: \.element.id) { at, thing in
-                if at > 0 { SettingsLine() }
-                VStack(alignment: .leading, spacing: 7) {
-                    KindTag(kind: thing.kind)
-                    Text(thing.title.said)
-                        .font(.app(17, .medium, relativeTo: .body))
-                        .foregroundStyle(Theme.text)
-                    if !thing.detail.isEmpty {
-                        Text(thing.detail.said)
-                            .font(.app(15, relativeTo: .callout))
-                            .foregroundStyle(Theme.textMuted)
-                    }
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 14)
-                .accessibilityElement(children: .combine)
-                .accessibilityValue(KindTag.word(thing.kind))
-            }
-            if !fixes.isEmpty {
-                if !others.isEmpty { SettingsLine() }
-                FixesFold(fixes: fixes, isOpen: $opensFixes)
-            }
-        }
-        .padding(.horizontal, 16)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Theme.surface))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Theme.border, lineWidth: 1))
+        ThingsGrid(things: release.things.filter { $0.kind != .fixed },
+                   fixes: release.things.filter { $0.kind == .fixed },
+                   isOpen: $opensFixes)
+            .modifier(ThingsFrame())
     }
 }
 
@@ -339,6 +383,7 @@ private struct ReleaseChanges: View {
 struct UpdatedLine: View {
     @ObservedObject private var news = WhatsNew.shared
     @ObservedObject private var language = LanguageStore.shared
+    @State private var opensAll = false
     @State private var opensFixes = false
 
     var body: some View {
@@ -358,8 +403,16 @@ struct UpdatedLine: View {
                         .buttonStyle(PillButtonStyle())
                         .accessibilityIdentifier("updated.ok")
                 }
-                ForEach(since.others) { CheckLine(text: $0.title.said).padding(.top, 10) }
-                if !since.fixes.isEmpty { FixesFold(fixes: since.fixes, isOpen: $opensFixes) }
+                VStack(alignment: .leading, spacing: 14) {
+                    if !since.others.isEmpty { FoldLine(text: L("What's new"), weight: .medium, isOpen: $opensAll) }
+                    if since.others.isEmpty || opensAll {
+                        ThingsGrid(things: since.others, fixes: since.fixes, isOpen: $opensFixes)
+                            .transition(.opacity)
+                    }
+                }
+                // Where the words above begin.
+                .padding(.leading, 30)
+                .padding(.top, 8)
             }
             .card(padding: 16)
             .accessibilityElement(children: .contain)

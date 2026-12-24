@@ -1284,7 +1284,6 @@
   "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "حدّث EternalMonitor على ذلك الجهاز، ثم سيتصل. يمكن للإعدادات السماح للتطبيقات الأقدم لمدة 30 يومًا أخرى.",
   "A new Beta is ready": "إصدار Beta جديد جاهز",
   "A new version is ready": "إصدار جديد جاهز",
-  "About half a minute, and Windows asks you first.": "نحو نصف دقيقة، ويسألك Windows أولًا.",
   "About half a minute. After that, EternalMonitor stays closed.": "نحو نصف دقيقة. بعد ذلك يبقى EternalMonitor مغلقًا.",
   "After that it stays closed. Leave the PC on until then.": "بعد ذلك يبقى مغلقًا. اترك الكمبيوتر يعمل حتى ذلك الحين.",
   "All changes": "كل التغييرات",
@@ -1319,8 +1318,6 @@
   "Restart the PC, then update again.": "أعد تشغيل الكمبيوتر، ثم حدّث مجددًا.",
   "Setup couldn't finish": "تعذّر على المثبّت الإكمال",
   "Show": "إظهار",
-  "Show less": "إظهار أقل",
-  "That's in the new version.": "هذا ما في الإصدار الجديد.",
   "The best of this version, and all changes.": "أفضل ما في هذا الإصدار، وكل التغييرات.",
   "The download didn't come through": "لم يكتمل التنزيل",
   "The download was damaged, so we threw it away": "كان التنزيل تالفًا، فتخلصنا منه",
@@ -1340,7 +1337,6 @@
   "Updated, but the second screen needs a repair": "تم التحديث، لكن الشاشة الثانية تحتاج إلى إصلاح",
   "Updated. Everything is as it was": "تم التحديث. كل شيء كما كان",
   "Updating EternalMonitor": "جارٍ تحديث EternalMonitor",
-  "What's in it": "ما الذي فيه",
   "What's new": "ما الجديد",
   "What's new in EternalMonitor": "ما الجديد في EternalMonitor",
   "When I'm done": "عندما أنتهي",
@@ -1360,5 +1356,8 @@
   "Code for the app": "رمز التطبيق",
   "Beta": "النسخة التجريبية",
   "On your iPhone or iPad": "على iPhone أو iPad لديك",
-  "Point its camera at the code.": "وجّه كاميرته نحو الرمز."
+  "Point its camera at the code.": "وجّه كاميرته نحو الرمز.",
+  "EternalMonitor {version} is ready": "EternalMonitor {version} جاهز",
+  "Takes about half a minute.": "يستغرق نحو نصف دقيقة.",
+  "Windows asks you first.": "يسألك Windows أولًا."
 }

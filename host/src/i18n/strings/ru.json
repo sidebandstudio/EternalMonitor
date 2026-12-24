@@ -1284,7 +1284,6 @@
   "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Обновите EternalMonitor на этом устройстве, и оно подключится. В настройках можно разрешить старые версии ещё на 30 дней.",
   "A new Beta is ready": "Готова новая Beta",
   "A new version is ready": "Готова новая версия",
-  "About half a minute, and Windows asks you first.": "Около полминуты, и сначала Windows спросит вас.",
   "About half a minute. After that, EternalMonitor stays closed.": "Около полминуты. После этого EternalMonitor останется закрытым.",
   "After that it stays closed. Leave the PC on until then.": "После этого он останется закрытым. До тех пор не выключайте ПК.",
   "All changes": "Все изменения",
@@ -1319,8 +1318,6 @@
   "Restart the PC, then update again.": "Перезагрузите ПК и обновите ещё раз.",
   "Setup couldn't finish": "Установщик не смог закончить",
   "Show": "Посмотреть",
-  "Show less": "Свернуть",
-  "That's in the new version.": "Это есть в новой версии.",
   "The best of this version, and all changes.": "Лучшее в этой версии и все изменения.",
   "The download didn't come through": "Скачать не получилось",
   "The download was damaged, so we threw it away": "Загрузка была повреждена, и мы её удалили",
@@ -1340,7 +1337,6 @@
   "Updated, but the second screen needs a repair": "Обновлено, но второй экран нужно починить",
   "Updated. Everything is as it was": "Обновлено. Всё как было",
   "Updating EternalMonitor": "EternalMonitor обновляется",
-  "What's in it": "Что в ней",
   "What's new": "Что нового",
   "What's new in EternalMonitor": "Что нового в EternalMonitor",
   "When I'm done": "Когда закончу",
@@ -1360,5 +1356,8 @@
   "Code for the app": "Код приложения",
   "Beta": "Бета-версия",
   "On your iPhone or iPad": "На вашем iPhone или iPad",
-  "Point its camera at the code.": "Наведите его камеру на код."
+  "Point its camera at the code.": "Наведите его камеру на код.",
+  "EternalMonitor {version} is ready": "Готова версия EternalMonitor {version}",
+  "Takes about half a minute.": "Займёт около полминуты.",
+  "Windows asks you first.": "Сначала Windows спросит вас."
 }

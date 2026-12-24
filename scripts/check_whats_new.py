@@ -7,8 +7,8 @@
 One file per release, <version>.json, read by the Windows and Mac app
 (host/src/whats_new.rs), the iPhone and iPad app (Core/WhatsNew.swift) and
 latest_json.py. "size" is "big" (a page with cards), "small" (one line) or
-"nothing" (nothing anyone would notice). "reason" is the one thing the offer
-names. Each of the "things" is new, better or fixed, "for" some of the apps,
+"nothing" (nothing anyone would notice). "reason" is the best thing about it,
+a whole sentence for the offer. Each of the "things" is new, better or fixed, "for" some of the apps,
 with a "title". One with a "scene" and a "text" has a card on the page. Fixes
 never have one: they are listed together, in one closed line. "try" names the
 place "Try it" leads to.
@@ -41,7 +41,7 @@ LONGEST = {"title": 70, "text": 130, "reason": 64}
 VERSION = re.compile(r"\d+\.\d+")
 PLURALS = {
     "en": {"one", "other"}, "es": {"one", "other"}, "ar": {"one", "two", "few", "many", "other"},
-    "zh-Hans": {"other"}, "hi": {"other"}, "ru": {"one", "few", "many"}, "ja": {"other"},
+    "zh-Hans": {"other"}, "hi": {"one", "other"}, "ru": {"one", "few", "many"}, "ja": {"other"},
     "pt-BR": {"one", "other"}, "fr": {"one", "other"}, "de": {"one", "other"}, "ko": {"other"},
 }
 
@@ -64,6 +64,8 @@ def check_words(where, words, kind):
             yield f"{where}, {language}: {len(text)} characters, at most {LONGEST[kind]}"
         elif kind != "text" and VERSION.search(text):
             yield f"{where}, {language}: names a version, not what gets better"
+        elif kind == "reason" and text[-1] not in ".!。！।":
+            yield f"{where}, {language}: must be a sentence with its full stop"
     for language in set(words) - set(LANGUAGES):
         yield f"{where} has the unknown language {language}"
 

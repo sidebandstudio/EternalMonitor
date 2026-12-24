@@ -1,17 +1,17 @@
 {
  "size": "big",
  "reason": {
-  "en": "A new first page, and your iPhone works too",
-  "es": "Una nueva primera página, y tu iPhone también funciona",
-  "ar": "صفحة أولى جديدة، ويعمل iPhone أيضًا",
-  "zh-Hans": "全新首页，iPhone 也能用了",
-  "hi": "नया पहला पेज, और आपका iPhone भी चलता है",
-  "ru": "Новая первая страница, и ваш iPhone тоже подойдёт",
-  "ja": "新しい最初のページ。iPhoneでも使えます",
-  "pt-BR": "Uma nova primeira página, e seu iPhone também funciona",
-  "fr": "Une nouvelle première page, et votre iPhone fonctionne aussi",
-  "de": "Eine neue erste Seite, und dein iPhone geht auch",
-  "ko": "새로운 첫 페이지, 그리고 iPhone에서도 돼요"
+  "en": "Your iPhone works as a second screen now.",
+  "es": "Tu iPhone ahora también sirve de segunda pantalla.",
+  "ar": "يعمل iPhone الآن كشاشة ثانية.",
+  "zh-Hans": "iPhone 现在也能当第二屏幕。",
+  "hi": "आपका iPhone अब दूसरी स्क्रीन बन सकता है।",
+  "ru": "Теперь iPhone тоже может быть вторым экраном.",
+  "ja": "iPhoneをセカンドスクリーンとして使えるようになりました。",
+  "pt-BR": "Seu iPhone agora funciona como segunda tela.",
+  "fr": "Votre iPhone sert maintenant de second écran.",
+  "de": "Dein iPhone geht jetzt auch als zweiter Bildschirm.",
+  "ko": "이제 iPhone도 두 번째 화면으로 쓸 수 있습니다."
  },
  "things": [
   {

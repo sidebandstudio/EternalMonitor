@@ -548,3 +548,33 @@ fn an_iphones_owner_reads_no_ipad_in_any_language() {
     for_iphone(false);
     assert_eq!(tr("Ready for your iPad"), "Ready for your iPad");
 }
+
+#[test]
+fn small_things_are_counted_in_every_language() {
+    for lang in Lang::ALL {
+        for count in 0..=121 {
+            let said = fixes_in(lang, count);
+            // Arabic has words for one and two.
+            let counted = said.contains(&count.to_string());
+            assert!(
+                counted || lang == Lang::Ar && matches!(count, 1 | 2),
+                "{}: {said:?}",
+                lang.code()
+            );
+        }
+    }
+    assert_eq!(fixes_in(Lang::En, 1), "1 small thing");
+    assert_eq!(fixes_in(Lang::En, 6), "6 small things");
+    let russian = [1, 3, 5, 11, 21, 22].map(|count| fixes_in(Lang::Ru, count));
+    assert_eq!(
+        russian,
+        [
+            "1 мелочь",
+            "3 мелочи",
+            "5 мелочей",
+            "11 мелочей",
+            "21 мелочь",
+            "22 мелочи"
+        ]
+    );
+}

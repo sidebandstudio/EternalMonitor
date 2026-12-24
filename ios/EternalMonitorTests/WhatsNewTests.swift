@@ -57,8 +57,8 @@ final class WhatsNewTests: XCTestCase {
     }
 
     func testTheNumberOfFixesIsRightInEveryLanguage() {
-        XCTAssertEqual(FixesCount.text(1, language: .en), "1 fix")
-        XCTAssertEqual(FixesCount.text(4, language: .en), "4 fixes")
+        XCTAssertEqual(FixesCount.text(1, language: .en), "1 small thing")
+        XCTAssertEqual(FixesCount.text(4, language: .en), "4 small things")
         let russian = [1: "one", 2: "few", 5: "many", 11: "many", 21: "one", 22: "few", 112: "many"]
         for (count, form) in russian { XCTAssertEqual(FixesCount.form(count, .ru), form, "\(count)") }
         let arabic = [0: "other", 1: "one", 2: "two", 3: "few", 10: "few", 11: "many", 100: "other", 103: "few"]

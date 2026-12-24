@@ -1,15 +1,15 @@
 {
  "fixes": {
-  "en": {"one": "{n} fix", "other": "{n} fixes"},
-  "es": {"one": "{n} corrección", "other": "{n} correcciones"},
-  "ar": {"one": "إصلاح واحد", "two": "إصلاحان", "few": "{n} إصلاحات", "many": "{n} إصلاحًا", "other": "{n} إصلاح"},
-  "zh-Hans": {"other": "{n} 项修复"},
-  "hi": {"other": "{n} सुधार"},
-  "ru": {"one": "{n} исправление", "few": "{n} исправления", "many": "{n} исправлений"},
-  "ja": {"other": "{n}件の修正"},
-  "pt-BR": {"one": "{n} correção", "other": "{n} correções"},
-  "fr": {"one": "{n} correction", "other": "{n} corrections"},
-  "de": {"one": "{n} Fehler behoben", "other": "{n} Fehler behoben"},
-  "ko": {"other": "수정 {n}개"}
+  "en": {"one": "{n} small thing", "other": "{n} small things"},
+  "es": {"one": "{n} cosa pequeña", "other": "{n} cosas pequeñas"},
+  "ar": {"one": "شيء صغير واحد", "two": "شيئان صغيران", "few": "{n} أشياء صغيرة", "many": "{n} شيئًا صغيرًا", "other": "{n} شيء صغير"},
+  "zh-Hans": {"other": "{n} 个小问题"},
+  "hi": {"one": "{n} छोटी चीज़", "other": "{n} छोटी चीज़ें"},
+  "ru": {"one": "{n} мелочь", "few": "{n} мелочи", "many": "{n} мелочей"},
+  "ja": {"other": "細かな点{n}件"},
+  "pt-BR": {"one": "{n} coisa pequena", "other": "{n} coisas pequenas"},
+  "fr": {"one": "{n} petit détail", "other": "{n} petits détails"},
+  "de": {"one": "{n} Kleinigkeit", "other": "{n} Kleinigkeiten"},
+  "ko": {"other": "작은 문제 {n}개"}
  }
 }

@@ -35,7 +35,7 @@ final class WhatsNewUITests: UITestCase {
 
         // The fixes are one closed line that says how many there are.
         XCTAssertTrue(app.swipeUp(toReveal: fixes))
-        XCTAssertEqual(fixes.label, "2 fixes")
+        XCTAssertEqual(fixes.label, "2 small things")
         XCTAssertEqual(fixes.value as? String, "Closed")
         fixes.tap()
         XCTAssertEqual(fixes.value as? String, "Open")

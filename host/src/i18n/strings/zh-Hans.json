@@ -1284,7 +1284,6 @@
   "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "在该设备上更新 EternalMonitor 后即可连接。你也可以在“设置”中再允许旧版 App 连接 30 天。",
   "A new Beta is ready": "新的 Beta 版已就绪",
   "A new version is ready": "新版本已就绪",
-  "About half a minute, and Windows asks you first.": "大约半分钟，Windows 会先询问你。",
   "About half a minute. After that, EternalMonitor stays closed.": "大约半分钟。之后 EternalMonitor 会保持关闭。",
   "After that it stays closed. Leave the PC on until then.": "之后会保持关闭。在那之前请不要关电脑。",
   "All changes": "所有更改",
@@ -1319,8 +1318,6 @@
   "Restart the PC, then update again.": "重启电脑，然后再次更新。",
   "Setup couldn't finish": "安装程序没能完成",
   "Show": "显示",
-  "Show less": "收起",
-  "That's in the new version.": "这些就在新版本里。",
   "The best of this version, and all changes.": "这个版本的亮点和所有更改。",
   "The download didn't come through": "下载没有完成",
   "The download was damaged, so we threw it away": "下载的文件已损坏，我们已将它丢弃",
@@ -1340,7 +1337,6 @@
   "Updated, but the second screen needs a repair": "已更新，但第二屏幕需要修复",
   "Updated. Everything is as it was": "已更新。一切和之前一样",
   "Updating EternalMonitor": "正在更新 EternalMonitor",
-  "What's in it": "包含什么",
   "What's new": "新变化",
   "What's new in EternalMonitor": "EternalMonitor 新变化",
   "When I'm done": "等我用完",
@@ -1360,5 +1356,8 @@
   "Code for the app": "App 二维码",
   "Beta": "测试版",
   "On your iPhone or iPad": "在你的 iPhone 或 iPad 上",
-  "Point its camera at the code.": "用它的相机对准二维码。"
+  "Point its camera at the code.": "用它的相机对准二维码。",
+  "EternalMonitor {version} is ready": "EternalMonitor {version} 已就绪",
+  "Takes about half a minute.": "大约需要半分钟。",
+  "Windows asks you first.": "Windows 会先询问你。"
 }

@@ -96,7 +96,7 @@ struct WhatsNewSince {
     }
 }
 
-/// "3 fixes" in the app's language (`i18n/whats-new/words.json`).
+/// "3 small things", the fixes, in the app's language (`i18n/whats-new/words.json`).
 enum FixesCount {
     private static let forms: [String: [String: String]] = {
         guard let url = Bundle.main.url(forResource: "words", withExtension: "json", subdirectory: "whats-new"),
