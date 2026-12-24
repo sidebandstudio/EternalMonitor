@@ -93,4 +93,12 @@ try {
     }
     if (Get-Process app -ErrorAction SilentlyContinue | Where-Object Path -eq $app) { throw 'The app that hung still runs' }
     Write-Output "PASS: started once as the person here, with no more rights than the desktop, and its answer came back"
-} finally { Remove-Item $root -Recurse -Force }
+} finally {
+    # Windows can hold the program for a moment. What stays is a note, never the result.
+    foreach ($try in 1..20) {
+        Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
+        if (!(Test-Path $root)) { break }
+        Start-Sleep -Milliseconds 250
+    }
+    if (Test-Path $root) { Write-Output "Note: $root is still there" }
+}

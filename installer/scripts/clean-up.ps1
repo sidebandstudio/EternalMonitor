@@ -49,7 +49,15 @@ try {
         $ended = $result -notin $notYet -and (Get-ScheduledTask -TaskName $TaskName).State -ne 'Running'
     } until ($ended -or $watch.Elapsed.TotalSeconds -ge $within)
     if (!$ended) {
+        # The app lives on for about a second after its task was stopped, and its file goes next.
+        $late = @(Get-Process -ErrorAction SilentlyContinue | Where-Object Path -eq $App)
         Stop-ScheduledTask -TaskName $TaskName
+        foreach ($process in $late) {
+            if (!$process.WaitForExit(5000)) {
+                $process.Kill()
+                $process.WaitForExit(5000) | Out-Null
+            }
+        }
         Write-Output 'The app did not end in time.'
         exit $notDone
     }
