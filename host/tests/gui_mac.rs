@@ -1555,9 +1555,11 @@ fn the_first_start_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
     press(&mut home, "Not now");
     assert!(image(&home, "Code for the app"));
     press(&mut home, "I have it already");
-    assert!(image(&home, "QR code"));
+    // The code would lead nowhere yet.
+    assert!(!image(&home, "QR code"));
     shared.local_network_refused.store(false, Ordering::SeqCst);
     home.run_steps(4);
+    assert!(image(&home, "QR code"));
     snapshot(&mut home, "mac-first-connect");
     iphone(&shared);
     home.run_steps(4);

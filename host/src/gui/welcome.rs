@@ -377,7 +377,11 @@ impl AnalyzerApp {
         let Some(welcome) = &mut self.welcome else {
             return;
         };
-        welcome.looked |= looks;
+        if looks && !welcome.looked {
+            welcome.looked = true;
+            // That is news: the help for "nothing yet" waits anew.
+            welcome.waits_since = None;
+        }
         if let Some(since) = welcome.connected {
             if now - since >= DONE_FOR || client.info.is_none() {
                 self.end_welcome();

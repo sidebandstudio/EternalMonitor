@@ -3065,6 +3065,7 @@ fn the_first_start_ends_with_the_first_picture(pc: &Pc, results: &mut SnapshotRe
     shared.ipad_looks.store(true, Ordering::SeqCst);
     home.run_steps(4);
     assert!(shows(&home, "Your iPhone or iPad is looking for this PC"));
+    assert!(!shows(&home, "Nothing yet?"), "that is news");
 
     live(&shared, wifi());
     home.run_steps(4);

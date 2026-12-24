@@ -877,12 +877,11 @@ fn dialog_fits(h: &Harness<'_, AnalyzerApp>, landmark: &str, width: f32, place: 
     }
 }
 
-/// In German, whatever Home, Settings, Check connection and Send feedback
-/// show is translated, apart from names, numbers and addresses. A text in no
-/// table has no id.
 /// Every page of the first start in the smallest window, with its path below
 /// and nothing to scroll to.
 fn the_first_start_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotResults) {
+    // No cable is left from the pages before.
+    PIPELINE_STATS.lock().usb_ipads = 0;
     let steps = ["Get the app", "Connect it", "Done", "Skip"];
     for (n, lang) in (200..).zip(eternal_host::i18n::Lang::ALL) {
         let code = lang.code();
@@ -933,6 +932,9 @@ fn click_any(h: &mut Harness<'_, AnalyzerApp>, name: &str) {
     h.run_steps(4);
 }
 
+/// In German, whatever Home, Settings, Check connection and Send feedback
+/// show is translated, apart from names, numbers and addresses. A text in no
+/// table has no id.
 fn nothing_stays_english(shared: &SharedControl) {
     save_language(Some("de"));
     let mut h = harness(shared, egui::vec2(820.0, 3000.0));
