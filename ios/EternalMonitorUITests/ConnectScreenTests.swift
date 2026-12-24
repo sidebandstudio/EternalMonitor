@@ -292,6 +292,7 @@ final class ConnectScreenTests: UITestCase {
         let card = app.otherElements["star.question"].frame, screen = app.frame
         XCTAssertGreaterThan(card.midY, screen.midY)
         XCTAssertLessThanOrEqual(card.maxY, screen.maxY)
+        Thread.sleep(forTimeInterval: 0.6)  // It has faded in.
         capture("star-question", app)
         app.buttons["star.notNow"].tap()
         XCTAssertTrue(gone(words, within: 5), "Not now did not take it away")
@@ -323,6 +324,7 @@ final class ConnectScreenTests: UITestCase {
         let app = launchWithStar(["-appLanguage", "de", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         XCTAssertTrue(app.staticTexts["star.words"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.buttons["star.yes"].isHittable && app.buttons["star.notNow"].isHittable)
+        Thread.sleep(forTimeInterval: 0.6)  // It has faded in.
         capture("star-question-de-largest", app)
     }
 
