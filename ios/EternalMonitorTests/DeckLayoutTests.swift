@@ -4,78 +4,103 @@ import XCTest
 final class DeckLayoutTests: XCTestCase {
     /// Sound, microphone, player and three programs, as a computer starts.
     private let usual = [2, 1, 3, 1, 1, 1]
-    private let full = [Int](repeating: 1, count: 12)
+    private let eight = [Int](repeating: 1, count: 8), full = [Int](repeating: 1, count: 12)
+    private struct Room {
+        let name: String, size: CGSize, isPhone: Bool
+        init(_ name: String, _ width: CGFloat, _ height: CGFloat, isPhone: Bool = false) {
+            (self.name, size, self.isPhone) = (name, CGSize(width: width, height: height), isPhone)
+        }
+    }
     /// What the header and the edges leave of each screen.
-    private let rooms: [(name: String, size: CGSize, isPhone: Bool)] = [
-        ("iPad 11, upright", .init(width: 834, height: 1114), false), ("iPad 11, side", .init(width: 1210, height: 738), false),
-        ("iPad 13, upright", .init(width: 1032, height: 1280), false), ("iPad 13, side", .init(width: 1376, height: 936), false),
-        ("iPad mini, upright", .init(width: 744, height: 1037), false), ("iPad mini, side", .init(width: 1133, height: 648), false),
-        ("half an iPad", .init(width: 600, height: 738), false),
-        ("iPhone", .init(width: 402, height: 726), true), ("iPhone, side", .init(width: 750, height: 329), true),
-        ("small iPhone", .init(width: 375, height: 595), true), ("small iPhone, side", .init(width: 667, height: 303), true),
-        ("Duo open", .init(width: 626, height: 808), true), ("Duo closed", .init(width: 400, height: 508), true),
+    private let rooms = [
+        Room("iPad 11, upright", 802, 1090), Room("iPad 11, side", 1178, 714), Room("iPad 13, upright", 1000, 1256),
+        Room("iPad 13, side", 1344, 912), Room("iPad mini, upright", 712, 1013), Room("iPad mini, side", 1101, 624),
+        Room("half an iPad", 568, 714), Room("iPhone", 370, 690, isPhone: true), Room("iPhone, side", 718, 300, isPhone: true),
+        Room("small iPhone", 343, 560, isPhone: true), Room("small iPhone, side", 635, 275, isPhone: true),
+        Room("Duo open", 594, 784, isPhone: true), Room("Duo closed", 368, 484, isPhone: true),
     ]
+    private let pages = [[], [1], [1, 1, 1], [2, 1, 3, 1, 1, 1], [Int](repeating: 1, count: 8), [Int](repeating: 1, count: 12), [3, 3, 3, 3],
+                         [1, 1, 3, 1, 2, 1, 1, 1], [1, 3, 1, 3, 2, 1], [2, 2, 2, 2], [1, 2, 1, 2, 1, 2, 1]]
 
-    private func best(_ pages: [[Int]], _ room: (name: String, size: CGSize, isPhone: Bool), largeKeys: Bool = false) -> DeckLayout {
-        DeckLayout.best(for: pages, in: room.size, lowest: room.isPhone ? 96 : 76, largeKeys: largeKeys)
+    private func best(_ pages: [[Int]], _ room: Room, changing: Bool = false, largeKeys: Bool = false) -> DeckLayout {
+        DeckLayout.best(for: pages, in: room.size, lowest: room.isPhone ? 96 : 76, changing: changing, largeKeys: largeKeys)
     }
 
-    private func each(_ layout: DeckLayout, _ room: CGSize) -> CGSize {
-        guard layout.shown == 2 else { return room }
-        return layout.isBeside ? CGSize(width: room.width / 2, height: room.height) : CGSize(width: room.width, height: room.height / 2)
-    }
-
-    func testTheKeysFillEveryScreen() {
+    /// The keys go from edge to edge, below each other as far as they are
+    /// needed, and no place without a key shows.
+    func testAFewKeysFillTheScreen() {
         for room in rooms {
-            for pages in [[usual], [usual, full]] {
-                let layout = best(pages, room), page = each(layout, room.size)
-                XCTAssertLessThanOrEqual(layout.size.width, page.width, room.name)
-                XCTAssertLessThanOrEqual(layout.size.height, page.height, room.name)
-                let filled = layout.size.width * layout.size.height / (page.width * page.height)
-                XCTAssertGreaterThan(filled, 0.8, "\(room.name): \(layout)")
-                // Keys, not bars.
-                let shape = layout.cell.width / layout.cell.height
-                XCTAssertTrue((0.68...1.31).contains(shape), "\(room.name): \(layout.cell)")
+            for widths in [usual, eight, full] {
+                let page = best([widths], room).pages[0], place = "\(room.name) \(widths.count): \(page)"
+                XCTAssertEqual(page.size.width, room.size.width, accuracy: 0.5, place)
+                XCTAssertLessThanOrEqual(page.size.height, room.size.height + 0.5, place)
+                XCTAssertGreaterThan(page.size.height, room.size.height * 0.78, place)
+                XCTAssertFalse(page.isGrid, place)
+                XCTAssertGreaterThanOrEqual(min(page.cell.width, page.cell.height), 78, place)
+                // Every row is full but for keys without a wide one among them.
+                var cells = page.widths.reduce(0, +)
+                if case .key(let width) = page.add { cells += width }
+                XCTAssertEqual(cells, page.rows * page.columns, place)
             }
         }
+        // Large enough to hit without looking.
+        let six = best([usual], rooms[1]).pages[0].cell, several = best([eight], rooms[1]).pages[0].cell
+        XCTAssertGreaterThan(min(six.width, six.height), 200)
+        XCTAssertGreaterThan(min(several.width, several.height), 200)
     }
 
-    func testTwoPagesShowWhereTheirKeysStayLarge() {
+    func testPagesShowTogetherWhereTheirKeysStayLarge() {
         for room in rooms {
-            let layout = best([usual, full], room)
-            let isPad = !room.isPhone || room.name == "Duo open"
-            XCTAssertEqual(layout.shown, isPad ? 2 : 1, room.name)
-            if isPad { XCTAssertEqual(layout.isBeside, room.size.width > room.size.height, room.name) }
-            XCTAssertGreaterThanOrEqual(min(layout.cell.width, layout.cell.height), isPad ? 104 : 94, room.name)
-            XCTAssertEqual(best([usual], room).shown, 1, room.name)
-            let large = best([usual, full], room, largeKeys: true)
-            XCTAssertEqual(large.shown, 1, room.name)
-            XCTAssertGreaterThanOrEqual(large.cell.width, layout.cell.width, room.name)
+            let layout = best([usual, [1, 1, 1]], room)
+            XCTAssertEqual(layout.isTogether, min(room.size.width, room.size.height) >= 500, room.name)
+            let large = best([usual, [1, 1, 1]], room, largeKeys: true)
+            XCTAssertFalse(large.isTogether, room.name)
+            guard layout.isTogether else { continue }
+            XCTAssertEqual(layout.pages[0].cell, layout.pages[1].cell, "one size of key on one screen")
+            let sizes = layout.pages.map(\.size)
+            let taken = layout.isBeside ? CGSize(width: sizes[0].width + DeckLayout.gap + sizes[1].width, height: max(sizes[0].height, sizes[1].height))
+                : CGSize(width: max(sizes[0].width, sizes[1].width), height: sizes[0].height + DeckLayout.gap + sizes[1].height)
+            XCTAssertLessThanOrEqual(taken.width, room.size.width + 0.5, room.name)
+            XCTAssertLessThanOrEqual(taken.height, room.size.height + 0.5, room.name)
+            XCTAssertGreaterThanOrEqual(min(layout.pages[0].cell.width, layout.pages[0].cell.height), 112, room.name)
         }
+        XCTAssertFalse(best([usual, eight, full], rooms[0]).isTogether, "three: each has the screen")
     }
 
-    /// Whatever is on a page, it has room, and so does one more.
+    /// Whatever is on a page, it has a place, in its order, and so does one
+    /// more. While changing, that is every place there is.
     func testNothingIsLeftOffThePage() {
-        for widths in [[], usual, full, [3, 3, 3, 3], [1, 1, 3, 1, 2, 1, 1, 1], [1, 3, 1, 3, 2, 1], [2, 2, 2, 2], [1, 2, 1, 2, 1, 2, 1]] {
+        for widths in pages {
             for room in rooms {
-                let layout = best([widths], room)
-                let taken = DeckFlow.taken(widths, columns: layout.columns)
-                XCTAssertEqual(taken.count, widths.reduce(0, +))
-                let places = layout.rows * layout.columns
-                XCTAssertLessThan(taken.max() ?? 0, places, "\(widths) \(room.name)")
-                if DeckFlow.free(after: widths) > 0 { XCTAssertLessThan((taken.max() ?? -1) + 1, places, "\(widths) \(room.name)") }
+                for changing in [false, true] {
+                    let page = best([widths], room, changing: changing).pages[0], place = "\(widths) \(room.name) \(changing)"
+                    XCTAssertEqual(page.widths.count, widths.count, place)
+                    XCTAssertTrue(zip(page.widths, widths).allSatisfy { $0 >= $1 }, place)
+                    let taken = DeckFlow.taken(page.widths, columns: page.columns), places = page.rows * page.columns
+                    XCTAssertEqual(taken.count, page.widths.reduce(0, +), place)
+                    XCTAssertLessThan(taken.max() ?? -1, places, place)
+                    let hasRoom = DeckFlow.free(after: widths) > 0
+                    if changing {
+                        XCTAssertTrue(page.isGrid && page.widths == widths && places >= Deck.columns * Deck.rows, place)
+                        if hasRoom { XCTAssertLessThan((taken.max() ?? -1) + 1, places, place) }
+                    } else {
+                        XCTAssertEqual(page.add != .none, hasRoom, place)
+                        if case .key(let width) = page.add { XCTAssertLessThan((taken.max() ?? -1) + width, places, place) }
+                    }
+                }
             }
         }
     }
 
-    /// A page that is seen twice has the same keys in the same places.
-    func testAddingAButtonMovesNoKey() {
+    /// Keys keep still while buttons come and go under a finger.
+    func testAddingAButtonWhileChangingMovesNoKey() {
         for room in rooms {
-            var page = [1], before = best([page], room)
+            var page = [1], before = best([page], room, changing: true).pages[0]
             while DeckFlow.free(after: page) > 0 {
                 page.append(1)
-                let now = best([page], room)
-                XCTAssertEqual(now, before, "\(room.name) \(page.count)")
+                let now = best([page], room, changing: true).pages[0]
+                XCTAssertEqual(now.cell, before.cell, "\(room.name) \(page.count)")
+                XCTAssertEqual(now.columns, before.columns, "\(room.name) \(page.count)")
                 before = now
             }
         }

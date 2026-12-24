@@ -56,8 +56,8 @@ final class HapticsTests: XCTestCase {
     }
 
     func testOnlyDevicesThatCanOfferIt() {
-        for model in ["iPhone12,1", "iPhone19,4", "iPad16,3", "iPad14,8", "iPad15,3", "iPad17,1"] { XCTAssertTrue(Haptics.isOffered(model: model), model) }
-        for model in ["iPad14,3", "iPad13,18", "iPad15,7", "iPad7,5", "iPad"] { XCTAssertFalse(Haptics.isOffered(model: model), model) }
+        XCTAssertTrue(Haptics.isOffered(noun: "iPhone"))
+        XCTAssertFalse(Haptics.isOffered(noun: "iPad"), "it has no motor")
     }
 
     func testAKeyFeelsWhatItIsAboutToDo() {

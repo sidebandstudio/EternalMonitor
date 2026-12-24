@@ -143,7 +143,7 @@ struct SettingsView: View {
     private var vibration: some View {
         if Haptics.isOffered {
             SettingsSwitch(title: L("Vibration"),
-                           detail: DeviceNoun.isPhone ? L("A short tap when you press something") : L("In Apple Pencil Pro and on trackpads that can"),
+                           detail: L("A short tap when you press something"),
                            isOn: $vibrates, id: "settings.vibration")
             SettingsLine()
         }

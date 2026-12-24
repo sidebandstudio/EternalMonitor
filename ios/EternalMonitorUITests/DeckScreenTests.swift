@@ -151,7 +151,7 @@ final class DeckScreenTests: UITestCase {
         XCTAssertTrue(light.buttons["deck.6"].waitForExistence(timeout: 15))
         let notes = light.buttons["deck.5"].frame, paint = light.buttons["deck.6"].frame
         // The yellow beside the drawing in the picture of Notes.
-        let yellow = CGPoint(x: notes.minX + 16, y: notes.minY + 29)
+        let yellow = CGPoint(x: notes.midX - notes.width * 0.155, y: notes.minY + notes.height * 0.415)
         XCTAssertTrue(shows(150...255, at: yellow), "Not the picture")
 
         let app = launch("deck", "silent", dimsAfter: 1)

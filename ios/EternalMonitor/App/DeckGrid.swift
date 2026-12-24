@@ -8,9 +8,8 @@ struct DeckGrid: View {
     let columns: Int
     let cell: CGSize
     var spacing: CGFloat = 10
-    /// On a screen of its own the buttons are keys, in this many rows, and a
-    /// free place is a key without a picture.
-    var rows: Int?
+    /// On a screen of its own the buttons are keys, laid out like this.
+    var keys: DeckLayout.Page?
     /// Where a new button goes, and how to move and name one.
     var editor: DeckEditor?
     /// The hardware keyboard's place in the panel.
@@ -19,40 +18,64 @@ struct DeckGrid: View {
 
     private var large: Bool { cell.width > 105 && cell.height > 105 }
     /// A cell doesn't grow with the text, so the text stops where it is full.
-    private var largestText: DynamicTypeSize { !large ? .xLarge : cell.height < 150 ? .xxxLarge : .accessibility3 }
-    private var look: DeckTile.Look { rows == nil ? .tile(large: large) : .key(cell) }
-    private var widths: [Int] { page.buttons.map(\.form.width) }
+    private var largestText: DynamicTypeSize {
+        guard large else { return .xLarge }
+        let least = keys == nil ? cell.height : min(cell.width, cell.height)
+        return least < 170 ? .xxxLarge : least < 240 ? .accessibility1 : .accessibility3
+    }
+    private var look: DeckTile.Look { keys == nil ? .tile(large: large) : .key(cell) }
+    private var widths: [Int] { keys?.widths ?? page.buttons.map(\.form.width) }
 
     var body: some View {
-        DeckFlow(columns: columns, cell: cell, spacing: spacing) {
-            ForEach(Array(page.buttons.enumerated()), id: \.element.id) { at, button in
-                DeckTile(model: model, button: button, editor: editor, page: page, at: at, look: look, focus: focus, frames: frames)
-                    .layoutValue(key: DeckFlow.Width.self, value: button.form.width)
-            }
-            if let editor {
-                ForEach(0..<free, id: \.self) { slot in
-                    FreePlace(isFirst: slot == 0, dashed: rows == nil || editor.isOn, look: look, focused: slot == 0 && focus == .deckAdd(page.id)) {
-                        editor.edit(.add(page.id))
-                    } drop: { editor.drop($0, page.id, page.buttons.count) }
-                        .modifier(FirstPlace(action: slot == 0 ? .deckAdd(page.id) : nil, frames: frames))
-                }
-            }
+        VStack(spacing: spacing) {
+            flow
+            if keys?.add == .row, let editor { add(editor, isFirst: true).frame(height: DeckLayout.addHeight) }
         }
         .background(alignment: .topLeading) {
-            if let rows { DeckPlates(taken: DeckFlow.taken(widths, columns: columns), columns: columns, rows: rows, cell: cell, spacing: spacing, radius: look.radius) }
+            if let keys, keys.isGrid {
+                DeckPlates(taken: DeckFlow.taken(widths, columns: columns), columns: columns, rows: keys.rows, cell: cell, spacing: spacing, radius: look.radius)
+                    .transition(.opacity)
+            }
         }
         .dynamicTypeSize(...largestText)
     }
 
-    /// As many as the page takes, and as there are keys left.
+    private var flow: some View {
+        DeckFlow(columns: columns, cell: cell, spacing: spacing) {
+            ForEach(Array(page.buttons.enumerated()), id: \.element.id) { at, button in
+                DeckTile(model: model, button: button, editor: editor, page: page, at: at, look: look, focus: focus, frames: frames)
+                    .layoutValue(key: DeckFlow.Width.self, value: at < widths.count ? widths[at] : button.form.width)
+            }
+            if let editor {
+                ForEach(0..<free, id: \.self) { slot in
+                    add(editor, isFirst: slot == 0).layoutValue(key: DeckFlow.Width.self, value: addWidth)
+                }
+            }
+        }
+    }
+
+    private func add(_ editor: DeckEditor, isFirst: Bool) -> some View {
+        FreePlace(isFirst: isFirst, dashed: keys?.isGrid != false, look: look, focused: isFirst && focus == .deckAdd(page.id)) {
+            editor.edit(.add(page.id))
+        } drop: { editor.drop($0, page.id, page.buttons.count) }
+            .modifier(FirstPlace(action: isFirst ? .deckAdd(page.id) : nil, frames: frames))
+    }
+
+    private var addWidth: Int { if case .key(let width) = keys?.add { width } else { 1 } }
+
+    /// As many as the page takes, and as there are places left. One is enough
+    /// while the buttons aren't being changed.
     private var free: Int {
         let free = DeckFlow.free(after: page.buttons.map(\.form))
-        guard let rows else { return free }
-        return min(free, rows * columns - ((DeckFlow.taken(widths, columns: columns).max() ?? -1) + 1))
+        guard let keys else { return free }
+        guard keys.isGrid else { return addsAKey ? 1 : 0 }
+        return min(free, keys.rows * columns - ((DeckFlow.taken(widths, columns: columns).max() ?? -1) + 1))
     }
+
+    private var addsAKey: Bool { if case .key = keys?.add { true } else { false } }
 }
 
-/// The keys nothing is on, so that a page looks the same whatever is on it.
+/// The places nothing is on, while the buttons are being changed.
 private struct DeckPlates: View {
     let taken: Set<Int>
     let columns: Int
@@ -65,7 +88,7 @@ private struct DeckPlates: View {
         Canvas { context, _ in
             for place in 0..<rows * columns where !taken.contains(place) {
                 let at = CGPoint(x: CGFloat(place % columns) * (cell.width + spacing), y: CGFloat(place / columns) * (cell.height + spacing))
-                context.fill(Path(roundedRect: CGRect(origin: at, size: cell), cornerRadius: radius, style: .continuous), with: .color(Color(hex: 0x101012)))
+                context.fill(Path(roundedRect: CGRect(origin: at, size: cell), cornerRadius: radius, style: .continuous), with: .color(FreePlace.plate))
             }
         }
         .frame(width: CGFloat(columns) * (cell.width + spacing), height: CGFloat(rows) * (cell.height + spacing))
@@ -157,17 +180,20 @@ private struct FreePlace: View {
     let add: () -> Void
     let drop: ([String]) -> Bool
 
+    /// Darker than a key: nothing is on it.
+    static let plate = Color(hex: 0x101012)
+
     var body: some View {
         Group {
             if isFirst {
                 Button(action: add) {
                     Image(systemName: "plus")
                         .font(.system(size: 20 * look.scale, weight: .medium))
-                        .foregroundStyle(dashed ? Theme.textMuted : Theme.textFaint)
+                        .foregroundStyle(Theme.textMuted)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .overlay(edge(Theme.textFaint))
                 }
-                .buttonStyle(KeyStyle(fill: .clear, radius: look.radius, focused: focused, moment: .choice))
+                .buttonStyle(KeyStyle(fill: dashed ? .clear : Self.plate, radius: look.radius, focused: focused, moment: .choice))
                 .accessibilityLabel(L("Add a button"))
                 .accessibilityIdentifier("deck.add")
             } else {
