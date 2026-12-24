@@ -322,9 +322,11 @@ impl SharpText {
         again
     }
 
-    /// An iPad connected.
+    /// An iPad connected. The PC is judged anew: before, nothing was encoded.
     pub(crate) fn connected(&self) {
-        for refused in &mut self.state.lock().refused {
+        let mut state = self.state.lock();
+        state.judge = Judge::default();
+        for refused in &mut state.refused {
             refused.stands &= refused.away || refused.times > 1;
         }
     }
