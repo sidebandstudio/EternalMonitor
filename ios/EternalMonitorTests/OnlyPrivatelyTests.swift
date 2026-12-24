@@ -301,6 +301,14 @@ final class OnlyPrivatelyTests: XCTestCase {
         XCTAssertEqual(Set(storage.values.keys), ["Laptop|10.0.0.6:9876", "Test PC|10.0.0.9:9876"])
     }
 
+    /// PCs take turns on the cable, each with its own key.
+    func testEachPCOnTheCableKeepsItsKey() throws {
+        let pairings = PairingStore(storage: storage), usb = "USB:9877"
+        try pairings.save(token: Data(1...16), hostName: "Test PC", address: usb, replaces: false)
+        try pairings.save(token: Data(17...32), hostName: "Laptop", address: usb, replaces: false)
+        XCTAssertEqual(storage.values, ["Test PC|\(usb)": Data(1...16), "Laptop|\(usb)": Data(17...32)])
+    }
+
     /// An offer that names the paired PC, from one without its key.
     func testNoOfferTakesThePlaceOfAKey() async throws {
         let pc = OtherPC(), port = pc.port, host = host, theirs = theirs
@@ -360,10 +368,18 @@ final class OnlyPrivatelyTests: XCTestCase {
     func testSilenceIsNoReasonToSpeakTheOldWay() async throws {
         let pc = OtherPC(); pc.start(); defer { pc.stop() }
         let manager = try app(for: pc); defer { manager.cancel() }
+        let browser = FakePCBrowser()
+        browser.current = [DiscoveredHost(name: "EternalMonitor (Test PC)", address: "127.0.0.1", port: pc.port)]
+        manager.makePCBrowser = { browser }
         manager.returnToLastPC()
         try await until("no answer") { manager.problem == .noReply(usb: false) }
         XCTAssertEqual(hellos(pc), [])
         XCTAssertFalse(pc.all.isEmpty)
+        // It is back, without this iPad's key: the screen says so.
+        let port = pc.port
+        pc.answer = { Self.cannotShow($0, port: port).map { [$0] } ?? [] }
+        try await until("the question") { manager.problem == .notRecognized }
+        XCTAssertEqual(hellos(pc), [])
     }
 
     /// Keys or pairings that can't be read aren't the same as none.
@@ -445,6 +461,7 @@ final class OnlyPrivatelyTests: XCTestCase {
             // A normal update brings a key for at least one PC.
             storage.values["Another PC|10.0.0.9:9876"] = Data(33...48)
             UserDefaults.standard.removeObject(forKey: "allowedPCs")
+            if hasKey { KnownPCs.connectedWithoutKey("Test PC") }
             // The last one's Cancel switched it off.
             UserDefaults.standard.set(true, forKey: "returnToLastPC")
             let manager = try app(for: pc, paired: false); defer { manager.cancel() }
@@ -454,6 +471,7 @@ final class OnlyPrivatelyTests: XCTestCase {
             XCTAssertNil(manager.pairingPrompt)
             XCTAssertFalse(pc.all.contains { OtherPC.kind($0) == CodeWire.askType }, "nor is there a wait")
             XCTAssertEqual(storage.values.count, hasKey ? 2 : 1)
+            XCTAssertEqual(UserDefaults.standard.dictionary(forKey: "allowedPCs")?["Test PC"] == nil, hasKey, "a key is more than a yes")
         }
     }
 
@@ -468,6 +486,14 @@ final class OnlyPrivatelyTests: XCTestCase {
         XCTAssertEqual(hellos(other), [])
         XCTAssertTrue(other.all.contains { OtherPC.kind($0) == CodeWire.askType })
         XCTAssertNil(manager.hostInfo)
+        // By its address alone, where the list has it by that name.
+        manager.cancel()
+        let scanner = NetworkScanner()
+        scanner.hosts = [DiscoveredHost(name: "EternalMonitor (DESKTOP-1)", address: "127.0.0.1", port: other.port, givenName: "Test PC")]
+        manager.discoveryForHelp = scanner
+        manager.connect(host: "127.0.0.1", port: other.port)
+        try await until("no answer again") { manager.problem == .noReply(usb: false) }
+        XCTAssertEqual(hellos(other), [])
     }
 
     /// Another PC at the private one's address is that other PC, and changes
@@ -514,12 +540,14 @@ final class OnlyPrivatelyTests: XCTestCase {
         let before = OtherPC(), pc = SealedPC(host: host, key: real)
         pc.start(); defer { pc.stop() }
         let manager = try app(for: before); defer { manager.cancel() }
+        storage.values["Test PC|10.0.0.7:9876"] = Data(1...16)
         manager.connect(host: "127.0.0.1", port: pc.port, name: "Test PC")
         try await until("the session") { manager.hostInfo != nil }
         XCTAssertNil(manager.problem)
         XCTAssertNil(manager.pairingPrompt)
         XCTAssertEqual(hellos(pc), [])
         XCTAssertEqual(storage.values["Test PC|127.0.0.1:\(pc.port)"], PairingStore.reference(host))
+        XCTAssertEqual(storage.values["Test PC|10.0.0.7:9876"], PairingStore.reference(host), "no older key speaks for it any more")
     }
 
     /// The PC was set up again, or has an older version now. It isn't
@@ -581,6 +609,7 @@ final class OnlyPrivatelyTests: XCTestCase {
             try await until("no answer") { manager.problem == .noReply(usb: false) }
             XCTAssertEqual(manager.attemptPCName, "Test PC", "the screen says which")
             XCTAssertEqual(manager.attemptPrivatePCs, [host])
+            XCTAssertTrue(manager.attemptPCKnown)
             manager.forgetThisPC()
             XCTAssertNil(manager.problem)
             XCTAssertNil(try keys.load(hostId: host))

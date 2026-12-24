@@ -134,7 +134,7 @@ final class KnownPCsTests: XCTestCase {
         for ends in [{ KnownPCs.noLongerAllowed("open-pc (2)") }, { KnownPCs.connectedPrivately(self.host, names: ["DESKTOP-1", "Open-PC"]) }] {
             KnownPCs.connectedWithoutKey("OPEN-PC", now: start)
             ends()
-            XCTAssertNotEqual(known(now: start).kind(of: PC(names: ["OPEN-PC"])), .allowed)
+            XCTAssertEqual(known(now: start).allowedNames, [])
         }
     }
 

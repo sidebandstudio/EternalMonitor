@@ -359,6 +359,12 @@ final class PrivateConnectionTests: XCTestCase {
         queue.sync { connection.receive(offer(withToken: true)) }
         XCTAssertEqual(sent(), [], "too late for an offer")
         XCTAssertFalse(queue.sync { connection.hasSession })
+        // The person said yes to it as it is.
+        open(to: nil, pc: older, known: KnownPCs(oldKeys: [token: ["PC"]]), decision: .openly("PC"))
+        queue.sync { connection.sendFromApp(hello(token: token)) }
+        XCTAssertEqual(sent(), [[UInt8](hello(token: token))])
+        queue.sync { connection.receive(offer(withToken: true)) }
+        XCTAssertEqual(sent(), [])
     }
 
     /// Once a PC has offered a sealed connection, this iPad doesn't go back to
@@ -642,6 +648,14 @@ final class PrivateConnectionTests: XCTestCase {
             XCTAssertEqual(try status(), .unauthorized)
             XCTAssertTrue(queue.sync { connection.codeIsOpen })
         }
+        // The key does, and then it is private.
+        open(to: nil)
+        queue.sync { connection.sendFromApp(hello()) }
+        let asked = try who()
+        queue.sync { connection.receive(here(asked)) }
+        let question = try question(about: clientKey(1, 2)), proof = try answers(question, with: clientKey(1, 2))
+        queue.sync { connection.receive(proof) }
+        XCTAssertTrue(queue.sync { connection.isPrivate })
         open(to: nil, pc: KnownPCs.PC(names: ["PC"]), known: asPrivate)
         queue.sync { connection.sendFromApp(hello()) }
         let who = try who()
@@ -740,6 +754,8 @@ final class PrivateConnectionTests: XCTestCase {
                 XCTAssertFalse(queue.sync { connection.codeIsOpen })
                 queue.sync { connection.sendFromApp(hello(nonce: 8, code: 4711)) }
                 XCTAssertTrue(sent().allSatisfy { $0[3] == CodeWire.askType })
+                // Quiet now, it is met as an older one at once.
+                XCTAssertEqual(try hello2().clientNonce, 8)
             } else {
                 XCTAssertEqual(try status(), .unauthorized)
                 XCTAssertTrue(queue.sync { connection.codeIsOpen })
@@ -764,12 +780,13 @@ final class PrivateConnectionTests: XCTestCase {
         let stranger = FakeUDPHost.ack(nonce: 7, hostName: "Any PC", authToken: Data(17...32))
         for known in [KnownPCs(), KnownPCs(oldKeys: [token: ["PC"]]), KnownPCs(privateNames: ["PC"], oldKeys: [token: ["PC"]])] {
             open(to: nil, isUSB: true, known: known)
-            queue.sync { connection.sendFromApp(hello()) }
+            queue.sync { connection.sendFromApp(hello(code: 4711)) }
             queue.sync { connection.receive(stranger) }
             XCTAssertEqual(hears(), .newPC(nil, "Any PC"))
             XCTAssertEqual(queue.sync { connection.turnedDown }, "Any PC")
             let out = sent()
             XCTAssertFalse(out.contains { Data($0).range(of: token) != nil }, "the key")
+            XCTAssertEqual(out.compactMap(unsealed).map(\.pairingCode), [0], "nor a code: the cable has no screen for it")
             XCTAssertEqual(App.parseControl(Data(try XCTUnwrap(out.last)))?.message, .bye(.userDisconnect))
             XCTAssertEqual(try status(), .error)
         }
@@ -795,6 +812,11 @@ final class PrivateConnectionTests: XCTestCase {
         queue.sync { connection.sendFromApp(hello()) }
         queue.sync { connection.receive(stranger) }
         XCTAssertEqual(hears(), .unanswered)
+        // One that takes only sealed connections and offers none.
+        open(to: nil, isUSB: true)
+        queue.sync { connection.sendFromApp(hello()) }
+        queue.sync { connection.receive(turnedDown(accepted: 3, nonce: 7)) }
+        XCTAssertEqual(try status(), .error)
     }
 
     /// A 0.4 PC proves over the cable that it has this iPad's key. It pairs
@@ -813,6 +835,7 @@ final class PrivateConnectionTests: XCTestCase {
         queue.sync {
             connection.receive(proof(Data(count: 16)))
             connection.receive(proof(token, [Data([192, 0, 2, 10])], port: 9876))
+            connection.receive(proof(token, [Data([192, 0, 2, 10])]))
         }
         XCTAssertEqual(sent(), [], "somebody's proof, or one from Wi-Fi")
         queue.sync { connection.receive(proof(token)) }
@@ -1056,6 +1079,24 @@ final class PrivateConnectionTests: XCTestCase {
         return (msg1, Invitation(method: .code, hostId: host, nonceR: nonceR, secret: SecretBytes(copying: secret), hostVersion: "0.4.0"), asked)
     }
 
+    /// A PC that isn't known and goes quiet, or can't pair now, is met as an
+    /// older one soon. The code stays here.
+    func testACodeThatComesToNothingIsNoReasonToWait() throws {
+        open(to: nil)
+        queue.sync { connection.sendFromApp(hello(nonce: 8, code: 4711)) }
+        let who = try who(), began = Date()
+        queue.sync { connection.receive(here(who)) }
+        XCTAssertEqual(try hello2().pairingCode, 0)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 3, "on a busy Mac")
+        open(to: nil)
+        _ = try type(4711)
+        XCTAssertEqual(try hello2().pairingCode, 0, "no answer to the pairing")
+        open(to: nil)
+        let typed = try type(4711)
+        queue.sync { connection.receive(answer(3, nonce: typed.nonce, [3])) }
+        XCTAssertEqual(try hello2().pairingCode, 0)
+    }
+
     /// The code itself never leaves, and one HELLO2 is one try.
     func testTheTypedCodePairs() throws {
         let key = clientKey(1, 2)
@@ -1137,6 +1178,9 @@ final class PrivateConnectionTests: XCTestCase {
             XCTAssertTrue(queue.sync { connection.codeIsOpen && !connection.needsPairing }, way)
             queue.sync { connection.sendFromApp(typed) }
             XCTAssertEqual(try hello2().pairingCode, 0, "the app asks again: \(way)")
+            // The PC never had the code, so a yes to it isn't one to the code.
+            queue.sync { connection.receive(unsealed(.ok, nonce: 8)) }
+            XCTAssertEqual(hears(), .newPC(nil, "PC"), way)
             queue.sync { connection.sendFromApp(hello(nonce: 9, code: 4711)) }
             XCTAssertEqual(try hello2().pairingCode, 4711, "typed where it says so: \(way)")
         }
