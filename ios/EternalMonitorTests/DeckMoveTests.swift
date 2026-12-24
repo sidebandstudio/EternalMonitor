@@ -150,6 +150,29 @@ final class DeckMoveTests: XCTestCase {
         XCTAssertTrue(mover.takesPresses)
     }
 
+    /// The end of one touch was missed. The next one presses again.
+    func testAMissedEndDoesNotStopThePresses() {
+        final class Event: UIEvent {
+            var all: Set<UITouch> = []
+            override var allTouches: Set<UITouch>? { all }
+        }
+        let table = table(), mover = table.mover, fingers = DeckFingers(mover: mover), event = Event()
+        let lost = UITouch(), next = UITouch(), second = UITouch()
+        event.all = [lost]
+        fingers.touchesBegan([lost], with: event)
+        XCTAssertTrue(mover.lift(1, at: at(40), while: { fingers.areDown }))
+        XCTAssertFalse(mover.takesPresses)
+        event.all = [lost, second]
+        fingers.touchesBegan([second], with: event)
+        XCTAssertFalse(mover.takesPresses, "The first is still down")
+        event.all = [next]
+        fingers.touchesBegan([next], with: event)
+        XCTAssertTrue(mover.takesPresses)
+        event.all = []
+        fingers.touchesEnded([next], with: event)
+        XCTAssertFalse(fingers.areDown)
+    }
+
     func testWhatComesInBetweenPutsItBack() {
         for (what, happens) in [("the PC leaves", { $0.model.stop() }), ("a call", { $0.mover.putBack() }),
                                 ("the PC changes it", { $0.model.hear(Data(#"{"pages":{"computer":"PC","pages":[{"id":1,"buttons":[{"id":2,"name":"B"}]}]}}"#.utf8)) }),
