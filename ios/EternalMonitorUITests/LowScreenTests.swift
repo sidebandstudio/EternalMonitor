@@ -1,12 +1,13 @@
 import XCTest
 
-/// An iPhone on its side has little room from top to bottom: what a screen is
+/// A device on its side has little room from top to bottom: what a screen is
 /// for stays in sight without scrolling.
 final class LowScreenTests: UITestCase {
     func testTheMainButtonIsInSightSideways() throws {
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone || EMHingeAvailable(), "Only an iPhone's screen is this low")
-        for (mode, button) in [("welcome", "welcome.find"), ("found", "connect.pc"), ("two", "connect.pc"),
-                               ("address", "connect.button"), ("second", "display.disconnect"), ("draw", "display.disconnect")] {
+        let all = [("welcome", "welcome.find"), ("found", "connect.pc"), ("two", "connect.pc"),
+                   ("address", "connect.button"), ("second", "display.disconnect"), ("draw", "display.disconnect")]
+        // An iPad has the height, but for the keyboard over the address.
+        for (mode, button) in UIDevice.current.userInterfaceIdiom == .phone ? all : [all[3]] {
             let app = XCUIApplication()
             app.launchArguments = ["-allowUSB", "NO", "-didSeeOnboarding", mode == "welcome" ? "NO" : "YES", "-controlsFound", "YES"]
             app.launchEnvironment["EM_UI_PREVIEW"] = mode

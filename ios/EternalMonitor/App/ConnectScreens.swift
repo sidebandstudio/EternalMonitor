@@ -422,9 +422,9 @@ struct AddressScreen: View {
     var body: some View {
         // Side by side, or one under the other when the text is very large.
         let fields = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
-        // The keyboard leaves an iPhone on its side little room.
+        // The keyboard leaves an iPhone or a small iPad on its side little room.
         GeometryReader { geometry in
-            let tight = DeviceNoun.isPhone && geometry.size.height < 320
+            let tight = geometry.size.height < (DeviceNoun.isPhone ? 320 : 400)
             let beside = tight && geometry.size.width > 560 && !textSize.isAccessibilitySize
             ConnectPage(margin: tight ? 10 : 54) {
                 ConnectTitle(text: L("Type your computer's address"), size: tight ? 26 : 34)
