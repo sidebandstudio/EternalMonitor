@@ -198,7 +198,8 @@ final class TourTests: UITestCase {
     }
 
     /// Its buttons come after the panel's own for a hardware keyboard.
-    func testTheKeyboardReachesIt() {
+    func testTheKeyboardReachesIt() throws {
+        try XCTSkipIf(EMHingeAvailable(), "The iPhone Duo's simulator passes on no hardware keys")
         let app = launch("second")
         app.openControls()
         says(app, "Too small to read?")
@@ -262,7 +263,7 @@ final class TourTests: UITestCase {
     func testOnlyANewInstallGetsItByItself() {
         let app = XCUIApplication()
         app.launchArguments = arguments
-        app.launchEnvironment = ["EM_UI_PREVIEW": "help-back", "EM_FRESH_INSTALL": "1"]
+        app.launchEnvironment = ["EM_UI_PREVIEW": "help-back", "EM_FRESH_INSTALL": "1", "EM_NO_PAIRINGS": "1"]
         launchCleanly(app)
         let close = app.buttons["help.cancel"]
         XCTAssertTrue(close.waitForExistence(timeout: 15))
