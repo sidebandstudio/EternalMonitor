@@ -117,6 +117,11 @@ final class ConnectionManager: ObservableObject {
     var attemptComputer: Computer? { attemptPCName.map(computers.computer) }
     /// The computer that accepted the session.
     var sessionComputer: Computer? { hostInfo.map { computers.computer(attemptPCName ?? $0.hostName) } }
+    /// The computer the buttons are from, also while it is away and another
+    /// one is asked.
+    var deckComputer: Computer? {
+        sessionComputer ?? (deck.deck.computer.isEmpty ? attemptComputer : computers.computer(deck.deck.computer))
+    }
     /// The name of the PC that was tapped last or answered since, and its
     /// address. Another one may be saved for that address.
     private var knownBy: (address: String, name: String)?

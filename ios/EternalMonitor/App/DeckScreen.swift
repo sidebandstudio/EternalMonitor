@@ -106,7 +106,7 @@ struct DeckScreen: View {
     }
 
     /// The same while the connection comes back.
-    private var computer: Computer? { connection.sessionComputer ?? connection.attemptComputer }
+    private var computer: Computer? { connection.deckComputer }
 
     private var header: some View {
         HStack(spacing: 10) {

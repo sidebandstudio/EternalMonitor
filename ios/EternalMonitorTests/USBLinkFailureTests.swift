@@ -512,6 +512,7 @@ final class USBLinkFailureTests: XCTestCase {
             defer { cable.stop() }
             XCTAssertEqual(manager.state, .connecting)
             XCTAssertTrue(manager.showsOnlyDeck, "the PC hasn't answered yet")
+            XCTAssertEqual(manager.deckComputer?.name, "STUDIO-PC", "whose buttons they are")
             if goesBack {
                 manager.beOnlyDeck(false)
                 XCTAssertFalse(manager.showsOnlyDeck)
