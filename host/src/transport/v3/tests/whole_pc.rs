@@ -1641,6 +1641,53 @@ fn the_last_places_are_for_a_code() {
     assert!(pc.type_code(wifi(81), code, 101).is_ok());
 }
 
+/// While an iPad is connected, another one that asks for the code hears the
+/// same as ever. Only the window says so: whoever asks, and however often,
+/// changes nothing about the session.
+#[test]
+fn asking_for_the_code_leaves_the_connected_ipad_alone() {
+    let pc = Pc::new("beside");
+    let key = pc.move_over(wifi(5), 77, 2);
+    assert!(pc.connect(5, 50_000, 77, &key).is_some());
+    let session = pc.shared.session.lock().session_id().unwrap();
+    let is_said = |pc: &Pc| {
+        let pairing = pc.pairing.lock();
+        pairing
+            .ipads
+            .is_asked_beside(session, crate::ipads::now_s())
+    };
+    let asks = |from, times| {
+        for at in 0..times {
+            let ipad = CodeClient::new(1, "0.4.0", &mut SeededRandom::new(at));
+            let config = &Config(&pc);
+            let actions = on_datagram(&pc.shared, from, &ipad.ask(), config, pc.now).unwrap();
+            assert!(actions.replies.iter().all(|(to, _)| *to == from));
+            // Nothing ends or begins, no picture is made anew.
+            let only_answers = Actions {
+                replies: actions.replies.clone(),
+                ..Actions::default()
+            };
+            assert_eq!(format!("{actions:?}"), format!("{only_answers:?}"));
+        }
+        let live = pc.shared.session.lock();
+        assert_eq!(live.session_id(), Some(session));
+        assert_eq!(live.asking_for_code(pc.now), None);
+    };
+    asks(wifi(5), 1);
+    assert!(!is_said(&pc), "the connected one itself");
+    asks(wifi(6), 200);
+    assert!(is_said(&pc));
+    pc.pairing.lock().ipads.not_beside(crate::ipads::now_s());
+    for last in 7..60 {
+        asks(wifi(last), 2);
+    }
+    assert!(!is_said(&pc), "not again today");
+
+    pc.shared.session.lock().make_room(pc.now);
+    pc.shared.session.lock().disconnect(pc.now);
+    assert!(pc.shared.session.lock().asking_for_code(pc.now).is_some());
+}
+
 /// While its pairings can't be read, the PC says that nobody can pair, also
 /// when it takes older iPads.
 #[test]

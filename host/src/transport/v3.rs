@@ -1047,7 +1047,13 @@ impl V3Host {
                 let why = Refusal::Closed;
                 return Some(Answer::Refused { nonce, why }.encode());
             }
-            Ask::Who { .. } if !source.link.is_usb() => session.someone_asks(now),
+            Ask::Who { .. } if !source.link.is_usb() => {
+                let beside = session.someone_asks(source, now);
+                if let Some((session, pairing)) = beside.zip(config.pairing()) {
+                    let ipads = &mut pairing.lock().ipads;
+                    ipads.asks_beside(session, crate::ipads::now_s());
+                }
+            }
             Ask::Who { .. } | Ask::Share { .. } => {}
         }
         self.codes.pairing.set_host_name(&config.host_name());

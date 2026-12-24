@@ -1404,5 +1404,8 @@
   "Older iPad apps can connect for 30 days": "يمكن لتطبيقات iPad الأقدم الاتصال لمدة 30 يومًا",
   "Older app versions can connect for 30 days": "يمكن لإصدارات التطبيق الأقدم الاتصال لمدة 30 يومًا",
   "Now connect again on the iPad.": "الآن اتصل مرة أخرى من الـ iPad.",
-  "Now connect again on that device.": "الآن اتصل مرة أخرى من ذلك الجهاز."
+  "Now connect again on that device.": "الآن اتصل مرة أخرى من ذلك الجهاز.",
+  "Another iPad wants to connect": "يريد iPad آخر الاتصال",
+  "Another device wants to connect": "يريد جهاز آخر الاتصال",
+  "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "يمكن توصيل جهاز واحد فقط في كل مرة. إذا قطعت اتصال هذا الجهاز، تتوقف صورته ويظهر هنا رمز الجهاز الآخر."
 }

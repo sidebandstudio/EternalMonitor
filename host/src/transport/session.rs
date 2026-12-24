@@ -1238,12 +1238,28 @@ impl Session {
             .map(|asking| asking.name.as_str())
     }
 
-    /// A device that says no name wants to pair with the code. None does any
-    /// good while another one is connected.
-    pub(super) fn someone_asks(&mut self, now: Instant) {
-        if self.active.as_ref().is_none_or(|s| s.held_since.is_some()) {
+    /// A device at `source` that says no name wants to pair with the code. None
+    /// does any good while another one is connected: this is that session then,
+    /// and nothing about it changes.
+    pub fn someone_asks(&mut self, source: PeerId, now: Instant) -> Option<u32> {
+        let connected = self.active.as_ref().filter(|s| s.held_since.is_none());
+        let Some(connected) = connected else {
             self.ask_for_code(String::new(), 0, now);
-        }
+            return None;
+        };
+        let ip = |peer: PeerId| peer.addr.map(|addr| addr.ip());
+        (ip(connected.peer) != ip(source)).then_some(connected.session_id)
+    }
+
+    /// The person disconnects a device for another one: the window asks for
+    /// the code next.
+    pub fn make_room(&mut self, now: Instant) {
+        self.asking = Some(Asking {
+            name: String::new(),
+            device: 0,
+            at: now,
+            since: now,
+        });
     }
 
     /// The window asks for the code, for the device that wants to pair now.

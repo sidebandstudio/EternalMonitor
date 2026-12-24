@@ -1404,5 +1404,8 @@
   "Older iPad apps can connect for 30 days": "古いバージョンのiPadアプリは30日間接続できます",
   "Older app versions can connect for 30 days": "古いバージョンのアプリは30日間接続できます",
   "Now connect again on the iPad.": "iPadでもう一度接続してください。",
-  "Now connect again on that device.": "そのデバイスでもう一度接続してください。"
+  "Now connect again on that device.": "そのデバイスでもう一度接続してください。",
+  "Another iPad wants to connect": "別のiPadが接続しようとしています",
+  "Another device wants to connect": "別のデバイスが接続しようとしています",
+  "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "接続できるのは一度に1台だけです。今の接続を切ると、その画面表示は止まり、もう1台用のコードがここに表示されます。"
 }

@@ -1404,5 +1404,8 @@
   "Older iPad apps can connect for 30 days": "Старые версии приложения на iPad могут подключаться 30 дней",
   "Older app versions can connect for 30 days": "Старые версии приложения могут подключаться 30 дней",
   "Now connect again on the iPad.": "Теперь подключитесь ещё раз на iPad.",
-  "Now connect again on that device.": "Теперь подключитесь ещё раз на том устройстве."
+  "Now connect again on that device.": "Теперь подключитесь ещё раз на том устройстве.",
+  "Another iPad wants to connect": "Другой iPad хочет подключиться",
+  "Another device wants to connect": "Другое устройство хочет подключиться",
+  "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "Подключить можно только одно устройство. Если отключить это, его изображение пропадёт, а здесь появится код для другого."
 }

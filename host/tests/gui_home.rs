@@ -330,6 +330,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     an_iphone_is_never_called_an_ipad(&pc);
     a_code_nobody_here_asked_for_is_replaced(&pc);
     an_older_app_is_let_in_with_a_click(&pc, &mut results);
+    another_ipad_gets_the_code_after_disconnect(&pc, &mut results);
     the_pc_gets_the_name_its_user_gives_it(&pc, &mut results);
     a_name_in_another_script_is_drawn(&pc, &mut results);
     the_short_tour_is_done_in_the_window(&pc, &mut results);
@@ -2178,6 +2179,46 @@ fn an_older_app_is_let_in_with_a_click(pc: &Pc, results: &mut SnapshotResults) {
     home.run_steps(4);
     assert!(!shows(&home, WANTS), "not again today");
     assert!(!takes(&shared));
+}
+
+/// A second iPad asks for the code while the first one shows the screen.
+fn another_ipad_gets_the_code_after_disconnect(pc: &Pc, results: &mut SnapshotResults) {
+    const WANTS: &str = "Another iPad wants to connect";
+    let other = PeerId::udp(SocketAddr::from(([192, 0, 2, 78], 50000)));
+    for lets_it in [false, true] {
+        pc.afresh();
+        let shared = shared();
+        connect(&shared, wifi(), Duration::from_secs(9));
+        picture(&shared, wifi());
+        let (mut home, _commands) = window(&shared, OPENS, 1.0);
+        eternal_host::capture::second_screen::set_test_second_screen(&shared);
+        home.run_steps(4);
+        assert!(!shows(&home, WANTS));
+        let asks = || {
+            let beside = shared.session.lock().someone_asks(other, Instant::now());
+            let ipads = &mut shared.pairing.lock().ipads;
+            ipads.asks_beside(beside.unwrap(), eternal_host::ipads::now_s());
+        };
+        asks();
+        home.run_steps(4);
+        assert!(shows(&home, WANTS));
+        if !lets_it {
+            snapshot(&mut home, "home-another-ipad");
+            press(&mut home, "Not now");
+            asks();
+            home.run_steps(4);
+            assert!(!shows(&home, WANTS));
+            assert!(shared.session.lock().session_id().is_some());
+        } else {
+            let buttons = home.get_all_by_role_and_label(Role::Button, "Disconnect");
+            let first = buttons.min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+            first.unwrap().click();
+            home.run_steps(4);
+            assert!(shared.session.lock().session_id().is_none());
+            assert!(shows(&home, "Type this code on your iPad"));
+        }
+        results.extend_harness(&mut home);
+    }
 }
 
 /// A program that takes pictures of 1280 by 720 all the time, and while it is

@@ -43,6 +43,8 @@ const SAID_FOR: u64 = 60 * 60;
 /// "Not now" this often within a day is for every iPad: whoever asks can
 /// make up another id each time.
 const NOT_NOWS: usize = 2;
+/// The id of a device that says none.
+const NOBODY: u64 = 0;
 /// iPads that move to v3 over Wi-Fi with one token. Whoever comes after them
 /// pairs with the code.
 pub const FREE_MOVES: u32 = 8;
@@ -128,6 +130,8 @@ pub struct Ipads {
     note_saver: Arc<RecordSaver>,
     /// Who the window says wants to connect.
     knocks: Option<Knock>,
+    /// The session beside which another device asked for the code, and when.
+    beside: Option<(u32, u64)>,
 }
 
 /// The file's text, or `None` if there is no such file. One that another
@@ -313,20 +317,43 @@ impl Ipads {
         [self.saver.clone(), self.note_saver.clone()]
     }
 
+    /// Whether the person wants to hear nothing of the device `id` today.
+    fn is_quiet(&self, id: u64, now_s: u64) -> bool {
+        let told = self.saved.not_now.iter();
+        let today = told.filter(|(_, at)| now_s.abs_diff(*at) < DAY);
+        let ids: Vec<u64> = today.map(|(id, _)| *id).collect();
+        ids.len() >= NOT_NOWS || ids.contains(&id)
+    }
+
     /// The device `id` wanted to connect without v3 and was turned away. That
     /// only makes the window say so, about one device at a time.
     pub fn turned_away(&mut self, id: u64, name: &str, now_s: u64) {
-        let not_now = self.saved.not_now.iter();
-        let told: Vec<u64> = not_now
-            .filter(|(_, at)| now_s.abs_diff(*at) < DAY)
-            .map(|(id, _)| *id)
-            .collect();
-        if told.len() >= NOT_NOWS || told.contains(&id) {
+        if self.is_quiet(id, now_s) {
             return;
         }
         let ipad = name.contains("iPad");
         let first = self.wants_in(now_s).unwrap_or(Knock { id, at: 0, ipad });
         self.knocks = Some(Knock { at: now_s, ..first });
+    }
+
+    /// Another device asked for the code during the `session` of a connected
+    /// one. That only makes the window say so. It doesn't say who it is.
+    pub fn asks_beside(&mut self, session: u32, now_s: u64) {
+        if !self.is_quiet(NOBODY, now_s) {
+            self.beside = Some((session, now_s));
+        }
+    }
+
+    /// Whether the window has to say so.
+    pub fn is_asked_beside(&self, session: u32, now_s: u64) -> bool {
+        self.beside
+            .is_some_and(|(during, at)| during == session && now_s.abs_diff(at) < SAID_FOR)
+    }
+
+    /// The person doesn't want to hear of it today.
+    pub fn not_beside(&mut self, now_s: u64) {
+        self.beside = None;
+        self.told_not_now(NOBODY, now_s);
     }
 
     /// The device without v3 that the window has to say wants to connect.
@@ -338,11 +365,15 @@ impl Ipads {
     /// The person doesn't want to hear of that iPad today.
     pub fn not_now(&mut self, now_s: u64) {
         if let Some(Knock { id, .. }) = self.knocks.take() {
-            let told = &mut self.saved.not_now;
-            told.retain(|(_, at)| now_s.abs_diff(*at) < DAY);
-            told.push((id, now_s));
-            self.save();
+            self.told_not_now(id, now_s);
         }
+    }
+
+    fn told_not_now(&mut self, id: u64, now_s: u64) {
+        let told = &mut self.saved.not_now;
+        told.retain(|(_, at)| now_s.abs_diff(*at) < DAY);
+        told.push((id, now_s));
+        self.save();
     }
 
     /// The iPad `id` connected.
@@ -853,6 +884,25 @@ mod tests {
         assert_eq!(said, NOT_NOWS);
         assert!(ipads.saved.not_now.len() <= NOT_NOWS);
         assert!(ipads.takes_older() && ipads.saved.ipads.is_empty());
+    }
+
+    #[test]
+    fn one_that_asks_beside_another_is_as_quiet() {
+        let mut ipads = list(true);
+        ipads.asks_beside(7, DAY);
+        assert!(ipads.is_asked_beside(7, DAY + SAID_FOR - 1));
+        assert!(!ipads.is_asked_beside(7, DAY + SAID_FOR));
+        assert!(!ipads.is_asked_beside(8, DAY), "that session is over");
+        ipads.not_beside(DAY);
+        ipads.asks_beside(8, 2 * DAY - 1);
+        assert!(!ipads.is_asked_beside(8, 2 * DAY - 1));
+        // Said twice, it is for every card.
+        ipads.turned_away(1, "iPad", DAY);
+        ipads.not_now(DAY);
+        ipads.turned_away(2, "iPad", DAY);
+        assert!(ipads.wants_in(DAY).is_none());
+        ipads.asks_beside(8, 2 * DAY);
+        assert!(ipads.is_asked_beside(8, 2 * DAY));
     }
 
     #[test]

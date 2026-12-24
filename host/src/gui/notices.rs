@@ -1,6 +1,8 @@
 //! The notices at the top of the home page, and the words for what can go
 //! wrong with the picture, the second screen and the connection.
 
+use std::time::Instant;
+
 use eframe::egui::{self, RichText, Ui};
 
 #[cfg(target_os = "macos")]
@@ -174,6 +176,40 @@ impl AnalyzerApp {
             }
             Some(_) => self.control.shared.pairing.lock().ipads.not_now(now_s),
             None => {}
+        }
+    }
+
+    /// Another device wants to connect while one is, and its app says that the
+    /// code is shown here.
+    pub(super) fn another_card(&mut self, ui: &mut Ui, stage: &Stage) {
+        let shared = &self.control.shared;
+        let session = shared.session.lock().session_id();
+        let Some(session) = session.filter(|_| *stage == Stage::Live) else {
+            return;
+        };
+        let now_s = crate::ipads::now_s();
+        if !shared.pairing.lock().ipads.is_asked_beside(session, now_s) {
+            return;
+        }
+        let title = self.platform.says(
+            tr("Another iPad wants to connect"),
+            tr("Another device wants to connect"),
+        );
+        let body = tr("Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.");
+        let (disconnect, not_now) = (tr("Disconnect"), tr("Not now"));
+        let width = widgets::buttons_width(ui, &[not_now, disconnect]);
+        let (mut leave, mut no) = (false, false);
+        widgets::banner(ui, ACCENT, Icon::Tablet, title, body, width, |ui| {
+            leave = widgets::button(ui, Tone::Secondary, None, disconnect).clicked();
+            ui.add_space(8.0);
+            no = widgets::button(ui, Tone::Ghost, None, not_now).clicked();
+        });
+        ui.add_space(GAP - 10.0);
+        if leave {
+            shared.session.lock().make_room(Instant::now());
+            shared.disconnect_ipad();
+        } else if no {
+            shared.pairing.lock().ipads.not_beside(now_s);
         }
     }
 

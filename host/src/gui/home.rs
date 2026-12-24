@@ -365,6 +365,9 @@ impl AnalyzerApp {
         // smaller for it, so that the ways to connect stay in sight.
         let above = ui.cursor().top();
         self.older_ipad_card(ui, &stage);
+        if !first {
+            self.another_card(ui, &stage);
+        }
         let card = ui.cursor().top() - above;
         self.star.notice |= ui.cursor().top() > top;
 

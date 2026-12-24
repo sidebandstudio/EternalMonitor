@@ -1404,5 +1404,8 @@
   "Older iPad apps can connect for 30 days": "Ältere iPad-Apps können sich 30 Tage lang verbinden",
   "Older app versions can connect for 30 days": "Ältere App-Versionen können sich 30 Tage lang verbinden",
   "Now connect again on the iPad.": "Verbinde dich jetzt auf dem iPad noch einmal.",
-  "Now connect again on that device.": "Verbinde dich jetzt auf dem Gerät noch einmal."
+  "Now connect again on that device.": "Verbinde dich jetzt auf dem Gerät noch einmal.",
+  "Another iPad wants to connect": "Ein anderes iPad möchte sich verbinden",
+  "Another device wants to connect": "Ein anderes Gerät möchte sich verbinden",
+  "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "Es kann immer nur eines verbunden sein. Trennst du dieses, endet sein Bild und hier erscheint der Code für das andere."
 }
