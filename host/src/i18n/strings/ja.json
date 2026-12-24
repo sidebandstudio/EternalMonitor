@@ -1304,6 +1304,8 @@
   "Go on as long as you like.": "好きなだけ続けてください。",
   "It goes on by itself after that.": "そのあとは自動で進みます。",
   "It opens again by itself. About half a minute.": "自動で開き直します。30秒ほどです。",
+  "Still working. If Windows asks about a screen driver, choose Install.": "まだ作業中です。Windowsからディスプレイドライバーの確認が出たら「インストール」を選んでください。",
+  "Still working. This can take another minute.": "まだ作業中です。あと1分ほどかかることがあります。",
   "It updates when you disconnect": "切断するとアップデートします",
   "Just close": "閉じるだけ",
   "New": "新機能",

@@ -1304,6 +1304,8 @@
   "Go on as long as you like.": "Продолжайте сколько угодно.",
   "It goes on by itself after that.": "Дальше всё пойдёт само.",
   "It opens again by itself. About half a minute.": "Он откроется сам. Около полминуты.",
+  "Still working. If Windows asks about a screen driver, choose Install.": "Ещё работаем. Если Windows спросит о драйвере экрана, выберите «Установить».",
+  "Still working. This can take another minute.": "Ещё работаем. Это может занять ещё минуту.",
   "It updates when you disconnect": "Обновится, когда вы отключитесь",
   "Just close": "Просто закрыть",
   "New": "Новое",

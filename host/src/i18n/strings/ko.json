@@ -1304,6 +1304,8 @@
   "Go on as long as you like.": "원하는 만큼 계속 사용하세요.",
   "It goes on by itself after that.": "그다음은 저절로 진행됩니다.",
   "It opens again by itself. About half a minute.": "저절로 다시 열립니다. 30초쯤 걸립니다.",
+  "Still working. If Windows asks about a screen driver, choose Install.": "아직 진행 중입니다. Windows에서 화면 드라이버에 대해 물으면 [설치]를 선택하세요.",
+  "Still working. This can take another minute.": "아직 진행 중입니다. 1분 정도 더 걸릴 수 있습니다.",
   "It updates when you disconnect": "연결을 해제하면 업데이트합니다",
   "Just close": "그냥 닫기",
   "New": "새 기능",

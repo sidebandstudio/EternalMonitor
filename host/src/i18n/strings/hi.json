@@ -1304,6 +1304,8 @@
   "Go on as long as you like.": "जब तक चाहें, काम जारी रखें।",
   "It goes on by itself after that.": "उसके बाद यह अपने आप आगे बढ़ेगा।",
   "It opens again by itself. About half a minute.": "यह अपने आप फिर खुलेगा। करीब आधा मिनट।",
+  "Still working. If Windows asks about a screen driver, choose Install.": "काम अभी चल रहा है। अगर Windows स्क्रीन ड्राइवर के बारे में पूछे, तो “इंस्टॉल करें” चुनें।",
+  "Still working. This can take another minute.": "काम अभी चल रहा है। इसमें एक मिनट और लग सकता है।",
   "It updates when you disconnect": "डिस्कनेक्ट करने पर अपडेट होगा",
   "Just close": "सिर्फ़ बंद करें",
   "New": "नया",

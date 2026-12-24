@@ -1327,7 +1327,7 @@ pub enum Command {
         manual: bool,
     },
     Download(Release),
-    Install(PathBuf, Release, WindowWords),
+    Install(PathBuf, Release, Box<WindowWords>),
     /// See [`settings_wanted`].
     Settings,
 }
@@ -1930,7 +1930,7 @@ impl State {
             .map(|dir| dir.join(eternal_updater::RESULT_FILE));
         let mut words = self.words.clone();
         words.stays_closed = self.then_close;
-        Some(Command::Install(path, release, words))
+        Some(Command::Install(path, release, Box::new(words)))
     }
 
     /// A stream started before the handoff: wait for it again, keeping the
