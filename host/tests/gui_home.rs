@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::{self, accesskit::Role, vec2, Key, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotResults};
-use eternal_host::agents::{channel::Request, Agent, Answer};
+use eternal_host::agents::{channel::Request, Agent, Answer, What};
 use eternal_host::arrangement::{Screen, Side};
 use eternal_host::camera::pc_camera::Problem;
 use eternal_host::camera::wishes::Status;
@@ -86,6 +86,10 @@ impl Pc {
         std::fs::create_dir_all(dir.join("EternalMonitor")).unwrap();
         // This test never touches the user's real settings.
         std::env::set_var("APPDATA", &dir);
+        std::env::set_var("HOME", &dir);
+        for moved in ["CODEX_HOME", "COPILOT_HOME", "GEMINI_CLI_HOME"] {
+            std::env::remove_var(moved);
+        }
         std::env::set_var("COMPUTERNAME", "DESK-PC");
         let pc = Self { dir };
         pc.afresh();
@@ -1319,11 +1323,14 @@ fn the_first_change_of_the_fit_can_be_undone(pc: &Pc) {
     home.run_steps(4);
     assert_eq!(asked.outcomes(), ["done"]);
     let changes = shared.agents.changes();
-    let fits: Vec<_> = changes
-        .iter()
-        .map(|made| (made.before, made.after))
-        .collect();
-    assert_eq!(fits, [(FIT_WHOLE_PICTURE, FIT_FILL)]);
+    let fit = What::Screen {
+        device: IPAD_ID,
+        kind: SCREEN_FIT,
+        before: FIT_WHOLE_PICTURE,
+        after: FIT_FILL,
+    };
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].what, fit);
     let mut asked = undo(&shared);
     home.run_steps(4);
     assert_eq!(asked.outcomes(), ["done"]);
@@ -2114,17 +2121,22 @@ fn review_agents() {
     );
     std::fs::create_dir_all(&out).unwrap();
     let pc = Pc::new();
+    for agent in [".codex", ".cursor"] {
+        std::fs::create_dir_all(pc.dir.join(agent)).unwrap();
+    }
     for (name, size, language) in [
         ("", OPENS, "en"),
         ("-smallest", SMALLEST, "en"),
         ("-de", OPENS, "de"),
         ("-ar", OPENS, "ar"),
+        ("-ja", OPENS, "ja"),
     ] {
         pc.save(SettingsFile {
             language: Some(language.into()),
             ..mirror()
         });
-        let shared = shared();
+        let mut shared = shared();
+        shared.deck = Arc::new(eternal_host::deck::Deck::sample());
         live(&shared, wifi());
         let (mut home, _commands) = window(&shared, size, 2.0);
         let _ = std::fs::remove_file(pc.dir.join(eternal_host::agents::RECORD));
@@ -2148,6 +2160,13 @@ fn review_agents() {
         shared.agents.attach(|| {});
         assert!(shared.agents.set_on(true));
         picture(&mut home, "2-on");
+        let more = tr("More agents");
+        home.get_by_role_and_label(Role::Button, more).click();
+        home.run_steps(6);
+        home.get_by_label(tr("Another agent")).scroll_to_me();
+        picture(&mut home, "2-more");
+        home.get_by_role_and_label(Role::Button, more).click();
+        home.run_steps(6);
         shared.agents.connected(Agent::Claude, "key");
         picture(&mut home, "3-connected");
         for fit in ["whole_picture", "fill"] {
@@ -2155,6 +2174,41 @@ fn review_agents() {
             home.run_steps(6);
             asked.answer().unwrap().unwrap();
         }
+        let mut found = Asked::new(&shared, "get_buttons", json!({}));
+        let page = loop {
+            home.run_steps(1);
+            if let Some(answer) = found.answer() {
+                break answer.unwrap()["pages"][0].clone();
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        let buttons = page["buttons"].as_array().unwrap();
+        let button = |at: usize| buttons[at]["id"].clone();
+        let done = |home: &mut Harness<'_, AnalyzerApp>, tool: &str, wanted| {
+            let mut asked = Asked::new(&shared, tool, wanted);
+            for _ in 0..400 {
+                home.run_steps(1);
+                std::thread::sleep(Duration::from_millis(5));
+                if let Some(answer) = asked.answer() {
+                    answer.unwrap();
+                    break;
+                }
+            }
+        };
+        for (tool, wanted) in [
+            (
+                "move_button",
+                json!({"buttons": [button(3), button(4)], "page": page["page"], "position": 1}),
+            ),
+            (
+                "change_button",
+                json!({"button": button(3), "name": "Research"}),
+            ),
+            ("remove_button", json!({"buttons": [button(2)]})),
+        ] {
+            done(&mut home, tool, wanted);
+        }
+        home.get_by_label(tr("What they changed")).scroll_to_me();
         picture(&mut home, "4-changed");
         // Set but not showing, one the person changed, and one undone.
         let mut asked = Asked::new(&shared, "undo_change", json!({}));
@@ -2169,6 +2223,29 @@ fn review_agents() {
         }
         home.get_by_label(tr("What they changed")).scroll_to_me();
         picture(&mut home, "5-not-showing");
+        // More changes than fit, and one agent without its entry.
+        for name in ["Music", "Radio", "Songs", "Quiet", "Loud"] {
+            let wanted = json!({"button": button(3), "name": name});
+            done(&mut home, "change_button", wanted);
+        }
+        shared.agents.connected(Agent::Cursor, "another key");
+        home.get_by_role_and_label(Role::Button, tr("Back")).click();
+        home.run_steps(6);
+        home.get_by_role_and_label(Role::Button, tr("Open")).click();
+        for _ in 0..40 {
+            home.run_steps(1);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        home.get_by_label("Cursor").scroll_to_me();
+        picture(&mut home, "6-entry-gone");
+        let show_more = tr("Show more");
+        home.get_by_role_and_label(Role::Button, show_more)
+            .scroll_to_me();
+        home.run_steps(6);
+        home.get_by_role_and_label(Role::Button, show_more).click();
+        home.run_steps(20);
+        home.get_by_label(tr("Older changes")).scroll_to_me();
+        picture(&mut home, "7-older");
         shared.agents.set_on(false);
         pc.afresh();
     }

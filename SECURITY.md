@@ -32,8 +32,11 @@ Knowing these limits helps you judge whether a finding is new.
   off through two scheduled tasks that the installer registers to run as SYSTEM.
 - AI agents reach the app only after its user turned that on and connected them, and
   only from the same user account on the same computer. Each has its own key, which
-  is kept in the agent's own settings, and can do no more than the home page's
-  controls. Other software already running as the same user is outside this limit.
+  is kept in the agent's own settings. An agent can change the picture, the device's
+  own settings and the buttons, and nothing about pairing, keys, microphones,
+  private connections, updates or administrator rights. It can't remove, rename or
+  imitate the buttons for a microphone, recording or going live. Other software already
+  running as the same user is outside this limit.
 - The installer is not code-signed yet. Check its SHA-256 against the release page.
 - In-app updates (Windows) trust the network for nothing: the host fetches over
   HTTPS from an allowlist of GitHub hosts, and the installer must match the
