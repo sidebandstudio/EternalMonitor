@@ -354,6 +354,7 @@ fn the_ipads_settings_from_the_home_page() {
     a_change_shows_at_once_and_the_ipad_has_the_last_word(&pc, &mut results);
     without_a_pencil_there_is_no_tool_to_choose(&pc);
     fingers_are_a_mouse_or_a_touchscreen(&pc, &mut results);
+    an_iphone_has_the_same_page(&pc);
     a_name_is_typed_here(&pc, &mut results);
     an_ipad_that_is_away_can_only_be_read(&pc, &mut results);
     what_changed_meanwhile_is_marked(&pc, &mut results);
@@ -531,6 +532,24 @@ fn fingers_are_a_mouse_or_a_touchscreen(pc: &Pc, results: &mut SnapshotResults) 
     app.run_steps(4);
     assert!(!shows(&app, "Fingers work as") && shows(&app, MOUSE));
     results.extend_harness(&mut app);
+}
+
+fn an_iphone_has_the_same_page(pc: &Pc) {
+    pc.afresh();
+    let shared = shared();
+    let mut iphone = Ipad::named(&shared, 8, "iPhone");
+    iphone.set(DEVICE_TOUCH, vec![DEVICE_ON]);
+    iphone.say();
+    let mut app = window(&shared, OPENS, 1.0);
+    press(&mut app, "iPhone settings");
+    press(&mut app, "Touchscreen");
+    assert_eq!(
+        iphone.answer(),
+        [(DEVICE_FINGERS, vec![FINGERS_TOUCHSCREEN])]
+    );
+    app.run_steps(4);
+    assert!(app.query_by_label_contains("small bar").is_some());
+    assert!(app.query_by_label_contains("iPad").is_none());
 }
 
 fn a_name_is_typed_here(pc: &Pc, results: &mut SnapshotResults) {
