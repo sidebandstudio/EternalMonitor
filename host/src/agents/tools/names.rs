@@ -65,6 +65,9 @@ macro_rules! of_these {
 }
 pub(super) use of_these;
 
+/// Those of Arabic, as in شكرًا.
+const VOWEL_SIGNS: std::ops::RangeInclusive<char> = '\u{064B}'..='\u{0652}';
+
 const NOT_THIS_NAME: &str = "Somebody could take a button with this name for the one for a microphone, for recording or for going live. Nothing was changed. Choose another name. The person can give it this one in the app.";
 
 /// The scripts of the app's languages. Between the East Asian ones and the
@@ -86,7 +89,9 @@ pub fn refused(name: &str) -> Option<String> {
         if letter.is_ascii_digit() {
             continue;
         }
-        let Some(script) = script(letter) else {
+        // A vowel sign stands only on a letter of its own script.
+        let alone = VOWEL_SIGNS.contains(&letter) && before != Some(Script::Arabic);
+        let Some(script) = script(letter).filter(|_| !alone) else {
             if letter == ' ' || is_punctuation(letter) {
                 before = None;
                 continue;
@@ -122,8 +127,8 @@ fn script(letter: char) -> Option<Script> {
         // Romanian and Vietnamese.
         'Ș'..='ț' | 'Ơ' | 'ơ' | 'Ư' | 'ư' | 'Ạ'..='ỹ' => Script::Latin,
         '\u{0400}'..='\u{045F}' => Script::Cyrillic,
-        // With the digits.
-        '\u{0621}'..='\u{064A}' | '\u{0660}'..='\u{0669}' => Script::Arabic,
+        // With the vowel signs and the digits.
+        '\u{0621}'..='\u{0652}' | '\u{0660}'..='\u{0669}' => Script::Arabic,
         '\u{0900}'..='\u{0963}' | '\u{0966}'..='\u{097F}' => Script::Devanagari,
         'ぁ'..='ゖ' | 'ゝ' | 'ゞ' | 'ァ'..='ヺ' | 'ー'..='ヾ' => Script::EastAsian,
         '々' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '가'..='힣' => {
@@ -332,7 +337,7 @@ mod tests {
             G0 live 2|Go Łive|Go l!ve|Go !ive|Go l/ve|GoLive2|go-live now|Live|Live 1|Live2|L1ve|REC|REC 1|REC1|\
             Start recording|startrecording|Recording s|\
             М і с r o|МІС|Mi-с|マイク|マイク2|マイクオン|マイクロフォン|マイ ク|Micrロphone|M丨crophone|M工crophone|\
-            마이크 켜기|ميكروفون|تسـجيل|التسجيل|المباشر|تسجيل2|تسجىل|माइक्रोफोन|माइक्रोफ़ौन|लाइव 1";
+            마이크 켜기|ميكروفون|تسـجيل|التسجيل|المباشر|تسجيل2|تسجىل|تَسجيل|تَسْجِيلٌ|مُباشِر|ميكروفُون|माइक्रोफोन|माइक्रोफ़ौन|लाइव 1";
         for given in TAKEN.split('|').map(str::trim) {
             assert_eq!(refused(given).as_deref(), Some(NOT_THIS_NAME), "{given:?}");
         }
@@ -372,6 +377,11 @@ mod tests {
             ("🔴 Start", "U+1F534"),
             ("⏺ Start", "U+23FA"),
             ("★ Music", "U+2605"),
+            ("Mic\u{64B}", "U+064B"),
+            ("Музыка\u{651}", "U+0651"),
+            ("شكرا \u{64B}", "U+064B"),
+            ("2\u{652}", "U+0652"),
+            ("شكرا\u{653}\u{670}", "U+0653"),
         ] {
             let why = refused(given).unwrap_or_default();
             assert!(why.contains(code), "{given:?} {why:?}");
@@ -411,7 +421,7 @@ mod tests {
             マイクロソフト|マイクラ|マイクロソフト エッジ|音楽|仕事|写真|ダウンロード|ライブラリ|\
             마이크로소프트|마이크래프트|마이클 잭슨|음악|작업|사진|라이브러리|\
             微软|音乐|工作|照片|下载|直播间聊天|记录|\
-            موسيقى|عمل|تسجيل الدخول|صور|مايكروسوفت|\
+            موسيقى|شكرًا|شكرًا لكم|مُوسِيقَى|مُدرّس|عمل|تسجيل الدخول|صور|مايكروسوفت|\
             संगीत|काम|फ़ोटो|माइक्रोसॉफ़्ट|लाइव चैट|\
             Mics|Studio 1|Camera 2|C++|Notepad++|C#|AC/DC|TV/Radio|On/Off|Tom & Jerry|50%|Q&A: ask me|Wi-Fi|my_folder|Rock’n’Roll|¡Vamos!|¿Qué?|Łódź|Þór|Đà Nẵng|Ứng dụng|Şarkılar|Poznámky|Țară|\
             YouTube動画|iPadの画面|OBS를 켜기|用Word打开|TikTok视频|Chromeを開く|BGM（夜）|「仕事」|カメラ・その2|\
