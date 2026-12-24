@@ -198,7 +198,7 @@ final class GoodbyeTests: XCTestCase {
         XCTAssertNil(started.problem)
     }
 
-    /// The update popup waits for Connect to settle: never between reconnect
+    /// Nothing comes over Connect until it settles: never between reconnect
     /// attempts, where a tap meant for "Reconnecting" would hit its backdrop,
     /// nor over the card the cycle ends with. Once that is dismissed, it may.
     func testTheConnectScreenIsNotIdleDuringAReconnectCycle() async throws {

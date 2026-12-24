@@ -236,7 +236,6 @@ final class UpdateCheckerTests: XCTestCase {
         store.checkIfDue(now: Date().addingTimeInterval(5 * 60 * 60))
         XCTAssertNil(store.available)
         XCTAssertNil(store.banner)
-        XCTAssertNil(store.popup)
         XCTAssertEqual(store.windowsVersion, "0.3.2")
         XCTAssertTrue(store.pcNeedsUpdate("0.3.1"))
     }
