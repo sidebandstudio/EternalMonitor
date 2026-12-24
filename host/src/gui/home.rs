@@ -34,6 +34,9 @@ use crate::settings::KnownIpad;
 use crate::transport::session::ClientInfo;
 use crate::vdd_settings::{Orientation, TextSize};
 
+/// What the first start leaves of a low window for the desk: its strip has
+/// the room of the links at the bottom.
+const FIRST_UNDER: f32 = 372.0;
 /// Windows usually has the second screen up well before this.
 const LATE: f64 = 6.0;
 /// The first picture is on the iPad for this long before the one question.
@@ -164,7 +167,7 @@ struct Live {
 
 /// How a start gets on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Pace {
+pub(super) enum Pace {
     Usual,
     /// This app leaves Windows a few seconds between two changes.
     Waits,
@@ -174,7 +177,7 @@ enum Pace {
 
 /// Where a connection stands.
 #[derive(Debug, PartialEq, Eq)]
-enum Stage {
+pub(super) enum Stage {
     Waiting,
     /// This device asked to connect without the code.
     Pairing(String),
@@ -251,6 +254,11 @@ impl Home {
             })
             .connected_at = info.connected_at;
         Stage::Live
+    }
+
+    /// Whether the page shows the code though an iPad is known.
+    pub(super) fn look_for_another(&mut self, another: bool) {
+        self.another = another;
     }
 
     /// This iPad shows what it should, and nothing is on its way.
@@ -339,19 +347,26 @@ impl AnalyzerApp {
         if self.home_warns(snap, client) {
             widgets::note_warning(ui.ctx());
         }
-        self.notices(ui, snap);
-        self.ipad_update_notice(ui, client);
-        self.feedback_ask_card(ui, client);
-        self.camera_card(ui);
-
         let now = ui.input(|input| input.time);
         let stage = self.stage(client, now);
+        if self.welcome_page(ui, snap, client, &stage, window, now) {
+            return;
+        }
+        // One thing at a time: these come once the first start is over.
+        let first = self.welcome.is_some();
+        if !first {
+            self.notices(ui, snap);
+            self.ipad_update_notice(ui, client);
+            self.feedback_ask_card(ui, client);
+            self.camera_card(ui);
+        }
 
         // The desk leaves room for what is under it in a low window.
         // A Mac's permission card takes more of it.
         let asks =
             self.platform == Platform::Mac && stage == Stage::Live && client.permission.is_some();
         let (under, least) = if asks { (392.0, 0.65) } else { (372.0, 0.8) };
+        let under = if first { FIRST_UNDER } else { under };
         let scale = (ui.available_width() / (desk::CANVAS.x + 2.0))
             .min((window.y - under) / desk::CANVAS.y)
             .clamp(least, 1.25);
@@ -364,7 +379,7 @@ impl AnalyzerApp {
             ui.set_opacity(shown);
             ui.spacing_mut().item_spacing.y = 0.0;
             match &stage {
-                Stage::Waiting => self.waiting(ui, snap, way.as_ref()),
+                Stage::Waiting => self.waiting(ui, snap, way.as_ref(), now),
                 Stage::Pairing(name) => {
                     self.pairing(ui, name, snap.usb_service_reachable);
                     self.ipad_settings_foot(ui);
@@ -519,7 +534,7 @@ impl AnalyzerApp {
 
     /// What this page is about, and across from it the way to the iPad's own
     /// settings, once there is an iPad.
-    fn headline(&mut self, ui: &mut Ui, text: &str, body: &str) {
+    pub(super) fn headline(&mut self, ui: &mut Ui, text: &str, body: &str) {
         let words = |ui: &mut Ui| {
             widgets::wrapped(ui, text, title);
             ui.add_space(3.0);
@@ -528,7 +543,7 @@ impl AnalyzerApp {
             });
         };
         ui.add_space(6.0);
-        if self.last_ipad.is_some() {
+        if self.last_ipad.is_some() && self.welcome.is_none() {
             let width = widgets::button_width(ui, Some(Icon::Gear), self.ipad_settings_label());
             split(ui, width, words, |ui| self.ipad_settings_button(ui));
         } else {
@@ -559,7 +574,7 @@ impl AnalyzerApp {
 
     /// And while something is under way.
     fn ipad_settings_foot(&mut self, ui: &mut Ui) {
-        if self.last_ipad.is_some() {
+        if self.last_ipad.is_some() && self.welcome.is_none() {
             self.foot(ui, |app, ui| {
                 if widgets::quiet_link(ui, app.ipad_settings_label()).clicked() {
                     app.page = super::Page::Device;
@@ -617,19 +632,18 @@ impl AnalyzerApp {
             Stage::Live => Shows::Mirror,
         };
         let connected = client.info.as_ref();
+        // Until the first one has connected, it can be either.
+        let either = platform == Platform::Mac || self.welcome.is_some();
+        let says = |ipad, device| if either { device } else { ipad };
         let ipad = match (stage, connected, &expected) {
             (Stage::Pairing(name), ..) if !name.is_empty() => name.clone(),
             (_, Some(info), _) => info.device_name.clone(),
             (_, _, Some(known)) => known.name.clone(),
-            (Stage::Pairing(_), ..) => platform
-                .says(tr("Your iPad"), tr("Your device"))
-                .to_string(),
-            _ if blocked.is_some() || disconnected => platform
-                .says(tr("Your iPad"), tr("Your device"))
-                .to_string(),
-            _ => platform
-                .says(tr("Your iPad goes here"), tr("Your device goes here"))
-                .to_string(),
+            (Stage::Pairing(_), ..) => says(tr("Your iPad"), tr("Your device")).to_string(),
+            _ if blocked.is_some() || disconnected => {
+                says(tr("Your iPad"), tr("Your device")).to_string()
+            }
+            _ => says(tr("Your iPad goes here"), tr("Your device goes here")).to_string(),
         };
         let id = connected
             .map(|info| info.device_id)
@@ -670,7 +684,7 @@ impl AnalyzerApp {
                 None if disconnected => (tr("Disconnected"), TEXT_MUTED, Dot::Idle),
                 None if state != StreamState::Ready => (tr("Starting"), WARNING, Dot::Idle),
                 None => (
-                    platform.says(
+                    says(
                         tr("Ready for your iPad"),
                         tr("Ready for your iPhone or iPad"),
                     ),
@@ -714,6 +728,7 @@ impl AnalyzerApp {
             },
             scale,
         );
+        self.paint_arrival(ui, shown.ipad, scale, now);
         self.tour.ipad = (*stage == Stage::Live && extended && !small).then_some(shown.ipad);
         if let Some(side) = shown.put {
             self.put_ipad(side);
@@ -781,7 +796,7 @@ impl AnalyzerApp {
         snap.usb_service_reachable && self.control.shared.cables.left_alone(ipad)
     }
 
-    fn waiting(&mut self, ui: &mut Ui, snap: &StatsSnapshot, way: Option<&InTheWay>) {
+    fn waiting(&mut self, ui: &mut Ui, snap: &StatsSnapshot, way: Option<&InTheWay>, now: f64) {
         let platform = self.platform;
         let blocked = way.is_some_and(|way| !way.still_connects);
         let disconnected = self.disconnected(snap);
@@ -818,6 +833,12 @@ impl AnalyzerApp {
             if blocked || !disconnected {
                 self.ipad_settings_below(ui);
             }
+        }
+        if self.welcome.is_some() {
+            if !blocked {
+                self.first_connection(ui, snap, now);
+            }
+            return;
         }
         let known = self.expected_ipad();
         let expected = known.map(|known| i18n::name_in_text(&known.name));
@@ -916,7 +937,7 @@ impl AnalyzerApp {
         });
     }
 
-    fn windows_10(&self) -> bool {
+    pub(super) fn windows_10(&self) -> bool {
         if self.platform == Platform::Mac {
             return false;
         }
@@ -1071,7 +1092,17 @@ impl AnalyzerApp {
             return;
         }
         let mode = self.screen_mode();
-        if client.permission == Some(Permission::ScreenRecording) {
+        let arrives = self
+            .welcome
+            .as_ref()
+            .is_some_and(|welcome| welcome.is_done());
+        if arrives {
+            self.headline(
+                ui,
+                tr("You're connected"),
+                tr("You can change this any time."),
+            );
+        } else if client.permission == Some(Permission::ScreenRecording) {
             // Nothing is shown yet, so there is nothing to say about how.
             ui.add_space(8.0);
         } else if mode == ScreenMode::Second && self.second_screen_problem().is_some() {
@@ -1142,7 +1173,7 @@ impl AnalyzerApp {
             };
             self.headline(ui, &title, body);
         }
-        if let Some(permission) = client.permission {
+        if let Some(permission) = client.permission.filter(|_| !arrives) {
             let way = permission.in_the_way(self.sent_for_screen_recording);
             problem_card(ui, &way.title, &way.body, |ui| {
                 self.action_button(ui, way.action, snap)
@@ -1155,6 +1186,9 @@ impl AnalyzerApp {
         }
         self.mode_cards(ui, mode, snap.pipeline_running);
         ui.add_space(12.0);
+        if arrives {
+            return;
+        }
 
         if self.ask_start_on_boot && self.settings_start_on_boot {
             // Already on: nothing to ask.

@@ -17,7 +17,7 @@
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 	<key>NSScreenCaptureUsageDescription</key><string>EternalMonitor captures the screen it shows on your iPad or iPhone.</string>
-	<key>NSLocalNetworkUsageDescription</key><string>EternalMonitor streams your screen to your iPad or iPhone over your local network.</string>
+	<key>NSLocalNetworkUsageDescription</key><string>Allow this so your iPhone or iPad can find this Mac and show its screen.</string>
 	<!-- What discovery.rs advertises, so the iPad and iPhone apps find this Mac. -->
 	<key>NSBonjourServices</key>
 	<array>
