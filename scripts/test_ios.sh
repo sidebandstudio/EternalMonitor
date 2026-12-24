@@ -193,6 +193,9 @@ blank=set()
 # The PC's own picture with words or the reconnecting card on it: hardly any
 # accent of ours is there.
 plain=set()
+# While the camera is on, the edge and the way to stop it are red, and
+# nothing else has a color.
+red=set()
 if (shots/'manifest.json').is_file():
     for test in json.loads((shots/'manifest.json').read_text()):
         for attachment in test.get('attachments', []):
@@ -204,6 +207,9 @@ if (shots/'manifest.json').is_file():
             if shot in [('TourTests/testSkipIsThereFromTheFirstMoment()', 'skipped'),
                         ('TourTests/testWhatWentWrongIsSaidInsteadOfTheTour()', 'refused, closed')]:
                 plain.add(attachment['exportedFileName'])
+            if shot in [('CameraScreenTests/testATapStartsTheCameraAndStopEndsIt()', 'camera-sideways'),
+                        ('CameraScreenTests/testNotNowLeavesTheScreenAsItWas()', 'camera-over-the-screen')]:
+                red.add(attachment['exportedFileName'])
             if shot == ('DisplayStateTests/testTabletAreaBlankAndReturn()', 'tablet-blank'):
                 blank.add(attachment['exportedFileName'])
             if shot in [('DisplayStateTests/testALockedPCSaysSoOverTheHeldPicture()', 'pc-locked'),
@@ -211,7 +217,7 @@ if (shots/'manifest.json').is_file():
                 plain.add(attachment['exportedFileName'])
 for path in paths:
     print(path, flush=True)
-    check=[] if path.name in blank | plain else ['--assert-ui']
+    check=[] if path.name in blank | plain | red else ['--assert-ui']
     result=subprocess.run([sys.argv[1],str(path),*check],text=True,capture_output=True)
     path.with_suffix('.pixels.json').write_text(result.stdout)
     if result.returncode:
@@ -221,6 +227,8 @@ for path in paths:
         sys.exit('FAIL: the blank tablet surface should be black')
     if path.name in plain and json.loads(result.stdout)['mean_luminance'] < 2:
         sys.exit('FAIL: the picture under the words is black')
+    if path.name in red and json.loads(result.stdout)['red_fraction'] < 0.02:
+        sys.exit('FAIL: the red of a running camera is missing')
 PY
 fi
 echo "Result bundle: $RESULT"

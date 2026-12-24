@@ -235,7 +235,7 @@ final class ControlPanelTests: UITestCase {
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
             rotate(orientation)
             let before = try XCTUnwrap(app.inputs)
-            // XCUIElement's own puts a finger beside a phone that lies sideways.
+            // XCUIElement's own finds nothing under a finger once the device is turned.
             let middle = CGPoint(x: app.frame.width / 2, y: app.frame.height / 2)
             let fingers = [-60.0, 0, 60].map { NSValue(cgPoint: CGPoint(x: middle.x + $0, y: middle.y)) }
             var error: NSString?
