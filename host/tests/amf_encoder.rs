@@ -256,6 +256,8 @@ fn run_stage_once(
     let shared = SharedControl::new(0, 8_000_000);
     shared.running.store(true, Ordering::SeqCst);
     connect_ipad(&shared);
+    // On where the test runs on a Mac.
+    shared.hevc_enabled.store(false, Ordering::SeqCst);
     PIPELINE_STATS.lock().mark_pipeline_started();
     let gpu = GpuInfo {
         encoder_name: encoder.to_string(),
