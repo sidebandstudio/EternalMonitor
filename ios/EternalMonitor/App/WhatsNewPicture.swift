@@ -92,14 +92,16 @@ private struct Stage {
         return whole.insetBy(dx: 6 * k, dy: 6 * k)
     }
 
-    private func night(_ screen: CGRect, _ opacity: Double = 1) {
+    private func night(_ screen: CGRect, _ opacity: Double = 1, moon: Bool = true) {
         var context = context
         context.opacity = opacity
         context.clip(to: round(screen, 8))
         context.fill(Path(screen), with: .linearGradient(Self.sky, startPoint: screen.origin,
                                                          endPoint: CGPoint(x: screen.minX, y: screen.maxY)))
-        let moon = CGRect(x: screen.maxX - screen.width * 0.24, y: screen.minY + screen.height * 0.16, width: 20 * k, height: 20 * k)
-        context.fill(Path(ellipseIn: moon), with: .color(Color(hex: 0xF1F1DE).opacity(0.9)))
+        if moon {
+            let place = CGRect(x: screen.maxX - screen.width * 0.24, y: screen.minY + screen.height * 0.16, width: 20 * k, height: 20 * k)
+            context.fill(Path(ellipseIn: place), with: .color(Color(hex: 0xF1F1DE).opacity(0.9)))
+        }
         var hill = Path()
         hill.move(to: CGPoint(x: screen.minX, y: screen.maxY))
         hill.addLine(to: CGPoint(x: screen.minX, y: screen.minY + screen.height * 0.74))
@@ -172,7 +174,7 @@ private struct Stage {
     /// A tap on the big A, and what the PC shows grows.
     private func text() {
         let screen = phone ? device(70, 44, 340, 172) : device(92, 26, 296, 214)
-        night(screen, 0.8)
+        night(screen, 0.8, moon: false)
         let grows = part(1.9, 0.5)
         let page = CGRect(x: screen.minX + 20 * k, y: screen.minY + 22 * k, width: screen.width - 110 * k, height: screen.height - 40 * k)
         fill(page, 7, Self.paper)
@@ -274,7 +276,7 @@ private struct Stage {
     /// Fingers move a page, as on a touchscreen.
     private func fingers() {
         let screen = phone ? device(70, 44, 340, 172) : device(92, 26, 296, 214)
-        night(screen, 0.8)
+        night(screen, 0.8, moon: false)
         let page = screen.insetBy(dx: 44 * k, dy: 16 * k)
         fill(page, 7, Self.paper)
         let moved = (part(1.0, 0.9) + part(2.8, 0.9)) * 58

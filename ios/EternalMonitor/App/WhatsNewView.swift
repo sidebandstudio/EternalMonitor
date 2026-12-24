@@ -30,6 +30,10 @@ struct WhatsNewView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .scrollBounceBehavior(.basedOnSize)
+                // Nothing runs under the clock.
+                .overlay(alignment: .top) {
+                    Color.clear.frame(height: 0).background(Theme.canvas, ignoresSafeAreaEdges: .top)
+                }
                 .id(showsAll)
                 .transition(.opacity)
                 bottom(wide: wide)
