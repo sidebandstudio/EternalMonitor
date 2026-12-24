@@ -506,6 +506,7 @@
         else a.removeAttribute('aria-current');
       });
       if (beta) loadBeta();
+      else { choose('pc', 'windows'); choose('screen', 'ipad'); }
     };
     var switchTo = function (channel) {
       history.replaceState(null, '', document.querySelector('[data-channel="' + channel + '"]').getAttribute('href'));
@@ -516,16 +517,34 @@
       showChannel(channel);
     };
     var asked = new URLSearchParams(window.location.search).get('channel');
-    // Mac and iPhone need the Beta on both sides, so choosing one of them shows it.
-    showChannel(asked === 'beta' || asked === 'nightly' || /^#(mac|iphone)$/.test(window.location.hash) ? 'beta' : 'stable');
-    document.querySelectorAll('.dl-actions .btn').forEach(function (btn) {
-      btn.addEventListener('click', function () {
-        var card = btn.closest('.dl-card');
-        // What to do next, once the download starts.
-        if (!btn.hasAttribute('data-share')) card.querySelector('.dl-how').open = true;
-        if (/^(mac|iphone)$/.test(card.id) && !root.classList.contains('channel-beta')) switchTo('beta');
-      });
+    // Which two devices: the picker. Mac and iPhone are only in the Beta, so
+    // choosing one of them shows it, and going back to Stable lets go of them.
+    var pick = document.getElementById('pick');
+    var choose = function (name, value) {
+      pick.querySelector('input[name="' + name + '"][value="' + value + '"]').checked = true;
+      pick.setAttribute('data-' + name, value);
+      var needs = pick.getAttribute('data-pc') === 'mac' || pick.getAttribute('data-screen') === 'iphone';
+      root.classList.toggle('needs-beta', needs);
+      return needs;
+    };
+    pick.addEventListener('change', function (e) {
+      if (choose(e.target.name, e.target.value) && !root.classList.contains('channel-beta')) switchTo('beta');
     });
+    // What to do next, once the download starts.
+    pick.addEventListener('click', function (e) {
+      if (e.target.closest('.dl-opt a.btn')) pick.querySelector('.dl-how').open = true;
+    });
+    // download.html#mac and #iphone choose for you, and so does holding an iPhone.
+    var fromLink = function () {
+      var to = window.location.hash.slice(1);
+      if (to === 'mac' || to === 'windows') choose('pc', to);
+      if (to === 'ipad' || to === 'iphone') choose('screen', to);
+    };
+    var asks = asked === 'beta' || asked === 'nightly';
+    if (/iPhone/.test(navigator.userAgent) && !(asked === 'stable')) choose('screen', 'iphone');
+    fromLink();
+    showChannel(asks || root.classList.contains('needs-beta') ? 'beta' : 'stable');
+    window.addEventListener('hashchange', function () { fromLink(); if (root.classList.contains('needs-beta')) showChannel('beta'); });
     channelLinks.forEach(function (a) {
       a.addEventListener('click', function (e) {
         e.preventDefault();

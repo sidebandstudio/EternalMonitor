@@ -789,44 +789,6 @@
   #wire:not(.is-plugged)::after { translate: 0 calc(130 * var(--q)); }
 }
 
-/* --- Get it -----------------------------------------------------------------------------------
-   Two choices, and the pair of devices they pick (.pair in style.css). */
-
-.get { padding-top: var(--gap); }
-.get-grid { display: grid; grid-template-columns: 1fr 1fr 1.05fr; grid-template-rows: auto 1fr; gap: clamp(24px, 2.2vw, 32px) clamp(24px, 4vw, 64px); margin-top: clamp(28px, 3vw, 44px); padding: clamp(20px, 2.9vw, 42px); overflow: hidden; overflow: clip; border-radius: 36px; background: var(--surface); }
-.get fieldset { min-width: 0; border: 0; }
-.get legend { padding: 0; color: var(--muted); font-size: 1.125rem; }
-.get fieldset label { display: block; width: fit-content; cursor: pointer; }
-.get fieldset input { position: absolute; opacity: 0; pointer-events: none; }
-.get fieldset label span { display: block; padding-top: 10px; color: #b4b4bd; font-size: clamp(1.875rem, 1rem + 1.9vw, 2.75rem); font-weight: 600; letter-spacing: -0.045em; line-height: 1.08; white-space: nowrap; transition: color 0.2s ease-out; }
-.get fieldset label:hover input:not(:checked) + span { color: var(--muted); }
-.no-js .get fieldset label + label { display: none; }
-.get fieldset :checked + span { color: var(--accent); }
-.get fieldset :focus-visible + span { outline: 2px solid var(--text); outline-offset: 4px; border-radius: 6px; }
-.get-rig { grid-column: 1 / 3; grid-row: 2; align-self: end; width: 100%; max-width: 620px; aspect-ratio: 1270 / 520; }
-.gd { transition: transform 0.7s var(--ease-out), opacity 0.35s ease-out; }
-.get:not([data-pc="mac"]) .gd-mac, .get[data-pc="mac"] .gd-pc, .get:not([data-screen="duo"]) .gd-duo, .get:not([data-screen="ipad"]) .gd-pad, .get:not([data-screen="iphone"]) .gd-phone { opacity: 0; transform: translateY(34%); }
-.gd-phone { left: calc(884 * var(--g)); top: calc(36 * var(--g)); width: calc(224 * var(--s)); height: calc(468 * var(--s)); }
-.gd-phone .gd-screen { --ox: 890; --oy: 144; left: 4.4%; top: 1.8%; width: 91.2%; height: 96.4%; border-radius: calc(36 * var(--s)); }
-.get-out { display: flex; flex-direction: column; grid-column: 3; grid-row: 1 / 3; }
-.get[data-pc="windows"] [data-for="mac"], .get[data-pc="mac"] [data-for="windows"], .get[data-screen="ipad"] [data-for~="iphone"], .get:not([data-screen="ipad"]) :is([data-for="ipad"], [data-screen-for]) { display: none; }
-.get-out ol { padding-inline-start: 1.25em; font-size: clamp(1.1875rem, 1.05rem + 0.4vw, 1.375rem); font-weight: 500; letter-spacing: -0.015em; line-height: 1.3; }
-.get-out li { padding-inline-start: 0.3em; }
-.get-out li::marker { color: var(--accent); }
-.get-out li + li { margin-top: 10px; }
-.get-go { display: grid; gap: 10px; margin-bottom: 24px; }
-.get-req { display: flex; flex-direction: column; gap: 8px; margin-top: auto; padding-top: 24px; color: var(--muted); font-size: 1rem; line-height: 1.4; }
-.get-stable { margin-top: 12px; }
-@media (max-width: 1100px) {
-  .get-grid { grid-template-columns: 1fr 1fr; grid-template-rows: none; }
-  .get-rig { grid-column: 1 / -1; grid-row: 3; }
-  .get-out { grid-column: 1 / -1; grid-row: 2; }
-}
-@media (max-width: 760px) {
-  .get-grid { gap: 28px 16px; border-radius: 28px; }
-  .get fieldset label span { font-size: clamp(1.5rem, 6.4vw, 2rem); }
-}
-
 /* --- Questions, and the studio ------------------------------------------------------------------ */
 
 .faq-sec { padding-top: var(--gap); }

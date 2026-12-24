@@ -141,8 +141,8 @@ class CheckTest(unittest.TestCase):
         self.assertReports("ko.json 'nav.help': empty")
 
     def test_english_edit_without_extract(self):
-        self.edit_page("index.html", "What do you have?</h2>", "What have you got?</h2>")
-        self.assertReports("en.json 'index.get.title' is 'What do you have?'; the page says 'What have you got?'")
+        self.edit_page("index.html", "Try it here</h2>", "Try it now</h2>")
+        self.assertReports("en.json 'index.extras.title' is 'Try it here'; the page says 'Try it now'")
 
     def test_unknown_key_in_page(self):
         self.edit_page("download.html", 'data-i18n="download.heading"', 'data-i18n="download.headline"')
@@ -159,9 +159,9 @@ class CheckTest(unittest.TestCase):
         self.assertReports("data-i18n-aria-label='nav.main' on an element without aria-label")
 
     def test_extract_rewrites_english(self):
-        self.edit_page("index.html", "What do you have?</h2>", "What have you got?</h2>")
+        self.edit_page("index.html", "Try it here</h2>", "Try it now</h2>")
         self.assertEqual(site_i18n.extract(), [])
-        self.assertEqual(self.strings("en")["index.get.title"], "What have you got?")
+        self.assertEqual(self.strings("en")["index.extras.title"], "Try it now")
         self.assertEqual(self.strings("en")["page.englishOnly"], "This page is in English only.")
 
 

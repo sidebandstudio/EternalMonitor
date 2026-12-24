@@ -1104,11 +1104,4 @@
     noise(); set(50);
     watch(priv, function (on) { visible = on; run(); });
   })();
-
-  /* --- Get it ---------------------------------------------------------------------------------- */
-  var get = $('.get');
-  if (get) $$('input', get).forEach(function (input) {
-    var apply = function () { if (input.checked) get.setAttribute('data-' + input.name, input.value); };
-    input.addEventListener('change', apply); apply();
-  });
 })();
