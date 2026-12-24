@@ -34,6 +34,25 @@ final class PairingLandscapeTests: UITestCase {
         }
     }
 
+    /// One sentence more, from a PC that has no private connection yet.
+    func testTheCodeScreenFitsWithTheSentenceAboutAnOlderPC() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "iPhone only")
+        for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
+            rotate(.portrait)
+            let app = XCUIApplication()
+            app.launchArguments = ["-allowUSB", "NO", "-didSeeOnboarding", "YES", "-UIPreferredContentSizeCategoryName", size]
+            app.launchEnvironment["EM_UI_PREVIEW"] = "pairing-open"
+            launchCleanly(app)
+            XCTAssertTrue(app.buttons["pairing.key.0"].waitForExistence(timeout: 15))
+            XCTAssertTrue(app.staticTexts["pairing.open"].exists, size)
+            assertOnScreen(app, "\(size) portrait, older PC")
+            rotate(.landscapeLeft)
+            assertTurned(app, to: .landscapeLeft)
+            assertOnScreen(app, "\(size) landscape, older PC")
+            app.terminate()
+        }
+    }
+
     /// The number pad has no Go key, so Connect itself has to stay in sight.
     func testTheAddressScreensConnectStaysAboveTheKeyboard() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "iPhone only")

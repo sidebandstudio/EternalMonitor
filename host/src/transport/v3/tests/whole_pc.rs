@@ -45,6 +45,7 @@ impl Pc {
         std::fs::create_dir_all(&dir).unwrap();
         let shared = crate::control::SharedControl::new(0, 10_000_000);
         shared.pairing.lock().configure(true, TOKEN);
+        shared.pairing.lock().ipads = Ipads::kept_from_the_start();
         enable_in(&shared, &dir, MemKeyring::flushing());
         // A Mac never takes older iPads.
         shared.session.lock().set_connections(Connections::Both);
@@ -629,6 +630,233 @@ fn an_ipad_moves_once() {
     assert_eq!(offer(&pc.hello(wifi(7), 0, TOKEN, 0)), None);
 }
 
+/// An iPad without a pairing hears that the PC has v3 as it is turned down.
+#[test]
+fn a_pc_that_wants_its_code_says_that_it_has_v3() {
+    let pc = Pc::new("says-v3");
+    let answers = pc.hello_of(wifi(5), 2, 666, NONE, 0);
+    let Some(ControlMessage::HelloAck(ack)) = answers.first() else {
+        panic!("{answers:?}");
+    };
+    assert_eq!(ack.status, HelloStatus::Unauthorized);
+    assert_ne!(ack.host_caps & HOSTCAP_V3, 0);
+}
+
+/// An offer is for the iPad that asked, wherever its next message comes from:
+/// that one has moved, and only that one. Others move beside it.
+#[test]
+fn an_offer_is_for_one_ipad_wherever_it_answers_from() {
+    for (n, answers_from) in [wifi(9), cable()].into_iter().enumerate() {
+        let pc = Pc::new(&format!("one-ipad-{n}"));
+        let ask = |from, id| offer(&pc.hello(from, id, TOKEN, 0)).expect("an offer");
+        let (first, second) = (ask(wifi(5), 77), ask(wifi(6), 78));
+        assert_eq!(ask(wifi(5), 77).secret, first.secret, "asked again");
+        assert_ne!(second.secret, first.secret);
+        // One that says the same number elsewhere has its own.
+        assert_ne!(ask(wifi(7), 77).secret, first.secret);
+        // So has another iPad behind the same address.
+        assert_ne!(ask(wifi(5), 79).secret, first.secret);
+        let pairs = |from, offer, slot| {
+            let invitation = Invitation::from_offer(offer, &TOKEN);
+            pc.pair(from, &invitation, slot).is_some()
+        };
+        assert!(pairs(answers_from, &first, 2));
+        let moved = |id| pc.pairing.lock().ipads.has_moved(id);
+        assert!(moved(77) && !moved(78), "{answers_from}");
+        assert_eq!(offer(&pc.hello(wifi(5), 77, TOKEN, 0)), None);
+        assert!(pairs(wifi(6), &second, 3));
+        assert!(moved(78));
+    }
+}
+
+/// Offers given side by side let no iPad move twice, and no more iPads than
+/// may move with the token.
+#[test]
+fn offers_side_by_side_move_each_ipad_once() {
+    let pairs = |pc: &Pc, from, offer: &Offer, slot| {
+        let invitation = Invitation::from_offer(offer, &TOKEN);
+        pc.pair(from, &invitation, slot).is_some()
+    };
+    let ask = |pc: &Pc, from, id| offer(&pc.hello(from, id, TOKEN, 0)).expect("an offer");
+    let pc = Pc::new("side-by-side");
+    let offers: Vec<_> = (1..=4).map(|n| (n, ask(&pc, wifi(n), 77))).collect();
+    let moved = offers
+        .iter()
+        .filter(|(n, offer)| pairs(&pc, wifi(*n), offer, *n));
+    assert_eq!(moved.count(), 1);
+
+    let mut pc = Pc::new("side-by-side-last");
+    for n in 1..crate::ipads::FREE_MOVES as u8 {
+        assert!(pairs(&pc, wifi(n), &ask(&pc, wifi(n), n.into()), n));
+    }
+    pc.now += Duration::from_secs(3);
+    let offers: Vec<_> = (11..=14)
+        .map(|n| (n, ask(&pc, wifi(n), n.into())))
+        .collect();
+    let moved = offers
+        .iter()
+        .filter(|(n, offer)| pairs(&pc, wifi(*n), offer, *n));
+    assert_eq!(moved.count(), 1);
+}
+
+/// A new offer takes the place of the oldest one.
+#[test]
+fn the_newer_offers_stay() {
+    let mut pc = Pc::new("newer-offers");
+    let mut offers = Vec::new();
+    for n in 1..=6u8 {
+        let offered = offer(&pc.hello(wifi(n), n.into(), TOKEN, 0));
+        offers.push((n, offered.expect("an offer")));
+        pc.now += if n < 4 {
+            Duration::from_millis(100)
+        } else {
+            OFFER_FIRST
+        };
+    }
+    offers.retain(|(n, offer)| {
+        let invitation = Invitation::from_offer(offer, &TOKEN);
+        pc.pair(wifi(*n), &invitation, *n).is_some()
+    });
+    let left: Vec<_> = offers.iter().map(|(n, _)| *n).collect();
+    assert_eq!(left, [3, 4, 5, 6]);
+}
+
+/// However many ask to move and never finish, an iPad that this PC knows
+/// always has an answer: its offer, or a session as before.
+#[test]
+fn an_ipad_the_pc_knows_never_waits_for_others() {
+    // How often the others ask, and how often the iPad gets an offer.
+    for (every_ms, offers_at_least) in [(100, 5), (2_500, 110)] {
+        let mut pc = Pc::new(&format!("others-{every_ms}"));
+        // The PC takes older iPads as long as one of them hasn't moved.
+        pc.pairing.lock().ipads.seen(999, false, now_s());
+        let begin = |pc: &Pc, from, id: u64| {
+            let Some(offered) = offer(&pc.hello(from, id, TOKEN, 0)) else {
+                // It connected as before, and leaves.
+                pc.shared.disconnect_ipad();
+                pc.tick();
+                return None;
+            };
+            let ipad = PairingClient::start_from(
+                &Invitation::from_offer(&offered, &TOKEN),
+                &self::id(66),
+                "0.4.0",
+                &asking("Another iPad"),
+                50_000,
+                &mut SeededRandom::new(id),
+            );
+            pc.say(from, ipad.unwrap().msg1()).pop()
+        };
+        let mut offers = 0;
+        for ms in (0..60_000u64).step_by(100) {
+            pc.now += Duration::from_millis(100);
+            if ms % every_ms == 0 {
+                begin(&pc, wifi(66), 100_000 + ms);
+            }
+            pc.tick();
+            if ms % 500 != 0 {
+                continue;
+            }
+            let answer = pc.hello(wifi(5), 77, TOKEN, 0);
+            if offer(&answer).is_some() {
+                offers += 1;
+                continue;
+            }
+            assert_eq!(status(&answer), Some(HelloStatus::Ok), "{ms} ms");
+            pc.shared.disconnect_ipad();
+            pc.tick();
+        }
+        assert!(offers >= offers_at_least, "{every_ms}: {offers}");
+        // One it gets lasts long enough to pair with it, among them all.
+        let offered = loop {
+            pc.now += Duration::from_millis(100);
+            let answer = pc.hello(wifi(5), 77, TOKEN, 0);
+            if let Some(offered) = offer(&answer) {
+                break offered;
+            }
+            pc.shared.disconnect_ipad();
+            pc.tick();
+        };
+        for n in 0..15 {
+            pc.now += Duration::from_millis(100);
+            begin(&pc, wifi(66), 200_000 + n);
+        }
+        let invitation = Invitation::from_offer(&offered, &TOKEN);
+        assert!(pc.pair(wifi(5), &invitation, 2).is_some());
+        assert!(pc.pairing.lock().ipads.has_moved(77));
+    }
+}
+
+/// An iPad whose key is just being stored keeps its place.
+#[test]
+fn an_ipad_that_is_being_stored_is_never_interrupted() {
+    let mut pc = Pc::new("moving");
+    let confirm = |from, slot| {
+        let offered = offer(&pc.hello(from, 77, TOKEN, 0)).unwrap();
+        let mut ipad = PairingClient::start_from(
+            &Invitation::from_offer(&offered, &TOKEN),
+            &id(slot),
+            "0.4.0",
+            &asking("New iPad"),
+            50_000,
+            &mut SeededRandom::new(slot.into()),
+        )
+        .unwrap();
+        let answer = pc.say(from, ipad.msg1()).pop().unwrap();
+        ipad.read_msg2(&answer).unwrap();
+        ipad.confirm(None).unwrap()
+    };
+    let (first, second) = (confirm(wifi(5), 2), confirm(wifi(6), 3));
+    let config = Config(&pc);
+    let _ = on_datagram(&pc.shared, wifi(5), &first, &config, pc.now);
+    // The same iPad, elsewhere, moves only once.
+    let _ = on_datagram(&pc.shared, wifi(6), &second, &config, pc.now);
+    pc.now += OFFER_FIRST;
+    let config = Config(&pc);
+    for n in 0..20u8 {
+        let ControlMessage::Hello2(base) = parsed(&hello(3, TOKEN)) else {
+            unreachable!()
+        };
+        let hello = ControlMessage::Hello2(Hello2 {
+            device_id: 100 + u64::from(n),
+            client_nonce: 100 + u32::from(n),
+            ..base
+        });
+        let hello = encode_control(0, 1, &hello);
+        let _ = on_datagram(&pc.shared, wifi(10 + n), &hello, &config, pc.now);
+    }
+    pc.tick();
+    assert!(pc.pairing.lock().ipads.has_moved(77));
+    assert_eq!(pc.list().len(), 1);
+}
+
+/// One token moves eight iPads, whatever they call themselves and wherever
+/// they are. The window names each. Any others pair with the code.
+#[test]
+fn a_token_moves_only_so_many_ipads() {
+    let pc = Pc::new("eight");
+    let mut moved = 0;
+    for n in 1..=30u8 {
+        let Some(offered) = offer(&pc.hello(wifi(n), 1_000 + u64::from(n), TOKEN, 0)) else {
+            break;
+        };
+        let invitation = Invitation::from_offer(&offered, &TOKEN);
+        assert!(pc.pair(wifi(n + 100), &invitation, n).is_some());
+        moved += 1;
+    }
+    assert_eq!(moved, crate::ipads::FREE_MOVES as usize);
+    assert_eq!(pc.news().len(), moved, "each is named");
+    let code = pc.pairing.lock().code();
+    assert!(pc.type_code(wifi(40), code, 40).is_ok());
+    let offered = offer(&pc.hello(cable(), 2_000, NONE, 0)).unwrap();
+    let invitation = Invitation::from_offer(&offered, &NONE);
+    assert!(pc.pair(cable(), &invitation, 41).is_some());
+    // Another token, and iPads that know it.
+    pc.pairing.lock().renew_token().unwrap();
+    let token = pc.pairing.lock().token();
+    assert!(offer(&pc.hello(wifi(50), 3_000, token, 0)).is_some());
+}
+
 /// The token of an iPad that moved opens no unsealed session any more, also
 /// where the PC asks for no code. Its user can pair it again.
 #[test]
@@ -769,22 +997,94 @@ fn an_ipad_hears_that_its_key_is_gone() {
     assert_eq!(shows(&mut pc, key.dev_id), None);
 }
 
-/// A PC that takes only sealed connections: a code that came unsealed is
-/// used up, and pairs nobody after that.
+/// A PC that takes only sealed connections doesn't look at a code that came
+/// unsealed, right or wrong: it lets nobody in, and changes nothing.
 #[test]
-fn a_code_that_came_unsealed_is_used_up() {
+fn a_code_that_came_unsealed_means_nothing_to_a_pc_with_sealed_connections() {
     let pc = Pc::new("unsealed");
     take_older(&pc.shared, false);
     let code = pc.pairing.lock().code();
-    let answer = pc.hello_of(wifi(5), 2, 77, NONE, code);
-    assert_ne!(status(&answer), Some(HelloStatus::Ok));
-    assert_ne!(pc.pairing.lock().code(), code);
-    assert_eq!(pc.type_code(wifi(6), code, 6), Err(Refusal::Wrong));
-    let next = pc.pairing.lock().code();
-    assert!(
-        pc.type_code(wifi(5), next, 2).is_ok(),
-        "the one it shows now"
-    );
+    let mut answers = Vec::new();
+    for code in [code, code % 999_999 + 1, 0] {
+        let answer = pc.hello_of(wifi(5), 2, 77, NONE, code);
+        answers.push(status(&answer));
+    }
+    assert_eq!(answers, [Some(HelloStatus::VersionUnsupported); 3]);
+    assert_eq!(pc.pairing.lock().code(), code);
+    assert!(pc.type_code(wifi(6), code, 6).is_ok());
+}
+
+/// Over the cable the PC shows that it has the token from before v3, too: for
+/// this question alone, in a form that no answer from Wi-Fi has. Who doesn't
+/// have the token can't tell whether that was the right one.
+#[test]
+fn the_token_is_shown_over_the_cable_without_being_told() {
+    use eternal_wire::v2::control::{Identify, IDENTIFY_VERSION};
+    let mut pc = Pc::new("token-shown");
+    let shared = pc.shared.clone();
+    let mut proof = |from, nonce| {
+        let ask = Identify {
+            version: IDENTIFY_VERSION,
+            nonce,
+            dev_id: None,
+        };
+        let ask = encode_control(0, 1, &ControlMessage::Identify(ask));
+        pc.now += Duration::from_secs(10);
+        let answer = pc.say(from, &ask).pop()?;
+        assert!(answer.len() <= ask.len());
+        match parsed(&answer) {
+            ControlMessage::Identity(identity) => Some(identity),
+            other => panic!("{other:?}"),
+        }
+    };
+    let by = |token| {
+        let pairing = crate::pairing::Pairing::new(true, token).unwrap();
+        pairing.identity_proof(&[4; 16], 0, &[])
+    };
+    let shown = proof(cable(), [4; 16]).unwrap();
+    assert_eq!((shown.port, shown.addresses.len()), (0, 0));
+    assert_eq!(shown.proof, by(TOKEN));
+    assert_ne!(shown.proof, by([9; 16]));
+    assert_ne!(proof(cable(), [5; 16]).unwrap().proof, shown.proof);
+    assert_ne!(proof(wifi(5), [4; 16]).unwrap().proof, shown.proof);
+    take_older(&shared, false);
+    assert_eq!(proof(cable(), [4; 16]), None, "it lets nobody in any more");
+}
+
+/// The PC's answers to the iPad `device_id` on the cable that shows it has the
+/// token, with the word for `said_for`.
+fn says_the_word(pc: &Pc, device_id: u64, nonce: u32, said_for: u32) -> Vec<ControlMessage> {
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &TOKEN);
+    let said = [b"EM v3 cable".as_slice(), &said_for.to_le_bytes()].concat();
+    let word = ring::hmac::sign(&key, &said);
+    let ControlMessage::Hello2(base) = parsed(&hello(3, NONE)) else {
+        unreachable!()
+    };
+    let hello = ControlMessage::Hello2(Hello2 {
+        device_id,
+        client_nonce: nonce,
+        auth_token: word.as_ref()[..16].try_into().unwrap(),
+        feature_caps: FEATURE_STANDBY_STATUS,
+        ..base
+    });
+    let answers = pc.say(cable(), &encode_control(0, 1, &hello));
+    answers.iter().map(|answer| parsed(answer)).collect()
+}
+
+/// An iPad that shows it has the token moves over the cable with an offer that
+/// only the two of them can use. Without it the offer is anyone's.
+#[test]
+fn an_ipad_moves_over_the_cable_without_saying_its_token() {
+    let pc = Pc::new("cable-word");
+    let hello_with =
+        |nonce, said_for| offer(&says_the_word(&pc, 77, nonce, said_for)).expect("an offer");
+    assert!(!hello_with(5, 6).with_token, "said for another question");
+    let offer = hello_with(7, 7);
+    assert!(offer.with_token);
+    let without = Invitation::from_offer(&offer, &[9; 16]);
+    assert!(pc.pair(cable(), &without, 2).is_none());
+    let invitation = Invitation::from_offer(&offer, &TOKEN);
+    assert!(pc.pair(cable(), &invitation, 2).is_some());
 }
 
 /// Codes count only while the window shows one.
@@ -863,17 +1163,16 @@ fn an_ipad_that_asks_privately_brings_up_the_code() {
     assert_eq!(asks(), Some(String::new()), "it has yet to say its name");
 }
 
-/// Who isn't paired hears the same whether an iPad is connected or not, and
-/// brings up the question on the PC only so many times a minute.
+/// Who isn't paired hears the same whether an iPad is connected or not.
 #[test]
-fn a_stranger_asks_only_so_often_and_learns_nothing() {
-    let mut pc = Pc::new("stranger");
+fn a_stranger_learns_nothing_about_who_is_connected() {
+    let pc = Pc::new("stranger");
     let key = pc.move_over(wifi(5), 77, 2);
     take_older(&pc.shared, false);
     let asks = |pc: &Pc| {
         let mut session = pc.shared.session.lock();
         let asks = session.asking_for_code(pc.now).is_some();
-        session.dismiss_asking();
+        session.dismiss_asking(pc.now);
         asks
     };
     let without = pc.hello(wifi(6), 666, NONE, 0);
@@ -883,34 +1182,81 @@ fn a_stranger_asks_only_so_often_and_learns_nothing() {
     assert_eq!(status(&without), Some(HelloStatus::VersionUnsupported));
     assert_eq!(status(&with), status(&without));
     assert!(!asks(&pc), "no code does any good now");
-    pc.shared.disconnect_ipad();
-    pc.tick();
+}
 
-    let privately = |pc: &Pc, from, seed| {
-        pc.say(
-            from,
-            &CodeClient::new(1, "0.4.0", &mut SeededRandom::new(seed)).ask(),
-        );
+/// However many addresses ask, and whichever way, the window comes with a
+/// question once a minute at most, and after two refused ones not for ten
+/// minutes. The code can still be shown there.
+#[test]
+fn the_window_asks_only_so_often_by_itself() {
+    for connections in [Connections::Both, Connections::V3] {
+        let mut pc = Pc::new(&format!("questions-{connections:?}"));
+        pc.pairing.lock().has_window();
+        pc.shared.session.lock().set_connections(connections);
+        // Everybody asks each second, and the person always says no.
+        let mut asked = Vec::new();
+        for second in 0..1_400_u32 {
+            let from = wifi((second % 250) as u8);
+            pc.hello(from, u64::from(second) + 1, NONE, 0);
+            let mut rng = SeededRandom::new(u64::from(second));
+            pc.say(from, &CodeClient::new(1, "0.4.0", &mut rng).ask());
+            let mut session = pc.shared.session.lock();
+            if session.asking_for_code(pc.now).is_some() {
+                asked.push(second);
+                session.dismiss_asking(pc.now);
+            }
+            drop(session);
+            pc.now += Duration::from_secs(1);
+        }
+        assert_eq!(asked, [0, 60, 660, 720, 1_320, 1_380], "{connections:?}");
+
+        let code = pc.pairing.lock().code();
+        pc.pairing.lock().code_is_shown(pc.now);
+        assert!(pc.type_code(wifi(5), code, 2).is_ok());
+        // Somebody is there and pairs devices: the next one is asked about.
+        let mut rng = SeededRandom::new(1);
+        pc.say(wifi(6), &CodeClient::new(1, "0.4.0", &mut rng).ask());
+        let session = pc.shared.session.lock();
+        assert!(session.asking_for_code(pc.now).is_some());
+    }
+}
+
+/// A question nobody answers goes after two minutes, however often it is
+/// asked meanwhile, and counts as a no.
+#[test]
+fn a_question_nobody_answers_ends() {
+    let mut pc = Pc::new("no-answer");
+    let mut open = Vec::new();
+    for second in 0..1_000_u32 {
+        let mut rng = SeededRandom::new(u64::from(second));
+        pc.say(wifi(5), &CodeClient::new(1, "0.4.0", &mut rng).ask());
+        let session = pc.shared.session.lock();
+        if session.asking_for_code(pc.now).is_some() {
+            open.push(second);
+        }
+        drop(session);
+        pc.now += Duration::from_secs(1);
+    }
+    // The second no in a row, and none for ten minutes.
+    let expected: Vec<_> = (0..240).chain(840..1_000).collect();
+    assert_eq!(open, expected);
+}
+
+/// The window names the device that asks now, not the one before it.
+#[test]
+fn the_window_names_who_asks_now() {
+    let pc = Pc::new("who-asks");
+    let asks = || {
+        let session = pc.shared.session.lock();
+        session.asking_for_code(pc.now).map(str::to_owned)
     };
-    let mut shown = 0;
-    for seed in 0..20 {
-        pc.hello(wifi(7), 666, NONE, 0);
-        shown += u32::from(asks(&pc));
-        privately(&pc, wifi(7), seed);
-        shown += u32::from(asks(&pc));
-    }
-    assert_eq!(shown, 5);
-    privately(&pc, wifi(8), 1);
-    assert!(asks(&pc), "another address");
-    pc.now += Duration::from_secs(61);
-    privately(&pc, wifi(7), 100);
-    assert!(asks(&pc));
-    for last in 10..=250 {
-        privately(&pc, wifi(last), 1);
-    }
-    asks(&pc);
-    privately(&pc, wifi(251), 1);
-    assert!(asks(&pc), "however many others asked");
+    pc.hello(wifi(6), 666, NONE, 0);
+    assert_eq!(asks().as_deref(), Some("Old iPad"));
+    let mut rng = SeededRandom::new(1);
+    pc.say(wifi(5), &CodeClient::new(1, "0.4.0", &mut rng).ask());
+    assert_eq!(asks().as_deref(), Some(""), "one that says no name");
+    pc.hello(wifi(6), 666, NONE, 0);
+    assert_eq!(asks().as_deref(), Some("Old iPad"));
 }
 
 /// 180 days after its first v3 pairing the PC stops taking older iPads,
@@ -1033,6 +1379,34 @@ fn wrong_codes_that_come_unsealed_never_stop_a_sealed_one() {
     }
 }
 
+/// The window says that older iPads have to wait, and shows a code that works
+/// for the others all the while, also when it had to change. Another code
+/// from there ends the wait.
+#[test]
+fn a_pause_for_unsealed_codes_is_shown_and_ends_with_another_code() {
+    let pc = Pc::new("older-pause");
+    pc.pairing.lock().has_window();
+    pc.pairing.lock().code_is_shown(pc.now);
+    let first = pc.pairing.lock().code();
+    assert_eq!(pc.pairing.lock().older_paused(pc.now), None);
+    for n in 0..CODE_BUDGET as u8 {
+        pc.hello_of(wifi(5 + n), 2, 77, NONE, first % 999_999 + 1);
+    }
+    let left = pc.pairing.lock().older_paused(pc.now);
+    assert_eq!(left, Some(crate::pairing::BUDGET_WINDOW));
+    let code = pc.pairing.lock().code();
+    assert_ne!(code, first);
+    assert!(pc.pairing.lock().code_counts(pc.now), "the window shows it");
+    let older = |code| status(&pc.hello_of(wifi(50), 2, 78, NONE, code));
+    assert_eq!(older(code), Some(HelloStatus::RateLimited));
+
+    pc.pairing.lock().resume_code_pairing().unwrap();
+    pc.pairing.lock().code_is_shown(pc.now);
+    assert_eq!(pc.pairing.lock().older_paused(pc.now), None);
+    let code = pc.pairing.lock().code();
+    assert_eq!(older(code), Some(HelloStatus::Ok));
+}
+
 /// Each wrong code counts by itself, also when the iPad's random part is the
 /// same every time.
 #[test]
@@ -1088,6 +1462,85 @@ fn the_cable_pairs_only_while_the_pc_is_unlocked() {
     assert!(pc.connect(5, 50_000, 77, &key).is_some());
 }
 
+/// Nobody has to be at a locked PC for an iPad it knows. One with the token
+/// from before v3 moves over the cable, as it would over Wi-Fi: once, and only
+/// so many of them.
+#[test]
+fn an_ipad_with_the_token_moves_over_the_cable_of_a_locked_pc() {
+    let mut pc = Pc::new("locked-word");
+    pc.locked = true;
+    let locked = |answers: &[ControlMessage]| matches!(answers, [ControlMessage::HelloAck(ack)] if ack.reason == "locked");
+    assert!(
+        locked(&says_the_word(&pc, 77, 5, 6)),
+        "for another question"
+    );
+    assert!(locked(&says_the_word(&pc, 0, 7, 7)), "without a number");
+    for n in 0..crate::ipads::FREE_MOVES as u8 {
+        let device = 77 + u64::from(n);
+        let offered = offer(&says_the_word(&pc, device, 7, 7)).expect("it is known");
+        assert!(offered.with_token);
+        if n == 0 {
+            let without = Invitation::from_offer(&offered, &NONE);
+            assert!(pc.pair(cable(), &without, 9).is_none(), "nobody else");
+        }
+        let invitation = Invitation::from_offer(&offered, &TOKEN);
+        assert!(pc.pair(cable(), &invitation, 10 + n).is_some());
+        assert!(locked(&says_the_word(&pc, device, 8, 8)), "it has moved");
+    }
+    assert!(locked(&says_the_word(&pc, 200, 7, 7)), "enough of them");
+    pc.locked = false;
+    assert!(offer(&says_the_word(&pc, 200, 7, 7)).is_some());
+}
+
+/// The cable of a locked PC takes over from Wi-Fi for an iPad with a key. It
+/// finds out over the cable whose PC that is, and nobody sees a code for it.
+#[test]
+fn an_ipad_with_a_key_goes_on_over_the_cable_of_a_locked_pc() {
+    let mut pc = Pc::new("locked-key");
+    let key = pc.move_over(wifi(5), 77, 2);
+    let mut pad = pc.connect(5, 50_000, 77, &key).unwrap();
+    let before = pc.shared.session.lock().session_id().unwrap();
+    pc.shared.disconnect_ipad();
+    pc.tick();
+    pc.locked = true;
+
+    let mut ipad = CodeClient::new(1, "0.4.0", &mut SeededRandom::new(1));
+    let ask = ipad.ask();
+    let answer = Answer::parse(&pc.say(cable(), &ask).pop().expect("an answer"));
+    let own = host_id(&pc.dir, &mut SeededRandom::new(1)).unwrap();
+    assert!(matches!(answer, Ok(Answer::Here { host_id, .. }) if host_id == own));
+    let asking = || {
+        let session = pc.shared.session.lock();
+        session.asking_for_code(pc.now).is_some()
+    };
+    assert!(!asking());
+    // There is no code to type there.
+    let here = pc.say(cable(), &ask).pop().unwrap();
+    let next = ipad.handle(&here, |_| id(9), &mut SeededRandom::new(2));
+    let Some(CodeEvent::Send(share)) = next else {
+        panic!("no agreement");
+    };
+    assert!(pc.say(cable(), &share).is_empty());
+
+    let clock = wall_us();
+    let mut out: VecDeque<_> = pad.client.connect(Duration::ZERO, key, clock).into();
+    while let Some(output) = out.pop_front() {
+        if let ClientOutput::Send(datagram) = output {
+            for reply in pc.say(cable(), &datagram) {
+                out.extend(pad.client.handle_datagram(Duration::ZERO, &reply, clock));
+            }
+        }
+    }
+    let now = pc.shared.session.lock().session_id();
+    assert!(now.is_some_and(|now| now != before));
+    assert!(!asking());
+    // On the network the question is somebody who wants to pair.
+    pc.shared.disconnect_ipad();
+    pc.tick();
+    pc.say(wifi(6), &ask);
+    assert!(asking());
+}
+
 /// However a device pairs, the window says which, until it is acknowledged or
 /// removed.
 #[test]
@@ -1133,6 +1586,10 @@ fn the_last_places_are_for_a_code() {
     let mut made = 0;
     for slot in 1..=70u8 {
         let from = wifi(slot);
+        if made % 8 == 0 {
+            // Eight for each token that there was.
+            pc.pairing.lock().ipads.new_token();
+        }
         let Some(offered) = offer(&pc.hello(from, slot.into(), TOKEN, 0)) else {
             break;
         };
@@ -1176,7 +1633,7 @@ fn a_damaged_list_lets_nobody_in_who_was_turned_away() {
     std::fs::create_dir_all(&keys).unwrap();
     let (path, note) = (dir.join(crate::ipads::RECORD), keys.join("older-apps"));
     let start = |paired| {
-        let mut list = Ipads::open(path.clone(), false, now);
+        let mut list = Ipads::open(path.clone(), false, 0, now);
         list.beside_the_keys(&keys);
         list.keys_opened(paired);
         for saver in list.savers() {
@@ -1223,7 +1680,7 @@ fn a_damaged_list_lets_nobody_in_who_was_turned_away() {
         // Nor is it known that every iPad has moved.
         clean();
         std::fs::write(&path, damaged).unwrap();
-        let mut list = Ipads::open(path.clone(), true, now);
+        let mut list = Ipads::open(path.clone(), true, 0, now);
         assert!(!list.close_in_time(true, now).is_some());
         for saver in list.savers() {
             assert!(saver.flush(Duration::from_secs(20)));
@@ -1236,6 +1693,7 @@ fn a_damaged_list_lets_nobody_in_who_was_turned_away() {
     let list = format!(r#"{{"ipads":[{{"id":3,"seen":{ahead}}}],"since":{ahead}}}"#);
     std::fs::write(&path, list).unwrap();
     let mut list = start(true);
+    assert!(!list.close_in_time(true, now).is_some());
     assert!(!list.close_in_time(true, now + 89 * DAY).is_some());
     assert!(list.close_in_time(true, now + 91 * DAY).is_some());
     for saver in list.savers() {
@@ -1251,4 +1709,136 @@ fn start_again(list: Ipads, start: &dyn Fn(bool) -> Ipads) -> Ipads {
     let again = start(true);
     assert!(again.takes_older());
     again
+}
+
+/// A program that wants the camera all the time.
+struct WantsCamera;
+
+impl crate::camera::Programs for WantsCamera {
+    fn wanted(&mut self) -> Option<crate::camera::Taken> {
+        Some(crate::camera::Taken {
+            size: 0,
+            at: Instant::now(),
+            programs: vec![crate::camera::Program {
+                id: "call".into(),
+                name: None,
+                file: None,
+            }],
+        })
+    }
+    fn show(&mut self, _: usize, _: &mut dyn FnMut(&mut [u8])) {}
+    fn say(&mut self, _: usize, _: &'static str) {}
+    fn clear(&mut self) {}
+}
+
+impl Pc {
+    /// What the PC says about the camera next, as this iPad reads it.
+    fn camera_says(&self, pad: &mut Pad) -> Option<(u8, Vec<u8>)> {
+        let wake = self.shared.v3.lock().as_ref().unwrap().notify().unwrap();
+        let end = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < end {
+            // Only what wakes the transport gets out.
+            let woken =
+                async { tokio::time::timeout(Duration::from_millis(500), wake.notified()).await };
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .build();
+            if runtime.unwrap().block_on(woken).is_err() {
+                return None;
+            }
+            let actions = on_jobs_done(&self.shared, &Config(self), self.now).unwrap();
+            for (to, datagram) in actions.replies {
+                assert_eq!(to.addr, Some(pad.addr));
+                assert_eq!(datagram[3], eternal_wire::v3::SEALED_TYPE);
+                for output in pad
+                    .client
+                    .handle_datagram(Duration::ZERO, &datagram, wall_us())
+                {
+                    if let ClientOutput::Deliver {
+                        inner_type, body, ..
+                    } = output
+                    {
+                        return Some((inner_type, body));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn camera_way(&self, session_id: u32) -> Option<crate::camera::SendTo> {
+        let v3 = self.shared.v3.lock();
+        v3.as_ref().unwrap().camera_way(session_id)
+    }
+}
+
+/// Both ways, sealed, once it wakes the transport by itself.
+#[test]
+fn a_private_session_carries_the_camera() {
+    use crate::camera::wishes::Status;
+    use eternal_wire::camera::wire::{Doing, Side, State, Wanted, STATE, WANTED};
+    let pc = Pc::new("camera");
+    let camera = crate::camera::Camera::start(true, |on| Ok(on.then_some(WantsCamera)));
+    assert!(pc.shared.camera.set(camera.unwrap()).is_ok());
+    let camera = pc.shared.camera.get().unwrap();
+    let key = pc.move_over(wifi(5), 77, 2);
+    let mut pad = pc.connect(5, 50_000, 77, &key).unwrap();
+    let session = pad.live().unwrap();
+
+    // The right alone asks nobody.
+    assert_eq!(pc.camera_says(&mut pad), None);
+    assert!(pc.camera_way(session + 1).is_none());
+    camera.came(
+        session.into(),
+        "iPad".into(),
+        pc.camera_way(session).unwrap(),
+    );
+    // At first it may not have looked yet whether a program wants one.
+    let wish = loop {
+        let (kind, body) = pc.camera_says(&mut pad).expect("the question");
+        assert_eq!(kind, WANTED);
+        match Wanted::read(&body).unwrap().wish {
+            0 => continue,
+            wish => break wish,
+        }
+    };
+    let answer = State {
+        wish,
+        doing: Doing::NotNow,
+        side: Side::Front,
+        epoch: 0,
+        other: None,
+    };
+    let record = pad.client.seal(Duration::ZERO, STATE, &answer.write());
+    pc.say(PeerId::udp(pad.addr), &record.unwrap());
+    let end = Instant::now() + Duration::from_secs(20);
+    while camera.shown().status != Status::Off {
+        assert!(Instant::now() < end, "{:?}", camera.shown());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Nothing goes to a device once its session is over, and a new one has a way
+/// of its own.
+#[test]
+fn the_cameras_way_ends_with_its_session() {
+    let pc = Pc::new("camera-over");
+    let key = pc.move_over(wifi(5), 77, 2);
+    let mut pad = pc.connect(5, 50_000, 77, &key).unwrap();
+    let first = pad.live().unwrap();
+    let way = pc.camera_way(first).unwrap();
+    way(0x61, b"one");
+    assert_eq!(pc.camera_says(&mut pad), Some((0x61, b"one".to_vec())));
+
+    let mut again = pc.connect(5, 50_001, 77, &key).unwrap();
+    let second = again.live().unwrap();
+    assert_ne!(first, second);
+    assert!(pc.camera_way(first).is_none());
+    way(0x61, b"two");
+    assert_eq!(pc.camera_says(&mut again), None);
+    pc.camera_way(second).unwrap()(0x61, b"three");
+    assert_eq!(pc.camera_says(&mut again), Some((0x61, b"three".to_vec())));
+
+    pc.remove(Some(id(2)));
+    assert!(pc.camera_way(second).is_none());
 }

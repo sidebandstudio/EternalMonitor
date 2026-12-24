@@ -1273,6 +1273,7 @@
   "Show the code": "コードを表示",
   "EternalMonitor is still closing": "EternalMonitorはまだ終了処理中です",
   "It opens again in a moment.": "まもなく開き直します。",
+  "Too many wrong codes. Older app versions can try again in {minutes} min.": "間違ったコードが多すぎます。古いバージョンのアプリは{minutes}分後にもう一度試せます。",
   "A new device on Wi-Fi types it once.": "Wi-Fiで新しく接続するデバイスで一度だけ入力します。",
   "A smaller size makes everything larger. Each device keeps its own.": "小さくするほど、すべてが大きく表示されます。デバイスごとに保存されます。",
   "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "今は、同じネットワークのどのデバイスでも接続して、このPCのマウスとキーボードを使えます。ネットワーク上の機器がすべて自分のものでなければ、オンにしてください。",

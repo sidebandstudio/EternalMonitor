@@ -31,14 +31,17 @@ public enum V3 {
     /// Extension tag for pairing with a typed code.
     public static let extPairCode: UInt16 = 0x0004
     /// Sealed inner types below this are v2 messages, the application's;
-    /// from here up they are the protocol's own, and one this side doesn't
-    /// know is dropped, never counted as application data.
+    /// from here up they are the protocol's own, or the camera's. One this
+    /// side doesn't know is dropped, never counted as application data.
     public static let firstProtocolInnerType: UInt8 = 0x40
 
-    /// Whether a sealed record's inner type carries an application (v2)
-    /// message.
+    /// Those of the camera's messages.
+    public static let cameraInnerTypes: ClosedRange<UInt8> = 0x60...0x6F
+
+    /// Whether a sealed record's inner type carries an application message: a
+    /// v2 one, or one of the camera's.
     public static func isApplication(_ innerType: UInt8) -> Bool {
-        innerType < firstProtocolInnerType
+        innerType < firstProtocolInnerType || cameraInnerTypes.contains(innerType)
     }
     /// Sealed records per direction before a fresh handshake is required.
     public static let maxRecordsPerDirection: UInt64 = 1 << 32

@@ -1273,6 +1273,7 @@
   "Show the code": "عرض الرمز",
   "EternalMonitor is still closing": "لا يزال EternalMonitor قيد الإغلاق",
   "It opens again in a moment.": "سيُفتح مجددًا بعد لحظات.",
+  "Too many wrong codes. Older app versions can try again in {minutes} min.": "رموز خاطئة كثيرة. يمكن لإصدارات التطبيق الأقدم المحاولة مجددًا بعد {minutes} دقيقة.",
   "A new device on Wi-Fi types it once.": "يُكتب مرة واحدة على كل جهاز جديد يتصل عبر Wi-Fi.",
   "A smaller size makes everything larger. Each device keeps its own.": "الحجم الأصغر يجعل كل شيء أكبر. يحتفظ كل جهاز بحجمه.",
   "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "يمكن الآن لأي جهاز على شبكتك الاتصال واستخدام فأرة هذا الكمبيوتر ولوحة مفاتيحه. شغّل هذا الخيار إلا إذا كانت كل الأجهزة على شبكتك لك.",

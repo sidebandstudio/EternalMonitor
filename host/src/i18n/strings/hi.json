@@ -1273,6 +1273,7 @@
   "Show the code": "कोड दिखाएँ",
   "EternalMonitor is still closing": "EternalMonitor अभी बंद हो रहा है",
   "It opens again in a moment.": "यह थोड़ी देर में फिर खुलेगा।",
+  "Too many wrong codes. Older app versions can try again in {minutes} min.": "बहुत ज़्यादा गलत कोड। ऐप के पुराने वर्शन {minutes} मिनट बाद फिर कोशिश कर सकते हैं।",
   "A new device on Wi-Fi types it once.": "Wi-Fi पर नया डिवाइस इसे एक ही बार डालता है।",
   "A smaller size makes everything larger. Each device keeps its own.": "छोटा आकार चुनने से सब कुछ बड़ा दिखता है। हर डिवाइस का अपना आकार रहता है।",
   "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "अब आपके नेटवर्क का कोई भी डिवाइस कनेक्ट होकर इस PC का माउस और कीबोर्ड इस्तेमाल कर सकता है। अगर नेटवर्क के सभी डिवाइस आपके नहीं हैं, तो इसे चालू करें।",

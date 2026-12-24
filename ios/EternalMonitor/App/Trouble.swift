@@ -14,13 +14,15 @@ struct Phrase: Equatable {
 /// then one thing to do.
 struct Trouble: Equatable {
     enum Action: Equatable {
-        case retry, useCable, openSettings, editAddress, updateThisApp, pairAgain, pair, connectOpenly, forgetPC, forgetAll
+        case retry, useCable, openSettings, editAddress, updateThisApp, pairAgain, pair, connect, forgetPC, forgetAll
     }
 
     let symbol: String
     /// Without the PC's name, as a report says it.
     let title: Phrase
     let detail: Phrase
+    /// What else it may be, for a PC that connects only privately.
+    private(set) var hint: Phrase?
     /// What this iPad is waiting for, while it connects by itself.
     var waiting: Phrase?
     /// The one main button. None while nothing but waiting helps.
@@ -57,9 +59,10 @@ struct Trouble: Equatable {
     /// the PC, if this iPad knows it. `known`: it was used before. `comesBack`: this iPad
     /// connects by itself once the PC is there. No Try again is needed then,
     /// unless nothing asks the PC meanwhile (`tryAgain`). `cable`: the PC was
-    /// on the cable. `again`: it sent no picture before either.
+    /// on the cable. `again`: it sent no picture before either. `isPrivate`:
+    /// whether only a private connection will do.
     init(_ problem: ConnectionProblem, help: ConnectionHelp? = nil, pc: Computer? = nil, known: Bool = true,
-         comesBack: Bool = false, tryAgain: Bool = false, cable: Bool = false, again: Bool = false) {
+         comesBack: Bool = false, tryAgain: Bool = false, cable: Bool = false, again: Bool = false, isPrivate: Bool = false) {
         let waiting: String.LocalizationValue? = !comesBack ? nil : pc.map { "Waiting for \($0.inText)" } ?? "Waiting for your PC"
         let retry: Action? = comesBack && !tryAgain ? nil : .retry
         switch problem {
@@ -77,7 +80,8 @@ struct Trouble: Equatable {
         case .noReply(usb: false) where !known:
             self.init(Self.noAnswer, "We can't reach that PC",
                       "Check the address, and that EternalMonitor is open on the PC.", waiting: waiting, action: .editAddress)
-        case .noReply(usb: false), .lost(.pcStoppedResponding), .reconnectFailed, .reconnecting:
+        // A private PC that did answer over the cable isn't the cable's trouble.
+        case .noReply(usb: false), .noReply(usb: true) where isPrivate, .lost(.pcStoppedResponding), .reconnectFailed, .reconnecting:
             self.init(Self.noAnswer, "Your PC isn't answering",
                       "Wake it up, and check that EternalMonitor is open.", waiting: waiting, action: retry,
                       pc: pc, named: { "\($0) isn't answering" })
@@ -191,14 +195,11 @@ struct Trouble: Equatable {
         case .notPaired:
             self.init("lock.slash", "Pairing didn't work", "Your PC didn't keep it. Restart EternalMonitor there, then pair again.",
                       action: .pairAgain)
-        case .mayBeOlder:
-            self.init("lock.slash", "This PC didn't answer the code",
-                      "Check that EternalMonitor is open there, then try again. If it has an older version, you can connect anyway. Others on your network could look on.",
-                      otherwise: .connectOpenly)
-        case .pcWentBack:
-            self.init("lock.slash", "Your PC didn't connect privately",
-                      "Restart EternalMonitor there, then try again. If it has an older version now, forget this PC. Then the connection isn't private, and others on your network could look on.",
-                      otherwise: .forgetPC, pc: pc, named: { "\($0) didn't connect privately" })
+        case .notPrivate(let name):
+            self.init("lock.slash", "Connect to this PC?",
+                      "The connection isn't private: others on your network could look on. Update EternalMonitor on the PC to make it private.",
+                      action: .connect,
+                      pc: Computer.clean(name).map { Computer(name: $0) }, named: { "Connect to \($0)?" })
         case .newPC(let name):
             self.init("cable.connector", "Pair with this PC?",
                       "This iPad doesn't know the PC on the cable. Pair only with a PC you trust.", action: .pair,
@@ -208,6 +209,13 @@ struct Trouble: Equatable {
                       "Restart the iPad and try again. If that doesn't help, forget your paired PCs. Then pair again with the code your PC shows.",
                       otherwise: .forgetAll)
         }
+        // Not while this iPad still tries after a drop.
+        switch problem {
+        case .lost, .reconnecting: return
+        default: guard isPrivate, symbol == Self.noAnswer else { return }
+        }
+        hint = Phrase("If it was set up again or went back to an older version, forget this PC here, then pair it again. If it's another PC with the same name, rename one of them or update the one with the older version.")
+        (action, otherwise) = (.retry, .forgetPC)
     }
 
     /// Not when the question is about the PC on the cable, or when that is the

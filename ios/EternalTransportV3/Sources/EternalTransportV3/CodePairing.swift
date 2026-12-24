@@ -43,6 +43,12 @@ public struct CodeConfig: Sendable {
     /// The same without a code: nothing else goes on meanwhile.
     public var askWindow: Duration = .seconds(5)
     public var shareWindow: Duration = .seconds(5)
+    /// Without a code: how long a PC that the iPad has a key for may still
+    /// answer after another one did. Anyone can answer.
+    public var betterWindow: Duration = .milliseconds(300)
+    /// With a code: how long the PC's own answer may still come after a
+    /// refusal. Anyone can refuse.
+    public var refusalWindow: Duration = .seconds(1)
 
     public init() {}
 }
@@ -67,6 +73,11 @@ public final class CodeExchange {
     private var ask: [UInt8]
     private var started: Duration
     private var lastSent: Duration
+    /// Something turned the question down, and since when. The PC itself may
+    /// still answer.
+    private var refusal: (why: CodeRefusal, at: Duration)?
+    /// The first PC that answered, one without a key here, and since when.
+    private var found: (hostId: Id16, at: Duration)?
 
     /// Send `message`, then feed it datagrams and `poll`. Without a code this
     /// only asks for the PC, which then shows its own.
@@ -87,16 +98,21 @@ public final class CodeExchange {
     public var message: [UInt8] { ask }
 
     /// `slotId` is the iPad's place on the PC with that id (`KeyRing.slotId`),
-    /// nil if the keys can't be read.
-    public func handleDatagram(now: Duration, datagram: [UInt8], slotId: (Id16) -> Id16?) -> [CodeOutput] {
+    /// nil if the keys can't be read. `hasKey` says whether the iPad has a key
+    /// for that PC.
+    public func handleDatagram(now: Duration, datagram: [UInt8], hasKey: (Id16) -> Bool = { _ in false }, slotId: (Id16) -> Id16?) -> [CodeOutput] {
         guard let answer = try? CodeWire.Answer.parse(datagram, nonce: nonce) else { return [] }
         switch (answer, step) {
         case (_, .over):
             return []
         case (.refused(let why), _):
-            step = .over
-            return [.refused(why)]
+            refusal = (why, refusal?.at ?? now)
+            return []
         case (.here(let hostId, _, _), .finding) where code == nil:
+            guard hasKey(hostId) else {
+                found = found ?? (hostId, now)
+                return []
+            }
             step = .over
             return [.found(hostId)]
         case (.here(let hostId, let cookie, let hostVersion), .finding):
@@ -109,6 +125,7 @@ public final class CodeExchange {
                 step = .over
                 return [.unanswered(found: true)]
             }
+            refusal = nil
             step = .sharing(share, sid: sid, hostId: hostId, hostVersion: hostVersion)
             ask = CodeWire.share(nonce: nonce, cookie: cookie, slotId: slotId, version: version, point: share.point)
             started = now
@@ -119,6 +136,7 @@ public final class CodeExchange {
             let adb = V3.lvCat([Array(hostVersion.utf8), nonceR.bytes])
             let said = CPace.transcript(ya: share.point, ada: ada, yb: point, adb: adb)
             guard let isk = share.isk(theirs: point, sid: sid, transcript: said) else { return [] }
+            refusal = nil
             step = .agreed
             let secret = HKDF<SHA256>.deriveKey(inputKeyMaterial: isk.symmetricKey, salt: Array("EM v3 cpace psk".utf8),
                                                 info: Array("pair".utf8), outputByteCount: 32)
@@ -131,15 +149,24 @@ public final class CodeExchange {
 
     /// Runs the retries. Call it every 10-50 ms.
     public func poll(now: Duration) -> [CodeOutput] {
-        let window: Duration, found: Bool
+        if case .over = step { return [] }
+        if code != nil, let refusal, elapsed(now, since: refusal.at) >= config.refusalWindow {
+            step = .over
+            return [.refused(refusal.why)]
+        }
+        if let found, case .finding = step, elapsed(now, since: found.at) >= config.betterWindow {
+            step = .over
+            return [.found(found.hostId)]
+        }
+        let window: Duration, isThere: Bool
         switch step {
-        case .finding: (window, found) = (code == nil ? config.askWindow : config.findWindow, false)
-        case .sharing: (window, found) = (config.shareWindow, true)
+        case .finding: (window, isThere) = (code == nil ? config.askWindow : config.findWindow, false)
+        case .sharing: (window, isThere) = (config.shareWindow, true)
         case .agreed, .over: return []
         }
-        if elapsed(now, since: started) >= window {
+        if elapsed(now, since: started) >= window, found == nil {
             step = .over
-            return [.unanswered(found: found)]
+            return [refusal.map { .refused($0.why) } ?? .unanswered(found: isThere)]
         }
         guard elapsed(now, since: lastSent) >= config.retryInterval else { return [] }
         lastSent = now

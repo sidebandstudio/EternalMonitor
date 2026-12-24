@@ -10,6 +10,9 @@
 //! sooner, or lets those iPads in again for 30 days. Nothing else does: that
 //! it stopped is written down twice, in this list and beside the keys
 //! ([`Ipads::beside_the_keys`]), and either is enough.
+//!
+//! A clock that jumped since the last start decides nothing: what happens
+//! until the next start gets its time then.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -32,23 +35,38 @@ const MOVING: u64 = 180 * DAY;
 /// And from the switch in Settings.
 const LET_IN_AGAIN: u64 = 30 * DAY;
 const MAX_IPADS: usize = 64;
+/// iPads that move to v3 over Wi-Fi with one token. Whoever comes after them
+/// pairs with the code.
+pub const FREE_MOVES: u32 = 8;
+/// A clock further ahead of the last start than this has jumped.
+const YEAR: u64 = 365 * DAY;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Ipad {
     /// The id it sends when it connects.
     id: u64,
-    /// When it last connected without v3, in seconds since the Unix epoch.
+    /// When it last connected without v3, in seconds since the Unix epoch, or
+    /// [`UNKNOWN`].
     seen: u64,
     /// Its place among the v3 pairings, in hex, since it moved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     moved: Option<String>,
 }
 
+/// A time the clock didn't know. It becomes the first one that it does.
+const UNKNOWN: u64 = 0;
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Saved {
     ipads: Vec<Ipad>,
-    /// Since when this list holds every iPad that connects.
+    /// Since when this list holds every iPad that connects, or [`UNKNOWN`].
     since: u64,
+    /// The last start, by a clock that can be right.
+    #[serde(default)]
+    started: u64,
+    /// The iPads that moved over Wi-Fi with the token there is now.
+    #[serde(default)]
+    moves: u32,
     /// This PC has kept the list since it was set up.
     #[serde(default)]
     complete: bool,
@@ -58,6 +76,9 @@ struct Saved {
     /// When they are at the latest. Which iPads connect never moves it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_day: Option<u64>,
+    /// The switch in Settings let them in: that day is sooner.
+    #[serde(default)]
+    let_in: bool,
     /// The last day came, and the window hasn't said so.
     #[serde(default)]
     unsaid: bool,
@@ -79,6 +100,8 @@ pub struct Ipads {
     /// There was no list that can be read: whether iPads without v3 were
     /// turned away is unknown.
     is_new: bool,
+    /// The clock was wrong when this PC started, or stood still for a year.
+    jumped: bool,
     note: Option<PathBuf>,
     note_saver: Arc<RecordSaver>,
 }
@@ -98,14 +121,33 @@ fn read(path: &Path) -> std::io::Result<Option<String>> {
     }
 }
 
+/// When this program was made, in seconds since the Unix epoch.
+pub const BUILT: u64 = match u64::from_str_radix(env!("ETERNAL_BUILT"), 10) {
+    Ok(built) => built,
+    Err(_) => 0,
+};
+
 /// Seconds since the Unix epoch.
 pub fn now_s() -> u64 {
     crate::transport::v3::wall_us() / 1_000_000
 }
 
 impl Ipads {
-    /// `fresh`: this PC runs the app for the first time.
-    pub fn open(path: PathBuf, fresh: bool, now_s: u64) -> Self {
+    /// The list of a new PC, in no file.
+    #[cfg(test)]
+    pub fn kept_from_the_start() -> Self {
+        Self {
+            saved: Saved {
+                complete: true,
+                ..Saved::default()
+            },
+            ..Self::default()
+        }
+    }
+
+    /// `fresh`: this PC runs the app for the first time. `built_s` is when
+    /// this program was made, so it's later than that.
+    pub fn open(path: PathBuf, fresh: bool, built_s: u64, now_s: u64) -> Self {
         let text = read(&path);
         let found = text.as_ref().map(|text| {
             let text = text.as_ref()?;
@@ -118,20 +160,40 @@ impl Ipads {
         };
         if let Ok(Some(saved)) = found {
             ipads.saved = saved;
-            ipads.no_later_than(now_s);
-            return ipads;
+        } else {
+            ipads.saved.complete = fresh && !there;
+            ipads.is_new = true;
+            if there {
+                ipads.set_aside();
+            }
         }
-        ipads.saved = Saved {
-            since: now_s,
-            complete: fresh && !there,
-            ..Saved::default()
-        };
-        ipads.is_new = true;
-        if there {
-            ipads.set_aside();
+        ipads.start(built_s, now_s);
+        if ipads.is_new {
+            ipads.saved.since = ipads.time(now_s);
         }
         ipads.save();
         ipads
+    }
+
+    fn start(&mut self, built_s: u64, now_s: u64) {
+        let last = self.saved.started;
+        let early = now_s < built_s;
+        self.jumped = early || last != UNKNOWN && now_s > last.saturating_add(YEAR);
+        if self.jumped {
+            warn!("The clock isn't what it was: iPads without v3 are let in as before");
+        }
+        if !early {
+            self.saved.started = now_s;
+        }
+    }
+
+    /// `now_s`, if the clock can be believed.
+    fn time(&self, now_s: u64) -> u64 {
+        if self.jumped {
+            UNKNOWN
+        } else {
+            now_s
+        }
     }
 
     /// Keeps a list that can't be read under another name. If that fails, it
@@ -187,14 +249,26 @@ impl Ipads {
         }
     }
 
-    /// A time ahead of the clock counts as now.
+    /// A time ahead of the clock counts as now, and so does an unknown one.
     fn no_later_than(&mut self, now_s: u64) {
         let seen = self.saved.ipads.iter_mut().map(|ipad| &mut ipad.seen);
         for at in seen.chain([&mut self.saved.since]) {
-            *at = (*at).min(now_s);
+            if *at == UNKNOWN || *at > now_s {
+                *at = now_s;
+            }
         }
+        let latest = now_s + self.time_to_move();
         if let Some(last) = &mut self.saved.last_day {
-            *last = (*last).min(now_s + MOVING);
+            *last = (*last).min(latest);
+        }
+    }
+
+    /// How long iPads without v3 are taken, from the day that is decided.
+    fn time_to_move(&self) -> u64 {
+        if self.saved.let_in {
+            LET_IN_AGAIN
+        } else {
+            MOVING
         }
     }
 
@@ -223,9 +297,10 @@ impl Ipads {
         if self.saved.ipads.iter().any(is_fresh) {
             return;
         }
+        let seen = self.time(now_s);
         self.keep(Ipad {
             id,
-            seen: now_s,
+            seen,
             moved: None,
         });
     }
@@ -237,11 +312,34 @@ impl Ipads {
         if id == 0 || ipads.iter().any(|i| i.id == id && i.moved == slot) {
             return;
         }
+        let seen = self.time(now_s);
         self.keep(Ipad {
             id,
-            seen: now_s,
+            seen,
             moved: slot,
         });
+    }
+
+    /// Whether another iPad may move with the token ([`FREE_MOVES`]).
+    pub fn more_may_move(&self) -> bool {
+        self.more_may_move_beside(0)
+    }
+
+    /// The same while `moving` others are just being stored.
+    pub fn more_may_move_beside(&self, moving: usize) -> bool {
+        self.saved.moves as usize + moving < FREE_MOVES as usize
+    }
+
+    /// One moved with it over Wi-Fi.
+    pub fn moved_with_token(&mut self) {
+        self.saved.moves = self.saved.moves.saturating_add(1);
+        self.save();
+    }
+
+    /// The token is another one.
+    pub fn new_token(&mut self) {
+        self.saved.moves = 0;
+        self.save();
     }
 
     /// Puts `ipad` on the list, in place of what it says about it.
@@ -291,9 +389,10 @@ impl Ipads {
     pub fn take_older(&mut self, takes: bool, now_s: u64) {
         self.saved.closed = !takes;
         if takes {
-            self.saved.since = now_s;
+            self.saved.since = self.time(now_s);
             self.saved.complete = false;
-            self.saved.last_day = Some(now_s + LET_IN_AGAIN);
+            self.saved.let_in = true;
+            self.saved.last_day = (!self.jumped).then_some(now_s + LET_IN_AGAIN);
         }
         self.saved.unsaid = false;
         self.save();
@@ -302,8 +401,8 @@ impl Ipads {
 
     /// The days left until the last one, once that is known.
     pub fn days_left(&self, now_s: u64) -> Option<u64> {
-        let left = self.saved.last_day?.saturating_sub(now_s);
-        Some(left.div_ceil(DAY))
+        let last = self.saved.last_day.filter(|_| !self.jumped)?;
+        Some(last.saturating_sub(now_s).div_ceil(DAY))
     }
 
     /// Whether the window has to say that the last day came.
@@ -321,12 +420,15 @@ impl Ipads {
     /// day is over. `paired`: an iPad has a v3 pairing. The first one sets
     /// that day.
     pub fn close_in_time(&mut self, paired: bool, now_s: u64) -> Option<Closed> {
+        if self.jumped {
+            return None;
+        }
         self.no_later_than(now_s);
         if self.saved.closed {
             return None;
         }
-        if paired && self.saved.last_day.is_none() {
-            self.saved.last_day = Some(now_s + MOVING);
+        if (paired || self.saved.let_in) && self.saved.last_day.is_none() {
+            self.saved.last_day = Some(now_s + self.time_to_move());
             self.save();
         }
         let why = if paired && self.all_moved(now_s) {
@@ -481,6 +583,70 @@ mod tests {
         assert_eq!(ipads.days_left(100 * DAY), Some(180));
     }
 
+    /// A start with the clock at `now_s`, of a program made on day 1,000.
+    fn started(ipads: Ipads, now_s: u64) -> Ipads {
+        let mut again = Ipads {
+            saved: ipads.saved,
+            ..Ipads::default()
+        };
+        again.start(1_000 * DAY, now_s);
+        again
+    }
+
+    #[test]
+    fn a_clock_that_jumped_decides_nothing() {
+        // It stands before the program was made, or years ahead.
+        for wrong in [DAY, 999 * DAY, 1_466 * DAY, 9_000 * DAY] {
+            let mut ipads = started(list(true), 1_100 * DAY);
+            ipads.saved.since = 1_100 * DAY;
+            ipads.seen(1, false, 1_100 * DAY);
+            assert_eq!(ipads.close_in_time(false, 1_100 * DAY), None);
+
+            let mut ipads = started(ipads, wrong);
+            ipads.seen(2, false, wrong);
+            ipads.moved(3, &SLOT, wrong);
+            assert_eq!(ipads.close_in_time(true, wrong), None, "{wrong}");
+            assert_eq!(ipads.close_in_time(true, wrong + 400 * DAY), None);
+            assert_eq!(ipads.days_left(wrong), None);
+            assert!(ipads.takes_older() && !ipads.last_day_came());
+
+            // The clock is right again: all of it counts from there.
+            let mut ipads = started(ipads, 1_110 * DAY);
+            assert_eq!(ipads.close_in_time(true, 1_110 * DAY), None);
+            assert_eq!(ipads.days_left(1_110 * DAY), Some(180));
+            assert_eq!(ipads.not_moved(1_191 * DAY), 1, "the one seen since");
+            assert!(closes(&mut ipads, true, 1_200 * DAY));
+        }
+    }
+
+    #[test]
+    fn a_pc_that_was_off_for_long_goes_on_at_its_second_start() {
+        let mut ipads = started(list(true), 1_100 * DAY);
+        ipads.seen(1, true, 1_100 * DAY);
+        assert_eq!(ipads.close_in_time(true, 1_100 * DAY), None);
+        let mut ipads = started(ipads, 1_900 * DAY);
+        assert_eq!(ipads.close_in_time(true, 1_900 * DAY), None);
+        let mut ipads = started(ipads, 1_901 * DAY);
+        assert!(ipads.close_in_time(true, 1_901 * DAY).is_some());
+    }
+
+    #[test]
+    fn the_switch_lets_them_in_for_30_days_whatever_the_clock_does() {
+        let mut ipads = started(list(true), 1_300 * DAY);
+        ipads.take_older(true, 1_300 * DAY);
+        ipads.seen(1, true, 1_300 * DAY);
+        assert_eq!(ipads.close_in_time(true, 1_100 * DAY), None);
+        assert_eq!(ipads.days_left(1_100 * DAY), Some(30));
+
+        // Turned on while the clock was wrong.
+        let mut ipads = started(list(true), DAY);
+        ipads.take_older(true, DAY);
+        ipads.seen(1, true, DAY);
+        let mut ipads = started(ipads, 1_300 * DAY);
+        assert_eq!(ipads.close_in_time(false, 1_300 * DAY), None);
+        assert_eq!(ipads.days_left(1_300 * DAY), Some(30));
+    }
+
     #[test]
     fn a_note_beside_the_keys_is_enough_to_stay_closed() {
         let dir = std::env::temp_dir().join(format!("em-older-apps-{}", std::process::id()));
@@ -507,7 +673,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         for paired in [false, true] {
             let path = dir.join(format!("{paired}.json"));
-            let mut ipads = Ipads::open(path, false, DAY);
+            let mut ipads = Ipads::open(path, false, 0, DAY);
             ipads.keys_opened(paired);
             assert_eq!(ipads.takes_older(), !paired);
             for saver in ipads.savers() {
@@ -522,20 +688,28 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("em-ipads-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(RECORD);
-        let mut ipads = Ipads::open(path.clone(), true, DAY);
+        let mut ipads = Ipads::open(path.clone(), true, 0, DAY);
         ipads.seen(1, false, DAY);
         ipads.seen(2, false, DAY);
         ipads.moved(1, &SLOT, DAY);
+        for _ in 0..FREE_MOVES {
+            assert!(ipads.more_may_move());
+            ipads.moved_with_token();
+        }
         assert_eq!(ipads.close_in_time(true, DAY), None);
         ipads.take_older(false, DAY);
         for saver in ipads.savers() {
             assert!(saver.flush(std::time::Duration::from_secs(20)));
         }
-        let again = Ipads::open(path, false, 2 * DAY);
+        let again = Ipads::open(path, false, 0, 2 * DAY);
+        for saver in again.savers() {
+            assert!(saver.flush(std::time::Duration::from_secs(20)));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(!again.takes_older());
         assert_eq!(again.not_moved(2 * DAY), 1);
         assert_eq!(again.saved.since, DAY);
         assert_eq!(again.days_left(2 * DAY), Some(179));
+        assert!(!again.more_may_move());
     }
 }

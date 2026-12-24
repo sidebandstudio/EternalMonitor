@@ -1273,6 +1273,7 @@
   "Show the code": "显示配对码",
   "EternalMonitor is still closing": "EternalMonitor 仍在关闭",
   "It opens again in a moment.": "稍后会重新打开。",
+  "Too many wrong codes. Older app versions can try again in {minutes} min.": "错误次数过多。旧版 App 可在 {minutes} 分钟后重试。",
   "A new device on Wi-Fi types it once.": "新设备通过 Wi-Fi 连接时只需输入一次。",
   "A smaller size makes everything larger. Each device keeps its own.": "尺寸越小，所有内容显示得越大。每台设备各自记住自己的设置。",
   "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "现在你网络上的任何设备都能连接，并使用这台电脑的鼠标和键盘。除非网络上的所有设备都是你的，否则请打开此项。",

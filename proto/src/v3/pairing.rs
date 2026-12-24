@@ -44,7 +44,7 @@ use super::host::{PeerAddr, ResendSlots, SourceLimiter};
 use super::record::{Opener, RecordHeader, Sealer};
 use super::wire::{
     self, PairAccept, PairHello, PairMessage, PairMethod, SlotStatus, V3Kind, MAX_NOISE_MESSAGE,
-    PAIR_REFUSED_SLOT_TAKEN, PAIR_REFUSED_TOO_MANY, RIGHT_CONTROLS, RIGHT_SCREEN,
+    PAIR_REFUSED_SLOT_TAKEN, PAIR_REFUSED_TOO_MANY, RIGHT_CAMERA, RIGHT_CONTROLS, RIGHT_SCREEN,
 };
 use super::{lv_cat, Id16, Key32, Random, V3Error, Zeroizing, PROTOCOL_VERSION, SESSION_ID_FLAG};
 use crate::v2::control::Offer;
@@ -448,7 +448,7 @@ impl Default for PairingConfig {
             msg1_per_source_per_second: 20,
             cookies: CookieMode::UnderLoad,
             cookie_load_msg1_per_second: 400,
-            rights: RIGHT_SCREEN | RIGHT_CONTROLS,
+            rights: RIGHT_SCREEN | RIGHT_CONTROLS | RIGHT_CAMERA,
         }
     }
 }
@@ -661,6 +661,12 @@ impl<A: PeerAddr> PairingHost<A> {
         self.attempt.as_ref().is_some_and(|a| {
             !a.expired(now) && matches!(a.step, Step::AwaitingConfirm | Step::Storing)
         })
+    }
+
+    /// Whether the pairing in flight at `now` is confirmed, and only its write
+    /// is missing.
+    pub fn is_storing(&self, now: Duration) -> bool {
+        self.in_flight(now) && self.attempt.as_ref().is_some_and(|a| a.authorized)
     }
 
     /// The `session_id` of the pairing in flight, if any: its records go to

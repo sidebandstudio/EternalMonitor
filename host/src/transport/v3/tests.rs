@@ -289,6 +289,8 @@ impl Rig {
     }
 }
 
+type Sends = Vec<(PeerId, Vec<u8>)>;
+
 /// The reference iPad at an address.
 struct Pad {
     client: Client,
@@ -2528,6 +2530,7 @@ fn an_ipad_that_moved_is_on_the_list_and_can_be_removed() {
     let pairing = shared.pairing.clone();
     let token = pairing.lock().token();
     let config = WithPairing(&pairing);
+    pairing.lock().ipads = crate::ipads::Ipads::kept_from_the_start();
     pairing.lock().ipads.seen(77, false, WALL_S);
     let row = |connected| Paired {
         slot: id(2),
@@ -2560,11 +2563,11 @@ fn an_ipad_that_moved_is_on_the_list_and_can_be_removed() {
     };
     let mut pairing = pairing.lock();
     let hello = hello(token);
-    assert_eq!(pairing.offers(peer, &hello), None);
+    assert_eq!(pairing.offers(peer, &hello, false), None);
     assert!(pairing.authorize(peer, &hello, start).is_err());
     let cable = PeerId::usb(3);
     assert_eq!(
-        pairing.offers(cable, &hello),
+        pairing.offers(cable, &hello, false),
         Some(None),
         "as any iPad on it"
     );
@@ -3193,6 +3196,103 @@ fn a_device_beside_the_screen_has_a_session_of_its_own() {
     assert_eq!(other.delivered(PacketType::Pong as u8), 1);
 }
 
+/// Asks for a session over the cable; the host's answer is still on its way.
+fn asking_over_the_cable(rig: &mut Rig, port: u16, dev: u8, k_dev: Key32) -> (Pad, Sends) {
+    let mut pad = Pad::new(port);
+    pad.cable = Some(PeerId::usb(3));
+    let clock = Pad::clock(rig);
+    let key = ClientKey {
+        dev_id: id(dev),
+        k_dev,
+    };
+    let asked = pad.client.connect(rig.now, key, clock);
+    let [ClientOutput::Send(msg1)] = &asked[..] else {
+        panic!("{asked:?}")
+    };
+    let answer = rig.receive_on(pad.peer(), msg1);
+    (pad, answer)
+}
+
+/// An iPad on Wi-Fi that said it goes on over the cable, a moment ago.
+fn leaving_wifi() -> Rig {
+    let mut rig = Rig::new(&world(&[
+        (0x21, 2, None, true, 0),
+        (0x31, 3, None, true, 0),
+    ]));
+    let mut wifi = Pad::new(50_000);
+    connect(&mut rig, &mut wifi, 0x21);
+    let bye = encode_control(0, 0, &ControlMessage::Bye(ByeReason::Superseded));
+    let body = &bye[CONTROL_HEADER_SIZE..];
+    let record = wifi
+        .client
+        .seal(rig.now, PacketType::Bye as u8, body)
+        .unwrap();
+    rig.receive(wifi.addr, &record);
+    rig.now += Duration::from_millis(600);
+    rig
+}
+
+/// The cable may take longer than the old session waits for it. The new one
+/// goes on where it was then.
+#[test]
+fn a_slow_change_to_the_cable_is_not_started_over() {
+    let mut rig = leaving_wifi();
+    let (mut pad, answer) = asking_over_the_cable(&mut rig, 9877, 0x21, key(0x21));
+    rig.now += Duration::from_millis(500);
+    rig.tick(false);
+    assert!(!rig.session.is_active(), "the old one is over");
+    to_pad(&mut rig, &mut pad, answer);
+    assert!(pad.live().is_some());
+    assert_eq!(rig.session.v3_session_id(), pad.live());
+}
+
+/// Only its key says which device a session is for: the name, the device id
+/// and the cable are the same here.
+#[test]
+fn another_device_starting_as_a_session_ends_gets_only_its_own() {
+    let mut rig = leaving_wifi();
+    let (_, none) = asking_over_the_cable(&mut rig, 9878, 0x21, key(0x31));
+    assert!(none.is_empty(), "not the key it says");
+    let (mut other, for_other) = asking_over_the_cable(&mut rig, 9879, 0x31, key(0x31));
+    let (mut pad, for_pad) = asking_over_the_cable(&mut rig, 9877, 0x21, key(0x21));
+    rig.now += Duration::from_millis(500);
+    rig.tick(false);
+    assert!(!rig.session.is_active(), "the old one is over");
+
+    to_pad(&mut rig, &mut other, for_other);
+    assert_eq!(rig.session.v3_session_id(), other.live());
+    assert!(other.live().is_some());
+    assert_eq!(rig.host.table().live_session(&id(0x31)), other.live());
+    assert_eq!(rig.host.table().live_session(&id(0x21)), None);
+    // The first iPad comes second then, as at any other time.
+    to_pad(&mut rig, &mut pad, for_pad);
+    assert_eq!(pad.declined(), Some(&declined(HelloStatus::Busy, "")));
+    assert_eq!(rig.session.v3_session_id(), other.live());
+}
+
+/// One that goes on over another link says so, and leaves its place at once.
+#[test]
+fn a_device_beside_the_screen_that_says_goodbye_is_gone() {
+    let mut rig = both(&[(0xC1, 3, None, true, 0), (0xC2, 4, None, true, 0)]);
+    for reason in [ByeReason::Superseded, ByeReason::UserDisconnect] {
+        let mut phone = companion(50_010);
+        rig.now += Duration::from_millis(10);
+        connect(&mut rig, &mut phone, 0xC1);
+        assert!(phone.live().is_some());
+        let bye = encode_control(0, 0, &ControlMessage::Bye(reason));
+        let body = &bye[CONTROL_HEADER_SIZE..];
+        let record = phone
+            .client
+            .seal(rig.now, PacketType::Bye as u8, body)
+            .unwrap();
+        rig.receive(phone.addr, &record);
+        assert!(rig.host.companion.is_none(), "{reason:?}");
+    }
+    let mut other = companion(50_020);
+    connect(&mut rig, &mut other, 0xC2);
+    assert!(other.live().is_some());
+}
+
 #[test]
 fn a_device_beside_the_screen_connects_while_nothing_streams() {
     use super::super::session::NotStreaming;
@@ -3233,6 +3333,41 @@ fn a_device_gets_only_the_session_it_has_the_right_to() {
     assert!(pad
         .saw(|o| matches!(o, ClientOutput::Live { accept, .. } if accept.rights == RIGHT_SCREEN)));
     assert!(send_input(&mut rig, &mut pad, 7).is_none());
+}
+
+/// What a device without the right says about its camera goes nowhere.
+#[test]
+fn only_a_device_with_the_right_talks_about_the_camera() {
+    use eternal_wire::camera::wire::{PIECE, SPARE};
+    for (mut pad, dev, may) in [
+        (Pad::new(50_000), 0xB1, false),
+        (Pad::new(50_000), 0x21, true),
+        (companion(50_000), 0x21, true),
+        (companion(50_000), 0xC1, false),
+    ] {
+        let mut rig = both(&[(dev, 2, None, true, 0)]);
+        connect(&mut rig, &mut pad, dev);
+        let session_id = pad.live().expect("live");
+        assert_eq!(rig.host.carries_camera(session_id), may);
+        for kind in PIECE - 1..=SPARE + 1 {
+            let record = pad.client.seal(rig.now, kind, b"camera").expect("live");
+            rig.receive(pad.addr, &record);
+            let heard = std::mem::take(&mut rig.host.from_camera);
+            let is_camera = may && (PIECE..=SPARE).contains(&kind);
+            let one = (session_id, kind, b"camera".to_vec());
+            assert_eq!(heard, Vec::from_iter(is_camera.then_some(one)), "{kind:#x}");
+        }
+    }
+}
+
+/// Everything there was before the camera is everything still.
+#[test]
+fn a_device_from_before_the_camera_has_the_right_to_it() {
+    let mut rig = both(&[(0x21, 2, None, true, 0)]);
+    let mut pad = Pad::new(50_000);
+    connect(&mut rig, &mut pad, 0x21);
+    let all = RIGHT_SCREEN | RIGHT_CONTROLS | RIGHT_CAMERA;
+    assert!(pad.saw(|o| matches!(o, ClientOutput::Live { accept, .. } if accept.rights == all)));
 }
 
 #[test]

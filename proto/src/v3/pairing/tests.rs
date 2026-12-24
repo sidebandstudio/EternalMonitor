@@ -280,7 +280,7 @@ fn an_ipad_pairs_and_the_host_stores_second() {
     assert_eq!(pending.replaces, None);
     assert_eq!(pending.device_name, "Test iPad");
     // It asked for every right, and got those this host gives.
-    let rights = RIGHT_SCREEN | RIGHT_CONTROLS;
+    let rights = RIGHT_SCREEN | RIGHT_CONTROLS | RIGHT_CAMERA;
     assert_eq!(pending.rights, rights);
     assert_eq!(ipad.accept.as_ref().unwrap().rights, rights);
     assert!(host.is_open(), "S isn't used up until the write");

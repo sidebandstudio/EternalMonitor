@@ -1273,6 +1273,7 @@
   "Show the code": "코드 표시",
   "EternalMonitor is still closing": "EternalMonitor가 아직 닫히는 중입니다",
   "It opens again in a moment.": "잠시 후 다시 열립니다.",
+  "Too many wrong codes. Older app versions can try again in {minutes} min.": "잘못된 코드가 너무 많습니다. 이전 버전 앱은 {minutes}분 후에 다시 시도할 수 있습니다.",
   "A new device on Wi-Fi types it once.": "Wi-Fi로 처음 연결하는 기기에서 한 번만 입력합니다.",
   "A smaller size makes everything larger. Each device keeps its own.": "크기가 작을수록 모든 것이 더 크게 보입니다. 기기마다 따로 저장됩니다.",
   "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "지금은 네트워크의 어떤 기기든 연결해서 이 PC의 마우스와 키보드를 쓸 수 있습니다. 네트워크의 모든 기기가 본인 것이 아니라면 켜 두세요.",

@@ -7,6 +7,8 @@ final class PairingModel: ObservableObject, Identifiable {
     static let length = 6
     let id = UUID()
     @Published private(set) var code = ""
+    /// The code goes to a PC that can't seal it, and the screen says so.
+    @Published private(set) var isOpen = false
     @Published private(set) var error: String?
     @Published private(set) var submitting = false
     @Published private(set) var blockedUntil: Date?
@@ -47,11 +49,28 @@ final class PairingModel: ObservableObject, Identifiable {
         submitting = false
     }
 
+    /// Whether the code goes to the PC as it is. One that was typed before the
+    /// screen said so went nowhere: it is typed again, or not.
+    func goes(open: Bool) {
+        if open, !isOpen {
+            submitting = false
+            error = nil
+            code = ""
+        }
+        isOpen = open
+    }
+
     /// The PC has no code on its screen, so it didn't look at this one.
     func showsNoCode() {
         submitting = false
         error = L("This PC doesn't show a code right now. Open EternalMonitor on it, then type the code.")
         clear()
+    }
+
+    /// The app goes away: what was typed goes with it.
+    func forget() {
+        code = ""
+        refused = ""
     }
 
     private func clear() {

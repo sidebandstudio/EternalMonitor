@@ -13,10 +13,6 @@ use windows::Win32::Security::Cryptography::{
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use windows::Win32::System::RemoteDesktop::{
-    WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW,
-    WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK,
-};
 use windows::Win32::System::StationsAndDesktops::{
     CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_CONTROL_FLAGS,
     DESKTOP_READOBJECTS, UOI_NAME,
@@ -56,36 +52,10 @@ pub(super) fn microphones() -> Option<Box<dyn Card>> {
 /// Windows gives the lock screen and its permission questions a desktop of
 /// their own, which only Windows can read.
 fn ready() -> Ready {
-    if session_locked() || !on_the_users_desktop() {
+    if crate::power::locked() || !on_the_users_desktop() {
         Ready::Locked
     } else {
         Ready::Yes
-    }
-}
-
-fn session_locked() -> bool {
-    let mut buffer = windows::core::PWSTR::null();
-    let mut bytes = 0;
-    unsafe {
-        let asked = WTSQuerySessionInformationW(
-            WTS_CURRENT_SERVER_HANDLE,
-            WTS_CURRENT_SESSION,
-            WTSSessionInfoEx,
-            &mut buffer,
-            &mut bytes,
-        );
-        if asked.is_err() || buffer.is_null() {
-            return false;
-        }
-        // SAFETY: Windows filled `bytes` bytes, and level 1 is the only
-        // layout there is.
-        let locked = bytes as usize >= size_of::<WTSINFOEXW>() && {
-            let info = &*buffer.0.cast::<WTSINFOEXW>();
-            info.Level == 1
-                && info.Data.WTSInfoExLevel1.SessionFlags == WTS_SESSIONSTATE_LOCK as i32
-        };
-        WTSFreeMemory(buffer.0.cast());
-        locked
     }
 }
 

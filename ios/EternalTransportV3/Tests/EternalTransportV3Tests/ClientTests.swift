@@ -242,6 +242,7 @@ final class ClientTests: XCTestCase {
     func testOnlyApplicationTypesCountAsProofOfACommit() throws {
         XCTAssertTrue(V3.isApplication(0x3F))
         XCTAssertFalse(V3.isApplication(0x40))
+        XCTAssertEqual((0x5F...0x70).map(V3.isApplication), [false] + [Bool](repeating: true, count: 16) + [false])
 
         // Confirming: an unknown protocol type changes nothing. 0x57 is a
         // pairing message, which the session client doesn't know.
@@ -258,9 +259,12 @@ final class ClientTests: XCTestCase {
         XCTAssertEqual(client.liveSession, 81)
         guard case .deliver(81, _, V2.pingType, _, false)? = out.last else { return XCTFail("\(out)") }
 
+        // So the camera's are delivered too.
+        guard case .deliver(81, _, 0x60, [7], false)? = handle(try sealer!.seal(innerType: 0x60, body: [7]), at: t0).last else { return XCTFail() }
+
         // Live: an unknown type isn't delivered, but it is genuine traffic
         // under the session's keys, so it keeps the session alive.
-        XCTAssertEqual(handle(try sealer!.seal(innerType: 0x60, body: [9]), at: t0 + ms(2900)), [])
+        XCTAssertEqual(handle(try sealer!.seal(innerType: 0x70, body: [9]), at: t0 + ms(2900)), [])
         XCTAssertEqual(client.poll(now: t0 + ms(3000), clockUs: 1_000), [])
         XCTAssertEqual(client.liveSession, 81)
         XCTAssertEqual(client.poll(now: t0 + ms(5900), clockUs: 1_000).first, .closed(sessionId: 81, reason: .liveness))
@@ -270,7 +274,7 @@ final class ClientTests: XCTestCase {
         let (old, _) = try goLive(77)
         try goLive(78, at: t0 + ms(100))
         XCTAssertEqual(client.drainingSession, 77)
-        XCTAssertEqual(handle(try old.seal(innerType: 0x60, body: [9]), at: t0 + ms(150)), [])
+        XCTAssertEqual(handle(try old.seal(innerType: 0x70, body: [9]), at: t0 + ms(150)), [])
         guard case .deliver(77, _, _, _, true)? = handle(heartbeat(old), at: t0 + ms(160)).first else { return XCTFail() }
 
         // Abandoned: an unknown type doesn't promote it.

@@ -1273,6 +1273,7 @@
   "Show the code": "Code anzeigen",
   "EternalMonitor is still closing": "EternalMonitor wird noch geschlossen",
   "It opens again in a moment.": "Es öffnet sich gleich wieder.",
+  "Too many wrong codes. Older app versions can try again in {minutes} min.": "Zu viele falsche Codes. Ältere App-Versionen können es in {minutes} Min. wieder versuchen.",
   "A new device on Wi-Fi types it once.": "Ein neues Gerät im Wi-Fi gibt ihn einmal ein.",
   "A smaller size makes everything larger. Each device keeps its own.": "Eine kleinere Größe macht alles größer. Jedes Gerät behält seine eigene.",
   "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "Jedes Gerät in deinem Netzwerk kann sich jetzt verbinden und Maus und Tastatur dieses PCs benutzen. Schalte das ein, außer alle Geräte in deinem Netzwerk gehören dir.",

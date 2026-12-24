@@ -1273,6 +1273,7 @@
   "Show the code": "Show the code",
   "EternalMonitor is still closing": "EternalMonitor is still closing",
   "It opens again in a moment.": "It opens again in a moment.",
+  "Too many wrong codes. Older app versions can try again in {minutes} min.": "Too many wrong codes. Older app versions can try again in {minutes} min.",
   "A new device on Wi-Fi types it once.": "A new device on Wi-Fi types it once.",
   "A smaller size makes everything larger. Each device keeps its own.": "A smaller size makes everything larger. Each device keeps its own.",
   "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.",

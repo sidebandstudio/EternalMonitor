@@ -82,6 +82,15 @@ struct PairingScreen: View {
             .foregroundStyle(Theme.textMuted)
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 10)
+        if model.isOpen {
+            Text(L("This connection isn't private: others on your network could look on. Update EternalMonitor on the PC to make it private."))
+                .font(.app(15, relativeTo: .callout))
+                .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))
+                .foregroundStyle(Theme.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+                .accessibilityIdentifier("pairing.open")
+        }
     }
 
     private var shown: [Character] { Array(model.code.isEmpty ? leaving : model.code) }

@@ -130,8 +130,9 @@ pub struct Pairing {
     pub ipads: crate::ipads::Ipads,
 }
 
-/// New pairings the window still has to say something about.
-const NEWS_KEPT: usize = 16;
+/// New pairings the window still has to say something about: as many as there
+/// can be pairings.
+const NEWS_KEPT: usize = eternal_wire::v3::host::MAX_CREDENTIALS;
 
 /// A device that paired just now.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -342,17 +343,20 @@ impl Pairing {
 
     /// How much longer code pairing stays paused after too many wrong
     /// codes. QR codes, USB and paired iPads work meanwhile. With v3 on, a
-    /// pause for unsealed codes alone isn't one: sealed ones go on.
+    /// pause for unsealed codes alone isn't one: sealed ones go on
+    /// ([`Self::older_paused`]).
     pub fn code_pairing_paused(&self, now: Instant) -> Option<Duration> {
-        let budget = if self.private {
-            &self.sealed_budget
+        if self.private {
+            self.sealed_budget.left(now)
         } else {
-            &self.budget
-        };
-        budget
-            .paused_until
-            .and_then(|until| until.checked_duration_since(now))
-            .filter(|left| !left.is_zero())
+            self.budget.left(now)
+        }
+    }
+
+    /// How much longer no code lets an iPad without v3 in, while others may
+    /// type it.
+    pub fn older_paused(&self, now: Instant) -> Option<Duration> {
+        self.budget.left(now).filter(|_| self.private)
     }
 
     /// Resumes code pairing from the PC, with a full budget, no address
@@ -381,6 +385,16 @@ impl Pairing {
         )
     }
 
+    /// What an iPad with the token says over the cable instead of it, for the
+    /// one HELLO2 with this nonce.
+    fn cable_word(&self, client_nonce: u32) -> [u8; 16] {
+        let mac = identity_proof(
+            &self.token,
+            &[b"EM v3 cable".as_slice(), &client_nonce.to_le_bytes()].concat(),
+        );
+        *mac.first_chunk().expect("SHA-256 is 32 bytes")
+    }
+
     /// Another token, code and QR key: whoever has one of the old ones pairs
     /// again.
     pub fn regenerate_token(&mut self) -> Result<(), getrandom::Error> {
@@ -400,6 +414,7 @@ impl Pairing {
     /// Another token: iPads that connect with it pair again.
     pub fn renew_token(&mut self) -> Result<(), getrandom::Error> {
         self.token = new_token()?;
+        self.ipads.new_token();
         self.unsaved = true;
         self.news.retain(|new| new.slot.is_some());
         Ok(())
@@ -411,17 +426,29 @@ impl Pairing {
     }
 
     /// Whether the host offers v3 to the iPad behind `hello` ([`Offer`]), and
-    /// the token the offer is for. An iPad with a code or a QR code to give
-    /// pairs with that first. While pairing is off, one on the network gets
+    /// the token the offer is for. Over the cable that is one for the iPad that
+    /// shows it has the token. An iPad with a code or a QR code to give pairs
+    /// with that first. While pairing is off, one on the network gets
     /// none: a key would outlast the switch. So does one that moved before,
-    /// as each moves once, and one without a number to know it by.
+    /// as each moves once, one without a number to know it by, and every one
+    /// once [`FREE_MOVES`](crate::ipads::FREE_MOVES) have moved with this
+    /// token: they pair with the code. While the PC is `locked` that is so
+    /// over the cable, too, as nobody is there.
     ///
     /// [`Offer`]: eternal_wire::v2::control::Offer
-    pub fn offers(&self, peer: PeerId, hello: &Hello2) -> Option<Option<[u8; 16]>> {
-        if peer.link.is_usb() {
-            return Some(None);
+    pub fn offers(&self, peer: PeerId, hello: &Hello2, locked: bool) -> Option<Option<[u8; 16]>> {
+        let over_cable = peer.link.is_usb();
+        let has_token = if over_cable {
+            let word = self.cable_word(hello.client_nonce);
+            bool::from(hello.auth_token.ct_eq(&word)) && (!locked || !self.has_moved(hello))
+        } else {
+            self.required && self.is_paired(hello)
+        };
+        if over_cable && !locked {
+            return Some(has_token.then_some(self.token));
         }
-        (self.required && self.is_paired(hello) && hello.device_id != 0).then_some(Some(self.token))
+        let moves = has_token && hello.device_id != 0 && self.ipads.more_may_move();
+        moves.then_some(Some(self.token))
     }
 
     /// Whether `hello` comes from an iPad this PC is paired with. One that
@@ -432,18 +459,6 @@ impl Pairing {
 
     fn has_moved(&self, hello: &Hello2) -> bool {
         self.private && self.ipads.has_moved(hello.device_id)
-    }
-
-    /// Somebody sent a code unsealed to a PC that takes only sealed
-    /// connections. If it is the right one, whoever heard it could use it, so
-    /// another one shows. A wrong one means nothing here.
-    pub fn code_in_the_clear(&mut self, hello: &Hello2) {
-        if hello.pairing_code == 0 || !bool::from(hello.pairing_code.ct_eq(&self.code)) {
-            return;
-        }
-        if let Err(error) = self.rotate_code() {
-            warn!(%error, "Pairing code rotation failed");
-        }
     }
 
     pub fn authorize(
@@ -565,9 +580,12 @@ impl Pairing {
             minutes = pause.as_secs() / 60,
             "Too many wrong pairing codes: code pairing paused, with a new code"
         );
+        // A window that shows the code shows the new one.
+        let seen = self.code_seen;
         if let Err(error) = self.rotate_code() {
             warn!(%error, "Pairing code rotation failed");
         }
+        self.code_seen = seen;
     }
 
     /// The code a v3 iPad at `peer` may have typed, or why none counts: they
@@ -610,6 +628,13 @@ struct CodeBudget {
 }
 
 impl CodeBudget {
+    /// How much longer the pause lasts.
+    fn left(&self, now: Instant) -> Option<Duration> {
+        self.paused_until
+            .and_then(|until| until.checked_duration_since(now))
+            .filter(|left| !left.is_zero())
+    }
+
     fn paused(&mut self, now: Instant) -> bool {
         if self.paused_until.is_some_and(|until| now >= until) {
             *self = Self::default();
@@ -683,26 +708,39 @@ pub(crate) struct FailedRequest {
     token: [u8; 16],
 }
 
-/// How often somebody at one address can have the window ask who it is: as
-/// often as it may try to pair. The address that has waited longest makes room
-/// for another, so that many of them never keep a new one out.
+/// How often the window asks for the code by itself, whoever wants to pair:
+/// at most once a minute, and not at all for a while after the person said
+/// twice that it isn't theirs. The code stays a click away in Settings.
 #[derive(Default)]
-pub(crate) struct Asks(RateLimiter);
+pub(crate) struct Questions {
+    last: Option<Instant>,
+    /// When the person said no last, and before that.
+    refused: [Option<Instant>; 2],
+}
 
-impl Asks {
-    pub(crate) fn allow(
-        &mut self,
-        peer: PeerId,
-        ask: impl Into<FailedRequest>,
-        now: Instant,
-    ) -> bool {
-        let Some(source) = Source::of(peer) else {
-            return true;
-        };
-        let blocked = self.0.blocked(source, now);
-        self.0.make_room(source);
-        self.0.fail(source, ask.into(), now);
-        !blocked
+/// From one question to the next.
+const QUESTION_EVERY: Duration = Duration::from_secs(60);
+/// Two questions refused within this time are the last ones for as long.
+const REFUSALS_COUNT: Duration = Duration::from_secs(600);
+
+impl Questions {
+    /// Whether the window may ask now. If so, that was a question.
+    pub(crate) fn allow(&mut self, now: Instant) -> bool {
+        let since = |at: Instant| now.saturating_duration_since(at);
+        let [last, before] = self.refused;
+        let quiet = last.zip(before).is_some_and(|(last, before)| {
+            last.saturating_duration_since(before) < REFUSALS_COUNT && since(last) < REFUSALS_COUNT
+        });
+        let allowed = !quiet && self.last.is_none_or(|at| since(at) >= QUESTION_EVERY);
+        if allowed {
+            self.last = Some(now);
+        }
+        allowed
+    }
+
+    /// The person said that it isn't theirs.
+    pub(crate) fn refused(&mut self, now: Instant) {
+        self.refused = [Some(now), self.refused[0]];
     }
 }
 
@@ -753,16 +791,6 @@ impl RateLimiter {
             .get(&source)
             .or(self.overflow.as_ref())
             .is_some_and(|entry| entry.blocked(now))
-    }
-    /// Forgets the oldest entry if `source` would find no place.
-    fn make_room(&mut self, source: Source) {
-        if self.entries.len() < MAX_IPS || self.entries.contains_key(&source) {
-            return;
-        }
-        let oldest = self.entries.iter().min_by_key(|(_, entry)| entry.since);
-        if let Some(oldest) = oldest.map(|(source, _)| *source) {
-            self.entries.remove(&oldest);
-        }
     }
     /// True only when this failure starts a ban (one warning per ban).
     fn fail(&mut self, source: Source, request: FailedRequest, now: Instant) -> bool {
@@ -825,6 +853,18 @@ mod tests {
         assert_ne!(
             proof(&nonce, 9876, &[[192, 0, 2, 10], [198, 51, 100, 11]]),
             signed
+        );
+    }
+
+    /// The iPad's tests have the same one.
+    #[test]
+    fn the_word_an_ipad_says_for_the_token_is_the_shared_known_answer() {
+        let token = std::array::from_fn(|index| index as u8 + 1);
+        let pairing = Pairing::new(true, token).unwrap();
+        let hex = |bytes: &[u8]| -> String { bytes.iter().map(|b| format!("{b:02x}")).collect() };
+        assert_eq!(
+            hex(&pairing.cable_word(0x0102_0304)),
+            "e3011644f6af5e115755013a345c3432"
         );
     }
 
