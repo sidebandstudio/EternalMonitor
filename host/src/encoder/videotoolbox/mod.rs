@@ -130,6 +130,7 @@ impl Forwarder {
                             timestamp: frame.captured,
                             encode_duration_us: frame.encode_us,
                             is_keyframe: frame.keyframe,
+                            large_hevc: None,
                         };
                         if tx.blocking_send(nal).is_err() {
                             info!("NAL channel closed, stopping encoder");
@@ -169,7 +170,7 @@ fn note_session_opened(publisher: Publisher, gpu: &GpuInfo, plan: &SessionPlan) 
         Codec::H264 => "h264_videotoolbox",
     };
     // Hardware or nothing: this backend never falls back to software.
-    let accepted = super::note_encoder_opened(publisher, encoder_name, plan.encode_fps, gpu, false);
+    let accepted = super::note_encoder_opened(publisher, encoder_name, plan.encode_fps, gpu, None);
     if accepted {
         note_frame_rate(publisher, plan.encode_fps);
     }

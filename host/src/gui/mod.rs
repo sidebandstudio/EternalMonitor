@@ -1311,6 +1311,7 @@ impl AnalyzerApp {
             .shared
             .hevc_enabled
             .store(enabled, Ordering::SeqCst);
+        self.control.shared.session.lock().hevc_chosen(enabled);
         info!(
             enabled,
             "HEVC preference changed — applies at the next frame"
@@ -1716,6 +1717,11 @@ impl AnalyzerApp {
         self.set_picture(Picture::Automatic);
         self.set_encoder_choice(ENCODER_AUTO_LABEL);
         self.set_encoder_input(crate::encoder::input::EncoderInput::default());
+        self.control
+            .shared
+            .session
+            .lock()
+            .forget_large_hevc_refusals();
         let hevc = self.platform == Platform::Mac;
         if self.settings_hevc_enabled != hevc {
             self.set_hevc(hevc);

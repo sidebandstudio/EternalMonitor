@@ -416,6 +416,7 @@ impl Sim {
                         timestamp: Instant::now().into_std(),
                         encode_duration_us: 0,
                         is_keyframe,
+                        large_hevc: None,
                     };
                     if nal_tx.send(nal).await.is_err() {
                         break;

@@ -1342,7 +1342,13 @@ mod tests {
             shared.wake_adapter.lock(),
             || {
                 let gpu = GpuInfo::software_fallback();
-                crate::encoder::note_encoder_opened(live, "libx264", 60, &gpu, true)
+                crate::encoder::note_encoder_opened(
+                    live,
+                    "libx264",
+                    60,
+                    &gpu,
+                    Some(crate::encoder::OnProcessor::StandsIn),
+                )
             },
             free("the card to wake"),
         );
@@ -1392,7 +1398,7 @@ mod tests {
                     "hevc_nvenc",
                     60,
                     &gpu,
-                    false,
+                    None,
                 );
                 let expected_status = match stop {
                     Some(SupervisorCommand::Stop) => StreamStatus::Stopped,

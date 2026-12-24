@@ -308,6 +308,7 @@ fn pictures_wait(private: bool) {
                 timestamp: Instant::now(),
                 encode_duration_us: 0,
                 is_keyframe,
+                large_hevc: None,
             };
             if nal_tx.blocking_send(picture).is_err() {
                 break;
