@@ -1,0 +1,48 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class Film {
+  [DllImport("shcore.dll")] static extern int SetProcessDpiAwareness(int v);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
+  delegate bool EnumProc(IntPtr w, IntPtr l);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr w, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr w);
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rt, B; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, out R r);
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr w, int a, out int v, int n);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out Point p);
+  [DllImport("user32.dll")] static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr w);
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+  [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d);
+  [DllImport("user32.dll", CharSet=CharSet.Ansi)] static extern bool EnumDisplaySettings(string d, int i, byte[] m);
+  [DllImport("user32.dll", CharSet=CharSet.Ansi)] static extern int ChangeDisplaySettings(byte[] m, int f);
+  // A server has these switched off, a PC has them on.
+  public static void Ready() { SetProcessDpiAwareness(2); SystemParametersInfo(0x1043, 0, (IntPtr)1, 2); }
+  public static string Size(int w, int h) {
+    var m = new byte[156]; BitConverter.GetBytes((short)156).CopyTo(m, 36); EnumDisplaySettings(null, -1, m);
+    BitConverter.GetBytes(w).CopyTo(m, 108); BitConverter.GetBytes(h).CopyTo(m, 112); BitConverter.GetBytes(0x180000).CopyTo(m, 40);
+    return "size " + ChangeDisplaySettings(m, 0);
+  }
+  static string Of(IntPtr w, bool cls) { var s = new StringBuilder(300); if (cls) GetClassName(w, s, 300); else GetWindowText(w, s, 300); return s.ToString(); }
+  public static IntPtr Find(string cls, string title) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((w, p) => { int cloaked; DwmGetWindowAttribute(w, 14, out cloaked, 4); if (found == IntPtr.Zero && cloaked == 0 && IsWindowVisible(w) && (cls == null || Of(w, true) == cls) && (title == null || Of(w, false) == title)) found = w; return true; }, IntPtr.Zero);
+    return found;
+  }
+  public static string Shown() { var l = new List<string>(); EnumWindows((w, p) => { int c; DwmGetWindowAttribute(w, 14, out c, 4); R r; GetWindowRect(w, out r); if (c == 0 && IsWindowVisible(w) && r.Rt - r.L > 50 && Of(w, true) != "Progman" && Of(w, true) != "Shell_TrayWnd" && Of(w, true) != "WorkerW") l.Add(Of(w, true) + " '" + Of(w, false) + "'"); return true; }, IntPtr.Zero); return String.Join(", ", l); }
+  public static void Shot(string file) {
+    using (var b = new Bitmap(GetSystemMetrics(0), GetSystemMetrics(1))) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(Point.Empty, Point.Empty, b.Size); b.Save(file, ImageFormat.Png); }
+  }
+  // The pointer goes there as a hand moves it.
+  public static void Go(int x, int y) {
+    Point p; GetCursorPos(out p);
+    for (int i = 1; i <= 36; i++) { double t = i / 36.0, e = 1 - Math.Pow(1 - t, 3); SetCursorPos((int)(p.X + (x - p.X) * e), (int)(p.Y + (y - p.Y) * e)); System.Threading.Thread.Sleep(14); }
+  }
+  public static void Click() { System.Threading.Thread.Sleep(220); mouse_event(2, 0, 0, 0, IntPtr.Zero); System.Threading.Thread.Sleep(60); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+}
