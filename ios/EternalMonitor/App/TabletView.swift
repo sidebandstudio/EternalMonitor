@@ -11,6 +11,10 @@ struct TabletView: View {
     @AppStorage("tablet.matchDisplay") private var matchDisplay = true
     @AppStorage("tablet.tool") private var tool = TabletTool.first
     @AppStorage("tablet.moveOnly") private var moveOnly = false
+    @AppStorage("hidesHandle") private var hidesHandle = false
+    @AppStorage(HandleShows.toldKey) private var toldHandleGoes = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
 
     private var layout: TabletLayout {
         TabletLayout(scale: scale, horizontal: horizontal, vertical: vertical, matchDisplay: matchDisplay)
@@ -113,7 +117,9 @@ struct TabletView: View {
                     Text(L("It appears on your PC's \(String(Int(display.width))) × \(String(Int(display.height))) monitor."))
                     Text(L("Open a drawing app on the PC first, such as Paint."))
                     if tool == .pencil {
-                        Text(L("To draw with a finger, tap the bar at the top."))
+                        Text(hidesHandle && toldHandleGoes && !voiceOver && !switchControl
+                             ? L("To draw with a finger, open the controls: hold a finger at the top.")
+                             : L("To draw with a finger, tap the bar at the top."))
                     }
                 }
                 .font(.app(14))

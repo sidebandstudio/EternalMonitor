@@ -26007,6 +26007,77 @@
         }
       }
     },
+    "To draw with a finger, open the controls: hold a finger at the top." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "للرسم بالإصبع، افتح عناصر التحكم: اضغط مطولًا بإصبعك في الأعلى."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Zum Zeichnen mit dem Finger öffne die Bedienelemente: Halte einen Finger an den oberen Rand."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To draw with a finger, open the controls: hold a finger at the top."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para dibujar con el dedo, abre los controles: mantén un dedo arriba."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pour dessiner avec un doigt, ouvrez les commandes : maintenez un doigt en haut."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "उंगली से ड्रॉ करने के लिए कंट्रोल खोलें: ऊपर उंगली दबाए रखें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "指で描くには、上部を指で長押ししてコントロールを開きます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "손가락으로 그리려면 위쪽을 손가락으로 길게 눌러 컨트롤을 여세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para desenhar com o dedo, abra os controles: mantenha um dedo no topo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чтобы рисовать пальцем, откройте управление: удерживайте палец вверху."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如需用手指绘画，请先打开控件：用手指按住顶部。"
+          }
+        }
+      }
+    },
     "To draw with a finger, tap the bar at the top." : {
       "extractionState" : "manual",
       "localizations" : {
