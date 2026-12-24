@@ -583,6 +583,29 @@
    }
   },
   {
+   "id": "private",
+   "kind": "better",
+   "for": [
+    "windows",
+    "mac",
+    "ipad",
+    "iphone"
+   ],
+   "title": {
+    "en": "Your connection is private once both sides are updated",
+    "es": "Tu conexión es privada cuando ambos lados están actualizados",
+    "ar": "يصبح اتصالك خاصًا بعد تحديث الجهازين",
+    "zh-Hans": "两端都更新后，你的连接会受到加密保护",
+    "hi": "दोनों तरफ़ अपडेट होते ही आपका कनेक्शन निजी हो जाता है",
+    "ru": "Подключение защищено, когда обновлены обе стороны",
+    "ja": "両方をアップデートすると、接続が保護されます",
+    "pt-BR": "Sua conexão fica privada quando os dois lados estão atualizados",
+    "fr": "Votre connexion est privée dès que les deux côtés sont à jour",
+    "de": "Deine Verbindung ist privat, sobald beide Seiten aktuell sind",
+    "ko": "양쪽을 모두 업데이트하면 연결이 비공개가 돼요"
+   }
+  },
+  {
    "id": "name",
    "kind": "better",
    "for": [
@@ -709,29 +732,6 @@
     "fr": "Débranchez le câble, l’image continue en Wi-Fi",
     "de": "Zieh das Kabel ab, und das Bild läuft über Wi-Fi weiter",
     "ko": "케이블을 뽑아도 화면은 Wi-Fi로 이어져요"
-   }
-  },
-  {
-   "id": "private",
-   "kind": "better",
-   "for": [
-    "windows",
-    "mac",
-    "ipad",
-    "iphone"
-   ],
-   "title": {
-    "en": "Your connection is private once both sides are updated",
-    "es": "Tu conexión es privada cuando ambos lados están actualizados",
-    "ar": "يصبح اتصالك خاصًا بعد تحديث الجهازين",
-    "zh-Hans": "两端都更新后，你的连接会受到加密保护",
-    "hi": "दोनों तरफ़ अपडेट होते ही आपका कनेक्शन निजी हो जाता है",
-    "ru": "Подключение защищено, когда обновлены обе стороны",
-    "ja": "両方をアップデートすると、接続が保護されます",
-    "pt-BR": "Sua conexão fica privada quando os dois lados estão atualizados",
-    "fr": "Votre connexion est privée dès que les deux côtés sont à jour",
-    "de": "Deine Verbindung ist privat, sobald beide Seiten aktuell sind",
-    "ko": "양쪽을 모두 업데이트하면 연결이 비공개가 돼요"
    }
   },
   {
