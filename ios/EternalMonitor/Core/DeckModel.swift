@@ -312,7 +312,7 @@ final class DeckModel: ObservableObject {
         ], now: [
             1: .init(says: "60%", level: 60), 2: .init(look: .muted, says: "Muted"),
             3: .init(look: .on, says: "Night coast", more: "The Harbour"),
-            7: .init(look: .ask, says: "Tap again to start"), 8: .init(look: .hot, says: "Recording 1:02"), 9: .init(look: .gone, says: "Not on this PC"),
+            7: .init(look: .ask, says: "Tap again to start"), 8: .init(look: .hot, says: "Recording 1:02"), 9: .init(look: .gone, says: "Not on this computer"),
         ], notReady: notReady, canUndo: true, groups: [
             .init(id: "programs", name: "Programs", searching: false, offers: [
                 .init(id: "a", name: "Browser", symbol: "web", picture: "browser", does: "Opens Browser"),
