@@ -169,7 +169,8 @@ final class CameraScreenTests: UITestCase {
         let app = open("camera")
         app.buttons["camera.front"].tap()
         XCTAssertTrue(app.buttons["camera.stop"].waitForExistence(timeout: 30))
-        XCUIDevice.shared.press(.home)
+        // The iPhone Duo's simulator doesn't follow the Home button.
+        XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate()
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
         app.activate()
         XCTAssertTrue(app.buttons["camera.askAgain"].waitForExistence(timeout: 30))
