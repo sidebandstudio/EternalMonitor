@@ -68,7 +68,7 @@ struct Ipad {
 /// A time the clock didn't know. It becomes the first one that it does.
 const UNKNOWN: u64 = 0;
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Saved {
     ipads: Vec<Ipad>,
     /// Since when this list holds every iPad that connects, or [`UNKNOWN`].
@@ -309,7 +309,12 @@ impl Ipads {
     }
 
     fn save(&self) {
-        if let (Some(path), Ok(text)) = (&self.path, serde_json::to_string(&self.saved)) {
+        // An older version doesn't know `unknown`: it has to read "closed".
+        let saved = Saved {
+            closed: self.saved.closed || self.saved.unknown,
+            ..self.saved.clone()
+        };
+        if let (Some(path), Ok(text)) = (&self.path, serde_json::to_string(&saved)) {
             self.saver.queue(path.clone(), text);
         }
     }
@@ -833,6 +838,32 @@ mod tests {
             std::fs::write(&note, TURNED_AWAY).unwrap();
             assert!(!start(paired, &nothing) && !start(Some(false), &nothing));
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// This one can end before it has looked at the keys.
+    #[test]
+    fn an_older_version_never_reads_open_while_it_isnt_known() {
+        let dir = std::env::temp_dir().join(format!("em-not-known-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(RECORD);
+        let says = |ipads: &Ipads, closed: bool| {
+            assert!(ipads.savers()[0].flush(std::time::Duration::from_secs(20)));
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(text.contains(&format!(r#""closed":{closed}"#)), "{text}");
+        };
+        for _ in 0..2 {
+            let mut ipads = Ipads::open(path.clone(), true, 0, DAY);
+            says(&ipads, true);
+            ipads.seen(1, true, DAY);
+            says(&ipads, true);
+            ipads.keys_opened(None);
+            says(&ipads, true);
+        }
+        let mut ipads = Ipads::open(path.clone(), true, 0, DAY);
+        ipads.keys_opened(Some(false));
+        assert!(ipads.takes_older());
+        says(&ipads, false);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
