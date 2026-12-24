@@ -6,7 +6,7 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{
     self,
@@ -110,10 +110,6 @@ impl Pc {
 
     fn state(&self) -> PathBuf {
         self.dir.join("EternalMonitor/update-state.json")
-    }
-
-    fn saved(&self) -> Value {
-        serde_json::from_slice(&std::fs::read(self.state()).unwrap()).unwrap()
     }
 }
 
@@ -398,7 +394,7 @@ fn a_small_update_is_one_line(pc: &Pc, results: &mut SnapshotResults) {
     home.run_steps(4);
     assert!(shows(&home, "2 fixes"));
     snapshot(&mut home, "update-small");
-    home.get_by_label("2 fixes").click();
+    home.get_by_role_and_label(Role::Button, "2 fixes").click();
     home.run_steps(4);
     snapshot(&mut home, "update-small-open");
     press(&mut home, "OK");
@@ -421,10 +417,10 @@ fn a_big_one_shows_whats_new_once(pc: &Pc, results: &mut SnapshotResults) {
     // The fixes are one closed line.
     let line = eternal_host::i18n::fixes(3);
     assert!(!shows(&home, "Your monitors keep their own refresh rate"));
-    home.get_by_label(&line).click();
+    home.get_by_role_and_label(Role::Button, &line).click();
     home.run_steps(4);
     snapshot(&mut home, "whats-new-fixes");
-    home.get_by_label(&line).click();
+    home.get_by_role_and_label(Role::Button, &line).click();
     home.run_steps(4);
     press(&mut home, "All changes");
     snapshot(&mut home, "whats-new-changes");
@@ -455,7 +451,8 @@ fn the_beta_is_one_switch_away(pc: &Pc, results: &mut SnapshotResults) {
     assert_eq!(switch.accesskit_node().toggled(), Some(Toggled::False));
     switch.scroll_to_me();
     home.run_steps(4);
-    home.get_by_label("On your iPhone or iPad").click();
+    home.get_by_role_and_label(Role::Button, "On your iPhone or iPad")
+        .click();
     home.run_steps(8);
     home.get_by_label("Point its camera at the code.")
         .scroll_to_me();

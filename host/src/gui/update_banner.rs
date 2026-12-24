@@ -164,7 +164,10 @@ fn line(ui: &mut Ui, look: Look<'_>, under: impl FnOnce(&mut Ui), buttons: impl 
             ui.allocate_ui_with_layout(
                 vec2(ui.available_width(), text.rect.height().clamp(34.0, 60.0)),
                 egui::Layout::right_to_left(egui::Align::Center),
-                buttons,
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    buttons(ui);
+                },
             );
         });
     });
@@ -385,6 +388,8 @@ impl AnalyzerApp {
                     let here = here.things.into_iter();
                     here.zip(english)
                         .map(|((kind, text), english)| (kind, i18n::given(&text, &english)))
+                        // The line above says it already.
+                        .filter(|(_, text)| *text != title)
                         .collect::<Vec<_>>()
                 });
                 let things = things.filter(|things| !things.is_empty());
