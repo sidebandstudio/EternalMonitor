@@ -76,4 +76,7 @@ pub mod gpu;
 #[path = "gpu_other.rs"]
 pub mod gpu;
 
+#[cfg(all(windows, test))]
+mod graphics_memory;
+
 pub mod telemetry;

@@ -158,6 +158,7 @@ impl super::AnalyzerApp {
 mod imp {
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    use eframe::egui_wgpu::winit::Rest;
     use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
     use windows::core::{w, PCSTR};
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, WPARAM};
@@ -411,6 +412,7 @@ mod imp {
         }
         let _ = ShowWindow(hwnd, SW_HIDE);
         renderer::pause_present_proof();
+        Rest::allow(true);
         crate::gui::trim_working_set();
     }
 
@@ -456,6 +458,7 @@ mod imp {
 
     unsafe fn open_window(hwnd: HWND) {
         popup::close();
+        Rest::allow(false);
         let command = if IsIconic(hwnd).as_bool() {
             SW_RESTORE
         } else {
