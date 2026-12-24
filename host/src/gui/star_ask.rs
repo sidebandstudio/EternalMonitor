@@ -8,12 +8,12 @@
 //! Automation names: the card is "Enjoying EternalMonitor?" with what is
 //! under it, and has "Star on GitHub" and "Not now".
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui::emath::easing::cubic_out;
 use eframe::egui::{
     self, vec2, Align, Align2, Area, Color32, CornerRadius, Frame, Id, Key, Layout, Margin, Order,
-    RichText, Sense, Stroke, Ui,
+    RichText, Sense, Stroke, Ui, WidgetInfo, WidgetType,
 };
 
 use super::icons::{self, Icon};
@@ -22,11 +22,12 @@ use super::widgets::{self, Tone};
 use super::{AnalyzerApp, ClientSnapshot, Page, StatsSnapshot};
 use crate::i18n::{self, tr};
 use crate::local_time;
-use crate::star::{self, Around, StarAsk};
+use crate::star::{Around, GoodEnd, Next, StarAsk};
 
 pub const REPO_URL: &str = "https://github.com/sidebandstudio/EternalMonitor";
 
-const WIDTH: f32 = 292.0;
+/// The English words stand on one line.
+const WIDTH: f32 = 330.0;
 const FROM_THE_EDGE: f32 = 20.0;
 const COMES: f64 = 0.22;
 const GOES: f64 = 0.16;
@@ -38,8 +39,10 @@ pub(super) struct StarQuestion {
     pub(super) kept: StarAsk,
     /// The stream there is, and whether it ever had a picture.
     stream: Option<(u32, bool)>,
-    /// One was ended on purpose at this time.
-    ended: Option<f64>,
+    /// One ended well, and nobody was asked yet.
+    ended: Option<GoodEnd>,
+    /// The time of the last pass, and when that was.
+    pass: Option<(f64, Instant)>,
     /// The page has a notice in this pass.
     pub(super) notice: bool,
     card: Option<Card>,
@@ -51,6 +54,16 @@ impl StarQuestion {
             kept,
             ..Default::default()
         }
+    }
+
+    /// egui's clock stands still while the window is minimised.
+    fn time(&mut self, ctx: &egui::Context) -> f64 {
+        let pass = ctx.input(|input| input.time);
+        let (time, at) = match self.pass {
+            Some(last) if last.0 == pass => last,
+            _ => *self.pass.insert((pass, Instant::now())),
+        };
+        time + at.elapsed().as_secs_f64()
     }
 }
 
@@ -149,6 +162,7 @@ impl AnalyzerApp {
         if stream.is_some() && self.star.kept.observe(stream, local_time::today()) {
             self.persist_settings();
         }
+        let now = self.star.time(ctx);
         if let Some(id) = client.session_id {
             let shows = picture.is_some()
                 && (self.tablet_mode()
@@ -161,12 +175,17 @@ impl AnalyzerApp {
             self.star.ended = None;
         } else if let Some((id, true)) = self.star.stream.take() {
             let end = self.control.shared.session.lock().last_end();
-            if end.is_some_and(|(ended, why)| ended == id && star::ended_well(why)) {
-                self.star.ended = Some(ctx.input(|input| input.time));
-            }
+            self.star.ended = end
+                .filter(|&(ended, _)| ended == id)
+                .and_then(|(_, why)| GoodEnd::new(why, now, local_time::today()));
         }
+        // Minimised there are no passes, so what they would do is done here.
         if out_of_sight(ctx) {
-            self.star.ended = None;
+            if let Some(end) = &mut self.star.ended {
+                if end.next(now, local_time::today(), false, false) == Next::Drop {
+                    self.star.ended = None;
+                }
+            }
         }
     }
 
@@ -183,7 +202,7 @@ impl AnalyzerApp {
             session.asking_for_code(now).is_some()
         };
         Around {
-            elsewhere: self.page != Page::Home || out_of_sight(ctx),
+            elsewhere: self.page != Page::Home,
             ipad: client.info.is_some() || client.peer.is_some() || asks_for_code(),
             first_steps: self.welcome.is_some() || self.tour_comes_first(),
             update: self.updates.notice().is_some()
@@ -216,25 +235,28 @@ impl AnalyzerApp {
         }
         let now = ctx.input(|input| input.time);
         let calm = self.around_the_star(ctx, snap, client).is_calm();
-        if let Some(ended) = self.star.ended {
-            let left = ended + star::WAIT - now;
-            if somebody_acts(ctx) {
-                self.star.ended = None;
-            } else if left > 0.0 {
-                ctx.request_repaint_after(Duration::from_secs_f64(left));
-            } else {
-                self.star.ended = None;
-                let today = local_time::today();
-                let feedback = self.feedback_ask.due(false);
-                if calm && self.star.kept.due(today, self.star_clicked, feedback) {
-                    self.star.kept.asked(today);
-                    self.star.card = Some(Card {
-                        glide: Glide::new(now),
-                        thanks: None,
-                        height: 0.0,
-                    });
-                    tracing::info!(times = self.star.kept.asked, "Asked for a GitHub star");
-                    self.persist_settings();
+        if let Some(end) = self.star.ended.as_mut().filter(|_| !out_of_sight(ctx)) {
+            let today = local_time::today();
+            match end.next(now, today, true, somebody_acts(ctx)) {
+                Next::Wait(left) => {
+                    if let Some(left) = left {
+                        ctx.request_repaint_after(Duration::from_secs_f64(left));
+                    }
+                }
+                Next::Drop => self.star.ended = None,
+                Next::Ask => {
+                    self.star.ended = None;
+                    let feedback = self.feedback_ask.due(false);
+                    if calm && self.star.kept.due(today, self.star_clicked, feedback) {
+                        self.star.kept.asked(today);
+                        self.star.card = Some(Card {
+                            glide: Glide::new(now),
+                            thanks: None,
+                            height: 0.0,
+                        });
+                        tracing::info!(times = self.star.kept.asked, "Asked for a GitHub star");
+                        self.persist_settings();
+                    }
                 }
             }
         }
@@ -280,15 +302,16 @@ fn out_of_sight(ctx: &egui::Context) -> bool {
     })
 }
 
-/// A click, a key or the wheel. Moving the mouse away is nothing.
+/// A click, a key or the wheel. Moving the mouse away is nothing, and so is
+/// letting go of the keys that brought the window up.
 fn somebody_acts(ctx: &egui::Context) -> bool {
     ctx.input(|input| {
         input.pointer.any_down()
-            || input.pointer.any_released()
+            || input.pointer.any_pressed()
             || input.events.iter().any(|event| {
                 matches!(
                     event,
-                    egui::Event::Key { .. }
+                    egui::Event::Key { pressed: true, .. }
                         | egui::Event::Text(_)
                         | egui::Event::MouseWheel { .. }
                         | egui::Event::Touch { .. }
@@ -336,7 +359,7 @@ fn draw(ctx: &egui::Context, card: &mut Card, now: f64) -> Option<Press> {
 
 fn question(ui: &mut Ui) -> Option<Press> {
     let title = tr("Enjoying EternalMonitor?");
-    let body = tr("It's free and open source. A GitHub star goes a long way.");
+    let body = tr("It's free and open source. A GitHub star goes a long way :)");
     let (star, not_now) = (tr("Star on GitHub"), tr("Not now"));
     say(ui, &[title, body]);
     let buttons = widgets::button_width(ui, Some(Icon::Star), star)
@@ -350,7 +373,9 @@ fn question(ui: &mut Ui) -> Option<Press> {
             .size(15.0)
             .color(TEXT)
     });
-    widgets::wrapped(ui, body, muted);
+    let words = i18n::logical(body).unwrap_or(body);
+    widgets::wrapped(ui, body, muted)
+        .widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, spoken(words)));
     ui.add_space(10.0);
     let mut press = None;
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -385,12 +410,17 @@ fn thank_you(ui: &mut Ui, height: f32) {
     });
 }
 
+/// Without the smiley, which would be read as a colon and a bracket.
+fn spoken(text: &str) -> &str {
+    text.strip_suffix(":)").map_or(text, str::trim_end)
+}
+
 /// Read out once, when there is a pause.
 fn say(ui: &Ui, words: &[&str]) {
     // Screen readers put right-to-left text in order themselves.
     let words = words
         .iter()
-        .map(|&text| i18n::logical(text).unwrap_or(text));
+        .map(|&text| spoken(i18n::logical(text).unwrap_or(text)));
     let words = words.collect::<Vec<_>>().join(" ");
     ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
         node.set_role(egui::accesskit::Role::Group);

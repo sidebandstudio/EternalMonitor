@@ -1,7 +1,7 @@
 #![cfg(target_os = "macos")]
 //! The GitHub star as people meet it: the button that is always there, and
-//! the question that comes twice at most, right after a stream was ended on
-//! purpose. Driven through AccessKit, with pictures in `snapshots/star-*.png`.
+//! the question that comes twice at most, right after a stream ended well.
+//! Driven through AccessKit, with pictures in `snapshots/star-*.png`.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -36,7 +36,7 @@ const REPOSITORY: &str = "https://github.com/sidebandstudio/EternalMonitor";
 
 const TITLE: &str = "Enjoying EternalMonitor?";
 const WHOLE: &str =
-    "Enjoying EternalMonitor? It's free and open source. A GitHub star goes a long way.";
+    "Enjoying EternalMonitor? It's free and open source. A GitHub star goes a long way";
 
 struct Fixture<'a>(&'a SharedControl);
 impl ConfigSource for Fixture<'_> {
@@ -258,6 +258,7 @@ fn a_star_is_asked_for_twice_at_most() {
     the_button_is_always_there(&pc, &mut results);
     it_asks_after_a_stream_that_ended_well(&pc, &mut results);
     not_now_and_escape_are_the_same(&pc);
+    an_end_nobody_saw_is_kept(&pc);
     a_star_ends_it_for_good(&pc, &mut results);
     it_stays_away(&pc);
     it_goes_when_something_else_comes(&pc);
@@ -312,6 +313,9 @@ fn it_asks_after_a_stream_that_ended_well(pc: &Pc, results: &mut SnapshotResults
     // One question to a screen reader, which hears it when there is a pause.
     let card = home.get_by_role_and_label(Role::Group, WHOLE);
     assert_eq!(card.accesskit_node().live(), egui::accesskit::Live::Polite);
+    // On one line, and spoken without the smiley.
+    let body = home.get_by_label(WHOLE.strip_prefix(TITLE).unwrap().trim());
+    assert!(body.rect().height() < 25.0, "{:?}", body.rect());
     assert!(home.ctx.memory(|memory| memory.focused()).is_none());
     snapshot(&mut home, "star-question");
     assert_eq!(pc.saved().star_ask.asked, 1);
@@ -350,6 +354,66 @@ fn not_now_and_escape_are_the_same(pc: &Pc) {
     assert_eq!(pc.saved().star_ask.asked, 2);
 }
 
+fn minimised(home: &mut Harness<'_, AnalyzerApp>, minimised: bool) {
+    let windows = &mut home.input_mut().viewports;
+    windows.entry(egui::ViewportId::ROOT).or_default().minimized = Some(minimised);
+}
+
+/// Most people lock the iPad or leave the app, with this window minimised.
+fn an_end_nobody_saw_is_kept(pc: &Pc) {
+    let shared = pc.opens(used());
+    let mut home = window(&shared);
+    stream_ends(&shared, &mut home, ByeReason::AppBackground);
+    wait(&mut home, 17.0, 0.25);
+    assert!(!shows(&home, TITLE), "it may be back in a moment");
+    // It is back. Its own end counts, not the one before.
+    live(&shared);
+    home.run_steps(4);
+    leaves(&shared, ByeReason::AppBackground);
+    wait(&mut home, 20.0, 0.25);
+    assert!(!shows(&home, TITLE));
+    wait(&mut home, 3.0, 0.25);
+    assert!(shows(&home, TITLE));
+
+    for why in [ByeReason::UserDisconnect, ByeReason::AppBackground] {
+        let shared = pc.opens(used());
+        let mut home = window(&shared);
+        live(&shared);
+        home.run_steps(8);
+        minimised(&mut home, true);
+        leaves(&shared, why);
+        wait(&mut home, 60.0, 0.25);
+        assert!(!shows(&home, TITLE), "{why:?}");
+        assert_eq!(pc.saved().star_ask.asked, 0);
+        minimised(&mut home, false);
+        home.run_steps(7);
+        assert!(!shows(&home, TITLE), "two seconds after it is seen");
+        home.run_steps(4);
+        assert!(shows(&home, TITLE), "{why:?}");
+        // Minimising the window again is no answer, and takes nothing away.
+        minimised(&mut home, true);
+        home.run_steps(8);
+        minimised(&mut home, false);
+        home.run_steps(4);
+        assert!(shows(&home, TITLE));
+    }
+
+    // Whoever opens the window to do something is left alone.
+    let shared = pc.opens(used());
+    let mut home = window(&shared);
+    live(&shared);
+    home.run_steps(8);
+    minimised(&mut home, true);
+    leaves(&shared, ByeReason::AppBackground);
+    wait(&mut home, 60.0, 0.25);
+    minimised(&mut home, false);
+    home.run_steps(3);
+    home.key_press(Key::Tab);
+    wait(&mut home, 10.0, 0.25);
+    assert!(!shows(&home, TITLE));
+    assert_eq!(pc.saved().star_ask.asked, 0);
+}
+
 fn a_star_ends_it_for_good(pc: &Pc, results: &mut SnapshotResults) {
     let shared = pc.opens(used());
     let mut home = window(&shared);
@@ -366,14 +430,13 @@ fn a_star_ends_it_for_good(pc: &Pc, results: &mut SnapshotResults) {
 }
 
 fn it_stays_away(pc: &Pc) {
-    // Another end than one on purpose.
-    for why in [ByeReason::Error, ByeReason::AppBackground] {
-        let shared = pc.opens(used());
-        let mut home = window(&shared);
-        stream_ends(&shared, &mut home, why);
-        assert!(!shows(&home, TITLE), "{why:?}");
-        assert_eq!(pc.saved().star_ask.asked, 0);
-    }
+    // Another end than a good one.
+    let shared = pc.opens(used());
+    let mut home = window(&shared);
+    stream_ends(&shared, &mut home, ByeReason::Error);
+    wait(&mut home, 30.0, 0.25);
+    assert!(!shows(&home, TITLE));
+    assert_eq!(pc.saved().star_ask.asked, 0);
     // The star was clicked in an older version, or the feedback question
     // waits, which goes first and has the day for itself.
     let starred = SettingsFile {
@@ -514,6 +577,13 @@ fn other_sizes_languages_and_a_mac(pc: &Pc, results: &mut SnapshotResults) {
             1.5,
             "Нравится EternalMonitor?",
         ),
+        (
+            "ar",
+            Platform::Windows,
+            SMALLEST,
+            1.5,
+            "هل يعجبك EternalMonitor؟",
+        ),
         ("en", Platform::Mac, OPENS, 1.0, TITLE),
     ];
     for (language, platform, size, scale, title) in titles {
@@ -526,7 +596,11 @@ fn other_sizes_languages_and_a_mac(pc: &Pc, results: &mut SnapshotResults) {
         home.run_steps(8);
         leaves(&shared, ByeReason::UserDisconnect);
         home.run_steps(12);
-        assert!(shows(&home, title), "{language}");
+        let said = home.get_all_by_role(Role::Group).any(|group| {
+            let label = group.accesskit_node().label().unwrap_or_default();
+            label.starts_with(title) && !label.contains(":)")
+        });
+        assert!(said, "{language}");
         let mac = if platform == Platform::Mac {
             "-mac"
         } else {

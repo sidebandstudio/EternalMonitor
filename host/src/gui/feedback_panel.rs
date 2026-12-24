@@ -477,7 +477,7 @@ impl AnalyzerApp {
         } else {
             (
                 tr("Enjoying EternalMonitor?"),
-                tr("It's free and open source. A GitHub star goes a long way."),
+                tr("It's free and open source. A GitHub star goes a long way :)"),
             )
         };
         let width = ui.available_width();

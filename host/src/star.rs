@@ -19,8 +19,10 @@ pub const FIRST_AFTER: u32 = 3;
 /// "Not now": asked once more after this many further days.
 pub const AGAIN_AFTER: u32 = 10;
 pub const TIMES: u32 = 2;
-/// How long after the end of a stream.
+/// How long the window is in sight and nobody does anything before it asks.
 pub const WAIT: f64 = 2.0;
+/// An iPad app that left the screen may be back in a moment.
+pub const MAY_RETURN: f64 = 20.0;
 
 /// What is kept in the settings file. Days are as
 /// [`local_time::today`](crate::local_time::today) says them, 0 for none.
@@ -96,19 +98,74 @@ impl StarAsk {
     }
 }
 
-/// Whether somebody ended the stream on purpose, on the iPad or here. An iPad
-/// app that leaves the screen may be back in a moment, so that is none.
-pub fn ended_well(reason: EndReason) -> bool {
-    matches!(
-        reason,
-        EndReason::Goodbye(ByeReason::UserDisconnect) | EndReason::Stopped
-    )
+/// Whether a stream ended well, and after how many seconds that is certain:
+/// at once when somebody ended it, on the iPad or here. Most people lock the
+/// iPad or leave the app instead, which is as good once it didn't come back.
+pub fn ended_well(reason: EndReason) -> Option<f64> {
+    match reason {
+        EndReason::Goodbye(ByeReason::UserDisconnect) | EndReason::Stopped => Some(0.0),
+        EndReason::Goodbye(ByeReason::AppBackground) => Some(MAY_RETURN),
+        _ => None,
+    }
+}
+
+/// A good end that nobody was asked after yet. It is kept for its day while
+/// nobody sees the window. The next stream puts an end to it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GoodEnd {
+    day: u32,
+    certain_at: f64,
+    /// The window is in sight since then, and nobody did anything.
+    quiet_since: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Next {
+    /// Look again, after so many seconds at the latest if that is known.
+    Wait(Option<f64>),
+    /// Now, if all is calm. Either way this end is used up.
+    Ask,
+    /// Not after this one.
+    Drop,
+}
+
+impl GoodEnd {
+    pub fn new(reason: EndReason, now: f64, today: u32) -> Option<Self> {
+        ended_well(reason).map(|certain_after| Self {
+            day: today,
+            certain_at: now + certain_after,
+            quiet_since: None,
+        })
+    }
+
+    /// `acts`: somebody clicks, types or scrolls in the window.
+    pub fn next(&mut self, now: f64, today: u32, in_sight: bool, acts: bool) -> Next {
+        if today != self.day {
+            return Next::Drop;
+        }
+        if !in_sight {
+            self.quiet_since = None;
+            return Next::Wait(None);
+        }
+        if now < self.certain_at {
+            return Next::Wait(Some(self.certain_at - now));
+        }
+        if acts {
+            return Next::Drop;
+        }
+        let left = *self.quiet_since.get_or_insert(now) + WAIT - now;
+        if left > 0.0 {
+            Next::Wait(Some(left))
+        } else {
+            Next::Ask
+        }
+    }
 }
 
 /// What keeps the question away, or takes it off the screen again.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Around {
-    /// Another page, or a window nobody sees.
+    /// Another page.
     pub elsewhere: bool,
     /// An iPad streams, connects or wants to pair.
     pub ipad: bool,
@@ -221,12 +278,12 @@ mod tests {
     }
 
     #[test]
-    fn only_an_end_on_purpose_is_a_good_one() {
+    fn an_end_on_purpose_is_good_at_once_and_a_left_app_after_a_while() {
         use EndReason::*;
-        assert!(ended_well(Goodbye(ByeReason::UserDisconnect)));
-        assert!(ended_well(Stopped));
+        assert_eq!(ended_well(Goodbye(ByeReason::UserDisconnect)), Some(0.0));
+        assert_eq!(ended_well(Stopped), Some(0.0));
+        assert_eq!(ended_well(Goodbye(ByeReason::AppBackground)), Some(20.0));
         for reason in [
-            Goodbye(ByeReason::AppBackground),
             Goodbye(ByeReason::Error),
             Goodbye(ByeReason::Superseded),
             Liveness,
@@ -236,8 +293,63 @@ mod tests {
             LinkLost,
             Revoked,
         ] {
-            assert!(!ended_well(reason), "{reason:?}");
+            assert_eq!(ended_well(reason), None, "{reason:?}");
+            assert_eq!(GoodEnd::new(reason, 0.0, 100), None);
         }
+    }
+
+    const LEFT: EndReason = EndReason::Goodbye(ByeReason::AppBackground);
+
+    #[test]
+    fn two_quiet_seconds_after_somebody_ended_it() {
+        let mut end = GoodEnd::new(EndReason::Stopped, 50.0, 100).unwrap();
+        assert_eq!(end.next(50.0, 100, true, false), Next::Wait(Some(2.0)));
+        assert_eq!(end.next(51.5, 100, true, false), Next::Wait(Some(0.5)));
+        assert_eq!(end.next(52.0, 100, true, false), Next::Ask);
+        // Somebody does something meanwhile.
+        let mut end = GoodEnd::new(EndReason::Stopped, 50.0, 100).unwrap();
+        assert_eq!(end.next(50.0, 100, true, false), Next::Wait(Some(2.0)));
+        assert_eq!(end.next(51.0, 100, true, true), Next::Drop);
+    }
+
+    #[test]
+    fn an_app_that_was_left_has_twenty_seconds_to_come_back() {
+        let mut end = GoodEnd::new(LEFT, 50.0, 100).unwrap();
+        assert_eq!(end.next(50.0, 100, true, false), Next::Wait(Some(20.0)));
+        // Nothing has ended yet, so what somebody does here is no answer.
+        assert_eq!(end.next(60.0, 100, true, true), Next::Wait(Some(10.0)));
+        assert_eq!(end.next(70.0, 100, true, false), Next::Wait(Some(2.0)));
+        assert_eq!(end.next(72.0, 100, true, false), Next::Ask);
+        let mut end = GoodEnd::new(LEFT, 50.0, 100).unwrap();
+        end.next(70.0, 100, true, false);
+        assert_eq!(end.next(71.0, 100, true, true), Next::Drop);
+    }
+
+    #[test]
+    fn an_end_nobody_saw_is_kept_until_the_window_is_in_sight() {
+        for reason in [EndReason::Stopped, LEFT] {
+            let mut end = GoodEnd::new(reason, 50.0, 100).unwrap();
+            for now in [50.0, 60.0, 5000.0] {
+                assert_eq!(end.next(now, 100, false, false), Next::Wait(None));
+            }
+            // The two seconds begin once it is seen, and begin again.
+            assert_eq!(end.next(5001.0, 100, true, false), Next::Wait(Some(2.0)));
+            assert_eq!(end.next(5002.0, 100, false, false), Next::Wait(None));
+            assert_eq!(end.next(6000.0, 100, true, false), Next::Wait(Some(2.0)));
+            assert_eq!(end.next(6002.0, 100, true, false), Next::Ask);
+        }
+        // Seen before it was certain.
+        let mut end = GoodEnd::new(LEFT, 50.0, 100).unwrap();
+        assert_eq!(end.next(55.0, 100, false, false), Next::Wait(None));
+        assert_eq!(end.next(56.0, 100, true, false), Next::Wait(Some(14.0)));
+    }
+
+    #[test]
+    fn a_kept_end_is_dropped_the_next_day_or_when_somebody_acts() {
+        let kept = GoodEnd::new(EndReason::Stopped, 50.0, 100).unwrap();
+        assert_eq!({ kept }.next(9000.0, 101, true, false), Next::Drop);
+        assert_eq!({ kept }.next(9000.0, 101, false, false), Next::Drop);
+        assert_eq!({ kept }.next(9000.0, 100, true, true), Next::Drop);
     }
 
     #[test]
