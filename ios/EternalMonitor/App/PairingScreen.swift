@@ -34,6 +34,7 @@ struct PairingScreen: View {
         .onChange(of: model.code) { _, _ in if model.isDue() { submit() } }
         .task(id: model.blockedUntil) {
             guard let until = model.blockedUntil else { return }
+            Haptics.play(.failed)
             AccessibilityNotification.Announcement(L("Too many tries. Try again in \(model.remaining(at: .now)) s.")).post()
             // A code completed during the wait goes when it ends.
             try? await Task.sleep(for: .seconds(max(0, until.timeIntervalSinceNow)))
@@ -41,6 +42,7 @@ struct PairingScreen: View {
         }
         .task(id: model.refusals) {
             guard model.refusals > 0 else { return }
+            Haptics.play(.failed)
             leaving = model.refused
             if !reduceMotion { withAnimation(.linear(duration: 0.32)) { shakes += 1 } }
             try? await Task.sleep(for: .milliseconds(340))
@@ -181,6 +183,7 @@ struct PairingScreen: View {
                 )
                 .contentShape(Rectangle())
                 .hoverEffect(.highlight)
+                .onChange(of: configuration.isPressed) { _, pressed in if pressed { Haptics.play(.digit) } }
         }
     }
 }

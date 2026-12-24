@@ -173,6 +173,14 @@ struct TouchRelayMachine {
         ))]
     }
 
+    /// What a finger feels of what it just did: held long enough for a right
+    /// click, or dragging something from now on. A tap is felt by itself.
+    static func feel(of events: [WireInputEvent]) -> Haptics.Moment? {
+        guard let first = events.first, first.kind == Kind.touch, first.phase == Phase.began else { return nil }
+        if first.buttons == 0b10 { return .hold }
+        return events.contains { $0.phase == Phase.moved } ? .lift : nil
+    }
+
     // MARK: - Inputs
 
     mutating func touchBegan(
