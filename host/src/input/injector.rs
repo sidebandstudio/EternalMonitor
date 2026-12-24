@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use eternal_wire::v2::control::InputEvent;
+use eternal_wire::v2::control::{FingerPhase, Fingers, InputEvent};
 use parking_lot::{Condvar, Mutex};
 use tracing::{info, warn};
 
@@ -78,6 +78,23 @@ pub(crate) trait Sink {
     fn pen_available(&self) -> bool;
     fn spaced_until(&self) -> Option<Instant>;
     fn tick_needed(&self) -> bool;
+    /// How the fingers on the picture are; only a Windows PC has a
+    /// touchscreen to give.
+    fn fingers(&mut self, _: u32, _: &Fingers, _: CaptureGeometry, _late: bool) {}
+    fn touch(&self) -> Touch {
+        Touch::Missing
+    }
+}
+
+/// Whether fingers can be a touchscreen's here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Touch {
+    /// Not on this computer, or not known yet.
+    Missing = 0,
+    Ready = 1,
+    /// Windows gave no touch device when a finger needed one.
+    Refused = 2,
 }
 
 impl Sink for InputRelay {
@@ -96,6 +113,7 @@ impl Sink for InputRelay {
     }
     fn keep_alive(&mut self, output: Option<CaptureGeometry>) {
         self.keep_pen_alive(output);
+        self.keep_fingers_alive(output);
     }
     fn pen_available(&self) -> bool {
         InputRelay::pen_available(self)
@@ -104,7 +122,18 @@ impl Sink for InputRelay {
         self.pen_spaced_until()
     }
     fn tick_needed(&self) -> bool {
-        self.pen_tick_needed()
+        self.pen_tick_needed() || self.fingers_tick_needed()
+    }
+    fn fingers(&mut self, session: u32, fingers: &Fingers, output: CaptureGeometry, late: bool) {
+        InputRelay::fingers(self, session, fingers, output, late);
+    }
+    fn touch(&self) -> Touch {
+        if self.touch_refused() {
+            Touch::Refused
+        } else {
+            // No device is made only to ask.
+            Touch::Ready
+        }
     }
 }
 
@@ -124,6 +153,13 @@ enum Command {
         clean_taps: bool,
         /// The monitors a tablet's `output` was found among.
         monitors: Option<Arc<Monitors>>,
+    },
+    /// How the fingers are, for a touchscreen's.
+    Fingers {
+        session_id: u32,
+        fingers: Fingers,
+        output: CaptureGeometry,
+        late: bool,
     },
     /// Release what the PC holds: the session ended, expired or is on hold.
     Reset,
@@ -178,11 +214,42 @@ impl Command {
             && event.buttons == earlier_event.buttons
     }
 
+    /// Whether this says the same fingers are down as `earlier`, somewhere
+    /// else: every message says how all of them are.
+    fn moves_fingers_of(&self, earlier: &Command) -> bool {
+        let (
+            Command::Fingers {
+                session_id,
+                fingers,
+                late,
+                ..
+            },
+            Command::Fingers {
+                session_id: earlier_session,
+                fingers: earlier,
+                late: earlier_late,
+                ..
+            },
+        ) = (self, earlier)
+        else {
+            return false;
+        };
+        session_id == earlier_session
+            && late == earlier_late
+            && fingers.fingers.len() == earlier.fingers.len()
+            && fingers.fingers.iter().zip(&earlier.fingers).all(|(a, b)| {
+                a.contact == b.contact
+                    && a.phase == FingerPhase::Down
+                    && b.phase == FingerPhase::Down
+            })
+    }
+
     /// A press, release, reset or generation change: what a move must not
     /// pass.
     fn is_edge(&self) -> bool {
         match self {
             Command::Relay { event, .. } => event.phase != PHASE_MOVED,
+            Command::Fingers { .. } => true,
             Command::Begin { .. } | Command::Reset | Command::End | Command::ReleaseAll => true,
             #[cfg(any(target_os = "macos", test))]
             Command::Recheck | Command::Sleep => true,
@@ -195,6 +262,9 @@ impl Command {
             Command::Reset | Command::End | Command::ReleaseAll => true,
             Command::Begin { .. } => false,
             Command::Relay { event, .. } => event.phase > PHASE_MOVED,
+            Command::Fingers { fingers, .. } => {
+                fingers.fingers.iter().any(|f| f.phase != FingerPhase::Down)
+            }
             #[cfg(any(target_os = "macos", test))]
             Command::Recheck | Command::Sleep => false,
         }
@@ -251,6 +321,8 @@ struct Shared {
     /// Whether the relay has a native pen device: 0 not known yet, 1 no,
     /// 2 yes.
     pen: AtomicU8,
+    /// A [`Touch`].
+    touch: AtomicU8,
 }
 
 impl Shared {
@@ -291,6 +363,19 @@ impl Shared {
                 // moves keep their order before it.
                 let earlier = state.commands.remove(index).expect("found above");
                 state.commands.push_back(Queued { command, ..earlier });
+                state.merged += 1;
+                return;
+            }
+        }
+        // Two in a row where the same fingers are down: the first is where
+        // they came down, so only the second gives way.
+        if let [.., first, second] = state.commands.make_contiguous() {
+            if [&*first, &*second].iter().all(|queued| {
+                queued.generation == generation
+                    && !queued.then_reset
+                    && command.moves_fingers_of(&queued.command)
+            }) {
+                (second.command, second.at) = (command, now);
                 state.merged += 1;
                 return;
             }
@@ -375,7 +460,13 @@ impl InputThread {
     /// Windows, and what it was given so far.
     #[cfg(feature = "test-hooks")]
     pub fn recording() -> (Self, Arc<Mutex<Vec<InputEvent>>>) {
-        struct Recording(Arc<Mutex<Vec<InputEvent>>>);
+        Self::recording_with(Touch::Missing)
+    }
+
+    /// Such a thread that says this of touch.
+    #[cfg(feature = "test-hooks")]
+    pub fn recording_with(touch: Touch) -> (Self, Arc<Mutex<Vec<InputEvent>>>) {
+        struct Recording(Arc<Mutex<Vec<InputEvent>>>, Touch);
         impl Sink for Recording {
             fn relay(&mut self, _: u32, event: &InputEvent, _: CaptureGeometry, _: bool) {
                 self.0.lock().push(*event);
@@ -391,9 +482,12 @@ impl InputThread {
             fn tick_needed(&self) -> bool {
                 false
             }
+            fn touch(&self) -> Touch {
+                self.1
+            }
         }
         let given = Arc::new(Mutex::new(Vec::new()));
-        let recording = Recording(Arc::clone(&given));
+        let recording = Recording(Arc::clone(&given), touch);
         (Self::with_sink(Limits::default(), move || recording), given)
     }
 
@@ -474,6 +568,15 @@ impl InputThread {
             .map_or(0, |shared| shared.state.lock().relays_queued)
     }
 
+    /// Whether fingers can be a touchscreen's, as of the last input.
+    pub fn touch(&self) -> Touch {
+        let touch = self
+            .shared
+            .get()
+            .map_or(0, |shared| shared.touch.load(Ordering::SeqCst));
+        [Touch::Missing, Touch::Ready, Touch::Refused][usize::from(touch)]
+    }
+
     /// At quit: release what the PC holds, after everything queued, and
     /// wait up to `limit` for it to reach Windows. Whether it did. A stream
     /// still running need not have queued its end.
@@ -522,13 +625,14 @@ fn spawn<S: Sink>(limits: Limits, sink: impl FnOnce() -> S + Send + 'static) -> 
         limits,
         next_generation: AtomicU64::new(1),
         pen: AtomicU8::new(0),
+        touch: AtomicU8::new(Touch::Missing as u8),
     });
     let worker = Arc::clone(&shared);
     let spawned = std::thread::Builder::new()
         .name("input-inject".into())
         .spawn(move || {
             let mut sink = sink();
-            note_pen(&worker, &sink);
+            note_devices(&worker, &sink);
             run(&worker, &mut sink);
         });
     if let Err(error) = spawned {
@@ -538,7 +642,9 @@ fn spawn<S: Sink>(limits: Limits, sink: impl FnOnce() -> S + Send + 'static) -> 
     shared
 }
 
-fn note_pen(shared: &Shared, sink: &impl Sink) {
+fn note_devices(shared: &Shared, sink: &impl Sink) {
+    // First, so that whoever knows of the pen knows of this too.
+    shared.touch.store(sink.touch() as u8, Ordering::SeqCst);
     let pen = if sink.pen_available() { 2 } else { 1 };
     shared.pen.store(pen, Ordering::SeqCst);
 }
@@ -600,6 +706,16 @@ impl Injector {
             late,
             clean_taps: self.clean_taps.load(Ordering::Relaxed),
             monitors: None,
+        });
+    }
+
+    /// Queue how the fingers of a session are now.
+    pub fn fingers(&self, session_id: u32, fingers: Fingers, output: CaptureGeometry, late: bool) {
+        self.push(Command::Fingers {
+            session_id,
+            fingers,
+            output,
+            late,
         });
     }
 
@@ -796,6 +912,20 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                         }
                     }
                 }
+                Command::Fingers {
+                    session_id,
+                    fingers,
+                    output,
+                    late,
+                } if ours => {
+                    let stale = waited > shared.limits.stale_after;
+                    backlog.stale += u64::from(stale && !late);
+                    sink.fingers(session_id, &fingers, output, late || stale);
+                    if let Some(current) = current.as_mut() {
+                        current.last_output = Some(output);
+                        current.last_monitors = None;
+                    }
+                }
                 Command::ReleaseAll => {
                     current = None;
                     sink.reset();
@@ -805,7 +935,8 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                 #[cfg(any(target_os = "macos", test))]
                 Command::Sleep => sink.reset(),
                 // An ended generation's: its end released what it held.
-                Command::End | Command::Reset | Command::Relay { .. } => {}
+                Command::End | Command::Reset | Command::Relay { .. } | Command::Fingers { .. } => {
+                }
             }
             if then_reset
                 && current
@@ -815,7 +946,7 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                 sink.reset();
             }
             note_slow(started, "input");
-            note_pen(shared, sink);
+            note_devices(shared, sink);
         }
         // Pen frames held back for their spacing, and the refresh a still
         // contact needs, go between commands.
@@ -843,6 +974,7 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
             } else {
                 sink.keep_alive(output);
             }
+            note_devices(shared, sink);
             shared.state.lock().leave_windows();
             note_slow(started, "pen_refresh");
         }
@@ -886,6 +1018,8 @@ pub(crate) mod tests {
             id: u32,
             late: bool,
         },
+        /// The number, the contacts, and late.
+        Fingers(u32, Vec<u8>, bool),
         Reset,
         KeepAlive,
     }
@@ -912,6 +1046,12 @@ pub(crate) mod tests {
                 id: event.event_id,
                 late,
             });
+        }
+        fn fingers(&mut self, _: u32, fingers: &Fingers, _: CaptureGeometry, late: bool) {
+            let contacts = fingers.fingers.iter().map(|f| f.contact).collect();
+            self.calls
+                .lock()
+                .push(Call::Fingers(fingers.number, contacts, late));
         }
         fn reset(&mut self) {
             self.calls.lock().push(Call::Reset);
@@ -1302,6 +1442,56 @@ pub(crate) mod tests {
         harness.settled(expected.len());
     }
 
+    /// While Windows takes nothing, only the newest place of the same fingers
+    /// waits, after the one they came down at. Where one came down or lifted
+    /// stays, whatever waits.
+    #[test]
+    fn waiting_fingers_keep_where_they_came_down_and_where_they_are() {
+        let harness = harness(Limits::default());
+        harness.stuck();
+        let injector = harness.injector.as_ref().unwrap();
+        let mut number = 0;
+        let mut say = |contacts: &[(u8, FingerPhase)]| {
+            number += 1;
+            let fingers = Fingers {
+                number,
+                client_time_us: 0,
+                fingers: contacts
+                    .iter()
+                    .map(|&(contact, phase)| eternal_wire::v2::control::Finger {
+                        contact,
+                        phase,
+                        x_norm: 0,
+                        y_norm: 0,
+                        radius: 0,
+                    })
+                    .collect(),
+            };
+            injector.fingers(1, fingers, OUTPUT, false);
+        };
+        use FingerPhase::{Down, Lifted};
+        for _ in 0..50 {
+            say(&[(1, Down)]);
+        }
+        for _ in 0..50 {
+            say(&[(1, Down), (2, Down)]);
+        }
+        say(&[(1, Lifted), (2, Down)]);
+        say(&[(1, Lifted), (2, Down)]);
+        harness.go.send(()).unwrap();
+        let expected = vec![
+            relayed(KIND_KEY, PHASE_BEGAN, 0),
+            Call::Fingers(1, vec![1], false),
+            Call::Fingers(50, vec![1], false),
+            Call::Fingers(51, vec![1, 2], false),
+            Call::Fingers(100, vec![1, 2], false),
+            Call::Fingers(101, vec![1, 2], false),
+            Call::Fingers(102, vec![1, 2], false),
+        ];
+        assert_eq!(harness.wait_for(expected.len()), expected);
+        harness.settled(expected.len());
+    }
+
     /// A Pencil hovering while the pointer moves sends both kinds of move
     /// interleaved, about 250 a second. While Windows is stuck each kind
     /// keeps only its newest move after the last press or release, in the
@@ -1354,9 +1544,23 @@ pub(crate) mod tests {
         let long_ago = Instant::now() - Duration::from_secs(20);
         harness.send_at(KIND_KEY, PHASE_ENDED, 1, long_ago);
         harness.send_at(KIND_MOUSE_ABS, PHASE_BEGAN, 2, long_ago);
+        let injector = harness.injector.as_ref().unwrap();
+        let fingers = |number| Command::Fingers {
+            session_id: 1,
+            fingers: Fingers {
+                number,
+                client_time_us: 0,
+                fingers: Vec::new(),
+            },
+            output: OUTPUT,
+            late: false,
+        };
+        let shared = &injector.shared;
+        shared.push(injector.generation, fingers(1), long_ago);
         harness.go.send(()).unwrap();
         // Fresh input after Windows came back is not late.
-        harness.wait_for(3);
+        harness.wait_for(4);
+        injector.push(fingers(2));
         harness.send(KIND_MOUSE_ABS, PHASE_ENDED, 3);
         let late = |kind, phase, id| Call::Relay {
             kind,
@@ -1365,11 +1569,13 @@ pub(crate) mod tests {
             late: true,
         };
         assert_eq!(
-            harness.wait_for(4),
+            harness.wait_for(6),
             [
                 relayed(KIND_KEY, PHASE_BEGAN, 0),
                 late(KIND_KEY, PHASE_ENDED, 1),
                 late(KIND_MOUSE_ABS, PHASE_BEGAN, 2),
+                Call::Fingers(1, Vec::new(), true),
+                Call::Fingers(2, Vec::new(), false),
                 relayed(KIND_MOUSE_ABS, PHASE_ENDED, 3),
             ]
         );

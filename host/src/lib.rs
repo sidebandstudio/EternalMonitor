@@ -11,6 +11,8 @@ pub mod bonjour;
 pub mod browser;
 pub mod camera;
 pub mod capture;
+#[cfg(any(windows, test))]
+pub mod clean_up;
 pub mod clock;
 pub mod computer_name;
 pub mod console;

@@ -202,6 +202,22 @@ impl<A: PenApi> PenTarget for Target<'_, A> {
         );
     }
 
+    /// The new one comes first: without it the old one still has to end what
+    /// it holds.
+    fn replace(&mut self) -> bool {
+        let new = match self.slot.api.create() {
+            Ok(new) => new,
+            Err(error) => {
+                warn!(%error, "Windows gave no new pen device for one with a cancelled contact");
+                return false;
+            }
+        };
+        if let Some(old) = self.slot.handle.replace(new) {
+            self.slot.api.destroy(old);
+        }
+        true
+    }
+
     /// Log the first time in a streak, like a device Windows refused.
     fn give_up(&mut self) {
         self.slot.destroy();
@@ -785,6 +801,28 @@ mod tests {
         reset_one(device, Instant::now());
         device.slot.api.answer = Outcome::Injected;
         assert!(!device.available());
+    }
+
+    /// The new device comes before the old one goes, so without one the old
+    /// one still ends its contact.
+    #[test]
+    fn a_forgotten_contact_takes_its_device_with_it() {
+        use PenPhase::{Cancel, Down, Forget, Up};
+        let now = Instant::now();
+        for (given, frames, destroyed) in [
+            (true, vec![(1, Down), (2, Down), (2, Up)], vec![1]),
+            (
+                false,
+                vec![(1, Down), (1, Cancel), (1, Down), (1, Up)],
+                vec![],
+            ),
+        ] {
+            let mut device = PenDevice::new(FakeApi::new(&[true, given]));
+            let mouse = send(&mut device, &[Down, Forget, Down, Up], now);
+            assert!(mouse.is_empty() && device.available());
+            assert_eq!(device.slot.api.frames, frames);
+            assert_eq!(device.slot.api.destroyed, destroyed);
+        }
     }
 
     #[test]
@@ -1916,7 +1954,7 @@ mod tests {
                             PenPhase::Move => take(x, "move"),
                             PenPhase::Up => take(x, "up"),
                             PenPhase::Hover => take(x, "hover"),
-                            PenPhase::Cancel | PenPhase::Leave => {}
+                            PenPhase::Cancel | PenPhase::Forget | PenPhase::Leave => {}
                         }
                     }
                     Seen::Refused(_) | Seen::Destroyed => {

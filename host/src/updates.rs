@@ -1385,6 +1385,11 @@ fn take_pending(current: &str, saved: &mut Saved) -> Option<Previous> {
     Some(Previous::Failed(failure_message(current, result.as_ref())))
 }
 
+/// An AI agent that starts its helper again can be behind these three.
+pub const FILES_IN_USE: &str = "Another program was using EternalMonitor's files, so you still have version {version}. Restart the PC, then click Try again.";
+pub const OTHER_COPY: &str = "Another copy of EternalMonitor was still open, so you still have version {version}. Close it or restart the PC, then click Try again.";
+pub const NO_REASON: &str = "The update did not finish, so you still have version {version}. If Windows asks for permission, click Yes.";
+
 /// The banner's message for an update that did not finish. Setup's exit
 /// codes are Inno Setup's: 2 when the user cancels before it installs, which
 /// includes saying No to the Windows permission prompt, and 5 when they
@@ -1395,17 +1400,17 @@ fn failure_message(current: &str, result: Option<&UpdateResult>) -> String {
     match result {
         Some(UpdateResult::Setup {
             files_in_use: true, ..
-        }) => "Another program was using EternalMonitor's files, so you still have version {version}. Restart the PC, then click Try again.",
+        }) => FILES_IN_USE,
         Some(UpdateResult::Setup { exit: 2 | 5, .. }) => {
             "The update was cancelled, so you still have version {version}. Click Try again, then click Yes when Windows asks for permission."
         }
         Some(UpdateResult::Skipped(why)) if why == reason::HOST_OPEN || why == reason::OTHER_COPY => {
-            "Another copy of EternalMonitor was still open, so you still have version {version}. Close it or restart the PC, then click Try again."
+            OTHER_COPY
         }
         // An older helper leaves no result; Setup's 0 with the old version
         // still running says nothing either.
         Some(UpdateResult::Setup { exit: 0, .. }) | None => {
-            "The update did not finish, so you still have version {version}. If Windows asks for permission, click Yes."
+            NO_REASON
         }
         Some(_) => {
             "The installer could not finish, so you still have version {version}. Click Try again, or download it from the website."

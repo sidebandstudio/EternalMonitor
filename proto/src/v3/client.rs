@@ -913,7 +913,8 @@ impl Client {
     /// Seals an application message under the live session. `None` without
     /// one, and for input while confirming: no input crosses the cutover.
     pub fn seal(&mut self, now: Duration, inner_type: u8, body: &[u8]) -> Option<Vec<u8>> {
-        if self.is_confirming() && inner_type == PacketType::InputEvent as u8 {
+        let input = [PacketType::InputEvent as u8, PacketType::Fingers as u8];
+        if self.is_confirming() && input.contains(&inner_type) {
             return None;
         }
         let live = self.live.as_mut()?;
@@ -1363,9 +1364,9 @@ mod tests {
             .unwrap();
         ipad.handle_datagram(T0, &msg2, 2_000);
         assert!(ipad.is_confirming());
-        assert!(ipad
-            .seal(T0, PacketType::InputEvent as u8, &[0; 30])
-            .is_none());
+        for input in [PacketType::InputEvent, PacketType::Fingers] {
+            assert!(ipad.seal(T0, input as u8, &[0; 30]).is_none());
+        }
         assert!(ipad
             .seal(T0, PacketType::ReceiverReport as u8, &[0; 36])
             .is_some());

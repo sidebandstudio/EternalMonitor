@@ -9,6 +9,9 @@
 //! with its own pressure and tilt, and a stroke is drawn from its first point.
 //! The down itself never waits.
 //!
+//! A tip that hasn't left the circle when its contact ends without a lift
+//! hasn't done anything yet, so nothing of it may click.
+//!
 //! Only the caller knows when somebody draws, where a dot has to stay as it
 //! was drawn: then nothing here may run.
 
@@ -25,7 +28,7 @@ const CIRCLE: f64 = 1.0 / 500.0;
 /// of the circle.
 const HOLD: Duration = Duration::from_millis(150);
 
-/// The moves of a contact that may still be a tap.
+/// The contact whose tip is still where it came down.
 #[derive(Debug, Default)]
 pub(super) struct PenTaps {
     contact: Option<Contact>,
@@ -35,6 +38,8 @@ pub(super) struct PenTaps {
 struct Contact {
     start: InputEvent,
     began: Instant,
+    /// It may still be a tap: its moves wait.
+    waits: bool,
     moves: Vec<InputEvent>,
 }
 
@@ -60,11 +65,15 @@ impl PenTaps {
             let lasted = event
                 .client_time_us
                 .saturating_sub(contact.start.client_time_us);
-            let may_be_tap = Duration::from_micros(lasted) < HOLD
-                && apart(&event, &contact.start, output) <= CIRCLE;
-            if may_be_tap && event.phase == PHASE_MOVED {
+            let near = apart(&event, &contact.start, output) <= CIRCLE;
+            contact.waits &= Duration::from_micros(lasted) < HOLD;
+            let may_be_tap = near && contact.waits;
+            if near && event.phase == PHASE_MOVED {
                 contact.moves.push(event);
-                return Vec::new();
+                if contact.waits {
+                    return Vec::new();
+                }
+                return std::mem::take(&mut contact.moves);
             }
             if may_be_tap && event.phase == PHASE_ENDED {
                 let (x_norm, y_norm) = (contact.start.x_norm, contact.start.y_norm);
@@ -82,10 +91,17 @@ impl PenTaps {
             self.contact = Some(Contact {
                 start: event,
                 began: now,
+                waits: true,
                 moves: Vec::new(),
             });
         }
         land
+    }
+
+    /// The contact ends without a lift: whether its tip was still where it
+    /// came down. Its moves that wait are gone then.
+    pub(super) fn forget(&mut self) -> bool {
+        self.contact.take().is_some()
     }
 
     /// The moves that wait, where they were: this is no tap.
@@ -104,12 +120,14 @@ impl PenTaps {
 
     /// The moves that waited long enough at `now`, with no newer sample.
     pub(super) fn due(&mut self, now: Instant) -> Vec<InputEvent> {
-        let over = |contact: &Contact| now.saturating_duration_since(contact.began) >= HOLD;
-        if self.contact.as_ref().is_some_and(over) {
-            self.let_go()
-        } else {
-            Vec::new()
-        }
+        let over = |contact: &&mut Contact| now.saturating_duration_since(contact.began) >= HOLD;
+        self.contact
+            .as_mut()
+            .filter(over)
+            .map_or_else(Vec::new, |contact| {
+                contact.waits = false;
+                std::mem::take(&mut contact.moves)
+            })
     }
 }
 
@@ -339,6 +357,46 @@ mod tests {
             taps.take(pencil.events[4], pencil.output, now + ms(151)),
             [pencil.events[4]]
         );
+    }
+
+    /// However long it rests. A contact that left, or that already ended, is
+    /// not forgotten, wherever the tip is by then.
+    #[test]
+    fn only_a_tip_that_never_left_its_place_is_forgotten() {
+        type Tip = fn(f64) -> (f64, f64);
+        let cases: [(&str, f64, Tip, bool); 4] = [
+            ("a tap", 0.06, |t| (80.0 + t, 60.0), true),
+            ("a rest", 2.0, |t| (80.0 + 0.3 * t.sin(), 60.0), true),
+            ("a line", 0.1, |t| (80.0 + 40.0 * t, 60.0), false),
+            (
+                "back again",
+                1.0,
+                |t| (80.0 + 9.0 * t * (1.0 - t), 60.0),
+                false,
+            ),
+        ];
+        for (name, lasts, tip, forgotten) in cases {
+            everywhere(|mut pencil| {
+                pencil.contact(0.0, lasts, tip);
+                let lift = pencil.events.pop().unwrap();
+                let rested = || {
+                    let mut taps = PenTaps::default();
+                    let start = Instant::now();
+                    for event in &pencil.events {
+                        let now = start + Duration::from_micros(event.client_time_us);
+                        taps.take(*event, pencil.output, now);
+                        taps.due(now);
+                    }
+                    taps
+                };
+                let mut taps = rested();
+                assert_eq!(taps.forget(), forgotten, "{name}");
+                assert!(!taps.wait() && !taps.forget(), "{name}");
+                let mut taps = rested();
+                taps.take(lift, pencil.output, Instant::now());
+                assert!(!taps.forget(), "{name}, lifted");
+            });
+        }
     }
 
     /// Wi-Fi can lose the lift, or iPadOS can take the touch away.

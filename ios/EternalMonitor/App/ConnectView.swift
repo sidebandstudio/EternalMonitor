@@ -431,7 +431,7 @@ enum FirstRun {
     static let upgradeKeys: Set<String> = [
         "didSeeOnboarding", "lastHost", "lastPort", "recentConnections", "deviceId",
         "playPCaudio", "allowUSB", "showHUD", "keepScreenAwake", "autoResumeOnForeground",
-        "controlPC", "drawingMode", "commandAsControl", "autoReconnect", "targetFPS", "pictureFit", "cameraForCalls",
+        "controlPC", "drawingMode", "commandAsControl", DeviceSettings.fingersAreTouchKey, "autoReconnect", "targetFPS", "pictureFit", "cameraForCalls",
         "preferUSB", "promotionEnabled",
         "checkForUpdates", "updateDismissedBuild", "updatePopupClosedBuild",
         DiagnosticsUpload.enabledKey, FeedbackAsk.sessionsKey, FeedbackAsk.doneKey,

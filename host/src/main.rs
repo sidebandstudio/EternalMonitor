@@ -23,6 +23,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Setup asks for this before it takes the camera's DLL away.
     #[cfg(windows)]
     eternal_host::camera::pc_camera::remove_if_requested();
+    // The uninstaller asks for this before it removes the program.
+    #[cfg(windows)]
+    eternal_host::clean_up::run_if_requested();
     // The helper an AI agent starts, with no window, settings or log either.
     eternal_host::agents::bridge::run_if_requested();
     #[cfg(target_os = "macos")]

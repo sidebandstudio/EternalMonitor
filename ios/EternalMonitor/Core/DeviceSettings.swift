@@ -5,7 +5,7 @@ import UIKit
 /// device always wins over one the PC made before it knew.
 struct DeviceSettings: Equatable {
     enum Kind: UInt8, CaseIterable {
-        case touch = 1, screenOn, drawWith, drawingArea, frameRate, liveNumbers, commandKey, drawingMode, name
+        case touch = 1, screenOn, drawWith, drawingArea, frameRate, liveNumbers, commandKey, drawingMode, name, fingers
     }
 
     typealias Values = [Kind: Data]
@@ -55,7 +55,7 @@ struct DeviceSettings: Equatable {
         guard value.count == 1, let number = value.first.map(Int.init) else { return false }
         return switch kind {
         case .touch, .screenOn, .liveNumbers, .drawingMode: number <= 1
-        case .drawWith, .commandKey: number == 1 || number == 2
+        case .drawWith, .commandKey, .fingers: number == 1 || number == 2
         case .drawingArea: areas.contains(number)
         case .frameRate: number == FrameRate.automatic || FrameRate.choices.contains(number)
         case .name: false
@@ -85,9 +85,14 @@ extension DeviceSettings {
             .liveNumbers: flag(defaults.flag(forKey: "showHUD")),
             .commandKey: byte(defaults.flag(forKey: "commandAsControl") ? 1 : 2),
             .drawingMode: flag(defaults.bool(forKey: "drawingMode")),
+            .fingers: byte(defaults.bool(forKey: fingersAreTouchKey) ? 2 : 1),
             .name: Data(DeviceName.current(defaults).utf8),
         ]
     }
+
+    /// Fingers work as a Windows touchscreen's. Not saved, they work as the
+    /// mouse: this is the only place that says which is the default.
+    static let fingersAreTouchKey = "fingersAreTouch"
 
     static let untoldKey = "turnedOnByPC"
 
@@ -113,6 +118,7 @@ extension DeviceSettings {
         case .liveNumbers: defaults.set(number == 1, forKey: "showHUD")
         case .commandKey: defaults.set(number == 1, forKey: "commandAsControl")
         case .drawingMode: defaults.set(number == 1, forKey: "drawingMode")
+        case .fingers: defaults.set(number == 2, forKey: fingersAreTouchKey)
         case .name: defaults.set(DeviceName.clean(String(decoding: value, as: UTF8.self)), forKey: DeviceName.key)
         }
     }

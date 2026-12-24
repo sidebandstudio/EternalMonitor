@@ -100,6 +100,12 @@ jobs:
       - name: Verify Setup installs the virtual display driver on Windows 10
         shell: powershell
         run: ./installer/tests/Test-InstallerWindows10.ps1
+      - name: Verify the uninstaller asks first and Setup never runs it
+        shell: powershell
+        run: ./installer/tests/Test-Uninstaller.ps1
+      - name: Verify the app cleans up as the person who uses it
+        shell: powershell
+        run: ./installer/tests/Test-CleanUp.ps1
 
   rust-macos:
     name: Rust (macOS, full workspace + E2E)
