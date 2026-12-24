@@ -310,12 +310,16 @@ impl AnalyzerApp {
     fn update_line_now(&mut self, now: f64) -> Option<Line> {
         self.update_said = self.update_said.filter(|(_, since)| now - since < SAID_FOR);
         let notice = self.updates.notice();
+        let everywhere =
+            |notice: &Notice| !matches!(notice, Notice::Available(_) | Notice::Updated);
+        if self.welcome.is_some() {
+            // One thing at a time: the rest comes once the first start is over.
+            return notice.filter(everywhere).map(Line::Update);
+        }
         if let (None | Some(Notice::Available(_)), Some((again, _))) = (&notice, self.update_said) {
             return Some(Line::Said(again));
         }
         let small = || self.news.small.is_some().then_some(Notice::Updated);
-        let everywhere =
-            |notice: &Notice| !matches!(notice, Notice::Available(_) | Notice::Updated);
         notice
             .or_else(small)
             .filter(|notice| self.page == Page::Home || everywhere(notice))

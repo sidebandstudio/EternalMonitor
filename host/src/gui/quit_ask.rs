@@ -62,7 +62,7 @@ impl AnalyzerApp {
             QuitAsk::No if closes && !told_to_end() => {
                 let about = if self.control.shared.deck.keeps_a_microphone_off() {
                     About::Microphone
-                } else if self.updates.asks_at_close() {
+                } else if self.welcome.is_none() && self.updates.asks_at_close() {
                     About::Update
                 } else {
                     return;

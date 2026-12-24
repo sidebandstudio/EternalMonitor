@@ -169,13 +169,19 @@ fn calm_line(ui: &mut Ui, text: &str) {
 
 impl AnalyzerApp {
     /// At launch, once per version: what came with it. A new install says
-    /// nothing, as its first settings name this version already.
+    /// nothing: its first settings name this version already, and until its
+    /// first start is over it is no news either.
     pub fn telling_whats_new(mut self) -> Self {
         let seen = self.news.seen.replace(CURRENT.into());
         if seen.as_deref() == Some(CURRENT) {
             return self;
         }
         self.persist_settings();
+        if self.welcome.is_some() {
+            // Nothing is new to someone who has not begun yet.
+            self.updates.told_updated();
+            return self;
+        }
         let before = self.updates.updated_from().or(seen);
         let since = whats_new::since(before.as_deref(), CURRENT, self.platform);
         if since.cards.is_empty() {

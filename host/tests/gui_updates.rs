@@ -21,7 +21,7 @@ use eternal_host::control::{
 };
 use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::pairing::Pairing;
-use eternal_host::settings::{KnownIpad, SettingsFile};
+use eternal_host::settings::{KnownIpad, SettingsFile, Welcome};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
@@ -279,6 +279,7 @@ fn an_update_from_the_offer_to_what_is_new() {
     what_went_wrong_has_one_button(&pc, &mut results);
     a_small_update_is_one_line(&pc, &mut results);
     a_big_one_shows_whats_new_once(&pc, &mut results);
+    the_first_start_comes_before_any_news(&pc, &mut results);
     the_beta_is_one_switch_away(&pc, &mut results);
     the_other_languages_and_sizes(&pc, &mut results);
     eternal_host::i18n::activate(eternal_host::i18n::Lang::En);
@@ -509,6 +510,69 @@ fn a_big_one_shows_whats_new_once(pc: &Pc, results: &mut SnapshotResults) {
     let mut again = window(&shared, OPENS, 1.0);
     assert!(!shows(&again, "What's new in EternalMonitor"));
     results.extend_harness(&mut again);
+}
+
+/// A new install has the first start and nothing about versions until that is
+/// over. Somebody who comes from 0.3.9 has What's new and no first start.
+fn the_first_start_comes_before_any_news(pc: &Pc, results: &mut SnapshotResults) {
+    let first = || {
+        let mut settings = SettingsFile::default();
+        settings.start_new_install(true);
+        settings
+    };
+    let shared = pc.opens(None, "en", offered());
+    first().save().unwrap();
+    let mut home = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "Skip") && shows(&home, "Code for the app"));
+    let offer = "EternalMonitor 99.0 is ready";
+    assert!(!shows(&home, "What's new in EternalMonitor") && !shows(&home, "What's new"));
+    assert!(!shows(&home, offer));
+    let saved = SettingsFile::load();
+    assert_eq!(saved.welcome, Welcome::GetApp);
+    assert_eq!(saved.whats_new_seen.as_deref(), Some(CURRENT));
+    // What is under way stands above the path.
+    home.state_mut().preview_download(Some(0.4));
+    home.run_steps(8);
+    let bar = home.get_by_role(Role::ProgressIndicator).rect();
+    let skip = home.get_by_label("Skip").rect();
+    assert!(bar.bottom() < skip.top() && skip.bottom() < OPENS.y);
+    let code = home.get_by_label("I have it already").rect();
+    assert!(code.bottom() < bar.top(), "{code:?} and {bar:?}");
+    snapshot(&mut home, "update-first-start");
+    results.extend_harness(&mut home);
+    drop(home);
+
+    // The offer has waited for its end.
+    let shared = pc.opens(None, "en", offered());
+    first().save().unwrap();
+    let mut home = window(&shared, OPENS, 1.0);
+    press(&mut home, "Skip");
+    assert!(!shows(&home, "Code for the app") && shows(&home, offer));
+    results.extend_harness(&mut home);
+    drop(home);
+
+    // Updated before the first picture: still nothing but the first start.
+    let kept = ended(pc, "0.3.9", CURRENT, "setup_exit=0\n");
+    let shared = pc.opens(None, "en", kept.clone());
+    let mut settings = first();
+    settings.whats_new_seen = None;
+    settings.save().unwrap();
+    let mut home = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "Skip") && !shows(&home, "What's new in EternalMonitor"));
+    press(&mut home, "Skip");
+    assert!(!shows(&home, "Updated. Everything is as it was") && !shows(&home, "What's new"));
+    results.extend_harness(&mut home);
+    drop(home);
+
+    // As 0.3.9 left it.
+    let shared = pc.opens(None, "en", kept);
+    let old = r#"{"bitrate_mbps":15,"target_fps":60,"start_on_boot":false,"tour_due":false}"#;
+    std::fs::write(pc.dir.join("EternalMonitor/settings.json"), old).unwrap();
+    let mut home = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "What's new in EternalMonitor") && !shows(&home, "Skip"));
+    press(&mut home, "Done");
+    assert!(!shows(&home, "Skip") && !shows(&home, "Code for the app"));
+    results.extend_harness(&mut home);
 }
 
 /// Off until somebody asks for it, also where the settings are older than the
