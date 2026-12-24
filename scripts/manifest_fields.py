@@ -24,6 +24,27 @@ def check_note(where, note):
         raise ValueError(f"{where}.note must be one line of at most 200 characters")
 
 
+def check_news(where, news):
+    """What the release's file in i18n/whats-new says, by language. Older apps ignore it."""
+    if news is None:
+        return
+    if not isinstance(news, dict) or "en" not in news:
+        raise ValueError(f"{where}.news must hold a text per language, English among them")
+    for language, said in news.items():
+        at = f"{where}.news.{language}"
+        if not isinstance(said, dict) or set(said) != {"reason", "things"} or not isinstance(said["things"], list):
+            raise ValueError(f"{at} must have a reason and things")
+        if len(said["things"]) > 20:
+            raise ValueError(f"{at} must have at most 20 things")
+        for thing in said["things"]:
+            if not isinstance(thing, list) or len(thing) != 2 or thing[0] not in ("new", "better", "fixed"):
+                raise ValueError(f"{at}.things must be pairs like [\"new\", \"…\"]")
+        for line in (said["reason"], *(thing[1] for thing in said["things"])):
+            if line is None:
+                raise ValueError(f"{at} has an empty line")
+            check_note(at, line)
+
+
 def check_rollout(where, rollout):
     if rollout is None:
         return
@@ -145,7 +166,7 @@ def check_renderer_rules(rules):
 def check(windows, ipad):
     """Raise ValueError naming the first bad optional field."""
     known = {
-        "windows": {"version", "installer", "sha256", "recommended", "note", "rollout", "config"},
+        "windows": {"version", "installer", "sha256", "recommended", "note", "news", "rollout", "config"},
         "ipad": {"version", "build", "testflight", "recommended", "note", "rollout", "config"},
     }
     for where, entry in (("windows", windows), ("ipad", ipad)):
@@ -155,6 +176,7 @@ def check(windows, ipad):
         if "recommended" in entry and not isinstance(entry["recommended"], bool):
             raise ValueError(f"{where}.recommended must be true or false")
         check_note(where, entry.get("note"))
+        check_news(where, entry.get("news"))
         check_rollout(where, entry.get("rollout"))
     check_config("windows", windows.get("config"),
                  {"attach_timeout_s": (30, 60), "second_screen_rules": None, "renderer_rules": None,

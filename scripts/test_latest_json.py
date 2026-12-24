@@ -21,7 +21,7 @@ import testflight_review  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 # docs/download.html's language copies, which the tool writes again from it.
 COPIES = [f"docs/{site_pages.folder(lang)}/download.html" for lang in site_pages.site_i18n.LANGS[1:]]
-FILES = ["scripts/check-versions.sh", "scripts/manifest_fields.py", "host/Cargo.toml", "proto/Cargo.toml",
+FILES = ["scripts/check-versions.sh", "scripts/manifest_fields.py", "i18n/whats-new/0.4.0.json", "host/Cargo.toml", "proto/Cargo.toml",
          "ios/project.yml", "docs/download.html", "docs/latest.json", "docs/script.js", "docs/i18n.js",
          *[f"docs/i18n/{lang}.json" for lang in site_pages.site_i18n.LANGS[1:]], *COPIES]
 # The optional fields the Rust and Swift tests read too.
@@ -236,6 +236,16 @@ class LatestJsonTest(unittest.TestCase):
                                              "note": "Faster first picture.", "recommended": False})
         self.assertEqual(latest["ipad"]["build"], 401)
         self.assertEqual((latest["ipad"]["note"], latest["ipad"]["recommended"]), ("Faster first picture.", False))
+
+    def test_publish_says_what_the_release_brings(self):
+        self.bump_tree("0.3.4")
+        source = self.tmp / "i18n/whats-new/0.4.0.json"
+        source.with_name("0.3.4.json").write_bytes(source.read_bytes())
+        self.run_tool("publish", "--windows", "0.3.4")
+        news = self.latest()["windows"]["news"]
+        self.assertEqual(len(news), 11)
+        self.assertTrue(news["de"]["reason"])
+        self.assertIn("new", [kind for kind, _ in news["en"]["things"]])
 
     def test_publish_refuses_unapproved_or_unchecked_builds(self):
         self.bump_tree("0.3.4")
