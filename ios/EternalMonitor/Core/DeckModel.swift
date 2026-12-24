@@ -50,6 +50,8 @@ final class DeckModel: ObservableObject {
     private var late: [UInt32: UInt32] = [:]
     /// The changes on their way, and what each takes from the list.
     private var changes: [UInt32: String?] = [:]
+    /// Those that show here already, and that the computer hasn't saved yet.
+    private var ahead: Set<UInt32> = []
     private var asked: Set<String> = []
     /// The pages as the computer said them last, for a change it refuses.
     private var told: [Deck.Page]?
@@ -96,6 +98,7 @@ final class DeckModel: ObservableObject {
         sent = [:]
         late = [:]
         changes = [:]
+        if !ahead.isEmpty { takeBack(L("No answer")) }
         asked = asked.filter { pictures[$0] != nil }
     }
 
@@ -181,9 +184,9 @@ final class DeckModel: ObservableObject {
             presses[button] = nil
             confirmed[button, default: 0] += 1
         } else if let offer = changes.removeValue(forKey: n) {
+            ahead.remove(n)
             if let failure {
-                deck.pages = told
-                tell(failure)
+                takeBack(failure)
             } else if let offer {
                 added.insert(offer)
             }
@@ -202,13 +205,18 @@ final class DeckModel: ObservableObject {
 
     // MARK: - Changes
 
-    func change(_ change: DeckSaid.Change) {
+    /// Someone has a button in hand.
+    func touch() { used += 1 }
+
+    /// `showsAtOnce`: moving and removing show under the finger. The computer
+    /// says what is so right after.
+    func change(_ change: DeckSaid.Change, showsAtOnce: Bool = true) {
         used += 1
         guard isConnected else { return }
         number &+= 1
         if case .add(.offer(let id), _, _) = change { changes[number] = .some(id) } else { changes[number] = .some(nil) }
         say(.change(n: number, change))
-        showAtOnce(change)
+        if showsAtOnce { show(change, number) }
         // What was added is taken away like any other button.
         undoTask?.cancel()
         switch change {
@@ -222,24 +230,33 @@ final class DeckModel: ObservableObject {
         }
     }
 
-    /// Moving and removing show under the finger. The computer says what is
-    /// so right after.
-    private func showAtOnce(_ change: DeckSaid.Change) {
+    private func show(_ change: DeckSaid.Change, _ n: UInt32) {
         guard var pages = deck.pages else { return }
-        func take(_ id: UInt32) -> Deck.Button? {
-            for page in pages.indices {
-                if let at = pages[page].buttons.firstIndex(where: { $0.id == id }) { return pages[page].buttons.remove(at: at) }
-            }
-            return nil
-        }
         switch change {
-        case .remove(let id): _ = take(id)
-        case .move(let id, let page, let at):
-            guard let to = pages.firstIndex(where: { $0.id == page }), let button = take(id) else { return }
-            pages[to].buttons.insert(button, at: min(at, pages[to].buttons.count))
+        case .remove(let id): for page in pages.indices { pages[page].buttons.removeAll { $0.id == id } }
+        case .move(let id, let page, let at): pages = pages.moving(id, to: DeckPlace(page: page, at: at))
         default: return
         }
+        // Before the pages: a computer that answers at once is done by then.
+        guard changes[n] != nil else { return }
         deck.pages = pages
+        ahead.insert(n)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.secondsToAnswer))
+            guard let self, self.ahead.contains(n) else { return }
+            self.changes[n] = nil
+            self.takeBack(L("No answer"))
+        }
+    }
+
+    /// It must not look saved when it isn't.
+    private func takeBack(_ why: String) {
+        ahead = []
+        withAnimation(Motion.slide) { deck.pages = told }
+        // That would take back the change before it.
+        undoTask?.cancel()
+        offersUndo = false
+        tell(why)
     }
 
     private func tell(_ failure: String) {
@@ -316,10 +333,15 @@ final class DeckModel: ObservableObject {
             }
         }
         isConnected = connected
+        told = deck.pages
         // It does whatever it is told.
         send = { [weak self] _ in
             guard let self, answers else { return }
-            self.done(self.number, nil)
+            let n = self.number
+            Task { @MainActor in
+                self.told = self.deck.pages
+                self.done(n, nil)
+            }
         }
         presses[4] = connected ? .failed(L("No answer")) : nil
         // What a press says then stays, also for a test that looks late.

@@ -49,11 +49,13 @@ struct DeckLayout: Equatable {
     /// `pages` are the widths of the buttons on each. `lowest` is how low a
     /// key can be with what is in it; less room than that scrolls. The keys go
     /// from edge to edge of `room`.
-    static func best(for pages: [[Int]], in room: CGSize, lowest: CGFloat, changing: Bool = false, largeKeys: Bool = false) -> DeckLayout {
+    /// `stays`: two pages that show together still do, however large the keys.
+    static func best(for pages: [[Int]], in room: CGSize, lowest: CGFloat, changing: Bool = false, largeKeys: Bool = false,
+                     stays: Bool = false) -> DeckLayout {
         if pages.count == 2, !largeKeys, min(room.width, room.height) >= smallScreen,
            let all = [below(pages, in: room, changing: changing), beside(pages, in: room, changing: changing)].compactMap({ $0 })
             .max(by: { score($0.pages[0].cell) < score($1.pages[0].cell) }),
-           min(all.pages[0].cell.width, all.pages[0].cell.height) >= (changing ? togetherWhileChanging : together) {
+           stays || min(all.pages[0].cell.width, all.pages[0].cell.height) >= (changing ? togetherWhileChanging : together) {
             return all
         }
         return DeckLayout(pages: pages.map { one($0, in: room, lowest: lowest, changing: changing) })

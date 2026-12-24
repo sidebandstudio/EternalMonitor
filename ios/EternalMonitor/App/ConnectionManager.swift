@@ -858,8 +858,9 @@ final class ConnectionManager: ObservableObject {
     }
 
     /// Buttons that do nothing, in every state they have. `EM_UI_DECK` is
-    /// `asleep`, `locked`, `lost`, `silent` for a PC that never answers, or
-    /// `one` and `full` for one page and for two with every key.
+    /// `asleep`, `locked`, `lost`, `silent` for a PC that never answers,
+    /// `leaves` for one that is gone soon, or `one` and `full` for one page and
+    /// for two with every key.
     func previewDeck(only: Bool, mac: Bool = false) {
         previewScreen(.mirror, mac: mac)
         sessionWantsOnlyDeck = only
@@ -876,6 +877,14 @@ final class ConnectionManager: ObservableObject {
         }
         deck.previewPages(notReady: trouble == "locked" ? "Locked. Unlock it to use the buttons." : nil,
                           connected: state == .connected, mac: mac, answers: trouble != "silent", keys: trouble)
+        guard trouble == "leaves" else { return }
+        // A second after somebody did something.
+        Task { @MainActor in
+            while deck.used == 0 { try? await Task.sleep(for: .milliseconds(50)) }
+            try? await Task.sleep(for: .seconds(1))
+            deck.stop()
+            (state, reconnectAttempt, problem) = (.disconnected, 1, .reconnecting(attempt: 1, of: 6))
+        }
     }
 
     private func previewSwitchingDeck(to only: Bool) {

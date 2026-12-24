@@ -16,6 +16,9 @@ struct DeckEditing<Content: View>: View {
             controls.deckEdit = edit
         }, change: change))
             .overlay(alignment: .bottom) { note }
+            .onAppear { controls.deckMover.show(model) }
+            .onChange(of: controls.hasSheet) { _, has in controls.deckMover.isOff = has }
+            .onChange(of: model.changeFailure) { _, failure in if failure != nil { Haptics.play(.failed) } }
             .sheet(isPresented: shows { if case .name = $0 { false } else { true } }) {
                 switch controls.deckEdit {
                 case .add(let page): DeckAdd(model: model, page: page, change: change).appLanguage()
@@ -49,6 +52,8 @@ struct DeckEditing<Content: View>: View {
                     pill { Label(L("Undo"), systemImage: "arrow.uturn.backward").foregroundStyle(Theme.text) }
                 }
                 .buttonStyle(.plain)
+                // Not the key under it.
+                .background(DeckSpot(mover: controls.deckMover, kind: .part))
                 .accessibilityIdentifier("deck.undo")
             }
         }

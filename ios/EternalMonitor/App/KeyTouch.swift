@@ -36,14 +36,17 @@ struct KeyTouch: UIViewRepresentable {
             self.watcher = watcher
         }
 
-        /// Not under the edge of what it scrolls in.
-        func isSeen(at point: CGPoint) -> Bool {
-            guard bounds.contains(convert(point, from: nil)) else { return false }
-            return scrolls.allSatisfy { $0.bounds.contains($0.convert(point, from: nil)) }
-        }
-
-        var scrolls: [UIScrollView] { sequence(first: self as UIView, next: \.superview).compactMap { $0 as? UIScrollView } }
     }
+}
+
+extension UIView {
+    /// Not under the edge of what it scrolls in. `point` is in the window.
+    func isSeen(at point: CGPoint) -> Bool {
+        guard window != nil, bounds.contains(convert(point, from: nil)) else { return false }
+        return scrolls.allSatisfy { $0.bounds.contains($0.convert(point, from: nil)) }
+    }
+
+    var scrolls: [UIScrollView] { sequence(first: self, next: \.superview).compactMap { $0 as? UIScrollView } }
 }
 
 /// Watches the touches of a whole page and takes none of them.

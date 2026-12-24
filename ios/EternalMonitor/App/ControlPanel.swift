@@ -78,6 +78,7 @@ struct ControlPanel: View, Equatable {
     /// An iPhone on its side.
     let low: Bool
     let frames: PanelFrames
+    let mover: DeckMover
     let act: (Action) -> Void
     let slide: (Slider, Double) -> Void
 
@@ -118,7 +119,7 @@ struct ControlPanel: View, Equatable {
                     case .position: position
                     case .area: area
                     case .deck:
-                        DeckPanel(model: deck, width: width - 36, focus: focus, frames: frames, act: act)
+                        DeckPanel(model: deck, mover: mover, width: width - 36, focus: focus, frames: frames, act: act)
                         foot.padding(.top, 2)
                     }
                 }

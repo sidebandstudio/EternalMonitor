@@ -34,7 +34,7 @@ struct ContentView: View {
         Group {
             // It stays while the connection comes back.
             if connectionManager.showsOnlyDeck {
-                DeckScreen(model: connectionManager.deck)
+                DeckScreen(model: connectionManager.deck, mover: controls.deckMover)
                     // The panel's keys grow to the whole screen.
                     .transition(reduceMotion ? .opacity : .scale(scale: 0.9, anchor: .top).combined(with: .opacity))
             } else { switch connectionManager.state {
