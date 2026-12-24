@@ -41,7 +41,7 @@ struct ContentView: View {
                     Theme.canvas
                         .ignoresSafeArea()
                         .statusBarHidden()
-                        .persistentSystemOverlays(.hidden)
+                        .edgeTouchesFirst()
                 } else {
                     ConnectView(help: $controls.help, feedback: $controls.feedback)
                 }
