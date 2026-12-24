@@ -64,6 +64,7 @@ try {
     if (!$desktop) {
         $result = Run '0'
         if ($result.Code -ne 2 -or $result.Ran.Count) { throw "Nobody is signed in, but: $result" }
+        $global:LASTEXITCODE = 0
         Write-Output 'PASS: nobody is signed in here, and the script said so. The rest needs a desktop.'
         return
     }
@@ -92,6 +93,8 @@ try {
         if ($parts[2] -ne 'False' -and !$full) { throw 'The app ran as administrator, and this desktop does not' }
     }
     if (Get-Process app -ErrorAction SilentlyContinue | Where-Object Path -eq $app) { throw 'The app that hung still runs' }
+    # GitHub ends the step with the last program's code, and that one was meant to fail.
+    $global:LASTEXITCODE = 0
     Write-Output "PASS: started once as the person here, with no more rights than the desktop, and its answer came back"
 } finally {
     # Windows can hold the program for a moment. What stays is a note, never the result.
