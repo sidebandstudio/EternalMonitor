@@ -138,9 +138,10 @@ jobs:
           $sig = Get-AuthenticodeSignature $path
           Write-Host "Authenticode status (informational): $($sig.Status)"
 
-      - name: Install Inno Setup
+      # The version Setup is made for, checked by its hash. build-installer.ps1 uses it.
+      - name: Get Inno Setup
         shell: pwsh
-        run: choco install innosetup -y --no-progress
+        run: .\scripts\get-inno.ps1
 
       # Signing turns on once the release environment has the Artifact Signing
       # variables, exactly as in release.yml. Never for a pull request.

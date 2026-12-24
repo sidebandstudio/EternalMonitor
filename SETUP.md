@@ -36,14 +36,12 @@ These versions work together even when their version numbers differ.
    code-signed yet.
 4. Windows asks **Do you want to allow this app to make changes to your
    device?** Click **Yes**.
-5. The installer asks for a language, with your Windows language already
-   chosen. Click **OK**; EternalMonitor opens in the same language. Click
-   through the installer. Leave **Create a desktop shortcut** ticked if you
-   want an icon on your desktop.
+5. Setup opens in your Windows language. You can choose another one in the
+   corner; EternalMonitor opens in the same language. Click **Install**. Leave
+   **Create a desktop shortcut** ticked if you want an icon on your desktop.
 6. If Windows asks **Would you like to install this device software?**, click
    **Install**. This is the driver that lets the iPad be a second screen.
-7. On the last page, leave **Launch EternalMonitor now** ticked and click
-   **Finish**.
+7. When Setup is done, it closes and EternalMonitor opens by itself.
 
 The EternalMonitor window opens with a QR code and three ways to connect your
 iPad. There is nothing to set up first. **Language** and everything else are in

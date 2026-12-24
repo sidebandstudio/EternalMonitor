@@ -39,9 +39,7 @@ Copy-Item "target\release\eternal-updater.exe" "$distDir\EternalMonitor-updater.
 $ffmpegBin = Join-Path (Resolve-FfmpegDir) "bin"
 Copy-Item "$ffmpegBin\*.dll" "$distDir\"
 Copy-Item "$ffmpegBin\ffmpeg.exe" "$distDir\"
-Copy-Item "README.md" "$distDir\"
 Copy-Item "LICENSE" "$distDir\"
-Copy-Item "scripts\QUICKSTART.txt" "$distDir\"
 Copy-Item "host\assets\fonts\OFL.txt" "$distDir\Geist-OFL.txt"
 Copy-Item "host\assets\fonts\Noto-OFL.txt" "$distDir\Noto-OFL.txt"
 # Windows reads it to install an app from the Microsoft Store for the user.
