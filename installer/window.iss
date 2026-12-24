@@ -880,6 +880,25 @@ begin
     (Free >= Int64(SpaceNeeded) * 1024 * 1024);
 end;
 
+{ The app's window: a folder with the app's name can be open, too. Next to the
+  clock, the app keeps a window that isn't visible. }
+function AppIsThere(const Visible: Boolean): Boolean;
+var
+  Window: Longword;
+  Name: String;
+  Length: Integer;
+begin
+  Result := False;
+  Window := FindWindowEx(0, 0, 0, AppTitle);
+  while (Window <> 0) and not Result do begin
+    Name := StringOfChar(' ', 64);
+    Length := GetClassName(Window, Name, 64);
+    Result := (IsWindowVisible(Window) or not Visible) and (Copy(Name, 1, Length) <> 'CabinetWClass');
+    if not Result then
+      Window := FindWindowEx(0, Window, 0, AppTitle);
+  end;
+end;
+
 { The button turns into the bar, and then the installation begins (NextFrame). }
 procedure Start;
 begin
@@ -889,6 +908,9 @@ begin
   end;
   Starting := True;
   Step := 'StepFiles';
+  { Setup closes it first (BeginFiles). }
+  if AppIsThere(False) then
+    Step := 'StepClosing';
   StepSince := GetTickCount;
   ProgressTakes := 1000;
   Turn(shWorking);
@@ -928,24 +950,6 @@ begin
       Leave := True;
       PressNext := True;
     end;
-  end;
-end;
-
-{ The app's window: a folder with the app's name can be open, too. }
-function AppIsThere: Boolean;
-var
-  Window: Longword;
-  Name: String;
-  Length: Integer;
-begin
-  Result := False;
-  Window := FindWindowEx(0, 0, 0, AppTitle);
-  while (Window <> 0) and not Result do begin
-    Name := StringOfChar(' ', 64);
-    Length := GetClassName(Window, Name, 64);
-    Result := IsWindowVisible(Window) and (Copy(Name, 1, Length) <> 'CabinetWClass');
-    if not Result then
-      Window := FindWindowEx(0, Window, 0, AppTitle);
   end;
 end;
 
@@ -1123,7 +1127,7 @@ begin
     OpenApp;
     OpenedAt := GetTickCount;
   end else if ((Shows = shOpening) or (Shows = shReady)) and (OpenedAt <> 0) then begin
-    if (SeenAt = 0) and AppIsThere then
+    if (SeenAt = 0) and AppIsThere(True) then
       SeenAt := GetTickCount;
     if (SeenAt <> 0) and (GetTickCount - OpenedAt >= DoneFor) then
       PressNext := True

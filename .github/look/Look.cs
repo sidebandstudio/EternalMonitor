@@ -89,7 +89,7 @@ public static class Look {
     EnumDisplaySettings(null, -1, m);
     BitConverter.GetBytes(w).CopyTo(m, 108); BitConverter.GetBytes(h).CopyTo(m, 112);
     BitConverter.GetBytes(0x80000 | 0x100000).CopyTo(m, 40);
-    return "size " + ChangeDisplaySettings(m, 0);
+    return "size " + ChangeDisplaySettings(m, 1);
   }
 
   // A window as the app's update window has it: it writes down what Setup tells it.
