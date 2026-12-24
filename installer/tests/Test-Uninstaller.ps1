@@ -77,7 +77,8 @@ function Get-Failures([string]$Text) {
     $listed = [regex]::Matches($Text, '(?ms)^\[(Uni|I)nstallDelete\]\n(.*?)(?=^\[)') | ForEach-Object { $_.Groups[2].Value -split '\n' } |
         Where-Object { $_ -and $_ -notmatch '^[;#]' }
     foreach ($line in $listed) {
-        if ($line -notmatch '^Type: files; Name: "\{app\}\\[^*?]+"$' -and
+        # The folder in the start menu is Setup's own, too.
+        if ($line -notmatch '^Type: files; Name: "\{(app|group)\}\\[^*?]+"$' -and
             $line -notmatch '^Type: files; Name: "\{app\}\\((driver|scripts)\\)?is-\*\.tmp"; Check: InOwnFolder$' -and
             $line -notmatch '^Type: dirifempty; Name: "\{app\}(\\\w+)?"$') { $failures += "More goes than what Setup put there: $line" }
     }

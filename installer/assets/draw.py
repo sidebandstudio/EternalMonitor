@@ -42,12 +42,14 @@ def setup():
 
 
 def mac():
-    """The Mac's window: the app goes to Applications. Finder draws the two icons."""
+    """The Mac's window: the app goes to Applications. Finder draws the two icons, and
+    their names in black, also in dark mode: that is what the plates are for."""
     return 660, 440, (
         '<rect width="660" height="440" fill="#0D0D0F"/>' + glow("floor", 330, 220, 420, 250, "#2A2F12")
         + f'<g transform="translate(266 153)" fill="none" stroke="{ACCENT}" stroke-width="3.4" '
         'stroke-linecap="round" stroke-linejoin="round"><path d="M4 22h104" stroke-dasharray="3 11"/>'
-        '<path d="M100 8l16 14-16 14"/></g>')
+        '<path d="M100 8l16 14-16 14"/></g>'
+        + "".join(f'<rect x="{x - 62}" y="241" width="124" height="25" rx="12.5" fill="#D3D6C8"/>' for x in (161, 499)))
 
 
 def shoot(chrome, picture, scale, out):

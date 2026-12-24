@@ -478,7 +478,11 @@ begin
       Edge := Px(28 + Halo)
     else
       Edge := Px(12 + Halo);
-    Drawn.Canvas.TextOut(Edge, Middle, Text);
+    if IsRightToLeft then
+      { From the right, also around a name in Latin letters. }
+      Drawn.Canvas.TextOut(Edge, Middle, #$202B + Text + #$202C)
+    else
+      Drawn.Canvas.TextOut(Edge, Middle, Text);
 
     Button.Caption := Text;
     Button.Bitmap := Drawn;
