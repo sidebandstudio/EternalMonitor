@@ -7,9 +7,10 @@
     "note": "Setup and the app are now signed by Ali Younes. Check connection helps when an iPad can't connect, and the PC uses less memory while it waits."
   },
   "ipad": {
-    "version": "0.3.9",
-    "build": 1174,
+    "version": "0.4.0",
+    "build": 1476,
     "testflight": "https://testflight.apple.com/join/ppc9QfXc",
-    "note": "New: Graphics tablet. Draw on your iPad while you watch your PC's own monitor, with 0.3.9 on the PC. Clearer help when your PC doesn't answer."
+    "note": "This is the 0.4 Beta. To get everything new, install the Beta on your computer too.",
+    "recommended": false
   }
 }

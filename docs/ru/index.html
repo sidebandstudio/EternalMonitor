@@ -291,7 +291,7 @@
 
   <aside class="mac-notice" aria-label="Примечание для пользователей Mac" data-i18n-aria-label="mac.label">
     <div class="container mac-notice-inner">
-      <p data-i18n="mac.line"><strong data-i18n="mac.title">У вас Mac?</strong>Поддержка Mac <a href="index.html#coming">скоро появится</a> для iPad и iPhone Duo. Пока EternalMonitor транслирует изображение с ПК под Windows, а <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> от Apple работает с iPad.</p>
+      <p data-i18n="mac.line"><strong data-i18n="mac.title">У вас Mac?</strong>Бета-версия EternalMonitor работает на Mac с чипом Apple и macOS 14 или новее. <a href="download.html#mac">Скачать бету для Mac</a>.</p>
       <button type="button" class="mac-notice-close" aria-label="Закрыть" data-i18n-aria-label="mac.dismiss">&times;</button>
     </div>
   </aside>
@@ -576,24 +576,32 @@
             <a href="https://apps.apple.com/app/id6774838098" class="btn btn-secondary" data-i18n="common.appStore">Загрузить в App Store</a>
           </article>
         </div>
-        <div class="soon reveal" id="coming">
-          <h3 data-i18n="coming.title">Скоро на Mac и iPhone Duo</h3>
-          <div class="soon-grid">
-            <article class="soon-card">
-              <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
-              <div class="soon-body">
+        <div class="betas reveal" id="beta">
+          <h3 data-i18n="beta.title">Уже в бете: Mac, iPhone и iPhone Duo</h3>
+          <div class="get">
+            <article class="card">
+              <div class="card-head">
+                <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
                 <h4>Mac</h4>
-                <p data-i18n="coming.mac.text">Используйте iPad или iPhone Duo как второй экран для Mac.</p>
+                <span class="badge badge-accent" data-i18n="download.beta.badge">Бета</span>
               </div>
+              <p data-i18n="beta.mac.text">Используйте iPad или iPhone как второй экран для Mac, по Wi-Fi или по кабелю.</p>
+              <ul class="specs">
+                <li data-i18n="beta.mac.req">Mac с чипом Apple (M1 или новее) и macOS 14 или новее</li>
+              </ul>
+              <a href="download.html#mac" class="btn btn-secondary" data-i18n="beta.mac.get">Скачать бету для Mac</a>
             </article>
-            <article class="soon-card">
-              <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
-              <div class="soon-body">
-                <h4>iPhone Duo</h4>
-                <p data-i18n="coming.duo.text">Используйте iPhone Duo как второй экран. Это отдельное приложение EternalMonitor Duo со своей бета-версией в TestFlight.</p>
-                <!-- Plain text until the Duo's public TestFlight link exists. -->
-                <p class="soon-link" data-i18n="coming.duo.soon">Ссылка на TestFlight скоро появится</p>
+            <article class="card">
+              <div class="card-head">
+                <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
+                <h4 data-i18n="beta.phone.title">iPhone и iPhone Duo</h4>
+                <span class="badge badge-accent" data-i18n="download.beta.badge">Бета</span>
               </div>
+              <p data-i18n="beta.phone.text">Ваш телефон тоже может быть вторым экраном. На Duo изображение подстраивается, когда вы складываете и раскладываете его.</p>
+              <ul class="specs">
+                <li data-i18n="beta.phone.req">iPhone или iPhone Duo с iOS 17 или новее</li>
+              </ul>
+              <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="common.joinBeta">Присоединиться к бете в TestFlight</a>
             </article>
           </div>
         </div>
@@ -612,7 +620,7 @@
           </details>
           <details>
             <summary data-i18n="index.faq.mac.q">Работает ли с Mac?</summary>
-            <div><p data-i18n="index.faq.mac.answer">Пока нет. Поддержка Mac <a href="#coming">скоро появится</a> для iPad и iPhone Duo; Sidecar от Apple не работает с iPhone Duo. Пока используйте <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> с iPad.</p></div>
+            <div><p data-i18n="index.faq.mac.answer">Да, в виде беты, на Mac с чипом Apple и macOS 14 или новее. На iPad, iPhone или iPhone Duo тоже нужна бета. <a href="download.html#mac">Скачать бету для Mac</a>.</p></div>
           </details>
           <details>
             <summary data-i18n="index.faq.usb.q">USB или Wi-Fi?</summary>
@@ -628,7 +636,7 @@
           </details>
           <details>
             <summary data-i18n="index.faq.encrypted.q">Трансляция зашифрована?</summary>
-            <div><p data-i18n="index.faq.encrypted.a">Пока нет. Сопряжение не пускает другие устройства, поэтому используйте сеть, которой доверяете. По кабелю трансляция не покидает кабель.</p></div>
+            <div><p data-i18n="index.faq.encrypted.a">С самой новой бетой на обеих сторонах — да: изображение, звук и то, что вы печатаете. В стабильной версии или если на одной стороне версия старее — пока нет. Сопряжение не пускает другие устройства, поэтому используйте сеть, которой доверяете. По кабелю трансляция не покидает кабель.</p></div>
           </details>
           <details>
             <summary data-i18n="index.faq.ipads.q">Какие iPad и Pencil подходят?</summary>

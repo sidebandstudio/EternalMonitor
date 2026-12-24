@@ -486,6 +486,7 @@
      date, commit and SHA-256, kept for half an hour. */
   var channelLinks = document.querySelectorAll('[data-channel]');
   var betaCard = document.getElementById('windows-beta');
+  var ipadBeta = document.querySelector('.ipad-beta');
   if (channelLinks.length && betaCard) {
     var BETA_KEY = 'gh-beta-v1', BETA_TTL = 1800000;
     var betaLoaded = false;
@@ -554,7 +555,7 @@
 
     var showMissing = function () {
       root.classList.add('beta-missing');
-      ['beta-download-btn', 'beta-files', 'beta-term', 'beta-back'].forEach(function (id) {
+      ['beta-download-btn', 'beta-files', 'beta-steps', 'beta-term', 'beta-back'].forEach(function (id) {
         var el = document.getElementById(id);
         if (el) el.hidden = true;
       });
@@ -614,6 +615,7 @@
         void root.offsetWidth;
       }
       root.classList.toggle('channel-beta', beta);
+      if (ipadBeta) ipadBeta.open = beta;
       channelLinks.forEach(function (a) {
         if (a.getAttribute('data-channel') === channel) a.setAttribute('aria-current', 'page');
         else a.removeAttribute('aria-current');

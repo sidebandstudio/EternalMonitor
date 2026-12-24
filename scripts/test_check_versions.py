@@ -96,10 +96,18 @@ class CheckVersionsTest(unittest.TestCase):
 
     def test_ipad_ahead_of_windows_fails(self):
         major, minor, patch = map(int, self.version.split("."))
-        self.set_ipad_version(f"{major}.{minor + 1}.0")
+        for version in (f"{major}.{minor + 1}.1", f"{major}.{minor + 2}.0"):
+            with self.subTest(version=version):
+                self.set_ipad_version(version)
+                result = self.run_check()
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("newer than Windows", result.stdout + result.stderr)
+
+    def test_the_ipad_beta_may_be_ahead_of_windows_stable(self):
+        self.set_ipad_version("0.4.0")
         result = self.run_check()
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("newer than Windows", result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("iPad 0.4.0", result.stdout)
 
     def test_page_showing_another_ipad_version_fails(self):
         latest = self.tmp / "docs/latest.json"

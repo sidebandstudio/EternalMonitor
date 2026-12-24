@@ -291,7 +291,7 @@
 
   <aside class="mac-notice" aria-label="Mac 사용자 안내" data-i18n-aria-label="mac.label">
     <div class="container mac-notice-inner">
-      <p data-i18n="mac.line"><strong data-i18n="mac.title">Mac을 쓰시나요?</strong>iPad와 iPhone Duo를 위한 Mac 지원이 <a href="index.html#coming">곧 제공됩니다</a>. 그때까지 EternalMonitor는 Windows PC에서 스트리밍하며, Apple의 <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a>는 iPad에서 사용할 수 있습니다.</p>
+      <p data-i18n="mac.line"><strong data-i18n="mac.title">Mac을 쓰시나요?</strong>EternalMonitor 베타는 Apple 칩과 macOS 14 이상을 갖춘 Mac에서 작동합니다. <a href="download.html#mac">Mac용 베타 받기</a>.</p>
       <button type="button" class="mac-notice-close" aria-label="닫기" data-i18n-aria-label="mac.dismiss">&times;</button>
     </div>
   </aside>
@@ -576,24 +576,32 @@
             <a href="https://apps.apple.com/app/id6774838098" class="btn btn-secondary" data-i18n="common.appStore">App Store에서 다운로드</a>
           </article>
         </div>
-        <div class="soon reveal" id="coming">
-          <h3 data-i18n="coming.title">Mac과 iPhone Duo에 곧 제공</h3>
-          <div class="soon-grid">
-            <article class="soon-card">
-              <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
-              <div class="soon-body">
+        <div class="betas reveal" id="beta">
+          <h3 data-i18n="beta.title">이제 베타로: Mac, iPhone, iPhone Duo</h3>
+          <div class="get">
+            <article class="card">
+              <div class="card-head">
+                <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
                 <h4>Mac</h4>
-                <p data-i18n="coming.mac.text">iPad 또는 iPhone Duo를 Mac의 두 번째 화면으로 사용하세요.</p>
+                <span class="badge badge-accent" data-i18n="download.beta.badge">베타</span>
               </div>
+              <p data-i18n="beta.mac.text">iPad나 iPhone을 Mac의 두 번째 화면으로 쓰세요. Wi-Fi나 케이블로 연결합니다.</p>
+              <ul class="specs">
+                <li data-i18n="beta.mac.req">Apple 칩(M1 이상)과 macOS 14 이상을 갖춘 Mac</li>
+              </ul>
+              <a href="download.html#mac" class="btn btn-secondary" data-i18n="beta.mac.get">Mac용 베타 받기</a>
             </article>
-            <article class="soon-card">
-              <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
-              <div class="soon-body">
-                <h4>iPhone Duo</h4>
-                <p data-i18n="coming.duo.text">iPhone Duo를 두 번째 화면으로 사용하세요. 별도 앱인 EternalMonitor Duo에는 자체 TestFlight 베타가 있습니다.</p>
-                <!-- Plain text until the Duo's public TestFlight link exists. -->
-                <p class="soon-link" data-i18n="coming.duo.soon">TestFlight 링크 곧 제공</p>
+            <article class="card">
+              <div class="card-head">
+                <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
+                <h4 data-i18n="beta.phone.title">iPhone 및 iPhone Duo</h4>
+                <span class="badge badge-accent" data-i18n="download.beta.badge">베타</span>
               </div>
+              <p data-i18n="beta.phone.text">휴대폰도 두 번째 화면이 됩니다. Duo에서는 접고 펼칠 때 화면이 그에 맞춰 바뀝니다.</p>
+              <ul class="specs">
+                <li data-i18n="beta.phone.req">iOS 17 이상의 iPhone 또는 iPhone Duo</li>
+              </ul>
+              <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="common.joinBeta">TestFlight 베타 참여</a>
             </article>
           </div>
         </div>
@@ -612,7 +620,7 @@
           </details>
           <details>
             <summary data-i18n="index.faq.mac.q">Mac에서도 되나요?</summary>
-            <div><p data-i18n="index.faq.mac.answer">아직은 안 됩니다. iPad와 iPhone Duo를 위한 Mac 지원이 <a href="#coming">곧 제공됩니다</a>. Apple의 Sidecar는 iPhone Duo에서 작동하지 않습니다. 그때까지 iPad에서 <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a>를 사용하세요.</p></div>
+            <div><p data-i18n="index.faq.mac.answer">네, 베타로 됩니다. Apple 칩과 macOS 14 이상을 갖춘 Mac이 필요합니다. iPad, iPhone 또는 iPhone Duo에도 베타가 필요합니다. <a href="download.html#mac">Mac용 베타 받기</a>.</p></div>
           </details>
           <details>
             <summary data-i18n="index.faq.usb.q">USB와 Wi-Fi 중 무엇이 좋나요?</summary>
@@ -628,7 +636,7 @@
           </details>
           <details>
             <summary data-i18n="index.faq.encrypted.q">스트림이 암호화되나요?</summary>
-            <div><p data-i18n="index.faq.encrypted.a">아직은 아닙니다. 페어링으로 다른 기기는 막지만, 신뢰할 수 있는 네트워크를 사용하세요. 케이블로 연결하면 스트림은 케이블 밖으로 나가지 않습니다.</p></div>
+            <div><p data-i18n="index.faq.encrypted.a">양쪽 모두 최신 베타라면 그렇습니다. 화면, 소리, 입력하는 내용이 암호화됩니다. 안정 버전이거나 한쪽이 이전 버전이면 아직은 아닙니다. 페어링으로 다른 기기는 막지만, 신뢰할 수 있는 네트워크를 사용하세요. 케이블로 연결하면 스트림은 케이블 밖으로 나가지 않습니다.</p></div>
           </details>
           <details>
             <summary data-i18n="index.faq.ipads.q">어떤 iPad와 Pencil을 지원하나요?</summary>

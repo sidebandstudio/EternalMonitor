@@ -63,7 +63,7 @@
   </script>
   <script src="/i18n.js" async></script>
   <title data-i18n="download.title">EternalMonitor の Windows 版と iPad 版をダウンロード</title>
-  <meta name="description" content="Windows 版 EternalMonitor をダウンロードし、iPad アプリを App Store から入手できます。無料のオープンソースです。" data-i18n-content="download.description">
+  <meta name="description" content="Windows 版 EternalMonitor をダウンロードし、iPad アプリを App Store から入手できます。Mac、iPhone、iPhone Duo はベータ公開中。無料のオープンソースです。" data-i18n-content="download.description">
   <link rel="canonical" href="https://eternalmonitor.dev/ja/download.html">
   <link rel="alternate" hreflang="en" href="https://eternalmonitor.dev/download.html">
   <link rel="alternate" hreflang="es" href="https://eternalmonitor.dev/es/download.html">
@@ -80,7 +80,7 @@
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="EternalMonitor">
   <meta property="og:title" content="EternalMonitor の Windows 版と iPad 版をダウンロード" data-i18n-content="download.title">
-  <meta property="og:description" content="Windows 版 EternalMonitor をダウンロードし、iPad アプリを App Store から入手できます。無料のオープンソースです。" data-i18n-content="download.description">
+  <meta property="og:description" content="Windows 版 EternalMonitor をダウンロードし、iPad アプリを App Store から入手できます。Mac、iPhone、iPhone Duo はベータ公開中。無料のオープンソースです。" data-i18n-content="download.description">
   <meta property="og:locale" content="ja_JP" data-i18n-content="meta.ogLocale">
   <meta property="og:url" content="https://eternalmonitor.dev/ja/download.html">
   <meta property="og:image" content="https://eternalmonitor.dev/assets/og.png">
@@ -88,7 +88,7 @@
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="EternalMonitor の Windows 版と iPad 版をダウンロード" data-i18n-content="download.title">
-  <meta name="twitter:description" content="Windows 版 EternalMonitor をダウンロードし、iPad アプリを App Store から入手できます。無料のオープンソースです。" data-i18n-content="download.description">
+  <meta name="twitter:description" content="Windows 版 EternalMonitor をダウンロードし、iPad アプリを App Store から入手できます。Mac、iPhone、iPhone Duo はベータ公開中。無料のオープンソースです。" data-i18n-content="download.description">
   <meta name="twitter:image" content="https://eternalmonitor.dev/assets/og.png">
   <meta name="author" content="Sideband Studio">
   <meta name="theme-color" content="#0a0a0b">
@@ -170,7 +170,7 @@
 
   <aside class="mac-notice" aria-label="Mac をお使いの方へ" data-i18n-aria-label="mac.label">
     <div class="container mac-notice-inner">
-      <p data-i18n="mac.line"><strong data-i18n="mac.title">Mac をお使いですか？</strong>iPad と iPhone Duo 向けの Mac 対応は<a href="index.html#coming">近日公開</a>です。それまでは EternalMonitor は Windows PC から配信し、Apple の <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> は iPad で使えます。</p>
+      <p data-i18n="mac.line"><strong data-i18n="mac.title">Mac をお使いですか？</strong>EternalMonitor のベータは、Apple チップ搭載で macOS 14 以降の Mac で使えます。<a href="download.html#mac">Mac 版ベータを入手</a>。</p>
       <button type="button" class="mac-notice-close" aria-label="閉じる" data-i18n-aria-label="mac.dismiss">&times;</button>
     </div>
   </aside>
@@ -244,7 +244,7 @@
           <li data-i18n="common.req.windows">Windows 10（1809 以降）または 11、64 ビット</li>
           <li data-i18n="common.req.secondScreen">セカンドスクリーンは Windows 11 向けで、Windows 10 では一部の PC でのみ動作します</li>
           <li data-i18n="common.req.gpu">NVIDIA、AMD、Intel のグラフィックス</li>
-          <li data-i18n="download.usb">USB の場合：Apple の無料アプリ <a href="https://apps.microsoft.com/detail/9np83lwlpz9k" target="_blank" rel="noopener">Apple Devices</a>（配信中は開いたままに。Windows 10 22H2 または 11）</li>
+          <li data-i18n="download.beta.usb">USB の場合：データ転送対応のケーブル。ベータでは Apple のアプリは不要です。初回は PC のインターネット接続が必要です。</li>
         </ul>
         <p class="channel-note win10-note" data-i18n="download.win10.note">Windows 10 をお使いですか？ミラーリングは制限なく使えます。セカンドスクリーンは Windows 11 向けのディスプレイドライバーを使うため、Windows 10 では一部の PC でしか動作せず、動作する PC でも毎回使えるとは限りません。お使いの PC でも試せます。セカンドスクリーンを起動できない場合は、EternalMonitor が自動で画面をミラーリングします。セカンドスクリーンがうまく動かない場合は、<a href="mailto:hello@sideband.studio">メール</a>または <a href="https://discord.gg/Xc7NykBZ6z" target="_blank" rel="noopener">Discord</a> でご連絡ください。できる限りお手伝いします。</p>
         <div class="dl-actions">
@@ -253,6 +253,11 @@
           <p class="dl-meta" id="beta-files"><span id="beta-meta">EternalMonitor-Setup-beta.exe</span> · <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/beta" target="_blank" rel="noopener" data-i18n="download.releaseNotes">リリースノート</a> · <a href="/known-issues.html" data-i18n="nav.knownIssues">既知の問題</a></p>
           <p class="dl-meta" id="beta-build">A new build comes out each night with the fixes that landed that day.</p>
         </div>
+        <ol class="install-steps" id="beta-steps" aria-label="ベータのインストール方法" data-i18n-aria-label="download.beta.stepsLabel">
+          <li data-i18n="download.beta.step1">ファイルを開きます。Windows に許可を求められたら、<strong>はい</strong>をクリックします。</li>
+          <li data-i18n="download.beta.step2"><strong>インストール</strong>をクリックします。EternalMonitor がすでにある場合は<strong>アップデート</strong>をクリックします。デバイス ソフトウェアについて Windows に聞かれたら、そこでも<strong>インストール</strong>をクリックします。これでセカンドスクリーンが追加されます。</li>
+          <li data-i18n="download.beta.step3">EternalMonitor が自動で開き、iPad や iPhone の接続方法を表示します。</li>
+        </ol>
         <div class="term" id="beta-term">
           <p class="term-what" data-i18n="download.term.beta">またはこれを PowerShell に貼り付けてください。最新のベータをダウンロードし、SHA-256 が一致した場合のみ起動します。</p>
           <p class="term-cmd"><code><span class="term-ps" aria-hidden="true">PS&gt; </span><span id="beta-install-cmd">irm https://eternalmonitor.dev/<wbr>install-beta.ps1 | iex</span></code></p>
@@ -263,7 +268,7 @@
           <code id="beta-sha256-value"></code>
         </div>
         <ol class="install-steps" id="beta-back" aria-label="安定版に戻す" data-i18n-aria-label="download.beta.backLabel">
-          <li data-i18n="download.beta.back1">戻すには、上の<strong>安定版</strong>を選び、そのインストーラーをこのバージョンに上書き実行してください。</li>
+          <li data-i18n="download.beta.back1">戻すには、上の<strong>安定版</strong>を選び、そのインストーラーをこのバージョンに上書き実行してください。その後、iPad または iPhone で<strong>この PC を削除</strong>を選び、もう一度ペアリングしてください。</li>
           <li data-i18n="download.beta.back2">ベータでも、次の安定版が公開されるとアプリが案内します。</li>
         </ol>
         <div class="notice" style="margin-top:18px">
@@ -293,9 +298,51 @@
             <li data-i18n="download.ipad.step2">iPad で招待リンクを開き、<strong>同意する</strong>、<strong>インストール</strong>の順にタップします。</li>
           </ol>
           <a href="https://testflight.apple.com/join/ppc9QfXc" id="testflight-link" class="btn btn-secondary btn-block" target="_blank" rel="noopener" data-i18n="common.joinBeta">TestFlight ベータに参加</a>
-          <p class="dl-meta" data-i18n="download.ipad.build">現在の TestFlight ビルド：<span data-ipad-version>v0.3.9, build 1174</span>。どなたでも参加できます。</p>
+          <p class="dl-meta" data-i18n="download.ipad.build">現在の TestFlight ビルド：<span data-ipad-version>v0.4.0, build 1476</span>。どなたでも参加できます。</p>
         </details>
       </article>
+    </section>
+    <section class="container betas reveal" aria-labelledby="betas-title">
+      <h2 id="betas-title" data-i18n="beta.title">ベータ公開中：Mac、iPhone、iPhone Duo</h2>
+      <div class="dl-grid">
+        <article class="card dl-card" id="mac">
+          <div class="card-head">
+            <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-mac-night.webp" srcset="/assets/platform-mac-night@2x.webp 2x" alt="" width="56" height="56"></span>
+            <h3>Mac</h3>
+            <span class="badge badge-accent" data-i18n="download.beta.badge">ベータ</span>
+          </div>
+          <p data-i18n="beta.mac.text">iPad や iPhone を Mac のセカンドスクリーンとして、Wi-Fi でもケーブルでも使えます。</p>
+          <ul class="specs" aria-label="Requirements">
+            <li data-i18n="beta.mac.req">Apple チップ（M1 以降）を搭載した macOS 14 以降の Mac</li>
+            <li data-i18n="beta.mac.device">iPad、iPhone、iPhone Duo の <a href="https://testflight.apple.com/join/ppc9QfXc" target="_blank" rel="noopener">TestFlight ベータ</a></li>
+          </ul>
+          <div class="dl-actions">
+            <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/mac-beta" class="btn btn-secondary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="beta.mac.get">Mac 版ベータを入手</a>
+            <ol class="install-steps" aria-label="Mac へのインストール方法" data-i18n-aria-label="beta.mac.stepsLabel">
+              <li data-i18n="beta.mac.step1">ファイルを開き、EternalMonitor を<strong>アプリケーション</strong>にドラッグします。</li>
+              <li data-i18n="beta.mac.step2">そこから開き、ウインドウの手順に従ってください。</li>
+            </ol>
+            <p class="dl-meta" data-i18n="beta.mac.update">Mac アプリは今のところベータのみで、自動アップデートにはまだ対応していません。新しいバージョンは同じページに掲載されます。</p>
+          </div>
+        </article>
+        <article class="card dl-card" id="iphone">
+          <div class="card-head">
+            <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-iphone-duo-night.webp" srcset="/assets/platform-iphone-duo-night@2x.webp 2x" alt="" width="56" height="56"></span>
+            <h3 data-i18n="beta.phone.title">iPhone と iPhone Duo</h3>
+            <span class="badge badge-accent" data-i18n="download.beta.badge">ベータ</span>
+          </div>
+          <p data-i18n="beta.phone.text">iPhone もセカンドスクリーンになります。Duo では、折りたたんでも開いても画面がぴったり切り替わります。</p>
+          <ul class="specs" aria-label="Requirements">
+            <li data-i18n="beta.phone.req">iOS 17 以降の iPhone または iPhone Duo</li>
+            <li data-i18n="beta.phone.computer">Windows PC または Mac の EternalMonitor ベータ</li>
+          </ul>
+          <div class="dl-actions">
+            <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-secondary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="common.joinBeta">TestFlight ベータに参加</a>
+            <p class="dl-meta" data-i18n="beta.phone.link">iPad、iPhone、iPhone Duo 共通の 1 つのリンク、1 つのアプリです。</p>
+          </div>
+        </article>
+      </div>
+      <p class="caption" data-i18n="beta.limits">ベータのため、不具合が起きることがあります。両方が最新のベータなら、画面、音声、入力した内容は暗号化されます。片方が古いバージョンだと暗号化されないので、信頼できるネットワークでお使いください。指をタッチスクリーンのように使えるのは Windows PC だけです。</p>
     </section>
     <p class="container caption dl-all" data-i18n="download.allBuilds">安定版とベータの全ビルドは<a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">GitHub のリリースページ</a>にあります。</p>
     <div class="container dl-star">
@@ -317,30 +364,6 @@
       </div>
     </section>
 
-    <section class="container soon reveal" aria-labelledby="soon-title">
-      <h2 id="soon-title" data-i18n="coming.title">Mac と iPhone Duo に近日対応</h2>
-      <div class="soon-grid">
-        <article class="soon-card" id="mac">
-          <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-mac-night.webp" srcset="/assets/platform-mac-night@2x.webp 2x" alt="" width="56" height="56"></span>
-          <div class="soon-body">
-            <h3>Mac</h3>
-            <p data-i18n="coming.mac.text">iPad または iPhone Duo を Mac のセカンドスクリーンとして使えます。</p>
-          </div>
-        </article>
-        <article class="soon-card" id="iphone-duo">
-          <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"><img class="platform-night" src="/assets/platform-iphone-duo-night.webp" srcset="/assets/platform-iphone-duo-night@2x.webp 2x" alt="" width="56" height="56"></span>
-          <div class="soon-body">
-            <h3>iPhone Duo</h3>
-            <p data-i18n="coming.duo.text">iPhone Duo をセカンドスクリーンとして使えます。別アプリの EternalMonitor Duo で、専用の TestFlight ベータがあります。</p>
-            <!-- The Duo's public TestFlight link goes here. Until it exists, keep this
-                 plain text; then replace it with
-                 <a href="https://testflight.apple.com/join/…" class="soon-link" target="_blank" rel="noopener">Join the Duo TestFlight beta</a> -->
-            <p class="soon-link" id="duo-testflight" data-i18n="coming.duo.soon">TestFlight リンクは近日公開</p>
-          </div>
-        </article>
-      </div>
-    </section>
-
     <section class="section" id="feedback" aria-labelledby="feedback-title">
       <div class="container">
         <div class="feedback reveal">
@@ -358,7 +381,7 @@
             </div>
           </div>
 
-          <form id="feedback-form" action="mailto:hello@sideband.studio" method="post" enctype="text/plain" data-release="Windows v0.3.9 · iPad v0.3.9, TestFlight build 1174">
+          <form id="feedback-form" action="mailto:hello@sideband.studio" method="post" enctype="text/plain" data-release="Windows v0.3.9 · iPad v0.4.0, TestFlight build 1476">
             <fieldset class="field">
               <legend data-i18n="download.form.kind">どんな内容ですか？</legend>
               <div class="chips">
@@ -377,11 +400,11 @@
             </div>
             <div class="field-row">
               <div class="field">
-                <label for="fb-ipad" data-i18n="download.form.ipad">iPad と iPadOS <span class="opt">任意</span></label>
+                <label for="fb-ipad" data-i18n="download.form.ipad">デバイスと iOS のバージョン <span class="opt">任意</span></label>
                 <input id="fb-ipad" name="ipad" type="text" dir="auto" placeholder="iPad Air 11-inch (M2), iPadOS 26.2" autocomplete="off">
               </div>
               <div class="field">
-                <label for="fb-pc" data-i18n="download.form.pc">Windows とグラフィックスカード <span class="opt">任意</span></label>
+                <label for="fb-pc" data-i18n="download.form.pc">コンピューターとグラフィックスカード <span class="opt">任意</span></label>
                 <input id="fb-pc" name="pc" type="text" dir="auto" placeholder="Windows 11 24H2, GeForce RTX 4070" autocomplete="off">
               </div>
             </div>

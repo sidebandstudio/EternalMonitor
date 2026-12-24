@@ -123,7 +123,7 @@
 
   <aside class="mac-notice" aria-label="Note for Mac visitors">
     <div class="container mac-notice-inner">
-      <p><strong>On a Mac?</strong>Mac support is <a href="index.html#coming">coming soon</a>, for iPad and iPhone Duo. Until then, EternalMonitor streams from Windows PCs, and Apple's <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> works with an iPad.</p>
+      <p><strong>On a Mac?</strong>The EternalMonitor Beta runs on a Mac with an Apple chip and macOS 14 or later. <a href="download.html#mac">Get the Beta for Mac</a>.</p>
       <button type="button" class="mac-notice-close" aria-label="Dismiss">&times;</button>
     </div>
   </aside>
@@ -139,9 +139,9 @@
     <section class="container posts policy">
       <article class="post" id="what-is-sent" aria-labelledby="what-is-sent-title">
         <h2 id="what-is-sent-title">What the apps send</h2>
-        <p>Automatic sharing is on by default in both the Windows app and the iPad app. While the apps run, they send diagnostics to EternalMonitor support. If an upload can't get through, it is kept on the device and sent after reconnecting or the next time the app opens.</p>
+        <p>Automatic sharing is on by default in the Windows app and in the app for iPad and iPhone. The Mac Beta sends nothing by itself. While the other apps run, they send diagnostics to EternalMonitor support. If an upload can't get through, it is kept on the device and sent after reconnecting or the next time the app opens.</p>
         <ul class="post-list">
-          <li>Device details, such as app version, iPad model, Windows version and graphics hardware.</li>
+          <li>Device details, such as app version, iPad or iPhone model, Windows version and graphics hardware.</li>
           <li>Session and connection attempt summaries, including whether a picture appeared, how long it took, and why a connection ended. After a timeout, the iPad can report the connection type, whether it found the PC and whether the address looked local. After a Windows update, the PC can report when the iPad first confirms it received video.</li>
           <li>Warnings and errors. Routine logs stay on the device in current builds. Older builds may still send them.</li>
           <li>Reports of crashes, hangs and unexpected exits: where in the app it happened, with device details.</li>
@@ -150,9 +150,26 @@
         </ul>
       </article>
 
+      <article class="post" id="your-network" aria-labelledby="your-network-title">
+        <h2 id="your-network-title">What devices on your network see</h2>
+        <p>So that an iPhone or iPad can find your computer, the app shows the computer's name to every device on the same network. From version 0.4, a PC is first called after your Windows account's first name, such as "Sam's PC", and a Mac by its own name. You can change the name in the EternalMonitor window. It is left out of the diagnostics above.</p>
+      </article>
+
       <article class="post" id="why" aria-labelledby="why-title">
         <h2 id="why-title">Why</h2>
         <p>To find out why a connection or the picture fails, and to make the apps more reliable. The apps work the same with sharing off.</p>
+      </article>
+
+      <article class="post" id="private-connection" aria-labelledby="private-connection-title">
+        <h2 id="private-connection-title">Private connection</h2>
+        <p>The picture, the sound and what you type go straight between your computer and your iPad or iPhone, not through us. In the newest 0.4 Beta they are encrypted when both sides have it. In Stable, or with an older version on one side, they are not encrypted.</p>
+      </article>
+
+      <article class="post" id="camera" aria-labelledby="camera-title">
+        <h2 id="camera-title">Your iPad or iPhone as a camera</h2>
+        <p>In the newest 0.4 Beta, programs on a Windows 11 PC, such as Zoom, can use the camera of your iPad or iPhone. Your device asks you each time. The camera stays off until you choose <strong>Front</strong> or <strong>Back</strong>. It turns off when you tap <strong>Stop</strong>, leave the app or lose the connection, and when the program no longer uses it.</p>
+        <p>The pictures go over the private connection to your PC, and there to the program. No sound is sent. EternalMonitor doesn't save the pictures and doesn't send them to us. What the program does with them, such as showing them in your call, is up to that program.</p>
+        <p>To switch this off, open <strong>Settings</strong> in the app on your iPad or iPhone and turn off <strong>Camera for video calls</strong>.</p>
       </article>
 
       <article class="post" id="not-sent" aria-labelledby="not-sent-title">
@@ -160,8 +177,10 @@
         <ul class="post-list">
           <li>What's on your screen.</li>
           <li>Audio.</li>
+          <li>Pictures from the camera of your iPad or iPhone.</li>
           <li>Pairing codes and tokens. They are removed before anything is saved or sent.</li>
         </ul>
+        <p>From version 0.4, you can let your own AI agent, such as Claude, see and change how EternalMonitor is set. This is off until you turn it on. It sees how your device is set, your buttons, and the names of your programs, folders and OBS scenes. It can't press a button, see your screen or connect a device. What the agent reads goes to the company that makes it, not to us.</p>
       </article>
 
       <article class="post" id="where" aria-labelledby="where-title">
@@ -180,6 +199,7 @@
           <dl>
             <div><dt>Windows</dt><dd>Open <strong>Settings</strong>. Under <strong>Support diagnostics</strong>, turn off <strong>Automatically share diagnostics</strong>.</dd></div>
             <div><dt>iPad</dt><dd>Open <strong>Settings</strong>, then <strong>Support</strong>, then <strong>Diagnostics</strong>, and turn off <strong>Automatically share diagnostics</strong>.</dd></div>
+            <div><dt>0.4 Beta</dt><dd>Turn off <strong>Share technical details</strong>. On the PC it is in <strong>Settings</strong>. On the iPad or iPhone, open <strong>Settings</strong>, then <strong>Advanced</strong>, then <strong>Diagnostics</strong>.</dd></div>
           </dl>
         </div>
         <p>Turning it off clears anything waiting to upload. Diagnostics already sent are deleted on the schedule above. You can still export or copy a report yourself, and it only reaches us if you send it.</p>

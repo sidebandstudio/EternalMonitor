@@ -291,7 +291,7 @@
 
   <aside class="mac-notice" aria-label="Nota para quienes usan Mac" data-i18n-aria-label="mac.label">
     <div class="container mac-notice-inner">
-      <p data-i18n="mac.line"><strong data-i18n="mac.title">¿Usas una Mac?</strong>La compatibilidad con Mac <a href="index.html#coming">llegará pronto</a>, para iPad y iPhone Duo. Hasta entonces, EternalMonitor transmite desde PC con Windows, y <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> de Apple funciona con un iPad.</p>
+      <p data-i18n="mac.line"><strong data-i18n="mac.title">¿Usas una Mac?</strong>La beta de EternalMonitor funciona en una Mac con chip de Apple y macOS 14 o posterior. <a href="download.html#mac">Obtener la beta para Mac</a>.</p>
       <button type="button" class="mac-notice-close" aria-label="Cerrar" data-i18n-aria-label="mac.dismiss">&times;</button>
     </div>
   </aside>
@@ -576,24 +576,32 @@
             <a href="https://apps.apple.com/app/id6774838098" class="btn btn-secondary" data-i18n="common.appStore">Descargar en el App Store</a>
           </article>
         </div>
-        <div class="soon reveal" id="coming">
-          <h3 data-i18n="coming.title">Próximamente en Mac y iPhone Duo</h3>
-          <div class="soon-grid">
-            <article class="soon-card">
-              <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
-              <div class="soon-body">
+        <div class="betas reveal" id="beta">
+          <h3 data-i18n="beta.title">Ya en beta: Mac, iPhone y iPhone Duo</h3>
+          <div class="get">
+            <article class="card">
+              <div class="card-head">
+                <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
                 <h4>Mac</h4>
-                <p data-i18n="coming.mac.text">Usa tu iPad o iPhone Duo como segunda pantalla para tu Mac.</p>
+                <span class="badge badge-accent" data-i18n="download.beta.badge">Beta</span>
               </div>
+              <p data-i18n="beta.mac.text">Usa tu iPad o iPhone como segunda pantalla para tu Mac, por Wi-Fi o con un cable.</p>
+              <ul class="specs">
+                <li data-i18n="beta.mac.req">Una Mac con chip de Apple (M1 o posterior) y macOS 14 o posterior</li>
+              </ul>
+              <a href="download.html#mac" class="btn btn-secondary" data-i18n="beta.mac.get">Obtener la beta para Mac</a>
             </article>
-            <article class="soon-card">
-              <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
-              <div class="soon-body">
-                <h4>iPhone Duo</h4>
-                <p data-i18n="coming.duo.text">Usa tu iPhone Duo como segunda pantalla. Es una app independiente, EternalMonitor Duo, con su propia beta de TestFlight.</p>
-                <!-- Plain text until the Duo's public TestFlight link exists. -->
-                <p class="soon-link" data-i18n="coming.duo.soon">Enlace de TestFlight próximamente</p>
+            <article class="card">
+              <div class="card-head">
+                <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
+                <h4 data-i18n="beta.phone.title">iPhone y iPhone Duo</h4>
+                <span class="badge badge-accent" data-i18n="download.beta.badge">Beta</span>
               </div>
+              <p data-i18n="beta.phone.text">Tu teléfono también es una segunda pantalla. En el Duo, la imagen se adapta cuando lo pliegas y lo despliegas.</p>
+              <ul class="specs">
+                <li data-i18n="beta.phone.req">Un iPhone o iPhone Duo con iOS 17 o posterior</li>
+              </ul>
+              <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="common.joinBeta">Unirse a la beta de TestFlight</a>
             </article>
           </div>
         </div>
@@ -612,7 +620,7 @@
           </details>
           <details>
             <summary data-i18n="index.faq.mac.q">¿Funciona con una Mac?</summary>
-            <div><p data-i18n="index.faq.mac.answer">Aún no. La compatibilidad con Mac <a href="#coming">llegará pronto</a>, para iPad y iPhone Duo; Sidecar de Apple no funciona con iPhone Duo. Hasta entonces, usa <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> con un iPad.</p></div>
+            <div><p data-i18n="index.faq.mac.answer">Sí, como beta, en una Mac con chip de Apple y macOS 14 o posterior. Tu iPad, iPhone o iPhone Duo también necesita la beta. <a href="download.html#mac">Obtener la beta para Mac</a>.</p></div>
           </details>
           <details>
             <summary data-i18n="index.faq.usb.q">¿USB o Wi-Fi?</summary>
@@ -628,7 +636,7 @@
           </details>
           <details>
             <summary data-i18n="index.faq.encrypted.q">¿La transmisión está cifrada?</summary>
-            <div><p data-i18n="index.faq.encrypted.a">Todavía no. La vinculación deja fuera a otros dispositivos, así que usa una red de confianza. Por cable, la transmisión no sale del cable.</p></div>
+            <div><p data-i18n="index.faq.encrypted.a">Con la beta más reciente en ambos lados, sí: la imagen, el sonido y lo que escribes. En Estable, o con una versión anterior en uno de los lados, todavía no. La vinculación deja fuera a otros dispositivos, así que usa una red de confianza. Por cable, la transmisión no sale del cable.</p></div>
           </details>
           <details>
             <summary data-i18n="index.faq.ipads.q">¿Qué iPad y Apple Pencil?</summary>

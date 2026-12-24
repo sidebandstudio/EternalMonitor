@@ -291,7 +291,7 @@
 
   <aside class="mac-notice" aria-label="Note pour les visiteurs sur Mac" data-i18n-aria-label="mac.label">
     <div class="container mac-notice-inner">
-      <p data-i18n="mac.line"><strong data-i18n="mac.title">Sur un Mac ?</strong>La prise en charge de Mac <a href="index.html#coming">arrive bientôt</a>, pour iPad et iPhone Duo. En attendant, EternalMonitor diffuse depuis des PC Windows, et <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> d'Apple fonctionne avec un iPad.</p>
+      <p data-i18n="mac.line"><strong data-i18n="mac.title">Sur un Mac ?</strong>La bêta d'EternalMonitor fonctionne sur un Mac doté d'une puce Apple et de macOS 14 ou version ultérieure. <a href="download.html#mac">Obtenir la bêta pour Mac</a>.</p>
       <button type="button" class="mac-notice-close" aria-label="Fermer" data-i18n-aria-label="mac.dismiss">&times;</button>
     </div>
   </aside>
@@ -576,24 +576,32 @@
             <a href="https://apps.apple.com/app/id6774838098" class="btn btn-secondary" data-i18n="common.appStore">Télécharger sur l’App Store</a>
           </article>
         </div>
-        <div class="soon reveal" id="coming">
-          <h3 data-i18n="coming.title">Bientôt sur Mac et iPhone Duo</h3>
-          <div class="soon-grid">
-            <article class="soon-card">
-              <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
-              <div class="soon-body">
+        <div class="betas reveal" id="beta">
+          <h3 data-i18n="beta.title">Désormais en bêta : Mac, iPhone et iPhone Duo</h3>
+          <div class="get">
+            <article class="card">
+              <div class="card-head">
+                <span class="platform" aria-hidden="true"><img src="/assets/platform-mac.webp" srcset="/assets/platform-mac@2x.webp 2x" alt="" width="56" height="56"></span>
                 <h4>Mac</h4>
-                <p data-i18n="coming.mac.text">Utilisez votre iPad ou iPhone Duo comme second écran pour votre Mac.</p>
+                <span class="badge badge-accent" data-i18n="download.beta.badge">Bêta</span>
               </div>
+              <p data-i18n="beta.mac.text">Utilisez votre iPad ou votre iPhone comme second écran pour votre Mac, en Wi-Fi ou avec un câble.</p>
+              <ul class="specs">
+                <li data-i18n="beta.mac.req">Un Mac doté d'une puce Apple (M1 ou ultérieure) et de macOS 14 ou version ultérieure</li>
+              </ul>
+              <a href="download.html#mac" class="btn btn-secondary" data-i18n="beta.mac.get">Obtenir la bêta pour Mac</a>
             </article>
-            <article class="soon-card">
-              <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
-              <div class="soon-body">
-                <h4>iPhone Duo</h4>
-                <p data-i18n="coming.duo.text">Utilisez votre iPhone Duo comme second écran. C'est une app distincte, EternalMonitor Duo, avec sa propre bêta TestFlight.</p>
-                <!-- Plain text until the Duo's public TestFlight link exists. -->
-                <p class="soon-link" data-i18n="coming.duo.soon">Lien TestFlight bientôt disponible</p>
+            <article class="card">
+              <div class="card-head">
+                <span class="platform" aria-hidden="true"><img src="/assets/platform-iphone-duo.webp" srcset="/assets/platform-iphone-duo@2x.webp 2x" alt="" width="56" height="56"></span>
+                <h4 data-i18n="beta.phone.title">iPhone et iPhone Duo</h4>
+                <span class="badge badge-accent" data-i18n="download.beta.badge">Bêta</span>
               </div>
+              <p data-i18n="beta.phone.text">Votre téléphone est aussi un second écran. Sur le Duo, l'image s'adapte quand vous le pliez et le dépliez.</p>
+              <ul class="specs">
+                <li data-i18n="beta.phone.req">Un iPhone ou iPhone Duo sous iOS 17 ou version ultérieure</li>
+              </ul>
+              <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-secondary" target="_blank" rel="noopener" data-i18n="common.joinBeta">Rejoindre la bêta TestFlight</a>
             </article>
           </div>
         </div>
@@ -612,7 +620,7 @@
           </details>
           <details>
             <summary data-i18n="index.faq.mac.q">Ça marche avec un Mac ?</summary>
-            <div><p data-i18n="index.faq.mac.answer">Pas encore. La prise en charge de Mac <a href="#coming">arrive bientôt</a>, pour iPad et iPhone Duo ; Sidecar d'Apple ne fonctionne pas avec un iPhone Duo. En attendant, utilisez <a href="https://support.apple.com/en-us/102597" target="_blank" rel="noopener">Sidecar</a> avec un iPad.</p></div>
+            <div><p data-i18n="index.faq.mac.answer">Oui, en bêta, sur un Mac doté d'une puce Apple et de macOS 14 ou version ultérieure. Votre iPad, iPhone ou iPhone Duo a aussi besoin de la bêta. <a href="download.html#mac">Obtenir la bêta pour Mac</a>.</p></div>
           </details>
           <details>
             <summary data-i18n="index.faq.usb.q">USB ou Wi-Fi ?</summary>
@@ -628,7 +636,7 @@
           </details>
           <details>
             <summary data-i18n="index.faq.encrypted.q">Le flux est-il chiffré ?</summary>
-            <div><p data-i18n="index.faq.encrypted.a">Pas encore. Le jumelage tient les autres appareils à l'écart, alors utilisez un réseau de confiance. Par câble, le flux reste sur le câble.</p></div>
+            <div><p data-i18n="index.faq.encrypted.a">Avec la bêta la plus récente des deux côtés, oui : l'image, le son et ce que vous tapez. Dans Stable, ou avec une version plus ancienne d'un côté, pas encore. Le jumelage tient les autres appareils à l'écart, alors utilisez un réseau de confiance. Par câble, le flux reste sur le câble.</p></div>
           </details>
           <details>
             <summary data-i18n="index.faq.ipads.q">Quels iPad et quels Pencil ?</summary>
