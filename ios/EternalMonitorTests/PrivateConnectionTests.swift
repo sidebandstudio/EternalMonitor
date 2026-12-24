@@ -549,7 +549,7 @@ final class PrivateConnectionTests: XCTestCase {
         let typed = try type(4711, nonce: 9)
         queue.sync { connection.receive(answer(3, nonce: typed.nonce, [3])) }
         XCTAssertEqual(try status(), .error)
-        XCTAssertNil(sent().compactMap(unsealed).first)
+        XCTAssertEqual(sent().compactMap(unsealed), [])
         XCTAssertTrue(connection.isPrivate)
     }
 
