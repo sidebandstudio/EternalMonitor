@@ -1,0 +1,17 @@
+{
+  "format": 1,
+  "failure": {
+    "fingerprint": {
+      "app": "0.3.5",
+      "display_driver": "25.5.2",
+      "windows": "26100.1234",
+      "graphics": [
+        "Sample Graphics 100 1.2.3",
+        "Sample Graphics 9 4.5.6"
+      ]
+    },
+    "reason": "duplication_failed",
+    "failures": 2,
+    "failed_at": 1766000000
+  }
+}
