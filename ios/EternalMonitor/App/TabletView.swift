@@ -53,7 +53,7 @@ struct TabletView: View {
         .foregroundStyle(Theme.text)
         .background((blank ? Color.black : Theme.canvas).ignoresSafeArea())
         .statusBarHidden()
-        .persistentSystemOverlays(.hidden)
+        .edgeTouchesFirst()
         .onChange(of: ready) { _, available in
             if !available { controls.dimmed = false }
         }

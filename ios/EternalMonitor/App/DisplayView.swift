@@ -92,7 +92,7 @@ struct DisplayView: View {
             .padding(.top, StreamControls.belowHandle)
         }
         .statusBarHidden(true)
-        .persistentSystemOverlays(.hidden)
+        .edgeTouchesFirst()
         .animation(.easeInOut(duration: 0.25), value: connectionManager.signalLost)
         .animation(.easeInOut(duration: 0.25), value: connectionManager.pictureRestoring)
         .animation(.easeInOut(duration: 0.25), value: connectionManager.pcLocked)
@@ -291,4 +291,14 @@ private struct ReconnectingCard: View {
             takesTouches = !Task.isCancelled
         }
     }
+}
+
+extension View {
+    /// Touches at the bottom edge, where the PC has its taskbar, come before
+    /// iPadOS's own swipe from there. Otherwise iPadOS can hold back their
+    /// lift, and a tap becomes a press. Going to the Home Screen then takes a
+    /// second swipe. SwiftUI asks for the sides by itself, but only as long as
+    /// nobody names an edge. The bar at the bottom stays: hidden, it can win
+    /// over this.
+    func edgeTouchesFirst() -> some View { defersSystemGestures(on: [.horizontal, .bottom]) }
 }
