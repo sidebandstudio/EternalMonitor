@@ -1,0 +1,385 @@
+{
+  "version": 1,
+  "next": 47,
+  "pages": [
+    {
+      "id": 1,
+      "buttons": [
+        {
+          "id": 4,
+          "do": {
+            "by": "music",
+            "what": "player"
+          }
+        },
+        {
+          "id": 2,
+          "name": "My name",
+          "do": {
+            "by": "sound",
+            "what": "volume"
+          }
+        },
+        {
+          "id": 3,
+          "picture": "heart",
+          "do": {
+            "by": "sound",
+            "what": "microphone"
+          }
+        },
+        {
+          "id": 5,
+          "do": {
+            "by": "open",
+            "what": "program",
+            "with": {
+              "app": "browser",
+              "name": "Browser"
+            }
+          }
+        },
+        {
+          "id": 6,
+          "do": {
+            "by": "open",
+            "what": "program",
+            "with": {
+              "app": "calculator",
+              "name": "Calculator"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "buttons": [
+        {
+          "id": 8,
+          "do": {
+            "by": "sound",
+            "what": "volume"
+          }
+        },
+        {
+          "id": 9,
+          "do": {
+            "by": "sound",
+            "what": "microphone"
+          }
+        },
+        {
+          "id": 10,
+          "do": {
+            "by": "sound",
+            "what": "mute"
+          }
+        },
+        {
+          "id": 11,
+          "do": {
+            "by": "music",
+            "what": "player"
+          }
+        },
+        {
+          "id": 12,
+          "do": {
+            "by": "music",
+            "what": "play"
+          }
+        },
+        {
+          "id": 13,
+          "do": {
+            "by": "music",
+            "what": "next"
+          }
+        },
+        {
+          "id": 14,
+          "do": {
+            "by": "music",
+            "what": "back"
+          }
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "buttons": [
+        {
+          "id": 16,
+          "do": {
+            "by": "open",
+            "what": "program",
+            "with": {
+              "app": "browser",
+              "name": "Browser"
+            }
+          }
+        },
+        {
+          "id": 17,
+          "do": {
+            "by": "open",
+            "what": "program",
+            "with": {
+              "app": "calculator",
+              "name": "Calculator"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "buttons": [
+        {
+          "id": 19,
+          "do": {
+            "by": "open",
+            "what": "program",
+            "with": {
+              "app": "mail",
+              "name": "Mail"
+            }
+          }
+        },
+        {
+          "id": 20,
+          "do": {
+            "by": "open",
+            "what": "program",
+            "with": {
+              "app": "notes",
+              "name": "Notes"
+            }
+          }
+        },
+        {
+          "id": 21,
+          "do": {
+            "by": "open",
+            "what": "program",
+            "with": {
+              "app": "paint",
+              "name": "Paint"
+            }
+          }
+        },
+        {
+          "id": 22,
+          "do": {
+            "by": "open",
+            "what": "program",
+            "with": {
+              "app": "photos",
+              "name": "Photos"
+            }
+          }
+        },
+        {
+          "id": 23,
+          "do": {
+            "by": "open",
+            "what": "folder",
+            "with": {
+              "place": "downloads"
+            }
+          }
+        },
+        {
+          "id": 24,
+          "do": {
+            "by": "open",
+            "what": "folder",
+            "with": {
+              "place": "documents"
+            }
+          }
+        },
+        {
+          "id": 25,
+          "do": {
+            "by": "open",
+            "what": "folder",
+            "with": {
+              "place": "pictures"
+            }
+          }
+        },
+        {
+          "id": 26,
+          "do": {
+            "by": "open",
+            "what": "folder",
+            "with": {
+              "place": "desktop"
+            }
+          }
+        },
+        {
+          "id": 27,
+          "do": {
+            "by": "open",
+            "what": "folder",
+            "with": {
+              "place": "music"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 28,
+      "buttons": [
+        {
+          "id": 29,
+          "do": {
+            "by": "open",
+            "what": "folder",
+            "with": {
+              "place": "videos"
+            }
+          }
+        },
+        {
+          "id": 30,
+          "do": {
+            "by": "keys",
+            "what": "copy"
+          }
+        },
+        {
+          "id": 31,
+          "do": {
+            "by": "keys",
+            "what": "paste"
+          }
+        },
+        {
+          "id": 32,
+          "do": {
+            "by": "keys",
+            "what": "undo"
+          }
+        },
+        {
+          "id": 33,
+          "do": {
+            "by": "keys",
+            "what": "save"
+          }
+        },
+        {
+          "id": 34,
+          "do": {
+            "by": "keys",
+            "what": "find"
+          }
+        },
+        {
+          "id": 35,
+          "do": {
+            "by": "keys",
+            "what": "new_tab"
+          }
+        },
+        {
+          "id": 36,
+          "do": {
+            "by": "keys",
+            "what": "close_tab"
+          }
+        },
+        {
+          "id": 37,
+          "do": {
+            "by": "keys",
+            "what": "reload"
+          }
+        }
+      ]
+    },
+    {
+      "id": 38,
+      "buttons": [
+        {
+          "id": 39,
+          "do": {
+            "by": "keys",
+            "what": "full_screen"
+          }
+        },
+        {
+          "id": 40,
+          "do": {
+            "by": "keys",
+            "what": "print"
+          }
+        },
+        {
+          "id": 41,
+          "do": {
+            "by": "open",
+            "what": "web",
+            "with": {
+              "address": "https://example.com/"
+            }
+          }
+        },
+        {
+          "id": 42,
+          "do": {
+            "by": "keys",
+            "what": "own",
+            "with": {
+              "key": "K",
+              "mods": [
+                "ctrl",
+                "shift"
+              ]
+            }
+          }
+        },
+        {
+          "id": 43,
+          "do": {
+            "by": "obs",
+            "what": "scene",
+            "with": {
+              "id": "sample-scene",
+              "scene": "Game"
+            }
+          }
+        },
+        {
+          "id": 44,
+          "do": {
+            "by": "obs",
+            "what": "record"
+          }
+        },
+        {
+          "id": 45,
+          "do": {
+            "by": "obs",
+            "what": "live"
+          }
+        },
+        {
+          "id": 46,
+          "do": {
+            "by": "obs",
+            "what": "mute",
+            "with": {
+              "input": "Mic/Aux"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -16,3 +16,16 @@ saved in Windows code page 949 and 936 as Notepad's ANSI does: the
 its `CameraSender` in the simulator, one piece a line in hexadecimal: 1280x720,
 red on the left and blue on the right, with a little more light in the red each
 time. `host/src/camera/tests.rs` tests that the host decodes them.
+
+`old/` holds what earlier versions left on a computer, written by each
+version's own code and never by hand: `default` after its first start on
+Windows 11, `changed` with every choice moved away from its default and two
+devices paired, `other` with a third value where a choice has one, and
+`mac-default` and `mac-changed` for the Mac app, which came with 0.4.
+`0.4.0-beta.first` is the first public 0.4 Beta (aa161e9),
+`0.4.0-beta.235` the one from 410f68cc. A folder lies as the app's own folder
+does. Names, keys and addresses are made up. `host/tests/old_settings.rs`,
+`host/tests/old_settings_window.rs` and a few tests beside the code that reads
+a file check that all of it means the same in this version. A key may only be
+missing or different there if the test names the decision. These files stay as
+they are; a new release adds a folder.

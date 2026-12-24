@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>defaults</key>
+	<dict>
+		<key>diagnosticsInstallationID</key>
+		<string>D38CA965-021A-4F05-92A2-CCAB3847A600</string>
+		<key>foregroundMarker</key>
+		<dict>
+			<key>stream</key>
+			<string>none</string>
+			<key>version</key>
+			<string>0.4.0 (10)</string>
+		</dict>
+		<key>tourWaits</key>
+		<true/>
+	</dict>
+	<key>keychain</key>
+	<array/>
+	<key>means</key>
+	<dict>
+		<key>allowUSB</key>
+		<true/>
+		<key>autoReconnect</key>
+		<true/>
+		<key>autoResumeOnForeground</key>
+		<true/>
+		<key>commandAsControl</key>
+		<true/>
+		<key>controlPC</key>
+		<true/>
+		<key>drawingMode</key>
+		<false/>
+		<key>keepScreenAwake</key>
+		<true/>
+		<key>lastHost</key>
+		<string></string>
+		<key>lastPort</key>
+		<integer>0</integer>
+		<key>pictureFit</key>
+		<string>fit</string>
+		<key>playPCaudio</key>
+		<true/>
+		<key>showHUD</key>
+		<true/>
+		<key>targetFPS</key>
+		<integer>0</integer>
+	</dict>
+</dict>
+</plist>
