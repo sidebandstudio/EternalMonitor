@@ -55,6 +55,22 @@ function GetClassName(Window: Longword; Name: String; Size: Longint): Longint;
   external 'GetClassNameW@user32.dll stdcall setuponly';
 function IsWindowVisible(Window: Longword): Boolean;
   external 'IsWindowVisible@user32.dll stdcall setuponly';
+function GetTopWindow(Parent: Longword): Longword;
+  external 'GetTopWindow@user32.dll stdcall setuponly';
+function NextWindow(Window, Command: Longword): Longword;
+  external 'GetWindow@user32.dll stdcall setuponly';
+function GetWindowText(Window: Longword; Text: String; Size: Longint): Longint;
+  external 'GetWindowTextW@user32.dll stdcall setuponly';
+function GetWindowThreadProcessId(Window: Longword; var Process: Longword): Longword;
+  external 'GetWindowThreadProcessId@user32.dll stdcall setuponly';
+function GetForegroundWindow: Longword;
+  external 'GetForegroundWindow@user32.dll stdcall setuponly';
+function SetForegroundWindow(Window: Longword): Boolean;
+  external 'SetForegroundWindow@user32.dll stdcall setuponly';
+function SetWindowPos(Window, After: Longword; X, Y, W, H: Longint; Flags: Longword): Boolean;
+  external 'SetWindowPos@user32.dll stdcall setuponly';
+function ShowWindow(Window: Longword; How: Longint): Boolean;
+  external 'ShowWindow@user32.dll stdcall setuponly';
 function AllowSetForegroundWindow(Process: Longword): Boolean;
   external 'AllowSetForegroundWindow@user32.dll stdcall setuponly';
 procedure NotifyWinEvent(Event, Window: Longword; ObjectId, Child: Longint);
@@ -126,6 +142,12 @@ const
   StepAllowed = 1;
   StepFilesInPlace = 2;
   StepDone = 3;
+  { From here to the next step Windows may ask about a driver. The update window
+    says so. That of 0.4.0 up to Beta 235 doesn't know this step. }
+  StepMayAsk = 4;
+  { By then it has said so. And how often Setup looks for the question. }
+  SaysSoWithin = 700;
+  LookEvery = 250;
 
   AppTitle = 'EternalMonitor';
 
@@ -171,6 +193,14 @@ var
   RingOn: TWinControl;
   { Setup only has to end now. }
   Leave: Boolean;
+  { Windows may ask about the driver, since AsksSince. The app's update window
+    says so. The windows that were there before, and what that one said. }
+  Asks, SaysSo: Boolean;
+  AsksSince, LookedAt: Longword;
+  WereThere: array of Longword;
+  UpdateWindowSaid: String;
+  { The app's update window, when this one took its place. }
+  InPlaceOf: Longword;
 
 function T(const Name: String): String;
 begin
@@ -823,8 +853,9 @@ begin
 end;
 
 { The bar goes on to Goal and gets most of the way in Takes milliseconds. A
-  step that ends early lets the bar catch up, one that takes longer never
-  makes it stand still. It never goes back. }
+  step that ends early lets the bar catch up. One that takes longer leaves it
+  standing there, and the words below it say what Setup waits for. It never goes
+  back. }
 procedure Begins(const Name: String; const Goal: Extended; const Takes: Integer);
 begin
   if Goal > ProgressGoal then begin
@@ -973,6 +1004,103 @@ begin
     PostMessage(Window, What, Value, 0);
 end;
 
+{ ---- Windows' question ----------------------------------------------------
+
+  Windows asks about the driver's publisher in a window of its own. It comes from
+  the background, so it can open behind others. }
+
+function SaidBy(const Window: Longword): String;
+begin
+  Result := StringOfChar(' ', 255);
+  Result := Copy(Result, 1, GetWindowText(Window, Result, 255));
+end;
+
+procedure WindowsAsksNow;
+var
+  Window: Longword;
+begin
+  SetArrayLength(WereThere, 0);
+  Window := GetTopWindow(0);
+  while Window <> 0 do begin
+    if IsWindowVisible(Window) then begin
+      SetArrayLength(WereThere, GetArrayLength(WereThere) + 1);
+      WereThere[GetArrayLength(WereThere) - 1] := Window;
+    end;
+    { GW_HWNDNEXT: the one below it. }
+    Window := NextWindow(Window, 2);
+  end;
+  UpdateWindowSaid := SaidBy(FindWindowByClassName(UpdateWindowClass));
+  Tell(UpdateStep, StepMayAsk);
+  AsksSince := GetTickCount;
+  LookedAt := AsksSince;
+  SaysSo := False;
+  Asks := True;
+end;
+
+{ An update window that doesn't know that Windows may ask still says "about half
+  a minute". This one takes its place, without the keyboard. }
+procedure TakeItsPlace;
+var
+  Window: Longword;
+  Style: Longint;
+begin
+  Window := FindWindowByClassName(UpdateWindowClass);
+  SaysSo := (Window <> 0) and (SaidBy(Window) <> UpdateWindowSaid);
+  if SaysSo then
+    exit;
+  InPlaceOf := Window;
+  StaysHidden := False;
+  { GWL_EXSTYLE, WS_EX_NOACTIVATE }
+  Style := GetWindowLong(WizardForm.Handle, -20);
+  SetWindowLong(WizardForm.Handle, -20, Style or $08000000);
+  WizardForm.Visible := True;
+  SetWindowLong(WizardForm.Handle, -20, Style);
+  { Above what is there: HWND_TOPMOST and HWND_NOTOPMOST with SWP_NOSIZE,
+    SWP_NOMOVE and SWP_NOACTIVATE. }
+  SetWindowPos(WizardForm.Handle, $FFFFFFFF, 0, 0, 0, 0, $13);
+  SetWindowPos(WizardForm.Handle, $FFFFFFFE, 0, 0, 0, 0, $13);
+  { SW_HIDE }
+  if InPlaceOf <> 0 then
+    ShowWindow(InPlaceOf, 0);
+end;
+
+{ What other programs open below this window from then on, such as the question,
+  comes in front of it, and gets the keyboard if this one has it. }
+procedure MakeRoom;
+var
+  Window, Opened, Own, Process: Longword;
+  I: Integer;
+begin
+  Opened := 0;
+  GetWindowThreadProcessId(WizardForm.Handle, Own);
+  Window := NextWindow(WizardForm.Handle, 2);
+  while Window <> 0 do begin
+    if IsWindowVisible(Window) and (Window <> InPlaceOf) then begin
+      I := GetArrayLength(WereThere) - 1;
+      while (I >= 0) and (WereThere[I] <> Window) do
+        I := I - 1;
+      GetWindowThreadProcessId(Window, Process);
+      if (I < 0) and (Process <> Own) then
+        Opened := Window;
+    end;
+    Window := NextWindow(Window, 2);
+  end;
+  if Opened = 0 then
+    exit;
+  if GetForegroundWindow = WizardForm.Handle then
+    SetForegroundWindow(Opened);
+  { SWP_NOSIZE, SWP_NOMOVE and SWP_NOACTIVATE }
+  SetWindowPos(WizardForm.Handle, Opened, 0, 0, 0, 0, $13);
+end;
+
+procedure WindowsAskedAll;
+begin
+  if not Asks then
+    exit;
+  Asks := False;
+  Tell(UpdateStep, StepFilesInPlace);
+end;
+
 { ---- What moves ---------------------------------------------------------- }
 
 { Between nothing and all of it. }
@@ -1097,9 +1225,10 @@ begin
     { [Run] names its steps in StatusMsg. }
     case WizardForm.StatusLabel.Caption of
       'check': Begins('StepDisplay', 0.75, 3000);
-      'driver': Begins('StepDriver', 0.9, 12000);
+      { These two wait for an answer. }
+      'driver': Begins('StepDriver', 0.8, 5000);
+      'update': Begins('StepNewDriver', 0.95, 5000);
       'display': Begins('StepDisplay', 0.93, 5000);
-      'update': Begins('StepNewDriver', 0.98, 12000);
     end;
     if not WindowsMayAsk and not SaidSlow and (GetTickCount - StepSince >= SlowAfter) then begin
       SaidSlow := True;
@@ -1114,6 +1243,14 @@ begin
   if Starting and (Turned >= 1) then begin
     Starting := False;
     PressNext := True;
+  end;
+
+  if Asks and (GetTickCount - LookedAt >= LookEvery) then begin
+    LookedAt := GetTickCount;
+    if StaysHidden and not SaysSo and (GetTickCount - AsksSince >= SaysSoWithin) then
+      TakeItsPlace;
+    if not StaysHidden then
+      MakeRoom;
   end;
 
   Hover;
@@ -1512,6 +1649,9 @@ end;
 
 procedure DeinitializeSetup;
 begin
+  { It says how the update ended. SW_SHOWNOACTIVATE. }
+  if InPlaceOf <> 0 then
+    ShowWindow(InPlaceOf, 4);
   if Timer <> 0 then
     KillTimer(0, Timer);
 end;
