@@ -2657,16 +2657,30 @@ pub fn enable(_: &crate::control::SharedControl) {
     warn!("The v3 transport setting is on, but there is no OS keyring for it on this platform");
 }
 
+/// Whether no device was ever paired with the keys in `dir`, for certain: there
+/// are none, and nothing they were for. False if that can't be told.
+#[cfg(any(windows, target_os = "macos", test))]
+fn never_paired(dir: &std::path::Path, keyring: &impl eternal_credstore::Keyring) -> bool {
+    let nothing_kept = match std::fs::read_dir(dir) {
+        // The first start makes the id before it makes the keys.
+        Ok(mut files) => files.all(|file| file.is_ok_and(|file| file.file_name() == "host-id")),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    };
+    nothing_kept && matches!(keyring.load(), Ok(None))
+}
+
 /// Deletes pairings that can't be read any more, and starts with none. Every
 /// iPad pairs again.
 #[cfg(any(windows, target_os = "macos"))]
 pub fn start_over(shared: &crate::control::SharedControl) -> std::io::Result<()> {
+    let never_paired = store_dir().is_some_and(|dir| never_paired(&dir, &keyring()));
     keyring().delete()?;
     if let Some(id) = store_dir().map(|dir| dir.join("host-id")) {
         if std::fs::read(&id).is_ok_and(|id| id.len() != 16) {
             std::fs::remove_file(&id)?;
         }
     }
+    shared.pairing.lock().ipads.starts_over(never_paired);
     enable(shared);
     // Nothing from before pairs anyone either.
     remove(shared, None).map_err(std::io::Error::other)

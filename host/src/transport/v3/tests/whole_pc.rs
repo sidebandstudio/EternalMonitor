@@ -1736,6 +1736,59 @@ fn a_first_start_without_its_keys_settles_nothing() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// "Start over" in the same run: a PC where nothing was ever paired takes older
+/// apps again. One that may have had a pairing stays closed.
+#[test]
+fn starting_over_opens_only_a_pc_that_never_had_a_pairing() {
+    for (name, there, opens) in [
+        ("nothing", None, true),
+        ("database", Some("credentials-1.db"), false),
+        ("note", Some("older-apps"), false),
+        ("unknown", Some("something"), false),
+        ("keys", Some("keys"), false),
+    ] {
+        let dir = std::env::temp_dir().join(format!("em-over-{name}-{}", std::process::id()));
+        let keys = dir.join("credentials");
+        std::fs::create_dir_all(&keys).unwrap();
+        // They can't be written, or are there and can't be read.
+        let mut refused = MemKeyring::flushing();
+        refused.crash_at(0);
+        match there {
+            Some("keys") => refused.put(Some(b"damaged".to_vec())),
+            Some(file) => std::fs::write(keys.join(file), "x").unwrap(),
+            None => {}
+        }
+        let never = |keyring: &MemKeyring| never_paired(&keys, keyring);
+
+        let shared = crate::control::SharedControl::new(0, 10_000_000);
+        shared.pairing.lock().configure(true, TOKEN);
+        let path = dir.join(crate::ipads::RECORD);
+        let open = || Ipads::open(path.clone(), true, 0, crate::ipads::now_s());
+        shared.pairing.lock().ipads = open();
+        let looks = never(&refused);
+        assert_eq!(looks, opens, "{name}");
+        enable_in(&shared, &keys, refused.clone());
+        assert!(!shared.pairing.lock().ipads.takes_older(), "{name}");
+        assert_eq!(never(&refused), opens, "{name}: also after that start");
+
+        shared.pairing.lock().ipads.starts_over(never(&refused));
+        enable_in(&shared, &keys, MemKeyring::flushing());
+        let list = std::mem::take(&mut shared.pairing.lock().ipads);
+        assert_eq!(list.takes_older(), opens, "{name}");
+        for saver in list.savers() {
+            assert!(saver.flush(Duration::from_secs(20)));
+        }
+        let mut again = open();
+        again.beside_the_keys(&keys);
+        again.keys_opened(Some(false));
+        assert_eq!(again.takes_older(), opens, "{name}: at the next start");
+        for saver in again.savers() {
+            assert!(saver.flush(Duration::from_secs(20)));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
 /// What a start makes of the list of iPads and the note beside the keys.
 #[test]
 fn a_damaged_list_lets_nobody_in_who_was_turned_away() {

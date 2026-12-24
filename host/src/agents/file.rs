@@ -105,12 +105,18 @@ impl New {
     ///
     /// Whoever had the file open then can still save into it, and nobody would
     /// ever see that. So what was there is looked at once more a moment later,
-    /// and goes back if it has changed.
-    pub fn replaces(self, path: &Path, was: &[u8]) -> std::io::Result<bool> {
+    /// and goes back if it has changed and is `whole`. Half a file never does:
+    /// the rest of it would go where nobody looks.
+    pub fn replaces(
+        self,
+        path: &Path,
+        was: &[u8],
+        whole: impl Fn(&[u8]) -> bool,
+    ) -> std::io::Result<bool> {
         let Some(old) = patiently(|| self.swap(path, was))? else {
             return Ok(false);
         };
-        let Some(saved) = old.saved_since(was) else {
+        let Some(saved) = old.saved_since(was, whole) else {
             return Ok(true);
         };
         // Unless it was saved there as well, which is newer.
@@ -184,21 +190,24 @@ impl Old {
         Ok(text)
     }
 
-    /// What somebody has written into it since it was `was`, once they are
-    /// done.
-    fn saved_since(&self, was: &[u8]) -> Option<Vec<u8>> {
+    /// What somebody has written into it since it was `was`, if they are done
+    /// within a second and it is `whole`.
+    fn saved_since(&self, was: &[u8], whole: impl Fn(&[u8]) -> bool) -> Option<Vec<u8>> {
         self.0.as_ref()?;
         let mut last = was.to_vec();
         for _ in 0..10 {
             std::thread::sleep(HALF_WRITTEN);
             let now = self.text().ok()?;
-            // It is empty before they write.
-            if now == last && (!now.is_empty() || was.is_empty()) {
-                break;
+            if now == was {
+                return None;
+            }
+            if now == last && whole(&now) {
+                return Some(now);
             }
             last = now;
         }
-        (last != was && !last.is_empty()).then_some(last)
+        tracing::warn!("What an AI agent is saving just now is lost");
+        None
     }
 }
 

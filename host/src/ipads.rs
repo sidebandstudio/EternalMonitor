@@ -40,6 +40,8 @@ const LET_IN_AGAIN: u64 = 30 * DAY;
 const MAX_IPADS: usize = 64;
 /// The window says for this long that an iPad without v3 wants to connect.
 const SAID_FOR: u64 = 60 * 60;
+/// And for this long that another one does while one is connected.
+const BESIDE_FOR: u64 = 5 * 60;
 /// "Not now" this often within a day is for every iPad: whoever asks can
 /// make up another id each time.
 const NOT_NOWS: usize = 2;
@@ -66,7 +68,7 @@ struct Ipad {
 /// A time the clock didn't know. It becomes the first one that it does.
 const UNKNOWN: u64 = 0;
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Saved {
     ipads: Vec<Ipad>,
     /// Since when this list holds every iPad that connects, or [`UNKNOWN`].
@@ -272,6 +274,12 @@ impl Ipads {
         }
     }
 
+    /// The person starts over with new keys. `never_paired`: the old ones held
+    /// no iPad's for certain, so what is closed for this run only opens again.
+    pub fn starts_over(&mut self, never_paired: bool) {
+        self.saved.closed &= !(self.saved.unknown && never_paired);
+    }
+
     fn write_note(&self) {
         if let Some(note) = &self.note {
             let says = if self.saved.closed {
@@ -307,7 +315,12 @@ impl Ipads {
     }
 
     fn save(&self) {
-        if let (Some(path), Ok(text)) = (&self.path, serde_json::to_string(&self.saved)) {
+        // An older version doesn't know `unknown`: it has to read "closed".
+        let saved = Saved {
+            closed: self.saved.closed || self.saved.unknown,
+            ..self.saved.clone()
+        };
+        if let (Some(path), Ok(text)) = (&self.path, serde_json::to_string(&saved)) {
             self.saver.queue(path.clone(), text);
         }
     }
@@ -347,7 +360,7 @@ impl Ipads {
     /// Whether the window has to say so.
     pub fn is_asked_beside(&self, session: u32, now_s: u64) -> bool {
         self.beside
-            .is_some_and(|(during, at)| during == session && now_s.abs_diff(at) < SAID_FOR)
+            .is_some_and(|(during, at)| during == session && now_s.abs_diff(at) < BESIDE_FOR)
     }
 
     /// The person doesn't want to hear of it today.
@@ -834,6 +847,32 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// This one can end before it has looked at the keys.
+    #[test]
+    fn an_older_version_never_reads_open_while_it_isnt_known() {
+        let dir = std::env::temp_dir().join(format!("em-not-known-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(RECORD);
+        let says = |ipads: &Ipads, closed: bool| {
+            assert!(ipads.savers()[0].flush(std::time::Duration::from_secs(20)));
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(text.contains(&format!(r#""closed":{closed}"#)), "{text}");
+        };
+        for _ in 0..2 {
+            let mut ipads = Ipads::open(path.clone(), true, 0, DAY);
+            says(&ipads, true);
+            ipads.seen(1, true, DAY);
+            says(&ipads, true);
+            ipads.keys_opened(None);
+            says(&ipads, true);
+        }
+        let mut ipads = Ipads::open(path.clone(), true, 0, DAY);
+        ipads.keys_opened(Some(false));
+        assert!(ipads.takes_older());
+        says(&ipads, false);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn an_ipad_that_was_turned_away_is_said_until_not_now() {
         let mut ipads = list(true);
@@ -890,8 +929,11 @@ mod tests {
     fn one_that_asks_beside_another_is_as_quiet() {
         let mut ipads = list(true);
         ipads.asks_beside(7, DAY);
-        assert!(ipads.is_asked_beside(7, DAY + SAID_FOR - 1));
-        assert!(!ipads.is_asked_beside(7, DAY + SAID_FOR));
+        assert!(ipads.is_asked_beside(7, DAY + BESIDE_FOR - 1));
+        assert!(!ipads.is_asked_beside(7, DAY + BESIDE_FOR));
+        // Each try counts anew.
+        ipads.asks_beside(7, DAY + 200);
+        assert!(ipads.is_asked_beside(7, DAY + BESIDE_FOR + 199));
         assert!(!ipads.is_asked_beside(8, DAY), "that session is over");
         ipads.not_beside(DAY);
         ipads.asks_beside(8, 2 * DAY - 1);

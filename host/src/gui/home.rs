@@ -3,7 +3,6 @@
 //! picture, what it does.
 
 use std::sync::atomic::Ordering;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
@@ -29,7 +28,6 @@ use super::{
 };
 use crate::arrangement::Failed;
 use crate::control::{SharedControl, VddStatus};
-use crate::discovery::NearbyNames;
 use crate::fix::Problem;
 use crate::i18n::{self, tr, trf, Device};
 use crate::settings::KnownIpad;
@@ -86,8 +84,6 @@ pub(super) struct Home {
     desk_read: Option<f64>,
     /// The box that changes this PC's name, while it is open.
     pub(super) naming: Option<Naming>,
-    /// The other computers near by, while a device looks for this one.
-    pub(super) nearby: Option<Arc<NearbyNames>>,
     /// When the name was last changed there.
     pub(super) renamed: Option<f64>,
     qr: Option<(Zeroizing<String>, QrCode)>,
@@ -368,9 +364,6 @@ impl AnalyzerApp {
         }
         // Without it a first start can stand still here.
         self.older_ipad_card(ui, &stage);
-        if stage != Stage::Waiting {
-            self.home.nearby = None;
-        }
         if !first {
             self.another_card(ui, &stage);
         }
@@ -956,8 +949,7 @@ impl AnalyzerApp {
                 self.headline(ui, &title, &body);
             }
             if expected.is_none() {
-                let twin = self.which_of_two();
-                ways_to_connect(ui, platform, &self.control.shared.computer.shown(), twin);
+                ways_to_connect(ui, platform, &self.control.shared.computer.shown());
             }
         }
         self.foot(ui, |app, ui| {
@@ -1848,13 +1840,12 @@ pub(super) fn title(text: String) -> RichText {
         .color(TEXT)
 }
 
-fn ways_to_connect(ui: &mut Ui, platform: Platform, name: &str, twin: Option<String>) {
+fn ways_to_connect(ui: &mut Ui, platform: Platform, name: &str) {
     let name = i18n::name_in_text(name);
     let open = match platform {
         Platform::Windows => trf("Tap {pc} on your iPad.", &[("pc", &name)]),
         Platform::Mac => trf("Tap {mac} on your iPhone or iPad.", &[("mac", &name)]),
     };
-    let open = twin.unwrap_or(open);
     let icons = [Icon::Scan, Icon::Tablet, Icon::Plug];
     let card = |first, title, body| Card {
         kind: CardKind::Note(first),

@@ -111,8 +111,7 @@ mod windows_impl {
         sections: [Section; 2],
     }
 
-    /// For which size, which words, their language, and whether they are for
-    /// somebody with an iPhone.
+    /// For which size, which words, their language, and whom they are for.
     type Words = (usize, &'static str, Lang, i18n::Device);
 
     /// Who has the camera open, as Windows reports it.

@@ -2169,6 +2169,14 @@ fn an_older_app_is_let_in_with_a_click(pc: &Pc, results: &mut SnapshotResults) {
     assert!(takes(&shared) && !shows(&home, WANTS));
     assert!(shows(&home, "Now connect again on the iPad."));
     snapshot(&mut home, "home-older-app-let-in");
+    // Not once Settings has turned them away again.
+    eternal_host::transport::v3::take_older(&shared, false);
+    home.run_steps(4);
+    assert!(!shows(&home, "Now connect again on the iPad."));
+    ask(&shared);
+    home.run_steps(4);
+    press(&mut home, "Let it connect");
+    assert!(takes(&shared) && shows(&home, "Now connect again on the iPad."));
     // It does, and types the code as every new one.
     let mut again = hello(13, [0; 16]);
     if let ControlMessage::Hello2(hello) = &mut again {
@@ -3262,18 +3270,6 @@ fn the_pc_gets_the_name_its_user_gives_it(pc: &Pc, results: &mut SnapshotResults
     assert_eq!(shared.computer.shown(), "DESK-PC");
     let back = home.get_by_role_and_label(Role::Button, RENAME);
     assert!(back.is_focused(), "the pencil has the keyboard again");
-
-    // Another PC goes by this one's name: the app has both, each with its
-    // network name.
-    let which = "Another PC near you has this name too. Tap the one that says DESK-PC.";
-    shared.computer.choose("Den");
-    shared.computer.set_test_nearby(&["den", "Main PC"]);
-    home.run_steps(4);
-    assert_eq!(tap_this_pc(&home), which);
-    snapshot(&mut home, "home-two-of-one-name");
-    shared.computer.choose("");
-    home.run_steps(4);
-    assert_eq!(tap_this_pc(&home), "Tap DESK-PC on your iPad.");
 
     // Another PC has that name already.
     shared.computer.set_test_nearby(&["Main PC"]);
