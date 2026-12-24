@@ -4,6 +4,8 @@ function Names($w) { [Look]::Children($w) | ForEach-Object { "$([Look]::ClassOf(
 function Quit { $w = [Look]::Wizard(); [void][Look]::SetForegroundWindow($w); [Look]::Key(0x1B); for ($i = 0; $i -lt 50 -and [Look]::Wizard() -ne [IntPtr]::Zero; $i++) { Start-Sleep -Milliseconds 100 }; if ([Look]::Wizard() -ne [IntPtr]::Zero) { [Look]::Shot([IntPtr]::Zero, "$out\stuck.png"); Write-Output 'STUCK'; Get-Process | ? { $_.Name -like 'setup*' -or $_.Name -like '*.tmp' } | Stop-Process -Force } }
 function Follow($name, $every) { for ($i = 0; $i -lt 160; $i++) { if ([Look]::Wizard() -eq [IntPtr]::Zero) { return }; Shot ("$name-{0:00}" -f $i); Start-Sleep -Milliseconds $every }; Write-Output "$name DID NOT END" }
 
+(New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep -Milliseconds 500
+Write-Output ([Look]::Size(1920, 1080)); Start-Sleep 1
 $setup = Build '0.4.0' 'setup-new' $null
 switch -Wildcard ($Scene) {
     'fresh' {
@@ -11,13 +13,13 @@ switch -Wildcard ($Scene) {
         $p = Start-Process $setup -ArgumentList "/LOG=$out\fresh.log" -PassThru
         $w = Wait-Wizard
         Write-Output "window after $(((Get-Date) - $since).TotalMilliseconds) ms, dpi $([Look]::GetDpiForWindow($w))"
-        Start-Sleep -Milliseconds 900
+        0..9 | % { Shot ("open-{0:00}" -f $_); Start-Sleep -Milliseconds 40 }
         Shot 'home-en'; Names $w
         [Look]::Shot([IntPtr]::Zero, "$out\screen.png")
         $r = [Look]::Frame($w)
         [Look]::Click($r.Rt - 60, $r.B - 28); Start-Sleep -Milliseconds 600
         [Look]::Shot([IntPtr]::Zero, "$out\menu.png"); [Look]::Key(0x1B); Start-Sleep -Milliseconds 300
-        [Look]::Key(0x0D); Follow 'run' 60
+        [Look]::Click(($r.L + $r.Rt) / 2, $r.T + [int](($r.B - $r.T) * 0.64)); Follow 'run' 40
         Start-Sleep 1; [Look]::Shot([IntPtr]::Zero, "$out\after.png")
         Write-Output "exit $($p.HasExited) $($p.ExitCode) language $(Get-Content 'C:\Program Files\EternalMonitor\language.txt')"
         Get-ChildItem 'C:\Program Files\EternalMonitor' | ForEach-Object Name

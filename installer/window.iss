@@ -640,9 +640,9 @@ begin
   if Shortcut.Visible then begin
     SetFont(Shortcut.Font, 15, False, Shade(MutedColor, clWindowText));
     Shortcut.Caption := T('Shortcut');
-    { The box, and what it says. }
-    Place(Shortcut, Px(Margin), Page.Height - Px(40), Px(30) + TextWidth(Shortcut.Caption, 15), Px(24));
-    Place(TickArea, Px(Margin), Page.Height - Px(38), Px(22), Px(20));
+    { Our box is in front of the one Windows draws. }
+    Place(Shortcut, Px(Margin + 8), Page.Height - Px(40), Px(30) + TextWidth(Shortcut.Caption, 15), Px(24));
+    Place(TickArea, Px(Margin), Page.Height - Px(37), Px(25), Px(18));
     Tick.Left := 0;
     if IsRightToLeft then
       Tick.Left := TickArea.Width - Tick.Width;
@@ -717,6 +717,8 @@ begin
   if Index > 0 then begin
     Language := LanguageAt(Index - 1);
     ShowPage;
+    { So that Enter installs, and doesn't open the list again. }
+    WizardForm.ActiveControl := MainButton;
   end;
 end;
 
@@ -1089,7 +1091,11 @@ begin
   MainButton := AddButton(@PressMain);
   Shortcut := TNewCheckBox.Create(WizardForm);
   Shortcut.Parent := Page;
-  Shortcut.Checked := WizardIsTaskSelected('desktopicon');
+  { The font's color is the page's, the rest is the style's. }
+  Shortcut.StyleElements := [seClient];
+  { On, unless the command line says otherwise. }
+  Shortcut.Checked := (Pos('desktopicon', ExpandConstant('{param:TASKS|desktopicon}')) > 0) and
+    (Pos('!desktopicon', ExpandConstant('{param:TASKS|}') + ExpandConstant('{param:MERGETASKS|}')) = 0);
   Shortcut.OnClick := @ShortcutChanged;
   TickArea := TPanel.Create(WizardForm);
   Bare(TickArea);
