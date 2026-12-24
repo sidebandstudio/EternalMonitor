@@ -237,11 +237,9 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
-      - name: Install XcodeGen and streaming SDK
-        run: |
-          brew install xcodegen ffmpeg@7 pkgconf
-          echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@7)/lib/pkgconfig" >> "$GITHUB_ENV"
-      - uses: Swatinem/rust-cache@v2
+      # None of these tests streams from a PC, so no PC program is built here.
+      - name: Install XcodeGen
+        run: brew install xcodegen
       - name: Generate Xcode project
         working-directory: ios
         run: xcodegen generate
