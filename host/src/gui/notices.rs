@@ -103,6 +103,10 @@ impl AnalyzerApp {
             self.older_let_in = None;
             return;
         }
+        if !self.control.shared.pairing.lock().ipads.takes_older() {
+            // Settings has turned them away again.
+            self.older_let_in = None;
+        }
         let ok = tr("OK");
         if let Some(knock) = self.older_let_in {
             let mut seen = false;

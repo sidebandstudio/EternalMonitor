@@ -2156,6 +2156,14 @@ fn an_older_app_is_let_in_with_a_click(pc: &Pc, results: &mut SnapshotResults) {
     assert!(takes(&shared) && !shows(&home, WANTS));
     assert!(shows(&home, "Now connect again on the iPad."));
     snapshot(&mut home, "home-older-app-let-in");
+    // Not once Settings has turned them away again.
+    eternal_host::transport::v3::take_older(&shared, false);
+    home.run_steps(4);
+    assert!(!shows(&home, "Now connect again on the iPad."));
+    ask(&shared);
+    home.run_steps(4);
+    press(&mut home, "Let it connect");
+    assert!(takes(&shared) && shows(&home, "Now connect again on the iPad."));
     // It does, and types the code as every new one.
     let mut again = hello(13, [0; 16]);
     if let ControlMessage::Hello2(hello) = &mut again {
