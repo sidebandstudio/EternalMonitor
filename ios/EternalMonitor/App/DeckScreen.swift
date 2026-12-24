@@ -40,7 +40,7 @@ struct DeckScreen: View {
                         ProgressView().tint(Theme.accent).frame(maxWidth: .infinity, maxHeight: .infinity)
                             .accessibilityLabel(L("Getting your buttons"))
                     } else {
-                        keys(editor, room.size)
+                        keys(editor, room.size, room.safeAreaInsets)
                     }
                 }
             }
@@ -111,11 +111,14 @@ struct DeckScreen: View {
     private var header: some View {
         HStack(spacing: 10) {
             StatusDot(color: trouble == nil ? Theme.accent : Theme.warning, size: 8)
-            Image(systemName: computer?.kind?.symbol ?? "display").foregroundStyle(Theme.textMuted).accessibilityHidden(true)
-            Text(computer?.name ?? (model.deck.computer.isEmpty ? L("Your PC") : model.deck.computer))
-                .font(.app(17, .semibold, relativeTo: .headline))
-                .lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
+            // On a narrow screen the whole name says more than the picture.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    Image(systemName: computer?.kind?.symbol ?? "display").foregroundStyle(Theme.textMuted).accessibilityHidden(true)
+                    name
+                }
+                name
+            }
             Spacer(minLength: 8)
             if editing {
                 Button(L("Done")) { edit(false) }
@@ -151,6 +154,14 @@ struct DeckScreen: View {
         .padding(.trailing, DeckLayout.margin - 12)
         .frame(minHeight: Self.headerHeight)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private var name: some View {
+        Text(computer?.name ?? (model.deck.computer.isEmpty ? L("Your PC") : model.deck.computer))
+            .font(.app(17, .semibold, relativeTo: .headline))
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func edit(_ on: Bool) {
@@ -233,7 +244,7 @@ struct DeckScreen: View {
 
     /// Two pages at once where their keys stay large. Else every page as large
     /// as there is room for, and the next one a swipe away.
-    @ViewBuilder private func keys(_ editor: DeckEditor, _ size: CGSize) -> some View {
+    @ViewBuilder private func keys(_ editor: DeckEditor, _ size: CGSize, _ edges: EdgeInsets) -> some View {
         let room = CGSize(width: size.width - 2 * DeckLayout.margin, height: size.height - Self.top - DeckLayout.margin)
         let all = layout(in: room, largeKeys: largeKeys)
         Group {
@@ -250,7 +261,8 @@ struct DeckScreen: View {
                 let one = turns ? layout(in: CGSize(width: room.width, height: room.height - Self.dotsHeight + 10), largeKeys: true) : all
                 VStack(spacing: 0) {
                     ScrollView(.horizontal) {
-                        HStack(spacing: 0) {
+                        // The next page is beyond the strip beside the camera.
+                        HStack(spacing: max(edges.leading, edges.trailing)) {
                             ForEach(Array(zip(pages, one.pages)), id: \.0.id) { page, layout in
                                 ScrollView {
                                     grid(page, editor, layout)
