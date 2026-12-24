@@ -510,6 +510,18 @@ fn a_big_one_shows_whats_new_once(pc: &Pc, results: &mut SnapshotResults) {
     let mut again = window(&shared, OPENS, 1.0);
     assert!(!shows(&again, "What's new in EternalMonitor"));
     results.extend_harness(&mut again);
+    drop(again);
+    // Also after a Beta of the same release, if that never had the page.
+    let beta = format!("{CURRENT}-beta.20261224.1");
+    for (seen, comes) in [(None, true), (Some(beta.as_str()), false)] {
+        let kept = ended(pc, &beta, CURRENT, "setup_exit=0\n");
+        let shared = pc.opens(seen, "en", kept);
+        let mut home = window(&shared, OPENS, 1.0);
+        let page = shows(&home, "What's new in EternalMonitor");
+        let line = shows(&home, "Updated. Everything is as it was");
+        assert_eq!((page, line), (comes, !comes), "{seen:?}");
+        results.extend_harness(&mut home);
+    }
 }
 
 /// A new install has the first start and nothing about versions until that is

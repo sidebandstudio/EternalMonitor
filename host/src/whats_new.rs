@@ -151,6 +151,10 @@ fn release_of(version: &str) -> Option<Version> {
     Some(Version::new(version.major, version.minor, version.patch))
 }
 
+pub fn same_release(one: &str, other: &str) -> bool {
+    release_of(one) == release_of(other)
+}
+
 /// All changes up to `current`, the newest release first.
 pub fn all(current: &str, platform: Platform) -> Vec<&'static Release> {
     let current = release_of(current);
@@ -219,6 +223,8 @@ mod tests {
         // An older version that was put over it.
         assert_eq!(cards(Some("0.4.0"), "0.3.8"), 0);
         assert!(all("0.3.8", Platform::Windows).is_empty());
+        assert!(same_release("0.4.0-beta.6", "0.4.0"));
+        assert!(!same_release("0.3.9", "0.4.0-beta.6"));
     }
 
     #[test]

@@ -182,7 +182,11 @@ impl AnalyzerApp {
             self.updates.told_updated();
             return self;
         }
-        let before = self.updates.updated_from().or(seen);
+        // A Beta from before this page told nothing, so its own release is news.
+        let from = self.updates.updated_from();
+        let before = from
+            .filter(|from| seen.is_some() || !whats_new::same_release(from, CURRENT))
+            .or(seen);
         let since = whats_new::since(before.as_deref(), CURRENT, self.platform);
         if since.cards.is_empty() {
             if !(since.others.is_empty() && since.fixes.is_empty()) {
