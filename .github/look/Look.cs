@@ -30,6 +30,15 @@ public static class Look {
   [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct Hc { public int Size; public uint Flags; public string Scheme; }
   [DllImport("user32.dll", EntryPoint="SystemParametersInfoW", CharSet=CharSet.Unicode)] static extern bool SetContrast(uint a, uint b, ref Hc c, uint d);
   public static bool Contrast(bool on) { var h = new Hc { Flags = on ? 1u : 0u, Scheme = "High Contrast Black" }; h.Size = Marshal.SizeOf(h); return SetContrast(0x43, (uint)h.Size, ref h, 3); }
+  [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr w, uint id, ref Guid iid, [MarshalAs(UnmanagedType.IDispatch)] out object o);
+  [DllImport("oleacc.dll", CharSet=CharSet.Unicode)] static extern uint GetRoleText(uint r, StringBuilder s, uint n);
+  // What a screen reader is told.
+  public static string Role(IntPtr w) {
+    var iid = new Guid("618736e0-3c3d-11cf-810c-00aa00389b71"); object o; int e = AccessibleObjectFromWindow(w, 0xFFFFFFFC, ref iid, out o); if (e != 0) return "error " + e;
+    Func<string, object> get = n => { try { return o.GetType().InvokeMember(n, System.Reflection.BindingFlags.GetProperty, null, o, new object[] { 0 }); } catch (Exception x) { return x.GetType().Name; } };
+    var s = new StringBuilder(100); var r = get("accRole"); if (r is int) GetRoleText((uint)(int)r, s, 100);
+    return s + " '" + get("accName") + "' state " + get("accState") + " does " + get("accDefaultAction");
+  }
   public static void Aware() { SetProcessDpiAwareness(2); SetProcessDPIAware(); }
   public static string ClassOf(IntPtr w) { var s = new StringBuilder(200); GetClassName(w, s, 200); return s.ToString(); }
   public static string TextOf(IntPtr w) { var s = new StringBuilder(500); GetWindowText(w, s, 500); return s.ToString(); }

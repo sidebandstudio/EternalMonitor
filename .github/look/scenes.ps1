@@ -94,8 +94,7 @@ switch -Wildcard ($Scene) {
         foreach ($l in 'english', 'arabic') {
             Start-Process $setup -ArgumentList "/LANG=$l"; $w = Wait-Wizard; Start-Sleep 1
             foreach ($i in 1..3) { [Look]::Key(0x09); Start-Sleep -Milliseconds 250; Shot "tab-$l-$i"; $f = [Windows.Automation.AutomationElement]::FocusedElement.Current; Write-Output "tab $i $l : $($f.ControlType.ProgrammaticName) '$($f.Name)'" }
-            $root = [Windows.Automation.AutomationElement]::FromHandle($w)
-            $root.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | % { "$($_.Current.ControlType.ProgrammaticName) '$($_.Current.Name)' offscreen $($_.Current.IsOffscreen) focusable $($_.Current.IsKeyboardFocusable)" }
+            [Look]::Children($w) | % { "  $([Look]::ClassOf($_)): $([Look]::Role($_))" }
             Quit
         }
         # Another direction than Windows' language: picked in the list.
