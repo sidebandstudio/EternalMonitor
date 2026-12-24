@@ -1100,7 +1100,7 @@ fn select(
             "remote rule"
         },
         avoided = ?history.iter().filter(|f| gpus.contains(&f.gpu) && avoided(history, &f.gpu, &f.backend)).map(|f| (&f.gpu, &f.backend, &f.fault)).collect::<Vec<_>>(),
-        replacing_lost_device = replacing,
+        replacing_device = replacing,
         "Window renderer selected"
     );
     let drawing = match info.backend {

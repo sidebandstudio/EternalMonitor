@@ -68,6 +68,11 @@ The patch:
 - `RenderState` has no `available_adapters`. A DX12 adapter holds a device open
   on its card, so the list kept a device on every card, a laptop's sleeping
   one too, for as long as the window lived.
+- A window hidden in the tray for 10 s (`winit::Rest`, allowed by the host when
+  it hides the window) lets its device go and everything made on it, about all
+  the graphics memory the app has while nobody is connected. Once the window is
+  visible again a new one is made the way a lost one is replaced, off the
+  window's thread. It counts neither as a loss nor as a failed try.
 - `Renderer::upload_failed`, `winit::SKIPPED_FRAMES` and `winit::DEVICES_LOST`
   let the app see skipped frames and dropped devices. The host counts them, so
   a backend that only skips frames is never recorded as one that drew, and a
