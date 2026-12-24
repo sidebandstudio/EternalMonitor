@@ -219,7 +219,7 @@ struct PCsScreen<Notices: View>: View {
     var cable: (() -> Void)?
 
     var body: some View {
-        GeometryReader { geometry in page(rows: geometry.size.width < 600 || geometry.size.isLowScreen) }
+        GeometryReader { geometry in page(rows: geometry.size.width < 600 || geometry.size.isLowPage) }
     }
 
     private func page(rows: Bool) -> some View {

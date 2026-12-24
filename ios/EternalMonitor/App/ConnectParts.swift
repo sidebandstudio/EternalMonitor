@@ -11,6 +11,10 @@ extension EnvironmentValues {
 extension CGSize {
     /// The room an iPhone on its side leaves. iPhone Duo has more both ways.
     var isLowScreen: Bool { DeviceNoun.isPhone && height < 430 && width > height }
+
+    /// The same for a connect screen: a closed iPhone Duo on its side has no
+    /// room for the large pictures and the buttons under them either.
+    var isLowPage: Bool { DeviceNoun.isPhone && height < 470 && width > height }
 }
 
 /// A connect screen: its content in the middle, scrolling when large text or
@@ -24,7 +28,7 @@ struct ConnectPage<Content: View>: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let low = geometry.size.isLowScreen
+            let low = geometry.size.isLowPage
             ScrollView {
                 VStack(spacing: 0) { content }
                     .onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).maxY } action: { end = $0 }
