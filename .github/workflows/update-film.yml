@@ -1,6 +1,6 @@
 # Temporary: the two Setups for the film of an update.
 # Removed before the pull request.
-# Built again with what the first film showed.
+# Built again with what the first two films showed.
 name: Update Setups
 on:
   push:
