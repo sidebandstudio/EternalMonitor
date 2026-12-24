@@ -236,6 +236,29 @@ fn the_card_in_the_drivers_file_is_still_known_to_be_the_apps() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+/// The sizes the driver was given stay when the card is named there. Before
+/// 0.3.3 the file named none.
+#[test]
+fn the_drivers_file_keeps_its_sizes() {
+    let dir = folder("driver-sizes");
+    let (xml, record) = (dir.join("vdd_settings.xml"), dir.join("vdd-pin.txt"));
+    for (case, file) in every("vdd_settings.xml") {
+        let before = std::fs::read_to_string(&file).unwrap();
+        std::fs::copy(&file, &xml).unwrap();
+        let outcome = vdd_settings::apply_pin(&xml, &record, true, Some("Sample Graphics 9"));
+        assert_eq!(outcome.unwrap(), PinOutcome::Named, "{case}");
+        let after = std::fs::read_to_string(&xml).unwrap();
+        let sizes = |text: &str| {
+            let from = text.find("<resolutions>").unwrap();
+            text[from..].split_whitespace().collect::<String>()
+        };
+        assert_eq!(sizes(&after), sizes(&before), "{case}");
+        let named = vdd_settings::named_gpu(&after).unwrap();
+        assert_eq!(named.as_deref(), Some("Sample Graphics 9"), "{case}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn what_the_driver_does_with_the_pointer_is_still_known() {
     let dir = folder("pointer");
