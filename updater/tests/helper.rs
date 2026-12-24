@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use eternal_updater::{reason, sha256_hex, HelperArgs, UpdateResult, READY, RESULT_FILE};
+use eternal_updater::{
+    reason, sha256_hex, HelperArgs, UpdateResult, WindowWords, READY, RESULT_FILE,
+};
 
 struct Case {
     dir: PathBuf,
@@ -143,6 +145,23 @@ fn verified_setup_runs_silently_then_the_app_starts() {
             files_in_use: false
         })
     );
+}
+
+/// Update and close: Setup runs as always, and the app stays closed.
+#[test]
+fn the_app_stays_closed_when_it_was_being_closed() {
+    let mut c = case("close", "exit 0");
+    let words = WindowWords {
+        stays_closed: true,
+        ..WindowWords::default()
+    };
+    words.write(&c.dir).unwrap();
+    assert_eq!(run(&mut c), (READY.to_string(), 0));
+    assert!(matches!(
+        UpdateResult::read(&c.dir.join(RESULT_FILE)),
+        Some(UpdateResult::Setup { exit: 0, .. })
+    ));
+    assert!(!appears(&c.dir.join("relaunched"), Duration::from_secs(2)));
 }
 
 #[test]

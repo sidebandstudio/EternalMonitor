@@ -10,7 +10,9 @@
 //! installer open until Setup has finished and starts Setup suspended, letting
 //! it run only if Windows mapped that very file. After [`READY`] the host
 //! closes; from then on every path, failures included, ends with the
-//! installed app running again once that host has exited.
+//! installed app running again once that host has exited, unless somebody
+//! chose "Update and close". A small window ([`window`]) says what goes on in
+//! between.
 //!
 //! Threat model (SECURITY.md): network attackers are fully covered by HTTPS,
 //! the host allowlist and pinned hashes. Against malware already running as
@@ -28,7 +30,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub mod sha256;
 #[cfg(windows)]
 pub mod win;
+#[cfg(windows)]
+pub mod window;
+mod words;
 
+pub use words::WindowWords;
+
+/// How much of the bar the download fills in the app. The helper's window goes
+/// on from there.
+pub const DOWNLOADED: f32 = 0.4;
 /// The line the helper prints once the installer is locked and verified.
 pub const READY: &str = "ready";
 /// Inno Setup flags for an in-place upgrade: a progress window and the UAC
@@ -277,6 +287,13 @@ fn run_with(args: HelperArgs, out: &mut dyn Write, host_exit_wait: Duration) -> 
         }
     };
     log.note("installer locked and verified");
+    // There before the app goes.
+    let words = args.log.parent().map(WindowWords::read).unwrap_or_default();
+    let stays_closed = words.stays_closed;
+    let window = Shown::open(words, args.host_pid);
+    if !window.is_open() {
+        log.note("going on without a window");
+    }
     if writeln!(out, "{READY}").and_then(|()| out.flush()).is_err() {
         log.note("host is gone before the update started; not installing");
         skipped(reason::HOST_GONE);
@@ -325,6 +342,7 @@ fn run_with(args: HelperArgs, out: &mut dyn Write, host_exit_wait: Duration) -> 
                 ))
             }
         }
+        window.installs();
         run_setup(&args, &installer.file).map_err(|error| (reason::SETUP_NOT_STARTED, error))
     }));
     let result = match installed {
@@ -365,16 +383,95 @@ fn run_with(args: HelperArgs, out: &mut dyn Write, host_exit_wait: Duration) -> 
         log.note("cannot wait for EternalMonitor to close; not starting it again");
         return 6;
     }
+    if stays_closed {
+        // The next start says how it went.
+        log.note("EternalMonitor stays closed, as asked");
+        return 0;
+    }
+    window.opens();
     match relaunch(&args.app, &args.app_args) {
-        Ok(()) => {
+        Ok(app) => {
             log.note("EternalMonitor started");
+            window.until_it_is_back(&app);
             0
         }
         Err(error) => {
             log.note(&format!("could not start EternalMonitor: {error}"));
+            window.by_hand();
             5
         }
     }
+}
+
+/// The helper's window, where there is one. The update never depends on it.
+struct Shown {
+    #[cfg(windows)]
+    window: Option<window::Window>,
+}
+
+#[cfg(windows)]
+impl Shown {
+    /// How long the app may take to show its window again.
+    const BACK_WITHIN: Duration = Duration::from_secs(15);
+    /// Long enough to read one line.
+    const READ: Duration = Duration::from_secs(8);
+
+    fn open(words: WindowWords, host_pid: u32) -> Self {
+        let window = window::Window::open(words, host_pid);
+        Self { window }
+    }
+
+    fn is_open(&self) -> bool {
+        self.window.is_some()
+    }
+
+    fn says(&self, now: window::Now) {
+        if let Some(window) = &self.window {
+            window.now(now);
+        }
+    }
+
+    fn installs(&self) {
+        self.says(window::Now::Installs);
+    }
+
+    fn opens(&self) {
+        self.says(window::Now::Opens);
+    }
+
+    /// Gives way to the app's own window.
+    fn until_it_is_back(&self, app: &std::os::windows::io::OwnedHandle) {
+        if self.is_open() {
+            let ended = || win::wait(app, Some(Duration::ZERO)).is_some();
+            window::shows_a_window(win::pid(app), Self::BACK_WITHIN, ended);
+        }
+    }
+
+    fn by_hand(&self) {
+        if self.is_open() {
+            self.says(window::Now::ByHand);
+            std::thread::sleep(Self::READ);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+impl Shown {
+    fn open(_: WindowWords, _: u32) -> Self {
+        Self {}
+    }
+
+    fn is_open(&self) -> bool {
+        false
+    }
+
+    fn installs(&self) {}
+
+    fn opens(&self) {}
+
+    fn until_it_is_back(&self, (): &()) {}
+
+    fn by_hand(&self) {}
 }
 
 /// The verified installer, kept open with the pinned folder that holds it.
@@ -636,7 +733,7 @@ pub fn quote_arg(arg: &str) -> String {
 /// Starts the installed app again with the host's arguments, passing on none
 /// of this helper's handles.
 #[cfg(windows)]
-pub fn relaunch(app: &Path, args: &[OsString]) -> io::Result<()> {
+pub fn relaunch(app: &Path, args: &[OsString]) -> io::Result<std::os::windows::io::OwnedHandle> {
     win::start(app, &app_command_line(app, args))
 }
 
