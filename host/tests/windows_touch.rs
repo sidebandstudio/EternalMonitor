@@ -4,7 +4,10 @@
 //! into one in each corner of each monitor. It needs
 //! a signed-in session that nobody uses, so it only runs when asked for:
 //!
-//!     cargo test -p eternal-host --test windows_touch -- --ignored --nocapture
+//!     cargo test -p eternal-host --test windows_touch fingers -- --ignored --nocapture
+//!
+//! With `ring` in place of `fingers` a pen moves under the ring of a graphics
+//! tablet instead, and the test says what the ring costs.
 //!
 //! It touches nothing but its own windows, which never take the focus, puts
 //! the mouse pointer back, and ends as soon as someone uses the mouse or
@@ -17,7 +20,8 @@ use std::time::{Duration, Instant};
 
 use eternal_host::input::windows_inject::{become_per_monitor_dpi_aware, virtual_screen};
 use eternal_host::input::{
-    CaptureGeometry, InputThread, Touch, KIND_PENCIL, PHASE_BEGAN, PHASE_ENDED, PHASE_MOVED,
+    CaptureGeometry, InputRelay, InputThread, Touch, KIND_PENCIL, PHASE_BEGAN, PHASE_ENDED,
+    PHASE_MOVED,
 };
 use eternal_wire::v2::control::{Finger, FingerPhase, Fingers, InputEvent};
 use windows::core::{w, PCWSTR};
@@ -38,12 +42,13 @@ use windows::Win32::UI::Input::Pointer::{
     POINTER_FLAG_INCONTACT, POINTER_FLAG_INRANGE, POINTER_INFO, POINTER_TOUCH_INFO,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorInfo, GetCursorPos,
-    GetForegroundWindow, PeekMessageW, RegisterClassW, SetCursorPos, ShowWindow, WindowFromPoint,
-    CURSORINFO, CURSOR_SHOWING, MSG, PM_REMOVE, PT_TOUCH, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE,
-    WM_CONTEXTMENU, WM_GESTURE, WM_INPUT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, FindWindowW, GetCursorInfo,
+    GetCursorPos, GetForegroundWindow, GetWindowDisplayAffinity, GetWindowRect, IsWindowVisible,
+    PeekMessageW, RegisterClassW, SetCursorPos, ShowWindow, WindowFromPoint, CURSORINFO,
+    CURSOR_SHOWING, MSG, PM_REMOVE, PT_TOUCH, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE, WM_CONTEXTMENU,
+    WM_GESTURE, WM_INPUT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_POINTERCAPTURECHANGED,
+    WM_POINTERDOWN, WM_POINTERUP, WM_POINTERUPDATE, WM_RBUTTONDOWN, WM_RBUTTONUP, WNDCLASSW,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 /// Not in the features the host has.
@@ -143,6 +148,20 @@ unsafe extern "system" fn new_program(window: HWND, message: u32, w: WPARAM, l: 
         }
         WM_POINTERCAPTURECHANGED => note(Seen::LostCapture(id)),
         _ => return old_program(window, message, w, l),
+    }
+    LRESULT(0)
+}
+
+/// Takes a pen and paints nothing: only the ring gives Windows work.
+unsafe extern "system" fn still_program(
+    window: HWND,
+    message: u32,
+    w: WPARAM,
+    l: LPARAM,
+) -> LRESULT {
+    match message {
+        WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP => note(Seen::Update(0)),
+        _ => return DefWindowProcW(window, message, w, l),
     }
     LRESULT(0)
 }
@@ -829,9 +848,171 @@ fn on_windows(places: Vec<(PCWSTR, CaptureGeometry)>, drive: impl FnOnce() + Sen
     }
 }
 
+/// The Pencil on a tablet, straight into Windows.
+struct Pencil {
+    relay: InputRelay,
+    events: u32,
+}
+
+impl Pencil {
+    /// How long Windows took it, and when the window heard of it.
+    fn says(&mut self, phase: u8, buttons: u8, x: f64, output: CaptureGeometry) -> [Duration; 2] {
+        self.events += 1;
+        let event = InputEvent {
+            input_ver: 1,
+            kind: KIND_PENCIL,
+            phase,
+            buttons,
+            event_id: self.events,
+            x_norm: (x * 65_535.0) as u16,
+            y_norm: 32_768,
+            pressure_x1000: u16::from(buttons) * 500,
+            scroll_dx: 0,
+            scroll_dy: 0,
+            keycode: 0,
+            modifiers: 0,
+            client_time_us: u64::from(self.events) * 4_000,
+            tilt_x: 0,
+            tilt_y: 0,
+        };
+        take();
+        let started = Instant::now();
+        self.relay.relay(1, &event, output);
+        let taken = started.elapsed();
+        while started.elapsed() < Duration::from_millis(50) {
+            if let Some((at, _)) = take().first() {
+                return [taken, *at - started];
+            }
+            std::thread::sleep(Duration::from_micros(100));
+        }
+        [taken, Duration::MAX]
+    }
+}
+
+fn ring() -> Option<HWND> {
+    unsafe { FindWindowW(w!("EternalMonitor.PenRing"), None) }
+        .ok()
+        .filter(|ring| unsafe { IsWindowVisible(*ring) }.as_bool())
+}
+
+fn area(window: HWND) -> RECT {
+    let mut area = RECT::default();
+    unsafe { GetWindowRect(window, &mut area) }.unwrap();
+    area
+}
+
+/// The ring is where the pen is on every monitor and takes nothing. Then
+/// what it costs: the same strokes in turns without it and with it.
+fn drive_ring(places: Vec<CaptureGeometry>) {
+    let mut pencil = Pencil {
+        relay: InputRelay::default(),
+        events: 0,
+    };
+    pencil.relay.mark_pen(true);
+    for place in &places {
+        pencil.says(PHASE_MOVED, 0, 0.5, *place);
+        pause(100);
+        let window = ring().expect("a ring where the pen hovers");
+        let RECT {
+            left,
+            top,
+            right,
+            bottom,
+        } = area(window);
+        let (x, y) = middle(*place);
+        let off = ((left + right) / 2 - x)
+            .abs()
+            .max(((top + bottom) / 2 - y).abs());
+        println!("{place:?}: a ring window {} px wide", right - left);
+        expect("the ring is around the pen", off <= 1, true);
+        // On the line, where the ring isn't clear.
+        let on_line = (left..x).all(|x| unsafe { WindowFromPoint(POINT { x, y }) } != window);
+        expect("the ring lets everything through", on_line, true);
+        let mut affinity = 0;
+        let _ = unsafe { GetWindowDisplayAffinity(window, &mut affinity) };
+        expect("left out of recordings", affinity, 0x11);
+    }
+    for (what, buttons) in [("hovers", 0), ("draws", 1)] {
+        for round in 0..6 {
+            let on = round % 2 == 1;
+            pencil.relay.mark_pen(on);
+            pencil.says(PHASE_MOVED, 0, 0.1, places[0]);
+            if buttons == 1 {
+                pencil.says(PHASE_BEGAN, 1, 0.1, places[0]);
+            }
+            pause(300);
+            let clock = || {
+                let now = std::time::SystemTime::now();
+                let since = now.duration_since(std::time::UNIX_EPOCH).unwrap();
+                since.as_millis()
+            };
+            let (from, started) = (clock(), Instant::now());
+            let mut took = [Vec::new(), Vec::new()];
+            while started.elapsed() < Duration::from_secs(6) {
+                let next = Instant::now() + Duration::from_micros(4_167);
+                let x = 0.5 - 0.4 * (started.elapsed().as_secs_f64() * 2.0).cos();
+                let phase = PHASE_MOVED;
+                for (all, one) in took
+                    .iter_mut()
+                    .zip(pencil.says(phase, buttons, x, places[0]))
+                {
+                    all.push(one);
+                }
+                assert!(!SOMEBODY.load(Ordering::SeqCst), "somebody uses the PC");
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
+            }
+            let [taken, heard] = took.map(|mut all| {
+                all.sort();
+                [50, 95, 99].map(|part| all[(all.len() - 1) * part / 100])
+            });
+            println!(
+                "{what}, ring {on}, {from} to {}: Windows took it in {taken:?}, the window heard after {heard:?}",
+                clock()
+            );
+            if buttons == 1 {
+                pencil.says(PHASE_ENDED, 0, 0.5, places[0]);
+            }
+        }
+    }
+    pencil.relay.mark_pen(true);
+    pencil.says(PHASE_MOVED, 0, 0.5, places[0]);
+    pause(100);
+    expect("a ring again", ring().is_some(), true);
+    pencil.relay.reset();
+    pause(100);
+    expect("no ring without the pen", ring().is_none(), true);
+}
+
 #[test]
 #[ignore = "touches the screen of a signed-in session"]
-fn fingers_reach_both_kinds_of_programs() {
+fn the_ring_around_the_pencil_takes_nothing() {
+    let cursor = prepared();
+    let class = WNDCLASSW {
+        lpfnWndProc: Some(still_program),
+        hInstance: unsafe { GetModuleHandleW(None) }.unwrap().into(),
+        hbrBackground: HBRUSH(unsafe { GetStockObject(WHITE_BRUSH) }.0),
+        lpszClassName: w!("EternalPenStill"),
+        ..Default::default()
+    };
+    assert_ne!(unsafe { RegisterClassW(&class) }, 0);
+    let in_front = unsafe { GetForegroundWindow() };
+    let places: Vec<_> = displays()
+        .into_iter()
+        .map(|display| CaptureGeometry {
+            left: middle(display).0 - 300,
+            top: middle(display).1 - 200,
+            width: 600,
+            height: 400,
+        })
+        .collect();
+    let windows = places.iter().map(|place| (w!("EternalPenStill"), *place));
+    let windows = windows.collect();
+    let run = std::panic::catch_unwind(|| on_windows(windows, move || drive_ring(places)));
+    finished(cursor, in_front, run);
+}
+
+/// Ends where somebody uses the PC. Where the pointer was.
+fn prepared() -> POINT {
     let _ = tracing_subscriber::fmt()
         .with_env_filter("warn,eternal_host::input=info")
         .with_ansi(false)
@@ -847,7 +1028,28 @@ fn fingers_reach_both_kinds_of_programs() {
     assert!(idle > 120_000, "somebody used the PC a moment ago");
     let mut cursor = POINT::default();
     let _ = unsafe { GetCursorPos(&mut cursor) };
+    cursor
+}
 
+/// Puts the pointer back and says all that was wrong.
+fn finished(cursor: POINT, in_front: HWND, run: std::thread::Result<()>) {
+    let _ = unsafe { SetCursorPos(cursor.x, cursor.y) };
+    if let Err(panic) = run {
+        std::panic::resume_unwind(panic);
+    }
+    expect(
+        "the program in front stays",
+        unsafe { GetForegroundWindow() } == in_front,
+        true,
+    );
+    let wrong = WRONG.lock().unwrap_or_else(PoisonError::into_inner);
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+#[ignore = "touches the screen of a signed-in session"]
+fn fingers_reach_both_kinds_of_programs() {
+    let cursor = prepared();
     let (new, old) = (w!("EternalTouchNew"), w!("EternalTouchOld"));
     for (name, procedure) in [
         (
@@ -877,15 +1079,5 @@ fn fingers_reach_both_kinds_of_programs() {
         let places = corners().into_iter().map(|corner| (new, covers(corner)));
         on_windows(places.collect(), tap_corners);
     });
-    let _ = unsafe { SetCursorPos(cursor.x, cursor.y) };
-    if let Err(panic) = run {
-        std::panic::resume_unwind(panic);
-    }
-    expect(
-        "the program in front stays",
-        unsafe { GetForegroundWindow() } == in_front,
-        true,
-    );
-    let wrong = WRONG.lock().unwrap_or_else(PoisonError::into_inner);
-    assert!(wrong.is_empty(), "{wrong:#?}");
+    finished(cursor, in_front, run);
 }

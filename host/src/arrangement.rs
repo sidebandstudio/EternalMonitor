@@ -95,9 +95,22 @@ impl Screen {
     }
 
     /// Windows and macOS put the primary display's corner at the origin.
-    fn primary(&self) -> bool {
+    pub fn primary(&self) -> bool {
         (self.left, self.top) == (0, 0)
     }
+}
+
+/// What Windows calls a monitor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MonitorName {
+    /// As [`Screen::id`].
+    pub id: (u64, u32),
+    /// The display it shows, as `\\.\DISPLAY1`: what a choice is saved as.
+    pub device: String,
+    /// What its maker calls it, or empty.
+    pub name: String,
+    /// The screen of a laptop.
+    pub built_in: bool,
 }
 
 /// The smallest box around the PC's own screens: left, top, right, bottom.
@@ -605,6 +618,7 @@ pub struct Desk(Mutex<State>);
 #[derive(Debug, Default)]
 struct State {
     screens: Vec<Screen>,
+    names: Vec<MonitorName>,
     /// The iPad they were read with.
     ipad: Option<u64>,
     /// Counts the moves asked for and done, so a read that began before one
@@ -627,6 +641,15 @@ impl Desk {
     /// The screens as last read.
     pub fn screens(&self) -> Vec<Screen> {
         self.0.lock().screens.clone()
+    }
+
+    /// What Windows calls the monitors, as last read.
+    pub fn names(&self) -> Vec<MonitorName> {
+        self.0.lock().names.clone()
+    }
+
+    pub fn named(&self, names: Vec<MonitorName>) {
+        self.0.lock().names = names;
     }
 
     /// The side `ipad` is on, or on its way to. Before it has a place on the
@@ -788,7 +811,11 @@ pub fn refresh(shared: &crate::control::SharedControl) {
             .name("desk-read".into())
             .spawn(move || {
                 let moves = shared.desk.moves();
-                if let Some((screens, _)) = Now.read() {
+                if let Some((screens, layout)) = Now.read() {
+                    #[cfg(windows)]
+                    shared.desk.named(layout.names());
+                    #[cfg(not(windows))]
+                    drop(layout);
                     let ipad = ipad_on_it(&shared);
                     #[cfg(target_os = "macos")]
                     let ipad = settled(ipad, crate::capture::placing_second_screen());
@@ -1024,6 +1051,26 @@ mod windows_impl {
         modes: Vec<DISPLAYCONFIG_MODE_INFO>,
         /// Each screen's source mode in `modes`, by [`Screen::id`].
         sources: Vec<((u64, u32), usize)>,
+    }
+
+    impl Layout {
+        pub(super) fn names(&self) -> Vec<super::MonitorName> {
+            self.paths
+                .iter()
+                .filter_map(|path| {
+                    let (name, built_in) = crate::vdd_snapshot::monitor_name(path);
+                    Some(super::MonitorName {
+                        id: (
+                            crate::vdd_snapshot::luid_value(path.targetInfo.adapterId),
+                            path.targetInfo.id,
+                        ),
+                        device: crate::gpu_preference::source_name(path)?,
+                        name,
+                        built_in,
+                    })
+                })
+                .collect()
+        }
     }
 
     /// A path's source mode. Without QDC_VIRTUAL_MODE_AWARE the index is the

@@ -68,6 +68,8 @@ pub struct SharedControl {
     /// Numbers each mapping the tablet gets, across stream restarts.
     pub(crate) tablet_mapping: Arc<AtomicU32>,
     pub(crate) tablet_mode: bool,
+    /// A graphics tablet's Pencil has a ring around it on the monitor.
+    pub mark_pen: Arc<AtomicBool>,
     /// The transport ended the tablet mode, until the window has saved that.
     pub(crate) tablet_left: Arc<Mutex<Option<TabletLeft>>>,
     /// Live status of the managed virtual extended display, surfaced in the GUI so a tester
@@ -325,6 +327,7 @@ impl SharedControl {
             tablet_target: Arc::new(Mutex::new(CaptureTarget::PrimaryAuto)),
             tablet_mapping: Arc::new(AtomicU32::new(0)),
             tablet_mode: false,
+            mark_pen: Arc::new(AtomicBool::new(true)),
             tablet_left: Arc::new(Mutex::new(None)),
             vdd_status: Arc::new(Mutex::new(VddStatus::Inactive)),
             vdd_problem: Arc::new(Mutex::new(None)),
