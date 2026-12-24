@@ -262,6 +262,9 @@ stays in the iPad's **Settings**: touch and the screen at the top, drawing under
 
 - **Tap** to click. **Drag** to move something. **Two fingers** scroll.
   **Touch and hold** to right-click. Apple Pencil works as a pen in Windows.
+  On a Windows PC, **iPad settings** > **Fingers work as** > **Touchscreen** gives
+  Windows all your fingers instead, so you can pinch, too. Then only the small bar
+  opens the controls. See [what fingers work as](docs/keyboard-input.md#what-fingers-work-as).
 - **Open the controls:** tap the small bar at the top of the picture, or pull
   it down. A tap with **three fingers** works too. Slide the bar sideways if it
   covers something. Tap beside the controls to close them.

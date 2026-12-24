@@ -8,7 +8,7 @@
 //! other platforms record events for the end-to-end tests instead. The
 //! macOS conversion to CGEvents is [`mac`].
 
-use eternal_wire::v2::control::InputEvent;
+use eternal_wire::v2::control::{Fingers, InputEvent};
 mod hid;
 pub use hid::hid_to_scancode;
 #[cfg(any(target_os = "macos", test))]
@@ -19,10 +19,15 @@ use neutral::{Button, InputIntent, NormPoint};
 mod injector;
 #[cfg(test)]
 pub(crate) use injector::{tests::Taps, Sink};
-pub use injector::{Injector, InputThread};
+pub use injector::{Injector, InputThread, Touch};
+
+mod touch;
+pub use touch::{TouchContact, TouchPhase};
 
 #[cfg(windows)]
 pub mod windows_inject;
+#[cfg(windows)]
+mod windows_touch;
 
 #[cfg(any(windows, test))]
 mod pen_contact;
@@ -83,6 +88,11 @@ pub const PHASE_CANCELLED: u8 = 3;
 pub enum Injection {
     /// Native pen coordinates are desktop pixels, not SendInput's 0..65535 space.
     Pen(PenSample),
+    /// One finger of a touchscreen's frame, in desktop pixels too.
+    Touch(TouchContact),
+    /// The touchscreen went, and what was down on it is cancelled.
+    #[cfg(not(windows))]
+    TouchGone,
     KeyDown {
         scan: u16,
         extended: bool,
@@ -587,6 +597,33 @@ pub struct InputRelay {
     logged_mapping: Option<InputMapping>,
     #[cfg(windows)]
     pen_device: windows_inject::PenDevice,
+    #[cfg(windows)]
+    touch: touch::TouchDevice<windows_touch::Win32Touch>,
+    #[cfg(not(windows))]
+    touch: touch::TouchDevice<RecordedTouch>,
+}
+
+/// Off Windows, a touchscreen that takes every frame and records it.
+#[cfg(not(windows))]
+#[derive(Debug, Default)]
+struct RecordedTouch;
+
+#[cfg(not(windows))]
+impl touch::TouchApi for RecordedTouch {
+    type Handle = ();
+    type Error = std::convert::Infallible;
+    fn create(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn destroy(&mut self, (): ()) {
+        recorder::record(&[Injection::TouchGone]);
+    }
+    fn inject(&mut self, (): (), frame: &[TouchContact]) -> touch::Taken {
+        let frame: Vec<_> = frame.iter().copied().map(Injection::Touch).collect();
+        recorder::record(&frame);
+        log_injections(&frame);
+        touch::Taken::Yes
+    }
 }
 
 #[derive(Debug, Default)]
@@ -775,6 +812,43 @@ impl InputRelay {
         }
     }
 
+    /// Whether Windows gave no touch device when a finger needed one.
+    pub fn touch_refused(&self) -> bool {
+        self.touch.refused()
+    }
+
+    /// The fingers on the picture, for a touchscreen's; see
+    /// [`touch::TouchDevice::fingers`].
+    pub fn fingers(
+        &mut self,
+        session_id: u32,
+        fingers: &Fingers,
+        output: CaptureGeometry,
+        late: bool,
+    ) {
+        if !self
+            .session
+            .as_ref()
+            .is_some_and(|(id, _)| *id == session_id)
+        {
+            self.reset();
+            self.session = Some((session_id, EventDeduper::default()));
+        }
+        self.log_mapping(session_id, output, current_virtual_screen(output));
+        self.touch
+            .fingers(session_id, fingers, output, late, std::time::Instant::now());
+    }
+
+    /// Names resting fingers to Windows again, and ends them if the iPad
+    /// went silent.
+    pub fn keep_fingers_alive(&mut self, output: Option<CaptureGeometry>) {
+        self.touch.tick(output, std::time::Instant::now());
+    }
+
+    pub fn fingers_tick_needed(&self) -> bool {
+        self.touch.tick_needed()
+    }
+
     /// Whether the transport's refresh tick has pen work: a native device to
     /// keep alive, mouse fallback input Windows refused, or moves that wait
     /// for the end of a tap.
@@ -860,6 +934,7 @@ impl InputRelay {
                 .collect()
         };
         self.inject(&releases);
+        self.touch.reset();
         self.dropped = DroppedPresses::default();
         self.session = None;
         self.pen_sequence = None;
@@ -2176,6 +2251,107 @@ mod tests {
         relay.keep_pen_alive(Some(output));
         assert_eq!(phases()[0], PenPhase::Move);
         assert!(!relay.pen_tick_needed());
+    }
+
+    /// Everything is released in the middle of a touch: the finger ends at
+    /// once. What was said before that still counts for nothing after it, and
+    /// the next touch counts.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_release_of_everything_ends_the_fingers_at_once_and_old_words_stay_old() {
+        use eternal_wire::v2::control::{Finger, FingerPhase};
+        let output = rect(0, 0, 1920, 1080);
+        recorder::take();
+        let mut relay = InputRelay::default();
+        let say = |relay: &mut InputRelay, number, contact| {
+            let finger = Finger {
+                contact,
+                phase: FingerPhase::Down,
+                x_norm: 100,
+                y_norm: 100,
+                radius: 0,
+            };
+            let fingers = Fingers {
+                number,
+                client_time_us: 1,
+                fingers: vec![finger],
+            };
+            relay.fingers(1, &fingers, output, false);
+            recorder::take()
+                .into_iter()
+                .map(|landed| match landed {
+                    Injection::Touch(contact) => Some(contact.phase),
+                    Injection::TouchGone => None,
+                    other => panic!("unexpected {other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(say(&mut relay, 7, 1), [Some(TouchPhase::Down)]);
+        relay.reset();
+        assert_eq!(recorder::take(), [Injection::TouchGone]);
+        assert_eq!(say(&mut relay, 6, 2), []);
+        assert_eq!(say(&mut relay, 8, 1), [], "held through it");
+        assert_eq!(say(&mut relay, 9, 2), [Some(TouchPhase::Down)]);
+    }
+
+    /// The Pencil comes down beside a resting finger. Whenever the word that
+    /// ends the finger comes, the finger ends without a tap, and the Pencil's
+    /// tap waits for its end all the same.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_pencil_tap_stays_where_it_began_while_fingers_end() {
+        use eternal_wire::v2::control::{Finger, FingerPhase};
+        use PenPhase::{Down, Move, Up};
+        let output = rect(0, 0, 2420, 1668);
+        let fingers = |number, contact, phase| Fingers {
+            number,
+            client_time_us: 1,
+            fingers: vec![Finger {
+                contact,
+                phase,
+                x_norm: 20_000,
+                y_norm: 100,
+                radius: 0,
+            }],
+        };
+        for ends_before in 0..=4 {
+            recorder::take();
+            let mut relay = InputRelay::default();
+            relay.clean_taps = true;
+            relay.fingers(1, &fingers(1, 1, FingerPhase::Down), output, false);
+            let phases = [PHASE_BEGAN, PHASE_MOVED, PHASE_MOVED, PHASE_ENDED];
+            for id in 0..=phases.len() {
+                if id == ends_before {
+                    // Named again, as the iPad does it.
+                    relay.fingers(1, &fingers(2, 1, FingerPhase::Cancelled), output, false);
+                    relay.fingers(1, &fingers(3, 1, FingerPhase::Cancelled), output, false);
+                }
+                if let Some(&phase) = phases.get(id) {
+                    let mut e = event(KIND_PENCIL, phase, 30_000 + 40 * id as u16, 100);
+                    e.input_ver = 2;
+                    e.event_id = id as u32 + 1;
+                    relay.relay(1, &e, output);
+                }
+                relay.keep_fingers_alive(Some(output));
+            }
+            relay.fingers(1, &fingers(4, 2, FingerPhase::Down), output, false);
+
+            let (mut pen, mut touch) = (Vec::new(), Vec::new());
+            for landed in recorder::take() {
+                match landed {
+                    Injection::Pen(sample) => pen.push((sample.phase, sample.x)),
+                    // Resting fingers are named again, by the clock.
+                    Injection::Touch(contact) if contact.phase == TouchPhase::Move => {}
+                    Injection::Touch(contact) => touch.push(Some(contact.phase)),
+                    Injection::TouchGone => touch.push(None),
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+            let stays = [(Down, 1107), (Move, 1107), (Move, 1107), (Up, 1107)];
+            assert_eq!(pen, stays, "ended before {ends_before}");
+            let ends = [Some(TouchPhase::Down), None, Some(TouchPhase::Down)];
+            assert_eq!(touch, ends, "ended before {ends_before}");
+        }
     }
 
     /// What lands of a contact that ends without a lift, after `rests` with a

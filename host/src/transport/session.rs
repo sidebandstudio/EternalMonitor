@@ -11,15 +11,15 @@ use std::time::{Duration, Instant};
 
 use super::link::{LinkId, PeerId};
 use eternal_wire::v2::control::{
-    newer_wish, ByeReason, ControlHeader, ControlMessage, DeviceState, FailedReason, Hello2,
-    HelloAck, HelloStatus, InputEvent, KeyframeRequest, Nack, ReceiverReport, ScreenAsk,
+    newer_wish, ByeReason, ControlHeader, ControlMessage, DeviceState, FailedReason, Fingers,
+    Hello2, HelloAck, HelloStatus, InputEvent, KeyframeRequest, Nack, ReceiverReport, ScreenAsk,
     ScreenState, StreamConfig, DEVICE_NAME, DEVICE_SENDS_INPUT, FEATURE_CHECKS_UPDATES,
     FEATURE_COMPUTER, FEATURE_DECK, FEATURE_DEVICE_SETTINGS, FEATURE_LIVE_HOST_CAPS,
     FEATURE_MEDIA_SIZE, FEATURE_ONLY_DECK, FEATURE_POWER_BYE, FEATURE_SCREEN_CONTROLS,
     FEATURE_STANDBY_STATUS, FEATURE_SUPPORTS_NACK, FEATURE_TABLET, FEATURE_WANTS_INPUT,
     HOSTCAP_DECK, HOSTCAP_DEVICE_SETTINGS, HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE,
     HOSTCAP_NACK, HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET, HOSTCAP_V3, MAX_NAME_LEN,
-    MIN_MEDIA_DGRAM,
+    MIN_MEDIA_DGRAM, MORE_TOUCH,
 };
 use eternal_wire::v2::talk::Talk;
 use eternal_wire::v3::wire::{Declined, HelloPayload};
@@ -195,6 +195,9 @@ pub struct Actions {
     /// produced when that client's HELLO2 asked for input relay). The
     /// transport dedupes per session and injects.
     pub input: Option<(u32, InputEvent)>,
+    /// A validated `(session_id, fingers)` for the PC's touchscreen, from a
+    /// client that may send [`Self::input`] too. Never both.
+    pub fingers: Option<(u32, Fingers)>,
     /// That input arrived over [`INPUT_LATE`] late: the relay drops it,
     /// except a release of what the PC still holds.
     pub input_late: bool,
@@ -233,6 +236,7 @@ impl Actions {
             report,
             frames_sent_since_report,
             input,
+            fingers,
             input_late,
             screen_ask,
             device_state,
@@ -253,9 +257,10 @@ impl Actions {
             self.report = report;
             self.frames_sent_since_report = frames_sent_since_report;
         }
-        debug_assert!(self.input.is_none() || input.is_none());
-        if input.is_some() {
+        if input.is_some() || fingers.is_some() {
+            debug_assert!(self.input.is_none() && self.fingers.is_none());
             self.input = input;
+            self.fingers = fingers;
             self.input_late = input_late;
         }
         self.screen_ask = screen_ask.or(self.screen_ask.take());
@@ -690,6 +695,10 @@ pub trait ConfigSource {
 
     fn host_name(&self) -> String;
     fn host_caps(&self) -> u16 {
+        0
+    }
+    /// What the host can do beside its `host_caps` (`MORE_*`).
+    fn more(&self) -> u32 {
         0
     }
     /// Whether the PC is locked: nobody it belongs to is at it.
@@ -1624,6 +1633,7 @@ impl Session {
             | ControlMessage::ReceiverReport(_)
             | ControlMessage::Ping(_)
             | ControlMessage::InputEvent(_)
+            | ControlMessage::Fingers(_)
             | ControlMessage::ScreenAsk(_)
             | ControlMessage::DeviceState(_)
             | ControlMessage::Talk(_)
@@ -1659,6 +1669,9 @@ impl Session {
             ControlMessage::Ping(ping) => self.handle_ping(ping, now),
             ControlMessage::InputEvent(event) => {
                 self.handle_input(event, datagram.map(|(seq, _)| seq), now)
+            }
+            ControlMessage::Fingers(fingers) if config.more() & MORE_TOUCH != 0 => {
+                self.handle_fingers(fingers, now)
             }
             ControlMessage::Nack(nack) => self.handle_nack(nack, now),
             ControlMessage::ScreenAsk(ask) => self.handle_screen_ask(ask, now),
@@ -1708,6 +1721,24 @@ impl Session {
             .lateness(event.client_time_us, now)
             .is_some_and(|late| session.late_input.note(late, now));
         actions.input = Some((session.session_id, event));
+        actions
+    }
+
+    /// [`Self::handle_input`] for all fingers at once. Copies and old
+    /// messages are told by their number, on the input thread.
+    fn handle_fingers(&mut self, fingers: Fingers, now: Instant) -> Actions {
+        let mut actions = Actions::default();
+        let Some(session) = self.active.as_mut() else {
+            return actions;
+        };
+        if session.info.feature_caps & FEATURE_WANTS_INPUT == 0 {
+            return actions;
+        }
+        actions.force_idr = session.heard(Heard::Input, now);
+        actions.input_late = session
+            .lateness(fingers.client_time_us, now)
+            .is_some_and(|late| session.late_input.note(late, now));
+        actions.fingers = Some((session.session_id, fingers));
         actions
     }
 
@@ -2444,6 +2475,7 @@ impl Session {
                 // held then. Left out, the iPad keeps what it last heard.
                 host_caps: (live_caps && self.not_streaming.is_none())
                     .then(|| self.session_caps(config, features)),
+                more: session_more(config, features),
             });
             actions.replies.push((
                 peer,
@@ -2796,6 +2828,7 @@ impl Session {
                 self.session_caps(config, features)
             },
             reason: reason.to_string(),
+            more: session_more(config, features),
         }
     }
 
@@ -2843,6 +2876,16 @@ impl Session {
             .map_or(0, |s| u32::from(s.info.preferred_fps));
         config.fps = crate::control::merge_fps(u32::from(config.fps), preference) as u16;
         config
+    }
+}
+
+/// [`ConfigSource::more`] for a device with these `features`. All of it needs
+/// the device's settings, so an older device gets the bytes it always got.
+fn session_more(config: &impl ConfigSource, features: u16) -> u32 {
+    if features & FEATURE_DEVICE_SETTINGS == 0 {
+        0
+    } else {
+        config.more()
     }
 }
 
@@ -4375,6 +4418,75 @@ mod tests {
         let intruder = addr([10, 0, 0, 9], 40000);
         let foreign = session.handle_control_authed(intruder, input_event(3), &TestConfig, now);
         assert!(foreign.input.is_none());
+    }
+
+    /// Fingers count where the pointer does, on a PC that can be touched:
+    /// from the session's own iPad, while it sends input, and marked when
+    /// they come late.
+    #[test]
+    fn fingers_count_only_where_the_pc_can_be_touched() {
+        struct Touched(u32);
+        impl ConfigSource for Touched {
+            fn stream_config(&self) -> StreamConfig {
+                TestConfig.stream_config()
+            }
+            fn host_name(&self) -> String {
+                TestConfig.host_name()
+            }
+            fn more(&self) -> u32 {
+                self.0
+            }
+        }
+        let fingers = |client_time_us| {
+            ControlMessage::Fingers(Fingers {
+                number: 1,
+                client_time_us,
+                fingers: Vec::new(),
+            })
+        };
+        let now = Instant::now();
+        let peer = addr([10, 0, 0, 5], 50000);
+        for (can, asks, relayed) in [
+            (MORE_TOUCH, FEATURE_WANTS_INPUT, true),
+            (MORE_TOUCH, 0, false),
+            (0, FEATURE_WANTS_INPUT, false),
+        ] {
+            let config = Touched(can);
+            let mut session = Session::new(1234);
+            let ControlMessage::Hello2(mut hello) = hello(1, 50000) else {
+                unreachable!()
+            };
+            hello.feature_caps = asks;
+            session.handle_control(peer, 0, ControlMessage::Hello2(hello), &config, now);
+            let id = session.session_id().unwrap();
+            let mut say = |from, id, stamp, at| {
+                session.handle_control(from, id, fingers(stamp), &config, now + at)
+            };
+            let first = say(peer, id, 9_000_000, Duration::ZERO);
+            assert_eq!(first.fingers.is_some(), relayed);
+            assert!(!first.input_late);
+            // Sent a second after the first, and here three after it.
+            let late = say(peer, id, 10_000_000, Duration::from_secs(3));
+            assert_eq!(late.input_late, relayed);
+            let other = addr([10, 0, 0, 9], 40000);
+            assert!(say(other, id, 0, Duration::ZERO).fingers.is_none());
+            let old = say(peer, id.wrapping_add(1), 0, Duration::ZERO);
+            assert!(old.fingers.is_none());
+        }
+        // Only an app that knows its own settings is told, so an older one
+        // gets the answer it always got.
+        for (features, told) in [
+            (FEATURE_LIVE_HOST_CAPS, 0),
+            (FEATURE_LIVE_HOST_CAPS | FEATURE_DEVICE_SETTINGS, MORE_TOUCH),
+        ] {
+            let mut session = Session::new(1234);
+            let hello = media_size_hello(1, features);
+            let config = Touched(MORE_TOUCH);
+            let accepted = session.handle_control(peer, 0, hello, &config, now);
+            assert_eq!(parse_ack(&accepted.replies[0].1).more, told);
+            let tick = session.tick(&config, true, now + Duration::from_millis(100));
+            assert_eq!(heartbeat_of(&tick).more, told);
+        }
     }
 
     #[test]

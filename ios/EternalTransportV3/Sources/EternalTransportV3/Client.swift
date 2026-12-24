@@ -609,7 +609,7 @@ public final class Client {
     /// Seals an application message under the live session. Nil without
     /// one, and for input while confirming: no input crosses the cutover.
     public func seal(now: Duration, innerType: UInt8, body: [UInt8]) -> [UInt8]? {
-        if isConfirming && innerType == V2.inputEventType {
+        if isConfirming && (innerType == V2.inputEventType || innerType == V2.fingersType) {
             return nil
         }
         guard let live else { return nil }
