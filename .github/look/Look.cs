@@ -27,6 +27,9 @@ public static class Look {
   [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d);
   // A server has these switched off, a PC has them on.
   public static bool Animations(bool on) { return SystemParametersInfo(0x1043, 0, (IntPtr)(on ? 1 : 0), 2); }
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct Hc { public int Size; public uint Flags; public string Scheme; }
+  [DllImport("user32.dll", EntryPoint="SystemParametersInfoW", CharSet=CharSet.Unicode)] static extern bool SetContrast(uint a, uint b, ref Hc c, uint d);
+  public static bool Contrast(bool on) { var h = new Hc { Flags = on ? 1u : 0u, Scheme = "High Contrast Black" }; h.Size = Marshal.SizeOf(h); return SetContrast(0x43, (uint)h.Size, ref h, 3); }
   public static void Aware() { SetProcessDpiAwareness(2); SetProcessDPIAware(); }
   public static string ClassOf(IntPtr w) { var s = new StringBuilder(200); GetClassName(w, s, 200); return s.ToString(); }
   public static string TextOf(IntPtr w) { var s = new StringBuilder(500); GetWindowText(w, s, 500); return s.ToString(); }

@@ -56,7 +56,7 @@ switch -Wildcard ($Scene) {
         }
     }
     'states' {
-        $all = Build '0.4.0' 'setup-states' { param($t) $t.Replace("  ShowPage;`n  DrawBar;", @"
+        $all = Build '0.4.0' 'setup-states' { param($t) $t.Replace("  ShowPage;`n  { The app's own", @"
   if ExpandConstant('{param:SHOW|}') <> '' then begin
     Problem := ExpandConstant('{param:PROBLEM|}');
     case StrToInt(ExpandConstant('{param:SHOW|}')) of
@@ -68,7 +68,7 @@ switch -Wildcard ($Scene) {
     end;
   end;
   ShowPage;
-  DrawBar;
+  { The app's own
 "@) }
         foreach ($l in 'english', 'german', 'arabic', 'japanese') {
             foreach ($c in '1', '4', '5 NotAllowed', '5 OtherApp', '5 FilesMissing', '5 Restart', '6', '7') {
@@ -87,6 +87,23 @@ switch -Wildcard ($Scene) {
         foreach ($i in 0..40) { $e = 1 - [Math]::Pow(1 - $i / 40, 3); [void][Look]::SetCursorPos($x + 420 - 420 * $e, $y + 260 - 260 * $e); Start-Sleep -Milliseconds 14 }
         Start-Sleep -Milliseconds 900; [Look]::Click($x, $y)
         $film.WaitForExit()
+    }
+    'access' {
+        # Keyboard, Narrator's names and high contrast.
+        Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+        foreach ($l in 'english', 'arabic') {
+            Start-Process $setup -ArgumentList "/LANG=$l"; $w = Wait-Wizard; Start-Sleep 1
+            foreach ($i in 1..3) { [Look]::Key(0x09); Start-Sleep -Milliseconds 250; Shot "tab-$l-$i"; $f = [Windows.Automation.AutomationElement]::FocusedElement.Current; Write-Output "tab $i $l : $($f.ControlType.ProgrammaticName) '$($f.Name)'" }
+            $root = [Windows.Automation.AutomationElement]::FromHandle($w)
+            $root.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | % { "$($_.Current.ControlType.ProgrammaticName) '$($_.Current.Name)' offscreen $($_.Current.IsOffscreen) focusable $($_.Current.IsKeyboardFocusable)" }
+            Quit
+        }
+        Write-Output "contrast $([Look]::Contrast($true))"; Start-Sleep 4
+        foreach ($l in 'english', 'arabic') {
+            Start-Process $setup -ArgumentList "/LANG=$l"; $w = Wait-Wizard; Start-Sleep 1; Shot "contrast-$l"
+            [Look]::Key(0x09); Start-Sleep -Milliseconds 250; Shot "contrast-$l-tab"; if ($l -eq 'arabic') { Quit }
+            else { $r = [Look]::Frame($w); [Look]::Click(($r.L + $r.Rt) / 2, $r.T + [int](($r.B - $r.T) * 0.64)); Follow 'contrast-run' 150; Get-Process 'EternalMonitor-host' -ErrorAction SilentlyContinue | Stop-Process -Force }
+        }
     }
     'languages-*' {
         $all = 'english','spanish','arabic','chinesesimplified','hindi','russian','japanese','brazilianportuguese','french','german','korean'

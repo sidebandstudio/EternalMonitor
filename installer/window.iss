@@ -106,7 +106,9 @@ const
 
   FramesEvery = 15;
   { The button becomes the bar in so many milliseconds. }
-  TurnTakes = 200;
+  TurnTakes = 240;
+  { From then on there is room for the words under it. }
+  WordsFrom = 0.8;
   { The bar is full for at least so long. }
   DoneFor = 600;
   { By then the app has a window, or something keeps it from opening. }
@@ -305,6 +307,7 @@ procedure DrawBar;
 var
   Large: TBitmap;
   Filled, Turn, W, H, Y, X: Integer;
+  Way: Extended;
 begin
   if not Bar.Visible then
     exit;
@@ -317,15 +320,17 @@ begin
   Large := Sized(Bar.Width * Finer, Bar.Height * Finer, Shade(CanvasColor, clWindow));
   try
     if Turn < 1000 then begin
-      W := Between(Px(ButtonWidth) * Finer, Large.Width, Turned);
-      H := Between(Large.Height, Px(BarHeight) * Finer, Turned);
-      Y := Between(0, Px(BarTop) * Finer, Turned);
+      { Slow, fast, slow. }
+      Way := Turned * Turned * (3 - 2 * Turned);
+      W := Between(Px(ButtonWidth) * Finer, Large.Width, Way);
+      H := Between(Large.Height, Px(BarHeight) * Finer, Way);
+      Y := Between(0, Px(BarTop) * Finer, Way);
       X := (Large.Width - W) div 2;
-      Filled := Between(Px(24) * Finer, H, Turned);
+      Filled := Between(Px(24) * Finer, H, Way);
       if HighContrast then
         RoundBox(Large, clHighlight, X, Y, W, H, Filled)
       else
-        RoundBox(Large, Mixed(AccentColor, TrackColor, Turned), X, Y, W, H, Filled);
+        RoundBox(Large, Mixed(AccentColor, TrackColor, Way), X, Y, W, H, Filled);
     end else begin
       Y := Px(BarTop) * Finer;
       H := Px(BarHeight) * Finer;
@@ -567,7 +572,8 @@ end;
 { Below the bar. }
 procedure ShowStep(const Text: String);
 begin
-  SetFont(Now.Font, 16, False, Shade(Mixed(CanvasColor, MutedColor, Turned), clWindowText));
+  Now.Visible := Bar.Visible and (Turned >= WordsFrom);
+  SetFont(Now.Font, 16, False, Shade(MutedColor, clWindowText));
   Say(Now, Text);
   Now.SetBounds(Px(50), Bar.Top + Px(BarTop + BarHeight + 13), Page.Width - Px(100), Px(24));
   Now.AdjustHeight;
@@ -696,7 +702,7 @@ begin
   Y := ActionY;
 
   Bar.Visible := (Shows = shWorking) or (Shows = shOpening);
-  Now.Visible := Bar.Visible;
+  Now.Visible := False;
   if Bar.Visible then begin
     MainText := '';
     Bar.SetBounds(Middle - Bar.Width div 2, Y, Bar.Width, Bar.Height);
@@ -704,6 +710,8 @@ begin
       ShowStep(StepText)
     else
       ShowStep(T('DoneLine'));
+    { In the button's place before the button goes. }
+    DrawBar;
   end;
 
   MainButton.Visible := MainText <> '';
@@ -1006,11 +1014,13 @@ begin
   LastFrame := GetTickCount;
 
   if Bar.Visible and (Turned < 1) then begin
-    Turned := Turned + Part(Passed * 1.0 / TurnTakes);
+    { A slow PC takes longer, and doesn't jump. }
+    if Passed > 40 then
+      Passed := 40;
+    Turned := Turned + Passed * 1.0 / TurnTakes;
     if (Turned > 1) or StandsStill then
       Turned := 1;
-    if not HighContrast then
-      Now.Font.Color := Mixed(CanvasColor, MutedColor, Turned);
+    Now.Visible := Turned >= WordsFrom;
   end;
 
   if Shows = shWorking then begin
@@ -1301,7 +1311,6 @@ begin
     ProgressTakes := 1000;
   end;
   ShowPage;
-  DrawBar;
   { The app's own update window is there instead: this one never appears. }
   StaysHidden := WizardSilent and (FindWindowByClassName(UpdateWindowClass) <> 0);
   Hidden := True;
