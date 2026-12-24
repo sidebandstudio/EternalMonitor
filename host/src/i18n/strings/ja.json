@@ -621,7 +621,6 @@
   "This happens when the resolution changes or a full-screen game or app starts. The picture comes back by itself when it's done.": "解像度が変わるとき、または全画面のゲームやアプリが始まるときに起こります。終わると映像は自動で戻ります。",
   "To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses.": "ログを含めるには、「ログと一緒にコピー」をクリックしてメールに貼り付けてください。ログには、このPCの名前、Windowsのユーザー名とユーザーフォルダー、デバイス名、ネットワークアドレスが含まれることがあります。",
   "Try it again": "もう一度試す",
-  "Turn this off to be offered only finished versions.": "オフにすると、完成版だけが案内されます。",
   "USB cable": "USBケーブル",
   "Unlock your iPad and open EternalMonitor on it.": "iPadのロックを解除して、EternalMonitorを開いてください。",
   "Update EternalMonitor on this PC, then connect again.": "このPCのEternalMonitorをアップデートしてから、もう一度接続してください。",
@@ -1351,5 +1350,10 @@
   "You still have the version from before. Click Yes when Windows asks.": "前のバージョンのままです。Windowsが確認したら「はい」をクリックしてください。",
   "Your devices and your settings are still here.": "お使いのデバイスも設定も、そのままです。",
   "Your iPad and your settings are still here.": "お使いのiPadも設定も、そのままです。",
-  "Your iPad's picture comes back by itself.": "iPadの画面は自動で戻ります。"
+  "Your iPad's picture comes back by itself.": "iPadの画面は自動で戻ります。",
+  "New things first. It can still have bugs.": "新機能をいち早く。不具合が残っていることもあります。",
+  "Opens TestFlight, Apple's free app for trying Betas.": "ベータ版を試すためのAppleの無料アプリ、TestFlightが開きます。",
+  "Try the Beta": "ベータ版を試す",
+  "On this Mac": "このMacで",
+  "Tell us what you find": "気づいたことを教えてください"
 }

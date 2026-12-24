@@ -619,7 +619,6 @@
   "This happens when the resolution changes or a full-screen game or app starts. The picture comes back by itself when it's done.": "This happens when the resolution changes or a full-screen game or app starts. The picture comes back by itself when it's done.",
   "To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses.": "To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses.",
   "Try it again": "Try it again",
-  "Turn this off to be offered only finished versions.": "Turn this off to be offered only finished versions.",
   "USB cable": "USB cable",
   "Unlock your iPad and open EternalMonitor on it.": "Unlock your iPad and open EternalMonitor on it.",
   "Update EternalMonitor on this PC, then connect again.": "Update EternalMonitor on this PC, then connect again.",
@@ -1351,5 +1350,10 @@
   "You still have the version from before. Click Yes when Windows asks.": "You still have the version from before. Click Yes when Windows asks.",
   "Your devices and your settings are still here.": "Your devices and your settings are still here.",
   "Your iPad and your settings are still here.": "Your iPad and your settings are still here.",
-  "Your iPad's picture comes back by itself.": "Your iPad's picture comes back by itself."
+  "Your iPad's picture comes back by itself.": "Your iPad's picture comes back by itself.",
+  "New things first. It can still have bugs.": "New things first. It can still have bugs.",
+  "Opens TestFlight, Apple's free app for trying Betas.": "Opens TestFlight, Apple's free app for trying Betas.",
+  "Try the Beta": "Try the Beta",
+  "On this Mac": "On this Mac",
+  "Tell us what you find": "Tell us what you find"
 }

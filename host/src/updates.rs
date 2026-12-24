@@ -30,6 +30,8 @@ use crate::whats_new::Kind;
 
 /// Where people can always get the installer by hand.
 pub const WEBSITE_DOWNLOAD: &str = "https://eternalmonitor.dev/download.html";
+/// The same page, at the Beta.
+pub const WEBSITE_BETA: &str = "https://eternalmonitor.dev/download.html?channel=beta";
 pub use eternal_updater::SETUP_FLAGS;
 const INSTALLER_NAME: &str = "EternalMonitor-Setup.exe";
 /// The nightly's fixed release and its installer (scripts/nightly.py).
@@ -1334,8 +1336,8 @@ pub enum Command {
 pub struct State {
     current: String,
     auto: bool,
-    /// A Beta build also reads the Beta channel unless this is off
-    /// (Settings).
+    /// Betas are offered too: on a Beta build unless the user turned it off,
+    /// on a finished version only when they turned it on (Settings).
     beta_updates: bool,
     manual_check: bool,
     saved: Saved,
@@ -1497,7 +1499,7 @@ impl State {
         let mut state = Self {
             current: current.into(),
             auto,
-            beta_updates: true,
+            beta_updates: is_beta(current),
             manual_check: false,
             saved,
             chosen: None,
@@ -1549,8 +1551,8 @@ impl State {
                 .is_none_or(|last| now.saturating_sub(last) >= RECHECK_OFFER || last > now)
     }
 
-    /// The newer of the stable release and, on a Beta build, the Beta, if
-    /// it is newer than this version.
+    /// The newer of the stable release and, for whoever gets Betas, the Beta,
+    /// if it is newer than this version.
     fn available(&self) -> Option<&Release> {
         let stable = self
             .saved
@@ -1558,17 +1560,12 @@ impl State {
             .as_ref()
             .filter(|latest| newer_stable(&latest.version, &self.current).is_some());
         let beta = self.saved.beta.as_ref().filter(|beta| {
-            self.beta_channel() && beta.is_beta() && newer(&beta.version, &self.current)
+            self.beta_updates && beta.is_beta() && newer(&beta.version, &self.current)
         });
         match (stable, beta) {
             (Some(stable), Some(beta)) if newer(&beta.version, &stable.version) => Some(beta),
             (stable, beta) => stable.or(beta),
         }
-    }
-
-    /// This is a Beta build and Beta updates are on.
-    fn beta_channel(&self) -> bool {
-        self.beta_updates && is_beta(&self.current)
     }
 
     /// The Beta channel's answer, taken before [`Self::finish_check`] of the
@@ -2194,7 +2191,7 @@ fn wait_while_checks_held() {
 
 impl Updater {
     /// `gate` is the process's handoff gate, shared with the window's
-    /// restart. `beta`: a Beta build also offers newer Betas.
+    /// restart. `beta`: Betas are offered too (`SettingsFile::gets_betas`).
     pub fn start(auto: bool, beta: bool, session: SharedSession, gate: Gate, wake: Wake) -> Self {
         let path = state_path();
         let saved = load(path.as_deref());
@@ -2384,14 +2381,17 @@ impl Updater {
         }
     }
 
-    /// Turning Beta updates back on reads the Beta channel again.
+    /// Turning Beta updates on looks for the newest one, also while another
+    /// check runs, which may have begun without it.
     pub fn set_beta(&self, beta: bool) {
-        let check = self.with(|state| {
+        self.with(|state| {
             state.beta_updates = beta;
-            state.auto && state.beta_channel()
+            if beta {
+                state.begin_check(true);
+            }
         });
-        if check {
-            self.send(Some(Command::Check { manual: false }));
+        if beta {
+            self.send(Some(Command::Check { manual: true }));
         }
     }
 
@@ -2486,7 +2486,7 @@ impl Worker {
                     let beta = {
                         let mut state = self.state.lock();
                         state.begin_check(manual);
-                        state.beta_channel()
+                        state.beta_updates
                     };
                     (self.wake)();
                     wait_while_checks_held();

@@ -621,7 +621,6 @@
   "This happens when the resolution changes or a full-screen game or app starts. The picture comes back by itself when it's done.": "Pasa cuando cambia la resolución o se abre un juego o una app a pantalla completa. La imagen vuelve sola cuando termina.",
   "To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses.": "Para incluir los registros, haz clic en “Copiar con registros” y pégalo en tu correo. Los registros pueden incluir el nombre de este PC, el nombre y la carpeta de usuario de Windows, nombres de dispositivos y direcciones de red.",
   "Try it again": "Probar otra vez",
-  "Turn this off to be offered only finished versions.": "Desactiva esto para recibir solo versiones terminadas.",
   "USB cable": "Cable USB",
   "Unlock your iPad and open EternalMonitor on it.": "Desbloquea tu iPad y abre EternalMonitor en él.",
   "Update EternalMonitor on this PC, then connect again.": "Actualiza EternalMonitor en este PC y vuelve a conectar.",
@@ -1351,5 +1350,10 @@
   "You still have the version from before. Click Yes when Windows asks.": "Sigues con la versión de antes. Haz clic en “Sí” cuando Windows pregunte.",
   "Your devices and your settings are still here.": "Tus dispositivos y tus ajustes siguen aquí.",
   "Your iPad and your settings are still here.": "Tu iPad y tus ajustes siguen aquí.",
-  "Your iPad's picture comes back by itself.": "La imagen de tu iPad vuelve sola."
+  "Your iPad's picture comes back by itself.": "La imagen de tu iPad vuelve sola.",
+  "New things first. It can still have bugs.": "Lo nuevo, primero aquí. Aún puede tener errores.",
+  "Opens TestFlight, Apple's free app for trying Betas.": "Abre TestFlight, la app gratuita de Apple para probar betas.",
+  "Try the Beta": "Prueba la beta",
+  "On this Mac": "En esta Mac",
+  "Tell us what you find": "Cuéntanos qué encuentras"
 }

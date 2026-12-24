@@ -26,6 +26,7 @@ impl AnalyzerApp {
         widgets::group(ui, tr("Everyday"), |ui| self.everyday_rows(ui));
         let devices = self.platform.says(tr("Your iPads"), tr("Your devices"));
         widgets::group(ui, devices, |ui| self.ipad_rows(ui));
+        widgets::group(ui, tr("Try the Beta"), |ui| self.beta_rows(ui));
         widgets::group(ui, tr("Help"), |ui| self.help_rows(ui));
         ui.add_space(GAP);
         self.advanced(ui, snap, client);

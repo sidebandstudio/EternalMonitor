@@ -715,22 +715,6 @@ impl AnalyzerApp {
             );
             return;
         }
-        if crate::updates::is_beta(env!("CARGO_PKG_VERSION")) {
-            let mut beta = self.settings_beta_updates;
-            widgets::setting_row(
-                ui,
-                tr("Get Beta updates"),
-                tr("Turn this off to be offered only finished versions."),
-                64.0,
-                |ui| {
-                    widgets::toggle(ui, &mut beta, "Get Beta updates");
-                },
-            );
-            if beta != self.settings_beta_updates {
-                self.set_beta_updates(beta);
-            }
-            widgets::rule(ui);
-        }
         let status = self.updates.check_status();
         let available = self.updates.available_version();
         let waits = self.updates.would_interrupt() && available.is_some();

@@ -621,7 +621,6 @@
   "This happens when the resolution changes or a full-screen game or app starts. The picture comes back by itself when it's done.": "रिज़ॉल्यूशन बदलने पर या फ़ुल स्क्रीन गेम या ऐप शुरू होने पर ऐसा होता है। उसके बाद तस्वीर अपने आप लौट आती है।",
   "To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses.": "लॉग शामिल करने के लिए “लॉग के साथ कॉपी करें” पर क्लिक करें और उसे अपने ईमेल में पेस्ट करें। लॉग में इस PC का नाम, Windows का यूज़र नाम और यूज़र फ़ोल्डर, डिवाइस के नाम और नेटवर्क पते हो सकते हैं।",
   "Try it again": "एक बार और आज़माएँ",
-  "Turn this off to be offered only finished versions.": "सिर्फ़ पूरी तरह तैयार वर्शन पाने के लिए इसे बंद करें।",
   "USB cable": "USB केबल",
   "Unlock your iPad and open EternalMonitor on it.": "अपना iPad अनलॉक करें और उस पर EternalMonitor खोलें।",
   "Update EternalMonitor on this PC, then connect again.": "इस PC पर EternalMonitor अपडेट करें, फिर दोबारा कनेक्ट करें।",
@@ -1351,5 +1350,10 @@
   "You still have the version from before. Click Yes when Windows asks.": "आपके पास अब भी पहले वाला वर्शन है। Windows पूछे तो “हाँ” पर क्लिक करें।",
   "Your devices and your settings are still here.": "आपके डिवाइस और सेटिंग्स अब भी यहीं हैं।",
   "Your iPad and your settings are still here.": "आपका iPad और सेटिंग्स अब भी यहीं हैं।",
-  "Your iPad's picture comes back by itself.": "आपके iPad की तस्वीर अपने आप लौट आएगी।"
+  "Your iPad's picture comes back by itself.": "आपके iPad की तस्वीर अपने आप लौट आएगी।",
+  "New things first. It can still have bugs.": "नई चीज़ें सबसे पहले। इसमें अभी गड़बड़ियाँ हो सकती हैं।",
+  "Opens TestFlight, Apple's free app for trying Betas.": "यह TestFlight खोलता है, बीटा आज़माने के लिए Apple का मुफ़्त ऐप।",
+  "Try the Beta": "बीटा आज़माएँ",
+  "On this Mac": "इस Mac पर",
+  "Tell us what you find": "आपको जो मिले, हमें बताएँ"
 }

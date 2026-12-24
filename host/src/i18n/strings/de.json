@@ -621,7 +621,6 @@
   "This happens when the resolution changes or a full-screen game or app starts. The picture comes back by itself when it's done.": "Das passiert, wenn sich die Auflösung ändert oder ein Spiel oder eine App im Vollbild startet. Danach kommt das Bild von selbst zurück.",
   "To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses.": "Um Protokolle mitzuschicken, klicke auf „Mit Protokollen kopieren“ und füge sie in deine E-Mail ein. Protokolle können den Namen dieses PCs, den Windows-Benutzernamen und Benutzerordner, Gerätenamen und Netzwerkadressen enthalten.",
   "Try it again": "Noch einmal probieren",
-  "Turn this off to be offered only finished versions.": "Schalte das aus, um nur fertige Versionen zu bekommen.",
   "USB cable": "USB-Kabel",
   "Unlock your iPad and open EternalMonitor on it.": "Entsperre dein iPad und öffne EternalMonitor darauf.",
   "Update EternalMonitor on this PC, then connect again.": "Aktualisiere EternalMonitor auf diesem PC und verbinde dich dann noch einmal.",
@@ -1351,5 +1350,10 @@
   "You still have the version from before. Click Yes when Windows asks.": "Du hast noch die Version von vorher. Klick auf „Ja“, wenn Windows fragt.",
   "Your devices and your settings are still here.": "Deine Geräte und deine Einstellungen sind noch da.",
   "Your iPad and your settings are still here.": "Dein iPad und deine Einstellungen sind noch da.",
-  "Your iPad's picture comes back by itself.": "Das Bild auf deinem iPad kommt von selbst zurück."
+  "Your iPad's picture comes back by itself.": "Das Bild auf deinem iPad kommt von selbst zurück.",
+  "New things first. It can still have bugs.": "Neues zuerst. Es kann noch Fehler haben.",
+  "Opens TestFlight, Apple's free app for trying Betas.": "Öffnet TestFlight, Apples kostenlose App zum Testen von Betas.",
+  "Try the Beta": "Die Beta ausprobieren",
+  "On this Mac": "Auf diesem Mac",
+  "Tell us what you find": "Sag uns, was dir auffällt"
 }

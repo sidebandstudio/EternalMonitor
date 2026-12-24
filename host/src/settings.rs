@@ -61,6 +61,9 @@ pub struct SettingsFile {
     /// releases.
     #[serde(default = "default_true")]
     pub beta_updates: bool,
+    /// The same on a finished version, where only the user turns it on.
+    #[serde(default)]
+    pub try_beta: bool,
     /// DXGI `DeviceName` of the capture display (e.g. `\\.\DISPLAY3`).
     /// `None` means auto (primary monitor).
     #[serde(default)]
@@ -407,6 +410,7 @@ impl Default for SettingsFile {
             encoder_input: Default::default(),
             check_for_updates: true,
             beta_updates: true,
+            try_beta: false,
             capture_display: None,
             mirror_display: None,
             tablet_mode: false,
@@ -467,6 +471,15 @@ impl SettingsFile {
         // Nothing is new to someone who never had another version.
         self.whats_new_seen = Some(env!("CARGO_PKG_VERSION").into());
         self.new_ipads_normal_text = true;
+    }
+
+    /// Whether `version` is offered Betas.
+    pub fn gets_betas(&self, version: &str) -> bool {
+        if crate::updates::is_beta(version) {
+            self.beta_updates
+        } else {
+            self.try_beta
+        }
     }
 
     /// Upgrade old settings once, before networking starts. An invalid or
@@ -684,6 +697,33 @@ fn holds_nothing(dir: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every version so far saved `beta_updates: true`, finished or not. It
+    /// turns nothing on in a finished version.
+    #[test]
+    fn a_finished_version_gets_betas_only_when_the_user_asked() {
+        let (finished, beta) = ("0.4.0", "0.4.0-beta.20261224.60");
+        for saved in [
+            "{}",
+            r#"{"beta_updates":true}"#,
+            r#"{"beta_updates":false}"#,
+        ] {
+            let old: SettingsFile = serde_json::from_str(saved).unwrap();
+            assert!(!old.gets_betas(finished), "{saved}");
+        }
+        let mut settings: SettingsFile = serde_json::from_str("{}").unwrap();
+        assert!(settings.gets_betas(beta));
+        assert!(!SettingsFile::default().gets_betas(finished));
+        // It lasts through the Beta and the next finished version.
+        for on in [true, false] {
+            // As the switch in Settings does.
+            (settings.beta_updates, settings.try_beta) = (on, on);
+            let text = serde_json::to_string(&settings).unwrap();
+            settings = serde_json::from_str(&text).unwrap();
+            assert_eq!(settings.gets_betas(finished), on);
+            assert_eq!(settings.gets_betas(beta), on);
+        }
+    }
 
     #[test]
     fn a_new_install_starts_with_a_second_screen_only_on_windows_11() {

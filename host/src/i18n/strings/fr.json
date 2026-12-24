@@ -621,7 +621,6 @@
   "This happens when the resolution changes or a full-screen game or app starts. The picture comes back by itself when it's done.": "Cela arrive quand la résolution change ou qu’un jeu ou une app passe en plein écran. L’image revient ensuite toute seule.",
   "To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses.": "Pour inclure les journaux, cliquez sur « Copier avec les journaux » et collez le tout dans votre e-mail. Les journaux peuvent contenir le nom de ce PC, le nom et le dossier d’utilisateur Windows, des noms d’appareils et des adresses réseau.",
   "Try it again": "Essayer à nouveau",
-  "Turn this off to be offered only finished versions.": "Désactivez ceci pour ne recevoir que les versions finies.",
   "USB cable": "Câble USB",
   "Unlock your iPad and open EternalMonitor on it.": "Déverrouillez votre iPad et ouvrez-y EternalMonitor.",
   "Update EternalMonitor on this PC, then connect again.": "Mettez à jour EternalMonitor sur ce PC, puis reconnectez-vous.",
@@ -1351,5 +1350,10 @@
   "You still have the version from before. Click Yes when Windows asks.": "Vous avez toujours la version d’avant. Cliquez sur « Oui » quand Windows demande.",
   "Your devices and your settings are still here.": "Vos appareils et vos paramètres sont toujours là.",
   "Your iPad and your settings are still here.": "Votre iPad et vos paramètres sont toujours là.",
-  "Your iPad's picture comes back by itself.": "L’image de votre iPad revient toute seule."
+  "Your iPad's picture comes back by itself.": "L’image de votre iPad revient toute seule.",
+  "New things first. It can still have bugs.": "Les nouveautés en premier. Il peut rester des défauts.",
+  "Opens TestFlight, Apple's free app for trying Betas.": "Ouvre TestFlight, l’app gratuite d’Apple pour essayer les bêtas.",
+  "Try the Beta": "Essayer la bêta",
+  "On this Mac": "Sur ce Mac",
+  "Tell us what you find": "Dites-nous ce que vous remarquez"
 }

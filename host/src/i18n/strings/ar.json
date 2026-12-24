@@ -621,7 +621,6 @@
   "This happens when the resolution changes or a full-screen game or app starts. The picture comes back by itself when it's done.": "يحدث هذا عندما تتغير دقة الشاشة أو تبدأ لعبة أو تطبيق بملء الشاشة. تعود الصورة بعدها من تلقاء نفسها.",
   "To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses.": "لتضمين السجلات، انقر على «نسخ مع السجلات» والصقها في رسالتك. قد تتضمن السجلات اسم هذا الكمبيوتر واسم مستخدم Windows ومجلده وأسماء الأجهزة وعناوين الشبكة.",
   "Try it again": "تجربته مرة أخرى",
-  "Turn this off to be offered only finished versions.": "أوقف هذا لتصلك الإصدارات النهائية فقط.",
   "USB cable": "كابل USB",
   "Unlock your iPad and open EternalMonitor on it.": "افتح قفل iPad وافتح EternalMonitor عليه.",
   "Update EternalMonitor on this PC, then connect again.": "حدّث EternalMonitor على هذا الكمبيوتر، ثم اتصل من جديد.",
@@ -1351,5 +1350,10 @@
   "You still have the version from before. Click Yes when Windows asks.": "لا يزال لديك الإصدار السابق. انقر على «نعم» عندما يسألك Windows.",
   "Your devices and your settings are still here.": "أجهزتك وإعداداتك لا تزال هنا.",
   "Your iPad and your settings are still here.": "لا يزال iPad وإعداداتك هنا.",
-  "Your iPad's picture comes back by itself.": "تعود الصورة على iPad من تلقاء نفسها."
+  "Your iPad's picture comes back by itself.": "تعود الصورة على iPad من تلقاء نفسها.",
+  "New things first. It can still have bugs.": "الجديد أولًا. قد تظل فيه بعض الأخطاء.",
+  "Opens TestFlight, Apple's free app for trying Betas.": "يفتح TestFlight، تطبيق Apple المجاني لتجربة الإصدارات التجريبية.",
+  "Try the Beta": "جرّب النسخة التجريبية",
+  "On this Mac": "على هذا الـ Mac",
+  "Tell us what you find": "أخبرنا بما تجده"
 }

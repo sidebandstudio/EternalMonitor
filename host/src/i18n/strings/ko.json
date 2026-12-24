@@ -621,7 +621,6 @@
   "This happens when the resolution changes or a full-screen game or app starts. The picture comes back by itself when it's done.": "해상도가 바뀌거나 전체 화면 게임이나 앱이 시작될 때 생깁니다. 끝나면 화면이 저절로 돌아옵니다.",
   "To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses.": "로그를 넣으려면 [로그와 함께 복사]를 클릭하고 이메일에 붙여 넣으세요. 로그에는 이 PC의 이름, Windows 사용자 이름과 사용자 폴더, 기기 이름, 네트워크 주소가 들어 있을 수 있습니다.",
   "Try it again": "한 번 더 해 보기",
-  "Turn this off to be offered only finished versions.": "끄면 완성된 버전만 안내합니다.",
   "USB cable": "USB 케이블",
   "Unlock your iPad and open EternalMonitor on it.": "iPad의 잠금을 해제하고 EternalMonitor를 여세요.",
   "Update EternalMonitor on this PC, then connect again.": "이 PC에서 EternalMonitor를 업데이트한 다음 다시 연결하세요.",
@@ -1351,5 +1350,10 @@
   "You still have the version from before. Click Yes when Windows asks.": "아직 이전 버전입니다. Windows에서 물으면 [예]를 클릭하세요.",
   "Your devices and your settings are still here.": "기기와 설정은 그대로 있습니다.",
   "Your iPad and your settings are still here.": "iPad와 설정은 그대로 있습니다.",
-  "Your iPad's picture comes back by itself.": "iPad 화면은 저절로 돌아옵니다."
+  "Your iPad's picture comes back by itself.": "iPad 화면은 저절로 돌아옵니다.",
+  "New things first. It can still have bugs.": "새 기능을 먼저 만나 보세요. 아직 문제가 있을 수 있습니다.",
+  "Opens TestFlight, Apple's free app for trying Betas.": "베타를 써 볼 수 있는 Apple의 무료 앱 TestFlight가 열립니다.",
+  "Try the Beta": "베타 써 보기",
+  "On this Mac": "이 Mac에서",
+  "Tell us what you find": "발견한 점을 알려 주세요"
 }

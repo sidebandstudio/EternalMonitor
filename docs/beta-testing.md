@@ -30,9 +30,9 @@ back to Stable by running the Stable installer over it.
   `0.3.4-beta.20261030.12`, shown in Settings and in diagnostics. `<next>` is
   the host's version when it is ahead of the stable release in
   `docs/latest.json`, else that release's next patch. It sorts below `0.3.4`,
-  so Beta users get the next Stable release from the normal update prompt, and
-  Stable users are never offered a Beta build.
-- **Updates on Beta:** a Beta build also reads the `beta` release below and
+  so Beta users get the next Stable release from the normal update prompt.
+  Stable users are offered a Beta build only when they asked for it.
+- **Updates on Beta:** a Beta build, or a Stable one with **Get Beta updates** on, also reads the `beta` release below and
   offers the newer of that Beta and the next Stable release, with the same
   question and helper as a Stable update. Beta updates are signed and
   verified against a public key pinned in the app: the release must carry
@@ -52,8 +52,11 @@ back to Stable by running the Stable installer over it.
   `--verify-only` checks what is published. A signed Beta older than one an
   install has already seen is refused, so taking a bad Beta back means
   signing a newer build, not re-signing an older one.
-  Later covers the Betas of the next nights too. Settings, Advanced, **Get Beta updates** (shown only on a
-  Beta build) turns this off. Taking a Stable release leaves the Beta channel.
+  Later covers the Betas of the next nights too. Settings, **Try the Beta**,
+  **Get Beta updates** turns this on in a Stable build, where it is off until
+  someone asks for it, and off in a Beta build. The choice stays when a Stable
+  release replaces the Beta. Whoever never touched it leaves the Beta channel
+  with that release.
   Betas built before this arrived can't update themselves, so their testers
   install one newer Beta by hand.
 - **On GitHub:** each build is a pre-release tagged `beta-<YYYYMMDD>-<sha>`,

@@ -799,10 +799,14 @@ fn staged(version: &str) -> Release {
 
 /// An install placed `share` of the way through the week's ramp.
 fn install_at(share: f64) -> Saved {
+    install_at_for(share, "0.3.2")
+}
+
+fn install_at_for(share: f64, version: &str) -> Saved {
     let id = (0u32..)
         .map(|i| format!("{i:032x}"))
         .find(|id| {
-            let at = crate::remote_config::bucket(id, "0.3.2") as f64 / u64::MAX as f64;
+            let at = crate::remote_config::bucket(id, version) as f64 / u64::MAX as f64;
             (at - share).abs() < 0.01
         })
         .unwrap();
@@ -2404,7 +2408,7 @@ fn a_beta_with_a_missing_or_malformed_version_or_hash_is_refused() {
 fn a_stable_install_is_never_offered_a_beta() {
     for current in ["0.3.4", "0.3.4-rc.1"] {
         let mut s = State::new(current, true, Saved::default());
-        assert!(!s.beta_channel(), "{current}");
+        assert!(!s.beta_updates, "{current}");
         // Even with a Beta saved (an install that was a Beta before).
         s.finish_beta(Ok(beta(BETA)));
         s.finish_check(1000, false, Ok(release("0.3.3")));
@@ -2422,7 +2426,7 @@ fn a_stable_install_is_never_offered_a_beta() {
 #[test]
 fn a_beta_install_is_offered_the_newer_beta_and_never_an_older_one() {
     let mut s = beta_state(Saved::default());
-    assert!(s.beta_channel());
+    assert!(s.beta_updates);
     s.finish_beta(Ok(beta(BETA)));
     s.finish_check(1000, false, Ok(release("0.3.4")));
     assert_eq!(s.check, CheckStatus::Available);
@@ -2506,6 +2510,104 @@ fn a_refused_beta_is_not_offered_and_offline_keeps_the_last_one() {
     assert_eq!(s.saved.beta, None);
 }
 
+/// A finished version whose user turned on "Get Beta updates": the same
+/// offer and the same refusals as on a Beta, and the way back.
+#[test]
+fn a_finished_version_that_wants_betas_gets_only_signed_ones() {
+    let stable = |saved| {
+        let mut s = State::new("0.3.4", true, saved);
+        s.beta_updates = true;
+        s
+    };
+    let payload = b"MZ fake beta installer";
+    let (_, fetched) = fetch_site(BetaSite::signed(BETA, payload));
+    let mut s = stable(Saved::default());
+    s.finish_beta(Ok(fetched.unwrap()));
+    s.finish_check(1000, true, Ok(release("0.3.4")));
+    // Asked, never by itself.
+    assert_eq!(s.notice(1000), Some(Notice::Available(BETA.into())));
+    assert_eq!(s.phase, Phase::Idle);
+    assert!(matches!(s.update_now(), Some(Command::Download(r)) if r.version == BETA));
+    s.cancel();
+
+    // Signed by somebody else: the production key refuses the test key's.
+    let (endpoints, _) = serve_beta(Arc::new(Mutex::new(BetaSite::signed(BETA, payload))));
+    let forged = fetch_beta(&Endpoints {
+        beta_key: BETA_PUBLIC_KEY,
+        ..endpoints
+    });
+    let mut refused = stable(Saved::default());
+    refused.finish_beta(forged);
+    refused.finish_check(1000, true, Ok(release("0.3.4")));
+    assert_eq!(refused.notice(1000), None);
+    // Nor one older than the newest seen.
+    s.finish_beta(Ok(beta("0.3.5-beta.20261106.22")));
+    s.finish_check(2000, true, Ok(release("0.3.4")));
+    assert_eq!(s.notice(2000), None);
+
+    // Installed, and then the finished version of it comes, in its turn.
+    let mut saved = s.saved.clone();
+    saved.pending = Some(("0.3.4".into(), BETA.into()));
+    saved.rollout_id = install_at_for(0.5, "0.3.5").rollout_id;
+    let mut s = State::new(BETA, true, saved);
+    assert_eq!(s.notice(2000), Some(Notice::Updated));
+    s.later(2000);
+    s.finish_beta(Ok(beta(BETA)));
+    s.finish_check(ROLLOUT_START, false, Ok(staged("0.3.5")));
+    assert_eq!(s.notice(ROLLOUT_START), None);
+    let turn = ROLLOUT_START + 4 * DAY;
+    assert_eq!(s.notice(turn), Some(Notice::Available("0.3.5".into())));
+    // Taken back before anyone clicked.
+    s.finish_check(turn, false, Ok(release("0.3.4")));
+    assert_eq!(s.notice(turn), None);
+    s.finish_check(turn, false, Ok(release("0.3.5")));
+    assert!(s.update_now().is_some());
+
+    // Back on a finished version the next Beta is offered, and with the
+    // switch off only the next finished version.
+    let mut saved = s.saved.clone();
+    saved.pending = Some((BETA.into(), "0.3.5".into()));
+    let mut s = State::new("0.3.5", true, saved);
+    s.beta_updates = true;
+    s.later(turn);
+    let next = "0.3.6-beta.20261201.40";
+    s.finish_beta(Ok(beta(next)));
+    s.finish_check(turn, false, Ok(release("0.3.5")));
+    assert_eq!(s.notice(turn), Some(Notice::Available(next.into())));
+    s.beta_updates = false;
+    assert_eq!(s.notice(turn), None);
+    s.finish_check(turn, false, Ok(release("0.3.6")));
+    assert_eq!(s.notice(turn), Some(Notice::Available("0.3.6".into())));
+}
+
+/// Through the worker: with the switch off no request goes to the Betas.
+#[test]
+fn a_finished_version_never_asks_for_betas_by_itself() {
+    for wants in [false, true] {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        let site = serve(Box::new(move |_, path| {
+            seen.lock().push(path.to_string());
+            (404, vec![], Vec::new())
+        }));
+        let mut s = State::new("0.3.4", true, Saved::default());
+        s.beta_updates = wants;
+        let mut worker = worker(
+            s,
+            Arc::new(Mutex::new(crate::transport::session::Session::new(1))),
+        );
+        worker.endpoints = Endpoints::local(&site).unwrap();
+        let (tx, rx) = mpsc::channel();
+        tx.send(Command::Check { manual: false }).unwrap();
+        drop(tx);
+        worker.run(rx);
+        let asked = asked.lock();
+        assert!(asked.contains(&"/latest.json".to_string()), "{asked:?}");
+        let betas = asked.iter().any(|path| path.contains("beta"));
+        assert_eq!(betas, wants, "{asked:?}");
+    }
+}
+
 #[test]
 fn turning_beta_updates_off_offers_only_stable_releases() {
     let mut s = beta_state(Saved::default());
@@ -2513,7 +2615,6 @@ fn turning_beta_updates_off_offers_only_stable_releases() {
     s.finish_check(1000, false, Ok(release("0.3.4")));
     assert_eq!(s.notice(1000), Some(Notice::Available(BETA.into())));
     s.beta_updates = false;
-    assert!(!s.beta_channel());
     assert_eq!(s.notice(1000), None);
     s.finish_check(1000 + DAY, false, Ok(release("0.3.5")));
     assert_eq!(

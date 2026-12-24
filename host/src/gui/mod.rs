@@ -78,6 +78,7 @@ pub(crate) use tray::ClosingSign;
 mod scenes;
 #[cfg(windows)]
 mod tray_icon;
+mod try_beta;
 mod update_banner;
 mod whats_new;
 mod widgets;
@@ -463,6 +464,7 @@ pub struct AnalyzerApp {
     settings_encoder_input: crate::encoder::input::EncoderInput,
     settings_check_updates: bool,
     settings_beta_updates: bool,
+    settings_try_beta: bool,
     updates: crate::updates::Updater,
     /// The line about updates, also while it closes.
     update_line: Option<update_banner::Line>,
@@ -703,7 +705,7 @@ impl AnalyzerApp {
             let ctx = cc.egui_ctx.clone();
             crate::updates::Updater::start(
                 persisted.check_for_updates,
-                persisted.beta_updates,
+                persisted.gets_betas(env!("CARGO_PKG_VERSION")),
                 control.shared.session.clone(),
                 control.shared.handoff.clone(),
                 std::sync::Arc::new(move || ctx.request_repaint()),
@@ -730,6 +732,7 @@ impl AnalyzerApp {
             settings_encoder_input: persisted.encoder_input,
             settings_check_updates: persisted.check_for_updates,
             settings_beta_updates: persisted.beta_updates,
+            settings_try_beta: persisted.try_beta,
             update_video: update_banner::UpdateVideo {
                 waiting: updates.just_installed(),
             },
@@ -906,6 +909,7 @@ impl AnalyzerApp {
             encoder_input: self.settings_encoder_input,
             check_for_updates: self.settings_check_updates,
             beta_updates: self.settings_beta_updates,
+            try_beta: self.settings_try_beta,
             capture_display: if self.settings_capture_display.is_empty() {
                 None
             } else {
@@ -1333,12 +1337,6 @@ impl AnalyzerApp {
     fn set_check_updates(&mut self, enabled: bool) {
         self.settings_check_updates = enabled;
         self.updates.set_auto(enabled);
-        self.persist_settings();
-    }
-
-    fn set_beta_updates(&mut self, enabled: bool) {
-        self.settings_beta_updates = enabled;
-        self.updates.set_beta(enabled);
         self.persist_settings();
     }
 

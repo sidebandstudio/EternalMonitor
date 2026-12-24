@@ -621,7 +621,6 @@
   "This happens when the resolution changes or a full-screen game or app starts. The picture comes back by itself when it's done.": "Так бывает, когда меняется разрешение или запускается полноэкранная игра или приложение. Потом изображение вернётся само.",
   "To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses.": "Чтобы добавить журналы, нажмите «Скопировать с журналами» и вставьте их в письмо. В журналах могут быть имя этого ПК, имя и папка пользователя Windows, названия устройств и сетевые адреса.",
   "Try it again": "Попробовать ещё раз",
-  "Turn this off to be offered only finished versions.": "Выключите, чтобы получать только готовые версии.",
   "USB cable": "USB-кабель",
   "Unlock your iPad and open EternalMonitor on it.": "Разблокируйте iPad и откройте на нём EternalMonitor.",
   "Update EternalMonitor on this PC, then connect again.": "Обновите EternalMonitor на этом ПК, затем подключитесь снова.",
@@ -1351,5 +1350,10 @@
   "You still have the version from before. Click Yes when Windows asks.": "У вас прежняя версия. Когда Windows спросит, нажмите «Да».",
   "Your devices and your settings are still here.": "Ваши устройства и настройки на месте.",
   "Your iPad and your settings are still here.": "Ваш iPad и настройки на месте.",
-  "Your iPad's picture comes back by itself.": "Изображение на iPad вернётся само."
+  "Your iPad's picture comes back by itself.": "Изображение на iPad вернётся само.",
+  "New things first. It can still have bugs.": "Всё новое сразу. Но бывают и ошибки.",
+  "Opens TestFlight, Apple's free app for trying Betas.": "Откроется TestFlight, бесплатное приложение Apple для бета-версий.",
+  "Try the Beta": "Попробуйте бета-версию",
+  "On this Mac": "На этом Mac",
+  "Tell us what you find": "Расскажите, что заметили"
 }
