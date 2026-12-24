@@ -34,7 +34,7 @@ A development copy has no profile and so no private connection. With `transport_
 
 ## For other people
 
-`release-app.sh APP` turns an app from `build-app.sh --no-sign` into `EternalMonitor-<version>.dmg` beside it: signed with a Developer ID and a secure timestamp, checked by Apple (notarized), packed with a link to Applications and `Read me first.txt`, and the image signed and checked too. Apple's answer is attached to both, so a Mac that downloads it asks only whether to open something from the internet, also when it is offline. At the end Gatekeeper is asked (`spctl`).
+`release-app.sh APP` turns an app from `build-app.sh --no-sign` into `EternalMonitor-<version>.dmg` beside it: signed with a Developer ID and a secure timestamp, checked by Apple (notarized), packed with a link to Applications, and the image signed and checked too. The image opens as a window with a picture behind the two (`disk-window.py`; `installer/assets/draw.py` draws the picture). Apple's answer is attached to both, so a Mac that downloads it asks only whether to open something from the internet, also when it is offline. At the end Gatekeeper is asked (`spctl`).
 
 It needs, in the environment:
 

@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Check that the troubleshooting guides quote the apps' messages exactly.
+"""Check that the troubleshooting guide quotes the apps' messages exactly.
 
-SETUP.md's iPad and PC tables put each message in bold in the first column,
-and QUICKSTART.txt lists them as `- "message": what to do`. Each quote must
-equal a whole message in the Windows host or iPad app source: one string
+SETUP.md's iPad and PC tables put each message in bold in the first column.
+Each quote must equal a whole message in the Windows host or iPad app source: one string
 literal as the app renders it, or literals the source joins into one message
 (Swift `+`, Rust `concat!`), with comments between them ignored. When a
 quote is not a whole message but starts one, the error names that message. A
@@ -11,8 +10,7 @@ placeholder such as {version} or \\(host) in the source is written as an
 ellipsis (…), except that the iOS app's \\(DeviceNoun.current) reads as
 "iPad" and \\(DeviceNoun.system) as "iPadOS": the guides quote the iPad
 wording, which an iPhone shows with "iPhone" and "iOS". Runs of whitespace
-compare as one space. QUICKSTART.txt is ASCII, so there it is "..." and
-apostrophes are straight.
+compare as one space.
 
 This is a drift detector, not a compiler. A source file it can't read is
 skipped with a warning instead of failing the check. Forms it doesn't read:
@@ -270,22 +268,6 @@ def setup_quotes(text):
     return quotes
 
 
-def quickstart_quotes(text):
-    """Quoted messages in QUICKSTART.txt's "If something goes wrong" section."""
-    section = text.split("If something goes wrong\n", 1)[1].split("\nGetting help\n", 1)[0]
-    quotes = []
-    for item in re.split(r"\n- ", section)[1:]:
-        match = re.match(r'"(.+?)":', " ".join(item.split()), re.S)
-        if match:
-            line = text.count("\n", 0, text.index(item)) + 1
-            quotes.append((line, match[1]))
-    return quotes
-
-
-def ascii_form(message):
-    return message.replace("’", "'").replace("…", "...")
-
-
 def _problem(quote, messages):
     """Why a quote is not a whole app message, or None."""
     if quote in messages:
@@ -307,17 +289,6 @@ def check(root=ROOT):
         problem = _problem(_spaces(quote), messages)
         if problem:
             problems.append(f"SETUP.md:{line}: {problem}: {quote}")
-    ascii_messages = {ascii_form(m) for m in messages}
-    quickstart = (root / "scripts/QUICKSTART.txt").read_text(encoding="utf-8")
-    if not quickstart.isascii():
-        problems.append("scripts/QUICKSTART.txt: must be ASCII")
-    found = quickstart_quotes(quickstart)
-    if not found:
-        problems.append("scripts/QUICKSTART.txt: no quoted messages found")
-    for line, quote in found:
-        problem = _problem(_spaces(quote), ascii_messages)
-        if problem:
-            problems.append(f"scripts/QUICKSTART.txt:{line}: {problem}: {quote}")
     return problems
 
 
