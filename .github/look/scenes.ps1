@@ -76,6 +76,17 @@ switch -Wildcard ($Scene) {
             }
         }
     }
+    'film' {
+        # What somebody sees, recorded at normal speed.
+        if (!(Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress | Out-Null; $env:PATH = [Environment]::GetEnvironmentVariable('PATH', 'Machine') + ';C:\ProgramData\chocolatey\bin' }
+        $film = Start-Process ffmpeg -ArgumentList "-y -f gdigrab -framerate 30 -draw_mouse 1 -t 24 -i desktop -c:v libx264 -preset ultrafast -crf 16 -pix_fmt yuv420p $out\film.mp4" -PassThru -WindowStyle Hidden
+        Start-Sleep 3
+        Start-Process $setup; $w = Wait-Wizard; $r = [Look]::Frame($w)
+        $x = [int](($r.L + $r.Rt) / 2); $y = $r.T + [int](($r.B - $r.T) * 0.64)
+        foreach ($i in 0..40) { $e = 1 - [Math]::Pow(1 - $i / 40, 3); [void][Look]::SetCursorPos($x + 420 - 420 * $e, $y + 260 - 260 * $e); Start-Sleep -Milliseconds 14 }
+        Start-Sleep -Milliseconds 900; [Look]::Click($x, $y)
+        $film.WaitForExit()
+    }
     'languages-*' {
         $all = 'english','spanish','arabic','chinesesimplified','hindi','russian','japanese','brazilianportuguese','french','german','korean'
         $these = if ($Scene -eq 'languages-1') { $all[0..5] } else { $all[6..10] }
@@ -83,7 +94,10 @@ switch -Wildcard ($Scene) {
     }
     'scale-*' {
         $s = [int]$Scene.Substring(6)
-        if ($s -eq 200) { Write-Output ([Look]::Size(2560, 1440)); Start-Sleep 1 }
+        if ($s -eq 200) {
+            # The runner's screen only goes to 175 %. The page measures in its own unit, so set that.
+            $setup = Build '0.4.0' 'setup-200' { param($t) $t.Replace("  Unit100 := (GetDpiForSystem * 100) div 96;", "  Unit100 := 200;") }
+        }
         Write-Output "scale $s $([Look]::Scale($s))"; Start-Sleep 2
         foreach ($l in 'german','arabic') {
             Start-Process $setup -ArgumentList "/LANG=$l"; $w = Wait-Wizard; Start-Sleep 1; Shot "home-$s-$l"; Write-Output "dpi $([Look]::GetDpiForWindow($w))"; Quit

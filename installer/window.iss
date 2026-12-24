@@ -25,6 +25,10 @@ function SetTimer(Window, Id, Every, Callback: Longword): Longword;
   external 'SetTimer@user32.dll stdcall setuponly';
 function KillTimer(Window, Id: Longword): Boolean;
   external 'KillTimer@user32.dll stdcall setuponly';
+function GetWindowLong(Window: Longword; Index: Longint): Longint;
+  external 'GetWindowLongW@user32.dll stdcall setuponly';
+function SetWindowLong(Window: Longword; Index, Value: Longint): Longint;
+  external 'SetWindowLongW@user32.dll stdcall setuponly';
 function GetTickCount: Longword;
   external 'GetTickCount@kernel32.dll stdcall setuponly';
 function GetDpiForSystem: Longword;
@@ -670,7 +674,13 @@ begin
 
   SetFont(Line.Font, 18, False, Shade(MutedColor, clWindowText));
   Say(Line, Text);
-  Line.SetBounds(Px(50), Heading.Top + Heading.Height + Px(6), Page.Width - Px(100), Px(24));
+  Y := Page.Width - Px(100);
+  if TextWidth(Text, 18) > Y then
+    { Two lines of about the same length. }
+    Y := (TextWidth(Text, 18) * 6) div 10;
+  if Y > Page.Width - Px(100) then
+    Y := Page.Width - Px(100);
+  Line.SetBounds(Middle - Y div 2, Heading.Top + Heading.Height + Px(6), Y, Px(24));
   Line.AdjustHeight;
 
   { The bar stays where the button was. }
@@ -695,7 +705,7 @@ begin
   MainButton.Visible := MainText <> '';
   if MainButton.Visible then begin
     DrawButton(MainButton, MainText, Middle, Y);
-    Y := Y + Px(ActionHeight) + Px(10);
+    Y := Y + Px(ActionHeight) + Px(16);
   end;
   QuietButton.Visible := QuietText <> '';
   if QuietButton.Visible then
@@ -1202,6 +1212,9 @@ begin
   Page.Color := Shade(CanvasColor, clWindow);
   Page.Parent := WizardForm;
   Page.SetBounds(0, 0, WizardForm.ClientWidth, WizardForm.ClientHeight);
+
+  { GWL_EXSTYLE, WS_EX_COMPOSITED: everything on the page changes at once. }
+  SetWindowLong(Page.Handle, -20, GetWindowLong(Page.Handle, -20) or $02000000);
 
   { The wizard's own page and buttons are behind it: the buttons still answer
     to Enter and Escape. }
