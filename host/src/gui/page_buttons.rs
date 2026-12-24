@@ -12,6 +12,7 @@ use eframe::egui::{
 };
 
 use super::icons::{self, Icon};
+use super::renderer;
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
 use super::{AnalyzerApp, Page};
@@ -56,6 +57,8 @@ pub(super) struct Buttons {
     tab: Tab,
     /// The programs' pictures, by their names.
     pictures: HashMap<String, Option<TextureHandle>>,
+    /// The graphics device they were loaded on.
+    pictures_on: u64,
     /// The button whose name is being typed.
     naming: Option<(u32, String)>,
     address: String,
@@ -552,6 +555,11 @@ impl AnalyzerApp {
         picture: Option<&Arc<Picture>>,
         symbol: &str,
     ) {
+        let device = renderer::devices();
+        if self.buttons.pictures_on != device {
+            self.buttons.pictures_on = device;
+            self.buttons.pictures.clear();
+        }
         let texture = picture.and_then(|picture| {
             let known = self.buttons.pictures.entry(picture.id.clone());
             let new = || {
