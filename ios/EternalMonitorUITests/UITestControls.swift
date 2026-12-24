@@ -1,5 +1,8 @@
 import XCTest
 
+/// Every iPad takes an Apple Pencil, and of the iPhones only the Duo.
+var deviceTakesPencil: Bool { MainActor.assumeIsolated { UIDevice.current.userInterfaceIdiom == .pad } || EMHingeAvailable() }
+
 extension XCUIApplication {
     /// The bar at the top edge that opens the panel. It shows exactly while
     /// there is a session and the panel is closed.
@@ -22,7 +25,11 @@ extension XCUIApplication {
 
     /// Taps beside the panel, which closes it.
     func closeControls(file: StaticString = #filePath, line: UInt = #line) {
-        if controlPanel.exists { coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.97)).tap() }
+        if controlPanel.exists {
+            // On an iPhone it can reach down to there, but not to the sides.
+            let below = controlPanel.frame.maxY < frame.height * 0.96
+            coordinate(withNormalizedOffset: below ? CGVector(dx: 0.5, dy: 0.97) : CGVector(dx: 0.01, dy: 0.5)).tap()
+        }
         XCTAssertTrue(controlPanel.waitForNonExistence(timeout: 5), "A tap beside it did not close the panel", file: file, line: line)
     }
 
@@ -35,7 +42,11 @@ extension XCUIApplication {
     /// `tapControl` without the failure: whether `result` appeared.
     func triedControl(_ identifier: String, until result: XCUIElement) -> Bool {
         for _ in 0..<3 where !result.exists {
-            guard triedOpeningControls(), touch(buttons[identifier]) else { continue }
+            guard triedOpeningControls() else { continue }
+            let button = buttons[identifier]
+            // A small iPhone shows it only after some scrolling.
+            if let row = try? button.snapshot().frame, row.midY + 32 > controlPanel.frame.maxY { _ = swipeUp(toReveal: button) }
+            guard touch(button) else { continue }
             if Self.appears(result, within: 5) { return true }
         }
         return result.exists
@@ -55,9 +66,24 @@ extension XCUIApplication {
     /// it lasts.
     var signalLosses: Int { probe("signalLosses") ?? 0 }
 
+    /// How often a stream started, and how often a lost one was given up,
+    /// from the same probe.
+    var connects: Int? { probe("connects") }
+    var reconnects: Int? { probe("reconnects") }
+
     /// How often something was typed or touched for the PC, from the same
     /// probe.
     var inputs: Int? { probe("inputs") }
+
+    /// Types on the hardware keyboard. The iPhone Duo's simulator passes on
+    /// none of its keys, so there the text goes in as from the screen.
+    func typeKeys(_ keys: String, into field: XCUIElement) {
+        if EMHingeAvailable() { return field.typeText(keys) }
+        for key in keys { typeKey(String(key), modifierFlags: []) }
+    }
+
+    /// How often the graphics tablet was pressed, from the same probe.
+    var tabletPresses: Int? { probe("tabletPresses") }
 
     private func probe(_ name: String) -> Int? {
         let value = (try? descendants(matching: .any)["debug.probe"].firstMatch.snapshot())?.value as? String ?? ""

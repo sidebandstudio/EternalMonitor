@@ -59,6 +59,8 @@ final class KeyboardRelayTests: UITestCase {
         launchCleanly(app)
         XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 30), "The stream did not start")
         func typeOnThePicture() {
+            // The iPhone Duo's simulator passes on no hardware keys.
+            if EMHingeAvailable() { return }
             let before = (try? Data(contentsOf: URL(fileURLWithPath: path)).count) ?? 0
             app.typeKey("a", modifierFlags: [])
             let relayed = NSPredicate { _, _ in
@@ -77,7 +79,7 @@ final class KeyboardRelayTests: UITestCase {
         XCTAssertTrue(comment.waitForExistence(timeout: 10))
         comment.tap()
         comment.typeText("It went ")
-        for key in "dark" { app.typeKey(String(key), modifierFlags: []) }
+        app.typeKeys("dark", into: comment)
         let typed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value ==[c] %@", "It went dark"), object: comment)
         XCTAssertEqual(XCTWaiter().wait(for: [typed], timeout: 30), .completed, "\(comment.value ?? "")")
         let log = String(decoding: try Data(contentsOf: URL(fileURLWithPath: path)).dropFirst(before), as: UTF8.self)
@@ -121,9 +123,19 @@ final class KeyboardRelayTests: UITestCase {
         let control = app.buttons["keyboard.key.224"]
         guard check(app.tapKeyboardKey(control, until: "On", hostLog: path) == "On",
                     "Ctrl did not turn on: \(value(of: control))") else { return nil }
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            // The keys scroll there, and Done covers part of ←.
+            let bar = app.scrollViews.containing(.button, identifier: "keyboard.key.41").firstMatch
+            bar.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+                .press(forDuration: 0, thenDragTo: bar.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5)),
+                       withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
         guard check(app.tapKeyboardKey(app.buttons["keyboard.key.80"], until: "Off", on: control, hostLog: path) == "Off",
                     "← did not release Ctrl: \(value(of: control))") else { return nil }
-        guard check(app.touch(app.keyboards.buttons["Hide keyboard"]) && closes(app.keyboards.firstMatch),
+        // An iPhone keyboard has no hide key; there the bar's Done hides it.
+        let hide = UIDevice.current.userInterfaceIdiom == .pad
+            ? app.keyboards.buttons["Hide keyboard"] : app.buttons["keyboard.done"]
+        guard check(app.touch(hide) && closes(app.keyboards.firstMatch),
                     "Hide keyboard did not close the keyboard") else { return nil }
         guard panelShowsItClosed(app: app, check: check) else { return nil }
         shots.append(("keyboard-dismissed", app.screenshot()))

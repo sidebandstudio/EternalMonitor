@@ -175,7 +175,7 @@ final class UpdateCheckerTests: XCTestCase {
             available: .init(version: "0.4.0", build: 201, testflight: nil, note: "  Reconnects after Wi-Fi comes back.  "),
             installed: .init(version: "0.3.7", build: 200), automatic: true, dismissed: nil, now: Date()
         )
-        XCTAssertEqual(banner?.detail, "Version 0.4.0, build 201 for iPad. Reconnects after Wi-Fi comes back.")
+        XCTAssertEqual(banner?.detail, "Version 0.4.0, build 201 for \(DeviceNoun.current). Reconnects after Wi-Fi comes back.")
     }
 
     func testBannerModel() {

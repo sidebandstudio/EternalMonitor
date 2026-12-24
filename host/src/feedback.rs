@@ -54,6 +54,8 @@ pub struct Details {
 /// is often the owner's name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ipad {
+    /// It is an iPhone.
+    pub iphone: bool,
     pub usb: bool,
     pub screen_px: (u16, u16),
     pub refresh_hz: u8,
@@ -73,17 +75,19 @@ impl Details {
             lines.push(format!("Graphics: {}", self.graphics.join(", ")));
         }
         let mode = self.mode;
-        // A Mac's client is an iPhone as often.
-        let client = self.platform.says("iPad", "device");
         lines.push(match self.ipad {
             Some(ipad) => format!(
-                "Setup: {mode}, {}, {client} {} × {} at {} Hz",
+                "Setup: {mode}, {}, {} {} × {} at {} Hz",
                 if ipad.usb { "USB" } else { "Wi-Fi" },
+                if ipad.iphone { "iPhone" } else { "iPad" },
                 ipad.screen_px.0,
                 ipad.screen_px.1,
                 ipad.refresh_hz
             ),
-            None => format!("Setup: {mode}, no {client} connected"),
+            None => format!(
+                "Setup: {mode}, no {} connected",
+                self.platform.says("iPad", "device")
+            ),
         });
         lines
     }
@@ -345,6 +349,7 @@ mod tests {
             ],
             mode: "Second screen",
             ipad: Some(Ipad {
+                iphone: false,
                 usb: true,
                 screen_px: (2420, 1668),
                 refresh_hz: 120,
@@ -395,12 +400,18 @@ mod tests {
         assert!(body_text(&mirror).contains("Setup: Mirror, no iPad connected"));
         let wifi = Details {
             ipad: Some(Ipad {
+                iphone: false,
                 usb: false,
                 ..details().ipad.unwrap()
             }),
             ..details()
         };
         assert!(body_text(&wifi).contains("Second screen, Wi-Fi, iPad"));
+        let ipad = wifi.ipad.map(|ipad| Ipad {
+            iphone: true,
+            ..ipad
+        });
+        assert!(body_text(&Details { ipad, ..wifi }).contains("Wi-Fi, iPhone 2420"));
         assert_eq!(
             details().summary(),
             "EternalMonitor 0.3.2 for Windows · Windows 11 24H2 (build 26100.2894) · \
@@ -419,7 +430,7 @@ mod tests {
         assert_eq!(
             body_text(&mac),
             "Hi\n\n--\nKind: Idea\nApp: EternalMonitor 0.3.2 for Mac\nGraphics: Apple M4\n\
-             Setup: Second screen, USB, device 2420 × 1668 at 120 Hz"
+             Setup: Second screen, USB, iPad 2420 × 1668 at 120 Hz"
         );
         let text = full_text(Platform::Mac, Kind::Problem, "Hi", None);
         assert!(text.contains(" for Mac: Problem\n"), "{text}");

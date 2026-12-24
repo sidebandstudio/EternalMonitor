@@ -1311,5 +1311,15 @@
   "They came from a device on your Wi-Fi. None of them let it in.": "جاءت من جهاز على شبكة Wi-Fi لديك. لم يسمح له أي منها بالدخول.",
   "Show the code": "عرض الرمز",
   "EternalMonitor is still closing": "لا يزال EternalMonitor قيد الإغلاق",
-  "It opens again in a moment.": "سيُفتح مجددًا بعد لحظات."
+  "It opens again in a moment.": "سيُفتح مجددًا بعد لحظات.",
+  "A new device on Wi-Fi types it once.": "يُكتب مرة واحدة على كل جهاز جديد يتصل عبر Wi-Fi.",
+  "A smaller size makes everything larger. Each device keeps its own.": "الحجم الأصغر يجعل كل شيء أكبر. يحتفظ كل جهاز بحجمه.",
+  "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "يمكن الآن لأي جهاز على شبكتك الاتصال واستخدام فأرة هذا الكمبيوتر ولوحة مفاتيحه. شغّل هذا الخيار إلا إذا كانت كل الأجهزة على شبكتك لك.",
+  "This PC can't read its list of devices": "تعذّر على هذا الكمبيوتر قراءة قائمة أجهزته",
+  "Let older app versions connect": "السماح لإصدارات التطبيق الأقدم بالاتصال",
+  "They can't connect privately yet. This turns off by itself once all your devices have a newer app.": "لا يمكنها الاتصال بشكل خاص بعد. يتوقف هذا من تلقاء نفسه عندما يصبح التطبيق أحدث على كل أجهزتك.",
+  "They can't connect privately. Update EternalMonitor on that device, then it connects.": "لا يمكنها الاتصال بشكل خاص. حدّث EternalMonitor على ذلك الجهاز، ثم سيتصل.",
+  "Older app versions share one key. Devices that will ask for the code once more: {number}": "تتشارك إصدارات التطبيق الأقدم مفتاحًا واحدًا. الأجهزة التي ستطلب الرمز مرة أخرى: {number}",
+  "Older app versions can't connect any more": "لم يعد بإمكان إصدارات التطبيق الأقدم الاتصال",
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "حدّث EternalMonitor على ذلك الجهاز، ثم سيتصل. يمكن للإعدادات السماح للتطبيقات الأقدم لمدة 30 يومًا أخرى."
 }

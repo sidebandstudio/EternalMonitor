@@ -53,7 +53,7 @@ final class TourTests: UITestCase {
         // It covers nothing that can be pressed.
         XCTAssertGreaterThanOrEqual(words(app).frame.minY, app.controlPanel.frame.maxY)
         app.buttons["display.text.3"].tap()
-        says(app, "Is your iPad on another side?")
+        says(app, "Is your \(device) on another side?")
         app.buttons["display.position"].tap()
         says(app, "Tap the side it really sits on")
         XCTAssertTrue(app.staticTexts["3 of 3"].exists)
@@ -78,13 +78,14 @@ final class TourTests: UITestCase {
         let app = launch("second")
         says(app, "Tap this small bar")
         let before = app.inputs ?? 0
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.7)).tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         let sent = NSPredicate { _, _ in (app.inputs ?? 0) > before }
         XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: sent, object: nil)], timeout: 5), .completed,
                        "the PC doesn't get the touch")
         app.touch(app.controlsHandle)
         says(app, "Too small to read?")
-        app.closeControls()
+        // On a small iPhone the bubble goes down to the bottom margin.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.985)).tap()
         says(app, "Tap the bar again")
         app.openControls()
         // Ahead of the tour.
@@ -92,7 +93,7 @@ final class TourTests: UITestCase {
         app.buttons["display.position"].tap()
         says(app, "Tap the side it really sits on")
         app.buttons["display.done"].tap()
-        says(app, "Is your iPad on another side?")
+        says(app, "Is your \(device) on another side?")
         app.buttons["tour.next"].tap()
         ends(app, saying: true)
     }
@@ -103,7 +104,7 @@ final class TourTests: UITestCase {
         app.openControls()
         says(app, "Too small to read?")
         app.buttons["tour.next"].doubleTap()
-        says(app, "Is your iPad on another side?")
+        says(app, "Is your \(device) on another side?")
         XCTAssertFalse(app.staticTexts["tour.ending"].waitForExistence(timeout: 1.5))
         XCTAssertTrue(app.controlPanel.exists)
         // A moment later it counts.
@@ -141,7 +142,7 @@ final class TourTests: UITestCase {
         says(app, "Tap this small bar")
         XCTAssertTrue(app.staticTexts["1 of 2"].exists)
         app.touch(app.controlsHandle)
-        says(app, "Is your iPad on another side?")
+        says(app, "Is your \(device) on another side?")
         app.buttons["display.position"].tap()
         says(app, "Tap the side it really sits on")
         app.buttons["display.side.1"].tap()
@@ -182,7 +183,9 @@ final class TourTests: UITestCase {
         capture("skipped", app)
         // From Settings it comes again.
         app.openControls()
-        app.tapControl("display.settings", until: app.buttons["settings.tour"])
+        XCTAssertTrue(app.swipeUp(toReveal: app.buttons["display.settings"]))
+        app.tapControl("display.settings", until: app.buttons["settings.done"])
+        XCTAssertTrue(app.swipeUp(toReveal: app.buttons["settings.tour"]))
         app.buttons["settings.tour"].tap()
         says(app, "Tap this small bar")
     }
@@ -192,7 +195,8 @@ final class TourTests: UITestCase {
         let app = launch("second")
         app.openControls()
         says(app, "Too small to read?")
-        for _ in 0..<7 { app.typeKey(.downArrow, modifierFlags: []) }
+        // An iPhone's panel has more rows.
+        for _ in 0..<12 { app.typeKey(.downArrow, modifierFlags: []) }
         app.typeKey(.rightArrow, modifierFlags: [])
         app.typeKey(.space, modifierFlags: [])
         ends(app, saying: true)
@@ -287,7 +291,7 @@ final class TourTests: UITestCase {
             XCTAssertGreaterThanOrEqual(words(app).frame.minY, panel.maxY)
             // What it points at is in view.
             app.buttons["display.text.3"].tap()
-            says(app, "Is your iPad on another side?")
+            says(app, "Is your \(self.device) on another side?")
             XCTAssertTrue(app.buttons["display.position"].isHittable)
             app.terminate()
         }

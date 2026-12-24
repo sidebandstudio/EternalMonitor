@@ -77,8 +77,7 @@ function Get-Failures([string]$Text) {
     $listed = [regex]::Matches($Text, '(?ms)^\[(Uni|I)nstallDelete\]\n(.*?)(?=^\[)') | ForEach-Object { $_.Groups[2].Value -split '\n' } |
         Where-Object { $_ -and $_ -notmatch '^[;#]' }
     foreach ($line in $listed) {
-        # The folder in the start menu is Setup's own, too.
-        if ($line -notmatch '^Type: files; Name: "\{(app|group)\}\\[^*?]+"$' -and
+        if ($line -notmatch '^Type: files; Name: "\{app\}\\[^*?]+"$' -and
             $line -notmatch '^Type: files; Name: "\{app\}\\((driver|scripts)\\)?is-\*\.tmp"; Check: InOwnFolder$' -and
             # The Start menu entry Setup made until 0.3.9.
             $line -cne 'Type: files; Name: "{group}\Quickstart (read me).lnk"' -and

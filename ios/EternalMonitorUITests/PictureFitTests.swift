@@ -5,7 +5,7 @@ import XCTest
 final class PictureFitTests: UITestCase {
     func testTheFitTileSwitchesFitAndFillAndPersists() {
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
+        rotate(.portrait)
         let environment = ProcessInfo.processInfo.environment
         let app = XCUIApplication()
         let arguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-controlPC", "NO",
@@ -45,14 +45,14 @@ final class PictureFitTests: UITestCase {
         app.buttons.matching(NSPredicate(format: "identifier == 'display.pictureFit' AND value == %@", value)).firstMatch
     }
 
-    /// A quarter of the way down a portrait iPad is a bar in Fit (theme
+    /// Beside the panel, a quarter of the way down an upright screen, is a bar in Fit (theme
     /// black) and the moving test pattern in Fill (its green never drops
     /// below a quarter).
     private func waitForPicture(filled: Bool) -> Bool {
         let deadline = Date().addingTimeInterval(10)
         repeat {
             let shot = XCUIScreen.main.screenshot().image
-            let green = shot.green(at: CGPoint(x: shot.size.width / 2, y: shot.size.height / 4))
+            let green = shot.green(at: CGPoint(x: shot.size.width * 0.95, y: shot.size.height / 4))
             if filled ? green > 48 : green < 24 { return true }
             Thread.sleep(forTimeInterval: 0.25)
         } while Date() < deadline

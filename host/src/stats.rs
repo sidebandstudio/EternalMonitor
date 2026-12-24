@@ -78,8 +78,8 @@ pub struct PipelineStats {
     pub usb_service_reachable: bool,
     /// What is on the cables. `usb_devices` counts the iPhones and iPads the
     /// PC reaches, and `usb_cabled_devices` those Windows sees and it can't
-    /// reach. `usb_ipads` counts the ones of either that are certainly
-    /// iPads: the others may be iPhones that only charge.
+    /// reach. `usb_ipads` counts the ones of either that are iPads, or
+    /// iPhones our app has run on: the others may only charge.
     pub usb_devices: usize,
     pub usb_cabled_devices: usize,
     pub usb_ipads: usize,
@@ -127,14 +127,15 @@ impl PipelineStats {
     pub fn count_cables(
         &mut self,
         windows: AppleUsbState,
-        own: usize,
+        own: AppleUsbState,
         listed: usize,
         missed: usize,
     ) {
-        self.usb_cabled_devices = windows.cabled_devices.saturating_sub(own) + missed;
-        self.usb_ipads = windows.ipads.max(own) + listed + missed;
-        // An iPhone beside them is none of these.
-        self.usb_ipads_missed = windows.ipads.saturating_sub(own) + missed;
+        self.usb_cabled_devices =
+            windows.cabled_devices.saturating_sub(own.cabled_devices) + missed;
+        self.usb_ipads = windows.ipads.max(own.ipads) + listed + missed;
+        // An iPhone that charges beside them is none of these.
+        self.usb_ipads_missed = windows.ipads.saturating_sub(own.ipads) + missed;
     }
 
     /// The iPads on a cable that the PC reaches.
@@ -405,17 +406,25 @@ mod tests {
             cabled_devices,
             ipads,
         };
+        let all_ipads = |own| windows(own, own);
         let count = |windows, own, listed, missed| {
             let mut stats = PipelineStats {
                 usb_service_reachable: own > 0 || listed > 0,
                 ..PipelineStats::default()
             };
-            stats.count_cables(windows, own, listed, missed);
+            stats.count_cables(windows, all_ipads(own), listed, missed);
             (stats.usb_ipads, stats.reached_ipads())
         };
         assert_eq!(count(windows(2, 1), 1, 0, 0), (1, 1));
         assert_eq!(count(windows(3, 2), 1, 0, 0), (2, 1));
         assert_eq!(count(windows(2, 1), 0, 0, 0), (1, 0));
+        // Our way is tried on the iPhone, and the iPad isn't reached.
+        let mut stats = PipelineStats {
+            usb_service_reachable: true,
+            ..PipelineStats::default()
+        };
+        stats.count_cables(windows(2, 1), windows(1, 0), 0, 0);
+        assert_eq!((stats.usb_ipads, stats.reached_ipads()), (1, 0));
         // Through Apple's service, which doesn't see one of them.
         assert_eq!(count(windows(0, 0), 0, 1, 1), (2, 1));
         assert_eq!(count(windows(0, 0), 1, 1, 0), (2, 2));

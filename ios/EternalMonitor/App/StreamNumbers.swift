@@ -32,6 +32,8 @@ struct StreamNumbers: View {
                 }
                 qualityBars
             }
+            // In one line on a narrow iPhone too.
+            .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))
             .padding(.horizontal, 14)
             .frame(minHeight: 38)
             .background(Capsule().fill(Theme.canvas.opacity(0.88)))
@@ -39,6 +41,8 @@ struct StreamNumbers: View {
         .buttonStyle(.plain)
         .popover(isPresented: $showQualityPopover) {
             qualityPopover
+                // Three columns of numbers don't fit on an iPhone any larger.
+                .dynamicTypeSize(...(DeviceNoun.isPhone ? .xxxLarge : .accessibility5))
                 .padding(18)
                 .frame(minWidth: 300)
                 .background(Theme.surface)

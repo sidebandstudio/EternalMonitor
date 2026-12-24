@@ -1311,5 +1311,15 @@
   "They came from a device on your Wi-Fi. None of them let it in.": "Eles vieram de um dispositivo na sua rede Wi-Fi. Nenhum deu acesso a ele.",
   "Show the code": "Mostrar o código",
   "EternalMonitor is still closing": "O EternalMonitor ainda está fechando",
-  "It opens again in a moment.": "Ele abre de novo em instantes."
+  "It opens again in a moment.": "Ele abre de novo em instantes.",
+  "A new device on Wi-Fi types it once.": "Um dispositivo novo no Wi-Fi digita uma única vez.",
+  "A smaller size makes everything larger. Each device keeps its own.": "Um tamanho menor deixa tudo maior. Cada dispositivo guarda o seu.",
+  "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "Agora qualquer dispositivo da sua rede pode se conectar e usar o mouse e o teclado deste PC. Ative isto, a menos que todos os dispositivos da sua rede sejam seus.",
+  "This PC can't read its list of devices": "Este PC não consegue ler sua lista de dispositivos",
+  "Let older app versions connect": "Permitir versões antigas do app",
+  "They can't connect privately yet. This turns off by itself once all your devices have a newer app.": "Eles ainda não conseguem se conectar de forma privada. Desativa sozinho quando todos os seus dispositivos tiverem um app mais novo.",
+  "They can't connect privately. Update EternalMonitor on that device, then it connects.": "Eles não conseguem se conectar de forma privada. Atualize o EternalMonitor nesse dispositivo e ele se conecta.",
+  "Older app versions share one key. Devices that will ask for the code once more: {number}": "Versões antigas do app usam a mesma chave. Dispositivos que pedirão o código mais uma vez: {number}",
+  "Older app versions can't connect any more": "Versões antigas do app não podem mais se conectar",
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Atualize o EternalMonitor nesse dispositivo e ele se conecta. Nos Ajustes você pode permitir apps mais antigos por mais 30 dias."
 }

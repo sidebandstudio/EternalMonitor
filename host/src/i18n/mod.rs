@@ -19,7 +19,7 @@ pub mod bidi;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -215,6 +215,102 @@ pub(crate) fn system_tag() -> Option<String> {
     None
 }
 
+// ── The owner's device ──────────────────────────────────────────────────────
+
+/// What an iPhone's owner reads where a text is about every device that may
+/// connect: an iPad may be among them.
+const EVERY_DEVICE: [(&str, &str); 17] = [
+    (
+        "Forget all iPads",
+        "Forget all devices",
+    ),
+    (
+        "Ask new iPads for a code",
+        "Ask new devices for a code",
+    ),
+    (
+        "Not needed. Ask new iPads for a code is off.",
+        "Not needed. Ask new devices for a code is off.",
+    ),
+    (
+        "A new iPad on Wi-Fi types it once.",
+        "A new device on Wi-Fi types it once.",
+    ),
+    (
+        "Connect another iPad",
+        "Connect another device",
+    ),
+    (
+        "Your iPads",
+        "Your devices",
+    ),
+    (
+        "A smaller size makes everything larger. Each iPad keeps its own.",
+        "A smaller size makes everything larger. Each device keeps its own.",
+    ),
+    (
+        "Any iPad on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.",
+        "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.",
+    ),
+    (
+        "The network iPads connect over. A cable always works.",
+        "The network your devices connect over. A cable always works.",
+    ),
+    (
+        "This PC can't read its list of iPads",
+        "This PC can't read its list of devices",
+    ),
+    (
+        "Start over, then pair each iPad again. Your settings stay as they are.",
+        "Start over, then pair each device again. Your settings stay as they are.",
+    ),
+    (
+        "Let older iPad apps connect",
+        "Let older app versions connect",
+    ),
+    (
+        "They can't connect privately yet. This turns off by itself once all your iPads have a newer app.",
+        "They can't connect privately yet. This turns off by itself once all your devices have a newer app.",
+    ),
+    (
+        "They can't connect privately. Update EternalMonitor on the iPad, then it connects.",
+        "They can't connect privately. Update EternalMonitor on that device, then it connects.",
+    ),
+    (
+        "Older iPad apps share one key. iPads that will ask for the code once more: {number}",
+        "Older app versions share one key. Devices that will ask for the code once more: {number}",
+    ),
+    (
+        "Older iPad apps can't connect any more",
+        "Older app versions can't connect any more",
+    ),
+    (
+        "Update EternalMonitor on the iPad, then it connects. Settings can let older apps in for 30 more days.",
+        "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.",
+    ),
+];
+
+/// `text`, about an iPad, about an iPhone. No language translates or inflects
+/// either name. Korean's particles follow the word's last sound, so they
+/// change with it. A text that names both devices is about either.
+fn about_iphone(text: &str) -> String {
+    let mut text = text.to_string();
+    if text.contains("iPhone") {
+        return text;
+    }
+    for (after, instead) in [
+        ("를", "을"),
+        ("가", "이"),
+        ("는", "은"),
+        ("와", "과"),
+        ("로", "으로"),
+        ("든", "이든"),
+    ] {
+        text = text.replace(&format!("iPad{after}"), &format!("iPhone{instead}"));
+    }
+    text.replace("iPad", "iPhone")
+}
+
 // ── Tables ──────────────────────────────────────────────────────────────────
 
 struct Table {
@@ -232,10 +328,16 @@ fn parse(json: &str) -> BTreeMap<String, String> {
     serde_json::from_str(json).expect("the compiled-in strings are valid JSON")
 }
 
+/// The table of `lang` about the owner's device.
 fn table(lang: Lang) -> &'static Table {
-    static TABLES: [OnceLock<Table>; 11] = [const { OnceLock::new() }; 11];
+    table_about(lang, IPHONE.with(Cell::get))
+}
+
+/// The table of `lang`, about an iPad or about an iPhone.
+fn table_about(lang: Lang, iphone: bool) -> &'static Table {
+    static TABLES: [[OnceLock<Table>; 2]; 11] = [const { [const { OnceLock::new() }; 2] }; 11];
     let index = Lang::ALL.iter().position(|l| *l == lang).unwrap_or(0);
-    TABLES[index].get_or_init(|| {
+    TABLES[index][usize::from(iphone)].get_or_init(|| {
         // Built once per language and kept for the process: a few kilobytes.
         let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
         let mut table = Table {
@@ -244,8 +346,14 @@ fn table(lang: Lang) -> &'static Table {
             keys: HashMap::new(),
             shared: HashSet::new(),
         };
-        for (key, value) in parse(lang.strings()) {
-            let key = leak(key);
+        let strings = parse(lang.strings());
+        for (key, value) in &strings {
+            let value = match EVERY_DEVICE.iter().find(|(ipads, _)| ipads == key) {
+                _ if !iphone => value.clone(),
+                Some((_, devices)) => strings[*devices].clone(),
+                None => about_iphone(value),
+            };
+            let key = leak(key.clone());
             let shown = if lang.is_rtl() {
                 leak(bidi::visual(&value))
             } else {
@@ -265,6 +373,7 @@ thread_local! {
     // The window draws on one thread. Per thread, so the unit tests that
     // change it do not race each other.
     static ACTIVE: Cell<Lang> = const { Cell::new(Lang::En) };
+    static IPHONE: Cell<bool> = const { Cell::new(false) };
     // Drawn text this pass → its English and its reading order, where the
     // tables cannot tell: [`trf`] text with its values filled in, and a
     // translation two keys share, by the key it was last drawn for. Cleared
@@ -293,14 +402,37 @@ pub fn window() -> Lang {
     Lang::ALL.into_iter().find(is_it).unwrap_or(Lang::En)
 }
 
+/// Whom the texts are for from now on: someone with an iPhone, or an iPad.
+pub fn for_iphone(iphone: bool) {
+    IPHONE.with(|now| now.set(iphone));
+    WINDOW_IPHONE.store(iphone, Ordering::Relaxed);
+}
+
+static WINDOW_IPHONE: AtomicBool = AtomicBool::new(false);
+
+/// Whom the window's texts are for, for text that another thread shows.
+pub fn window_for_iphone() -> bool {
+    WINDOW_IPHONE.load(Ordering::Relaxed)
+}
+
+/// What `text` gives about an iPhone or an iPad that need not be the owner's
+/// device: another one that pairs, or one that was used before.
+pub fn about_device<T>(iphone: bool, text: impl FnOnce() -> T) -> T {
+    let owner = IPHONE.replace(iphone);
+    let text = text();
+    IPHONE.set(owner);
+    text
+}
+
 pub fn is_rtl() -> bool {
     active().is_rtl()
 }
 
-/// `key` in the active language, as drawn. English when untranslated.
+/// `key` in the active language, as drawn, about the owner's device. English
+/// when untranslated.
 pub fn tr(key: &'static str) -> &'static str {
     match active() {
-        Lang::En => key,
+        Lang::En if !IPHONE.with(Cell::get) => key,
         lang => {
             let table = table(lang);
             let shown = table.shown.get(key).copied().unwrap_or(key);
@@ -347,7 +479,7 @@ pub fn trf(key: &str, args: &[(&str, &str)]) -> String {
         .map(|(name, value)| (*name, logical(value).unwrap_or(value)))
         .collect();
     let text = spoken(lang, key, &read);
-    let english = spoken(Lang::En, key, args);
+    let english = filled(key, args);
     let shown = if lang.is_rtl() {
         bidi::visual(&text)
     } else {
@@ -387,11 +519,11 @@ pub fn name_in_text(name: &str) -> String {
 
 /// [`spoken`] with nothing around the values, for text that is kept.
 pub fn text_in(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
-    let mut text = match lang {
-        Lang::En => key,
-        lang => table(lang).logical.get(key).copied().unwrap_or(key),
-    }
-    .to_string();
+    filled(table(lang).logical.get(key).copied().unwrap_or(key), args)
+}
+
+fn filled(text: &str, args: &[(&str, &str)]) -> String {
+    let mut text = text.to_string();
     for (name, value) in args {
         text = text.replace(&format!("{{{name}}}"), value);
     }
@@ -420,13 +552,22 @@ pub fn join(sentences: &[&str]) -> String {
     shown
 }
 
+/// The table with the translation `shown`, and its key. It may be about
+/// another device than the owner's, see [`about_device`].
+fn translation(shown: &str) -> Option<(&'static Table, &'static str)> {
+    let iphone = IPHONE.with(Cell::get);
+    [iphone, !iphone].into_iter().find_map(|iphone| {
+        let table = table_about(active(), iphone);
+        Some((table, *table.keys.get(shown)?))
+    })
+}
+
 /// The English of `shown` and its reading order, when it is a translation.
 fn lookup(shown: &str) -> Option<(String, String)> {
     DRAWN
         .with(|drawn| drawn.borrow().get(shown).cloned())
         .or_else(|| {
-            let table = table(active());
-            let key = *table.keys.get(shown)?;
+            let (table, key) = translation(shown)?;
             let logical = table.logical.get(key).copied().unwrap_or(key);
             Some((key.to_string(), logical.to_string()))
         })
@@ -475,16 +616,11 @@ pub fn automation(shown: &str) -> Option<Automation> {
 /// `shown` in reading order, when it is a right-to-left translation; for
 /// widgets that wrap it (see [`bidi::wrap`]).
 pub fn logical(shown: &str) -> Option<&'static str> {
-    let lang = active();
-    if !lang.is_rtl() {
+    if !is_rtl() {
         return None;
     }
-    let table = table(lang);
-    table
-        .keys
-        .get(shown)
-        .and_then(|key| table.logical.get(key))
-        .copied()
+    let (table, key) = translation(shown)?;
+    table.logical.get(key).copied()
 }
 
 /// `shown`, right-to-left text [`tr`] or [`trf`] drew, in reading order;

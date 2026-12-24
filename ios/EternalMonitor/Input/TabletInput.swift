@@ -44,6 +44,9 @@ struct TabletLayout: Equatable {
 enum TabletTool: String, CaseIterable {
     case pencil, finger
 
+    /// What a new graphics tablet starts with.
+    static let first = DeviceNoun.takesPencil ? pencil : finger
+
     /// Native Pencil carries pressure, tilt and hover. A finger, or a PC
     /// without pen support, gets absolute mouse input without a drag delay.
     /// `moveOnly`: a contact moves the pointer and never presses, for a Pencil
@@ -114,6 +117,7 @@ final class TabletPad: UIView {
     private var rect = CGRect.zero
     private var contact: UITouch? { didSet { if (contact == nil) != (oldValue == nil) { onTouching?(contact != nil) } } }
     private var relay = PencilRelayMachine()
+    var pressure = PencilPressure.shared
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -181,7 +185,8 @@ final class TabletPad: UIView {
         guard let point = TabletLayout.point(touch.preciseLocation(in: self), in: bounds, clamp: clamp) else { return nil }
         return PencilReading(point: point, force: touch.force, maximumForce: touch.maximumPossibleForce,
                              altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: self),
-                             timeUs: UInt64(max(0, touch.timestamp) * 1_000_000))
+                             timeUs: UInt64(max(0, touch.timestamp) * 1_000_000),
+                             expectsForce: touch.estimatedPropertiesExpectingUpdates.contains(.force))
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -195,6 +200,7 @@ final class TabletPad: UIView {
     func press(_ sample: PencilReading) {
         cancel()
         Self.contacts &+= 1
+        relay.pressure = tool == .pencil ? pressure : nil
         emit(relay.began(sample))
     }
 
