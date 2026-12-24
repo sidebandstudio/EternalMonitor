@@ -253,6 +253,11 @@
           <p class="dl-meta" id="beta-files"><span id="beta-meta">EternalMonitor-Setup-beta.exe</span> · <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/beta" target="_blank" rel="noopener" data-i18n="download.releaseNotes">リリースノート</a> · <a href="/known-issues.html" data-i18n="nav.knownIssues">既知の問題</a></p>
           <p class="dl-meta" id="beta-build">A new build comes out each night with the fixes that landed that day.</p>
         </div>
+        <ol class="install-steps" id="beta-steps" aria-label="ベータのインストール方法" data-i18n-aria-label="download.beta.stepsLabel">
+          <li data-i18n="download.beta.step1">ファイルを開きます。Windows に許可を求められたら、<strong>はい</strong>をクリックします。</li>
+          <li data-i18n="download.beta.step2"><strong>インストール</strong>をクリックします。EternalMonitor がすでにある場合は<strong>アップデート</strong>をクリックします。デバイス ソフトウェアについて Windows に聞かれたら、そこでも<strong>インストール</strong>をクリックします。これでセカンドスクリーンが追加されます。</li>
+          <li data-i18n="download.beta.step3">EternalMonitor が自動で開き、iPad や iPhone の接続方法を表示します。</li>
+        </ol>
         <div class="term" id="beta-term">
           <p class="term-what" data-i18n="download.term.beta">またはこれを PowerShell に貼り付けてください。最新のベータをダウンロードし、SHA-256 が一致した場合のみ起動します。</p>
           <p class="term-cmd"><code><span class="term-ps" aria-hidden="true">PS&gt; </span><span id="beta-install-cmd">irm https://eternalmonitor.dev/<wbr>install-beta.ps1 | iex</span></code></p>
@@ -263,7 +268,7 @@
           <code id="beta-sha256-value"></code>
         </div>
         <ol class="install-steps" id="beta-back" aria-label="安定版に戻す" data-i18n-aria-label="download.beta.backLabel">
-          <li data-i18n="download.beta.back1">戻すには、上の<strong>安定版</strong>を選び、そのインストーラーをこのバージョンに上書き実行してください。</li>
+          <li data-i18n="download.beta.back1">戻すには、上の<strong>安定版</strong>を選び、そのインストーラーをこのバージョンに上書き実行してください。その後、iPad または iPhone で<strong>この PC を削除</strong>を選び、もう一度ペアリングしてください。</li>
           <li data-i18n="download.beta.back2">ベータでも、次の安定版が公開されるとアプリが案内します。</li>
         </ol>
         <div class="notice" style="margin-top:18px">
@@ -313,6 +318,10 @@
           </ul>
           <div class="dl-actions">
             <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/mac-beta" class="btn btn-secondary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="beta.mac.get">Mac 版ベータを入手</a>
+            <ol class="install-steps" aria-label="Mac へのインストール方法" data-i18n-aria-label="beta.mac.stepsLabel">
+              <li data-i18n="beta.mac.step1">ファイルを開き、EternalMonitor を<strong>アプリケーション</strong>にドラッグします。</li>
+              <li data-i18n="beta.mac.step2">そこから開き、ウインドウの手順に従ってください。</li>
+            </ol>
             <p class="dl-meta" data-i18n="beta.mac.update">Mac アプリは今のところベータのみで、自動アップデートにはまだ対応していません。新しいバージョンは同じページに掲載されます。</p>
           </div>
         </article>
@@ -333,7 +342,7 @@
           </div>
         </article>
       </div>
-      <p class="caption" data-i18n="beta.limits">ベータのため、不具合が起きることがあります。ストリームはまだ暗号化されていないので、信頼できるネットワークでお使いください。指をタッチスクリーンのように使えるのは Windows PC だけです。</p>
+      <p class="caption" data-i18n="beta.limits">ベータのため、不具合が起きることがあります。両方が最新のベータなら、画面、音声、入力した内容は暗号化されます。片方が古いバージョンだと暗号化されないので、信頼できるネットワークでお使いください。指をタッチスクリーンのように使えるのは Windows PC だけです。</p>
     </section>
     <p class="container caption dl-all" data-i18n="download.allBuilds">安定版とベータの全ビルドは<a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">GitHub のリリースページ</a>にあります。</p>
     <div class="container dl-star">

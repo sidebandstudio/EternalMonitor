@@ -253,6 +253,11 @@
           <p class="dl-meta" id="beta-files"><span id="beta-meta">EternalMonitor-Setup-beta.exe</span> · <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/beta" target="_blank" rel="noopener" data-i18n="download.releaseNotes">ملاحظات الإصدار</a> · <a href="/known-issues.html" data-i18n="nav.knownIssues">مشكلات معروفة</a></p>
           <p class="dl-meta" id="beta-build">A new build comes out each night with the fixes that landed that day.</p>
         </div>
+        <ol class="install-steps" id="beta-steps" aria-label="طريقة تثبيت النسخة التجريبية" data-i18n-aria-label="download.beta.stepsLabel">
+          <li data-i18n="download.beta.step1">افتح الملف. عندما يطلب Windows الإذن، انقر على <strong>نعم</strong>.</li>
+          <li data-i18n="download.beta.step2">انقر على <strong>تثبيت</strong>، أو على <strong>تحديث</strong> إذا كان EternalMonitor لديك بالفعل. إذا سألك Windows عن برنامج الجهاز، فانقر على <strong>تثبيت</strong> هناك أيضًا: هذا يضيف الشاشة الثانية.</li>
+          <li data-i18n="download.beta.step3">يفتح EternalMonitor تلقائيًا ويعرض طريقة توصيل iPad أو iPhone.</li>
+        </ol>
         <div class="term" id="beta-term">
           <p class="term-what" data-i18n="download.term.beta">أو الصق هذا في PowerShell. ينزّل أحدث نسخة تجريبية ويشغّلها فقط إذا تطابق SHA-256.</p>
           <p class="term-cmd"><code><span class="term-ps" aria-hidden="true">PS&gt; </span><span id="beta-install-cmd">irm https://eternalmonitor.dev/<wbr>install-beta.ps1 | iex</span></code></p>
@@ -263,7 +268,7 @@
           <code id="beta-sha256-value"></code>
         </div>
         <ol class="install-steps" id="beta-back" aria-label="العودة إلى النسخة المستقرة" data-i18n-aria-label="download.beta.backLabel">
-          <li data-i18n="download.beta.back1">للعودة، اختر <strong>المستقرة</strong> أعلاه وشغّل مثبّتها فوق هذه النسخة.</li>
+          <li data-i18n="download.beta.back1">للعودة، اختر <strong>المستقرة</strong> أعلاه وشغّل مثبّتها فوق هذه النسخة. ثم اختر <strong>نسيان هذا الكمبيوتر</strong> على iPad أو iPhone وأعد الاقتران.</li>
           <li data-i18n="download.beta.back2">في النسخة التجريبية، يواصل التطبيق عرض النسخة المستقرة التالية عند صدورها.</li>
         </ol>
         <div class="notice" style="margin-top:18px">
@@ -313,6 +318,10 @@
           </ul>
           <div class="dl-actions">
             <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/mac-beta" class="btn btn-secondary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="beta.mac.get">احصل على النسخة التجريبية لـ Mac</a>
+            <ol class="install-steps" aria-label="طريقة التثبيت على Mac" data-i18n-aria-label="beta.mac.stepsLabel">
+              <li data-i18n="beta.mac.step1">افتح الملف واسحب EternalMonitor إلى <strong>التطبيقات</strong>.</li>
+              <li data-i18n="beta.mac.step2">افتحه هناك واتبع الخطوات في نافذته.</li>
+            </ol>
             <p class="dl-meta" data-i18n="beta.mac.update">تطبيق Mac متاح حاليًا كنسخة تجريبية فقط، ولا يحدّث نفسه بعد. تظهر الإصدارات الجديدة في الصفحة نفسها.</p>
           </div>
         </article>
@@ -333,7 +342,7 @@
           </div>
         </article>
       </div>
-      <p class="caption" data-i18n="beta.limits">هذه نسخة تجريبية، لذا قد تحدث أعطال. البث غير مشفّر بعد، لذا استخدم شبكة تثق بها. استخدام الأصابع كشاشة لمس يعمل فقط مع كمبيوتر Windows.</p>
+      <p class="caption" data-i18n="beta.limits">هذه نسخة تجريبية، لذا قد تحدث أعطال. تُشفَّر الصورة والصوت وما تكتبه عندما تكون أحدث نسخة تجريبية على الجانبين. مع إصدار أقدم على أحد الجانبين لا يوجد تشفير، لذا استخدم شبكة تثق بها. استخدام الأصابع كشاشة لمس يعمل فقط مع كمبيوتر Windows.</p>
     </section>
     <p class="container caption dl-all" data-i18n="download.allBuilds">كل الإصدارات، المستقرة والتجريبية، موجودة في <a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">صفحة إصدارات GitHub</a>.</p>
     <div class="container dl-star">

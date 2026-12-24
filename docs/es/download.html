@@ -253,6 +253,11 @@
           <p class="dl-meta" id="beta-files"><span id="beta-meta">EternalMonitor-Setup-beta.exe</span> · <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/beta" target="_blank" rel="noopener" data-i18n="download.releaseNotes">Notas de la versión</a> · <a href="/known-issues.html" data-i18n="nav.knownIssues">Problemas conocidos</a></p>
           <p class="dl-meta" id="beta-build">A new build comes out each night with the fixes that landed that day.</p>
         </div>
+        <ol class="install-steps" id="beta-steps" aria-label="Cómo instalar la beta" data-i18n-aria-label="download.beta.stepsLabel">
+          <li data-i18n="download.beta.step1">Abre el archivo. Cuando Windows pida permiso, haz clic en <strong>Sí</strong>.</li>
+          <li data-i18n="download.beta.step2">Haz clic en <strong>Instalar</strong>, o en <strong>Actualizar</strong> si ya tienes EternalMonitor. Si Windows pregunta por el software de dispositivo, haz clic también en <strong>Instalar</strong>: así se añade la segunda pantalla.</li>
+          <li data-i18n="download.beta.step3">EternalMonitor se abre solo y muestra cómo conectar tu iPad o iPhone.</li>
+        </ol>
         <div class="term" id="beta-term">
           <p class="term-what" data-i18n="download.term.beta">O pega esto en PowerShell. Descarga la Beta más reciente y la inicia solo si coincide el SHA-256.</p>
           <p class="term-cmd"><code><span class="term-ps" aria-hidden="true">PS&gt; </span><span id="beta-install-cmd">irm https://eternalmonitor.dev/<wbr>install-beta.ps1 | iex</span></code></p>
@@ -263,7 +268,7 @@
           <code id="beta-sha256-value"></code>
         </div>
         <ol class="install-steps" id="beta-back" aria-label="Volver a Estable" data-i18n-aria-label="download.beta.backLabel">
-          <li data-i18n="download.beta.back1">Para volver, elige <strong>Estable</strong> arriba y ejecuta su instalador sobre esta versión.</li>
+          <li data-i18n="download.beta.back1">Para volver, elige <strong>Estable</strong> arriba y ejecuta su instalador sobre esta versión. Después elige <strong>Olvidar este PC</strong> en tu iPad o iPhone y vuelve a vincularlo.</li>
           <li data-i18n="download.beta.back2">En Beta, la app sigue ofreciendo la siguiente versión Estable cuando sale.</li>
         </ol>
         <div class="notice" style="margin-top:18px">
@@ -313,6 +318,10 @@
           </ul>
           <div class="dl-actions">
             <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/mac-beta" class="btn btn-secondary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="beta.mac.get">Obtener la beta para Mac</a>
+            <ol class="install-steps" aria-label="Cómo instalar en el Mac" data-i18n-aria-label="beta.mac.stepsLabel">
+              <li data-i18n="beta.mac.step1">Abre el archivo y arrastra EternalMonitor a <strong>Aplicaciones</strong>.</li>
+              <li data-i18n="beta.mac.step2">Ábrelo allí y sigue los pasos de su ventana.</li>
+            </ol>
             <p class="dl-meta" data-i18n="beta.mac.update">Por ahora, la app para Mac solo existe como beta y todavía no se actualiza sola. Las versiones nuevas aparecen en la misma página.</p>
           </div>
         </article>
@@ -333,7 +342,7 @@
           </div>
         </article>
       </div>
-      <p class="caption" data-i18n="beta.limits">Es una beta, así que algo puede fallar. La transmisión todavía no está cifrada: usa una red de confianza. Usar los dedos como en una pantalla táctil solo funciona con un PC con Windows.</p>
+      <p class="caption" data-i18n="beta.limits">Es una beta, así que algo puede fallar. La imagen, el sonido y lo que escribes van cifrados cuando ambos lados tienen la beta más reciente. Con una versión anterior en uno de los lados no lo están: usa una red de confianza. Usar los dedos como en una pantalla táctil solo funciona con un PC con Windows.</p>
     </section>
     <p class="container caption dl-all" data-i18n="download.allBuilds">Todas las compilaciones, Estable y Beta, están en la <a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">página de lanzamientos de GitHub</a>.</p>
     <div class="container dl-star">

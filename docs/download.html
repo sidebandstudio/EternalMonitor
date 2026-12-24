@@ -261,6 +261,11 @@
           <p class="dl-meta" id="beta-files"><span id="beta-meta">EternalMonitor-Setup-beta.exe</span> · <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/beta" target="_blank" rel="noopener" data-i18n="download.releaseNotes">Release notes</a> · <a href="known-issues.html" data-i18n="nav.knownIssues">Known issues</a></p>
           <p class="dl-meta" id="beta-build">A new build comes out each night with the fixes that landed that day.</p>
         </div>
+        <ol class="install-steps" id="beta-steps" aria-label="How to install the Beta" data-i18n-aria-label="download.beta.stepsLabel">
+          <li data-i18n="download.beta.step1">Open the file. When Windows asks for permission, click <strong>Yes</strong>.</li>
+          <li data-i18n="download.beta.step2">Click <strong>Install</strong>, or <strong>Update</strong> if you already have EternalMonitor. If Windows asks about device software, click <strong>Install</strong> there too: that adds the second screen.</li>
+          <li data-i18n="download.beta.step3">EternalMonitor opens by itself and shows how to connect your iPad or iPhone.</li>
+        </ol>
         <div class="term" id="beta-term">
           <p class="term-what" data-i18n="download.term.beta">Or paste this into PowerShell. It downloads the newest Beta and starts it only if the SHA-256 matches.</p>
           <p class="term-cmd"><code><span class="term-ps" aria-hidden="true">PS&gt; </span><span id="beta-install-cmd">irm https://eternalmonitor.dev/<wbr>install-beta.ps1 | iex</span></code></p>
@@ -271,7 +276,7 @@
           <code id="beta-sha256-value"></code>
         </div>
         <ol class="install-steps" id="beta-back" aria-label="Going back to Stable" data-i18n-aria-label="download.beta.backLabel">
-          <li data-i18n="download.beta.back1">To go back, choose <strong>Stable</strong> above and run its installer over this one.</li>
+          <li data-i18n="download.beta.back1">To go back, choose <strong>Stable</strong> above and run its installer over this one. Then choose <strong>Forget this PC</strong> on your iPad or iPhone and pair again.</li>
           <li data-i18n="download.beta.back2">On Beta, the app still offers the next Stable version when it comes out.</li>
         </ol>
         <div class="notice" style="margin-top:18px">
@@ -321,6 +326,10 @@
           </ul>
           <div class="dl-actions">
             <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/mac-beta" class="btn btn-secondary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="beta.mac.get">Get the Beta for Mac</a>
+            <ol class="install-steps" aria-label="How to install on the Mac" data-i18n-aria-label="beta.mac.stepsLabel">
+              <li data-i18n="beta.mac.step1">Open the file and drag EternalMonitor to <strong>Applications</strong>.</li>
+              <li data-i18n="beta.mac.step2">Open it there and follow the steps in its window.</li>
+            </ol>
             <p class="dl-meta" data-i18n="beta.mac.update">The Mac app is only a Beta for now, and it doesn't update itself yet. New versions appear on the same page.</p>
           </div>
         </article>
@@ -341,7 +350,7 @@
           </div>
         </article>
       </div>
-      <p class="caption" data-i18n="beta.limits">It's a Beta, so things can break. The stream isn't encrypted yet, so use a network you trust. Using your fingers as a touchscreen works only with a Windows PC.</p>
+      <p class="caption" data-i18n="beta.limits">It's a Beta, so things can break. Picture, sound and what you type are encrypted when both sides have the newest Beta. With an older version on one side they aren't, so use a network you trust. Using your fingers as a touchscreen works only with a Windows PC.</p>
     </section>
     <p class="container caption dl-all" data-i18n="download.allBuilds">Every build, Stable and Beta, is on the <a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">GitHub releases page</a>.</p>
     <div class="container dl-star">

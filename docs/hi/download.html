@@ -253,6 +253,11 @@
           <p class="dl-meta" id="beta-files"><span id="beta-meta">EternalMonitor-Setup-beta.exe</span> · <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/beta" target="_blank" rel="noopener" data-i18n="download.releaseNotes">रिलीज़ नोट्स</a> · <a href="/known-issues.html" data-i18n="nav.knownIssues">ज्ञात समस्याएँ</a></p>
           <p class="dl-meta" id="beta-build">A new build comes out each night with the fixes that landed that day.</p>
         </div>
+        <ol class="install-steps" id="beta-steps" aria-label="बीटा कैसे इंस्टॉल करें" data-i18n-aria-label="download.beta.stepsLabel">
+          <li data-i18n="download.beta.step1">फ़ाइल खोलें। जब Windows अनुमति माँगे, तो <strong>हाँ</strong> क्लिक करें।</li>
+          <li data-i18n="download.beta.step2"><strong>इंस्टॉल करें</strong> क्लिक करें, या EternalMonitor पहले से है तो <strong>अपडेट करें</strong>। अगर Windows डिवाइस सॉफ़्टवेयर के बारे में पूछे, तो वहाँ भी <strong>इंस्टॉल करें</strong> क्लिक करें: इससे दूसरी स्क्रीन जुड़ती है।</li>
+          <li data-i18n="download.beta.step3">EternalMonitor अपने-आप खुलता है और दिखाता है कि iPad या iPhone कैसे जोड़ें।</li>
+        </ol>
         <div class="term" id="beta-term">
           <p class="term-what" data-i18n="download.term.beta">या इसे PowerShell में पेस्ट करें। यह नया बीटा डाउनलोड करता है और SHA-256 मिलान होने पर ही उसे शुरू करता है।</p>
           <p class="term-cmd"><code><span class="term-ps" aria-hidden="true">PS&gt; </span><span id="beta-install-cmd">irm https://eternalmonitor.dev/<wbr>install-beta.ps1 | iex</span></code></p>
@@ -263,7 +268,7 @@
           <code id="beta-sha256-value"></code>
         </div>
         <ol class="install-steps" id="beta-back" aria-label="स्थिर वर्शन पर लौटना" data-i18n-aria-label="download.beta.backLabel">
-          <li data-i18n="download.beta.back1">लौटने के लिए ऊपर <strong>स्थिर</strong> चुनें और उसका इंस्टॉलर इस वर्शन पर चलाएँ।</li>
+          <li data-i18n="download.beta.back1">लौटने के लिए ऊपर <strong>स्थिर</strong> चुनें और उसका इंस्टॉलर इस वर्शन पर चलाएँ। फिर अपने iPad या iPhone पर <strong>इस PC को भूल जाएँ</strong> चुनें और दोबारा पेयर करें।</li>
           <li data-i18n="download.beta.back2">बीटा पर भी अगला स्थिर वर्शन आने पर ऐप उसे ऑफ़र करता है।</li>
         </ol>
         <div class="notice" style="margin-top:18px">
@@ -313,6 +318,10 @@
           </ul>
           <div class="dl-actions">
             <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/mac-beta" class="btn btn-secondary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="beta.mac.get">Mac के लिए बीटा पाएँ</a>
+            <ol class="install-steps" aria-label="Mac पर इंस्टॉल कैसे करें" data-i18n-aria-label="beta.mac.stepsLabel">
+              <li data-i18n="beta.mac.step1">फ़ाइल खोलें और EternalMonitor को <strong>ऐप्लिकेशन</strong> में खींचें।</li>
+              <li data-i18n="beta.mac.step2">उसे वहाँ से खोलें और उसकी विंडो में दिखाए गए चरणों का पालन करें।</li>
+            </ol>
             <p class="dl-meta" data-i18n="beta.mac.update">Mac ऐप अभी सिर्फ़ बीटा में है और अपने-आप अपडेट नहीं होता। नए वर्शन उसी पेज पर आते हैं।</p>
           </div>
         </article>
@@ -333,7 +342,7 @@
           </div>
         </article>
       </div>
-      <p class="caption" data-i18n="beta.limits">यह बीटा है, इसलिए गड़बड़ी हो सकती है। स्ट्रीम अभी एन्क्रिप्टेड नहीं है, इसलिए भरोसेमंद नेटवर्क इस्तेमाल करें। उँगलियों से टचस्क्रीन की तरह चलाना सिर्फ़ Windows PC के साथ काम करता है।</p>
+      <p class="caption" data-i18n="beta.limits">यह बीटा है, इसलिए गड़बड़ी हो सकती है। दोनों तरफ़ सबसे नया बीटा हो, तो तस्वीर, आवाज़ और जो आप टाइप करते हैं, वह एन्क्रिप्टेड रहता है। एक तरफ़ पुराना वर्शन हो, तो नहीं, इसलिए भरोसेमंद नेटवर्क इस्तेमाल करें। उँगलियों से टचस्क्रीन की तरह चलाना सिर्फ़ Windows PC के साथ काम करता है।</p>
     </section>
     <p class="container caption dl-all" data-i18n="download.allBuilds">स्थिर और बीटा, हर बिल्ड <a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">GitHub रिलीज़ पेज</a> पर है।</p>
     <div class="container dl-star">

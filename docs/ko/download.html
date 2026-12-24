@@ -253,6 +253,11 @@
           <p class="dl-meta" id="beta-files"><span id="beta-meta">EternalMonitor-Setup-beta.exe</span> · <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/beta" target="_blank" rel="noopener" data-i18n="download.releaseNotes">릴리스 노트</a> · <a href="/known-issues.html" data-i18n="nav.knownIssues">알려진 문제</a></p>
           <p class="dl-meta" id="beta-build">A new build comes out each night with the fixes that landed that day.</p>
         </div>
+        <ol class="install-steps" id="beta-steps" aria-label="베타 설치 방법" data-i18n-aria-label="download.beta.stepsLabel">
+          <li data-i18n="download.beta.step1">파일을 여세요. Windows가 권한을 요청하면 <strong>예</strong>를 클릭하세요.</li>
+          <li data-i18n="download.beta.step2"><strong>설치</strong>를 클릭하세요. EternalMonitor가 이미 있으면 <strong>업데이트</strong>를 클릭하세요. Windows가 장치 소프트웨어에 대해 물으면 거기서도 <strong>설치</strong>를 클릭하세요. 그러면 두 번째 화면이 추가됩니다.</li>
+          <li data-i18n="download.beta.step3">EternalMonitor가 저절로 열리고 iPad나 iPhone을 연결하는 방법을 보여 줍니다.</li>
+        </ol>
         <div class="term" id="beta-term">
           <p class="term-what" data-i18n="download.term.beta">또는 이것을 PowerShell에 붙여 넣으세요. 최신 베타를 다운로드하고 SHA-256이 일치할 때만 실행합니다.</p>
           <p class="term-cmd"><code><span class="term-ps" aria-hidden="true">PS&gt; </span><span id="beta-install-cmd">irm https://eternalmonitor.dev/<wbr>install-beta.ps1 | iex</span></code></p>
@@ -263,7 +268,7 @@
           <code id="beta-sha256-value"></code>
         </div>
         <ol class="install-steps" id="beta-back" aria-label="안정 버전으로 돌아가기" data-i18n-aria-label="download.beta.backLabel">
-          <li data-i18n="download.beta.back1">돌아가려면 위에서 <strong>안정 버전</strong>을 선택하고 그 설치 프로그램을 이 버전 위에 실행하세요.</li>
+          <li data-i18n="download.beta.back1">돌아가려면 위에서 <strong>안정 버전</strong>을 선택하고 그 설치 프로그램을 이 버전 위에 실행하세요. 그런 다음 iPad나 iPhone에서 <strong>이 PC 지우기</strong>를 선택하고 다시 페어링하세요.</li>
           <li data-i18n="download.beta.back2">베타에서도 다음 안정 버전이 나오면 앱이 설치를 제안합니다.</li>
         </ol>
         <div class="notice" style="margin-top:18px">
@@ -313,6 +318,10 @@
           </ul>
           <div class="dl-actions">
             <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/mac-beta" class="btn btn-secondary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="beta.mac.get">Mac용 베타 받기</a>
+            <ol class="install-steps" aria-label="Mac에 설치하는 방법" data-i18n-aria-label="beta.mac.stepsLabel">
+              <li data-i18n="beta.mac.step1">파일을 열고 EternalMonitor를 <strong>응용 프로그램</strong>으로 드래그하세요.</li>
+              <li data-i18n="beta.mac.step2">거기서 열고 창에 나오는 단계를 따르세요.</li>
+            </ol>
             <p class="dl-meta" data-i18n="beta.mac.update">Mac 앱은 아직 베타로만 제공되며 자동 업데이트는 되지 않습니다. 새 버전은 같은 페이지에 올라옵니다.</p>
           </div>
         </article>
@@ -333,7 +342,7 @@
           </div>
         </article>
       </div>
-      <p class="caption" data-i18n="beta.limits">베타이므로 문제가 생길 수 있습니다. 스트림은 아직 암호화되지 않으니 신뢰할 수 있는 네트워크를 사용하세요. 손가락을 터치스크린처럼 쓰는 기능은 Windows PC에서만 작동합니다.</p>
+      <p class="caption" data-i18n="beta.limits">베타이므로 문제가 생길 수 있습니다. 양쪽 모두 최신 베타이면 화면, 소리, 입력하는 내용이 암호화됩니다. 한쪽이 이전 버전이면 암호화되지 않으니 신뢰할 수 있는 네트워크를 사용하세요. 손가락을 터치스크린처럼 쓰는 기능은 Windows PC에서만 작동합니다.</p>
     </section>
     <p class="container caption dl-all" data-i18n="download.allBuilds">안정 버전과 베타의 모든 빌드는 <a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">GitHub 릴리스 페이지</a>에 있습니다.</p>
     <div class="container dl-star">

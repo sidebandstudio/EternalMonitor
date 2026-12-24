@@ -1175,7 +1175,8 @@ html:not(.channel-beta) #windows-beta,
 .sha .btn-sm { height: 26px; padding: 0 9px; font-size: 0.75rem; }
 .install-steps {
   margin: 18px 0 0;
-  padding: 0 0 0 1.2em;
+  padding: 0;
+  padding-inline-start: 1.2em;
   color: var(--muted);
   font-size: 0.9375rem;
 }

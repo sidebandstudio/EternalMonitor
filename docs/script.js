@@ -555,7 +555,7 @@
 
     var showMissing = function () {
       root.classList.add('beta-missing');
-      ['beta-download-btn', 'beta-files', 'beta-term', 'beta-back'].forEach(function (id) {
+      ['beta-download-btn', 'beta-files', 'beta-steps', 'beta-term', 'beta-back'].forEach(function (id) {
         var el = document.getElementById(id);
         if (el) el.hidden = true;
       });

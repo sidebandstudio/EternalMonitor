@@ -253,6 +253,11 @@
           <p class="dl-meta" id="beta-files"><span id="beta-meta">EternalMonitor-Setup-beta.exe</span> · <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/beta" target="_blank" rel="noopener" data-i18n="download.releaseNotes">Примечания к выпуску</a> · <a href="/known-issues.html" data-i18n="nav.knownIssues">Известные проблемы</a></p>
           <p class="dl-meta" id="beta-build">A new build comes out each night with the fixes that landed that day.</p>
         </div>
+        <ol class="install-steps" id="beta-steps" aria-label="Как установить бету" data-i18n-aria-label="download.beta.stepsLabel">
+          <li data-i18n="download.beta.step1">Откройте файл. Когда Windows спросит разрешение, нажмите <strong>Да</strong>.</li>
+          <li data-i18n="download.beta.step2">Нажмите <strong>Установить</strong> или <strong>Обновить</strong>, если EternalMonitor уже установлен. Если Windows спросит о программном обеспечении для устройства, тоже нажмите <strong>Установить</strong>: так добавляется второй экран.</li>
+          <li data-i18n="download.beta.step3">EternalMonitor откроется сам и покажет, как подключить iPad или iPhone.</li>
+        </ol>
         <div class="term" id="beta-term">
           <p class="term-what" data-i18n="download.term.beta">Или вставьте это в PowerShell. Команда скачает последнюю бета-версию и запустит её, только если SHA-256 совпадает.</p>
           <p class="term-cmd"><code><span class="term-ps" aria-hidden="true">PS&gt; </span><span id="beta-install-cmd">irm https://eternalmonitor.dev/<wbr>install-beta.ps1 | iex</span></code></p>
@@ -263,7 +268,7 @@
           <code id="beta-sha256-value"></code>
         </div>
         <ol class="install-steps" id="beta-back" aria-label="Возврат к стабильной версии" data-i18n-aria-label="download.beta.backLabel">
-          <li data-i18n="download.beta.back1">Чтобы вернуться, выберите <strong>Стабильная</strong> выше и запустите её установщик поверх этой версии.</li>
+          <li data-i18n="download.beta.back1">Чтобы вернуться, выберите <strong>Стабильная</strong> выше и запустите её установщик поверх этой версии. Затем выберите <strong>Забыть этот ПК</strong> на iPad или iPhone и выполните сопряжение заново.</li>
           <li data-i18n="download.beta.back2">В бета-версии приложение по-прежнему предлагает следующую стабильную версию после её выхода.</li>
         </ol>
         <div class="notice" style="margin-top:18px">
@@ -313,6 +318,10 @@
           </ul>
           <div class="dl-actions">
             <a href="https://github.com/sidebandstudio/EternalMonitor/releases/tag/mac-beta" class="btn btn-secondary btn-block btn-lg" target="_blank" rel="noopener" data-i18n="beta.mac.get">Скачать бету для Mac</a>
+            <ol class="install-steps" aria-label="Как установить на Mac" data-i18n-aria-label="beta.mac.stepsLabel">
+              <li data-i18n="beta.mac.step1">Откройте файл и перетащите EternalMonitor в <strong>Программы</strong>.</li>
+              <li data-i18n="beta.mac.step2">Откройте его там и следуйте шагам в его окне.</li>
+            </ol>
             <p class="dl-meta" data-i18n="beta.mac.update">Приложение для Mac пока есть только в виде беты и ещё не обновляется само. Новые версии появляются на той же странице.</p>
           </div>
         </article>
@@ -333,7 +342,7 @@
           </div>
         </article>
       </div>
-      <p class="caption" data-i18n="beta.limits">Это бета, поэтому возможны сбои. Трансляция пока не зашифрована, поэтому используйте сеть, которой доверяете. Управлять пальцами, как на сенсорном экране, можно только с ПК с Windows.</p>
+      <p class="caption" data-i18n="beta.limits">Это бета, поэтому возможны сбои. Изображение, звук и то, что вы печатаете, шифруются, когда на обеих сторонах самая новая бета. Если на одной стороне версия старее, шифрования нет, поэтому используйте сеть, которой доверяете. Управлять пальцами, как на сенсорном экране, можно только с ПК с Windows.</p>
     </section>
     <p class="container caption dl-all" data-i18n="download.allBuilds">Все сборки, стабильные и бета, доступны на <a href="https://github.com/sidebandstudio/EternalMonitor/releases" target="_blank" rel="noopener">странице выпусков GitHub</a>.</p>
     <div class="container dl-star">
