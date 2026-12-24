@@ -26,3 +26,28 @@ jobs:
         with:
           name: ${{ matrix.scene }}
           path: build\look
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: .github/look/mac.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.os }}
+          path: build/look
+  tests:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - shell: powershell
+        run: |
+          $failed = @()
+          foreach ($t in Get-ChildItem installer\tests\*.ps1) { Write-Host "== $($t.Name)"; try { & $t.FullName } catch { $failed += $t.Name; Write-Host "FAIL $($t.Name): $_" } }
+          if ($failed) { throw "failed: $failed" }

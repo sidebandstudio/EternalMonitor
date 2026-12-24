@@ -43,8 +43,8 @@ def setup():
 
 def mac():
     """The Mac's window: the app goes to Applications. Finder draws the two icons."""
-    return 660, 400, (
-        '<rect width="660" height="400" fill="#0D0D0F"/>' + glow("floor", 330, 220, 420, 250, "#2A2F12")
+    return 660, 440, (
+        '<rect width="660" height="440" fill="#0D0D0F"/>' + glow("floor", 330, 220, 420, 250, "#2A2F12")
         + f'<g transform="translate(266 153)" fill="none" stroke="{ACCENT}" stroke-width="3.4" '
         'stroke-linecap="round" stroke-linejoin="round"><path d="M4 22h104" stroke-dasharray="3 11"/>'
         '<path d="M100 8l16 14-16 14"/></g>')

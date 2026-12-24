@@ -89,8 +89,8 @@ function Get-Failures([string]$Text) {
     }
 
     # A failed step fails Setup on Windows 11 only (build 22000 and later): it sets the failure
-    # exit code and raises. On Windows 10 it is logged and Setup goes on.
-    if ($fail -notmatch '(?s)\nbegin\s*if not IsWindows11 then begin\s*Log\([^;]*\);\s*exit;\s*end;\s*VddInstallFailed := True;\s*RaiseException\(Message\);\s*end;$') {
+    # exit code, and Setup's last page says Message. On Windows 10 it is logged and Setup goes on.
+    if ($fail -notmatch '(?s)\nbegin\s*if not IsWindows11 then begin\s*Log\([^;]*\);\s*exit;\s*end;\s*VddInstallFailed := True;\s*Problem := Message;\s*Log\([^\n]*\);\s*end;$') {
         $failures += 'FailVddStep does not fail Setup on Windows 11 only'
     }
 
@@ -141,10 +141,10 @@ $broken = [ordered]@{
     'verify skipped on Windows 10' = Add-AfterBegin $iss 'procedure VerifyVddDriver;' '  if not IsWindows11 then exit;'
     'repair skipped' = Add-AfterBegin $iss 'procedure RepairVddDriver;' '  exit;'
     'failure fails Windows 10' = $iss.Replace('  if not IsWindows11 then begin', '  if False then begin')
-    'failure passes Windows 11' = [regex]::Replace($iss, '\r?\n  RaiseException\(Message\);', '')
-    'verify fails by itself' = $iss.Replace('FailVddStep(VddNotBoundMessage);', 'RaiseException(VddNotBoundMessage);')
+    'failure not said' = [regex]::Replace($iss, '\r?\n  Problem := Message;', '')
+    'verify fails by itself' = $iss.Replace('FailVddStep(VddNotBoundMessage);', 'Log(VddNotBoundMessage);')
     'unbound package gets the repair message' = $iss.Replace('    13: Message := VddNotBoundMessage;', '')
-    'repair fails by itself' = $iss.Replace('  FailVddStep(Message);', '  VddInstallFailed := True; RaiseException(Message);')
+    'repair fails by itself' = $iss.Replace('  FailVddStep(Message);', '  VddInstallFailed := True; Log(Message);')
     'cutoff off by one' = $iss.Replace('Result := Windows.Build >= FirstWindows11Build;', 'Result := Windows.Build > FirstWindows11Build;')
     'failure only logged on Windows 11' = $iss.Replace('  if not IsWindows11 then begin', '  if True then begin')
     'failure logged on Windows 11 and fails Windows 10' = $iss.Replace('  if not IsWindows11 then begin', '  if IsWindows11 then begin')

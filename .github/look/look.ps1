@@ -25,7 +25,7 @@ function Build([string]$Version, [string]$Name, [scriptblock]$Patch) {
     Copy-Item "$repo\installer\window.iss" "$repo\build\window.keep"
     try {
         if ($Patch) {
-            $text = [IO.File]::ReadAllText("$repo\installer\window.iss")
+            $text = [IO.File]::ReadAllText("$repo\installer\window.iss").Replace("`r`n", "`n")
             $new = & $Patch $text
             if ($new -ceq $text) { throw "Nothing patched for $Name" }
             [IO.File]::WriteAllText("$repo\installer\window.iss", $new)
