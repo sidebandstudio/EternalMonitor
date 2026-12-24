@@ -40,6 +40,8 @@ const LET_IN_AGAIN: u64 = 30 * DAY;
 const MAX_IPADS: usize = 64;
 /// The window says for this long that an iPad without v3 wants to connect.
 const SAID_FOR: u64 = 60 * 60;
+/// And for this long that another one does while one is connected.
+const BESIDE_FOR: u64 = 5 * 60;
 /// "Not now" this often within a day is for every iPad: whoever asks can
 /// make up another id each time.
 const NOT_NOWS: usize = 2;
@@ -347,7 +349,7 @@ impl Ipads {
     /// Whether the window has to say so.
     pub fn is_asked_beside(&self, session: u32, now_s: u64) -> bool {
         self.beside
-            .is_some_and(|(during, at)| during == session && now_s.abs_diff(at) < SAID_FOR)
+            .is_some_and(|(during, at)| during == session && now_s.abs_diff(at) < BESIDE_FOR)
     }
 
     /// The person doesn't want to hear of it today.
@@ -890,8 +892,11 @@ mod tests {
     fn one_that_asks_beside_another_is_as_quiet() {
         let mut ipads = list(true);
         ipads.asks_beside(7, DAY);
-        assert!(ipads.is_asked_beside(7, DAY + SAID_FOR - 1));
-        assert!(!ipads.is_asked_beside(7, DAY + SAID_FOR));
+        assert!(ipads.is_asked_beside(7, DAY + BESIDE_FOR - 1));
+        assert!(!ipads.is_asked_beside(7, DAY + BESIDE_FOR));
+        // Each try counts anew.
+        ipads.asks_beside(7, DAY + 200);
+        assert!(ipads.is_asked_beside(7, DAY + BESIDE_FOR + 199));
         assert!(!ipads.is_asked_beside(8, DAY), "that session is over");
         ipads.not_beside(DAY);
         ipads.asks_beside(8, 2 * DAY - 1);
