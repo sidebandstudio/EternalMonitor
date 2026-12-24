@@ -1238,12 +1238,28 @@ impl Session {
             .map(|asking| asking.name.as_str())
     }
 
-    /// A device that says no name wants to pair with the code. None does any
-    /// good while another one is connected.
-    pub(super) fn someone_asks(&mut self, now: Instant) {
-        if self.active.as_ref().is_none_or(|s| s.held_since.is_some()) {
+    /// A device at `source` that says no name wants to pair with the code. None
+    /// does any good while another one is connected: this is that session then,
+    /// and nothing about it changes.
+    pub fn someone_asks(&mut self, source: PeerId, now: Instant) -> Option<u32> {
+        let connected = self.active.as_ref().filter(|s| s.held_since.is_none());
+        let Some(connected) = connected else {
             self.ask_for_code(String::new(), 0, now);
-        }
+            return None;
+        };
+        let ip = |peer: PeerId| peer.addr.map(|addr| addr.ip());
+        (ip(connected.peer) != ip(source)).then_some(connected.session_id)
+    }
+
+    /// The person disconnects a device for another one: the window asks for
+    /// the code next.
+    pub fn make_room(&mut self, now: Instant) {
+        self.asking = Some(Asking {
+            name: String::new(),
+            device: 0,
+            at: now,
+            since: now,
+        });
     }
 
     /// The window asks for the code, for the device that wants to pair now.
@@ -1927,6 +1943,14 @@ impl Session {
             );
         }
         if self.connections == Connections::V3 && !matches!(source.link, LinkId::Browser { .. }) {
+            // The window says so. No older app can connect while another iPad
+            // is, whatever the person answers.
+            if !speaks_v3(&hello) && !self.taken(source, hello.device_id) {
+                if let Some(pairing) = config.pairing() {
+                    let ipads = &mut pairing.lock().ipads;
+                    ipads.turned_away(hello.device_id, &hello.device_name, crate::ipads::now_s());
+                }
+            }
             // The same with an iPad connected or not: who asks is a stranger.
             let status = HelloStatus::VersionUnsupported;
             return self.refuse(source, status, &hello, hello_len, config, now);

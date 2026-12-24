@@ -1394,5 +1394,19 @@
   "Show the first start again": "初回の案内をもう一度表示",
   "Beta": "ベータ版",
   "New things first. It can still have bugs.": "新機能をいち早く。不具合が残っていることもあります。",
-  "Opens TestFlight, Apple's free app for trying Betas.": "ベータ版を試すためのAppleの無料アプリ、TestFlightが開きます。"
+  "Opens TestFlight, Apple's free app for trying Betas.": "ベータ版を試すためのAppleの無料アプリ、TestFlightが開きます。",
+  "An iPad with an older app wants to connect": "古いバージョンのアプリのiPadが接続しようとしています",
+  "A device with an older app wants to connect": "古いバージョンのアプリのデバイスが接続しようとしています",
+  "You can let older apps in for 30 days, but that isn't private. The Beta app is.": "古いアプリは30日間許可できますが、プライベートではありません。ベータ版ならプライベートです。",
+  "This Mac only takes the private connection. The Beta app on that device has it.": "このMacはプライベート接続だけに対応しています。そのデバイスのベータ版アプリなら接続できます。",
+  "Let it connect": "接続を許可",
+  "Get the Beta app": "ベータ版を入手",
+  "Older iPad apps can connect for 30 days": "古いバージョンのiPadアプリは30日間接続できます",
+  "Older app versions can connect for 30 days": "古いバージョンのアプリは30日間接続できます",
+  "Now connect again on the iPad.": "iPadでもう一度接続してください。",
+  "Now connect again on that device.": "そのデバイスでもう一度接続してください。",
+  "Another iPad wants to connect": "別のiPadが接続しようとしています",
+  "Another device wants to connect": "別のデバイスが接続しようとしています",
+  "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "接続できるのは一度に1台だけです。今の接続を切ると、その画面表示は止まり、もう1台用のコードがここに表示されます。",
+  "Get the Beta on this PC too": "このPCでもベータ版を使う"
 }
