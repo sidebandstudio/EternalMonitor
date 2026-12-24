@@ -1893,7 +1893,11 @@ fn a_device_becomes_a_deck_and_a_screen_again(pc: &Pc, results: &mut SnapshotRes
 
     // It is back with nothing but its buttons.
     shared.disconnect_ipad();
-    let buttons = hello_with(13, TOKEN, FEATURE_DECK | FEATURE_ONLY_DECK);
+    let buttons = hello_with(
+        13,
+        TOKEN,
+        FEATURE_CHECKS_UPDATES | FEATURE_DECK | FEATURE_ONLY_DECK,
+    );
     connect_with(&shared, wifi(), Duration::ZERO, buttons);
     let (mut home, commands) = window(&shared, OPENS, 1.0);
     assert!(shows(&home, "Test iPad has your buttons"));

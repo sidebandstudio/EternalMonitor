@@ -77,8 +77,9 @@ final class DeckScreenTests: UITestCase {
         XCTAssertGreaterThan(app.buttons["deck.2"].frame.maxX, screen.width * 0.4)
         XCTAssertTrue(back.isHittable)
         back.tap()
-        XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 10))
-        XCTAssertFalse(back.exists)
+        // The preview's screen comes with its panel open.
+        XCTAssertTrue(app.controlPanel.waitForExistence(timeout: 10))
+        XCTAssertTrue(back.waitForNonExistence(timeout: 5))
     }
 
     /// Large keys show one page at a time, and a swipe the next one.
@@ -86,15 +87,17 @@ final class DeckScreenTests: UITestCase {
         let app = launch("deck", largeKeys: true)
         let notes = app.buttons["deck.5"], record = app.buttons["deck.8"]
         XCTAssertTrue(notes.waitForExistence(timeout: 15))
-        XCTAssertFalse(record.isHittable)
+        // One out of sight has no place to touch, which XCTest calls an error.
+        func isSeen(_ key: XCUIElement) -> Bool { key.exists && app.windows.firstMatch.frame.contains(key.frame) }
+        XCTAssertFalse(isSeen(record))
         XCTAssertTrue(app.buttons["deck.page.1"].isSelected)
         capture("deck-large")
         // On a key, where a swipe most likely begins. It presses nothing.
         notes.swipeLeft()
         XCTAssertTrue(record.waitForExistence(timeout: 5))
-        XCTAssertTrue(waitUntil { record.isHittable && app.buttons["deck.page.2"].isSelected })
+        XCTAssertTrue(waitUntil { isSeen(record) && app.buttons["deck.page.2"].isSelected })
         app.buttons["deck.page.1"].tap()
-        XCTAssertTrue(waitUntil { notes.isHittable })
+        XCTAssertTrue(waitUntil { isSeen(notes) })
     }
 
     private func waitUntil(_ condition: @escaping () -> Bool) -> Bool {
