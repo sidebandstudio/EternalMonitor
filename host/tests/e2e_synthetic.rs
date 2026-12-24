@@ -3061,6 +3061,10 @@ fn an_ipad_that_shows_no_large_hevc_gets_h264_before_it_gives_up() {
         let started = Instant::now();
         let caps = CAP_DECODE_H264 | CAP_DECODE_HEVC;
         let mut receiver = FakeReceiver::connect_as(listen_port, caps, 0, 0, nonce);
+        // An iPad reports by the clock. After a longer wait here, each report
+        // would follow the first packet of a frame, with the rest on its way.
+        let wait = Some(Duration::from_millis(5));
+        receiver.socket.set_read_timeout(wait).unwrap();
         let mut reassembler = Reassembler::new();
         let mut datagram = [0u8; 2048];
         let (mut epoch, mut decoded) = (0, 0u16);
