@@ -107,7 +107,10 @@ private class OtherPC: @unchecked Sendable {
         setsockopt(cable, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         let write = { (data: Data) in _ = data.withUnsafeBytes { Darwin.send(cable, $0.baseAddress, $0.count, 0) } }
         write(EMLinkFramer.preamble)
-        let say = { (data: Data) in if let framed = try? EMLinkFramer.encode(data) { write(framed) } }
+        let say = { (data: Data) in
+            guard let framed = try? EMLinkFramer.encode(data) else { return XCTFail("too long for the cable: \(data.count)") }
+            write(framed)
+        }
         lock.withLock { reply = say }
         Thread.detachNewThread { [self] in
             var framer = EMLinkFramer(expectsPreamble: false)
@@ -161,10 +164,6 @@ private final class SealedPC: OtherPC, @unchecked Sendable {
                 var body: [UInt8] = [1]
                 for part in [Array(bytes[17..<33]), host.bytes, id16(0xC0).bytes, [5], Array("0.4.0".utf8)] { body += part }
                 return [Data([0x45, 0x4D, 2, CodeWire.answerType, 0, 0, UInt8(body.count), 0] + [UInt8](repeating: 0, count: 8) + body)]
-            case App.PacketType.hello2.rawValue:
-                // Over the cable it is locked, until the iPad has shown its key.
-                guard case .hello2(let hello)? = App.parseControl(data)?.message else { return [] }
-                return [FakeUDPHost.ack(nonce: hello.clientNonce, status: .failed, hostName: name, reason: "locked")]
             case V3.sealedType:
                 guard let session, let record = try? session.1.open(bytes) else { return [] }
                 lock.withLock { said.append((record.innerType, record.body)) }
@@ -172,7 +171,11 @@ private final class SealedPC: OtherPC, @unchecked Sendable {
                 let ack = SessionMessage.confirmAck(SlotStatus(held: [(key.devId, .active)]))
                 return [Data(try! session.0.seal(innerType: ack.innerType, body: ack.encodeBody()))]
             default:
-                guard let made = try? TestResponder(msg1: bytes, kDev: key.kDev, hostId: host) else { return [] }
+                guard let made = try? TestResponder(msg1: bytes, kDev: key.kDev, hostId: host) else {
+                    // Over the cable it is locked, until the iPad has shown its key.
+                    guard case .hello2(let hello)? = App.parseControl(data)?.message else { return [] }
+                    return [FakeUDPHost.ack(nonce: hello.clientNonce, status: .failed, hostName: name, reason: "locked")]
+                }
                 var accept = Accept()
                 accept.rights = rights
                 accept.sessionId = 41
@@ -195,7 +198,7 @@ private final class SealedPC: OtherPC, @unchecked Sendable {
     func heard(_ kind: UInt8) -> [[UInt8]] { lock.withLock { said.filter { $0.kind == kind }.map(\.body) } }
 
     func showPicture() throws {
-        for datagram in FakeUDPHost.datagrams(of: try FakeUDPHost.keyframe(), seq: 1, isKeyframe: true) {
+        for datagram in FakeUDPHost.datagrams(of: try FakeUDPHost.keyframe(), seq: 1, isKeyframe: true, size: 1200) {
             let bytes = [UInt8](datagram)
             say(Data(try sealer().seal(innerType: V2.mediaType, body: [bytes[4]] + Array(bytes[12...]))))
         }
