@@ -11,6 +11,9 @@
 //! it stopped is written down twice, in this list and beside the keys
 //! ([`Ipads::beside_the_keys`]), and either is enough.
 //!
+//! Without a list, the keys say whether this PC has a v3 pairing, and then it
+//! has stopped. A start that can't read them stops only for itself.
+//!
 //! A clock that jumped since the last start decides nothing: what happens
 //! until the next start gets its time then.
 
@@ -78,6 +81,10 @@ struct Saved {
     /// iPads without v3 are turned away.
     #[serde(default)]
     closed: bool,
+    /// Whether they were before this list began isn't known: the keys, which
+    /// can tell, didn't open yet. Until they do, `closed` is for one run only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unknown: bool,
     /// When they are at the latest. Which iPads connect never moves it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     last_day: Option<u64>,
@@ -115,9 +122,6 @@ pub struct Ipads {
     saved: Saved,
     path: Option<PathBuf>,
     saver: Arc<RecordSaver>,
-    /// There was no list that can be read: whether iPads without v3 were
-    /// turned away is unknown.
-    is_new: bool,
     /// The clock was wrong when this PC started, or stood still for a year.
     jumped: bool,
     note: Option<PathBuf>,
@@ -178,17 +182,20 @@ impl Ipads {
             path: Some(path),
             ..Self::default()
         };
+        let mut is_new = false;
         if let Ok(Some(saved)) = found {
             ipads.saved = saved;
+            ipads.saved.closed &= !ipads.saved.unknown;
         } else {
+            is_new = true;
             ipads.saved.complete = fresh && !there;
-            ipads.is_new = true;
+            ipads.saved.unknown = true;
             if there {
                 ipads.set_aside();
             }
         }
         ipads.start(built_s, now_s);
-        if ipads.is_new {
+        if is_new {
             ipads.saved.since = ipads.time(now_s);
         }
         ipads.save();
@@ -244,16 +251,19 @@ impl Ipads {
         self.note = Some(path);
     }
 
-    /// The keys are open. `paired`: they hold an iPad's, or can't be read.
-    /// Without a list, a PC that has one goes on as if it had stopped taking
-    /// iPads without v3.
-    pub fn keys_opened(&mut self, paired: bool) {
-        if std::mem::take(&mut self.is_new) && paired {
-            self.saved.closed = true;
+    /// The keys were looked at. `paired`: they hold an iPad's; `None` if they
+    /// can't be read. Without a list, a PC that has one goes on as if it had
+    /// stopped taking iPads without v3. One that can't tell takes none until
+    /// the next start.
+    pub fn keys_opened(&mut self, paired: Option<bool>) {
+        if self.saved.unknown {
+            // The note beside the keys may have told.
+            self.saved.unknown = paired.is_none() && !self.saved.closed;
+            self.saved.closed |= paired != Some(false);
         }
         self.save();
         // A list that is only out of reach for now settles nothing for good.
-        if self.path.is_some() {
+        if self.path.is_some() && !self.saved.unknown {
             self.write_note();
         }
     }
@@ -447,6 +457,7 @@ impl Ipads {
     /// The switch in Settings.
     pub fn take_older(&mut self, takes: bool, now_s: u64) {
         self.saved.closed = !takes;
+        self.saved.unknown = false;
         if takes {
             self.saved.since = self.time(now_s);
             self.saved.complete = false;
@@ -734,11 +745,60 @@ mod tests {
         for paired in [false, true] {
             let path = dir.join(format!("{paired}.json"));
             let mut ipads = Ipads::open(path, false, 0, DAY);
-            ipads.keys_opened(paired);
+            ipads.keys_opened(Some(paired));
             assert_eq!(ipads.takes_older(), !paired);
             for saver in ipads.savers() {
                 assert!(saver.flush(std::time::Duration::from_secs(20)));
             }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn keys_that_dont_open_settle_nothing_for_good() {
+        let dir = std::env::temp_dir().join(format!("em-unknown-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, note) = (dir.join(RECORD), dir.join(NOTE));
+        let start = |paired, then: &dyn Fn(&mut Ipads)| {
+            let mut ipads = Ipads::open(path.clone(), true, 0, DAY);
+            ipads.beside_the_keys(&dir);
+            ipads.keys_opened(paired);
+            then(&mut ipads);
+            for saver in ipads.savers() {
+                assert!(saver.flush(std::time::Duration::from_secs(20)));
+            }
+            ipads.takes_older()
+        };
+        let clean = || {
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_file(&note);
+        };
+        let nothing = |_: &mut Ipads| {};
+
+        for paired in [false, true] {
+            clean();
+            assert!(!start(None, &nothing) && !start(None, &nothing));
+            assert!(!note.exists());
+            // An older version of this app reads that they are turned away.
+            assert!(std::fs::read_to_string(&path)
+                .unwrap()
+                .contains(r#""closed":true"#));
+            assert_eq!(start(Some(paired), &nothing), !paired);
+            assert_eq!(start(Some(false), &nothing), !paired, "settled");
+            // Once it is, keys that don't open change nothing.
+            assert_eq!(start(None, &nothing), !paired);
+        }
+        // The switch settles it.
+        for takes in [false, true] {
+            clean();
+            start(None, &|ipads| ipads.take_older(takes, DAY));
+            assert_eq!(start(Some(!takes), &nothing), takes);
+        }
+        // So does the note, with or without the keys.
+        for paired in [None, Some(false)] {
+            clean();
+            std::fs::write(&note, TURNED_AWAY).unwrap();
+            assert!(!start(paired, &nothing) && !start(Some(false), &nothing));
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }

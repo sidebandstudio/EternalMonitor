@@ -2584,7 +2584,8 @@ fn turn_on(
         let mut pairing = shared.pairing.lock();
         pairing.turn_private();
         shared.computer.seals();
-        let paired = !host.creds.snapshot.is_empty() || host.pairings != Pairings::Ready;
+        let paired = !host.creds.snapshot.is_empty();
+        let paired = (paired || host.pairings == Pairings::Ready).then_some(paired);
         pairing.ipads.keys_opened(paired);
         let older = !cfg!(target_os = "macos") && pairing.ipads.takes_older();
         if !older {

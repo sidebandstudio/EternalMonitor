@@ -1659,6 +1659,36 @@ fn a_pc_without_its_list_says_so() {
     );
 }
 
+/// Windows can refuse its key storage at the very first start. That start
+/// lets no older app in, and the next one looks again.
+#[test]
+fn a_first_start_without_its_keys_settles_nothing() {
+    let dir = std::env::temp_dir().join(format!("em-no-keys-{}", std::process::id()));
+    let keys = dir.join("credentials");
+    std::fs::create_dir_all(&keys).unwrap();
+    let start = |fresh, keyring| {
+        let shared = crate::control::SharedControl::new(0, 10_000_000);
+        shared.pairing.lock().configure(true, TOKEN);
+        let path = dir.join(crate::ipads::RECORD);
+        shared.pairing.lock().ipads = Ipads::open(path, fresh, 0, crate::ipads::now_s());
+        enable_in(&shared, &keys, keyring);
+        let list = std::mem::take(&mut shared.pairing.lock().ipads);
+        for saver in list.savers() {
+            assert!(saver.flush(Duration::from_secs(20)));
+        }
+        list.takes_older()
+    };
+    let refused = || {
+        let mut keyring = MemKeyring::flushing();
+        keyring.crash_at(0);
+        keyring
+    };
+    assert!(!start(true, refused()));
+    assert!(!start(false, refused()));
+    assert!(start(false, MemKeyring::flushing()), "nothing was paired");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// What a start makes of the list of iPads and the note beside the keys.
 #[test]
 fn a_damaged_list_lets_nobody_in_who_was_turned_away() {
@@ -1671,7 +1701,7 @@ fn a_damaged_list_lets_nobody_in_who_was_turned_away() {
     let start = |paired| {
         let mut list = Ipads::open(path.clone(), false, 0, now);
         list.beside_the_keys(&keys);
-        list.keys_opened(paired);
+        list.keys_opened(Some(paired));
         for saver in list.savers() {
             assert!(saver.flush(Duration::from_secs(20)));
         }
