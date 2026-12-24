@@ -65,6 +65,9 @@ The patch:
   off as it does for other background threads.
 - `configure_surface` replaces the device, instead of panicking, when the
   adapter supports no surface any more.
+- `RenderState` has no `available_adapters`. A DX12 adapter holds a device open
+  on its card, so the list kept a device on every card, a laptop's sleeping
+  one too, for as long as the window lived.
 - `Renderer::upload_failed`, `winit::SKIPPED_FRAMES` and `winit::DEVICES_LOST`
   let the app see skipped frames and dropped devices. The host counts them, so
   a backend that only skips frames is never recorded as one that drew, and a
