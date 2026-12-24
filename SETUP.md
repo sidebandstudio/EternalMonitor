@@ -79,10 +79,14 @@ starts**.
 
 ## Step 2: Install EternalMonitor on your iPad
 
+The first time you open EternalMonitor on the PC, it shows a code for this step.
+Point the iPad's camera at it, or:
+
 1. On your iPad, open [EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098).
 2. Tap **Get**, then **Open**.
 
-To try beta versions instead, install **TestFlight** and open the
+To try beta versions instead, choose **Beta** under that code, or install
+**TestFlight** and open the
 [EternalMonitor beta invite](https://testflight.apple.com/join/ppc9QfXc)
 on your iPad. Tap **Accept**, then **Install**.
 
@@ -90,7 +94,7 @@ on your iPad. Tap **Accept**, then **Install**.
 
 1. Make sure the PC and iPad are on the same network, and EternalMonitor is
    open on the PC.
-2. Open EternalMonitor on the iPad and tap **Find my PC**. When iPadOS asks
+2. Open EternalMonitor on the iPad and tap **Find my computer**. When iPadOS asks
    whether EternalMonitor can **find and connect to devices on your local
    network**, tap **Allow**. Without this, the iPad cannot see your PC.
    The app uses your iPad's language; to change it, open **Language** in the
@@ -98,7 +102,8 @@ on your iPad. Tap **Accept**, then **Install**.
 3. Tap your PC. The iPad finds it by itself. If your PC isn't there, tap
    **It isn't here** for the other ways to connect:
    - **Scan the code.** On the iPad, tap **Scan the code**, allow the
-     camera, and point it at the code in the PC window.
+     camera, and point it at the code in the PC window. If the PC still shows
+     the code for the app, click **I have it already** first.
    - **Use a cable.** See Step 4.
    - **Type an address.** On the PC, open **Settings**, click **Advanced** and
      find **Address** under **Network**. Type it into the iPad, then tap
