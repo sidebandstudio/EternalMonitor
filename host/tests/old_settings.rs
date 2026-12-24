@@ -13,6 +13,7 @@ use eternal_credstore::keyring::{Durability, Keyring};
 use eternal_host::agents::{Agent, Agents};
 use eternal_host::arrangement::{Desk, Side};
 use eternal_host::control::SharedControl;
+#[cfg(target_os = "macos")]
 use eternal_host::display_profile::ProfileStore;
 use eternal_host::ipads::Ipads;
 use eternal_host::pairing::{parse_token, Pairing};
@@ -290,7 +291,14 @@ fn both_devices_keep_their_own_keys() {
                 ([0x42; 16], "Sample iPhone".to_string()),
             ];
             assert_eq!(devices, expected, "{case}, start {start}");
-            assert_eq!(std::fs::read(keys.join("host-id")).unwrap(), id, "{case}");
+            // They know this computer by its id.
+            let here = "192.0.2.1:9876".parse().unwrap();
+            let code = v3::open_pairing(&shared, here, "Sample").unwrap();
+            assert_eq!(
+                code.ok().unwrap().host_id[..],
+                id[..],
+                "{case}, start {start}"
+            );
         }
     }
     std::fs::remove_dir_all(dir).unwrap();
@@ -319,13 +327,18 @@ fn the_list_of_devices_goes_on() {
 }
 
 #[test]
-fn both_devices_keep_their_side_and_their_own_screen() {
+fn both_devices_keep_their_side() {
     for (case, file) in every("ipad-sides.json") {
         let desk = Desk::default();
         desk.open(file.parent().unwrap());
         assert_eq!(desk.side(1001), Side::Left, "{case}");
         assert_eq!(desk.side(1002), Side::Above, "{case}");
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn both_devices_keep_their_own_screen() {
     for (case, file) in every("display-profiles.json") {
         let mut screens = ProfileStore::at(Some(file.clone()));
         for device in [1001, 1002] {
