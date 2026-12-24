@@ -115,6 +115,21 @@ struct DeckScreen: View {
     private var computer: Computer? { connection.deckComputer }
 
     private var header: some View {
+        ViewThatFits(in: .horizontal) {
+            bar(says: true)
+            // The button's word goes before the computer's name does.
+            bar(says: false)
+        }
+        // The dot's light begins where the keys do, and the last symbol ends
+        // where they end: its place to touch is wider than it is.
+        .padding(.leading, DeckLayout.margin + 5)
+        .padding(.trailing, DeckLayout.margin - 12)
+        .frame(minHeight: Self.headerHeight)
+        .besideWindowButtons(.horizontal)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private func bar(says: Bool) -> some View {
         HStack(spacing: 10) {
             StatusDot(color: trouble == nil ? Theme.accent : Theme.warning, size: 8)
             // On a narrow screen the whole name says more than the picture.
@@ -125,7 +140,9 @@ struct DeckScreen: View {
                 }
                 name
             }
-            Spacer(minLength: 8)
+            // About six letters of a long name.
+            .frame(minWidth: 0, idealWidth: 64, maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, 18)
             if editing {
                 Button(L("Done")) { edit(false) }
                     .font(.app(16, .semibold, relativeTo: .callout))
@@ -133,7 +150,7 @@ struct DeckScreen: View {
                     .frame(minWidth: 44, minHeight: 44)
                     .accessibilityIdentifier("deck.done")
             } else {
-                backToTheScreen
+                backToTheScreen(says: says)
                 Button { edit(true) } label: { symbol("pencil") }
                     .disabled(!model.isConnected)
                     .accessibilityLabel(L("Change the buttons"))
@@ -154,13 +171,6 @@ struct DeckScreen: View {
                 .accessibilityLabel(L("More"))
                 .accessibilityIdentifier("deck.more")
         }
-        // The dot's light begins where the keys do, and the last symbol ends
-        // where they end: its place to touch is wider than it is.
-        .padding(.leading, DeckLayout.margin + 5)
-        .padding(.trailing, DeckLayout.margin - 12)
-        .frame(minHeight: Self.headerHeight)
-        .besideWindowButtons(.horizontal)
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     private var name: some View {
@@ -179,12 +189,15 @@ struct DeckScreen: View {
 
     /// The way back, as the panel's button for the full screen is the way
     /// here.
-    private var backToTheScreen: some View {
+    private func backToTheScreen(says: Bool) -> some View {
         Button {
             Haptics.play(.choice)
             connection.beOnlyDeck(false)
         } label: {
-            Label(L("Screen"), systemImage: "arrow.down.right.and.arrow.up.left")
+            Group {
+                let symbol = "arrow.down.right.and.arrow.up.left"
+                if says { Label(L("Screen"), systemImage: symbol) } else { Image(systemName: symbol) }
+            }
                 .lineLimit(1)
                 .opacity(connection.isSwitchingDeck ? 0 : 1)
                 .overlay { if connection.isSwitchingDeck { ProgressView().controlSize(.small).tint(Theme.accent) } }
