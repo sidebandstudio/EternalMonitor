@@ -190,6 +190,13 @@ class LatestJsonTest(unittest.TestCase):
         self.assertIn("check-versions.sh failed", message)
         self.assertIn("iPad 0.3.3 is newer than Windows 0.3.2", message)
 
+    def test_publish_the_ipad_beta_ahead_of_windows_stable(self):
+        self.asc = FakeTestFlight()
+        self.run_tool("publish", "--ipad", "0.4.0", "--build", "1500")
+        self.assertEqual(self.latest(), {**manifest("0.3.3", "0.4.0", 1500),
+                                         "windows": manifest("0.3.3", "0.3.3", 364, note="Fixes Second screen.")["windows"]})
+        self.assertIn("newer than Windows", self.fails("publish", "--ipad", "0.4.1", "--build", "1501"))
+
     def test_missing_digest_downloads_the_installer(self):
         self.releases["v0.3.2"] = release("0.3.2", digest=False)
         self.download_sha = SHA["0.3.2"]
