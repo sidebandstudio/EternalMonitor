@@ -211,14 +211,15 @@ final class ControlPanelTests: UITestCase {
     /// leaves bars, so how it shows can be chosen; otherwise there is nothing
     /// to choose.
     func testThePictureCanBeChosenWhileTheSecondScreenHasBars() {
-        addTeardownBlock { @MainActor in self.rotate(.portrait) }
         rotate(.landscapeLeft)
         let app = launch("second")
+        assertTurned(app, to: .landscapeLeft)
         app.openControls()
         let fit = app.buttons["display.pictureFit"]
         XCTAssertTrue(app.buttons["display.position"].exists)
         XCTAssertFalse(fit.exists)
         rotate(.portrait)
+        assertTurned(app, to: .portrait)
         XCTAssertTrue(fit.waitForExistence(timeout: 5))
         fit.tap()
         wait(fit, "value == %@", "Fill the screen")
@@ -230,10 +231,10 @@ final class ControlPanelTests: UITestCase {
     /// As a touchscreen's, all fingers go to the PC, three at once too. The
     /// handle is then the only way to the panel, upright and sideways.
     func testTheHandleOpensThePanelWhileFingersAreATouchscreen() throws {
-        addTeardownBlock { @MainActor in self.rotate(.portrait) }
         let app = launch("second", ["EM_UI_PC_TOUCHSCREEN": "1"], ["-fingersAreTouch", "YES", "-uiTestProbe", "YES"])
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
             rotate(orientation)
+            assertTurned(app, to: orientation)
             // iOS passes on no touch while the screen turns, and XCTest doesn't always wait for it.
             Thread.sleep(forTimeInterval: 1.5)
             let before = try XCTUnwrap(app.inputs)
@@ -350,17 +351,11 @@ final class ControlPanelTests: UITestCase {
     /// The panel can stay open while the PC changes. It never lies over the
     /// words that say so, and they are on the screen.
     func testTheWordsAboutAChangeAreClearOfThePanel() {
-        addTeardownBlock { @MainActor in self.rotate(.portrait) }
         for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
             for (name, orientation) in [("upright", UIDeviceOrientation.portrait), ("sideways", .landscapeLeft)] {
                 rotate(orientation)
                 let app = launch("mirror", ["EM_UI_PC_SLOW": "600000"], ["-UIPreferredContentSizeCategoryName", size])
-                if EMHingeAvailable(), (app.frame.width > app.frame.height) != orientation.isLandscape {
-                    // The Duo's simulator can miss a turn while an app starts,
-                    // and takes no second one the same way.
-                    rotate(orientation.isLandscape ? .portrait : .landscapeLeft)
-                    rotate(orientation)
-                }
+                assertTurned(app, to: orientation)
                 app.openControls()
                 app.buttons["display.mode.1"].tap()
                 let words = app.descendants(matching: .any)["display.modeOnItsWay"].firstMatch

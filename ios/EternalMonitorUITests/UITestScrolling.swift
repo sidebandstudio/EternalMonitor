@@ -4,11 +4,11 @@ extension XCUIApplication {
     /// Scrolls up until `element` is on screen. Settings rows load lazily, so
     /// a row further down may not exist at all until it is scrolled near;
     /// a fixed number of swipes breaks whenever a section is added above.
-    /// Each step drags a third of the list from its left margin, clear of any
-    /// switch or segmented control, and holds before lifting so the list can't
-    /// fling past a row a busy runner is still slow to report. A row that
-    /// exists gets time to become hittable, and one scrolled past is brought
-    /// back down.
+    /// Each step drags a third of the list from just left of its rows, clear
+    /// of any switch or segmented control, and holds before lifting so the
+    /// list can't fling past a row a busy runner is still slow to report. A
+    /// row that exists gets time to become hittable, and one scrolled past is
+    /// brought back down.
     /// Returns once the list has stopped moving: a tap while it still
     /// decelerates only stops the scroll, and the element is never pressed.
     @discardableResult
@@ -18,11 +18,11 @@ extension XCUIApplication {
                 ?? scrollViews.allElementsBoundByIndex.last(where: { $0.isHittable }) ?? self
             // While a page slides in, the list of the one before is still
             // there, and gone a moment later.
-            guard let frame = Self.frame(of: list) else {
+            guard let shown = try? list.snapshot() else {
                 Thread.sleep(forTimeInterval: 0.3)
                 continue
             }
-            let row = Self.frame(of: element)
+            let frame = shown.frame, row = Self.frame(of: element)
             // The list goes on under the title.
             let top = max(frame.minY, navigationBars.allElementsBoundByIndex.last.flatMap(Self.frame(of:))?.maxY ?? 0)
             // The middle of a row that is half off the sheet can count as
@@ -34,7 +34,7 @@ extension XCUIApplication {
             guard list.exists else { continue }
             let back = row.map { $0.midY - 22 < top } ?? false
             let start = list.coordinate(withNormalizedOffset: .zero)
-                .withOffset(CGVector(dx: 6, dy: frame.height * (back ? 0.35 : 0.65)))
+                .withOffset(CGVector(dx: Self.margin(of: shown), dy: frame.height * (back ? 0.35 : 0.65)))
             start.press(forDuration: 0.05,
                         thenDragTo: start.withOffset(CGVector(dx: 0, dy: frame.height * (back ? 0.3 : -0.3))),
                         withVelocity: .slow, thenHoldForDuration: 0.3)
@@ -113,6 +113,17 @@ extension XCUIApplication {
     /// that is gone fails the test; a snapshot reports it instead.
     private static func frame(of element: XCUIElement) -> CGRect? {
         (try? element.snapshot())?.frame
+    }
+
+    /// How far in from the left edge of `list` a drag scrolls it without
+    /// touching a row. On its side an iPhone has the camera there: the list
+    /// reaches under it, but takes no touch beside it.
+    private static func margin(of list: XCUIElementSnapshot) -> CGFloat {
+        func rows(in view: XCUIElementSnapshot) -> [CGRect] {
+            view.children.flatMap { [.button, .switch, .staticText, .cell].contains($0.elementType) ? [$0.frame] : rows(in: $0) }
+        }
+        let left = rows(in: list).filter { !$0.isEmpty && $0.minX >= list.frame.minX && $0.intersects(list.frame) }.map(\.minX).min()
+        return max(6, (left ?? 0) - list.frame.minX - 16)
     }
 
     /// Whether `element` keeps the same frame across two polls and can be

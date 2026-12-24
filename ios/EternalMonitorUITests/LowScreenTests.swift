@@ -3,11 +3,6 @@ import XCTest
 /// An iPhone on its side has little room from top to bottom: what a screen is
 /// for stays in sight without scrolling.
 final class LowScreenTests: UITestCase {
-    override func tearDown() {
-        rotate(.portrait)
-        super.tearDown()
-    }
-
     func testTheMainButtonIsInSightSideways() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone || EMHingeAvailable(), "Only an iPhone's screen is this low")
         for (mode, button) in [("welcome", "welcome.find"), ("found", "connect.pc"), ("two", "connect.pc"),
