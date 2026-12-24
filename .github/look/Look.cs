@@ -29,7 +29,7 @@ public static class Look {
   public static string TextOf(IntPtr w) { var s = new StringBuilder(500); GetWindowText(w, s, 500); return s.ToString(); }
   public static IntPtr[] Windows() { var l = new List<IntPtr>(); EnumWindows((w, p) => { if (IsWindowVisible(w)) l.Add(w); return true; }, IntPtr.Zero); return l.ToArray(); }
   public static IntPtr[] Children(IntPtr w) { var l = new List<IntPtr>(); EnumChildWindows(w, (c, p) => { if (IsWindowVisible(c)) l.Add(c); return true; }, IntPtr.Zero); return l.ToArray(); }
-  public static IntPtr Wizard() { foreach (var w in Windows()) if (ClassOf(w) == "TWizardForm") return w; return IntPtr.Zero; }
+  public static IntPtr Wizard() { foreach (var w in Windows()) if (ClassOf(w) == "TWizardForm" && !IsCloaked(w)) return w; return IntPtr.Zero; }
   public static R Frame(IntPtr w) { R r; if (DwmGetWindowAttribute(w, 9, out r, 16) != 0) GetWindowRect(w, out r); return r; }
   public static void Shot(IntPtr w, string file) {
     Rectangle a;
@@ -76,4 +76,25 @@ public static class Look {
     BitConverter.GetBytes(0x80000 | 0x100000).CopyTo(m, 40);
     return "size " + ChangeDisplaySettings(m, 0);
   }
+
+  // A window as the app's update window has it: it writes down what Setup tells it.
+  delegate IntPtr Proc(IntPtr w, uint m, IntPtr a, IntPtr b);
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] struct WndClass { public uint style; public Proc proc; public int a, b; public IntPtr inst, icon, cursor, brush; public string menu, name; }
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern ushort RegisterClass(ref WndClass c);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr CreateWindowEx(int x, string c, string t, uint s, int l, int o, int w, int h, IntPtr p, IntPtr m, IntPtr i, IntPtr d);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr DefWindowProc(IntPtr w, uint m, IntPtr a, IntPtr b);
+  static Proc keep; static WndClass cls;
+  public static List<string> Told = new List<string>();
+  public static void Updater() {
+    var t = new System.Threading.Thread(() => {
+      var clock = System.Diagnostics.Stopwatch.StartNew();
+      keep = (w, m, a, b) => { if (m == 32769 || m == 32770) lock (Told) Told.Add(clock.ElapsedMilliseconds + " ms: " + (m == 32769 ? "step " : "files ") + a.ToInt64()); return DefWindowProc(w, m, a, b); };
+      cls = new WndClass { proc = keep, name = "EternalMonitorUpdating" }; RegisterClass(ref cls);
+      CreateWindowEx(0, "EternalMonitorUpdating", "EternalMonitor", 0x10CF0000, 100, 100, 500, 300, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+      System.Windows.Forms.Application.Run();
+    });
+    t.SetApartmentState(System.Threading.ApartmentState.STA); t.IsBackground = true; t.Start();
+  }
+  [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr w, int a, out int v, int n);
+  public static bool IsCloaked(IntPtr w) { int v; return DwmGetWindowAttribute(w, 14, out v, 4) == 0 && v != 0; }
 }

@@ -19,7 +19,7 @@ switch -Wildcard ($Scene) {
         $r = [Look]::Frame($w)
         [Look]::Click($r.Rt - 60, $r.B - 28); Start-Sleep -Milliseconds 600
         [Look]::Shot([IntPtr]::Zero, "$out\menu.png"); [Look]::Key(0x1B); Start-Sleep -Milliseconds 300
-        [Look]::Click(($r.L + $r.Rt) / 2, $r.T + [int](($r.B - $r.T) * 0.64)); Follow 'run' 40
+        [Look]::Click(($r.L + $r.Rt) / 2, $r.T + [int](($r.B - $r.T) * 0.64)); Follow 'run' 15
         Start-Sleep 1; [Look]::Shot([IntPtr]::Zero, "$out\after.png")
         Write-Output "exit $($p.HasExited) $($p.ExitCode) language $(Get-Content 'C:\Program Files\EternalMonitor\language.txt')"
         Get-ChildItem 'C:\Program Files\EternalMonitor' | ForEach-Object Name
@@ -28,14 +28,53 @@ switch -Wildcard ($Scene) {
     'again' {
         Start-Process $setup -ArgumentList '/VERYSILENT', "/LOG=$out\silent.log" -Wait
         $app = Start-Process 'C:\Program Files\EternalMonitor\EternalMonitor-host.exe' -PassThru; Start-Sleep 1
-        Start-Process $setup -ArgumentList "/LOG=$out\repair.log", '/LANG=german'; $null = Wait-Wizard; Start-Sleep 1; Shot 'repair-de'
-        [Look]::Key(0x0D); Follow 'repair' 400
+        Start-Process $setup -ArgumentList "/LOG=$out\repair.log"; $null = Wait-Wizard; Start-Sleep 1; Shot 'repair'
+        [Look]::Key(0x0D); Follow 'repair' 150
         Get-Process 'EternalMonitor-host' -ErrorAction SilentlyContinue | Stop-Process -Force
         $newer = Build '0.4.1' 'setup-newer' $null; $older = Build '0.3.9' 'setup-older' $null
-        Start-Process $newer -ArgumentList '/LANG=arabic'; $null = Wait-Wizard; Start-Sleep 1; Shot 'update-ar'; Quit
-        Start-Process $older -ArgumentList '/LANG=french'; $null = Wait-Wizard; Start-Sleep 1; Shot 'older-fr'; Quit
-        $un = Start-Process 'C:\Program Files\EternalMonitor\unins000.exe' -PassThru
-        foreach ($n in 1..6) { Start-Sleep 2; [Look]::Shot([IntPtr]::Zero, "$out\uninstall-$n.png"); [Look]::Key(0x25); [Look]::Key(0x0D) }
+        Start-Process $older -ArgumentList "/LOG=$out\older.log"; $null = Wait-Wizard; Start-Sleep 1; Shot 'older'
+        [Look]::Key(0x09); Start-Sleep -Milliseconds 300; Shot 'older-tab'; [Look]::Key(0x10); Quit
+        $p = Start-Process $older -PassThru; $null = Wait-Wizard; Start-Sleep 1; [Look]::Key(0x0D); Start-Sleep 1
+        Write-Output "older, Enter: ended $($p.HasExited) with $($p.ExitCode), installed $((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | ? DisplayName -like 'EternalMonitor*').DisplayVersion)"
+        Start-Process $newer -ArgumentList "/LOG=$out\update.log"; $null = Wait-Wizard; Start-Sleep 1; Shot 'update'
+        [Look]::Key(0x0D); Follow 'update' 60
+        Get-Process 'EternalMonitor-host' -ErrorAction SilentlyContinue | Stop-Process -Force
+    }
+    'silent' {
+        Start-Process $setup -ArgumentList '/VERYSILENT' -Wait
+        $newer = Build '0.4.1' 'setup-newer' $null
+        # As /SILENT, with no update window: Setup shows its own.
+        $p = Start-Process $newer -ArgumentList '/SILENT', "/LOG=$out\alone.log" -PassThru; $null = Wait-Wizard; Follow 'alone' 100; $p.WaitForExit(); Write-Output "alone: exit $($p.ExitCode)"
+        [Look]::Updater(); Start-Sleep 1
+        foreach ($how in '/SILENT', '/VERYSILENT') {
+            [Look]::Told.Clear(); $seen = 0; $n = 0
+            $p = Start-Process $setup -ArgumentList $how, "/LOG=$out\hidden.log" -PassThru
+            while (-not $p.HasExited) { if ([Look]::Wizard() -ne [IntPtr]::Zero) { $seen++; Shot "seen-$seen" }; $n++; if ($n -eq 25) { [Look]::Shot([IntPtr]::Zero, "$out\hidden.png") }; Start-Sleep -Milliseconds 30 }
+            Write-Output "with the update window, ${how}: exit $($p.ExitCode), our window was seen $seen of $n times"
+            [Look]::Told | ? { $_ -like '*step*' } | Write-Output; Write-Output "files: $(@([Look]::Told | ? { $_ -like '*files*' }).Count) messages, last $(@([Look]::Told | ? { $_ -like '*files*' })[-1])"
+        }
+    }
+    'states' {
+        $all = Build '0.4.0' 'setup-states' { param($t) $t.Replace("  ShowPage;`n  DrawBar;", @"
+  if ExpandConstant('{param:SHOW|}') <> '' then begin
+    Problem := ExpandConstant('{param:PROBLEM|}');
+    case StrToInt(ExpandConstant('{param:SHOW|}')) of
+      1: Shows := shNoSpace;
+      4: Shows := shReady;
+      5: Shows := shProblem;
+      6: Shows := shRestart;
+      7: Shows := shBlocked;
+    end;
+  end;
+  ShowPage;
+  DrawBar;
+"@) }
+        foreach ($l in 'english', 'german', 'arabic', 'japanese') {
+            foreach ($c in '1', '4', '5 NotAllowed', '5 OtherApp', '5 FilesMissing', '5 Restart', '6', '7') {
+                $a = $c.Split(' '); $extra = if ($a.Count -gt 1) { "/PROBLEM=Problem$($a[1])" } else { '/X' }
+                $p = Start-Process $all -ArgumentList "/LANG=$l", "/SHOW=$($a[0])", $extra -PassThru; $null = Wait-Wizard; Start-Sleep -Milliseconds 350; Shot "$l-$($c.Replace(' ', '-'))"; Quit
+            }
+        }
     }
     'languages-*' {
         $all = 'english','spanish','arabic','chinesesimplified','hindi','russian','japanese','brazilianportuguese','french','german','korean'
@@ -44,8 +83,9 @@ switch -Wildcard ($Scene) {
     }
     'scale-*' {
         $s = [int]$Scene.Substring(6)
+        if ($s -eq 200) { Write-Output ([Look]::Size(2560, 1440)); Start-Sleep 1 }
         Write-Output "scale $s $([Look]::Scale($s))"; Start-Sleep 2
-        foreach ($l in 'english','german','arabic','japanese') {
+        foreach ($l in 'german','arabic') {
             Start-Process $setup -ArgumentList "/LANG=$l"; $w = Wait-Wizard; Start-Sleep 1; Shot "home-$s-$l"; Write-Output "dpi $([Look]::GetDpiForWindow($w))"; Quit
         }
         [Look]::Shot([IntPtr]::Zero, "$out\screen-$s.png")

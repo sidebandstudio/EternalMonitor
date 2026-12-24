@@ -90,6 +90,8 @@ const
   ButtonWidth = 216;
   BarTop = 6;
   BarHeight = 7;
+  { Around each button, for the ring that shows the focus. }
+  Halo = 5;
   { From the edges to the shortcut and the languages. }
   Margin = 24;
 
@@ -98,9 +100,9 @@ const
   Halftone = 4;
   CopyPixels = $CC0020;
 
-  FramesEvery = 30;
+  FramesEvery = 15;
   { The button becomes the bar in so many milliseconds. }
-  TurnTakes = 280;
+  TurnTakes = 200;
   { The bar is full for at least so long. }
   DoneFor = 600;
   { By then the app has a window, or something keeps it from opening. }
@@ -152,6 +154,15 @@ var
   HotButton: TBitmapButton;
   Timer: Longword;
   PressNext, StartApp, SaidSlow: Boolean;
+  { The button is on its way to the bar. After that the installation begins. }
+  Starting: Boolean;
+  { Where the button or the bar is. }
+  ActionY: Integer;
+  { Nobody sees the window before it is drawn. }
+  Hidden, StaysHidden: Boolean;
+  { Somebody uses the keyboard, so the ring shows. RingOn is where it is. }
+  ByKeyboard: Boolean;
+  RingOn: TWinControl;
   { Setup only has to end now. }
   Leave: Boolean;
 
@@ -337,21 +348,30 @@ end;
 procedure DrawTick;
 var
   Large: TBitmap;
-  Side: Integer;
+  Whole, Side, At: Integer;
 begin
-  Side := Tick.Width * Finer;
-  Large := Sized(Side, Side, Shade(CanvasColor, clWindow));
+  Whole := Tick.Width * Finer;
+  Side := Px(18) * Finer;
+  At := (Whole - Side) div 2;
+  Large := Sized(Whole, Whole, CanvasColor);
   try
+    if RingOn = Shortcut then begin
+      RoundBox(Large, AccentColor, 0, 0, Whole, Whole, Whole * 5 div 9);
+      RoundBox(Large, CanvasColor, Px(2) * Finer, Px(2) * Finer, Whole - Px(4) * Finer, Whole - Px(4) * Finer,
+        Whole * 5 div 9 - Px(4) * Finer);
+    end;
     if Shortcut.Checked then begin
-      RoundBox(Large, AccentColor, 0, 0, Side, Side, Side * 5 div 9);
+      RoundBox(Large, AccentColor, At, At, Side, Side, Side * 5 div 9);
       Large.Canvas.Pen.Color := OnAccentColor;
       Large.Canvas.Pen.Width := Side div 10;
-      Large.Canvas.MoveTo(Side * 28 div 100, Side * 52 div 100);
-      Large.Canvas.LineTo(Side * 44 div 100, Side * 68 div 100);
-      Large.Canvas.LineTo(Side * 73 div 100, Side * 34 div 100);
+      Large.Canvas.MoveTo(At + Side * 28 div 100, At + Side * 52 div 100);
+      Large.Canvas.LineTo(At + Side * 44 div 100, At + Side * 68 div 100);
+      Large.Canvas.LineTo(At + Side * 73 div 100, At + Side * 34 div 100);
     end else begin
-      RoundBox(Large, FaintColor, 0, 0, Side, Side, Side * 5 div 9);
-      RoundBox(Large, CanvasColor, Side div 12, Side div 12, Side - Side div 6, Side - Side div 6, Side * 4 div 9);
+      RoundBox(Large, FaintColor, At, At, Side, Side, Side * 5 div 9);
+      At := At + Side div 12;
+      Side := Side - Side div 6;
+      RoundBox(Large, CanvasColor, At, At, Side, Side, Side * 4 div 9);
     end;
     Shrink(Large, Tick.Bitmap);
     Tick.Invalidate;
@@ -387,7 +407,7 @@ end;
 procedure DrawButton(const Button: TBitmapButton; const Text: String; const X, Y: Integer);
 var
   Large, Drawn: TBitmap;
-  W, H, Edge, Middle: Integer;
+  W, H, Edge, Corner, Middle: Integer;
   Ink: TColor;
 begin
   Drawn := Sized(1, 1, CanvasColor);
@@ -410,17 +430,29 @@ begin
       H := Px(32);
     end;
 
+    { The ring needs room around the button. }
+    W := W + 2 * Px(Halo);
+    H := H + 2 * Px(Halo);
     Large := Sized(W * Finer, H * Finer, Shade(CanvasColor, clWindow));
+    if Button = RingOn then begin
+      Edge := Px(2) * Finer;
+      Corner := Px(34) * Finer;
+      if Button <> MainButton then
+        Corner := Px(18) * Finer;
+      RoundBox(Large, Shade(AccentColor, clHighlight), 0, 0, Large.Width, Large.Height, Corner);
+      RoundBox(Large, Shade(CanvasColor, clWindow), Edge, Edge, Large.Width - 2 * Edge, Large.Height - 2 * Edge,
+        Corner - 2 * Edge);
+    end;
     if Button = MainButton then begin
       Ink := AccentColor;
       if Button = HotButton then
         Ink := AccentHotColor;
-      Large.Canvas.Pen.Color := Shade(Ink, clHighlight);
-      Large.Canvas.Brush.Color := Shade(Ink, clHighlight);
-      Large.Canvas.RoundRect(0, 0, Large.Width, Large.Height, Px(24) * Finer, Px(24) * Finer);
+      Edge := Px(Halo) * Finer;
+      RoundBox(Large, Shade(Ink, clHighlight), Edge, Edge, Large.Width - 2 * Edge, Large.Height - 2 * Edge,
+        Px(24) * Finer);
     end else if Button = LanguageButton then begin
       { An arrow down says that there is a list. }
-      Edge := Px(17) * Finer;
+      Edge := Px(17 + Halo) * Finer;
       if not IsRightToLeft then
         Edge := Large.Width - Edge;
       Middle := Large.Height div 2;
@@ -439,18 +471,18 @@ begin
     if Button <> LanguageButton then
       Edge := (W - Drawn.Canvas.TextWidth(Text)) div 2
     else if IsRightToLeft then
-      Edge := Px(28)
+      Edge := Px(28 + Halo)
     else
-      Edge := Px(12);
+      Edge := Px(12 + Halo);
     Drawn.Canvas.TextOut(Edge, Middle, Text);
 
     Button.Caption := Text;
     Button.Bitmap := Drawn;
     { It keeps two pixels around the picture to show that it has the focus. }
     if Button = LanguageButton then
-      Place(Button, X - W - 2, Y - 2, W + 4, H + 4)
+      Place(Button, X - W + Px(Halo) - 2, Y - Px(Halo) - 2, W + 4, H + 4)
     else
-      Place(Button, X - W div 2 - 2, Y - 2, W + 4, H + 4);
+      Place(Button, X - W div 2 - 2, Y - Px(Halo) - 2, W + 4, H + 4);
   finally
     Drawn.Free;
     if Large <> nil then
@@ -533,6 +565,25 @@ begin
   Now.AdjustHeight;
 end;
 
+{ Windows draws dots around what has the focus. Ours is a ring. }
+procedure WithoutDots(const Control: TWinControl);
+begin
+  { WM_QUERYUISTATE, and WM_UPDATEUISTATE with UIS_SET and UISF_HIDEFOCUS. }
+  if SendMessage(Control.Handle, $129, 0, 0) and 1 = 0 then
+    SendMessage(Control.Handle, $128, $10001, 0);
+end;
+
+{ DWMWA_CLOAK: the window is there and draws itself, but nobody sees it. }
+procedure Cloak(const Yes: Boolean);
+var
+  Value: Longword;
+begin
+  Value := 0;
+  if Yes then
+    Value := 1;
+  DwmSetWindowAttribute(WizardForm.Handle, 13, Value, 4);
+end;
+
 procedure ShowPage;
 var
   Title, Text, MainText, QuietText: String;
@@ -544,9 +595,8 @@ begin
   MainText := '';
   QuietText := '';
   Home := Shows;
-  { The page stays as it is while Setup works. Only the button turns into the bar. }
   if (Shows = shWorking) or (Shows = shOpening) then
-    Home := shHome;
+    Home := shWorking;
   case Home of
     shHome: begin
       if Does = doInstall then
@@ -555,6 +605,18 @@ begin
         Title := T(Doing + 'Title');
       Text := FmtMessage(T(Doing + 'Line'), ['{#AppVersion}']);
       MainText := FmtMessage(T(Doing + 'Button'), ['{#AppVersion}']);
+      if Does = doGoBack then begin
+        { The newer one is the better one. }
+        QuietText := MainText;
+        MainText := T('KeepButton');
+      end;
+    end;
+    shWorking: begin
+      Title := FmtMessage(T(Doing + 'Work'), ['{#AppVersion}']);
+      if Does = doInstall then
+        Text := T('FreshLine')
+      else
+        Text := T('UpdateLine');
     end;
     shNoSpace: begin
       Title := T('SpaceTitle');
@@ -594,10 +656,14 @@ begin
   Middle := Page.Width div 2;
 
   { The name is large, a sentence is smaller. }
-  if Title = AppTitle then
+  if (Does = doInstall) and ((Home = shHome) or (Home = shWorking)) then
     SetFont(Heading.Font, 36, True, Shade(TextColor, clWindowText))
   else
     SetFont(Heading.Font, 28, True, Shade(TextColor, clWindowText));
+  if Title = AppTitle then begin
+    Heading.Font.Name := 'Geist SemiBold';
+    Heading.Font.Style := [];
+  end;
   Say(Heading, Title);
   Heading.SetBounds(Px(30), Px(TitleTop), Page.Width - Px(60), Px(40));
   Heading.AdjustHeight;
@@ -607,9 +673,13 @@ begin
   Line.SetBounds(Px(50), Heading.Top + Heading.Height + Px(6), Page.Width - Px(100), Px(24));
   Line.AdjustHeight;
 
-  Y := Px(ActionTop);
-  if Line.Top + Line.Height + Px(20) > Y then
-    Y := Line.Top + Line.Height + Px(20);
+  { The bar stays where the button was. }
+  if (Home <> shWorking) or (ActionY = 0) then begin
+    ActionY := Px(ActionTop);
+    if Line.Top + Line.Height + Px(20) > ActionY then
+      ActionY := Line.Top + Line.Height + Px(20);
+  end;
+  Y := ActionY;
 
   Bar.Visible := (Shows = shWorking) or (Shows = shOpening);
   Now.Visible := Bar.Visible;
@@ -641,8 +711,8 @@ begin
     SetFont(Shortcut.Font, 15, False, Shade(MutedColor, clWindowText));
     Shortcut.Caption := T('Shortcut');
     { Our box is in front of the one Windows draws. }
-    Place(Shortcut, Px(Margin + 8), Page.Height - Px(40), Px(30) + TextWidth(Shortcut.Caption, 15), Px(24));
-    Place(TickArea, Px(Margin), Page.Height - Px(37), Px(25), Px(18));
+    Place(Shortcut, Px(Margin + 11), Page.Height - Px(41), Px(30) + TextWidth(Shortcut.Caption, 15), Px(26));
+    Place(TickArea, Px(Margin - Halo), Page.Height - Px(28) - Tick.Height div 2, Px(27) + Px(Halo), Tick.Height);
     Tick.Left := 0;
     if IsRightToLeft then
       Tick.Left := TickArea.Width - Tick.Width;
@@ -722,10 +792,34 @@ begin
   end;
 end;
 
+function HasSpace: Boolean;
+var
+  Free, Total: Int64;
+begin
+  Result := not GetSpaceOnDisk64(ExtractFileDrive(WizardDirValue), Free, Total) or
+    (Free >= Int64(SpaceNeeded) * 1024 * 1024);
+end;
+
+{ The button turns into the bar, and then the installation begins (NextFrame). }
+procedure Start;
+begin
+  if not HasSpace then begin
+    Turn(shNoSpace);
+    exit;
+  end;
+  Starting := True;
+  Step := 'StepFiles';
+  StepSince := GetTickCount;
+  ProgressTakes := 1000;
+  Turn(shWorking);
+end;
+
 procedure PressMain(Sender: TObject);
 begin
-  if Shows = shBlocked then
+  if (Shows = shBlocked) or ((Shows = shHome) and (Does = doGoBack)) then
     WizardForm.CancelButton.OnClick(WizardForm.CancelButton)
+  else if (Shows = shHome) or (Shows = shNoSpace) then
+    Start
   else
     WizardForm.NextButton.OnClick(WizardForm.NextButton);
 end;
@@ -743,6 +837,7 @@ end;
 procedure PressQuiet(Sender: TObject);
 begin
   case Shows of
+    shHome: Start;
     shProblem: begin
       OpenApp;
       Leave := True;
@@ -750,6 +845,7 @@ begin
     end;
     shRestart: begin
       WizardForm.NoRadio.Checked := True;
+      Leave := True;
       PressNext := True;
     end;
   end;
@@ -825,9 +921,9 @@ begin
   if (Button = nil) or not Button.Visible then
     exit;
   if Button = LanguageButton then
-    DrawButton(Button, Button.Caption, Page.Width - Px(Margin - 12), Button.Top + 2)
+    DrawButton(Button, Button.Caption, Page.Width - Px(Margin - 12), Button.Top + 2 + Px(Halo))
   else
-    DrawButton(Button, Button.Caption, Page.Width div 2, Button.Top + 2);
+    DrawButton(Button, Button.Caption, Page.Width div 2, Button.Top + 2 + Px(Halo));
 end;
 
 procedure Hover;
@@ -851,6 +947,43 @@ begin
   Redraw(Hot);
 end;
 
+procedure ShowFocus;
+var
+  Focused, Before: TWinControl;
+begin
+  { The window knows whether somebody uses the keyboard (UISF_HIDEFOCUS). }
+  ByKeyboard := SendMessage(WizardForm.Handle, $129, 0, 0) and 1 = 0;
+  WithoutDots(MainButton);
+  WithoutDots(QuietButton);
+  WithoutDots(LanguageButton);
+  if not HighContrast then
+    WithoutDots(Shortcut);
+
+  Focused := nil;
+  if ByKeyboard and WizardForm.Active then begin
+    if MainButton.Focused then
+      Focused := MainButton
+    else if QuietButton.Focused then
+      Focused := QuietButton
+    else if LanguageButton.Focused then
+      Focused := LanguageButton
+    else if Shortcut.Focused then
+      Focused := Shortcut;
+  end;
+  if Focused = RingOn then
+    exit;
+  Before := RingOn;
+  RingOn := Focused;
+  if (Before = Shortcut) or (RingOn = Shortcut) then
+    DrawTick;
+  if (Before = MainButton) or (RingOn = MainButton) then
+    Redraw(MainButton);
+  if (Before = QuietButton) or (RingOn = QuietButton) then
+    Redraw(QuietButton);
+  if (Before = LanguageButton) or (RingOn = LanguageButton) then
+    Redraw(LanguageButton);
+end;
+
 procedure NextFrame(Window, Message, Id, Time: Longword);
 var
   Passed: Longword;
@@ -869,8 +1002,8 @@ begin
   if Shows = shWorking then begin
     { [Run] names its steps in StatusMsg. }
     case WizardForm.StatusLabel.Caption of
-      'driver': Begins('StepDriver', 0.85, 9000);
-      'display': Begins('StepDisplay', 0.98, 6000);
+      'driver': Begins('StepDriver', 0.9, 12000);
+      'display': Begins('StepDisplay', 0.98, 8000);
     end;
     if (Step <> 'StepDriver') and not SaidSlow and (GetTickCount - StepSince >= SlowAfter) then begin
       SaidSlow := True;
@@ -882,6 +1015,11 @@ begin
     Progress := Closer(Progress, 1, 300, Passed);
   DrawBar;
 
+  if Starting and (Turned >= 1) then begin
+    Starting := False;
+    PressNext := True;
+  end;
+
   Hover;
   { The wizard gives the focus to its own button behind the page. }
   if WizardForm.NextButton.Focused then
@@ -889,6 +1027,14 @@ begin
       WizardForm.ActiveControl := MainButton
     else if QuietButton.CanFocus then
       WizardForm.ActiveControl := QuietButton;
+
+  ShowFocus;
+
+  { This message comes when everything else is drawn. }
+  if Hidden and not StaysHidden and WizardForm.Visible then begin
+    Hidden := False;
+    Cloak(False);
+  end;
 
   if StartApp then begin
     StartApp := False;
@@ -1107,20 +1253,12 @@ begin
   Tick := TBitmapImage.Create(WizardForm);
   Bare(Tick);
   Tick.Parent := TickArea;
-  Tick.SetBounds(0, 0, Px(18), Px(18));
+  Tick.SetBounds(0, 0, Px(18 + 2 * Halo), Px(18 + 2 * Halo));
   Tick.Bitmap := Sized(Tick.Width, Tick.Height, CanvasColor);
   Tick.OnClick := @PressTick;
   QuietButton := AddButton(@PressQuiet);
   LanguageButton := AddButton(@PickLanguage);
 
-end;
-
-{ The app's own update window is there instead: this one never appears. }
-procedure StayOutOfSight;
-begin
-  WizardForm.CenterOnShow := False;
-  WizardForm.Left := -32000;
-  WizardForm.Top := -32000;
 end;
 
 procedure InitializeWizard;
@@ -1147,8 +1285,10 @@ begin
   end;
   ShowPage;
   DrawBar;
-  if WizardSilent and (FindWindowByClassName(UpdateWindowClass) <> 0) then
-    StayOutOfSight;
+  { The app's own update window is there instead: this one never appears. }
+  StaysHidden := WizardSilent and (FindWindowByClassName(UpdateWindowClass) <> 0);
+  Hidden := True;
+  Cloak(True);
 
   LastFrame := GetTickCount;
   Timer := SetTimer(0, 0, FramesEvery, CreateCallback(@NextFrame));
@@ -1165,14 +1305,6 @@ begin
       WizardSelectTasks('!desktopicon');
 end;
 
-function HasSpace: Boolean;
-var
-  Free, Total: Int64;
-begin
-  Result := not GetSpaceOnDisk64(ExtractFileDrive(WizardDirValue), Free, Total) or
-    (Free >= Int64(SpaceNeeded) * 1024 * 1024);
-end;
-
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
   Error: Integer;
@@ -1180,14 +1312,20 @@ begin
   Result := True;
   if WizardSilent then
     exit;
-  if (CurPageID = wpWelcome) and LanguageButton.Focused then begin
-    { Enter, with the focus on the languages. }
-    PickLanguage(nil);
+  if (CurPageID = wpWelcome) and (Shows <> shWorking) then begin
+    { Enter. It presses what has the focus. }
     Result := False;
-  end else if CurPageID = wpWelcome then begin
-    Result := HasSpace;
-    if not Result then
-      Turn(shNoSpace);
+    if LanguageButton.Focused then
+      PickLanguage(nil)
+    else if QuietButton.Focused then
+      PressQuiet(nil)
+    else
+      PressMain(nil);
+  end else if CurPageID = wpWelcome then
+    Result := not Starting
+  else if (CurPageID = wpFinished) and QuietButton.Focused and not Leave then begin
+    PressQuiet(nil);
+    Result := False;
   end else if (CurPageID = wpFinished) and not Leave then begin
     case Shows of
       shReady:
@@ -1273,7 +1411,7 @@ end;
 procedure FilesAreThere;
 begin
   Tell(UpdateStep, StepFilesInPlace);
-  Begins('StepFirewall', 0.62, 1500);
+  Begins('StepFirewall', 0.7, 6000);
 end;
 
 procedure DeinitializeSetup;
