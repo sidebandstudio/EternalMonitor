@@ -414,6 +414,33 @@ Auto and BGRA remain opt-in because the required native BGRA gate did not
 pass on both GPUs. Private campaign evidence is in
 `EternalMonitor-Handoff/evidence/windows-colors-a0823cc/`.
 
+### Open NVENC on Direct3D 11, with one input picture and few references
+
+FFmpeg's NVENC wrapper makes a CUDA context for a session that comes without a
+device. At 2732x2048 such a session took 534 MB of dedicated and 229 MB of
+shared graphics memory on an RTX 5080 (H.264, driver of December 2026), more
+than the rest of the app together. The same session on a Direct3D 11 device
+took 310 + 146 MB, with one input picture instead of FFmpeg's four 246 + 56 MB,
+and with three reference pictures 123 + 56 MB. Pictures still come from ordinary
+memory, so nothing changes for a PC whose screen is on another card.
+
+One input picture is enough because each picture is out before the next goes in
+(`delay` 0, no B-frames). Left alone the driver keeps as many references as the
+level allows, and uses at most three: H.264 comes out byte for byte the same
+with three, and needs about a tenth more for scrolling text with one (104 MB)
+or two (114 MB). HEVC is the same with one (97 MB). Recovery after a loss asks
+for an IDR, which needs none.
+
+A card or driver that does not take this goes back to CUDA by itself, until
+Restart: when the session does not open, when an open one fails, and while a
+call to one hangs (`encoder/nvenc.rs`). `ETERNAL_FAULT_DIRECT3D=open`, or a
+number of pictures, tries that out.
+
+Keeping the pictures on the graphics card from capture to NVENC would save the
+copy through ordinary memory, not much graphics memory. It is a separate,
+larger change: capture and encoder would share a device, and the pictures of
+a PC with two cards would still need today's way.
+
 ### Give NVIDIA's encoders BGRA by default
 
 NVIDIA's encoders take BGRA under Encoder input's new Automatic. With

@@ -21,6 +21,7 @@ use crate::supervisor::Publisher;
 
 pub mod input;
 use input::{select_input, EncoderInput};
+mod nvenc;
 #[cfg(target_os = "macos")]
 pub mod videotoolbox;
 #[cfg(target_os = "macos")]
@@ -205,6 +206,7 @@ fn run_encode_loop(
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
         .filter(|&period| period > 0);
+    let direct3d_fault = nvenc::fault_after();
     // Bounded retries for the AMF startup case where a keyframe is emitted before any SPS/PPS are
     // available (empty extradata + no inline parameter sets). We nudge another IDR a few times so
     // a subsequent keyframe carrying inline parameter sets can recover, instead of leaving the
@@ -915,8 +917,17 @@ fn run_encode_loop(
             .is_some_and(|change| change.live == LiveBitrate::NvencReconfig)
             .then(crate::diagnostics::FfmpegWatch::start);
         let mut reset_refused: Option<String> = None;
-        if let Err(error) = encoder.send_frame(pts, raw_frame.timestamp, raw_frame.frame_number) {
-            if !qsv_change {
+        // An error of a session on Direct3D: the next one opens on CUDA.
+        let on_direct3d = nvenc::on_direct3d(&encoder.encoder);
+        let calling = || on_direct3d.then(|| nvenc::DIRECT3D.enter());
+        let sent = if on_direct3d && direct3d_fault == Some(encoder.frames_submitted) {
+            Err(ffmpeg_next::Error::External)
+        } else {
+            let _inside = calling();
+            encoder.send_frame(pts, raw_frame.timestamp, raw_frame.frame_number)
+        };
+        if let Err(error) = sent {
+            if !qsv_change && !on_direct3d {
                 return Err(error.into());
             }
             reset_refused = Some(error.to_string());
@@ -924,7 +935,11 @@ fn run_encode_loop(
 
         let mut keyframe_out = false;
         while reset_refused.is_none() {
-            match encoder.encoder.receive_packet(&mut encoder.packet) {
+            let received = {
+                let _inside = calling();
+                encoder.encoder.receive_packet(&mut encoder.packet)
+            };
+            match received {
                 Ok(()) => {
                     let encode_us = encode_start.elapsed().as_micros();
                     let packet_bytes = encoder.packet.data().unwrap_or_default();
@@ -1038,7 +1053,7 @@ fn run_encode_loop(
                     }
                 }
                 Err(e) if is_eagain(&e) => break,
-                Err(e) if qsv_change => reset_refused = Some(e.to_string()),
+                Err(e) if qsv_change || on_direct3d => reset_refused = Some(e.to_string()),
                 Err(e) => return Err(e.into()),
             }
         }
@@ -1050,16 +1065,20 @@ fn run_encode_loop(
             }
         }
         if let Some(error) = reset_refused {
-            let live = encoder
-                .bitrate_change
-                .map_or(LiveBitrate::QsvReset, |change| change.live);
-            live.refused().store(true, Ordering::Relaxed);
-            warn!(
-                %error,
-                encoder = %encoder.opened_encoder,
-                bitrate = encoder.opened_bitrate,
-                "The encoder did not take the new bitrate on the open session; reopening it, as for its bitrate changes from now on"
-            );
+            if on_direct3d {
+                nvenc::DIRECT3D.session_failed(&encoder.opened_encoder, &error);
+            } else {
+                let live = encoder
+                    .bitrate_change
+                    .map_or(LiveBitrate::QsvReset, |change| change.live);
+                live.refused().store(true, Ordering::Relaxed);
+                warn!(
+                    %error,
+                    encoder = %encoder.opened_encoder,
+                    bitrate = encoder.opened_bitrate,
+                    "The encoder did not take the new bitrate on the open session; reopening it, as for its bitrate changes from now on"
+                );
+            }
             encoder_state = None;
             pending_keyframe = true;
             // A kept picture belonged to that session; the new one starts
@@ -1399,44 +1418,17 @@ impl EncoderState {
         opening: Opening,
         progress: &mut dyn FnMut(),
     ) -> Result<Self, Box<dyn std::error::Error + Send + Sync>> {
-        let legacy_pts = std::env::var("ETERNAL_LEGACY_PTS").is_ok_and(|v| v.trim() == "1");
-        let context = ffmpeg_next::codec::Context::new_with_codec(codec);
-        let mut encoder = context.encoder().video()?;
-
-        encoder.set_width(width);
-        encoder.set_height(height);
-        encoder.set_format(pixel_format);
-        if legacy_pts {
-            encoder.set_time_base(ffmpeg_next::Rational(1, 60));
-        } else {
-            // Microsecond PTS from real capture times: rate control finally
-            // sees the true cadence (idle keepalives, 30 fps modes) instead of
-            // being told every frame is 1/60s apart.
-            encoder.set_time_base(ffmpeg_next::Rational(1, 1_000_000));
-            encoder.set_frame_rate(Some(ffmpeg_next::Rational(target_fps.max(1) as i32, 1)));
-        }
-        encoder.set_max_b_frames(0);
-        encoder.set_bit_rate(bitrate_bps.max(500_000) as usize);
-        if encoder_name == "libx264" {
-            // x264 can only reconfigure bitrate when VBV was enabled at open.
-            // Limit bursts to half a second at the current target bitrate.
-            encoder.set_max_bit_rate(bitrate_bps.max(500_000) as usize);
-            unsafe {
-                (*encoder.as_mut_ptr()).rc_buffer_size = (bitrate_bps.max(500_000) / 2) as i32
-            };
-        }
-        encoder.set_gop(30);
-        configure_encoder_flags(&mut encoder, encoder_name);
-
         let args = SessionArgs {
             encoder_name: encoder_name.to_string(),
             size: (width, height),
             bitrate_bps,
             target_fps,
             pixel_format,
-            legacy_pts,
+            legacy_pts: std::env::var("ETERNAL_LEGACY_PTS").is_ok_and(|v| v.trim() == "1"),
         };
-        match open_encoder(encoder, encoder_name, opening, progress) {
+        let session = args.clone();
+        let context = move || session_context(codec, &session);
+        match open_encoder(context, encoder_name, opening, progress) {
             Opened::Now(result) => Self::opened(publisher, result, &args),
             Opened::Behind(pending) => Err(Box::new(StillOpening(
                 encoder_name.to_string(),
@@ -1724,18 +1716,32 @@ enum Opened {
 type PendingOpen =
     crate::stall::Pending<Result<ffmpeg_next::codec::encoder::video::Encoder, ffmpeg_next::Error>>;
 
-/// Open `encoder` with its options. An encoder that opens under FFmpeg's
+/// A codec context to open, made again for each try: FFmpeg keeps none that
+/// failed.
+trait NewContext:
+    Fn() -> Result<ffmpeg_next::codec::encoder::video::Video, ffmpeg_next::Error> + Send + 'static
+{
+}
+
+impl<T> NewContext for T where
+    T: Fn() -> Result<ffmpeg_next::codec::encoder::video::Video, ffmpeg_next::Error>
+        + Send
+        + 'static
+{
+}
+
+/// Open an encoder with its options. An encoder that opens under FFmpeg's
 /// process-wide lock opens under its time limit (see [`crate::stall`]); one
 /// that returns after it is closed on the call's thread.
 fn open_encoder(
-    encoder: ffmpeg_next::codec::encoder::video::Video,
+    context: impl NewContext,
     encoder_name: &str,
     opening: Opening,
     progress: &mut dyn FnMut(),
 ) -> Opened {
     open_encoder_on(
         crate::stall::lanes(),
-        encoder,
+        context,
         encoder_name,
         opening,
         progress,
@@ -1759,7 +1765,7 @@ fn open_options<'a>(
 
 fn open_encoder_on(
     lanes: &'static crate::stall::Lanes,
-    encoder: ffmpeg_next::codec::encoder::video::Video,
+    context: impl NewContext,
     encoder_name: &str,
     opening: Opening,
     mut progress: &mut dyn FnMut(),
@@ -1769,6 +1775,10 @@ fn open_encoder_on(
     // On the thread that makes the call, where FFmpeg logs.
     let open = move || {
         let open = || {
+            if cfg!(windows) && name.ends_with("_nvenc") {
+                return nvenc::open(&name, &context);
+            }
+            let encoder = context()?;
             let options = open_options(&name, &encoder);
             encoder.open_with(options)
         };
@@ -1886,6 +1896,7 @@ fn opens_behind(current: &str, wanted: &str) -> bool {
 }
 
 /// What a session opens with, to finish an open that returns later.
+#[derive(Clone)]
 struct SessionArgs {
     encoder_name: String,
     size: (u32, u32),
@@ -1893,6 +1904,43 @@ struct SessionArgs {
     target_fps: u32,
     pixel_format: ffmpeg_next::format::Pixel,
     legacy_pts: bool,
+}
+
+/// A codec context set up for the session `args` ask for, not open yet.
+fn session_context(
+    codec: ffmpeg_next::Codec,
+    args: &SessionArgs,
+) -> Result<ffmpeg_next::codec::encoder::video::Video, ffmpeg_next::Error> {
+    let context = ffmpeg_next::codec::Context::new_with_codec(codec);
+    let mut encoder = context.encoder().video()?;
+
+    encoder.set_width(args.size.0);
+    encoder.set_height(args.size.1);
+    encoder.set_format(args.pixel_format);
+    if args.legacy_pts {
+        encoder.set_time_base(ffmpeg_next::Rational(1, 60));
+    } else {
+        // Microsecond PTS from real capture times: rate control finally
+        // sees the true cadence (idle keepalives, 30 fps modes) instead of
+        // being told every frame is 1/60s apart.
+        encoder.set_time_base(ffmpeg_next::Rational(1, 1_000_000));
+        encoder.set_frame_rate(Some(ffmpeg_next::Rational(
+            args.target_fps.max(1) as i32,
+            1,
+        )));
+    }
+    let bitrate = args.bitrate_bps.max(500_000);
+    encoder.set_max_b_frames(0);
+    encoder.set_bit_rate(bitrate as usize);
+    if args.encoder_name == "libx264" {
+        // x264 can only reconfigure bitrate when VBV was enabled at open.
+        // Limit bursts to half a second at the current target bitrate.
+        encoder.set_max_bit_rate(bitrate as usize);
+        unsafe { (*encoder.as_mut_ptr()).rc_buffer_size = (bitrate / 2) as i32 };
+    }
+    encoder.set_gop(30);
+    configure_encoder_flags(&mut encoder, &args.encoder_name);
+    Ok(encoder)
 }
 
 /// An encoder session that opens in the background while libx264 streams.
@@ -2301,6 +2349,7 @@ pub fn forget_launch_failures() {
             },
         )
     };
+    nvenc::DIRECT3D.forget();
     if !forgotten.opens.is_empty() {
         info!(
             encoders = forgotten.opens.len(),
@@ -4413,12 +4462,14 @@ mod tests {
         ffmpeg_next::init().unwrap();
         crate::diagnostics::install_ffmpeg_logging();
         let codec = ffmpeg_next::encoder::find_by_name("libx264").expect("libx264");
-        let mut video = ffmpeg_next::codec::Context::new_with_codec(codec)
-            .encoder()
-            .video()
-            .unwrap();
-        video.set_format(ffmpeg_next::format::Pixel::YUV420P);
-        video.set_time_base(ffmpeg_next::Rational(1, 60));
+        let video = move || {
+            let mut video = ffmpeg_next::codec::Context::new_with_codec(codec)
+                .encoder()
+                .video()?;
+            video.set_format(ffmpeg_next::format::Pixel::YUV420P);
+            video.set_time_base(ffmpeg_next::Rational(1, 60));
+            Ok(video)
+        };
         let (opened, lines) = logged(|| {
             now(open_encoder_on(
                 crate::stall::lanes(),
@@ -6829,15 +6880,15 @@ mod tests {
         assert!(matches!(stuck, Err(Stall::TimedOut { .. })));
         let context = |name: &str| {
             let codec = ffmpeg_next::encoder::find_by_name(name)?;
-            let mut video = ffmpeg_next::codec::Context::new_with_codec(codec)
-                .encoder()
-                .video()
-                .ok()?;
-            video.set_width(64);
-            video.set_height(64);
-            video.set_format(ffmpeg_next::format::Pixel::YUV420P);
-            video.set_time_base(ffmpeg_next::Rational(1, 60));
-            Some(video)
+            let args = SessionArgs {
+                encoder_name: name.to_string(),
+                size: (64, 64),
+                bitrate_bps: 1_000_000,
+                target_fps: 60,
+                pixel_format: ffmpeg_next::format::Pixel::YUV420P,
+                legacy_pts: false,
+            };
+            Some(move || session_context(codec, &args))
         };
         // A reconnect asks for HEVC again: libx265 is refused at once
         // instead of waiting on the lock with no limit, and the encode loop
@@ -7547,6 +7598,393 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// How a test opens NVENC: on CUDA, or on Direct3D with these options
+    /// instead of its own.
+    #[cfg(windows)]
+    type OnCard = Option<&'static [(&'static str, &'static str)]>;
+
+    #[cfg(windows)]
+    fn nvenc_session(
+        name: &str,
+        size: (u32, u32),
+        bitrate_bps: u32,
+        target_fps: u32,
+        on: OnCard,
+    ) -> EncoderState {
+        let args = SessionArgs {
+            encoder_name: name.to_string(),
+            size,
+            bitrate_bps,
+            target_fps,
+            pixel_format: ffmpeg_next::format::Pixel::BGRA,
+            legacy_pts: false,
+        };
+        let codec = ffmpeg_next::encoder::find_by_name(name).unwrap();
+        let context = session_context(codec, &args).unwrap();
+        let encoder = match on {
+            Some(instead) => {
+                let mut options = nvenc::options(name);
+                for (key, value) in instead {
+                    options.set(key, value);
+                }
+                nvenc::open_on_direct3d(context, options, crate::gpu::nvidia_card())
+            }
+            None => context.open_with(encoder_options(name)),
+        };
+        EncoderState::opened(a_publisher(), Ok(encoder), &args).unwrap()
+    }
+
+    /// Small text on white, and a page that scrolls through it.
+    #[cfg(windows)]
+    fn a_page_of_text(row: usize, rows: usize) -> Vec<u8> {
+        let mut page = vec![255u8; row * rows];
+        let mut random = 7u32;
+        for top in (0..rows - 12).step_by(16) {
+            for left in (8..row / 4 - 8).step_by(7) {
+                random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                // One in eight is a space.
+                if random >> 29 == 0 {
+                    continue;
+                }
+                for dot in 0..45 {
+                    if random.rotate_left(dot) & 5 == 5 {
+                        let (x, y) = (left + dot as usize % 5, top + dot as usize / 5);
+                        page[row * y + 4 * x..][..3].copy_from_slice(&[24, 24, 24]);
+                    }
+                }
+            }
+        }
+        page
+    }
+
+    /// Native, on a PC with NVENC: sessions on Direct3D against one on CUDA
+    /// with the same pictures at `ETERNAL_MEASURE_BITRATE` (15000000): strong
+    /// colours, and text that stands, scrolls down, stands and scrolls back.
+    /// Prints for each what goes out and how close the decoded pictures are
+    /// to the source, and fails if what the app opens looks worse.
+    /// `cargo test -p eternal-host --lib nvenc_on_direct3d_looks -- --ignored --nocapture`
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "native: needs NVENC"]
+    fn nvenc_on_direct3d_looks_as_on_cuda() {
+        use crate::graphics_memory::{asked, asked_size, in_use};
+        ffmpeg_next::init().unwrap();
+        const PICTURES: usize = 96;
+        let bitrate: u32 = asked("ETERNAL_MEASURE_BITRATE", "15000000")
+            .parse()
+            .unwrap();
+        let name = asked("ETERNAL_MEASURE_ENCODER", "h264_nvenc");
+        let id = if is_hevc_encoder(&name) {
+            ffmpeg_next::codec::Id::HEVC
+        } else {
+            ffmpeg_next::codec::Id::H264
+        };
+        let (width, height) = asked_size();
+        let row = width as usize * 4;
+        let size = row * height as usize;
+        let page = a_page_of_text(row, height as usize + 24 * 40);
+        let text = |number: usize| {
+            let down = match number % 96 {
+                0..24 => 0,
+                n @ 24..48 => n - 24,
+                48..72 => 24,
+                n => 96 - n,
+            };
+            page[row * down * 40..][..size].to_vec()
+        };
+        let colours = |number: usize| {
+            let mut data = vec![255u8; size];
+            for (index, pixel) in data.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                let (x, y) = (index % width as usize, index / width as usize);
+                let bars = [
+                    [32, 32, 32],
+                    [0, 0, 255],
+                    [0, 255, 0],
+                    [255, 0, 0],
+                    [0, 255, 255],
+                    [255, 255, 255],
+                    [200, 120, 40],
+                    [90, 60, 200],
+                ];
+                pixel[..3].copy_from_slice(&bars[(x + 8 * number + y / 270 * 240) / 240 % 8]);
+            }
+            data
+        };
+        let mut scaler =
+            input::conversion_context(ffmpeg_next::format::Pixel::YUV420P, width, height, 4)
+                .unwrap()
+                .unwrap();
+        let mut worse = Vec::new();
+        for (shown, sources) in [
+            ("colours", (0..PICTURES).map(colours).collect::<Vec<_>>()),
+            ("text", (0..PICTURES).map(text).collect()),
+        ] {
+            if !asked("ETERNAL_MEASURE_SHOWN", "colours text").contains(shown) {
+                continue;
+            }
+            let wanted: Vec<_> = sources
+                .iter()
+                .map(|source| {
+                    let mut frame = ffmpeg_next::frame::Video::new(
+                        ffmpeg_next::format::Pixel::YUV420P,
+                        width,
+                        height,
+                    );
+                    input::convert_packed_bgra(&mut scaler, source, row, &mut frame).unwrap();
+                    frame
+                })
+                .collect();
+            let mut on_cuda = None;
+            for (how, on) in [
+                ("CUDA", None),
+                ("Direct3D as opened", Some(&[][..])),
+                ("Direct3D, 1 reference", Some(&[("dpb_size", "1")][..])),
+                ("Direct3D, 2 references", Some(&[("dpb_size", "2")][..])),
+                ("Direct3D, 3 references", Some(&[("dpb_size", "3")][..])),
+                ("Direct3D, 4 references", Some(&[("dpb_size", "4")][..])),
+                (
+                    "Direct3D, the driver's references",
+                    Some(&[("dpb_size", "0")][..]),
+                ),
+            ] {
+                let mut state = nvenc_session(&name, (width, height), bitrate, 60, on);
+                let mut decoder = ffmpeg_next::codec::Context::new_with_codec(
+                    ffmpeg_next::decoder::find(id).unwrap(),
+                )
+                .decoder()
+                .video()
+                .unwrap();
+                let mut decoded = ffmpeg_next::frame::Video::empty();
+                let (mut stream, mut seen) = (Vec::new(), 0usize);
+                // By plane: each picture's PSNR, and the mean difference.
+                let mut close: [Vec<f64>; 3] = Default::default();
+                let mut shift = [0f64; 3];
+                for number in 0..=PICTURES {
+                    if let Some(source) = sources.get(number) {
+                        state.convert(source, row).unwrap();
+                        state.frame.set_pts(Some(number as i64 * 16_667));
+                        state.encoder.send_frame(&state.frame).unwrap();
+                        state.encoder.receive_packet(&mut state.packet).unwrap();
+                        stream.extend_from_slice(state.packet.data().unwrap());
+                        decoder.send_packet(&state.packet).unwrap();
+                    } else {
+                        decoder.send_eof().unwrap();
+                    }
+                    while decoder.receive_frame(&mut decoded).is_ok() {
+                        for plane in 0..3 {
+                            let source = &wanted[seen];
+                            let (w, h) = (decoded.plane_width(plane), decoded.plane_height(plane));
+                            let (mut squares, mut sum) = (0u64, 0i64);
+                            for y in 0..h as usize {
+                                let a = &decoded.data(plane)[y * decoded.stride(plane)..];
+                                let b = &source.data(plane)[y * source.stride(plane)..];
+                                for (a, b) in a[..w as usize].iter().zip(&b[..w as usize]) {
+                                    let off = i64::from(*a) - i64::from(*b);
+                                    squares += (off * off) as u64;
+                                    sum += off;
+                                }
+                            }
+                            let of = f64::from(w * h);
+                            let error = squares.max(1) as f64 / of;
+                            close[plane].push(10.0 * (255.0 * 255.0 / error).log10());
+                            shift[plane] += sum as f64 / of / PICTURES as f64;
+                        }
+                        seen += 1;
+                    }
+                }
+                assert_eq!(seen, PICTURES, "{name}: every picture comes out");
+                let mean = |all: &[f64]| all.iter().sum::<f64>() / all.len() as f64;
+                let psnr = [0, 1, 2].map(|plane: usize| mean(&close[plane]));
+                let part = |from: usize| mean(&close[0][from..from + 24]);
+                eprintln!(
+                    "MEASURE {name}, {shown}, {how}: {} MB, {:.1} Mbit/s, PSNR {psnr:.1?}, brightness by quarter {:.1?}, colours off by {shift:.2?}",
+                    in_use()
+                        .iter()
+                        .map(|card| card.dedicated as u32)
+                        .max()
+                        .unwrap(),
+                    stream.len() as f64 * 8.0 * 60.0 / PICTURES as f64 / 1e6,
+                    [0, 24, 48, 72].map(part),
+                );
+                let Some((before, off, bytes)) = &on_cuda else {
+                    on_cuda = Some((psnr, shift, stream));
+                    continue;
+                };
+                eprintln!("MEASURE the same bytes as on CUDA: {}", stream == *bytes);
+                if how == "Direct3D as opened" {
+                    for plane in 0..3 {
+                        if psnr[plane] < before[plane] - 0.5
+                            || (shift[plane] - off[plane]).abs() > 0.5
+                        {
+                            worse.push(format!("{shown}, plane {plane}"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(worse.is_empty(), "{name} looks worse: {worse:?}");
+    }
+
+    /// Native, for measurements: what a session of `ETERNAL_MEASURE_ENCODER`
+    /// (h264_nvenc unless set) keeps on the graphics card at
+    /// `ETERNAL_MEASURE_SIZE` (2732x2048), and how long a picture takes, with
+    /// 60 a second or `ETERNAL_MEASURE_FPS`, then the same with a program
+    /// beside it that keeps the card busy, then ten more sessions, one after
+    /// the other, to see whether anything stays. `ETERNAL_MEASURE_ON` is
+    /// `app` (as the app opens it), or for NVENC `cuda`, `one` (Direct3D with
+    /// one input picture) or `two`.
+    /// `cargo test -p eternal-host --lib what_a_session_keeps -- --ignored --nocapture`
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "native: measures a real encoder"]
+    fn what_a_session_keeps_on_the_graphics_card() {
+        use crate::graphics_memory::{asked, asked_size, busy_card, print, times};
+        ffmpeg_next::init().unwrap();
+        crate::diagnostics::install_ffmpeg_logging();
+        let name = asked("ETERNAL_MEASURE_ENCODER", "h264_nvenc");
+        let on = asked("ETERNAL_MEASURE_ON", "app");
+        let fps: u32 = asked("ETERNAL_MEASURE_FPS", "60").parse().unwrap();
+        let (width, height) = asked_size();
+        let row = width as usize * 4;
+        // Noise that moves by a few rows from one picture to the next.
+        let mut random = 1u32;
+        let mut noise = vec![0u8; row * (height as usize + 64)];
+        for block in noise.chunks_mut(16) {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            block.fill(96 + (random >> 26) as u8);
+        }
+        const BPS: u32 = 40_000_000;
+        let open = || {
+            let started = Instant::now();
+            let on = match on.as_str() {
+                "cuda" => None,
+                "one" => Some(&[][..]),
+                "two" => Some(&[("surfaces", "2")][..]),
+                _ => {
+                    let state = EncoderState::new(
+                        a_publisher(),
+                        &name,
+                        width,
+                        height,
+                        BPS,
+                        fps,
+                        &mut EncoderInput::Automatic,
+                        Opening::First,
+                        &mut || {},
+                    );
+                    return (state.unwrap(), started.elapsed());
+                }
+            };
+            let state = nvenc_session(&name, (width, height), BPS, fps, on);
+            (state, started.elapsed())
+        };
+        let encode = |state: &mut EncoderState, pictures: u32| {
+            let mut took = Vec::new();
+            let mut due = Instant::now();
+            for number in 0..pictures {
+                let rows = &noise[row * (number as usize % 16 * 4)..];
+                let started = Instant::now();
+                state.convert(rows, row).unwrap();
+                let pts = state.next_pts(started, u64::from(number));
+                state.frame.set_pts(Some(pts));
+                let sending = Instant::now();
+                state.send_frame(pts, started, u64::from(number)).unwrap();
+                while state.encoder.receive_packet(&mut state.packet).is_ok() {}
+                took.push(sending.elapsed());
+                due += Duration::from_secs(1) / fps;
+                std::thread::sleep(due.saturating_duration_since(Instant::now()));
+            }
+            took
+        };
+        print("nothing yet");
+        let (mut state, took) = open();
+        print(&format!(
+            "{name} {width}x{height} on {on}, open in {} ms",
+            took.as_millis()
+        ));
+        let took = encode(&mut state, 5 * fps);
+        print(&format!(
+            "after {} pictures at {fps}, each in {}",
+            took.len(),
+            times(took)
+        ));
+        let took = busy_card(|| encode(&mut state, 5 * fps));
+        eprintln!("MEASURE with a busy card, each in {}", times(took));
+        drop(state);
+        print("closed");
+        for _ in 0..10 {
+            encode(&mut open().0, 10);
+        }
+        print("after ten more sessions");
+    }
+
+    /// Native, on a PC with NVENC and another card: NVENC refuses to open on
+    /// one that is not NVIDIA's, so a wrong card leads to CUDA and never to a
+    /// black picture.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "native: needs NVENC"]
+    fn nvenc_does_not_open_on_another_makers_card() {
+        ffmpeg_next::init().unwrap();
+        let args = SessionArgs {
+            encoder_name: "h264_nvenc".into(),
+            size: (1280, 720),
+            bitrate_bps: 8_000_000,
+            target_fps: 60,
+            pixel_format: ffmpeg_next::format::Pixel::BGRA,
+            legacy_pts: false,
+        };
+        let codec = ffmpeg_next::encoder::find_by_name("h264_nvenc").unwrap();
+        let cards = crate::graphics_memory::vendors();
+        eprintln!("MEASURE the cards' makers: {cards:x?}");
+        assert!(crate::gpu::nvidia_card().is_some());
+        let opens = |card| {
+            let context = session_context(codec, &args).unwrap();
+            nvenc::open_on_direct3d(context, nvenc::options("h264_nvenc"), card).is_ok()
+        };
+        for (card, vendor) in cards.iter().enumerate() {
+            assert_eq!(opens(Some(card as u32)), *vendor == 0x10de, "card {card}");
+        }
+        assert!(!opens(None));
+    }
+
+    /// Native, on a PC with NVENC: the real encode stage while its session on
+    /// Direct3D fails to open, or fails after 30 pictures: it goes on with
+    /// NVENC on CUDA, with a keyframe, and says so once.
+    /// `ETERNAL_FAULT_DIRECT3D=open` or `=30`, each in its own process:
+    /// `cargo test -p eternal-host --lib nvenc_goes_back_to_cuda -- --ignored --nocapture`
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "native: needs NVENC"]
+    fn nvenc_goes_back_to_cuda_and_the_stream_goes_on() {
+        let at_open = nvenc::fault_after().is_none();
+        let mut stage = NativeStage::start();
+        // Without an iPad the encoder is put away after 5 s.
+        while stage.started.elapsed() < Duration::from_secs(4) {
+            stage.publish();
+        }
+        let sent = stage.number as usize;
+        let packets = stage.packets.lock().clone();
+        let keyframes = stage.keyframes.lock().clone();
+        let text = stage.finish();
+        let longest = packets.windows(2).map(|pair| pair[1] - pair[0]).max();
+        eprintln!(
+            "MEASURE {} packets of {sent} pictures, longest gap {longest:?}, keyframes at {keyframes:?}",
+            packets.len()
+        );
+        // Capture replaces what the encoder does not fetch while it opens.
+        assert!(packets.len() + 12 > sent, "{text}");
+        assert!(longest.unwrap() < Duration::from_secs(1), "{longest:?}");
+        let (said, sessions) = if at_open {
+            ("did not open on Direct3D", 1)
+        } else {
+            ("NVENC failed on Direct3D", 2)
+        };
+        assert_eq!(text.matches(said).count(), 1, "{text}");
+        assert_eq!(text.matches("Encoder opened").count(), sessions, "{text}");
+        assert!(!text.contains("libx264"), "{text}");
     }
 
     #[test]
