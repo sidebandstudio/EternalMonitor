@@ -217,8 +217,7 @@ Source: "{#StagingDir}\*.dll";                   DestDir: "{app}"; Flags: ignore
 Source: "{#StagingDir}\ffmpeg.exe";              DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\README.md";               DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\LICENSE";                 DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-; The Finish page's "View README" opens this: a stock PC has nothing that opens .md files.
-Source: "{#StagingDir}\QUICKSTART.txt";          DestDir: "{app}"; Flags: ignoreversion isreadme skipifsourcedoesntexist
+Source: "{#StagingDir}\QUICKSTART.txt";          DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#StagingDir}\Geist-OFL.txt";           DestDir: "{app}"; Flags: ignoreversion
 Source: "{#StagingDir}\Noto-OFL.txt";            DestDir: "{app}"; Flags: ignoreversion
 ; Windows reads it to install an app from the Microsoft Store for the user.
@@ -243,7 +242,6 @@ Source: "scripts\display-guard.ps1";    DestDir: "{app}\scripts"; Flags: ignorev
 
 [Icons]
 Name: "{group}\EternalMonitor";            Filename: "{app}\EternalMonitor-host.exe"
-Name: "{group}\Quickstart (read me)";      Filename: "{app}\QUICKSTART.txt"
 Name: "{group}\Uninstall EternalMonitor";  Filename: "{uninstallexe}"
 Name: "{autodesktop}\EternalMonitor";      Filename: "{app}\EternalMonitor-host.exe"; Tasks: desktopicon
 
@@ -296,6 +294,8 @@ Filename: "{#WindowsPowerShell}"; Parameters: "-NoProfile -ExecutionPolicy Bypas
 [InstallDelete]
 ; The program's name while it is uninstalled, from an uninstall that was ended halfway.
 Type: files; Name: "{app}\EternalMonitor-uninstall.exe"
+; Older versions had the Quickstart in the Start menu. The app itself shows the way now.
+Type: files; Name: "{group}\Quickstart (read me).lnk"
 
 [UninstallDelete]
 Type: files; Name: "{app}\EternalMonitor-uninstall.exe"
