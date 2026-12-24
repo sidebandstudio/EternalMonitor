@@ -41,10 +41,11 @@ use std::time::{Duration, Instant};
 
 use eternal_wire::v2::talk::Talk;
 use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
 use tracing::debug;
 
 use crate::i18n::{self, Lang};
-use book::{Book, Change, Refused, Shelf};
+use book::{Book, Change, Changed, Refused, Shelf};
 use sound::Card;
 use source::{say, say_with, Do, Face, Form, Group, Look, Now, Offer, Part, Picture, Press, Words};
 use talks::Conversation;
@@ -57,6 +58,9 @@ pub(crate) use keys::written as written_keys;
 pub use open::web as web_page;
 
 const UNDO_STEPS: usize = 20;
+/// The computer is looked at for this long after an agent asked, so that what
+/// it does next meets no old lists.
+const ASKED: Duration = Duration::from_secs(20);
 /// Longest that whoever quits waits for the computer's sound.
 const SOUND_ANSWERS: Duration = Duration::from_millis(1500);
 
@@ -87,7 +91,9 @@ struct State {
     shelf: Shelf,
     /// From the first look on.
     book: Option<Book>,
-    before: Vec<Book>,
+    before: Vec<Step>,
+    /// Buttons changed here or on a device, for [`Deck::take_touched`].
+    touched: Vec<u32>,
     faces: HashMap<u32, Face>,
     helpers: Vec<Helper>,
     ready: Ready,
@@ -95,6 +101,8 @@ struct State {
     talks: BTreeMap<u32, Conversation>,
     /// The window shows the buttons.
     window: bool,
+    /// When an agent asked for the buttons last.
+    asked: Option<Instant>,
     wake: Option<Wake>,
     /// The pages changed since they were written.
     to_save: bool,
@@ -102,6 +110,20 @@ struct State {
     unsaved: bool,
     /// Wakes the deck's own thread.
     nudge: Option<mpsc::Sender<()>>,
+}
+
+/// The pages before a change, and the buttons it was about.
+struct Step {
+    book: Book,
+    buttons: Vec<u32>,
+}
+
+/// What an agent changed at once, as the list keeps it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Rearranged {
+    pub buttons: Vec<Changed>,
+    /// The pages made for it.
+    pub pages: Vec<u32>,
 }
 
 /// The buttons, as the window shows them.
@@ -128,10 +150,12 @@ pub struct PageView {
 #[derive(Debug, Clone)]
 pub struct ButtonView {
     pub id: u32,
+    pub what: Do,
     pub form: Form,
     pub name: Words,
-    /// The name was given to it.
+    /// The name was given to it. The action's own is another.
     pub renamed: bool,
+    pub action: Words,
     pub symbol: String,
     pub picture: Option<Arc<Picture>>,
     pub now: Now,
@@ -247,9 +271,11 @@ impl Deck {
             let face = state.faces.get(&button.id);
             ButtonView {
                 id: button.id,
+                what: button.what.clone(),
                 form: Form::of(&button.what),
                 name: name_of(button, face),
                 renamed: button.name.is_some(),
+                action: face.map_or_else(unknown, |face| face.name.clone()),
                 symbol: symbol_of(button, face).into(),
                 picture: picture_of(button, face),
                 now: face.map(|face| face.now.clone()).unwrap_or_default(),
@@ -280,6 +306,57 @@ impl Deck {
     /// right after; [`View::unsaved`] says when it couldn't be.
     pub fn change(&self, change: Change) -> Result<(), Refused> {
         self.state.lock().change(change)
+    }
+
+    // ── An agent ───────────────────────────────────────────────────────────
+
+    /// An agent asked at `asked`. True once the pages are there and every
+    /// source has looked at the computer since.
+    pub(crate) fn ready_for_an_agent(self: &Arc<Self>, asked: Instant) -> bool {
+        let mut state = self.state.lock();
+        self.start(&mut state);
+        if state.asked.is_none_or(|before| before < asked) {
+            state.asked = Some(asked);
+            state.look_again();
+        }
+        let fresh = |helper: &Helper| helper.offered.is_some_and(|at| at >= asked);
+        state.book.is_some() && state.helpers.iter().all(fresh)
+    }
+
+    /// As [`Self::change`], and says what became of the buttons.
+    pub(crate) fn change_for_an_agent(&self, change: Change) -> Result<Rearranged, Refused> {
+        self.state.lock().rearrange(change)
+    }
+
+    /// How many buttons [`Self::take_back`] would change now. None while the
+    /// pages aren't there yet.
+    pub(crate) fn can_take_back(
+        self: &Arc<Self>,
+        what: &Rearranged,
+    ) -> Option<Result<usize, Refused>> {
+        let mut state = self.state.lock();
+        self.start(&mut state);
+        let book = state.book.as_ref()?;
+        Some(book.taken_back(what).map(|_| book.standing(what).len()))
+    }
+
+    /// Whether the button still is as the change left it. None while nobody
+    /// has looked at the pages.
+    pub(crate) fn is_as_left(&self, changed: &Changed) -> Option<bool> {
+        let state = self.state.lock();
+        Some(state.book.as_ref()?.is_as_left(changed))
+    }
+
+    /// Takes back what an agent changed. Buttons that are no longer as it left
+    /// them stay, and [`Refused::NothingToUndo`] says that all of them do. One
+    /// that is there again has a new number: its old one, and that.
+    pub(crate) fn take_back(&self, what: &Rearranged) -> Result<Vec<(u32, u32)>, Refused> {
+        self.state.lock().take_back(what)
+    }
+
+    /// The buttons someone changed here or on a device since the last call.
+    pub(crate) fn take_touched(&self) -> Vec<u32> {
+        std::mem::take(&mut self.state.lock().touched)
     }
 
     /// Presses a button from here, as it is now.
@@ -410,30 +487,80 @@ impl State {
         self.groups().flat_map(|group| &group.offers)
     }
 
+    /// For whoever holds the window or the device.
     fn change(&mut self, change: Change) -> Result<(), Refused> {
-        let book = self.book.as_mut().ok_or(Refused::Gone)?;
-        if change == Change::Undo {
-            book.go_back(self.before.pop().ok_or(Refused::NothingToUndo)?);
+        let buttons = if change == Change::Undo {
+            let book = self.book.as_mut().ok_or(Refused::Gone)?;
+            let step = self.before.pop().ok_or(Refused::NothingToUndo)?;
+            book.go_back(step.book);
+            self.changed_here();
+            step.buttons
         } else {
-            let before = book.clone();
-            book.change(change.clone())?;
-            self.before.push(before);
-            if self.before.len() > UNDO_STEPS {
-                self.before.remove(0);
+            let changed = self.rearrange(change)?.buttons;
+            changed.iter().map(|changed| changed.button).collect()
+        };
+        self.touched.extend(buttons);
+        Ok(())
+    }
+
+    fn rearrange(&mut self, change: Change) -> Result<Rearranged, Refused> {
+        let book = self.book.as_mut().ok_or(Refused::Gone)?;
+        let before = book.clone();
+        book.change(change.clone())?;
+        let old = |page: &u32| before.pages.iter().any(|before| before.id == *page);
+        let pages = book.pages.iter().map(|page| page.id);
+        let mut done = Rearranged {
+            buttons: book.changed_by(&change, &before),
+            pages: pages.filter(|page| !old(page)).collect(),
+        };
+        self.step(before, &done.buttons);
+        for changed in &mut done.buttons {
+            let face = self.faces.get(&changed.button);
+            for placed in changed.before.iter_mut().chain(&mut changed.after) {
+                placed.name = name_of(&placed.button, face).spoken(i18n::active());
             }
         }
+        Ok(done)
+    }
+
+    fn take_back(&mut self, what: &Rearranged) -> Result<Vec<(u32, u32)>, Refused> {
+        let book = self.book.as_mut().ok_or(Refused::Gone)?;
+        let standing = book.standing(what);
+        let back = book.taken_back(what)?;
+        let before = std::mem::replace(book, back.book);
+        for (old, new) in &back.numbers {
+            let face = self.faces.get(old).cloned();
+            self.faces.extend(face.map(|face| (*new, face)));
+        }
+        self.step(before, &standing);
+        Ok(back.numbers)
+    }
+
+    /// The pages were `before` until just now.
+    fn step(&mut self, before: Book, changed: &[Changed]) {
+        self.before.push(Step {
+            book: before,
+            buttons: changed.iter().map(|changed| changed.button).collect(),
+        });
+        if self.before.len() > UNDO_STEPS {
+            self.before.remove(0);
+        }
+        self.changed_here();
+    }
+
+    fn changed_here(&mut self) {
         // The face of an offer is known already, so a new button isn't blank
         // until the next look.
-        let new = book.buttons().map(|button| button.id).max();
-        if let (Change::Add { what, .. }, Some(new)) = (&change, new) {
-            let offer = self.offers().find(|offer| offer.what == *what);
-            if let Some(face) = offer.map(|offer| offer.face.clone()) {
-                self.faces.insert(new, face);
-            }
-        }
+        let buttons = self.book.iter().flat_map(Book::buttons);
+        let blank = buttons.filter(|button| !self.faces.contains_key(&button.id));
+        let faces = blank.filter_map(|button| {
+            let offer = self.offers().find(|offer| offer.what == button.what)?;
+            Some((button.id, offer.face.clone()))
+        });
+        let faces: Vec<_> = faces.collect();
+        self.faces.extend(faces);
         self.to_save = true;
         self.look_again();
-        Ok(())
     }
 
     fn program_of_obs(&self) -> Option<Do> {
@@ -456,6 +583,28 @@ fn png(width: u32, height: u32, pixels: &[u8]) -> Option<Vec<u8>> {
     writer.write_image_data(pixels).ok()?;
     writer.finish().ok()?;
     Some(bytes)
+}
+
+impl Do {
+    /// The name of the page it opens, and its port if it has one.
+    pub(crate) fn page_host(&self) -> Option<&str> {
+        self.text("address").and_then(open::host_of)
+    }
+
+    /// What a press touches, in one word for an agent.
+    pub(crate) fn touches(&self) -> &'static str {
+        match (self.by.as_str(), self.what.as_str()) {
+            ("sound", "microphone") | ("obs", "mute") => "microphone",
+            ("sound", _) => "sound",
+            ("music", _) => "music",
+            ("open", "folder") => "folder",
+            ("open", "web") => "web_page",
+            ("open", _) => "program",
+            ("keys", _) => "keyboard",
+            ("obs", _) => "obs",
+            _ => "other",
+        }
+    }
 }
 
 /// What a press does, in a sentence. `name` is the action's own.

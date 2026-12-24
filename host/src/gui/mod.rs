@@ -432,7 +432,7 @@ enum Copied {
     Address,
     Logs,
     Email,
-    AgentLine,
+    AgentLine(crate::agents::Agent),
 }
 
 pub struct AnalyzerApp {

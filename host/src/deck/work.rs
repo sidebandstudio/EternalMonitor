@@ -348,7 +348,8 @@ impl State {
         let buttons = buttons
             .filter(|button| button.what.by == by)
             .map(|button| (button.id, button.what.clone()));
-        let offers = self.window || self.talks.values().any(|talk| talk.finds());
+        let offers =
+            self.window || self.asks_an_agent() || self.talks.values().any(|talk| talk.finds());
         Some((buttons.collect(), offers))
     }
 

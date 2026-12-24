@@ -280,6 +280,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         shared.refresh_rates.open(&dir);
         if let Some(place) = eternal_host::agents::channel::place() {
             shared.agents.open(&dir, place);
+            // A folder can be on a network that is gone.
+            let agents = std::sync::Arc::clone(&shared.agents);
+            std::thread::spawn(move || {
+                let folders = eternal_host::agents::connect::Folders::of_this_user();
+                if let (Some(folders), Ok(program)) = (folders, std::env::current_exe()) {
+                    agents.mend(&folders, &program);
+                }
+            });
         }
     }
     *shared.capture_target.lock() =

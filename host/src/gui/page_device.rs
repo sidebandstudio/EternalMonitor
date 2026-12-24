@@ -25,6 +25,7 @@ use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Dot, GAP, ROW_INSET};
 use super::{AnalyzerApp, ClientSnapshot, Platform, ScreenMode};
+use crate::agents::tools::device::AREAS;
 use crate::control::VddStatus;
 use crate::device_settings::Failure;
 use crate::i18n::{self, tr, trf};
@@ -41,8 +42,6 @@ const SAME_VISIT: Duration = Duration::from_secs(4);
 const LIT: Duration = Duration::from_millis(1600);
 /// A change that is on its way for longer than this looks like it.
 const ON_ITS_WAY: Duration = Duration::from_millis(400);
-/// What the iPad itself lets one choose, in percent.
-const AREAS: std::ops::RangeInclusive<u8> = 20..=100;
 
 /// What the page keeps between frames.
 #[derive(Default)]
@@ -76,7 +75,7 @@ impl DevicePage {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Stands {
+pub(super) enum Stands {
     Live,
     /// It says its settings in a moment, or it left a moment ago: a change of
     /// Drawing mode starts a new session.
@@ -248,7 +247,11 @@ impl AnalyzerApp {
         })
     }
 
-    fn want(&mut self, kind: u8, value: Vec<u8>) {
+    pub(super) fn device_stands(&self, client: &ClientSnapshot) -> Option<Stands> {
+        self.device_known(client).map(|device| device.stands)
+    }
+
+    pub(super) fn want(&mut self, kind: u8, value: Vec<u8>) {
         self.device.failure = None;
         self.device.changed.remove(&kind);
         self.device.chosen.insert(kind, value.clone());

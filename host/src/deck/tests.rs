@@ -571,3 +571,131 @@ fn a_change_that_cannot_be_saved_says_so() {
     assert!(deck.view().unsaved);
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+/// What an agent changed goes back as a whole, and nothing someone else has
+/// done since goes with it.
+#[test]
+fn a_change_goes_back_beside_what_others_did_since() {
+    let (deck, _room) = deck();
+    until(|| !deck.view().starting);
+    let page = deck.view().pages[0].id;
+    let lamps = |count| vec![lamp(); count];
+    let ids = |page: usize| -> Vec<u32> {
+        let view = deck.view();
+        view.pages[page]
+            .buttons
+            .iter()
+            .map(|button| button.id)
+            .collect()
+    };
+    let first = ids(0);
+
+    // More than one page can hold: two new pages, which go again.
+    let what = lamps(14);
+    let added = deck
+        .change_for_an_agent(Change::AddPageWith { what })
+        .unwrap();
+    assert_eq!((added.buttons.len(), added.pages.len()), (14, 2));
+    assert!(deck.take_touched().is_empty(), "nobody else did it");
+    let (kept, second) = (ids(1)[0], deck.view().pages[1].id);
+    deck.change(Change::Move {
+        button: kept,
+        page,
+        at: 0,
+    })
+    .unwrap();
+    assert_eq!(deck.take_touched(), [kept]);
+    deck.take_back(&added).unwrap();
+    assert_eq!(deck.view().pages.len(), 1);
+    assert_eq!(ids(0), [vec![kept], first.clone()].concat());
+    assert_eq!(deck.take_back(&added), Err(Refused::NothingToUndo));
+    assert!(deck.view().pages.iter().all(|page| page.id != second));
+
+    // Side by side where they were sent, also from before that place.
+    let what = lamps(3);
+    let add = |what: &Do| Change::Add {
+        page,
+        at: 99,
+        what: what.clone(),
+    };
+    let add = Change::Several(what.iter().map(add).collect());
+    deck.change_for_an_agent(add).unwrap();
+    let before = ids(0);
+    let buttons = vec![before[0], before[3]];
+    let gather = Change::Gather {
+        buttons: buttons.clone(),
+        page,
+        at: 1,
+    };
+    let moved = deck.change_for_an_agent(gather).unwrap();
+    assert_eq!(ids(0)[1..3], buttons);
+    deck.take_back(&moved).unwrap();
+    assert_eq!(ids(0), before);
+
+    // No room for it any more: nothing of it goes back.
+    let gone = Change::Several(
+        before
+            .iter()
+            .map(|id| Change::Remove { button: *id })
+            .collect(),
+    );
+    let gone = deck.change_for_an_agent(gone).unwrap();
+    for _ in 0..12 {
+        deck.change(Change::Add {
+            page,
+            at: 0,
+            what: lamp(),
+        })
+        .unwrap();
+    }
+    let full = ids(0);
+    assert_eq!(deck.can_take_back(&gone), Some(Err(Refused::PageFull)));
+    assert_eq!(deck.take_back(&gone), Err(Refused::PageFull));
+    assert_eq!(ids(0), full);
+
+    // All of it or nothing.
+    let several = vec![
+        Change::Remove { button: full[0] },
+        Change::Remove { button: 9_999 },
+    ];
+    let refused = deck.change_for_an_agent(Change::Several(several));
+    assert_eq!(refused, Err(Refused::Gone));
+    assert_eq!(ids(0), full);
+}
+
+/// Its old number can be another button's by then, and a press on its way.
+#[test]
+fn a_button_that_comes_back_has_a_new_number() {
+    let (deck, _room) = deck();
+    until(|| !deck.view().starting);
+    let there = |deck: &Arc<Deck>| {
+        let buttons = deck.view().pages[0].buttons.clone().into_iter();
+        let buttons = buttons.map(|button| (button.id, button.name));
+        buttons.collect::<Vec<_>>()
+    };
+    let before = there(&deck);
+    let (id, name) = before[0].clone();
+    let removed = deck.change_for_an_agent(Change::Remove { button: id });
+    let removed = removed.unwrap();
+    let numbers = deck.take_back(&removed).unwrap();
+    let new = there(&deck)[0].0;
+    assert_eq!(numbers, [(id, new)]);
+    assert!(before.iter().all(|(old, _)| *old != new));
+    assert_eq!(there(&deck)[0].1, name, "at its place, and known at once");
+    assert_eq!(there(&deck)[1..], before[1..]);
+}
+
+/// Nobody looks at the buttons, and still an agent hears how things are now.
+#[test]
+fn the_computer_is_looked_at_for_an_agent() {
+    let (deck, room) = deck();
+    let ready = |deck: &Arc<Deck>| {
+        let asked = Instant::now();
+        until(|| deck.ready_for_an_agent(asked));
+        let groups = deck.view().groups;
+        groups.iter().map(|group| group.offers.len()).sum::<usize>()
+    };
+    assert_eq!(ready(&deck), 1);
+    room.more.store(3, Ordering::SeqCst);
+    assert_eq!(ready(&deck), 4);
+}
