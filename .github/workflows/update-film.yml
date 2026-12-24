@@ -1,14 +1,14 @@
-# Temporary: an update as people see it, installed for real on a fresh machine and filmed,
-# and the pictures of the pages that changed.
+# Temporary: the two Setups for the film of an update.
 # Removed before the pull request.
-name: Update film
+name: Update Setups
 on:
   push:
     branches: [feat/0.4-updates-look]
+    paths: [host/src/gui/**, updater/src/**, i18n/whats-new/**]
 permissions:
   contents: read
 concurrency:
-  group: update-film
+  group: update-film-setups
   cancel-in-progress: true
 jobs:
   build:
@@ -65,42 +65,3 @@ jobs:
         with:
           name: update-film-setups
           path: film
-  film:
-    needs: build
-    runs-on: windows-2025
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: update-film-setups
-          path: film
-      - shell: powershell
-        run: .\.github\update-film\film.ps1 "$pwd\film\before.exe" "$pwd\film\after.exe" "$pwd\film\news.json"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: update-film
-          path: .github\update-film\out
-  # With the Setups of an earlier run, to see soon whether the filming works.
-  rehearsal:
-    runs-on: windows-2025
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: update-film-setups
-          path: film
-          run-id: 51523102999
-          github-token: ${{ github.token }}
-      - shell: powershell
-        run: .\.github\update-film\film.ps1 "$pwd\film\before.exe" "$pwd\film\after.exe" "$pwd\film\news.json" "What's in it"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: rehearsal
-          path: .github\update-film\out

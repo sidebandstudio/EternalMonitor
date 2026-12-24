@@ -1,0 +1,39 @@
+# Temporary: an update as people see it, installed for real on a fresh machine and filmed.
+# Removed before the pull request.
+name: Update film
+on:
+  push:
+    branches: [feat/0.4-updates-look]
+    paths: [.github/update-film/**]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: update-film
+  cancel-in-progress: true
+jobs:
+  film:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - id: setups
+        shell: bash
+        run: echo "run=$(cat .github/update-film/setups)" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: update-film-setups
+          path: film
+          run-id: ${{ steps.setups.outputs.run }}
+          github-token: ${{ github.token }}
+      - shell: bash
+        run: python scripts/check_whats_new.py --news 0.4.0 > film/news.json
+      - shell: powershell
+        run: .\.github\update-film\film.ps1 "$pwd\film\before.exe" "$pwd\film\after.exe" "$pwd\film\news.json" (Get-Content .github\update-film\more)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-film
+          path: .github\update-film\out

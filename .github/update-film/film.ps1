@@ -27,6 +27,7 @@ $p = Start-Process $Before -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/N
 $t = [Diagnostics.Stopwatch]::StartNew(); while (!$p.HasExited -and $t.Elapsed.TotalSeconds -lt 180) { Answer; Start-Sleep -Milliseconds 200 }
 Write-Output "The version before is installed: $($p.ExitCode) after $($t.Elapsed.TotalSeconds) s"
 Get-Process 'EternalMonitor*' -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+[Film]::Size(1280, 800); [Film]::Calm(); Start-Sleep 2
 $data = "$env:APPDATA\EternalMonitor"; New-Item -ItemType Directory -Force $data | Out-Null
 Set-Content "$data\settings.json" '{"bitrate_mbps":15,"target_fps":60,"start_on_boot":false,"feedback_ask_done":true,"star_clicked":true,"language":"en","last_ipad":{"id":7,"name":"iPad Pro"}}' -Encoding ascii
 $site = Start-Process python -ArgumentList "$here\site.py", $After, $News, '0.4.0' -PassThru -WindowStyle Hidden -RedirectStandardOutput "$out\site.log" -RedirectStandardError "$out\site-errors.log"
@@ -34,7 +35,7 @@ $t.Restart(); while ($t.Elapsed.TotalSeconds -lt 30) { try { Invoke-WebRequest '
 $env:ETERNAL_UPDATE_BASE = 'http://127.0.0.1:8765'
 Start-Process 'C:\Program Files\EternalMonitor\EternalMonitor-host.exe'
 $t.Restart(); while (!(Button 'Update now') -and $t.Elapsed.TotalSeconds -lt 40) { Start-Sleep -Milliseconds 200 }
-[void][Film]::SetForegroundWindow([Film]::Find($null, 'EternalMonitor')); [Film]::SetCursorPos(1000, 700); Start-Sleep 1; [Film]::Shot("$out\offer.png")
+[Film]::Middle([Film]::Find($null, 'EternalMonitor')); [void][Film]::SetForegroundWindow([Film]::Find($null, 'EternalMonitor')); [Film]::SetCursorPos(1000, 700); Start-Sleep 1; [Film]::Shot("$out\offer.png")
 $film = Start-Process ffmpeg -ArgumentList "-y -f gdigrab -framerate 30 -t 75 -i desktop -c:v libx264 -preset ultrafast -crf 14 -pix_fmt yuv420p $out\film.mkv" -PassThru -WindowStyle Hidden
 Start-Sleep 4
 Press $More; Start-Sleep 3

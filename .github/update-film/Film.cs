@@ -38,6 +38,8 @@ public static class Film {
     EnumWindows((w, p) => { int cloaked; DwmGetWindowAttribute(w, 14, out cloaked, 4); if (found == IntPtr.Zero && cloaked == 0 && IsWindowVisible(w) && (String.IsNullOrEmpty(cls) || Of(w, true) == cls) && (String.IsNullOrEmpty(title) || Of(w, false) == title)) found = w; return true; }, IntPtr.Zero);
     return found;
   }
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w, IntPtr a, int x, int y, int cx, int cy, uint f);
+  public static void Middle(IntPtr w) { R r; GetWindowRect(w, out r); SetWindowPos(w, IntPtr.Zero, (1280 - r.Rt + r.L) / 2, (752 - r.B + r.T) / 2, 0, 0, 5); }
   public static string Shown() { var l = new List<string>(); EnumWindows((w, p) => { int c; DwmGetWindowAttribute(w, 14, out c, 4); R r; GetWindowRect(w, out r); if (c == 0 && IsWindowVisible(w) && r.Rt - r.L > 50 && Of(w, true) != "Progman" && Of(w, true) != "Shell_TrayWnd" && Of(w, true) != "WorkerW") l.Add(Of(w, true) + " '" + Of(w, false) + "'"); return true; }, IntPtr.Zero); return String.Join(", ", l); }
   public static void Shot(string file) {
     using (var b = new Bitmap(GetSystemMetrics(0), GetSystemMetrics(1))) { using (var g = Graphics.FromImage(b)) g.CopyFromScreen(Point.Empty, Point.Empty, b.Size); b.Save(file, ImageFormat.Png); }
