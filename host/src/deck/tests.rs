@@ -628,17 +628,27 @@ fn every_button_of_an_earlier_version_keeps_its_place_name_and_picture() {
     until(|| !deck.view().starting);
 
     let pages = deck.view().pages;
-    let shown = pages.iter().flat_map(|page| page.buttons.iter());
-    let shown: Vec<u32> = shown.map(|button| button.id).collect();
+    let shown: Vec<&ButtonView> = pages.iter().flat_map(|page| &page.buttons).collect();
     let saved = before.as_array().unwrap().iter();
-    let saved = saved.flat_map(|page| page["buttons"].as_array().unwrap());
-    let saved: Vec<u64> = saved.map(|button| button["id"].as_u64().unwrap()).collect();
-    assert_eq!(shown.len(), 40);
-    assert!(shown.iter().map(|id| u64::from(*id)).eq(saved));
+    let saved: Vec<&Value> = saved
+        .flat_map(|page| page["buttons"].as_array().unwrap())
+        .collect();
+    assert_eq!((shown.len(), saved.len()), (40, 40));
+    for (shown, saved) in shown.iter().zip(saved) {
+        assert_eq!(json!(shown.id), saved["id"]);
+        assert_eq!(json!(shown.what), saved["do"]);
+        assert_eq!(shown.renamed, saved.get("name").is_some(), "{saved}");
+        if let Some(name) = saved.get("name") {
+            assert_eq!(json!(shown.name.shown()), *name);
+        }
+        if let Some(picture) = saved.get("picture") {
+            assert_eq!(json!(shown.symbol), *picture);
+        }
+    }
 
     // A name is changed and taken back: all of it is saved again.
     std::fs::remove_file(&mine).unwrap();
-    let (button, name) = (shown[0], Some("Another".to_string()));
+    let (button, name) = (shown[0].id, Some("Another".to_string()));
     deck.change(Change::Name { button, name }).unwrap();
     until(|| read(&mine).is_some_and(|now| now != before));
     deck.change(Change::Undo).unwrap();
