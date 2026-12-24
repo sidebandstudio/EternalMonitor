@@ -281,6 +281,7 @@ fn an_update_from_the_offer_to_what_is_new() {
     a_big_one_shows_whats_new_once(&pc, &mut results);
     the_first_start_comes_before_any_news(&pc, &mut results);
     the_beta_is_one_switch_away(&pc, &mut results);
+    the_first_start_has_this_pcs_beta_too(&pc, &mut results);
     the_other_languages_and_sizes(&pc, &mut results);
     eternal_host::i18n::activate(eternal_host::i18n::Lang::En);
 }
@@ -612,6 +613,27 @@ fn the_beta_is_one_switch_away(pc: &Pc, results: &mut SnapshotResults) {
     home.run_steps(4);
     let saved = SettingsFile::load();
     assert!(!saved.try_beta && !saved.beta_updates);
+    results.extend_harness(&mut home);
+}
+
+/// Only beside the Beta for the iPad, and without a step of its own.
+fn the_first_start_has_this_pcs_beta_too(pc: &Pc, results: &mut SnapshotResults) {
+    const TOO: &str = "Get the Beta on this PC too";
+    let shared = pc.opens(None, "en", json!({ "checked_at": now() }));
+    let mut first = SettingsFile::default();
+    first.start_new_install(true);
+    first.save().unwrap();
+    let mut home = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "Skip") && !shows(&home, TOO));
+    home.get_by_label("Get the app: Beta").click();
+    home.run_steps(20);
+    snapshot(&mut home, "home-first-beta-too");
+    press(&mut home, TOO);
+    assert!(SettingsFile::load().try_beta);
+    assert!(!shows(&home, TOO) && shows(&home, "I have it already"));
+    home.get_by_label("Get the app: App Store").click();
+    home.run_steps(20);
+    assert!(SettingsFile::load().try_beta, "asked for is asked for");
     results.extend_harness(&mut home);
 }
 

@@ -426,7 +426,14 @@ impl AnalyzerApp {
             ]
         };
         let title = usize::from(!welcome.app.store.has_iphone());
-        let mut has_it = false;
+        let (mut has_it, mut here_too) = (false, false);
+        // Whoever wants the Beta on their iPad finds this PC's here too.
+        let beta = if self.can_get_the_beta() {
+            welcome.app.beta(ui)
+        } else {
+            0.0
+        };
+        let says = self.gets_betas().then(|| self.beta_says());
         let picture = columns(
             ui,
             height,
@@ -437,6 +444,20 @@ impl AnalyzerApp {
             |ui| {
                 let label = tr("I have it already");
                 has_it = widgets::button(ui, Tone::Primary, None, label).clicked();
+                if beta > 0.0 {
+                    ui.add_space(8.0);
+                    ui.multiply_opacity(beta);
+                    match says {
+                        Some(says) => {
+                            ui.add_space(4.0);
+                            widgets::row_note(ui, &says.unwrap_or_default(), TEXT_MUTED);
+                        }
+                        None => {
+                            let label = tr("Get the Beta on this PC too");
+                            here_too = widgets::button(ui, Tone::Ghost, None, label).clicked();
+                        }
+                    }
+                }
             },
         );
         let logo = |painter: &Painter, at| self.paint_logo(painter, at);
@@ -449,6 +470,9 @@ impl AnalyzerApp {
             paint_check(ui.painter(), code.center(), 34.0 * eased, 1.0);
         }
         self.welcome = Some(welcome);
+        if here_too {
+            self.get_betas(true);
+        }
         if has_it {
             self.go_to(Step::Connect, true);
         }
