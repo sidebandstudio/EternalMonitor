@@ -77,6 +77,8 @@ struct SettingsView: View {
                             SettingsAction(title: L("About EternalMonitor"),
                                            detail: updates.waiting == nil ? L("Version \(AboutPage.version)")
                                                : L("A new version is ready in TestFlight"))
+                                // The app's name in one piece.
+                                .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility3 : .accessibility5))
                         }
                         .buttonStyle(RowButtonStyle())
                         .accessibilityIdentifier("settings.about")

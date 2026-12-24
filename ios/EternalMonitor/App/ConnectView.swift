@@ -277,13 +277,13 @@ struct ConnectView: View {
     }
 
     private var pcsScreen: some View {
-        PCsScreen(pcs: pcs, notices: { notices }, connect: connect(to:),
+        PCsScreen(pcs: pcs, notices: { cards }, connect: connect(to:),
                   scan: { showQRScanner = true }, notHere: { notMine = Set(pcs.map(\.id)) },
                   cable: connectionManager.cableIsIn ? useCable : nil)
     }
 
     private var noneScreen: some View {
-        NoPCScreen(saved: saved, notices: { notices }, connect: connect(to:), scan: { showQRScanner = true },
+        NoPCScreen(saved: saved, notices: { cards }, connect: connect(to:), scan: { showQRScanner = true },
                    type: { typesAddress = true }, getApp: { getsApp = true }, cable: useCable, cableIsIn: connectionManager.cableIsIn)
     }
 
@@ -412,6 +412,11 @@ struct ConnectView: View {
     /// The one-time feedback ask is on screen.
     private var asksForFeedback: Bool {
         connectionManager.isIdleOnConnect && connectionManager.feedbackAsk.due(streaming: false)
+    }
+
+    /// Larger, the app's name doesn't fit across a card on an iPhone.
+    private var cards: some View {
+        notices.dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility2 : .accessibility5))
     }
 
     /// Small cards above the PCs: an update, the feedback ask or an old PC
