@@ -511,12 +511,9 @@ impl Settings {
                 .map_err(|error| error.to_string())
                 .and_then(|text| make(text).map(|made| (text, made)));
             let whole = made.as_ref().is_ok_and(|(text, _)| !text.trim().is_empty());
-            if was_there && !whole {
-                // Or they are in the middle of writing it.
-                std::thread::sleep(HALF_WRITTEN);
-                if file::read(&self.file).map_err(held)? != before {
-                    continue;
-                }
+            // Or they are in the middle of writing it.
+            if was_there && !whole && self.goes_on(&before)? {
+                continue;
             }
             let (text, after) = made.map_err(Failed::Unreadable)?;
             let Some(after) = after.filter(|after| after != text) else {
@@ -552,6 +549,18 @@ impl Settings {
             }
         }
         Err(Failed::Busy)
+    }
+
+    /// Whether the file, which was `now`, changes within half a second. A slow
+    /// computer needs that long for the second half of it.
+    fn goes_on(&self, now: &Option<Vec<u8>>) -> Result<bool, Failed> {
+        for _ in 0..5 {
+            std::thread::sleep(HALF_WRITTEN);
+            if file::read(&self.file).map_err(held)? != *now {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Whether what the agent has saved is the whole of it. Codex can read half
