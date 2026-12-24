@@ -540,7 +540,7 @@ impl Settings {
             }
             let still = || Ok(file::look(&self.file)?.is_none());
             let done = match &before {
-                Some(before) => new.replaces(&self.file, before),
+                Some(before) => new.replaces(&self.file, before, |text| self.saved_whole(text)),
                 None => new.takes_the_place_of(&self.file, still),
             };
             if done.map_err(held)? {
@@ -552,6 +552,14 @@ impl Settings {
             }
         }
         Err(Failed::Busy)
+    }
+
+    /// Whether what the agent has saved is the whole of it. Codex can read half
+    /// a file too, so there nobody knows.
+    fn saved_whole(&self, text: &[u8]) -> bool {
+        let reads = |text: &str| changed(self.agent, text, None).is_ok();
+        self.agent != Agent::Codex
+            && std::str::from_utf8(text).is_ok_and(|text| !text.trim().is_empty() && reads(text))
     }
 
     /// Keeps `text`, how the file is without this program's entry, and notes
@@ -576,8 +584,15 @@ impl Settings {
         }
     }
 
-    /// Makes the copies what they were before `made`.
+    /// Makes the copies what they were before `made`, unless they may be the
+    /// only whole ones there are.
     fn without(&self, made: &Copies) {
+        let Ok(Some(now)) = file::look(&self.file) else {
+            return;
+        };
+        if !self.saved_whole(&now) && !made.iter().any(|(copy, _)| has(copy, &now)) {
+            return;
+        }
         for (copy, was) in made.iter().rev() {
             let gone = match was {
                 Some(was) => New::beside(copy, was, Some(copy))
@@ -605,8 +620,9 @@ impl Settings {
     fn back_to(&self, was: &Was) {
         let still = || Ok(file::look(&self.file)?.as_ref() == Some(&was.after));
         let back = match &was.before {
-            Some(before) => New::beside(&self.file, before, Some(&self.file))
-                .and_then(|old| old.replaces(&self.file, &was.after)),
+            Some(before) => New::beside(&self.file, before, Some(&self.file)).and_then(|old| {
+                old.replaces(&self.file, &was.after, |text| self.saved_whole(text))
+            }),
             None => still().and_then(|still| match still {
                 true => std::fs::remove_file(&self.file).map(|()| true),
                 false => Ok(false),
@@ -1032,6 +1048,93 @@ mod tests {
             !beside.iter().any(|name| name.ends_with(".tmp")),
             "{beside:?}"
         );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `agent` empties its file, which it had open before this program's came,
+    /// and writes `parts` with a pause before the second. How the file and the
+    /// copy are then.
+    fn saved_in_parts(
+        agent: Agent,
+        (folders, file): (&Folders, &Path),
+        parts: [&str; 2],
+        pause: Duration,
+    ) -> (String, Option<String>) {
+        use std::io::Write;
+        let before = std::fs::read_to_string(file).unwrap();
+        let mut held = std::fs::File::options().write(true).open(file).unwrap();
+        std::thread::scope(|scope| {
+            let added = scope.spawn(|| add(agent, folders, &helper()));
+            while std::fs::read_to_string(file).unwrap() == before && !added.is_finished() {
+                std::thread::yield_now();
+            }
+            held.set_len(0).unwrap();
+            held.write_all(parts[0].as_bytes()).unwrap();
+            std::thread::sleep(pause);
+            held.write_all(parts[1].as_bytes()).unwrap();
+            drop(held);
+            assert_eq!(added.join().unwrap(), Ok(()));
+        });
+        let copy = std::fs::read_to_string(copy_of(file, 0)).ok();
+        (std::fs::read_to_string(file).unwrap(), copy)
+    }
+
+    /// The second part comes while this program looks, or long after that.
+    #[test]
+    fn a_save_in_two_parts_leaves_a_whole_file() {
+        const PARTS: [&str; 2] = [
+            "{\"new\": 1, \"mcpServers\": {\"docs\": ",
+            "{\"saved\": \"since\"}}}",
+        ];
+        for (name, pause, kept) in [("soon", 350, true), ("late", 2_500, false)] {
+            let (dir, folders, file) = cursor(&format!("connect-parts-{name}"), DOCS);
+            let at = (&folders, &*file);
+            let (text, copy) =
+                saved_in_parts(Agent::Cursor, at, PARTS, Duration::from_millis(pause));
+            assert!(written(Agent::Cursor, &file).is_some(), "{name}: {text}");
+            assert_eq!(parsed(&text)["new"] == 1, kept, "{name}: {text}");
+            let docs = &parsed(&text)["mcpServers"]["docs"];
+            let expected = match kept {
+                true => json!({"saved": "since"}),
+                false => parsed(DOCS)["mcpServers"]["docs"].clone(),
+            };
+            assert_eq!(*docs, expected, "{name}: {text}");
+            assert_eq!(copy.as_deref(), Some(DOCS), "{name}");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// Half of Codex's file reads like a whole one.
+    #[test]
+    fn half_of_codexs_file_never_takes_the_place_of_it() {
+        const TOML: &str = "model = \"x\"\n\n[mcp_servers.docs]\nurl = \"https://example.com\"\n";
+        let (dir, folders) = folder("connect-parts-codex");
+        std::fs::create_dir_all(dir.join(".codex")).unwrap();
+        let file = dir.join(".codex/config.toml");
+        std::fs::write(&file, TOML).unwrap();
+        let parts = ["model = \"y\"\n", "\n[mcp_servers.docs]\nurl = \"n\"\n"];
+        assert!(changed(Agent::Codex, parts[0], None).is_ok());
+        let at = (&folders, &*file);
+        let (text, copy) = saved_in_parts(Agent::Codex, at, parts, Duration::from_millis(1_500));
+        assert!(text.starts_with(TOML), "{text}");
+        assert!(written(Agent::Codex, &file).is_some(), "{text}");
+        assert_eq!(copy.as_deref(), Some(TOML));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The agent writes its file anew, and this program gives up in the middle.
+    #[test]
+    fn the_copy_stays_while_the_file_is_half_written() {
+        let (dir, folders, file) = cursor("connect-gives-up-half", DOCS);
+        let settings = Settings::at(Agent::Cursor, file.clone(), &folders.home).unwrap();
+        let went = settings.change(|text| {
+            std::fs::write(&file, "{\"mcpServers\": {").unwrap();
+            changed(Agent::Cursor, text, Some(&helper()))
+        });
+        let went = went.map(|was| was.is_some());
+        assert!(matches!(went, Err(Failed::Unreadable(_))), "{went:?}");
+        let copy = std::fs::read_to_string(copy_of(&file, 0));
+        assert_eq!(copy.unwrap(), DOCS);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
