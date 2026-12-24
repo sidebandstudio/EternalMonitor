@@ -675,9 +675,16 @@ struct CheckingScreen: View {
 private struct TroublePicture: View {
     let kind: Computer.Kind?
     let badge: String
+    /// Another computer to use is under the buttons.
+    var hasOther = false
     @Environment(\.lowScreen) private var low
 
     var body: some View {
+        // There, what can be done comes first.
+        if !(low && hasOther) { picture }
+    }
+
+    private var picture: some View {
         PCPicture(kind: kind, width: low ? 76 : 170)
             .overlay(alignment: .topTrailing) {
                 Image(systemName: badge)
@@ -706,7 +713,7 @@ struct TroubleScreen: View {
     var body: some View {
         ConnectPage {
             if let pc = trouble.pc {
-                TroublePicture(kind: pc.kind, badge: trouble.badge)
+                TroublePicture(kind: pc.kind, badge: trouble.badge, hasOther: other != nil)
             } else {
                 Image(systemName: trouble.symbol)
                     .font(.system(size: 48, weight: .light))

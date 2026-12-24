@@ -43,7 +43,9 @@ struct ConnectPage<Content: View>: View {
             .scrollIndicatorsFlash(onAppear: true)
             .background { if glows { ConnectGlow() } }
             .overlay(alignment: .bottom) {
-                if end > geometry.size.height + 4 { goesOn(below: geometry.safeAreaInsets.bottom) }
+                // Not when the last button is all there beside the line at the edge.
+                let below = geometry.safeAreaInsets.bottom
+                if end > geometry.size.height + max(below - 8, 4) { goesOn(below: below) }
             }
             .preference(key: PageEnd.self, value: end + geometry.frame(in: .global).minY)
         }
