@@ -73,6 +73,8 @@ pub(crate) trait Sink {
     fn relay(&mut self, session_id: u32, event: &InputEvent, output: CaptureGeometry, late: bool);
     /// Whether a tap of the Pencil stays where it began, from here on.
     fn clean_taps(&mut self, _on: bool) {}
+    /// Whether the PC shows a ring where the Pencil is, from here on.
+    fn mark_pen(&mut self, _on: bool) {}
     fn reset(&mut self);
     fn keep_alive(&mut self, output: Option<CaptureGeometry>);
     fn pen_available(&self) -> bool;
@@ -107,6 +109,9 @@ impl Sink for InputRelay {
     }
     fn clean_taps(&mut self, on: bool) {
         self.clean_taps = on;
+    }
+    fn mark_pen(&mut self, on: bool) {
+        InputRelay::mark_pen(self, on);
     }
     fn reset(&mut self) {
         InputRelay::reset(self);
@@ -151,6 +156,8 @@ enum Command {
         late: bool,
         /// Whether a tap of the Pencil stays where it began.
         clean_taps: bool,
+        /// Whether the PC shows a ring where the Pencil is.
+        mark_pen: bool,
         /// The monitors a tablet's `output` was found among.
         monitors: Option<Arc<Monitors>>,
     },
@@ -705,6 +712,7 @@ impl Injector {
             output,
             late,
             clean_taps: self.clean_taps.load(Ordering::Relaxed),
+            mark_pen: false,
             monitors: None,
         });
     }
@@ -729,6 +737,7 @@ impl Injector {
         event: InputEvent,
         output: CaptureGeometry,
         late: bool,
+        mark_pen: bool,
     ) {
         self.push(Command::Relay {
             session_id,
@@ -737,6 +746,7 @@ impl Injector {
             late,
             // On a graphics tablet people draw.
             clean_taps: false,
+            mark_pen,
             monitors: Some(monitors),
         });
     }
@@ -897,6 +907,7 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                     output,
                     late,
                     clean_taps,
+                    mark_pen,
                     monitors,
                 } if ours => {
                     if gone(monitors.as_deref()) {
@@ -905,6 +916,7 @@ fn run<S: Sink>(shared: &Shared, sink: &mut S) {
                         let stale = waited > shared.limits.stale_after;
                         backlog.stale += u64::from(stale && !late);
                         sink.clean_taps(clean_taps);
+                        sink.mark_pen(mark_pen);
                         sink.relay(session_id, &event, output, late || stale);
                         if let Some(current) = current.as_mut() {
                             current.last_output = Some(output);
@@ -1121,6 +1133,7 @@ pub(crate) mod tests {
                     output: OUTPUT,
                     late: false,
                     clean_taps: false,
+                    mark_pen: false,
                     monitors: None,
                 },
                 at,
@@ -1195,7 +1208,7 @@ pub(crate) mod tests {
         gone.0.push((7, [1920, 0, 3840, 1080]));
         let press = |monitors: &Arc<Monitors>, id| {
             let event = event(KIND_MOUSE_ABS, PHASE_BEGAN, id);
-            injector.relay_over(Arc::clone(monitors), 1, event, OUTPUT, false);
+            injector.relay_over(Arc::clone(monitors), 1, event, OUTPUT, false, false);
         };
         press(&now, 1);
         press(&Arc::new(gone), 2);
@@ -1246,7 +1259,7 @@ pub(crate) mod tests {
         injector.clean_taps(true);
         injector.relay(1, down(), OUTPUT, false);
         let here = Arc::new(crate::input::monitors());
-        injector.relay_over(here, 1, down(), OUTPUT, false);
+        injector.relay_over(here, 1, down(), OUTPUT, false, false);
         assert!(thread.wait_idle(Duration::from_secs(5)));
         assert_eq!(clean.try_iter().collect::<Vec<_>>(), [false, true, false]);
     }
@@ -1299,7 +1312,7 @@ pub(crate) mod tests {
         });
         let injector = thread.begin_tablet();
         let press = event(KIND_PENCIL, PHASE_BEGAN, 1);
-        injector.relay_over(Arc::new(mapped), 1, press, OUTPUT, false);
+        injector.relay_over(Arc::new(mapped), 1, press, OUTPUT, false, false);
         go.send(()).unwrap();
         assert_eq!(called.recv_timeout(Duration::from_secs(5)), Ok("reset"));
     }

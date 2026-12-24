@@ -275,7 +275,9 @@ pub fn render_card_now(before: &[u64]) -> Option<String> {
 }
 
 #[cfg(windows)]
-pub use windows_impl::{adapters, display_config, monitor_path, targets, value as luid_value};
+pub use windows_impl::{
+    adapters, display_config, monitor_name, monitor_path, targets, value as luid_value,
+};
 
 #[cfg(windows)]
 mod windows_impl {
@@ -284,8 +286,10 @@ mod windows_impl {
     use windows::Win32::Devices::Display::{
         DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
         DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME, DISPLAYCONFIG_MODE_INFO,
-        DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_TARGET_DEVICE_NAME, QDC_ALL_PATHS,
-        QUERY_DISPLAY_CONFIG_FLAGS,
+        DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED,
+        DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL, DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS,
+        DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED, DISPLAYCONFIG_PATH_INFO,
+        DISPLAYCONFIG_TARGET_DEVICE_NAME, QDC_ALL_PATHS, QUERY_DISPLAY_CONFIG_FLAGS,
     };
     use windows::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, ERROR_SUCCESS, LUID};
     use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIDevice, IDXGIFactory1};
@@ -373,18 +377,35 @@ mod windows_impl {
         })
     }
 
-    /// The device path of the monitor on a path's target, or empty.
-    pub fn monitor_path(path: &DISPLAYCONFIG_PATH_INFO) -> String {
+    fn target_name(path: &DISPLAYCONFIG_PATH_INFO) -> Option<DISPLAYCONFIG_TARGET_DEVICE_NAME> {
         let mut name = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
         name.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;
         name.header.size = std::mem::size_of::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() as u32;
         name.header.adapterId = path.targetInfo.adapterId;
         name.header.id = path.targetInfo.id;
-        if unsafe { DisplayConfigGetDeviceInfo(&mut name.header) } == 0 {
-            text(&name.monitorDevicePath)
-        } else {
-            String::new()
-        }
+        (unsafe { DisplayConfigGetDeviceInfo(&mut name.header) } == 0).then_some(name)
+    }
+
+    /// The device path of the monitor on a path's target, or empty.
+    pub fn monitor_path(path: &DISPLAYCONFIG_PATH_INFO) -> String {
+        target_name(path).map_or_else(String::new, |name| text(&name.monitorDevicePath))
+    }
+
+    /// What the maker calls the monitor on a path's target, or empty, and
+    /// whether it is a laptop's own screen.
+    pub fn monitor_name(path: &DISPLAYCONFIG_PATH_INFO) -> (String, bool) {
+        let built_in = [
+            DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INTERNAL,
+            DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED,
+            DISPLAYCONFIG_OUTPUT_TECHNOLOGY_UDI_EMBEDDED,
+            DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS,
+        ];
+        target_name(path).map_or_else(Default::default, |name| {
+            (
+                text(&name.monitorFriendlyDeviceName).trim().to_string(),
+                built_in.contains(&name.outputTechnology),
+            )
+        })
     }
 
     pub(crate) fn active_paths() -> Option<Vec<super::ActivePath>> {

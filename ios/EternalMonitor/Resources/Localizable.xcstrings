@@ -8827,77 +8827,6 @@
         }
       }
     },
-    "In EternalMonitor on the PC, choose a connected display under Map to." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "في EternalMonitor على الكمبيوتر، اختر شاشة متصلة ضمن «شاشة التحكم»."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wähle in EternalMonitor auf dem PC unter „Zuordnen zu“ einen angeschlossenen Bildschirm."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "In EternalMonitor on the PC, choose a connected display under Map to."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "En EternalMonitor en el PC, elige una pantalla conectada en Asignar a."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dans EternalMonitor sur le PC, sélectionnez un écran connecté dans Associer à."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PC पर EternalMonitor में “कंट्रोल करें” में कोई जुड़ा हुआ डिस्प्ले चुनें।"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PC の EternalMonitor で、「割り当て先」から接続中のディスプレイを選択してください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PC의 EternalMonitor에서 매핑 대상에 연결된 디스플레이를 선택하세요."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No EternalMonitor do PC, escolha uma tela conectada em Mapear para."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "В EternalMonitor на ПК выберите подключённый монитор в меню «На экран»."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在电脑上的 EternalMonitor 中，于“映射到”下选择已连接的显示器。"
-          }
-        }
-      }
-    },
     "Reconnecting to your PC…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9537,144 +9466,286 @@
         }
       }
     },
-    "Waiting for a display" : {
+    "It appears on your PC's %@ × %@ monitor." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "في انتظار شاشة"
+            "value" : "يظهر الرسم على شاشة الكمبيوتر بدقة %1$@ × %2$@."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Warten auf einen Bildschirm"
+            "value" : "Es erscheint auf dem Monitor deines PCs mit %1$@ × %2$@."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Waiting for a display"
+            "value" : "It appears on your PC's %@ × %@ monitor."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Esperando una pantalla"
+            "value" : "Aparece en el monitor de %1$@ × %2$@ de tu PC."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En attente d’un écran"
+            "value" : "Le dessin apparaît sur l’écran %1$@ × %2$@ de votre PC."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "डिस्प्ले का इंतज़ार है"
+            "value" : "यह आपके PC के %1$@ × %2$@ मॉनिटर पर दिखता है।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ディスプレイを待機中"
+            "value" : "PC の %1$@ × %2$@ のモニターに表示されます。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "디스플레이 대기 중"
+            "value" : "PC의 %1$@ × %2$@ 모니터에 나타납니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Aguardando uma tela"
+            "value" : "Aparece no monitor de %1$@ × %2$@ do seu PC."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ожидание монитора"
+            "value" : "Рисунок появляется на мониторе ПК %1$@ × %2$@."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在等待显示器"
+            "value" : "绘图会显示在电脑的 %1$@ × %2$@ 显示器上。"
           }
         }
       }
     },
-    "Watch your PC display as you draw." : {
+    "Open a drawing app on the PC first, such as Paint." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "انظر إلى شاشة الكمبيوتر أثناء الرسم."
+            "value" : "افتح أولًا تطبيق رسم على الكمبيوتر، مثل Paint."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Schau beim Zeichnen auf den PC-Bildschirm."
+            "value" : "Öffne zuerst ein Zeichenprogramm auf dem PC, zum Beispiel Paint."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Watch your PC display as you draw."
+            "value" : "Open a drawing app on the PC first, such as Paint."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mira la pantalla del PC mientras dibujas."
+            "value" : "Abre primero una app de dibujo en el PC, como Paint."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Regardez l’écran du PC en dessinant."
+            "value" : "Ouvrez d’abord une app de dessin sur le PC, comme Paint."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ड्रॉ करते समय PC की स्क्रीन देखें।"
+            "value" : "पहले PC पर कोई ड्रॉइंग ऐप खोलें, जैसे Paint।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC の画面を見ながら描いてください。"
+            "value" : "先に PC でペイントなどのお絵描きアプリを開いてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "그리는 동안 PC 화면을 보세요."
+            "value" : "먼저 PC에서 그림판 같은 그리기 앱을 여세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Olhe para a tela do PC enquanto desenha."
+            "value" : "Primeiro, abra um app de desenho no PC, como o Paint."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Во время рисования смотрите на экран ПК."
+            "value" : "Сначала откройте на ПК программу для рисования, например Paint."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "绘图时请看电脑屏幕。"
+            "value" : "请先在电脑上打开绘图应用，例如“画图”。"
+          }
+        }
+      }
+    },
+    "The monitor you draw on isn't connected" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "الشاشة التي ترسم عليها غير متصلة"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Der Monitor, auf dem du zeichnest, ist nicht verbunden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The monitor you draw on isn't connected"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El monitor en el que dibujas no está conectado"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’écran sur lequel vous dessinez n’est pas connecté"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "आप जिस मॉनिटर पर ड्रॉ करते हैं, वह कनेक्ट नहीं है"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "描画先のモニターが接続されていません"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "그림을 그리는 모니터가 연결되어 있지 않습니다"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "O monitor em que você desenha não está conectado"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Монитор, на котором вы рисуете, не подключён"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "您绘图所用的显示器未连接"
+          }
+        }
+      }
+    },
+    "Connect it again, or click another monitor in EternalMonitor on the PC." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "أعد توصيلها، أو انقر على شاشة أخرى في EternalMonitor على الكمبيوتر."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Schließ ihn wieder an oder klick in EternalMonitor auf dem PC auf einen anderen Monitor."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect it again, or click another monitor in EternalMonitor on the PC."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vuelve a conectarlo o haz clic en otro monitor en EternalMonitor en el PC."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconnectez-le ou cliquez sur un autre écran dans EternalMonitor sur le PC."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "उसे फिर से कनेक्ट करें या PC पर EternalMonitor में किसी दूसरे मॉनिटर पर क्लिक करें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "もう一度接続するか、PC の EternalMonitor で別のモニターをクリックしてください。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다시 연결하거나 PC의 EternalMonitor에서 다른 모니터를 클릭하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conecte-o de novo ou clique em outro monitor no EternalMonitor no PC."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключите его снова или нажмите на другой монитор в EternalMonitor на ПК."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请重新连接它，或在电脑上的 EternalMonitor 中点击另一台显示器。"
           }
         }
       }
