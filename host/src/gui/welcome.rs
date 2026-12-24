@@ -625,7 +625,6 @@ impl AnalyzerApp {
             Platform::Windows => trf("Tap {pc} on your iPhone or iPad.", &[("pc", &pc)]),
             Platform::Mac => trf("Tap {mac} on your iPhone or iPad.", &[("mac", &pc)]),
         };
-        let tap = self.which_of_two().unwrap_or(tap);
         let icons = [Icon::Tablet, Icon::Plug];
         let card = |title, body| Card {
             kind: CardKind::Note(false),

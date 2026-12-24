@@ -3192,18 +3192,6 @@ fn the_pc_gets_the_name_its_user_gives_it(pc: &Pc, results: &mut SnapshotResults
     let back = home.get_by_role_and_label(Role::Button, RENAME);
     assert!(back.is_focused(), "the pencil has the keyboard again");
 
-    // Another PC goes by this one's name: the app has both, each with its
-    // network name.
-    let which = "Another PC near you has this name too. Tap the one that says DESK-PC.";
-    shared.computer.choose("Den");
-    shared.computer.set_test_nearby(&["den", "Main PC"]);
-    home.run_steps(4);
-    assert_eq!(tap_this_pc(&home), which);
-    snapshot(&mut home, "home-two-of-one-name");
-    shared.computer.choose("");
-    home.run_steps(4);
-    assert_eq!(tap_this_pc(&home), "Tap DESK-PC on your iPad.");
-
     // Another PC has that name already.
     shared.computer.set_test_nearby(&["Main PC"]);
     type_name(&mut home, "DESK-PC", "main pc");

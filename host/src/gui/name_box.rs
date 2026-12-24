@@ -4,8 +4,6 @@
 //! Automation names: the pencil's id is "Rename this PC", the box "Name of
 //! this PC", with "Cancel" and "Save"; on a Mac both say "Mac".
 
-use std::sync::Arc;
-
 use eframe::egui::{self, vec2, Align2, Color32, Frame, Id, Margin, Rect, RichText, Stroke, Ui};
 use eternal_wire::name::MAX_CHARS;
 
@@ -14,7 +12,7 @@ use super::widgets;
 use super::{AnalyzerApp, Platform};
 use crate::computer_name;
 use crate::discovery::NearbyNames;
-use crate::i18n::{self, tr, trf};
+use crate::i18n::tr;
 
 /// How long a check mark stands for the pencil after a change.
 const SAVED: f64 = 2.0;
@@ -24,7 +22,7 @@ pub(super) struct Naming {
     pub(super) typing: widgets::Typing,
     /// The pencil, which gets the keyboard back.
     pencil: Id,
-    nearby: Arc<NearbyNames>,
+    nearby: NearbyNames,
 }
 
 impl AnalyzerApp {
@@ -34,23 +32,8 @@ impl AnalyzerApp {
         self.home.naming = Some(Naming {
             typing: widgets::Typing::new(computer.shown()),
             pencil,
-            nearby: NearbyNames::go_on(&mut self.home.nearby, computer),
+            nearby: NearbyNames::look(computer),
         });
-    }
-
-    /// What to tap in the app's list where another PC goes by the same name:
-    /// there each of the two has its network name beside it.
-    pub(super) fn which_of_two(&mut self) -> Option<String> {
-        if self.platform != Platform::Windows {
-            return None;
-        }
-        let computer = &self.control.shared.computer;
-        let nearby = NearbyNames::go_on(&mut self.home.nearby, computer);
-        let network = crate::discovery::hostname().filter(|_| nearby.has(&computer.shown()))?;
-        Some(trf(
-            "Another PC near you has this name too. Tap the one that says {name}.",
-            &[("name", &i18n::name_in_text(&network))],
-        ))
     }
 
     /// The name was saved moments ago.

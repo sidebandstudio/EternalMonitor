@@ -332,9 +332,9 @@ pub fn say_goodbye(mdns: ServiceDaemon) {
 }
 
 /// The names of the other computers announced near by, looked for until this
-/// is dropped. Only while someone picks a name or looks for this computer in
-/// the app: it is a question to every device on the network. A Mac doesn't
-/// look; the iPad's list tells twins apart there.
+/// is dropped. Only while someone picks a name: it is a question to every
+/// device on the network. A Mac doesn't look; the iPad's list tells twins
+/// apart there.
 pub struct NearbyNames {
     /// Instance → name.
     found: Arc<Mutex<BTreeMap<String, String>>>,
@@ -383,25 +383,6 @@ impl NearbyNames {
             found,
             #[cfg(not(target_os = "macos"))]
             mdns,
-        }
-    }
-
-    /// Whether it could begin: the announcement comes first.
-    #[cfg(not(target_os = "macos"))]
-    fn looks(&self) -> bool {
-        self.mdns.is_some()
-    }
-
-    #[cfg(target_os = "macos")]
-    fn looks(&self) -> bool {
-        false
-    }
-
-    /// `near`, or a new one if that finds nothing.
-    pub fn go_on(near: &mut Option<Arc<Self>>, computer: &ComputerName) -> Arc<Self> {
-        match near {
-            Some(near) if near.looks() => near.clone(),
-            _ => near.insert(Arc::new(Self::look(computer))).clone(),
         }
     }
 

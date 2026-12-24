@@ -1408,6 +1408,5 @@
   "Another iPad wants to connect": "另一台 iPad 想要连接",
   "Another device wants to connect": "另一台设备想要连接",
   "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "一次只能连接一台设备。断开当前设备后，它的画面会停止，这里会显示另一台要用的配对码。",
-  "Another PC near you has this name too. Tap the one that says {name}.": "附近另一台电脑也叫这个名字。请点按标有 {name} 的那一台。",
   "Get the Beta on this PC too": "在这台电脑上也获取测试版"
 }
