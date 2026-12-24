@@ -399,10 +399,13 @@ pub fn processes_running(app: &Path) -> io::Result<Vec<OwnedHandle>> {
 /// Starts `exe` from its own folder with `command_line` (program name first),
 /// inheriting no handles. Unlike `std::process::Command`, which passes on
 /// every inheritable handle.
-pub fn start(exe: &Path, command_line: &str) -> io::Result<()> {
-    start_suspended(exe, command_line, 0, None)?
-        .resume()
-        .map(drop)
+pub fn start(exe: &Path, command_line: &str) -> io::Result<OwnedHandle> {
+    start_suspended(exe, command_line, 0, None)?.resume()
+}
+
+pub fn pid(process: &OwnedHandle) -> u32 {
+    use windows::Win32::System::Threading::GetProcessId;
+    unsafe { GetProcessId(HANDLE(process.as_raw_handle())) }
 }
 
 /// Starts `exe` suspended and lets it run only if Windows mapped the very file

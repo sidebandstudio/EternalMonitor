@@ -30,11 +30,11 @@ back to Stable by running the Stable installer over it.
   `0.3.4-beta.20261030.12`, shown in Settings and in diagnostics. `<next>` is
   the host's version when it is ahead of the stable release in
   `docs/latest.json`, else that release's next patch. It sorts below `0.3.4`,
-  so Beta users get the next Stable release from the normal update prompt, and
-  Stable users are never offered a Beta build.
-- **Updates on Beta:** a Beta build also reads the `beta` release below and
+  so Beta users get the next Stable release from the normal update prompt.
+  Stable users are offered a Beta build only when they asked for it.
+- **Updates on Beta:** a Beta build, or a Stable one with **Get Beta updates** on, also reads the `beta` release below and
   offers the newer of that Beta and the next Stable release, with the same
-  banner, popup and helper as a Stable update. Beta updates are signed and
+  question and helper as a Stable update. Beta updates are signed and
   verified against a public key pinned in the app: the release must carry
   `beta-manifest.txt` and its Ed25519 signature `beta-manifest.sig`, and the
   manifest's version, SHA-256 and size must match the release body
@@ -52,8 +52,12 @@ back to Stable by running the Stable installer over it.
   `--verify-only` checks what is published. A signed Beta older than one an
   install has already seen is refused, so taking a bad Beta back means
   signing a newer build, not re-signing an older one.
-  A new Beta is announced at most once a day, never during a stream. Settings, Advanced, **Get Beta updates** (shown only on a
-  Beta build) turns this off. Taking a Stable release leaves the Beta channel.
+  Later covers the Betas of the next nights too. Settings, **Try the Beta**,
+  **Get Beta updates** turns this on in a Stable build, where it is off until
+  someone asks for it, and off in a Beta build. A choice made there stays when
+  a Stable release replaces the Beta. For everybody else the switch is on
+  in the Beta and off after that release, on purpose: many install a Beta for
+  one fix and don't want the next one.
   Betas built before this arrived can't update themselves, so their testers
   install one newer Beta by hand.
 - **On GitHub:** each build is a pre-release tagged `beta-<YYYYMMDD>-<sha>`,
@@ -231,6 +235,9 @@ even if the App Store has a newer build.
    It also reads https://eternalmonitor.dev/latest.json and refuses anything
    older than what is live there, since this checkout's copy may be behind;
    `--skip-live-check` goes ahead when the site cannot be read.
+   What the update brings, in all 11 languages, comes from
+   `i18n/whats-new/<version>.json`. `scripts/check_whats_new.py` checks that
+   file, and CI fails when the host's version has none.
 2. It runs `scripts/check-versions.sh`, which fails when the two files
    disagree (CI runs it on every pull request), and prints the git commands
    for the pull request.
@@ -375,7 +382,8 @@ LAN address. Use the packet/repair, encoder and decoder diagnostics to distingui
 network trouble from resource pressure or a codec problem.
 
 Video NACK repair, USB framing and audio are implemented. They do not replace the
-pending hardware campaign. FEC and encryption remain deferred; pairing is access
-control on a trusted network, not confidentiality. HEVC and BGRA remain opt-in.
+pending hardware campaign. FEC remains deferred. With a version older than 0.4 on
+either side the connection is not encrypted; pairing is then access control on a
+trusted network, not confidentiality. HEVC and BGRA remain opt-in.
 Neither the simulator's software decoder nor its refresh rate proves hardware
 decoding or 120 Hz on a physical iPad.

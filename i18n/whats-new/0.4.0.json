@@ -1,0 +1,863 @@
+{
+ "size": "big",
+ "reason": {
+  "en": "Your iPhone works as a second screen now.",
+  "es": "Tu iPhone ahora también sirve de segunda pantalla.",
+  "ar": "يعمل iPhone الآن كشاشة ثانية.",
+  "zh-Hans": "iPhone 现在也能当第二屏幕。",
+  "hi": "आपका iPhone अब दूसरी स्क्रीन बन सकता है।",
+  "ru": "Теперь iPhone тоже может быть вторым экраном.",
+  "ja": "iPhoneをセカンドスクリーンとして使えるようになりました。",
+  "pt-BR": "Seu iPhone agora funciona como segunda tela.",
+  "fr": "Votre iPhone sert maintenant de second écran.",
+  "de": "Dein iPhone geht jetzt auch als zweiter Bildschirm.",
+  "ko": "이제 iPhone도 두 번째 화면으로 쓸 수 있습니다."
+ },
+ "things": [
+  {
+   "id": "desk",
+   "kind": "new",
+   "for": [
+    "windows",
+    "mac"
+   ],
+   "scene": "desk",
+   "try": "home",
+   "title": {
+    "en": "A second screen, right on the first page",
+    "es": "Una segunda pantalla, en la primera página",
+    "ar": "شاشة ثانية في الصفحة الأولى مباشرة",
+    "zh-Hans": "第二屏幕，就在首页",
+    "hi": "दूसरी स्क्रीन, सीधे पहले पेज पर",
+    "ru": "Второй экран прямо на первой странице",
+    "ja": "セカンドスクリーンが最初のページに",
+    "pt-BR": "Uma segunda tela, logo na primeira página",
+    "fr": "Un second écran, dès la première page",
+    "de": "Ein zweiter Bildschirm, direkt auf der ersten Seite",
+    "ko": "첫 페이지에서 바로 두 번째 화면"
+   },
+   "text": {
+    "en": "Drag the iPad to where it stands on your desk. Then move windows across that edge.",
+    "es": "Arrastra el iPad al lugar que ocupa en tu escritorio. Después mueve ventanas por ese borde.",
+    "ar": "اسحب iPad إلى مكانه على مكتبك، ثم انقل النوافذ عبر تلك الحافة.",
+    "zh-Hans": "把 iPad 拖到它在桌上的位置，然后从那一侧把窗口移过去。",
+    "hi": "iPad को वहाँ खींचें जहाँ वह मेज़ पर रखा है। फिर उस किनारे से विंडो उधर ले जाएँ।",
+    "ru": "Перетащите iPad туда, где он стоит на столе. Потом переносите окна через этот край.",
+    "ja": "iPadを机の上の実際の位置へドラッグします。その端からウインドウを移せます。",
+    "pt-BR": "Arraste o iPad para onde ele fica na sua mesa. Depois, mova janelas por essa borda.",
+    "fr": "Faites glisser l’iPad là où il se trouve sur votre bureau. Déplacez ensuite des fenêtres par ce bord.",
+    "de": "Zieh das iPad dorthin, wo es auf deinem Tisch steht. Dann schieb Fenster über diesen Rand.",
+    "ko": "iPad를 책상 위 실제 위치로 끌어다 놓으세요. 그런 다음 그쪽 가장자리로 창을 옮기세요."
+   }
+  },
+  {
+   "id": "fix",
+   "kind": "new",
+   "for": [
+    "windows"
+   ],
+   "scene": "fix",
+   "try": "fix",
+   "title": {
+    "en": "Fix it finds the problem",
+    "es": "Corregir encuentra el problema",
+    "ar": "«إصلاح» يعثر على المشكلة",
+    "zh-Hans": "“修复”帮你找出问题",
+    "hi": "“ठीक करें” समस्या ढूँढता है",
+    "ru": "«Исправить» найдёт причину",
+    "ja": "「修復」が原因を見つけます",
+    "pt-BR": "Corrigir encontra o problema",
+    "fr": "Réparer trouve le problème",
+    "de": "Reparieren findet das Problem",
+    "ko": "수정이 문제를 찾아요"
+   },
+   "text": {
+    "en": "Say what you see. It checks one thing after the other and repairs what it can.",
+    "es": "Di qué ves. Comprueba una cosa tras otra y repara lo que puede.",
+    "ar": "أخبره بما تراه. يفحص الأمور واحدًا تلو الآخر ويصلح ما يستطيع.",
+    "zh-Hans": "说说你看到了什么。它会逐项检查，并修好能修的地方。",
+    "hi": "बताएँ कि क्या दिख रहा है। यह एक-एक चीज़ जाँचता है और जो हो सके ठीक करता है।",
+    "ru": "Скажите, что вы видите. Он проверит всё по порядку и исправит, что сможет.",
+    "ja": "見えている状態を選ぶだけ。順に確認し、直せるものは直します。",
+    "pt-BR": "Diga o que você vê. Ele verifica uma coisa de cada vez e conserta o que puder.",
+    "fr": "Dites ce que vous voyez. Il vérifie un point après l’autre et répare ce qu’il peut.",
+    "de": "Sag, was du siehst. Es prüft eins nach dem anderen und repariert, was es kann.",
+    "ko": "무엇이 보이는지 고르세요. 하나씩 확인하고 고칠 수 있는 것은 고쳐요."
+   }
+  },
+  {
+   "id": "iphone",
+   "kind": "new",
+   "for": [
+    "windows",
+    "mac"
+   ],
+   "scene": "iphone",
+   "try": "connect",
+   "title": {
+    "en": "Your iPhone works too",
+    "es": "Tu iPhone también funciona",
+    "ar": "يعمل iPhone أيضًا",
+    "zh-Hans": "iPhone 也能用了",
+    "hi": "आपका iPhone भी चलता है",
+    "ru": "Ваш iPhone тоже подойдёт",
+    "ja": "iPhoneでも使えます",
+    "pt-BR": "Seu iPhone também funciona",
+    "fr": "Votre iPhone aussi",
+    "de": "Dein iPhone geht auch",
+    "ko": "iPhone에서도 돼요"
+   },
+   "text": {
+    "en": "As one more screen, or as buttons for sound, programs and shortcuts.",
+    "es": "Como una pantalla más, o como botones para el sonido, los programas y los atajos.",
+    "ar": "كشاشة إضافية، أو كأزرار للصوت والبرامج والاختصارات.",
+    "zh-Hans": "可以多一块屏幕，也可以当作声音、程序和快捷键的按钮。",
+    "hi": "एक और स्क्रीन की तरह, या आवाज़, प्रोग्राम और शॉर्टकट के बटन की तरह।",
+    "ru": "Как ещё один экран или как кнопки для звука, программ и сочетаний клавиш.",
+    "ja": "もう1つの画面として、または音やプログラム、ショートカットのボタンとして。",
+    "pt-BR": "Como mais uma tela ou como botões para som, programas e atalhos.",
+    "fr": "Comme écran de plus, ou comme boutons pour le son, les programmes et les raccourcis.",
+    "de": "Als weiterer Bildschirm oder als Tasten für Ton, Programme und Kurzbefehle.",
+    "ko": "화면을 하나 더 두거나 소리, 프로그램, 단축키 버튼으로 쓰세요."
+   }
+  },
+  {
+   "id": "buttons",
+   "kind": "new",
+   "for": [
+    "windows",
+    "mac"
+   ],
+   "scene": "buttons",
+   "try": "buttons",
+   "title": {
+    "en": "Buttons for your computer",
+    "es": "Botones para tu computadora",
+    "ar": "أزرار للتحكم في الكمبيوتر",
+    "zh-Hans": "电脑的快捷按钮",
+    "hi": "आपके कंप्यूटर के लिए बटन",
+    "ru": "Кнопки для вашего компьютера",
+    "ja": "コンピューター用のボタン",
+    "pt-BR": "Botões para o seu computador",
+    "fr": "Des boutons pour votre ordinateur",
+    "de": "Tasten für deinen Computer",
+    "ko": "컴퓨터용 버튼"
+   },
+   "text": {
+    "en": "Sound, microphone, programs and shortcuts, one tap away on your iPad.",
+    "es": "Sonido, micrófono, programas y atajos, a un toque en tu iPad.",
+    "ar": "الصوت والميكروفون والبرامج والاختصارات بلمسة واحدة على iPad.",
+    "zh-Hans": "声音、麦克风、程序和快捷键，在 iPad 上轻点一下即可。",
+    "hi": "आवाज़, माइक्रोफ़ोन, प्रोग्राम और शॉर्टकट, iPad पर बस एक टैप दूर।",
+    "ru": "Звук, микрофон, программы и сочетания клавиш: одно касание на iPad.",
+    "ja": "音、マイク、プログラム、ショートカットをiPadからワンタップで。",
+    "pt-BR": "Som, microfone, programas e atalhos a um toque no seu iPad.",
+    "fr": "Son, micro, programmes et raccourcis, d’un toucher sur votre iPad.",
+    "de": "Ton, Mikrofon, Programme und Kurzbefehle, einen Fingertipp entfernt auf deinem iPad.",
+    "ko": "소리, 마이크, 프로그램, 단축키를 iPad에서 한 번 탭해 쓰세요."
+   }
+  },
+  {
+   "id": "cable",
+   "kind": "better",
+   "for": [
+    "windows"
+   ],
+   "scene": "cable",
+   "title": {
+    "en": "The cable works by itself",
+    "es": "El cable funciona solo",
+    "ar": "يعمل الكابل من تلقاء نفسه",
+    "zh-Hans": "线缆插上就能用",
+    "hi": "केबल अपने-आप काम करता है",
+    "ru": "Кабель работает сам по себе",
+    "ja": "ケーブルをつなぐだけ",
+    "pt-BR": "O cabo funciona sozinho",
+    "fr": "Le câble marche tout seul",
+    "de": "Das Kabel geht von allein",
+    "ko": "케이블만 꽂으면 돼요"
+   },
+   "text": {
+    "en": "Plug in your iPad and unlock it. You don't need Apple Devices any more.",
+    "es": "Conecta tu iPad y desbloquéalo. Ya no necesitas Apple Devices.",
+    "ar": "صِل iPad وافتح قفله. لم تعد تحتاج إلى Apple Devices.",
+    "zh-Hans": "接上 iPad 并解锁。不再需要 Apple Devices。",
+    "hi": "iPad को प्लग इन करें और अनलॉक करें। अब Apple Devices की ज़रूरत नहीं।",
+    "ru": "Подключите iPad и разблокируйте его. Apple Devices больше не нужно.",
+    "ja": "iPadをつないでロックを解除します。Apple Devicesはもう必要ありません。",
+    "pt-BR": "Conecte seu iPad e desbloqueie. O Apple Devices não é mais necessário.",
+    "fr": "Branchez votre iPad et déverrouillez-le. Plus besoin d’Apple Devices.",
+    "de": "Steck dein iPad an und entsperr es. Apple Devices brauchst du nicht mehr.",
+    "ko": "iPad를 꽂고 잠금을 해제하세요. 이제 Apple Devices가 필요 없어요."
+   }
+  },
+  {
+   "id": "bar",
+   "kind": "new",
+   "for": [
+    "ipad",
+    "iphone"
+   ],
+   "scene": "bar",
+   "title": {
+    "en": "Everything in one small bar",
+    "es": "Todo en una pequeña barra",
+    "ar": "كل شيء في شريط صغير واحد",
+    "zh-Hans": "一切都在一个小横条里",
+    "hi": "सब कुछ एक छोटी पट्टी में",
+    "ru": "Всё в одной маленькой полоске",
+    "ja": "すべてを1つの小さなバーに",
+    "pt-BR": "Tudo em uma pequena barra",
+    "fr": "Tout dans une petite barre",
+    "de": "Alles in einem kleinen Balken",
+    "ko": "작은 막대 하나에 모두"
+   },
+   "text": {
+    "en": "Tap the bar at the top of the picture for sound, position, text size and more.",
+    "es": "Toca la barra en la parte superior de la imagen para el sonido, la posición, el tamaño del texto y más.",
+    "ar": "المس الشريط أعلى الصورة للصوت والموضع وحجم النص والمزيد.",
+    "zh-Hans": "轻点画面顶部的横条，即可调整声音、位置、文字大小等。",
+    "hi": "आवाज़, स्थिति, टेक्स्ट का आकार और बहुत कुछ के लिए तस्वीर के ऊपर की पट्टी पर टैप करें।",
+    "ru": "Коснитесь полоски вверху изображения: там звук, положение, размер текста и другое.",
+    "ja": "映像の上にあるバーをタップすると、音、位置、文字サイズなどを変えられます。",
+    "pt-BR": "Toque na barra no alto da imagem para som, posição, tamanho do texto e mais.",
+    "fr": "Touchez la barre en haut de l’image pour le son, la position, la taille du texte et plus encore.",
+    "de": "Tipp auf den Balken oben im Bild: Ton, Position, Textgröße und mehr.",
+    "ko": "화면 위쪽의 막대를 탭하면 소리, 위치, 텍스트 크기 등을 바꿀 수 있어요."
+   }
+  },
+  {
+   "id": "text",
+   "kind": "new",
+   "for": [
+    "ipad",
+    "iphone"
+   ],
+   "scene": "text",
+   "title": {
+    "en": "Too small to read? Tap the big A",
+    "es": "¿Muy pequeño para leer? Toca la A grande",
+    "ar": "النص صغير جدًا؟ المس حرف A الكبير",
+    "zh-Hans": "字太小？轻点大 A",
+    "hi": "पढ़ने में छोटा है? बड़े A पर टैप करें",
+    "ru": "Слишком мелко? Коснитесь большой A",
+    "ja": "小さくて読めない？ 大きいAをタップ",
+    "pt-BR": "Pequeno demais para ler? Toque no A grande",
+    "fr": "Trop petit pour lire ? Touchez le grand A",
+    "de": "Zu klein zum Lesen? Tipp auf das große A",
+    "ko": "글자가 너무 작나요? 큰 A를 탭하세요"
+   },
+   "text": {
+    "en": "Text size has three steps, from more room to easier to tap.",
+    "es": "El tamaño del texto tiene tres pasos, de más espacio a más fácil de tocar.",
+    "ar": "لحجم النص ثلاث درجات، من مساحة أكبر إلى لمس أسهل.",
+    "zh-Hans": "文字大小有三档，从更多空间到更易轻点。",
+    "hi": "टेक्स्ट के आकार के तीन स्तर हैं, ज़्यादा जगह से लेकर आसान टैप तक।",
+    "ru": "У размера текста три ступени: от большего места до удобных касаний.",
+    "ja": "文字サイズは3段階。広く使うか、タップしやすくするかを選べます。",
+    "pt-BR": "O tamanho do texto tem três níveis, de mais espaço a mais fácil de tocar.",
+    "fr": "La taille du texte a trois niveaux, de plus d’espace à plus facile à toucher.",
+    "de": "Die Textgröße hat drei Stufen, von mehr Platz bis leichter zu treffen.",
+    "ko": "텍스트 크기는 세 단계예요. 더 넓게 쓰거나 더 쉽게 탭할 수 있어요."
+   }
+  },
+  {
+   "id": "pen",
+   "kind": "new",
+   "for": [
+    "ipad"
+   ],
+   "scene": "pen",
+   "title": {
+    "en": "Draw here, look at your PC",
+    "es": "Dibuja aquí y mira tu PC",
+    "ar": "ارسم هنا وانظر إلى الكمبيوتر",
+    "zh-Hans": "在这里画，看着电脑",
+    "hi": "यहाँ ड्रॉ करें, PC पर देखें",
+    "ru": "Рисуйте здесь, смотрите на ПК",
+    "ja": "ここで描いて、PCで見る",
+    "pt-BR": "Desenhe aqui, olhe para o PC",
+    "fr": "Dessinez ici, regardez votre PC",
+    "de": "Hier zeichnen, auf den PC schauen",
+    "ko": "여기서 그리고 PC로 보세요"
+   },
+   "text": {
+    "en": "Choose Graphics tablet, then draw with Apple Pencil or a finger.",
+    "es": "Elige Tableta gráfica y dibuja con Apple Pencil o con un dedo.",
+    "ar": "اختر لوح رسم، ثم ارسم باستخدام Apple Pencil أو بإصبعك.",
+    "zh-Hans": "选择数位板，然后用 Apple Pencil 或手指绘画。",
+    "hi": "ग्राफ़िक्स टैबलेट चुनें, फिर Apple Pencil या उँगली से ड्रॉ करें।",
+    "ru": "Выберите «Планшет» и рисуйте Apple Pencil или пальцем.",
+    "ja": "ペンタブレットを選び、Apple Pencilか指で描きます。",
+    "pt-BR": "Escolha Mesa digitalizadora e desenhe com o Apple Pencil ou com o dedo.",
+    "fr": "Choisissez Tablette graphique, puis dessinez avec l’Apple Pencil ou un doigt.",
+    "de": "Wähl Grafiktablett und zeichne mit Apple Pencil oder einem Finger.",
+    "ko": "그래픽 태블릿을 고르고 Apple Pencil이나 손가락으로 그리세요."
+   }
+  },
+  {
+   "id": "deck",
+   "kind": "new",
+   "for": [
+    "iphone"
+   ],
+   "scene": "buttons",
+   "title": {
+    "en": "Buttons for your computer",
+    "es": "Botones para tu computadora",
+    "ar": "أزرار للتحكم في الكمبيوتر",
+    "zh-Hans": "电脑的快捷按钮",
+    "hi": "आपके कंप्यूटर के लिए बटन",
+    "ru": "Кнопки для вашего компьютера",
+    "ja": "コンピューター用のボタン",
+    "pt-BR": "Botões para o seu computador",
+    "fr": "Des boutons pour votre ordinateur",
+    "de": "Tasten für deinen Computer",
+    "ko": "컴퓨터용 버튼"
+   },
+   "text": {
+    "en": "Sound, microphone, programs and shortcuts, always in reach.",
+    "es": "Sonido, micrófono, programas y atajos, siempre a mano.",
+    "ar": "الصوت والميكروفون والبرامج والاختصارات في متناولك دائمًا.",
+    "zh-Hans": "声音、麦克风、程序和快捷键，随时可用。",
+    "hi": "आवाज़, माइक्रोफ़ोन, प्रोग्राम और शॉर्टकट, हमेशा पास में।",
+    "ru": "Звук, микрофон, программы и сочетания клавиш всегда под рукой.",
+    "ja": "音、マイク、プログラム、ショートカットがいつでも手元に。",
+    "pt-BR": "Som, microfone, programas e atalhos, sempre à mão.",
+    "fr": "Son, micro, programmes et raccourcis, toujours à portée de main.",
+    "de": "Ton, Mikrofon, Programme und Kurzbefehle, immer griffbereit.",
+    "ko": "소리, 마이크, 프로그램, 단축키가 늘 가까이에 있어요."
+   }
+  },
+  {
+   "id": "fingers",
+   "kind": "new",
+   "for": [
+    "ipad",
+    "iphone"
+   ],
+   "scene": "fingers",
+   "title": {
+    "en": "Your fingers work as on a touchscreen",
+    "es": "Tus dedos funcionan como en una pantalla táctil",
+    "ar": "تعمل أصابعك كما على شاشة لمس",
+    "zh-Hans": "手指操作就像在触摸屏上",
+    "hi": "उँगलियाँ टचस्क्रीन जैसी चलती हैं",
+    "ru": "Пальцы работают как на сенсорном экране",
+    "ja": "指がタッチスクリーンのように使えます",
+    "pt-BR": "Seus dedos funcionam como em uma tela sensível ao toque",
+    "fr": "Vos doigts agissent comme sur un écran tactile",
+    "de": "Deine Finger wirken wie auf einem Touchscreen",
+    "ko": "손가락을 터치스크린처럼 쓰세요"
+   },
+   "text": {
+    "en": "Scroll, zoom and tap. On your PC, open iPad settings and choose Touchscreen under Fingers work as.",
+    "es": "Desplázate, haz zoom y toca. En el PC, abre Ajustes del iPad y elige Pantalla táctil en Los dedos funcionan como.",
+    "ar": "مرّر وكبّر والمس. على الكمبيوتر، افتح إعدادات iPad واختر شاشة لمس ضمن تعمل الأصابع كـ.",
+    "zh-Hans": "滚动、缩放和轻点。在电脑上打开“iPad 设置”，在“手指用作”中选择“触摸屏”。",
+    "hi": "स्क्रॉल, ज़ूम और टैप करें। PC पर “iPad की सेटिंग्स” में “उँगलियाँ किसका काम करें” के नीचे टचस्क्रीन चुनें।",
+    "ru": "Прокручивайте, масштабируйте и касайтесь. На ПК в настройках iPad выберите «Сенсорный экран» в «Пальцы работают как».",
+    "ja": "スクロール、拡大縮小、タップができます。PCの「iPadの設定」を開き、「指の役割」でタッチスクリーンを選びます。",
+    "pt-BR": "Role, amplie e toque. No PC, abra Configurações do iPad e escolha Tela sensível ao toque em Os dedos funcionam como.",
+    "fr": "Faites défiler, zoomez, touchez. Sur le PC, ouvrez Paramètres de l’iPad et choisissez Écran tactile sous Les doigts servent de.",
+    "de": "Scrollen, zoomen und tippen. Öffne am PC die iPad-Einstellungen und wähl unter Finger wirken als die Option Touchscreen.",
+    "ko": "스크롤하고 확대하고 탭하세요. PC에서 iPad 설정을 열고 손가락 역할에서 터치스크린을 고르세요."
+   }
+  },
+  {
+   "id": "auto",
+   "kind": "better",
+   "for": [
+    "ipad",
+    "iphone"
+   ],
+   "scene": "auto",
+   "title": {
+    "en": "It connects as soon as you open it",
+    "es": "Se conecta en cuanto la abres",
+    "ar": "يتصل بمجرد فتحه",
+    "zh-Hans": "一打开就自动连接",
+    "hi": "खोलते ही कनेक्ट हो जाता है",
+    "ru": "Подключается, как только вы его откроете",
+    "ja": "開くとすぐにつながります",
+    "pt-BR": "Conecta assim que você abre",
+    "fr": "Il se connecte dès que vous l’ouvrez",
+    "de": "Verbindet sich, sobald du es öffnest",
+    "ko": "열자마자 연결돼요"
+   },
+   "text": {
+    "en": "To the computer you used last. You can turn this off in Settings.",
+    "es": "A la última computadora que usaste. Puedes desactivarlo en Ajustes.",
+    "ar": "بآخر كمبيوتر استخدمته. يمكنك إيقاف ذلك في الإعدادات.",
+    "zh-Hans": "连接到你上次使用的电脑。可在设置中关闭。",
+    "hi": "उस कंप्यूटर से जिसे आपने पिछली बार इस्तेमाल किया। इसे सेटिंग्स में बंद कर सकते हैं।",
+    "ru": "К компьютеру, который вы использовали последним. Это можно отключить в настройках.",
+    "ja": "最後に使ったコンピューターにつながります。設定でオフにできます。",
+    "pt-BR": "Ao último computador que você usou. Dá para desativar em Configurações.",
+    "fr": "À l’ordinateur utilisé en dernier. Vous pouvez désactiver cela dans Paramètres.",
+    "de": "Mit dem Computer, den du zuletzt benutzt hast. In den Einstellungen kannst du das ausschalten.",
+    "ko": "마지막으로 쓴 컴퓨터에 연결돼요. 설정에서 끌 수 있어요."
+   }
+  },
+  {
+   "id": "pc-fingers",
+   "kind": "new",
+   "for": [
+    "windows"
+   ],
+   "title": {
+    "en": "Use your fingers on the iPad as on a touchscreen",
+    "es": "Usa los dedos en el iPad como en una pantalla táctil",
+    "ar": "استخدم أصابعك على iPad كما على شاشة لمس",
+    "zh-Hans": "在 iPad 上像用触摸屏一样用手指操作",
+    "hi": "iPad पर उँगलियाँ टचस्क्रीन की तरह इस्तेमाल करें",
+    "ru": "Работайте пальцами на iPad как на сенсорном экране",
+    "ja": "iPadで指をタッチスクリーンのように使えます",
+    "pt-BR": "Use os dedos no iPad como em uma tela sensível ao toque",
+    "fr": "Utilisez vos doigts sur l’iPad comme sur un écran tactile",
+    "de": "Benutz deine Finger auf dem iPad wie auf einem Touchscreen",
+    "ko": "iPad에서 손가락을 터치스크린처럼 쓰세요"
+   }
+  },
+  {
+   "id": "pc-tablet",
+   "kind": "new",
+   "for": [
+    "windows"
+   ],
+   "title": {
+    "en": "Draw on your iPad and look at your PC",
+    "es": "Dibuja en tu iPad y mira tu PC",
+    "ar": "ارسم على iPad وانظر إلى الكمبيوتر",
+    "zh-Hans": "在 iPad 上画，看着电脑",
+    "hi": "iPad पर ड्रॉ करें और PC पर देखें",
+    "ru": "Рисуйте на iPad и смотрите на ПК",
+    "ja": "iPadで描いてPCで見る",
+    "pt-BR": "Desenhe no iPad e olhe para o PC",
+    "fr": "Dessinez sur votre iPad et regardez votre PC",
+    "de": "Zeichne auf dem iPad und schau auf den PC",
+    "ko": "iPad에서 그리고 PC로 보세요"
+   }
+  },
+  {
+   "id": "agent",
+   "kind": "new",
+   "for": [
+    "windows",
+    "mac"
+   ],
+   "title": {
+    "en": "Your AI agent can set things up for you",
+    "es": "Tu agente de IA puede configurar todo por ti",
+    "ar": "يستطيع وكيل الذكاء الاصطناعي ضبط الأمور نيابةً عنك",
+    "zh-Hans": "你的 AI 智能体可以帮你设置",
+    "hi": "आपका AI एजेंट आपके लिए सेटिंग कर सकता है",
+    "ru": "ИИ-агент может всё настроить за вас",
+    "ja": "AIエージェントに設定を任せられます",
+    "pt-BR": "Seu agente de IA pode configurar tudo para você",
+    "fr": "Votre agent IA peut tout régler pour vous",
+    "de": "Dein KI-Agent kann alles für dich einrichten",
+    "ko": "AI 에이전트가 대신 설정해 줄 수 있어요"
+   }
+  },
+  {
+   "id": "camera",
+   "kind": "new",
+   "for": [
+    "windows",
+    "ipad"
+   ],
+   "title": {
+    "en": "Your iPad can be the camera for calls on Windows 11",
+    "es": "Tu iPad puede ser la cámara de tus llamadas en Windows 11",
+    "ar": "يمكن أن يكون iPad كاميرا لمكالماتك على Windows 11",
+    "zh-Hans": "在 Windows 11 上通话时，iPad 可以当摄像头",
+    "hi": "Windows 11 पर कॉल के लिए आपका iPad कैमरा बन सकता है",
+    "ru": "iPad может быть камерой для звонков в Windows 11",
+    "ja": "Windows 11での通話で、iPadをカメラとして使えます",
+    "pt-BR": "Seu iPad pode ser a câmera das chamadas no Windows 11",
+    "fr": "Votre iPad peut servir de caméra pour vos appels sous Windows 11",
+    "de": "Dein iPad kann die Kamera für Anrufe auf Windows 11 sein",
+    "ko": "Windows 11에서 통화할 때 iPad를 카메라로 쓸 수 있어요"
+   }
+  },
+  {
+   "id": "deck-ipad",
+   "kind": "new",
+   "for": [
+    "ipad"
+   ],
+   "title": {
+    "en": "Buttons for sound, programs and shortcuts",
+    "es": "Botones para el sonido, los programas y los atajos",
+    "ar": "أزرار للصوت والبرامج والاختصارات",
+    "zh-Hans": "用于声音、程序和快捷键的按钮",
+    "hi": "आवाज़, प्रोग्राम और शॉर्टकट के बटन",
+    "ru": "Кнопки для звука, программ и сочетаний клавиш",
+    "ja": "音、プログラム、ショートカットのボタン",
+    "pt-BR": "Botões para som, programas e atalhos",
+    "fr": "Des boutons pour le son, les programmes et les raccourcis",
+    "de": "Tasten für Ton, Programme und Kurzbefehle",
+    "ko": "소리, 프로그램, 단축키 버튼"
+   }
+  },
+  {
+   "id": "deck-full",
+   "kind": "new",
+   "for": [
+    "ipad"
+   ],
+   "title": {
+    "en": "Your buttons can fill the whole screen",
+    "es": "Tus botones pueden ocupar toda la pantalla",
+    "ar": "يمكن لأزرارك أن تملأ الشاشة كلها",
+    "zh-Hans": "快捷按钮可以铺满整个屏幕",
+    "hi": "आपके बटन पूरी स्क्रीन पर आ सकते हैं",
+    "ru": "Кнопки можно открыть на весь экран",
+    "ja": "ボタンを画面いっぱいに表示できます",
+    "pt-BR": "Seus botões podem ocupar a tela inteira",
+    "fr": "Vos boutons peuvent remplir tout l’écran",
+    "de": "Deine Tasten können den ganzen Bildschirm füllen",
+    "ko": "버튼을 전체 화면으로 볼 수 있어요"
+   }
+  },
+  {
+   "id": "feel",
+   "kind": "new",
+   "for": [
+    "iphone"
+   ],
+   "title": {
+    "en": "Buttons answer with a short vibration",
+    "es": "Los botones responden con una vibración corta",
+    "ar": "تستجيب الأزرار باهتزاز قصير",
+    "zh-Hans": "按下按钮时会有短促的振动",
+    "hi": "बटन दबाने पर हल्का कंपन होता है",
+    "ru": "Кнопки отвечают короткой вибрацией",
+    "ja": "ボタンを押すと短く振動します",
+    "pt-BR": "Os botões respondem com uma vibração curta",
+    "fr": "Les boutons répondent par une courte vibration",
+    "de": "Tasten antworten mit einer kurzen Vibration",
+    "ko": "버튼을 누르면 짧게 진동해요"
+   }
+  },
+  {
+   "id": "camera-iphone",
+   "kind": "new",
+   "for": [
+    "iphone"
+   ],
+   "title": {
+    "en": "Your iPhone can be the camera for calls on Windows 11",
+    "es": "Tu iPhone puede ser la cámara de tus llamadas en Windows 11",
+    "ar": "يمكن أن يكون iPhone كاميرا لمكالماتك على Windows 11",
+    "zh-Hans": "在 Windows 11 上通话时，iPhone 可以当摄像头",
+    "hi": "Windows 11 पर कॉल के लिए आपका iPhone कैमरा बन सकता है",
+    "ru": "iPhone может быть камерой для звонков в Windows 11",
+    "ja": "Windows 11での通話で、iPhoneをカメラとして使えます",
+    "pt-BR": "Seu iPhone pode ser a câmera das chamadas no Windows 11",
+    "fr": "Votre iPhone peut servir de caméra pour vos appels sous Windows 11",
+    "de": "Dein iPhone kann die Kamera für Anrufe auf Windows 11 sein",
+    "ko": "Windows 11에서 통화할 때 iPhone을 카메라로 쓸 수 있어요"
+   }
+  },
+  {
+   "id": "turn",
+   "kind": "new",
+   "for": [
+    "ipad",
+    "iphone"
+   ],
+   "title": {
+    "en": "Turn the second screen upright or sideways",
+    "es": "Pon la segunda pantalla en vertical u horizontal",
+    "ar": "أدر الشاشة الثانية رأسيًا أو أفقيًا",
+    "zh-Hans": "把第二屏幕竖放或横放",
+    "hi": "दूसरी स्क्रीन को खड़ा या आड़ा करें",
+    "ru": "Поверните второй экран вертикально или горизонтально",
+    "ja": "セカンドスクリーンを縦向きや横向きに",
+    "pt-BR": "Deixe a segunda tela na vertical ou na horizontal",
+    "fr": "Mettez le second écran à la verticale ou à l’horizontale",
+    "de": "Dreh den zweiten Bildschirm hochkant oder quer",
+    "ko": "두 번째 화면을 세로나 가로로 돌리세요"
+   }
+  },
+  {
+   "id": "private",
+   "kind": "better",
+   "for": [
+    "windows",
+    "mac",
+    "ipad",
+    "iphone"
+   ],
+   "title": {
+    "en": "Your connection is private once both sides are updated",
+    "es": "Tu conexión es privada cuando ambos lados están actualizados",
+    "ar": "يصبح اتصالك خاصًا بعد تحديث الجهازين",
+    "zh-Hans": "两端都更新后，你的连接会受到加密保护",
+    "hi": "दोनों तरफ़ अपडेट होते ही आपका कनेक्शन निजी हो जाता है",
+    "ru": "Подключение защищено, когда обновлены обе стороны",
+    "ja": "両方をアップデートすると、接続が保護されます",
+    "pt-BR": "Sua conexão fica privada quando os dois lados estão atualizados",
+    "fr": "Votre connexion est privée dès que les deux côtés sont à jour",
+    "de": "Deine Verbindung ist privat, sobald beide Seiten aktuell sind",
+    "ko": "양쪽을 모두 업데이트하면 연결이 비공개가 돼요"
+   }
+  },
+  {
+   "id": "hold",
+   "kind": "better",
+   "for": [
+    "ipad",
+    "iphone"
+   ],
+   "title": {
+    "en": "Hold a button to move it",
+    "es": "Mantén pulsado un botón para moverlo",
+    "ar": "اضغط مطولًا على زر لنقله",
+    "zh-Hans": "按住按钮即可移动它",
+    "hi": "बटन को दबाए रखकर उसकी जगह बदलें",
+    "ru": "Удерживайте кнопку, чтобы переместить её",
+    "ja": "ボタンを長押しすると動かせます",
+    "pt-BR": "Segure um botão para movê-lo",
+    "fr": "Maintenez un bouton appuyé pour le déplacer",
+    "de": "Halt eine Taste gedrückt, um sie zu verschieben",
+    "ko": "버튼을 길게 누르면 옮길 수 있어요"
+   }
+  },
+  {
+   "id": "name",
+   "kind": "better",
+   "for": [
+    "windows",
+    "mac"
+   ],
+   "title": {
+    "en": "Give your computer a name of its own",
+    "es": "Ponle un nombre propio a tu computadora",
+    "ar": "امنح الكمبيوتر اسمًا خاصًا به",
+    "zh-Hans": "给你的电脑起个名字",
+    "hi": "अपने कंप्यूटर को उसका अपना नाम दें",
+    "ru": "Дайте компьютеру собственное имя",
+    "ja": "コンピューターに名前を付けられます",
+    "pt-BR": "Dê um nome próprio ao seu computador",
+    "fr": "Donnez un nom à votre ordinateur",
+    "de": "Gib deinem Computer einen eigenen Namen",
+    "ko": "컴퓨터에 이름을 지어 주세요"
+   }
+  },
+  {
+   "id": "pc-settings",
+   "kind": "better",
+   "for": [
+    "windows",
+    "mac"
+   ],
+   "title": {
+    "en": "Change your iPad's settings on your computer",
+    "es": "Cambia los ajustes de tu iPad en la computadora",
+    "ar": "غيّر إعدادات iPad من الكمبيوتر",
+    "zh-Hans": "在电脑上更改 iPad 的设置",
+    "hi": "अपने iPad की सेटिंग्स कंप्यूटर पर बदलें",
+    "ru": "Меняйте настройки iPad на компьютере",
+    "ja": "iPadの設定をコンピューターで変更",
+    "pt-BR": "Mude as configurações do iPad no computador",
+    "fr": "Changez les réglages de votre iPad sur l’ordinateur",
+    "de": "Ändere die Einstellungen deines iPads am Computer",
+    "ko": "컴퓨터에서 iPad 설정을 바꾸세요"
+   }
+  },
+  {
+   "id": "draw-where",
+   "kind": "better",
+   "for": [
+    "windows"
+   ],
+   "title": {
+    "en": "Choose on the first page which monitor you draw on",
+    "es": "Elige en la primera página en qué monitor dibujas",
+    "ar": "اختر الشاشة التي ترسم عليها من الصفحة الأولى",
+    "zh-Hans": "在首页选择在哪个显示器上绘画",
+    "hi": "पहले पेज पर चुनें कि किस मॉनिटर पर ड्रॉ करना है",
+    "ru": "Монитор для рисования выбирается на первой странице",
+    "ja": "描くモニターを最初のページで選べます",
+    "pt-BR": "Escolha na primeira página em qual monitor você desenha",
+    "fr": "Choisissez dès la première page l’écran où vous dessinez",
+    "de": "Wähle auf der ersten Seite, auf welchem Monitor du zeichnest",
+    "ko": "첫 페이지에서 그림을 그릴 모니터를 골라요"
+   }
+  },
+  {
+   "id": "taskbar",
+   "kind": "better",
+   "for": [
+    "windows",
+    "ipad",
+    "iphone"
+   ],
+   "title": {
+    "en": "Taps on the taskbar react at once",
+    "es": "Los toques en la barra de tareas responden al instante",
+    "ar": "تستجيب النقرات على شريط المهام فورًا",
+    "zh-Hans": "点按任务栏会立即响应",
+    "hi": "टास्कबार पर टैप तुरंत काम करता है",
+    "ru": "Касания панели задач срабатывают сразу",
+    "ja": "タスクバーのタップにすぐ反応します",
+    "pt-BR": "Toques na barra de tarefas respondem na hora",
+    "fr": "Les appuis sur la barre des tâches réagissent aussitôt",
+    "de": "Tippen auf die Taskleiste wirkt sofort",
+    "ko": "작업 표시줄을 탭하면 바로 반응해요"
+   }
+  },
+  {
+   "id": "smooth",
+   "kind": "better",
+   "for": [
+    "windows",
+    "ipad",
+    "iphone"
+   ],
+   "title": {
+    "en": "Smoother motion, up to 120 pictures a second",
+    "es": "Movimiento más fluido, hasta 120 imágenes por segundo",
+    "ar": "حركة أكثر سلاسة، حتى 120 صورة في الثانية",
+    "zh-Hans": "动作更流畅，每秒最多 120 帧",
+    "hi": "ज़्यादा सहज हरकत, प्रति सेकंड 120 तस्वीरों तक",
+    "ru": "Более плавное движение, до 120 кадров в секунду",
+    "ja": "なめらかな動き、最大で毎秒120フレーム",
+    "pt-BR": "Movimento mais fluido, até 120 imagens por segundo",
+    "fr": "Des mouvements plus fluides, jusqu’à 120 images par seconde",
+    "de": "Flüssigere Bewegung, bis zu 120 Bilder pro Sekunde",
+    "ko": "더 부드러운 움직임, 초당 최대 120프레임"
+   }
+  },
+  {
+   "id": "over-wifi",
+   "kind": "better",
+   "for": [
+    "windows",
+    "mac",
+    "ipad",
+    "iphone"
+   ],
+   "title": {
+    "en": "Pull out the cable, and the picture goes on over Wi-Fi",
+    "es": "Quita el cable y la imagen sigue por Wi-Fi",
+    "ar": "انزع الكابل وتستمر الصورة عبر Wi-Fi",
+    "zh-Hans": "拔掉线缆，画面通过 Wi-Fi 继续",
+    "hi": "केबल निकालें, तस्वीर Wi-Fi पर चलती रहती है",
+    "ru": "Отключите кабель, и изображение продолжится по Wi-Fi",
+    "ja": "ケーブルを抜いても、映像はWi-Fiで続きます",
+    "pt-BR": "Tire o cabo e a imagem continua pelo Wi-Fi",
+    "fr": "Débranchez le câble, l’image continue en Wi-Fi",
+    "de": "Zieh das Kabel ab, und das Bild läuft über Wi-Fi weiter",
+    "ko": "케이블을 뽑아도 화면은 Wi-Fi로 이어져요"
+   }
+  },
+  {
+   "id": "says-why",
+   "kind": "better",
+   "for": [
+    "ipad",
+    "iphone"
+   ],
+   "title": {
+    "en": "If it can't connect, it says why and what to do",
+    "es": "Si no puede conectarse, dice por qué y qué hacer",
+    "ar": "إذا تعذر الاتصال، يخبرك بالسبب وبما تفعله",
+    "zh-Hans": "无法连接时，会说明原因和解决办法",
+    "hi": "कनेक्ट न हो पाए तो वजह और उपाय बताता है",
+    "ru": "Если не удаётся подключиться, оно скажет почему и что делать",
+    "ja": "接続できないときは、理由と対処を表示します",
+    "pt-BR": "Se não conseguir conectar, diz por quê e o que fazer",
+    "fr": "S’il ne peut pas se connecter, il dit pourquoi et quoi faire",
+    "de": "Klappt die Verbindung nicht, sagt es warum und was zu tun ist",
+    "ko": "연결되지 않으면 이유와 방법을 알려줘요"
+   }
+  },
+  {
+   "id": "comes-back",
+   "kind": "fixed",
+   "for": [
+    "windows"
+   ],
+   "title": {
+    "en": "The second screen comes back after a crash or a restart",
+    "es": "La segunda pantalla vuelve después de un fallo o un reinicio",
+    "ar": "تعود الشاشة الثانية بعد عطل أو إعادة تشغيل",
+    "zh-Hans": "崩溃或重启后，第二屏幕会恢复",
+    "hi": "क्रैश या रीस्टार्ट के बाद दूसरी स्क्रीन वापस आती है",
+    "ru": "Второй экран возвращается после сбоя или перезапуска",
+    "ja": "クラッシュや再起動のあとも、セカンドスクリーンが戻ります",
+    "pt-BR": "A segunda tela volta depois de uma falha ou reinicialização",
+    "fr": "Le second écran revient après un plantage ou un redémarrage",
+    "de": "Der zweite Bildschirm kommt nach einem Absturz oder Neustart zurück",
+    "ko": "충돌하거나 다시 시작한 뒤에도 두 번째 화면이 돌아와요"
+   }
+  },
+  {
+   "id": "rates",
+   "kind": "fixed",
+   "for": [
+    "windows"
+   ],
+   "title": {
+    "en": "Your monitors keep their own refresh rate",
+    "es": "Tus monitores conservan su propia frecuencia de actualización",
+    "ar": "تحتفظ شاشاتك بمعدل التحديث الخاص بها",
+    "zh-Hans": "显示器会保持自己的刷新率",
+    "hi": "आपके मॉनिटर अपना रिफ़्रेश रेट बनाए रखते हैं",
+    "ru": "Мониторы сохраняют свою частоту обновления",
+    "ja": "モニターのリフレッシュレートが変わりません",
+    "pt-BR": "Seus monitores mantêm a própria taxa de atualização",
+    "fr": "Vos écrans gardent leur propre fréquence d’actualisation",
+    "de": "Deine Monitore behalten ihre eigene Bildwiederholrate",
+    "ko": "모니터가 원래 주사율을 유지해요"
+   }
+  },
+  {
+   "id": "sharp",
+   "kind": "fixed",
+   "for": [
+    "windows",
+    "ipad",
+    "iphone"
+   ],
+   "title": {
+    "en": "Text on the second screen is sharp at every size",
+    "es": "El texto de la segunda pantalla es nítido en todos los tamaños",
+    "ar": "النص على الشاشة الثانية واضح بكل الأحجام",
+    "zh-Hans": "第二屏幕上的文字在各种大小下都清晰",
+    "hi": "दूसरी स्क्रीन का टेक्स्ट हर आकार में साफ़ है",
+    "ru": "Текст на втором экране чёткий при любом размере",
+    "ja": "セカンドスクリーンの文字がどのサイズでもくっきり",
+    "pt-BR": "O texto na segunda tela fica nítido em todos os tamanhos",
+    "fr": "Le texte du second écran est net à toutes les tailles",
+    "de": "Text auf dem zweiten Bildschirm ist in jeder Größe scharf",
+    "ko": "두 번째 화면의 텍스트가 모든 크기에서 선명해요"
+   }
+  },
+  {
+   "id": "wakes",
+   "kind": "fixed",
+   "for": [
+    "ipad",
+    "iphone"
+   ],
+   "title": {
+    "en": "It finds your computer again when that wakes up",
+    "es": "Vuelve a encontrar tu computadora cuando se activa",
+    "ar": "يعثر على الكمبيوتر مجددًا عند استيقاظه",
+    "zh-Hans": "电脑唤醒后，会重新找到它",
+    "hi": "कंप्यूटर के जागने पर उसे फिर ढूँढ लेता है",
+    "ru": "Снова находит компьютер, когда тот выходит из сна",
+    "ja": "コンピューターがスリープから復帰すると、また見つけます",
+    "pt-BR": "Encontra seu computador de novo quando ele desperta",
+    "fr": "Il retrouve votre ordinateur à son réveil",
+    "de": "Findet deinen Computer wieder, wenn er aufwacht",
+    "ko": "컴퓨터가 잠에서 깨면 다시 찾아요"
+   }
+  }
+ ]
+}

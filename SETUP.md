@@ -306,19 +306,19 @@ connect, or from **Settings** in the controls while streaming.
 The Windows and iPad apps can have different version numbers. Update the
 device named in the message.
 
-**On the PC**, a banner says **EternalMonitor … for Windows is available**.
-If you installed with Setup and you're streaming, click **Update after streaming**
-to keep your iPad connected. Stop streaming when you're ready, or use
-**Stop and update** to start the update right away. Otherwise, use **Update now**.
-Windows asks for permission before the installer runs. When the app opens
-again, connect your iPad. The banner confirms when the connected iPad
-reports receiving video. If you switch iPads, it waits for the new iPad to
-confirm its own picture.
+**On the PC**, a line at the bottom of the window says what gets better.
+Click **Update now**. It takes about half a minute, and Windows asks for
+permission once. A small window says how far it is while EternalMonitor is
+closed, and then the app opens again. If your iPad is connected, its picture
+comes back by itself. **When I'm done** waits until you disconnect.
 
 If **Update now** opens the download page, run the Windows installer yourself.
-**Later** hides the banner until the next day. A reminder window can also
-appear while no iPad is connected. After **Later** it comes back at most
-every three days.
+**Later** asks again in a week, then in a month. After that a small **Update**
+stays at the top of the window. If you quit while an update is ready,
+**Update and close** installs it and leaves EternalMonitor closed.
+
+After an update, **What's new** shows what changed, on the PC and on the iPad.
+It's in **Settings** too, and on the PC under **Help**.
 
 In the PC window's **Settings**, **Check for updates automatically** turns the
 daily check on or off. **Check now**, under **Advanced**, checks right away.
@@ -415,7 +415,6 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 | **Your PC needs an update** | EternalMonitor on your PC is older than the iPad app, and the two can't connect. | On the PC, the window says **Update this PC to connect your iPad**. Click **Update now**. If the button says **Check for updates** instead, click it, then click **Update now** when it appears. If no update is found, click **Download from the website** and run the installer. |
 | **This app and EternalMonitor on your PC are different versions. Update both, then try again.** | The two apps can't connect. | Install matching versions on both, then connect again. |
 | **A new version is ready in TestFlight** | A newer iPad app is available. TestFlight builds only. | Tap **Open TestFlight**, then **Update**. |
-| **A new version of EternalMonitor is ready** | A newer TestFlight build is available, and updating is recommended. | Tap **Open TestFlight**, then **Update**. **Later** asks again in three days. |
 | **Apple Pencil can't draw on this PC. Update EternalMonitor on the PC; Windows 10 needs version 1809 or later.** | The PC has an older EternalMonitor, or Windows 10 older than version 1809. | Update EternalMonitor on the PC, and update Windows. |
 | **That code isn't from EternalMonitor. Scan the one your PC shows.** or **That code couldn't be read. Scan it again, or type the address.** | The camera read a different code, or couldn't read it. | Scan the code in the PC window, or type the address instead. |
 
@@ -439,11 +438,13 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 | **Restart the stream to use your changes** | Some choices under **Advanced** only apply when the stream restarts. | Click **Restart now**. The iPad reconnects by itself. |
 | **Update the iPad app to connect** | The iPad app is older than EternalMonitor on the PC. | On the iPad, update EternalMonitor in the App Store, or in TestFlight if you're in the beta. |
 | **Update this PC to connect your iPad** | EternalMonitor on the PC is older than the iPad app. | Click **Update now**. If the button says **Check for updates** instead, the PC doesn't know about the new version yet: click it, then click **Update now** when it appears. If it still finds nothing, click **Download from the website** and run the installer. |
-| **EternalMonitor … is ready** | A new version is ready, and updating is recommended. | Click **Update now**, as on the banner. **Later** asks again in three days. |
 | **Your iPad app is out of date** | The connected iPad has an app older than 0.3.2. It still works. | Update EternalMonitor on the iPad in the App Store or, for beta builds, in TestFlight. |
-| **EternalMonitor … for Windows is available** | A Windows update is ready. | Choose **Update after streaming** to finish your session first, or **Update now** when idle. |
-| **EternalMonitor updates when you stop streaming** | The update is waiting for the stream to end. | Choose **Cancel** to remove it or **Stop and update** to end the stream now. Windows will ask for permission to install. |
-| **The update did not finish** | The update couldn't download or install. You still have the old version. | Click **Try again**. If it fails again, click **Download from the website** and run the installer. |
+| **… is ready**, with EternalMonitor and the version, or **A new Beta is ready** | There is an update for the PC. **What's new** shows what it brings. | Click **Update now**, or **When I'm done** to finish your session first. |
+| **It updates when you disconnect** | The update waits until your iPad disconnects. | Go on as long as you like. **Do it now** ends the session and updates at once, **Cancel** drops it. |
+| **Not updated. Windows needs a Yes** | Windows asked for permission and didn't get it. Nothing was changed. | Click **Try again**, then **Yes** when Windows asks. |
+| **The download didn't come through** or **The update couldn't start** | Nothing was changed. | Check the internet, then click **Try again**. If it fails again, click **Download from the website** and run the installer. |
+| **The update was stopped halfway** or **Setup couldn't finish** | Some parts may be new and some old. | Click **Update again**. If that doesn't help, click **Download from the website** and run the installer. |
+| **Updated, but the second screen needs a repair** | The new version runs, but Setup couldn't repair the display driver. | Click **Fix it**. |
 | **EternalMonitor could not start** or **EternalMonitor stopped unexpectedly** | The app hit an error. The message names it and the log file. | Open EternalMonitor again; after a failed start it tries another way to draw its window. Update the graphics driver. If it happens again, send the log file it names, from `%APPDATA%\EternalMonitor\logs`, through the feedback form. |
 | **The sound stopped working. Turn PC audio off and on to try again.** | The PC's sound couldn't be captured. The picture keeps working. | Open **Settings**, click **Advanced** and turn **PC audio** off and on again. Or click **Sound on iPad** in the PC window twice. |
 
@@ -490,9 +491,10 @@ them before posting publicly. Keep the QR code private while it's on the
 screen, because anyone who scans it can connect. It changes after each use
 and every ten minutes, so an old picture of it stops working.
 
-Pairing keeps other people on your network from connecting, but the stream
-itself is not encrypted. Use EternalMonitor on networks you trust, such as
-your home Wi-Fi.
+Pairing keeps other people on your network from connecting. Between versions 0.4
+and newer, picture, sound and input are encrypted too. If one side is older, they
+are not: update both, and until then use EternalMonitor on networks you trust,
+such as your home Wi-Fi.
 
 ### Automatic diagnostics
 

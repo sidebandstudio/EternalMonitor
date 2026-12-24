@@ -14,7 +14,7 @@ Beside the limit per address, the host takes at most 10 wrong codes in 10 minute
 
 An exact retransmission of an accepted HELLO receives the original ACK, so a lost ACK does not invalidate a successful code entry. Changed credentials or handshake fields require fresh authorization. Only the ACK of a new pairing, with the code, the QR code or over USB, contains the host token. An iPad that reconnects with its saved token gets an ACK without it and keeps the token it has. Failed and busy ACKs never contain the host token.
 
-Pairing authorizes a connection. Media and control packets are not encrypted; use a trusted LAN or an encrypted network tunnel. Anyone with the saved host settings or a captured token can authenticate until the token is regenerated, and anyone with the QR code for as long as its key works. Keep these private.
+Pairing authorizes a connection. Between versions 0.4 and newer, media and control packets are encrypted with a key of the device's own. With an older version on either side they are not; use a trusted LAN or an encrypted network tunnel then. Anyone with the saved host settings or a captured token can authenticate until the token is regenerated, and anyone with the QR code for as long as its key works. Keep these private.
 
 ## Verification
 

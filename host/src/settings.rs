@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Deserializer, Serialize};
 use tracing::{info, warn};
 
+use crate::star::StarAsk;
+
 const SETTINGS_FILE_NAME: &str = "settings.json";
 const APP_FOLDER: &str = "EternalMonitor";
 
@@ -61,6 +63,9 @@ pub struct SettingsFile {
     /// releases.
     #[serde(default = "default_true")]
     pub beta_updates: bool,
+    /// The same on a finished version, where only the user turns it on.
+    #[serde(default)]
+    pub try_beta: bool,
     /// DXGI `DeviceName` of the capture display (e.g. `\\.\DISPLAY3`).
     /// `None` means auto (primary monitor).
     #[serde(default)]
@@ -115,6 +120,9 @@ pub struct SettingsFile {
     /// asked for in Help while no iPad was there.
     #[serde(default)]
     pub tour_due: bool,
+    /// The last version What's new told about. `None` before there was one.
+    #[serde(default)]
+    pub whats_new_seen: Option<String>,
     /// How far the first start of a new install has got. Older settings have
     /// none, so nobody who already uses the app sees it.
     #[serde(default, deserialize_with = "read_welcome")]
@@ -151,9 +159,13 @@ pub struct SettingsFile {
     /// sent another way. It never shows again.
     #[serde(default)]
     pub feedback_ask_done: bool,
-    /// The GitHub star card in Settings was clicked; it says thank you since.
+    /// The GitHub star was clicked, in Settings or anywhere else: it is
+    /// filled since, and nobody asks for it.
     #[serde(default)]
     pub star_clicked: bool,
+    /// The days counted up to the question about a star, and its answers.
+    #[serde(default, skip_serializing_if = "StarAsk::is_new")]
+    pub star_ask: StarAsk,
     /// macOS: capture the real screen, on a second-screen virtual display
     /// while a client is connected (mirroring the main display otherwise).
     /// Off by default: the macOS host then streams its synthetic test
@@ -427,6 +439,7 @@ impl Default for SettingsFile {
             encoder_input: Default::default(),
             check_for_updates: true,
             beta_updates: true,
+            try_beta: false,
             capture_display: None,
             mirror_display: None,
             tablet_mode: false,
@@ -443,6 +456,7 @@ impl Default for SettingsFile {
             start_on_boot: false,
             ask_start_on_boot: false,
             tour_due: false,
+            whats_new_seen: None,
             welcome: Welcome::Over,
             new_ipads_normal_text: false,
             last_ipad: None,
@@ -453,6 +467,7 @@ impl Default for SettingsFile {
             feedback_sessions: 0,
             feedback_ask_done: false,
             star_clicked: false,
+            star_ask: StarAsk::default(),
             // On a new Mac install. A saved file without the key means off.
             mac_second_screen: cfg!(target_os = "macos"),
             mac_second_screen_grace_secs: default_second_screen_grace_secs(),
@@ -485,8 +500,19 @@ impl SettingsFile {
         }
         self.ask_start_on_boot = true;
         self.tour_due = true;
+        // Nothing is new to someone who never had another version.
+        self.whats_new_seen = Some(env!("CARGO_PKG_VERSION").into());
         self.welcome = Welcome::GetApp;
         self.new_ipads_normal_text = true;
+    }
+
+    /// Whether `version` is offered Betas.
+    pub fn gets_betas(&self, version: &str) -> bool {
+        if crate::updates::is_beta(version) {
+            self.beta_updates
+        } else {
+            self.try_beta
+        }
     }
 
     /// Upgrade old settings once, before networking starts. An invalid or
@@ -705,6 +731,32 @@ fn holds_nothing(dir: &Path) -> bool {
 mod tests {
     use super::*;
 
+    /// Every version so far saved `beta_updates: true`, finished or not. It
+    /// turns nothing on in a finished version.
+    #[test]
+    fn a_finished_version_gets_betas_only_when_the_user_asked() {
+        let (finished, beta) = ("0.4.0", "0.4.0-beta.20261224.60");
+        let saved = |more: &str| -> SettingsFile {
+            let old = r#"{"bitrate_mbps":15,"target_fps":60,"start_on_boot":false"#;
+            serde_json::from_str(&format!("{old}{more}}}")).unwrap()
+        };
+        for more in ["", r#","beta_updates":true"#, r#","beta_updates":false"#] {
+            assert!(!saved(more).gets_betas(finished), "{more}");
+        }
+        let mut settings = saved("");
+        assert!(settings.gets_betas(beta));
+        assert!(!SettingsFile::default().gets_betas(finished));
+        // It lasts through the Beta and the next finished version.
+        for on in [true, false] {
+            // As the switch in Settings does.
+            (settings.beta_updates, settings.try_beta) = (on, on);
+            let text = serde_json::to_string(&settings).unwrap();
+            settings = serde_json::from_str(&text).unwrap();
+            assert_eq!(settings.gets_betas(finished), on);
+            assert_eq!(settings.gets_betas(beta), on);
+        }
+    }
+
     #[test]
     fn a_new_install_starts_with_a_second_screen_only_on_windows_11() {
         for (windows_11, target) in [
@@ -721,6 +773,8 @@ mod tests {
             );
             assert!(saved.ask_start_on_boot && saved.tour_due && saved.new_ipads_normal_text);
             assert_eq!(saved.welcome, Welcome::GetApp);
+            let now = Some(env!("CARGO_PKG_VERSION"));
+            assert_eq!(saved.whats_new_seen.as_deref(), now, "nothing is new yet");
         }
         // Saved before the question existed: a mirror stays a mirror, and
         // nothing is asked.
@@ -729,6 +783,7 @@ mod tests {
         assert_eq!(old.capture_display, None);
         assert!(!old.ask_start_on_boot && !old.tour_due && !old.new_ipads_normal_text);
         assert_eq!(old.welcome, Welcome::Over);
+        assert_eq!(old.whats_new_seen, None);
     }
 
     #[test]
@@ -1151,6 +1206,7 @@ mod tests {
         let old = r#"{"bitrate_mbps":15,"target_fps":60,"start_on_boot":false}"#;
         let parsed: SettingsFile = serde_json::from_str(old).unwrap();
         assert!(!parsed.star_clicked);
+        assert!(parsed.star_ask.is_new());
         assert!(!parsed.feedback_ask_done);
         assert_eq!(parsed.feedback_sessions, 0);
 
@@ -1159,6 +1215,11 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let settings = SettingsFile {
             star_clicked: true,
+            star_ask: StarAsk {
+                days: 4,
+                last_day: 20261224,
+                ..Default::default()
+            },
             feedback_sessions: 2,
             feedback_ask_done: true,
             ..Default::default()
@@ -1167,6 +1228,7 @@ mod tests {
         let parsed: SettingsFile =
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert!(parsed.star_clicked);
+        assert_eq!(parsed.star_ask, settings.star_ask);
         assert!(parsed.feedback_ask_done);
         assert_eq!(parsed.feedback_sessions, 2);
         fs::remove_dir_all(dir).unwrap();

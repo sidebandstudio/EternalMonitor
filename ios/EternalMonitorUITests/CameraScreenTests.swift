@@ -43,7 +43,6 @@ final class CameraScreenTests: UITestCase {
     }
 
     func testATapStartsTheCameraAndStopEndsIt() {
-        defer { rotate(.portrait) }
         let app = open("camera")
         let front = app.buttons["camera.front"]
         XCTAssertTrue(front.waitForExistence(timeout: 30))
@@ -55,6 +54,7 @@ final class CameraScreenTests: UITestCase {
         XCTAssertTrue(stop.waitForExistence(timeout: 30))
         assertRedEdge(true, "the camera")
         rotate(.landscapeLeft)
+        assertTurned(app, to: .landscapeLeft)
         XCTAssertTrue(stop.waitForExistence(timeout: 30))
         app.buttons["camera.flip"].tap()
         let back = NSPredicate(format: "value == %@", "Back camera")
@@ -70,10 +70,10 @@ final class CameraScreenTests: UITestCase {
 
     /// However large the text is, nobody has to scroll to say no.
     func testTheAnswersStayInViewUnderTheLargestText() {
-        defer { rotate(.portrait) }
         rotate(.landscapeLeft)
         let app = open("camera-over-unknown", ["-appLanguage", "de", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
         XCTAssertTrue(app.buttons["camera.notNow"].waitForExistence(timeout: 30))
+        assertTurned(app, to: .landscapeLeft)
         capture("camera-asks-in-the-largest-text")
         // Nor to read what they say it to.
         let title = app.staticTexts["camera.title"]

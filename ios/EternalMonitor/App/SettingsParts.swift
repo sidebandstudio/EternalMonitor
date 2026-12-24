@@ -292,13 +292,15 @@ struct SettingsAction: View {
     let title: String
     var detail: String?
     var symbol = "chevron.forward"
+    var tint = Theme.textFaint
+    var symbolSize: CGFloat = 13
 
     var body: some View {
         HStack(spacing: 16) {
             SettingsLabel(title: title, detail: detail)
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Theme.textFaint)
+                .font(.system(size: symbolSize, weight: .semibold))
+                .foregroundStyle(tint)
                 .accessibilityHidden(true)
         }
         .modifier(SettingsRowSpace())

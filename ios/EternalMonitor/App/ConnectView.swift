@@ -33,7 +33,10 @@ struct ConnectView: View {
     @State private var showSettings = false
     @State private var showQRScanner = false
     @State private var preparingFeedback = false
-    @State private var starAsk = StarAsk()
+    @State private var star: StarQuestion.Phase?
+    @State private var starShows = false
+    @State private var touches = TouchCount.Count()
+    @ObservedObject private var whatsNew = WhatsNew.shared
     /// The iPad can't read its pairings, and the person starts over.
     @State private var forgetsPairings = false
     /// The person wants to forget the PC that isn't answering.
@@ -48,9 +51,34 @@ struct ConnectView: View {
                 .id(screen)
                 .transition(reduceMotion ? .opacity : .modifier(active: Rise(shown: false), identity: Rise(shown: true)))
             corners(screen)
-            // One thing at a time.
-            UpdatePopup(allowed: facts.offersUpdate && didSeeOnboarding && !showSettings && !showQRScanner && help == nil
-                && feedback == nil && !preparingFeedback && !asksForFeedback)
+            if let star {
+                StarQuestion(phase: star, star: openRepository, notNow: {
+                    connectionManager.starNotNow()
+                    starGoes()
+                })
+                .padding(.horizontal, 16)
+                .padding(.bottom, DeviceNoun.isPhone ? 12 : 24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .opacity(starShows ? 1 : 0)
+                .modifier(Lowered(by: starShows || reduceMotion ? 0 : 12).ignoredByLayout())
+                .allowsHitTesting(starShows)
+                .onAppear { withAnimation(StarQuestion.comes) { starShows = true } }
+            }
+        }
+        .background(TouchCount(count: touches))
+        .task(id: connectionManager.streamEndedHere) { await askForStar() }
+        .task(id: star == .thanks && scenePhase == .active) {
+            // The browser comes first. This is there for a moment afterwards.
+            guard star == .thanks, scenePhase == .active else { return }
+            try? await Task.sleep(for: .seconds(1.8))
+            if !Task.isCancelled { starGoes() }
+        }
+        .onChange(of: around(screen).isCalm) { _, calm in
+            // It went by itself: that is no answer.
+            if !calm { starGoes() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background, star == .asks { (star, starShows) = (nil, false) }
         }
         .animation(reduceMotion ? .linear(duration: 0.1) : Motion.screen, value: screen)
         .tint(Theme.accent)
@@ -374,24 +402,21 @@ struct ConnectView: View {
         connectionManager.isIdleOnConnect && connectionManager.feedbackAsk.due(streaming: false)
     }
 
-    /// Small cards above the PCs: an update, the feedback ask, an old PC app,
-    /// or the star. Never while something is happening.
+    /// Small cards above the PCs: an update, the feedback ask or an old PC
+    /// app. Never while something is happening.
     @ViewBuilder private var notices: some View {
+        UpdatedLine()
         UpdateBanner()
         if asksForFeedback {
             FeedbackAskCard(send: {
                 withAnimation(Motion.fade) { connectionManager.finishFeedbackAsk() }
                 startFeedback()
             }, notNow: { withAnimation(Motion.fade) { connectionManager.finishFeedbackAsk() } })
+                .onAppear { connectionManager.feedbackAskSeen() }
         }
         if let card = oldPC.card {
             OldPCCard(card: card, pc: scanner.hosts.first { $0.pcName == card.pc }.map { computers.computer($0, among: scanner.hosts) }
                 ?? computers.computer(card.pc), close: { withAnimation(Motion.fade) { oldPC.close() } })
-        }
-        if starAsk.shown(connectionManager.feedbackAsk, streaming: false, updateBanner: updates.banner != nil) {
-            StarAskCard(thanked: starAsk.tapped, open: openRepository, close: {
-                withAnimation(Motion.fade) { starAsk.close() }
-            })
         }
     }
 
@@ -416,12 +441,45 @@ struct ConnectView: View {
         }
     }
 
-    /// The star card: the repository in the browser, as Settings' link
-    /// opens it, and the card's thank-you from then on.
+    // MARK: - The star
+
+    /// What is around the question about a star.
+    private func around(_ screen: ConnectScreen) -> StarAround {
+        StarAround(elsewhere: ![.pcs, .looking].contains(screen),
+                   connection: !connectionManager.isIdleOnConnect || connectionManager.lostPC != nil || connectionManager.notPrivate != nil,
+                   firstStart: !didSeeOnboarding,
+                   update: updates.banner != nil || updates.waiting != nil,
+                   news: whatsNew.page != nil || whatsNew.line != nil,
+                   notice: asksForFeedback || oldPC.card != nil,
+                   open: showSettings || showQRScanner || preparingFeedback || forgetsPairings || forgetsPC || help != nil || feedback != nil)
+    }
+
+    /// Two seconds after a stream was ended here, if all is quiet by then.
+    /// Otherwise it waits for the next one.
+    private func askForStar() async {
+        guard let ended = connectionManager.streamEndedHere else { return }
+        let before = touches.touches
+        let left = StarAsk.wait + ended.timeIntervalSinceNow
+        // This screen came back much later.
+        guard left > -1 else { return }
+        try? await Task.sleep(for: .seconds(max(0, left)))
+        guard !Task.isCancelled, touches.touches == before, UIApplication.shared.applicationState == .active,
+              connectionManager.asksForStar(around: around(facts.screen)) else { return }
+        star = .asks
+    }
+
+    /// From wherever it is, also while it comes in.
+    private func starGoes() {
+        withAnimation(StarQuestion.goes) { starShows = false } completion: {
+            if !starShows { star = nil }
+        }
+    }
+
     private func openRepository() {
+        Haptics.play(.star)
+        connectionManager.starTapped()
+        withAnimation(Motion.fade) { star = .thanks }
         if let url = URL(string: Feedback.repoURL) { openURL(url) }
-        SupportDiagnostics.shared.record("info", "feedback", "GitHub star card tapped")
-        withAnimation(Motion.fade) { starAsk.tap() }
     }
 }
 
@@ -450,7 +508,7 @@ enum FirstRun {
         "preferUSB", "promotionEnabled",
         "checkForUpdates", "updateDismissedBuild", "updatePopupClosedBuild",
         DiagnosticsUpload.enabledKey, FeedbackAsk.sessionsKey, FeedbackAsk.doneKey,
-        StarAsk.tappedKey, StarAsk.closedKey,
+        StarAsk.keptKey, StarAsk.tappedKey, StarAsk.closedKey,
     ]
 
     /// A fresh install: no PC paired and none of `upgradeKeys` saved.

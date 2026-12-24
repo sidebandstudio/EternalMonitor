@@ -4,13 +4,18 @@
 //! Automation contract, shared with `scripts/win/Inspect-Host.ps1` and
 //! `tests/gui_snapshots.rs`. Keep these names when changing copy:
 //! - in the bar at the top, "Help" and "Settings", or "Back" on a page
-//!   opened from them; Help offers "Fix a problem", "Check connection" and
-//!   "Send feedback";
+//!   opened from them; Help offers "Fix a problem", "Check connection", "Send
+//!   feedback" and "What's new"; "Update" is there once Later was said three
+//!   times, and "What's new" while it waits;
+//! - in the line at the bottom, "Later" and "Update now" when there is an
+//!   update, "When I'm done" too while an iPad is connected, then "Cancel";
+//! - on "What's new in EternalMonitor", see [`whats_new`];
 //! - on a new install, until the first picture, "Skip" at the bottom ends
 //!   the first start ([`welcome`]). It begins with the image "Code for the
 //!   app" and "I have it already", which leads to the image "QR code"; there
 //!   the button for help is "It can't find this PC". In Help, "Show the first
-//!   start again" brings it back;
+//!   start again" brings it back. An update is offered, and What's new comes,
+//!   only when it is over;
 //! - on the home page while no iPad is connected, the image "QR code", or
 //!   "Connect another iPad" to get it, and "My iPad can't find this PC";
 //! - on "Fix it", its title, "Stop" while it looks, "Done" once it works,
@@ -38,8 +43,8 @@
 //! out what only works on Windows: which screen to show, the second screen's
 //! size and direction, the graphics card, encoder and window drawing rows,
 //! the connection check, starting with Windows and the tray. It has no updates
-//! (`Updater::off`): no checks, banners or popup, and a version mismatch
-//! only says which side is older.
+//! (`Updater::off`): no checks and no line about them, and a version mismatch
+//! only says which side is older. What's new is the same.
 
 mod agent_asks;
 mod cable_window;
@@ -70,6 +75,7 @@ pub(crate) mod renderer;
 mod screen_asks;
 mod settings_advanced;
 mod sign_in;
+mod star_ask;
 mod store_code;
 mod streaming;
 mod tablet_monitor;
@@ -79,9 +85,13 @@ mod tour;
 mod tray;
 #[cfg(windows)]
 pub(crate) use tray::ClosingSign;
+mod scenes;
+#[cfg(windows)]
+mod tray_icon;
+mod try_beta;
 mod update_banner;
-mod update_toast;
 mod welcome;
+mod whats_new;
 mod widgets;
 
 #[cfg(debug_assertions)]
@@ -157,6 +167,8 @@ enum Page {
     Device,
     Buttons,
     Obs,
+    WhatsNew,
+    Changes,
 }
 
 struct StatsSnapshot {
@@ -400,6 +412,11 @@ const WINDOW_SIZE: egui::Vec2 = vec2(820.0, 640.0);
 /// Pages grow with the window up to this.
 const PAGE_WIDTH: f32 = 880.0;
 
+/// What a wide window leaves on each side of a page.
+fn page_side(window: f32) -> f32 {
+    ((window - PAGE_WIDTH) / 2.0).max(28.0)
+}
+
 const HISTORY_SAMPLES: usize = 240; // one minute at 4 Hz
 
 impl History {
@@ -463,19 +480,23 @@ pub struct AnalyzerApp {
     settings_encoder_input: crate::encoder::input::EncoderInput,
     settings_check_updates: bool,
     settings_beta_updates: bool,
+    settings_try_beta: bool,
+    /// The code for the app's Beta, while Settings shows it.
+    beta_code: (bool, store_code::StoreCode),
     updates: crate::updates::Updater,
-    update_notices: std::sync::mpsc::Receiver<String>,
-    /// The update popup is on screen; it stays until a button is chosen.
-    update_popup_open: bool,
+    /// The line about updates, also while it closes.
+    update_line: Option<update_banner::Line>,
+    /// "What's new" is open there.
+    update_more: bool,
+    update_fixes: bool,
+    /// Later was just clicked, and what comes of it.
+    update_said: Option<(crate::updates::Again, f64)>,
+    news: whats_new::WhatsNew,
     cable_window_open: bool,
     /// A restarted update waits for decoded video even after its banner is dismissed.
     update_video: update_banner::UpdateVideo,
     connection_check: Option<connection_check::Check>,
     fix: page_fix::FixIt,
-    /// When an iPad last had a session, for the popup's quiet period. Starts
-    /// at launch: after a login start, a USB iPad connects within seconds.
-    ipad_last_seen: Option<Instant>,
-    popup_quiet: Duration,
     /// "Your iPad app is out of date" was dismissed for this run.
     ipad_notice_dismissed: bool,
     settings_packet_size: u32,
@@ -538,6 +559,7 @@ pub struct AnalyzerApp {
     feedback: Option<feedback_panel::Draft>,
     feedback_ask: crate::feedback::Ask,
     star_clicked: bool,
+    star: star_ask::StarQuestion,
     /// Settings > Advanced is open.
     advanced_open: bool,
     /// What Share technical details sends is spelled out.
@@ -701,7 +723,6 @@ impl AnalyzerApp {
 
         #[cfg(windows)]
         let tray = tray::Tray::new(cc, persisted.keep_running_in_tray);
-        let (send_update_notice, update_notices) = std::sync::mpsc::channel();
         // The updater fetches and starts the Windows installer. The Mac host
         // has no updates yet: it never checks or offers one.
         let updates = if platform == Platform::Mac {
@@ -710,15 +731,10 @@ impl AnalyzerApp {
             let ctx = cc.egui_ctx.clone();
             crate::updates::Updater::start(
                 persisted.check_for_updates,
-                persisted.beta_updates,
+                persisted.gets_betas(env!("CARGO_PKG_VERSION")),
                 control.shared.session.clone(),
                 control.shared.handoff.clone(),
-                std::sync::Arc::new(move |version: Option<&str>| {
-                    if let Some(version) = version {
-                        let _ = send_update_notice.send(version.to_owned());
-                    }
-                    ctx.request_repaint();
-                }),
+                std::sync::Arc::new(move || ctx.request_repaint()),
             )
         };
         *control.shared.encoder_input.lock() = overrides.encoder_input.value;
@@ -742,15 +758,20 @@ impl AnalyzerApp {
             settings_encoder_input: persisted.encoder_input,
             settings_check_updates: persisted.check_for_updates,
             settings_beta_updates: persisted.beta_updates,
-            update_notices,
-            update_video: update_banner::UpdateVideo::new(updates.just_installed()),
+            settings_try_beta: persisted.try_beta,
+            beta_code: (false, store_code::StoreCode::new(store_code::Store::Beta)),
+            update_video: update_banner::UpdateVideo {
+                waiting: updates.just_installed(),
+            },
             updates,
-            update_popup_open: false,
+            update_line: None,
+            update_more: false,
+            update_fixes: false,
+            update_said: None,
+            news: whats_new::WhatsNew::new(persisted.whats_new_seen.clone()),
             cable_window_open: false,
             connection_check: None,
             fix: page_fix::FixIt::new(&cc.egui_ctx, persisted.fix_resume),
-            ipad_last_seen: Some(popup_now()),
-            popup_quiet: popup_quiet(),
             ipad_notice_dismissed: false,
             settings_packet_size: u32::from(persisted.max_dgram.clamp(576, 1400)),
             control,
@@ -808,6 +829,7 @@ impl AnalyzerApp {
                 persisted.feedback_ask_done,
             ),
             star_clicked: persisted.star_clicked,
+            star: star_ask::StarQuestion::new(persisted.star_ask),
             advanced_open: false,
             diagnostics_open: false,
             listen_choices: Default::default(),
@@ -913,6 +935,7 @@ impl AnalyzerApp {
             encoder_input: self.settings_encoder_input,
             check_for_updates: self.settings_check_updates,
             beta_updates: self.settings_beta_updates,
+            try_beta: self.settings_try_beta,
             capture_display: if self.settings_capture_display.is_empty() {
                 None
             } else {
@@ -943,6 +966,7 @@ impl AnalyzerApp {
                 .welcome
                 .as_ref()
                 .map_or_else(Default::default, |welcome| welcome.to_save()),
+            whats_new_seen: self.news.seen.clone(),
             last_ipad: self.last_ipad.clone(),
             ipad_fit: self.ipad_fit.clone(),
             keep_running_in_tray: self.settings_keep_running_in_tray,
@@ -954,6 +978,7 @@ impl AnalyzerApp {
             feedback_sessions: self.feedback_ask.long_sessions,
             feedback_ask_done: self.feedback_ask.done,
             star_clicked: self.star_clicked,
+            star_ask: self.star.kept.clone(),
             window_drawing: self.settings_window_drawing,
             gpu_switch: self.control.shared.gpu_switch.lock().clone(),
             fix_resume: self.fix.resume(),
@@ -1353,12 +1378,6 @@ impl AnalyzerApp {
         self.persist_settings();
     }
 
-    fn set_beta_updates(&mut self, enabled: bool) {
-        self.settings_beta_updates = enabled;
-        self.updates.set_beta(enabled);
-        self.persist_settings();
-    }
-
     fn set_require_pairing(&mut self, required: bool) {
         {
             let mut pairing = self.control.shared.pairing.lock();
@@ -1734,7 +1753,7 @@ impl eframe::App for AnalyzerApp {
     fn on_exit(&mut self) {
         #[cfg(windows)]
         {
-            update_toast::imp::shutdown();
+            tray_icon::shutdown();
             self.tray.set_enabled(false);
             self.record_tray_icon_use();
         }
@@ -1799,17 +1818,21 @@ impl eframe::App for AnalyzerApp {
             self.restart_bar(ui);
         }
         self.welcome_strip(ui, &client);
+        let room = ui.available_height();
+        self.update_line(ui);
+        self.whats_new_end(ui);
+        // The line about updates takes its part of the window.
+        let window = ctx.content_rect().size() - vec2(0.0, room - ui.available_height());
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(CANVAS))
             .show(ui, |ui| {
-                let window = ctx.content_rect().size();
                 egui::ScrollArea::vertical()
                     .id_salt(self.page)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         // A wide window centres the page.
-                        let side = ((ui.available_width() - PAGE_WIDTH) / 2.0).max(28.0);
+                        let side = page_side(ui.available_width());
                         let page = ui.available_rect_before_wrap().shrink2(vec2(side, 0.0));
                         ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
                             // Each page fades and settles in when opened.
@@ -1819,8 +1842,10 @@ impl eframe::App for AnalyzerApp {
                             ui.set_opacity(shown);
                             ui.spacing_mut().item_spacing.y = 10.0;
                             self.tick_updates(ui.ctx(), &client);
-                            self.update_banner(ui, &client);
+                            let top = ui.cursor().top();
+                            self.mismatch_notice(ui, &client);
                             self.restart_banner(ui);
+                            self.star.notice = ui.cursor().top() > top;
                             // Rated at every report, whichever page shows it.
                             self.quality
                                 .update(client.session_id, client.report.as_ref());
@@ -1833,6 +1858,8 @@ impl eframe::App for AnalyzerApp {
                                 Page::Device => self.device_page(ui, &client),
                                 Page::Buttons => self.buttons_page(ui),
                                 Page::Obs => self.obs_page(ui),
+                                Page::WhatsNew => self.whats_new_page(ui),
+                                Page::Changes => self.changes_page(ui),
                             }
                             ui.add_space(12.0);
                         });
@@ -1841,10 +1868,10 @@ impl eframe::App for AnalyzerApp {
 
         self.draw_connection_check(&ctx, &snap, &client);
         self.cable_window(&ctx, &snap);
-        self.update_popup(&ctx, &client);
         self.draw_feedback_panel(&ctx, &client);
         self.tour(&ctx, &client);
         self.quit_question(&ctx);
+        self.star_question(&ctx, &snap, &client);
         self.finish_sign_in_pass(&ctx);
     }
 
@@ -1862,9 +1889,6 @@ impl eframe::App for AnalyzerApp {
             self.tray.retry_icon();
             self.record_tray_icon_use();
         }
-        for version in self.update_notices.try_iter() {
-            update_toast::show(ctx, &version);
-        }
         self.flush_settings_if_due();
         self.save_new_token();
 
@@ -1874,6 +1898,7 @@ impl eframe::App for AnalyzerApp {
         let client = ClientSnapshot::take(&self.control);
         i18n::for_iphone(self.owner_has_iphone(&client));
         self.observe_session(&client);
+        self.star_logic(ctx, &client);
         self.fix_logic();
         #[cfg(windows)]
         {
@@ -1987,8 +2012,7 @@ impl AnalyzerApp {
                     .iter()
                     .any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
         });
-        let needs_user =
-            self.update_popup_open || self.cable_window_open || widgets::warning_shown(ctx);
+        let needs_user = self.cable_window_open || widgets::warning_shown(ctx);
         let Some(sign_in) = self.sign_in.as_mut() else {
             return;
         };
@@ -2020,7 +2044,8 @@ impl AnalyzerApp {
         };
         let mut shown = false;
         let output = offscreen.run_ui(input, |ui| {
-            self.update_banner(ui, &client);
+            self.update_line(ui);
+            self.mismatch_notice(ui, &client);
             self.restart_banner(ui);
             self.notices(ui, &snap);
             shown = widgets::warning_shown(ui.ctx()) || self.home_warns(&snap, &client);
@@ -2047,43 +2072,6 @@ impl AnalyzerApp {
     }
 }
 
-/// The time the update popup's quiet period reads. Debug builds let the GUI
-/// tests hold it and move it themselves, so whether the popup waited does
-/// not depend on how fast a machine draws frames. Release builds always
-/// read the real time.
-#[cfg(debug_assertions)]
-static POPUP_CLOCK: parking_lot::Mutex<Option<Instant>> = parking_lot::Mutex::new(None);
-
-/// Debug builds only: runs the popup's quiet period on `now` instead of the
-/// real time, until called with `None`.
-#[cfg(debug_assertions)]
-#[doc(hidden)]
-pub fn set_popup_clock(now: Option<Instant>) {
-    *POPUP_CLOCK.lock() = now;
-}
-
-fn popup_now() -> Instant {
-    #[cfg(debug_assertions)]
-    if let Some(now) = *POPUP_CLOCK.lock() {
-        return now;
-    }
-    Instant::now()
-}
-
-/// [`update_banner::POPUP_QUIET`]. Debug builds only:
-/// `ETERNAL_UPDATE_POPUP_QUIET_MS` shortens it for the GUI tests.
-fn popup_quiet() -> Duration {
-    if cfg!(debug_assertions) {
-        if let Some(ms) = std::env::var("ETERNAL_UPDATE_POPUP_QUIET_MS")
-            .ok()
-            .and_then(|ms| ms.parse().ok())
-        {
-            return Duration::from_millis(ms);
-        }
-    }
-    update_banner::POPUP_QUIET
-}
-
 // ── The bar at the top ──────────────────────────────────────────────────────
 
 impl AnalyzerApp {
@@ -2103,6 +2091,8 @@ impl AnalyzerApp {
                 ui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     match self.page {
+                        // There is nowhere to go back to.
+                        Page::WhatsNew if self.whats_new_came_by_itself() => self.draw_brand(ui),
                         Page::Home => {
                             // The first pages have the logo themselves.
                             let has_logo = |welcome: &welcome::Welcome| welcome.has_logo();
@@ -2118,6 +2108,10 @@ impl AnalyzerApp {
                                         open = Some(Page::Settings);
                                     }
                                     self.help_menu(ui, snap);
+                                    if self.welcome.is_none() {
+                                        self.whats_new_button(ui);
+                                        self.small_update_button(ui);
+                                    }
                                 },
                             );
                         }
@@ -2137,6 +2131,8 @@ impl AnalyzerApp {
             });
         match open {
             Some(_) if self.page == Page::Fix => self.leave_fix(),
+            Some(_) if self.page == Page::WhatsNew => self.leave_whats_new(),
+            Some(_) if self.page == Page::Changes => self.leave_changes(),
             Some(page) => {
                 self.device.close();
                 self.page = page;
@@ -2146,6 +2142,7 @@ impl AnalyzerApp {
     }
 
     fn help_menu(&mut self, ui: &mut egui::Ui, snap: &StatsSnapshot) {
+        let ctx = ui.ctx().clone();
         let button = widgets::tool_button(ui, Icon::Help, tr("Help"));
         self.tour.help = Some(button.rect);
         let mut stands = false;
@@ -2169,6 +2166,12 @@ impl AnalyzerApp {
             }
             if item(tr("Send feedback")) {
                 self.open_feedback();
+            }
+            if whats_new::exists(self.platform) && item(tr("What's new")) {
+                self.open_whats_new();
+            }
+            if item(tr("Star on GitHub")) {
+                self.open_star(&ctx);
             }
             if item(tr("Show the short tour")) {
                 self.tour.asked = true;
@@ -2545,8 +2548,8 @@ pub(in crate::gui) fn trim_working_set() {}
 /// window's own thread may be stuck in the graphics driver.
 #[cfg(windows)]
 fn remove_icons() {
-    update_toast::imp::shutdown();
-    update_toast::imp::disable_tray();
+    tray_icon::shutdown();
+    tray_icon::disable_tray();
 }
 
 /// Set from a termination signal handler (async-signal-safe: a store). The
@@ -2669,7 +2672,7 @@ pub fn run_gui(
         Box::new(move |cc| {
             #[cfg(unix)]
             close_when_requested(cc.egui_ctx.clone(), quit.clone());
-            let app = AnalyzerApp::new(cc, control);
+            let app = AnalyzerApp::new(cc, control).telling_whats_new();
             #[cfg(target_os = "macos")]
             app.quits_through_the_window(&cc.egui_ctx);
             #[cfg(target_os = "macos")]

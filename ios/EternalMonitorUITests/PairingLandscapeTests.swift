@@ -4,11 +4,6 @@ import XCTest
 /// and what it says about a wrong code on it in both orientations, without
 /// scrolling, also with very large text. iPad has the room for one column.
 final class PairingLandscapeTests: UITestCase {
-    override func tearDown() {
-        rotate(.portrait)
-        super.tearDown()
-    }
-
     func testTheCodeScreenFitsBothOrientations() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .phone, "iPhone only")
         for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
@@ -94,27 +89,5 @@ final class PairingLandscapeTests: UITestCase {
             }
         }
         for key in keys { XCTAssertTrue(key.isHittable, "\(name): \(key.identifier)", file: file, line: line) }
-    }
-
-    /// A rotation that did nothing would test the other orientation's
-    /// layout, so the app's window must have turned before any check.
-    private func assertTurned(_ app: XCUIApplication, to orientation: UIDeviceOrientation,
-                              file: StaticString = #filePath, line: UInt = #line) {
-        let window = app.windows.firstMatch
-        let turned = NSPredicate { _, _ in
-            let size = window.frame.size
-            return size.width > 0 && (size.width > size.height) == orientation.isLandscape
-        }
-        var result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: turned, object: nil)], timeout: 5)
-        if result != .completed && EMHingeAvailable() {
-            // The Duo's simulator can miss a turn while an app starts, and
-            // takes no second one the same way: once there and back.
-            rotate(orientation.isLandscape ? .portrait : .landscapeLeft)
-            rotate(orientation)
-            result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: turned, object: nil)], timeout: 5)
-        }
-        XCTAssertEqual(result, .completed, "Rotating to \(orientation.isLandscape ? "landscape" : "portrait") did nothing: "
-                       + "the window is \(window.frame.size), the device \(XCUIDevice.shared.orientation.rawValue)",
-                       file: file, line: line)
     }
 }

@@ -283,9 +283,10 @@ failed attempts per source IP in a minute trigger the cooldown; the tracking map
 is bounded. Ten wrong codes from all addresses in ten minutes pause code pairing
 and change the code. Only a new pairing's ACK carries the token. QR links include
 the token. The iPad stores learned credentials in Keychain, clears rejected stale
-tokens, and offers Forget paired hosts. USB trusts physical access. This is
-access control over an unencrypted local connection; video, audio, input and
-pairing credentials are not confidential on the network.
+tokens, and offers Forget paired hosts. USB trusts physical access. Between
+versions 0.4 and newer the connection is encrypted with a key of the device's
+own; with an older version on either side, video, audio, input and pairing
+credentials are not confidential on the network.
 
 Touch coordinates are normalized within the displayed video, excluding letterbox
 bars. The host maps them through the captured output rectangle onto the Windows

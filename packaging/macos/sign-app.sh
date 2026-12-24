@@ -33,7 +33,9 @@ if [[ $app != *.dmg ]]; then
   profile=$app/Contents/embedded.provisionprofile
   rm -f "$profile"
   if [[ -n ${EM_PROVISIONING_PROFILE:-} ]]; then
-    cp "$EM_PROVISIONING_PROFILE" "$profile"
+    # Every user of a Mac has to be able to read it, or the app only opens for
+    # the one who installed it.
+    install -m 644 "$EM_PROVISIONING_PROFILE" "$profile"
     entitlements=$here/Keychain.entitlements
   fi
 fi

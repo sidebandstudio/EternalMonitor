@@ -8,67 +8,67 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "امسح رمز QR الظاهر في EternalMonitor على الكمبيوتر للاتصال دون كتابة عنوانه. ويمكن للكمبيوتر أيضًا استخدام الكاميرا في المكالمات، فقط أثناء سماحك بذلك."
+            "value" : "امسح رمز QR الظاهر في EternalMonitor على الكمبيوتر للاتصال دون كتابة عنوانه. ويمكن لكمبيوتر Windows أيضًا استخدام الكاميرا في المكالمات، فقط أثناء سماحك بذلك."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scanne den QR-Code, den EternalMonitor auf deinem PC zeigt, um dich ohne Adresseingabe zu verbinden. Dein PC kann die Kamera auch für Anrufe nutzen, nur solange du es erlaubst."
+            "value" : "Scanne den QR-Code, den EternalMonitor auf deinem Computer zeigt, um dich ohne Adresseingabe zu verbinden. Ein Windows-PC kann die Kamera auch für Anrufe nutzen, nur solange du es erlaubst."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scan the QR code shown in EternalMonitor on your PC to connect without typing its address. Your PC can also use the camera for calls, only while you allow it."
+            "value" : "Scan the QR code shown in EternalMonitor on your computer to connect without typing its address. A Windows PC can also use the camera for calls, only while you allow it."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Escanea el código QR que muestra EternalMonitor en tu PC para conectarte sin escribir la dirección. Tu PC también puede usar la cámara para llamadas, solo mientras lo permitas."
+            "value" : "Escanea el código QR que muestra EternalMonitor en tu computadora para conectarte sin escribir la dirección. Un PC con Windows también puede usar la cámara para llamadas, solo mientras lo permitas."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Scannez le code QR affiché dans EternalMonitor sur votre PC pour vous connecter sans saisir son adresse. Votre PC peut aussi utiliser la caméra pour les appels, seulement tant que vous l’autorisez."
+            "value" : "Scannez le code QR affiché dans EternalMonitor sur votre ordinateur pour vous connecter sans saisir son adresse. Un PC Windows peut aussi utiliser la caméra pour les appels, seulement tant que vous l’autorisez."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "पता लिखे बिना कनेक्ट करने के लिए अपने PC पर EternalMonitor में दिखाया गया QR कोड स्कैन करें। आपका PC कॉल के लिए कैमरा भी इस्तेमाल कर सकता है, सिर्फ़ तब तक जब तक आप अनुमति दें।"
+            "value" : "पता लिखे बिना कनेक्ट करने के लिए अपने कंप्यूटर पर EternalMonitor में दिखाया गया QR कोड स्कैन करें। Windows PC कॉल के लिए कैमरा भी इस्तेमाल कर सकता है, सिर्फ़ तब तक जब तक आप अनुमति दें।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC の EternalMonitor に表示された QR コードをスキャンすると、アドレスを入力せずに接続できます。PC の通話にもカメラを使えます。使えるのは許可している間だけです。"
+            "value" : "パソコンの EternalMonitor に表示された QR コードをスキャンすると、アドレスを入力せずに接続できます。Windows PC では通話にもカメラを使えます。使えるのは許可している間だけです。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC의 EternalMonitor에 표시된 QR 코드를 스캔하면 주소를 입력하지 않고 연결할 수 있습니다. PC에서 통화에 카메라를 사용할 수도 있습니다. 허용하는 동안에만 사용됩니다."
+            "value" : "컴퓨터의 EternalMonitor에 표시된 QR 코드를 스캔하면 주소를 입력하지 않고 연결할 수 있습니다. Windows PC에서는 통화에 카메라를 사용할 수도 있습니다. 허용하는 동안에만 사용됩니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Escaneie o código QR exibido no EternalMonitor do seu PC para conectar sem digitar o endereço. Seu PC também pode usar a câmera em chamadas, só enquanto você permitir."
+            "value" : "Escaneie o código QR exibido no EternalMonitor do seu computador para conectar sem digitar o endereço. Um PC com Windows também pode usar a câmera em chamadas, só enquanto você permitir."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Отсканируйте QR-код в EternalMonitor на ПК, чтобы подключиться без ввода адреса. ПК также может использовать камеру для звонков, только пока вы разрешаете."
+            "value" : "Отсканируйте QR-код в EternalMonitor на компьютере, чтобы подключиться без ввода адреса. ПК с Windows также может использовать камеру для звонков, только пока вы разрешаете."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "扫描电脑上 EternalMonitor 显示的二维码，无需输入地址即可连接。电脑也可以用摄像头进行通话，仅限你允许的时候。"
+            "value" : "扫描电脑上 EternalMonitor 显示的二维码，无需输入地址即可连接。Windows 电脑也可以用摄像头进行通话，仅限你允许的时候。"
           }
         }
       }

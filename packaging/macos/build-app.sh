@@ -54,7 +54,7 @@ done
 iconutil -c icns -o "$app/Contents/Resources/AppIcon.icns" "$iconset"
 rm -rf "${iconset:h}"
 
-sed "s/@VERSION@/$version/g" "$here/Info.plist.in" > "$app/Contents/Info.plist"
+sed "s/@VERSION@/$version/g; s/@NUMBERS@/${version%%-*}/g" "$here/Info.plist.in" > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 "$here/verify-app.sh" --unsigned "$app"
 

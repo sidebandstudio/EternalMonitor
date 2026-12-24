@@ -839,7 +839,7 @@ fn describe(response: &Response, desk: &Desk<'_>) {
 // ── Painting ────────────────────────────────────────────────────────────────
 
 /// The light under the desk, lime while an iPad is on it.
-fn glow(painter: &Painter, desk: Rect, live: f32) {
+pub(super) fn glow(painter: &Painter, desk: Rect, live: f32) {
     let idle = Color32::from_rgb(23, 24, 26);
     let middle = pos2(desk.center().x, desk.bottom() - desk.height() * 0.06);
     let radius = vec2(desk.width() * 0.46, desk.height() * 0.78);
@@ -858,7 +858,7 @@ fn glow(painter: &Painter, desk: Rect, live: f32) {
     painter.add(Shape::mesh(mesh));
 }
 
-fn paint_monitor(painter: &Painter, rect: Rect, scale: f32, stand: bool) {
+pub(super) fn paint_monitor(painter: &Painter, rect: Rect, scale: f32, stand: bool) {
     if stand {
         let foot = pos2(rect.center().x, rect.bottom());
         painter.rect_filled(
@@ -895,7 +895,7 @@ fn gradient(painter: &Painter, rect: Rect, top: Color32, bottom: Color32) {
 }
 
 /// The PC's desktop, as this picture draws it: the sea under a moon.
-fn paint_night(painter: &Painter, rect: Rect) {
+pub(super) fn paint_night(painter: &Painter, rect: Rect) {
     let painter = painter.with_clip_rect(painter.clip_rect().intersect(rect));
     let at = |x: f32, y: f32| rect.lerp_inside(vec2(x, y));
     let sea = at(0.0, 0.62).y;
@@ -962,7 +962,7 @@ fn paint_night(painter: &Painter, rect: Rect) {
 }
 
 /// A desktop of its own with a window open, `zoom` times its smallest size.
-fn paint_second(painter: &Painter, rect: Rect, zoom: f32) {
+pub(super) fn paint_second(painter: &Painter, rect: Rect, zoom: f32) {
     let painter = painter.with_clip_rect(painter.clip_rect().intersect(rect));
     let at = |x: f32, y: f32| rect.lerp_inside(vec2(x, y));
     gradient(
@@ -1030,7 +1030,7 @@ fn paint_pen(painter: &Painter, rect: Rect, scale: f32, shown: f32) {
 }
 
 /// Four rows of three, one of them in the accent colour.
-fn paint_buttons(painter: &Painter, inside: Rect) {
+pub(super) fn paint_buttons(painter: &Painter, inside: Rect) {
     let step = vec2(inside.width() / 3.0, inside.height() / 4.0);
     for n in 0..12 {
         let at = inside.min + vec2((n % 3) as f32 * step.x, (n / 3) as f32 * step.y);

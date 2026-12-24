@@ -25,6 +25,10 @@ targets:
     platform: iOS
     sources:
       - path: EternalMonitor
+      # What each release says is new, shared with the Windows and Mac app.
+      - path: ../i18n/whats-new
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: Opus
         product: Copus

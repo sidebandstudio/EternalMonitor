@@ -3,12 +3,7 @@ import XCTest
 /// Stream states that need no PC, shown through the debug UI preview.
 final class DisplayStateTests: UITestCase {
     func testTabletAreaBlankAndReturn() {
-        let device = XCUIDevice.shared
-        let original = device.orientation
         rotate(.portrait)
-        // XCTest can report .unknown on first launch. Leaving that value
-        // set keeps the simulator sideways for the rest of the suite.
-        defer { rotate(original.isValidInterfaceOrientation ? original : .portrait) }
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-uiTestProbe", "YES"]
         app.launchEnvironment["EM_UI_PREVIEW"] = "tablet"

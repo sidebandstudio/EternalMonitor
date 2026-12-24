@@ -55,6 +55,7 @@ pub mod settings;
 pub mod sharp_text;
 pub mod single_instance;
 pub mod stall;
+pub mod star;
 pub mod startup;
 pub mod stats;
 pub mod supervisor;
@@ -68,6 +69,7 @@ pub mod vdd_settings;
 pub mod vdd_snapshot;
 #[cfg(any(target_os = "macos", test))]
 pub mod virtual_display;
+pub mod whats_new;
 
 #[cfg(windows)]
 pub mod gpu;

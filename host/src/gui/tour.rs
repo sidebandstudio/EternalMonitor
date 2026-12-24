@@ -225,7 +225,6 @@ impl AnalyzerApp {
             && self.welcome.is_none()
             && self.connection_check.is_none()
             && self.feedback.is_none()
-            && !self.update_popup_open
             && !self.cable_window_open
     }
 

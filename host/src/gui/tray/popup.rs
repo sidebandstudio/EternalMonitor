@@ -2,7 +2,7 @@
 //! Windows controls with real names, focus and keyboard activation. The
 //! hidden host is allowed to stay minimized while the menu is open.
 use super::menu::{place_popup, reopens, Bounds, Button, TrayAction, TraySnapshot};
-use crate::gui::update_toast::imp as icons;
+use crate::gui::tray_icon as icons;
 use crate::i18n;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;

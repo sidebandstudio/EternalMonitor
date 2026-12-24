@@ -4,15 +4,56 @@ import XCTest
 class UITestCase: XCTestCase {
     /// What the app calls the device it runs on.
     let device = UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad"
+    private var wasOnItsSide = false
 
+    /// After the test's own teardown blocks. A test that turns the device
+    /// needs none to turn it back.
     override func tearDown() {
+        if wasOnItsSide { turnUpright() }
         stopIfRunning(XCUIApplication())
         super.tearDown()
+    }
+
+    /// The next test begins upright. A closed Duo's home screen never turns,
+    /// so there only an app can tell.
+    private func turnUpright() {
+        rotate(.portrait)
+        guard EMHingeAvailable() else { return }
+        let app = XCUIApplication()
+        if app.state != .runningForeground {
+            app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO"]
+            app.launchEnvironment["EM_UI_PREVIEW"] = "settings"
+            launchCleanly(app)
+        }
+        assertTurned(app, to: .portrait)
+    }
+
+    /// A rotation that did nothing would test the other orientation's
+    /// layout, so the app's window must have turned before any check.
+    func assertTurned(_ app: XCUIApplication, to orientation: UIDeviceOrientation,
+                      file: StaticString = #filePath, line: UInt = #line) {
+        let window = app.windows.firstMatch
+        let turned = NSPredicate { _, _ in
+            let size = window.frame.size
+            return size.width > 0 && (size.width > size.height) == orientation.isLandscape
+        }
+        var result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: turned, object: nil)], timeout: 5)
+        if result != .completed && EMHingeAvailable() {
+            // The Duo's simulator can miss a turn while an app starts, and
+            // takes no second one the same way: once there and back.
+            rotate(orientation.isLandscape ? .portrait : .landscapeLeft)
+            rotate(orientation)
+            result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: turned, object: nil)], timeout: 5)
+        }
+        XCTAssertEqual(result, .completed, "Rotating to \(orientation.isLandscape ? "landscape" : "portrait") did nothing: "
+                       + "the window is \(window.frame.size), the device \(XCUIDevice.shared.orientation.rawValue)",
+                       file: file, line: line)
     }
 
     /// XCUIDevice rotates every simulator but the iPhone Duo, which follows
     /// only Device Hub's orientation picker.
     func rotate(_ orientation: UIDeviceOrientation, file: StaticString = #filePath, line: UInt = #line) {
+        if orientation.isLandscape { wasOnItsSide = true }
         XCUIDevice.shared.orientation = orientation
         if EMHingeAvailable() {
             var error: NSString?

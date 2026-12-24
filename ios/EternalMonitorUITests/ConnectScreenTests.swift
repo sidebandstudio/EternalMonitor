@@ -201,7 +201,7 @@ final class ConnectScreenTests: UITestCase {
             XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 12), id)
         }
         XCTAssertTrue(app.buttons["settings.button"].isHittable)
-        XCTAssertFalse(app.buttons["connect.starCard"].exists, "no star card before a long session")
+        XCTAssertFalse(app.buttons["star.yes"].exists, "no question about a star by itself")
         capture("no-pc", app)
         app.buttons["connect.useCable"].tap()
         XCTAssertTrue(app.staticTexts["connect.usbStatus"].waitForExistence(timeout: 5))
@@ -279,37 +279,63 @@ final class ConnectScreenTests: UITestCase {
         }
     }
 
-    /// After a long session the star card shows above the PCs. The feedback
-    /// ask comes instead while it is due, and Close hides the card. The
-    /// update banner rule and a close lasting across launches are unit tests
-    /// (FeedbackTests): a found update is saved and would follow every later
-    /// UI test, and a relaunch right after Close can beat the saved setting.
-    func testTheStarCardFollowsALongSessionAndCloses() {
-        let app = XCUIApplication()
-        app.launchEnvironment["EM_UI_PREVIEW"] = "none"
-        let base = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-feedbackAskDone", "NO", "-starCardTapped", "NO"]
-        app.launchArguments = base + ["-feedbackLongSessions", "3", "-starCardClosed", "NO"]
-        launchCleanly(app)
-        XCTAssertTrue(app.buttons["feedback.askSend"].waitForExistence(timeout: 10))
-        let star = app.buttons["connect.starCard"]
-        XCTAssertFalse(star.exists, "not next to the feedback ask")
+    /// The question about a star comes after a stream that was ended here,
+    /// over the page, which stays usable. A tap thanks and fills the star in
+    /// Settings; "Not now" takes it away. On which days it comes are unit
+    /// tests (StarAskTests).
+    func testTheStarIsAskedForOverAPageThatGoesOn() {
+        var app = launchWithStar()
+        let words = app.staticTexts["star.words"]
+        XCTAssertTrue(words.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(words.label, "Enjoying EternalMonitor?, It's free and open source. A GitHub star goes a long way")
+        XCTAssertTrue(app.buttons["settings.button"].isHittable, "the page isn't held up")
+        let card = app.otherElements["star.question"].frame, screen = app.frame
+        XCTAssertGreaterThan(card.midY, screen.midY)
+        XCTAssertLessThanOrEqual(card.maxY, screen.maxY)
+        Thread.sleep(forTimeInterval: 0.6)  // It has faded in.
+        capture("star-question", app)
+        app.buttons["star.notNow"].tap()
+        XCTAssertTrue(gone(words, within: 5), "Not now did not take it away")
 
-        // Updates off, so an update another test saved can't show its banner
-        // instead. A plist false, as UpdateChecker reads the setting as a Bool.
-        let noUpdates = base + ["-checkForUpdates", "<false/>"]
-        app.launchArguments = noUpdates + ["-feedbackLongSessions", "1", "-starCardClosed", "NO"]
+        // Something else opens: it goes by itself.
+        app = launchWithStar()
+        XCTAssertTrue(app.staticTexts["star.words"].waitForExistence(timeout: 15))
+        app.buttons["settings.button"].tap()
+        let row = app.buttons["settings.githubStar"].exists ? app.buttons["settings.githubStar"] : app.links["settings.githubStar"]
+        XCTAssertTrue(app.swipeUp(toReveal: row))
+        capture("star-settings", app)
+        app.buttons["settings.done"].tap()
+        XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["star.words"].exists)
+
+        app = launchWithStar()
+        XCTAssertTrue(app.buttons["star.yes"].waitForExistence(timeout: 15))
+        app.buttons["star.yes"].tap()
+        XCTAssertTrue(XCUIApplication(bundleIdentifier: "com.apple.mobilesafari").wait(for: .runningForeground, timeout: 15))
+        app.activate()
+        XCTAssertTrue(gone(app.otherElements["star.question"], within: 10), "the thanks leave by themselves")
+        app.buttons["settings.button"].tap()
+        XCTAssertTrue(app.swipeUp(toReveal: row))
+        capture("star-settings-filled", app)
+    }
+
+    /// In the longest words, the largest text and another language.
+    func testTheStarFitsInLargeTextAndGerman() {
+        let app = launchWithStar(["-appLanguage", "de", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(app.staticTexts["star.words"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["star.yes"].isHittable && app.buttons["star.notNow"].isHittable)
+        Thread.sleep(forTimeInterval: 0.6)  // It has faded in.
+        capture("star-question-de-largest", app)
+    }
+
+    private func launchWithStar(_ arguments: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-checkForUpdates", "<false/>"] + arguments
+        app.launchEnvironment["EM_UI_PREVIEW"] = "found"
+        app.launchEnvironment["EM_UI_STAR"] = "1"
+        app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
         launchCleanly(app)
-        XCTAssertTrue(star.waitForExistence(timeout: 10))
-        XCTAssertEqual(star.label, "Enjoying EternalMonitor? A GitHub star helps others put a spare \(device) to work")
-        XCTAssertTrue(app.swipeUp(toReveal: star))
-        let shot = XCTAttachment(screenshot: app.screenshot())
-        shot.name = "star-card"; shot.lifetime = .keepAlways; add(shot)
-        // Close is at the card's trailing end. A busy runner can lose a tap,
-        // so a card still there after 5 s gets one more.
-        let close = star.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -34, dy: 0))
-        close.tap()
-        if !gone(star, within: 5) { close.tap() }
-        XCTAssertTrue(gone(star, within: 5), "Close did not hide the card")
+        return app
     }
 
     /// A PC older than 0.3.4: a quiet card on the Connect screen that names the PC and closes. When it shows is a

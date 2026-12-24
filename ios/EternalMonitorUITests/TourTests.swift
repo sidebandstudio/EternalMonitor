@@ -232,22 +232,14 @@ final class TourTests: UITestCase {
         XCTAssertTrue(tablet.controlPanel.exists)
     }
 
-    /// Without this, a simulator that ignores the turn looks like a fault in the tour.
-    private func isOnItsSide(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let wide = NSPredicate { _, _ in app.frame.width > app.frame.height }
-        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: wide, object: nil)], timeout: 10), .completed,
-                       "The \(device) didn't turn: the app is still \(app.frame.size)", file: file, line: line)
-    }
-
     /// Whatever comes in between, it goes away without a word and stays away.
     func testWhatComesInBetweenEndsIt() {
-        addTeardownBlock { @MainActor in self.rotate(.portrait) }
         rotate(.portrait)
         let between: [(String, (XCUIApplication) -> Void)] = [
             ("another mode", { app in app.openControls(); app.buttons["display.mode.2"].tap() }),
             ("turned", { app in
                 self.rotate(.landscapeLeft)
-                self.isOnItsSide(app)
+                self.assertTurned(app, to: .landscapeLeft)
             }),
             // The simulated iPhone Duo has no Home button to press.
             ("another app", { app in XCUIApplication(bundleIdentifier: "com.apple.Preferences").activate(); sleep(1); app.activate() }),
@@ -295,11 +287,10 @@ final class TourTests: UITestCase {
 
     /// In the largest text, upright and on its side.
     func testTheLargestTextLeavesRoomForThePanel() {
-        addTeardownBlock { @MainActor in self.rotate(.portrait) }
         for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
             rotate(orientation)
             let app = launch("second", [:], ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
-            if orientation.isLandscape { isOnItsSide(app) }
+            assertTurned(app, to: orientation)
             says(app, "Tap this small bar")
             app.touch(app.controlsHandle)
             says(app, "Too small to read?")

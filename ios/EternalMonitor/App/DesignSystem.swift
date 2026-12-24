@@ -121,6 +121,8 @@ enum Theme {
     static let textFaint = Color(hex: 0x71717A)
 
     static let accent = Color(hex: 0xE8FF47)
+    /// "Better" next to a "New" in `accent`.
+    static let accentMuted = Color(hex: 0xC3CF78)
     static let onAccent = Color(hex: 0x0C0D04)
     static let warning = Color(hex: 0xFBBF24)
     static let danger = Color(hex: 0xF87171)

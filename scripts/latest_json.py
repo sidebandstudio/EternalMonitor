@@ -31,7 +31,8 @@ commands stop; --skip-live-check overrides the check.
 
 Both apps only offer a strictly newer version than the one installed, so a
 rollback never prompts anyone already on the bad release; it stops new
-prompts for it. --note, --not-recommended and the --rollout pair (publish
+prompts for it. What the PC's offer says about a release comes from its file
+in i18n/whats-new (scripts/check_whats_new.py). --note, --not-recommended and the --rollout pair (publish
 only: stage the automatic prompt over 0 to 14 days from a start at most 14
 days ahead) apply to each platform given; without them the old note and
 rollout go. A platform's config (docs/remote-config.md) is kept unless
@@ -58,6 +59,7 @@ import time
 import urllib.request
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import check_whats_new  # noqa: E402
 import manifest_fields  # noqa: E402
 import site_pages  # noqa: E402
 import testflight_review  # noqa: E402
@@ -269,7 +271,7 @@ def safe_manifest(latest):
         raise ManifestError("latest.json must hold schema 1, windows and ipad only")
     windows, ipad = latest["windows"], latest["ipad"]
     optional = {"recommended", "note", "rollout", "config"}
-    if not {"version", "installer", "sha256"} <= set(windows) <= {"version", "installer", "sha256"} | optional:
+    if not {"version", "installer", "sha256"} <= set(windows) <= {"version", "installer", "sha256", "news"} | optional:
         raise ManifestError("unexpected Windows fields")
     if not {"version", "build", "testflight"} <= set(ipad) <= {"version", "build", "testflight"} | optional:
         raise ManifestError("unexpected iPad fields")
@@ -344,8 +346,10 @@ def build_manifest(args, current, release, download, connect, root):
         if args.command == "publish" and version_key(args.windows) < version_key(old):
             raise ManifestError(f"Windows {args.windows} is older than the published {old}; use rollback")
         sha256, size = windows_release(args.windows, release, download)
+        news = check_whats_new.news(args.windows, root)
         latest["windows"] = with_config({"version": args.windows, "installer": installer_url(args.windows),
-                                         "sha256": sha256, **flags}, current["windows"], configs["windows"])
+                                         "sha256": sha256, **({"news": news} if news else {}), **flags},
+                                        current["windows"], configs["windows"])
         changes.append(f"Windows {args.windows}")
     elif configs["windows"] is not ...:
         latest["windows"] = with_config(latest["windows"], current["windows"], configs["windows"])
@@ -408,8 +412,8 @@ def main(argv=None, root=ROOT, release=github_release, download=download_sha256,
     parser.add_argument("--windows", metavar="VERSION")
     parser.add_argument("--ipad", metavar="VERSION")
     parser.add_argument("--build", type=int, help="TestFlight build number (publish --ipad)")
-    parser.add_argument("--note", help="one line for the update popup, at most 200 characters")
-    parser.add_argument("--not-recommended", action="store_true", help="soften the popup's wording")
+    parser.add_argument("--note", help="one line for the popup of apps up to 0.3.9, at most 200 characters")
+    parser.add_argument("--not-recommended", action="store_true", help="soften that popup's wording")
     parser.add_argument("--rollout-start", metavar="TIME", help="stage the automatic prompt from this UTC time")
     parser.add_argument("--rollout-days", type=int, metavar="N", help="over this many days, 0 to 14")
     parser.add_argument("--windows-config", metavar="FILE", help="windows.config as a JSON file, or none")

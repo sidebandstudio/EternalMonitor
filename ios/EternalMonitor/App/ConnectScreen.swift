@@ -71,17 +71,6 @@ struct ConnectFacts {
         if hasPCs { return .pcs }
         return foundNone ? .none : .looking
     }
-
-    /// Whether the update offer may come up: over the resting screens, and
-    /// once a session is over for good. Never while the PC may come back.
-    var offersUpdate: Bool {
-        guard state == .disconnected, !reconnecting, lost == nil, !refused else { return false }
-        switch screen {
-        case .looking, .pcs, .none, .blocked: return problem == nil
-        case .trouble: return problem == .pcEndedSession
-        default: return false
-        }
-    }
 }
 
 extension ConnectFacts {

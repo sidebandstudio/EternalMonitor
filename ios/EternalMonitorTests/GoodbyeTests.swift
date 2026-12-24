@@ -198,7 +198,7 @@ final class GoodbyeTests: XCTestCase {
         XCTAssertNil(started.problem)
     }
 
-    /// The update popup waits for Connect to settle: never between reconnect
+    /// Nothing comes over Connect until it settles: never between reconnect
     /// attempts, where a tap meant for "Reconnecting" would hit its backdrop,
     /// nor over the card the cycle ends with. Once that is dismissed, it may.
     func testTheConnectScreenIsNotIdleDuringAReconnectCycle() async throws {
@@ -246,19 +246,9 @@ final class GoodbyeTests: XCTestCase {
         XCTAssertTrue(manager.isIdleOnConnect)
     }
 
-    /// A PC too old for this app turns it down. Its error says to update the
-    /// PC, so a pending update popup (which points to TestFlight) waits until
-    /// the error is dismissed.
-    func testAVersionMismatchErrorKeepsTheUpdatePopupAway() async throws {
-        let suite = "GoodbyeTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let manifest = Data(#"{"schema":1,"ipad":{"version":"9.9.9","build":999}}"#.utf8)
-        let updates = UpdateChecker(defaults: defaults, source: .injected(manifest),
-                                    installed: InstalledApp(version: "0.3.1", build: 166))
-        updates.checkIfDue()
-        XCTAssertNotNil(updates.popup, "an update is pending")
-
+    /// A PC too old for this app turns it down, and its error says to update
+    /// the PC.
+    func testAVersionMismatchSaysWhichSideIsOlder() async throws {
         let host = FakeUDPHost()
         let manager = ConnectionManager()
         defer { manager.cancel() }
@@ -268,11 +258,11 @@ final class GoodbyeTests: XCTestCase {
         try await until("turned down") { manager.state == .disconnected && manager.connectionError != nil }
         XCTAssertEqual(manager.versionMismatch, .pcOlder)
         XCTAssertNil(manager.problem)
-        XCTAssertFalse(manager.isIdleOnConnect && updates.popup != nil, "the popup must not cover the error")
+        XCTAssertFalse(manager.isIdleOnConnect)
 
         // The user dismisses the error (ConnectView's back button).
         manager.connectionError = nil
-        XCTAssertTrue(manager.isIdleOnConnect && updates.popup != nil, "then the popup shows")
+        XCTAssertTrue(manager.isIdleOnConnect)
     }
 
     /// Nobody is left who could hear Stop.

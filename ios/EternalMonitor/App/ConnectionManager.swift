@@ -266,6 +266,11 @@ final class ConnectionManager: ObservableObject {
     @Published private(set) var notPrivate: NotPrivate?
     /// The one-time feedback card's progress, kept in UserDefaults.
     @Published private(set) var feedbackAsk = FeedbackAsk()
+    /// The question about a GitHub star, and whether the star was tapped.
+    @Published private(set) var starAsk = StarAsk()
+    /// When a stream with a picture was ended here, until something else
+    /// happens to the connection. Nobody who lost one is asked anything.
+    @Published private(set) var streamEndedHere: Date?
     /// When the current session's first frame arrived.
     private var streamingSince: Date?
     /// The host's live stream parameters — from the ACK, then refreshed by
@@ -559,9 +564,19 @@ final class ConnectionManager: ObservableObject {
         self.computers = computers ?? .shared
     }
 
+    /// What's new is on screen: the picture comes after it.
+    var waitsForWhatsNew = false
+
+    /// What's new was read, and the app goes on as at every launch.
+    func goOnAfterWhatsNew() {
+        waitsForWhatsNew = false
+        refreshUSBAvailability()
+        returnToLastPC()
+    }
+
     func refreshUSBAvailability() {
         let allowed = UserDefaults.standard.flag(forKey: "allowUSB")
-        guard allowed, isForeground else {
+        guard allowed, isForeground, !waitsForWhatsNew else {
             usbListener?.stop()
             usbListener = nil
             letGoOfCable()
@@ -4099,7 +4114,35 @@ final class ConnectionManager: ObservableObject {
     /// Send feedback or Not now on the one-time card.
     func finishFeedbackAsk() {
         feedbackAsk.finish()
+        feedbackAskSeen()
     }
+
+    func feedbackAskSeen() { starAsk.feedbackSeen(on: StarAsk.day(of: Date())) }
+
+    /// Whether to ask for a star now. If so, this counts as one of the times.
+    func asksForStar(around: StarAround) -> Bool {
+        let today = StarAsk.day(of: Date())
+        guard around.isCalm, starAsk.due(on: today, feedbackDue: feedbackAsk.due(streaming: false)) else { return false }
+        starAsk.asked(on: today)
+        record(.info, "feedback", "Asked for a GitHub star times=\(starAsk.kept.asked)")
+        return true
+    }
+
+    func starNotNow() { starAsk.notNow() }
+
+    func starTapped() {
+        starAsk.tap()
+        record(.info, "feedback", "GitHub star tapped")
+    }
+
+    #if DEBUG
+    /// As when a stream has just been ended on the sixth day.
+    func previewStar() {
+        let now = Date()
+        starAsk.preview(on: StarAsk.day(of: now))
+        streamEndedHere = now
+    }
+    #endif
 
     /// The details a feedback email carries about this connection.
     var feedbackContext: Feedback.Context {
@@ -4177,8 +4220,15 @@ final class ConnectionManager: ObservableObject {
         sessionWantsAudio = false
         audioStats = AudioStats()
 
+        if state != .disconnected { streamEndedHere = nil }
         if state == .connected, let since = streamingSince {
-            feedbackAsk.sessionEnded(after: Date().timeIntervalSince(since))
+            let now = Date()
+            feedbackAsk.sessionEnded(after: now.timeIntervalSince(since))
+            // Buttons without a picture are no stream.
+            if !showsOnlyDeck {
+                starAsk.streamed(for: now.timeIntervalSince(since), on: StarAsk.day(of: now))
+                if end == .userDisconnect, !signalLost, !pictureRestoring { streamEndedHere = now }
+            }
         }
         streamingSince = nil
         state = .disconnected

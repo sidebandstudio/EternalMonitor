@@ -157,27 +157,56 @@ pub fn fold_row(ui: &mut Ui, title: &str, description: &str, open: bool) -> Resp
         top..=ui.cursor().top(),
     );
     let response = ui.interact(rect, ui.id().with(("fold", title)), Sense::click());
+    let color = fold_state(ui, &response, title, open);
+    fold_arrow(ui, &response, chevron.center(), color, open);
+    focus_ring(ui, &response, rect.shrink(4.0), 9.0);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// A [`fold_row`] in the middle of other text: the words, and the arrow right
+/// behind them.
+pub fn fold_line(ui: &mut Ui, title: &str, family: FontFamily, open: bool) -> Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(title.to_owned(), FontId::new(BODY, family), TEXT);
+    let size = galley.size() + vec2(20.0, 0.0);
+    let (line, _) = ui.allocate_exact_size(size, Sense::hover());
+    // As high as the gaps around it allow.
+    let rect = line.expand2(vec2(4.0, 4.0));
+    let response = ui.interact(rect, ui.id().with(("fold", title)), Sense::click());
+    let color = fold_state(ui, &response, title, open);
+    ui.painter().galley(line.min, galley, TEXT);
+    let arrow = pos2(line.right() - 7.0, line.center().y + 0.5);
+    fold_arrow(ui, &response, arrow, color, open);
+    focus_ring(ui, &response, rect.shrink2(vec2(0.0, 2.0)), 5.0);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Tells a screen reader what opens there and whether it is open. Returns the
+/// arrow's colour, brighter under the mouse.
+fn fold_state(ui: &Ui, response: &Response, title: &str, open: bool) -> Color32 {
     response.widget_info(|| WidgetInfo::labeled(WidgetType::CollapsingHeader, true, title));
-    automation_id(&response, title);
+    automation_id(response, title);
     // Not `set_expanded`: accesskit has no expand and collapse for Windows, and
     // takes the click away from a control that has it. Narrator could read
     // the row but not open it.
     ui.ctx()
         .accesskit_node_builder(response.id, |node| node.set_toggled(open.into()));
-    let turn =
-        ui.ctx()
-            .animate_bool_with_time(response.id.with("chevron"), open, moving(ui.ctx(), 0.14));
     let hover =
         ui.ctx()
             .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
-    let color = TEXT_MUTED.lerp_to_gamma(TEXT, hover);
+    TEXT_MUTED.lerp_to_gamma(TEXT, hover)
+}
+
+fn fold_arrow(ui: &Ui, response: &Response, center: Pos2, color: Color32, open: bool) {
+    let turn =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("chevron"), open, moving(ui.ctx(), 0.14));
     let (sin, cos) = (turn * std::f32::consts::PI).sin_cos();
     let points = [(-4.0, -2.0), (0.0, 2.0), (4.0, -2.0)]
-        .map(|(x, y)| chevron.center() + vec2(x * cos - y * sin, x * sin + y * cos));
+        .map(|(x, y)| center + vec2(x * cos - y * sin, x * sin + y * cos));
     ui.painter()
         .add(Shape::line(points.to_vec(), Stroke::new(1.45, color)));
-    focus_ring(ui, &response, rect.shrink(4.0), 9.0);
-    response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 /// What opens downwards under a [`fold_row`] and closes again. Only what is
@@ -185,7 +214,7 @@ pub fn fold_row(ui: &mut Ui, title: &str, description: &str, open: bool) -> Resp
 /// is.
 pub fn fold(ui: &mut Ui, id: &str, open: bool, content: impl FnOnce(&mut Ui)) {
     let id = ui.id().with(id);
-    let shown = glide(ui, id.with("shown"), open, 0.2);
+    let shown = glide(ui, id.with("shown"), open, 0.18);
     if shown == 0.0 && !open {
         return;
     }
@@ -1702,6 +1731,34 @@ pub fn quiet_link(ui: &mut Ui, label: &str) -> Response {
         Stroke::new(1.0, color.gamma_multiply(0.35)),
     );
     ui.painter().galley(text.min, galley, color);
+    focus_ring(ui, &response, rect.expand2(vec2(3.0, 0.0)), 5.0);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// The GitHub star among small text, filled once it was clicked.
+pub fn star_link(ui: &mut Ui, filled: bool, label: &str) -> Response {
+    const STAR: f32 = 14.0;
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        FontId::new(SMALL, FontFamily::Proportional),
+        Color32::PLACEHOLDER,
+    );
+    let size = vec2(STAR + 6.0 + galley.size().x, galley.size().y.max(22.0));
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    automation_id(&response, label);
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    let color = TEXT_MUTED.lerp_to_gamma(TEXT, hover);
+    let star = pos2(rect.left() + STAR / 2.0, rect.center().y);
+    let tone = if filled { ACCENT } else { color };
+    icons::paint_star(ui.painter(), star, 6.0, 0.0, tone, filled);
+    let text = pos2(
+        rect.left() + STAR + 6.0,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    ui.painter().galley(text, galley, color);
     focus_ring(ui, &response, rect.expand2(vec2(3.0, 0.0)), 5.0);
     response.on_hover_cursor(CursorIcon::PointingHand)
 }

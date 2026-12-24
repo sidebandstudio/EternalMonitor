@@ -19,6 +19,8 @@ final class Haptics {
         case open
         /// Something is picked up, and put where it goes.
         case lift, drop
+        /// The star of the GitHub page.
+        case star
         /// Held long enough: the right click, or a drag that starts.
         case hold
         /// A digit of a code. A code that was read by the camera.
@@ -79,6 +81,7 @@ final class Haptics {
         case .page, .choice: .selection
         case .open: .light(70)
         case .lift: .light(80)
+        case .star: .light(70)
         case .drop: .medium(80)
         case .hold: .medium(100)
         case .digit: .light(60)

@@ -42,84 +42,6 @@ impl ConfigSource for Fixture {
     }
 }
 
-const POPUP_QUIET_MS: u64 = 3000;
-/// How far the popup's clock moves between frames.
-const FRAME_MS: u64 = 100;
-
-/// The popup's quiet period runs on a clock only these tests move, so how
-/// long a frame takes never decides whether the popup waited.
-static POPUP_CLOCK: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
-
-fn start_popup_clock() {
-    let now = Instant::now();
-    *POPUP_CLOCK.lock().unwrap() = Some(now);
-    eternal_host::gui::set_popup_clock(Some(now));
-}
-
-fn popup_clock() -> Instant {
-    POPUP_CLOCK
-        .lock()
-        .unwrap()
-        .expect("the fixture starts the popup clock")
-}
-
-fn advance_popup_clock(millis: u64) {
-    let mut clock = POPUP_CLOCK.lock().unwrap();
-    let now = clock.expect("the fixture starts the popup clock") + Duration::from_millis(millis);
-    *clock = Some(now);
-    eternal_host::gui::set_popup_clock(Some(now));
-}
-
-fn popup_shown(harness: &Harness<'_, AnalyzerApp>) -> bool {
-    harness
-        .query_by_role_and_label(Role::Dialog, "Update ready")
-        .is_some()
-}
-
-/// The popup opens once no iPad has been connected for the quiet period.
-fn wait_for_popup(harness: &mut Harness<'_, AnalyzerApp>) {
-    let deadline = popup_clock() + Duration::from_millis(POPUP_QUIET_MS + 7000);
-    while !popup_shown(harness) {
-        assert!(popup_clock() < deadline, "the popup never opened");
-        advance_popup_clock(FRAME_MS);
-        harness.run_steps(1);
-    }
-    harness.run_steps(4);
-}
-
-/// Draws a frame every [`FRAME_MS`] of the popup's clock for `millis` and
-/// checks the popup stays closed in each one within the quiet period after
-/// `seen`, when the app last saw an iPad (or launched). With `ipad`
-/// connected, every frame is checked, and each one moves `seen` on.
-/// Returns it.
-fn no_popup_for(
-    harness: &mut Harness<'_, AnalyzerApp>,
-    mut seen: Instant,
-    ipad: bool,
-    millis: u64,
-    why: &str,
-) -> Instant {
-    let quiet = Duration::from_millis(POPUP_QUIET_MS);
-    let end = popup_clock() + Duration::from_millis(millis);
-    let mut checked = 0;
-    loop {
-        if ipad {
-            seen = popup_clock();
-        }
-        harness.run_steps(1);
-        if ipad || popup_clock() < seen + quiet {
-            assert!(!popup_shown(harness), "{why}");
-            checked += 1;
-        }
-        if popup_clock() >= end {
-            break;
-        }
-        advance_popup_clock(FRAME_MS);
-    }
-    assert!(checked > 0, "no frame fell within the quiet period: {why}");
-    seen
-}
-
 fn snapshot(harness: &mut Harness<'_, AnalyzerApp>, shared: &SharedControl, name: &str) {
     harness.run_steps(4);
     mask_pairing_code(harness, shared);
@@ -219,9 +141,6 @@ fn fixture() -> (std::path::PathBuf, SharedControl) {
     std::env::set_var("APPDATA", &dir);
     // No name of its own: the pictures say "This PC".
     std::env::set_var("COMPUTERNAME", "");
-    // The popup's quiet period after an iPad leaves, shortened from 20 s.
-    std::env::set_var("ETERNAL_UPDATE_POPUP_QUIET_MS", POPUP_QUIET_MS.to_string());
-    start_popup_clock();
     SettingsFile {
         check_for_updates: false,
         ..a_pcs_settings()
@@ -617,73 +536,20 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
         .get_by_role_and_label(Role::CheckBox, "Check for updates automatically")
         .click();
     harness.run_steps(4);
-    // The banner sits above every page, Settings included.
-    harness.get_by_label("EternalMonitor 99.0.0 for Windows is available");
+    // The offer is on the home page. Settings has its own row for it.
+    assert!(harness
+        .query_by_label("EternalMonitor 99.0 is ready")
+        .is_none());
     harness.get_by_label("Version 99.0.0 is ready.");
-    // The popup waits for the home page, and while the iPad streams, since
-    // this window may be on the screen the iPad shows.
-    assert!(harness
-        .query_by_role_and_label(Role::Dialog, "Update ready")
-        .is_none());
     press(&mut harness, "Back");
-    assert!(harness
-        .query_by_role_and_label(Role::Dialog, "Update ready")
-        .is_none());
-    // Nor over another dialog: the stream ends while Send feedback is open.
-    help(&mut harness, "Send feedback");
-    harness.get_by_label("Tell us how it's going");
-    disconnect_ipad(&shared);
-    harness.run_steps(4);
-    assert!(harness
-        .query_by_role_and_label(Role::Dialog, "Update ready")
-        .is_none());
-    harness.get_by_label("Close").click();
-    wait_for_popup(&mut harness);
-    {
-        let popup = harness.get_by_role_and_label(Role::Dialog, "Update ready");
-        popup.get_by_label("EternalMonitor 99.0.0 is ready");
-        popup.get_by_label("Updating is highly recommended.");
-        popup.get_by_label("Update now opens the download page.");
-        popup.get_by_role_and_label(Role::Button, "Update now");
-    }
-    snapshot(&mut harness, &shared, "update-popup");
-    // A stream that starts puts it away for now; it isn't a Later.
-    connect_ipad(&shared);
-    harness.run_steps(4);
-    assert!(harness
-        .query_by_role_and_label(Role::Dialog, "Update ready")
-        .is_none());
-    harness.get_by_label("EternalMonitor 99.0.0 for Windows is available");
-    disconnect_ipad(&shared);
-    wait_for_popup(&mut harness);
-    harness
-        .get_by_role_and_label(Role::Dialog, "Update ready")
-        .get_by_label("Later")
-        .click();
-    harness.run_steps(4);
-    assert!(harness
-        .query_by_role_and_label(Role::Dialog, "Update ready")
-        .is_none());
-    connect_ipad(&shared);
-    harness.run_steps(4);
-    // Later hides the popup for three days, not the banner.
-    press(&mut harness, "Settings");
-    press(&mut harness, "Back");
-    assert!(harness
-        .query_by_role_and_label(Role::Dialog, "Update ready")
-        .is_none());
-    harness.get_by_label("EternalMonitor 99.0.0 for Windows is available");
+    harness.get_by_label("EternalMonitor 99.0 is ready");
     // Setup did not install this test binary, so Update now only opens the
     // download page.
     harness.get_by_label_contains("Update now opens the download page.");
-    assert!(harness
-        .query_by_label_contains("EternalMonitor restarts")
-        .is_none());
     harness.get_by_role_and_label(Role::Button, "Update now");
-    snapshot(&mut harness, &shared, "update-banner");
     harness.get_by_label("Later").click();
-    harness.run_steps(4);
-    assert!(harness.query_by_label("Later").is_none());
+    harness.run_steps(40);
+    assert!(harness.query_by_label("Update now").is_none());
 
     harness.get_by_label("Restart now").click();
     harness.run_steps(4);
@@ -754,16 +620,13 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     connect_app(&shared, "Test iPad Pro", 10, 20, 3);
     harness.run_steps(4);
     harness.get_by_label("Your iPad app is out of date");
-    harness.get_by_label("Update it on your iPad. It's highly recommended.");
+    harness.get_by_label("Update it on your iPad, and you get everything new.");
     harness.get_by_label("OK").click();
     harness.run_steps(4);
     assert!(harness
         .query_by_label("Your iPad app is out of date")
         .is_none());
-    popup_waits_while_the_ipad_has_a_session(&shared, &dir, &mut results);
     disconnect_ipad(&shared);
-    popup_waits_after_launch(&shared, &dir, &mut results);
-    update_arrives_while_feedback_is_open(&shared, &dir, &mut results);
     advanced_and_hybrid_notice(&shared, &dir, &mut results);
     reset_keeps_environment_overrides(&shared, &dir, &mut results);
     waiting_for_the_port_can_be_stopped(&shared);
@@ -1722,224 +1585,6 @@ fn reset_keeps_environment_overrides(
     shared.hevc_enabled.store(false, Ordering::SeqCst);
 }
 
-/// The session, not the pipeline, says whether an iPad is there: a capture
-/// or encoder restart, a display change or the second screen attaching stops
-/// the pipeline briefly while the iPad stays connected. A USB link that drops
-/// and comes back, again and again, never flashes the popup either.
-fn popup_waits_while_the_ipad_has_a_session(
-    shared: &SharedControl,
-    dir: &std::path::Path,
-    results: &mut SnapshotResults,
-) {
-    let checked_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    std::fs::write(
-        dir.join("EternalMonitor/update-state.json"),
-        serde_json::json!({
-            "checked_at": checked_at,
-            "latest": {
-                "version": "99.0.0",
-                "installer": "https://github.com/sidebandstudio/EternalMonitor/releases/download/v99.0.0/EternalMonitor-Setup.exe",
-                "sha256": "0".repeat(64),
-            },
-            "notified": "99.0.0",
-        })
-        .to_string(),
-    )
-    .unwrap();
-    SettingsFile {
-        check_for_updates: true,
-        feedback_ask_done: true,
-        star_clicked: true,
-        ..a_pcs_settings()
-    }
-    .save()
-    .unwrap();
-    connect_ipad(shared);
-    let launched = popup_clock();
-    let mut window = harness(shared, OPENS, 1.0);
-    window.get_by_label("EternalMonitor 99.0.0 for Windows is available");
-    #[cfg(debug_assertions)]
-    {
-        window.state_mut().preview_setup_copy();
-        window.run_steps(4);
-        window.get_by_label("Update after streaming").click();
-        window.run_steps(4);
-        window.get_by_label("EternalMonitor updates when you stop streaming");
-        window.get_by_label("When the stream ends, Windows will ask for permission to install. Stop and update ends the stream now.");
-        window.get_by_label("Stop and update");
-        window.get_by_label("Cancel").click();
-        window.run_steps(4);
-        window.get_by_label("Update after streaming");
-    }
-    let mut seen = no_popup_for(&mut window, launched, true, 200, "the iPad is streaming");
-
-    // The pipeline restarts; the session stays. Longer than the quiet period.
-    PIPELINE_STATS.lock().pipeline_running = false;
-    seen = no_popup_for(
-        &mut window,
-        seen,
-        true,
-        POPUP_QUIET_MS + 1000,
-        "the iPad is still connected while the stream restarts",
-    );
-    #[cfg(debug_assertions)]
-    window.get_by_label("Update after streaming");
-    PIPELINE_STATS.lock().pipeline_running = true;
-    seen = no_popup_for(&mut window, seen, true, 200, "the stream is back");
-
-    // Three USB drops, each followed by the iPad reconnecting.
-    for _ in 0..3 {
-        shared.session.lock().link_lost(PeerId::usb(7).link);
-        no_popup_for(&mut window, seen, false, 300, "the iPad is reconnecting");
-        connect_ipad(shared);
-        seen = no_popup_for(&mut window, seen, true, 100, "the iPad reconnected");
-    }
-    // It stays away this time: the popup opens after the quiet period.
-    shared.session.lock().link_lost(PeerId::usb(7).link);
-    no_popup_for(
-        &mut window,
-        seen,
-        false,
-        500,
-        "too soon after the iPad left",
-    );
-    wait_for_popup(&mut window);
-    window
-        .get_by_role_and_label(Role::Dialog, "Update ready")
-        .get_by_label("Later")
-        .click();
-    window.run_steps(4);
-    connect_ipad(shared);
-    results.extend_harness(&mut window);
-}
-
-/// An update known at launch waits the quiet period too: after a login
-/// start, a USB iPad connects within seconds and may mirror this window.
-fn popup_waits_after_launch(
-    shared: &SharedControl,
-    dir: &std::path::Path,
-    results: &mut SnapshotResults,
-) {
-    let state = dir.join("EternalMonitor/update-state.json");
-    let mut cached: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
-    cached["popup"] = serde_json::Value::Null;
-    cached["later"] = serde_json::Value::Null;
-    std::fs::write(&state, cached.to_string()).unwrap();
-    let launched = popup_clock();
-    let mut window = harness(shared, OPENS, 1.0);
-    window.get_by_label("EternalMonitor 99.0.0 for Windows is available");
-    no_popup_for(
-        &mut window,
-        launched,
-        false,
-        POPUP_QUIET_MS - 1000,
-        "too soon after launch",
-    );
-    wait_for_popup(&mut window);
-    window
-        .get_by_role_and_label(Role::Dialog, "Update ready")
-        .get_by_label("Later")
-        .click();
-    window.run_steps(4);
-    results.extend_harness(&mut window);
-}
-
-/// A check that finds an update while Send feedback is open, with
-/// no iPad connected: the popup waits for the panel to close, so there is
-/// never more than one dialog.
-fn update_arrives_while_feedback_is_open(
-    shared: &SharedControl,
-    dir: &std::path::Path,
-    results: &mut SnapshotResults,
-) {
-    use std::io::{BufRead, BufReader, Write};
-    // A site that answers the check at once.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-    let manifest = serde_json::json!({
-        "schema": 1,
-        "windows": {
-            "version": "99.1.0",
-            "installer": format!("{base}/releases/download/v99.1.0/EternalMonitor-Setup.exe"),
-            "sha256": "0".repeat(64),
-        },
-    })
-    .to_string();
-    std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
-        let mut line = String::new();
-        while reader.read_line(&mut line).unwrap_or(0) > 2 {
-            line.clear();
-        }
-        let _ = write!(
-            stream,
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{manifest}",
-            manifest.len()
-        );
-    });
-    // Never checked, so the window checks as it opens; already announced,
-    // so no notification. The check waits until Send feedback is open:
-    // its request times out after 10 s, which drawing the panel on a
-    // loaded machine can take.
-    eternal_host::updates::hold_checks(true);
-    std::fs::write(
-        dir.join("EternalMonitor/update-state.json"),
-        serde_json::json!({ "notified": "99.1.0" }).to_string(),
-    )
-    .unwrap();
-    SettingsFile {
-        check_for_updates: true,
-        feedback_ask_done: true,
-        star_clicked: true,
-        ..a_pcs_settings()
-    }
-    .save()
-    .unwrap();
-    std::env::set_var("ETERNAL_UPDATE_BASE", &base);
-    let mut window = harness(shared, OPENS, 1.0);
-    std::env::remove_var("ETERNAL_UPDATE_BASE");
-    help(&mut window, "Send feedback");
-    window.get_by_label("Tell us how it's going");
-    eternal_host::updates::hold_checks(false);
-    // Only a backstop for a check that never finishes.
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while window
-        .query_by_label("EternalMonitor 99.1.0 for Windows is available")
-        .is_none()
-    {
-        assert!(Instant::now() < deadline, "the check never finished");
-        std::thread::sleep(Duration::from_millis(50));
-        window.run_steps(1);
-    }
-    window.run_steps(4);
-    // Past the quiet period, so only the open panel keeps the popup away.
-    for frame in 0..(POPUP_QUIET_MS / FRAME_MS + 5) {
-        advance_popup_clock(FRAME_MS);
-        window.run_steps(1);
-        assert!(
-            window.query_by_label("Tell us how it's going").is_some(),
-            "Send feedback closed by itself after {frame} frames"
-        );
-        assert!(
-            window
-                .query_by_role_and_label(Role::Dialog, "Update ready")
-                .is_none(),
-            "the popup must not open over Send feedback (frame {frame})"
-        );
-    }
-    window.get_by_label("Close").click();
-    wait_for_popup(&mut window);
-    window
-        .get_by_role_and_label(Role::Dialog, "Update ready")
-        .get_by_label("EternalMonitor 99.1.0 is ready");
-    results.extend_harness(&mut window);
-}
-
 /// The text the last frame copied, if any.
 fn copied_text(harness: &Harness<'_, AnalyzerApp>) -> Option<String> {
     harness
@@ -2055,8 +1700,20 @@ fn feedback_and_star(shared: &SharedControl, dir: &std::path::Path, results: &mu
     window.run_steps(20);
 
     // The panel: kind, message, details and the ways to send.
-    show(&mut window, "Write to us");
-    press(&mut window, "Write to us");
+    // Under Help. The Beta's row above has the same button.
+    let write = |window: &Harness<'_, AnalyzerApp>, scroll| {
+        let mut all = window.get_all_by_role_and_label(Role::Button, "Write to us");
+        let write = all.nth(1).unwrap();
+        if scroll {
+            write.scroll_to_me();
+        } else {
+            write.click();
+        }
+    };
+    write(&window, true);
+    window.run_steps(4);
+    write(&window, false);
+    window.run_steps(4);
     window.get_by_label("Tell us how it's going");
     window.get_by_role_and_label(Role::Dialog, "Send feedback");
     window.get_by_label("Problem");
@@ -2291,70 +1948,11 @@ fn review_screens() {
     numbers(&mut h);
     save(&mut h, "performance");
 
-    // The update popup with a note from latest.json, with no iPad
-    // connected; then an iPad app older than 0.3.2 connects.
-    let state = dir.join("EternalMonitor/update-state.json");
-    let mut cached: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
-    cached["latest"]["note"] = "Fixes the second screen on laptops with two graphics cards.".into();
-    cached["popup"] = serde_json::Value::Null;
-    std::fs::write(&state, cached.to_string()).unwrap();
-    SettingsFile {
-        check_for_updates: true,
-        ..a_pcs_settings()
-    }
-    .save()
-    .unwrap();
-    disconnect_ipad(&shared);
-    let mut h = harness(&shared, OPENS, 2.0);
-    wait_for_popup(&mut h);
-    save(&mut h, "update-popup-note");
-    h.get_by_role_and_label(Role::Dialog, "Update ready")
-        .get_by_label("Later")
-        .click();
+    // An iPad app older than 0.3.2 connects.
     connect_app(&shared, "Test iPad Pro", 10, 20, 3);
+    let mut h = harness(&shared, OPENS, 2.0);
     save(&mut h, "ipad-out-of-date");
-    #[cfg(debug_assertions)]
-    {
-        disconnect_ipad(&shared);
-        connect_ipad(&shared);
-        h.state_mut().preview_setup_copy();
-        save(&mut h, "update-after-streaming");
-        h.get_by_label("Update after streaming").click();
-        save(&mut h, "update-queued");
-    }
     std::fs::remove_dir_all(dir).unwrap();
-
-    // Reopen on the installed version. Only a receiver report from the
-    // iPad can change the confirmation from installation to video.
-    {
-        let (dir, shared) = fixture();
-        let saved = serde_json::json!({ "pending": ["0.3.6", env!("CARGO_PKG_VERSION")] });
-        std::fs::write(
-            dir.join("EternalMonitor/update-state.json"),
-            saved.to_string(),
-        )
-        .unwrap();
-        let mut h = harness(&shared, OPENS, 2.0);
-        save(&mut h, "update-installed");
-        connect_ipad(&shared);
-        save(&mut h, "update-confirmed");
-        h.get_by_label("Your iPad received video after the update.");
-
-        // Swap iPads between GUI frames. The next session's latest report
-        // has no complete frames, so it cannot inherit the first one's result.
-        disconnect_ipad(&shared);
-        connect_app(&shared, "Second iPad", 0, 0, FEATURE_CHECKS_UPDATES);
-        report(&shared, 0, 0);
-        h.run_steps(4);
-        h.get_by_label("Your iPad connected. Waiting for it to confirm video.");
-        disconnect_ipad(&shared);
-        h.run_steps(4);
-        h.get_by_label(
-            "Connect your iPad to check the picture. Only update the iPad app if it asks.",
-        );
-        std::fs::remove_dir_all(dir).unwrap();
-    }
 
     // Website product shot: realistic names and a healthy link, default window size.
     let (dir, shared) = fixture();

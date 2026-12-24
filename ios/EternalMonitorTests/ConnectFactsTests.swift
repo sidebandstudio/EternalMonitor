@@ -100,23 +100,4 @@ final class ConnectFactsTests: XCTestCase {
             XCTAssertEqual(facts.screen, screen, "\(facts)")
         }
     }
-
-    /// The offer comes up over a resting screen and once a session is over.
-    /// Never over a picture, and never while the PC may come back.
-    func testWhenTheUpdateIsOffered() {
-        everyCase { facts, name in
-            guard facts.offersUpdate else { return }
-            XCTAssertEqual(facts.state, .disconnected, name)
-            XCTAssertNil(facts.lost, name)
-            XCTAssertFalse(facts.reconnecting || facts.refused, name)
-            XCTAssertTrue(facts.problem == nil || facts.problem == .pcEndedSession, name)
-        }
-        var facts = ConnectFacts()
-        facts.hasPCs = true
-        XCTAssertTrue(facts.offersUpdate)
-        facts.problem = .pcEndedSession
-        XCTAssertTrue(facts.offersUpdate)
-        facts.state = .connected
-        XCTAssertFalse(facts.offersUpdate)
-    }
 }

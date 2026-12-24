@@ -3,8 +3,7 @@
 //! Everything someone meets in normal use is translated: the pages, the small
 //! window next to the clock, Check connection, Send feedback, updates, and
 //! what the app says when something goes wrong. English in every language:
-//! logs, the numbers on Performance, technical states (USB, sound), the notes
-//! that come with a release, and messages from before the window opens. Fixed
+//! logs, the numbers on Performance, technical states (USB, sound), and messages from before the window opens. Fixed
 //! terms are in `i18n/glossary.md` at the repository root, shared with the
 //! iPad app, the installer and the website.
 //!
@@ -20,7 +19,7 @@ pub mod bidi;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::OnceLock;
+use std::sync::{LazyLock, OnceLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Lang {
@@ -528,6 +527,65 @@ fn filled(text: &str, args: &[(&str, &str)]) -> String {
         text = text.replace(&format!("{{{name}}}"), value);
     }
     text
+}
+
+/// `text`, which comes with a release instead of the tables, as drawn, and
+/// `english`, its English. Both are about the owner's device.
+pub fn given(text: &str, english: &str) -> String {
+    let about = |text: &str| {
+        if IPHONE.with(Cell::get) {
+            about_iphone(text)
+        } else {
+            text.to_string()
+        }
+    };
+    let (text, english) = (about(text), about(english));
+    let shown = if is_rtl() {
+        bidi::visual(&text)
+    } else {
+        text.clone()
+    };
+    remember(&shown, &english, &text);
+    shown
+}
+
+/// How many fixes there are, "4 small things", as drawn.
+pub fn fixes(count: usize) -> String {
+    given(&fixes_in(active(), count), &fixes_in(Lang::En, count))
+}
+
+fn fixes_in(lang: Lang, count: usize) -> String {
+    type Forms = BTreeMap<String, String>;
+    static WORDS: LazyLock<BTreeMap<String, BTreeMap<String, Forms>>> = LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../i18n/whats-new/words.json"))
+            .expect("the compiled-in words are valid JSON")
+    });
+    let forms = &WORDS["fixes"][lang.code()];
+    let form = forms
+        .get(plural(lang, count))
+        .unwrap_or_else(|| &forms["other"]);
+    form.replace("{n}", &count.to_string())
+}
+
+/// The plural form a whole number takes, by its name in Unicode's CLDR.
+/// Languages with one form have only "other".
+fn plural(lang: Lang, n: usize) -> &'static str {
+    let (last, last_two) = (n % 10, n % 100);
+    match lang {
+        Lang::Fr | Lang::PtBr | Lang::Hi if n < 2 => "one",
+        Lang::En | Lang::Es | Lang::De if n == 1 => "one",
+        Lang::Ru if last == 1 && last_two != 11 => "one",
+        Lang::Ru if (2..=4).contains(&last) && !(12..=14).contains(&last_two) => "few",
+        Lang::Ru => "many",
+        Lang::Ar => match (n, last_two) {
+            (1, _) => "one",
+            (2, _) => "two",
+            (_, 3..=10) => "few",
+            (_, 11..=99) => "many",
+            _ => "other",
+        },
+        _ => "other",
+    }
 }
 
 /// Sentences that [`tr`] and [`trf`] gave, one after the other. In Arabic they

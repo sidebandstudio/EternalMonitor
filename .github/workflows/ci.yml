@@ -21,6 +21,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Check release version parity
         run: scripts/check-versions.sh
+      - name: Check what each release says is new
+        run: python3 scripts/check_whats_new.py
       - name: Test system measurement parser
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - uses: Swatinem/rust-cache@v2
@@ -203,7 +205,7 @@ jobs:
       matrix:
         include:
           - part: connecting
-            tests: EternalMonitorTests EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests
+            tests: EternalMonitorTests EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests EternalMonitorUITests/WhatsNewUITests
           - part: controls
             tests: EternalMonitorUITests/SettingsTests EternalMonitorUITests/ControlPanelTests EternalMonitorUITests/DeckScreenTests EternalMonitorUITests/TourTests
           # The oldest iOS the app runs on, once through every screen. Get help hung there and nowhere else.
@@ -212,6 +214,7 @@ jobs:
             tests: >-
               EternalMonitorTests
               EternalMonitorUITests/WelcomeTests/testAFreshInstallStartsWithOneButton
+              EternalMonitorUITests/WhatsNewUITests/testAfterAnUpdateThePageComesBeforeTheComputers
               EternalMonitorUITests/ConnectScreenTests/testThePCsAreTheButtons
               EternalMonitorUITests/ConnectScreenTests/testEachProblemHasItsOneAction
               EternalMonitorUITests/ConnectScreenTests/testCustomPortIsKeptUntilTheUserChooses
@@ -300,7 +303,7 @@ jobs:
       matrix:
         include:
           - part: connecting
-            tests: EternalMonitorTests EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests EternalMonitorUITests/PairingLandscapeTests EternalMonitorUITests/CameraScreenTests
+            tests: EternalMonitorTests EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests EternalMonitorUITests/WhatsNewUITests EternalMonitorUITests/PairingLandscapeTests EternalMonitorUITests/CameraScreenTests
           - part: controls
             tests: EternalMonitorUITests/SettingsTests EternalMonitorUITests/ControlPanelTests EternalMonitorUITests/DeckScreenTests EternalMonitorUITests/TourTests EternalMonitorUITests/LowScreenTests
     env:

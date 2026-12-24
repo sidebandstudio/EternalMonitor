@@ -24,8 +24,6 @@ use crate::feedback::{self, Kind, EMAIL};
 use crate::i18n::tr;
 use crate::transport::link::LinkId;
 
-pub const REPO_URL: &str = "https://github.com/sidebandstudio/EternalMonitor";
-
 const ASK_TITLE: &str = "How's EternalMonitor working for you? :)";
 const ASK_BODY: &str = "We're a small studio building EternalMonitor so students, and anyone with an iPad sitting around, can put it to work. We read every message, and your feedback shapes what we fix next.";
 const MAC_ASK_BODY: &str = "We're a small studio building EternalMonitor so students, and anyone with an iPhone or iPad sitting around, can put it to work. We read every message, and your feedback shapes what we fix next.";
@@ -117,6 +115,7 @@ impl AnalyzerApp {
             self.feedback_ask.finish();
             self.persist_settings();
         }
+        self.feedback_has_its_day();
     }
 
     /// Counts long sessions toward the one-time ask. Called every frame.
@@ -138,6 +137,7 @@ impl AnalyzerApp {
         if !self.feedback_ask.due(client.info.is_some()) {
             return;
         }
+        self.feedback_has_its_day();
         let (mut send, mut later) = (false, false);
         let labels = [tr("Not now"), tr("Send feedback")];
         let width: f32 = labels
@@ -477,10 +477,7 @@ impl AnalyzerApp {
         } else {
             (
                 tr("Enjoying EternalMonitor?"),
-                self.platform.says(
-                    tr("A GitHub star helps others put a spare iPad to work"),
-                    tr("A GitHub star helps others put a spare iPhone or iPad to work"),
-                ),
+                tr("It's free and open source. A GitHub star goes a long way :)"),
             )
         };
         let width = ui.available_width();
@@ -503,12 +500,7 @@ impl AnalyzerApp {
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, title));
         widgets::automation_id(&response, title);
         if response.clicked() {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(REPO_URL));
-            if !self.star_clicked {
-                self.star_clicked = true;
-                info!("GitHub star card clicked");
-                self.persist_settings();
-            }
+            self.open_star(ui.ctx());
         }
         if !ui.is_rect_visible(rect) {
             return;

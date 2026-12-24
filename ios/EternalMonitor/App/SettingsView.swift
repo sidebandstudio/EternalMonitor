@@ -20,6 +20,8 @@ struct SettingsView: View {
     @AppStorage(DiagnosticsUpload.enabledKey) private var sharesDetails = true
     @AppStorage(Tour.waitsKey) private var tourWaits = false
     @AppStorage(Haptics.key) private var vibrates = true
+    @State private var showsWhatsNew = false
+    private let newest = WhatsNewSince.latest(upTo: WhatsNew.current)
     @State private var showsAdvanced = false
     /// Where the sheet ends on the page, and how long the page stays at
     /// least, so that closing Advanced moves nothing.
@@ -66,6 +68,11 @@ struct SettingsView: View {
                         advanced
                     }
                     SettingsCard {
+                        StarLink(id: "settings.githubStar") {
+                            SettingsAction(title: L("Star on GitHub"), symbol: connectionManager.starAsk.tapped ? "star.fill" : "star",
+                                           tint: connectionManager.starAsk.tapped ? Theme.accent : Theme.textMuted, symbolSize: 16)
+                        }
+                        SettingsLine()
                         NavigationLink { AboutPage(done: { dismiss() }) } label: {
                             SettingsAction(title: L("About EternalMonitor"),
                                            detail: updates.waiting == nil ? L("Version \(AboutPage.version)")
@@ -197,6 +204,18 @@ struct SettingsView: View {
                 .accessibilityIdentifier("settings.help")
             }
             SettingsLine()
+            if !newest.isEmpty {
+                SettingsRow(title: L("What's new"), detail: L("The best of this version, and all changes.")) {
+                    Button(L("Show")) { showsWhatsNew = true }
+                        .buttonStyle(SettingsButtonStyle())
+                        .accessibilityLabel(L("What's new"))
+                        .accessibilityIdentifier("settings.whatsNew")
+                }
+                .sheet(isPresented: $showsWhatsNew) {
+                    WhatsNewView(since: newest) { showsWhatsNew = false }.appLanguage()
+                }
+                SettingsLine()
+            }
             SettingsRow(title: L("Show the short tour"),
                         detail: tourWaits ? L("It comes with the next picture") : L("A few things worth trying")) {
                 Button(L("Show")) {
@@ -467,7 +486,9 @@ struct AboutPage: View {
                 .accessibilityIdentifier("settings.sendFeedback")
             }
             SettingsCard {
-                SettingsLink(title: L("Star EternalMonitor on GitHub"), url: Feedback.repoURL, id: "settings.star")
+                StarLink(id: "settings.star") {
+                    SettingsAction(title: L("Star EternalMonitor on GitHub"), symbol: "arrow.up.forward")
+                }
                 SettingsLine()
                 SettingsLink(title: L("Source code"), detail: "GitHub", url: Feedback.repoURL, id: "settings.source")
                 SettingsLine()

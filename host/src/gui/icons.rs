@@ -57,6 +57,8 @@ pub enum Icon {
     Star,
     Heart,
     Lightning,
+    /// Something new.
+    Spark,
 }
 
 impl Icon {
@@ -222,6 +224,11 @@ pub fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             outline(r(3.0, 1.5, 13.0, 14.5), 1.8);
             for y in [5.0, 8.0, 11.0] {
                 line(vec![p(5.6, y), p(10.4, y)]);
+            }
+        }
+        Icon::Spark => {
+            for (x, y) in [(6.0, 0.0), (0.0, 6.0), (4.2, 4.2), (4.2, -4.2)] {
+                line(vec![p(8.0 - x, 8.0 - y), p(8.0 + x, 8.0 + y)]);
             }
         }
         Icon::Chevron => {

@@ -45,6 +45,11 @@ struct EternalMonitorApp: App {
                 .preferredColorScheme(.dark)
                 .onAppear {
                     connectionManager.settings = settings
+                    if E2E.autoconnectTarget == nil {
+                        WhatsNew.shared.start(isNew: FirstRun.isFreshInstall(saved: FirstRun.saved, hasPairings: PairingStore.shared.hasPairings))
+                    }
+                    // First what is new, then the picture.
+                    connectionManager.waitsForWhatsNew = WhatsNew.shared.page != nil
                     connectionManager.refreshUSBAvailability()
                     UpdateChecker.shared.checkIfDue()
                     // Automated end-to-end harness: EM_AUTOCONNECT=host:port
@@ -52,7 +57,7 @@ struct EternalMonitorApp: App {
                     if let target = E2E.autoconnectTarget {
                         connectionManager.connect(host: target.host, port: target.port, token: target.token,
                                                   scan: target.scan, found: target.found)
-                    } else if returnsAtLaunch {
+                    } else if returnsAtLaunch, !connectionManager.waitsForWhatsNew {
                         connectionManager.returnToLastPC()
                     }
                     #if DEBUG
