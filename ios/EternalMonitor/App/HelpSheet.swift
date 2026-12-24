@@ -19,6 +19,7 @@ struct HelpSheet: View {
     @State private var leavesOutNames = true
     @State private var showsReport = false
     @State private var report: String?
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var sending: FeedbackRequest?
     @State private var sent = false
     @FocusState private var typing: Bool
@@ -68,8 +69,11 @@ struct HelpSheet: View {
     }
 
     private var questions: some View {
-        Group {
-            HStack(alignment: .firstTextBaseline) {
+        // An iPhone has no room for both beside each other when the text is very large.
+        let top = DeviceNoun.isPhone && textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+        return Group {
+            top {
                 heading(L("What were you trying to do?"))
                 Spacer()
                 textButton(L("Cancel")) { dismiss() }

@@ -1311,5 +1311,15 @@
   "They came from a device on your Wi-Fi. None of them let it in.": "Llegaron de un dispositivo de tu Wi-Fi. Ninguno le dio acceso.",
   "Show the code": "Mostrar el código",
   "EternalMonitor is still closing": "EternalMonitor todavía se está cerrando",
-  "It opens again in a moment.": "Se vuelve a abrir en un momento."
+  "It opens again in a moment.": "Se vuelve a abrir en un momento.",
+  "A new device on Wi-Fi types it once.": "Un dispositivo nuevo por Wi-Fi lo escribe una sola vez.",
+  "A smaller size makes everything larger. Each device keeps its own.": "Un tamaño menor hace que todo se vea más grande. Cada dispositivo conserva el suyo.",
+  "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.": "Ahora cualquier dispositivo de tu red puede conectarse y usar el ratón y el teclado de este PC. Activa esto, salvo que todos los dispositivos de tu red sean tuyos.",
+  "This PC can't read its list of devices": "Este PC no puede leer su lista de dispositivos",
+  "Let older app versions connect": "Permitir versiones anteriores de la app",
+  "They can't connect privately yet. This turns off by itself once all your devices have a newer app.": "Todavía no pueden conectarse de forma privada. Se desactiva solo cuando todos tus dispositivos tengan una app más nueva.",
+  "They can't connect privately. Update EternalMonitor on that device, then it connects.": "No pueden conectarse de forma privada. Actualiza EternalMonitor en ese dispositivo y se conectará.",
+  "Older app versions share one key. Devices that will ask for the code once more: {number}": "Las versiones anteriores de la app comparten una misma clave. Dispositivos que pedirán el código una vez más: {number}",
+  "Older app versions can't connect any more": "Las versiones anteriores de la app ya no pueden conectarse",
+  "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Actualiza EternalMonitor en ese dispositivo y se conectará. En Ajustes puedes permitir las apps anteriores 30 días más."
 }

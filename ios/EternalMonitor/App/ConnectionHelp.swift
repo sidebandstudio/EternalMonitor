@@ -97,12 +97,12 @@ enum ConnectionHelp: String, Equatable {
         switch self {
         case .visible: return "PC listed at the tried address on the same network. No reply."
         case .otherNetwork: return "PC not listed. Address outside the local subnet."
-        case .offline: return "No usable network path on the iPad."
-        case .mobileData: return "The iPad uses mobile data. The address is one of a home network."
-        case .pathUnavailable: return "The iPad couldn't reach that address. Network state unconfirmed."
+        case .offline: return "No usable network path on the \(DeviceNoun.current)."
+        case .mobileData: return "The \(DeviceNoun.current) uses mobile data. The address is one of a home network."
+        case .pathUnavailable: return "The \(DeviceNoun.current) couldn't reach that address. Network state unconfirmed."
         case .usb: return "USB connection failed."
-        case .localNetwork: return "iPadOS denied Local Network access."
-        case .noPicture: return "No complete picture reached the iPad."
+        case .localNetwork: return "\(DeviceNoun.system) denied Local Network access."
+        case .noPicture: return "No complete picture reached the \(DeviceNoun.current)."
         }
     }
 }

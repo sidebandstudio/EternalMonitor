@@ -65,18 +65,24 @@ struct ControlPanel: View, Equatable {
     /// The control the hardware keyboard is on.
     let focus: Action?
     let width: CGFloat
+    /// An iPhone on its side.
+    let low: Bool
     let frames: PanelFrames
     let act: (Action) -> Void
     let slide: (Slider, Double) -> Void
 
     static func == (a: Self, b: Self) -> Bool {
-        a.facts == b.facts && a.page == b.page && a.focus == b.focus && a.width == b.width
+        a.facts == b.facts && a.page == b.page && a.focus == b.focus && a.width == b.width && a.low == b.low
     }
 
     @ObservedObject private var language = LanguageStore.shared
     @Environment(\.dynamicTypeSize) private var textSize
 
     private var narrow: Bool { width < 520 || textSize.isAccessibilitySize }
+    /// Very large text on an upright iPhone: a word needs the whole width.
+    private var slim: Bool { DeviceNoun.isPhone && width < 520 && textSize.isAccessibilitySize }
+    /// Settings and Disconnect stay in sight below the tiles.
+    private var compact: Bool { low && !narrow }
     private var screen: ScreenControls { facts.screen }
     private var mac: Bool { screen.isMac }
     /// Second screen's own tiles stay in place while it comes.
@@ -87,7 +93,7 @@ struct ControlPanel: View, Equatable {
     private var modes: [ScreenControls.Mode] { mac ? [.secondScreen, .mirror] : ScreenControls.Mode.allCases }
     /// A Mac has two tiles, and one more for each thing it can do now.
     private var tilesInARow: Int {
-        guard mac, !narrow else { return narrow ? 2 : 4 }
+        guard mac, !narrow else { return slim ? 1 : narrow ? 2 : 4 }
         let more = [facts.hasSound, facts.hasKeyboard, screen.mode == .secondScreen && facts.hasBars && !comes]
         return min(4, 2 + more.filter { $0 }.count)
     }
@@ -106,8 +112,11 @@ struct ControlPanel: View, Equatable {
                         foot.padding(.top, 2)
                     }
                 }
-                .padding(18)
+                .padding(compact ? 13 : 18)
+                // The longest words, as "Einstellungen", in one piece.
+                .dynamicTypeSize(...(slim ? .accessibility4 : .accessibility5))
                 .background(GeometryReader { Color.clear.preference(key: MoreBelow.self, value: $0.frame(in: .named(MoreBelow.panel)).maxY) })
+                .overlay { MoreBelow.Cover() }
             }
             .scrollBounceBehavior(.basedOnSize)
             .accessibilityIdentifier("display.panel")
@@ -131,7 +140,10 @@ struct ControlPanel: View, Equatable {
         HStack(spacing: 4) {
             ForEach([Page.tiles, .deck], id: \.self) { tab in
                 Button { act(.tab(tab)) } label: {
-                    Label(tab == .deck ? L("Deck") : L("Screen"), systemImage: tab == .deck ? "square.grid.2x2" : "display")
+                    Group {
+                        let title = tab == .deck ? L("Deck") : L("Screen")
+                        if slim { Text(title) } else { Label(title, systemImage: tab == .deck ? "square.grid.2x2" : "display") }
+                    }
                         .font(.app(15, .medium, relativeTo: .subheadline))
                         .lineLimit(1)
                         .minimumScaleFactor(0.6)
@@ -155,7 +167,7 @@ struct ControlPanel: View, Equatable {
             if screen.isSupported {
                 EqualColumns(count: narrow ? 1 : modes.count, spacing: 10) {
                     ForEach(modes, id: \.self) { mode in
-                        ModeCard(mode: mode, mac: mac, selected: screen.mode == mode, wide: narrow,
+                        ModeCard(mode: mode, mac: mac, selected: screen.mode == mode, wide: compact || narrow && !slim, brief: compact,
                                  enabled: screen.offers(mode), focused: focus == .mode(mode)) { act(.mode(mode)) }
                             .panelItem(.mode(mode), frames)
                     }
@@ -231,8 +243,10 @@ struct ControlPanel: View, Equatable {
     }
 
     @ViewBuilder private var tabletTiles: some View {
-        tile(.tool, L("Draw with"), facts.tool == .pencil ? L("Apple Pencil") : L("Finger"),
-             facts.tool == .pencil ? "applepencil" : "hand.point.up.left", lit: true, id: "tablet.tool")
+        if DeviceNoun.takesPencil {
+            tile(.tool, L("Draw with"), facts.tool == .pencil ? L("Apple Pencil") : L("Finger"),
+                 facts.tool == .pencil ? "applepencil" : "hand.point.up.left", lit: true, id: "tablet.tool")
+        }
         tile(.area, L("Drawing area"), facts.area == TabletLayout() ? L("Whole iPad") : L("Changed"), "crop",
              id: "tablet.area")
         tile(.dim, L("Dim screen"), facts.dimmed ? L("On") : L("Off"), "moon", on: facts.dimmed, enabled: facts.canDim, id: "tablet.blank")
@@ -242,7 +256,9 @@ struct ControlPanel: View, Equatable {
 
     private func tile(_ action: Action, _ title: String, _ detail: String, _ symbol: String, on: Bool = false, lit: Bool = false,
                       changing: Bool = false, enabled: Bool = true, id: String) -> some View {
-        Button { act(action) } label: {
+        // One long word gets a little smaller before it breaks.
+        let word = DeviceNoun.isPhone && !title.contains(" ")
+        return Button { act(action) } label: {
             VStack(alignment: .leading, spacing: 7) {
                 ZStack(alignment: .leading) {
                     Image(systemName: symbol)
@@ -254,6 +270,8 @@ struct ControlPanel: View, Equatable {
                 .frame(height: 22)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.app(15, .medium, relativeTo: .subheadline)).foregroundStyle(Theme.text)
+                        .lineLimit(word ? 1 : nil)
+                        .minimumScaleFactor(word ? 0.8 : 1)
                     Text(changing ? L("Changing…") : detail)
                         .font(.app(13.5, relativeTo: .footnote)).foregroundStyle(Theme.textMuted)
                 }
@@ -374,7 +392,7 @@ struct ControlPanel: View, Equatable {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("display.signal")
             if !narrow { Spacer(minLength: 0) }
-            HStack(spacing: 10) {
+            buttonRow {
                 Button { act(.settings) } label: { footLabel(L("Settings"), Theme.textMuted) }
                     .buttonStyle(PanelButtonStyle(fill: .clear, radius: 14, focused: focus == .settings))
                     .accessibilityIdentifier("display.settings")
@@ -387,6 +405,11 @@ struct ControlPanel: View, Equatable {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func buttonRow(@ViewBuilder _ buttons: () -> some View) -> some View {
+        let layout = slim ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+        return layout(buttons)
     }
 
     private func footLabel(_ title: String, _ color: Color) -> some View {
@@ -486,25 +509,27 @@ struct ControlPanel: View, Equatable {
             Text(facts.moveOnly ? L("The pointer moves without clicking. Use your keyboard or mouse to click.")
                  : facts.tool == .finger ? L("Touch to click. Drag to draw or move the pointer.")
                  : facts.hasPen ? L("Rest your hand on the iPad. Only Apple Pencil controls the PC.")
+                 : DeviceNoun.isPhone ? L("This PC accepts Apple Pencil as a mouse. Tilt is unavailable.")
                  : L("This PC accepts Apple Pencil as a mouse. Pressure and tilt are unavailable."))
                 .font(.app(14, relativeTo: .footnote))
                 .foregroundStyle(Theme.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
             Toggle(L("Match display proportions"), isOn: .init { facts.area.matchDisplay } set: { _ in act(.matchDisplay) })
                 .font(.app(15, relativeTo: .subheadline))
+                .dynamicTypeSize(...(slim ? .accessibility2 : .accessibility5))
                 .panelFocus(focus == .matchDisplay)
                 .panelItem(.matchDisplay, frames)
             slider(.size, L("Size"), facts.area.scale)
             slider(.horizontal, L("Horizontal position"), facts.area.horizontal)
             slider(.vertical, L("Vertical position"), facts.area.vertical)
-            HStack(spacing: 10) {
+            buttonRow {
                 Button { act(.resetArea) } label: { footLabel(L("Reset area"), Theme.textMuted) }
                     .buttonStyle(PanelButtonStyle(fill: .clear, radius: 14, focused: focus == .resetArea))
                     .accessibilityIdentifier("tablet.reset")
                     .panelItem(.resetArea, frames)
                     // In line with the text above it.
                     .padding(.leading, -17)
-                Spacer(minLength: 0)
+                if !slim { Spacer(minLength: 0) }
                 done
             }
         }
@@ -513,12 +538,15 @@ struct ControlPanel: View, Equatable {
 
     private func slider(_ slider: Slider, _ title: String, _ value: Double) -> some View {
         VStack(spacing: 4) {
-            HStack {
+            let layout = slim ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout())
+            layout {
                 Text(title).font(.app(15, relativeTo: .subheadline))
-                Spacer()
+                    .fixedSize(horizontal: false, vertical: slim)
+                if !slim { Spacer() }
                 Text(value, format: .percent.precision(.fractionLength(0)))
                     .font(.appMono(14)).foregroundStyle(Theme.textMuted)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityHidden(true)
             // Rounded here: a `step` draws a dot for each on newer iPadOS.
             SwiftUI.Slider(value: .init { value } set: { slide(slider, ($0 * 100).rounded() / 100) }, in: slider.range) { Text(title) }
@@ -629,29 +657,37 @@ private struct ModeCard: View {
     let selected: Bool
     /// One below the other, with the picture at the side.
     let wide: Bool
+    /// Its name alone.
+    let brief: Bool
     let enabled: Bool
     let focused: Bool
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            let layout = wide ? AnyLayout(HStackLayout(spacing: 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            let layout = wide ? AnyLayout(HStackLayout(spacing: brief ? 10 : 14)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+            // A long word gets a little smaller before it breaks.
+            let lines = brief ? mode.title.split(separator: " ").count : nil
             layout {
                 ModePicture(mode: mode, on: selected)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(mode.title)
                         .font(.app(16, .semibold, relativeTo: .headline))
                         .foregroundStyle(Theme.text)
-                    Text(mode.detail(mac: mac))
-                        .font(.app(14, relativeTo: .subheadline))
-                        .foregroundStyle(Theme.textMuted)
+                        .lineLimit(lines)
+                        .minimumScaleFactor(brief ? 0.65 : 1)
+                    if !brief {
+                        Text(mode.detail(mac: mac))
+                            .font(.app(14, relativeTo: .subheadline))
+                            .foregroundStyle(Theme.textMuted)
+                    }
                 }
                 .fixedSize(horizontal: false, vertical: true)
             }
             .multilineTextAlignment(.leading)
-            .padding(.horizontal, 15)
-            .padding(.vertical, 13)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(.horizontal, brief ? 11 : 15)
+            .padding(.vertical, brief ? 9 : 13)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: brief ? .leading : .topLeading)
         }
         .buttonStyle(PanelButtonStyle(fill: selected ? Color(hex: 0x1D1F12) : Theme.surface,
                                       border: selected ? Theme.accent : Theme.border, focused: focused))
@@ -760,19 +796,38 @@ private struct FitOrScroll: Layout {
 private struct MoreBelow: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static let panel = "panel"
+    /// How much has to follow, and how much of the edge is dark then.
+    static let least: CGFloat = 24, dark: CGFloat = 32
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+
+    /// Nobody sees a button in the dark, so a tap there does nothing. It's in
+    /// what scrolls, so a finger can still scroll from there.
+    struct Cover: View {
+        var body: some View {
+            GeometryReader { content in
+                if let seen = content.bounds(of: .scrollView), content.size.height > seen.maxY + least {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture {}
+                        .frame(height: dark)
+                        .offset(y: seen.maxY - dark)
+                }
+            }
+            .accessibilityHidden(true)
+        }
+    }
 
     struct Hint: View {
         let end: CGFloat
 
         var body: some View {
             GeometryReader { room in
-                let more = end > room.size.height + 24
+                let more = end > room.size.height + MoreBelow.least
                 Image(systemName: "chevron.compact.down")
                     .font(.system(size: 20, weight: .medium))
                     .foregroundStyle(Theme.textMuted)
                     .padding(.bottom, 6)
-                    .frame(maxWidth: .infinity, maxHeight: 64, alignment: .bottom)
+                    .frame(maxWidth: .infinity, maxHeight: 2 * MoreBelow.dark, alignment: .bottom)
                     .background(LinearGradient(colors: [Color(hex: 0x111113).opacity(0), Color(hex: 0x111113)], startPoint: .top, endPoint: .center))
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .opacity(more ? 1 : 0)

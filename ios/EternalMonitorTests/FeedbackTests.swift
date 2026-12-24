@@ -134,7 +134,7 @@ final class FeedbackTests: XCTestCase {
         let mail = await FeedbackRequest.make(.problem("Lost the connection to your PC"), context: context, canSendMail: true)
         XCTAssertEqual(mail.route, .mail)
         let report = String(decoding: mail.attachment ?? Data(), as: UTF8.self)
-        XCTAssertTrue(report.hasPrefix("EternalMonitor iPad support report"), report)
+        XCTAssertTrue(report.hasPrefix("EternalMonitor \(DeviceNoun.current) support report"), report)
         // Report this problem and the one-time card both open Mail with the
         // report attached, and both say so at the top of the email.
         XCTAssertTrue(mail.mailBody.hasPrefix(Feedback.attachmentNotice), mail.mailBody)

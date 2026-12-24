@@ -67,6 +67,12 @@ final class DeviceSettingsTests: XCTestCase {
         XCTAssertEqual(take(&settings, Self.wish(9, .frameRate, 120), Self.wish(10, .drawingArea, 40)), [.frameRate, .drawingArea])
     }
 
+    func testWithoutAPencilThePCHasNoToolToChoose() {
+        let all = Set(DeviceSettings.current(takesPencil: true).keys)
+        XCTAssertEqual(all, Set(Kind.allCases))
+        XCTAssertEqual(all.subtracting(DeviceSettings.current(takesPencil: false).keys), [.drawWith, .drawingMode])
+    }
+
     /// A mouse until the PC says otherwise.
     func testFingersWorkAsTheMouseUntilThePCSaysOtherwise() {
         XCTAssertEqual(DeviceSettings.current()[.fingers], Data([1]))
@@ -293,6 +299,7 @@ final class DeviceSettingsTests: XCTestCase {
     /// It lets the device control the PC while touch is off, so it is said
     /// and taken back the same way.
     func testThePCTurnsDrawingModeOnAndTheDeviceTakesItBack() async throws {
+        try XCTSkipUnless(DeviceNoun.takesPencil, "Drawing mode is for the Pencil")
         UserDefaults.standard.set(false, forKey: "controlPC")
         let host = FakeUDPHost()
         let (manager, settings) = try await stream(host)
@@ -318,6 +325,7 @@ final class DeviceSettingsTests: XCTestCase {
 
     /// Settings have a switch for it as well.
     func testDrawingModeTurnedOffHereCountsAtOnce() async throws {
+        try XCTSkipUnless(DeviceNoun.takesPencil, "Drawing mode is for the Pencil")
         UserDefaults.standard.set(true, forKey: "drawingMode")
         let host = FakeUDPHost()
         let (manager, settings) = try await stream(host)
@@ -331,6 +339,7 @@ final class DeviceSettingsTests: XCTestCase {
     }
 
     func testDrawingModeAskedForBeforeThePictureCountsWithIt() async throws {
+        try XCTSkipUnless(DeviceNoun.takesPencil, "Drawing mode is for the Pencil")
         let host = FakeUDPHost()
         let (manager, _) = try await stream(host, picture: false)
         defer { manager.cancel() }
@@ -344,6 +353,7 @@ final class DeviceSettingsTests: XCTestCase {
     }
 
     func testDrawingModeTurnedOffWhileItConnectsCounts() async throws {
+        try XCTSkipUnless(DeviceNoun.takesPencil, "Drawing mode is for the Pencil")
         UserDefaults.standard.set(true, forKey: "drawingMode")
         let host = FakeUDPHost()
         let (manager, _) = try await stream(host, picture: false) { manager, settings in
@@ -384,6 +394,7 @@ final class DeviceSettingsTests: XCTestCase {
 
     /// Fingers do nothing in Drawing mode, so touch is said after it.
     func testTouchAndDrawingModeAreBothSaid() async throws {
+        try XCTSkipUnless(DeviceNoun.takesPencil, "Drawing mode is for the Pencil")
         UserDefaults.standard.set(false, forKey: "controlPC")
         let host = FakeUDPHost()
         let (manager, settings) = try await stream(host)

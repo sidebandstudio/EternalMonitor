@@ -57,7 +57,7 @@ pixels.withUnsafeMutableBytes { bytes in
 if dimmed {
     for i in pixels.indices { pixels[i] = UInt8(min(255, max(0, (Double(pixels[i]) - 0.66 * 10) / 0.34))) }
 }
-var luminance = 0.0, black = 0, amber = 0, lime = 0, yellow = 0, count = 0
+var luminance = 0.0, black = 0, amber = 0, lime = 0, yellow = 0, red = 0, count = 0
 for y in Int(rect.minY)..<Int(rect.maxY) {
     for x in Int(rect.minX)..<Int(rect.maxX) {
         let i = (y * width + x) * 4
@@ -68,6 +68,7 @@ for y in Int(rect.minY)..<Int(rect.maxY) {
         // Also behind a question of iOS 17, which takes a fifth of its light.
         if r > 150 && g > 180 && g > r && b < 140 { lime += 1 }
         if r > 200 && g >= 170 && g < 210 && b < 90 { yellow += 1 }
+        if r > 180 && g < 110 && b < 110 { red += 1 }
         count += 1
     }
 }
@@ -78,7 +79,8 @@ let limeFraction = Double(lime) / Double(count), yellowFraction = Double(yellow)
 let accentFraction = amberFraction + limeFraction + yellowFraction
 var metrics: [String: Any] = ["width": width, "height": height, "pixels": count,
     "mean_luminance": mean, "near_black_fraction": blackFraction, "amber_fraction": amberFraction,
-    "lime_fraction": limeFraction, "yellow_fraction": yellowFraction, "accent_fraction": accentFraction]
+    "lime_fraction": limeFraction, "yellow_fraction": yellowFraction, "accent_fraction": accentFraction,
+    "red_fraction": Double(red) / Double(count)]
 if quadrants {
     // A small interior patch avoids UI, borders and the encoded counter. The
     // channel median rejects the moving stripe when it crosses a sample.

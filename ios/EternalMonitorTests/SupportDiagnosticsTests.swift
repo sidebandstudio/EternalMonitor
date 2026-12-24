@@ -77,8 +77,8 @@ final class SupportDiagnosticsTests: XCTestCase {
         let full = await now.report()
         for kept in ["helga-tower.local", "HELGAS-LAPTOP", "192.168.77.32"] { XCTAssertTrue(full.contains(kept), kept) }
         let report = await now.report(leavingOutNames: true)
-        // The ids are random and may contain any of these.
-        let words = report.replacingOccurrences(of: "[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}", with: "", options: .regularExpression)
+        // A random ID or a time can hold the same letters and digits.
+        let words = report.replacingOccurrences(of: #"[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}|uptime=[\d.]+"#, with: "", options: .regularExpression)
         for secret in ["helga", "nils", "zoë", "Big", "192.168", "ffff", "fe80", "1c2d", "2001", "db8", "10.0.0", "172.16", "vault",
                        "tail1234", "kontor", "Connected to PC "] {
             XCTAssertFalse(words.range(of: secret, options: .caseInsensitive) != nil, "\(secret) in \(report)")

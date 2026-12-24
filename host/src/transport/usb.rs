@@ -1107,22 +1107,35 @@ async fn supervise_devices(
                 // Without the service the cable is invisible to us; ask
                 // Windows whether an iPad is attached so the GUI can say why.
                 // A poll that keeps the tunnels shows nothing new: they work.
-                let cabled = if available || kept {
+                let iphones = own_cable.map(|cable| cable.iphones()).unwrap_or_default();
+                // An iPhone our app has never run on may only charge.
+                let ours = |key: &String| iphones.get(key).copied().unwrap_or(true);
+                let mut cabled = if available || kept {
                     AppleUsbState::default()
                 } else {
                     tokio::task::spawn_blocking(apple_usb::probe).await.unwrap_or_default()
                 };
+                if !available && !kept {
+                    cabled.ipads += iphones.values().filter(|known| **known).count();
+                }
                 if !kept {
                     let mut stats = stats.lock();
                     // Our own way counts like the service: it reaches them.
                     let reachable = available || !own.is_empty();
                     stats.usb_service_reachable = reachable;
                     stats.usb_devices = devices.len() + own.len();
-                    let listed = devices.iter().filter(|device| device.is_ipad()).count();
+                    let listed = devices.iter().filter(|device| {
+                        device.is_ipad() || iphones.get(&cable_key(device)) == Some(&true)
+                    });
+                    let own = AppleUsbState {
+                        cabled_devices: own.len(),
+                        ipads: own.values().filter(|key| ours(key)).count(),
+                    };
                     // Apple's service may not see one that Windows sees.
-                    let missed = here.keys().filter(|key| !ids.values().any(|id| id == *key));
+                    let missed = here.keys().filter(|key| ours(key));
+                    let missed = missed.filter(|key| !ids.values().any(|id| id == *key));
                     let missed = if available { missed.count() } else { 0 };
-                    stats.count_cables(cabled, own.len(), listed, missed);
+                    stats.count_cables(cabled, own, listed.count(), missed);
                     stats.usb_looks += 1;
                     if !reachable { stats.usb_link_state = "Apple device service unavailable".into(); }
                     else if stats.usb_devices == 0 { stats.usb_link_state = "Waiting for an iPad".into(); }

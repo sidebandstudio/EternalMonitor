@@ -51,6 +51,15 @@ enum Feedback {
             )
         }
 
+        /// "iPad", or "iPhone" when the model is one.
+        var device: String { DeviceNoun.noun(forModel: model) }
+
+        /// The model as the details name it. iPhone Duo is spelled out so its
+        /// mail is easy to find; other models give the identifier alone.
+        var modelName: String {
+            model == "iPhone19,4" ? "iPhone Duo (\(model))" : model
+        }
+
         /// The hardware identifier, such as iPad16,3.
         static func modelIdentifier() -> String {
             if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] {
@@ -73,7 +82,7 @@ enum Feedback {
 
     /// "EternalMonitor 0.3.2 (7) for iPad: Problem", so the studio can sort mail.
     static func subject(_ kind: Kind, _ context: Context) -> String {
-        let base = "EternalMonitor \(context.appVersion) (\(context.build)) for iPad: \(kind.label)"
+        let base = "EternalMonitor \(context.appVersion) (\(context.build)) for \(context.device): \(kind.label)"
         guard case .problem = kind, let help = context.help else { return base }
         return base + " [" + help.rawValue + "]"
     }
@@ -98,9 +107,9 @@ enum Feedback {
             if let transport = context.attemptedTransport { lines.append("Last attempt: \(transport)") }
             if context.attempts > 0 { lines.append("Attempts: \(context.attempts)") }
         }
-        lines.append("App: EternalMonitor \(context.appVersion) (\(context.build)) for iPad")
-        lines.append("iPadOS: \(context.systemVersion)")
-        lines.append("iPad: \(context.model)")
+        lines.append("App: EternalMonitor \(context.appVersion) (\(context.build)) for \(context.device)")
+        lines.append("\(context.device == "iPhone" ? "iOS" : "iPadOS"): \(context.systemVersion)")
+        lines.append("\(context.device): \(context.modelName)")
         lines.append("PC app: \(context.pcVersion.map { "EternalMonitor \($0)" } ?? "unknown")")
         lines.append("Connection: \(context.connection ?? "not connected")")
         let notice = attachesDiagnostics ? attachmentNotice + "\n" : ""
