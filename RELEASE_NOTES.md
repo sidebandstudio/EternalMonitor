@@ -10,6 +10,12 @@ steps. Your paired PCs and settings stay. For everything here, update it on the
 PC and on your iPad or iPhone. An older app on one side keeps working, without
 the new parts.
 
+### One click to install
+
+- Setup on Windows is one window with one button. When it is done, EternalMonitor
+  opens by itself.
+- On the Mac, drag EternalMonitor to Applications in the window that opens.
+
 ### A new home on your PC
 
 - The first page shows your desk. Drag the iPad to where it stands, and
