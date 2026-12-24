@@ -855,7 +855,7 @@ fn mac_mismatch_text(side: OlderSide) -> (&'static str, &'static str) {
         ),
         OlderSide::Ipad => (
             tr("Update the app on your iPhone or iPad to connect"),
-            tr("The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the beta."),
+            tr("The app on your iPhone or iPad is older than EternalMonitor on this Mac, so they can't connect. On it, update EternalMonitor in the App Store, or in TestFlight if you're in the Beta."),
         ),
     }
 }
@@ -919,7 +919,10 @@ fn in_sight(ui: &mut Ui, list: impl FnOnce(&mut Ui)) {
         // The panel around it is only as high as it was a frame ago.
         .min_scrolled_height(height)
         .auto_shrink([false, true])
-        .show(ui, list);
+        .show(ui, |ui| {
+            list(ui);
+            widgets::follow_focus(ui);
+        });
 }
 
 enum Action {

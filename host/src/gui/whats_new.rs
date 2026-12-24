@@ -38,6 +38,8 @@ pub(super) struct WhatsNew {
     pub(super) small: Option<Since>,
     from: Option<Page>,
     chosen: usize,
+    /// An arrow key was pressed in the pass before: the focus moves after it.
+    arrow: bool,
     /// When the scene began, in the window's time.
     began: Option<f64>,
     fixes_open: bool,
@@ -249,10 +251,7 @@ impl AnalyzerApp {
         widgets::automation_id(&heading, tr("What's new in EternalMonitor"));
         if self.news.by_itself && self.last_ipad.is_some() {
             ui.add_space(7.0);
-            let calm = self.platform.says(
-                tr("Your iPad and your settings are still here."),
-                tr("Your devices and your settings are still here."),
-            );
+            let calm = tr("Your iPad and your settings are still here.");
             calm_line(ui, calm);
         }
         ui.add_space(14.0);
@@ -265,8 +264,10 @@ impl AnalyzerApp {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 for (at, thing) in self.news.shown.cards.iter().enumerate() {
                     let card = thing_card(ui, thing, at == chosen);
-                    // The arrow keys go from card to card.
-                    if (card.clicked() || card.gained_focus()) && at != self.news.chosen {
+                    // The arrow keys go from card to card. Tab leaves the
+                    // chosen one alone, or it would never get to "Try it".
+                    let arrived = card.gained_focus() && self.news.arrow;
+                    if (card.clicked() || arrived) && at != self.news.chosen {
                         self.news.chosen = at;
                         self.news.began = None;
                     }
@@ -307,11 +308,16 @@ impl AnalyzerApp {
                 );
             }
         }
-        let escape =
-            ui.input(|input| input.key_pressed(Key::Escape)) && !egui::Popup::is_any_open(ui.ctx());
-        if escape {
-            self.leave_whats_new();
-        } else if let Some(leads_to) = leads_to {
+        self.news.arrow = ui.input(|input| {
+            let arrows = [
+                Key::ArrowUp,
+                Key::ArrowDown,
+                Key::ArrowLeft,
+                Key::ArrowRight,
+            ];
+            arrows.into_iter().any(|arrow| input.key_pressed(arrow))
+        });
+        if let Some(leads_to) = leads_to {
             self.try_it(leads_to);
         }
     }
@@ -405,9 +411,6 @@ impl AnalyzerApp {
                 self.news.open.retain(|release| *release != at);
                 self.news.open.extend(open.then_some(at));
             }
-        }
-        if ui.input(|input| input.key_pressed(Key::Escape)) {
-            self.leave_changes();
         }
     }
 

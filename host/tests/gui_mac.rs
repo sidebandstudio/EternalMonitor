@@ -66,10 +66,11 @@ const TOKEN: [u8; 16] = [0x22; 16];
 const QR_KEY: [u8; 16] = [0x11; 16];
 const DEVICE: &str = "Test iPhone";
 const DEVICE_ID: u64 = 7;
-const SIDE: &str = "Where your device sits. Use the arrow keys.";
+const SIDE: &str = "Where your iPhone sits. Use the arrow keys.";
 const ASK_PICTURE: &str = "Your Mac can't share its screen yet";
-const ASK_NETWORK: &str = "Your device can't find this Mac on the network";
-const ASK_CONTROL: &str = "Your device can't control this Mac yet";
+const ASK_NETWORK: &str = "Your iPhone or iPad can't find this Mac on the network";
+const ASK_CONTROL: &str = "Your iPhone or iPad can't control this Mac yet";
+const IPHONE_CONTROL: &str = "Your iPhone can't control this Mac yet";
 
 struct Fixture<'a>(&'a SharedControl);
 impl ConfigSource for Fixture<'_> {
@@ -291,6 +292,11 @@ fn window_asking(
 fn snapshot(window: &mut Harness<'_, AnalyzerApp>, name: &str) {
     window.run_steps(4);
     no_windows_wording(window, name);
+    let height = window.ctx.content_rect().bottom();
+    for button in window.query_all_by_role_and_label(Role::Button, "Disconnect") {
+        let rect = button.rect();
+        assert!(rect.bottom() < height, "{name}: Disconnect at {rect:?}");
+    }
     let digits =
         |text: &str| text.len() == 7 && text.bytes().all(|b| b == b' ' || b.is_ascii_digit());
     let code = window
@@ -536,10 +542,10 @@ fn mirror_shows_the_main_screen(mac: &Mac, results: &mut SnapshotResults) {
     assert!(shows(&home, "Test iPhone shows this screen"));
     assert!(home.query_by_role_and_label(Role::Slider, SIDE).is_none());
     snapshot(&mut home, "mac-mirror");
-    press(&mut home, "Fill your device");
+    press(&mut home, "Fill the iPhone");
     snapshot(&mut home, "mac-mirror-fill");
     press(&mut home, "Show everything");
-    home.get_by_role_and_label(Role::Button, "Fill your device");
+    home.get_by_role_and_label(Role::Button, "Fill the iPhone");
 
     home.get_by_label("Second screen").click();
     home.run_steps(4);
@@ -612,7 +618,7 @@ fn the_device_asks_for_what_a_mac_can_do(mac: &Mac) {
     device.tap(SCREEN_FIT, FIT_FILL);
     home.run_steps(4);
     assert_eq!(device.hears().fit, FIT_FILL);
-    home.get_by_label_contains("It fills your device");
+    home.get_by_label_contains("It fills the iPhone");
     device.tap(SCREEN_FIT, FIT_WHOLE_PICTURE);
     home.run_steps(4);
     assert_eq!(device.hears().fit, FIT_WHOLE_PICTURE);
@@ -715,7 +721,7 @@ fn each_permission_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     assert!(!shows(&home, "Test iPhone is your second screen"));
     assert!(home.query_by_role_and_label(Role::Slider, SIDE).is_none());
     assert_eq!(buttons(&home, open), 1);
-    assert_eq!(buttons(&home, "Device settings"), 1);
+    assert_eq!(buttons(&home, "iPhone settings"), 1);
     snapshot(&mut home, "mac-screen-recording-off-connected");
 
     *shared.capture_block.lock() = None;
@@ -723,8 +729,8 @@ fn each_permission_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     *shared.mac_second_screen.lock() = SecondScreenStatus::Active(9);
     home.run_steps(8);
     assert!(shows(&home, "Test iPhone is your second screen"));
-    assert!(shows(&home, ASK_CONTROL) && !shows(&home, ASK_PICTURE));
-    assert_eq!(buttons(&home, "Device settings"), 1);
+    assert!(shows(&home, IPHONE_CONTROL) && !shows(&home, ASK_PICTURE));
+    assert_eq!(buttons(&home, "iPhone settings"), 1);
     snapshot(&mut home, "mac-accessibility-off-connected");
 
     *shared.input_blocked.lock() = Some(InputBlocked::ScreenLocked);
@@ -777,7 +783,7 @@ fn a_mac_without_its_list_says_why(mac: &Mac) {
     mac.afresh();
 }
 
-const TOUR_SIDE: &str = "Drag your device to the side it sits on";
+const TOUR_SIDE: &str = "Drag the iPhone to the side it sits on";
 const TOUR_OFFER: &str = "Two things to try on this Mac?";
 
 /// It comes with the Mac's own picture, not with the sentence that stands for
@@ -809,7 +815,7 @@ fn the_short_tour_speaks_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
     *shared.capture_block.lock() = None;
     *shared.input_blocked.lock() = Some(InputBlocked::NoPermission);
     seconds(&mut home, 8);
-    assert!(shows(&home, ASK_CONTROL) && !shows(&home, TOUR_SIDE));
+    assert!(shows(&home, IPHONE_CONTROL) && !shows(&home, TOUR_SIDE));
     *shared.input_blocked.lock() = None;
     seconds(&mut home, 5);
     assert!(shows(&home, TOUR_SIDE) && shows(&home, "1 of 3"));
@@ -822,7 +828,7 @@ fn the_short_tour_speaks_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
         home.run_steps(4);
     };
     stands_at(&mut home, 300.0);
-    assert!(shows(&home, "Now drag this window onto your device"));
+    assert!(shows(&home, "Now drag this window onto your iPhone"));
     stands_at(&mut home, 1400.0);
     press(&mut home, "Next");
     press(&mut home, "Help");
@@ -845,7 +851,7 @@ fn the_short_tour_speaks_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
     home.run_steps(1);
     press(&mut home, "Help");
     press(&mut home, "Show the short tour");
-    assert!(shows(&home, "It comes after the tour on your device"));
+    assert!(shows(&home, "It comes after the tour on your iPhone"));
     tapper.tap(SCREEN_TOUR, TOUR_DONE);
     seconds(&mut home, 1);
     assert!(shows(&home, TOUR_SIDE), "asked for, it comes");
@@ -862,7 +868,7 @@ fn the_short_tour_speaks_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
     *shared.input_blocked.lock() = Some(InputBlocked::NoPermission);
     Tapper::new(&shared, DEVICE_ID).tap(SCREEN_TOUR, TOUR_DONE);
     seconds(&mut home, 4);
-    assert!(shows(&home, ASK_CONTROL) && !shows(&home, TOUR_OFFER));
+    assert!(shows(&home, IPHONE_CONTROL) && !shows(&home, TOUR_OFFER));
     *shared.input_blocked.lock() = None;
     seconds(&mut home, 3);
     assert!(shows(&home, TOUR_OFFER));
@@ -1088,7 +1094,7 @@ fn the_other_pages_speak_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
     audio.click();
     window.run_steps(4);
     assert!(shared.audio_enabled.load(Ordering::SeqCst));
-    window.get_by_label("Starts when your device connects.");
+    window.get_by_label("Starts when your iPhone connects.");
     window
         .get_by_role_and_label(Role::Button, "Performance")
         .scroll_to_me();
@@ -1168,14 +1174,14 @@ fn the_devices_page_has_what_a_mac_has(mac: &Mac, results: &mut SnapshotResults)
 
     known_device().save().unwrap();
     let shared = shared();
-    let mut page = open(&shared, everything, "Device settings");
-    page.get_by_label("Open EternalMonitor on your device to see its settings here");
+    let mut page = open(&shared, everything, "iPhone settings");
+    page.get_by_label("Open EternalMonitor on your iPhone to see its settings here");
     no_windows_wording(&mut page, "the device's page, away");
 
     // An app from before this page.
     live(&shared, cable());
     page.run_steps(4);
-    page.get_by_label("Update EternalMonitor on your device to change more here");
+    page.get_by_label("Update EternalMonitor on your iPhone to change more here");
     page.get_by_label("Until then, touch is in its own Settings.");
     no_windows_wording(&mut page, "the device's page, older app");
 
@@ -1183,7 +1189,7 @@ fn the_devices_page_has_what_a_mac_has(mac: &Mac, results: &mut SnapshotResults)
     says_its_settings(&shared, 0);
     page.run_steps(4);
     page.get_by_label("Touch is in this device's own Settings");
-    page.get_by_label("To change it here, turn on \"Ask new devices for a code\" in Settings on this Mac. Then connect your device again.");
+    page.get_by_label("To change it here, turn on \"Ask new devices for a code\" in Settings on this Mac. Then connect your iPhone again.");
     no_windows_wording(&mut page, "the device's page, not paired");
 
     says_its_settings(&shared, DEVICE_ALLOWS);
@@ -1215,7 +1221,9 @@ fn the_devices_page_has_what_a_mac_has(mac: &Mac, results: &mut SnapshotResults)
         .save()
         .unwrap();
         eternal_host::i18n::activate(lang);
-        let shown = eternal_host::i18n::tr("Device settings");
+        let shown = eternal_host::i18n::about_device(eternal_host::i18n::Device::Iphone, || {
+            eternal_host::i18n::tr("iPad settings")
+        });
         let written = eternal_host::i18n::logical(shown).unwrap_or(shown);
         let mut page = open(&shared, vec2(SMALLEST.x, 1100.0), written);
         says_its_settings(&shared, DEVICE_ALLOWS);
@@ -1266,7 +1274,7 @@ fn every_quit_saves_and_cleans_up(mac: &Mac) {
         app.quitting_with(move || seen.lock().unwrap().push(fills()))
     });
     window
-        .get_by_role_and_label(Role::Button, "Fill your device")
+        .get_by_role_and_label(Role::Button, "Fill the iPhone")
         .click();
     window.run_steps(1);
     assert!(!fills(), "saved a moment later");
@@ -1341,7 +1349,7 @@ fn the_page_for_ai_agents_speaks_of_a_mac(mac: &Mac, results: &mut SnapshotResul
     let mut home = window(&shared, OPENS);
     press(&mut home, "Settings");
     press(&mut home, "Open");
-    assert!(shows(&home, "“Put my device on the left”"));
+    assert!(shows(&home, "“Put the iPhone on the left”"));
     no_windows_wording(&mut home, "agents, off");
 
     // Both are connected: whether they are on this Mac changes nothing.
@@ -1357,7 +1365,7 @@ fn the_page_for_ai_agents_speaks_of_a_mac(mac: &Mac, results: &mut SnapshotResul
     let answer = shared.agents.request(&request).unwrap().unwrap();
     home.run_steps(4);
     drop(answer);
-    home.get_by_label("Your device: Right of your Mac, now Left of your Mac");
+    home.get_by_label("Your iPhone: Right of your Mac, now Left of your Mac");
     snapshot(&mut home, "mac-agents");
     shared.agents.set_on(false);
     results.extend_harness(&mut home);

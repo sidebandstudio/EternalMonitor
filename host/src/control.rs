@@ -212,6 +212,9 @@ pub struct SharedControl {
     /// Host permission to capture and stream PC audio. The client must also
     /// negotiate FEATURE_WANTS_AUDIO before the audio stage opens an endpoint.
     pub audio_enabled: Arc<AtomicBool>,
+    /// The user wants sound that failed for this connection tried again. The
+    /// audio stage takes it back.
+    pub audio_again: Arc<AtomicBool>,
     /// What the encoder is actually emitting right now (wire `CODEC_*` value),
     /// written on every encoder open and reported in HELLO_ACK/heartbeats.
     pub active_codec: Arc<AtomicU8>,
@@ -386,6 +389,7 @@ impl SharedControl {
             input: Arc::default(),
             hevc_enabled: Arc::new(AtomicBool::new(crate::settings::default_hevc_enabled())),
             audio_enabled: Arc::new(AtomicBool::new(true)),
+            audio_again: Default::default(),
             active_codec: Arc::new(AtomicU8::new(eternal_wire::v2::control::CODEC_H264)),
             active_fps: Arc::new(AtomicU32::new(0)),
             session: Arc::new(Mutex::new(crate::transport::session::Session::new({

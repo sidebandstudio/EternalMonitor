@@ -439,6 +439,7 @@ pub struct ClientInfo {
     pub device_name: String,
     pub device_id: u64,
     pub screen_px: (u16, u16),
+    pub screen_pt: (u16, u16),
     pub refresh_hz: u8,
     pub preferred_fps: u8,
     pub decoder_caps: u16,
@@ -451,6 +452,30 @@ impl ClientInfo {
     pub fn only_deck(&self) -> bool {
         self.feature_caps & FEATURE_ONLY_DECK != 0
     }
+
+    /// The app sends no kind. The name says it, unless the owner chose one:
+    /// then the screen does. No iPad's is narrower than the 744 points of the
+    /// iPad mini, and no iPhone's comes near that.
+    pub fn is_iphone(&self) -> bool {
+        named_iphone(&self.device_name).unwrap_or((1..700).contains(&self.narrow_side()))
+    }
+
+    /// Every iPad does, and of the iPhones only the Duo. Its screens are wider
+    /// than the 440 points of the widest other one, open or closed.
+    pub fn takes_pencil(&self) -> bool {
+        !self.is_iphone() || (451..700).contains(&self.narrow_side())
+    }
+
+    fn narrow_side(&self) -> u16 {
+        self.screen_pt.0.min(self.screen_pt.1)
+    }
+}
+
+/// Apps get Apple's own name of the device, unless its owner chose one in the
+/// app. `None` for a name that says neither.
+pub fn named_iphone(name: &str) -> Option<bool> {
+    let iphone = name.contains("iPhone");
+    (iphone || name.contains("iPad")).then_some(iphone)
 }
 
 struct ActiveSession {
@@ -1006,6 +1031,7 @@ impl Session {
                 device_name: hello.device_name.clone(),
                 device_id: hello.device_id,
                 screen_px: (hello.screen_px_w, hello.screen_px_h),
+                screen_pt: (hello.screen_pt_w, hello.screen_pt_h),
                 refresh_hz: hello.refresh_hz,
                 preferred_fps: hello.preferred_fps,
                 decoder_caps: hello.decoder_caps,

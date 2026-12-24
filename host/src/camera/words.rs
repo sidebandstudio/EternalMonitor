@@ -118,7 +118,7 @@ mod tests {
 
     use super::*;
     use crate::camera::{ASKING, NOBODY_THERE, OFF, OTHER_ASKS, OTHER_STAYS, SWITCHED_OFF};
-    use crate::i18n::{about_device, text_in};
+    use crate::i18n::{about_device, text_in, Device};
 
     const ALL: [&str; 6] = [
         NOBODY_THERE,
@@ -135,9 +135,11 @@ mod tests {
             let still = still::picture(size);
             let (width, height) = (size.width as usize, size.height as usize);
             for lang in Lang::ALL {
-                let each = |words| [false, true].map(|iphone| (words, iphone));
-                for (words, iphone) in ALL.into_iter().flat_map(each) {
-                    let words = about_device(iphone, || text_in(lang, words, &[]));
+                let each = |words| {
+                    [Device::Ipad, Device::Iphone, Device::Either].map(|device| (words, device))
+                };
+                for (words, device) in ALL.into_iter().flat_map(each) {
+                    let words = about_device(device, || text_in(lang, words, &[]));
                     let picture = picture(size, &words, lang);
                     let differs = |at: &usize| picture[*at] != still[*at];
                     let inked: Vec<_> = (0..picture.len()).filter(differs).collect();
