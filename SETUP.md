@@ -334,6 +334,19 @@ TestFlight, tap **EternalMonitor** and turn on **Automatic Updates**.
 The update check reads a small file from eternalmonitor.dev. It sends nothing
 about you or your devices.
 
+## Uninstall
+
+In Windows, open **Settings > Apps**, find **EternalMonitor** in the list and
+choose **Uninstall**. If the app is open, it closes first.
+
+You're asked whether your settings and paired devices should go too. **No**
+keeps them for the next time you install EternalMonitor. **Open when
+Windows starts**, the graphics card you picked and the connection to your AI
+agents go either way.
+
+If you turned a microphone off in EternalMonitor, turn it on again before you
+uninstall, or later in the Windows sound settings.
+
 ## If something goes wrong
 
 On the PC, click **Help**, then **Fix a problem**, and pick what's going

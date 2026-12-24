@@ -12,7 +12,7 @@ use super::widgets::{self, Tone, GAP};
 use super::{update_toast, AnalyzerApp, ClientSnapshot, Page, Platform};
 use crate::handoff::Handoff;
 use crate::i18n::{join, tr, trf};
-use crate::updates::{CheckStatus, Notice, OlderSide, IPAD_OUT_OF_DATE, WEBSITE_DOWNLOAD};
+use crate::updates::{self, CheckStatus, Notice, OlderSide, IPAD_OUT_OF_DATE, WEBSITE_DOWNLOAD};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum UpdateVideo {
@@ -68,6 +68,27 @@ fn translated(message: &str) -> String {
     let version = env!("CARGO_PKG_VERSION");
     let key = message.replace(version, "{version}");
     trf(&key, &[("version", version)])
+}
+
+/// The same for an update that did not finish. An AI agent can have held the
+/// app's files with its helper: said only where one is connected.
+fn did_not_finish(message: &str, agents: bool) -> String {
+    let said = translated(message);
+    if !agents {
+        return said;
+    }
+    let version = env!("CARGO_PKG_VERSION");
+    match message.replace(version, "{version}").as_str() {
+        updates::FILES_IN_USE => trf(
+            "Another program was using EternalMonitor's files, so you still have version {version}. If an AI agent is open, close it, then click Try again.",
+            &[("version", version)],
+        ),
+        updates::OTHER_COPY | updates::NO_REASON => join(&[
+            &said,
+            tr("If an AI agent is open, close it and try again."),
+        ]),
+        _ => said,
+    }
 }
 
 fn update_prompt(queued: bool, managed: bool, note: Option<&str>) -> (&'static str, String) {
@@ -283,7 +304,8 @@ impl AnalyzerApp {
                 // Try again waits until the launch check says which release
                 // is current.
                 let checking = self.updates.rechecking();
-                let mut body = translated(message);
+                let agents = self.control.shared.agents.any_connected();
+                let mut body = did_not_finish(message, agents);
                 if checking {
                     body = join(&[&body, tr("Checking for the latest version…")]);
                 }
@@ -696,8 +718,28 @@ enum Action {
 
 #[cfg(test)]
 mod tests {
-    use super::{update_prompt, UpdateVideo};
+    use super::{did_not_finish, update_prompt, UpdateVideo};
     use crate::gui::ReceiverReport;
+    use crate::updates;
+
+    #[test]
+    fn an_agent_is_named_only_where_one_is_connected() {
+        let now = env!("CARGO_PKG_VERSION");
+        let said = |key: &str, agents| did_not_finish(&key.replace("{version}", now), agents);
+        for key in [
+            updates::FILES_IN_USE,
+            updates::OTHER_COPY,
+            updates::NO_REASON,
+        ] {
+            assert_eq!(said(key, false), key.replace("{version}", now));
+            assert!(said(key, true).contains("If an AI agent is open, close it"));
+            assert!(said(key, true).contains(now));
+        }
+        // Restarting the PC would only start the agent again.
+        assert!(!said(updates::FILES_IN_USE, true).contains("Restart the PC"));
+        let cancelled = "The update was cancelled.";
+        assert_eq!(said(cancelled, true), cancelled);
+    }
 
     #[test]
     fn post_update_waits_for_decoded_video_and_records_it_only_once() {
