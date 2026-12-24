@@ -110,6 +110,9 @@ struct DisplayView: View {
 
     /// Keeps a long notice off an iPhone's screen edges.
     private static let pillMargin: CGFloat = DeviceNoun.isPhone ? 16 : 0
+    /// Round at the ends with one line. With several, a capsule would leave
+    /// the words outside.
+    private static let pill = RoundedRectangle(cornerRadius: 22, style: .continuous)
 
     private var pcLockedText: String {
         connectionManager.sessionHostIsMac ? L("Your Mac is locked. Unlock it to continue.")
@@ -129,8 +132,9 @@ struct DisplayView: View {
                 .foregroundStyle(Theme.text)
         }
         .padding(.horizontal, 18)
+        .padding(.vertical, 8)
         .frame(minHeight: 44)
-        .background(glass(Capsule()))
+        .background(glass(Self.pill))
         .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(pcLockedText)
@@ -150,8 +154,9 @@ struct DisplayView: View {
                 .foregroundStyle(Theme.text)
         }
         .padding(.horizontal, 18)
+        .padding(.vertical, 8)
         .frame(minHeight: 44)
-        .background(glass(Capsule()))
+        .background(glass(Self.pill))
         .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Your PC has no active display. Turn on a screen to continue.", on: connectionManager.sessionKind))
@@ -173,7 +178,7 @@ struct DisplayView: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
         .frame(minHeight: 44)
-        .background(glass(Capsule()))
+        .background(glass(Self.pill))
         .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Second screen is made for Windows 11 and works on some Windows 10 PCs. Showing your PC's screen instead."))
@@ -196,7 +201,7 @@ struct DisplayView: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 8)
         .frame(minHeight: 44)
-        .background(glass(Capsule()))
+        .background(glass(Self.pill))
         .padding(.horizontal, 24)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(card.short)
@@ -215,8 +220,9 @@ struct DisplayView: View {
                 .foregroundStyle(Theme.text)
         }
         .padding(.horizontal, 18)
+        .padding(.vertical, 8)
         .frame(minHeight: 44)
-        .background(glass(Capsule()))
+        .background(glass(Self.pill))
         .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Your PC is restarting the stream…", on: connectionManager.sessionKind))
@@ -234,8 +240,9 @@ struct DisplayView: View {
                 .foregroundStyle(Theme.text)
         }
         .padding(.horizontal, 18)
+        .padding(.vertical, 8)
         .frame(minHeight: 44)
-        .background(glass(Capsule()))
+        .background(glass(Self.pill))
         .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Restoring the picture"))
