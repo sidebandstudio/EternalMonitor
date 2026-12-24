@@ -323,6 +323,10 @@ enum Motion {
     static let keyUp = Animation.spring(response: 0.3, dampingFraction: 0.52)
     /// Cards and sections entering or leaving.
     static let gentle = Animation.spring(response: 0.5, dampingFraction: 0.86)
+    /// The keys of the deck making room, and one going to its place.
+    @MainActor static var slide: Animation {
+        UIAccessibility.isReduceMotionEnabled ? fade : .spring(response: 0.3, dampingFraction: 0.8)
+    }
     /// Colour and opacity changes.
     static let fade = Animation.easeInOut(duration: 0.22)
     /// One connect screen giving way to the next.

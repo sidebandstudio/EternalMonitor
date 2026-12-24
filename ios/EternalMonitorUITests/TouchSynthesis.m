@@ -44,7 +44,9 @@ void EMSwipeTwoFingers(CGPoint start, CGFloat distance,
     [[XCUIDevice.sharedDevice eventSynthesizer] synthesizeEvent:record completion:completion];
 }
 
+/// `points` are held for `seconds`; `taps` touch shortly, `later` seconds in.
 static void EMPressFingers(NSString *name, NSArray<NSValue *> *points, NSTimeInterval seconds,
+                           NSArray<NSValue *> *taps, NSTimeInterval later,
                            void (^completion)(BOOL, NSError *)) {
     Class pathClass = NSClassFromString(@"XCPointerEventPath");
     Class recordClass = NSClassFromString(@"XCSynthesizedEventRecord");
@@ -59,7 +61,18 @@ static void EMPressFingers(NSString *name, NSArray<NSValue *> *points, NSTimeInt
                            interfaceOrientation:UIInterfaceOrientationPortrait];
     for (NSValue *point in points) {
         id path = [[pathClass alloc] initForTouchAtPoint:point.CGPointValue offset:0];
+        // Beside a finger that lies quite still, XCTest puts the later one
+        // down at the beginning too, for a moment.
+        for (NSTimeInterval at = 1 / 60.0; taps.count && at < seconds; at += 1 / 60.0) {
+            CGFloat aside = fmod(at, 0.2) < 0.1 ? 0 : 1;
+            [path moveToPoint:CGPointMake(point.CGPointValue.x + aside, point.CGPointValue.y) atOffset:at];
+        }
         [path liftUpAtOffset:seconds];
+        [record addPointerEventPath:path];
+    }
+    for (NSValue *point in taps) {
+        id path = [[pathClass alloc] initForTouchAtPoint:point.CGPointValue offset:later];
+        [path liftUpAtOffset:later + 0.1];
         [record addPointerEventPath:path];
     }
     [[XCUIDevice.sharedDevice eventSynthesizer] synthesizeEvent:record completion:completion];
@@ -133,10 +146,16 @@ BOOL EMSkipSpringBoardAnimationWait(BOOL skip, NSString **error) {
 
 void EMTapFingers(NSArray<NSValue *> *points,
                   void (^completion)(BOOL, NSError *)) {
-    EMPressFingers(@"Multi-finger tap", points, 0.1, completion);
+    EMPressFingers(@"Multi-finger tap", points, 0.1, @[], 0, completion);
 }
 
 void EMHoldFinger(CGPoint point, NSTimeInterval seconds,
                   void (^completion)(BOOL, NSError *)) {
-    EMPressFingers(@"Held finger", @[[NSValue valueWithCGPoint:point]], seconds, completion);
+    EMPressFingers(@"Held finger", @[[NSValue valueWithCGPoint:point]], seconds, @[], 0, completion);
+}
+
+void EMHoldFingerWhileTapping(CGPoint point, NSTimeInterval seconds, CGPoint second, NSTimeInterval later,
+                              void (^completion)(BOOL, NSError *)) {
+    EMPressFingers(@"Held finger and a tap", @[[NSValue valueWithCGPoint:point]], seconds,
+                   @[[NSValue valueWithCGPoint:second]], later, completion);
 }

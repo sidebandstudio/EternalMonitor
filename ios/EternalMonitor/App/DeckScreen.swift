@@ -7,6 +7,8 @@ struct DeckScreen: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var controls: StreamControlsModel
     @ObservedObject var model: DeckModel
+    /// The same as `controls.deckMover`, to see what it does.
+    @ObservedObject var mover: DeckMover
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject private var computers = ComputerNames.shared
 
@@ -16,6 +18,7 @@ struct DeckScreen: View {
     @State private var dimmed = false
     @State private var touched: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var direction
 
     private var secondsToDim: Double {
         #if DEBUG
@@ -28,7 +31,7 @@ struct DeckScreen: View {
     @State private var fitsTwo = false
     private static let headerHeight: CGFloat = 52
 
-    private var pages: [Deck.Page] { model.deck.pages ?? [] }
+    private var pages: [Deck.Page] { mover.arranged(model.deck.pages ?? []) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -47,6 +50,9 @@ struct DeckScreen: View {
         }
         .foregroundStyle(Theme.text)
         .background(Theme.canvas.ignoresSafeArea())
+        .overlay {
+            DeckLifted(mover: mover, lifted: mover.lifted, model: model, isKeys: true, editor: DeckEditor(isOn: editing, edit: { _ in }, change: { _ in }))
+        }
         .overlay {
             // Only there while it is dark. On iOS 17 and 18 VoiceOver finds
             // nothing under it, even where it takes no touches.
@@ -67,7 +73,7 @@ struct DeckScreen: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: dimmed ? 1.2 : 0.15), value: dimmed)
         .task(id: touched) {
             try? await Task.sleep(for: .seconds(secondsToDim))
-            if !Task.isCancelled, !editing, !controls.hasSheet, settings.keepScreenAwake { dimmed = true }
+            if !Task.isCancelled, !editing, !controls.hasSheet, mover.held == nil, settings.keepScreenAwake { dimmed = true }
         }
         .statusBarHidden()
         .onAppear {
@@ -232,10 +238,55 @@ struct DeckScreen: View {
         return at..<min(pages.count, at + 1)
     }
 
-    private func layout(in room: CGSize, largeKeys: Bool) -> DeckLayout {
+    /// While a button is held the pages stay as they are to each other: both
+    /// there, or one at a time.
+    private func layout(of pages: [Deck.Page], in room: CGSize, largeKeys: Bool) -> DeckLayout {
         // An iPhone's keys are never lower than what is on them.
         DeckLayout.best(for: pages.map { $0.buttons.map(\.form.width) }, in: room, lowest: DeviceNoun.isPhone ? 96 : 76,
-                        changing: editing, largeKeys: largeKeys)
+                        changing: editing, largeKeys: largeKeys || mover.held != nil && !together, stays: mover.held != nil && together)
+    }
+
+    private func room(in size: CGSize) -> CGSize {
+        CGSize(width: size.width - 2 * DeckLayout.margin, height: size.height - Self.top - DeckLayout.margin)
+    }
+
+    private func layouts(of pages: [Deck.Page], in size: CGSize) -> DeckLayout {
+        let room = room(in: size), all = layout(of: pages, in: room, largeKeys: largeKeys)
+        guard !all.isTogether, pages.count > 1 else { return all }
+        return layout(of: pages, in: CGSize(width: room.width, height: room.height - Self.dotsHeight + 10), largeKeys: true)
+    }
+
+    /// Where the keys of the pages someone sees are, from left to right.
+    private func plans(_ pages: [Deck.Page], in size: CGSize) -> [DeckPlan] {
+        let all = layouts(of: pages, in: size)
+        func plan(_ at: Int, _ x: CGFloat, _ y: CGFloat) -> DeckPlan {
+            let page = all.pages[at]
+            return DeckPlan(page: pages[at].id, widths: page.widths, columns: page.columns, cell: page.cell, spacing: DeckLayout.spacing,
+                            origin: CGPoint(x: x, y: y))
+        }
+        guard all.isTogether else {
+            return seen.map { plan($0, (size.width - all.pages[$0].size.width) / 2, mover.top(of: pages[$0].id) ?? Self.top) }
+        }
+        let sizes = all.pages.map(\.size)
+        let wide = all.isBeside ? sizes.map(\.width).reduce(CGFloat(sizes.count - 1) * DeckLayout.gap, +) : sizes.map(\.width).max() ?? 0
+        var x = (size.width - wide) / 2, y = Self.top
+        return pages.indices.map { at in
+            defer { if all.isBeside { x += sizes[at].width + DeckLayout.gap } else { y += sizes[at].height + DeckLayout.gap } }
+            return plan(at, x, y)
+        }
+    }
+
+    private func whereTheyAre(_ size: CGSize) -> DeckMover.Room {
+        var room = DeckMover.Room(plans: { plans($0, in: size) }, seen: seen.map { pages[$0].id }, isMirrored: direction == .rightToLeft,
+                                  isOff: dimmed || controls.hasSheet)
+        if !together, let at = seen.first {
+            room.turn = { forward in
+                // The first page has no name until someone turned it.
+                if shown == nil, pages.indices.contains(at + (forward ? 1 : -1)) { Haptics.play(.page) }
+                go(to: at + (forward ? 1 : -1))
+            }
+        }
+        return room
     }
 
     /// The first row is as far from the header as from the second.
@@ -245,8 +296,7 @@ struct DeckScreen: View {
     /// Two pages at once where their keys stay large. Else every page as large
     /// as there is room for, and the next one a swipe away.
     @ViewBuilder private func keys(_ editor: DeckEditor, _ size: CGSize, _ edges: EdgeInsets) -> some View {
-        let room = CGSize(width: size.width - 2 * DeckLayout.margin, height: size.height - Self.top - DeckLayout.margin)
-        let all = layout(in: room, largeKeys: largeKeys)
+        let all = layouts(of: pages, in: size)
         Group {
             if all.isTogether {
                 let stack = all.isBeside ? AnyLayout(HStackLayout(alignment: .top, spacing: DeckLayout.gap))
@@ -258,12 +308,11 @@ struct DeckScreen: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             } else {
                 let turns = pages.count > 1
-                let one = turns ? layout(in: CGSize(width: room.width, height: room.height - Self.dotsHeight + 10), largeKeys: true) : all
                 VStack(spacing: 0) {
                     ScrollView(.horizontal) {
                         // The next page is beyond the strip beside the camera.
                         HStack(spacing: max(edges.leading, edges.trailing)) {
-                            ForEach(Array(zip(pages, one.pages)), id: \.0.id) { page, layout in
+                            ForEach(Array(zip(pages, all.pages)), id: \.0.id) { page, layout in
                                 ScrollView {
                                     grid(page, editor, layout)
                                         .padding(.top, Self.top)
@@ -271,6 +320,7 @@ struct DeckScreen: View {
                                         .frame(maxWidth: .infinity)
                                 }
                                 .scrollBounceBehavior(.basedOnSize)
+                                .scrollDisabled(mover.held != nil)
                                 .frame(width: size.width)
                             }
                         }
@@ -279,18 +329,20 @@ struct DeckScreen: View {
                     .scrollTargetBehavior(.viewAligned(limitBehavior: .always))
                     .scrollPosition(id: $shown)
                     .scrollIndicators(.hidden)
-                    .scrollDisabled(!turns)
+                    .scrollDisabled(!turns || mover.held != nil)
                     if turns { dots }
                 }
             }
         }
+        .frame(width: size.width, height: size.height)
+        .background(DeckField(mover: mover, room: whereTheyAre(size)))
         .onChange(of: all.isTogether, initial: true) { _, all in together = all }
-        .onChange(of: layout(in: room, largeKeys: false).isTogether, initial: true) { _, fit in fitsTwo = fit }
+        .onChange(of: layout(of: pages, in: room(in: size), largeKeys: false).isTogether, initial: true) { _, fit in fitsTwo = fit }
         .onChange(of: shown) { before, _ in if before != nil { Haptics.play(.page) } }
     }
 
     private func grid(_ page: Deck.Page, _ editor: DeckEditor, _ layout: DeckLayout.Page) -> some View {
-        DeckGrid(model: model, page: page, columns: layout.columns, cell: layout.cell, spacing: DeckLayout.spacing, keys: layout, editor: editor)
+        DeckGrid(model: model, mover: mover, page: page, columns: layout.columns, cell: layout.cell, spacing: DeckLayout.spacing, keys: layout, editor: editor)
             .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
     }
 
@@ -324,12 +376,15 @@ struct DeckScreen: View {
 /// The buttons as a page of the panel over the picture.
 struct DeckPanel: View {
     @ObservedObject var model: DeckModel
+    @ObservedObject var mover: DeckMover
     let width: CGFloat
     let focus: ControlPanel.Action?
     let frames: PanelFrames
     let act: (ControlPanel.Action) -> Void
+    @EnvironmentObject private var controls: StreamControlsModel
     @AppStorage(Self.pageKey) private var shown = 0
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.layoutDirection) private var direction
 
     static let pageKey = "controls.deckPage"
 
@@ -340,9 +395,10 @@ struct DeckPanel: View {
                     Text(trouble).font(.app(14, relativeTo: .footnote)).foregroundStyle(Theme.warning)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if let pages = model.deck.pages, !pages.isEmpty {
+                if let pages = model.deck.pages.map(mover.arranged), !pages.isEmpty {
                     let at = min(max(0, shown), pages.count - 1)
-                    DeckGrid(model: model, page: pages[at], columns: columns, cell: cell, editor: editor, focus: focus, frames: frames)
+                    DeckGrid(model: model, mover: mover, page: pages[at], columns: columns, cell: cell, editor: editor, focus: focus, frames: frames)
+                        .background(alignment: .top) { DeckField(mover: mover, room: whereTheyAre(pages, at)).frame(height: cell.height) }
                     if pages.count > 1 { tabs(pages.count, at) }
                 } else {
                     ProgressView().tint(Theme.accent).frame(height: 202)
@@ -352,8 +408,12 @@ struct DeckPanel: View {
                     Label(L("Full screen"), systemImage: "arrow.up.left.and.arrow.down.right")
                         .font(.app(16, .medium, relativeTo: .callout))
                         .foregroundStyle(Theme.text)
+                        // It would look out behind the note.
+                        .opacity(model.showsNote ? 0 : 1)
+                        .animation(Motion.fade, value: model.showsNote)
                         .frame(maxWidth: .infinity, minHeight: 48)
                 }
+                .accessibilityLabel(L("Full screen"))
                 .buttonStyle(PanelButtonStyle(fill: Theme.surfaceRaised, border: Theme.borderStrong, radius: 14, focused: focus == .onlyDeck))
                 .accessibilityHint(L("Show only the buttons on this iPad"))
                 .accessibilityIdentifier("deck.only")
@@ -363,6 +423,18 @@ struct DeckPanel: View {
         }
         .onAppear { model.look(true) }
         .onDisappear { model.look(false) }
+    }
+
+    private func whereTheyAre(_ pages: [Deck.Page], _ at: Int) -> DeckMover.Room {
+        let (columns, cell) = (columns, cell)
+        return .init(plans: { pages in
+            pages.filter { $0.id == pages[min(at, pages.count - 1)].id }.map {
+                DeckPlan(page: $0.id, widths: $0.buttons.map(\.form.width), columns: columns, cell: cell, spacing: 10)
+            }
+        }, seen: [pages[at].id], turn: { forward in
+            let next = at + (forward ? 1 : -1)
+            if pages.indices.contains(next) { act(.deckPage(next)) }
+        }, isMirrored: direction == .rightToLeft, isOff: controls.hasSheet)
     }
 
     private var columns: Int { width < 484 || textSize.isAccessibilitySize ? Deck.columns : 2 * Deck.columns }

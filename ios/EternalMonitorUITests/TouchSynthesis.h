@@ -7,6 +7,10 @@ void EMSwipeTwoFingers(CGPoint start, CGFloat distance,
 // One finger rests at a portrait screen point. The test goes on meanwhile.
 void EMHoldFinger(CGPoint point, NSTimeInterval seconds,
                   void (^completion)(BOOL, NSError * _Nullable));
+// One finger rests at `point`, and after `later` seconds a second one taps at
+// `second`. In one event: some runtimes perform only one gesture at a time.
+void EMHoldFingerWhileTapping(CGPoint point, NSTimeInterval seconds, CGPoint second, NSTimeInterval later,
+                              void (^completion)(BOOL, NSError * _Nullable));
 // Every finger touches down and lifts together, at portrait screen points.
 void EMTapFingers(NSArray<NSValue *> *points,
                   void (^completion)(BOOL, NSError * _Nullable));

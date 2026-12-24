@@ -16,6 +16,8 @@ final class StreamControlsModel: ObservableObject {
     @Published var feedback: FeedbackRequest?
     /// What is being changed on the buttons.
     @Published var deckEdit: DeckEdit?
+    /// What is held of the buttons, in the panel or on their own screen.
+    let deckMover = DeckMover()
     /// The PC of this session has buttons. One from before them has none.
     var hasDeck = false
     /// Graphics tablet: a black screen while drawing.
@@ -250,7 +252,7 @@ struct StreamControls: View {
             GeometryReader { geometry in
                 if model.isOpen {
                     ControlPanel(facts: facts(in: geometry), deck: connection.deck, page: model.page, focus: model.focus,
-                                 width: panelWidth(geometry.size.width), low: low, frames: frames, act: act, slide: slide)
+                                 width: panelWidth(geometry.size.width), low: low, frames: frames, mover: model.deckMover, act: act, slide: slide)
                         .equatable()
                         .environment(\.tourTarget, model.tour?.target(on: model.page))
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelEnd = 14 + $0 }
@@ -262,6 +264,10 @@ struct StreamControls: View {
                         .accessibilityAction(.escape) { model.close() }
                         .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                 }
+            }
+            if model.isOpen, model.page == .deck {
+                // Out of the panel, which ends where its edge is.
+                DeckLifted(mover: model.deckMover, lifted: model.deckMover.lifted, model: connection.deck, isKeys: false)
             }
             GeometryReader { tourWatch($0) }.allowsHitTesting(false).accessibilityHidden(true)
 
