@@ -80,67 +80,67 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "اسمح بذلك حتى يعثر EternalMonitor على الكمبيوتر على شبكة Wi-Fi ويعرض شاشته هنا."
+            "value" : "يعثر EternalMonitor على الكمبيوتر على شبكة Wi-Fi ويعرض شاشته هنا."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Erlaube es, damit EternalMonitor deinen Computer im Wi-Fi findet und seinen Bildschirm hier zeigt."
+            "value" : "EternalMonitor findet deinen Computer im Wi-Fi und zeigt seinen Bildschirm hier."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Allow this so EternalMonitor can find your computer on your Wi-Fi and show its screen here."
+            "value" : "EternalMonitor finds your computer on your Wi-Fi and shows its screen here."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Permítelo para que EternalMonitor encuentre tu computadora en tu Wi-Fi y muestre aquí su pantalla."
+            "value" : "EternalMonitor encuentra tu computadora en tu Wi-Fi y muestra aquí su pantalla."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Autorisez-le pour qu’EternalMonitor trouve votre ordinateur sur votre Wi-Fi et affiche son écran ici."
+            "value" : "EternalMonitor trouve votre ordinateur sur votre Wi-Fi et affiche son écran ici."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "इसकी अनुमति दें, ताकि EternalMonitor आपके Wi-Fi पर कंप्यूटर को ढूँढकर उसकी स्क्रीन यहाँ दिखा सके।"
+            "value" : "EternalMonitor आपके Wi-Fi पर कंप्यूटर को ढूँढकर उसकी स्क्रीन यहाँ दिखाता है।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "許可すると、EternalMonitor が Wi-Fi にあるパソコンを見つけて、その画面をここに表示できます。"
+            "value" : "EternalMonitor は Wi-Fi にあるパソコンを見つけて、その画面をここに表示します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "허용하면 EternalMonitor가 Wi-Fi에서 컴퓨터를 찾아 화면을 여기에 보여 줄 수 있습니다."
+            "value" : "EternalMonitor는 Wi-Fi에서 컴퓨터를 찾아 화면을 여기에 보여 줍니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Permita para que o EternalMonitor encontre seu computador no Wi-Fi e mostre a tela dele aqui."
+            "value" : "O EternalMonitor encontra seu computador no Wi-Fi e mostra a tela dele aqui."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Разрешите, чтобы EternalMonitor мог найти ваш компьютер в сети Wi-Fi и показать здесь его экран."
+            "value" : "EternalMonitor находит ваш компьютер в сети Wi-Fi и показывает здесь его экран."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "允许后，EternalMonitor 才能在 Wi-Fi 上找到你的电脑，并在这里显示它的屏幕。"
+            "value" : "EternalMonitor 会在 Wi-Fi 上找到你的电脑，并在这里显示它的屏幕。"
           }
         }
       }
