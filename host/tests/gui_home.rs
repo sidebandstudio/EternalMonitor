@@ -2859,7 +2859,13 @@ fn an_iphone_is_never_called_an_ipad(pc: &Pc) {
     assert!(shows(&home, "Connect another device"));
     press(&mut home, "Settings");
     assert!(shows(&home, "Your devices"));
-    assert!(home.query_by_label_contains("iPad").is_none());
+    // Only the way to the Beta app names both.
+    let mut named = home.query_all_by_label_contains("iPad");
+    assert!(named.all(|node| {
+        let node = node.accesskit_node();
+        let name = node.label().or_else(|| node.value());
+        name.as_deref() == Some("On your iPhone or iPad")
+    }));
     pc.afresh();
 }
 

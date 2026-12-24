@@ -203,6 +203,8 @@ impl AnalyzerApp {
 
     /// From Help, Settings or the bar at the top.
     pub(super) fn open_whats_new(&mut self) {
+        // The page says it, so the home page doesn't once more.
+        self.updates.told_updated();
         if self.page != Page::WhatsNew {
             self.news.from = (self.page != Page::Changes).then_some(self.page);
         }

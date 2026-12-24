@@ -14,6 +14,8 @@ pub fn name_of(node: &AccessKitNode<'_>) -> Option<String> {
     }
 }
 
+const FOLDS: [&str; 2] = ["Advanced", "On your iPhone or iPad"];
+
 /// No text or control reaches past the window's sides or over another.
 pub fn nothing_is_covered(h: &Harness<'_, AnalyzerApp>, width: f32, place: &str) {
     let shown: Vec<_> = h
@@ -25,10 +27,10 @@ pub fn nothing_is_covered(h: &Harness<'_, AnalyzerApp>, width: f32, place: &str)
                 Role::Label | Role::Button | Role::Link | Role::RadioButton
             )
         })
-        // Advanced's whole row is its button.
+        // The whole row that opens is its button.
         .filter(|node| {
             let node = node.accesskit_node();
-            node.role() == Role::Label || node.author_id() != Some("Advanced")
+            node.role() == Role::Label || !FOLDS.contains(&node.author_id().unwrap_or_default())
         })
         .map(|node| (name_of(&node.accesskit_node()), node.rect().shrink(0.5)))
         .filter(|(_, rect)| rect.is_positive())

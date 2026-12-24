@@ -1669,8 +1669,20 @@ fn feedback_and_star(shared: &SharedControl, dir: &std::path::Path, results: &mu
     window.run_steps(20);
 
     // The panel: kind, message, details and the ways to send.
-    show(&mut window, "Write to us");
-    press(&mut window, "Write to us");
+    // Under Help. The Beta's row above has the same button.
+    let write = |window: &Harness<'_, AnalyzerApp>, scroll| {
+        let mut all = window.get_all_by_role_and_label(Role::Button, "Write to us");
+        let write = all.nth(1).unwrap();
+        if scroll {
+            write.scroll_to_me();
+        } else {
+            write.click();
+        }
+    };
+    write(&window, true);
+    window.run_steps(4);
+    write(&window, false);
+    window.run_steps(4);
     window.get_by_label("Tell us how it's going");
     window.get_by_role_and_label(Role::Dialog, "Send feedback");
     window.get_by_label("Problem");

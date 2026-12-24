@@ -2266,6 +2266,11 @@ impl Updater {
         self.state.lock().updated
     }
 
+    /// The user knows that the update is installed.
+    pub(crate) fn told_updated(&self) {
+        self.state.lock().updated = false;
+    }
+
     /// The GUI harness uses its cached release without a download worker.
     /// Detach the worker and persistence before simulating a Setup install.
     #[cfg(debug_assertions)]

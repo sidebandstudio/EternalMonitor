@@ -501,6 +501,8 @@ fn a_big_one_shows_whats_new_once(pc: &Pc, results: &mut SnapshotResults) {
     press(&mut home, "What's new");
     press(&mut home, "Done");
     assert!(!shows(&home, "What's new"));
+    // The page said it already.
+    assert!(!shows(&home, "Updated. Everything is as it was"));
     results.extend_harness(&mut home);
     drop(home);
     // Once only.
