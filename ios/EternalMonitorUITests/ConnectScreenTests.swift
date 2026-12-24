@@ -287,7 +287,7 @@ final class ConnectScreenTests: UITestCase {
         var app = launchWithStar()
         let words = app.staticTexts["star.words"]
         XCTAssertTrue(words.waitForExistence(timeout: 15), app.debugDescription)
-        XCTAssertEqual(words.label, "Enjoying EternalMonitor?, It's free and open source. A GitHub star goes a long way.")
+        XCTAssertEqual(words.label, "Enjoying EternalMonitor?, It's free and open source. A GitHub star goes a long way")
         XCTAssertTrue(app.buttons["settings.button"].isHittable, "the page isn't held up")
         let card = app.otherElements["star.question"].frame, screen = app.frame
         XCTAssertGreaterThan(card.midY, screen.midY)

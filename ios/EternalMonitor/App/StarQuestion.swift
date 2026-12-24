@@ -15,7 +15,12 @@ struct StarQuestion: View {
     @ObservedObject private var language = LanguageStore.shared
 
     private var title: String { L("Enjoying EternalMonitor?") }
-    private var words: String { L("It's free and open source. A GitHub star goes a long way.") }
+    private var words: String { L("It's free and open source. A GitHub star goes a long way :)") }
+
+    /// Without the smiley, which would be read as a colon and a bracket.
+    private var spoken: String {
+        words.hasSuffix(":)") ? words.dropLast(2).trimmingCharacters(in: .whitespaces) : words
+    }
 
     var body: some View {
         // Very large words on a phone held sideways need more than its height.
@@ -27,7 +32,7 @@ struct StarQuestion: View {
         // It stays a small card: the page is for something else.
         .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility2))
         .onAppear {
-            var said = AttributedString("\(title) \(words)")
+            var said = AttributedString("\(title) \(spoken)")
             said.accessibilitySpeechAnnouncementPriority = .low
             AccessibilityNotification.Announcement(said).post()
         }
@@ -68,6 +73,7 @@ struct StarQuestion: View {
                     .font(.app(18, .semibold, relativeTo: .headline))
                     .foregroundStyle(Theme.text)
                 Text(words)
+                    .accessibilityLabel(spoken)
                     .font(.app(15, relativeTo: .callout))
                     .foregroundStyle(Theme.textMuted)
             }

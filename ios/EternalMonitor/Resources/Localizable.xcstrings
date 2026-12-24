@@ -2916,74 +2916,74 @@
         }
       }
     },
-    "It's free and open source. A GitHub star goes a long way." : {
+    "It's free and open source. A GitHub star goes a long way :)" : {
       "comment" : "Under \"Enjoying EternalMonitor?\"",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "إنه مجاني ومفتوح المصدر. نجمة على GitHub تساعدنا كثيرًا."
+            "value" : "إنه مجاني ومفتوح المصدر. نجمة على GitHub تساعدنا كثيرًا :)"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Es ist kostenlos und Open Source. Ein Stern auf GitHub hilft uns sehr."
+            "value" : "Es ist kostenlos und Open Source. Ein Stern auf GitHub hilft uns sehr :)"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "It's free and open source. A GitHub star goes a long way."
+            "value" : "It's free and open source. A GitHub star goes a long way :)"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Es gratis y de código abierto. Una estrella en GitHub ayuda mucho."
+            "value" : "Es gratis y de código abierto. Una estrella en GitHub ayuda mucho :)"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "C’est gratuit et open source. Une étoile sur GitHub nous aide beaucoup."
+            "value" : "C’est gratuit et open source. Une étoile sur GitHub nous aide beaucoup :)"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "यह मुफ़्त और ओपन सोर्स है। GitHub पर एक स्टार से हमें बहुत मदद मिलती है।"
+            "value" : "यह मुफ़्त और ओपन सोर्स है। GitHub पर एक स्टार से हमें बहुत मदद मिलती है :)"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "無料のオープンソースです。GitHubのスターが大きな力になります。"
+            "value" : "無料のオープンソースです。GitHubのスターが大きな力になります :)"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "무료 오픈 소스 앱입니다. GitHub 별 하나가 큰 힘이 됩니다."
+            "value" : "무료 오픈 소스 앱입니다. GitHub 별 하나가 큰 힘이 됩니다 :)"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "É gratuito e de código aberto. Uma estrela no GitHub ajuda muito."
+            "value" : "É gratuito e de código aberto. Uma estrela no GitHub ajuda muito :)"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Приложение бесплатное, с открытым кодом. Звезда на GitHub нам очень помогает."
+            "value" : "Приложение бесплатное, с открытым кодом. Звезда на GitHub нам очень помогает :)"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "它免费且开源。在 GitHub 上点个星，对我们帮助很大。"
+            "value" : "它免费且开源。在 GitHub 上点个星，对我们帮助很大 :)"
           }
         }
       }
