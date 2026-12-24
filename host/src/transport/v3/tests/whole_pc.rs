@@ -1841,6 +1841,60 @@ fn a_private_session_carries_the_camera() {
     becomes(Status::NoDevice);
 }
 
+/// A program waits for the camera, and the iPad has a session that isn't
+/// private, over Wi-Fi or the cable: neither side's words about the camera get
+/// through.
+#[test]
+fn a_session_that_isnt_private_never_has_the_camera() {
+    use crate::camera::wishes::Status;
+    use eternal_wire::camera::wire::{Doing, Side, State, PIECE, SPARE, STATE};
+    for (name, from) in [("open-wifi", wifi(5)), ("open-cable", cable())] {
+        let pc = Pc::new(name);
+        let camera = crate::camera::Camera::start(true, |on| Ok(on.then_some(WantsCamera)));
+        assert!(pc.shared.camera.set(camera.unwrap()).is_ok());
+        let answer = pc.hello_of(from, 2, 77, TOKEN, 0);
+        assert_eq!(status(&answer), Some(HelloStatus::Ok));
+        let session = pc.shared.session.lock().session_id().unwrap();
+        let state = State {
+            wish: 1,
+            doing: Doing::On,
+            side: Side::Front,
+            epoch: 1,
+            other: None,
+        };
+        let state = state.write();
+
+        let status = || pc.shared.camera.get().unwrap().shown().status;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while status() != Status::NoDevice {
+            assert!(Instant::now() < deadline, "no program waits");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Longer than the service waits before it says something again.
+        let end = Instant::now() + Duration::from_secs(1);
+        while Instant::now() < end {
+            crate::transport::follow_camera(&pc.shared);
+            assert!(pc.camera_way(session).is_none());
+            for kind in PIECE..=SPARE {
+                let body: &[u8] = if kind == STATE { &state } else { &[0; 40] };
+                let mut datagram = vec![0x45, 0x4D, 2, kind, 0, 0, body.len() as u8, 0];
+                datagram.extend(session.to_le_bytes());
+                datagram.extend(9u32.to_le_bytes());
+                datagram.extend(body);
+                let said = on_datagram(&pc.shared, from, &datagram, &Config(&pc), pc.now);
+                assert!(said.is_none_or(|actions| actions.replies.is_empty()));
+            }
+            let mut out = pc.tick();
+            if let Some(actions) = on_jobs_done(&pc.shared, &Config(&pc), pc.now) {
+                out.extend(actions.replies.into_iter().map(|(_, datagram)| datagram));
+            }
+            assert!(out.iter().all(|datagram| datagram[3] < PIECE), "{out:?}");
+            assert_eq!(status(), Status::NoDevice);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
 /// Nothing goes to a device once its session is over, and a new one has a way
 /// of its own.
 #[test]
