@@ -700,6 +700,7 @@ const SWITCHES: [(&str, &str, bool); 5] = [
         true,
     ),
     ("Share technical details", "Share technical details", true),
+    ("Get Beta updates", "Get Beta updates", true),
 ];
 
 /// In English, German and Arabic every switch in Send feedback and in Settings

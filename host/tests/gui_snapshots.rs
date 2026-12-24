@@ -626,6 +626,7 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     assert!(harness
         .query_by_label("Your iPad app is out of date")
         .is_none());
+    disconnect_ipad(&shared);
     advanced_and_hybrid_notice(&shared, &dir, &mut results);
     reset_keeps_environment_overrides(&shared, &dir, &mut results);
     waiting_for_the_port_can_be_stopped(&shared);
