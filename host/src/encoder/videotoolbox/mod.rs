@@ -65,6 +65,24 @@ pub fn is_selected(override_name: Option<&str>, selected_encoder: &str) -> bool 
     })
 }
 
+/// What the connected client gets.
+pub fn negotiated(shared: &SharedControl) -> Codec {
+    Codec::negotiate(
+        shared.hevc_enabled.load(Ordering::SeqCst) && shared.session.lock().client_supports_hevc(),
+    )
+}
+
+/// The size to capture a screen of `pixels` in for a client that gets
+/// `codec` (see [`config::largest_picture`]).
+pub fn picture_for(shared: &SharedControl, codec: Codec, pixels: (u32, u32)) -> (u32, u32) {
+    let chosen = shared.encoder_override.lock().clone();
+    // `GpuInfo::detect` always selects VideoToolbox here.
+    if !is_selected(chosen.as_deref(), "h264_videotoolbox") {
+        return pixels;
+    }
+    config::largest_picture(codec, pixels, shared.effective_fps(), HevcLimit::from_env())
+}
+
 fn selects_direct(
     override_name: Option<&str>,
     selected_encoder: &str,
@@ -379,10 +397,7 @@ pub(super) fn run_encode_loop(
         // The level is planned for the user's ceiling, which the ABR's
         // pick never exceeds, so ABR steps stay live property changes.
         let ceiling = shared.bitrate_bps.load(Ordering::SeqCst).max(bitrate);
-        let negotiated = Codec::negotiate(
-            shared.hevc_enabled.load(Ordering::SeqCst)
-                && shared.session.lock().client_supports_hevc(),
-        );
+        let negotiated = negotiated(&shared);
         let size = (raw_frame.width, raw_frame.height);
         let configuration = (size, shared.effective_fps());
         if !raw_frame.cached {

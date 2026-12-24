@@ -182,6 +182,9 @@ pub const MAX_H264_LEVEL_IDC: u8 = 52;
 /// H.264 is only for clients without HEVC decode, so it runs at up to 60.
 pub const MAX_H264_FPS: u32 = 60;
 
+/// The longest side the hardware takes as H.264, whatever the level allows.
+const MAX_H264_SIDE: u32 = 4096;
+
 /// VideoToolbox has no explicit HEVC levels and no tier setting: AutoLevel
 /// picks both when the session is prepared. Its tier follows the luma sample
 /// rate alone. Whatever the level or bitrate, it switches to High tier once
@@ -282,7 +285,8 @@ fn covers_picture(codec: Codec, row: &LevelLimits, width: u32, height: u32, fps:
             let frame_mbs = mb_w * mb_h;
             // A.3.1 (f): each dimension at most sqrt(8 * MaxFS) macroblocks.
             let max_dim = 8 * row.max_picture;
-            frame_mbs <= row.max_picture
+            width.max(height) <= MAX_H264_SIDE
+                && frame_mbs <= row.max_picture
                 && mb_w * mb_w <= max_dim
                 && mb_h * mb_h <= max_dim
                 && frame_mbs * u64::from(fps) <= row.max_rate
@@ -523,6 +527,45 @@ pub fn plan_session(
         height,
         max_level: allowed().next_back().map_or("?", |row| row.level.name),
     })
+}
+
+/// The size to capture a screen of `pixels` in: its own if a session takes
+/// it. Many Macs have a larger one (a 5K or 6K screen, a MacBook Pro set to
+/// "More Space", a 4K screen that looks like 2560x1440). Theirs is the largest
+/// of the same shape that also carries `target_fps`, or 60 of it.
+pub fn largest_picture(
+    codec: Codec,
+    pixels: (u32, u32),
+    target_fps: u32,
+    hevc: HevcLimit,
+) -> (u32, u32) {
+    let limits = Limits {
+        hevc,
+        ..Limits::default()
+    };
+    let rate = |(width, height)| {
+        plan_session(codec, width, height, target_fps, MIN_BITRATE_BPS, limits)
+            .map(|plan| plan.encode_fps)
+    };
+    if rate(pixels).is_ok() {
+        return pixels;
+    }
+    let (width, height) = (u64::from(pixels.0), u64::from(pixels.1));
+    // 4:2:0 needs even sides.
+    let even = |side: u64, of: u64, whole: u64| ((side * whole + of) / (2 * of) * 2) as u32;
+    let wanted = target_fps.clamp(1, DEFAULT_TARGET_FPS);
+    (1..=width.max(height) / 2)
+        .rev()
+        .map(|half| {
+            let side = 2 * half;
+            if width >= height {
+                (side as u32, even(side, width, height))
+            } else {
+                (even(side, height, width), side as u32)
+            }
+        })
+        .find(|&size| size.0.min(size.1) > 0 && rate(size).is_ok_and(|fps| fps >= wanted))
+        .unwrap_or(pixels)
 }
 
 /// What a live session does when the codec, size, rate or bitrate ceiling
@@ -918,6 +961,51 @@ mod tests {
         );
         assert!(error.to_string().contains("7680x4320"));
         assert!(error.to_string().contains("level 5.1"));
+    }
+
+    #[test]
+    fn a_screen_too_large_for_a_session_is_captured_in_the_largest_that_fits() {
+        let size = |codec, pixels, fps| largest_picture(codec, pixels, fps, HevcLimit::MainTier);
+        for (pixels, hevc, h264) in [
+            // 5K, 6K, and 5K2K.
+            ((5120, 2880), (3812, 2144), (3954, 2224)),
+            ((6016, 3384), (3812, 2144), (3954, 2224)),
+            ((5120, 2160), (4400, 1856), (4096, 1728)),
+            // "More Space" on a MacBook Pro of 14 inches, and of 15 on an Air.
+            ((4128, 2694), (3536, 2308), (3678, 2400)),
+            ((3840, 2486), (3560, 2304), (3682, 2384)),
+            // Upright.
+            ((2880, 5120), (2144, 3812), (2224, 3954)),
+        ] {
+            for (codec, expected) in [(Codec::Hevc, hevc), (Codec::H264, h264)] {
+                for fps in [60, 120] {
+                    let picture = size(codec, pixels, fps);
+                    assert_eq!(picture, expected, "{codec:?} {pixels:?} at {fps}");
+                    assert_eq!((picture.0 % 2, picture.1 % 2), (0, 0));
+                    assert_eq!(plan(codec, picture, fps, 15 * MBPS).encode_fps, 60);
+                    // The same shape, within the rounding to even sides.
+                    let shape = |(w, h): (u32, u32)| f64::from(w) / f64::from(h);
+                    let off = shape(picture) / shape(pixels) - 1.0;
+                    assert!(off.abs() < 0.001, "{picture:?} for {pixels:?}");
+                }
+            }
+        }
+        // Every screen that fits keeps its size, even where 60 don't.
+        for pixels in [
+            (3840, 2160),
+            (3600, 2338),
+            (3456, 2234),
+            (3440, 1440),
+            (2670, 1878),
+        ] {
+            for fps in [30, 60, 120] {
+                assert_eq!(size(Codec::Hevc, pixels, fps), pixels);
+                assert_eq!(size(Codec::H264, pixels, fps), pixels);
+            }
+        }
+        // The hardware takes no H.264 wider than 4096.
+        assert_eq!(size(Codec::Hevc, (5120, 1440), 60), (5120, 1440));
+        assert_eq!(size(Codec::H264, (5120, 1440), 60), (4096, 1152));
     }
 
     #[test]
