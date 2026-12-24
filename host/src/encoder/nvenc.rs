@@ -141,7 +141,20 @@ pub(super) fn fault_after() -> Option<u64> {
 
 /// What a session on Direct3D opens with.
 pub(super) fn options(name: &str) -> ffmpeg_next::Dictionary<'_> {
-    super::encoder_options(name)
+    let mut options = super::encoder_options(name);
+    // Each picture is out before the next goes in (no delay, no B-frames), so
+    // three of FFmpeg's usual four input pictures would stay empty.
+    options.set("surfaces", "1");
+    // As many earlier pictures as an encoder at this preset really uses: with
+    // fewer, H.264 spends a tenth more on text that scrolls. Left to itself
+    // the driver keeps room for as many as the level allows.
+    let references = if super::is_hevc_encoder(name) {
+        "1"
+    } else {
+        "3"
+    };
+    options.set("dpb_size", references);
+    options
 }
 
 /// Opens the session on a Direct3D 11 device of its own, on the card at this
@@ -226,5 +239,20 @@ mod tests {
         assert_eq!(opens(&way, Ok(()), Ok(())), "CUDA");
         drop(hangs);
         assert_eq!(opens(&way, Ok(()), Ok(())), "Direct3D");
+    }
+
+    #[test]
+    fn a_session_on_direct3d_holds_one_picture_and_the_references_it_uses() {
+        for (name, references) in [("h264_nvenc", "3"), ("hevc_nvenc", "1")] {
+            let options = options(name);
+            assert_eq!(options.get("surfaces"), Some("1"));
+            assert_eq!(options.get("dpb_size"), Some(references));
+            // One input picture is enough only without a delay.
+            assert_eq!(options.get("delay"), Some("0"));
+            // The rest is as on CUDA.
+            for (key, value) in super::super::encoder_options(name).iter() {
+                assert_eq!(options.get(key), Some(value));
+            }
+        }
     }
 }
