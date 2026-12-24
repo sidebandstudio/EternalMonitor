@@ -380,12 +380,23 @@ pub(super) fn configure(
         setup.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
             select(adapters, surface, &history, plan, &rules, overruled)
         }));
+        let descriptor = setup.device_descriptor.clone();
+        setup.device_descriptor = Arc::new(move |adapter| save_memory(descriptor(adapter)));
     }
     let default = config.on_surface_status.clone();
     config.on_surface_status = Arc::new(move |status| {
         FAILED_ACQUIRES.fetch_add(1, Ordering::SeqCst);
         default(status)
     });
+}
+
+/// wgpu reserves graphics memory in blocks made for games, 128 MB for a first
+/// texture and 64 MB for each kind of buffer. The window needs a few MB.
+fn save_memory(descriptor: wgpu::DeviceDescriptor<'_>) -> wgpu::DeviceDescriptor<'_> {
+    wgpu::DeviceDescriptor {
+        memory_hints: wgpu::MemoryHints::MemoryUsage,
+        ..descriptor
+    }
 }
 
 /// The instance the window's renderer will create, for [`adapter_probe`].
