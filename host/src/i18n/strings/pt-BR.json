@@ -1284,7 +1284,7 @@
   "Older app versions share one key. Devices that will ask for the code once more: {number}": "Versões antigas do app usam a mesma chave. Dispositivos que pedirão o código mais uma vez: {number}",
   "Older app versions can't connect any more": "Versões antigas do app não podem mais se conectar",
   "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Atualize o EternalMonitor nesse dispositivo e ele se conecta. Nos Ajustes você pode permitir apps mais antigos por mais 30 dias.",
-  "A new Beta is ready": "Uma nova Beta está pronta",
+  "A new Beta is ready": "Uma nova versão beta está pronta",
   "About half a minute. After that, EternalMonitor stays closed.": "Leva cerca de meio minuto. Depois, o EternalMonitor fica fechado.",
   "After that it stays closed. Leave the PC on until then.": "Depois ele fica fechado. Deixe o PC ligado até lá.",
   "All changes": "Todas as mudanças",
@@ -1348,7 +1348,7 @@
   "Your devices and your settings are still here.": "Seus dispositivos e suas configurações continuam aqui.",
   "Your iPad and your settings are still here.": "Seu iPad e suas configurações continuam aqui.",
   "Your iPad's picture comes back by itself.": "A imagem do seu iPad volta sozinha.",
-  "Try the Beta": "Experimente a versão Beta",
+  "Try the Beta": "Experimente a versão beta",
   "On this Mac": "Neste Mac",
   "Tell us what you find": "Conte o que você encontrar",
   "On your iPhone or iPad": "No seu iPhone ou iPad",
@@ -1397,10 +1397,10 @@
   "Opens TestFlight, Apple's free app for trying Betas.": "Abre o TestFlight, o app gratuito da Apple para testar versões beta.",
   "An iPad with an older app wants to connect": "Um iPad com um app mais antigo quer se conectar",
   "A device with an older app wants to connect": "Um dispositivo com um app mais antigo quer se conectar",
-  "You can let older apps in for 30 days, but that isn't private. The Beta app is.": "Você pode permitir apps antigos por 30 dias, mas isso não é privado. O app Beta é.",
-  "This Mac only takes the private connection. The Beta app on that device has it.": "Este Mac só aceita a conexão privada. O app Beta nesse dispositivo tem essa conexão.",
+  "You can let older apps in for 30 days, but that isn't private. The Beta app is.": "Você pode permitir apps antigos por 30 dias, mas isso não é privado. O app beta é.",
+  "This Mac only takes the private connection. The Beta app on that device has it.": "Este Mac só aceita a conexão privada. O app beta nesse dispositivo tem essa conexão.",
   "Let it connect": "Permitir",
-  "Get the Beta app": "Obter o app Beta",
+  "Get the Beta app": "Obter o app beta",
   "Older iPad apps can connect for 30 days": "Apps mais antigos do iPad podem se conectar por 30 dias",
   "Older app versions can connect for 30 days": "Versões antigas do app podem se conectar por 30 dias",
   "Now connect again on the iPad.": "Agora conecte de novo no iPad.",
@@ -1409,5 +1409,5 @@
   "Another device wants to connect": "Outro dispositivo quer se conectar",
   "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "Só um pode ficar conectado por vez. Se você desconectar este, a imagem dele para e o código para o outro aparece aqui.",
   "Another PC near you has this name too. Tap the one that says {name}.": "Outro PC perto de você também tem este nome. Toque no que mostra {name}.",
-  "Get the Beta on this PC too": "Obter a versão Beta neste PC também"
+  "Get the Beta on this PC too": "Obter a versão beta neste PC também"
 }

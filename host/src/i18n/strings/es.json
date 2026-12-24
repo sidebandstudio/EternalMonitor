@@ -1284,7 +1284,7 @@
   "Older app versions share one key. Devices that will ask for the code once more: {number}": "Las versiones anteriores de la app comparten una misma clave. Dispositivos que pedirán el código una vez más: {number}",
   "Older app versions can't connect any more": "Las versiones anteriores de la app ya no pueden conectarse",
   "Update EternalMonitor on that device, then it connects. Settings can let older apps in for 30 more days.": "Actualiza EternalMonitor en ese dispositivo y se conectará. En Ajustes puedes permitir las apps anteriores 30 días más.",
-  "A new Beta is ready": "Hay una nueva Beta lista",
+  "A new Beta is ready": "Hay una nueva beta lista",
   "About half a minute. After that, EternalMonitor stays closed.": "Tarda medio minuto. Después, EternalMonitor se queda cerrado.",
   "After that it stays closed. Leave the PC on until then.": "Después se queda cerrado. Deja el PC encendido hasta entonces.",
   "All changes": "Todos los cambios",
