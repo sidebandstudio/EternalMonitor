@@ -14,9 +14,9 @@ use eframe::egui::{
 use eternal_wire::name;
 use eternal_wire::v2::control::{
     COMMAND_CONTROL, COMMAND_WINDOWS, DEVICE_COMMAND_KEY, DEVICE_DRAWING_AREA, DEVICE_DRAWING_MODE,
-    DEVICE_DRAW_WITH, DEVICE_FRAME_RATE, DEVICE_LIVE_NUMBERS, DEVICE_NAME, DEVICE_ON,
-    DEVICE_SCREEN_ON, DEVICE_TOUCH, DRAW_FINGER, DRAW_PENCIL, FEATURE_DEVICE_SETTINGS,
-    MAX_NAME_LEN,
+    DEVICE_DRAW_WITH, DEVICE_FINGERS, DEVICE_FRAME_RATE, DEVICE_LIVE_NUMBERS, DEVICE_NAME,
+    DEVICE_ON, DEVICE_SCREEN_ON, DEVICE_TOUCH, DRAW_FINGER, DRAW_PENCIL, FEATURE_DEVICE_SETTINGS,
+    FINGERS_MOUSE, FINGERS_TOUCHSCREEN, MAX_NAME_LEN,
 };
 
 use super::desk::{self, Shows};
@@ -29,6 +29,7 @@ use crate::agents::tools::device::AREAS;
 use crate::control::VddStatus;
 use crate::device_settings::Failure;
 use crate::i18n::{self, tr, trf};
+use crate::input::Touch;
 use crate::picture::{Instead, Picture};
 use crate::settings::KnownSetting;
 use crate::transport::session::ClientInfo;
@@ -567,10 +568,37 @@ impl AnalyzerApp {
         } else {
             None
         };
-        let text = reason.unwrap_or(tr("Tap to click, drag to move, two fingers to scroll."));
+        // Only a Windows PC has a touchscreen to give, and an older app
+        // doesn't have the setting.
+        let fingers = (platform == Platform::Windows && !self.tablet_mode())
+            .then(|| device.value(DEVICE_FINGERS))
+            .flatten();
+        let mouse = tr("Tap to click, drag to move, two fingers to scroll.");
+        let text = reason.unwrap_or(match fingers {
+            Some(_) => tr("Use your fingers on the picture."),
+            None => mouse,
+        });
         ui.add_enabled_ui(reason.is_none(), |ui| {
             self.device_switch(ui, device, DEVICE_TOUCH, name, text)
         });
+        if let Some(fingers) = fingers {
+            widgets::rule(ui);
+            let text = if fingers != FINGERS_TOUCHSCREEN {
+                mouse
+            } else if self.control.shared.input.touch() == Touch::Refused {
+                tr("Windows didn't allow a touchscreen, so your fingers work as a mouse.")
+            } else {
+                tr("Scroll and pinch as on a tablet, and tap the small bar for the controls.")
+            };
+            let options = [
+                (FINGERS_MOUSE, tr("Mouse")),
+                (FINGERS_TOUCHSCREEN, tr("Touchscreen")),
+            ];
+            let name = tr("Fingers work as");
+            ui.add_enabled_ui(reason.is_none() && device.is_on(DEVICE_TOUCH), |ui| {
+                self.device_choice(ui, device, DEVICE_FINGERS, name, text, &options)
+            });
+        }
         widgets::rule(ui);
         let text = platform.says(tr("While you use this PC."), tr("While you use this Mac."));
         self.device_switch(ui, device, DEVICE_SCREEN_ON, tr("Keep the screen on"), text);

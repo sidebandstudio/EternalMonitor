@@ -117,6 +117,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                     auth_token: [0; 16],
                     host_caps: 0,
                     reason: String::new(),
+                    more: 0,
                 }),
             ),
         ));
@@ -225,6 +226,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 auth_token: [0; 16],
                 host_caps: 0,
                 reason: String::new(),
+                more: 0,
             }),
         ),
         (
@@ -244,6 +246,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 auth_token: [0; 16],
                 host_caps: 0,
                 reason: String::new(),
+                more: 0,
             }),
         ),
         (
@@ -256,6 +259,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 notice: NOTICE_NONE,
                 frames_sent: None,
                 host_caps: None,
+                more: 0,
             }),
         ),
         (
@@ -268,6 +272,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 notice: NOTICE_PC_LOCKED,
                 frames_sent: None,
                 host_caps: None,
+                more: 0,
             }),
         ),
         (
@@ -320,6 +325,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 notice: NOTICE_NONE,
                 frames_sent: Some(1234),
                 host_caps: None,
+                more: 0,
             }),
         ),
         (
@@ -332,6 +338,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 notice: NOTICE_NO_DISPLAY,
                 frames_sent: Some(77),
                 host_caps: None,
+                more: 0,
             }),
         ),
         (
@@ -344,6 +351,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 notice: NOTICE_NONE,
                 frames_sent: Some(1234),
                 host_caps: Some(HOSTCAP_MAC | HOSTCAP_KEYBOARD),
+                more: 0,
             }),
         ),
         (
@@ -588,6 +596,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                     auth_token: [0; 16],
                     host_caps: HOSTCAP_NACK,
                     reason: reason.into(),
+                    more: 0,
                 }),
             ),
         ));
@@ -612,6 +621,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 auth_token: [0; 16],
                 host_caps: 0,
                 reason: String::new(),
+                more: 0,
             }),
         ),
     ));
@@ -800,7 +810,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
             &ControlMessage::Bye(ByeReason::HostDisconnected),
         ),
     ));
-    let values: [(u8, &[u8]); 9] = [
+    let values: [(u8, &[u8]); 10] = [
         (DEVICE_TOUCH, &[DEVICE_ON]),
         (DEVICE_SCREEN_ON, &[DEVICE_OFF]),
         (DEVICE_DRAW_WITH, &[DRAW_FINGER]),
@@ -810,6 +820,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
         (DEVICE_COMMAND_KEY, &[COMMAND_WINDOWS]),
         (DEVICE_DRAWING_MODE, &[DEVICE_OFF]),
         (DEVICE_NAME, "Küche 🎨".as_bytes()),
+        (DEVICE_FINGERS, &[FINGERS_TOUCHSCREEN]),
     ];
     vectors.push((
         "device_ask",
@@ -873,6 +884,77 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
             }),
         ),
     ));
+    // 0.4: what the PC can do beyond its host caps, after what an answer and
+    // a heartbeat had before.
+    for (name, more) in [("hello_ack_caps", 0), ("hello_ack_more", 0x0102_0304)] {
+        vectors.push((
+            name,
+            encode_control(
+                0,
+                6,
+                &ControlMessage::HelloAck(HelloAck {
+                    status: HelloStatus::Ok,
+                    accepted_version: 2,
+                    client_nonce: 0xDEAD_BEEF,
+                    session_id: 0x1234_5678,
+                    heartbeat_interval_ms: 1000,
+                    report_interval_ms: 500,
+                    liveness_timeout_ms: 3000,
+                    stream_config: stream_config(),
+                    host_name: "ALI-PC".into(),
+                    auth_token: std::array::from_fn(|i| 0x90 + i as u8),
+                    host_caps: HOSTCAP_NACK | HOSTCAP_DEVICE_SETTINGS,
+                    reason: String::new(),
+                    more,
+                }),
+            ),
+        ));
+    }
+    vectors.push((
+        "heartbeat_more",
+        encode_control(
+            0x1234_5678,
+            62,
+            &ControlMessage::Heartbeat(Heartbeat {
+                host_time_us: 987_654_321,
+                stream_config: stream_config(),
+                notice: NOTICE_NONE,
+                frames_sent: Some(1234),
+                host_caps: Some(HOSTCAP_KEYBOARD | HOSTCAP_DEVICE_SETTINGS),
+                more: 0x0102_0304,
+            }),
+        ),
+    ));
+    for (name, fingers) in [
+        (
+            "fingers",
+            vec![
+                (0xFE, FingerPhase::Down, 0x0123, 0x4567, 0x0089),
+                (0xFF, FingerPhase::Lifted, 0xFFFF, 0, 0x00AB),
+                (0x00, FingerPhase::Cancelled, 0, 0xFFFF, 0),
+            ],
+        ),
+        ("fingers_none", vec![]),
+    ] {
+        let fingers = Fingers {
+            number: 0x0102_0304,
+            client_time_us: 0x1122_3344_5566_7788,
+            fingers: fingers
+                .into_iter()
+                .map(|(contact, phase, x_norm, y_norm, radius)| Finger {
+                    contact,
+                    phase,
+                    x_norm,
+                    y_norm,
+                    radius,
+                })
+                .collect(),
+        };
+        vectors.push((
+            name,
+            encode_control(0x1234_5678, 61, &ControlMessage::Fingers(fingers)),
+        ));
+    }
     vectors.push((
         "computer",
         encode_control(

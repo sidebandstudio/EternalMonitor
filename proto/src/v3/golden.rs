@@ -81,6 +81,7 @@ fn session_transcript() -> Vec<(&'static str, Vec<u8>)> {
         host_name: "TEST-PC".into(),
         slot_status: status.clone(),
         rights: wire::RIGHT_SCREEN | wire::RIGHT_CONTROLS,
+        more: 0,
     });
 
     let mut out: Vec<(&'static str, Vec<u8>)> = vec![

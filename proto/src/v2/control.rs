@@ -127,6 +127,13 @@ pub const HOSTCAP_V3: u16 = 1 << 13;
 /// The host has buttons for the device and takes its presses. Set only for a
 /// paired device with [`FEATURE_DECK`].
 pub const HOSTCAP_DECK: u16 = 1 << 14;
+
+/// [`HelloAck::more`] and [`Heartbeat::more`] bits, where `host_caps` has no
+/// room left.
+///
+/// The host takes [`Fingers`] and hands them to Windows as a touchscreen's.
+/// Without it, fingers work as the mouse, with [`InputEvent`]s.
+pub const MORE_TOUCH: u32 = 1 << 0;
 /// The smallest media datagram an iPad may ask for: the IPv4 minimum
 /// reassembly size, also the smallest packet size the PC's own setting takes.
 pub const MIN_MEDIA_DGRAM: u16 = 576;
@@ -264,6 +271,11 @@ pub struct HelloAck {
     /// [`FailedReason`] token, empty otherwise. Appended after `host_caps`
     /// (0.3.5), at most [`MAX_REASON_LEN`] bytes; older parsers ignore it.
     pub reason: String,
+    /// What the host can do beside `host_caps`: `MORE_*`. Appended after
+    /// `reason` (0.4) and only to an answer without one, so no answer gets
+    /// longer than [`MAX_HELLO_ACK_LEN`]. Zero isn't written, and without it
+    /// the host has none of them.
+    pub more: u32,
 }
 
 /// Longest [`HelloAck::reason`] on the wire, in bytes.
@@ -381,6 +393,9 @@ pub struct Heartbeat {
     /// for an iPad that set [`FEATURE_LIVE_HOST_CAPS`]; `None` for others.
     /// Appended after `frames_sent`, and written only with it.
     pub host_caps: Option<u16>,
+    /// As [`HelloAck::more`]. Appended after `host_caps`, and written only
+    /// with it.
+    pub more: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -554,6 +569,55 @@ pub struct InputEvent {
     /// input_ver 2 appends signed degrees, positive right / toward the user.
     pub tilt_x: i16,
     pub tilt_y: i16,
+}
+
+/// The version of [`Fingers`].
+pub const FINGERS_VERSION: u8 = 1;
+/// As many fingers as Windows takes from one touchscreen.
+pub const MAX_FINGERS_DOWN: usize = 10;
+/// The most one message names: those that are down and those that just lifted.
+pub const MAX_FINGERS: usize = 2 * MAX_FINGERS_DOWN;
+/// The fixed part of a [`Fingers`] body, and what each finger adds.
+pub const FINGERS_FIXED_SIZE: usize = 14;
+pub const FINGER_SIZE: usize = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum FingerPhase {
+    Down = 0,
+    /// It lifted, as a tap ends.
+    Lifted = 1,
+    /// It doesn't count any more: the system took it, or the app did.
+    Cancelled = 2,
+}
+
+/// One finger on the picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Finger {
+    /// Which touch it is: another one each time a finger comes down. Wraps.
+    pub contact: u8,
+    pub phase: FingerPhase,
+    /// As [`InputEvent::x_norm`].
+    pub x_norm: u16,
+    pub y_norm: u16,
+    /// Half of what the finger covers, where the picture's width is 65535.
+    /// Zero when the device doesn't know.
+    pub radius: u16,
+}
+
+/// Client → host: how the fingers on the picture are, for a host with
+/// [`MORE_TOUCH`]. It names every finger that is down, and for a moment
+/// those that lifted, so the newest one alone says it all. A finger it
+/// doesn't name isn't there. Sent with every change, twice over Wi-Fi when
+/// one comes down or lifts, and again and again while fingers rest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fingers {
+    /// Goes up in a session with each message, but not for its second copy.
+    /// Latest wins, in wrapping order.
+    pub number: u32,
+    pub client_time_us: u64,
+    /// At most [`MAX_FINGERS`], each contact once.
+    pub fingers: Vec<Finger>,
 }
 
 /// [`Identify`] and [`Identity`] layout version.
@@ -852,6 +916,9 @@ pub const DEVICE_COMMAND_KEY: u8 = 7;
 pub const DEVICE_DRAWING_MODE: u8 = 8;
 /// The device's name, as HELLO2 has it, by the rule in [`crate::name`].
 pub const DEVICE_NAME: u8 = 9;
+/// What fingers on the picture work as: `FINGERS_*`. The device sends
+/// [`Fingers`] or [`InputEvent`]s accordingly, so a host only shows it.
+pub const DEVICE_FINGERS: u8 = 10;
 
 pub const DEVICE_OFF: u8 = 0;
 pub const DEVICE_ON: u8 = 1;
@@ -859,6 +926,8 @@ pub const DRAW_PENCIL: u8 = 1;
 pub const DRAW_FINGER: u8 = 2;
 pub const COMMAND_CONTROL: u8 = 1;
 pub const COMMAND_WINDOWS: u8 = 2;
+pub const FINGERS_MOUSE: u8 = 1;
+pub const FINGERS_TOUCHSCREEN: u8 = 2;
 
 /// The most settings one message carries, and the longest value.
 pub const MAX_DEVICE_SETTINGS: usize = 32;
@@ -987,6 +1056,7 @@ pub enum ControlMessage {
     Pong(Pong),
     StreamConfig(StreamConfig),
     InputEvent(InputEvent),
+    Fingers(Fingers),
     PointerShape(PointerShapeChunk),
     PointerState(PointerState),
     Identify(Identify),
@@ -1015,6 +1085,7 @@ impl ControlMessage {
             Self::Pong(_) => PacketType::Pong,
             Self::StreamConfig(_) => PacketType::StreamConfig,
             Self::InputEvent(_) => PacketType::InputEvent,
+            Self::Fingers(_) => PacketType::Fingers,
             Self::PointerShape(_) => PacketType::PointerShape,
             Self::PointerState(_) => PacketType::PointerState,
             Self::Identify(_) => PacketType::Identify,
@@ -1078,13 +1149,16 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
             body.push(name.len() as u8);
             body.extend_from_slice(name.as_bytes());
             let reason = truncated(&a.reason, MAX_REASON_LEN);
-            if a.host_caps != 0 || a.auth_token != [0; 16] || !reason.is_empty() {
+            if a.host_caps != 0 || a.auth_token != [0; 16] || !reason.is_empty() || a.more != 0 {
                 body.extend_from_slice(&a.auth_token);
                 body.extend_from_slice(&a.host_caps.to_le_bytes());
             }
             if !reason.is_empty() {
                 body.push(reason.len() as u8);
                 body.extend_from_slice(reason.as_bytes());
+            } else if a.more != 0 {
+                body.push(0);
+                body.extend_from_slice(&a.more.to_le_bytes());
             }
         }
         ControlMessage::Heartbeat(hb) => {
@@ -1099,6 +1173,9 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
                 body.extend_from_slice(&frames.to_le_bytes());
                 if let Some(caps) = hb.host_caps {
                     body.extend_from_slice(&caps.to_le_bytes());
+                    if hb.more != 0 {
+                        body.extend_from_slice(&hb.more.to_le_bytes());
+                    }
                 }
             }
         }
@@ -1195,6 +1272,18 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
             if e.input_ver == 2 {
                 body.extend_from_slice(&e.tilt_x.to_le_bytes());
                 body.extend_from_slice(&e.tilt_y.to_le_bytes());
+            }
+        }
+        ControlMessage::Fingers(f) => {
+            let count = f.fingers.len().min(MAX_FINGERS);
+            body.extend_from_slice(&[FINGERS_VERSION, count as u8]);
+            body.extend_from_slice(&f.number.to_le_bytes());
+            body.extend_from_slice(&f.client_time_us.to_le_bytes());
+            for finger in &f.fingers[..count] {
+                body.extend_from_slice(&[finger.contact, finger.phase as u8]);
+                body.extend_from_slice(&finger.x_norm.to_le_bytes());
+                body.extend_from_slice(&finger.y_norm.to_le_bytes());
+                body.extend_from_slice(&finger.radius.to_le_bytes());
             }
         }
         ControlMessage::PointerShape(c) => {
@@ -1402,6 +1491,7 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
                 auth_token,
                 host_caps,
                 reason,
+                more: r.more()?,
             })
         }
         PacketType::Heartbeat => ControlMessage::Heartbeat(Heartbeat {
@@ -1422,6 +1512,7 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
             } else {
                 None
             },
+            more: r.more()?,
         }),
         PacketType::Bye => ControlMessage::Bye(
             ByeReason::from_u8(r.u8()?).ok_or(WireError::InvalidField("bye_reason"))?,
@@ -1512,6 +1603,41 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
                 client_time_us: r.u64()?,
                 tilt_x: if input_ver == 2 { r.i16()? } else { 0 },
                 tilt_y: if input_ver == 2 { r.i16()? } else { 0 },
+            })
+        }
+        PacketType::Fingers => {
+            if r.u8()? != FINGERS_VERSION {
+                return Err(WireError::InvalidField("fingers_version"));
+            }
+            let count = usize::from(r.u8()?);
+            if count > MAX_FINGERS {
+                return Err(WireError::InvalidField("fingers_count"));
+            }
+            let number = r.u32()?;
+            let client_time_us = r.u64()?;
+            let mut fingers: Vec<Finger> = Vec::with_capacity(count);
+            for _ in 0..count {
+                let finger = Finger {
+                    contact: r.u8()?,
+                    phase: match r.u8()? {
+                        0 => FingerPhase::Down,
+                        1 => FingerPhase::Lifted,
+                        2 => FingerPhase::Cancelled,
+                        _ => return Err(WireError::InvalidField("finger_phase")),
+                    },
+                    x_norm: r.u16()?,
+                    y_norm: r.u16()?,
+                    radius: r.u16()?,
+                };
+                if fingers.iter().any(|f| f.contact == finger.contact) {
+                    return Err(WireError::InvalidField("finger_contact"));
+                }
+                fingers.push(finger);
+            }
+            ControlMessage::Fingers(Fingers {
+                number,
+                client_time_us,
+                fingers,
             })
         }
         PacketType::PointerShape => {
@@ -1778,6 +1904,15 @@ impl<'a> Reader<'a> {
         ]))
     }
 
+    /// The last field so far of an answer, which one from before it lacks.
+    fn more(&mut self) -> Result<u32, WireError> {
+        if self.remaining() >= 4 {
+            self.u32()
+        } else {
+            Ok(0)
+        }
+    }
+
     fn device_value(&mut self) -> Result<Vec<u8>, WireError> {
         let len = usize::from(self.u8()?);
         if len > MAX_DEVICE_VALUE {
@@ -1911,6 +2046,115 @@ mod tests {
         }
     }
 
+    fn fingers(count: u8) -> Fingers {
+        Fingers {
+            number: 7,
+            client_time_us: 8,
+            fingers: (0..count)
+                .map(|contact| Finger {
+                    contact,
+                    phase: FingerPhase::Down,
+                    x_norm: 1,
+                    y_norm: 2,
+                    radius: 3,
+                })
+                .collect(),
+        }
+    }
+
+    /// `more` is only ever added at the end: a host without any of it writes
+    /// what hosts wrote before, and a reader that stops there reads the rest.
+    #[test]
+    fn what_a_host_can_do_beyond_its_caps_comes_last() {
+        for message in all_messages() {
+            let (without, with) = match message {
+                ControlMessage::HelloAck(ack) if ack.reason.is_empty() => {
+                    let ack = HelloAck {
+                        host_caps: HOSTCAP_NACK,
+                        ..ack
+                    };
+                    let more = HelloAck {
+                        more: MORE_TOUCH,
+                        ..ack.clone()
+                    };
+                    (
+                        ControlMessage::HelloAck(ack),
+                        ControlMessage::HelloAck(more),
+                    )
+                }
+                ControlMessage::Heartbeat(beat) => {
+                    let beat = Heartbeat {
+                        frames_sent: Some(1),
+                        host_caps: Some(HOSTCAP_KEYBOARD),
+                        ..beat
+                    };
+                    let more = Heartbeat {
+                        more: MORE_TOUCH,
+                        ..beat
+                    };
+                    (
+                        ControlMessage::Heartbeat(beat),
+                        ControlMessage::Heartbeat(more),
+                    )
+                }
+                _ => continue,
+            };
+            let (old, new) = (encode_control(1, 1, &without), encode_control(1, 1, &with));
+            assert_eq!(
+                new[CONTROL_HEADER_SIZE..][..old.len() - CONTROL_HEADER_SIZE],
+                old[CONTROL_HEADER_SIZE..]
+            );
+            assert_eq!(parse_control(&old).unwrap().1, without);
+            assert_eq!(parse_control(&new).unwrap().1, with);
+        }
+        // An answer with a reason is no session's, and stays as short as it was.
+        let mut failed = standby_ack(HelloStatus::Failed, "display_changing");
+        let bare = encode_control(0, 1, &ControlMessage::HelloAck(failed.clone()));
+        failed.more = u32::MAX;
+        assert_eq!(
+            encode_control(0, 1, &ControlMessage::HelloAck(failed)),
+            bare
+        );
+    }
+
+    #[test]
+    fn a_message_names_each_finger_once_and_no_more_than_fit() {
+        let whole = |fingers: Fingers| {
+            let datagram = encode_control(1, 1, &ControlMessage::Fingers(fingers));
+            (datagram.clone(), parse_control(&datagram).map(|(_, m)| m))
+        };
+        let (datagram, parsed) = whole(fingers(MAX_FINGERS as u8 + 5));
+        assert_eq!(
+            datagram.len(),
+            CONTROL_HEADER_SIZE + FINGERS_FIXED_SIZE + MAX_FINGERS * FINGER_SIZE
+        );
+        assert_eq!(
+            parsed,
+            Ok(ControlMessage::Fingers(fingers(MAX_FINGERS as u8)))
+        );
+        let mut twice = fingers(3);
+        twice.fingers[2].contact = 0;
+        assert_eq!(
+            whole(twice).1,
+            Err(WireError::InvalidField("finger_contact"))
+        );
+        for (at, value, field) in [
+            (0, FINGERS_VERSION + 1, "fingers_version"),
+            (1, MAX_FINGERS as u8 + 1, "fingers_count"),
+            (FINGERS_FIXED_SIZE + 1, 3, "finger_phase"),
+        ] {
+            let (mut datagram, _) = whole(fingers(2));
+            datagram[CONTROL_HEADER_SIZE + at] = value;
+            assert_eq!(
+                parse_control(&datagram),
+                Err(WireError::InvalidField(field))
+            );
+        }
+        let (mut datagram, _) = whole(fingers(2));
+        datagram[CONTROL_HEADER_SIZE + 1] = 3;
+        assert_eq!(parse_control(&datagram), Err(WireError::Truncated));
+    }
+
     fn all_messages() -> Vec<ControlMessage> {
         vec![
             ControlMessage::Hello2(Hello2 {
@@ -1944,6 +2188,7 @@ mod tests {
                 auth_token: [0; 16],
                 host_caps: 0,
                 reason: String::new(),
+                more: 0,
             }),
             ControlMessage::Heartbeat(Heartbeat {
                 host_time_us: 987_654_321,
@@ -1951,6 +2196,7 @@ mod tests {
                 notice: NOTICE_NONE,
                 frames_sent: None,
                 host_caps: None,
+                more: 0,
             }),
             ControlMessage::Heartbeat(Heartbeat {
                 host_time_us: 987_654_321,
@@ -1958,6 +2204,7 @@ mod tests {
                 notice: NOTICE_NONE,
                 frames_sent: Some(0),
                 host_caps: None,
+                more: 0,
             }),
             ControlMessage::Bye(ByeReason::AppBackground),
             ControlMessage::Bye(ByeReason::HostSleeping),
@@ -2013,6 +2260,7 @@ mod tests {
                 addresses: vec![[192, 0, 2, 7], [198, 51, 100, 7]],
                 proof: [9; 32],
             }),
+            ControlMessage::Fingers(fingers(MAX_FINGERS as u8)),
             ControlMessage::InputEvent(InputEvent {
                 input_ver: 1,
                 kind: 0,
@@ -2432,6 +2680,7 @@ mod tests {
                 notice,
                 frames_sent: None,
                 host_caps: None,
+                more: 0,
             })
         };
         // No notice: the bytes every earlier iPad already reads.
@@ -2488,6 +2737,7 @@ mod tests {
                 notice,
                 frames_sent,
                 host_caps: None,
+                more: 0,
             })
         };
         let plain = encode_control(7, 1, &heartbeat(NOTICE_NONE, None));
@@ -2517,6 +2767,7 @@ mod tests {
                 notice: NOTICE_NONE,
                 frames_sent,
                 host_caps,
+                more: 0,
             })
         };
         let counted = encode_control(7, 1, &heartbeat(Some(9), None));
@@ -2570,6 +2821,7 @@ mod tests {
             auth_token: [0; 16],
             host_caps: 0,
             reason: String::new(),
+            more: 0,
         });
         // encode_control would happily serialize it; the parser must reject.
         let datagram = encode_control(0, 1, &ack);
@@ -2676,6 +2928,7 @@ mod tests {
             auth_token: [0; 16],
             host_caps: 0,
             reason: reason.to_string(),
+            more: 0,
         }
     }
 

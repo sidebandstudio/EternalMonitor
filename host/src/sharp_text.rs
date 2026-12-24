@@ -360,9 +360,10 @@ impl SharpText {
         self.encoded.load(Ordering::Relaxed)
     }
 
+    /// Whether someone touched it since this was last asked.
     #[cfg(all(test, not(windows)))]
     pub(crate) fn was_touched(&self) -> bool {
-        self.state.lock().touched.is_some()
+        self.state.lock().touched.take().is_some()
     }
 
     #[cfg(test)]

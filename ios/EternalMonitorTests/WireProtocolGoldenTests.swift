@@ -35,7 +35,7 @@ final class WireProtocolGoldenTests: XCTestCase {
 
     func testGoldenFileIsBundledAndComplete() throws {
         XCTAssertEqual(
-            Self.vectors.count, 67,
+            Self.vectors.count, 72,
             "golden vector count drifted — update both test suites together"
         )
     }
@@ -657,7 +657,7 @@ final class WireProtocolGoldenTests: XCTestCase {
     /// This device's own settings: what the PC asks for, and how they are.
     func testDeviceSettingVectors() throws {
         let values: [(UInt8, Data)] = [(1, Data([1])), (2, Data([0])), (3, Data([2])), (4, Data([70])), (5, Data([60])),
-                                       (6, Data([1])), (7, Data([2])), (8, Data([0])), (9, Data("Küche 🎨".utf8))]
+                                       (6, Data([1])), (7, Data([2])), (8, Data([0])), (9, Data("Küche 🎨".utf8)), (10, Data([2]))]
         for (name, expected) in [
             ("device_ask", .deviceAsk(DeviceAsk(wishes: values.enumerated().map {
                 DeviceWish(number: 0x0102_0304 + UInt32($0.offset), revision: 0x0A0B_0C0D, kind: $0.element.0, value: $0.element.1)
@@ -682,6 +682,46 @@ final class WireProtocolGoldenTests: XCTestCase {
         var long = try vector("device_ask")
         long[27] = 65
         XCTAssertNil(Wire.parseControl(long))
+    }
+
+    /// What a PC can do beside its `hostCaps` comes last, so an app that
+    /// doesn't know it reads the rest as before.
+    func testWhatAPCCanDoBesideItsCapsComesLast() throws {
+        for (name, longer, by) in [("hello_ack_more", "hello_ack_caps", 5), ("heartbeat_more", "heartbeat_live_host_caps", 4)] {
+            let data = try vector(name)
+            let (header, message) = try XCTUnwrap(Wire.parseControl(data), name)
+            switch message {
+            case .helloAck(let ack):
+                XCTAssertEqual(ack.more, 0x0102_0304)
+                XCTAssertEqual(ack.hostCaps, 0x1001)
+                XCTAssertEqual(ack.reason, "")
+            case .heartbeat(let heartbeat):
+                XCTAssertEqual(heartbeat.more, 0x0102_0304)
+                XCTAssertNotNil(heartbeat.hostCaps)
+            default: XCTFail(name)
+            }
+            XCTAssertEqual(Wire.encodeControl(sessionId: header.sessionId, msgSeq: header.msgSeq, message: message), data, name)
+            let without = try vector(longer)
+            XCTAssertEqual(data.count, without.count + by, name)
+            switch try XCTUnwrap(Wire.parseControl(without)).message {
+            case .helloAck(let ack): XCTAssertEqual(ack.more, 0)
+            case .heartbeat(let heartbeat): XCTAssertEqual(heartbeat.more, 0)
+            default: XCTFail(longer)
+            }
+        }
+        XCTAssertEqual(HelloAck.moreTouch, 1)
+    }
+
+    func testFingerVectors() throws {
+        let fingers = [Finger(contact: 0xFE, phase: .down, xNorm: 0x0123, yNorm: 0x4567, radius: 0x0089),
+                       Finger(contact: 0xFF, phase: .lifted, xNorm: 0xFFFF, yNorm: 0, radius: 0x00AB),
+                       Finger(contact: 0, phase: .cancelled, xNorm: 0, yNorm: 0xFFFF, radius: 0)]
+        for (name, expected) in [("fingers", fingers), ("fingers_none", [])] {
+            let data = try vector(name)
+            let (header, message) = try XCTUnwrap(Wire.parseControl(data), name)
+            XCTAssertEqual(message, .fingers(Fingers(number: 0x0102_0304, clientTimeUs: 0x1122_3344_5566_7788, fingers: expected)), name)
+            XCTAssertEqual(Wire.encodeControl(sessionId: header.sessionId, msgSeq: header.msgSeq, message: message), data, name)
+        }
     }
 
     /// The name a computer's owner gave it, and what it is.
