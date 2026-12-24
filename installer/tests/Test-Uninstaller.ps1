@@ -79,6 +79,8 @@ function Get-Failures([string]$Text) {
     foreach ($line in $listed) {
         if ($line -notmatch '^Type: files; Name: "\{app\}\\[^*?]+"$' -and
             $line -notmatch '^Type: files; Name: "\{app\}\\((driver|scripts)\\)?is-\*\.tmp"; Check: InOwnFolder$' -and
+            # The Start menu entry Setup made until 0.3.9.
+            $line -cne 'Type: files; Name: "{group}\Quickstart (read me).lnk"' -and
             $line -notmatch '^Type: dirifempty; Name: "\{app\}(\\\w+)?"$') { $failures += "More goes than what Setup put there: $line" }
     }
     if ((Get-Routine $Text 'function InOwnFolder: Boolean;') -notmatch "Result := CompareText\(ExpandConstant\('\{app\}'\), ExpandConstant\('\{#SetupSetting\(`"DefaultDirName`"\)\}'\)\) = 0;") {
@@ -128,6 +130,7 @@ $broken = [ordered]@{
     'an empty list counts as ours in any folder' = $iss.Replace("    Result := InOwnFolder`n", "    Result := True`n")
     "in Setup's own folder every list counts as ours" = $iss.Replace('  if Length(Text) = 0 then', '  if InOwnFolder then')
     'the whole folder goes' = $iss.Replace("Type: dirifempty; Name: `"{app}`"", "Type: filesandordirs; Name: `"{app}`"")
+    'other Start menu entries go' = $iss.Replace('{group}\Quickstart (read me).lnk', '{group}\*.lnk')
     "another program's temporary files go" = $iss.Replace("Name: `"{app}\is-*.tmp`"; Check: InOwnFolder", "Name: `"{app}\is-*.tmp`"")
     'Setup deletes the key of the pairings' = $iss.Replace("procedure CurStepChanged(CurStep: TSetupStep);`nbegin", "procedure CurStepChanged(CurStep: TSetupStep);`nbegin`n  RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, 'Software\Classes\Local Settings\Software\EternalMonitor');")
     'Setup renames the program' = $iss.Replace("procedure CurStepChanged(CurStep: TSetupStep);`nbegin", "procedure CurStepChanged(CurStep: TSetupStep);`nbegin`n  ClosedForGood('', '');")
