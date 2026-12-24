@@ -804,7 +804,8 @@ final class ConnectionManager: ObservableObject {
             streamConfig: .init(), hostCaps: HelloAck.hostCapScreenControls | (mac ? HelloAck.hostCapMac : 0)
                 | (control ? HelloAck.hostCapKeyboard | HelloAck.hostCapPen : 0)
                 | (hasSettings ? HelloAck.hostCapDeviceSettings : 0)
-                | (mode == .tablet ? HelloAck.hostCapTablet : 0), authToken: Data())
+                | (mode == .tablet ? HelloAck.hostCapTablet : 0),
+            more: environment["EM_UI_PC_TOUCHSCREEN"] == "1" ? HelloAck.moreTouch : 0, authToken: Data())
         hostStreamConfig = StreamConfig(width: 2560, height: 1440)
         // A second screen has this device's shape, lying on its side.
         let own = UIScreen.main.nativeBounds.size

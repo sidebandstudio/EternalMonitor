@@ -227,6 +227,24 @@ final class ControlPanelTests: UITestCase {
         wait(fit, "value == %@", "Show everything")
     }
 
+    /// As a touchscreen's, all fingers go to the PC, three at once too. The
+    /// handle is then the only way to the panel, upright and sideways.
+    func testTheHandleOpensThePanelWhileFingersAreATouchscreen() throws {
+        addTeardownBlock { @MainActor in self.rotate(.portrait) }
+        let app = launch("second", ["EM_UI_PC_TOUCHSCREEN": "1"], ["-fingersAreTouch", "YES", "-uiTestProbe", "YES"])
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            rotate(orientation)
+            let before = try XCTUnwrap(app.inputs)
+            app.tap(withNumberOfTaps: 1, numberOfTouches: 3)
+            XCTAssertFalse(app.controlPanel.waitForExistence(timeout: 2))
+            XCTAssertGreaterThan(try XCTUnwrap(app.inputs), before)
+            // It comes back once nothing is touched.
+            app.openControls()
+            capture("touchscreen-handle", app: app)
+            app.closeControls()
+        }
+    }
+
     /// Only what this iPad does by itself, and where the rest is.
     func testAnOlderPC() {
         let app = launch("display")
