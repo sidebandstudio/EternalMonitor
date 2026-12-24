@@ -38,6 +38,7 @@ struct ConnectPage<Content: View>: View {
                     .padding(.vertical, low ? min(margin, 16) : margin)
                     .frame(maxWidth: .infinity, minHeight: geometry.size.height)
             }
+            .scrollsBesideTheCamera()
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicatorsFlash(onAppear: true)
             .background { if glows { ConnectGlow() } }
@@ -56,6 +57,18 @@ struct ConnectPage<Content: View>: View {
             .offset(y: below)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+    }
+}
+
+extension View {
+    /// For a scroll view: on its side, the strip beside an iPhone's camera
+    /// scrolls the page too. What is on the page stays where it is.
+    func scrollsBesideTheCamera() -> some View {
+        GeometryReader { geometry in
+            contentMargins(.leading, geometry.safeAreaInsets.leading, for: .scrollContent)
+                .contentMargins(.trailing, geometry.safeAreaInsets.trailing, for: .scrollContent)
+                .ignoresSafeArea(.container, edges: .horizontal)
+        }
     }
 }
 

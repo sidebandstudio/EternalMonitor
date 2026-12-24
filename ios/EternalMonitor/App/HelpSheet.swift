@@ -45,6 +45,7 @@ struct HelpSheet: View {
             }
             .padding(EdgeInsets(top: 20, leading: 24, bottom: 24, trailing: 24))
         }
+        .scrollsBesideTheCamera()
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
         // Not as the presentation's own background: on iOS 17 that, the corners

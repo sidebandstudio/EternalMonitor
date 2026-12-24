@@ -29,6 +29,7 @@ struct WhatsNewView: View {
                     .padding(EdgeInsets(top: wide ? 40 : 28, leading: wide ? 36 : 22, bottom: 20, trailing: wide ? 36 : 22))
                     .frame(maxWidth: .infinity)
                 }
+                .scrollsBesideTheCamera()
                 .scrollBounceBehavior(.basedOnSize)
                 // Nothing runs under the clock.
                 .overlay(alignment: .top) {
