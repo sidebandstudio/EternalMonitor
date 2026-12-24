@@ -68,6 +68,9 @@ pub(crate) mod renderer;
 mod screen_asks;
 mod settings_advanced;
 mod sign_in;
+// Nothing shows it yet.
+#[allow(dead_code)]
+mod store_code;
 mod streaming;
 mod theme;
 mod tour;
