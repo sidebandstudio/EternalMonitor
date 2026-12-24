@@ -289,6 +289,8 @@ impl Rig {
     }
 }
 
+type Sends = Vec<(PeerId, Vec<u8>)>;
+
 /// The reference iPad at an address.
 struct Pad {
     client: Client,
@@ -3192,6 +3194,80 @@ fn a_device_beside_the_screen_has_a_session_of_its_own() {
     assert!(!rig.session.is_active());
     ping(&mut rig, &mut other);
     assert_eq!(other.delivered(PacketType::Pong as u8), 1);
+}
+
+/// Asks for a session over the cable; the host's answer is still on its way.
+fn asking_over_the_cable(rig: &mut Rig, port: u16, dev: u8, k_dev: Key32) -> (Pad, Sends) {
+    let mut pad = Pad::new(port);
+    pad.cable = Some(PeerId::usb(3));
+    let clock = Pad::clock(rig);
+    let key = ClientKey {
+        dev_id: id(dev),
+        k_dev,
+    };
+    let asked = pad.client.connect(rig.now, key, clock);
+    let [ClientOutput::Send(msg1)] = &asked[..] else {
+        panic!("{asked:?}")
+    };
+    let answer = rig.receive_on(pad.peer(), msg1);
+    (pad, answer)
+}
+
+/// An iPad on Wi-Fi that said it goes on over the cable, a moment ago.
+fn leaving_wifi() -> Rig {
+    let mut rig = Rig::new(&world(&[
+        (0x21, 2, None, true, 0),
+        (0x31, 3, None, true, 0),
+    ]));
+    let mut wifi = Pad::new(50_000);
+    connect(&mut rig, &mut wifi, 0x21);
+    let bye = encode_control(0, 0, &ControlMessage::Bye(ByeReason::Superseded));
+    let body = &bye[CONTROL_HEADER_SIZE..];
+    let record = wifi
+        .client
+        .seal(rig.now, PacketType::Bye as u8, body)
+        .unwrap();
+    rig.receive(wifi.addr, &record);
+    rig.now += Duration::from_millis(600);
+    rig
+}
+
+/// The cable may take longer than the old session waits for it. The new one
+/// goes on where it was then.
+#[test]
+fn a_slow_change_to_the_cable_is_not_started_over() {
+    let mut rig = leaving_wifi();
+    let (mut pad, answer) = asking_over_the_cable(&mut rig, 9877, 0x21, key(0x21));
+    rig.now += Duration::from_millis(500);
+    rig.tick(false);
+    assert!(!rig.session.is_active(), "the old one is over");
+    to_pad(&mut rig, &mut pad, answer);
+    assert!(pad.live().is_some());
+    assert_eq!(rig.session.v3_session_id(), pad.live());
+}
+
+/// Only its key says which device a session is for: the name, the device id
+/// and the cable are the same here.
+#[test]
+fn another_device_starting_as_a_session_ends_gets_only_its_own() {
+    let mut rig = leaving_wifi();
+    let (_, none) = asking_over_the_cable(&mut rig, 9878, 0x21, key(0x31));
+    assert!(none.is_empty(), "not the key it says");
+    let (mut other, for_other) = asking_over_the_cable(&mut rig, 9879, 0x31, key(0x31));
+    let (mut pad, for_pad) = asking_over_the_cable(&mut rig, 9877, 0x21, key(0x21));
+    rig.now += Duration::from_millis(500);
+    rig.tick(false);
+    assert!(!rig.session.is_active(), "the old one is over");
+
+    to_pad(&mut rig, &mut other, for_other);
+    assert_eq!(rig.session.v3_session_id(), other.live());
+    assert!(other.live().is_some());
+    assert_eq!(rig.host.table().live_session(&id(0x31)), other.live());
+    assert_eq!(rig.host.table().live_session(&id(0x21)), None);
+    // The first iPad comes second then, as at any other time.
+    to_pad(&mut rig, &mut pad, for_pad);
+    assert_eq!(pad.declined(), Some(&declined(HelloStatus::Busy, "")));
+    assert_eq!(rig.session.v3_session_id(), other.live());
 }
 
 /// One that goes on over another link says so, and leaves its place at once.

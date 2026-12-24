@@ -1697,8 +1697,15 @@ impl<A: PeerAddr> HostSessions<A> {
         reason: CloseReason,
         out: &mut Vec<HostOutput<A>>,
     ) {
-        // An iPad that says goodbye here may be connecting anew.
-        if reason != CloseReason::PeerBye {
+        // A session that runs out, or that its iPad says goodbye to, says
+        // nothing about the one being started with the same key.
+        if matches!(
+            reason,
+            CloseReason::Superseded
+                | CloseReason::Revoked
+                | CloseReason::Shutdown
+                | CloseReason::Host(_)
+        ) {
             self.destroy_pending(dev_id, now, out);
         }
         let Some(device) = self.devices.get_mut(dev_id) else {
@@ -2092,6 +2099,38 @@ mod tests {
             reason: CloseReason::Superseded,
         }));
         host.check_invariants();
+    }
+
+    /// Only the host's own word ends the session a device is starting, too.
+    #[test]
+    fn a_session_that_runs_out_leaves_the_one_being_started() {
+        for (reason, goes_on) in [
+            (CloseReason::Liveness, true),
+            (CloseReason::Expired, true),
+            (CloseReason::Exhausted, true),
+            (CloseReason::PeerBye, true),
+            (CloseReason::Superseded, false),
+            (CloseReason::Revoked, false),
+            (CloseReason::Shutdown, false),
+            (CloseReason::Host(ByeReason::Error), false),
+        ] {
+            let (mut host, creds) = setup();
+            live(&mut host, &creds, 10, T0);
+            let at = T0 + ms(10);
+            let (_, _, sid) = confirming(&mut host, &creds, 20, at);
+            let out = host.end(at, &DEV, reason);
+            let cancelled = out
+                .iter()
+                .any(|o| matches!(o, HostOutput::ConfirmCancelled { .. }));
+            assert_eq!(cancelled, !goes_on, "{reason:?}");
+            host.commit(at, &DEV, sid);
+            assert_eq!(
+                host.live_session(&DEV),
+                goes_on.then_some(sid),
+                "{reason:?}"
+            );
+            host.check_invariants();
+        }
     }
 
     #[test]
