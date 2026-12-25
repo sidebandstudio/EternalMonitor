@@ -78,6 +78,10 @@ struct Word {
     time: u64,
     /// Not every browser has them, and none at first.
     video: Option<Counts>,
+    /// It has played the sound in this view. One muted later still counts:
+    /// that is meant to silence it, not to have the PC start.
+    #[serde(default)]
+    sound: bool,
 }
 
 /// How a view ended.
@@ -360,6 +364,9 @@ impl Viewer {
         let Ok(word) = serde_json::from_slice::<Word>(message) else {
             return;
         };
+        if word.sound {
+            *self.shared.device_plays.lock() = Some((self.session_id, true));
+        }
         let t1_us = input::page_time_us(word.time);
         self.send(ControlMessage::Ping(Ping { t1_us })).await;
         let report = word

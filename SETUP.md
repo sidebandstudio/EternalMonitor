@@ -229,6 +229,12 @@ iPad whose app doesn't have it, the PC goes back to Second screen or Mirror.
    **Vertical position**. Each corner of the marked area maps to the same corner
    of the selected monitor. Keep **Match display proportions** on so circles stay round. Tap **Done**.
 
+The pad shows a grid, so your hand finds its place while you watch the monitor.
+**Grid** switches between **Wide**, **Fine** and **Off**. What you draw shows on
+the iPad too and fades after a few seconds. Turn it off with **Show strokes**. The
+drawing itself is on the PC: undoing or erasing there changes nothing on the iPad.
+No strokes show with **Dim screen** or **Move without clicking**.
+
 **Dim screen** turns the pad black. The drawing area stays in the same place,
 and so does the bar at the top. **Reset area** returns the pad to its full,
 centered size.
@@ -287,7 +293,9 @@ stays in the iPad's **Settings**: touch and the screen at the top, drawing under
   iPad gets **Automatic** for a while. You can change this while you're
   connected.
 - **Sound:** PC audio plays on the iPad when the PC window says **Sound on
-  iPad** and **Sound** in the controls on the iPad says **On this iPad**.
+  iPad** and **Sound** in the controls on the iPad says **On this iPad**. To hear
+  it from the PC as well, turn on **Play on the PC too** in the PC window, or **Play
+  on your PC too** on the iPad.
 - **Only watch, don't control:** turn off **Touch controls your PC** in the
   controls on the iPad, or **Touch controls this PC** under **iPad settings** on
   the PC.

@@ -78,6 +78,8 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Sound on PC | Sonido en el PC | الصوت على الكمبيوتر | 声音在电脑 | आवाज़ PC पर | Звук на ПК | 音はPCから | Som no PC | Son sur le PC | Ton am PC | 소리: PC |
 | Sound on Mac | Sonido en la Mac | الصوت على الـ Mac | 声音在 Mac | आवाज़ Mac पर | Звук на Mac | 音はMacから | Som no Mac | Son sur le Mac | Ton am Mac | 소리: Mac |
 | Sound on iPhone | Sonido en el iPhone | الصوت على iPhone | 声音在 iPhone | आवाज़ iPhone पर | Звук на iPhone | 音はiPhoneから | Som no iPhone | Son sur l’iPhone | Ton am iPhone | 소리: iPhone |
+| Play on the PC too | Reproducir también en el PC | تشغيل الصوت على الكمبيوتر أيضًا | 电脑也播放 | PC पर भी चलाएँ | Воспроизводить и на ПК | PCでも鳴らす | Tocar também no PC | Écouter aussi sur le PC | Auch am PC abspielen | PC에서도 재생 |
+| Play on the Mac too | Reproducir también en la Mac | تشغيل الصوت على الـ Mac أيضًا | Mac 也播放 | Mac पर भी चलाएँ | Воспроизводить и на Mac | Macでも鳴らす | Tocar também no Mac | Écouter aussi sur le Mac | Auch am Mac abspielen | Mac에서도 재생 |
 | Help | Ayuda | مساعدة | 帮助 | सहायता | Справка | ヘルプ | Ajuda | Aide | Hilfe | 도움말 |
 | Get help | Obtener ayuda | الحصول على مساعدة | 获取帮助 | मदद लें | Получить помощь | サポートに連絡 | Obter ajuda | Obtenir de l'aide | Hilfe holen | 도움받기 |
 | Use a second screen (in Get help) | Usar una segunda pantalla | استخدام شاشة ثانية | 使用第二屏幕 | दूसरी स्क्रीन इस्तेमाल करना | Использовать второй экран | セカンドスクリーンを使う | Usar uma segunda tela | Utiliser un second écran | Zweiten Bildschirm nutzen | 두 번째 화면 사용 |
@@ -100,6 +102,8 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Mouse | Ratón | الفأرة | 鼠标 | माउस | Мышь | マウス | Mouse | Souris | Maus | 마우스 |
 | Touchscreen | Pantalla táctil | شاشة لمس | 触摸屏 | टचस्क्रीन | Сенсорный экран | タッチスクリーン | Tela sensível ao toque | Écran tactile | Touchscreen | 터치스크린 |
 | Drawing area | Área de dibujo | منطقة الرسم | 绘画区域 | ड्रॉइंग क्षेत्र | Область рисования | 描画エリア | Área de desenho | Zone de dessin | Zeichenbereich | 그리기 영역 |
+| Grid (on the graphics tablet: Wide, Fine or Off) | Cuadrícula | الشبكة | 网格 | ग्रिड | Сетка | グリッド | Grade | Quadrillage | Raster | 격자 |
+| Show strokes | Mostrar trazos | إظهار ما ترسمه | 显示笔迹 | स्ट्रोक दिखाएँ | Показывать штрихи | 線を表示 | Mostrar traços | Afficher les traits | Striche zeigen | 획 표시 |
 | Bar (at the top of the picture, opens the controls) | barra | شريط | 横条 | पट्टी | полоска | バー | barra | barre | Balken | 막대 |
 | Automatic | Automático | تلقائي | 自动 | ऑटोमैटिक | Автоматически | 自動 | Automático | Automatique | Automatisch | 자동 |
 | Picture | Imagen | الصورة | 画面 | तस्वीर | Изображение | 映像 | Imagem | Image | Bild | 화면 |

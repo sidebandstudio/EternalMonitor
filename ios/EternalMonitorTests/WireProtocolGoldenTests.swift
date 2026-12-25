@@ -622,7 +622,7 @@ final class WireProtocolGoldenTests: XCTestCase {
         for (name, session, expected) in [
             ("screen_ask", 0x1234_5678, .screenAsk(ScreenAsk(wishes: wishes.map { Wish(number: $0.0, kind: $0.1, value: $0.2) }))),
             ("screen_state", 0x1234_5678, .screenState(ScreenState(handled: 0x0102_0308, can: 0x1E, busy: 0x04, modes: 0x0E,
-                                                                   mode: 1, side: 4, turn: 2, text: 3, fit: 1))),
+                                                                   mode: 1, side: 4, turn: 2, text: 3, fit: 1, sound: 3))),
             ("bye_host_disconnected", 0x1234_5678, .bye(.hostDisconnected)),
             ("call_quiet", 0, .call(.quiet)), ("call_connect", 0, .call(.connect)), ("call_waiting", 0, .call(.waiting)),
             ("talk_got", 0x1234_5678, .talk(Talk(got: 0x0102_0304))),
@@ -640,6 +640,12 @@ final class WireProtocolGoldenTests: XCTestCase {
         XCTAssertEqual(Hello2.featureDeck, 1 << 12)
         XCTAssertEqual(Hello2.featureOnlyDeck, 1 << 13)
         XCTAssertEqual(HelloAck.hostCapDeck, 1 << 14)
+        // A PC from before the sound was in it.
+        var older = try vector("screen_state")
+        older.removeLast()
+        older[6] = UInt8(older.count - 16)
+        guard case .screenState(let state)? = Wire.parseControl(older)?.message else { return XCTFail("not read") }
+        XCTAssertEqual([state.fit, state.sound], [1, 0])
         // None, too many, and a call nobody makes are refused. A kind or a
         // value from a newer version is not.
         var none = try vector("screen_ask")

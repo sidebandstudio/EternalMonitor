@@ -45,8 +45,9 @@ use eternal_wire::v2::control::{
     DEVICE_ON, DEVICE_SCREEN_ON, DEVICE_SETTINGS_VERSION, DEVICE_TOUCH, DRAW_PENCIL,
     FEATURE_CHECKS_UPDATES, FEATURE_DEVICE_SETTINGS, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET,
     FINGERS_TOUCHSCREEN, FIT_FILL, FIT_WHOLE_PICTURE, MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET,
-    SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE, SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE,
-    SIDE_RIGHT, TEXT_BIGGER, TEXT_NORMAL, TOUR_DONE, TOUR_ON, TURN_UPRIGHT,
+    SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE, SCREEN_SOUND, SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN,
+    SIDE_ABOVE, SIDE_RIGHT, SOUND_HERE, SOUND_NOT_HERE, SOUND_ONLY_HERE, SOUND_ON_BOTH,
+    TEXT_BIGGER, TEXT_NORMAL, TOUR_DONE, TOUR_ON, TURN_UPRIGHT,
 };
 use eternal_wire::v3::Zeroizing;
 
@@ -361,6 +362,7 @@ fn the_mac_window_offers_what_the_mac_host_does_and_nothing_else() {
     the_device_moves_where_the_user_puts_it(&mac, &mut results);
     mirror_shows_the_main_screen(&mac, &mut results);
     the_device_asks_for_what_a_mac_can_do(&mac);
+    a_mac_plays_too_only_when_someone_chose_that(&mac, &mut results);
     each_permission_has_one_button(&mac, &mut results);
     a_mac_without_its_list_says_why(&mac);
     an_older_app_needs_the_beta(&mac, &mut results);
@@ -564,6 +566,40 @@ fn mirror_shows_the_main_screen(mac: &Mac, results: &mut SnapshotResults) {
     home.run_steps(4);
     assert!(SettingsFile::load().mac_second_screen);
     assert!(shows(&home, "Adding your second screen"));
+    results.extend_harness(&mut home);
+    mac.afresh();
+}
+
+/// A Mac is silent while the device has its sound, also for an older app that
+/// says nothing about it, until both are chosen.
+fn a_mac_plays_too_only_when_someone_chose_that(mac: &Mac, results: &mut SnapshotResults) {
+    mac.afresh();
+    let shared = shared();
+    live(&shared, wifi());
+    let mut home = window(&shared, OPENS);
+    let too = |home: &Harness<'_, AnalyzerApp>| {
+        let switch = home.query_by_role_and_label(Role::CheckBox, "Play on the Mac too")?;
+        Some(switch.accesskit_node().toggled() == Some(Toggled::True))
+    };
+    assert_eq!(too(&home), None, "the sound stays on the Mac");
+    press(&mut home, "Sound on Mac");
+    assert_eq!(too(&home), Some(false));
+    assert!(shared.sound_moves());
+    let mut device = Tapper::new(&shared, DEVICE_ID);
+    assert_eq!(device.hears().sound, SOUND_ONLY_HERE);
+    device.tap(SCREEN_SOUND, SOUND_HERE);
+    home.run_steps(4);
+    assert!(shared.sound_moves());
+    snapshot(&mut home, "mac-sound-moves");
+    device.tap(SCREEN_SOUND, SOUND_ON_BOTH);
+    home.run_steps(4);
+    assert_eq!(too(&home), Some(true));
+    assert!(!shared.sound_moves());
+    assert!(SettingsFile::load().mac_plays_too && SettingsFile::load().pc_plays_too);
+    device.tap(SCREEN_SOUND, SOUND_ONLY_HERE);
+    device.tap(SCREEN_SOUND, SOUND_NOT_HERE);
+    home.run_steps(4);
+    assert!(!shared.sound_moves(), "the device doesn't play it");
     results.extend_harness(&mut home);
     mac.afresh();
 }

@@ -1143,6 +1143,7 @@ fn run_encode_loop(
         }
         if !given_again {
             let busy = converted + encoded.unwrap_or_else(|| encode_start.elapsed());
+            shared.sharp_text.worked(busy);
             let (number, now) = (raw_frame.frame_number, Instant::now());
             if session_id.is_some()
                 && encoder.opened_encoder.ends_with("_nvenc")
@@ -7522,6 +7523,7 @@ mod tests {
         *PIPELINE_STATS.lock() = previous;
         let counted = shared.sharp_text.encoded_so_far();
         assert_eq!(u64::from(counted), number, "to tell a slow PC");
+        assert!(shared.sharp_text.worked_so_far() > std::time::Duration::ZERO);
         assert_eq!(opened, [("libx264".to_string(), BPS, 120)]);
         assert!(shown.iter().all(|bps| bps.abs_diff(BPS) <= 1), "{shown:?}");
         let lines = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();

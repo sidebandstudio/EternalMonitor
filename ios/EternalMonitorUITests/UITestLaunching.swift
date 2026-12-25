@@ -30,15 +30,18 @@ class UITestCase: XCTestCase {
 
     /// A rotation that did nothing would test the other orientation's
     /// layout, so the app's window must have turned before any check.
+    /// Says whether the app was turned at once, and not only while it ran.
+    @discardableResult
     func assertTurned(_ app: XCUIApplication, to orientation: UIDeviceOrientation,
-                      file: StaticString = #filePath, line: UInt = #line) {
+                      file: StaticString = #filePath, line: UInt = #line) -> Bool {
         let window = app.windows.firstMatch
         let turned = NSPredicate { _, _ in
             let size = window.frame.size
             return size.width > 0 && (size.width > size.height) == orientation.isLandscape
         }
         var result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: turned, object: nil)], timeout: 5)
-        if result != .completed && EMHingeAvailable() {
+        let atOnce = result == .completed
+        if !atOnce && EMHingeAvailable() {
             // The Duo's simulator can miss a turn while an app starts, and
             // takes no second one the same way: once there and back.
             rotate(orientation.isLandscape ? .portrait : .landscapeLeft)
@@ -48,6 +51,7 @@ class UITestCase: XCTestCase {
         XCTAssertEqual(result, .completed, "Rotating to \(orientation.isLandscape ? "landscape" : "portrait") did nothing: "
                        + "the window is \(window.frame.size), the device \(XCUIDevice.shared.orientation.rawValue)",
                        file: file, line: line)
+        return atOnce
     }
 
     /// XCUIDevice rotates every simulator but the iPhone Duo, which follows

@@ -9,6 +9,8 @@ final class CameraFeed: @unchecked Sendable {
         /// Pictures are on their way. Again when their shape or the limit changes.
         case on(CameraSide, epoch: UInt32, limit: CameraQuality.Limit?)
         case ended(End)
+        /// The system holds the pictures back, or no longer does.
+        case held(Bool)
     }
 
     enum End: Equatable {
@@ -31,6 +33,11 @@ final class CameraFeed: @unchecked Sendable {
     /// With this many waiting, the network carries less than the camera
     /// makes. The next pictures are left out.
     private static let mostWaiting = 300
+    /// A running camera leaves no such gap between two pictures. Also in the
+    /// dark.
+    private static let patience = Duration.milliseconds(1500)
+    /// A camera that stops again this soon isn't helped by starting it.
+    private static let helpsFor = Duration.seconds(10)
 
     let source: CameraSource
     private let gate: Gate
@@ -49,6 +56,15 @@ final class CameraFeed: @unchecked Sendable {
     private var waiting: [(kind: UInt8, body: Data)] = []
     private var isSending = false
     private var heat: NSObjectProtocol?
+    private var watch: DispatchSourceTimer?
+    private var takenAt = ContinuousClock.now
+    private var restartedAt: ContinuousClock.Instant?
+    private var isHeld = false
+    /// Since when the main thread hasn't answered.
+    private var askedMainAt: ContinuousClock.Instant?
+    private var mainIsLate = false
+    /// Pictures the camera gave, and those that were encoded.
+    private var (taken, made) = (0, 0)
 
     /// Grows with every start and every change of the picture's shape, for as
     /// long as the app runs.
@@ -61,7 +77,11 @@ final class CameraFeed: @unchecked Sendable {
         gate = Gate(send)
         source.onPicture = { [weak self] picture, time in self?.took(picture, at: time) }
         source.onEnd = { [weak self] in self?.end($0) }
+        source.onHeld = { [weak self] in self?.held($0) }
     }
+
+    /// For the diagnostics: numbers, never a picture or a program's name.
+    static func note(_ words: String) { SupportDiagnostics.shared.record("info", "camera", words) }
 
     /// Starts the camera, or changes its side.
     func start(_ side: CameraSide, wanted: Int) {
@@ -105,7 +125,7 @@ final class CameraFeed: @unchecked Sendable {
         }
     }
 
-    /// How long there has been no picture.
+    /// How long there has been no picture, though nothing holds them back.
     var darkFor: Duration { gate.darkFor }
 
     func heard(_ kind: UInt8, _ body: Data) {
@@ -129,13 +149,59 @@ final class CameraFeed: @unchecked Sendable {
     private func open() {
         guard let side else { return }
         lines = quality.lines
-        if !source.start(side, lines: lines, on: queue) { end(.noCamera) }
+        let begun = ContinuousClock.now
+        let runs = source.start(side, lines: lines, on: queue)
+        Self.note("started side=\(side) lines=\(lines) running=\(runs) took=\(ContinuousClock.now - begun)")
+        guard runs else { return end(.noCamera) }
+        // It gives none while it starts, however long that takes.
+        gate.sawPicture()
+        takenAt = .now
+        guard watch == nil else { return }
+        let watch = DispatchSource.makeTimerSource(queue: queue)
+        watch.schedule(deadline: .now(), repeating: .milliseconds(250))
+        watch.setEventHandler { [weak self] in self?.checkPictures() }
+        self.watch = watch
+        watch.resume()
+    }
+
+    /// Without the main thread there is no Stop, and nobody sees why.
+    private func checkMain() {
+        guard let since = askedMainAt else {
+            askedMainAt = .now
+            DispatchQueue.main.async { [weak self] in
+                self?.queue.async { [weak self] in self?.mainAnswered() }
+            }
+            return
+        }
+        guard !mainIsLate, ContinuousClock.now - since > .seconds(1) else { return }
+        mainIsLate = true
+        Self.note("main thread doesn't answer taken=\(taken)")
+    }
+
+    private func mainAnswered() {
+        if mainIsLate, let since = askedMainAt { Self.note("main thread answered after=\(ContinuousClock.now - since)") }
+        (askedMainAt, mainIsLate) = (nil, false)
+    }
+
+    /// iPadOS may say that the camera runs, and give no pictures.
+    private func checkPictures() {
+        checkMain()
+        let now = ContinuousClock.now
+        guard side != nil, !isHeld, now - takenAt > Self.patience, restartedAt.map({ now - $0 > Self.helpsFor }) ?? true else { return }
+        restartedAt = now
+        Self.note("no pictures, starting again taken=\(taken) encoded=\(made)")
+        let runs = source.restart()
+        takenAt = .now
+        Self.note("started again running=\(runs)")
     }
 
     private func close() {
         guard side != nil else { return }
         side = nil
+        watch?.cancel()
+        watch = nil
         source.stop()
+        Self.note("stopped taken=\(taken) encoded=\(made) epoch=\(sender.epoch) none_for=\(ContinuousClock.now - takenAt)")
         encoder = nil
         waiting = []
         heat.map(NotificationCenter.default.removeObserver)
@@ -148,8 +214,18 @@ final class CameraFeed: @unchecked Sendable {
         tell(.ended(reason))
     }
 
+    private func held(_ isHeld: Bool) {
+        guard side != nil else { return }
+        self.isHeld = isHeld
+        gate.held(isHeld)
+        // From here on they may be awaited again.
+        takenAt = .now
+        tell(.held(isHeld))
+    }
+
     private func adjust() {
-        guard side != nil, quality.lines != lines else { return }
+        // Nor can it be changed while it is held back.
+        guard side != nil, !isHeld, quality.lines != lines else { return }
         open()
     }
 
@@ -164,12 +240,16 @@ final class CameraFeed: @unchecked Sendable {
     }
 
     private func took(_ picture: CVPixelBuffer, at time: CMTime) {
-        guard let side, waiting.count < Self.mostWaiting else { return }
+        guard let side else { return }
+        taken += 1
+        takenAt = .now
+        guard waiting.count < Self.mostWaiting else { return }
         let size = CMVideoDimensions(width: Int32(CVPixelBufferGetWidth(picture)), height: Int32(CVPixelBufferGetHeight(picture)))
         if encoder?.size.width != size.width || encoder?.size.height != size.height {
             sender = CameraSender(epoch: Self.epochs.next())
             waiting = []
             let epoch = sender.epoch
+            Self.note("pictures size=\(size.width)x\(size.height) epoch=\(epoch) taken=\(taken)")
             encoder = CameraEncoder(size: size) { [weak self] picture in
                 self?.queue.async { self?.encoded(picture, epoch: epoch) }
             }
@@ -183,6 +263,7 @@ final class CameraFeed: @unchecked Sendable {
         guard side != nil, epoch == sender.epoch else { return }
         let time = UInt64(max(0, CMTimeConvertScale(picture.time, timescale: 1_000_000, method: .default).value))
         gate.sawPicture()
+        made += 1
         let pieces = sender.pieces(of: picture.data, isWhole: picture.isWhole, time: time)
         put(pieces)
         put(CameraSender.spares(of: pieces), as: CameraMessage.spare)
@@ -212,11 +293,13 @@ final class CameraFeed: @unchecked Sendable {
         private let out: Send
         private var open = true
         private var pictureAt = ContinuousClock.now
+        private var isHeld = false
 
         init(_ out: @escaping Send) { self.out = out }
 
         var isOpen: Bool { lock.withLock { open } }
-        var darkFor: Duration { lock.withLock { ContinuousClock.now - pictureAt } }
+        var darkFor: Duration { lock.withLock { isHeld ? .zero : ContinuousClock.now - pictureAt } }
+        func held(_ isHeld: Bool) { lock.withLock { (self.isHeld, pictureAt) = (isHeld, .now) } }
         func close() { lock.withLock { open = false } }
         func sawPicture() { lock.withLock { pictureAt = .now } }
         func send(_ kind: UInt8, _ body: Data) { lock.withLock { if open { out(kind, body) } } }

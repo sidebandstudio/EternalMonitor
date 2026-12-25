@@ -142,6 +142,7 @@ function showSound(track) {
 async function listen() {
   player.muted = false;
   try { await player.play(); } catch { player.muted = true; }
+  if (!player.muted && connection) connection.playsSound = true;
   $('mute').textContent = player.muted ? 'Play audio' : 'Mute';
 }
 

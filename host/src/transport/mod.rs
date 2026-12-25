@@ -43,7 +43,7 @@ use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
 use crate::capture::second_screen;
-use crate::control::{SharedControl, SupervisorCommand, VddStatus};
+use crate::control::{Presence, SharedControl, SupervisorCommand, VddStatus};
 use crate::encoder::NALUnit;
 use crate::screen_controls::Asker;
 use crate::stats::PIPELINE_STATS;
@@ -505,10 +505,10 @@ fn this_mac_caps(
     caps & !missing | HOSTCAP_MAC
 }
 
-/// How often a stream looks at its chosen network while nobody streams.
+/// How often a stream looks at its chosen network while nobody is connected.
 const NETWORK_CHECK: Duration = Duration::from_secs(10);
 
-/// With Listen on set to one network: while nobody streams, a stream bound
+/// With Listen on set to one network: while nobody is connected, a stream bound
 /// to an address that network no longer gives restarts to listen on the
 /// one it gives now. The supervisor does that only while this stream still
 /// runs, never once the user stopped it.
@@ -519,7 +519,7 @@ fn look_at_network(
     supervisor: &StreamSupervisor,
 ) {
     if *listen_on == crate::network::ListenOn::All
-        || shared.client_connected()
+        || shared.presence() != Presence::Nobody
         || crate::network::listen_ip_now(listen_on) == bind_ip
     {
         return;
@@ -841,6 +841,10 @@ pub async fn start_sender(
                         }
                         let datagram = datagram.as_slice();
                         let classified = classify(datagram);
+                        let is_call = || matches!(eternal_wire::v2::control::parse_control(datagram), Ok((_, ControlMessage::Call(_))));
+                        if src.link.is_usb() && !is_call() {
+                            shared.cables.tried(src);
+                        }
                         // A browser's link is encrypted by the browser viewer.
                         if !matches!(src.link, LinkId::Browser { .. }) && !matches!(classified, Classified::LegacyHello) {
                             if let Some(actions) = v3::on_datagram(&shared, src, datagram, &config, now()) {
@@ -1870,11 +1874,15 @@ async fn send_talk(links: &TransportLinks, shared: &SharedControl) {
 
 /// Tells the camera's service whose device is connected.
 fn follow_camera(shared: &SharedControl) {
-    let sessions: Vec<_> = {
+    let (sessions, only_deck): (Vec<_>, _) = {
         let session = shared.session.lock();
         let name = session.client_info().map(|info| info.device_name);
-        session.session_id().into_iter().zip(name).collect()
+        let sessions = session.session_id().into_iter().zip(name).collect();
+        (sessions, session.only_deck())
     };
+    if let Some(camera) = shared.camera.get() {
+        camera.is_with_only_deck(only_deck);
+    }
     shared
         .camera_sessions
         .follow(&shared.camera, &sessions, |session| {
@@ -2229,12 +2237,22 @@ mod tests {
         shared.running.store(true, Ordering::SeqCst);
         let (tx, rx) = std_mpsc::channel();
         let supervisor = StreamSupervisor { tx, generation: 42 };
-        look_at_network(
-            &shared,
-            &crate::network::ListenOn::Adapter("a network that is no longer connected".into()),
-            std::net::Ipv4Addr::new(192, 0, 2, 10),
-            &supervisor,
-        );
+        let look = || {
+            look_at_network(
+                &shared,
+                &crate::network::ListenOn::Adapter("a network that is no longer connected".into()),
+                std::net::Ipv4Addr::new(192, 0, 2, 10),
+                &supervisor,
+            )
+        };
+        // Whoever is connected stays so: buttons need the connection too.
+        crate::capture::tests::connect_ipad(&shared, 1, (2420, 1668));
+        look();
+        crate::capture::tests::connect_buttons(&shared, 1);
+        look();
+        assert!(rx.try_recv().is_err());
+        shared.session.lock().link_lost(LinkId::Udp);
+        look();
         assert_eq!(
             rx.try_recv(),
             Ok(SupervisorCommand::RestartStream { generation: 42 })

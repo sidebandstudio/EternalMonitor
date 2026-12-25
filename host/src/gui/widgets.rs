@@ -1318,11 +1318,35 @@ pub fn banner(
     if color == WARNING || color == DANGER {
         note_warning(ui.ctx());
     }
-    let shown = appear(ui, ui.id().with(("banner", title)), 0.28);
+    settle_in(ui, title, |ui| {
+        banner_frame(ui, color, icon, title, body, actions_width, actions, |_| {});
+    });
+}
+
+/// A [`banner`] about several things, with `rows` for them below. It comes in
+/// once, however many they are by now.
+#[allow(clippy::too_many_arguments)]
+pub fn banner_of(
+    ui: &mut Ui,
+    id: &str,
+    icon: Icon,
+    title: &str,
+    body: &str,
+    actions_width: f32,
+    actions: impl FnOnce(&mut Ui),
+    rows: impl FnOnce(&mut Ui),
+) {
+    settle_in(ui, id, |ui| {
+        banner_frame(ui, ACCENT, icon, title, body, actions_width, actions, rows);
+    });
+}
+
+fn settle_in(ui: &mut Ui, id: &str, content: impl FnOnce(&mut Ui)) {
+    let shown = appear(ui, ui.id().with(("banner", id)), 0.28);
     ui.add_space((1.0 - shown) * 6.0);
     ui.scope(|ui| {
         ui.set_opacity(shown);
-        banner_frame(ui, color, icon, title, body, actions_width, actions);
+        content(ui);
     });
 }
 
@@ -1340,6 +1364,7 @@ pub fn warning_shown(ctx: &egui::Context) -> bool {
     pass == Some(ctx.cumulative_pass_nr())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn banner_frame(
     ui: &mut Ui,
     color: Color32,
@@ -1348,6 +1373,7 @@ fn banner_frame(
     body: &str,
     actions_width: f32,
     actions: impl FnOnce(&mut Ui),
+    below: impl FnOnce(&mut Ui),
 ) {
     Frame::new()
         .fill(mix(SURFACE, color, 7))
@@ -1393,6 +1419,7 @@ fn banner_frame(
                     actions,
                 );
             });
+            below(ui);
         });
 }
 
@@ -1852,11 +1879,14 @@ pub fn tool_button(ui: &mut Ui, icon: Icon, label: &str) -> Response {
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// How wide [`letter_sizes`] is.
+pub const LETTER_SIZES: f32 = 114.0;
+
 /// Three letters, small to big: how large text is on the iPad. `names` say
 /// what each does. The one the user clicked, also the chosen one.
 pub fn letter_sizes(ui: &mut Ui, chosen: Option<usize>, names: [&str; 3]) -> Option<usize> {
-    const WIDTH: f32 = 36.0;
-    let (outer, _) = ui.allocate_exact_size(vec2(3.0 * WIDTH + 6.0, BUTTON_HEIGHT), Sense::hover());
+    const WIDTH: f32 = (LETTER_SIZES - 6.0) / 3.0;
+    let (outer, _) = ui.allocate_exact_size(vec2(LETTER_SIZES, BUTTON_HEIGHT), Sense::hover());
     ui.painter().rect(
         outer,
         10.0,

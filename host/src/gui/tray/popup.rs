@@ -336,7 +336,7 @@ impl Panel {
     }
 }
 
-pub(super) fn high_contrast() -> bool {
+pub(in crate::gui) fn high_contrast() -> bool {
     use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
     let mut setting = HIGHCONTRASTW {
         cbSize: size_of::<HIGHCONTRASTW>() as u32,

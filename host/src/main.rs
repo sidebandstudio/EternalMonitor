@@ -25,7 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eternal_host::clean_up::run_if_requested();
     // The helper an AI agent starts, with no window, settings or log either.
     eternal_host::agents::bridge::run_if_requested();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     eternal_host::audio::quiet::run_if_requested();
     // Before anything below creates the settings folder or a file in it: a
     // folder that held nothing means a fresh install, which starts with its
@@ -116,6 +116,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
+    #[cfg(windows)]
+    eternal_host::audio::quiet::bring_back();
+
     // The other graphics card's driver may be what ends the app, so this comes
     // before anything asks for one.
     if eternal_host::fix::before_any_graphics() {
@@ -170,6 +173,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if eternal_host::settings::fresh_install() {
         // Saved with the pairing token below.
         persisted.start_new_install(capture::second_screen::on_windows_11());
+    }
+    if let Some(dir) = eternal_host::settings::app_data_dir() {
+        persisted.leave_old_input(&dir);
     }
     // The address the stream binds (transport::start_sender), with the
     // Listen on choice applied.
@@ -326,6 +332,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .store(overrides.hevc.value, std::sync::atomic::Ordering::SeqCst);
     shared.audio_enabled.store(
         persisted.sound_on_device(this_mac),
+        std::sync::atomic::Ordering::SeqCst,
+    );
+    shared.computer_plays_too.store(
+        persisted.computer_plays_too(this_mac),
         std::sync::atomic::Ordering::SeqCst,
     );
     *shared.vdd_orientation.lock() = persisted.vdd_orientation;

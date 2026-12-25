@@ -455,17 +455,31 @@ keep YUV420P (NV12 on Quick Sync), because AMD's encoder takes no BGRA in the
 pinned SDK. A BGRA open that fails opens YUV420P at once. YUV420, Auto and
 BGRA stay available, and a picked one wins.
 
-Automatic applies to fresh settings and to a pick. Every earlier version saved
-yuv420 whether or not anyone picked it, so a saved yuv420 can't tell a
-default from a choice made to fix wrong colours. Working PCs keep today's
-behaviour, so settings from an earlier version keep the input they name, and
-Troubleshooting says Automatic is faster on NVIDIA. Automatic is saved as
-`yuv420` with `encoder_input_automatic`. After a downgrade, 0.3.2 and 0.3.3
-ignore the marker and stream their default YUV420, instead of resetting every
-setting or reading Auto, which gives BGRA to any encoder that advertises it,
-Quick Sync HEVC included, with no fallback. Their save drops the marker, so
-the PC stays on YUV420 after the next upgrade. A picked Auto is saved as plain
-`auto`.
+Automatic applies to fresh settings and to a pick. It is saved as `yuv420` with
+`encoder_input_automatic`. After a downgrade, 0.3.2 and 0.3.3 ignore the mark
+and stream their default YUV420, instead of resetting every setting or reading
+Auto, which gives BGRA to any encoder that advertises it, Quick Sync HEVC
+included, with no fallback. Their save drops the mark, so the PC stays on YUV420
+after the next upgrade. A picked Auto is saved as plain `auto`.
+
+Every version before 0.3.4 saved yuv420 whether or not anyone picked it. At
+first an update kept it, because a saved yuv420 can't tell a default from a
+choice made to fix wrong colours. That left the slow way to everyone who had
+updated: at a second screen of 2670x1878 and 120 pictures a second, a fast PC
+took about 7 ms to convert and encode each one, of the 8.3 ms it has, and
+pictures were lost whenever a window moved. Since 0.4 such a yuv420 becomes
+Automatic once, at the first start (`SettingsFile::leave_old_input`). AMD, Quick
+Sync and x264 get the same input as before either way, and BGRA still goes back
+to YUV420 where it doesn't open.
+
+- Only a PC that had a version before 0.3.4 is changed: its settings folder was
+  made before 0.3.4 came out. On a newer one Automatic was the start, so YUV420
+  was picked, and stays.
+- On an older PC, YUV420 picked in 0.3.4 or later looks the same in the file as
+  one nobody touched. It changes too, and stays once it is picked again.
+- `encoder-input.txt` beside the settings says that it was done. A mark in
+  `settings.json` would be lost with the first save after a downgrade, and the
+  change would come again.
 
 ### Gate streaming FPS on reference hardware, not hosted VMs
 
@@ -600,7 +614,7 @@ sees the test picture. A heartbeat notice carries the same fact for VoiceOver.
 A locked Mac is not a lost ability: it keeps its controls, says it is locked, and
 macOS decides what input the lock screen takes, which is none from here.
 
-### Another process silences the Mac
+### Another process silences the computer
 
 While its sound plays on the device, a Mac is silent. A Core Audio process tap
 could do that, and ends with the app, but needs a second permission, and without
@@ -610,6 +624,37 @@ app that set it, though. So a second copy of the program sets it, and takes it b
 when its standard input ends: when the device leaves, the app quits, or the app
 crashes. It leaves alone what the user muted before or turned up since, and follows
 the sound to another output.
+
+On Windows the same helper mutes the output and never touches its volume. Windows
+keeps a mute over a restart, so the helper notes on the disk what it is about to
+take, and mutes nothing that it can't note. It starts apart from the app, since
+ending a program can end the ones it started, and it answers before Windows signs
+out. If it is ended all the same, the note gives the sound back: at once while the
+app runs, otherwise when the app or Windows starts next (`RunOnce`), and the
+uninstaller does it too. Windows may write an unmute to the disk only later, so
+the note stays two minutes longer than the mute. Headphones that left while muted
+are awaited for a month.
+
+What Windows can't tell at the moment, such as while its sound service starts, is
+no answer: the mute stays noted and is taken back once it can be read.
+
+Windows has one mute per output for all its users. So the PC plays while another
+user sits at it, though the first one's programs run on.
+
+One case stays: the app and the helper are both killed, and nobody signs in or
+starts the app again. The PC is then muted until someone unmutes it, as its own
+volume icon shows. The same holds for headphones that are unplugged while muted
+when the program is uninstalled.
+
+Whether a muted output still gives loopback its sound depends on the output:
+[mute applies to the stream](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/ksproperty-audioloopback)
+on some and not on others. So the host listens after muting. If a program plays, as
+its session's own meter says, and nothing arrives for half a second, it listens to
+the programs instead of the output (process loopback, Windows 10 2004 and later).
+If nothing arrives that way either, it takes the mute back and the PC plays along:
+sound on both is better than on neither. It remembers this for the output until the
+app closes, says so once in the log, and tries again when the user switches from
+both to the device alone.
 
 ### Our own VideoToolbox session, not FFmpeg's
 
@@ -790,6 +835,18 @@ or 200 %, as on any monitor. The Duo's outer screen has 100, 125 and 150 %.
   connection tries them at once, as does someone who picks a text size. After a time as
   too slow, one slow stretch is enough, until the PC has kept up with three minutes of
   movement.
+- That took up to four minutes on a PC that needed 6.8 of its 8.3 ms to convert and
+  encode a picture at 120 a second, and began anew with each connection. So the time a
+  picture takes is measured too. If it is more than 70 % of what there is, even in the
+  best second so far, no game is to blame: the three slow stretches may follow each
+  other at once, nine seconds of movement, and the next connection and another text size
+  start with the smaller size. A card that was faster before the game started has the
+  minutes from above. The way back is the same quiet moment after ten minutes, another
+  encoder or frame rate, or Restart, which a changed setting needs anyway. It is not
+  saved: a new version or another graphics card starts the app anew.
+- Half the pictures at full size would keep the text sharp too. But 60 is the default,
+  so 120 is there only where someone chose it, and with Smoother the first bad moment
+  already rests at 60 on AMD and Intel. So the size gives way, as before.
 - Someone who chose Smoother wants it smooth. Encoders that open again for another frame
   rate (AMD, Intel, libx265) rest at Automatic's when fewer than three quarters of the
   pictures come. At the iPad's own pixels the PC can be the reason, if the screen showed
