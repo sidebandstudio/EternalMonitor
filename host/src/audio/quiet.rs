@@ -15,6 +15,9 @@
 //! because of it. Without one nothing is muted. The app reads it when it
 //! starts and when the helper ends too early, Windows has it read at the next
 //! sign-in, and the uninstaller before it removes the app.
+//!
+//! What can't be read is no answer. Only an output that says it plays is let
+//! go, and only a note that isn't there is empty.
 
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::PathBuf;
@@ -63,7 +66,10 @@ const AWAY: Duration = Duration::from_secs(30 * 24 * 3600);
 /// Windows writes to the disk a little later that an output plays again. A
 /// power cut before that brings the mute back, so it stays noted so long.
 const WRITTEN_WITHIN: Duration = Duration::from_secs(120);
-/// How often an output is asked to play again that doesn't do it.
+/// How long the helper tries to read a note, or to reach Windows' sound
+/// service, before it leaves that to the next start.
+const READABLE_WITHIN: Duration = Duration::from_secs(600);
+/// How often an output is asked to play again that says yes and stays muted.
 const TRIES: u32 = 20;
 /// macOS answers a change before the output has made it. How long one gets
 /// to show it: twice when it is silenced and once when it plays again, all
@@ -144,12 +150,18 @@ trait Outputs {
         (mute || volume.is_some()).then_some(Silenced { mute, volume })
     }
 
-    /// Only an output that wasn't muted is ever silenced, so a mute is taken
-    /// back even if it never showed: it may still come.
-    fn restore(&self, output: &str, silenced: Silenced, settles: Duration) {
-        if silenced.mute {
-            self.set_mute(output, false);
+    /// Whether what was changed still keeps it silent. `None`: it doesn't say.
+    fn is_kept_silent(&self, ours: &Ours) -> Option<bool> {
+        match ours.silenced.volume {
+            Some(_) => self.volume(&ours.output).map(|volume| volume == 0.0),
+            None => self.mute(&ours.output),
         }
+    }
+
+    /// Only an output that wasn't muted is ever silenced, so a mute is taken
+    /// back even if it never showed: it may still come. False if it refuses.
+    fn restore(&self, output: &str, silenced: Silenced, settles: Duration) -> bool {
+        let took = !silenced.mute || self.set_mute(output, false);
         if let Some(before) = silenced.volume {
             // Another volume is the user's.
             if [Some(0.0), Some(before)].contains(&self.volume(output)) {
@@ -157,6 +169,7 @@ trait Outputs {
             }
         }
         soon(settles, || !self.is_silent(output));
+        took
     }
 }
 
@@ -190,18 +203,22 @@ struct Noted {
 }
 
 impl Note {
-    fn read(&self) -> Noted {
-        let mut text = None;
+    /// `None` if there is none. An error if there is one that can't be read.
+    fn read(&self) -> std::io::Result<Option<Noted>> {
+        let mut read = Ok(None);
         // A virus scanner can hold it for a moment.
-        soon(SETTLES, || match std::fs::read_to_string(&self.file) {
-            Err(error) if error.kind() != ErrorKind::NotFound => false,
-            read => {
-                text = read.ok();
-                true
-            }
+        soon(SETTLES, || {
+            read = match std::fs::read_to_string(&self.file) {
+                Ok(text) => Ok(Some(text)),
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error),
+            };
+            read.is_ok()
         });
-        text.and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+        let Some(text) = read? else {
+            return Ok(None);
+        };
+        Ok(Some(serde_json::from_str(&text)?))
     }
 
     /// False if the disk doesn't say so now.
@@ -229,7 +246,7 @@ impl Note {
 
     /// A newer helper looks after the outputs now.
     fn is_taken(&self) -> bool {
-        self.file.exists() && self.read().owner != self.owner
+        matches!(self.read(), Ok(Some(noted)) if noted.owner != self.owner)
     }
 }
 
@@ -244,13 +261,14 @@ struct Silencer<O> {
 }
 
 impl<O: Outputs> Silencer<O> {
-    /// With what an earlier helper left silent, if there is a `note`.
-    fn new(outputs: O, settles: Duration, note: Option<Note>) -> Self {
-        let read = note.as_ref().map(|note| note.read().outputs);
-        let mut ours = read.unwrap_or_default();
+    /// With what an earlier helper left silent, if there is a `note`. An
+    /// error if that can't be read or taken over: nothing is changed then.
+    fn new(outputs: O, settles: Duration, note: Option<Note>) -> std::io::Result<Self> {
+        let noted = note.as_ref().map_or(Ok(None), Note::read)?;
+        let mut ours = noted.unwrap_or_default().outputs;
         // One that played again and is silent now lost that to a power cut.
         for ours in &mut ours {
-            ours.plays &= outputs.is_there(&ours.output) && !outputs.is_silent(&ours.output);
+            ours.plays &= outputs.is_kept_silent(ours) == Some(false);
         }
         let silencer = Self {
             outputs,
@@ -260,10 +278,11 @@ impl<O: Outputs> Silencer<O> {
             note,
         };
         // From here on they are this helper's.
-        if let Some(note) = &silencer.note {
-            note.write(&silencer.ours);
+        let mut note = silencer.note.iter();
+        if note.any(|note| !note.write(&silencer.ours)) {
+            return Err(std::io::Error::other("the note stays another's"));
         }
-        silencer
+        Ok(silencer)
     }
 
     /// False if there should be a note and isn't, or it is another's now.
@@ -280,6 +299,12 @@ impl<O: Outputs> Silencer<O> {
         if current == self.current {
             return None;
         }
+        let noted = self.note.is_some();
+        if noted && (current.as_ref()).is_some_and(|it| self.outputs.mute(it).is_none()) {
+            // Whether its user muted it isn't known yet: the next look says.
+            self.current = None;
+            return None;
+        }
         self.current = current;
         let output = self.current.clone()?;
         if !self.outputs.is_there(&output) {
@@ -290,7 +315,7 @@ impl<O: Outputs> Silencer<O> {
         }
         // Noted first: this process may end at any moment.
         let before = self.ours.clone();
-        self.ours.retain(|ours| ours.output != output);
+        (self.ours).retain(|ours| !ours.plays || ours.output != output);
         self.ours.push(Ours {
             output: output.clone(),
             silenced: Silenced {
@@ -310,6 +335,8 @@ impl<O: Outputs> Silencer<O> {
         let shows = self.outputs.is_silent(&output);
         match (silenced, self.ours.last_mut()) {
             (Some(silenced), Some(ours)) => (ours.silenced, ours.showed) = (silenced, shows),
+            // It refused, but may have done it.
+            _ if noted && self.outputs.mute(&output) != Some(false) => {}
             _ => drop(self.ours.pop()),
         }
         self.keep();
@@ -323,25 +350,26 @@ impl<O: Outputs> Silencer<O> {
         })
     }
 
-    /// One that was silent and plays was turned up by the user. If it is
-    /// silent again later, that is the user's too.
+    /// One that was silent and says that it plays was turned up by the user.
+    /// If it is silent again later, that is the user's too. A Mac takes only
+    /// what it set, so there it makes no difference until the end.
     fn forget_the_users(&mut self) {
-        let (outputs, noted) = (&self.outputs, self.note.is_some());
+        if self.note.is_none() {
+            return;
+        }
+        let outputs = &self.outputs;
         let mut changed = false;
         self.ours.retain_mut(|ours| {
-            let there = outputs.is_there(&ours.output);
-            let silent = there && outputs.is_silent(&ours.output);
+            let silent = outputs.is_kept_silent(ours);
             let stays = if ours.plays {
-                !silent && ours.is_newer_than(WRITTEN_WITHIN)
-            } else if !there {
-                !noted || ours.is_newer_than(AWAY)
-            } else if ours.showed && !silent {
+                silent != Some(true) && ours.is_newer_than(WRITTEN_WITHIN)
+            } else if ours.showed && silent == Some(false) {
                 ours.plays_now();
                 changed = true;
-                noted
-            } else {
-                ours.showed |= silent;
                 true
+            } else {
+                ours.showed |= silent == Some(true);
+                silent.is_some() || ours.is_newer_than(AWAY)
             };
             changed |= !stays;
             stays
@@ -351,8 +379,8 @@ impl<O: Outputs> Silencer<O> {
         }
     }
 
-    /// Lets every output but `except` play again. One that isn't there is
-    /// kept for later.
+    /// Lets every output but `except` play again. One that isn't there, or
+    /// doesn't say that it plays, is kept for later.
     fn give_back(&mut self, except: Option<&str>) {
         let (outputs, noted, settles) = (&self.outputs, self.note.is_some(), self.settles);
         let mut changed = false;
@@ -361,14 +389,23 @@ impl<O: Outputs> Silencer<O> {
             if ours.plays || Some(output) == except || !outputs.is_there(output) {
                 return true;
             }
-            outputs.restore(output, ours.silenced, settles);
-            ours.tries += 1;
-            if noted && outputs.mute(output) != Some(false) && ours.tries < TRIES {
-                return true;
+            let took = outputs.restore(output, ours.silenced, settles);
+            if !noted {
+                return false;
+            }
+            match outputs.is_kept_silent(ours) {
+                Some(false) => {}
+                // It takes it and is muted again at once: by somebody else.
+                Some(true) if took && ours.tries >= TRIES => {}
+                Some(true) if took => {
+                    ours.tries += 1;
+                    return true;
+                }
+                _ => return true,
             }
             ours.plays_now();
             changed = true;
-            noted
+            true
         });
         if changed {
             self.keep();
@@ -471,7 +508,9 @@ fn let_play<O: Outputs>(
             return;
         }
         // No hurry for one that isn't there.
-        let busy = silencer.holds_one() || silencer.ours.iter().any(|ours| ours.plays);
+        let busy = silencer.note.is_none()
+            || silencer.holds_one()
+            || silencer.ours.iter().any(|ours| ours.plays);
         let every = if busy { every } else { every * 4 };
         match ends.recv_timeout(every) {
             Ok(Ends::Now(answer)) => {
@@ -509,17 +548,20 @@ pub fn run_if_requested() {
     let (tell, ends) = mpsc::channel();
     #[cfg(windows)]
     windows::watch(tell.clone());
-    #[cfg(target_os = "macos")]
-    let outputs = mac::CoreAudio;
-    #[cfg(windows)]
-    let Some(outputs) = windows::Endpoints::new() else {
-        std::process::exit(1);
+    let started = Instant::now();
+    let silencer = loop {
+        match silencer() {
+            Ok(silencer) => break silencer,
+            // The app hears that this one ends, and lets its computer play.
+            Err(_) if !quiet && started.elapsed() < READABLE_WITHIN => {
+                std::thread::sleep(LOOK_EVERY);
+            }
+            Err(error) => {
+                println!("{THIS} plays too: {error}");
+                std::process::exit(1);
+            }
+        }
     };
-    let note = note();
-    if cfg!(windows) && note.is_none() {
-        std::process::exit(1);
-    }
-    let silencer = Silencer::new(outputs, SETTLES, note);
     if quiet {
         let mut out = std::io::stdout();
         // The app may be gone by the last line.
@@ -532,6 +574,22 @@ pub fn run_if_requested() {
         let_play(silencer, &ends, LOOK_EVERY, AWAIT_OUTPUT);
     }
     std::process::exit(0);
+}
+
+#[cfg(target_os = "macos")]
+fn silencer() -> std::io::Result<Silencer<mac::CoreAudio>> {
+    Silencer::new(mac::CoreAudio, SETTLES, note())
+}
+
+#[cfg(windows)]
+fn silencer() -> std::io::Result<Silencer<windows::Endpoints>> {
+    let note = note().ok_or(std::io::Error::other("nowhere to note it"))?;
+    // Windows forgets this as it starts it. Whoever ends well takes it back.
+    if note.file.exists() {
+        (note.at_sign_in)(true);
+    }
+    let outputs = windows::Endpoints::new().ok_or(std::io::Error::other("no sound service"))?;
+    Silencer::new(outputs, SETTLES, Some(note))
 }
 
 /// A Mac needs none: nothing but a crash of the helper itself leaves it
@@ -553,12 +611,11 @@ fn note() -> Option<Note> {
 /// Lets outputs play again that a helper left silent when it was ended, as in
 /// a power cut. Called when the app starts and when its helper is gone early.
 pub fn bring_back() {
-    let left = note().map_or_else(Vec::new, |note| note.read().outputs);
-    if left.is_empty() {
-        return;
-    }
-    if left.iter().any(|ours| !ours.plays) {
-        tracing::info!("{THIS} was left silent; it plays again");
+    match note().map_or(Ok(None), |note| note.read()) {
+        Ok(None) => return,
+        Ok(Some(noted)) if noted.outputs.iter().all(|ours| ours.plays) => {}
+        Ok(Some(_)) => tracing::info!("{THIS} was left silent; it plays again"),
+        Err(error) => tracing::warn!(%error, "What is silent on {THIS} can't be read yet"),
     }
     if let Err(error) = helper(PLAY_ARG, Stdio::null) {
         tracing::warn!(%error, "{THIS} may still be silent");
@@ -568,11 +625,10 @@ pub fn bring_back() {
 /// The same for the uninstaller, within `limit`. False if one stays silent.
 #[cfg(windows)]
 pub fn play_for_good(limit: Duration) -> bool {
-    let Some(note) = note().filter(|note| !note.read().outputs.is_empty()) else {
+    if note().is_none_or(|note| matches!(note.read(), Ok(None))) {
         return true;
-    };
-    windows::Endpoints::new()
-        .is_some_and(|outputs| Silencer::new(outputs, SETTLES, Some(note)).finish(limit))
+    }
+    silencer().is_ok_and(|silencer| silencer.finish(limit))
 }
 
 fn helper(arg: &str, pipe: fn() -> Stdio) -> std::io::Result<Child> {
@@ -663,6 +719,9 @@ mod tests {
         looks: usize,
         /// How often it still refuses to change a mute.
         refuses: usize,
+        /// How often it still doesn't say whether it is silent.
+        deaf: usize,
+        stays_muted: bool,
     }
 
     #[derive(Clone, Default)]
@@ -697,6 +756,10 @@ mod tests {
         }
         fn mute(&self, name: &str) -> Option<bool> {
             let mut desk = self.0.lock();
+            if desk.deaf > 0 {
+                desk.deaf -= 1;
+                return None;
+            }
             if !desk.late.is_empty() {
                 desk.looks += 1;
                 if desk.looks > desk.mute_after {
@@ -709,7 +772,12 @@ mod tests {
             output.has_mute.then_some(output.muted)
         }
         fn volume(&self, output: &str) -> Option<f32> {
-            let output = *self.0.lock().outputs.get(output)?;
+            let mut desk = self.0.lock();
+            if desk.deaf > 0 {
+                desk.deaf -= 1;
+                return None;
+            }
+            let output = *desk.outputs.get(output)?;
             output.has_volume.then_some(output.volume)
         }
         fn set_mute(&self, name: &str, mute: bool) -> bool {
@@ -718,7 +786,7 @@ mod tests {
                 desk.refuses -= 1;
                 return false;
             }
-            let late = desk.mute_after > 0;
+            let (late, stays) = (desk.mute_after > 0, desk.stays_muted);
             let output = desk.outputs.get_mut(name).unwrap();
             if !output.has_mute {
                 return false;
@@ -726,7 +794,7 @@ mod tests {
             if late {
                 desk.late.push_back(mute);
             } else {
-                output.muted = mute;
+                output.muted = mute || stays;
             }
             true
         }
@@ -734,6 +802,10 @@ mod tests {
             self.change(name, |output| output.volume = volume);
             self.get(name).has_volume
         }
+    }
+
+    fn silencer(desk: Fake, settles: Duration, note: Option<Note>) -> Silencer<Fake> {
+        Silencer::new(desk, settles, note).unwrap()
     }
 
     /// Longer than any test takes.
@@ -745,8 +817,8 @@ mod tests {
     fn an_output_that_answers_late_plays_again() {
         let desk = Fake::with(&[("headphones", SPEAKERS)]);
         desk.0.lock().mute_after = 3;
-        let mut silencer = Silencer::new(desk.clone(), LONG, None);
-        assert!(silencer
+        let mut one = silencer(desk.clone(), LONG, None);
+        assert!(one
             .look()
             .unwrap()
             .starts_with(&format!("{THIS} is silent")));
@@ -755,7 +827,7 @@ mod tests {
             ..SPEAKERS
         };
         assert_eq!(desk.get("headphones"), muted);
-        silencer.give_back(None);
+        one.give_back(None);
         assert_eq!(desk.get("headphones"), SPEAKERS);
     }
 
@@ -772,8 +844,8 @@ mod tests {
             for (comes, comes_later) in [(true, true), (false, true), (false, false)] {
                 let desk = Fake::with(&[("airplay", before)]);
                 desk.0.lock().mute_after = usize::MAX;
-                let mut silencer = Silencer::new(desk.clone(), Duration::ZERO, None);
-                let what = silencer.look().unwrap();
+                let mut one = silencer(desk.clone(), Duration::ZERO, None);
+                let what = one.look().unwrap();
                 assert_eq!(
                     what.starts_with(&format!("{THIS} is")),
                     before.has_volume,
@@ -790,7 +862,7 @@ mod tests {
                     land();
                     assert!(desk.get("airplay").muted);
                 }
-                silencer.give_back(None);
+                one.give_back(None);
                 if comes_later {
                     land();
                 }
@@ -802,11 +874,11 @@ mod tests {
     #[test]
     fn the_output_is_silent_only_for_as_long_as_it_should_be() {
         let desk = Fake::with(&[("speakers", SPEAKERS)]);
-        let mut silencer = Silencer::new(desk.clone(), LONG, None);
-        assert!(silencer.look().is_some());
+        let mut one = silencer(desk.clone(), LONG, None);
+        assert!(one.look().is_some());
         assert!(desk.get("speakers").muted);
-        assert_eq!(silencer.look(), None);
-        silencer.give_back(None);
+        assert_eq!(one.look(), None);
+        one.give_back(None);
         assert_eq!(desk.get("speakers"), SPEAKERS);
     }
 
@@ -817,10 +889,10 @@ mod tests {
             ..SPEAKERS
         };
         let desk = Fake::with(&[("dac", plain)]);
-        let mut silencer = Silencer::new(desk.clone(), LONG, None);
-        silencer.look();
+        let mut one = silencer(desk.clone(), LONG, None);
+        one.look();
         assert_eq!(desk.get("dac").volume, 0.0);
-        silencer.give_back(None);
+        one.give_back(None);
         assert_eq!(desk.get("dac"), plain);
     }
 
@@ -831,19 +903,19 @@ mod tests {
             ..SPEAKERS
         };
         let desk = Fake::with(&[("muted before", muted), ("turned up", SPEAKERS)]);
-        let mut silencer = Silencer::new(desk.clone(), LONG, None);
-        silencer.look();
+        let mut one = silencer(desk.clone(), LONG, None);
+        one.look();
         desk.play_on("turned up");
-        silencer.look();
+        one.look();
         assert!(desk.get("turned up").muted);
         // A volume key takes the mute away: it isn't set again.
         desk.change("turned up", |output| {
             output.muted = false;
             output.volume = 0.7;
         });
-        silencer.look();
+        one.look();
         assert!(!desk.get("turned up").muted);
-        silencer.give_back(None);
+        one.give_back(None);
         assert_eq!(desk.get("muted before"), muted);
         assert_eq!(desk.get("turned up").volume, 0.7);
     }
@@ -851,10 +923,10 @@ mod tests {
     #[test]
     fn another_output_is_silenced_and_the_first_one_plays_again() {
         let desk = Fake::with(&[("speakers", SPEAKERS), ("headphones", SPEAKERS)]);
-        let mut silencer = Silencer::new(desk.clone(), LONG, None);
-        silencer.look();
+        let mut one = silencer(desk.clone(), LONG, None);
+        one.look();
         desk.play_on("headphones");
-        silencer.look();
+        one.look();
         assert_eq!(desk.get("speakers"), SPEAKERS);
         assert!(desk.get("headphones").muted);
     }
@@ -867,9 +939,9 @@ mod tests {
             ..SPEAKERS
         };
         let desk = Fake::with(&[("hdmi", hdmi)]);
-        let mut silencer = Silencer::new(desk.clone(), LONG, None);
-        assert!(silencer.look().unwrap().contains("plays too"));
-        silencer.give_back(None);
+        let mut one = silencer(desk.clone(), LONG, None);
+        assert!(one.look().unwrap().contains("plays too"));
+        one.give_back(None);
         assert_eq!(desk.get("hdmi"), hdmi);
     }
 
@@ -894,7 +966,7 @@ mod tests {
     ) -> (Sender<Ends>, Receiver<String>, std::thread::JoinHandle<()>) {
         let (tell, ends) = mpsc::channel();
         let (say, said) = mpsc::channel();
-        let silencer = Silencer::new(desk.clone(), LONG, note);
+        let silencer = silencer(desk.clone(), LONG, note);
         let kept = tell.clone();
         let helper = std::thread::spawn(move || {
             let _kept = kept;
@@ -943,14 +1015,15 @@ mod tests {
 
     #[test]
     fn a_mute_the_user_set_meanwhile_stays() {
+        let folder = Folder::new("meanwhile");
         let desk = Fake::with(&[("speakers", SPEAKERS)]);
-        let mut silencer = Silencer::new(desk.clone(), LONG, None);
-        silencer.look();
+        let mut one = silencer(desk.clone(), LONG, folder.note(1));
+        one.look();
         for muted in [false, true] {
             desk.change("speakers", |output| output.muted = muted);
-            assert_eq!(silencer.look(), None);
+            assert_eq!(one.look(), None);
         }
-        silencer.give_back(None);
+        one.give_back(None);
         assert!(desk.get("speakers").muted);
     }
 
@@ -983,7 +1056,7 @@ mod tests {
         /// As if so much time had passed.
         fn later(&self, by: Duration) {
             let note = self.note(0).unwrap();
-            let Noted { owner, mut outputs } = note.read();
+            let Noted { owner, mut outputs } = note.read().unwrap().unwrap();
             for ours in &mut outputs {
                 ours.since -= by.as_secs();
             }
@@ -992,7 +1065,7 @@ mod tests {
         /// The next start of the app, or the next sign-in.
         fn start(&self, desk: &Fake) {
             let (_tell, ends) = mpsc::channel();
-            let next = Silencer::new(desk.clone(), LONG, self.note(2));
+            let next = silencer(desk.clone(), LONG, self.note(2));
             let_play(next, &ends, TICK, Duration::from_millis(20));
         }
     }
@@ -1014,7 +1087,7 @@ mod tests {
                 ..SPEAKERS
             };
             let desk = Fake::with(&[("speakers", SPEAKERS), ("the user's", muted)]);
-            Silencer::new(desk.clone(), LONG, folder.note(1)).look();
+            silencer(desk.clone(), LONG, folder.note(1)).look();
             assert!(desk.get("speakers").muted);
             assert!(folder.0.join("sign-in").exists());
 
@@ -1043,16 +1116,16 @@ mod tests {
         for by_the_user in [false, true] {
             let folder = Folder::new("written");
             let desk = Fake::with(&[("speakers", SPEAKERS)]);
-            let mut silencer = Silencer::new(desk.clone(), LONG, folder.note(1));
-            silencer.look();
+            let mut one = silencer(desk.clone(), LONG, folder.note(1));
+            one.look();
             if by_the_user {
                 desk.change("speakers", |output| output.muted = false);
-                silencer.look();
+                one.look();
             } else {
-                silencer.give_back(None);
+                one.give_back(None);
             }
             assert_eq!(desk.get("speakers"), SPEAKERS);
-            drop(silencer);
+            drop(one);
             desk.change("speakers", |output| *output = MUTED);
             folder.start(&desk);
             assert_eq!(desk.get("speakers"), SPEAKERS);
@@ -1065,10 +1138,10 @@ mod tests {
     fn an_earlier_helper_leaves_the_note_of_a_later_one_alone() {
         let folder = Folder::new("both");
         let desk = Fake::with(&[("speakers", SPEAKERS)]);
-        let mut first = Silencer::new(desk.clone(), LONG, folder.note(1));
+        let mut first = silencer(desk.clone(), LONG, folder.note(1));
         first.look();
         first.give_back(None);
-        Silencer::new(desk.clone(), LONG, folder.note(2)).look();
+        silencer(desk.clone(), LONG, folder.note(2)).look();
         first.forget_the_users();
         first.give_back(None);
         first.forget_what_plays();
@@ -1082,12 +1155,12 @@ mod tests {
     fn a_mute_the_user_sets_after_the_sound_came_back_stays() {
         let folder = Folder::new("after");
         let desk = Fake::with(&[("speakers", SPEAKERS)]);
-        let mut silencer = Silencer::new(desk.clone(), LONG, folder.note(1));
-        silencer.look();
-        silencer.give_back(None);
+        let mut one = silencer(desk.clone(), LONG, folder.note(1));
+        one.look();
+        one.give_back(None);
         desk.change("speakers", |output| *output = MUTED);
-        silencer.forget_the_users();
-        silencer.give_back(None);
+        one.forget_the_users();
+        one.give_back(None);
         assert!(folder.is_empty());
         folder.start(&desk);
         assert_eq!(desk.get("speakers"), MUTED);
@@ -1099,9 +1172,9 @@ mod tests {
         let mut note = folder.note(1).unwrap();
         note.file = folder.0.join("missing").join("note.json");
         let desk = Fake::with(&[("speakers", SPEAKERS)]);
-        let mut silencer = Silencer::new(desk.clone(), LONG, Some(note));
-        assert!(silencer.look().unwrap().contains("plays too"));
-        assert_eq!(silencer.look(), None);
+        let mut one = silencer(desk.clone(), LONG, Some(note));
+        assert!(one.look().unwrap().contains("plays too"));
+        assert_eq!(one.look(), None);
         assert_eq!(desk.get("speakers"), SPEAKERS);
         assert!(folder.is_empty());
     }
@@ -1111,15 +1184,111 @@ mod tests {
     fn an_output_that_refuses_to_play_is_asked_again() {
         let folder = Folder::new("refuses");
         let desk = Fake::with(&[("speakers", SPEAKERS)]);
-        let mut silencer = Silencer::new(desk.clone(), Duration::ZERO, folder.note(1));
-        silencer.look();
+        let mut one = silencer(desk.clone(), Duration::ZERO, folder.note(1));
+        one.look();
         desk.0.lock().refuses = 3;
-        silencer.give_back(None);
+        one.give_back(None);
         assert!(desk.get("speakers").muted);
         assert!(!folder.is_empty());
         let (_tell, ends) = mpsc::channel();
-        let_play(silencer, &ends, TICK, Duration::from_millis(200));
+        let_play(one, &ends, TICK, Duration::from_millis(200));
         assert_eq!(desk.get("speakers"), SPEAKERS);
+    }
+
+    /// The sound service starts again, or the output leaves just then.
+    #[test]
+    fn an_output_that_does_not_say_whether_it_is_silent_is_still_ours() {
+        for noted in [true, false] {
+            for readings in 1..6 {
+                let folder = Folder::new("deaf");
+                let desk = Fake::with(&[("speakers", SPEAKERS)]);
+                let mut one = silencer(desk.clone(), LONG, folder.note(1).filter(|_| noted));
+                one.look();
+                desk.0.lock().deaf = readings;
+                for _ in 0..8 {
+                    one.look();
+                }
+                assert!(desk.get("speakers").muted);
+                desk.0.lock().deaf = readings;
+                for _ in 0..8 {
+                    one.forget_the_users();
+                    one.give_back(None);
+                }
+                assert_eq!(desk.get("speakers"), SPEAKERS, "{noted} {readings}");
+            }
+        }
+    }
+
+    /// Longer than an output is asked that refuses.
+    #[test]
+    fn a_sound_service_that_comes_up_late_gives_the_sound_back() {
+        for starts in [false, true] {
+            let folder = Folder::new("late");
+            let desk = Fake::with(&[("speakers", SPEAKERS)]);
+            let mut one = silencer(desk.clone(), Duration::ZERO, folder.note(1));
+            one.look();
+            // It answers nothing and does nothing.
+            (desk.0.lock().deaf, desk.0.lock().refuses) = (usize::MAX, usize::MAX);
+            if starts {
+                one = silencer(desk.clone(), Duration::ZERO, folder.note(2));
+            }
+            for _ in 0..3 * TRIES {
+                one.forget_the_users();
+                one.give_back(None);
+            }
+            assert!(!folder.is_empty());
+            (desk.0.lock().deaf, desk.0.lock().refuses) = (0, 0);
+            one.forget_the_users();
+            one.give_back(None);
+            assert_eq!(desk.get("speakers"), SPEAKERS, "{starts}");
+        }
+    }
+
+    #[test]
+    fn a_mute_that_could_not_be_read_at_first_is_the_users() {
+        let folder = Folder::new("unknown");
+        let desk = Fake::with(&[("speakers", MUTED)]);
+        desk.0.lock().deaf = 3;
+        let mut one = silencer(desk.clone(), LONG, folder.note(1));
+        let said: Vec<_> = (0..6).filter_map(|_| one.look()).collect();
+        assert!(said[0].contains("silent already"), "{said:?}");
+        one.give_back(None);
+        assert_eq!(desk.get("speakers"), MUTED);
+    }
+
+    /// The only word about what is silent: it stays until it can be read.
+    #[test]
+    fn a_note_that_cannot_be_read_is_not_an_empty_one() {
+        let folder = Folder::new("unreadable");
+        let desk = Fake::with(&[("speakers", SPEAKERS)]);
+        let mut one = silencer(desk.clone(), LONG, folder.note(1));
+        one.look();
+        let note = folder.note(2).unwrap();
+        let text = std::fs::read(&note.file).unwrap();
+        std::fs::write(&note.file, [0xff; 9]).unwrap();
+        assert!(!note.is_taken());
+        assert!(Silencer::new(desk.clone(), LONG, folder.note(2)).is_err());
+        assert_eq!(std::fs::read(&note.file).unwrap(), [0xff; 9]);
+        assert!(folder.0.join("sign-in").exists());
+        assert!(desk.get("speakers").muted);
+        std::fs::write(&note.file, text).unwrap();
+        folder.start(&desk);
+        assert_eq!(desk.get("speakers"), SPEAKERS);
+    }
+
+    /// Somebody else mutes it again each time: that one's, in the end.
+    #[test]
+    fn an_output_that_is_muted_again_and_again_is_let_go() {
+        let folder = Folder::new("again");
+        let desk = Fake::with(&[("speakers", SPEAKERS)]);
+        let mut one = silencer(desk.clone(), Duration::ZERO, folder.note(1));
+        one.look();
+        desk.0.lock().stays_muted = true;
+        for _ in 0..=TRIES + 2 {
+            one.give_back(None);
+        }
+        one.forget_the_users();
+        assert!(folder.is_empty());
     }
 
     /// Taken along in a bag, and the PC was off meanwhile.
@@ -1127,7 +1296,7 @@ mod tests {
     fn headphones_get_their_sound_back_days_later() {
         let folder = Folder::new("days");
         let desk = Fake::with(&[("headphones", SPEAKERS)]);
-        Silencer::new(desk.clone(), LONG, folder.note(1)).look();
+        silencer(desk.clone(), LONG, folder.note(1)).look();
         let gone = desk.0.lock().outputs.remove("headphones").unwrap();
         folder.later(AWAY / 2);
         folder.start(&desk);
@@ -1137,7 +1306,7 @@ mod tests {
         assert_eq!(desk.get("headphones"), SPEAKERS);
 
         // Sold: nobody waits for them for ever.
-        Silencer::new(desk.clone(), LONG, folder.note(1)).look();
+        silencer(desk.clone(), LONG, folder.note(1)).look();
         desk.0.lock().outputs.remove("headphones");
         folder.later(AWAY);
         folder.start(&desk);
@@ -1148,8 +1317,8 @@ mod tests {
     fn the_uninstaller_leaves_nothing_silent_and_nothing_for_the_next_sign_in() {
         let folder = Folder::new("uninstall");
         let desk = Fake::with(&[("speakers", SPEAKERS), ("the user's", MUTED)]);
-        Silencer::new(desk.clone(), LONG, folder.note(1)).look();
-        assert!(Silencer::new(desk.clone(), LONG, folder.note(2)).finish(LONG));
+        silencer(desk.clone(), LONG, folder.note(1)).look();
+        assert!(silencer(desk.clone(), LONG, folder.note(2)).finish(LONG));
         assert_eq!(desk.get("speakers"), SPEAKERS);
         assert_eq!(desk.get("the user's"), MUTED);
         assert!(folder.is_empty());
