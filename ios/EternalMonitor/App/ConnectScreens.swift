@@ -217,9 +217,11 @@ struct PCsScreen<Notices: View>: View {
     let notHere: () -> Void
     /// A cable is in and waits for the user.
     var cable: (() -> Void)?
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        GeometryReader { geometry in page(rows: geometry.size.width < 600 || geometry.size.isLowPage) }
+        // Very large, a name needs the width of an iPad mini.
+        GeometryReader { geometry in page(rows: geometry.size.width < (textSize.isAccessibilitySize ? 900 : 600) || geometry.size.isLowPage) }
     }
 
     private func page(rows: Bool) -> some View {
@@ -305,6 +307,8 @@ struct NoPCScreen<Notices: View>: View {
             ConnectTitle(text: L("Open EternalMonitor on your computer"))
             ConnectText(text: L("We'll keep looking. Your computer shows up here by itself."))
             ConnectProgress(text: L("Looking on your Wi-Fi")).padding(.top, 22)
+            // Before the list: under it, a small iPhone wouldn't show it.
+            if cableIsIn { UseCableButton(kind: .primary, action: cable).padding(.top, 20) }
             VStack(spacing: 0) {
                 // A PC this iPhone used before calls it an iPhone.
                 tip("power", L("Is the computer on and awake?"),
@@ -344,7 +348,6 @@ struct NoPCScreen<Notices: View>: View {
             .frame(maxWidth: 540)
             .padding(.top, 24)
             ConnectButtons {
-                if cableIsIn { UseCableButton(kind: .primary, action: cable) }
                 Button(action: scan) { Label(L("Scan the code"), systemImage: "qrcode.viewfinder") }
                     .buttonStyle(ConnectButtonStyle(kind: .secondary))
                     .accessibilityIdentifier("connect.qr")
@@ -366,8 +369,8 @@ struct NoPCScreen<Notices: View>: View {
                 .frame(width: iconSize + 7)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.app(17, relativeTo: .body)).foregroundStyle(Theme.text)
-                Text(detail).font(.app(15, relativeTo: .callout)).foregroundStyle(Theme.textMuted)
+                Text(title.keptTogether).accessibilityLabel(title).font(.app(17, relativeTo: .body)).foregroundStyle(Theme.text)
+                Text(detail.keptTogether).accessibilityLabel(detail).font(.app(15, relativeTo: .callout)).foregroundStyle(Theme.textMuted)
             }
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)
@@ -422,9 +425,9 @@ struct AddressScreen: View {
     var body: some View {
         // Side by side, or one under the other when the text is very large.
         let fields = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
-        // The keyboard leaves a device on its side, or a closed iPhone Duo, little room.
+        // The keyboard leaves a device on its side, a closed iPhone Duo or a small iPhone little room.
         GeometryReader { geometry in
-            let tight = geometry.size.height < 430
+            let tight = geometry.size.height < 450
             let beside = tight && geometry.size.width > 560 && !textSize.isAccessibilitySize
             ConnectPage(margin: tight ? 10 : 54) {
                 ConnectTitle(text: L("Type your computer's address"), size: tight ? 26 : 34)

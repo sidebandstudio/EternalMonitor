@@ -543,6 +543,7 @@ private struct ControlsHandle: View {
     /// Where it sits, as a part of the edge's width.
     @AppStorage(Self.placeKey) private var place = 0.5
     @GestureState private var pull: CGFloat = 0
+    @State private var hintWidth: CGFloat = 312
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -582,20 +583,15 @@ private struct ControlsHandle: View {
                         .position(x: min(max(x, 179), max(179, geometry.size.width - 179)), y: top + Self.size.height + 6)
                         .transition(.opacity)
                 } else if hint {
-                    Group {
-                        if DeviceNoun.isPhone {
-                            // It wraps, so it hangs from the handle.
-                            HandleHint(mac: mac, sizesText: sizesText, open: open)
-                                .multilineTextAlignment(.center)
-                                .frame(maxWidth: 340)
-                                .frame(height: 0, alignment: .top)
-                                .position(x: min(max(x, 184), max(184, geometry.size.width - 184)), y: top + Self.size.height + 2)
-                        } else {
-                            HandleHint(mac: mac, sizesText: sizesText, open: open)
-                                .position(x: min(max(x, 170), max(170, geometry.size.width - 170)), y: top + Self.size.height + 28)
-                        }
-                    }
-                    .transition(.opacity)
+                    let half = DeviceNoun.isPhone ? 184 : hintWidth / 2 + 14
+                    // Large text wraps, so it hangs from the handle.
+                    HandleHint(mac: mac, sizesText: sizesText, open: open)
+                        .multilineTextAlignment(.center)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { hintWidth = $0 }
+                        .frame(maxWidth: DeviceNoun.isPhone ? 340 : max(0, geometry.size.width - 28))
+                        .frame(height: 0, alignment: .top)
+                        .position(x: min(max(x, half), max(half, geometry.size.width - half)), y: top + Self.size.height + (DeviceNoun.isPhone ? 2 : 8))
+                        .transition(.opacity)
                 }
             }
         }
@@ -656,7 +652,7 @@ private struct HandleHint: View {
                 }
         }
         .buttonStyle(.plain)
-        .fixedSize(horizontal: !DeviceNoun.isPhone, vertical: true)
+        .fixedSize(horizontal: false, vertical: true)
         // The handle itself says it.
         .accessibilityHidden(true)
     }

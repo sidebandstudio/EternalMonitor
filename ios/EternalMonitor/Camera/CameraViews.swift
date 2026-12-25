@@ -150,7 +150,8 @@ private struct CameraQuestion: View {
     }
 
     private var title: some View {
-        Text(question)
+        Text(question.keptTogether)
+            .accessibilityLabel(question)
             .font(.app(23, .semibold, relativeTo: .title2))
             .foregroundStyle(Theme.text)
             .frame(maxWidth: .infinity)
