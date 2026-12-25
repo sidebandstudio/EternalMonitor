@@ -31,6 +31,11 @@ final class CameraFeed: @unchecked Sendable {
     /// With this many waiting, the network carries less than the camera
     /// makes. The next pictures are left out.
     private static let mostWaiting = 300
+    /// A running camera leaves no such gap between two pictures. Also in the
+    /// dark.
+    private static let patience = Duration.milliseconds(1500)
+    /// A camera that stops again this soon isn't helped by starting it.
+    private static let helpsFor = Duration.seconds(10)
 
     let source: CameraSource
     private let gate: Gate
@@ -49,6 +54,11 @@ final class CameraFeed: @unchecked Sendable {
     private var waiting: [(kind: UInt8, body: Data)] = []
     private var isSending = false
     private var heat: NSObjectProtocol?
+    private var watch: DispatchSourceTimer?
+    private var takenAt = ContinuousClock.now
+    private var restartedAt: ContinuousClock.Instant?
+    /// Pictures the camera gave, and those that were encoded.
+    private var (taken, made) = (0, 0)
 
     /// Grows with every start and every change of the picture's shape, for as
     /// long as the app runs.
@@ -62,6 +72,9 @@ final class CameraFeed: @unchecked Sendable {
         source.onPicture = { [weak self] picture, time in self?.took(picture, at: time) }
         source.onEnd = { [weak self] in self?.end($0) }
     }
+
+    /// For the diagnostics: numbers, never a picture or a program's name.
+    static func note(_ words: String) { SupportDiagnostics.shared.record("info", "camera", words) }
 
     /// Starts the camera, or changes its side.
     func start(_ side: CameraSide, wanted: Int) {
@@ -129,13 +142,39 @@ final class CameraFeed: @unchecked Sendable {
     private func open() {
         guard let side else { return }
         lines = quality.lines
-        if !source.start(side, lines: lines, on: queue) { end(.noCamera) }
+        let begun = ContinuousClock.now
+        let runs = source.start(side, lines: lines, on: queue)
+        Self.note("started side=\(side) lines=\(lines) running=\(runs) took=\(ContinuousClock.now - begun)")
+        guard runs else { return end(.noCamera) }
+        // It gives none while it starts, however long that takes.
+        gate.sawPicture()
+        takenAt = .now
+        guard watch == nil else { return }
+        let watch = DispatchSource.makeTimerSource(queue: queue)
+        watch.schedule(deadline: .now(), repeating: .milliseconds(250))
+        watch.setEventHandler { [weak self] in self?.checkPictures() }
+        self.watch = watch
+        watch.resume()
+    }
+
+    /// iPadOS may say that the camera runs, and give no pictures.
+    private func checkPictures() {
+        let now = ContinuousClock.now
+        guard side != nil, now - takenAt > Self.patience, restartedAt.map({ now - $0 > Self.helpsFor }) ?? true else { return }
+        restartedAt = now
+        Self.note("no pictures, starting again taken=\(taken) encoded=\(made)")
+        let runs = source.restart()
+        takenAt = .now
+        Self.note("started again running=\(runs)")
     }
 
     private func close() {
         guard side != nil else { return }
         side = nil
+        watch?.cancel()
+        watch = nil
         source.stop()
+        Self.note("stopped taken=\(taken) encoded=\(made) epoch=\(sender.epoch) none_for=\(ContinuousClock.now - takenAt)")
         encoder = nil
         waiting = []
         heat.map(NotificationCenter.default.removeObserver)
@@ -164,12 +203,16 @@ final class CameraFeed: @unchecked Sendable {
     }
 
     private func took(_ picture: CVPixelBuffer, at time: CMTime) {
-        guard let side, waiting.count < Self.mostWaiting else { return }
+        guard let side else { return }
+        taken += 1
+        takenAt = .now
+        guard waiting.count < Self.mostWaiting else { return }
         let size = CMVideoDimensions(width: Int32(CVPixelBufferGetWidth(picture)), height: Int32(CVPixelBufferGetHeight(picture)))
         if encoder?.size.width != size.width || encoder?.size.height != size.height {
             sender = CameraSender(epoch: Self.epochs.next())
             waiting = []
             let epoch = sender.epoch
+            Self.note("pictures size=\(size.width)x\(size.height) epoch=\(epoch) taken=\(taken)")
             encoder = CameraEncoder(size: size) { [weak self] picture in
                 self?.queue.async { self?.encoded(picture, epoch: epoch) }
             }
@@ -183,6 +226,7 @@ final class CameraFeed: @unchecked Sendable {
         guard side != nil, epoch == sender.epoch else { return }
         let time = UInt64(max(0, CMTimeConvertScale(picture.time, timescale: 1_000_000, method: .default).value))
         gate.sawPicture()
+        made += 1
         let pieces = sender.pieces(of: picture.data, isWhole: picture.isWhole, time: time)
         put(pieces)
         put(CameraSender.spares(of: pieces), as: CameraMessage.spare)

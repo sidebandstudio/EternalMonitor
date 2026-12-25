@@ -19,10 +19,14 @@ final class CameraModel: ObservableObject {
         case off(Why)
 
         /// From the yes on, also before there is a picture.
-        var isFilming: Bool {
+        var isFilming: Bool { filming != nil }
+
+        /// What films, and why it is less sharp.
+        var filming: (side: CameraSide, limit: CameraQuality.Limit?)? {
             switch self {
-            case .starting, .on: true
-            default: false
+            case .starting(let side): (side, nil)
+            case .on(let side, let limit): (side, limit)
+            default: nil
             }
         }
     }
@@ -66,7 +70,8 @@ final class CameraModel: ObservableObject {
     /// camera.
     var hiddenBy: CameraWanted.Other? { phase.isFilming ? other.flatMap { $0.isRefused ? $0 : nil } : nil }
     var isOn: Bool { if case .on = phase { true } else { false } }
-    var session: AVCaptureSession? { feed?.source.session }
+    /// Oneself, while the camera is on.
+    var previewLayer: CameraPreviewLayer? { feed?.source.preview }
 
     private let access: Access
     private let makeSource: () -> CameraSource
@@ -75,7 +80,8 @@ final class CameraModel: ObservableObject {
     /// A question that just came takes no tap for this long: it was meant for
     /// what was there before.
     private let settling: Duration
-    /// A camera that shows nothing for this long is turned off.
+    /// A camera that shows nothing for this long is turned off. Sooner than
+    /// the PC does it, which can't say why.
     private let darkness: Duration
 
     private var send: CameraFeed.Send?
@@ -97,7 +103,7 @@ final class CameraModel: ObservableObject {
     private var answeredOther: CameraState.Other?
 
     init(access: Access = .device, silence: Duration = .seconds(3), settling: Duration = .milliseconds(500),
-         darkness: Duration = .seconds(5), makeSource: @escaping () -> CameraSource = { DeviceCamera() }) {
+         darkness: Duration = .seconds(4), makeSource: @escaping () -> CameraSource = { DeviceCamera() }) {
         (self.access, self.silence, self.makeSource) = (access, silence, makeSource)
         (self.settling, self.darkness) = (settling, darkness)
     }
@@ -263,6 +269,7 @@ final class CameraModel: ObservableObject {
 
     private func turnOff(_ phase: Phase) {
         let wasOn = feed != nil
+        if wasOn { CameraFeed.note("off phase=\(phase)") }
         close()
         guard wish != 0 else { return }
         self.phase = phase

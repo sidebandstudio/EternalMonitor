@@ -6,27 +6,56 @@ protocol CameraSource: AnyObject {
     var onPicture: ((CVPixelBuffer, CMTime) -> Void)? { get set }
     /// It ended by itself.
     var onEnd: ((CameraFeed.End) -> Void)? { get set }
-    /// For the view of oneself.
-    var session: AVCaptureSession? { get }
+    /// Oneself, for the screen. One for as long as the camera is on: a view
+    /// that comes or goes only shows it, and changes nothing about the camera.
+    var preview: CameraPreviewLayer? { get }
 
     /// False when there is no such camera. Also while it runs, to change the
     /// side or how sharp it is.
     func start(_ side: CameraSide, lines: Int, on queue: DispatchQueue) -> Bool
+    /// Stops and starts it as it is, after its pictures stayed away. False
+    /// when it doesn't run then.
+    func restart() -> Bool
     /// The camera is off when this returns.
     func stop()
 }
 
-/// The device's own camera. Every call comes from one queue.
+/// The camera's picture of oneself. Views only put it somewhere and take it
+/// away. Whoever gives it a session, or takes one, while the camera runs waits
+/// for the camera, and on the main thread the camera waits for that in turn:
+/// for seconds nothing moves and no picture comes.
+final class CameraPreviewLayer: AVCaptureVideoPreviewLayer {
+    /// It came to the screen. On the main thread.
+    var onShown: (() -> Void)?
+}
+
+/// The device's own camera. Every call comes from one queue, and all that
+/// changes the session happens there.
 final class DeviceCamera: NSObject, CameraSource, AVCaptureVideoDataOutputSampleBufferDelegate {
     var onPicture: ((CVPixelBuffer, CMTime) -> Void)?
     var onEnd: ((CameraFeed.End) -> Void)?
-    var session: AVCaptureSession? { capture }
+    let preview: CameraPreviewLayer?
 
     private let capture = AVCaptureSession()
     private let output = AVCaptureVideoDataOutput()
     private var rotation: AVCaptureDevice.RotationCoordinator?
     private var rotates: NSKeyValueObservation?
     private var observers: [NSObjectProtocol] = []
+    private var dropsSeen: Set<String> = []
+    // On the main thread.
+    private var filming: (device: AVCaptureDevice, queue: DispatchQueue)?
+    private var level: AVCaptureDevice.RotationCoordinator?
+    private var levels: NSKeyValueObservation?
+
+    override init() {
+        // Before there is a camera in the session, so that it is there from the
+        // start and is never connected while the camera runs.
+        let preview = CameraPreviewLayer(session: capture)
+        preview.videoGravity = .resizeAspectFill
+        self.preview = preview
+        super.init()
+        preview.onShown = { [weak self] in self?.levelsPreview() }
+    }
 
     static func exists(_ side: CameraSide) -> Bool { device(side) != nil }
 
@@ -60,11 +89,19 @@ final class DeviceCamera: NSObject, CameraSource, AVCaptureVideoDataOutputSample
             }
             capture.addOutput(output)
         }
+        // Turning the pictures sets up the whole way they take again: while the
+        // camera runs that is only for a device that is turned.
+        follow(device, on: queue)
         capture.commitConfiguration()
         keepsPace(device)
-        follow(device, on: queue)
         if observers.isEmpty { watch(on: queue) }
         if !capture.isRunning { capture.startRunning() }
+        return capture.isRunning
+    }
+
+    func restart() -> Bool {
+        capture.stopRunning()
+        capture.startRunning()
         return capture.isRunning
     }
 
@@ -72,6 +109,7 @@ final class DeviceCamera: NSObject, CameraSource, AVCaptureVideoDataOutputSample
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         (rotates, rotation) = (nil, nil)
+        DispatchQueue.main.async { [self] in (filming, level, levels) = (nil, nil, nil) }
         capture.stopRunning()
         capture.inputs.forEach(capture.removeInput)
     }
@@ -90,22 +128,60 @@ final class DeviceCamera: NSObject, CameraSource, AVCaptureVideoDataOutputSample
     private func follow(_ device: AVCaptureDevice, on queue: DispatchQueue) {
         let rotation = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: nil)
         self.rotation = rotation
-        rotates = rotation.observe(\.videoRotationAngleForHorizonLevelCapture, options: .initial) { [weak self] rotation, _ in
+        let angle = rotation.videoRotationAngleForHorizonLevelCapture
+        turn(output.connection(with: .video), to: angle)
+        // Mostly the same, until the screen says it.
+        turn(preview?.connection, to: angle)
+        DispatchQueue.main.async { [self] in
+            filming = (device, queue)
+            levelsPreview()
+        }
+        rotates = rotation.observe(\.videoRotationAngleForHorizonLevelCapture) { [weak self] rotation, _ in
             let angle = rotation.videoRotationAngleForHorizonLevelCapture
             queue.async {
-                guard let self, self.rotation === rotation, let connection = self.output.connection(with: .video),
-                      connection.isVideoRotationAngleSupported(angle) else { return }
-                connection.videoRotationAngle = angle
+                if let self, self.rotation === rotation { self.turn(self.output.connection(with: .video), to: angle) }
             }
         }
+    }
+
+    /// Oneself is level on the screen, however the device is held. What the
+    /// screen says is for the main thread, the turning isn't.
+    private func levelsPreview() {
+        guard let filming, let preview, preview.superlayer != nil else { return }
+        let level = AVCaptureDevice.RotationCoordinator(device: filming.device, previewLayer: preview)
+        self.level = level
+        levels = level.observe(\.videoRotationAngleForHorizonLevelPreview, options: .initial) { [weak self] level, _ in
+            let angle = level.videoRotationAngleForHorizonLevelPreview
+            filming.queue.async {
+                // Another camera's angle comes too late.
+                guard let self, self.rotation?.device === level.device else { return }
+                self.turn(self.preview?.connection, to: angle)
+            }
+        }
+    }
+
+    private func turn(_ connection: AVCaptureConnection?, to angle: CGFloat) {
+        guard let connection, connection.videoRotationAngle != angle, connection.isVideoRotationAngleSupported(angle) else { return }
+        connection.videoRotationAngle = angle
+        CameraFeed.note("turned preview=\(connection.videoPreviewLayer != nil) angle=\(Int(angle)) running=\(capture.isRunning)")
     }
 
     private func watch(on queue: DispatchQueue) {
         for name in [AVCaptureSession.wasInterruptedNotification, AVCaptureSession.runtimeErrorNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: capture, queue: nil) { [weak self] note in
+                CameraFeed.note(Self.words(note))
                 if let end = Self.end(note) { queue.async { self?.onEnd?(end) } }
             })
         }
+        observers.append(NotificationCenter.default.addObserver(
+            forName: AVCaptureSession.interruptionEndedNotification, object: capture, queue: nil
+        ) { _ in CameraFeed.note("interruption ended") })
+    }
+
+    /// For the diagnostics.
+    static func words(_ note: Notification) -> String {
+        if let error = note.userInfo?[AVCaptureSessionErrorKey] as? NSError { return "runtime error domain=\(error.domain) code=\(error.code)" }
+        return "interrupted reason=\(note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int ?? 0)"
     }
 
     /// Nil when the app only left the screen: that is known already.
@@ -123,6 +199,12 @@ final class DeviceCamera: NSObject, CameraSource, AVCaptureVideoDataOutputSample
         guard let picture = CMSampleBufferGetImageBuffer(sample) else { return }
         onPicture?(picture, CMSampleBufferGetPresentationTimeStamp(sample))
     }
+
+    /// Says each reason once. Without buffers no picture ever comes again.
+    func captureOutput(_ output: AVCaptureOutput, didDrop sample: CMSampleBuffer, from connection: AVCaptureConnection) {
+        let reason = CMGetAttachment(sample, key: kCMSampleBufferAttachmentKey_DroppedFrameReason, attachmentModeOut: nil) as? String ?? "unknown"
+        if dropsSeen.insert(reason).inserted { CameraFeed.note("picture dropped reason=\(reason)") }
+    }
 }
 
 #if DEBUG
@@ -132,7 +214,7 @@ final class DeviceCamera: NSObject, CameraSource, AVCaptureVideoDataOutputSample
 final class TestCamera: CameraSource {
     var onPicture: ((CVPixelBuffer, CMTime) -> Void)?
     var onEnd: ((CameraFeed.End) -> Void)?
-    let session: AVCaptureSession? = nil
+    let preview: CameraPreviewLayer? = nil
 
     var isUpright = false
     /// Starts, and never gives a picture.
@@ -156,6 +238,8 @@ final class TestCamera: CameraSource {
         timer.resume()
         return true
     }
+
+    func restart() -> Bool { true }
 
     func stop() {
         timer?.cancel()
