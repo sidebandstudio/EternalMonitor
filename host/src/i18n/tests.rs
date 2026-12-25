@@ -510,7 +510,7 @@ fn cut_arabic_loses_the_end_of_its_sentence() {
 }
 
 #[test]
-fn an_iphones_owner_reads_no_ipad_in_any_language() {
+fn the_texts_are_about_the_device_there_is() {
     let english = strings(Lang::En);
     for (ipads, devices) in EVERY_DEVICE {
         assert!(english.contains_key(ipads) && english.contains_key(devices));
@@ -519,34 +519,40 @@ fn an_iphones_owner_reads_no_ipad_in_any_language() {
         activate(lang);
         for key in english.keys() {
             let key: &'static str = Box::leak(key.clone().into_boxed_str());
-            for_iphone(false);
-            let before = trf(key, &[]);
-            for_iphone(true);
-            let after = trf(key, &[]);
+            let about = |device| about_device(device, || trf(key, &[]));
+            let ipad = about(Device::Ipad);
             // "Your iPhone or iPad" is right for both.
-            let ipad = before.contains("iPad") && !before.contains("iPhone");
+            let changes = ipad.contains("iPad") && !ipad.contains("iPhone");
+            let every = EVERY_DEVICE.iter().any(|(ipads, _)| *ipads == key);
+            let iphone = about(Device::Iphone);
+            let either = about(Device::Either);
+            let what = format!("{}: {iphone:?}, {either:?}", lang.code());
+            assert_eq!(iphone != ipad, changes, "{what}");
+            assert_eq!(either != ipad, changes, "{what}");
+            assert!(!changes || !iphone.contains("iPad"), "{what}");
             assert_eq!(
-                after.contains("iPad"),
-                before.contains("iPad") && !ipad,
-                "{}: {after:?}",
-                lang.code()
+                either.contains("iPhone") && either.contains("iPad"),
+                ipad.contains("iPhone") && ipad.contains("iPad") || changes && !every,
+                "{what}"
             );
-            assert_eq!(after != before, ipad, "{key:?}");
+            let among_others = about(Device::IpadAmongOthers);
+            assert_eq!(among_others != ipad, every, "{key:?}");
             // Scripts and tests find it by the same id.
-            assert_eq!(automation(tr(key)).unwrap().id, key);
+            for device in Device::ALL {
+                about_device(device, || {
+                    assert_eq!(automation(tr(key)).unwrap().id, key);
+                });
+            }
         }
-        for_iphone(false);
     }
     activate(Lang::En);
-    for_iphone(true);
-    assert_eq!(tr("Ready for your iPad"), "Ready for your iPhone");
-    assert_eq!(tr("Forget all iPads"), "Forget all devices");
-    assert_eq!(
-        tr("Older iPad apps can't connect any more"),
-        "Older app versions can't connect any more"
-    );
-    for_iphone(false);
-    assert_eq!(tr("Ready for your iPad"), "Ready for your iPad");
+    let says = |device, text| about_device(device, || tr(text));
+    let (ready, forget) = ("Ready for your iPad", "Forget all iPads");
+    assert_eq!(says(Device::Ipad, ready), ready);
+    assert_eq!(says(Device::Iphone, ready), "Ready for your iPhone");
+    assert_eq!(says(Device::Either, ready), "Ready for your iPhone or iPad");
+    assert_eq!(says(Device::IpadAmongOthers, forget), "Forget all devices");
+    assert_eq!(says(Device::Ipad, forget), forget);
 }
 
 #[test]

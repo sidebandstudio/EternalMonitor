@@ -51,17 +51,17 @@ impl Permission {
             Self::ScreenRecording => (
                 tr("Screen Recording is off"),
                 tr("Your Mac can't share its screen yet"),
-                tr("Turn on Screen Recording for EternalMonitor so your device can show this Mac's screen."),
+                tr("Turn on Screen Recording for EternalMonitor so your iPad can show this Mac's screen."),
             ),
             Self::LocalNetwork => (
                 tr("Local Network is off"),
-                tr("Your device can't find this Mac on the network"),
-                tr("Turn on Local Network for EternalMonitor, or connect your device with a cable."),
+                tr("Your iPad can't find this Mac on the network"),
+                tr("Turn on Local Network for EternalMonitor, or connect your iPad with a cable."),
             ),
             Self::Accessibility => (
                 tr("Accessibility is off"),
-                tr("Your device can't control this Mac yet"),
-                tr("Turn on Accessibility for EternalMonitor so your device can control this Mac."),
+                tr("Your iPad can't control this Mac yet"),
+                tr("Turn on Accessibility for EternalMonitor so your iPad can control this Mac."),
             ),
         };
         InTheWay {

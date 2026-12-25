@@ -131,6 +131,7 @@ fn languages_home_and_settings() {
     upgrades_are_no_new_installs(&dir, &shared);
     a_new_install_opens_at_home_and_a_language_applies_at_once(&dir, &shared);
     home_fits_in_every_language(&shared, &mut results);
+    an_older_app_fits_in_every_language(&shared, &mut results);
     the_cable_window_fits_in_every_language(&shared, &mut results);
     every_translation_keeps_an_english_id(&shared);
     every_switch_has_an_english_id(&shared);
@@ -149,6 +150,10 @@ fn settings_in_each_language(shared: &SharedControl, results: &mut SnapshotResul
     for lang in eternal_host::i18n::Lang::ALL {
         let code = lang.code();
         save_language(Some(code));
+        let mut settings = harness(shared, egui::vec2(SMALLEST.x, 3000.0));
+        settings.state_mut().go_with_iphones();
+        open_settings(&mut settings, true);
+        nothing_is_covered(&settings, SMALLEST.x, &format!("{code}, a Beta's Settings"));
         let mut settings = harness(shared, egui::vec2(SMALLEST.x, 3000.0));
         open_settings(&mut settings, true);
         nothing_is_covered(&settings, SMALLEST.x, &format!("{code}, Settings"));
@@ -277,6 +282,9 @@ fn home_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         save_language(Some(code));
         let mut h = harness(shared, SMALLEST);
         state("waiting", &mut h, "Scan the code");
+        h.state_mut().go_with_iphones();
+        h.run_steps(6);
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, waiting for either"));
 
         ask_without_the_code(shared, n);
         state("pairing", &mut h, "That's not my iPad");
@@ -305,6 +313,18 @@ fn home_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
             results.extend_harness(&mut h);
         }
         shared.deck.sample_on_a_device(None);
+        // Another iPad wants to connect, and doesn't any more.
+        let session = shared.session.lock().session_id().unwrap();
+        let now_s = eternal_host::ipads::now_s();
+        let asks = |at| shared.pairing.lock().ipads.asks_beside(session, at);
+        asks(now_s);
+        h.run_steps(6);
+        let why = "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.";
+        let height = h.get(id(why)).rect().height();
+        assert!(height < 60.0, "{code}, another iPad: {height}");
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, another iPad"));
+        asks(now_s - 3600);
+        h.run_steps(6);
         shared.cables.plug_in_for_test(7);
         click(&mut h, Role::Button, "Disconnect");
         PIPELINE_STATS.lock().usb_service_reachable = true;
@@ -319,6 +339,40 @@ fn home_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         }
         *shared.capture_target.lock() = eternal_host::control::CaptureTarget::PrimaryAuto;
     }
+}
+
+/// The card about a device whose app is too old: two lines of text at most
+/// beside its three buttons.
+fn an_older_app_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotResults) {
+    let before = shared.session.lock().connections();
+    let turns_away = eternal_host::transport::session::Connections::V3;
+    shared.session.lock().set_connections(turns_away);
+    ask_without_the_code(shared, 90);
+    let mut long = vec![];
+    for lang in eternal_host::i18n::Lang::ALL {
+        let code = lang.code();
+        save_language(Some(code));
+        let mut h = harness(shared, SMALLEST);
+        h.run_steps(20);
+        for text in [
+            "An iPad with an older app wants to connect",
+            "You can let older apps in for 30 days, but that isn't private. The Beta app is.",
+        ] {
+            let height = h.get(id(text)).rect().height();
+            if height > 42.0 {
+                long.push((code, text, height));
+            }
+        }
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, older app"));
+        if code == "de" {
+            snapshot(&mut h, shared, "lang-de-home-older-app");
+            results.extend_harness(&mut h);
+        }
+    }
+    assert_eq!(long, []);
+    shared.session.lock().set_connections(before);
+    let ipads = &mut shared.pairing.lock().ipads;
+    ipads.not_now(eternal_host::ipads::now_s());
 }
 
 /// The longest window about a cable, with what Install agrees to.
@@ -837,6 +891,15 @@ fn help_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         if LANGUAGES.contains(&code) {
             snapshot(&mut h, shared, &format!("lang-{code}-feedback"));
             results.extend_harness(&mut h);
+        }
+        // In a low window the middle scrolls, and the rest stays in sight.
+        h.set_size(SMALLEST);
+        h.run_steps(8);
+        for part in ["Tell us how it's going", "Close", "Copy email address"] {
+            let rect = h.get(id(part)).rect();
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, SMALLEST);
+            let inside = window.shrink(28.0).contains_rect(rect);
+            assert!(inside, "{code}: {part:?} at {rect:?}");
         }
     }
 }

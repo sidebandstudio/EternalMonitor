@@ -217,6 +217,57 @@ fn saved_state_of_older_versions_still_loads() {
     assert!(waited.notice(10 + 7 * DAY).is_some());
 }
 
+/// What each version saved (`tests/fixtures/old`) is still there after this
+/// one saved it, but for what only its old notices needed.
+#[test]
+fn saved_state_of_every_version_is_kept() {
+    use serde_json::Value;
+    fn without_the_old_notices(state: &Value) -> Value {
+        let mut state = state.clone();
+        for gone in ["notified", "popup", "beta_notified"] {
+            state.as_object_mut().unwrap().remove(gone);
+        }
+        for release in ["latest", "beta"] {
+            if let Some(release) = state.get_mut(release).and_then(Value::as_object_mut) {
+                release.remove("recommended");
+                release.remove("note");
+            }
+        }
+        state
+    }
+    /// All of `old` is in `new`, which may have more.
+    fn is_in(old: &Value, new: &Value) -> bool {
+        match (old, new) {
+            (Value::Object(old), Value::Object(new)) => old
+                .iter()
+                .all(|(key, old)| new.get(key).is_some_and(|new| is_in(old, new))),
+            _ => old == new,
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("eternal-old-updates-{}", std::process::id()));
+    let mine = dir.join("update-state.json");
+    let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/old");
+    let mut versions = 0;
+    for version in std::fs::read_dir(old).unwrap() {
+        let file = version.unwrap().path().join("changed/update-state.json");
+        let read = |path: &Path| std::fs::read(path).ok();
+        let Some(before) = read(&file) else {
+            continue; // Before updates came through the app.
+        };
+        save(Some(&mine), &load(Some(&file)));
+        let before: Value = serde_json::from_slice(&before).unwrap();
+        let after: Value = serde_json::from_slice(&read(&mine).unwrap()).unwrap();
+        assert!(
+            is_in(&without_the_old_notices(&before), &after),
+            "{}: {after:#}",
+            file.display()
+        );
+        versions += 1;
+    }
+    assert!(versions >= 8, "{versions}");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn github(tag: &str, body: &str, url: &str, size: u64, extra: serde_json::Value) -> Vec<u8> {
     let mut asset = serde_json::json!({
         "name": "EternalMonitor-Setup.exe", "size": size, "browser_download_url": url

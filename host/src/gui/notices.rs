@@ -1,10 +1,13 @@
 //! The notices at the top of the home page, and the words for what can go
 //! wrong with the picture, the second screen and the connection.
 
+use std::time::Instant;
+
 use eframe::egui::{self, RichText, Ui};
 
 #[cfg(target_os = "macos")]
 use super::connection_check::{action_label, Action};
+use super::home::Stage;
 use super::icons::Icon;
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
@@ -67,8 +70,11 @@ impl AnalyzerApp {
 
     /// Once, when the last day for iPads without a private connection is over.
     fn older_ipads_notice(&mut self, ui: &mut Ui) {
-        if !self.control.shared.pairing.lock().ipads.last_day_came() {
-            return;
+        {
+            let ipads = &self.control.shared.pairing.lock().ipads;
+            if !ipads.last_day_came() || ipads.wants_in(crate::ipads::now_s()).is_some() {
+                return;
+            }
         }
         let dismiss = tr("Dismiss");
         let width = widgets::button_width(ui, None, dismiss);
@@ -85,6 +91,126 @@ impl AnalyzerApp {
         ui.add_space(GAP - 10.0);
         if seen {
             self.control.shared.pairing.lock().ipads.last_day_seen();
+        }
+    }
+
+    /// An iPad whose app is from before the private connection was turned
+    /// away, and its App Store may have nothing newer. A PC can let it in for
+    /// a while, with a click here. A Mac never takes one.
+    pub(super) fn older_ipad_card(&mut self, ui: &mut Ui, stage: &Stage) {
+        if *stage != Stage::Waiting {
+            // It is back, or another one is here.
+            self.older_let_in = None;
+            return;
+        }
+        if !self.control.shared.pairing.lock().ipads.takes_older() {
+            // Settings has turned them away again.
+            self.older_let_in = None;
+        }
+        let ok = tr("OK");
+        if let Some(knock) = self.older_let_in {
+            let mut seen = false;
+            widgets::banner(
+                ui,
+                ACCENT,
+                Icon::Tablet,
+                match knock.ipad {
+                    true => tr("Older iPad apps can connect for 30 days"),
+                    false => tr("Older app versions can connect for 30 days"),
+                },
+                match knock.ipad {
+                    true => tr("Now connect again on the iPad."),
+                    false => tr("Now connect again on that device."),
+                },
+                widgets::button_width(ui, None, ok),
+                |ui| seen = widgets::button(ui, Tone::Secondary, None, ok).clicked(),
+            );
+            ui.add_space(GAP - 10.0);
+            if seen {
+                self.older_let_in = None;
+            }
+            return;
+        }
+        let now_s = crate::ipads::now_s();
+        let wants_in = self.control.shared.pairing.lock().ipads.wants_in(now_s);
+        let Some(knock) = wants_in else {
+            return;
+        };
+        let can_let_in = self.platform == Platform::Windows;
+        let title = match can_let_in && knock.ipad {
+            true => tr("An iPad with an older app wants to connect"),
+            false => tr("A device with an older app wants to connect"),
+        };
+        // What letting it in means is said before the click.
+        let body = match self.platform {
+            Platform::Windows => tr(
+                "You can let older apps in for 30 days, but that isn't private. The Beta app is.",
+            ),
+            Platform::Mac => tr(
+                "This Mac only takes the private connection. The Beta app on that device has it.",
+            ),
+        };
+        let (let_in, beta, not_now) = (tr("Let it connect"), tr("Get the Beta app"), tr("Not now"));
+        let labels = [not_now, beta, let_in];
+        let labels = &labels[..if can_let_in { 3 } else { 2 }];
+        let width = widgets::buttons_width(ui, labels);
+        let mut clicked = None;
+        widgets::banner(ui, ACCENT, Icon::Tablet, title, body, width, |ui| {
+            for &label in labels.iter().rev() {
+                let tone = match label {
+                    _ if label == not_now => Tone::Ghost,
+                    _ if Some(&label) == labels.last() => Tone::Primary,
+                    _ => Tone::Secondary,
+                };
+                if widgets::button(ui, tone, None, label).clicked() {
+                    clicked = Some(label);
+                }
+                ui.add_space(8.0);
+            }
+        });
+        ui.add_space(GAP - 10.0);
+        match clicked {
+            Some(label) if label == let_in => {
+                crate::transport::v3::take_older(&self.control.shared, true);
+                self.older_let_in = Some(knock);
+            }
+            Some(label) if label == beta => {
+                let page = egui::OpenUrl::new_tab(crate::updates::WEBSITE_BETA);
+                ui.ctx().open_url(page);
+            }
+            Some(_) => self.control.shared.pairing.lock().ipads.not_now(now_s),
+            None => {}
+        }
+    }
+
+    /// Another device wants to connect while one is, and its app says that the
+    /// code is shown here.
+    pub(super) fn another_card(&mut self, ui: &mut Ui, stage: &Stage) {
+        let shared = &self.control.shared;
+        let session = shared.session.lock().session_id();
+        let Some(session) = session.filter(|_| *stage == Stage::Live) else {
+            return;
+        };
+        let now_s = crate::ipads::now_s();
+        if !shared.pairing.lock().ipads.is_asked_beside(session, now_s) {
+            return;
+        }
+        let title = tr("Another iPad wants to connect");
+        let body = tr("Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.");
+        let (disconnect, not_now) = (tr("Disconnect"), tr("Not now"));
+        let width = widgets::buttons_width(ui, &[not_now, disconnect]);
+        let (mut leave, mut no) = (false, false);
+        widgets::banner(ui, ACCENT, Icon::Tablet, title, body, width, |ui| {
+            leave = widgets::button(ui, Tone::Secondary, None, disconnect).clicked();
+            ui.add_space(8.0);
+            no = widgets::button(ui, Tone::Ghost, None, not_now).clicked();
+        });
+        ui.add_space(GAP - 10.0);
+        if leave {
+            shared.session.lock().make_room(Instant::now());
+            shared.disconnect_ipad();
+        } else if no {
+            shared.pairing.lock().ipads.not_beside(now_s);
         }
     }
 
@@ -448,10 +574,7 @@ impl AnalyzerApp {
             ACCENT,
             Icon::Refresh,
             tr("Restart the stream to use your changes"),
-            self.platform.says(
-                tr("Your iPad reconnects by itself."),
-                tr("Your device reconnects by itself."),
-            ),
+            tr("Your iPad reconnects by itself."),
             width,
             |ui| {
                 restart = widgets::button(ui, Tone::Primary, None, label).clicked();

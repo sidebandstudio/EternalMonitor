@@ -485,6 +485,16 @@ mod tests {
         vec![(RIGHT.into(), hz, false), (RIGHT.into(), hz, true)]
     }
 
+    #[test]
+    fn the_rates_an_earlier_version_gave_are_remembered() {
+        let old = "tests/fixtures/old/0.4.0-beta.235/changed";
+        let rates = Rates::default();
+        rates.open(&Path::new(env!("CARGO_MANIFEST_DIR")).join(old));
+        let both = "sample screen one+sample screen two";
+        assert_eq!(rates.given(both, "sample screen one"), Some(144));
+        assert_eq!(rates.given(both, "sample screen two"), Some(75));
+    }
+
     /// Windows runs the monitor at 60 Hz with the second screen. It gets its
     /// 500 back, nothing else changes, and from then on Windows has it.
     #[test]

@@ -10,8 +10,8 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Frame, Margin, Painter, Pos2, Rect,
-    RichText, Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType,
+    self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Frame, Painter, Pos2, Rect, RichText,
+    Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType,
 };
 
 use super::connection_check::Action;
@@ -23,7 +23,7 @@ use super::theme::*;
 use super::widgets::{self, Card, CardKind, Tone};
 use super::{AnalyzerApp, ClientSnapshot, Page, Platform, StatsSnapshot};
 use crate::fix::Problem;
-use crate::i18n::{self, tr, trf};
+use crate::i18n::{self, about_device, tr, trf, Device};
 use crate::relaunch::Reason;
 use crate::settings::Welcome as Saved;
 
@@ -254,19 +254,15 @@ impl AnalyzerApp {
         egui::Panel::bottom("welcome")
             .exact_size(STRIP)
             .show_separator_line(false)
-            .frame(Frame::new().fill(CANVAS).inner_margin(Margin {
-                left: 28,
-                right: 18,
-                top: 0,
-                bottom: 0,
-            }))
+            .frame(Frame::new().fill(CANVAS))
             .show(ui, |ui| {
-                let all = ui.max_rect();
+                let all = super::over_the_page(ui);
                 ui.painter()
                     .hline(all.x_range(), all.top(), Stroke::new(1.0, BORDER));
                 chosen = path(ui, all, steps, at, checked, turns);
                 if !done {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let end = egui::Layout::right_to_left(egui::Align::Center);
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(all).layout(end), |ui| {
                         skip = widgets::button(ui, Tone::Ghost, None, tr("Skip")).clicked();
                     });
                 }
@@ -414,29 +410,51 @@ impl AnalyzerApp {
         let Some(mut welcome) = self.welcome.take() else {
             return;
         };
-        let titles = if self.windows_10() {
-            [
-                tr("Use your iPhone or iPad as a screen for this PC"),
-                tr("Use your iPad as a screen for this PC"),
-            ]
-        } else {
-            [
-                tr("Turn your iPhone or iPad into a second screen"),
-                tr("Turn your iPad into a second screen"),
-            ]
+        let title = |iphones: bool| {
+            let device = if iphones {
+                Device::Either
+            } else {
+                Device::Ipad
+            };
+            about_device(device, || match self.windows_10() {
+                true => tr("Use your iPad as a screen for this PC"),
+                false => tr("Turn your iPad into a second screen"),
+            })
         };
-        let title = usize::from(!welcome.app.store.has_iphone());
-        let mut has_it = false;
+        let iphones = welcome.app.store.has_iphone();
+        let titles = (title(iphones), title(!iphones));
+        let (mut has_it, mut here_too) = (false, false);
+        // Whoever wants the Beta on their iPad finds this PC's here too.
+        let beta = if self.can_get_the_beta() {
+            welcome.app.beta(ui)
+        } else {
+            0.0
+        };
+        let says = self.gets_betas().then(|| self.beta_says());
         let picture = columns(
             ui,
             height,
             shown,
-            (titles[title], titles[1 - title]),
+            titles,
             tr("Point its camera at this code to get the free app."),
             |painter, at| self.paint_logo(painter, at),
             |ui| {
                 let label = tr("I have it already");
                 has_it = widgets::button(ui, Tone::Primary, None, label).clicked();
+                if beta > 0.0 {
+                    ui.add_space(8.0);
+                    ui.multiply_opacity(beta);
+                    match says {
+                        Some(says) => {
+                            ui.add_space(4.0);
+                            widgets::row_note(ui, &says.unwrap_or_default(), TEXT_MUTED);
+                        }
+                        None => {
+                            let label = tr("Get the Beta on this PC too");
+                            here_too = widgets::button(ui, Tone::Ghost, None, label).clicked();
+                        }
+                    }
+                }
             },
         );
         let logo = |painter: &Painter, at| self.paint_logo(painter, at);
@@ -449,6 +467,9 @@ impl AnalyzerApp {
             paint_check(ui.painter(), code.center(), 34.0 * eased, 1.0);
         }
         self.welcome = Some(welcome);
+        if here_too {
+            self.get_betas(true);
+        }
         if has_it {
             self.go_to(Step::Connect, true);
         }
@@ -861,12 +882,26 @@ fn columns(
     let left = (width * 0.52 - gap / 2.0).min(400.0);
     let picture_width = (width - left - gap).min(330.0);
     let from = all.left() + (width - left - gap - picture_width) / 2.0;
-    let big = |text: String| {
-        RichText::new(text)
-            .family(semibold())
-            .size(27.0)
-            .color(TEXT)
+    let sized = |size: f32| {
+        move |text: String| {
+            RichText::new(text)
+                .family(semibold())
+                .size(size)
+                .color(TEXT)
+        }
     };
+    // A little smaller rather than a letter or two alone on the last line.
+    let lines = widgets::wrapped_galley(ui, title, left, sized(27.0));
+    let last = lines
+        .rows
+        .last()
+        .map(|row| row.char_count_excluding_newline().0);
+    let big = sized(if lines.rows.len() == 2 && last < Some(3) {
+        let line = widgets::wrapped_galley(ui, title, f32::INFINITY, sized(27.0));
+        (27.0 * left / line.size().x).floor()
+    } else {
+        27.0
+    });
     let small = |text: String| RichText::new(text).size(15.0).color(TEXT_MUTED);
     let title_height = |title| widgets::wrapped_galley(ui, title, left, big).size().y;
     let spare = (title_height(other) - title_height(title)).max(0.0);

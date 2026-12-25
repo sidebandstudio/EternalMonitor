@@ -202,6 +202,16 @@ fn it_is_set_up_with_the_password_and_keeps_it() {
     let _ = std::fs::remove_dir(&folder);
 }
 
+/// On Windows only the user whose password it is can read it.
+#[cfg(not(windows))]
+#[test]
+fn what_an_earlier_version_kept_about_obs_is_read() {
+    let old = "tests/fixtures/old/0.4.0-beta.235/changed";
+    let link = Link::default();
+    link.open(&Path::new(env!("CARGO_MANIFEST_DIR")).join(old));
+    assert_eq!(link.seen().stage, Stage::Silent, "it is set up");
+}
+
 fn tempdir(name: &str) -> std::path::PathBuf {
     let folder = std::env::temp_dir().join(format!("eternal-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();

@@ -53,9 +53,8 @@ fn no_permission() -> Option<Words> {
 }
 
 fn how_to_allow() -> Option<Words> {
-    no_permission().map(|_| {
-        say("Turn on Accessibility for EternalMonitor so your device can control this Mac.")
-    })
+    no_permission()
+        .map(|_| say("Turn on Accessibility for EternalMonitor so your iPad can control this Mac."))
 }
 
 /// The keys every keyboard of a Mac has for the program that plays. macOS
