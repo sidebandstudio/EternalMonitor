@@ -7278,6 +7278,39 @@ mod tests {
         assert_eq!(shown(&shared), (normal, text, text));
     }
 
+    /// A PC that needs most of the time to convert and encode has the smaller
+    /// size after nine seconds of movement, and from the start of the next
+    /// connection.
+    #[test]
+    fn a_pc_that_is_slow_by_itself_starts_the_next_connection_smaller() {
+        let on_sleep = |_| {};
+        let (shared, driver) = sharp_for_ipad_1(&on_sleep);
+        let sharp = &shared.sharp_text;
+        sharp.encoder_opened("h264_amf", 60, false, driver.now());
+        start(&shared, &driver);
+        let mut looks = 0;
+        while driver.size.get() == Some(OWN) {
+            crate::sharp_text::count(&shared, 60, 50);
+            sharp.worked(secs(0.0145) * 50);
+            look(&shared, &driver);
+            looks += 1;
+            assert!(looks < 20, "{looks} looks");
+        }
+        let (normal, text) = ((1700, 1116), Some(TextSize::Normal));
+        assert_eq!(shown(&shared), (normal, text, text));
+        for size in [TextSize::Normal, TextSize::Bigger, TextSize::Normal] {
+            pick(&shared, &driver, size);
+            disconnect(&shared);
+            release(&shared, &driver);
+            connect_ipad(&shared, 1, (1488, 2266));
+            shared.sharp_text.connected();
+            start(&shared, &driver);
+        }
+        assert_eq!(shown(&shared), (normal, text, text));
+        let sets = driver.sets.borrow();
+        assert_eq!(sets.iter().filter(|size| **size == OWN).count(), 1);
+    }
+
     /// Without an iPad nothing is encoded. That is no slow PC, whether the
     /// display is looked at meanwhile or not.
     #[test]

@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Deserializer, Serialize};
 use tracing::{info, warn};
@@ -9,6 +10,11 @@ use crate::star::StarAsk;
 
 const SETTINGS_FILE_NAME: &str = "settings.json";
 const APP_FOLDER: &str = "EternalMonitor";
+/// Beside the settings since [`SettingsFile::leave_old_input`] looked at them.
+const INPUT_RECORD: &str = "encoder-input.txt";
+/// When 0.3.4 came out, in seconds since 1970: the first version whose new
+/// installs start with Automatic as the encoder input.
+const AUTOMATIC_SINCE: u64 = 1793742701;
 
 /// An iPad as it calls itself, with the id it sends when it connects.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -363,8 +369,8 @@ fn read_gpu_switch<'de, D: Deserializer<'de>>(
 /// The encoder input on disk. `encoder_input` keeps to the values every
 /// version reads (auto, bgra, yuv420): a version that can't read one resets
 /// every setting, the pairing too, as after a downgrade. A file from before
-/// Automatic keeps the input it names, yuv420 for nearly every PC, so an
-/// upgrade changes nothing that works. Automatic, given to fresh settings
+/// Automatic is read with the input it names, yuv420 for nearly every PC;
+/// [`SettingsFile::leave_old_input`] changes that once. Automatic, given to fresh settings
 /// or picked, is saved as yuv420 with `encoder_input_automatic`, which older
 /// versions ignore, reading their default YUV420.
 mod saved_input {
@@ -507,6 +513,39 @@ impl SettingsFile {
         self.whats_new_seen = Some(env!("CARGO_PKG_VERSION").into());
         self.welcome = Welcome::GetApp;
         self.new_ipads_normal_text = true;
+    }
+
+    /// Every version before 0.3.4 saved yuv420 as the encoder input, picked
+    /// or not, and updates kept it, so NVIDIA cards went without BGRA. On a
+    /// PC that had one of those versions it becomes Automatic, which changes
+    /// nothing for other cards. Once: a YUV420 picked later stays, also after
+    /// a downgrade. A PC whose settings folder in `dir` is newer had
+    /// Automatic from the start, so there YUV420 was picked.
+    pub fn leave_old_input(&mut self, dir: &Path) {
+        let made = fs::metadata(dir).and_then(|dir| dir.created());
+        self.leave_old_input_of(dir, made.ok());
+    }
+
+    fn leave_old_input_of(&mut self, dir: &Path, made: Option<SystemTime>) {
+        use crate::encoder::input::EncoderInput;
+        let record = dir.join(INPUT_RECORD);
+        // There already, or it can't be kept: then nothing changes.
+        if fs::File::create_new(&record).is_err() {
+            return;
+        }
+        let automatic_came = SystemTime::UNIX_EPOCH + Duration::from_secs(AUTOMATIC_SINCE);
+        if self.encoder_input != EncoderInput::Yuv420 || !made.is_some_and(|at| at < automatic_came)
+        {
+            return;
+        }
+        self.encoder_input = EncoderInput::Automatic;
+        if self.save_to(&dir.join(SETTINGS_FILE_NAME)).is_ok() {
+            info!("Encoder input changed once from YUV420, an old version's default, to Automatic");
+        } else {
+            // The next start tries again.
+            self.encoder_input = EncoderInput::Yuv420;
+            let _ = fs::remove_file(&record);
+        }
     }
 
     /// Whether `version` is offered Betas.
@@ -1029,9 +1068,9 @@ mod tests {
         }
     }
 
-    /// A settings file from before Automatic keeps the input it names, so
-    /// an upgraded PC keeps YUV420 until someone picks Automatic. Only a
-    /// fresh install (no file, or no input in it) starts on Automatic.
+    /// A settings file from before Automatic is read with the input it
+    /// names. A fresh install (no file, or no input in it) starts on
+    /// Automatic.
     #[test]
     fn upgraded_settings_keep_their_input_and_fresh_ones_get_automatic() {
         use crate::encoder::input::EncoderInput;
@@ -1069,6 +1108,110 @@ mod tests {
             read(r#"{"bitrate_mbps":15,"target_fps":60,"start_on_boot":false}"#),
             EncoderInput::Automatic
         );
+    }
+
+    /// What each version's encoder input is after the first start of this
+    /// one, on a PC that had a version before 0.3.4 and on one that didn't.
+    /// The same again after the next start.
+    #[test]
+    fn an_old_yuv420_becomes_automatic_and_a_picked_input_stays() {
+        use crate::encoder::input::EncoderInput::{self, Auto, Automatic, Bgra, Yuv420};
+        const MARK: &str = r#","encoder_input_automatic":true"#;
+        // The versions, what they saved, and the input before and after an
+        // update from before 0.3.4, and on a PC that started later.
+        let table: [(&str, &str, &str, EncoderInput, EncoderInput); 8] = [
+            (
+                "0.3.0 to 0.3.3, the default",
+                "yuv420",
+                "",
+                Automatic,
+                Yuv420,
+            ),
+            ("0.3.0 to 0.3.3, picked", "bgra", "", Bgra, Bgra),
+            ("0.3.0 to 0.3.3, picked", "auto", "", Auto, Auto),
+            (
+                "0.3.4 to 0.4.0-beta.235, new",
+                "yuv420",
+                MARK,
+                Automatic,
+                Automatic,
+            ),
+            // Here an update looks like a pick, so the PC's age decides.
+            (
+                "0.3.4 to 0.4.0-beta.235, updated or picked",
+                "yuv420",
+                "",
+                Automatic,
+                Yuv420,
+            ),
+            ("0.3.4 to 0.4.0-beta.235, picked", "bgra", "", Bgra, Bgra),
+            ("0.3.4 to 0.4.0-beta.235, picked", "auto", "", Auto, Auto),
+            // Unreadable to this version: its default, as before.
+            ("a later version", "future", "", Automatic, Automatic),
+        ];
+        let came = SystemTime::UNIX_EPOCH + Duration::from_secs(AUTOMATIC_SINCE);
+        let day = Duration::from_secs(24 * 60 * 60);
+        for (version, input, mark, updated, started_later) in table {
+            for (made, expected) in [
+                (Some(came - day), updated),
+                (Some(came + day), started_later),
+                // Windows doesn't say: nothing changes.
+                (None, started_later),
+            ] {
+                let (dir, path) = temp_settings("old-input");
+                let token = "0123456789abcdef0123456789abcdef";
+                let text = format!(
+                    r#"{{"bitrate_mbps":25,"target_fps":120,"start_on_boot":false,"auth_token_hex":"{token}","encoder_input":"{input}"{mark}}}"#
+                );
+                fs::write(&path, text).unwrap();
+                for start in 1..=2 {
+                    let mut settings = SettingsFile::load_from(&path);
+                    settings.leave_old_input_of(&dir, made);
+                    assert_eq!(settings.encoder_input, expected, "{version}, start {start}");
+                    let saved = SettingsFile::read(&path).unwrap();
+                    assert_eq!(saved.encoder_input, expected, "{version}, start {start}");
+                    assert_eq!(saved.auth_token_hex, token);
+                    assert_eq!((saved.bitrate_mbps, saved.target_fps), (25.0, 120));
+                }
+                fs::remove_dir_all(dir).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn the_encoder_input_changes_once_and_never_after_a_later_pick() {
+        use crate::encoder::input::EncoderInput;
+        let old = Some(SystemTime::UNIX_EPOCH);
+        let (dir, path) = temp_settings("input-once");
+        let start = |input| {
+            let mut settings = SettingsFile {
+                encoder_input: input,
+                ..Default::default()
+            };
+            settings.save_to(&path).unwrap();
+            settings.leave_old_input_of(&dir, old);
+            settings.encoder_input
+        };
+        assert_eq!(start(EncoderInput::Yuv420), EncoderInput::Automatic);
+        // Picked since, here or by an older version after a downgrade.
+        assert_eq!(start(EncoderInput::Yuv420), EncoderInput::Yuv420);
+        assert_eq!(start(EncoderInput::Automatic), EncoderInput::Automatic);
+        assert_eq!(start(EncoderInput::Yuv420), EncoderInput::Yuv420);
+
+        // Settings that can't be saved: nothing changes, and it is tried
+        // again.
+        let record = dir.join(INPUT_RECORD);
+        fs::remove_file(&record).unwrap();
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let mut settings = SettingsFile {
+            encoder_input: EncoderInput::Yuv420,
+            ..Default::default()
+        };
+        settings.leave_old_input_of(&dir, old);
+        assert_eq!(settings.encoder_input, EncoderInput::Yuv420);
+        assert!(!record.exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     /// How 0.3.2 and 0.3.3 read and save the file: unknown fields are
