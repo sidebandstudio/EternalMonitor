@@ -80,12 +80,26 @@ fn advanced(harness: &mut Harness<'_, AnalyzerApp>) {
 
 /// Opens or closes Advanced and waits until it has.
 fn fold(harness: &mut Harness<'_, AnalyzerApp>) {
+    fold_of(harness, "Advanced");
+}
+
+fn fold_of(harness: &mut Harness<'_, AnalyzerApp>, row: &str) {
     harness
-        .get_by_role_and_label(Role::Button, "Advanced")
+        .get_by_role_and_label(Role::Button, row)
         .scroll_to_me();
     harness.run_steps(4);
-    press(harness, "Advanced");
+    press(harness, row);
     harness.run_steps(20);
+}
+
+/// From one page of settings to the other.
+fn tab(harness: &mut Harness<'_, AnalyzerApp>, name: &str) {
+    harness
+        .get_by_role_and_label(Role::Tab, name)
+        .scroll_to_me();
+    harness.run_steps(4);
+    harness.get_by_role_and_label(Role::Tab, name).click();
+    harness.run_steps(4);
 }
 
 /// Scrolls the page to `label`.
@@ -450,7 +464,9 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     assert!(shared.tablet_requested.load(Ordering::SeqCst));
     assert!(SettingsFile::load().tablet_mode);
     advanced(&mut harness);
+    tab(&mut harness, "Test iPad Pro");
     assert!(harness.query(menu("Mirror this monitor")).is_none());
+    tab(&mut harness, "This app");
     show(&mut harness, "Performance");
     press(&mut harness, "Performance");
     harness.get_by_label("Round-trip time");
@@ -468,8 +484,11 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     show(&mut harness, "Settings");
     snapshot(&mut harness, &shared, "settings");
     fold(&mut harness);
+    tab(&mut harness, "Test iPad Pro");
+    fold_of(&mut harness, "More");
     pick(&mut harness, "Frame rate limit", "120 fps");
     assert_eq!(shared.target_fps.load(Ordering::SeqCst), 120);
+    tab(&mut harness, "This app");
     pick(&mut harness, "Encoder input", "BGRA");
     assert_eq!(
         *shared.encoder_input.lock(),
@@ -484,6 +503,7 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     snapshot(&mut harness, &shared, "settings-advanced");
 
     // The second screen's size, remembered for this iPad, then its own again.
+    tab(&mut harness, "Test iPad Pro");
     let own = "Match the iPad (2420 × 1668)";
     let resolution = |value: &'static str| menu("Second screen size").value(value);
     let record = dir.join("EternalMonitor").join("vdd-resolutions.json");
@@ -530,6 +550,7 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     harness.get(resolution(own));
     assert_eq!(shared.vdd_resolutions.lock().choices.chosen(7), None);
 
+    tab(&mut harness, "This app");
     show(&mut harness, "Check for updates automatically");
     assert!(harness.query_by_label("Update now").is_none());
     harness

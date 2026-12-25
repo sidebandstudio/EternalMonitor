@@ -116,6 +116,13 @@ fn open_settings(harness: &mut Harness<'_, AnalyzerApp>, advanced: bool) {
     }
 }
 
+/// From Settings to the iPad's tab, with everything seldom needed open.
+fn open_the_ipads(harness: &mut Harness<'_, AnalyzerApp>) {
+    click(harness, Role::Tab, "iPad tab");
+    click(harness, Role::Button, "More");
+    harness.run_steps(20);
+}
+
 fn open_feedback(harness: &mut Harness<'_, AnalyzerApp>) {
     click(harness, Role::Button, "Help");
     click(harness, Role::Button, "Send feedback");
@@ -160,7 +167,7 @@ fn settings_in_each_language(shared: &SharedControl, results: &mut SnapshotResul
         nothing_is_covered(&settings, SMALLEST.x, &format!("{code}, Settings"));
         // Every id below stays English whatever the window shows. The
         // language menu has its row's title as its id.
-        for label in ["Everyday", "Frame rate limit", "Address", "Quality limit"] {
+        for label in ["Everyday", "Address", "Video format", "About this app"] {
             let named = settings.query_all(id(label).role(Role::Label)).count();
             assert_ne!(named, 0, "{code}: {label}");
         }
@@ -172,6 +179,34 @@ fn settings_in_each_language(shared: &SharedControl, results: &mut SnapshotResul
             snapshot(&mut settings, shared, &format!("lang-{code}-settings"));
             results.extend_harness(&mut settings);
         }
+        // The tab beside it, with a mark at each row that has one.
+        for beta in [false, true] {
+            let mut ipads = harness(shared, egui::vec2(SMALLEST.x, 3000.0));
+            if beta {
+                ipads.state_mut().go_with_iphones();
+            }
+            two_ipads(shared);
+            open_settings(&mut ipads, false);
+            open_the_ipads(&mut ipads);
+            for label in ["Frame rate limit", "Quality limit", "Second screen size"] {
+                ipads.get(id(label).role(Role::ComboBox));
+            }
+            let marks = ipads.query_all(id("All iPads")).count();
+            let marks = marks + ipads.query_all(id("All devices")).count();
+            assert_eq!(marks, 5, "{code}");
+            nothing_is_covered(&ipads, SMALLEST.x, &format!("{code}, the iPad's, {beta}"));
+            shared.pairing.lock().ipads.forget();
+        }
+    }
+}
+
+/// This PC knows two iPads.
+fn two_ipads(shared: &SharedControl) {
+    let mut pairing = shared.pairing.lock();
+    for ipad in [7, 8] {
+        pairing
+            .ipads
+            .seen(ipad, false, eternal_host::ipads::now_s());
     }
 }
 
@@ -743,6 +778,9 @@ fn every_translation_keeps_an_english_id(shared: &SharedControl) {
         check(&h, "Settings, a menu open");
         h.key_press(egui::Key::Escape);
         h.run_steps(4);
+        open_the_ipads(&mut h);
+        check(&h, "iPad settings");
+        click(&mut h, Role::Tab, "This app");
         click(&mut h, Role::Button, "Performance");
         for label in ["Connected iPad", "Decode rate", "Repaired fragments"] {
             h.get(id(label));
@@ -1082,4 +1120,6 @@ fn nothing_stays_english(shared: &SharedControl) {
     h.run_steps(4);
     open_settings(&mut h, true);
     check(&h, "Settings");
+    open_the_ipads(&mut h);
+    check(&h, "iPad settings");
 }

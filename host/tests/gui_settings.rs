@@ -206,6 +206,28 @@ fn fold(window: &mut Harness<'_, AnalyzerApp>) {
     window.run_steps(20);
 }
 
+/// The iPad's part of what [`fold`] opens on the other tab.
+fn more(window: &mut Harness<'_, AnalyzerApp>) {
+    window.get_by_role_and_label(Role::Button, "More").click();
+    window.run_steps(20);
+}
+
+/// From one page of settings to the other.
+fn tab(window: &mut Harness<'_, AnalyzerApp>, name: &str) {
+    window.get_by_role_and_label(Role::Tab, name).click();
+    window.run_steps(4);
+}
+
+/// The names of the tabs, and whether each is the one that shows.
+fn tabs(window: &Harness<'_, AnalyzerApp>) -> Vec<(String, bool)> {
+    let tabs = window.get_all_by_role(Role::Tab);
+    tabs.map(|tab| {
+        let node = tab.accesskit_node();
+        (node.label().unwrap(), node.is_selected() == Some(true))
+    })
+    .collect()
+}
+
 fn menu(row: &str) -> egui_kittest::kittest::By<'_> {
     egui_kittest::kittest::by().role(Role::ComboBox).label(row)
 }
@@ -240,6 +262,8 @@ fn chosen(window: &Harness<'_, AnalyzerApp>) -> Vec<&'static str> {
 fn settings_say_and_do_what_they_are_for() {
     let dir = pc();
     escape_goes_back_one_step_at_a_time();
+    each_button_leads_to_what_it_names();
+    the_tabs_work_with_the_keyboard();
     every_page_works_without_a_mouse();
     the_plain_choices_come_first_and_the_numbers_stay_folded();
     a_picture_sets_its_two_numbers();
@@ -250,6 +274,100 @@ fn settings_say_and_do_what_they_are_for() {
     advanced_opens_without_moving_the_rows_above();
     a_stream_restart_is_offered_at_the_foot_of_the_window();
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+const ON_THE_IPADS: [&str; 5] = [
+    "Frame rate limit",
+    "Quality limit",
+    "Second screen size",
+    "Orientation",
+    "Mirror this monitor",
+];
+
+/// "Settings" is the app's page and "iPad settings" the iPad's, whichever was
+/// open last.
+fn each_button_leads_to_what_it_names() {
+    let of = |ipad: &str, app: bool| vec![(ipad.to_owned(), !app), ("This app".to_owned(), app)];
+    let (_, mut window) = ipad_page(quiet());
+    assert_eq!(tabs(&window), of("Test iPad", false));
+    press(&mut window, "Back");
+    press(&mut window, "Settings");
+    assert_eq!(tabs(&window), of("Test iPad", true));
+    tab(&mut window, "Test iPad");
+    assert_eq!(tabs(&window), of("Test iPad", false));
+    window.get_by_label("Sharper");
+    press(&mut window, "Back");
+    press(&mut window, "Settings");
+    assert_eq!(tabs(&window), of("Test iPad", true));
+    window.get(menu("Language"));
+    press(&mut window, "Back");
+    press(&mut window, "iPad settings");
+    assert_eq!(tabs(&window), of("Test iPad", false));
+    // From the pages behind it, back is the app's own again.
+    tab(&mut window, "This app");
+    press(&mut window, "Open");
+    press(&mut window, "Back");
+    assert_eq!(tabs(&window), of("Test iPad", true));
+
+    // No iPad was ever here, and what this PC keeps can be chosen.
+    let (shared, mut window) = settings(quiet(), vec2(820.0, 3000.0));
+    assert_eq!(tabs(&window), of("Your iPad", true));
+    tab(&mut window, "Your iPad");
+    window.get_by_label("Open EternalMonitor on your iPad to see its settings here");
+    more(&mut window);
+    pick(&mut window, "Frame rate limit", "90 fps");
+    assert_eq!(shared.target_fps.load(Ordering::SeqCst), 90);
+}
+
+fn the_tabs_work_with_the_keyboard() {
+    use egui::accesskit::Role::{Tab, TabList};
+    let (_, mut window) = ipad_page(quiet());
+    let chosen = |window: &Harness<'_, AnalyzerApp>| {
+        let tabs = tabs(window).into_iter().filter(|(_, chosen)| *chosen);
+        tabs.map(|(name, _)| name).collect::<Vec<_>>()
+    };
+    let has_keyboard = |window: &Harness<'_, AnalyzerApp>, name: &str| {
+        let tab = window.get_by_role_and_label(Tab, name);
+        tab.accesskit_node().is_focused()
+    };
+    // What a screen reader is told: two tabs of one list, and which is
+    // chosen. A tab is no switch.
+    let list = window.get_by_role(TabList);
+    let told: Vec<_> = list
+        .children_recursive()
+        .map(|tab| tab.accesskit_node())
+        .filter(|tab| tab.role() == Tab)
+        .map(|tab| (tab.position_in_set(), tab.is_selected(), tab.toggled()))
+        .collect();
+    assert_eq!(
+        told,
+        [(Some(0), Some(true), None), (Some(1), Some(false), None)]
+    );
+    assert_eq!(list.accesskit_node().size_of_set(), Some(2));
+
+    window.get_by_role_and_label(Tab, "Test iPad").focus();
+    window.run_steps(4);
+    for (go, name) in [
+        (egui::Key::ArrowRight, "This app"),
+        (egui::Key::ArrowLeft, "Test iPad"),
+        (egui::Key::Tab, "This app"),
+    ] {
+        let before = chosen(&window);
+        window.key_press(go);
+        window.run_steps(4);
+        assert!(has_keyboard(&window, name), "{go:?}");
+        assert_eq!(chosen(&window), before, "looking at a tab opens nothing");
+        window.key_press(egui::Key::Enter);
+        window.run_steps(4);
+        assert_eq!(chosen(&window), [name]);
+        assert!(has_keyboard(&window, name), "it stays on the tab");
+    }
+    window.get(menu("Language"));
+    window.key_press(egui::Key::ArrowLeft);
+    window.run_steps(4);
+    window.key_press(egui::Key::Space);
+    window.run_steps(4);
+    assert_eq!(chosen(&window), ["Test iPad"]);
 }
 
 /// Tab comes to everything, and shows where it is.
@@ -279,6 +397,7 @@ fn every_page_works_without_a_mouse() {
     nothing_is_missed(&mut window, "What's new");
     press(&mut window, "Done");
     press(&mut window, "iPad settings");
+    more(&mut window);
     nothing_is_missed(&mut window, "iPad settings");
     press(&mut window, "Back");
     press(&mut window, "Help");
@@ -330,11 +449,6 @@ fn the_plain_choices_come_first_and_the_numbers_stay_folded() {
 
     // Everything there was before has a place, most of it under Advanced.
     let advanced = [
-        "Frame rate limit",
-        "Quality limit",
-        "Second screen size",
-        "Orientation",
-        "Mirror this monitor",
         "Video format",
         "Video encoder",
         "Encoder input",
@@ -375,9 +489,25 @@ fn the_plain_choices_come_first_and_the_numbers_stay_folded() {
     ] {
         assert!(top(&window, row).unwrap_or_else(|| panic!("no {row}")) < order[3]);
     }
-    // Closed again, it is out of a screen reader's way too.
-    fold(&mut window);
+    // What the iPad shows is on its own tab, seldom needed or not.
+    for row in ON_THE_IPADS {
+        assert!(top(&window, row).is_none(), "{row}");
+    }
+    tab(&mut window, "Your iPad");
+    let (seen, folded): (Vec<_>, Vec<_>) = ON_THE_IPADS
+        .into_iter()
+        .partition(|row| top(&window, row).is_some());
+    assert_eq!(seen, ["Mirror this monitor"]);
+    more(&mut window);
+    for row in folded {
+        assert!(top(&window, row).is_some(), "no {row} under More");
+    }
+    more(&mut window);
     assert!(top(&window, "Quality limit").is_none());
+    // Closed again, it is out of a screen reader's way too.
+    tab(&mut window, "This app");
+    fold(&mut window);
+    assert!(top(&window, "Packet size").is_none());
 }
 
 fn a_picture_sets_its_two_numbers() {
@@ -410,7 +540,7 @@ fn a_picture_sets_its_two_numbers() {
 }
 
 fn numbers_of_your_own_are_kept_until_a_picture_is_chosen() {
-    let own = "Your own settings, from Advanced in Settings. Choosing one here replaces them.";
+    let own = "Your own limits, from More. Choosing one here replaces them.";
     // As saved by a version without Picture.
     let (shared, mut window) = ipad_page(SettingsFile {
         target_fps: 90,
@@ -420,41 +550,32 @@ fn numbers_of_your_own_are_kept_until_a_picture_is_chosen() {
     assert_eq!(chosen(&window), [""; 0]);
     window.get_by_label(own);
     assert_eq!(shared.target_fps.load(Ordering::SeqCst), 90);
-    to_settings(&mut window);
-    fold(&mut window);
+    more(&mut window);
     window.get(menu("Frame rate limit").value("90 fps"));
     window.get(menu("Quality limit").value("42 Mbps"));
     let saved = SettingsFile::load();
     assert_eq!((saved.target_fps, saved.bitrate_mbps), (90, 42.0));
 
-    to_the_ipad(&mut window);
     choose(&mut window, "Sharper");
     assert_eq!(chosen(&window), ["Sharper"]);
-    to_settings(&mut window);
     window.get(menu("Frame rate limit").value("Automatic (60 fps)"));
     window.get(menu("Quality limit").value("30 Mbps"));
-    // One number changed under Advanced makes them the user's own again.
+    // One number changed under More makes them the user's own again.
     pick(&mut window, "Quality limit", "20 Mbps");
-    to_the_ipad(&mut window);
     assert_eq!(chosen(&window), [""; 0]);
     window.get_by_label(own);
     assert_eq!(SettingsFile::load().picture, None);
     assert_eq!(SettingsFile::load().bitrate_mbps, 20.0);
     // Reset is Automatic.
-    to_settings(&mut window);
+    tab(&mut window, "This app");
+    fold(&mut window);
     window
         .get_by_role_and_label(Role::Button, "Reset")
         .scroll_to_me();
     window.run_steps(4);
     press(&mut window, "Reset");
-    to_the_ipad(&mut window);
+    tab(&mut window, "Test iPad");
     assert_eq!(chosen(&window), ["Automatic"]);
-}
-
-fn to_settings(window: &mut Harness<'_, AnalyzerApp>) {
-    press(window, "Back");
-    press(window, "Settings");
-    window.run_steps(20);
 }
 
 fn a_picture_says_what_keeps_the_ipad_from_showing_it() {
@@ -519,7 +640,7 @@ fn the_monitor_to_mirror_can_be_chosen_while_it_is_a_second_screen() {
         },
         vec2(820.0, 3000.0),
     );
-    fold(&mut window);
+    tab(&mut window, "Your iPad");
     window.get(menu("Mirror this monitor").value("DISPLAY2 (not connected)"));
     pick(&mut window, "Mirror this monitor", "Main display");
     // The second screen stays.
@@ -568,7 +689,7 @@ fn the_monitor_to_mirror_changes_at_once_while_mirroring() {
         *shared.capture_target.lock() = CaptureTarget::from_setting(Some(capture));
         let (mut window, commands) =
             window_and_commands(&shared, vec2(820.0, 3000.0), 1.0, 1.0 / 4.0);
-        fold(&mut window);
+        tab(&mut window, "Your iPad");
         pick(&mut window, "Mirror this monitor", "Main display");
         assert!(window
             .query_by_label("Restart the stream to use your changes")
@@ -627,7 +748,7 @@ fn advanced_opens_without_moving_the_rows_above() {
             assert_eq!(places(&window), before, "frame {frame} of {frames}");
         }
     }
-    window.get(menu("Quality limit"));
+    window.get(menu("Packet size"));
     assert_eq!(told(&window), Some(egui::accesskit::Toggled::True));
 }
 
@@ -657,8 +778,9 @@ fn a_stream_restart_is_offered_at_the_foot_of_the_window() {
         .is_none());
 }
 
-/// Settings and Advanced at three sizes, and Advanced opening, closing on
-/// its way and with reduced motion, frame by frame, for review.
+/// Settings and Advanced at three sizes, and Advanced opening and one tab
+/// after the other, turned around on their way and with reduced motion, frame
+/// by frame, for review.
 /// `EM_UI_REVIEW_DIR=/tmp/review cargo test -p eternal-host --test gui_settings -- --ignored`
 #[test]
 #[ignore = "writes review images; run explicitly"]
@@ -685,7 +807,6 @@ fn review_settings() {
         save(&mut window, &out.join("2-foot.png"));
         fold(&mut window);
         for (n, row) in (3..).zip([
-            "Quality limit",
             "Video encoder",
             "Address",
             "PC audio",
@@ -732,6 +853,19 @@ fn review_settings() {
                     .get_by_role_and_label(Role::Button, "Advanced")
                     .click();
             }
+            for _ in 0..frames {
+                window.step();
+                save(&mut window, &folder.join(format!("{shot:03}.png")));
+                shot += 1;
+            }
+        }
+        let folder = out.join(name.replace("advanced", "tabs"));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (_, mut window) = settings_at(quiet(), OPENS, 1.0, 1.0 / 60.0);
+        window.run_steps(30);
+        let mut shot = 0;
+        for (name, frames) in [("Your iPad", 14), ("This app", 4), ("Your iPad", 14)] {
+            window.get_by_role_and_label(Role::Tab, name).click();
             for _ in 0..frames {
                 window.step();
                 save(&mut window, &folder.join(format!("{shot:03}.png")));
