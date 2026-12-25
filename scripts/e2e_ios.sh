@@ -160,16 +160,7 @@ sys.exit(1)
 fi
 
 if [ "${EM_SKIP_BUILD:-0}" != 1 ]; then
-echo "==> Generating Xcode project"
-(cd "$ROOT/ios" && xcodegen generate >/dev/null)
-
-echo "==> Building optimized app for simulator measurements"
-xcodebuild build \
-    -project "$ROOT/ios/EternalMonitor.xcodeproj" \
-    -scheme EternalMonitor -configuration Release \
-    -destination "platform=iOS Simulator,id=$UDID" \
-    -derivedDataPath "$ROOT/ios/build/e2e" \
-    CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- -quiet
+"$ROOT/scripts/build_stream_app.sh" "platform=iOS Simulator,id=$UDID"
 echo "==> Building host"
 (cd "$ROOT" && cargo build -q --release -p eternal-host --features usb-direct,test-hooks --locked)
 fi
