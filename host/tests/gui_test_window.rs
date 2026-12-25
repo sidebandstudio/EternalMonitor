@@ -21,7 +21,7 @@ fn a_click_in_the_file_is_one_in_the_window() {
         shared,
         supervisor_tx,
     };
-    let mut window = TestWindow::new(control, dir.clone());
+    let mut window = TestWindow::new(control, dir.clone(), false);
     let now = || -> Value {
         serde_json::from_slice(&std::fs::read(dir.join("now.json")).unwrap()).unwrap()
     };

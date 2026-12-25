@@ -2,7 +2,7 @@
 //! debug builds with `test-hooks` only. The window's own code answers the
 //! devices and changes the mode, as it does while minimised, and what a person
 //! would click comes from a file. A made-up display driver stands in for the
-//! real one ([`FakeDisplay`]).
+//! real one ([`FakeDisplay`]), unless `ETERNAL_E2E_REAL_DISPLAY=1`.
 //!
 //! `$ETERNAL_E2E_DIR/click.json` is `{"number": 3, "at": "home", "choose":
 //! "second"}`: `at` is `home` (a card of the home page), `tray` (the menu by
@@ -57,7 +57,10 @@ pub struct TestWindow {
     ctx: egui::Context,
     frame: eframe::Frame,
     dir: PathBuf,
-    display: FakeDisplay,
+    /// `None` for the real one.
+    display: Option<FakeDisplay>,
+    /// Whether the extra monitor is on, and how often that changed.
+    monitor: (bool, usize),
     clicked: u64,
 }
 
@@ -66,12 +69,17 @@ impl TestWindow {
     /// the display driver there.
     pub fn from_the_environment(control: &GuiControl) -> Option<Self> {
         let dir = std::env::var_os("ETERNAL_E2E_DIR")?;
-        Some(Self::new(control.clone(), dir.into()))
+        let real = std::env::var("ETERNAL_E2E_REAL_DISPLAY").is_ok_and(|v| v == "1");
+        Some(Self::new(control.clone(), dir.into(), real))
     }
 
-    pub fn new(control: GuiControl, dir: PathBuf) -> Self {
-        let display = FakeDisplay::new(Some(Duration::from_millis(500)), Duration::from_secs(10));
-        display.install(&control.shared, &dir, SystemTime::now());
+    pub fn new(control: GuiControl, dir: PathBuf, real_display: bool) -> Self {
+        let display = (!real_display).then(|| {
+            let (after, limit) = (Duration::from_millis(500), Duration::from_secs(10));
+            let display = FakeDisplay::new(Some(after), limit);
+            display.install(&control.shared, &dir, SystemTime::now());
+            display
+        });
         control.shared.screen_controls.expect_window();
         control.shared.pairing.lock().has_window();
         let ctx = egui::Context::default();
@@ -82,6 +90,7 @@ impl TestWindow {
             frame: eframe::Frame::_new_kittest(),
             dir,
             display,
+            monitor: (false, 0),
             clicked: 0,
         }
     }
@@ -96,6 +105,7 @@ impl TestWindow {
         });
         output.drop_without_applying_deltas();
         self.click();
+        self.look_at_the_monitor();
         self.say();
     }
 
@@ -134,6 +144,17 @@ impl TestWindow {
         tracing::info!(%click, "E2E_CLICK");
     }
 
+    /// Windows' own word for the real one.
+    fn look_at_the_monitor(&mut self) {
+        let Some(display) = &self.display else {
+            let on = crate::vdd_device::query() == crate::vdd_device::DeviceState::Ready;
+            self.monitor = (on, self.monitor.1 + usize::from(on != self.monitor.0));
+            return;
+        };
+        let switches = display.toggles();
+        self.monitor = (switches.last().is_some_and(|(_, on)| *on), switches.len());
+    }
+
     fn say(&self) {
         let shared = &self.app.control.shared;
         let (running, address) = {
@@ -141,7 +162,6 @@ impl TestWindow {
             (stats.pipeline_running, stats.listen_addr.clone())
         };
         let link = crate::transport::v3::qr_link(shared, &address, None);
-        let switches = self.display.toggles();
         let session = shared.session.lock();
         let now = json!({
             "clicked": self.clicked,
@@ -157,8 +177,8 @@ impl TestWindow {
             "buttons": session.deck_session().is_some(),
             // Those that arrived whole at the device, by its own reports.
             "pictures": session.last_report().map_or(0, |report| report.frames_complete),
-            "extra_monitor": switches.last().is_some_and(|(_, on)| *on),
-            "monitor_switches": switches.len(),
+            "extra_monitor": self.monitor.0,
+            "monitor_switches": self.monitor.1,
             // It pairs a device, so the script keeps this folder to itself.
             "link": link.as_deref(),
         });
