@@ -82,6 +82,10 @@ pub(super) struct Home {
     /// A new pairing code couldn't be made.
     code_failed: bool,
     desk_read: Option<f64>,
+    /// A device wants to connect, and its user looks here.
+    asked: bool,
+    /// The page that made way for that.
+    asked_on: Option<Page>,
     /// The box that changes this PC's name, while it is open.
     pub(super) naming: Option<Naming>,
     /// When the name was last changed there.
@@ -455,6 +459,48 @@ impl AnalyzerApp {
             self.remember_ipad(info);
         }
         stage
+    }
+
+    /// At every pass, also while the window is minimised or in the tray: a
+    /// device that wants to connect tells its user to look here for the code,
+    /// or for the way to it ([`Self::another_card`]). Whatever page is open
+    /// makes way, once for each time.
+    pub(super) fn show_who_asks(&mut self) {
+        let shared = &self.control.shared;
+        let (session, code) = {
+            let session = shared.session.lock();
+            let code = session.asking_for_code(Instant::now()).is_some();
+            (session.session_id(), code)
+        };
+        // Fix it is about the connected one, and its card may not show there.
+        let during = session.filter(|_| self.page != Page::Fix);
+        let beside = during.is_some_and(|session| {
+            let ipads = &shared.pairing.lock().ipads;
+            ipads.is_asked_beside(session, crate::ipads::now_s())
+        });
+        let asked = code || beside;
+        let is_new = asked && !self.home.asked;
+        self.home.asked = asked;
+        if is_new {
+            self.home.asked_on = (self.page != Page::Home).then_some(self.page);
+            self.whats_new_makes_way();
+            self.page = Page::Home;
+            // It would hide the code, and only reads.
+            self.connection_check = None;
+        } else if !asked && self.home.asked_on == Some(Page::Fix) {
+            // Its repair goes on, and says that the device is in.
+            self.back_to_what_was_open();
+        }
+    }
+
+    /// The person doesn't want that device: they go on where they were.
+    pub(super) fn back_to_what_was_open(&mut self) {
+        if let Some(page) = self.home.asked_on.take() {
+            if self.page == Page::Home {
+                self.page = page;
+                self.whats_new_is_back();
+            }
+        }
     }
 
     /// The desk above a repair: small, and nothing on it can be moved.
@@ -1069,6 +1115,8 @@ impl AnalyzerApp {
             if !self.home.code_failed {
                 let mut session = self.control.shared.session.lock();
                 session.dismiss_asking(Instant::now());
+                drop(session);
+                self.back_to_what_was_open();
             }
         }
     }
