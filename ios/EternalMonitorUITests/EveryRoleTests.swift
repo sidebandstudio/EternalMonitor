@@ -237,6 +237,17 @@ final class EveryRoleTests: UITestCase {
         if way == "cable" {
             launch([:])
             try tap("connect.pair")
+            // The question can come back, and a person answers it again.
+            let pair = app.buttons["connect.pair"], end = Date().addingTimeInterval(60)
+            var taps = 1, tapped = Date()
+            while try pc().who == "nobody", Date() < end {
+                Thread.sleep(forTimeInterval: 0.2)
+                if Date().timeIntervalSince(tapped) > 10, pair.exists, pair.isHittable {
+                    pair.tap()
+                    (taps, tapped) = (taps + 1, Date())
+                }
+            }
+            print("ROLE note cable: paired with \(taps) taps")
         } else {
             let deadline = Date().addingTimeInterval(30)
             while try pc().link == nil, Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
