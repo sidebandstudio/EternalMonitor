@@ -1,81 +1,61 @@
-name: Bug report
-description: Something doesn't work the way the setup guide describes.
+# The website and the docs fill this form from a link:
+#   issues/new?template=bug_report.yml&devices=Windows%20PC,%20iPad&version=Stable
+# GitHub fills only text fields that way, never a dropdown or checkboxes, so
+# "devices" and "version" are text fields. Keep the ids.
+name: Something doesn't work
+description: Report a bug or connection problem.
+title: "[Bug]: "
 labels: [bug]
 body:
-  - type: markdown
-    attributes:
-      value: |
-        Thanks for testing EternalMonitor. Please check the troubleshooting table in the
-        [setup guide](https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md#if-something-goes-wrong) first.
   - type: textarea
     id: what-happened
     attributes:
       label: What happened?
-      description: What did you expect, and what did you see instead? Include any error message word for word.
+      description: Tell us what went wrong and what you expected to see.
+      placeholder: The iPad connects, then the screen stays black.
+    validations:
+      required: true
+  - type: input
+    id: devices
+    attributes:
+      label: What do you use?
+      description: Windows PC or Mac, and iPad, iPhone or iPhone Duo.
+      placeholder: Windows PC, iPad
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Which version?
+      description: Stable, Beta, or "I don't know".
+      placeholder: Stable
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: Steps to reproduce
+      label: Steps
+      description: What did you do right before it happened?
       placeholder: |
-        1. Connect over USB
-        2. Choose Extended display (iPad) and click Restart now
-        3. ...
-    validations:
-      required: true
-  - type: input
-    id: pc-version
-    attributes:
-      label: EternalMonitor version on the PC
-      description: Shown at the bottom of the PC window's sidebar.
-      placeholder: 0.3.0
-    validations:
-      required: true
-  - type: input
-    id: ipad-version
-    attributes:
-      label: iPad app version
-      description: Copy the version and build number from the bottom of Settings on the iPad. Include where you installed the app.
-      placeholder: 0.3.6 (1115) from the App Store
-    validations:
-      required: true
+        1. Open EternalMonitor on Windows.
+        2. Tap my PC on the iPad.
   - type: dropdown
     id: connection
     attributes:
-      label: Connection
+      label: Wi-Fi or cable
+      description: How were your devices connected?
       options:
         - Wi-Fi
         - USB cable
         - Both
-    validations:
-      required: true
-  - type: input
-    id: pc-hardware
-    attributes:
-      label: Windows version and graphics card
-      placeholder: Windows 11 24H2, GeForce RTX 4070
-    validations:
-      required: true
-  - type: input
-    id: ipad-hardware
-    attributes:
-      label: iPad model and iPadOS version
-      placeholder: iPad Pro 12.9-inch (M2), iPadOS 26.2
-    validations:
-      required: true
+        - Not sure
   - type: textarea
-    id: logs
+    id: more
     attributes:
-      label: Host log
+      label: Anything else
       description: |
-        In the PC window, open Performance and click Copy logs, then paste here. The log includes the
-        current pairing code, so click New code on the Stream page afterwards.
-      render: text
-  - type: checkboxes
-    id: privacy
-    attributes:
-      label: Privacy
-      options:
-        - label: I removed pairing codes, QR codes and anything private from the log and screenshots.
-          required: true
+        Add device models, OS versions, screenshots or logs. Remove pairing codes, QR codes and private details before posting.
+
+        - Log in Stable: **Performance** > **Copy logs** (PC) and **Settings** > **Support** > **Diagnostics** (iPad).
+        - Log in the Beta: **Settings** > **Advanced** > **Performance** > **Copy logs** (PC) and **Settings** > **Diagnostics** (iPad or iPhone).
+      placeholder: Windows 11, NVIDIA graphics, iPad Pro.

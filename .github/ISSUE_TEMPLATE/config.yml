@@ -1,14 +1,14 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Setup help
-    url: https://github.com/sidebandstudio/EternalMonitor/blob/main/SETUP.md
-    about: Step-by-step setup, USB with Apple Devices, and fixes for common problems.
-  - name: Ask on Discord
+  - name: Read the docs
+    url: https://eternalmonitor.dev/docs/
+    about: Step-by-step setup and troubleshooting guides.
+  - name: Ask a question
+    url: https://github.com/sidebandstudio/EternalMonitor/discussions
+    about: Get help or chat with other users in GitHub Discussions.
+  - name: Discord
     url: https://discord.gg/Xc7NykBZ6z
-    about: Questions, setup help and ideas, on the Sideband Discord.
-  - name: Share your setup on Discord
-    url: https://discord.gg/Xc7NykBZ6z
-    about: Show the PC and iPad you use EternalMonitor with, or use the Compatibility report form above.
-  - name: Report a security vulnerability
+    about: Ask setup questions and share ideas on the Sideband Discord.
+  - name: Report a security problem
     url: https://github.com/sidebandstudio/EternalMonitor/security/advisories/new
-    about: Please report security problems privately, not in a public issue.
+    about: Send security issues privately instead of opening a public issue.

@@ -1,0 +1,23 @@
+# Every docs page links here with its own name in "page":
+#   issues/new?template=docs.yml&page=connect
+name: Something is wrong in the docs
+description: Report a wrong button name, missing step or typo in the documentation.
+title: "[Docs]: "
+labels: [documentation]
+body:
+  - type: input
+    id: page
+    attributes:
+      label: Which page?
+      description: Paste the page link or title.
+      placeholder: https://eternalmonitor.dev/docs/connect/
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What's wrong?
+      description: Tell us what needs fixing.
+      placeholder: Step 3 says Find PCs, but the Beta button is called Find my computer.
+    validations:
+      required: true
