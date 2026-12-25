@@ -304,6 +304,8 @@ final class ConnectionManager: ObservableObject {
     /// The PC on the cable that the person was asked about, and then paired
     /// with, for the next attempt over it.
     private var cablePC: Id16?
+    /// What the person was asked last.
+    private var lastQuestion: ConnectionProblem?
     private var cableDecision = PrivateConnection.Decision.none
     private var usbListener: USBListener?
     private var isForeground = true
@@ -324,6 +326,9 @@ final class ConnectionManager: ObservableObject {
     /// The PC turned the cable down: it isn't answered until the hold ends
     /// (see `CableHold`). Busy refusals in a row set the wait.
     private var cableHold: CableHold?
+    /// The line that was held for it ended at the other end: the cable came
+    /// out, or that PC closed.
+    private var cableWentOut = false
     private var cableBusyInARow = 0
     private var cableHoldTask: Task<Void, Never>?
     private let currentAttempt = OSAllocatedUnfairLock<UUID?>(initialState: nil)
@@ -685,19 +690,27 @@ final class ConnectionManager: ObservableObject {
     /// `usbPaused`). The PC answers that it waits, or that someone there asks
     /// for this iPad. An older PC doesn't answer: a call after a long pause
     /// means that the cable is back.
+    ///
+    /// After a question or a refusal a PC may ask for this iPad because its
+    /// cable was out before that. Trying again would only end the same way, and
+    /// take the question off the screen. So its answers don't count then, but
+    /// a click on Connect there does, which it says unasked, and a cable that
+    /// is back.
     private func hold(_ link: FramedLink) {
         let cameBack = cableCameBack
+        if cableHold != nil, cableWentOut { return answerCable(link, "The cable is back: trying it once more") }
+        let ignoresAnswers = cableHold != nil && !cameBack
         letGoOfCable()
         heldCable = link
         cableIsIn = true
-        let answered = OSAllocatedUnfairLock(initialState: false)
+        let calls = OSAllocatedUnfairLock(initialState: (asked: 0, heard: 0))
         link.hold { [weak self, weak link] datagram in
             guard case .call(let wish)? = Wire.parseControl(datagram)?.message, wish != .quiet else { return }
-            answered.withLock { $0 = true }
+            let isAnswer = calls.withLock { $0.heard += 1; return $0.heard <= $0.asked }
             Task { @MainActor in
                 guard let self, let link, self.heldCable === link else { return }
                 self.cablePCAnswers = true
-                if wish == .connect { self.answerCable(link, "The PC asks for this iPad: connecting over the cable") }
+                if wish == .connect, !(isAnswer && ignoresAnswers) { self.answerCable(link, "The PC asks for this iPad: connecting over the cable") }
             }
         }
         // Without an answer it is an older PC. One that answered before gets
@@ -705,9 +718,10 @@ final class ConnectionManager: ObservableObject {
         let (wait, tries) = (timing.cableAnswerSeconds, cablePCAnswers ? 10 : 1)
         heldCableTask = Task { @MainActor [weak self, weak link] in
             for _ in 0..<tries {
+                calls.withLock { $0.asked += 1 }
                 link?.send(Wire.encodeControl(sessionId: 0, msgSeq: 0, message: .call(.quiet)))
                 try? await Task.sleep(for: .seconds(wait))
-                guard !Task.isCancelled, !answered.withLock({ $0 }) else { return }
+                guard !Task.isCancelled, calls.withLock({ $0.heard == 0 }) else { return }
             }
             guard let self, let link, self.heldCable === link else { return }
             self.cablePCAnswers = false
@@ -717,6 +731,7 @@ final class ConnectionManager: ObservableObject {
             Task { @MainActor in
                 guard let self, let link, self.heldCable === link else { return }
                 self.letGoOfCable()
+                self.cableWentOut = true
                 self.expectCable(after: self.timing.cableOutSeconds)
             }
         }
@@ -793,6 +808,7 @@ final class ConnectionManager: ObservableObject {
         let hold = CableHold(reason: reason, until: wait.map { now().addingTimeInterval($0) })
         endCableHold()
         cableHold = hold
+        cableWentOut = false
         record(.info, "usb", "The PC turned the cable down (\(reason)); " + (wait.map { "answering it again in \(Int($0.rounded())) s" }
             ?? "answering it again after Try again or Connect USB"))
         pauseCable()
@@ -2775,6 +2791,7 @@ final class ConnectionManager: ObservableObject {
         isReturning = false
         cablePC = cable
         self.problem = problem
+        lastQuestion = problem
     }
 
     private func cannotReadPairings(_ error: any Error, over link: any MediaLink) {
@@ -2787,10 +2804,13 @@ final class ConnectionManager: ObservableObject {
 
     /// The person wants this iPad paired with the PC they were asked about:
     /// with the PC's code, or over the cable. Or they use one that isn't
-    /// private.
+    /// private. The cable may have come back under the question just now and
+    /// tries again by itself: the yes still counts, for the PC of the question.
     func pairAgain() {
+        let isTrying = state == .connecting && mediaLink?.isUSB == true
+        let asked = isTrying ? lastQuestion : problem
+        if isTrying { disconnect() }
         guard state == .disconnected else { return }
-        let asked = problem
         problem = nil
         let isNewPC = if case .newPC = asked { true } else { false }
         if isNewPC || cablePC != nil {

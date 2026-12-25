@@ -31,6 +31,8 @@ private class OtherPC: @unchecked Sendable {
     var answer: (Data) -> [Data] = { _ in [] }
     /// To whoever spoke last, over Wi-Fi or the cable.
     private var reply: ((Data) -> Void)?
+    /// This end of its newest cable.
+    private var line: Int32 = -1
 
     init() {
         var address = sockaddr_in()
@@ -76,6 +78,9 @@ private class OtherPC: @unchecked Sendable {
     var all: [Data] { lock.withLock { heard } }
     func say(_ data: Data) { lock.withLock { reply }?(data) }
 
+    /// Its cable comes out.
+    func unplug() { _ = shutdown(lock.withLock { line }, SHUT_WR) }
+
     /// The same PC on a cable: a link past its first bytes, as the app takes it.
     @MainActor
     func plugIn() async throws -> FramedLink {
@@ -111,7 +116,7 @@ private class OtherPC: @unchecked Sendable {
             guard let framed = try? EMLinkFramer.encode(data) else { return XCTFail("too long for the cable: \(data.count)") }
             write(framed)
         }
-        lock.withLock { reply = say }
+        lock.withLock { (reply, line) = (say, cable) }
         Thread.detachNewThread { [self] in
             var framer = EMLinkFramer(expectsPreamble: false)
             var buffer = [UInt8](repeating: 0, count: 65_536)
@@ -444,6 +449,66 @@ final class OnlyPrivatelyTests: XCTestCase {
         XCTAssertEqual(Set(try pairings.privateHosts(names: ["TEST PC (2)"])), [host, id16(0xB1)])
         try pairings.forget([host])
         XCTAssertEqual(Set(storage.values.keys), ["Laptop|10.0.0.6:9876", "Test PC|10.0.0.9:9876"])
+    }
+
+    /// A PC this app doesn't know, whose cable was out and is in again: it
+    /// asks for the iPad whenever that says it waits. `isSilent`: it says
+    /// nothing at all for now.
+    private func newPCOnTheCable(isSilent: @escaping () -> Bool = { false }) -> OtherPC {
+        let pc = OtherPC()
+        pc.answer = { data in
+            if isSilent() { return [] }
+            switch App.parseControl(data)?.message {
+            case .hello2(let hello)?: return [FakeUDPHost.ack(nonce: hello.clientNonce, hostName: "Den", authToken: Data(count: 16))]
+            case .call(.quiet)?: return [App.encodeControl(sessionId: 0, msgSeq: 1, message: .call(.connect))]
+            default: return []
+            }
+        }
+        return pc
+    }
+
+    /// The question about a new PC on the cable stays until the person says
+    /// yes, whatever the PC asks for meanwhile. One tap is enough.
+    func testTheQuestionOverTheCableStaysAndOneTapAnswersIt() async throws {
+        // The tap takes the line that is held. No listener at the app's real port.
+        let previousPort = ProcessInfo.processInfo.environment["EM_USB_PORT"]
+        defer { if let previousPort { setenv("EM_USB_PORT", previousPort, 1) } else { unsetenv("EM_USB_PORT") } }
+        setenv("EM_USB_PORT", "0", 1)
+        UserDefaults.standard.set(true, forKey: "allowUSB")
+        let pc = newPCOnTheCable(); pc.start(); defer { pc.stop() }
+        let manager = try app(for: pc, paired: false); defer { manager.cancel() }
+        manager.acceptUSBLink(try await pc.plugIn())
+        try await until("the question") { manager.problem == .newPC("Den") && manager.state == .disconnected }
+        let asked = hellos(pc).count
+        manager.acceptUSBLink(try await pc.plugIn())
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertEqual(manager.problem, .newPC("Den"))
+        XCTAssertTrue(manager.cableIsIn)
+        XCTAssertEqual(hellos(pc).count, asked, "it tried again by itself")
+        manager.pairAgain()
+        try await until("the session") { manager.hostInfo != nil }
+    }
+
+    /// The cable comes out and in again under the question, and the tap falls
+    /// into the try that starts: it counts for that PC.
+    func testATapOnTheQuestionCountsWhileTheCableTriesAgain() async throws {
+        let isSilent = OSAllocatedUnfairLock(initialState: false)
+        let pc = newPCOnTheCable { isSilent.withLock { $0 } }; pc.start(); defer { pc.stop() }
+        let manager = try app(for: pc, paired: false); defer { manager.cancel() }
+        manager.acceptUSBLink(try await pc.plugIn())
+        try await until("the question") { manager.problem == .newPC("Den") && manager.state == .disconnected }
+        manager.acceptUSBLink(try await pc.plugIn())
+        pc.unplug()
+        try await until("the cable is out") { !manager.cableIsIn }
+        XCTAssertEqual(manager.problem, .newPC("Den"))
+        isSilent.withLock { $0 = true }
+        manager.acceptUSBLink(try await pc.plugIn())
+        XCTAssertEqual(manager.state, .connecting, "the cable was out: one more try")
+        manager.pairAgain()
+        XCTAssertEqual(manager.state, .disconnected)
+        isSilent.withLock { $0 = false }
+        manager.acceptUSBLink(try await pc.plugIn())
+        try await until("the session") { manager.hostInfo != nil }
     }
 
     /// PCs take turns on the cable, each with its own key.
