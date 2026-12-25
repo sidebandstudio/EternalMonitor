@@ -171,6 +171,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Saved with the pairing token below.
         persisted.start_new_install(capture::second_screen::on_windows_11());
     }
+    if let Some(dir) = eternal_host::settings::app_data_dir() {
+        persisted.leave_old_input(&dir);
+    }
     // The address the stream binds (transport::start_sender), with the
     // Listen on choice applied.
     let listen_ip = eternal_host::network::listen_ip_now(&persisted.listen_on);

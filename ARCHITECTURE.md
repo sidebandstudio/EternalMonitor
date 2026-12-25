@@ -32,9 +32,9 @@ when it cannot fit behind them.
 
 DXGI captures the selected desktop rectangle and composites the cursor. Synthetic
 capture supplies a deterministic moving pattern and an encoded frame counter on
-macOS and in tests. On fresh settings NVIDIA's encoders take BGRA and convert
-it on the graphics card, and every other encoder takes YUV420P (NV12 on Quick
-Sync); settings from earlier versions keep the input they saved.
+macOS and in tests. Unless someone picked another input, NVIDIA's encoders take
+BGRA and convert it on the graphics card, and every other encoder takes YUV420P
+(NV12 on Quick Sync).
 BGRA and Auto check the selected codec's advertised formats; software x264
 stays YUV. Windows converts with swscale, which reads the capture buffer
 directly (capture pads it by FFmpeg's 64 bytes); the macOS development path uses a tested Accelerate conversion with a
