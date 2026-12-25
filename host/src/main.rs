@@ -425,6 +425,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !headless {
         shared.screen_controls.expect_window();
     }
+    #[cfg(all(debug_assertions, feature = "test-hooks"))]
+    let mut test_window = headless
+        .then(|| gui::test_window::TestWindow::from_the_environment(&gui_control))
+        .flatten();
     let supervisor_thread = std::thread::spawn(move || {
         eternal_host::supervisor::run(listen_port, shared, gpu_info, supervisor_tx, supervisor_rx);
     });
@@ -570,6 +574,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut last_link = None;
         while !SHUTDOWN_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(250));
+            #[cfg(all(debug_assertions, feature = "test-hooks"))]
+            if let Some(window) = &mut test_window {
+                window.pass();
+                continue;
+            }
             eternal_host::capture::second_screen::retry_saving(&gui_control.shared);
             // Whoever starts it like that wants its cable.
             eternal_host::transport::cable::wish(eternal_host::transport::cable::Wish::Person {

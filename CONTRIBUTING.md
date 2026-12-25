@@ -77,6 +77,9 @@ The Windows host and the iPad app must agree byte for byte.
   holds traces that both must pass.
 - New messages and fields must be negotiated with capability bits, so older builds
   ignore what they don't know.
+- `proto/testdata/every_role.json` says what must be true for each device role with
+  each mode of the computer. A new mode, role or `FEATURE_` bit needs its place there.
+  `scripts/e2e_every_role.sh` lets the real app meet the real program by it.
 
 ## User-facing text
 

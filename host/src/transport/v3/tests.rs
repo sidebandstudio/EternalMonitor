@@ -25,6 +25,7 @@ use eternal_wire::v3::SeededRandom;
 
 use crate::pairing::Pairing;
 
+mod every_role;
 mod whole_pc;
 
 const HOST_ID: Id16 = [0xB0; 16];

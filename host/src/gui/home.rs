@@ -332,6 +332,13 @@ fn mirror_text(platform: Platform, pc: (u32, u32), ipad: (u16, u16), fills: bool
     }
 }
 
+/// How the device is used.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Way {
+    Mode(ScreenMode),
+    Deck,
+}
+
 impl AnalyzerApp {
     pub(super) fn home_page(
         &mut self,
@@ -1306,11 +1313,6 @@ impl AnalyzerApp {
     /// How the device is used. One that can be told to show nothing but its
     /// buttons has that as one more choice.
     fn mode_cards(&mut self, ui: &mut Ui, mode: ScreenMode, running: bool) {
-        #[derive(Clone, Copy, PartialEq)]
-        enum Way {
-            Mode(ScreenMode),
-            Deck,
-        }
         let second = if self.windows_10() {
             tr("Works on some Windows 10 PCs")
         } else {
@@ -1370,15 +1372,21 @@ impl AnalyzerApp {
             (Platform::Mac, true) => row(ui, [second, mirror, deck]),
             (Platform::Mac, false) => row(ui, [second, mirror]),
         };
+        if let Some(chosen) = chosen {
+            self.choose_way(chosen, running);
+        }
+    }
+
+    /// One of those cards was clicked.
+    pub(super) fn choose_way(&mut self, chosen: Way, running: bool) {
         match chosen {
-            Some(Way::Mode(chosen)) => {
+            Way::Mode(chosen) => {
                 self.home.explain = false;
                 // First: the stream may start anew for the other mode.
                 self.control.shared.deck.fill_the_device(false);
                 self.set_screen_mode(chosen, running);
             }
-            Some(Way::Deck) => self.control.shared.deck.fill_the_device(true),
-            None => {}
+            Way::Deck => self.control.shared.deck.fill_the_device(true),
         }
     }
 
