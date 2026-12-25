@@ -122,10 +122,7 @@ extension XCTestCase {
         if expectingMissedExit({ app.terminate() }) {
             print("runner failed to terminate app; waiting for it to stop")
         }
-        let gone = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "state == %d", XCUIApplication.State.notRunning.rawValue),
-            object: app)
-        if XCTWaiter().wait(for: [gone], timeout: 30) != .completed {
+        if !looks(within: 30, { app.state == .notRunning }) {
             print("runner still sees the app running after 30 s")
         }
     }

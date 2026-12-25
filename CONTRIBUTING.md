@@ -99,6 +99,10 @@ Describe what changed and why, and how you tested it: the commands you ran and,
 for hardware changes, the GPU, Windows version and iPad model. Screenshots help for
 UI changes. Draft pull requests are welcome if you'd like feedback early.
 
+CI tests a draft on Linux, Windows, macOS and an iPad with iOS 18, so the
+answer comes sooner. The small iPhone, the iPhone Duo, the oldest iOS, streaming
+from the simulator and the browser viewer follow once you mark it ready for review.
+
 ## Maintainer review
 
 EternalMonitor is maintained by Sideband Studio (hello@sideband.studio). Pull

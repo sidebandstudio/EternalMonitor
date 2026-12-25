@@ -20,7 +20,11 @@ const INK: f32 = 210.0;
 /// The still picture with these words, in NV12. Without them, should Windows
 /// not draw them.
 pub fn picture(size: Size, words: &str, lang: Lang) -> Vec<u8> {
-    let mut picture = still::picture(size);
+    with_words(still::picture(size), size, words, lang)
+}
+
+/// `picture`, the still one, with the words on it.
+fn with_words(mut picture: Vec<u8>, size: Size, words: &str, lang: Lang) -> Vec<u8> {
     // Below the drawing, in the part that is left of a picture cut to a square.
     let height = size.height as usize;
     let (width, lines) = (height * 9 / 10, height / 4);
@@ -114,6 +118,8 @@ fn face(lang: Lang) -> PCWSTR {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use eternal_wire::camera::feed::SIZES;
 
     use super::*;
@@ -138,18 +144,28 @@ mod tests {
                 let each = |words| {
                     [Device::Ipad, Device::Iphone, Device::Either].map(|device| (words, device))
                 };
-                for (words, device) in ALL.into_iter().flat_map(each) {
-                    let words = about_device(device, || text_in(lang, words, &[]));
-                    let picture = picture(size, &words, lang);
-                    let differs = |at: &usize| picture[*at] != still[*at];
-                    let inked: Vec<_> = (0..picture.len()).filter(differs).collect();
-                    let (first, last) = (inked[0] / width, inked[inked.len() - 1] / width);
+                let said = ALL.into_iter().flat_map(each);
+                let said =
+                    said.map(|(words, device)| about_device(device, || text_in(lang, words, &[])));
+                // Most are the same words about every device.
+                for words in said.collect::<BTreeSet<_>>() {
+                    let picture = with_words(still.clone(), size, &words, lang);
+                    // Whether any dot from `left` up to `right` changed in a row.
+                    let differs = |row: usize, left: usize, right: usize| {
+                        let dots = row * width + left..row * width + right;
+                        picture[dots.clone()] != still[dots]
+                    };
+                    let rows = picture.len() / width;
+                    let inked: Vec<_> = (0..rows).filter(|row| differs(*row, 0, width)).collect();
+                    let (first, last) = (inked[0], inked[inked.len() - 1]);
                     // Two lines at most, and none is cut off.
                     let what = format!("{lang:?}, {height}: {words}");
                     assert!(first >= height * 72 / 100, "{what}");
                     assert!(last < height * 87 / 100, "{what}: down to {last}");
                     let square = (width - height) / 2;
-                    let aside = |at: &usize| !(square..width - square).contains(&(at % width));
+                    let aside = |row: &usize| {
+                        differs(*row, 0, square) || differs(*row, width - square, width)
+                    };
                     assert!(!inked.iter().any(aside), "{what}");
                 }
             }

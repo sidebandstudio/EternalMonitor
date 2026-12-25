@@ -48,7 +48,8 @@ if [ "$MODE" = --real ]; then
     python3 "$ROOT/scripts/e2e_real.py" || failed=1
 
 else
-    skip=0
+    # EM_PREBUILT=1: CI put the app, its tests and the PC program in place.
+    skip="${EM_PREBUILT:-0}"
     scenarios=(h264-udp hevc-udp h264-udp-loss3 h264-udp-burst h264-udp-burst-bsd h264-usb usb-takeover h264-udp-audio h264-usb-audio private-udp-loss3 private-usb private-usb-takeover pairing private-pairing keyboard reconnect background-resume stream-ui)
     if [ "$MODE" = --ci ]; then
         # The full local gate also compares both socket paths and USB audio.

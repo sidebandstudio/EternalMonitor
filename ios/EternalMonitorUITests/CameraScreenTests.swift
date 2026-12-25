@@ -95,10 +95,14 @@ final class CameraScreenTests: UITestCase {
             XCTAssertTrue(app.staticTexts["camera.title"].label.contains("Recorder"))
             assertRedEdge(true, "over the question")
             capture("\(preview)-asks")
-            XCTAssertTrue(app.buttons["camera.stop"].isHittable)
+            // Behind the question the app looks for computers, and six seconds
+            // after it opened that page changes. Just then XCTest calls no button
+            // hittable, not even one that nothing covers.
+            let stop = app.buttons["camera.stop"]
+            XCTAssertTrue(looks(within: 5) { stop.isHittable })
             app.buttons["camera.notNow"].tap()
             XCTAssertTrue(allow.waitForNonExistence(timeout: 30))
-            XCTAssertTrue(app.buttons["camera.stop"].isHittable, "the camera runs on")
+            XCTAssertTrue(looks(within: 5) { stop.isHittable }, "the camera runs on")
             assertRedEdge(true, "after the question")
             // It stays, and so no program sees the camera.
             XCTAssertTrue(says(app, "No program sees the camera").waitForExistence(timeout: 5))
