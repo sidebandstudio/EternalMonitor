@@ -71,6 +71,8 @@ xcodebuild test-without-building -xctestrun "$RUNFILE" -destination "platform=iO
     -only-testing:EternalMonitorUITests/EveryRoleTests > "$OUT/tests.log" 2>&1 || status=$?
 grep -E "^ROLE |EveryRoleTests\.swift:[0-9]+: error|^Test Case .*(passed|failed)|Executed " "$OUT/tests.log" || true
 xcrun xcresulttool export attachments --path "$RESULT" --output-path "$OUT/pictures" > /dev/null || true
+# The films of a failed test are 60 MB each.
+rm -f "$OUT"/pictures/*.mp4
 APP_DATA=$(xcrun simctl get_app_container "$UDID" com.eternal.monitor data 2>/dev/null) || APP_DATA=""
 [ -z "$APP_DATA" ] || cp "$APP_DATA/tmp/eternal-e2e.log" "$OUT/app.log" 2>/dev/null || true
 [ "$status" = 0 ] || { tail -40 "$OUT/tests.log"; exit "$status"; }

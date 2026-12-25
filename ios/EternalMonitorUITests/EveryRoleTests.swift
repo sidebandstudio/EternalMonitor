@@ -168,24 +168,32 @@ final class EveryRoleTests: UITestCase {
         // and not within 10 s of its last change.
         let deadline = Date().addingTimeInterval(50)
         var now = try pc(), why = wrong(now)
-        while why != nil || row.picture && now.pictures == 0 {
+        let before = now.pictures
+        // The last pictures of the mode before may still be counted.
+        var changed = Date(), pictures = now.pictures
+        while why != nil || (row.picture ? now.pictures == before : Date().timeIntervalSince(changed) < 2) {
             guard Date() < deadline else {
-                throw Trouble(words: "\(why ?? "no picture"); \(now.inShort)\(detail.exists ? "; the device says: \(detail.label)" : "")")
+                throw Trouble(words: "\(why ?? (row.picture ? "no picture" : "still pictures")); \(now.inShort)\(detail.exists ? "; the device says: \(detail.label)" : "")")
             }
             Thread.sleep(forTimeInterval: 0.25)
             now = try pc()
             why = wrong(now)
+            if now.pictures != pictures { (changed, pictures) = (Date(), now.pictures) }
         }
         let first = now
         let end = Date().addingTimeInterval(5)
+        var half: PC?
         repeat {
             Thread.sleep(forTimeInterval: 0.5)
             now = try pc()
             if let why = wrong(now) { throw Trouble(words: "it didn't last: \(why); \(now.inShort)") }
             if now.session != first.session { throw Trouble(words: "it connected again by itself; \(now.inShort)") }
+            if half == nil, end.timeIntervalSinceNow < 2.5 { half = now }
         } while Date() < end
-        if row.picture != (now.pictures > first.pictures) {
-            throw Trouble(words: "\(now.pictures - first.pictures) pictures in 5 s; \(now.inShort)")
+        // To the end, not only at first.
+        let since = row.picture ? half ?? first : first
+        if row.picture != (now.pictures > since.pictures) {
+            throw Trouble(words: "\(now.pictures - since.pictures) pictures in the last seconds; \(now.inShort)")
         }
         if now.monitor_switches != first.monitor_switches { throw Trouble(words: "the extra monitor went off and on; \(now.inShort)") }
     }

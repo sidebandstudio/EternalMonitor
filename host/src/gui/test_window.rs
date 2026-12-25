@@ -61,6 +61,9 @@ pub struct TestWindow {
     display: Option<FakeDisplay>,
     /// Whether the extra monitor is on, and how often that changed.
     monitor: (bool, usize),
+    /// The device's last count of the pictures that arrived whole, and all of
+    /// them together: it counts anew with every stream.
+    pictures: (u64, u64),
     clicked: u64,
 }
 
@@ -91,6 +94,7 @@ impl TestWindow {
             dir,
             display,
             monitor: (false, 0),
+            pictures: (0, 0),
             clicked: 0,
         }
     }
@@ -106,6 +110,7 @@ impl TestWindow {
         output.drop_without_applying_deltas();
         self.click();
         self.look_at_the_monitor();
+        self.count_the_pictures();
         self.say();
     }
 
@@ -155,6 +160,16 @@ impl TestWindow {
         self.monitor = (switches.last().is_some_and(|(_, on)| *on), switches.len());
     }
 
+    fn count_the_pictures(&mut self) {
+        let session = self.app.control.shared.session.lock();
+        let count = session
+            .last_report()
+            .map_or(0, |r| r.frames_complete.into());
+        let (last, all) = self.pictures;
+        let new = if count < last { count } else { count - last };
+        self.pictures = (count, all + new);
+    }
+
     fn say(&self) {
         let shared = &self.app.control.shared;
         let (running, address) = {
@@ -175,8 +190,7 @@ impl TestWindow {
             },
             "session": session.session_id(),
             "buttons": session.deck_session().is_some(),
-            // Those that arrived whole at the device, by its own reports.
-            "pictures": session.last_report().map_or(0, |report| report.frames_complete),
+            "pictures": self.pictures.1,
             "extra_monitor": self.monitor.0,
             "monitor_switches": self.monitor.1,
             // It pairs a device, so the script keeps this folder to itself.
