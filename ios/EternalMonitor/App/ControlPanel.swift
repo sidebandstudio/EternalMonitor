@@ -9,7 +9,7 @@ struct ControlPanel: View, Equatable {
     /// Everything that can be pressed, also what the keyboard moves between.
     enum Action: Hashable {
         case mode(ScreenControls.Mode), side(ScreenControls.Side), text(ScreenControls.TextSize)
-        case turn, position, sound, keyboard, fit, stayAwake, touch, drawingMode
+        case turn, position, sound, soundOnBoth, keyboard, fit, stayAwake, touch, drawingMode
         case tool, area, dim, moveOnly, matchDisplay, resetArea
         case slider(Slider)
         case settings, disconnect, done
@@ -196,6 +196,11 @@ struct ControlPanel: View, Equatable {
                 }
             }
             if screen.mode == .secondScreen, turnComes || screen.can(.text) { textRow }
+            if facts.hasSound, facts.soundHere, let both = screen.soundOnBoth {
+                switchRow(.soundOnBoth, L("Play on your PC too", on: kind),
+                          both ? L("The sound plays on both") : L("The sound plays only on this iPad"),
+                          on: both, id: "display.soundOnBoth")
+            }
             if let touch = facts.touch {
                 switchRow(.touch, mac ? L("Touch controls your Mac") : L("Touch controls your PC"), touch ? L("Tap to click, drag to move") : L("Off. You can only look"),
                           on: touch, id: "display.touch")
@@ -632,7 +637,7 @@ extension ScreenControls.Failure {
         case .turn: L("Your PC couldn't turn this screen.")
         case .text: mac ? L("Your Mac couldn't change the text size.") : L("Your PC couldn't change the text size.")
         // The tour never fails.
-        case .fit, .tour: mac ? L("Your Mac couldn't change the picture.") : L("Your PC couldn't change the picture.")
+        case .fit, .tour, .sound: mac ? L("Your Mac couldn't change the picture.") : L("Your PC couldn't change the picture.")
         }
     }
 }

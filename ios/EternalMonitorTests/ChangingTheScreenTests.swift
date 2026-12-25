@@ -17,7 +17,7 @@ final class ChangingTheScreenTests: XCTestCase {
         let store = RecentConnectionStore.shared
         let saved = store.connections
         let defaults = ["recentConnections", "lastHost", "lastPort", "allowUSB", "autoReconnect", "returnToLastPC", "returnByCable",
-                        "pictureFit", "controlPC", "drawingMode", "autoResumeOnForeground", "onlyDeck"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
+                        "pictureFit", "controlPC", "drawingMode", "autoResumeOnForeground", "onlyDeck", "playPCaudio"].map { ($0, UserDefaults.standard.object(forKey: $0)) }
         UserDefaults.standard.set(false, forKey: "allowUSB")
         UserDefaults.standard.set(true, forKey: "autoReconnect")
         UserDefaults.standard.set("fit", forKey: "pictureFit")
@@ -77,6 +77,37 @@ final class ChangingTheScreenTests: XCTestCase {
     }
 
     private func wishes(_ host: FakeUDPHost) async -> [Wish] { await Task.detached { host.wishes() }.value }
+
+    /// A PC falls silent only for a device that says that it plays the sound,
+    /// and an older PC, which doesn't know the word, never gets it.
+    func testThePCHearsWhereItsSoundPlays() async throws {
+        UserDefaults.standard.set(true, forKey: "playPCaudio")
+        let host = FakeUDPHost()
+        let manager = try await stream(host)
+        defer { manager.cancel() }
+        func asked() -> ScreenAsk? {
+            var screen = manager.screen
+            return screen.ask()
+        }
+        host.sendScreen(Self.state(.secondScreen), seq: 10)
+        try await until("the PC's screen") { manager.screen.side == .right }
+        XCTAssertNil(asked(), "nothing for an older PC")
+
+        var now = Self.state(.secondScreen)
+        (now.can, now.sound) = (now.can | Controls.Kind.sound.bit, Controls.Sound.onlyHere.rawValue)
+        host.sendScreen(now, seq: 11)
+        let first = await wishes(host)
+        XCTAssertEqual(first, [Wish(number: 1, kind: 7, value: Controls.Sound.here.rawValue)])
+        now.handled = 1
+        host.sendScreen(now, seq: 12)
+        try await until("read") { asked() == nil }
+
+        manager.refreshAudioPreference(false)
+        XCTAssertEqual(asked()?.wishes, [Wish(number: 2, kind: 7, value: Controls.Sound.notHere.rawValue)])
+        manager.refreshAudioPreference(true)
+        XCTAssertEqual(asked()?.wishes, [Wish(number: 3, kind: 7, value: Controls.Sound.here.rawValue)])
+        XCTAssertNil(manager.screenFailure)
+    }
 
     /// From here until the picture is back, nothing may look like a lost
     /// connection.
