@@ -1,0 +1,174 @@
+//! The window with nothing on the screen, for `scripts/e2e_every_role.sh`:
+//! debug builds with `test-hooks` only. The window's own code answers the
+//! devices and changes the mode, as it does while minimised, and what a person
+//! would click comes from a file. A made-up display driver stands in for the
+//! real one ([`FakeDisplay`]).
+//!
+//! `$ETERNAL_E2E_DIR/click.json` is `{"number": 3, "at": "home", "choose":
+//! "second"}`: `at` is `home` (a card of the home page), `tray` (the menu by
+//! the clock) or `device` (a switch on the page of the device's settings).
+//! `now.json` beside it says how things are.
+
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
+
+use eframe::egui;
+use eternal_wire::v2::control::{
+    DEVICE_DRAWING_MODE, DEVICE_TOUCH, MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET,
+};
+use serde_json::json;
+
+use super::home::Way;
+use super::{AnalyzerApp, Platform, ScreenMode};
+use crate::capture::second_screen::fake::FakeDisplay;
+use crate::control::{GuiControl, Presence};
+
+impl ScreenMode {
+    /// Every mode, one after the other. A new one doesn't compile until it is
+    /// here, and then `proto/testdata/every_role.json` needs its rows.
+    fn next(before: Option<Self>) -> Option<Self> {
+        match before {
+            None => Some(Self::Mirror),
+            Some(Self::Mirror) => Some(Self::Second),
+            Some(Self::Second) => Some(Self::Tablet),
+            Some(Self::Tablet) => None,
+        }
+    }
+
+    /// Its name in that table, and its number on the wire.
+    fn known_as(self) -> (&'static str, u8) {
+        match self {
+            Self::Mirror => ("mirror", MODE_MIRROR),
+            Self::Second => ("second", MODE_SECOND_SCREEN),
+            Self::Tablet => ("tablet", MODE_TABLET),
+        }
+    }
+}
+
+/// Every mode's name in the table, and its number on the wire.
+pub fn modes() -> Vec<(&'static str, u8)> {
+    std::iter::successors(ScreenMode::next(None), |mode| ScreenMode::next(Some(*mode)))
+        .map(ScreenMode::known_as)
+        .collect()
+}
+
+pub struct TestWindow {
+    app: AnalyzerApp,
+    ctx: egui::Context,
+    frame: eframe::Frame,
+    dir: PathBuf,
+    display: FakeDisplay,
+    clicked: u64,
+}
+
+impl TestWindow {
+    /// If the environment asks for one. Before the stream starts, which finds
+    /// the display driver there.
+    pub fn from_the_environment(control: &GuiControl) -> Option<Self> {
+        let dir = std::env::var_os("ETERNAL_E2E_DIR")?;
+        Some(Self::new(control.clone(), dir.into()))
+    }
+
+    pub fn new(control: GuiControl, dir: PathBuf) -> Self {
+        let display = FakeDisplay::new(Some(Duration::from_millis(500)), Duration::from_secs(10));
+        display.install(&control.shared, &dir, SystemTime::now());
+        control.shared.screen_controls.expect_window();
+        control.shared.pairing.lock().has_window();
+        let ctx = egui::Context::default();
+        let cc = eframe::CreationContext::_new_kittest(ctx.clone());
+        Self {
+            app: AnalyzerApp::for_platform(&cc, control, Platform::Windows),
+            ctx,
+            frame: eframe::Frame::_new_kittest(),
+            dir,
+            display,
+            clicked: 0,
+        }
+    }
+
+    /// What the window does several times a second.
+    pub fn pass(&mut self) {
+        let Self {
+            app, ctx, frame, ..
+        } = self;
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            eframe::App::logic(app, ui.ctx(), frame);
+        });
+        output.drop_without_applying_deltas();
+        self.click();
+        self.say();
+    }
+
+    fn click(&mut self) {
+        let file = std::fs::read(self.dir.join("click.json")).unwrap_or_default();
+        let Ok(click) = serde_json::from_slice::<serde_json::Value>(&file) else {
+            return;
+        };
+        let number = click["number"].as_u64().unwrap_or(0);
+        if number <= self.clicked {
+            return;
+        }
+        self.clicked = number;
+        let (at, choose) = (click["at"].as_str(), click["choose"].as_str());
+        let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
+        let mode =
+            std::iter::successors(ScreenMode::next(None), |mode| ScreenMode::next(Some(*mode)))
+                .find(|mode| Some(mode.known_as().0) == choose);
+        match (at, choose, mode) {
+            (Some("home"), _, Some(mode)) => self.app.choose_way(Way::Mode(mode), running),
+            (Some("home"), Some("deck"), _) => self.app.choose_way(Way::Deck, running),
+            (Some("tray"), _, Some(mode)) => self.app.set_screen_mode(mode, running),
+            (Some("device"), Some(switch), _) => {
+                let (kind, on) = match switch {
+                    "touch on" => (DEVICE_TOUCH, 1),
+                    "touch off" => (DEVICE_TOUCH, 0),
+                    "drawing on" => (DEVICE_DRAWING_MODE, 1),
+                    "drawing off" => (DEVICE_DRAWING_MODE, 0),
+                    _ => panic!("No such switch: {click}"),
+                };
+                let settings = &self.app.control.shared.device_settings;
+                settings.choose(kind, vec![on]);
+            }
+            _ => panic!("Nothing to click there: {click}"),
+        }
+        tracing::info!(%click, "E2E_CLICK");
+    }
+
+    fn say(&self) {
+        let shared = &self.app.control.shared;
+        let (running, address) = {
+            let stats = crate::stats::PIPELINE_STATS.lock();
+            (stats.pipeline_running, stats.listen_addr.clone())
+        };
+        let link = crate::transport::v3::qr_link(shared, &address, None);
+        let switches = self.display.toggles();
+        let session = shared.session.lock();
+        let now = json!({
+            "clicked": self.clicked,
+            "mode": self.app.screen_mode().known_as().0,
+            "running": running,
+            "who": match session.presence() {
+                Presence::Nobody => "nobody",
+                Presence::Buttons => "buttons",
+                Presence::Watching { heard: true } => "watching",
+                Presence::Watching { heard: false } => "silent",
+            },
+            "session": session.session_id(),
+            "buttons": session.deck_session().is_some(),
+            // Those that arrived whole at the device, by its own reports.
+            "pictures": session.last_report().map_or(0, |report| report.frames_complete),
+            "extra_monitor": switches.last().is_some_and(|(_, on)| *on),
+            "monitor_switches": switches.len(),
+            // It pairs a device, so the script keeps this folder to itself.
+            "link": link.as_deref(),
+        });
+        drop(session);
+        // Whoever reads it never finds half of it.
+        let half = self.dir.join("now.half");
+        let written = std::fs::write(&half, now.to_string())
+            .and_then(|()| std::fs::rename(&half, self.dir.join("now.json")));
+        if let Err(error) = written {
+            tracing::warn!(%error, "The test hears nothing");
+        }
+    }
+}

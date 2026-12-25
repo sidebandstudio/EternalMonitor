@@ -445,6 +445,51 @@ jobs:
             build/screenshots/ui-*
           retention-days: 7
 
+  every-role:
+    name: Every role with every mode (${{ matrix.way }})
+    # The real app with the real PC program, by proto/testdata/every_role.json.
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [wifi, cable]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen and streaming SDK
+        run: |
+          brew install xcodegen ffmpeg@7 pkgconf
+          echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@7)/lib/pkgconfig" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: every-role
+      - name: Create iPad simulator
+        id: sim
+        run: |
+          UDID=$(python3 scripts/ci_simulator.py ciroles com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M4-8GB com.apple.CoreSimulator.SimRuntime.iOS-18-6)
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+      - name: Meet in every combination
+        env:
+          EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
+        run: scripts/e2e_every_role.sh ${{ matrix.way }}
+      - name: Check the every-role artifact for secret values
+        id: evidence-scan
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/artifact_secrets.py scan --secrets GITHUB_TOKEN build/e2e/
+      - name: Retain what each meeting showed
+        if: always() && steps.evidence-scan.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: every-role-${{ matrix.way }}
+          path: build/e2e/
+          retention-days: 7
+
   system-e2e:
     name: System E2E (simulator streaming)
     # Measure the real encoder and client together on a fresh runner.
