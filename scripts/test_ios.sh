@@ -234,7 +234,14 @@ if (shots/'manifest.json').is_file():
         for attachment in test.get('attachments', []):
             shot=(test.get('testIdentifier'), attachment.get('suggestedHumanReadableName', '').split('_')[0])
             # Nobody touched the deck for a while.
-            if shot == ('DeckScreenTests/testTheFirstTouchInTheDarkOnlyWakesIt()', 'deck-dark'):
+            if shot in [('DeckScreenTests/testTheFirstTouchInTheDarkOnlyWakesIt()', 'deck-dark'),
+                        ('DeckScreenTests/testTheFirstTouchPressesAButtonWhileTheComputerIsThere()', 'deck-darker')]:
+                plain.add(attachment['exportedFileName'])
+            # With the largest text of a small iPhone nothing but words is there.
+            if shot == ('CameraScreenTests/testACameraWithoutAPictureSaysSo()', 'camera-dark-no-picture'):
+                plain.add(attachment['exportedFileName'])
+            # The same: the switch is off, so it has no color.
+            if shot == ('ControlPanelTests/testTheSoundRowFitsEveryLanguage()', 'sound-on-both-largest'):
                 plain.add(attachment['exportedFileName'])
             # Evidence of a simulator that got stuck while opening, on whatever
             # screen that happened.

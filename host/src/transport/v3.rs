@@ -87,8 +87,8 @@ use tracing::{info, warn};
 
 use super::link::{LinkId, PeerId};
 use super::session::{
-    declined, Actions, ConfigSource, Connections, EndReason, Goodbye, NotStreaming, Session,
-    HEARTBEAT_INTERVAL, HOLD_LIMIT, LIVENESS_TIMEOUT, REPORT_INTERVAL_MS,
+    declined, tablet_cap, Actions, ConfigSource, Connections, EndReason, Goodbye, NotStreaming,
+    Session, HEARTBEAT_INTERVAL, HOLD_LIMIT, LIVENESS_TIMEOUT, REPORT_INTERVAL_MS,
 };
 use crate::camera::wishes::Device;
 use crate::pairing::NewPairing;
@@ -381,8 +381,12 @@ impl HostCredentials for Credentials {
             .max(self.timestamps.get(dev_id).copied().unwrap_or(0))
     }
 
-    fn accept_template(&self, dev_id: &Id16) -> Accept {
+    fn accept_template(&self, dev_id: &Id16, hello: &HelloPayload) -> Accept {
         let mut accept = self.accept.clone();
+        if accept.host_caps & HOSTCAP_TABLET != 0 {
+            accept.host_caps &= !HOSTCAP_TABLET;
+            accept.host_caps |= tablet_cap(hello.feature_caps);
+        }
         accept.slot_status = HostCredentials::slot_status(self, dev_id);
         accept.rights = self.rights(dev_id);
         if accept.rights & RIGHT_CONTROLS == 0 {

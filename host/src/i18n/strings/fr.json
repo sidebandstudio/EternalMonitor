@@ -1359,5 +1359,9 @@
   "Another iPad wants to connect": "Un autre iPad veut se connecter",
   "Another device wants to connect": "Un autre appareil veut se connecter",
   "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "Un seul peut être connecté à la fois. Si vous déconnectez celui-ci, son image s'arrête et le code pour l'autre s'affiche ici.",
-  "Get the Beta on this PC too": "Obtenir la bêta sur ce PC aussi"
+  "Get the Beta on this PC too": "Obtenir la bêta sur ce PC aussi",
+  "{number} devices were paired": "{number} appareils ont été jumelés",
+  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Ils ne sont pas tous à vous ? Affichez-les et retirez celui qui ne l’est pas.",
+  "Play on the PC too": "Écouter aussi sur le PC",
+  "Play on the Mac too": "Écouter aussi sur le Mac"
 }

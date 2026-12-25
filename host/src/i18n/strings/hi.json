@@ -1359,5 +1359,9 @@
   "Another iPad wants to connect": "एक और iPad कनेक्ट होना चाहता है",
   "Another device wants to connect": "एक और डिवाइस कनेक्ट होना चाहता है",
   "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "एक समय में एक ही कनेक्ट रह सकता है। इसे डिस्कनेक्ट करने पर इसकी तस्वीर रुक जाएगी और दूसरे का कोड यहाँ दिखेगा।",
-  "Get the Beta on this PC too": "इस PC पर भी बीटा पाएँ"
+  "Get the Beta on this PC too": "इस PC पर भी बीटा पाएँ",
+  "{number} devices were paired": "{number} डिवाइस पेयर हो गए",
+  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}। सभी आपके नहीं हैं? उन्हें देखें और जो आपका नहीं है उसे निकालें।",
+  "Play on the PC too": "PC पर भी चलाएँ",
+  "Play on the Mac too": "Mac पर भी चलाएँ"
 }

@@ -55,6 +55,14 @@ function GetClassName(Window: Longword; Name: String; Size: Longint): Longint;
   external 'GetClassNameW@user32.dll stdcall setuponly';
 function IsWindowVisible(Window: Longword): Boolean;
   external 'IsWindowVisible@user32.dll stdcall setuponly';
+function IsWindowEnabled(Window: Longword): Boolean;
+  external 'IsWindowEnabled@user32.dll stdcall setuponly';
+function EnableWindow(Window: Longword; Yes: Boolean): Boolean;
+  external 'EnableWindow@user32.dll stdcall setuponly';
+function GetLastActivePopup(Window: Longword): Longword;
+  external 'GetLastActivePopup@user32.dll stdcall setuponly';
+function GetCapture: Longword;
+  external 'GetCapture@user32.dll stdcall setuponly';
 function AllowSetForegroundWindow(Process: Longword): Boolean;
   external 'AllowSetForegroundWindow@user32.dll stdcall setuponly';
 procedure NotifyWinEvent(Event, Window: Longword; ObjectId, Child: Longint);
@@ -1068,6 +1076,17 @@ begin
     Redraw(LanguageButton);
 end;
 
+{ Inno Setup disables its window while it waits for a program, and Windows
+  doesn't move a disabled one. After the files it can't be cancelled any more,
+  so there is nothing on it to press by mistake. A box in front of it, a
+  question or an error, keeps it disabled. }
+procedure LetItMove;
+begin
+  if (Shows = shWorking) and WizardForm.Visible and not WizardForm.CancelButton.Enabled and
+      not IsWindowEnabled(WizardForm.Handle) and (GetLastActivePopup(WizardForm.Handle) = WizardForm.Handle) then
+    EnableWindow(WizardForm.Handle, True);
+end;
+
 procedure NextFrame(Window, Message, Id, Time: Longword);
 var
   Passed: Longword;
@@ -1106,6 +1125,7 @@ begin
     PressNext := True;
   end;
 
+  LetItMove;
   Hover;
   { The wizard gives the focus to its own button behind the page. }
   if WizardForm.NextButton.Focused then
@@ -1135,7 +1155,10 @@ begin
       Turn(shReady);
   end;
 
-  if PressNext then begin
+  { While somebody drags the window, this runs inside Windows' own loop for that.
+    An installation that began there would hold it up, and the window couldn't be
+    moved again until the end. }
+  if PressNext and (GetCapture = 0) then begin
     PressNext := False;
     WizardForm.NextButton.OnClick(WizardForm.NextButton);
   end;

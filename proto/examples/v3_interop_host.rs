@@ -28,7 +28,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use eternal_wire::v2::PacketType;
 use eternal_wire::v3::host::{CloseReason, HostConfig, HostCredentials, HostOutput, HostSessions};
-use eternal_wire::v3::wire::{Accept, RecordState, SlotStatus};
+use eternal_wire::v3::wire::{Accept, HelloPayload, RecordState, SlotStatus};
 use eternal_wire::v3::{Id16, Key32, Random, SystemRandom, Zeroizing};
 
 /// Inner type of the harness's own query records. Below 0x40, so the
@@ -55,7 +55,7 @@ impl HostCredentials for Store {
         self.timestamps.borrow().get(dev_id).copied().unwrap_or(0)
     }
 
-    fn accept_template(&self, dev_id: &Id16) -> Accept {
+    fn accept_template(&self, dev_id: &Id16, _hello: &HelloPayload) -> Accept {
         Accept {
             heartbeat_interval_ms: 250,
             report_interval_ms: 500,

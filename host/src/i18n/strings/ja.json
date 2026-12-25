@@ -1359,5 +1359,9 @@
   "Another iPad wants to connect": "別のiPadが接続しようとしています",
   "Another device wants to connect": "別のデバイスが接続しようとしています",
   "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "接続できるのは一度に1台だけです。今の接続を切ると、その画面表示は止まり、もう1台用のコードがここに表示されます。",
-  "Get the Beta on this PC too": "このPCでもベータ版を使う"
+  "Get the Beta on this PC too": "このPCでもベータ版を使う",
+  "{number} devices were paired": "{number}台のデバイスとペアリングしました",
+  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}。自分のものでないデバイスがあれば、表示して外してください。",
+  "Play on the PC too": "PCでも鳴らす",
+  "Play on the Mac too": "Macでも鳴らす"
 }

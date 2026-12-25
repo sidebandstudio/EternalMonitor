@@ -9,8 +9,8 @@ struct ControlPanel: View, Equatable {
     /// Everything that can be pressed, also what the keyboard moves between.
     enum Action: Hashable {
         case mode(ScreenControls.Mode), side(ScreenControls.Side), text(ScreenControls.TextSize)
-        case turn, position, sound, keyboard, fit, stayAwake, touch, drawingMode
-        case tool, area, dim, moveOnly, matchDisplay, resetArea
+        case turn, position, sound, soundOnBoth, keyboard, fit, stayAwake, touch, drawingMode
+        case tool, area, dim, moveOnly, grid, strokes, matchDisplay, resetArea
         case slider(Slider)
         case settings, disconnect, done
         case tab(Page), deck(UInt32, Deck.Part), deckAdd(UInt32), deckPage(Int), onlyDeck
@@ -64,6 +64,8 @@ struct ControlPanel: View, Equatable {
         var hasPen = false
         var moveOnly = false
         var dimmed = false
+        var grid = TabletGrid.wide
+        var strokes = TabletStrokes.fading
         /// The pad shows, so there is something to dim.
         var canDim = true
         var area = TabletLayout()
@@ -92,8 +94,10 @@ struct ControlPanel: View, Equatable {
     private var narrow: Bool { width < 520 || textSize.isAccessibilitySize }
     /// Very large text on an upright iPhone: a word needs the whole width.
     private var slim: Bool { DeviceNoun.isPhone && width < 520 && textSize.isAccessibilitySize }
-    /// Settings and Disconnect stay in sight below the tiles.
     private var compact: Bool { low && !narrow }
+    /// Settings and Disconnect stay in sight below the tiles, however many
+    /// there are.
+    private var footStays: Bool { compact && page == .tiles }
     private var screen: ScreenControls { facts.screen }
     private var mac: Bool { screen.isMac }
     private var kind: Computer.Kind { mac ? .mac : .windows }
@@ -124,7 +128,7 @@ struct ControlPanel: View, Equatable {
                         foot.padding(.top, 2)
                     }
                 }
-                .padding(compact ? 13 : 18)
+                .padding(footStays ? [.horizontal, .top] : .all, compact ? 13 : 18)
                 // The longest words, as "Einstellungen", in one piece.
                 .dynamicTypeSize(...(slim ? .accessibility4 : .accessibility5))
                 .background(GeometryReader { Color.clear.preference(key: MoreBelow.self, value: $0.frame(in: .named(MoreBelow.panel)).maxY) })
@@ -134,6 +138,7 @@ struct ControlPanel: View, Equatable {
             .accessibilityIdentifier("display.panel")
             .coordinateSpace(.named(MoreBelow.panel))
             .overlayPreferenceValue(MoreBelow.self) { MoreBelow.Hint(end: $0) }
+            if footStays { foot.padding(.top, 12).padding([.horizontal, .bottom], 13) }
         }
         .frame(width: width)
         .background(shape.fill(Color(hex: 0x111113)))
@@ -196,6 +201,11 @@ struct ControlPanel: View, Equatable {
                 }
             }
             if screen.mode == .secondScreen, turnComes || screen.can(.text) { textRow }
+            if facts.hasSound, facts.soundHere, let both = screen.soundOnBoth {
+                switchRow(.soundOnBoth, L("Play on your PC too", on: kind),
+                          both ? L("The sound plays on both") : L("If possible, the sound plays only on this iPad"),
+                          on: both, id: "display.soundOnBoth")
+            }
             if let touch = facts.touch {
                 switchRow(.touch, mac ? L("Touch controls your Mac") : L("Touch controls your PC"), touch ? L("Tap to click, drag to move") : L("Off. You can only look"),
                           on: touch, id: "display.touch")
@@ -212,7 +222,7 @@ struct ControlPanel: View, Equatable {
                 note(failure.sentence(mac: mac), "exclamationmark.triangle", Theme.warning)
                     .accessibilityIdentifier("display.screenFailure")
             }
-            foot.padding(.top, 2)
+            if !footStays { foot.padding(.top, 2) }
         }
     }
 
@@ -263,6 +273,8 @@ struct ControlPanel: View, Equatable {
         tile(.dim, L("Dim screen"), facts.dimmed ? L("On") : L("Off"), "moon", on: facts.dimmed, enabled: facts.canDim, id: "tablet.blank")
         tile(.moveOnly, L("Move without clicking"), facts.moveOnly ? L("On") : L("Off"), "cursorarrow.motionlines",
              on: facts.moveOnly, id: "tablet.moveOnly")
+        tile(.grid, L("Grid"), facts.grid.words, "grid", on: facts.grid != .off, id: "tablet.grid")
+        tile(.strokes, L("Show strokes"), facts.strokes.words, "scribble.variable", on: facts.strokes != .off, id: "tablet.strokes")
     }
 
     private func tile(_ action: Action, _ title: String, _ detail: String, _ symbol: String, on: Bool = false, lit: Bool = false,
@@ -592,6 +604,25 @@ extension ScreenControls.TextSize {
     }
 }
 
+extension TabletGrid {
+    var words: String {
+        switch self {
+        case .off: L("Off")
+        case .wide: L("Wide")
+        case .fine: L("Fine")
+        }
+    }
+}
+
+extension TabletStrokes {
+    var words: String {
+        switch self {
+        case .off: L("Off")
+        case .fading: L("For a few seconds")
+        }
+    }
+}
+
 extension ScreenControls.Mode {
     var title: String {
         switch self {
@@ -632,7 +663,7 @@ extension ScreenControls.Failure {
         case .turn: L("Your PC couldn't turn this screen.")
         case .text: mac ? L("Your Mac couldn't change the text size.") : L("Your PC couldn't change the text size.")
         // The tour never fails.
-        case .fit, .tour: mac ? L("Your Mac couldn't change the picture.") : L("Your PC couldn't change the picture.")
+        case .fit, .tour, .sound: mac ? L("Your Mac couldn't change the picture.") : L("Your PC couldn't change the picture.")
         }
     }
 }
@@ -790,15 +821,25 @@ private struct TourScroll<Content: View>: View {
     }
 }
 
-/// As tall as its content, or as there is room for, and then it scrolls.
+/// As tall as its content, or as there is room for, and then the first part
+/// scrolls. A second one stays below it.
 private struct FitOrScroll: Layout {
+    private func below(_ width: CGFloat?, _ subviews: Subviews) -> CGFloat {
+        subviews.dropFirst().reduce(0) { $0 + $1.sizeThatFits(.init(width: width, height: nil)).height }
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let whole = subviews[0].sizeThatFits(.init(width: proposal.width, height: nil))
-        return CGSize(width: whole.width, height: min(whole.height, proposal.height ?? .infinity))
+        return CGSize(width: whole.width, height: min(whole.height + below(proposal.width, subviews), proposal.height ?? .infinity))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews[0].place(at: bounds.origin, proposal: .init(bounds.size))
+        var y = bounds.minY + max(0, bounds.height - below(bounds.width, subviews))
+        subviews[0].place(at: bounds.origin, proposal: .init(width: bounds.width, height: y - bounds.minY))
+        for part in subviews.dropFirst() {
+            part.place(at: CGPoint(x: bounds.minX, y: y), proposal: .init(width: bounds.width, height: nil))
+            y += part.sizeThatFits(.init(width: bounds.width, height: nil)).height
+        }
     }
 }
 

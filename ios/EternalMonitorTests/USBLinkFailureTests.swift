@@ -1339,6 +1339,47 @@ final class USBLinkFailureTests: XCTestCase {
         try await until("the session") { manager.hostInfo != nil }
     }
 
+    /// A PC whose cable was out asks for the iPad until it is connected. One
+    /// that has just turned it down isn't asked again on the same line. A
+    /// click on Connect there counts, and so does the cable out and in again,
+    /// also into a PC that asks for nothing.
+    func testAPCThatTurnedTheCableDownIsTriedAgainOnlyWhenSomebodyActs() async throws {
+        let previousUSB = UserDefaults.standard.object(forKey: "allowUSB")
+        defer { UserDefaults.standard.set(previousUSB, forKey: "allowUSB") }
+        UserDefaults.standard.set(false, forKey: "allowUSB")
+        var timing = answering
+        timing.cableHoldSleep = { _ in try? await Task.sleep(for: .seconds(600)) }
+        for status in [HelloStatus.busy, .versionUnsupported, .tabletNeedsInput] {
+            for clicks in [true, false] {
+                let (manager, first) = try await connectOverCable(timing: timing)
+                var cables = [first]
+                defer { cables.forEach { $0.stop() }; manager.cancel() }
+                await refuse(status, version: status == .versionUnsupported ? 1 : 2)
+                try await until("the refusal shows") { manager.state == .disconnected }
+                cables.append(try await plugIn(manager))
+                if clicks {
+                    await hearsQuiet(answer: .connect)
+                } else {
+                    // A slow PC: it was asked twice, and answers both.
+                    try await Task.sleep(for: .seconds(1.5))
+                    try say(.call(.connect))
+                    try say(.call(.connect))
+                }
+                try await Task.sleep(for: .seconds(0.5))
+                XCTAssertEqual(manager.state, .disconnected, "\(status): it tried again by itself")
+                XCTAssertTrue(manager.cableIsIn)
+                if clicks {
+                    try say(.call(.connect))
+                } else {
+                    unplug()
+                    try await until("the cable is out") { !manager.cableIsIn }
+                    cables.append(try await plugIn(manager))
+                }
+                try await until("\(status), Connect clicked: \(clicks)") { manager.state == .connecting }
+            }
+        }
+    }
+
     /// The PC still holds this iPad's cable session and answers the Wi-Fi
     /// fallback with Busy, then frees up.
     func testBusyDuringTheFallbackRetriesUntilThePCIsFree() async throws {

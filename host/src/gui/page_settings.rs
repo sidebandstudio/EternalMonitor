@@ -199,49 +199,50 @@ impl AnalyzerApp {
             Some(Err(why)) => return self.no_list_row(ui, why),
             Some(Ok(devices)) => devices,
         };
-        let (remove, cancel) = (tr("Remove"), tr("Cancel"));
         for device in devices {
             let this = NewPairing {
-                name: device.name.clone(),
+                name: device.name,
                 slot: Some(device.slot),
             };
-            if self.removing.as_ref() == Some(&this) {
-                let (title, text) = self.remove_question(&this);
-                let width = widgets::buttons_width(ui, &[remove, cancel]);
-                let mut answer = None;
-                ui.push_id((device.slot, "question"), |ui| {
-                    widgets::setting_row(ui, &title, &text, width, |ui| {
-                        answer = widgets::remove_or_cancel(ui);
-                    });
-                });
-                widgets::rule(ui);
-                if let Some(yes) = answer {
-                    self.removing = None;
-                    if yes {
-                        self.remove_ipad(&this);
-                    }
-                }
-                continue;
-            }
-            let state = if device.connected {
-                tr("Connected")
-            } else {
-                ""
-            };
-            let width = widgets::button_width(ui, None, remove);
-            let mut clicked = false;
-            ui.push_id(device.slot, |ui| {
-                widgets::setting_row(ui, &device.name, state, width, |ui| {
-                    let button = widgets::button(ui, Tone::Secondary, None, remove);
-                    let name = format!("{remove}, {}", device.name);
-                    widgets::automation_id_as(&button, "Remove", &name);
-                    clicked = button.clicked();
+            self.pairing_row(ui, &this, device.connected);
+            widgets::rule(ui);
+        }
+    }
+
+    /// One paired device, with a way to remove it that asks first.
+    pub(super) fn pairing_row(&mut self, ui: &mut Ui, this: &NewPairing, connected: bool) {
+        let remove = tr("Remove");
+        if self.removing.as_ref() == Some(this) {
+            let (title, text) = self.remove_question(this);
+            let width = widgets::buttons_width(ui, &[remove, tr("Cancel")]);
+            let mut answer = None;
+            ui.push_id((this.slot, "question"), |ui| {
+                widgets::setting_row(ui, &title, &text, width, |ui| {
+                    answer = widgets::remove_or_cancel(ui);
                 });
             });
-            widgets::rule(ui);
-            if clicked {
-                self.removing = Some(this);
+            if let Some(yes) = answer {
+                self.removing = None;
+                if yes {
+                    self.remove_ipad(this);
+                }
             }
+            return;
+        }
+        let name = self.shown_name(this);
+        let state = if connected { tr("Connected") } else { "" };
+        let width = widgets::button_width(ui, None, remove);
+        let mut clicked = false;
+        ui.push_id(this.slot, |ui| {
+            widgets::setting_row(ui, name, state, width, |ui| {
+                let button = widgets::button(ui, Tone::Secondary, None, remove);
+                let name = format!("{remove}, {name}");
+                widgets::automation_id_as(&button, "Remove", &name);
+                clicked = button.clicked();
+            });
+        });
+        if clicked {
+            self.removing = Some(this.clone());
         }
     }
 

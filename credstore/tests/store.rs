@@ -220,11 +220,15 @@ fn the_snapshot_answers_the_session_table() {
     let removed = creds.slot_status(&id(0x41));
     assert!(removed.held.is_empty());
     assert_eq!(removed.tombstones, vec![id(0x41)]);
-    let accept = creds.accept_template(&id(0x11));
+    let accept = creds.accept_template(&id(0x11), &Default::default());
     assert_eq!(accept.host_name, "PC");
     assert_eq!(accept.slot_status, status);
     assert_eq!(accept.rights, 0x11);
-    assert_eq!(creds.accept_template(&id(0x41)).rights, 0, "removed");
+    assert_eq!(
+        creds.accept_template(&id(0x41), &Default::default()).rights,
+        0,
+        "removed"
+    );
     assert_eq!(creds.slot_status(&id(0x99)), Default::default());
     // A snapshot is immutable: later operations publish a new one.
     store.remove(&[id(0x11)]).unwrap();

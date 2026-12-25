@@ -172,6 +172,8 @@ struct StreamControls: View {
     @AppStorage("tablet.matchDisplay") private var matchDisplay = true
     @AppStorage("tablet.tool") private var tool = TabletTool.first
     @AppStorage("tablet.moveOnly") private var moveOnly = false
+    @AppStorage("tablet.grid") private var grid = TabletGrid.wide
+    @AppStorage("tablet.strokes") private var strokes = TabletStrokes.fading
     @State private var frames = PanelFrames()
     /// Where the open panel ends, and how much the words about a change of
     /// mode need below it.
@@ -417,7 +419,7 @@ struct StreamControls: View {
             touch: connection.pcFollowsSettings && !connection.sessionTabletMode && !connection.sessionDrawingMode ? settings.controlPC : nil,
             drawingMode: settings.drawingMode || connection.sessionDrawingMode ? settings.drawingMode : nil,
             failure: connection.screenFailure,
-            tool: tool, hasPen: connection.sessionHasPen, moveOnly: moveOnly, dimmed: model.dimmed,
+            tool: tool, hasPen: connection.sessionHasPen, moveOnly: moveOnly, dimmed: model.dimmed, grid: grid, strokes: strokes,
             canDim: !connection.signalLost && (connection.hostStreamConfig?.width ?? 0) > 0,
             area: TabletLayout(scale: scale, horizontal: horizontal, vertical: vertical, matchDisplay: matchDisplay))
     }
@@ -439,6 +441,9 @@ struct StreamControls: View {
             connection.showPicture(settings.pictureFit == .fill ? .fit : .fill, settings)
             model.tourGoesOn(from: .picture, after: 0.7)
         case .sound: settings.playPCaudio.toggle()
+        case .soundOnBoth:
+            guard let both = connection.screen.soundOnBoth else { return }
+            connection.choose(.sound, (both ? ScreenControls.Sound.onlyHere : .onBoth).rawValue)
         case .stayAwake: settings.keepScreenAwake.toggle()
         case .touch: settings.controlPC.toggle()
         case .drawingMode:
@@ -466,6 +471,8 @@ struct StreamControls: View {
         case .tool: tool = tool == .pencil ? .finger : .pencil
         case .dim: model.dimmed.toggle()
         case .moveOnly: moveOnly.toggle()
+        case .grid: grid = grid.next
+        case .strokes: strokes = strokes.next
         case .matchDisplay: matchDisplay.toggle()
         case .resetArea: (scale, horizontal, vertical, matchDisplay) = (1, 0.5, 0.5, true)
         case .slider: break
