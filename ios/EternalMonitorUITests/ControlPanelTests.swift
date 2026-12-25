@@ -56,6 +56,21 @@ final class ControlPanelTests: UITestCase {
         }
     }
 
+    /// The first hint is all on the screen in the largest text, with the
+    /// handle in the middle and at either end.
+    func testTheHintStaysOnTheScreen() {
+        for place in ["0.5", "0.05", "0.95"] {
+            let app = launch("second", [:], ["-controlsFound", "NO", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"],
+                             handle: place)
+            let hint = app.buttons["Tap here for text size, sound and more"]
+            XCTAssertTrue(hint.waitForExistence(timeout: 10), place)
+            Thread.sleep(forTimeInterval: 0.6)  // It has faded in.
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(hint.frame), "\(place): \(hint.frame) in \(app.windows.firstMatch.frame)")
+            XCTAssertGreaterThanOrEqual(hint.frame.minY, app.controlsHandle.frame.maxY, place)
+            capture("hint-\(place)", app: app)
+        }
+    }
+
     func testEveryChoiceIsMadeAndConfirmed() {
         let app = launch("second")
         app.openControls()
