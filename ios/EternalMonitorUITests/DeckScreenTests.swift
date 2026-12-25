@@ -4,13 +4,15 @@ import XCTest
 /// (`EM_UI_PREVIEW=deck|deck-panel`).
 final class DeckScreenTests: UITestCase {
     private func launch(_ preview: String, _ trouble: String? = nil, dimsAfter seconds: Int? = nil,
-                        named name: String? = nil, drawing: Bool = false, largeKeys: Bool = false) -> XCUIApplication {
+                        named name: String? = nil, drawing: Bool = false, largeKeys: Bool = false, films: Bool = false,
+                        _ arguments: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO", "-controlsFound", "YES",
-                               "-deck.largeKeys", largeKeys ? "YES" : "NO"]
+                               "-deck.largeKeys", largeKeys ? "YES" : "NO"] + arguments
         app.launchEnvironment = ["EM_UI_PREVIEW": preview, "EM_UI_PANEL": "deck"]
         app.launchEnvironment["EM_UI_DECK"] = trouble
+        app.launchEnvironment["EM_UI_CAMERA"] = films ? "1" : nil
         app.launchEnvironment["EM_UI_DIM"] = seconds.map(String.init)
         app.launchEnvironment["EM_UI_GIVEN_NAME"] = name
         app.launchEnvironment["EM_UI_PC_DRAWING"] = drawing ? "1" : nil
@@ -112,6 +114,42 @@ final class DeckScreenTests: UITestCase {
         XCTAssertTrue(waitUntil { isSeen(record) && app.buttons["deck.page.2"].isSelected })
         app.buttons["deck.page.1"].tap()
         XCTAssertTrue(waitUntil { isSeen(notes) })
+    }
+
+    /// The camera's bar has the bottom of the screen to itself, and the page's
+    /// dots and its place for one more button stay above it.
+    func testTheCamerasBarCoversNoButton() {
+        let largest = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        for (name, side, arguments) in [("upright", UIDeviceOrientation.portrait, []), ("sideways", .landscapeLeft, []),
+                                        ("largest-text", .portrait, largest), ("arabic", .landscapeLeft, ["-appLanguage", "ar"])] {
+            rotate(side)
+            let app = launch("deck", largeKeys: true, films: true, arguments)
+            let stop = app.buttons["camera.stop"], first = app.buttons["deck.1"]
+            XCTAssertTrue(first.waitForExistence(timeout: 15), name)
+            XCTAssertTrue(stop.waitForExistence(timeout: 15), name)
+            assertTurned(app, to: side)
+            let bar = app.descendants(matching: .any)["camera.bar"].firstMatch, dot = app.buttons["deck.page.1"]
+            XCTAssertTrue(waitUntil { dot.isHittable && dot.frame.maxY <= bar.frame.minY + 12 }, "\(name): \(dot.frame) \(bar.frame)")
+            capture("deck-films-\(name)")
+            // Lower ones are a scroll away, under the edge of the page.
+            for key in app.buttons.matching(NSPredicate(format: "identifier MATCHES %@", "deck\\.[0-9]+")).allElementsBoundByIndex
+            where key.isHittable && !app.scrollViews.element(boundBy: 0).frame.isEmpty {
+                let seen = key.frame.intersection(app.scrollViews.element(boundBy: 0).frame)
+                XCTAssertFalse(seen.intersects(bar.frame), "\(name): \(key.identifier) \(seen) \(bar.frame)")
+            }
+            let add = app.buttons["deck.add"].firstMatch
+            XCTAssertTrue(app.swipeUp(toReveal: add), name)
+            XCTAssertTrue(add.isHittable, name)
+            // Changing the buttons, and the end of the camera.
+            app.buttons["deck.change"].tap()
+            XCTAssertTrue(app.buttons["deck.done"].waitForExistence(timeout: 5), name)
+            capture("deck-films-changing-\(name)")
+            app.buttons["deck.done"].tap()
+            let height = dot.frame.minY
+            stop.tap()
+            XCTAssertTrue(waitUntil { dot.frame.minY > height + 40 }, "\(name): the keys take the room back")
+        }
+        rotate(.portrait)
     }
 
     private func waitUntil(_ condition: @escaping () -> Bool) -> Bool {

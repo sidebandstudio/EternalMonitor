@@ -52,7 +52,8 @@ struct CameraOverlay: View {
         if overPicture, model.asksAbout == nil {
             CameraBar(model: model, side: side, limit: limit)
                 .takesTouches()
-                .padding(12)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { model.barHeight = $0 }
+                .padding(CameraModel.barMargin)
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
         } else if !overPicture {

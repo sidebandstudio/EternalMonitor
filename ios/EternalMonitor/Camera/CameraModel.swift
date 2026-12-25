@@ -72,6 +72,12 @@ final class CameraModel: ObservableObject {
     var isOn: Bool { if case .on = phase { true } else { false } }
     /// Oneself, while the camera is on.
     var previewLayer: CameraPreviewLayer? { feed?.source.preview }
+    /// How high the bar over the PC's screen is now, as large as its text.
+    @Published var barHeight: CGFloat = 0
+    /// What the bar takes of the bottom of the screen. The deck's keys end
+    /// above it.
+    var barRoom: CGFloat { phase.isFilming && barHeight > 0 ? barHeight + Self.barMargin : 0 }
+    static let barMargin: CGFloat = 12
 
     private let access: Access
     private let makeSource: () -> CameraSource

@@ -9,6 +9,7 @@ struct DeckScreen: View {
     @ObservedObject var model: DeckModel
     /// The same as `controls.deckMover`, to see what it does.
     @ObservedObject var mover: DeckMover
+    @ObservedObject var camera: CameraModel
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject private var computers = ComputerNames.shared
 
@@ -33,6 +34,19 @@ struct DeckScreen: View {
 
     private var pages: [Deck.Page] { mover.arranged(model.deck.pages ?? []) }
 
+    /// What the camera's bar takes of the bottom, once no button is held: that
+    /// one stays under the finger.
+    @State private var barRoom: CGFloat = 0
+    /// The header is at the very top of the screen, and at its right corner.
+    @State private var atTheTop = false
+    @State private var atTheCorner = false
+    private var isFilming: Bool { camera.phase.isFilming }
+
+    private func makeRoom() {
+        guard mover.held == nil, barRoom != camera.barRoom else { return }
+        withAnimation(reduceMotion ? nil : Motion.gentle) { barRoom = camera.barRoom }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -46,8 +60,11 @@ struct DeckScreen: View {
                         keys(editor, room.size, room.safeAreaInsets)
                     }
                 }
+                .padding(.bottom, barRoom)
             }
         }
+        .onChange(of: camera.barRoom, initial: true) { makeRoom() }
+        .onChange(of: mover.held == nil) { makeRoom() }
         .foregroundStyle(Theme.text)
         .background(Theme.canvas.ignoresSafeArea())
         .overlay {
@@ -127,7 +144,19 @@ struct DeckScreen: View {
         .frame(minHeight: Self.headerHeight)
         .besideWindowButtons(.horizontal)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        // The camera's red edge is there.
+        .padding(.top, isFilming && atTheTop ? 6 : 0)
+        // And the system's green light, on the right in every language.
+        .padding(direction == .rightToLeft ? .leading : .trailing, isFilming && atTheCorner ? Self.lightWidth : 0)
+        .animation(reduceMotion ? nil : Motion.gentle, value: isFilming)
+        .onGeometryChange(for: [Bool].self) { [direction] room in
+            let edges = room.safeAreaInsets
+            let isTop = edges.top < 12
+            return [isTop, isTop && (direction == .rightToLeft ? edges.leading : edges.trailing) < 12]
+        } action: { (atTheTop, atTheCorner) = ($0[0], $0[1]) }
     }
+    /// Its middle is about 26 points from both edges.
+    private static let lightWidth: CGFloat = 24
 
     private func bar(says: Bool) -> some View {
         HStack(spacing: 10) {
