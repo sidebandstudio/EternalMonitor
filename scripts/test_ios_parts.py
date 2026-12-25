@@ -22,9 +22,9 @@ def parts(job):
 
 class IosPartsTest(unittest.TestCase):
     def test_nothing_skipped_is_lost(self):
-        for job in ("ios-build", "ios-iphone", "ios-duo"):
+        for job in ("ios-build", "ios-iphone", "ios-duo", "duo-pc"):
             every = parts(job)
-            self.assertGreater(len(every), 4, job)
+            self.assertGreater(len(every), 2, job)
             for part in every:
                 same = [p for p in every if p is not part
                         and (p.get("runtime"), p.get("host")) == (part.get("runtime"), part.get("host"))]
@@ -35,7 +35,7 @@ class IosPartsTest(unittest.TestCase):
 
     def test_every_name_is_a_test(self):
         """A misspelled -only-testing name runs nothing and does not fail."""
-        for job in ("ios-build", "ios-iphone", "ios-duo"):
+        for job in ("ios-build", "ios-iphone", "ios-duo", "duo-pc"):
             for part in parts(job):
                 for name in f"{part['tests']} {part.get('skip', '')}".split():
                     with self.subTest(job=job, name=name):

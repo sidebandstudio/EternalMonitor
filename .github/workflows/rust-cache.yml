@@ -12,6 +12,8 @@ on:
     branches: [main, "release/*-candidate"]
     paths:
       - .github/workflows/rust-cache.yml
+      - .github/actions/ffmpeg/**
+      - scripts/ci_ffmpeg.sh
       - "**/Cargo.toml"
       - Cargo.lock
       - rust-toolchain.toml
@@ -84,10 +86,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Install FFmpeg 7.1 SDK
-        run: |
-          brew install ffmpeg@7 pkgconf
-          echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@7)/lib/pkgconfig" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/ffmpeg
+        with:
+          save: true
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: dev
@@ -103,11 +104,37 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Install FFmpeg 7.1 SDK
-        run: |
-          brew install ffmpeg@7 pkgconf
-          echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@7)/lib/pkgconfig" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/ffmpeg
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: stream-host
       - run: cargo build --release -p eternal-host --features usb-direct,test-hooks --locked
+      # The one the iPhone Duo tests of ci.yml meet. It never changes.
+      - uses: actions/cache/restore@v4
+        id: older
+        with:
+          path: build/pc-0.3.9
+          key: pc-0.3.9-091f8fe2-1
+          lookup-only: true
+      - name: Build the PC program 0.3.9
+        if: steps.older.outputs.cache-hit != 'true'
+        run: |
+          EM_HOST_COMMIT=091f8fe2a1dc319be3aad9dc93e9dd6e0f84cfdd scripts/build_test_host.sh
+          mkdir -p build/pc-0.3.9
+          cp target/release/eternal-host build/pc-0.3.9/
+      - if: steps.older.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/pc-0.3.9
+          key: pc-0.3.9-091f8fe2-1
+
+  # iPhone Duo's simulator needs this newer macOS, which has its own packages.
+  ffmpeg-newer:
+    name: FFmpeg for the iPhone Duo tests
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/ffmpeg
+        with:
+          save: true

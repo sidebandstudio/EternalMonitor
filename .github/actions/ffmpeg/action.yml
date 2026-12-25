@@ -1,0 +1,28 @@
+name: FFmpeg 7.1 for a Mac
+description: >-
+  Puts Homebrew's ffmpeg@7 in place. Homebrew unpacks its 55 packages one after
+  another, which takes two minutes, so rust-cache.yml keeps them in one archive.
+  Without that archive, or if it does not run here, Homebrew installs them.
+inputs:
+  save:
+    description: Keep the archive. Only rust-cache.yml does, so there is one per branch and not one per pull request.
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - id: name
+      shell: bash
+      run: echo "key=brew-ffmpeg@7-$ImageOS-$(uname -m)-1" >> "$GITHUB_OUTPUT"
+    - id: kept
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/ffmpeg-packages.tar
+        key: ${{ steps.name.outputs.key }}
+    - id: install
+      shell: bash
+      run: scripts/ci_ffmpeg.sh "$HOME/ffmpeg-packages.tar" ${{ inputs.save == 'true' && '--keep' || '' }}
+    - if: inputs.save == 'true' && steps.kept.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/ffmpeg-packages.tar
+        key: ${{ steps.name.outputs.key }}
