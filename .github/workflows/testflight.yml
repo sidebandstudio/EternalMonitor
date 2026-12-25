@@ -15,13 +15,23 @@ on:
     # 0.3.8 fixes Windows display cleanup only. Keep the current iPad build.
     tags: ["v*", "!v0.3.8"]
   pull_request:
+    # What goes into the archive, and what checks it.
+    paths:
+      - .github/workflows/testflight.yml
+      - Cargo.toml
+      - i18n/**
+      - ios/**
+      - proto/testdata/**
+      - RELEASE_NOTES.md
+      - scripts/**
 
 permissions:
   contents: read
 
 concurrency:
   group: testflight-${{ github.ref }}
-  cancel-in-progress: false
+  # A newer push to a pull request replaces its archive. An upload always finishes.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # A pull request runs its own scripts, so it builds here with no secrets in
