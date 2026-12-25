@@ -151,8 +151,7 @@ enum UIPreview {
             }
             manager.camera.preview()
         case "restoring":
-            manager.transportMode = "WiFi"
-            manager.state = .connected
+            manager.previewScreen(.mirror)
             manager.pictureRestoring = true
         case "weak-wifi":
             manager.transportMode = "WiFi"
@@ -163,8 +162,7 @@ enum UIPreview {
             manager.state = .connected
             manager.pcLocked = true
         case "no-display":
-            manager.transportMode = "WiFi"
-            manager.state = .connected
+            manager.previewScreen(.mirror)
             manager.pcNoDisplay = true
         case "needs-windows-11":
             manager.transportMode = "WiFi"
