@@ -806,7 +806,7 @@ or 200 %, as on any monitor. The Duo's outer screen has 100, 125 and 150 %.
   movement.
 - That took up to four minutes on a PC that needed 6.8 of its 8.3 ms to convert and
   encode a picture at 120 a second, and began anew with each connection. So the time a
-  picture takes is measured too. If it is more than 60 % of what there is, even in the
+  picture takes is measured too. If it is more than 70 % of what there is, even in the
   best second so far, no game is to blame: the three slow stretches may follow each
   other at once, nine seconds of movement, and the next connection and another text size
   start with the smaller size. A card that was faster before the game started has the

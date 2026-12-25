@@ -53,8 +53,9 @@ const APART: Duration = Duration::from_secs(60);
 const WITHIN: Duration = Duration::from_secs(10 * 60);
 /// So much of the time between two pictures goes into converting and encoding
 /// one. Some take longer than others, so pictures are lost long before it is
-/// all of it: 6.8 of the 8.3 ms at 120 lost more than one in ten.
-const TAKES_LONG: f64 = 0.6;
+/// all of it: 6.8 of the 8.3 ms at 120 lost more than one in ten. A fast
+/// card with BGRA needs 4.6 to 4.9 at that size, which is well below.
+const TAKES_LONG: f64 = 0.7;
 /// It is measured over a second with at least so many pictures.
 const MEASURED: u32 = 30;
 /// How long a PC that was too slow has the smaller size. Twice as long each
@@ -941,10 +942,10 @@ mod tests {
         let sharp = SharpText::default();
         let mut now = Instant::now();
         sharp.encoder_opened("h264_amf", 120, false, now);
-        assert_eq!(moves(&sharp, &mut now, 10, 4.0), None);
+        assert_eq!(moves(&sharp, &mut now, 10, 5.5), None);
         assert_eq!(moves(&sharp, &mut now, 60, 9.0), None);
         for _ in 0..20 {
-            assert_eq!(moves(&sharp, &mut now, 300, 4.0), None);
+            assert_eq!(moves(&sharp, &mut now, 300, 5.5), None);
             assert_eq!(moves(&sharp, &mut now, 60, 9.0), None);
         }
     }
