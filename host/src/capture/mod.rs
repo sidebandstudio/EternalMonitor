@@ -9,6 +9,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use ffmpeg_next::frame::Video;
 use parking_lot::{Condvar, Mutex};
 #[cfg(any(windows, test, debug_assertions))]
 use tracing::warn;
@@ -344,6 +345,8 @@ pub struct FrameSlot {
 struct SlotInner {
     state: Mutex<SlotState>,
     condvar: Condvar,
+    /// For [`FrameSlot::next_ahead`].
+    ahead: Condvar,
     /// Runs after [`FrameSlot::take_within`] took a frame and let go of the
     /// mailbox, where a taker can be descheduled.
     #[cfg(test)]
@@ -354,6 +357,41 @@ struct SlotInner {
 struct SlotState {
     frame: Option<RawFrame>,
     closed: bool,
+    ahead: AheadState,
+}
+
+/// The next frame is converted while the encoder has the one before (see
+/// `encoder::ahead`). Whoever takes a frame gets the newest as before: the
+/// converted one only if no newer came, or if its conversion was still going
+/// on, which takes no longer than converting the newer one then would.
+#[derive(Default)]
+struct AheadState {
+    /// Where the next frame goes, once [`FrameSlot::convert_ahead`] asked.
+    into: Option<Video>,
+    converting: bool,
+    /// Someone waits in a take: a frame that comes now goes to them as it is.
+    taking: bool,
+    /// The converted frame, until it is taken or a newer one comes.
+    ready: Option<RawFrame>,
+    done: Option<Converted>,
+    ended: bool,
+}
+
+/// What came of converting a frame ahead.
+pub(crate) struct Converted {
+    pub(crate) picture: Video,
+    /// Number and time of the frame, unless it could not be converted.
+    pub(crate) of: Option<(u64, Instant)>,
+    pub(crate) took: Duration,
+}
+
+impl SlotState {
+    fn take(&mut self) -> Option<RawFrame> {
+        if self.ahead.converting {
+            return None;
+        }
+        self.ahead.ready.take().or_else(|| self.frame.take())
+    }
 }
 
 impl FrameSlot {
@@ -362,13 +400,14 @@ impl FrameSlot {
             inner: Arc::new(SlotInner {
                 state: Mutex::new(SlotState::default()),
                 condvar: Condvar::new(),
+                ahead: Condvar::new(),
                 #[cfg(test)]
                 after_take: Mutex::new(None),
             }),
         }
     }
 
-    fn handle(&self) -> FrameSlot {
+    pub(crate) fn handle(&self) -> FrameSlot {
         FrameSlot {
             inner: Arc::clone(&self.inner),
         }
@@ -377,6 +416,12 @@ impl FrameSlot {
     pub fn publish(&self, frame: RawFrame) {
         let mut state = self.inner.state.lock();
         state.frame = Some(frame); // displaces any unconsumed frame
+        if state.ahead.into.is_some() {
+            self.inner.ahead.notify_one();
+        }
+        if !state.ahead.taking {
+            state.ahead.ready = None;
+        }
         self.inner.condvar.notify_one();
     }
 
@@ -386,18 +431,81 @@ impl FrameSlot {
         self.inner.condvar.notify_all();
     }
 
+    /// The next frame may be converted into `picture`, one of its format and
+    /// size, until someone takes a frame.
+    pub(crate) fn convert_ahead(&self, picture: Video) {
+        let mut state = self.inner.state.lock();
+        state.ahead.done = None;
+        state.ahead.into = Some(picture);
+        self.inner.ahead.notify_one();
+    }
+
+    /// After a take: the picture given to [`Self::convert_ahead`].
+    pub(crate) fn converted(&self) -> Option<Converted> {
+        self.inner.state.lock().ahead.done.take()
+    }
+
+    /// For the thread that converts: the next frame and where it goes, or
+    /// `None` when it is over. [`Self::finish_ahead`] must follow.
+    pub(crate) fn next_ahead(&self) -> Option<(RawFrame, Video)> {
+        let mut state = self.inner.state.lock();
+        loop {
+            if state.ahead.ended {
+                return None;
+            }
+            if state.ahead.into.is_some() {
+                if let Some(frame) = state.frame.take() {
+                    state.ahead.converting = true;
+                    let into = state.ahead.into.take().expect("checked above");
+                    return Some((frame, into));
+                }
+            }
+            self.inner.ahead.wait(&mut state);
+        }
+    }
+
+    pub(crate) fn finish_ahead(&self, frame: RawFrame, converted: Converted) {
+        let mut state = self.inner.state.lock();
+        state.ahead.converting = false;
+        state.ahead.done = Some(converted);
+        if state.ahead.taking || state.frame.is_none() {
+            state.ahead.ready = Some(frame);
+        }
+        self.inner.condvar.notify_one();
+    }
+
+    pub(crate) fn end_ahead(&self) {
+        self.inner.state.lock().ahead.ended = true;
+        self.inner.ahead.notify_one();
+    }
+
+    /// Someone takes a frame: only what is being converted already goes on.
+    fn taking(state: &mut SlotState) {
+        state.ahead.taking = true;
+        if let Some(picture) = state.ahead.into.take() {
+            state.ahead.done = Some(Converted {
+                picture,
+                of: None,
+                took: Duration::ZERO,
+            });
+        }
+    }
+
     /// Blocks until a frame is available or the producer closed the slot.
     pub fn blocking_take(&self) -> Option<RawFrame> {
         let mut state = self.inner.state.lock();
-        loop {
-            if let Some(frame) = state.frame.take() {
-                return Some(frame);
+        Self::taking(&mut state);
+        let taken = loop {
+            if let Some(frame) = state.take() {
+                break Some(frame);
             }
-            if state.closed {
-                return None;
+            if state.closed && !state.ahead.converting {
+                break None;
             }
             self.inner.condvar.wait(&mut state);
-        }
+        };
+        state.ahead.taking = false;
+        taken
     }
 
     /// As [`Self::blocking_take`], but gives up after `timeout`. A frame
@@ -408,11 +516,16 @@ impl FrameSlot {
         let deadline = Instant::now() + timeout;
         let taken = {
             let mut state = self.inner.state.lock();
+            Self::taking(&mut state);
             let mut timed_out = false;
-            loop {
-                if state.frame.is_some() {
+            let taken = loop {
+                if state.ahead.converting {
+                    self.inner.condvar.wait(&mut state);
+                    continue;
+                }
+                if let Some(frame) = state.take() {
                     *kept = None;
-                    break Taken::Frame(state.frame.take().expect("checked above"));
+                    break Taken::Frame(frame);
                 }
                 if state.closed {
                     break Taken::Closed;
@@ -425,7 +538,9 @@ impl FrameSlot {
                     .condvar
                     .wait_until(&mut state, deadline)
                     .timed_out();
-            }
+            };
+            state.ahead.taking = false;
+            taken
         };
         #[cfg(test)]
         if matches!(taken, Taken::Frame(_)) {
@@ -434,6 +549,17 @@ impl FrameSlot {
             }
         }
         taken
+    }
+
+    #[cfg(test)]
+    pub(crate) fn converted_one(&self) -> bool {
+        let state = self.inner.state.lock();
+        state.ahead.done.is_some() && !state.ahead.converting
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_waited_for(&self) -> bool {
+        self.inner.state.lock().ahead.taking
     }
 
     #[cfg(test)]

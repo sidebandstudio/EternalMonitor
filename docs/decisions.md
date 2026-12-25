@@ -481,6 +481,24 @@ to YUV420 where it doesn't open.
   `settings.json` would be lost with the first save after a downgrade, and the
   change would come again.
 
+### Convert the next picture while the encoder has the one before
+
+Converting and encoding one after the other had to fit between two pictures.
+With a hardware encoder the next picture is now converted on a thread of its
+own meanwhile (`encoder::ahead`). An RTX 5080 fed YUV420 at 2670x1878 and 120 a
+second lost 11 of 960 pictures before and none now, and the slowest tenth of
+them left the encoder about 5 ms sooner. With BGRA, and on AMD, whose encoder
+kept up, nothing changed.
+
+- The newest picture still wins. If one comes while a converted one waits, the
+  converted one is dropped and the encode loop converts the newer itself, as
+  before. So no picture is shown older than it was, and at most one is converted
+  for nothing for each one encoded.
+- If the encoder is free first, it waits for a conversion that already runs, and
+  a picture that comes then goes to it directly.
+- libx264 needs the processor itself, and Accelerate on a Mac is fast, so both
+  stay as they were. It costs the memory of one more picture.
+
 ### Gate streaming FPS on reference hardware, not hosted VMs
 
 GitHub's free three-vCPU macOS VM cannot run the software x264/x265 encoder and

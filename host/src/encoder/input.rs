@@ -262,6 +262,28 @@ impl Drop for Scaler {
     }
 }
 
+/// Fills `output` with the picture in `rows`, with `scaler`, or as it is for
+/// an encoder that takes BGRA. Its frame takes a copy, so capture's buffer is
+/// free before the encoder can block.
+pub(super) fn fill(
+    scaler: Option<&mut Scaler>,
+    rows: &[u8],
+    row_bytes: usize,
+    output: &mut ffmpeg_next::frame::Video,
+) -> Result<(), ffmpeg_next::Error> {
+    if let Some(scaler) = scaler {
+        return convert_packed_bgra(scaler, rows, row_bytes, output);
+    }
+    let picture_bytes = output.width() as usize * 4;
+    let (height, stride) = (output.height() as usize, output.stride(0));
+    let bgra_plane = output.data_mut(0);
+    for y in 0..height {
+        bgra_plane[y * stride..][..picture_bytes]
+            .copy_from_slice(&rows[y * row_bytes..][..picture_bytes]);
+    }
+    Ok(())
+}
+
 /// Converts capture's BGRA rows, `row_bytes` apart, into `output` where they
 /// lie: swscale reads the capture buffer itself, with no copy into a BGRA
 /// frame first. Rows wider than the scaler's input, or more of them, are a

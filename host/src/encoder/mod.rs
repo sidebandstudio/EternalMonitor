@@ -14,11 +14,12 @@ use eternal_wire::h264::{
     normalize_h264_payload_with_info, parameter_sets_from_extradata, H264BitstreamState,
 };
 
-use crate::capture::{FrameSlot, RawFrame, Taken};
+use crate::capture::{Converted, FrameSlot, RawFrame, Taken};
 use crate::control::SharedControl;
 use crate::gpu::{GpuInfo, GpuVendor};
 use crate::supervisor::Publisher;
 
+mod ahead;
 pub mod input;
 use input::{select_input, EncoderInput};
 mod keeping_up;
@@ -279,6 +280,7 @@ fn run_encode_loop(
     // A frame whose encoder failed to open goes to the next one: on a still
     // desktop another could be most of a second away.
     let mut kept_frame: Option<RawFrame> = None;
+    let mut converter: Option<ahead::Converter> = None;
     loop {
         let (raw_frame, given_again) = match owed_keyframe.as_mut() {
             _ if kept_frame.is_some() => (kept_frame.take().expect("just checked"), true),
@@ -298,6 +300,7 @@ fn run_encode_loop(
                         >= IDLE_TEARDOWN_DELAY
                     {
                         encoder_state = None;
+                        frames.converted();
                         background = None;
                         first_picture_by = None;
                         pending_keyframe = false;
@@ -322,6 +325,7 @@ fn run_encode_loop(
                         >= IDLE_TEARDOWN_DELAY
                     {
                         encoder_state = None;
+                        frames.converted();
                         background = None;
                         first_picture_by = None;
                         pending_keyframe = false;
@@ -914,7 +918,10 @@ fn run_encode_loop(
         let follows = follows_fewer_pictures(&encoder.opened_encoder, refused_this_launch);
 
         let convert_start = Instant::now();
-        encoder.convert(&raw_frame.data, (raw_frame.width * 4) as usize)?;
+        let ahead = (frames.converted()).and_then(|done| encoder.take_converted(done, &raw_frame));
+        if ahead.is_none() {
+            encoder.convert(&raw_frame.data, (raw_frame.width * 4) as usize)?;
+        }
         // The picture is kept only while a session's first keyframe may stay
         // inside the encoder, to be given to it again.
         let picture = (holds_last_frame(&encoder.opened_encoder)
@@ -923,10 +930,10 @@ fn run_encode_loop(
         // Conversion finished synchronously. Recycle capture's buffer before
         // the codec or sender can block, including on the direct macOS path.
         drop(raw_frame.data);
-        let converted = convert_start.elapsed();
+        let converted = ahead.unwrap_or_else(|| convert_start.elapsed());
         // A reopen can wait on the driver until this pipeline is over.
         let live = publisher.publish(|stats| {
-            stats.record_convert(convert_start.elapsed().as_micros());
+            stats.record_convert(converted.as_micros());
             shared
                 .encoder_reopens_for_bitrate
                 .store(reopens_for_bitrate, Ordering::Relaxed);
@@ -952,6 +959,19 @@ fn run_encode_loop(
             force_idr,
         );
 
+        // The next picture is converted while the encoder has this one.
+        if picture.is_none()
+            && encoder.frames_submitted > 0
+            && session_id.is_some()
+            && encoder.converts_ahead()
+        {
+            if converter.is_none() {
+                converter = ahead::Converter::start(&frames);
+            }
+            if converter.is_some() {
+                frames.convert_ahead(encoder.spare_frame());
+            }
+        }
         let encode_start = Instant::now();
         // A bitrate Quick Sync took in place applies with this frame: an
         // error now is its refusal.
@@ -1142,7 +1162,13 @@ fn run_encode_loop(
             encoder.bitrate_change = None;
         }
         if !given_again {
-            let busy = converted + encoded.unwrap_or_else(|| encode_start.elapsed());
+            let encoded = encoded.unwrap_or_else(|| encode_start.elapsed());
+            // Converted while the encoder had the one before: the longer of
+            // the two says how many a second this PC can do.
+            let busy = match ahead {
+                Some(converted) => converted.max(encoded),
+                None => converted + encoded,
+            };
             shared.sharp_text.worked(busy);
             let (number, now) = (raw_frame.frame_number, Instant::now());
             if session_id.is_some()
@@ -1186,6 +1212,8 @@ struct EncoderState {
     /// BGRA to the encoder's YUV input, reading capture's buffer directly.
     scaler: Option<input::Scaler>,
     frame: ffmpeg_next::frame::Video,
+    /// Takes turns with `frame` while pictures are converted ahead.
+    spare: Option<ffmpeg_next::frame::Video>,
     packet: ffmpeg_next::Packet,
     h264: H264BitstreamState,
     amf_diagnostics: Option<AmfBitstreamDiagnostics>,
@@ -1606,6 +1634,7 @@ impl EncoderState {
             encoder,
             scaler,
             frame: ffmpeg_next::frame::Video::new(pixel_format, width, height),
+            spare: None,
             packet: ffmpeg_next::Packet::empty(),
             h264,
             amf_diagnostics: AmfBitstreamDiagnostics::new(encoder_name),
@@ -1661,9 +1690,9 @@ impl EncoderState {
     /// its top-left `self.frame`-sized part, pixel for pixel, which leaves an
     /// odd last column or row out (see [`encoded_size`]).
     fn convert(&mut self, rows: &[u8], row_bytes: usize) -> Result<(), ffmpeg_next::Error> {
-        let (width, height) = (self.frame.width(), self.frame.height());
         #[cfg(target_os = "macos")]
         if let Some(converter) = self.native_converter.as_ref() {
+            let (width, height) = (self.frame.width(), self.frame.height());
             match converter.convert(rows, width, height, row_bytes, &mut self.frame) {
                 Ok(()) => return Ok(()),
                 Err(error) => {
@@ -1672,19 +1701,41 @@ impl EncoderState {
                 }
             }
         }
-        if let Some(scaler) = self.scaler.as_mut() {
-            return input::convert_packed_bgra(scaler, rows, row_bytes, &mut self.frame);
+        input::fill(self.scaler.as_mut(), rows, row_bytes, &mut self.frame)
+    }
+
+    /// Whether the next picture is converted while this encoder works.
+    /// libx264 needs the processor itself, and Accelerate is fast enough.
+    fn converts_ahead(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.native_converter.is_some() {
+            return false;
         }
-        // BGRA input: the encoder converts. Its frame takes a copy,
-        // so capture's buffer is free before the encoder can block.
-        let picture_bytes = width as usize * 4;
-        let stride = self.frame.stride(0);
-        let bgra_plane = self.frame.data_mut(0);
-        for y in 0..height as usize {
-            bgra_plane[y * stride..][..picture_bytes]
-                .copy_from_slice(&rows[y * row_bytes..][..picture_bytes]);
+        is_hardware_encoder(&self.opened_encoder)
+    }
+
+    fn spare_frame(&mut self) -> ffmpeg_next::frame::Video {
+        let frame = &self.frame;
+        self.spare.take().unwrap_or_else(|| {
+            ffmpeg_next::frame::Video::new(frame.format(), frame.width(), frame.height())
+        })
+    }
+
+    /// Puts `raw`, converted ahead, in `self.frame` and returns how long that
+    /// took. `None`: it is another picture or for another session.
+    fn take_converted(&mut self, done: Converted, raw: &RawFrame) -> Option<Duration> {
+        let mut picture = done.picture;
+        let shape =
+            |frame: &ffmpeg_next::frame::Video| (frame.format(), frame.width(), frame.height());
+        if shape(&picture) != shape(&self.frame) {
+            return None;
         }
-        Ok(())
+        let taken = done.of == Some((raw.frame_number, raw.timestamp));
+        if taken {
+            std::mem::swap(&mut self.frame, &mut picture);
+        }
+        self.spare = Some(picture);
+        taken.then_some(done.took)
     }
 
     fn accepts_frame(&self, width: u32, height: u32) -> bool {
