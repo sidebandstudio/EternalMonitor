@@ -43,7 +43,7 @@ impl HostCredentials for Creds {
     fn last_committed_timestamp(&self, _: &Id16) -> u64 {
         0
     }
-    fn accept_template(&self, _: &Id16) -> Accept {
+    fn accept_template(&self, _: &Id16, _: &HelloPayload) -> Accept {
         Accept::default()
     }
     fn slot_status(&self, _: &Id16) -> SlotStatus {

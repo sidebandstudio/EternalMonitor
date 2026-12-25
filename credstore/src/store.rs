@@ -59,7 +59,7 @@ use std::io;
 use std::sync::Arc;
 
 use eternal_wire::v3::host::HostCredentials;
-use eternal_wire::v3::wire::{Accept, RecordState, SlotStatus};
+use eternal_wire::v3::wire::{Accept, HelloPayload, RecordState, SlotStatus};
 use eternal_wire::v3::{Id16, Key32, Random, Zeroizing};
 
 use crate::disk::Disk;
@@ -1266,7 +1266,7 @@ impl HostCredentials for StoreCredentials {
         self.snapshot.last_committed_timestamp(dev_id)
     }
 
-    fn accept_template(&self, dev_id: &Id16) -> Accept {
+    fn accept_template(&self, dev_id: &Id16, _hello: &HelloPayload) -> Accept {
         let mut accept = self.accept.clone();
         accept.slot_status = self.snapshot.slot_status(dev_id);
         accept.rights = self.snapshot.rights(dev_id);

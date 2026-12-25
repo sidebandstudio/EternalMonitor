@@ -18,9 +18,9 @@ use eternal_wire::v2::control::{
     FEATURE_COMPUTER, FEATURE_DECK, FEATURE_DEVICE_SETTINGS, FEATURE_LIVE_HOST_CAPS,
     FEATURE_MEDIA_SIZE, FEATURE_ONLY_DECK, FEATURE_POWER_BYE, FEATURE_SCREEN_CONTROLS,
     FEATURE_STANDBY_STATUS, FEATURE_SUPPORTS_NACK, FEATURE_TABLET, FEATURE_WANTS_INPUT,
-    HOSTCAP_DECK, HOSTCAP_DEVICE_SETTINGS, HOSTCAP_KEYFRAME_PER_LOSS, HOSTCAP_MEDIA_SIZE,
-    HOSTCAP_NACK, HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET, HOSTCAP_V3, MAX_NAME_LEN,
-    MIN_MEDIA_DGRAM, MORE_TOUCH,
+    HOSTCAP_CONTIGUOUS_FRAME_SEQ, HOSTCAP_DECK, HOSTCAP_DEVICE_SETTINGS, HOSTCAP_KEYFRAME_PER_LOSS,
+    HOSTCAP_MEDIA_SIZE, HOSTCAP_NACK, HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET, HOSTCAP_V3,
+    MAX_NAME_LEN, MIN_MEDIA_DGRAM, MORE_TOUCH,
 };
 use eternal_wire::v2::talk::Talk;
 use eternal_wire::v3::wire::{Declined, HelloPayload};
@@ -28,6 +28,19 @@ use tracing::{info, warn};
 
 use crate::control::{Presence, TabletLeft};
 use crate::screen_controls::Asker;
+
+/// What a graphics tablet says it is to a device with these `features`. One
+/// that asked for nothing but its buttons isn't told: an app from before
+/// would ask its person for touch, which buttons don't need. It hears of the
+/// frame numbering instead, as beside any other stream, since an app takes a
+/// PC that says neither for one from before 0.3.4.
+pub(super) fn tablet_cap(features: u16) -> u16 {
+    if features & FEATURE_ONLY_DECK != 0 {
+        HOSTCAP_CONTIGUOUS_FRAME_SEQ
+    } else {
+        HOSTCAP_TABLET
+    }
+}
 
 /// Host-dictated timing, advertised to the client in HELLO_ACK.
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(1000);
@@ -3048,7 +3061,7 @@ impl Session {
             host_caps |= HOSTCAP_DECK;
         }
         if config.tablet_mode() {
-            return host_caps | HOSTCAP_TABLET;
+            return host_caps | tablet_cap(features);
         }
         let media_size = features & FEATURE_MEDIA_SIZE != 0;
         HOSTCAP_NACK
@@ -6170,6 +6183,55 @@ mod tests {
         hello.client_nonce += 1;
         assert!(pair_send(&mut session, &config, peer, hello, now).force_idr);
         assert!(!session.only_deck());
+    }
+
+    /// It isn't told that the PC is a graphics tablet: an app that hears so
+    /// asks its person for touch, which the buttons don't need. It still
+    /// learns that the PC is a current one.
+    #[test]
+    fn a_device_with_nothing_but_buttons_never_hears_of_the_tablet() {
+        struct Tablet(PairConfig);
+        impl ConfigSource for Tablet {
+            fn tablet_mode(&self) -> bool {
+                true
+            }
+            fn stream_config(&self) -> StreamConfig {
+                self.0.stream_config()
+            }
+            fn host_name(&self) -> String {
+                self.0.host_name()
+            }
+            fn pairing(&self) -> Option<&parking_lot::Mutex<crate::pairing::Pairing>> {
+                self.0.pairing()
+            }
+        }
+        let config = Tablet(pair_config(true));
+        let peer = addr([192, 0, 2, 1], 50000);
+        let tablet = FEATURE_TABLET | FEATURE_WANTS_INPUT;
+        for (features, told) in [
+            (FEATURE_ONLY_DECK, false),
+            (FEATURE_ONLY_DECK | tablet, false),
+            (tablet, true),
+        ] {
+            let mut now = Instant::now();
+            let mut session = Session::new(10);
+            let mut hello = pair_hello(1);
+            hello.auth_token = [7; 16];
+            hello.feature_caps = FEATURE_DECK | FEATURE_LIVE_HOST_CAPS | features;
+            let hello = ControlMessage::Hello2(hello);
+            let ack = pair_ack(&session.handle_control(peer, 0, hello, &config, now));
+            assert_eq!(ack.status, HelloStatus::Ok);
+            now += Duration::from_millis(100);
+            let heartbeat = heartbeat_of(&session.tick(&config, true, now));
+            for caps in [Some(ack.host_caps), heartbeat.host_caps]
+                .into_iter()
+                .flatten()
+            {
+                assert_eq!(caps & HOSTCAP_TABLET != 0, told, "{features:#x}");
+                assert_eq!(caps & HOSTCAP_CONTIGUOUS_FRAME_SEQ == 0, told);
+                assert_ne!(caps & HOSTCAP_DECK, 0);
+            }
+        }
     }
 
     /// The key in the QR code pairs once, as the code does, and brings the
