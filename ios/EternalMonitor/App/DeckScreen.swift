@@ -16,7 +16,16 @@ struct DeckScreen: View {
     @State private var editing = false
     @State private var shown: UInt32?
     /// Nobody touched it for a while.
-    @State private var dimmed = false
+    private enum Dimmed {
+        case not
+        /// Spares the screen. All of it can be read and pressed.
+        case little
+        /// The buttons do nothing now, as the computer is away.
+        case dark
+    }
+    @State private var dimmed = Dimmed.not
+    /// This view, among those that keep the screen on.
+    @State private var id = UUID()
     @State private var touched: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
@@ -25,8 +34,10 @@ struct DeckScreen: View {
         #if DEBUG
         if touched == nil, let seconds = UIPreview.secondsToDim { return seconds }
         #endif
-        return 60
+        return isThere ? 600 : 60
     }
+    /// The buttons work.
+    private var isThere: Bool { model.isConnected && trouble == nil }
     /// One page at a time, also where they fit together.
     @AppStorage("deck.largeKeys") private var largeKeys = false
     @State private var fitsTwo = false
@@ -73,11 +84,12 @@ struct DeckScreen: View {
         .overlay {
             // Only there while it is dark. On iOS 17 and 18 VoiceOver finds
             // nothing under it, even where it takes no touches.
-            if dimmed {
-                Color.black.opacity(0.7)
+            if dimmed != .not {
+                Color.black.opacity(dimmed == .dark ? 0.7 : 0.35)
                     .ignoresSafeArea()
-                    // The first touch only wakes it.
+                    // The first touch in the dark only wakes it.
                     .onTapGesture(perform: touch)
+                    .allowsHitTesting(dimmed == .dark)
                     .accessibilityHidden(true)
                     .transition(.opacity)
             }
@@ -87,10 +99,11 @@ struct DeckScreen: View {
         .onChange(of: shown) { touch() }
         .onChange(of: editing) { touch() }
         .onChange(of: controls.hasSheet) { touch() }
-        .animation(reduceMotion ? nil : .easeInOut(duration: dimmed ? 1.2 : 0.15), value: dimmed)
+        .onChange(of: isThere) { touch() }
+        .animation(reduceMotion ? nil : .easeInOut(duration: dimmed == .not ? 0.15 : dimmed == .dark ? 1.2 : 2.5), value: dimmed)
         .task(id: touched) {
             try? await Task.sleep(for: .seconds(secondsToDim))
-            if !Task.isCancelled, !editing, !controls.hasSheet, mover.held == nil, settings.keepScreenAwake { dimmed = true }
+            if !Task.isCancelled, !editing, !controls.hasSheet, mover.held == nil, settings.keepScreenAwake { dimmed = isThere ? .little : .dark }
         }
         .statusBarHidden()
         .onAppear {
@@ -99,15 +112,15 @@ struct DeckScreen: View {
         }
         .onDisappear {
             model.look(false)
-            StaysAwake.forDeck = false
+            StaysAwake.forDeck(id, false)
         }
-        // Dark after a minute, but there. A computer that is gone for long,
-        // for the night most likely, lets this device sleep too.
+        // A computer that is gone for long, for the night most likely, lets
+        // this device sleep too.
         .task(id: StayingAwake(isOn: settings.keepScreenAwake, isConnected: model.isConnected)) {
-            StaysAwake.forDeck = settings.keepScreenAwake
+            StaysAwake.forDeck(id, settings.keepScreenAwake)
             guard !model.isConnected else { return }
             try? await Task.sleep(for: .seconds(Self.secondsAwakeAlone))
-            if !Task.isCancelled { StaysAwake.forDeck = false }
+            if !Task.isCancelled { StaysAwake.forDeck(id, false) }
         }
         .sheet(isPresented: $controls.settings) { SettingsView().appLanguage() }
     }
@@ -116,7 +129,7 @@ struct DeckScreen: View {
     private static let secondsAwakeAlone = 600.0
 
     private func touch() {
-        dimmed = false
+        dimmed = .not
         touched = Date()
     }
 
@@ -321,7 +334,7 @@ struct DeckScreen: View {
 
     private func whereTheyAre(_ size: CGSize) -> DeckMover.Room {
         var room = DeckMover.Room(plans: { plans($0, in: size) }, seen: seen.map { pages[$0].id }, isMirrored: direction == .rightToLeft,
-                                  isOff: dimmed || controls.hasSheet)
+                                  isOff: dimmed == .dark || controls.hasSheet)
         if !together, let at = seen.first {
             room.turn = { forward in
                 // The first page has no name until someone turned it.

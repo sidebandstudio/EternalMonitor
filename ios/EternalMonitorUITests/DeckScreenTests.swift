@@ -123,7 +123,7 @@ final class DeckScreenTests: UITestCase {
         for (name, side, arguments) in [("upright", UIDeviceOrientation.portrait, []), ("sideways", .landscapeLeft, []),
                                         ("largest-text", .portrait, largest), ("arabic", .landscapeLeft, ["-appLanguage", "ar"])] {
             rotate(side)
-            let app = launch("deck", largeKeys: true, films: true, arguments)
+            let app = launch("deck", "cover", largeKeys: true, films: true, arguments)
             let stop = app.buttons["camera.stop"], first = app.buttons["deck.1"]
             XCTAssertTrue(first.waitForExistence(timeout: 15), name)
             XCTAssertTrue(stop.waitForExistence(timeout: 15), name)
@@ -198,31 +198,50 @@ final class DeckScreenTests: UITestCase {
         return XCTWaiter().wait(for: [answer], timeout: seconds) == .completed
     }
 
-    /// In the dark nobody sees what they press. The first touch only wakes
-    /// it.
-    func testTheFirstTouchInTheDarkOnlyWakesIt() {
-        // Where the buttons are. In the dark not every iOS tells.
+    /// A computer that is there: it only gets a little darker, and a touch
+    /// presses what it is on.
+    func testTheFirstTouchPressesAButtonWhileTheComputerIsThere() {
         let light = launch("deck")
-        XCTAssertTrue(light.buttons["deck.6"].waitForExistence(timeout: 15))
-        let notes = light.buttons["deck.5"].frame, paint = light.buttons["deck.6"].frame
-        // The yellow beside the drawing in the picture of Notes.
-        let yellow = CGPoint(x: notes.midX - notes.width * 0.155, y: notes.minY + notes.height * 0.415)
+        XCTAssertTrue(light.buttons["deck.5"].waitForExistence(timeout: 15))
+        let notes = light.buttons["deck.5"].frame, yellow = yellow(of: notes)
         XCTAssertTrue(shows(150...255, at: yellow), "Not the picture")
 
         let app = launch("deck", "silent", dimsAfter: 1)
-        func touch(_ button: CGRect) {
-            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: button.midX, dy: button.midY)).tap()
-        }
-        XCTAssertTrue(shows(30...110, at: yellow), "It didn't get dark")
+        XCTAssertTrue(shows(100...148, at: yellow), "It didn't get darker")
+        capture("deck-darker")
+        touch(app, notes)
+        XCTAssertTrue(shows(150...255, at: yellow), "It stayed darker")
+        XCTAssertTrue(wasPressed(app.buttons["deck.5"], within: 45), "The touch was lost")
+    }
+
+    /// Without the computer it gets dark, and nobody sees what they press. The
+    /// first touch only wakes it.
+    func testTheFirstTouchInTheDarkOnlyWakesIt() {
+        // Where the buttons are. In the dark not every iOS tells.
+        let light = launch("deck", "lost")
+        XCTAssertTrue(light.buttons["deck.6"].waitForExistence(timeout: 15))
+        let notes = light.buttons["deck.5"].frame, paint = light.buttons["deck.6"].frame, yellow = yellow(of: notes)
+        XCTAssertTrue(shows(90...150, at: yellow), "Not the picture")
+
+        let app = launch("deck", "lost", dimsAfter: 1)
+        XCTAssertTrue(shows(15...60, at: yellow), "It didn't get dark")
         capture("deck-dark")
-        touch(notes)
-        XCTAssertTrue(shows(150...255, at: yellow), "It stayed dark")
-        touch(paint)
-        XCTAssertTrue(wasPressed(app.buttons["deck.6"], within: 45))
-        // Had the first touch pressed Notes, it would say so before this one
-        // and still say it.
-        let says = app.buttons["deck.5"].value as? String ?? ""
-        XCTAssertFalse(["Waiting", "No answer"].contains(says), says)
+        touch(app, notes)
+        XCTAssertTrue(shows(90...150, at: yellow), "It stayed dark")
+        touch(app, paint)
+        let notSent = NSPredicate(format: "value == %@", "Not sent")
+        XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: notSent, object: app.buttons["deck.6"])], timeout: 45), .completed)
+        // Had the first touch pressed Notes, it would still say so.
+        XCTAssertNotEqual(app.buttons["deck.5"].value as? String, "Not sent")
+    }
+
+    private func touch(_ app: XCUIApplication, _ button: CGRect) {
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: button.midX, dy: button.midY)).tap()
+    }
+
+    /// The yellow beside the drawing in the picture of Notes.
+    private func yellow(of notes: CGRect) -> CGPoint {
+        CGPoint(x: notes.midX - notes.width * 0.155, y: notes.minY + notes.height * 0.415)
     }
 
     /// Waits until there is that much green at `place`.

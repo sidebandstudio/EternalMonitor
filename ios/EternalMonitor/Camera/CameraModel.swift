@@ -318,9 +318,15 @@ final class CameraModel: ObservableObject {
 enum StaysAwake {
     static var forPicture = false { didSet { update() } }
     static var forCamera = false { didSet { update() } }
-    static var forDeck = false { didSet { update() } }
+    /// The decks on the screen that want it. While one gives way to the next
+    /// there are two, and the old one leaves last.
+    private static var decks: Set<UUID> = [] { didSet { update() } }
 
-    private static func update() { UIApplication.shared.isIdleTimerDisabled = forPicture || forCamera || forDeck }
+    static func forDeck(_ view: UUID, _ isOn: Bool) {
+        if isOn { decks.insert(view) } else { decks.remove(view) }
+    }
+
+    private static func update() { UIApplication.shared.isIdleTimerDisabled = forPicture || forCamera || !decks.isEmpty }
 }
 
 #if DEBUG

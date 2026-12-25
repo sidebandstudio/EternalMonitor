@@ -323,6 +323,16 @@ final class DeckModel: ObservableObject {
                   note: "Scenes, recording and going live. Connect it on your computer first.", offers: []),
         ])
         if keys == "one" { deck.pages?.removeLast() }
+        if keys == "cover" {
+            let size = CGSize(width: 240, height: 240)
+            pictures["cover"] = UIGraphicsImageRenderer(size: size).image { context in
+                UIColor.systemTeal.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+                UIColor.white.setFill()
+                UIBezierPath(ovalIn: CGRect(x: 70, y: 70, width: 100, height: 100)).fill()
+            }
+            deck.now[3]?.picture = "cover"
+        }
         if keys == "full" {
             deck.pages = deck.pages?.map { page in
                 var page = page
@@ -348,7 +358,7 @@ final class DeckModel: ObservableObject {
         }
         presses[4] = connected ? .failed(L("No answer")) : nil
         // What a press says then stays, also for a test that looks late.
-        if !answers { secondsToTell = 3600 }
+        if !answers || !connected { secondsToTell = 3600 }
         // So does Undo: a test can be held up for a minute after a menu.
         secondsToUndo = 3600
     }

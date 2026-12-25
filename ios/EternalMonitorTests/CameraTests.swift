@@ -523,6 +523,19 @@ final class CameraTests: XCTestCase {
         XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
     }
 
+    /// From the deck to the screen and back at once: the first deck leaves
+    /// after the second one is there.
+    func testTheDeckKeepsTheDeviceAwakeUntilTheLastOneIsGone() {
+        StaysAwake.forPicture = false
+        let (first, second) = (UUID(), UUID())
+        StaysAwake.forDeck(first, true)
+        StaysAwake.forDeck(second, true)
+        StaysAwake.forDeck(first, false)
+        XCTAssertTrue(UIApplication.shared.isIdleTimerDisabled)
+        StaysAwake.forDeck(second, false)
+        XCTAssertFalse(UIApplication.shared.isIdleTimerDisabled)
+    }
+
     func testAPCThatFallsSilentWantsNothing() async {
         let model = model(silence: .milliseconds(300))
         model.heard(CameraMessage.wanted, wanted(1))
