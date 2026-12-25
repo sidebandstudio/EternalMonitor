@@ -66,7 +66,8 @@ final class ControlPanelTests: UITestCase {
             XCTAssertTrue(hint.waitForExistence(timeout: 10), place)
             Thread.sleep(forTimeInterval: 0.6)  // It has faded in.
             XCTAssertTrue(app.windows.firstMatch.frame.contains(hint.frame), "\(place): \(hint.frame) in \(app.windows.firstMatch.frame)")
-            XCTAssertGreaterThanOrEqual(hint.frame.minY, app.controlsHandle.frame.maxY, place)
+            // Its tip may reach into the room for a finger, not over the bar.
+            XCTAssertGreaterThan(hint.frame.minY, app.controlsHandle.frame.midY + 3, place)
             capture("hint-\(place)", app: app)
         }
     }
@@ -430,15 +431,18 @@ final class ControlPanelTests: UITestCase {
         wait(app.buttons["display.turn"], "label == %@", "Sideways")
     }
 
-    /// In the largest text everything in the panel can still be reached.
+    /// In the largest text everything in the panel can still be reached, also
+    /// with the longer words of the drawing mode.
     func testTheLargestTextScrollsToDisconnect() {
-        let app = launch("second", [:], ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
-        app.openControls()
-        let disconnect = app.buttons["display.disconnect"]
-        for _ in 0..<8 where !disconnect.isHittable { app.controlPanel.swipeUp() }
-        XCTAssertTrue(disconnect.isHittable)
-        XCTAssertLessThanOrEqual(app.controlPanel.frame.maxY, app.frame.maxY)
-        disconnect.tap()
-        XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10))
+        for drawing in ["NO", "YES"] {
+            let app = launch("second", [:], ["-drawingMode", drawing, "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+            app.openControls()
+            let disconnect = app.buttons["display.disconnect"]
+            // Not half under the arrow at the panel's lower edge, which takes the tap.
+            XCTAssertTrue(app.swipeUp(toReveal: disconnect), drawing)
+            XCTAssertLessThanOrEqual(app.controlPanel.frame.maxY, app.frame.maxY)
+            disconnect.tap()
+            XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 10), drawing)
+        }
     }
 }
