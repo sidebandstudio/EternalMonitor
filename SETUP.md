@@ -46,7 +46,8 @@ These versions work together even when their version numbers differ.
 The EternalMonitor window opens with a QR code and three ways to connect your
 iPad. There is nothing to set up first. **Language** and everything else are in
 **Settings**, at the top right. The first choices there are the ones most people
-want. Everything with a number is under **Advanced**, further down.
+want, and the rest is under **Advanced**, further down. What your iPad shows is
+beside it, under the iPad's name.
 
 Keep EternalMonitor running while you use the iPad. You can close the window
 and keep your iPad connected.
@@ -182,8 +183,8 @@ click **Disconnect**. The iPad then stays disconnected, on a cable too, until
 you click **Connect again**, plug the cable in again, or tap your PC on the
 iPad.
 
-To mirror one particular monitor, open **Settings**, click **Advanced** and
-choose it under **Mirror this monitor**.
+To mirror one particular monitor, click **iPad settings** in the PC window and
+choose it at **Mirror this monitor**.
 
 You can also choose on the iPad, in the controls over the picture.
 
@@ -243,18 +244,27 @@ Click **iPad settings** in the PC window. There you decide whether touch control
 the PC, whether the iPad's screen stays on, how the picture looks and how you
 draw. You can also give the iPad a name. Clear the name to get back the one it had
 at first. With an iPhone the button is **iPhone settings**. On a Mac the page has no
-drawing and no ⌘ key.
+drawing and no ⌘ key. **Settings** at the top right opens the same page at its other
+tab, **This app**.
+
+What is seldom needed is under **More**: the second screen's size and direction,
+**Frame rate limit**, **Quality limit**, **Frame rate on this iPad**, live numbers and
+the ⌘ key.
 
 - Changes apply at once. If the iPad says that one didn't work, it goes back and the
   window says so. If the iPad was gone before it could answer, the window shows what
   it says when it is back.
-- The iPad keeps these settings, so they are the same on every PC you use it with.
+- The PC keeps the picture, the second screen and both limits. The iPad keeps the
+  rest, so it is the same on every PC you use it with. The line at the end of the page
+  says so, too.
+- Once a second iPad or iPhone uses the PC, **All iPads** (or **All devices**) stands
+  behind what counts for all of them.
 - When you turn touch or Drawing mode on, the iPad says so and offers **Turn off**.
   The controls over the picture have the same switches.
 - Only a paired PC, or one on the cable, can change anything, and only while the
   app is open on the iPad.
 - While the iPad isn't connected, the page shows how its settings were last time.
-  **Picture** belongs to the PC and can be changed then, too.
+  Most of what the PC keeps can be changed then, too.
 
 The iPad's own **Settings** keep how it connects, the language, help and
 diagnostics. If one of the two apps is older and doesn't have this yet, everything
@@ -293,11 +303,12 @@ stays in the iPad's **Settings**: touch and the screen at the top, drawing under
   the PC.
 - **Keyboard:** a keyboard attached to the iPad types on the PC. The ⌘ key
   works as Ctrl. Change it to the Windows key with **⌘ key acts as**, on the PC
-  under **iPad settings**, **Advanced**.
+  under **iPad settings**, **More**.
 - **Live numbers:** in the same place, turn on **Show live numbers** to see frame rate and connection quality while the
   controls are open.
-- **Frame rate:** there too. **Automatic** follows the PC, up to
-  what the iPad's screen can do. A number asks for that at most.
+- **Frame rate:** there too, at **Frame rate on this iPad**. **Automatic** follows
+  the PC, up to what the iPad's screen can do. A number asks for that at most. Above
+  it is the PC's own **Frame rate limit**. The lower one counts.
 
 The app's settings open from the gear button in the top corner before you
 connect, or from **Settings** in the controls while streaming.
@@ -437,7 +448,7 @@ while it doesn't know which one you have. If your problem isn't here, see [Known
 | **Windows won't share this screen from the graphics card EternalMonitor uses** | On PCs with two graphics chips, often laptops, Windows only shares the screen from the chip it's connected to. | Open Windows **Settings**, **System**, **Display**, **Graphics**, choose EternalMonitor and pick the graphics card your screen is connected to (on a laptop, usually **Power saving**). Quit EternalMonitor and open it again. |
 | **Another app is recording or sharing your screen** | Windows lets only a few apps capture the screen at once. | Close the screen recorder or meeting app. The picture comes back by itself. |
 | **This Windows session is disconnected** | A Remote Desktop session disconnected, so there's no screen to share. | Sign in at the PC itself. |
-| **Restart the stream to use your changes** | Some choices under **Advanced** only apply when the stream restarts. | Click **Restart now**. The iPad reconnects by itself. |
+| **Restart the stream to use your changes** | Some choices only apply when the stream restarts. | Click **Restart now**. The iPad reconnects by itself. |
 | **Update the iPad app to connect** | The iPad app is older than EternalMonitor on the PC. | On the iPad, update EternalMonitor in the App Store, or in TestFlight if you're in the Beta. |
 | **Update this PC to connect your iPad** | EternalMonitor on the PC is older than the iPad app. | Click **Update now**. If the button says **Check for updates** instead, the PC doesn't know about the new version yet: click it, then click **Update now** when it appears. If it still finds nothing, click **Download from the website** and run the installer. |
 | **Your iPad app is out of date** | The connected iPad has an app older than 0.3.2. It still works. | Update EternalMonitor on the iPad in the App Store or, for beta builds, in TestFlight. |

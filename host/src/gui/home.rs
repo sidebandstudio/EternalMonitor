@@ -41,8 +41,6 @@ const AROUND_THE_DESK: f32 = 372.0;
 const BAR: f32 = 48.0;
 /// The desk in a window with no room to spare.
 const LEAST_DESK: f32 = 0.65;
-/// So many iPads are known besides the last one.
-const KNOWN_IPADS: usize = 7;
 /// Windows usually has the second screen up well before this.
 const LATE: f64 = 6.0;
 /// The first picture is on the iPad for this long before the one question.
@@ -513,22 +511,11 @@ impl AnalyzerApp {
             self.device = Default::default();
         }
         // The same one keeps the rest under a new name.
-        let known = match self.last_ipad.take() {
-            Some(known) if known.id == info.device_id => known,
-            Some(other) => {
-                self.other_ipads.insert(0, other);
-                self.other_ipads.truncate(KNOWN_IPADS);
-                KnownIpad::default()
-            }
-            None => KnownIpad::default(),
-        };
-        // Back again, with the settings it had.
-        let mut before = self.other_ipads.iter();
-        let before = before.position(|other| other.id == info.device_id);
-        let known = match before.map(|at| self.other_ipads.remove(at)) {
-            Some(before) => before,
-            None => known,
-        };
+        let known = self
+            .last_ipad
+            .take()
+            .filter(|known| known.id == info.device_id)
+            .unwrap_or_default();
         self.last_ipad = Some(KnownIpad {
             id: info.device_id,
             name: info.device_name.clone(),

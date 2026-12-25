@@ -263,7 +263,10 @@ impl Device {
 /// isn't iPads alone.
 const EVERY_DEVICE: [(&str, &str); 23] = [
     ("All iPads", "All devices"),
-    ("Another iPad", "Another device"),
+    (
+        "Let Windows choose counts for every iPad.",
+        "Let Windows choose counts for every device.",
+    ),
     (
         "Forget all iPads",
         "Forget all devices",

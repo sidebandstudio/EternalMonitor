@@ -20,21 +20,21 @@ impl AnalyzerApp {
         let heading = ui.label(title(tr("Settings")));
         widgets::automation_id(&heading, tr("Settings"));
         ui.add_space(-6.0);
-        let device = match self.shown_ipad() {
-            Some(known) if !known.name.is_empty() => known.name.clone(),
-            _ => tr("Your iPad").to_owned(),
-        };
+        let named = self.last_ipad.as_ref().filter(|ipad| !ipad.name.is_empty());
+        let device = named.map_or_else(|| tr("Your iPad").to_owned(), |ipad| ipad.name.clone());
         draw_names(ui.ctx(), &[&device]);
         let this_app = i18n::logical(tr("This app")).unwrap_or(tr("This app"));
+        let before = self.page;
         widgets::tabs(
             ui,
+            "settings",
             &mut self.page,
             &[
                 (Page::Device, "iPad settings", &device),
                 (Page::Settings, "This app", this_app),
             ],
         );
-        if self.settings_tab.replace(self.page) != Some(self.page) {
+        if self.page != before {
             self.device.close();
         }
     }

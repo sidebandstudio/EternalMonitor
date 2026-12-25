@@ -24,7 +24,11 @@
 //!   "Graphics tablet" choice and "Disconnect";
 //! - there too, once an iPad was connected, "iPad settings" for its own
 //!   settings and the "Picture", and the switch "Streaming";
-//! - on Settings, "Advanced", which opens when clicked, with the
+//! - "Settings" and "iPad settings" lead to one page with two tabs, "iPad
+//!   settings", which shows the iPad's name, and "This app";
+//! - on the iPad's, "More", which opens when clicked, with the "Frame rate
+//!   limit" and "Quality limit";
+//! - on the app's, "Advanced", which opens when clicked, with the
 //!   "Streaming", "Address", "USB connection", "PC audio" and "Encoder input"
 //!   rows and the "Performance" button;
 //! - on Performance, a "Connected iPad" card that lists "Decode rate" and
@@ -563,10 +567,6 @@ pub struct AnalyzerApp {
     obs: page_obs::ObsPage,
     /// The iPad that showed a picture last.
     last_ipad: Option<crate::settings::KnownIpad>,
-    /// The ones that were here before it, the latest first.
-    other_ipads: Vec<crate::settings::KnownIpad>,
-    /// The page of settings that was open last.
-    settings_tab: Option<Page>,
     ipad_fit: Vec<crate::settings::IpadFit>,
     asks: screen_asks::ScreenAsks,
     device: page_device::DevicePage,
@@ -840,8 +840,6 @@ impl AnalyzerApp {
             buttons: Default::default(),
             obs: Default::default(),
             last_ipad: persisted.last_ipad,
-            other_ipads: persisted.other_ipads,
-            settings_tab: None,
             ipad_fit: persisted.ipad_fit,
             asks: Default::default(),
             device: Default::default(),
@@ -1000,7 +998,6 @@ impl AnalyzerApp {
                 .map_or_else(Default::default, |welcome| welcome.to_save()),
             whats_new_seen: self.news.seen.clone(),
             last_ipad: self.last_ipad.clone(),
-            other_ipads: self.other_ipads.clone(),
             ipad_fit: self.ipad_fit.clone(),
             keep_running_in_tray: self.settings_keep_running_in_tray,
             camera_for_calls: self.settings_camera,
@@ -1444,7 +1441,6 @@ impl AnalyzerApp {
         match crate::transport::v3::remove(&self.control.shared, None) {
             Ok(()) => {
                 self.last_ipad = None;
-                self.other_ipads.clear();
                 cable::forget();
             }
             Err(error) => self.pairing_failed("Could not reset pairing", &error),
@@ -1739,7 +1735,8 @@ impl AnalyzerApp {
         self.persist_settings();
     }
 
-    /// Every choice under Advanced that has Automatic back to it. A value
+    /// Every choice under Advanced that has Automatic back to it, and the
+    /// picture with its two limits, which were there too once. A value
     /// an environment variable sets stays in effect; only the saved choice
     /// goes. The graphics card waits for "Restart EternalMonitor", like any
     /// change to it.
@@ -2154,12 +2151,7 @@ impl AnalyzerApp {
                                         if widgets::tool_button(ui, Icon::Gear, tr("Settings"))
                                             .clicked()
                                         {
-                                            // The iPad's, when one is known.
-                                            let first = match self.last_ipad {
-                                                Some(_) => Page::Device,
-                                                None => Page::Settings,
-                                            };
-                                            open = Some(self.settings_tab.unwrap_or(first));
+                                            open = Some(Page::Settings);
                                         }
                                         self.help_menu(ui, snap);
                                         if self.welcome.is_none() {

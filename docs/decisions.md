@@ -772,7 +772,7 @@ or 200 %, as on any monitor. The Duo's outer screen has 100, 125 and 150 %.
 - What someone sets in Windows' display settings stays. The app sees it within two
   seconds, keeps it for that iPad, and highlights the text size it is nearest to, More
   room for anything below Normal. A click on that one sets exactly it, in the window and
-  on the iPad. A size picked under Advanced or tried by "Fix it" means those pixels, and
+  on the iPad. A size picked at Second screen size or tried by "Fix it" means those pixels, and
   Windows' scale is left alone.
 - After an update an iPad keeps what was chosen: Normal and Bigger get sharp, and one
   at its own size keeps its size and its scale. `vdd-resolutions.json` still holds the

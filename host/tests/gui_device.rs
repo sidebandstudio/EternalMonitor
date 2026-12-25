@@ -943,6 +943,16 @@ fn an_ipad_that_is_not_paired_keeps_its_settings(pc: &Pc, results: &mut Snapshot
     assert!(shows(&app, here));
 }
 
+/// The iPad `id` has used this PC as well as the one that is connected.
+fn another_one_too(shared: &SharedControl, id: u64) {
+    let connected = shared.session.lock().client_info().unwrap().device_id;
+    let now = eternal_host::ipads::now_s();
+    let mut pairing = shared.pairing.lock();
+    for ipad in [id, connected] {
+        pairing.ipads.seen(ipad, false, now);
+    }
+}
+
 /// Both pages of settings in every state, to look at: `EM_UI_REVIEW_DIR` says
 /// where to.
 #[test]
@@ -1012,17 +1022,27 @@ fn review_settings() {
     ipad.leave();
     go(&mut page, "iPad settings");
     save(&mut page, "en-device-away");
-    // Another one comes, and the first is still known.
-    let _phone = Ipad::named(&shared, 8, "Living room iPad");
+    // Two use this PC.
+    let second = Ipad::named(&shared, 8, "Living room iPad");
+    another_one_too(&shared, 7);
     save(&mut page, "en-device-two");
-    if go(&mut page, "Another iPad") {
-        save(&mut page, "en-device-two-menu");
-        page.get_by_role_and_label(Role::Button, IPAD).click();
-        save(&mut page, "en-device-two-other");
-    }
+    let mut page = window(&shared, vec2(820.0, 1300.0), 1.0);
+    go(&mut page, "iPad settings");
+    go(&mut page, "More");
+    save(&mut page, "en-device-two-tall");
+    // A name with no room beside the rest, and while it is typed.
+    second.leave();
+    let long = "The big iPad on the drawing table in the studio upstairs";
+    let named = Ipad::named(&shared, 9, long);
     let mut page = window(&shared, SMALLEST, 1.0);
     go(&mut page, "iPad settings");
-    save(&mut page, "en-device-two-smallest");
+    save(&mut page, "en-device-long-name");
+    press(&mut page, "Rename");
+    save(&mut page, "en-device-typing");
+    named.leave();
+    let mut page = window(&shared, SMALLEST, 1.0);
+    go(&mut page, "iPad settings");
+    save(&mut page, "en-device-long-name-away");
     pc.afresh();
     let shared = self::shared();
     let mut page = window(&shared, OPENS, 1.0);

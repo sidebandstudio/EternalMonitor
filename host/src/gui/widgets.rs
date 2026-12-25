@@ -1180,10 +1180,11 @@ pub fn named_by<R>(ui: &mut Ui, title: &str, control: impl FnOnce(&mut Ui) -> R)
     result
 }
 
-/// Where a row keeps its title while its control draws.
-/// The rows `rows` draws have `tag` behind their titles.
-pub fn tagged(ui: &mut Ui, tag: &str, rows: impl FnOnce(&mut Ui)) {
-    ui.data_mut(|data| data.insert_temp(row_tag_id(), tag.to_owned()));
+/// The rows `rows` draws have `tag` behind their titles, if there is one.
+pub fn tagged(ui: &mut Ui, tag: Option<&str>, rows: impl FnOnce(&mut Ui)) {
+    if let Some(tag) = tag {
+        ui.data_mut(|data| data.insert_temp(row_tag_id(), tag.to_owned()));
+    }
     rows(ui);
     ui.data_mut(|data| data.remove::<String>(row_tag_id()));
 }
@@ -1192,6 +1193,7 @@ fn row_tag_id() -> egui::Id {
     egui::Id::new("setting row tag")
 }
 
+/// Where a row keeps its title while its control draws.
 fn row_title_id() -> egui::Id {
     egui::Id::new("setting row title")
 }
@@ -1331,13 +1333,30 @@ fn tagged_title(ui: &mut Ui, title: &str, tag: &str, width: f32) {
 
 /// The parts of a page, one of them shown: their names over a line, with a
 /// mark under the one that is. Each option has its AutomationId and name.
-pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str, &str)]) {
+/// They are the same tabs on each of those pages, so the keyboard stays where
+/// it is.
+pub fn tabs<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    id: &str,
+    value: &mut T,
+    options: &[(T, &str, &str)],
+) {
     let font = FontId::new(15.0, medium());
     let height = 36.0;
     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let line = Stroke::new(1.0, BORDER);
     ui.painter().hline(bar.x_range(), bar.bottom() - 0.5, line);
-    let id = ui.id().with("tabs");
+    let id = egui::Id::new(("tabs", id));
+    // The mark slides from one to the other, and stands there when the page
+    // opens.
+    let frame = ui.ctx().cumulative_frame_nr();
+    let last = ui.data_mut(|data| {
+        let last = data.get_temp::<u64>(id);
+        data.insert_temp(id, frame);
+        last
+    });
+    let slides = last.is_some_and(|last| last + 1 >= frame);
+    let seconds = moving(ui.ctx(), if slides { 0.16 } else { 0.0 });
     let most = bar.width() * 0.6;
     let mut left = bar.left();
     let mut mark = None;
@@ -1365,11 +1384,8 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str
         if selected {
             mark = Some(rect);
         }
-        let on = ui.ctx().animate_bool_with_time(
-            response.id.with("on"),
-            selected,
-            moving(ui.ctx(), 0.16),
-        );
+        let ctx = ui.ctx();
+        let on = ctx.animate_bool_with_time(response.id.with("on"), selected, seconds);
         let color = if response.hovered() {
             TEXT
         } else {
@@ -1381,7 +1397,6 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str
         response.on_hover_cursor(CursorIcon::PointingHand);
     }
     if let Some(mark) = mark {
-        let seconds = moving(ui.ctx(), 0.16);
         let edge = |name, to| ui.ctx().animate_value_with_time(id.with(name), to, seconds);
         let (from, to) = (edge("from", mark.left()), edge("to", mark.right()));
         let under = Rect::from_x_y_ranges(from..=to, bar.bottom() - 2.0..=bar.bottom());

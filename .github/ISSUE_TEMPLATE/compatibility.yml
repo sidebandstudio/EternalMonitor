@@ -113,7 +113,7 @@ body:
     id: fps
     attributes:
       label: Frame rate setting
-      description: "**Frame rate** in the PC window's Settings, under Advanced."
+      description: "**Frame rate limit** in the PC window: click iPad settings, then More."
       options:
         - "30"
         - "60"

@@ -1,5 +1,5 @@
 //! Settings > Advanced: live numbers, and every setting with a number or a
-//! technical name. Closed until clicked. Automatic is the app's normal
+//! technical name that isn't about the iPad's picture. Closed until clicked. Automatic is the app's normal
 //! behaviour in every row that has it; a support reply may ask for another.
 
 use std::time::Instant;
@@ -192,11 +192,9 @@ impl AnalyzerApp {
 
     /// The second screen's size: the iPad's own, a smaller one at its
     /// shape, a common one in another shape, or whatever Windows picks.
-    pub(super) fn second_screen_size_row(&mut self, ui: &mut Ui, here: bool) {
+    pub(super) fn second_screen_size_row(&mut self, ui: &mut Ui) {
         let matching = self.settings_vdd_match;
-        let menu = here
-            .then(|| crate::capture::vdd_resolution_menu(&self.control.shared))
-            .flatten();
+        let menu = crate::capture::vdd_resolution_menu(&self.control.shared);
         let sizes = menu
             .as_ref()
             .filter(|_| matching)
@@ -216,7 +214,10 @@ impl AnalyzerApp {
         let picked = combo_row(
             ui,
             tr("Second screen size"),
-            second_screen_size_text(matching, menu.is_some(), on, self.second_screen_turns()),
+            &join(&[
+                second_screen_size_text(matching, menu.is_some(), on, self.second_screen_turns()),
+                tr("Let Windows choose counts for every iPad."),
+            ]),
             true,
             |option| *option == current,
             &options,
@@ -794,7 +795,7 @@ impl AnalyzerApp {
         widgets::setting_row(
             ui,
             tr("Set everything to Automatic"),
-            tr("Each choice here and under More that has Automatic goes back to it."),
+            tr("Each choice here that has Automatic goes back to it. So does Picture, with both limits."),
             widgets::button_width(ui, None, reset),
             |ui| {
                 clicked = widgets::button(ui, Tone::Secondary, None, reset).clicked();
