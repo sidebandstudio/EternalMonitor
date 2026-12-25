@@ -90,6 +90,8 @@ jobs:
 
       # Before the stamp, so the cache key follows the branch's own Cargo.lock.
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.event_name != 'pull_request' }}
 
       - name: Stamp the beta version
         shell: pwsh
