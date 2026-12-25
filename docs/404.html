@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="UTF-8">
+  <script>document.documentElement.className = 'js';</script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Page not found | EternalMonitor</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#0a0a0b">
+  <link rel="icon" type="image/png" href="/assets/favicon.png">
+  <link rel="apple-touch-icon" href="/assets/icon.png">
+  <link rel="preload" href="/assets/fonts/Geist-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/style.css">
+  <!-- GitHub Pages shows this page at every address that doesn't exist, so
+       every link here starts with a slash. -->
+  <style>
+    .lost-page { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; min-height: calc(100svh - var(--nav-h)); padding-block: 24px 40px; }
+    .lost-page h1 { max-width: 8em; }
+    .lost-ways { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 32px; }
+    /* A monitor, and a window that slid past its edge. One --g is one unit of the monitor's drawing. */
+    .lost { container-type: inline-size; direction: ltr; }
+    .lost-in { --g: calc(100cqw / 784); --ww: 1270; position: relative; height: calc(514.5 * var(--g)); }
+    .lost-win {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: calc(340 * var(--g));
+      overflow: hidden;
+      border-radius: calc(11 * var(--g));
+      background: #17171a;
+      transform: translate(calc(var(--x, 602) * var(--g)), calc(var(--y, 118) * var(--g)));
+      transition: transform 0.42s var(--ease-out);
+      cursor: grab;
+      touch-action: pan-y;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    .lost-win.is-held { cursor: grabbing; transition: none; }
+    .lost-bar { display: block; width: 100%; height: calc(34 * var(--g)); border: 0; background: #26262b; cursor: inherit; }
+    .lost-bar::after {
+      content: "";
+      display: block;
+      width: calc(11 * var(--g));
+      height: calc(11 * var(--g));
+      margin-inline: auto calc(14 * var(--g));
+      background: linear-gradient(45deg, transparent 44%, #a1a1aa 44% 56%, transparent 56%), linear-gradient(-45deg, transparent 44%, #a1a1aa 44% 56%, transparent 56%);
+    }
+    .lost-bar:focus-visible { outline: none; }
+    .lost-win:has(:focus-visible)::after { content: ""; position: absolute; inset: 0; border: 3px solid var(--accent); border-radius: inherit; pointer-events: none; }
+    .lost-win b { display: block; padding: calc(34 * var(--g)) 0 calc(42 * var(--g)); font-size: calc(156 * var(--g)); font-weight: 600; letter-spacing: -0.065em; line-height: 0.8; text-align: center; text-indent: -0.065em; }
+    .no-js .lost-win { cursor: default; }
+    @media (prefers-reduced-motion: no-preference) {
+      .js .lost-win { animation: lost 0.48s cubic-bezier(0.5, 0, 0.2, 1) 0.6s backwards; }
+    }
+    @keyframes lost { from { transform: translate(calc(250 * var(--g)), calc(118 * var(--g))); } }
+    @media (prefers-reduced-motion: reduce) { .lost-win { transition: none; } }
+    @media (max-width: 900px) {
+      .lost-page { align-items: start; padding-top: 40px; }
+      .lost { margin-top: 44px; }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="nav">
+    <nav class="container nav-inner" aria-label="Main">
+      <a href="/" class="brand" aria-label="EternalMonitor home">
+        <img src="/assets/icon.png" alt="" width="28" height="28">
+        <span>EternalMonitor</span>
+      </a>
+      <div class="nav-links">
+        <a href="/index.html#features" class="nav-link hide-sm">Features</a>
+        <a href="/updates.html" class="nav-link hide-sm">Updates</a>
+        <a href="/docs/" class="nav-link hide-sm">Docs</a>
+        <a href="https://github.com/sidebandstudio/EternalMonitor" class="nav-link" target="_blank" rel="noopener" title="Star on GitHub">
+          <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
+          <span aria-hidden="true">GitHub</span>
+          <span class="visually-hidden">Star on GitHub</span>
+          <span class="count" data-stars></span>
+        </a>
+        <a href="https://discord.gg/Xc7NykBZ6z" class="nav-link" target="_blank" rel="noopener" aria-label="Sideband Studio on Discord">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg>
+          <span>Discord</span>
+        </a>
+        <a href="/download.html" class="btn btn-primary btn-sm"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3v10M5.5 8.5 10 13l4.5-4.5M3.5 16.5h13"/></svg><span>Download</span></a>
+      </div>
+    </nav>
+  </header>
+  <main id="main" class="has-art page-head lost-page">
+    <div class="container">
+      <div>
+        <h1>This page slid off the screen</h1>
+        <div class="lost-ways">
+          <a href="/" class="btn btn-lg btn-primary">Home</a>
+          <a href="/download.html" class="btn btn-lg btn-secondary">Download</a>
+          <a href="/docs/" class="btn btn-lg btn-secondary">Docs</a>
+        </div>
+      </div>
+      <div class="lost"><div class="lost-in"><span class="gd gd-pc">
+        <span class="gd-screen">
+          <img class="gd-world" src="/assets/world/bay.webp" srcset="/assets/world/bay.webp 1600w, /assets/world/bay@2x.webp 3200w" sizes="(max-width: 900px) 150vw, 1260px" width="3200" height="1801" alt="" decoding="async">
+          <span class="lost-win"><button type="button" class="lost-bar" aria-label="Pull the window back" disabled></button><b aria-hidden="true">404</b></span>
+        </span>
+        <img class="frame" src="/assets/hardware/monitor.webp" alt="" width="1431" height="939" decoding="async">
+      </span></div></div>
+    </div>
+  </main>
+
+  <script src="/script.js" defer></script>
+  <script>
+    /* Drag the window anywhere, or press its bar: back onto the screen, and off again. */
+    (function () {
+      var win = document.querySelector('.lost-win'), bar = win.querySelector('.lost-bar'), screen = win.parentNode;
+      var OFF = [602, 118], ON = [214, 118], x = OFF[0], y = OFF[1], held = null, moved = false;
+      var put = function (nx, ny) {
+        x = Math.max(-240, Math.min(OFF[0] + 90, nx));
+        y = Math.max(0, Math.min(390, ny));
+        win.style.setProperty('--x', x);
+        win.style.setProperty('--y', y);
+        bar.setAttribute('aria-label', x > 430 ? 'Pull the window back' : 'Push the window off the screen');
+      };
+      var unit = function () { return screen.parentNode.offsetWidth / 784; };
+      bar.disabled = false;
+      win.addEventListener('animationend', function () { win.style.animation = 'none'; });
+      win.addEventListener('pointerdown', function (e) {
+        if (e.button) return;
+        win.style.animation = 'none';
+        moved = false;
+        held = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      });
+      win.addEventListener('pointermove', function (e) {
+        if (!held || e.pointerId !== held.id) return;
+        var dx = e.clientX - held.x, dy = e.clientY - held.y;
+        if (!moved) {
+          if (Math.abs(dx) + Math.abs(dy) < 5) return;
+          moved = true;
+          // Take it from where it is seen, also in the middle of a slide.
+          var at = win.getBoundingClientRect(), edge = screen.getBoundingClientRect();
+          held = { id: held.id, x: e.clientX, y: e.clientY, fromX: (at.left - edge.left) / unit(), fromY: (at.top - edge.top) / unit() };
+          dx = dy = 0;
+          win.classList.add('is-held');
+          try { win.setPointerCapture(e.pointerId); } catch (err) {}
+        }
+        put(held.fromX + dx / unit(), held.fromY + dy / unit());
+      });
+      ['pointerup', 'pointercancel'].forEach(function (name) {
+        win.addEventListener(name, function () { held = null; if (name === 'pointercancel') moved = false; win.classList.remove('is-held'); });
+      });
+      win.addEventListener('click', function () {
+        if (moved) { moved = false; return; }
+        var to = x > 430 ? ON : OFF;
+        put(to[0], to[1]);
+      });
+    })();
+  </script>
+</body>
+</html>

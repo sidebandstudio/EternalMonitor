@@ -8,6 +8,8 @@ import unittest
 DOCS = pathlib.Path(__file__).resolve().parents[1] / "docs"
 SITE = "https://eternalmonitor.dev/"
 PAGES = {path.name: path.read_text(encoding="utf-8") for path in sorted(DOCS.glob("*.html"))}
+# Shown at every address that has no page, so it is none itself.
+MISSING = PAGES.pop("404.html")
 LLMS = (DOCS / "llms.txt").read_text(encoding="utf-8")
 
 
@@ -64,11 +66,19 @@ class SiteSeo(unittest.TestCase):
         for name in PAGES:
             self.assertIn(SITE + ("" if name == "index.html" else name), listed)
 
+    def test_missing_page_works_at_any_address_and_stays_out_of_search(self):
+        self.assertIn('<meta name="robots" content="noindex">', MISSING)
+        self.assertNotIn("404.html", (DOCS / "sitemap.xml").read_text(encoding="utf-8"))
+        urls = re.findall(r"""(?:href|src)="([^"]*)"|url\(['"]?([^'")]*)""", MISSING)
+        for url in ("".join(pair) for pair in urls):
+            self.assertRegex(url, r"^(/|https://|#)")
+
     def test_llms_txt_is_current(self):
         stable = json.loads((DOCS / "latest.json").read_text(encoding="utf-8"))["windows"]["version"]
         self.assertIn(f"Stable version: {stable} for Windows.", LLMS)
         for url in re.findall(re.escape(SITE) + r"([\w./-]*)", LLMS):
-            self.assertTrue((DOCS / (url or "index.html")).is_file(), url)
+            name = url + "index.html" if not url or url.endswith("/") else url
+            self.assertTrue((DOCS / name.lstrip("/")).is_file(), url)
 
 
 if __name__ == "__main__":
