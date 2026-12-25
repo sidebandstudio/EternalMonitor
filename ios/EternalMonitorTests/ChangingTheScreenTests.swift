@@ -1,4 +1,5 @@
 import Combine
+import os
 import SwiftUI
 import XCTest
 @testable import EternalMonitor
@@ -33,7 +34,8 @@ final class ChangingTheScreenTests: XCTestCase {
     }
 
     private func stream(_ host: FakeUDPHost, caps: UInt16 = caps, modeChangeSeconds: Double? = nil) async throws -> ConnectionManager {
-        var timing = ConnectionManager.Timing(connectTimeoutSeconds: 5, reconnectGraceSeconds: 0.1, reconnectBackoffSeconds: { _ in 0.05 })
+        // The app's own time for the first picture: a busy computer can stand still for five seconds.
+        var timing = ConnectionManager.Timing(reconnectGraceSeconds: 0.1, reconnectBackoffSeconds: { _ in 0.05 })
         timing.screenFailureSeconds = 1
         if let modeChangeSeconds { timing.modeChangeSeconds = modeChangeSeconds }
         let manager = ConnectionManager(timing: timing, pairingStore: PairingStore(storage: MemoryPairingStorage()))
@@ -48,7 +50,13 @@ final class ChangingTheScreenTests: XCTestCase {
         XCTAssertTrue(accepted, "the iPad never sent HELLO2")
         if caps & HelloAck.hostCapTablet == 0 {
             try await until("handshake") { manager.hostInfo != nil }
-            host.sendKeyframe(try FakeUDPHost.keyframe())
+            let frame = try FakeUDPHost.keyframe(), done = OSAllocatedUnfairLock(initialState: false)
+            let picture = Task.detached { host.sendKeyframe(frame) { done.withLock { $0 } } }
+            defer { done.withLock { $0 = true } }
+            try await until("streaming") { manager.state == .connected }
+            done.withLock { $0 = true }
+            await picture.value
+            return
         }
         try await until("streaming") { manager.state == .connected }
     }
