@@ -69,6 +69,8 @@ jobs:
           # Lints too, and tests Setup: the other part takes as long as all of it.
           - part: streaming, lint and Setup
             tests: --only e2e_synthetic
+            # With 3, a stream now and then missed what it has to reach in time.
+            at_once: 2
             lint: true
           - part: everything else
             tests: --except e2e_synthetic
@@ -122,6 +124,7 @@ jobs:
           # A test program that ends on a memory fault leaves nothing else that
           # says where.
           RUST_BACKTRACE: 1
+          EM_AT_ONCE: ${{ matrix.at_once }}
         run: python scripts/cargo_shard.py ${{ matrix.tests }}
 
       - name: Test virtual display task scripts
@@ -174,13 +177,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: streaming
+          - part: streaming and lint
             tests: --only e2e_synthetic
-          # Draws the window and compares the pictures.
-          - part: window
-            tests: --only 'gui_*'
+            # With 3, a stream now and then missed what it has to reach in time.
+            at_once: 2
+            lint: true
+          # Draws the window too, and compares the pictures.
           - part: everything else
-            tests: --except e2e_synthetic 'gui_*'
+            tests: --except e2e_synthetic
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/ffmpeg
@@ -189,16 +193,17 @@ jobs:
           shared-key: dev
           save-if: false
       - name: Lint workspace
-        if: matrix.part == 'streaming'
+        if: matrix.lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test workspace
         if: ${{ !cancelled() }}
         # Goes on after a failure, so one run draws every picture that changed.
         env:
           RUST_BACKTRACE: 1
+          EM_AT_ONCE: ${{ matrix.at_once }}
         run: python3 scripts/cargo_shard.py ${{ matrix.tests }}
       - name: Test the iPad's transport v3 core against the Rust reference
-        if: ${{ !cancelled() && matrix.part == 'everything else' }}
+        if: ${{ !cancelled() && !matrix.lint }}
         # Golden transcripts, the state machine, fuzz-like parser tests and a
         # live loopback run against the Rust host table.
         env:
@@ -207,7 +212,7 @@ jobs:
       - name: Check the host-gui-snapshots artifact for secret values
         # Artifacts are public and not masked like the job log.
         id: snapshot-scan
-        if: always() && matrix.part == 'window'
+        if: always() && !matrix.lint
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/artifact_secrets.py scan --secrets GITHUB_TOKEN host/tests/snapshots/
@@ -265,8 +270,16 @@ jobs:
           save-if: false
       - name: Lint the host with the viewer
         run: cargo clippy -p eternal-host --all-targets --features browser-viewer --locked -- -D warnings
+      - name: Build the viewer and its tests
+        run: cargo test -p eternal-host --features browser-viewer --locked --lib --test browser_viewer --no-run
+      - name: Test the host with the viewer in it
+        env:
+          # Most of the time these wait, as in scripts/cargo_shard.py.
+          RUST_TEST_THREADS: 8
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/cargo_test.py -p eternal-host --features browser-viewer --locked --lib
       - name: Test the viewer
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/cargo_test.py -p eternal-host --features browser-viewer --locked --lib --test browser_viewer
+        if: ${{ !cancelled() }}
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/cargo_test.py -p eternal-host --features browser-viewer --locked --test browser_viewer
 
   # The app and its tests, built once for every iPad and iPhone below.
   # scripts/test_ios_parts.py checks that what one part skips, another runs.
