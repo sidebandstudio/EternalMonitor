@@ -54,6 +54,10 @@ use eternal_wire::v3::Zeroizing;
 mod support;
 use support::nothing_is_covered;
 
+#[path = "support/rows.rs"]
+mod rows;
+use rows::{missing, Rows};
+
 #[path = "support/tapper.rs"]
 mod tapper;
 use tapper::Tapper;
@@ -1203,12 +1207,12 @@ fn the_devices_page_has_what_a_mac_has(mac: &Mac, results: &mut SnapshotResults)
     says_its_settings(&shared, 0);
     page.run_steps(4);
     page.get_by_label("Touch is in this device's own Settings");
-    page.get_by_label("To change it here, turn on \"Ask new devices for a code\" in Settings on this Mac. Then connect your iPhone again.");
+    page.get_by_label("To change it here, turn on \"Ask new devices for a code\" under \"This app\". Then connect your iPhone again.");
     no_windows_wording(&mut page, "the device's page, not paired");
 
     says_its_settings(&shared, DEVICE_ALLOWS);
     page.run_steps(4);
-    press(&mut page, "Advanced");
+    press(&mut page, "More");
     page.run_steps(8);
     for row in ["Touch controls this Mac", "Keep the screen on"] {
         page.get_by_role_and_label(Role::CheckBox, row);
@@ -1221,11 +1225,15 @@ fn the_devices_page_has_what_a_mac_has(mac: &Mac, results: &mut SnapshotResults)
         "Draw with",
         "Fingers work as",
         "⌘ key acts as",
+        "Mirror this monitor",
+        "Second screen size",
+        "Orientation",
     ] {
         assert!(!shows(&page, windows_only), "{windows_only}");
     }
     snapshot(&mut page, "mac-device");
     results.extend_harness(&mut page);
+    every_row_there_was_is_still_there(&shared);
 
     for lang in Lang::ALL {
         SettingsFile {
@@ -1239,9 +1247,12 @@ fn the_devices_page_has_what_a_mac_has(mac: &Mac, results: &mut SnapshotResults)
             eternal_host::i18n::tr("iPad settings")
         });
         let written = eternal_host::i18n::logical(shown).unwrap_or(shown);
-        let mut page = open(&shared, vec2(SMALLEST.x, 1100.0), written);
+        let mut page = open(&shared, vec2(SMALLEST.x, 1300.0), written);
         says_its_settings(&shared, DEVICE_ALLOWS);
         page.run_steps(4);
+        let more = eternal_host::i18n::tr("More");
+        press(&mut page, eternal_host::i18n::logical(more).unwrap_or(more));
+        page.run_steps(8);
         nothing_is_covered(&page, SMALLEST.x, &format!("{}, the device", lang.code()));
         results.extend_harness(&mut page);
     }
@@ -1529,20 +1540,12 @@ fn windows_only_parts_are_left_out(shared: &SharedControl, results: &mut Snapsho
     );
     press(&mut window, "Settings");
     open_advanced(&mut window);
-    for label in [
-        "Frame rate limit",
-        "Quality limit",
-        "Video format",
-        "Listen on",
-    ] {
+    for label in ["Video format", "Listen on"] {
         window.get_by_role_and_label(Role::ComboBox, label);
     }
     absent(
         &window,
         &[
-            "Second screen size",
-            "Orientation",
-            "Monitor",
             "Graphics card",
             "Window drawing",
             "Video encoder",
@@ -1552,7 +1555,114 @@ fn windows_only_parts_are_left_out(shared: &SharedControl, results: &mut Snapsho
         ],
     );
     no_windows_wording(&mut window, "Settings, everything open");
+    // Nobody was ever here, and the limits have their place all the same.
+    window
+        .get_by_role_and_label(Role::Tab, "Your iPhone or iPad")
+        .click();
+    window.run_steps(4);
+    press(&mut window, "More");
+    for label in ["Frame rate limit", "Quality limit"] {
+        window.get_by_role_and_label(Role::ComboBox, label);
+    }
+    absent(
+        &window,
+        &[
+            "Second screen size",
+            "Orientation",
+            "Mirror this monitor",
+            "Monitor",
+        ],
+    );
+    no_windows_wording(&mut window, "Settings, the device's tab");
     results.extend_harness(&mut window);
+}
+
+/// Everything the two pages had before they were one, by its AutomationId.
+/// The two limits moved to the device's; "Frame rate on this iPad" was "Frame
+/// rate".
+fn every_row_there_was_is_still_there(shared: &SharedControl) {
+    use Role::{Button, CheckBox, ComboBox, Label, Link, RadioButton};
+    const DEVICE_HAD: &Rows = &[
+        (
+            Button,
+            &["Automatic", "Sharper", "Smoother", "30", "60", "120"],
+        ),
+        (
+            CheckBox,
+            &[
+                "Touch controls this Mac",
+                "Keep the screen on",
+                "Show live numbers",
+            ],
+        ),
+        (RadioButton, &["More room", "Normal", "Bigger text"]),
+        (Label, &["Picture", "Text size", "Frame rate on this iPad"]),
+    ];
+    const MOVED: &Rows = &[(ComboBox, &["Frame rate limit", "Quality limit"])];
+    const APP_HAD: &Rows = &[
+        (
+            Button,
+            &[
+                "Open",
+                "Forget",
+                "Download",
+                "On your iPhone or iPad",
+                "Show",
+                "Write to us",
+                "Performance",
+                "Copy address",
+                "New code",
+                "Restart",
+                "Stop",
+                "Reset",
+                "Enjoying EternalMonitor?",
+            ],
+        ),
+        (CheckBox, &["Ask new iPads for a code", "Mac audio"]),
+        (
+            ComboBox,
+            &["Language", "Video format", "Packet size", "Listen on"],
+        ),
+        (
+            Link,
+            &["sideband.studio", "Source code", "hello@sideband.studio"],
+        ),
+        (
+            Label,
+            &[
+                "Use with your AI agent",
+                "Forget all iPads",
+                "On this Mac",
+                "Tell us what you find",
+                "What's new",
+                "Send feedback",
+                "Frame rate",
+                "Delay",
+                "Lost data",
+                "Data rate",
+                "More numbers",
+                "Address",
+                "Pairing code",
+                "USB connection",
+                "Streaming",
+                "Mac audio",
+                "Set everything to Automatic",
+            ],
+        ),
+    ];
+    let mut page = window(shared, vec2(820.0, 3000.0));
+    says_its_settings(shared, DEVICE_ALLOWS);
+    press(&mut page, "iPhone settings");
+    press(&mut page, "More");
+    page.run_steps(12);
+    assert_eq!(missing(&page, DEVICE_HAD), [""; 0]);
+    assert_eq!(missing(&page, MOVED), [""; 0]);
+    page.get_by_role_and_label(Role::Tab, "This app").click();
+    page.run_steps(4);
+    press(&mut page, "Advanced");
+    page.run_steps(12);
+    assert_eq!(missing(&page, APP_HAD), [""; 0]);
+    assert_eq!(missing(&page, MOVED).len(), 2, "each has one place");
 }
 
 /// Fails if the Mac window says "PC" or "Windows", or "iPad" without the
@@ -1816,19 +1926,12 @@ fn review_settings() {
         let mut page = window(&shared, size);
         says_its_settings(&shared, DEVICE_ALLOWS);
         press(&mut page, "iPhone settings");
-        let fold = ["More", "Advanced"];
-        let fold = fold.into_iter().find(|name| buttons(&page, name) > 0);
         if name == "tall" {
-            press(&mut page, fold.unwrap());
+            press(&mut page, "More");
         }
         save(&mut page, &format!("device-{name}"));
-        if page.query_all_by_role(Role::Tab).count() == 2 {
-            page.get_by_role_and_label(Role::Tab, "This app").click();
-            page.run_steps(4);
-        } else {
-            press(&mut page, "Back");
-            press(&mut page, "Settings");
-        }
+        page.get_by_role_and_label(Role::Tab, "This app").click();
+        page.run_steps(4);
         if name == "tall" {
             press(&mut page, "Advanced");
         }

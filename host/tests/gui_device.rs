@@ -26,6 +26,14 @@ use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
 use eternal_wire::v2::control::*;
 
+#[path = "support/window.rs"]
+mod support;
+use support::nothing_is_covered;
+
+#[path = "support/rows.rs"]
+mod rows;
+use rows::{missing, Rows};
+
 const OPENS: Vec2 = vec2(820.0, 640.0);
 const SMALLEST: Vec2 = vec2(760.0, 560.0);
 const TOKEN: [u8; 16] = [0x22; 16];
@@ -307,7 +315,8 @@ fn snapshot(harness: &mut Harness<'_, AnalyzerApp>, name: &str) {
 }
 
 fn shows(harness: &Harness<'_, AnalyzerApp>, text: &str) -> bool {
-    harness.query_by_label(text).is_some()
+    // The iPad's name is on its tab as well.
+    harness.query_all_by_label(text).next().is_some()
 }
 
 fn press(harness: &mut Harness<'_, AnalyzerApp>, button: &str) {
@@ -368,6 +377,9 @@ fn the_ipads_settings_from_the_home_page() {
     an_older_app_has_its_own_settings(&pc, &mut results);
     one_that_shows_only_buttons_is_no_older_app(&pc, &mut results);
     an_ipad_that_is_not_paired_keeps_its_settings(&pc, &mut results);
+    what_counts_for_every_ipad_says_so_once_there_are_two(&pc, &mut results);
+    the_page_fits_in_every_language(&pc);
+    every_row_there_was_is_still_there(&pc);
     std::fs::remove_dir_all(&pc.dir).unwrap();
 }
 
@@ -414,15 +426,15 @@ fn a_change_shows_at_once_and_the_ipad_has_the_last_word(pc: &Pc, results: &mut 
     app.run_steps(2);
     assert!(!shows(&app, FAILED));
 
-    // Everything under Advanced.
-    app.get_by_role_and_label(Role::Button, "Advanced")
+    // Everything under More.
+    app.get_by_role_and_label(Role::Button, "More")
         .scroll_to_me();
     app.run_steps(4);
-    app.get_by_role_and_label(Role::Button, "Advanced").click();
+    app.get_by_role_and_label(Role::Button, "More").click();
     app.run_steps(4);
     app.get_by_label("Win").scroll_to_me();
     app.run_steps(4);
-    snapshot(&mut app, "device-advanced");
+    snapshot(&mut app, "device-more");
     app.get_by_label("Win").click();
     app.run_steps(4);
     app.get_by_label("60").click();
@@ -932,15 +944,258 @@ fn an_ipad_that_is_not_paired_keeps_its_settings(pc: &Pc, results: &mut Snapshot
     snapshot(&mut app, "device-not-paired");
     results.extend_harness(&mut app);
 
-    // With the iPad's frame rate on the page, it is under Advanced.
+    // With the iPad's frame rate on the page, it is under More.
     ipad.leave();
     let mut ipad = Ipad::new(&shared);
     ipad.said.preferred_fps = 60;
     ipad.set(DEVICE_FRAME_RATE, vec![60]);
     ipad.say();
     app.run_steps(4);
-    let here = "Under Advanced, set Frame rate to Automatic or 120.";
+    let here = "Under More, set Frame rate on this iPad to Automatic or 120.";
     assert!(shows(&app, here));
+}
+
+fn what_counts_for_every_ipad_says_so_once_there_are_two(pc: &Pc, results: &mut SnapshotResults) {
+    pc.afresh();
+    let shared = shared();
+    let _ipad = Ipad::new(&shared);
+    let mut app = window(&shared, vec2(820.0, 1300.0), 1.0);
+    press(&mut app, "iPad settings");
+    press(&mut app, "More");
+    app.run_steps(8);
+    let marked = |app: &Harness<'_, AnalyzerApp>| -> Vec<&'static str> {
+        let marks: Vec<_> = app.query_all_by_label("All iPads").collect();
+        let rows = [
+            "Picture",
+            "Text size",
+            "Mirror this monitor",
+            "Second screen size",
+            "Orientation",
+            "Frame rate limit",
+            "Frame rate on this iPad",
+            "Quality limit",
+            "Show live numbers",
+        ];
+        let is_marked = |row: &&str| {
+            app.query_all_by_label(row).any(|title| {
+                let (title, near) = (title.rect(), 24.0);
+                let beside = |mark: egui::Rect| {
+                    (mark.center().y - title.center().y).abs() < 4.0
+                        && (0.0..near).contains(&(mark.left() - title.right()))
+                };
+                marks.iter().any(|mark| beside(mark.rect()))
+            })
+        };
+        assert_eq!(
+            rows.iter().filter(|row| is_marked(row)).count(),
+            marks.len()
+        );
+        rows.into_iter().filter(is_marked).collect()
+    };
+    let foot =
+        |app: &Harness<'_, AnalyzerApp>, text: &str| app.query_by_label_contains(text).is_some();
+    let one = "This PC keeps the picture, the second screen and both limits.";
+    let several = "Marked rows are the same for every device that uses this PC.";
+    assert_eq!(marked(&app), [""; 0]);
+    assert!(foot(&app, one) && !foot(&app, several));
+    assert!(app
+        .query_by_label_contains("Let Windows choose counts for every iPad.")
+        .is_some());
+
+    another_one_too(&shared, 8);
+    app.run_steps(4);
+    assert_eq!(
+        marked(&app),
+        [
+            "Picture",
+            "Mirror this monitor",
+            "Orientation",
+            "Frame rate limit",
+            "Quality limit",
+        ]
+    );
+    assert!(foot(&app, several) && !foot(&app, one));
+    snapshot(&mut app, "device-of-two");
+    // Forgotten, there is only the one that comes back.
+    shared.pairing.lock().ipads.forget();
+    app.run_steps(4);
+    assert_eq!(marked(&app), [""; 0]);
+    results.extend_harness(&mut app);
+}
+
+fn the_page_fits_in_every_language(pc: &Pc) {
+    use eternal_host::i18n::{self, Lang};
+    let written = |text| i18n::logical(i18n::tr(text)).unwrap_or(i18n::tr(text));
+    pc.afresh();
+    let shared = shared();
+    let ipad = Ipad::new(&shared);
+    another_one_too(&shared, 8);
+    for lang in Lang::ALL {
+        pc.save(SettingsFile {
+            language: Some(lang.code().into()),
+            ..second_screen()
+        });
+        i18n::activate(lang);
+        let mut app = window(&shared, vec2(SMALLEST.x, 2200.0), 1.0);
+        ipad.say();
+        app.run_steps(4);
+        press(&mut app, written("iPad settings"));
+        press(&mut app, written("More"));
+        app.run_steps(8);
+        nothing_is_covered(&app, SMALLEST.x, &format!("{}, the iPad", lang.code()));
+    }
+    i18n::activate(Lang::En);
+}
+
+/// Everything the two pages had before they were one, by its AutomationId:
+/// first what is about the iPad, then what is about this app. What was moved
+/// is in the first part; nothing else changed its side, and one row its name.
+fn every_row_there_was_is_still_there(pc: &Pc) {
+    use Role::{Button, CheckBox, ComboBox, Label, Link, RadioButton, Slider};
+    const IPAD_HAD: &Rows = &[
+        (
+            Button,
+            &[
+                "Rename",
+                "Mouse",
+                "Touchscreen",
+                "Automatic",
+                "Sharper",
+                "Smoother",
+                "Apple Pencil",
+                "Finger",
+                "30",
+                "60",
+                "120",
+                "Ctrl",
+                "Win",
+            ],
+        ),
+        (
+            CheckBox,
+            &[
+                "Touch controls this PC",
+                "Keep the screen on",
+                "Drawing mode",
+                "Show live numbers",
+            ],
+        ),
+        (Slider, &["Drawing area"]),
+        (RadioButton, &["More room", "Normal", "Bigger text"]),
+        (
+            Label,
+            &[
+                "Fingers work as",
+                "Picture",
+                "Text size",
+                "Draw with",
+                // It was "Frame rate".
+                "Frame rate on this iPad",
+                "⌘ key acts as",
+            ],
+        ),
+    ];
+    const MOVED: &Rows = &[
+        (
+            ComboBox,
+            &[
+                "Frame rate limit",
+                "Quality limit",
+                "Second screen size",
+                "Mirror this monitor",
+            ],
+        ),
+        (Button, &["Landscape", "Portrait", "Refresh displays"]),
+        (Label, &["Orientation"]),
+    ];
+    const APP_HAD: &Rows = &[
+        (
+            Button,
+            &[
+                "Open",
+                "Forget",
+                "On your iPhone or iPad",
+                "Fix a problem",
+                "Show",
+                "Write to us",
+                "See what is shared",
+                "Performance",
+                "Copy address",
+                "New code",
+                "Restart",
+                "Stop",
+                "Check now",
+                "Reset",
+                "Enjoying EternalMonitor?",
+            ],
+        ),
+        (
+            CheckBox,
+            &[
+                "Check for updates automatically",
+                "Ask new iPads for a code",
+                "Get Beta updates",
+                "Share technical details",
+                "PC audio",
+            ],
+        ),
+        (
+            ComboBox,
+            &[
+                "Language",
+                "Video format",
+                "Video encoder",
+                "Encoder input",
+                "Packet size",
+                "Listen on",
+                "Window drawing",
+            ],
+        ),
+        (
+            Link,
+            &["sideband.studio", "Source code", "hello@sideband.studio"],
+        ),
+        (
+            Label,
+            &[
+                "Use with your AI agent",
+                "Forget all iPads",
+                "Tell us what you find",
+                "Something not working?",
+                "What's new",
+                "Send feedback",
+                "Frame rate",
+                "Delay",
+                "Lost data",
+                "Data rate",
+                "More numbers",
+                "Graphics card",
+                "Address",
+                "Pairing code",
+                "USB connection",
+                "Streaming",
+                "PC audio",
+                "Set everything to Automatic",
+            ],
+        ),
+    ];
+    pc.afresh();
+    let shared = shared();
+    let _ipad = Ipad::new(&shared);
+    let mut app = window(&shared, vec2(820.0, 3000.0), 1.0);
+    press(&mut app, "iPad settings");
+    press(&mut app, "More");
+    app.run_steps(12);
+    assert_eq!(missing(&app, IPAD_HAD), [""; 0]);
+    assert_eq!(missing(&app, MOVED), [""; 0]);
+    app.get_by_role_and_label(Role::Tab, "This app").click();
+    app.run_steps(4);
+    press(&mut app, "Advanced");
+    app.run_steps(12);
+    assert_eq!(missing(&app, APP_HAD), [""; 0]);
+    // Each has one place.
+    let moved: usize = MOVED.iter().map(|(_, names)| names.len()).sum();
+    assert_eq!(missing(&app, MOVED).len(), moved);
 }
 
 /// The iPad `id` has used this PC as well as the one that is connected.
@@ -967,16 +1222,15 @@ fn review_settings() {
         let path = folder.join(format!("{name}.png"));
         page.render().unwrap().save(path).unwrap();
     };
-    // By its name in English, whatever the language, if it is there.
+    // By its name in English, whatever the language.
     let go = |page: &mut Harness<'_, AnalyzerApp>, id: &str| {
         let wanted = id.to_owned();
         let by = By::new().predicate(move |node| {
             node.author_id() == Some(&wanted)
                 && matches!(node.role(), Role::Button | Role::Tab | Role::ComboBox)
         });
-        let there = page.query(by).map(|node| node.click()).is_some();
+        page.get(by).click();
         page.run_steps(12);
-        there
     };
     let one = |lang: Option<Lang>| SettingsFile {
         language: lang.map(|lang| lang.code().into()),
@@ -997,14 +1251,11 @@ fn review_settings() {
             let mut page = window(&shared, size, 1.0);
             ipad.say();
             go(&mut page, "iPad settings");
-            if size == TALL && !go(&mut page, "More") {
-                go(&mut page, "Advanced");
+            if size == TALL {
+                go(&mut page, "More");
             }
             save(&mut page, &format!("{code}-device-{name}"));
-            if !go(&mut page, "This app") {
-                go(&mut page, "Back");
-                go(&mut page, "Settings");
-            }
+            go(&mut page, "This app");
             if size == TALL {
                 go(&mut page, "Advanced");
             }
@@ -1048,7 +1299,6 @@ fn review_settings() {
     let mut page = window(&shared, OPENS, 1.0);
     go(&mut page, "Settings");
     save(&mut page, "en-app-none");
-    if go(&mut page, "iPad settings") {
-        save(&mut page, "en-device-none");
-    }
+    go(&mut page, "iPad tab");
+    save(&mut page, "en-device-none");
 }

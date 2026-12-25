@@ -14,7 +14,7 @@ pub fn name_of(node: &AccessKitNode<'_>) -> Option<String> {
     }
 }
 
-const FOLDS: [&str; 2] = ["Advanced", "On your iPhone or iPad"];
+const FOLDS: [&str; 3] = ["Advanced", "More", "On your iPhone or iPad"];
 
 /// No text or control reaches past the window's sides or over another.
 pub fn nothing_is_covered(h: &Harness<'_, AnalyzerApp>, width: f32, place: &str) {
@@ -24,7 +24,12 @@ pub fn nothing_is_covered(h: &Harness<'_, AnalyzerApp>, width: f32, place: &str)
         .filter(|node| {
             matches!(
                 node.accesskit_node().role(),
-                Role::Label | Role::Button | Role::CheckBox | Role::Link | Role::RadioButton
+                Role::Label
+                    | Role::Button
+                    | Role::CheckBox
+                    | Role::Link
+                    | Role::RadioButton
+                    | Role::Tab
             )
         })
         // The whole row that opens is its button.

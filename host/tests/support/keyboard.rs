@@ -6,13 +6,14 @@ use egui_kittest::kittest::{AccessKitNode, NodeT};
 use egui_kittest::{Harness, Node};
 use eternal_host::gui::AnalyzerApp;
 
-const CONTROLS: [Role; 7] = [
+const CONTROLS: [Role; 8] = [
     Role::Button,
     Role::CheckBox,
     Role::ComboBox,
     Role::Link,
     Role::RadioButton,
     Role::Slider,
+    Role::Tab,
     Role::TextInput,
 ];
 
