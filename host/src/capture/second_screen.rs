@@ -695,17 +695,19 @@ impl State {
     }
 
     /// The driver itself showed no screen, with this `problem`: Setup learns
-    /// of it ([`memory::NOTE_FILE`]). Not where a restart is due (code 14),
-    /// where only Windows kept the desktop off the screen, or where it may
-    /// have been asleep or locked.
+    /// of it ([`memory::NOTE_FILE`]). Windows names a driver that can't load,
+    /// can't start or gave up (codes 10, 31, 37, 39 and 43) whatever is on the
+    /// screens. Without such a code it counts only where Windows wasn't asleep
+    /// or locked and didn't just keep the desktop off the screen.
     #[cfg(any(windows, test, debug_assertions))]
     fn note_driver(&mut self, problem: Option<crate::vdd_device::VddProblem>, blocked: bool) {
         use crate::vdd_device::VddProblem::{DriverError, NoDisplay};
         let fails = match problem {
-            Some(DriverError(code)) => code != Some(14),
-            problem => problem == Some(NoDisplay),
+            Some(DriverError(Some(code))) => matches!(code, 10 | 31 | 37 | 39 | 43),
+            Some(DriverError(None) | NoDisplay) => !blocked && !self.desktop_away(),
+            _ => false,
         };
-        if fails && !blocked && !self.desktop_away() {
+        if fails {
             self.memory.note_driver_failed();
         }
     }

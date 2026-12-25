@@ -1433,12 +1433,24 @@ mod tests {
             Some(VddProblem::NotExtended),
             Some(VddProblem::NotInstalled),
             Some(VddProblem::SignatureBlocked),
+            // A restart is due, or somebody switched it off.
             Some(VddProblem::DriverError(Some(14))),
+            Some(VddProblem::DriverError(Some(22))),
         ] {
             failed(&shared, problem, false);
         }
         failed(&shared, Some(VddProblem::NoDisplay), true);
+        let away = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        shared.second_screen.lock().fake_desktop_away = Some(away.clone());
+        failed(&shared, Some(VddProblem::NoDisplay), false);
+        failed(&shared, Some(VddProblem::DriverError(None)), false);
         assert!(!exists(&note));
+
+        // A driver that can't load says so on the lock screen too.
+        failed(&shared, Some(VddProblem::DriverError(Some(31))), true);
+        assert_eq!(saved(&note)["failures"], 1);
+        shared.second_screen.lock().memory.note_driver_works();
+        away.store(false, std::sync::atomic::Ordering::Relaxed);
 
         // Once is a slow start. A picture starts the count again.
         failed(&shared, Some(VddProblem::NoDisplay), false);
