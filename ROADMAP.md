@@ -1,10 +1,10 @@
 # Roadmap
 
-Here is what is in the Beta now and what is still to come. Each item ships when it is ready, so there are no dates. See [RELEASE_NOTES.md](RELEASE_NOTES.md) for what has already shipped.
+Here is what the 0.4 Beta can do today and what is still to come. Each item ships when it is ready, so there are no dates. See [RELEASE_NOTES.md](RELEASE_NOTES.md) for what has already shipped.
 
-## In the Beta now
+## Working today in the 0.4 Beta
 
-Try these today from the [Beta download page](https://eternalmonitor.dev/download.html?channel=beta).
+Get it from the [Beta download page](https://eternalmonitor.dev/download.html?channel=beta).
 
 - **Mac.** Use your iPad, iPhone or iPhone Duo as a second screen for a Mac with an Apple chip and macOS 14 or later.
 - **iPhone and iPhone Duo.** Use an iPhone or iPhone Duo as a second screen over Wi-Fi or a USB cable.

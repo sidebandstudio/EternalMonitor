@@ -24,13 +24,12 @@ Free forever. Open source.
 
 ## Get it
 
-| Device | Version | Download |
-| --- | --- | --- |
-| Windows PC | Stable | [Download for Windows](https://eternalmonitor.dev/download.html) |
-| iPad | Stable | [App Store](https://apps.apple.com/app/id6774838098) |
-| Windows PC, Mac (Apple chip), iPad, iPhone, iPhone Duo | Beta | [Download the Beta](https://eternalmonitor.dev/download.html?channel=beta) |
+| On your computer | On your iPad or iPhone |
+| --- | --- |
+| **Windows 10 or 11**<br>[Download for Windows](https://eternalmonitor.dev/download.html) | **iPad**<br>[Get it on the App Store](https://apps.apple.com/app/id6774838098) |
+| **Mac with an Apple chip**<br>[Download for Mac](https://eternalmonitor.dev/download.html#mac) | **iPhone and iPhone Duo**<br>[Get it on TestFlight](https://eternalmonitor.dev/download.html#iphone) |
 
-Mac, iPhone and iPhone Duo need the Beta on both devices.
+For a Mac or an iPhone, get the [0.4 Beta](https://eternalmonitor.dev/download.html?channel=beta) on both devices. It has the webcam and the Deck too.
 The Windows installer is signed, and each [release page](https://github.com/sidebandstudio/EternalMonitor/releases/latest) lists its SHA-256.
 
 ## What it does
@@ -38,15 +37,15 @@ The Windows installer is signed, and each [release page](https://github.com/side
 <table>
   <tr>
     <td width="50%" valign="top"><img src="docs/assets/readme/second-screen.webp" width="400" alt=""><br><b>Second screen.</b> Extend your desktop onto your iPad or iPhone, or mirror any monitor at up to 120 fps.</td>
-    <td width="50%" valign="top"><img src="docs/assets/readme/drawing.webp" width="400" alt=""><br><b>Drawing tablet.</b> Apple Pencil sends Windows Ink pressure and tilt to Windows drawing apps, with palm rejection in Drawing mode.</td>
+    <td width="50%" valign="top"><img src="docs/assets/readme/drawing.webp" width="400" alt=""><br><b>Drawing tablet.</b> Draw in your art apps with Apple Pencil pressure and tilt. No tablet driver needed.</td>
   </tr>
   <tr>
     <td valign="top"><img src="docs/assets/readme/touch-and-sound.webp" width="400" alt=""><br><b>Touch, keyboard and sound.</b> Tap, scroll, type on a hardware keyboard and play computer audio on the iPad or iPhone.</td>
     <td valign="top"><img src="docs/assets/readme/cable.webp" width="400" alt=""><br><b>Wi-Fi or cable.</b> Stream over your local network, or plug in a USB cable that also charges your device.</td>
   </tr>
   <tr>
-    <td valign="top"><img src="docs/assets/readme/webcam.webp" width="400" alt=""><br><b>Webcam (Beta).</b> Use your iPhone or iPad as a 1080p camera in Zoom, Teams or Discord on Windows 11, only after you tap to allow it.</td>
-    <td valign="top"><img src="docs/assets/readme/deck.webp" width="400" alt=""><br><b>Deck (Beta).</b> Put buttons on your iPad or iPhone for volume, your microphone, music, shortcuts, programs, folders, web pages and OBS.</td>
+    <td valign="top"><img src="docs/assets/readme/webcam.webp" width="400" alt=""><br><b>Webcam.</b> Use your iPhone or iPad as a 1080p camera in Zoom, Teams or Discord on Windows 11, only after you tap to allow it.</td>
+    <td valign="top"><img src="docs/assets/readme/deck.webp" width="400" alt=""><br><b>Deck.</b> Put buttons on your iPad or iPhone for volume, your microphone, music, shortcuts, programs, folders, web pages and OBS.</td>
   </tr>
 </table>
 
