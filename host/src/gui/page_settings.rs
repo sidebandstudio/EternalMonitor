@@ -45,11 +45,12 @@ impl AnalyzerApp {
         snap: &StatsSnapshot,
         client: &ClientSnapshot,
     ) {
-        widgets::group(ui, tr("Everyday"), |ui| self.everyday_rows(ui));
-        let devices = tr("Your iPads");
-        widgets::group(ui, devices, |ui| self.ipad_rows(ui));
-        widgets::group(ui, tr("Try the Beta"), |ui| self.beta_rows(ui));
-        widgets::group(ui, tr("Help"), |ui| self.help_rows(ui));
+        widgets::in_columns(ui, [0, 0, 1, 1], |ui, part| match part {
+            0 => widgets::group(ui, tr("Everyday"), |ui| self.everyday_rows(ui)),
+            1 => widgets::group(ui, tr("Your iPads"), |ui| self.ipad_rows(ui)),
+            2 => widgets::group(ui, tr("Try the Beta"), |ui| self.beta_rows(ui)),
+            _ => widgets::group(ui, tr("Help"), |ui| self.help_rows(ui)),
+        });
         ui.add_space(GAP);
         self.advanced(ui, snap, client);
         ui.add_space(8.0);

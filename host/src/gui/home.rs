@@ -369,7 +369,7 @@ impl AnalyzerApp {
         // what is under it, and still smaller before "Disconnect" is cut off.
         let mut scale = (ui.available_width() / (desk::CANVAS.x + 2.0))
             .min((window.y - AROUND_THE_DESK - cards) / desk::CANVAS.y)
-            .clamp(0.8, 1.25);
+            .max(0.8);
         if stage == Stage::Live {
             let room = window.y - BAR - cards - self.home.under_desk;
             scale = scale.min(room / (desk::CANVAS.y + 2.0)).max(LEAST_DESK);

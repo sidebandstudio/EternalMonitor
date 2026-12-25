@@ -3804,3 +3804,127 @@ fn film_first_start() {
     film.shoot(&mut home, 225);
     std::fs::remove_dir_all(&pc.dir).unwrap();
 }
+
+/// The window with the header for its bar, at the sizes screens have, for
+/// review.
+/// `EM_UI_REVIEW_DIR=/tmp/review cargo test -p eternal-host --test gui_home review_window -- --ignored`
+#[test]
+#[ignore = "writes review images; run explicitly"]
+fn review_window() {
+    use egui_kittest::kittest::By;
+    let folder = PathBuf::from(std::env::var("EM_UI_REVIEW_DIR").expect("EM_UI_REVIEW_DIR"));
+    let pc = Pc::new();
+    // By its name in English, whatever the language.
+    let go = |home: &mut Harness<'_, AnalyzerApp>, id: &str| {
+        let wanted = id.to_owned();
+        let by = By::new().predicate(move |node| {
+            node.author_id() == Some(&wanted)
+                && matches!(node.role(), Role::Button | Role::Tab | Role::MenuItem)
+        });
+        home.get(by).click();
+        home.run_steps(14);
+    };
+    for (name, size, scale, language) in [
+        ("usual", OPENS, 1.0, "en"),
+        ("smallest", SMALLEST, 1.0, "de"),
+        ("half", vec2(960.0, 1032.0), 1.0, "en"),
+        ("fullhd", vec2(1920.0, 1032.0), 1.0, "en"),
+        ("fullhd-ar", vec2(1920.0, 1032.0), 1.0, "ar"),
+        ("wqhd", vec2(1707.0, 912.0), 1.5, "en"),
+        ("wide", vec2(3440.0, 1392.0), 1.0, "en"),
+    ] {
+        let save = |home: &mut Harness<'_, AnalyzerApp>, page: &str| {
+            home.run_steps(10);
+            let path = folder.join(format!("{name}-{page}.png"));
+            home.render().unwrap().save(path).unwrap();
+        };
+        let open = |shared: &SharedControl| {
+            let (supervisor_tx, commands) = std::sync::mpsc::channel();
+            let control = GuiControl {
+                shared: shared.clone(),
+                supervisor_tx,
+            };
+            let mut home = Harness::builder()
+                .with_size(size)
+                .with_pixels_per_point(scale)
+                .with_step_dt(0.25)
+                .with_theme(egui::Theme::Dark)
+                .wgpu()
+                .build_eframe(|cc| {
+                    AnalyzerApp::for_platform(cc, control, Platform::Windows)
+                        .with_its_own_bar(size.x > 1500.0)
+                });
+            home.run_steps(4);
+            (home, commands)
+        };
+        let saved = |settings: SettingsFile| {
+            pc.afresh();
+            pc.save(SettingsFile {
+                language: Some(language.into()),
+                ..settings
+            });
+        };
+
+        saved(second_screen());
+        let first = shared();
+        let (mut home, _commands) = open(&first);
+        save(&mut home, "waiting");
+
+        saved(known_ipad(second_screen()));
+        let mut desk = shared();
+        desk.deck = Arc::new(eternal_host::deck::Deck::sample());
+        let mut ipad = pc_screen(5360, 1210, 834);
+        ipad.ipad = true;
+        let screens = vec![pc_screen(0, 3440, 1440), pc_screen(3440, 1920, 1080), ipad];
+        desk.desk.seen(0, screens, Some(7));
+        let features =
+            FEATURE_CHECKS_UPDATES | FEATURE_TABLET | FEATURE_SCREEN_CONTROLS | FEATURE_DECK;
+        connect_with(
+            &desk,
+            wifi(),
+            Duration::ZERO,
+            hello_with(12, TOKEN, features),
+        );
+        picture(&desk, wifi());
+        eternal_host::capture::second_screen::set_test_second_screen(&desk);
+        let (mut home, _commands) = open(&desk);
+        save(&mut home, "home");
+        go(&mut home, "Settings");
+        save(&mut home, "settings");
+        go(&mut home, "iPad tab");
+        save(&mut home, "device");
+        go(&mut home, "Back");
+        go(&mut home, "Buttons");
+        save(&mut home, "buttons");
+        go(&mut home, "Back");
+        go(&mut home, "Help");
+        save(&mut home, "help");
+        go(&mut home, "Fix a problem");
+        save(&mut home, "fix");
+        go(&mut home, "Back");
+        go(&mut home, "Help");
+        go(&mut home, "What's new");
+        save(&mut home, "news");
+        go(&mut home, "Back");
+        desk.pairing.lock().turn_private();
+        for (name, slot) in [("iPhone", 1), ("iPhone", 2), ("Kitchen iPad", 3)] {
+            desk.pairing.lock().paired(NewPairing {
+                name: name.into(),
+                slot: Some([slot; 16]),
+            });
+        }
+        home.run_steps(10);
+        save(&mut home, "notices");
+        go(&mut home, "Show");
+        save(&mut home, "notices-open");
+        drop(home);
+
+        let welcome = shared();
+        saved(SettingsFile {
+            welcome: Welcome::GetApp,
+            ..second_screen()
+        });
+        let (mut home, _commands) = open(&welcome);
+        save(&mut home, "welcome");
+    }
+}

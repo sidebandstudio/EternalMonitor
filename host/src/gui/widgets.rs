@@ -120,6 +120,39 @@ pub fn group(ui: &mut Ui, title: &str, rows: impl FnOnce(&mut Ui)) {
     });
 }
 
+/// Parts of a page under each other, and in two columns where one would be
+/// stretched. `columns` says for each part which one it is in, 0 or 1.
+pub fn in_columns<const N: usize>(
+    ui: &mut Ui,
+    columns: [usize; N],
+    mut part: impl FnMut(&mut Ui, usize),
+) {
+    const BETWEEN: f32 = 24.0;
+    // The same in both, so nothing in a part starts anew when they change.
+    let id = |ui: &Ui, n: usize| egui::UiBuilder::new().id(ui.id().with(("part", n)));
+    if ui.available_width() < 2.0 * LEAST_COLUMN + BETWEEN {
+        for n in 0..N {
+            let id = id(ui, n);
+            ui.scope_builder(id, |ui| part(ui, n));
+        }
+        return;
+    }
+    let room = ui.available_rect_before_wrap();
+    let width = (room.width() - BETWEEN) / 2.0;
+    let mut below = [room.top(); 2];
+    let space = ui.spacing().item_spacing.y;
+    for (n, column) in columns.into_iter().enumerate() {
+        let left = room.left() + column as f32 * (width + BETWEEN);
+        let place =
+            Rect::from_min_max(pos2(left, below[column]), pos2(left + width, room.bottom()));
+        let mut inside = ui.new_child(id(ui, n).max_rect(place));
+        part(&mut inside, n);
+        below[column] = inside.min_rect().bottom() + space;
+    }
+    let bottom = below[0].max(below[1]) - space;
+    ui.advance_cursor_after_rect(room.with_max_y(bottom));
+}
+
 /// The line between two rows of a [`list_card`], from edge to edge.
 pub fn rule(ui: &mut Ui) {
     let width = ui.available_width();
@@ -138,6 +171,9 @@ pub fn row_note(ui: &mut Ui, text: &str, color: Color32) {
     });
     ui.add_space(11.0);
 }
+
+/// The least a column of settings gets.
+const LEAST_COLUMN: f32 = 480.0;
 
 /// The row that shows and hides the [`fold`] under it. A screen reader says
 /// which it is.

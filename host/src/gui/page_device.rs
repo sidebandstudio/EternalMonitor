@@ -277,29 +277,52 @@ impl AnalyzerApp {
         };
         self.device_head(ui, client, &device);
         self.device_card(ui, &device);
-        let own = device.has_settings();
-        if own {
-            ui.add_enabled_ui(device.live(), |ui| {
-                widgets::group(ui, tr("Everyday"), |ui| self.device_everyday(ui, &device));
+        let picture = |app: &mut Self, ui: &mut Ui| {
+            widgets::group(ui, tr("Picture"), |ui| {
+                app.picture_rows(ui, client, Some(&device))
+            })
+        };
+        let more = |app: &mut Self, ui: &mut Ui| {
+            ui.add_space(GAP);
+            app.device_more(ui, Some(&device));
+        };
+        if !device.has_settings() {
+            picture(self, ui);
+            more(self, ui);
+        } else if self.platform == Platform::Windows {
+            widgets::in_columns(ui, [0, 1, 0, 1], |ui, part| match part {
+                0 => self.device_group(ui, &device, tr("Everyday"), Self::device_everyday),
+                1 => picture(self, ui),
+                // For the graphics tablet and for Windows apps.
+                2 => self.device_group(ui, &device, tr("Drawing"), Self::device_drawing),
+                _ => more(self, ui),
+            });
+        } else {
+            widgets::in_columns(ui, [0, 1, 1], |ui, part| match part {
+                0 => self.device_group(ui, &device, tr("Everyday"), Self::device_everyday),
+                1 => picture(self, ui),
+                _ => more(self, ui),
             });
         }
-        widgets::group(ui, tr("Picture"), |ui| {
-            self.picture_rows(ui, client, Some(&device))
-        });
-        // For the graphics tablet and for Windows apps.
-        if own && self.platform == Platform::Windows {
-            ui.add_enabled_ui(device.live(), |ui| {
-                ui.spacing_mut().item_spacing.y = 10.0;
-                widgets::group(ui, tr("Drawing"), |ui| self.device_drawing(ui, &device));
-            });
-        }
-        ui.add_space(GAP);
-        self.device_more(ui, Some(&device));
         ui.add_space(4.0);
         self.device_foot(ui, Some(&device));
         if matches!(device.stands, Stands::Live | Stands::Between) {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
+    }
+
+    /// What only the device itself can change, while it is there.
+    fn device_group(
+        &mut self,
+        ui: &mut Ui,
+        device: &Device,
+        title: &str,
+        rows: impl FnOnce(&mut Self, &mut Ui, &Device),
+    ) {
+        ui.add_enabled_ui(device.live(), |ui| {
+            ui.spacing_mut().item_spacing.y = 10.0;
+            widgets::group(ui, title, |ui| rows(self, ui, device));
+        });
     }
 
     /// Another iPad uses this PC too. It is so for a PC that can't say.
