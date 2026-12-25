@@ -322,21 +322,49 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: unit tests
-            tests: EternalMonitorTests
-          - part: connecting
-            tests: EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests EternalMonitorUITests/WhatsNewUITests
-          - part: settings and buttons
-            tests: EternalMonitorUITests/SettingsTests EternalMonitorUITests/DeckScreenTests
+          # Each part begins with some of the unit tests. The long ones wait more than
+          # they compute, and a new simulator is busy with itself for minutes.
           - part: panel and tour
-            tests: EternalMonitorUITests/ControlPanelTests EternalMonitorUITests/TourTests
+            tests: >-
+              EternalMonitorTests/PCReturnTests
+              EternalMonitorTests/OnlyPrivatelyTests
+              EternalMonitorUITests/ControlPanelTests
+              EternalMonitorUITests/TourTests
+          - part: settings
+            tests: >-
+              EternalMonitorTests/ComingBackTests
+              EternalMonitorTests/USBLinkFailureTests
+              EternalMonitorTests/GoodbyeTests
+              EternalMonitorUITests/SettingsTests
+          - part: connecting
+            tests: >-
+              EternalMonitorTests/PrivateConnectionTests
+              EternalMonitorTests/MovedPCTests
+              EternalMonitorTests/NoVideoFallbackTests
+              EternalMonitorUITests/ConnectScreenTests
+          - part: buttons and welcome
+            tests: >-
+              EternalMonitorTests
+              EternalMonitorUITests/DeckScreenTests
+              EternalMonitorUITests/WelcomeTests
+              EternalMonitorUITests/WhatsNewUITests
+            skip: >-
+              EternalMonitorTests/PCReturnTests
+              EternalMonitorTests/OnlyPrivatelyTests
+              EternalMonitorTests/ComingBackTests
+              EternalMonitorTests/USBLinkFailureTests
+              EternalMonitorTests/GoodbyeTests
+              EternalMonitorTests/PrivateConnectionTests
+              EternalMonitorTests/MovedPCTests
+              EternalMonitorTests/NoVideoFallbackTests
           # The oldest iOS the app runs on, once through every screen. Get help hung there and nowhere else.
-          - part: iOS 17, unit tests
-            runtime: 17.5
-            tests: EternalMonitorTests
-          - part: iOS 17, screens
+          - part: iOS 17, connecting
             runtime: 17.5
             tests: >-
+              EternalMonitorTests/PCReturnTests
+              EternalMonitorTests/ComingBackTests
+              EternalMonitorTests/OnlyPrivatelyTests
+              EternalMonitorTests/USBLinkFailureTests
               EternalMonitorUITests/WelcomeTests/testAFreshInstallStartsWithOneButton
               EternalMonitorUITests/WhatsNewUITests/testAfterAnUpdateThePageComesBeforeTheComputers
               EternalMonitorUITests/ConnectScreenTests/testThePCsAreTheButtons
@@ -345,6 +373,10 @@ jobs:
               EternalMonitorUITests/ConnectScreenTests/testHelpShowsTheReportBeforeItGoes
               EternalMonitorUITests/ConnectScreenTests/testSendFeedbackStaysWhenThePCComesBack
               EternalMonitorUITests/ConnectScreenTests/testDiagnosticsCanBeCopiedAndSharedWithoutAConnection
+          - part: iOS 17, other screens
+            runtime: 17.5
+            tests: >-
+              EternalMonitorTests
               EternalMonitorUITests/SettingsTests/testAdvancedIsFoldedAndHoldsTheRest
               EternalMonitorUITests/SettingsTests/testAboutHasTheVersionAndTheWebsite
               EternalMonitorUITests/SettingsTests/testHelpOpensFromSettingsAndStaysWhenThePCComesBack
@@ -357,6 +389,11 @@ jobs:
               EternalMonitorUITests/DeckScreenTests/testThePanelHasBothTabs
               EternalMonitorUITests/DeckScreenTests/testAPressIsSent
               EternalMonitorUITests/DeckScreenTests/testTheFirstTouchInTheDarkOnlyWakesIt
+            skip: >-
+              EternalMonitorTests/PCReturnTests
+              EternalMonitorTests/ComingBackTests
+              EternalMonitorTests/OnlyPrivatelyTests
+              EternalMonitorTests/USBLinkFailureTests
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
@@ -391,9 +428,11 @@ jobs:
           EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
           EM_PREBUILT: 1
           TESTS: ${{ matrix.tests }}
+          SKIP: ${{ matrix.skip }}
         run: |
           choice=()
           for tests in $TESTS; do choice+=("-only-testing:$tests"); done
+          for tests in $SKIP; do choice+=("-skip-testing:$tests"); done
           scripts/test_ios.sh "${choice[@]}"
       - name: Check the ios-test-evidence artifact for secret values
         # Artifacts are public and not masked like the job log.
@@ -427,16 +466,40 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: unit tests
-            tests: EternalMonitorTests
           - part: connecting
-            tests: EternalMonitorUITests/ConnectScreenTests
-          - part: welcome, pairing and camera
-            tests: EternalMonitorUITests/WelcomeTests EternalMonitorUITests/WhatsNewUITests EternalMonitorUITests/PairingLandscapeTests EternalMonitorUITests/CameraScreenTests
-          - part: settings and buttons
-            tests: EternalMonitorUITests/SettingsTests EternalMonitorUITests/DeckScreenTests EternalMonitorUITests/LowScreenTests
+            tests: >-
+              EternalMonitorTests/NoPictureTimeoutTests
+              EternalMonitorTests/ChangingTheScreenTests
+              EternalMonitorUITests/ConnectScreenTests
+          - part: settings
+            tests: >-
+              EternalMonitorTests/USBLinkFailureTests
+              EternalMonitorUITests/SettingsTests
+              EternalMonitorUITests/LowScreenTests
           - part: panel and tour
-            tests: EternalMonitorUITests/ControlPanelTests EternalMonitorUITests/TourTests
+            tests: >-
+              EternalMonitorTests/PCReturnTests
+              EternalMonitorUITests/ControlPanelTests
+              EternalMonitorUITests/TourTests
+          - part: welcome, pairing and camera
+            tests: >-
+              EternalMonitorTests/ComingBackTests
+              EternalMonitorTests/OnlyPrivatelyTests
+              EternalMonitorUITests/WelcomeTests
+              EternalMonitorUITests/WhatsNewUITests
+              EternalMonitorUITests/PairingLandscapeTests
+              EternalMonitorUITests/CameraScreenTests
+          - part: buttons
+            tests: >-
+              EternalMonitorTests
+              EternalMonitorUITests/DeckScreenTests
+            skip: >-
+              EternalMonitorTests/NoPictureTimeoutTests
+              EternalMonitorTests/ChangingTheScreenTests
+              EternalMonitorTests/USBLinkFailureTests
+              EternalMonitorTests/PCReturnTests
+              EternalMonitorTests/ComingBackTests
+              EternalMonitorTests/OnlyPrivatelyTests
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
@@ -464,9 +527,11 @@ jobs:
           EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
           EM_PREBUILT: 1
           TESTS: ${{ matrix.tests }}
+          SKIP: ${{ matrix.skip }}
         run: |
           choice=()
           for tests in $TESTS; do choice+=("-only-testing:$tests"); done
+          for tests in $SKIP; do choice+=("-skip-testing:$tests"); done
           scripts/test_ios.sh "${choice[@]}"
       - name: Check the iphone-test-evidence artifact for secret values
         id: evidence-scan

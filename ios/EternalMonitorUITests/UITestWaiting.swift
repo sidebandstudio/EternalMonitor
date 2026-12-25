@@ -22,6 +22,15 @@ extension XCUIElement {
     }
 }
 
+extension XCUIElement {
+    /// A picture of the element once what came with it has faded in.
+    func screenshot() -> XCUIScreenshot {
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
+        // The protocol leads to XCTest's own.
+        return (self as XCUIScreenshotProviding).screenshot()
+    }
+}
+
 /// Whether `condition` holds within `timeout` seconds. The last look begins
 /// after them, so a slow look before does not make it a failure.
 func looks(within timeout: TimeInterval, _ condition: () -> Bool) -> Bool {

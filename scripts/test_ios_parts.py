@@ -33,6 +33,16 @@ class IosPartsTest(unittest.TestCase):
                         self.assertTrue(any(name in p["tests"].split() for p in same))
                         self.assertTrue(any(name.startswith(t + "/") for t in part["tests"].split()))
 
+    def test_no_unit_test_runs_twice_on_a_device(self):
+        """The part with all unit tests skips those that the other parts begin with."""
+        for job in ("ios-build", "ios-iphone"):
+            for runtime in {part.get("runtime") for part in parts(job)}:
+                with self.subTest(job=job, runtime=runtime):
+                    same = [part for part in parts(job) if part.get("runtime") == runtime]
+                    unit = [name for part in same for name in part["tests"].split() if name.startswith("EternalMonitorTests")]
+                    skipped = [name for part in same for name in part.get("skip", "").split()]
+                    self.assertEqual(sorted(unit), sorted(["EternalMonitorTests", *skipped]))
+
     def test_every_name_is_a_test(self):
         """A misspelled -only-testing name runs nothing and does not fail."""
         for job in ("ios-build", "ios-iphone", "ios-duo", "duo-pc"):
