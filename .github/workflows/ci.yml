@@ -11,7 +11,11 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Backtraces keep their file and line. Without the rest, builds link faster
+  # and the caches are a third smaller.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 
+# Every rust-cache step here only reads. rust-cache.yml fills the caches.
 jobs:
   rust-linux:
     name: Rust (linux, pure crates)
@@ -26,6 +30,9 @@ jobs:
       - name: Test system measurement parser
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux
+          save-if: false
       - name: Check formatting
         run: cargo fmt --check -p eternal-wire -p eternal-credstore
       - name: Test pure crates
@@ -64,6 +71,9 @@ jobs:
           "C:\ffmpeg\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev
+          save-if: false
 
       - name: Build workspace
         run: cargo build --workspace --locked
@@ -118,6 +128,9 @@ jobs:
       - name: Install FFmpeg 7.1 SDK
         run: brew install ffmpeg@7 pkgconf
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev
+          save-if: false
       - name: Lint workspace
         env:
           PKG_CONFIG_PATH: /opt/homebrew/opt/ffmpeg@7/lib/pkgconfig
@@ -190,6 +203,9 @@ jobs:
           echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@7)/lib/pkgconfig" >> "$GITHUB_ENV"
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev
+          save-if: false
       - name: Lint the host with the viewer
         run: cargo clippy -p eternal-host --all-targets --features browser-viewer --locked -- -D warnings
       - name: Test the viewer
@@ -241,7 +257,6 @@ jobs:
         run: |
           brew install xcodegen ffmpeg@7 pkgconf
           echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@7)/lib/pkgconfig" >> "$GITHUB_ENV"
-      - uses: Swatinem/rust-cache@v2
       - name: Generate Xcode project
         working-directory: ios
         run: xcodegen generate
@@ -398,6 +413,9 @@ jobs:
           fi
           xcrun -sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: stream-host
+          save-if: false
       - name: Create an iPhone Duo simulator, folded closed
         # The tests expect its outer screen. The fold tests open and close it
         # themselves. Nothing public folds a simulator.
@@ -470,6 +488,9 @@ jobs:
           brew install xcodegen ffmpeg@7 pkgconf
           echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@7)/lib/pkgconfig" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: stream-host
+          save-if: false
       - name: Create iPad simulator
         id: sim
         run: |
