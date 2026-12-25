@@ -229,20 +229,24 @@ final class EveryRoleTests: UITestCase {
         launchCleanly(app)
     }
 
-    /// With the code the PC's window would show. The cable needs none.
+    /// With the code the PC's window would show. Over the cable the device
+    /// asks the person instead.
     private func pairOnce() throws {
-        guard way == "wifi" else { return }
         let paired = folder.appendingPathComponent("paired")
         guard !FileManager.default.fileExists(atPath: paired.path) else { return }
-        let deadline = Date().addingTimeInterval(30)
-        while try pc().link == nil, Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
-        let link = try XCTUnwrap(pc().link, "The PC shows no code")
-        // The simulator reaches its own Mac there.
-        let here = link.replacingOccurrences(of: #"//[^/?]+"#, with: "//\(address)", options: .regularExpression)
-        launch([:], link: here)
+        if way == "cable" {
+            launch([:])
+            try tap("connect.pair")
+        } else {
+            let deadline = Date().addingTimeInterval(30)
+            while try pc().link == nil, Date() < deadline { Thread.sleep(forTimeInterval: 0.2) }
+            let link = try XCTUnwrap(pc().link, "The PC shows no code")
+            // The simulator reaches its own Mac there.
+            launch([:], link: link.replacingOccurrences(of: #"//[^/?]+"#, with: "//\(address)", options: .regularExpression))
+        }
         let end = Date().addingTimeInterval(60)
         while try pc().who == "nobody", Date() < end { Thread.sleep(forTimeInterval: 0.2) }
-        XCTAssertEqual(try pc().who, "watching", "It didn't pair")
+        guard try pc().who == "watching" else { throw Trouble(words: "it didn't pair; \(try pc().inShort)") }
         try Data().write(to: paired)
     }
 
