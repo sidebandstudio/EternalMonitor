@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # The usual ones, and the moment a draft becomes ready.
+    types: [opened, synchronize, reopened, ready_for_review]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -19,6 +21,10 @@ env:
 jobs:
   # Skips the jobs a pull request cannot affect. scripts/ci_changes.py has the
   # rules; without an answer from it, everything runs.
+  #
+  # A draft skips the small iPhone, the iPhone Duo, the streaming matrix and the
+  # browser viewer too. GitHub merges no draft, and marking it ready runs them.
+  # With the label full-ci a draft's next push runs them as well.
   changes:
     name: What this changes
     runs-on: ubuntu-latest
@@ -27,6 +33,7 @@ jobs:
       rust: ${{ steps.changes.outputs.rust }}
       ios: ${{ steps.changes.outputs.ios }}
       stream: ${{ steps.changes.outputs.stream }}
+      full: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
     steps:
       # The merge commit and its parents, for the diff.
       - uses: actions/checkout@v4
@@ -229,7 +236,7 @@ jobs:
     # Everything else in the host is tested there.
     name: Browser viewer (${{ matrix.os }})
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.full != 'false' && needs.changes.outputs.rust != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -286,7 +293,7 @@ jobs:
   ios-app:
     name: iOS (build the app for its tests)
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.stream != 'false') }}
+    if: ${{ !cancelled() && (needs.changes.outputs.ios != 'false' || (needs.changes.outputs.full != 'false' && needs.changes.outputs.stream != 'false')) }}
     runs-on: macos-15
     timeout-minutes: 30
     env:
@@ -357,43 +364,6 @@ jobs:
               EternalMonitorTests/PrivateConnectionTests
               EternalMonitorTests/MovedPCTests
               EternalMonitorTests/NoVideoFallbackTests
-          # The oldest iOS the app runs on, once through every screen. Get help hung there and nowhere else.
-          - part: iOS 17, connecting
-            runtime: 17.5
-            tests: >-
-              EternalMonitorTests/PCReturnTests
-              EternalMonitorTests/ComingBackTests
-              EternalMonitorTests/OnlyPrivatelyTests
-              EternalMonitorTests/USBLinkFailureTests
-              EternalMonitorUITests/WelcomeTests/testAFreshInstallStartsWithOneButton
-              EternalMonitorUITests/WhatsNewUITests/testAfterAnUpdateThePageComesBeforeTheComputers
-              EternalMonitorUITests/ConnectScreenTests/testThePCsAreTheButtons
-              EternalMonitorUITests/ConnectScreenTests/testEachProblemHasItsOneAction
-              EternalMonitorUITests/ConnectScreenTests/testCustomPortIsKeptUntilTheUserChooses
-              EternalMonitorUITests/ConnectScreenTests/testHelpShowsTheReportBeforeItGoes
-              EternalMonitorUITests/ConnectScreenTests/testSendFeedbackStaysWhenThePCComesBack
-              EternalMonitorUITests/ConnectScreenTests/testDiagnosticsCanBeCopiedAndSharedWithoutAConnection
-          - part: iOS 17, other screens
-            runtime: 17.5
-            tests: >-
-              EternalMonitorTests
-              EternalMonitorUITests/SettingsTests/testAdvancedIsFoldedAndHoldsTheRest
-              EternalMonitorUITests/SettingsTests/testAboutHasTheVersionAndTheWebsite
-              EternalMonitorUITests/SettingsTests/testHelpOpensFromSettingsAndStaysWhenThePCComesBack
-              EternalMonitorUITests/SettingsTests/testSettingsOverThePicture
-              EternalMonitorUITests/ControlPanelTests/testEveryChoiceIsMadeAndConfirmed
-              EternalMonitorUITests/ControlPanelTests/testTheWordsAboutAChangeAreClearOfThePanel
-              EternalMonitorUITests/DisplayStateTests/testALockedPCSaysSoOverTheHeldPicture
-              EternalMonitorUITests/DisplayStateTests/testTabletAreaBlankAndReturn
-              EternalMonitorUITests/DeckScreenTests/testButtonsAreChangedOnTheDevice
-              EternalMonitorUITests/DeckScreenTests/testThePanelHasBothTabs
-              EternalMonitorUITests/DeckScreenTests/testAPressIsSent
-              EternalMonitorUITests/DeckScreenTests/testTheFirstTouchInTheDarkOnlyWakesIt
-            skip: >-
-              EternalMonitorTests/PCReturnTests
-              EternalMonitorTests/ComingBackTests
-              EternalMonitorTests/OnlyPrivatelyTests
-              EternalMonitorTests/USBLinkFailureTests
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
@@ -404,24 +374,13 @@ jobs:
           path: build
       - name: Unpack the app
         run: mkdir -p /tmp/eternalmonitor-ios-tests && tar -xf build/ios-app.tar -C /tmp/eternalmonitor-ios-tests
-      - name: Install an older iOS than the runner has
-        if: matrix.runtime
-        run: |
-          # The download can miss a simulator service that is still starting.
-          for _ in 1 2 3; do
-            xcodebuild -downloadPlatform iOS -buildVersion ${{ matrix.runtime }} | tail -1
-            if xcrun simctl list runtimes | grep -q "iOS ${{ matrix.runtime }}"; then exit 0; fi
-          done
-          exit 1
       - name: Create iPad simulator
         id: sim
-        env:
-          RUNTIME: ${{ matrix.runtime || '18.6' }}
         run: |
           DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M4-8GB
           echo "Using device type: $DEVICE_TYPE"
           xcodebuild -version
-          UDID=$(python3 scripts/ci_simulator.py citest "$DEVICE_TYPE" "com.apple.CoreSimulator.SimRuntime.iOS-${RUNTIME/./-}")
+          UDID=$(python3 scripts/ci_simulator.py citest "$DEVICE_TYPE" com.apple.CoreSimulator.SimRuntime.iOS-18-6)
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
       - name: Run its tests
         env:
@@ -457,9 +416,9 @@ jobs:
           retention-days: 7
 
   ios-iphone:
-    name: iOS (small iPhone, oldest iOS, ${{ matrix.part }})
+    name: iOS (${{ matrix.device && 'iPad' || 'small iPhone' }}, oldest iOS, ${{ matrix.part }})
     needs: [changes, ios-app]
-    if: ${{ !cancelled() && needs.ios-app.result == 'success' && needs.changes.outputs.ios != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.full != 'false' && needs.ios-app.result == 'success' && needs.changes.outputs.ios != 'false' }}
     runs-on: macos-15
     timeout-minutes: 45
     strategy:
@@ -500,6 +459,31 @@ jobs:
               EternalMonitorTests/PCReturnTests
               EternalMonitorTests/ComingBackTests
               EternalMonitorTests/OnlyPrivatelyTests
+          # An iPad on that iOS, once through every screen. Get help hung there and
+          # nowhere else. The unit tests run on this iOS above, and on an iPad with iOS 18.
+          - part: every screen
+            device: iPad-Pro-11-inch-M4-8GB
+            tests: >-
+              EternalMonitorUITests/WelcomeTests/testAFreshInstallStartsWithOneButton
+              EternalMonitorUITests/WhatsNewUITests/testAfterAnUpdateThePageComesBeforeTheComputers
+              EternalMonitorUITests/ConnectScreenTests/testThePCsAreTheButtons
+              EternalMonitorUITests/ConnectScreenTests/testEachProblemHasItsOneAction
+              EternalMonitorUITests/ConnectScreenTests/testCustomPortIsKeptUntilTheUserChooses
+              EternalMonitorUITests/ConnectScreenTests/testHelpShowsTheReportBeforeItGoes
+              EternalMonitorUITests/ConnectScreenTests/testSendFeedbackStaysWhenThePCComesBack
+              EternalMonitorUITests/ConnectScreenTests/testDiagnosticsCanBeCopiedAndSharedWithoutAConnection
+              EternalMonitorUITests/SettingsTests/testAdvancedIsFoldedAndHoldsTheRest
+              EternalMonitorUITests/SettingsTests/testAboutHasTheVersionAndTheWebsite
+              EternalMonitorUITests/SettingsTests/testHelpOpensFromSettingsAndStaysWhenThePCComesBack
+              EternalMonitorUITests/SettingsTests/testSettingsOverThePicture
+              EternalMonitorUITests/ControlPanelTests/testEveryChoiceIsMadeAndConfirmed
+              EternalMonitorUITests/ControlPanelTests/testTheWordsAboutAChangeAreClearOfThePanel
+              EternalMonitorUITests/DisplayStateTests/testALockedPCSaysSoOverTheHeldPicture
+              EternalMonitorUITests/DisplayStateTests/testTabletAreaBlankAndReturn
+              EternalMonitorUITests/DeckScreenTests/testButtonsAreChangedOnTheDevice
+              EternalMonitorUITests/DeckScreenTests/testThePanelHasBothTabs
+              EternalMonitorUITests/DeckScreenTests/testAPressIsSent
+              EternalMonitorUITests/DeckScreenTests/testTheFirstTouchInTheDarkOnlyWakesIt
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
@@ -510,8 +494,10 @@ jobs:
           path: build
       - name: Unpack the app
         run: mkdir -p /tmp/eternalmonitor-ios-tests && tar -xf build/ios-app.tar -C /tmp/eternalmonitor-ios-tests
-      - name: Create an iPhone SE simulator with iOS 17
+      - name: Create a simulator with iOS 17
         id: sim
+        env:
+          DEVICE: ${{ matrix.device || 'iPhone-SE-3rd-generation' }}
         run: |
           # The oldest iOS the app runs on, on the smallest screen. The runner has only newer ones,
           # and the download can miss a simulator service that is still starting.
@@ -519,8 +505,7 @@ jobs:
             xcodebuild -downloadPlatform iOS -buildVersion 17.5 | tail -1
             if xcrun simctl list runtimes | grep -q "iOS 17.5"; then break; fi
           done
-          DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPhone-SE-3rd-generation
-          UDID=$(python3 scripts/ci_simulator.py ciphone "$DEVICE_TYPE" com.apple.CoreSimulator.SimRuntime.iOS-17-5)
+          UDID=$(python3 scripts/ci_simulator.py ciphone "com.apple.CoreSimulator.SimDeviceType.$DEVICE" com.apple.CoreSimulator.SimRuntime.iOS-17-5)
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
       - name: Run iOS unit tests and the UI tests that need no PC
         env:
@@ -553,7 +538,7 @@ jobs:
   duo-app:
     name: iOS (build the app for iPhone Duo)
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.stream != 'false') }}
+    if: ${{ !cancelled() && needs.changes.outputs.full != 'false' && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.stream != 'false') }}
     runs-on: xcode-27
     timeout-minutes: 30
     env:
@@ -589,7 +574,7 @@ jobs:
   pc-current:
     name: PC program for the streaming tests
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.stream != 'false') }}
+    if: ${{ !cancelled() && needs.changes.outputs.full != 'false' && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.stream != 'false') }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -620,7 +605,7 @@ jobs:
   pc-older:
     name: PC program 0.3.9 for the iPhone Duo tests
     needs: changes
-    if: ${{ !cancelled() && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.stream != 'false') }}
+    if: ${{ !cancelled() && needs.changes.outputs.full != 'false' && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.stream != 'false') }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -661,7 +646,7 @@ jobs:
   ios-duo:
     name: iOS (iPhone Duo, ${{ matrix.part }})
     needs: [changes, duo-app]
-    if: ${{ !cancelled() && needs.duo-app.result == 'success' && needs.changes.outputs.ios != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.full != 'false' && needs.duo-app.result == 'success' && needs.changes.outputs.ios != 'false' }}
     runs-on: xcode-27
     timeout-minutes: 45
     strategy:
@@ -739,7 +724,7 @@ jobs:
   duo-pc:
     name: iOS (iPhone Duo, ${{ matrix.part }})
     needs: [changes, duo-app, pc-current, pc-older]
-    if: ${{ !cancelled() && needs.duo-app.result == 'success' && needs.pc-current.result == 'success' && needs.pc-older.result == 'success' && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.stream != 'false') }}
+    if: ${{ !cancelled() && needs.changes.outputs.full != 'false' && needs.duo-app.result == 'success' && needs.pc-current.result == 'success' && needs.pc-older.result == 'success' && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.stream != 'false') }}
     runs-on: xcode-27
     timeout-minutes: 45
     strategy:
@@ -822,7 +807,7 @@ jobs:
   stream-app:
     name: iOS (build the optimized app)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.stream != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.full != 'false' && needs.changes.outputs.stream != 'false' }}
     runs-on: macos-15
     timeout-minutes: 30
     env:
@@ -852,7 +837,7 @@ jobs:
   system-e2e:
     name: System E2E (simulator streaming)
     needs: [changes, ios-app, stream-app, pc-current]
-    if: ${{ !cancelled() && needs.ios-app.result == 'success' && needs.stream-app.result == 'success' && needs.pc-current.result == 'success' && needs.changes.outputs.stream != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.full != 'false' && needs.ios-app.result == 'success' && needs.stream-app.result == 'success' && needs.pc-current.result == 'success' && needs.changes.outputs.stream != 'false' }}
     # Measure the real encoder and client together on a fresh runner.
     runs-on: macos-15
     timeout-minutes: 45

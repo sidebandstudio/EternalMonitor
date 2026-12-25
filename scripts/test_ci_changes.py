@@ -7,6 +7,8 @@ import unittest
 import ci_changes
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+# What a draft pull request leaves for the moment it is marked ready.
+FULL = {'browser-viewer', 'ios-iphone', 'duo-app', 'pc-current', 'pc-older', 'ios-duo', 'duo-pc', 'stream-app', 'system-e2e'}
 CRATES = ('camera', 'credstore', 'host', 'proto', 'updater')
 WORKFLOW = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
 
@@ -71,6 +73,10 @@ class CiChangesTest(unittest.TestCase):
                 first, *builds = re.search(r'(?m)^    needs: \[?([^\]\n]*)\]?$', job(name))[1].split(', ')
                 self.assertEqual(first, 'changes')
                 condition = re.search(r'(?m)^    if: \$\{\{ !cancelled\(\) && (.*) \}\}$', job(name))[1]
+                # Drafts skip these.
+                full = "needs.changes.outputs.full != 'false' && "
+                self.assertEqual(condition.startswith(full), name in FULL)
+                condition = condition.replace(full, '')
                 # Only a clear "false" skips a job; a failed changes job skips nothing.
                 self.assertEqual(re.findall(r"needs\.changes\.outputs\.(\w+) != 'false'", condition), groups.split())
                 # A job that tests a build needs that build, and it runs whenever the job does.
@@ -78,6 +84,18 @@ class CiChangesTest(unittest.TestCase):
                 for build in builds:
                     self.assertLessEqual(set(groups.split()), set(expected[build].split()))
         self.assertNotIn('needs:', job('rust-linux'))
+
+
+    def test_a_draft_that_becomes_ready_runs_everything(self):
+        """GitHub starts no run for that by itself, and nothing else would test what a draft skipped."""
+        self.assertIn('types: [opened, synchronize, reopened, ready_for_review]\n', WORKFLOW)
+        self.assertIn("      full: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft || "
+                      "contains(github.event.pull_request.labels.*.name, 'full-ci') }}\n", job('changes'))
+        # Nothing that runs on a draft may wait for a job that does not.
+        for name in re.findall(r'(?m)^  ([a-z0-9-]+):$', WORKFLOW.split('\njobs:\n')[1]):
+            needs = re.search(r'(?m)^    needs: \[?([^\]\n]*)\]?$', job(name))
+            if needs and name not in FULL:
+                self.assertFalse(FULL & set(needs[1].split(', ')), name)
 
 
 if __name__ == '__main__':
