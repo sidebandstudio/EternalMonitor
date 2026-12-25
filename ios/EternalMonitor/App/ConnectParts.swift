@@ -23,15 +23,16 @@ struct ConnectPage<Content: View>: View {
     var glows = false
     var margin: CGFloat = 54
     @ViewBuilder let content: Content
-    /// Where the last thing on it ends, from the top of the page.
-    @State private var end: CGFloat = 0
 
     var body: some View {
         GeometryReader { geometry in
             let low = geometry.size.isLowPage
             ScrollView {
                 VStack(spacing: 0) { content }
-                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .scrollView).maxY } action: { end = $0 }
+                    // Known with the layout itself: by way of a state it would come a pass later, or be dropped.
+                    .background {
+                        GeometryReader { Color.clear.preference(key: PageEnd.self, value: $0.frame(in: .global).maxY) }
+                    }
                     .environment(\.lowScreen, low)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, geometry.size.width < 500 ? 24 : 60)
@@ -42,12 +43,11 @@ struct ConnectPage<Content: View>: View {
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicatorsFlash(onAppear: true)
             .background { if glows { ConnectGlow() } }
-            .overlay(alignment: .bottom) {
+            .overlayPreferenceValue(PageEnd.self, alignment: .bottom) { end in
                 // Not when the last button is all there beside the line at the edge.
                 let below = geometry.safeAreaInsets.bottom
-                if end > geometry.size.height + max(below - 8, 4) { goesOn(below: below) }
+                if let end, end > geometry.frame(in: .global).maxY + max(below - 8, 4) { goesOn(below: below) }
             }
-            .preference(key: PageEnd.self, value: end + geometry.frame(in: .global).minY)
         }
     }
 
@@ -93,10 +93,12 @@ extension String {
 }
 
 /// Where the last thing on a connect screen's page ends, from the top of the
-/// app's window.
+/// app's window. Nil until it is measured.
 struct PageEnd: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+    static let defaultValue: CGFloat? = nil
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        if let next = nextValue() { value = max(value ?? next, next) }
+    }
 }
 
 /// The logo's lime, very faint, from the top edge.

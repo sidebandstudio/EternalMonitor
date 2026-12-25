@@ -286,6 +286,12 @@ final class ConnectScreenTests: UITestCase {
     func testTheStarIsAskedForOverAPageThatGoesOn() {
         var app = launchWithStar()
         let words = app.staticTexts["star.words"]
+        // A small iPhone's page needs all the room: there it waits for another time.
+        if app.frame.height < 700 {
+            XCTAssertTrue(app.buttons["settings.button"].waitForExistence(timeout: 15))
+            XCTAssertFalse(words.waitForExistence(timeout: 8), "the question lies on the page")
+            return
+        }
         XCTAssertTrue(words.waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertEqual(words.label, "Enjoying EternalMonitor?, It's free and open source. A GitHub star goes a long way")
         XCTAssertTrue(app.buttons["settings.button"].isHittable, "the page isn't held up")
