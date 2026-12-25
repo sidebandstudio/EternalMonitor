@@ -1,6 +1,7 @@
 //! Settings > Advanced: live numbers, and every setting with a number or a
-//! technical name that isn't about the iPad's picture. Closed until clicked. Automatic is the app's normal
-//! behaviour in every row that has it; a support reply may ask for another.
+//! technical name that isn't about the iPad's picture. Closed until clicked.
+//! Automatic is the app's normal behaviour in every row that has it; a support
+//! reply may ask for another.
 
 use std::time::Instant;
 
@@ -211,13 +212,21 @@ impl AnalyzerApp {
             _ => SecondScreenSize::Ipad,
         };
         let on = self.control.shared.vdd_output.lock().is_some();
+        let windows = tr("Let Windows choose");
+        let mut text =
+            second_screen_size_text(matching, menu.is_some(), on, self.second_screen_turns())
+                .to_owned();
+        if self.several_ipads() {
+            let for_all = trf(
+                "\"{choice}\" counts for every iPad.",
+                &[("choice", windows)],
+            );
+            text = join(&[&text, &for_all]);
+        }
         let picked = combo_row(
             ui,
             tr("Second screen size"),
-            &join(&[
-                second_screen_size_text(matching, menu.is_some(), on, self.second_screen_turns()),
-                tr("Let Windows choose counts for every iPad."),
-            ]),
+            &text,
             true,
             |option| *option == current,
             &options,
@@ -233,7 +242,7 @@ impl AnalyzerApp {
                     None => tr("Match the iPad").to_string(),
                 },
                 SecondScreenSize::Size(size) => resolution_label(*size),
-                SecondScreenSize::Windows => tr("Let Windows choose").to_string(),
+                SecondScreenSize::Windows => windows.to_string(),
             },
         );
         match picked {

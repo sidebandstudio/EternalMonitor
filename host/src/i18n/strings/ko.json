@@ -1370,8 +1370,8 @@
   "The lower one counts.": "둘 중 낮은 쪽이 적용됩니다.",
   "Frame rate on this iPad": "이 iPad의 프레임 레이트",
   "Under More, set Frame rate on this iPad to Automatic or 120.": "[더 보기]에서 [이 iPad의 프레임 레이트]를 [자동] 또는 120으로 설정하세요.",
-  "Let Windows choose counts for every iPad.": "[Windows에 맡기기]는 모든 iPad에 적용됩니다.",
-  "Let Windows choose counts for every device.": "[Windows에 맡기기]는 모든 기기에 적용됩니다.",
+  "\"{choice}\" counts for every iPad.": "[{choice}]는 모든 iPad에 적용됩니다.",
+  "\"{choice}\" counts for every device.": "[{choice}]는 모든 기기에 적용됩니다.",
   "This PC keeps the picture, the second screen and both limits.": "화면, 두 번째 화면, 두 한도는 이 PC에 저장됩니다.",
   "This Mac keeps the picture and both limits.": "화면과 두 한도는 이 Mac에 저장됩니다."
 }

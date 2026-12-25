@@ -1370,8 +1370,8 @@
   "The lower one counts.": "दोनों में से कम वाली लागू होती है।",
   "Frame rate on this iPad": "इस iPad पर फ़्रेम रेट",
   "Under More, set Frame rate on this iPad to Automatic or 120.": "“और” के नीचे, “इस iPad पर फ़्रेम रेट” को ऑटोमैटिक या 120 पर रखें।",
-  "Let Windows choose counts for every iPad.": "“Windows को चुनने दें” हर iPad पर लागू होता है।",
-  "Let Windows choose counts for every device.": "“Windows को चुनने दें” हर डिवाइस पर लागू होता है।",
+  "\"{choice}\" counts for every iPad.": "“{choice}” हर iPad पर लागू होता है।",
+  "\"{choice}\" counts for every device.": "“{choice}” हर डिवाइस पर लागू होता है।",
   "This PC keeps the picture, the second screen and both limits.": "तस्वीर, दूसरी स्क्रीन और दोनों सीमाएँ इस PC पर रहती हैं।",
   "This Mac keeps the picture and both limits.": "तस्वीर और दोनों सीमाएँ इस Mac पर रहती हैं।"
 }

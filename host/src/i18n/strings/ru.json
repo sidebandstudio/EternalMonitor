@@ -1370,8 +1370,8 @@
   "The lower one counts.": "Действует меньшее из двух значений.",
   "Frame rate on this iPad": "Частота кадров на этом iPad",
   "Under More, set Frame rate on this iPad to Automatic or 120.": "В разделе «Ещё» выберите для «Частота кадров на этом iPad» значение «Автоматически» или 120.",
-  "Let Windows choose counts for every iPad.": "«Пусть выберет Windows» действует для всех iPad.",
-  "Let Windows choose counts for every device.": "«Пусть выберет Windows» действует для всех устройств.",
+  "\"{choice}\" counts for every iPad.": "«{choice}» действует для всех iPad.",
+  "\"{choice}\" counts for every device.": "«{choice}» действует для всех устройств.",
   "This PC keeps the picture, the second screen and both limits.": "Изображение, второй экран и оба предела хранятся на этом компьютере.",
   "This Mac keeps the picture and both limits.": "Изображение и оба предела хранятся на этом Mac."
 }

@@ -264,8 +264,8 @@ impl Device {
 const EVERY_DEVICE: [(&str, &str); 23] = [
     ("All iPads", "All devices"),
     (
-        "Let Windows choose counts for every iPad.",
-        "Let Windows choose counts for every device.",
+        "\"{choice}\" counts for every iPad.",
+        "\"{choice}\" counts for every device.",
     ),
     (
         "Forget all iPads",

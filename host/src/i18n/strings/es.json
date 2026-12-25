@@ -1370,8 +1370,8 @@
   "The lower one counts.": "Vale la más baja de las dos.",
   "Frame rate on this iPad": "Velocidad de fotogramas en este iPad",
   "Under More, set Frame rate on this iPad to Automatic or 120.": "En Más, pon Velocidad de fotogramas en este iPad en Automático o 120.",
-  "Let Windows choose counts for every iPad.": "Que elija Windows vale para todos los iPad.",
-  "Let Windows choose counts for every device.": "Que elija Windows vale para todos los dispositivos.",
+  "\"{choice}\" counts for every iPad.": "«{choice}» vale para todos los iPad.",
+  "\"{choice}\" counts for every device.": "«{choice}» vale para todos los dispositivos.",
   "This PC keeps the picture, the second screen and both limits.": "Este PC guarda la imagen, la segunda pantalla y los dos límites.",
   "This Mac keeps the picture and both limits.": "Este Mac guarda la imagen y los dos límites."
 }

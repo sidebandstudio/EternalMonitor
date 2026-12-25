@@ -1370,8 +1370,8 @@
   "The lower one counts.": "以两者中较低的为准。",
   "Frame rate on this iPad": "这台 iPad 上的帧率",
   "Under More, set Frame rate on this iPad to Automatic or 120.": "在“更多”中，将“这台 iPad 上的帧率”设为“自动”或 120。",
-  "Let Windows choose counts for every iPad.": "“由 Windows 选择”对所有 iPad 生效。",
-  "Let Windows choose counts for every device.": "“由 Windows 选择”对所有设备生效。",
+  "\"{choice}\" counts for every iPad.": "“{choice}”对所有 iPad 生效。",
+  "\"{choice}\" counts for every device.": "“{choice}”对所有设备生效。",
   "This PC keeps the picture, the second screen and both limits.": "画面、第二屏幕和两个上限保存在这台电脑上。",
   "This Mac keeps the picture and both limits.": "画面和两个上限保存在这台 Mac 上。"
 }

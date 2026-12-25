@@ -998,9 +998,8 @@ fn what_counts_for_every_ipad_says_so_once_there_are_two(pc: &Pc, results: &mut 
     let several = "Marked rows are the same for every device that uses this PC.";
     assert_eq!(marked(&app), [""; 0]);
     assert!(foot(&app, one) && !foot(&app, several));
-    assert!(app
-        .query_by_label_contains("Let Windows choose counts for every iPad.")
-        .is_some());
+    let windows = "\"Let Windows choose\" counts for every iPad.";
+    assert!(!foot(&app, windows));
 
     another_one_too(&shared, 8);
     app.run_steps(4);
@@ -1015,11 +1014,13 @@ fn what_counts_for_every_ipad_says_so_once_there_are_two(pc: &Pc, results: &mut 
         ]
     );
     assert!(foot(&app, several) && !foot(&app, one));
+    assert!(foot(&app, windows));
     snapshot(&mut app, "device-of-two");
     // Forgotten, there is only the one that comes back.
     shared.pairing.lock().ipads.forget();
     app.run_steps(4);
     assert_eq!(marked(&app), [""; 0]);
+    assert!(!foot(&app, windows));
     results.extend_harness(&mut app);
 }
 

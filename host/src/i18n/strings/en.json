@@ -1370,8 +1370,8 @@
   "The lower one counts.": "The lower one counts.",
   "Frame rate on this iPad": "Frame rate on this iPad",
   "Under More, set Frame rate on this iPad to Automatic or 120.": "Under More, set Frame rate on this iPad to Automatic or 120.",
-  "Let Windows choose counts for every iPad.": "Let Windows choose counts for every iPad.",
-  "Let Windows choose counts for every device.": "Let Windows choose counts for every device.",
+  "\"{choice}\" counts for every iPad.": "\"{choice}\" counts for every iPad.",
+  "\"{choice}\" counts for every device.": "\"{choice}\" counts for every device.",
   "This PC keeps the picture, the second screen and both limits.": "This PC keeps the picture, the second screen and both limits.",
   "This Mac keeps the picture and both limits.": "This Mac keeps the picture and both limits."
 }

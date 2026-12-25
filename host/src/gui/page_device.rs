@@ -303,7 +303,7 @@ impl AnalyzerApp {
     }
 
     /// Another iPad uses this PC too. It is so for a PC that can't say.
-    fn several_ipads(&self) -> bool {
+    pub(super) fn several_ipads(&self) -> bool {
         let with_keys = match crate::transport::v3::paired(&self.control.shared) {
             None => 0,
             Some(Ok(devices)) => devices.len(),
