@@ -655,7 +655,8 @@ fn the_choice_of_where_it_plays_fits_every_language(pc: &Pc) {
             ..second_screen()
         });
         let shared = shared();
-        let features = FEATURE_TABLET | FEATURE_SCREEN_CONTROLS | FEATURE_DECK;
+        let features =
+            FEATURE_CHECKS_UPDATES | FEATURE_TABLET | FEATURE_SCREEN_CONTROLS | FEATURE_DECK;
         connect_with(
             &shared,
             wifi(),
@@ -681,8 +682,17 @@ fn the_choice_of_where_it_plays_fits_every_language(pc: &Pc) {
         let leave = home
             .get_by_role_and_label(Role::Button, tr("Disconnect"))
             .rect();
+        // In one piece, wherever it is.
+        let size = home.get_by_label(tr("Text size")).rect();
+        let normal = home
+            .get_by_role_and_label(Role::RadioButton, tr("Normal"))
+            .rect();
+        assert!(
+            (size.center().y - normal.center().y).abs() < 2.0,
+            "{lang:?}"
+        );
         let screen = home.ctx.content_rect();
-        for rect in [switch, leave] {
+        for rect in [switch, size, normal, leave] {
             assert!(screen.contains_rect(rect), "{lang:?}: {rect:?}");
         }
         assert!(!switch.intersects(leave), "{lang:?}");
