@@ -40,6 +40,7 @@ extension XCUIElement {
 final class XCTNSPredicateExpectation: XCTestExpectation, @unchecked Sendable {
     private let predicate: NSPredicate
     private let object: Any?
+    private let over = TestsOver.shared.count
 
     init(predicate: NSPredicate, object: Any?) {
         self.predicate = predicate
@@ -52,12 +53,27 @@ final class XCTNSPredicateExpectation: XCTestExpectation, @unchecked Sendable {
     /// look, because a look can run the run loop too.
     private func look(after seconds: TimeInterval, held: Bool) {
         let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
-            guard let self else { return }
+            guard let self, self.over == TestsOver.shared.count else { return }
             let holds = self.predicate.evaluate(with: self.object)
             if holds && held { self.fulfill() } else { self.look(after: holds ? aMoment : nextLook, held: holds) }
         }
         RunLoop.main.add(timer, forMode: .common)
     }
+}
+
+/// Counts the tests that failed or ended. A failure that stops a test leaves its
+/// expectation behind, and that one must not look into the next test, which may
+/// be the second try of the same one before it has opened the app.
+private final class TestsOver: NSObject, XCTestObservation, @unchecked Sendable {
+    static let shared: TestsOver = {
+        let shared = TestsOver()
+        XCTestObservationCenter.shared.addTestObserver(shared)
+        return shared
+    }()
+    private(set) var count = 0
+
+    func testCase(_ testCase: XCTestCase, didRecord issue: XCTIssue) { count += 1 }
+    func testCaseDidFinish(_ testCase: XCTestCase) { count += 1 }
 }
 
 /// Whether `condition` holds within `timeout` seconds, seen as soon as it does.
