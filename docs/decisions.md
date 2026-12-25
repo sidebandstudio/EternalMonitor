@@ -600,7 +600,7 @@ sees the test picture. A heartbeat notice carries the same fact for VoiceOver.
 A locked Mac is not a lost ability: it keeps its controls, says it is locked, and
 macOS decides what input the lock screen takes, which is none from here.
 
-### Another process silences the Mac
+### Another process silences the computer
 
 While its sound plays on the device, a Mac is silent. A Core Audio process tap
 could do that, and ends with the app, but needs a second permission, and without
@@ -610,6 +610,17 @@ app that set it, though. So a second copy of the program sets it, and takes it b
 when its standard input ends: when the device leaves, the app quits, or the app
 crashes. It leaves alone what the user muted before or turned up since, and follows
 the sound to another output.
+
+On Windows the same helper mutes the output and never touches its volume. Windows
+keeps a mute over a restart, so the helper writes down what it took, and the next
+start gives back what a power cut left. It also starts apart from the app, since
+ending a program can end the ones it started, and it answers before Windows signs
+out. Whether a muted output still gives loopback its sound depends on the output:
+[mute applies to the stream](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/ksproperty-audioloopback)
+on some and not on others. So the host listens after muting. If the programs play
+and nothing arrives, it takes the mute back and listens to the programs instead of
+the output (process loopback, Windows 10 2004 and later). If that is silent too,
+the PC plays along: sound on both is better than on neither.
 
 ### Our own VideoToolbox session, not FFmpeg's
 
