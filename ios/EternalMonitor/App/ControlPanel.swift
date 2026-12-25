@@ -198,7 +198,7 @@ struct ControlPanel: View, Equatable {
             if screen.mode == .secondScreen, turnComes || screen.can(.text) { textRow }
             if facts.hasSound, facts.soundHere, let both = screen.soundOnBoth {
                 switchRow(.soundOnBoth, L("Play on your PC too", on: kind),
-                          both ? L("The sound plays on both") : L("The sound plays only on this iPad"),
+                          both ? L("The sound plays on both") : L("If possible, the sound plays only on this iPad"),
                           on: both, id: "display.soundOnBoth")
             }
             if let touch = facts.touch {

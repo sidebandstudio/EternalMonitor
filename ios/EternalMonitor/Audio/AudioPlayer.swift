@@ -9,6 +9,9 @@ struct AudioStats: Equatable {
     var bufferMs = 0
     var targetMs = 60
     var playing = false
+    /// It can't play: its output failed, or a call has it. Not a gap in the
+    /// stream. True until the output runs again.
+    var blocked = false
     var rms = 0.0
     var tone1kDB = -120.0
     var error: String?
@@ -35,6 +38,7 @@ final class AudioPlayer {
     private var observers: [NSObjectProtocol] = []
     private var failed = false
     private var interrupted = false
+    private var blocked = false { didSet { measurements.withLock { $0.blocked = blocked } } }
     private var lastPacketUs: UInt64 = 0
     private var lastLogUs: UInt64 = 0
     private var previousPackets: UInt64 = 0
@@ -58,6 +62,7 @@ final class AudioPlayer {
             self?.queue.async { [weak self] in
                 guard let self else { return }
                 self.interrupted = began
+                if began { self.blocked = true }
                 self.closeOutput(deactivate: false)
                 self.retireTimeline()
             }
@@ -116,6 +121,7 @@ final class AudioPlayer {
             self.closeOutput(deactivate: true)
             self.retireTimeline()
             self.failed = false
+            self.blocked = false
             self.measurements.withLock {
                 $0.playing = false; $0.bufferMs = 0; $0.error = nil
             }
@@ -161,7 +167,7 @@ final class AudioPlayer {
                 decoded: previousDecoded + timeline.decoded,
                 lost: previousLost + timeline.lost, bufferMs: buffer.bufferMs + timeline.pendingCount * 20,
                 targetMs: buffer.targetMs,
-                playing: outputRunning && now >= lastPacketUs && now - lastPacketUs < 500_000,
+                playing: outputRunning && now >= lastPacketUs && now - lastPacketUs < 500_000, blocked: blocked,
                 rms: buffer.rms, tone1kDB: buffer.tone1kDB)
             measurements.withLock { $0 = stats }
             if E2E.enabled, now - lastLogUs >= 1_000_000 {
@@ -182,7 +188,9 @@ final class AudioPlayer {
             queue.async { [weak self] in
                 guard let self, self.outputGeneration == generation else { return }
                 switch result {
-                case .success: self.outputRunning = true
+                case .success:
+                    self.outputRunning = true
+                    self.blocked = false
                 case .failure(let error): self.fail(error)
                 }
             }
@@ -191,6 +199,7 @@ final class AudioPlayer {
 
     private func fail(_ error: Error) {
         failed = true
+        blocked = true
         closeOutput(deactivate: true)
         let message = "PC audio stopped: \(error.localizedDescription)"
         measurements.withLock { $0.playing = false; $0.error = "Audio unavailable. Reconnect to retry." }

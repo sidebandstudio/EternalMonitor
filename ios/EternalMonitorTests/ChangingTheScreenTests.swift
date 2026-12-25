@@ -106,6 +106,16 @@ final class ChangingTheScreenTests: XCTestCase {
         XCTAssertEqual(asked()?.wishes, [Wish(number: 2, kind: 7, value: Controls.Sound.notHere.rawValue)])
         manager.refreshAudioPreference(true)
         XCTAssertEqual(asked()?.wishes, [Wish(number: 3, kind: 7, value: Controls.Sound.here.rawValue)])
+        // A call has the sound, or its output failed: the PC plays meanwhile.
+        manager.hearPlayer(AudioStats(blocked: true))
+        manager.hearPlayer(AudioStats(blocked: true))
+        XCTAssertEqual(asked()?.wishes, [Wish(number: 4, kind: 7, value: Controls.Sound.notHere.rawValue)])
+        manager.hearPlayer(AudioStats(playing: false))
+        XCTAssertEqual(asked()?.wishes, [Wish(number: 5, kind: 7, value: Controls.Sound.here.rawValue)])
+        // A pause in what the PC plays says nothing.
+        manager.hearPlayer(AudioStats(playing: true))
+        manager.hearPlayer(AudioStats(playing: false))
+        XCTAssertEqual(asked()?.wishes, [Wish(number: 5, kind: 7, value: Controls.Sound.here.rawValue)])
         XCTAssertNil(manager.screenFailure)
     }
 

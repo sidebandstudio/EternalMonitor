@@ -1361,9 +1361,15 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
+    func hearPlayer(_ stats: AudioStats) {
+        let was = audioStats.blocked
+        audioStats = stats
+        if stats.blocked != was { tellWhereSoundPlays() }
+    }
+
     /// The PC falls silent only for a device that plays its sound.
     private func tellWhereSoundPlays() {
-        let plays = sessionWantsAudio && (audioPreference ?? UserDefaults.standard.flag(forKey: "playPCaudio"))
+        let plays = sessionWantsAudio && !audioStats.blocked && (audioPreference ?? UserDefaults.standard.flag(forKey: "playPCaudio"))
         guard screen.hasHeard, screen.can(.sound), soundTold != plays else { return }
         soundTold = plays
         choose(.sound, (plays ? ScreenControls.Sound.here : .notHere).rawValue)
@@ -2915,7 +2921,7 @@ final class ConnectionManager: ObservableObject {
     /// heartbeat liveness watchdog. MainActor, 4 Hz.
     private func refreshStatsAndWatchdog() {
         guard let channel = controlChannel else { return }
-        audioStats = audioPlayer?.stats ?? AudioStats()
+        hearPlayer(audioPlayer?.stats ?? AudioStats())
         fps = fpsCounter.currentFPS
 
         // --- Stats snapshot ---

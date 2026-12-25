@@ -47283,73 +47283,73 @@
         }
       }
     },
-    "The sound plays only on this iPad" : {
+    "If possible, the sound plays only on this iPad" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "يصدر الصوت من هذا الـ iPad فقط"
+            "value" : "يصدر الصوت من هذا الـ iPad فقط إن أمكن"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Der Ton kommt nur aus diesem iPad"
+            "value" : "Der Ton kommt möglichst nur aus diesem iPad"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The sound plays only on this iPad"
+            "value" : "If possible, the sound plays only on this iPad"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El sonido se oye solo en este iPad"
+            "value" : "Si es posible, el sonido se oye solo en este iPad"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le son sort uniquement de cet iPad"
+            "value" : "Si possible, le son sort uniquement de cet iPad"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "आवाज़ सिर्फ़ इस iPad पर चलती है"
+            "value" : "हो सके तो आवाज़ सिर्फ़ इस iPad पर चलती है"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このiPadだけから音が出ます"
+            "value" : "可能な場合、このiPadだけから音が出ます"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "이 iPad에서만 소리가 납니다"
+            "value" : "가능하면 이 iPad에서만 소리가 납니다"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O som sai só deste iPad"
+            "value" : "Se possível, o som sai só deste iPad"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Звук идёт только с этого iPad"
+            "value" : "По возможности звук идёт только с этого iPad"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "只有此 iPad 播放声音"
+            "value" : "尽可能只用此 iPad 播放声音"
           }
         }
       }
