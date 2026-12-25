@@ -1295,7 +1295,7 @@ final class USBLinkFailureTests: XCTestCase {
         defer { cables.forEach { $0.stop() }; manager.cancel() }
         await refuse(.tabletNeedsInput)
         try await until("the refusal shows") {
-            manager.state == .disconnected && manager.connectionError?.contains("Touch controls the PC") == true
+            manager.state == .disconnected && manager.connectionError?.contains("Touch controls the computer") == true
         }
         try await until("the wait starts") { sleeper.requested == [CableHold.tabletSeconds] }
         cables.append(try await plugIn(manager))

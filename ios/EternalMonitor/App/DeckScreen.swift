@@ -115,6 +115,21 @@ struct DeckScreen: View {
     private var computer: Computer? { connection.deckComputer }
 
     private var header: some View {
+        ViewThatFits(in: .horizontal) {
+            bar(says: true)
+            // The button's word goes before the computer's name does.
+            bar(says: false)
+        }
+        // The dot's light begins where the keys do, and the last symbol ends
+        // where they end: its place to touch is wider than it is.
+        .padding(.leading, DeckLayout.margin + 5)
+        .padding(.trailing, DeckLayout.margin - 12)
+        .frame(minHeight: Self.headerHeight)
+        .besideWindowButtons(.horizontal)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private func bar(says: Bool) -> some View {
         HStack(spacing: 10) {
             StatusDot(color: trouble == nil ? Theme.accent : Theme.warning, size: 8)
             // On a narrow screen the whole name says more than the picture.
@@ -125,7 +140,9 @@ struct DeckScreen: View {
                 }
                 name
             }
-            Spacer(minLength: 8)
+            // About six letters of a long name.
+            .frame(minWidth: 0, idealWidth: 64, maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, 18)
             if editing {
                 Button(L("Done")) { edit(false) }
                     .font(.app(16, .semibold, relativeTo: .callout))
@@ -133,7 +150,7 @@ struct DeckScreen: View {
                     .frame(minWidth: 44, minHeight: 44)
                     .accessibilityIdentifier("deck.done")
             } else {
-                backToTheScreen
+                backToTheScreen(says: says)
                 Button { edit(true) } label: { symbol("pencil") }
                     .disabled(!model.isConnected)
                     .accessibilityLabel(L("Change the buttons"))
@@ -154,16 +171,10 @@ struct DeckScreen: View {
                 .accessibilityLabel(L("More"))
                 .accessibilityIdentifier("deck.more")
         }
-        // The dot's light begins where the keys do, and the last symbol ends
-        // where they end: its place to touch is wider than it is.
-        .padding(.leading, DeckLayout.margin + 5)
-        .padding(.trailing, DeckLayout.margin - 12)
-        .frame(minHeight: Self.headerHeight)
-        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
     private var name: some View {
-        Text(computer?.name ?? (model.deck.computer.isEmpty ? L("Your PC") : model.deck.computer))
+        Text(computer?.name ?? (model.deck.computer.isEmpty ? L("Your computer") : model.deck.computer))
             .font(.app(17, .semibold, relativeTo: .headline))
             .lineLimit(1)
             .minimumScaleFactor(0.8)
@@ -178,12 +189,15 @@ struct DeckScreen: View {
 
     /// The way back, as the panel's button for the full screen is the way
     /// here.
-    private var backToTheScreen: some View {
+    private func backToTheScreen(says: Bool) -> some View {
         Button {
             Haptics.play(.choice)
             connection.beOnlyDeck(false)
         } label: {
-            Label(L("Screen"), systemImage: "arrow.down.right.and.arrow.up.left")
+            Group {
+                let symbol = "arrow.down.right.and.arrow.up.left"
+                if says { Label(L("Screen"), systemImage: symbol) } else { Image(systemName: symbol) }
+            }
                 .lineLimit(1)
                 .opacity(connection.isSwitchingDeck ? 0 : 1)
                 .overlay { if connection.isSwitchingDeck { ProgressView().controlSize(.small).tint(Theme.accent) } }
@@ -354,7 +368,10 @@ struct DeckScreen: View {
                     Capsule().fill(seen.contains(at) ? Theme.text : Theme.textFaint.opacity(0.7))
                         .frame(width: seen.contains(at) ? 16 : 7, height: 7)
                         .frame(minWidth: 30, minHeight: 26)
+                        // As high as a finger needs, into the space around it.
+                        .padding(.vertical, 9)
                         .contentShape(Rectangle())
+                        .padding(.vertical, -9)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(L("Page \(at + 1)"))
@@ -499,6 +516,8 @@ struct RoleChoice: View {
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.app(19, .semibold, relativeTo: .headline))
+                        // Larger, a long word doesn't fit across an iPhone.
+                        .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility3 : .accessibility5))
                     Text(detail).font(.app(15, relativeTo: .subheadline)).foregroundStyle(Theme.textMuted)
                 }
                 .fixedSize(horizontal: false, vertical: true)

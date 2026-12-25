@@ -103,6 +103,21 @@ func L(_ key: String.LocalizationValue) -> String {
     return DeviceNoun.worded(String(localized: key, bundle: store.bundle, locale: store.locale))
 }
 
+/// `key`, a sentence about a PC, for the `kind` of computer it is about: about
+/// a Mac from MacWords.xcstrings, and about a computer that doesn't say what it
+/// is from ComputerWords.xcstrings. A sentence that isn't there is the same for
+/// every computer.
+func L(_ key: String.LocalizationValue, on kind: Computer.Kind?) -> String {
+    let table = switch kind {
+    case .windows: "Localizable"
+    case .mac: "MacWords"
+    case nil: "ComputerWords"
+    }
+    let store = LanguageStore.shared, sentence = LocalizedStringResource(key).key, missing = "\u{0}"
+    guard store.bundle.localizedString(forKey: sentence, value: missing, table: table) != missing else { return L(key) }
+    return DeviceNoun.worded(String(localized: key, table: table, bundle: store.bundle, locale: store.locale))
+}
+
 /// The chosen language's locale and layout direction. Sheets and covers
 /// don't take the layout direction from the screen under them, so each
 /// presented screen applies this too.

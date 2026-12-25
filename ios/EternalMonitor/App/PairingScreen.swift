@@ -23,7 +23,7 @@ struct PairingScreen: View {
             } else {
                 ConnectPage {
                     title
-                    digits
+                    digits(narrow: size.width < 480)
                         .padding(.top, 28)
                     status
                     keypad
@@ -61,7 +61,7 @@ struct PairingScreen: View {
         return layout {
             VStack(spacing: 0) {
                 ConnectPage(margin: 16) { title }
-                digits
+                digits(narrow: true)
                 status
             }
             keypad
@@ -73,9 +73,10 @@ struct PairingScreen: View {
     }
 
     @ViewBuilder private var title: some View {
-        ConnectTitle(text: pc.map { L("Type the code on \($0.inText)") } ?? L("Type the code on your PC"), size: 30)
+        ConnectTitle(text: pc.map { L("Type the code on \($0.inText)") } ?? L("Type the code on your computer"), size: 30)
         KindLine(pc: pc).padding(.top, 8)
-        Text(pc == nil ? L("It's showing on your PC now. You only do this once.") : L("It's showing there now. You only do this once."))
+        // It shows no code while another iPad is connected.
+        Text(L("Look at EternalMonitor on your PC for the code. You only do this once.", on: pc?.kind))
             .font(.app(17, relativeTo: .body))
             // An iPhone keeps most of its screen for the keys.
             .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))
@@ -83,7 +84,7 @@ struct PairingScreen: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 10)
         if model.isOpen {
-            Text(L("This connection isn't private: others on your network could look on. Update EternalMonitor on the PC to make it private."))
+            Text(L("This connection isn't private: others on your network could look on. Update EternalMonitor on the PC to make it private.", on: pc?.kind))
                 .font(.app(15, relativeTo: .callout))
                 .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility1 : .accessibility5))
                 .foregroundStyle(Theme.textMuted)
@@ -95,7 +96,8 @@ struct PairingScreen: View {
 
     private var shown: [Character] { Array(model.code.isEmpty ? leaving : model.code) }
 
-    private var digits: some View {
+    /// `narrow`: the places share what there is.
+    private func digits(narrow: Bool) -> some View {
         let shown = shown
         let wrong = model.code.isEmpty && !leaving.isEmpty
         return HStack(spacing: 11) {
@@ -106,7 +108,7 @@ struct PairingScreen: View {
                     .minimumScaleFactor(0.5)
                     .foregroundStyle(wrong ? Theme.danger : Theme.text)
                     .frame(maxWidth: 58, minHeight: 72)
-                    .frame(width: DeviceNoun.isPhone ? nil : 58)
+                    .frame(width: narrow ? nil : 58)
                     .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.surface))
                     .overlay(
                         RoundedRectangle(cornerRadius: 14, style: .continuous)
@@ -144,6 +146,8 @@ struct PairingScreen: View {
     private func message(_ text: String) -> some View {
         Text(text)
             .font(.app(15, relativeTo: .callout))
+            // An iPhone keeps most of its screen for the keys.
+            .dynamicTypeSize(...(DeviceNoun.isPhone ? .accessibility2 : .accessibility5))
             .foregroundStyle(Theme.danger)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityIdentifier("pairing.error")

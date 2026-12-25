@@ -24,7 +24,7 @@ final class SettingsRowTests: XCTestCase {
         for language in AppLanguage.allCases {
             LanguageStore.shared.choice = language
             let rows = [(L("Frame rate"), L("Automatic")), (L("Language"), language.nativeName), (L("Language"), L("System language")),
-                        (L("Forget paired PCs"), L("Forget")), (L("Forget paired PCs"), L("Forgotten")),
+                        (L("Forget paired computers"), L("Forget")), (L("Forget paired computers"), L("Forgotten")),
                         (L("Something not working?"), L("Get help"))]
             for size in [DynamicTypeSize.large, .xxxLarge, .accessibility2] {
                 let frames = Frames()

@@ -74,8 +74,8 @@ struct OldPCCard: View {
     let close: () -> Void
 
     var body: some View {
-        let title = L("Your PC app is out of date")
-        let detail = L("Update EternalMonitor on \(pc.fullInText) for faster, steadier streaming. Download it on the PC from eternalmonitor.dev.")
+        let title = L("Your PC app is out of date", on: pc.kind)
+        let detail = L("Update EternalMonitor on \(pc.fullInText) for faster, steadier streaming. Download it on the PC from eternalmonitor.dev.", on: pc.kind)
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "desktopcomputer")
                 .font(.system(size: 15, weight: .semibold))
@@ -139,7 +139,7 @@ struct UpdateSettings: View {
                 SettingsLine()
             }
             SettingsSwitch(title: L("Check for updates automatically"),
-                           detail: updates.distribution == .appStore ? L("Also tells you when your PC needs an update")
+                           detail: updates.distribution == .appStore ? L("Also tells you when your computer needs an update")
                                : L("Turn on Automatic Updates in TestFlight to get them by themselves"),
                            isOn: $updates.automatic, id: "settings.checkForUpdates")
         }

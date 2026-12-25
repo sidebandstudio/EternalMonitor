@@ -163,6 +163,9 @@ struct StreamControls: View {
     @AppStorage(StreamControlsModel.foundKey) private var found = false
     @AppStorage(Tour.waitsKey) private var tourWaits = false
     @AppStorage(ControlsHandle.placeKey) private var handlePlace = 0.5
+    @AppStorage(HandleShows.toldKey) private var toldHandleGoes = false
+    /// The picture has been there for a moment.
+    @State private var settled = false
     @AppStorage("tablet.scale") private var scale = 1.0
     @AppStorage("tablet.horizontal") private var horizontal = 0.5
     @AppStorage("tablet.vertical") private var vertical = 0.5
@@ -173,6 +176,7 @@ struct StreamControls: View {
     /// Where the open panel ends, and how much the words about a change of
     /// mode need below it.
     @State private var panelEnd: CGFloat = 0
+    @State private var numbersTop: CGFloat = 0
     @State private var screenWidth: CGFloat = 0
     @State private var wordsHeight: CGFloat = 0
     /// The last session's answer counts until the next one's, so the panel's
@@ -183,6 +187,8 @@ struct StreamControls: View {
     @State private var bubbleHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
     @AccessibilityFocusState private var handleFocused: Bool
     @State private var low = false
 
@@ -204,6 +210,12 @@ struct StreamControls: View {
 
     private var showsWeakWiFi: Bool {
         !model.isOpen && model.tour == nil && connection.wifiIsWeak && connection.screenFailure == nil
+    }
+
+    private var handleShows: HandleShows {
+        .now(hides: settings.hidesHandle, told: toldHandleGoes, opened: found,
+             settled: settled && !connection.signalLost && model.tour == nil && model.tourEnding == nil && !tourWaits && !showsWeakWiFi,
+             assisted: voiceOver || switchControl)
     }
 
     private func panelWidth(_ room: CGFloat) -> CGFloat { min(low ? 720 : 620, room - 28) }
@@ -236,15 +248,21 @@ struct StreamControls: View {
                     .accessibilityHidden(true)
                 // About the picture, so not while that is covered.
                 if settings.showHUD, connection.state == .connected, !connection.sessionTabletMode, connection.modeOnItsWay == nil {
-                    StreamNumbers()
+                    let hidden = numbersTop < panelEnd + 8
+                    ZStack {
+                        // Half of them behind the panel would tell nothing.
+                        if hidden { StreamNumbers().hidden() } else { StreamNumbers() }
+                    }
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(PanelFrames.space)).minY } action: { numbersTop = $0 }
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
                         .padding(16)
                         .transition(.opacity)
                 }
             } else {
-                ControlsHandle(mac: connection.sessionHostIsMac, away: model.handleAway, faint: model.dimmed,
+                ControlsHandle(mac: connection.sessionHostIsMac, shows: handleShows, away: model.handleAway, faint: model.dimmed,
                                hint: !found && !model.handleAway && !tourWaits && model.tour == nil && !connection.wifiIsWeak,
-                               sizesText: connection.sessionChangesScreen) { model.open() }
+                               sizesText: connection.sessionChangesScreen, told: { toldHandleGoes = true }) { model.open() }
+                    .animation(Motion.fade, value: handleShows)
                     .accessibilityFocused($handleFocused)
                     .transition(.opacity)
             }
@@ -286,11 +304,25 @@ struct StreamControls: View {
                     .transition(.opacity)
             }
 
+            if !model.isOpen {
+                // The picture's own keys go to the PC and look for this first.
+                Button("") { model.open() }
+                    .keyboardShortcut(.downArrow, modifiers: [.control, .option, .command])
+                    .opacity(0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             PanelKeys(active: model.isOpen && !model.hasSheet, pressed: key)
                 .frame(width: 0, height: 0)
                 .accessibilityHidden(true)
         }
         .onGeometryChange(for: Bool.self) { $0.size.isLowScreen } action: { low = $0 }
+        .task(id: connection.state == .connected && scenePhase != .background) {
+            settled = false
+            guard connection.state == .connected, scenePhase != .background else { return }
+            try? await Task.sleep(for: .seconds(HandleShows.settles))
+            if !Task.isCancelled { settled = true }
+        }
         .animation(Motion.fade, value: connection.screenFailure)
         .animation(reduceMotion ? nil : Motion.fade, value: connection.wifiIsWeak)
         .animation(Motion.fade, value: connection.note)
@@ -333,6 +365,7 @@ struct StreamControls: View {
     #if DEBUG
     private func openForPreview() {
         if UIPreview.showsTour { tourWaits = true }
+        if UIPreview.handleGoes { toldHandleGoes = false }
         guard let page = UIPreview.panel ?? (UIPreview.opensQuality ? .tiles : nil) else { return }
         model.open()
         model.page = page
@@ -494,12 +527,14 @@ private extension GeometryProxy {
 private struct ControlsHandle: View {
     /// A Mac has neither text size nor sound here.
     let mac: Bool
+    let shows: HandleShows
     /// Someone draws: nothing to see, and nothing to touch by accident.
     let away: Bool
     let faint: Bool
     let hint: Bool
     /// An old PC has no text size to change from here.
     let sizesText: Bool
+    let told: () -> Void
     let open: () -> Void
 
     /// An iPhone is worked with the thumb of the hand that holds it.
@@ -519,6 +554,7 @@ private struct ControlsHandle: View {
                     .fill(Color.white.opacity(faint ? 0.3 : 0.72))
                     .frame(width: 64, height: 6)
                     .shadow(color: .black.opacity(0.65), radius: 2.5, y: 1)
+                    .opacity(shows == .hidden ? 0 : 1)
                     .frame(width: Self.size.width, height: Self.size.height)
                     .contentShape(Rectangle())
                     .contentShape(.hoverEffect, Capsule().inset(by: 4))
@@ -534,7 +570,18 @@ private struct ControlsHandle: View {
                     .accessibilityIdentifier("display.handle")
                     .anchorPreference(key: TourPlaces.self, value: .bounds) { TourPlaces(handle: $0) }
                     .position(x: x, y: top + Self.size.height / 2)
-                if hint {
+                    .allowsHitTesting(shows != .hidden)
+                if shows != .bar {
+                    HandleHold(held: open)
+                        .frame(width: HandleHold.size.width, height: HandleHold.size.height)
+                        .position(x: x, y: top + HandleHold.size.height / 2)
+                }
+                if shows == .lastTime {
+                    HandleGoes(done: told)
+                        .frame(height: 0, alignment: .top)
+                        .position(x: min(max(x, 179), max(179, geometry.size.width - 179)), y: top + Self.size.height + 6)
+                        .transition(.opacity)
+                } else if hint {
                     Group {
                         if DeviceNoun.isPhone {
                             // It wraps, so it hangs from the handle.
@@ -692,10 +739,10 @@ extension ConnectionManager.Note {
 
     func sentence(pc: String?) -> String {
         switch self {
-        case .touchOn: pc.map { L("Touch now controls \($0)") } ?? L("Touch now controls your PC")
+        case .touchOn: pc.map { L("Touch now controls \($0)") } ?? L("Touch now controls your computer")
         case .touchOff: L("Touch is off. You can only look")
         case .drawingOn: pc.map { L("Drawing mode is on. Apple Pencil and keyboard control \($0), your fingers don't") }
-            ?? L("Drawing mode is on. Apple Pencil and keyboard control your PC, your fingers don't")
+            ?? L("Drawing mode is on. Apple Pencil and keyboard control your computer, your fingers don't")
         case .drawingOff: L("Drawing mode is off")
         }
     }

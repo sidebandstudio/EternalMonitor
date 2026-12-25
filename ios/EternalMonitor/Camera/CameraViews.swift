@@ -389,7 +389,7 @@ struct CameraSwitch: View {
     @ObservedObject var model: CameraModel
 
     var body: some View {
-        SettingsSwitch(title: L("Camera for video calls"), detail: L("For programs on your PC. You are asked each time."),
+        SettingsSwitch(title: L("Camera for video calls"), detail: L("For programs on your computer. You are asked each time."),
                        isOn: $model.isSwitchedOn, id: "settings.camera")
     }
 }

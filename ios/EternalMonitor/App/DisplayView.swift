@@ -30,7 +30,7 @@ struct DisplayView: View {
                     TouchRelayView(keyboardVisible: $controls.keyboard,
                                    active: !controls.takesInput && !connectionManager.signalLost
                                        && connectionManager.modeOnItsWay == nil,
-                                   onToggleControls: { controls.toggle() }, onTouching: { controls.touching($0) })
+                                   onToggleControls: { controls.open() }, onTouching: { controls.touching($0) })
                         .ignoresSafeArea()
                 }
             }
@@ -110,6 +110,9 @@ struct DisplayView: View {
 
     /// Keeps a long notice off an iPhone's screen edges.
     private static let pillMargin: CGFloat = DeviceNoun.isPhone ? 16 : 0
+    /// Round at the ends with one line. With several, a capsule would leave
+    /// the words outside.
+    private static let pill = RoundedRectangle(cornerRadius: 22, style: .continuous)
 
     private var pcLockedText: String {
         connectionManager.sessionHostIsMac ? L("Your Mac is locked. Unlock it to continue.")
@@ -129,8 +132,9 @@ struct DisplayView: View {
                 .foregroundStyle(Theme.text)
         }
         .padding(.horizontal, 18)
+        .padding(.vertical, 8)
         .frame(minHeight: 44)
-        .background(glass(Capsule()))
+        .background(glass(Self.pill))
         .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(pcLockedText)
@@ -145,16 +149,17 @@ struct DisplayView: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(Theme.text)
                 .accessibilityHidden(true)
-            Text(L("Your PC has no active display. Turn on a screen to continue."))
+            Text(L("Your PC has no active display. Turn on a screen to continue.", on: connectionManager.sessionKind))
                 .font(.app(15, .semibold, relativeTo: .subheadline))
                 .foregroundStyle(Theme.text)
         }
         .padding(.horizontal, 18)
+        .padding(.vertical, 8)
         .frame(minHeight: 44)
-        .background(glass(Capsule()))
+        .background(glass(Self.pill))
         .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L("Your PC has no active display. Turn on a screen to continue."))
+        .accessibilityLabel(L("Your PC has no active display. Turn on a screen to continue.", on: connectionManager.sessionKind))
         .accessibilityIdentifier("display.pcNoDisplay")
     }
 
@@ -173,7 +178,7 @@ struct DisplayView: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
         .frame(minHeight: 44)
-        .background(glass(Capsule()))
+        .background(glass(Self.pill))
         .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Second screen is made for Windows 11 and works on some Windows 10 PCs. Showing your PC's screen instead."))
@@ -196,7 +201,7 @@ struct DisplayView: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 8)
         .frame(minHeight: 44)
-        .background(glass(Capsule()))
+        .background(glass(Self.pill))
         .padding(.horizontal, 24)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(card.short)
@@ -210,16 +215,17 @@ struct DisplayView: View {
             ProgressView()
                 .tint(Theme.text)
                 .accessibilityHidden(true)
-            Text(L("Your PC is restarting the stream…"))
+            Text(L("Your PC is restarting the stream…", on: connectionManager.sessionKind))
                 .font(.app(15, .semibold, relativeTo: .subheadline))
                 .foregroundStyle(Theme.text)
         }
         .padding(.horizontal, 18)
+        .padding(.vertical, 8)
         .frame(minHeight: 44)
-        .background(glass(Capsule()))
+        .background(glass(Self.pill))
         .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L("Your PC is restarting the stream…"))
+        .accessibilityLabel(L("Your PC is restarting the stream…", on: connectionManager.sessionKind))
         .accessibilityIdentifier("display.pcRestarting")
     }
 
@@ -234,8 +240,9 @@ struct DisplayView: View {
                 .foregroundStyle(Theme.text)
         }
         .padding(.horizontal, 18)
+        .padding(.vertical, 8)
         .frame(minHeight: 44)
-        .background(glass(Capsule()))
+        .background(glass(Self.pill))
         .padding(.horizontal, Self.pillMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L("Restoring the picture"))
@@ -268,7 +275,7 @@ private struct ReconnectingCard: View {
             // An iPhone on its side has no room for it.
             if height != .compact { PCPicture(kind: pc?.kind, width: 130) }
             VStack(spacing: 6) {
-                Text(pc.map { L("Reconnecting to \($0.inText)") } ?? L("Reconnecting to your PC"))
+                Text(pc.map { L("Reconnecting to \($0.inText)") } ?? L("Reconnecting to your computer"))
                     .font(.app(21, .semibold, relativeTo: .headline))
                     .foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)

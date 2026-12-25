@@ -141,7 +141,7 @@ struct LookingScreen: View {
 
     var body: some View {
         ConnectPage {
-            ConnectTitle(text: L("Looking for your PC"))
+            ConnectTitle(text: L("Looking for your computer"))
             PCAndWords(empty: true, spacing: 22) {
                 ConnectProgress(text: L("Looking on your Wi-Fi")).frame(minHeight: 54)
             }
@@ -219,7 +219,7 @@ struct PCsScreen<Notices: View>: View {
     var cable: (() -> Void)?
 
     var body: some View {
-        GeometryReader { geometry in page(rows: geometry.size.width < 600 || geometry.size.isLowScreen) }
+        GeometryReader { geometry in page(rows: geometry.size.width < 600 || geometry.size.isLowPage) }
     }
 
     private func page(rows: Bool) -> some View {
@@ -279,7 +279,7 @@ struct PCsScreen<Notices: View>: View {
 
     private func note(_ pc: HomePC) -> String? {
         if pc.host == nil && !pc.finding { return L("We can't get its address. Scan the code it shows instead.") }
-        return pc.outdated ? L("EternalMonitor on this PC needs an update") : nil
+        return pc.outdated ? L("EternalMonitor on this PC needs an update", on: pc.computer.kind) : nil
     }
 }
 
@@ -302,19 +302,19 @@ struct NoPCScreen<Notices: View>: View {
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: 560)
                 .padding(.bottom, DeviceNoun.isPhone ? 8 : 24)
-            ConnectTitle(text: L("Open EternalMonitor on your PC"))
-            ConnectText(text: L("We'll keep looking. Your PC shows up here by itself."))
+            ConnectTitle(text: L("Open EternalMonitor on your computer"))
+            ConnectText(text: L("We'll keep looking. Your computer shows up here by itself."))
             ConnectProgress(text: L("Looking on your Wi-Fi")).padding(.top, 22)
             VStack(spacing: 0) {
                 // A PC this iPhone used before calls it an iPhone.
-                tip("power", L("Is the PC on and awake?"),
+                tip("power", L("Is the computer on and awake?"),
                     L("EternalMonitor should be open there"))
                 divider
-                tip("wifi", L("Is the PC on the same Wi-Fi?"), L("A wired PC on the same router is fine"))
+                tip("wifi", L("Is the computer on the same Wi-Fi?"), L("A wired computer on the same router is fine"))
                 if !cableIsIn {
                     divider
                     Button(action: cable) {
-                        tip("cable.connector", L("In a hurry? Use a cable"), L("Plug this iPad into the PC. No Wi-Fi needed"), opens: true)
+                        tip("cable.connector", L("In a hurry? Use a cable"), L("Plug this iPad into the computer. No Wi-Fi needed"), opens: true)
                     }
                     .buttonStyle(RowButtonStyle())
                     .accessibilityIdentifier("connect.useCable")
@@ -332,7 +332,7 @@ struct NoPCScreen<Notices: View>: View {
                     divider
                     Button { connect(pc) } label: {
                         tip(pc.computer.kind?.symbol ?? "clock.arrow.circlepath", L("Connect to \(pc.computer.inText)"),
-                            pc.computer.kindWords.map { L("\($0), used before") } ?? L("You used this PC before"), opens: true)
+                            pc.computer.kindWords.map { L("\($0), used before") } ?? L("You used this computer before"), opens: true)
                     }
                     .buttonStyle(RowButtonStyle())
                     .accessibilityIdentifier("connect.saved")
@@ -422,15 +422,15 @@ struct AddressScreen: View {
     var body: some View {
         // Side by side, or one under the other when the text is very large.
         let fields = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
-        // The keyboard leaves an iPhone on its side little room.
+        // The keyboard leaves a device on its side, or a closed iPhone Duo, little room.
         GeometryReader { geometry in
-            let tight = DeviceNoun.isPhone && geometry.size.height < 320
+            let tight = geometry.size.height < 430
             let beside = tight && geometry.size.width > 560 && !textSize.isAccessibilitySize
             ConnectPage(margin: tight ? 10 : 54) {
-                ConnectTitle(text: L("Type your PC's address"), size: tight ? 26 : 34)
-                ConnectText(text: L("On the PC, open Settings, then Advanced. Copy the address you see there."))
+                ConnectTitle(text: L("Type your computer's address"), size: tight ? 26 : 34)
+                ConnectText(text: L("On the computer, open Settings, then Advanced. Copy the address you see there."))
                 fields {
-                    field(.host, L("PC address"), "192.168.1.20", $entry.host, .URL)
+                    field(.host, L("Computer address"), "192.168.1.20", $entry.host, .URL)
                         .onChange(of: entry.host) { old, new in
                             if AddressEntry.isPaste(new, over: old) { split() }
                         }
@@ -462,7 +462,7 @@ struct AddressScreen: View {
         Button(action: submit) { Text(L("Connect")) }
             .buttonStyle(ConnectButtonStyle(kind: .primary))
             .disabled(!isReady)
-            .accessibilityLabel(L("Connect to PC"))
+            .accessibilityLabel(L("Connect to computer"))
             .accessibilityIdentifier("connect.button")
     }
 
@@ -547,7 +547,7 @@ struct CableScreen: View {
                 .font(.system(size: 52, weight: .light))
                 .foregroundStyle(Theme.accent)
                 .accessibilityHidden(true)
-            ConnectTitle(text: L("Plug this iPad into your PC")).padding(.top, 14)
+            ConnectTitle(text: L("Plug this iPad into your computer")).padding(.top, 14)
             Text(status)
                 .font(.app(19, relativeTo: .title3))
                 .foregroundStyle(Theme.textMuted)
@@ -602,7 +602,7 @@ struct ConnectingScreen: View {
 
     var body: some View {
         ConnectPage {
-            ConnectTitle(text: answered ? L("Almost there") : name.map { L("Connecting to \($0)") } ?? L("Connecting to your PC"))
+            ConnectTitle(text: answered ? L("Almost there") : name.map { L("Connecting to \($0)") } ?? L("Connecting to your computer"))
             KindLine(pc: pc).padding(.top, 10)
             ConnectSteps(steps: steps).padding(.top, 24)
             if let note {
@@ -626,10 +626,10 @@ struct ConnectingScreen: View {
     private var steps: [ConnectSteps.Step] {
         let found = found || answered
         return [
-            .init(id: 0, text: found ? name.map { L("Found \($0)") } ?? L("Found your PC")
-                : name.map { L("Looking for \($0)") } ?? L("Looking for your PC"), state: found ? .done : .current),
-            .init(id: 1, text: answered ? name.map { L("\($0) answered") } ?? L("Your PC answered")
-                : name.map { L("Waiting for \($0) to answer") } ?? L("Waiting for your PC to answer"),
+            .init(id: 0, text: found ? name.map { L("Found \($0)") } ?? L("Found your computer")
+                : name.map { L("Looking for \($0)") } ?? L("Looking for your computer"), state: found ? .done : .current),
+            .init(id: 1, text: answered ? name.map { L("\($0) answered") } ?? L("Your computer answered")
+                : name.map { L("Waiting for \($0) to answer") } ?? L("Waiting for your PC to answer", on: pc?.kind),
                   state: answered ? .done : found ? .current : .waiting),
             .init(id: 2, text: L("Getting your screen ready"), state: answered ? .current : .waiting),
         ]
@@ -644,11 +644,11 @@ struct CheckingScreen: View {
 
     var body: some View {
         ConnectPage {
-            ConnectTitle(text: pc.map { L("Lost \($0.inText). Checking why") } ?? L("Lost your PC. Checking why"))
+            ConnectTitle(text: pc.map { L("Lost \($0.inText). Checking why") } ?? L("Lost your computer. Checking why"))
             KindLine(pc: pc).padding(.top, 10)
             ConnectSteps(steps: [
                 .init(id: 0, text: network, state: lost.onNetwork == nil ? .current : lost.onNetwork == true ? .done : .failed),
-                .init(id: 1, text: lost.isAtHome ? L("Your PC is on the same Wi-Fi") : L("Waiting for your PC to answer"),
+                .init(id: 1, text: lost.isAtHome ? L("Your PC is on the same Wi-Fi", on: pc?.kind) : L("Waiting for your PC to answer", on: pc?.kind),
                       state: lost.onNetwork == true ? .current : .waiting),
             ])
             .padding(.top, 24)
@@ -675,9 +675,16 @@ struct CheckingScreen: View {
 private struct TroublePicture: View {
     let kind: Computer.Kind?
     let badge: String
+    /// Another computer to use is under the buttons.
+    var hasOther = false
     @Environment(\.lowScreen) private var low
 
     var body: some View {
+        // There, what can be done comes first.
+        if !(low && hasOther) { picture }
+    }
+
+    private var picture: some View {
         PCPicture(kind: kind, width: low ? 76 : 170)
             .overlay(alignment: .topTrailing) {
                 Image(systemName: badge)
@@ -706,7 +713,7 @@ struct TroubleScreen: View {
     var body: some View {
         ConnectPage {
             if let pc = trouble.pc {
-                TroublePicture(kind: pc.kind, badge: trouble.badge)
+                TroublePicture(kind: pc.kind, badge: trouble.badge, hasOther: other != nil)
             } else {
                 Image(systemName: trouble.symbol)
                     .font(.system(size: 48, weight: .light))
@@ -778,14 +785,15 @@ struct TroubleScreen: View {
         switch action {
         case .retry: return L("Try again")
         case .useCable: return L("Use a cable")
+        case .useWiFi: return L("Use Wi-Fi instead")
         case .openSettings: return L("Open Settings")
         case .editAddress: return L("Type the address")
         case .updateThisApp: return IPadUpdate.title
         case .pairAgain: return L("Pair again")
         case .pair: return L("Pair")
         case .connect: return L("Connect")
-        case .forgetPC: return L("Forget this PC")
-        case .forgetAll: return L("Forget paired PCs")
+        case .forgetPC: return L("Forget this PC", on: trouble.kind)
+        case .forgetAll: return L("Forget paired computers")
         }
     }
 
@@ -793,6 +801,7 @@ struct TroubleScreen: View {
         switch action {
         case .retry: return "connect.retry"
         case .useCable: return "connect.useCable"
+        case .useWiFi: return "connect.useWiFi"
         case .openSettings: return "connect.openSettings"
         case .editAddress: return "connect.type"
         case .updateThisApp: return "connect.updateApp"

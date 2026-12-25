@@ -16,7 +16,7 @@ struct ContentView: View {
             && (connectionManager.state == .connected || connectionManager.modeOnItsWay != nil)
     }
 
-    private var pc: String { connectionManager.sessionComputer?.fullInText ?? L("Your PC") }
+    private var pc: String { connectionManager.sessionComputer?.fullInText ?? L("Your computer") }
 
     private var isPhone: Bool {
         #if DEBUG

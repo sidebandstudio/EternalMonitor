@@ -3,8 +3,10 @@ import SwiftUI
 /// Text for a screen: in the app's language, or in English for a report.
 struct Phrase: Equatable {
     let key: String.LocalizationValue
+    /// The computer it is about, for the right word on the screen.
+    var kind: Computer.Kind?
     init(_ key: String.LocalizationValue) { self.key = key }
-    var text: String { L(key) }
+    var text: String { L(key, on: kind) }
     var english: String {
         DeviceNoun.worded(String(localized: key, bundle: LanguageStore.english, locale: Locale(identifier: "en")))
     }
@@ -14,13 +16,13 @@ struct Phrase: Equatable {
 /// then one thing to do.
 struct Trouble: Equatable {
     enum Action: Equatable {
-        case retry, useCable, openSettings, editAddress, updateThisApp, pairAgain, pair, connect, forgetPC, forgetAll
+        case retry, useCable, useWiFi, openSettings, editAddress, updateThisApp, pairAgain, pair, connect, forgetPC, forgetAll
     }
 
     let symbol: String
     /// Without the PC's name, as a report says it.
-    let title: Phrase
-    let detail: Phrase
+    private(set) var title: Phrase
+    private(set) var detail: Phrase
     /// What else it may be, for a PC that connects only privately.
     private(set) var hint: Phrase?
     /// What this iPad is waiting for, while it connects by itself.
@@ -32,6 +34,8 @@ struct Trouble: Equatable {
     /// The PC this is about, and the title with its name.
     private(set) var pc: Computer?
     private var named: Phrase?
+    /// What it is, also where nothing says its name.
+    private(set) var kind: Computer.Kind?
 
     var shownTitle: String { (named ?? title).text }
 
@@ -102,10 +106,10 @@ struct Trouble: Equatable {
         case .noReply(usb: true), .usbFailed:
             self.init("cable.connector", "The cable isn't working yet",
                       "Open EternalMonitor on your PC. Then unplug the cable and plug it in again.",
-                      waiting: waiting, action: retry)
+                      waiting: waiting, action: retry, otherwise: .useWiFi)
         case .lost(.cableUnplugged):
             self.init("cable.connector.slash", "The cable came out", "Plug it back in and we'll carry on.",
-                      waiting: comesBack ? "Waiting for the cable" : nil, action: comesBack ? nil : .retry)
+                      waiting: comesBack ? "Waiting for the cable" : nil, action: comesBack ? nil : .retry, otherwise: .useWiFi)
         case .lost(.usbTurnedOff):
             // Try again would only answer the cable, which is off.
             self.init("cable.connector.slash", "The cable is turned off", "To use it again, tap Use a cable.",
@@ -209,18 +213,28 @@ struct Trouble: Equatable {
                       "Restart the iPad and try again. If that doesn't help, forget your paired PCs. Then pair again with the code your PC shows.",
                       otherwise: .forgetAll)
         }
+        // The one on the cable isn't the one it was looking for.
+        if case .newPC = problem {} else { isAbout(pc?.kind) }
         // Not while this iPad still tries after a drop.
         switch problem {
         case .lost, .reconnecting: return
         default: guard isPrivate, symbol == Self.noAnswer else { return }
         }
         hint = Phrase("If it was set up again or went back to an older version, forget this PC here, then pair it again. If it's another PC with the same name, rename one of them or update the one with the older version.")
+        hint?.kind = kind
         (action, otherwise) = (.retry, .forgetPC)
     }
 
-    /// Not when the question is about the PC on the cable, or when that is the
-    /// one thing to do.
-    var offersCable: Bool { action != .pair && action != .useCable }
+    private mutating func isAbout(_ kind: Computer.Kind?) {
+        self.kind = kind
+        title.kind = kind
+        detail.kind = kind
+        waiting?.kind = kind
+    }
+
+    /// Not when the question is about the PC on the cable, when that is the
+    /// one thing to do, or when it is the cable that doesn't work.
+    var offersCable: Bool { action != .pair && action != .useCable && otherwise != .useWiFi }
 
     /// The PC and this app are different versions.
     init(_ mismatch: VersionMismatch, pc: Computer? = nil) {
@@ -236,6 +250,7 @@ struct Trouble: Equatable {
                       "On the PC, download the new version from eternalmonitor.dev.",
                       pc: pc, named: { "\($0) needs an update" })
         }
+        isAbout(pc?.kind)
     }
 
     /// Anything else that ended a connection, in the words it came with.
