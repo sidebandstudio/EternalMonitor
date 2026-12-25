@@ -1870,11 +1870,15 @@ async fn send_talk(links: &TransportLinks, shared: &SharedControl) {
 
 /// Tells the camera's service whose device is connected.
 fn follow_camera(shared: &SharedControl) {
-    let sessions: Vec<_> = {
+    let (sessions, only_deck): (Vec<_>, _) = {
         let session = shared.session.lock();
         let name = session.client_info().map(|info| info.device_name);
-        session.session_id().into_iter().zip(name).collect()
+        let sessions = session.session_id().into_iter().zip(name).collect();
+        (sessions, session.only_deck())
     };
+    if let Some(camera) = shared.camera.get() {
+        camera.is_with_only_deck(only_deck);
+    }
     shared
         .camera_sessions
         .follow(&shared.camera, &sessions, |session| {
