@@ -235,6 +235,23 @@ final class DeckScreenTests: UITestCase {
         XCTAssertNotEqual(app.buttons["deck.5"].value as? String, "Not sent")
     }
 
+    /// The computer comes back while it is dark: the buttons are bright again
+    /// by themselves, and the first touch presses.
+    func testTheFirstTouchPressesOnceTheComputerIsBack() {
+        // The words about the lost computer move the buttons.
+        let places = ["lost", nil].map { trouble in
+            let light = launch("deck", trouble)
+            XCTAssertTrue(light.buttons["deck.5"].waitForExistence(timeout: 15))
+            return light.buttons["deck.5"].frame
+        }
+        let app = launch("deck", "returns", dimsAfter: 1)
+        XCTAssertTrue(shows(15...60, at: yellow(of: places[0])), "It didn't get dark")
+        let notes = places[1]
+        XCTAssertTrue(shows(150...255, at: yellow(of: notes)), "It stayed dark")
+        touch(app, notes)
+        XCTAssertTrue(wasPressed(app.buttons["deck.5"], within: 45), "The touch was lost")
+    }
+
     private func touch(_ app: XCUIApplication, _ button: CGRect) {
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: button.midX, dy: button.midY)).tap()
     }

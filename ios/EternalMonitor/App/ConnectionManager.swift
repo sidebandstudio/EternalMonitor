@@ -893,7 +893,8 @@ final class ConnectionManager: ObservableObject {
 
     /// Buttons that do nothing, in every state they have. `EM_UI_DECK` is
     /// `asleep`, `locked`, `lost`, `silent` for a PC that never answers,
-    /// `leaves` for one that is gone soon, or `one` and `full` for one page and
+    /// `leaves` for one that is gone soon, `returns` for a lost one that is back
+    /// after 15 seconds and never answers, or `one` and `full` for one page and
     /// for two with every key.
     func previewDeck(only: Bool, mac: Bool = false) {
         previewScreen(.mirror, mac: mac)
@@ -904,13 +905,20 @@ final class ConnectionManager: ObservableObject {
                 | (mac ? HelloAck.hostCapMac : 0)
                 | (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapDeviceSettings, authToken: Data())
         let trouble = ProcessInfo.processInfo.environment["EM_UI_DECK"]
-        if trouble == "asleep" || trouble == "lost" {
+        if trouble == "asleep" || trouble == "lost" || trouble == "returns" {
             state = .disconnected
             reconnectAttempt = 1
             problem = trouble == "asleep" ? .pcAsleep : .reconnecting(attempt: 1, of: 6)
         }
         deck.previewPages(notReady: trouble == "locked" ? "Locked. Unlock it to use the buttons." : nil,
                           connected: state == .connected, mac: mac, answers: trouble != "silent", keys: trouble)
+        if trouble == "returns" {
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(15))
+                (state, reconnectAttempt, problem) = (.connected, 0, nil)
+                deck.previewPages(notReady: nil, connected: true, mac: mac, answers: false)
+            }
+        }
         guard trouble == "leaves" else { return }
         // A second after somebody did something.
         Task { @MainActor in
