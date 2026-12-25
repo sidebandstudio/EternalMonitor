@@ -13,7 +13,7 @@ use eframe::egui::{
     accesskit::{Role, Toggled},
     vec2, Key, Vec2,
 };
-use egui_kittest::kittest::{NodeT, Queryable};
+use egui_kittest::kittest::{By, NodeT, Queryable};
 use egui_kittest::{Harness, SnapshotResults};
 use eternal_host::arrangement::Screen;
 use eternal_host::control::{
@@ -179,6 +179,15 @@ fn ended(pc: &Pc, from: &str, to: &str, result: &str) -> Value {
 
 /// The window as the program opens it.
 fn window(shared: &SharedControl, size: Vec2, scale: f32) -> Harness<'static, AnalyzerApp> {
+    window_of(shared, size, scale, |app| app)
+}
+
+fn window_of(
+    shared: &SharedControl,
+    size: Vec2,
+    scale: f32,
+    made: impl FnOnce(AnalyzerApp) -> AnalyzerApp,
+) -> Harness<'static, AnalyzerApp> {
     let (supervisor_tx, commands): (_, Receiver<SupervisorCommand>) = std::sync::mpsc::channel();
     std::mem::forget(commands);
     let control = GuiControl {
@@ -194,7 +203,7 @@ fn window(shared: &SharedControl, size: Vec2, scale: f32) -> Harness<'static, An
         .build_eframe(|cc| {
             let mut app = AnalyzerApp::for_platform(cc, control, Platform::Windows);
             app.preview_setup_copy();
-            app.telling_whats_new()
+            made(app.telling_whats_new())
         });
     harness.run_steps(4);
     harness
@@ -283,7 +292,49 @@ fn an_update_from_the_offer_to_what_is_new() {
     the_beta_is_one_switch_away(&pc, &mut results);
     the_first_start_has_this_pcs_beta_too(&pc, &mut results);
     the_other_languages_and_sizes(&pc, &mut results);
+    the_whole_header_fits_in_every_language(&pc);
     eternal_host::i18n::activate(eternal_host::i18n::Lang::En);
+}
+
+/// The most the header ever has, in the smallest window, with the window's
+/// own three buttons at its end.
+fn the_whole_header_fits_in_every_language(pc: &Pc) {
+    let mut update = offered();
+    update["later"] = json!(["99.0.0", now()]);
+    update["laters"] = json!(3);
+    for lang in eternal_host::i18n::Lang::ALL {
+        let code = lang.code();
+        let shared = pc.opens(Some("0.3.9"), code, update.clone());
+        let mut home = window_of(&shared, SMALLEST, 1.0, |app| app.with_its_own_bar(false));
+        // By its name in English, whatever the language. The highest, as the
+        // page can have one of the same name.
+        let find = |id: &'static str| {
+            By::new()
+                .predicate(move |node| node.author_id() == Some(id) && node.role() == Role::Button)
+        };
+        home.get(find("Try it")).click();
+        home.run_steps(8);
+        let brand = home.query_all_by_label("EternalMonitor");
+        let mut end = brand.map(|node| node.rect().right()).fold(0.0, f32::max);
+        assert!(end > 0.0, "{code}: no name");
+        for id in [
+            "Update",
+            "What's new",
+            "Help",
+            "Settings",
+            "window-minimize",
+        ] {
+            let all = home.query_all(find(id)).map(|node| node.rect());
+            let at = all.min_by(|a, b| a.top().total_cmp(&b.top()));
+            let at = at.unwrap_or_else(|| panic!("{code}: no {id}"));
+            assert!(at.top() < 44.0, "{code}: {id} at {at:?}");
+            assert!(
+                at.left() >= end,
+                "{code}: {id} at {at:?} begins before {end}"
+            );
+            end = at.right();
+        }
+    }
 }
 
 fn the_offer_says_what_gets_better(pc: &Pc, results: &mut SnapshotResults) {
