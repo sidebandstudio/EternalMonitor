@@ -612,10 +612,14 @@ crashes. It leaves alone what the user muted before or turned up since, and foll
 the sound to another output.
 
 On Windows the same helper mutes the output and never touches its volume. Windows
-keeps a mute over a restart, so the helper writes down what it took, and the next
-start gives back what a power cut left. It also starts apart from the app, since
+keeps a mute over a restart, so the helper notes on the disk what it is about to
+take, and mutes nothing that it can't note. It starts apart from the app, since
 ending a program can end the ones it started, and it answers before Windows signs
-out. Whether a muted output still gives loopback its sound depends on the output:
+out. If it is ended all the same, the note gives the sound back: at once while the
+app runs, otherwise when the app or Windows starts next (`RunOnce`), and the
+uninstaller does it too. Windows may write an unmute to the disk only later, so
+the note stays two minutes longer than the mute. Headphones that left while muted
+are awaited for a month. Whether a muted output still gives loopback its sound depends on the output:
 [mute applies to the stream](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/ksproperty-audioloopback)
 on some and not on others. So the host listens after muting. If the programs play
 and nothing arrives, it takes the mute back and listens to the programs instead of

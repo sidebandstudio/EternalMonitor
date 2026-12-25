@@ -6,8 +6,10 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use windows::core::{w, Result, HSTRING};
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::core::{w, Result, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM,
+};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{
     eConsole, eRender, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
@@ -16,13 +18,16 @@ use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Registry::{
+    RegDeleteKeyValueW, RegFlushKey, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ,
+};
 use windows::Win32::System::Threading::SetProcessShutdownParameters;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW, MSG,
     WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_ENDSESSION, WNDCLASSW,
 };
 
-use super::{Ends, Outputs, APART};
+use super::{Ends, Outputs, APART, PLAY_ARG};
 use crate::audio::wasapi::device_id;
 
 /// Windows asks programs with a higher number first. The app has 0x280.
@@ -38,6 +43,48 @@ pub(super) fn start_apart(arg: &OsStr) -> std::io::Result<()> {
         .stderr(Stdio::null())
         .spawn()
         .map(drop)
+}
+
+/// What Windows starts once at the next sign-in, and forgets then.
+const ONCE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce");
+
+/// Whether Windows starts [`PLAY_ARG`] at the next sign-in, for someone who
+/// doesn't start the app then.
+pub(super) fn play_at_sign_in(on: bool) {
+    if let Err(error) = play_from(ONCE, on) {
+        tracing::warn!(%error, "The next sign-in doesn't know what is silent");
+    }
+}
+
+fn play_from(key: PCWSTR, on: bool) -> std::io::Result<()> {
+    let name = w!("EternalMonitor sound");
+    // SAFETY: the names are NUL-terminated, and the size is the command's.
+    let status = unsafe {
+        if on {
+            let exe = std::env::current_exe()?;
+            let command = HSTRING::from(format!("\"{}\" {PLAY_ARG}", exe.display()));
+            let size = (command.len() + 1) * size_of::<u16>();
+            let data = command.as_ptr().cast();
+            let set = RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                key,
+                name,
+                REG_SZ.0,
+                Some(data),
+                size as u32,
+            );
+            // A power cut may be next.
+            let _ = RegFlushKey(HKEY_CURRENT_USER);
+            set
+        } else {
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, key, name)
+        }
+    };
+    match status {
+        ERROR_SUCCESS => Ok(()),
+        ERROR_FILE_NOT_FOUND if !on => Ok(()),
+        status => Err(std::io::Error::from_raw_os_error(status.0 as i32)),
+    }
 }
 
 /// This PC's outputs, by the id Windows keeps for each. Every one of them has
@@ -173,4 +220,42 @@ unsafe extern "system" fn window_proc(
         let _ = answered.recv_timeout(ANSWER_WITHIN);
     }
     LRESULT(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Registry::{RegDeleteTreeW, RegGetValueW, RRF_RT_REG_SZ};
+
+    #[test]
+    fn the_next_sign_in_starts_this_program_and_only_while_it_should() {
+        const KEY: PCWSTR = w!("Software\\EternalMonitor-Test-Sound");
+        let command = || {
+            let mut text = [0u16; 1024];
+            let mut size = size_of_val(&text) as u32;
+            // SAFETY: the names are NUL-terminated, and the size is the buffer's.
+            let read = unsafe {
+                RegGetValueW(
+                    HKEY_CURRENT_USER,
+                    KEY,
+                    w!("EternalMonitor sound"),
+                    RRF_RT_REG_SZ,
+                    None,
+                    Some(text.as_mut_ptr().cast()),
+                    Some(&mut size),
+                )
+            };
+            (read == ERROR_SUCCESS)
+                .then(|| String::from_utf16_lossy(&text[..size as usize / 2 - 1]))
+        };
+        play_from(KEY, false).unwrap();
+        play_from(KEY, true).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let expected = format!("\"{}\" --let-this-computer-play", exe.display());
+        assert_eq!(command(), Some(expected));
+        play_from(KEY, false).unwrap();
+        assert_eq!(command(), None);
+        // SAFETY: this test's own key.
+        let _ = unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, KEY) };
+    }
 }

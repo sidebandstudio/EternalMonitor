@@ -11,14 +11,16 @@
 //!
 //! Windows keeps a mute even over a restart, and can end both processes at
 //! once. There the helper also takes the mute back when Windows signs out or
-//! an installer closes it, and a [`Note`] tells the next start of the app
-//! what is still silent because of it.
+//! an installer closes it, and a [`Note`] on the disk says what is silent
+//! because of it. Without one nothing is muted. The app reads it when it
+//! starts and when the helper ends too early, Windows has it read at the next
+//! sign-in, and the uninstaller before it removes the app.
 
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -49,8 +51,20 @@ const LOOK_EVERY: Duration = Duration::from_millis(500);
 /// milliseconds.
 const DONE_WITHIN: Duration = Duration::from_secs(1);
 /// Headphones that left while they were muted are unmuted when they are
-/// back, if that is within this time after the app let go.
-const AWAIT_OUTPUT: Duration = Duration::from_secs(3600);
+/// back, if that is within this time after the app let go. Windows remembers
+/// a mute for as long as they are away.
+const AWAIT_OUTPUT: Duration = if cfg!(windows) {
+    AWAY
+} else {
+    Duration::from_secs(3600)
+};
+/// An output that is away for longer isn't expected back.
+const AWAY: Duration = Duration::from_secs(30 * 24 * 3600);
+/// Windows writes to the disk a little later that an output plays again. A
+/// power cut before that brings the mute back, so it stays noted so long.
+const WRITTEN_WITHIN: Duration = Duration::from_secs(120);
+/// How often an output is asked to play again that doesn't do it.
+const TRIES: u32 = 20;
 /// macOS answers a change before the output has made it. How long one gets
 /// to show it: twice when it is silenced and once when it plays again, all
 /// inside [`DONE_WITHIN`].
@@ -70,13 +84,35 @@ struct Silenced {
 struct Ours {
     output: String,
     silenced: Silenced,
+    /// It plays again, and is only noted until Windows has written that down.
+    plays: bool,
+    /// When it was silenced or played again, in seconds since 1970.
+    since: u64,
     /// It was seen silent. If it isn't any more, the user turned it up.
     #[serde(skip, default = "was_seen")]
     showed: bool,
+    /// How often it was asked to play again.
+    #[serde(skip)]
+    tries: u32,
+}
+
+impl Ours {
+    fn is_newer_than(&self, limit: Duration) -> bool {
+        now().abs_diff(self.since) < limit.as_secs()
+    }
+
+    fn plays_now(&mut self) {
+        (self.plays, self.since) = (true, now());
+    }
 }
 
 fn was_seen() -> bool {
     true
+}
+
+fn now() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| since.as_secs())
 }
 
 trait Outputs {
@@ -125,7 +161,7 @@ trait Outputs {
 }
 
 /// Whether `shows` within `limit`.
-fn soon(limit: Duration, shows: impl Fn() -> bool) -> bool {
+fn soon(limit: Duration, mut shows: impl FnMut() -> bool) -> bool {
     let started = Instant::now();
     loop {
         if shows() {
@@ -143,6 +179,8 @@ fn soon(limit: Duration, shows: impl Fn() -> bool) -> bool {
 struct Note {
     file: PathBuf,
     owner: u32,
+    /// Whether the next sign-in lets them play again.
+    at_sign_in: Box<dyn Fn(bool) + Send>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -153,24 +191,40 @@ struct Noted {
 
 impl Note {
     fn read(&self) -> Noted {
-        std::fs::read_to_string(&self.file)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
+        let mut text = None;
+        // A virus scanner can hold it for a moment.
+        soon(SETTLES, || match std::fs::read_to_string(&self.file) {
+            Err(error) if error.kind() != ErrorKind::NotFound => false,
+            read => {
+                text = read.ok();
+                true
+            }
+        });
+        text.and_then(|text| serde_json::from_str(&text).ok())
             .unwrap_or_default()
     }
 
-    fn write(&self, outputs: &[Ours]) {
+    /// False if the disk doesn't say so now.
+    fn write(&self, outputs: &[Ours]) -> bool {
         if outputs.is_empty() {
-            let _ = std::fs::remove_file(&self.file);
-            return;
+            (self.at_sign_in)(false);
+            return soon(SETTLES, || match std::fs::remove_file(&self.file) {
+                Err(error) => error.kind() == ErrorKind::NotFound,
+                Ok(()) => true,
+            });
         }
         let noted = Noted {
             owner: self.owner,
             outputs: outputs.to_vec(),
         };
         let text = serde_json::to_string(&noted).expect("names and numbers");
-        // Without it the mute is still taken back, only not by a later start.
-        let _ = crate::settings::replace_file(&self.file, &text);
+        let written = soon(SETTLES, || {
+            crate::settings::replace_file(&self.file, &text).is_ok()
+        });
+        if written {
+            (self.at_sign_in)(true);
+        }
+        written
     }
 
     /// A newer helper looks after the outputs now.
@@ -192,11 +246,16 @@ struct Silencer<O> {
 impl<O: Outputs> Silencer<O> {
     /// With what an earlier helper left silent, if there is a `note`.
     fn new(outputs: O, settles: Duration, note: Option<Note>) -> Self {
-        let ours = note.as_ref().map(|note| note.read().outputs);
+        let read = note.as_ref().map(|note| note.read().outputs);
+        let mut ours = read.unwrap_or_default();
+        // One that played again and is silent now lost that to a power cut.
+        for ours in &mut ours {
+            ours.plays &= outputs.is_there(&ours.output) && !outputs.is_silent(&ours.output);
+        }
         let silencer = Self {
             outputs,
             current: None,
-            ours: ours.unwrap_or_default(),
+            ours,
             settles,
             note,
         };
@@ -204,10 +263,10 @@ impl<O: Outputs> Silencer<O> {
         silencer
     }
 
-    fn keep(&self) {
-        if let Some(note) = &self.note {
-            note.write(&self.ours);
-        }
+    /// False if there should be a note and isn't.
+    fn keep(&self) -> bool {
+        let note = self.note.as_ref();
+        note.is_none_or(|note| note.write(&self.ours))
     }
 
     /// What it did, for the log.
@@ -227,15 +286,23 @@ impl<O: Outputs> Silencer<O> {
             return Some(format!("{THIS}'s output is silent already"));
         }
         // Noted first: this process may end at any moment.
+        let before = self.ours.clone();
+        self.ours.retain(|ours| ours.output != output);
         self.ours.push(Ours {
             output: output.clone(),
             silenced: Silenced {
                 mute: true,
                 volume: None,
             },
+            plays: false,
+            since: now(),
             showed: false,
+            tries: 0,
         });
-        self.keep();
+        if !self.keep() {
+            self.ours = before;
+            return Some(format!("{THIS} plays too: its mute can't be noted"));
+        }
         let silenced = self.outputs.silence(&output, self.settles);
         let shows = self.outputs.is_silent(&output);
         match (silenced, self.ours.last_mut()) {
@@ -256,17 +323,27 @@ impl<O: Outputs> Silencer<O> {
     /// One that was silent and plays was turned up by the user. If it is
     /// silent again later, that is the user's too.
     fn forget_the_users(&mut self) {
-        let (outputs, before) = (&self.outputs, self.ours.len());
+        let (outputs, noted) = (&self.outputs, self.note.is_some());
+        let mut changed = false;
         self.ours.retain_mut(|ours| {
-            if !outputs.is_there(&ours.output) {
-                return true;
-            }
-            let silent = outputs.is_silent(&ours.output);
-            let turned_up = ours.showed && !silent;
-            ours.showed |= silent;
-            !turned_up
+            let there = outputs.is_there(&ours.output);
+            let silent = there && outputs.is_silent(&ours.output);
+            let stays = if ours.plays {
+                !silent && ours.is_newer_than(WRITTEN_WITHIN)
+            } else if !there {
+                !noted || ours.is_newer_than(AWAY)
+            } else if ours.showed && !silent {
+                ours.plays_now();
+                changed = true;
+                noted
+            } else {
+                ours.showed |= silent;
+                true
+            };
+            changed |= !stays;
+            stays
         });
-        if self.ours.len() != before {
+        if changed {
             self.keep();
         }
     }
@@ -274,18 +351,54 @@ impl<O: Outputs> Silencer<O> {
     /// Lets every output but `except` play again. One that isn't there is
     /// kept for later.
     fn give_back(&mut self, except: Option<&str>) {
-        let (outputs, settles) = (&self.outputs, self.settles);
-        let before = self.ours.len();
-        self.ours.retain(|ours| {
-            if Some(ours.output.as_str()) == except || !outputs.is_there(&ours.output) {
+        let (outputs, noted, settles) = (&self.outputs, self.note.is_some(), self.settles);
+        let mut changed = false;
+        self.ours.retain_mut(|ours| {
+            let output = ours.output.as_str();
+            if ours.plays || Some(output) == except || !outputs.is_there(output) {
                 return true;
             }
-            outputs.restore(&ours.output, ours.silenced, settles);
-            false
+            outputs.restore(output, ours.silenced, settles);
+            ours.tries += 1;
+            if noted && outputs.mute(output) != Some(false) && ours.tries < TRIES {
+                return true;
+            }
+            ours.plays_now();
+            changed = true;
+            noted
         });
-        if self.ours.len() != before {
+        if changed {
             self.keep();
         }
+    }
+
+    /// Windows writes everything down as it ends, so only what is still
+    /// silent stays noted.
+    fn forget_what_plays(&mut self) {
+        self.ours.retain(|ours| !ours.plays);
+        self.keep();
+    }
+
+    /// Whether an output that is there is still silent because of this.
+    fn holds_one(&self) -> bool {
+        let mut silent = self.ours.iter().filter(|ours| !ours.plays);
+        silent.any(|ours| self.outputs.is_there(&ours.output))
+    }
+
+    /// Lets every output that is there play again within `limit`. For the
+    /// uninstaller: nothing of this program runs later.
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    fn finish(mut self, limit: Duration) -> bool {
+        let play = soon(limit, || {
+            self.forget_the_users();
+            self.give_back(None);
+            !self.holds_one()
+        });
+        self.forget_what_plays();
+        if let Some(note) = &self.note {
+            (note.at_sign_in)(false);
+        }
+        play
     }
 }
 
@@ -329,11 +442,15 @@ fn keep_quiet<O: Outputs>(
     say(DONE);
     match end {
         Ends::App => let_play(silencer, ends, every, await_output),
-        Ends::Now(answer) => drop(answer.send(())),
+        Ends::Now(answer) => {
+            silencer.forget_what_plays();
+            let _ = answer.send(());
+        }
     }
 }
 
-/// Lets those play again that weren't there so far, once they are.
+/// Lets those play again that weren't there so far, once they are, and
+/// watches the others until Windows has written down that they play.
 fn let_play<O: Outputs>(
     mut silencer: Silencer<O>,
     ends: &Receiver<Ends>,
@@ -350,8 +467,12 @@ fn let_play<O: Outputs>(
         if silencer.ours.is_empty() || Instant::now() >= until {
             return;
         }
+        // No hurry for one that isn't there.
+        let busy = silencer.holds_one() || silencer.ours.iter().any(|ours| ours.plays);
+        let every = if busy { every } else { every * 4 };
         match ends.recv_timeout(every) {
             Ok(Ends::Now(answer)) => {
+                silencer.forget_what_plays();
                 let _ = answer.send(());
                 return;
             }
@@ -391,7 +512,11 @@ pub fn run_if_requested() {
     let Some(outputs) = windows::Endpoints::new() else {
         std::process::exit(1);
     };
-    let silencer = Silencer::new(outputs, SETTLES, note());
+    let note = note();
+    if cfg!(windows) && note.is_none() {
+        std::process::exit(1);
+    }
+    let silencer = Silencer::new(outputs, SETTLES, note);
     if quiet {
         let mut out = std::io::stdout();
         // The app may be gone by the last line.
@@ -418,20 +543,33 @@ fn note() -> Option<Note> {
     Some(Note {
         file: crate::settings::app_data_dir()?.join(FILE),
         owner: std::process::id(),
+        at_sign_in: Box::new(windows::play_at_sign_in),
     })
 }
 
-/// Lets outputs play again that an earlier run left silent, as after a power
-/// cut. Called when the app starts.
-#[cfg(windows)]
+/// Lets outputs play again that a helper left silent when it was ended, as in
+/// a power cut. Called when the app starts and when its helper is gone early.
 pub fn bring_back() {
-    if note().is_none_or(|note| note.read().outputs.is_empty()) {
+    let left = note().map_or_else(Vec::new, |note| note.read().outputs);
+    if left.is_empty() {
         return;
     }
-    tracing::info!("An earlier run left this PC's output silent; it plays again");
-    if let Err(error) = helper(PLAY_ARG, Stdio::null) {
-        tracing::warn!(%error, "This PC's output may still be silent");
+    if left.iter().any(|ours| !ours.plays) {
+        tracing::info!("{THIS} was left silent; it plays again");
     }
+    if let Err(error) = helper(PLAY_ARG, Stdio::null) {
+        tracing::warn!(%error, "{THIS} may still be silent");
+    }
+}
+
+/// The same for the uninstaller, within `limit`. False if one stays silent.
+#[cfg(windows)]
+pub fn play_for_good(limit: Duration) -> bool {
+    let Some(note) = note().filter(|note| !note.read().outputs.is_empty()) else {
+        return true;
+    };
+    windows::Endpoints::new()
+        .is_some_and(|outputs| Silencer::new(outputs, SETTLES, Some(note)).finish(limit))
 }
 
 fn helper(arg: &str, pipe: fn() -> Stdio) -> std::io::Result<Child> {
@@ -456,15 +594,21 @@ impl Quiet {
         let output = child.stdout.take();
         let (tell, done) = mpsc::channel();
         std::thread::spawn(move || {
+            let mut plays = false;
             for line in output
                 .into_iter()
                 .flat_map(|output| BufReader::new(output).lines().map_while(Result::ok))
             {
                 if line == DONE {
+                    plays = true;
                     let _ = tell.send(());
                 } else {
                     tracing::info!("Sound on the device: {line}");
                 }
+            }
+            if !plays {
+                tracing::warn!("What keeps {THIS} silent ended too early");
+                bring_back();
             }
             let _ = child.wait();
         });
@@ -477,8 +621,9 @@ impl Drop for Quiet {
         self.input = None;
         // The next one must not find this one's mute and take it for the
         // user's.
-        if self.done.recv_timeout(DONE_WITHIN).is_err() {
+        if self.done.recv_timeout(DONE_WITHIN) == Err(RecvTimeoutError::Timeout) {
             tracing::warn!("{THIS} didn't say in time that it plays again");
+            bring_back();
         }
     }
 }
@@ -513,6 +658,8 @@ mod tests {
         mute_after: usize,
         late: VecDeque<bool>,
         looks: usize,
+        /// How often it still refuses to change a mute.
+        refuses: usize,
     }
 
     #[derive(Clone, Default)]
@@ -564,6 +711,10 @@ mod tests {
         }
         fn set_mute(&self, name: &str, mute: bool) -> bool {
             let mut desk = self.0.lock();
+            if desk.refuses > 0 {
+                desk.refuses -= 1;
+                return false;
+            }
             let late = desk.mute_after > 0;
             let output = desk.outputs.get_mut(name).unwrap();
             if !output.has_mute {
@@ -810,11 +961,36 @@ mod tests {
             Self(dir)
         }
         fn note(&self, owner: u32) -> Option<Note> {
-            let file = self.0.join("note.json");
-            Some(Note { file, owner })
+            let sign_in = self.0.join("sign-in");
+            Some(Note {
+                file: self.0.join("note.json"),
+                owner,
+                at_sign_in: Box::new(move |on| {
+                    let _ = if on {
+                        std::fs::write(&sign_in, "")
+                    } else {
+                        std::fs::remove_file(&sign_in)
+                    };
+                }),
+            })
         }
         fn is_empty(&self) -> bool {
             std::fs::read_dir(&self.0).unwrap().next().is_none()
+        }
+        /// As if so much time had passed.
+        fn later(&self, by: Duration) {
+            let note = self.note(0).unwrap();
+            let Noted { owner, mut outputs } = note.read();
+            for ours in &mut outputs {
+                ours.since -= by.as_secs();
+            }
+            assert!(self.note(owner).unwrap().write(&outputs));
+        }
+        /// The next start of the app, or the next sign-in.
+        fn start(&self, desk: &Fake) {
+            let (_tell, ends) = mpsc::channel();
+            let next = Silencer::new(desk.clone(), LONG, self.note(2));
+            let_play(next, &ends, TICK, Duration::from_millis(20));
         }
     }
 
@@ -837,20 +1013,125 @@ mod tests {
             let desk = Fake::with(&[("speakers", SPEAKERS), ("the user's", muted)]);
             Silencer::new(desk.clone(), LONG, folder.note(1)).look();
             assert!(desk.get("speakers").muted);
-            assert!(!folder.is_empty());
+            assert!(folder.0.join("sign-in").exists());
 
             desk.change("speakers", |output| {
                 output.muted = !turned_up;
                 output.volume = 0.7;
             });
-            let (_tell, ends) = mpsc::channel();
-            let next = Silencer::new(desk.clone(), LONG, folder.note(2));
-            let_play(next, &ends, TICK, LONG);
+            folder.start(&desk);
             let speakers = desk.get("speakers");
             assert_eq!((speakers.muted, speakers.volume), (false, 0.7));
             assert!(desk.get("the user's").muted);
+            folder.later(WRITTEN_WITHIN);
+            folder.start(&desk);
             assert!(folder.is_empty());
         }
+    }
+
+    const MUTED: Output = Output {
+        muted: true,
+        ..SPEAKERS
+    };
+
+    /// Windows had not written down yet that the output plays again.
+    #[test]
+    fn a_power_cut_right_after_the_sound_came_back_leaves_nothing_silent() {
+        for by_the_user in [false, true] {
+            let folder = Folder::new("written");
+            let desk = Fake::with(&[("speakers", SPEAKERS)]);
+            let mut silencer = Silencer::new(desk.clone(), LONG, folder.note(1));
+            silencer.look();
+            if by_the_user {
+                desk.change("speakers", |output| output.muted = false);
+                silencer.look();
+            } else {
+                silencer.give_back(None);
+            }
+            assert_eq!(desk.get("speakers"), SPEAKERS);
+            drop(silencer);
+            desk.change("speakers", |output| *output = MUTED);
+            folder.start(&desk);
+            assert_eq!(desk.get("speakers"), SPEAKERS);
+        }
+    }
+
+    /// Also while it is still noted.
+    #[test]
+    fn a_mute_the_user_sets_after_the_sound_came_back_stays() {
+        let folder = Folder::new("after");
+        let desk = Fake::with(&[("speakers", SPEAKERS)]);
+        let mut silencer = Silencer::new(desk.clone(), LONG, folder.note(1));
+        silencer.look();
+        silencer.give_back(None);
+        desk.change("speakers", |output| *output = MUTED);
+        silencer.forget_the_users();
+        silencer.give_back(None);
+        assert!(folder.is_empty());
+        folder.start(&desk);
+        assert_eq!(desk.get("speakers"), MUTED);
+    }
+
+    #[test]
+    fn nothing_is_muted_that_cannot_be_noted() {
+        let folder = Folder::new("no-note");
+        let mut note = folder.note(1).unwrap();
+        note.file = folder.0.join("missing").join("note.json");
+        let desk = Fake::with(&[("speakers", SPEAKERS)]);
+        let mut silencer = Silencer::new(desk.clone(), LONG, Some(note));
+        assert!(silencer.look().unwrap().contains("plays too"));
+        assert_eq!(silencer.look(), None);
+        assert_eq!(desk.get("speakers"), SPEAKERS);
+        assert!(folder.is_empty());
+    }
+
+    /// Windows' sound service can be busy or start again just then.
+    #[test]
+    fn an_output_that_refuses_to_play_is_asked_again() {
+        let folder = Folder::new("refuses");
+        let desk = Fake::with(&[("speakers", SPEAKERS)]);
+        let mut silencer = Silencer::new(desk.clone(), Duration::ZERO, folder.note(1));
+        silencer.look();
+        desk.0.lock().refuses = 3;
+        silencer.give_back(None);
+        assert!(desk.get("speakers").muted);
+        assert!(!folder.is_empty());
+        let (_tell, ends) = mpsc::channel();
+        let_play(silencer, &ends, TICK, Duration::from_millis(200));
+        assert_eq!(desk.get("speakers"), SPEAKERS);
+    }
+
+    /// Taken along in a bag, and the PC was off meanwhile.
+    #[test]
+    fn headphones_get_their_sound_back_days_later() {
+        let folder = Folder::new("days");
+        let desk = Fake::with(&[("headphones", SPEAKERS)]);
+        Silencer::new(desk.clone(), LONG, folder.note(1)).look();
+        let gone = desk.0.lock().outputs.remove("headphones").unwrap();
+        folder.later(AWAY / 2);
+        folder.start(&desk);
+        assert!(folder.0.join("sign-in").exists());
+        desk.0.lock().outputs.insert("headphones".into(), gone);
+        folder.start(&desk);
+        assert_eq!(desk.get("headphones"), SPEAKERS);
+
+        // Sold: nobody waits for them for ever.
+        Silencer::new(desk.clone(), LONG, folder.note(1)).look();
+        desk.0.lock().outputs.remove("headphones");
+        folder.later(AWAY);
+        folder.start(&desk);
+        assert!(folder.is_empty());
+    }
+
+    #[test]
+    fn the_uninstaller_leaves_nothing_silent_and_nothing_for_the_next_sign_in() {
+        let folder = Folder::new("uninstall");
+        let desk = Fake::with(&[("speakers", SPEAKERS), ("the user's", MUTED)]);
+        Silencer::new(desk.clone(), LONG, folder.note(1)).look();
+        assert!(Silencer::new(desk.clone(), LONG, folder.note(2)).finish(LONG));
+        assert_eq!(desk.get("speakers"), SPEAKERS);
+        assert_eq!(desk.get("the user's"), MUTED);
+        assert!(folder.is_empty());
     }
 
     /// Headphones that left muted, and the next connection before they are
@@ -878,10 +1159,12 @@ mod tests {
         desk.play_on("headphones");
         assert!(said.recv().unwrap().contains("silent"));
         assert!(desk.get("headphones").muted);
-        tell.send(Ends::App).unwrap();
+        let (answer, answered) = mpsc::channel();
+        tell.send(Ends::Now(answer)).unwrap();
+        answered.recv().unwrap();
+        assert!(folder.is_empty());
         second.join().unwrap();
         assert_eq!(desk.get("headphones"), SPEAKERS);
         assert_eq!(desk.get("speakers"), SPEAKERS);
-        assert!(folder.is_empty());
     }
 }
