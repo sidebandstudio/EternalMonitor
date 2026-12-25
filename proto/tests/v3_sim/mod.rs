@@ -171,7 +171,7 @@ impl HostCredentials for Store {
     fn last_committed_timestamp(&self, dev_id: &Id16) -> u64 {
         self.timestamps.borrow().get(dev_id).copied().unwrap_or(0)
     }
-    fn accept_template(&self, dev_id: &Id16) -> Accept {
+    fn accept_template(&self, dev_id: &Id16, _hello: &HelloPayload) -> Accept {
         Accept {
             heartbeat_interval_ms: 1000,
             report_interval_ms: 500,

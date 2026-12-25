@@ -964,7 +964,7 @@ final class ConnectionManager: ObservableObject {
     #endif
 
     var sessionTabletMode: Bool {
-        (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapTablet != 0
+        !sessionWantsOnlyDeck && (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapTablet != 0
     }
     /// The computer has buttons for this device.
     var sessionHasDeck: Bool {
@@ -1129,7 +1129,7 @@ final class ConnectionManager: ObservableObject {
 
     /// Touch and the frame rate count at once.
     private func followOwnSettings() {
-        let input = sessionTabletMode || sessionDrawingMode || UserDefaults.standard.flag(forKey: "controlPC")
+        let input = !sessionWantsOnlyDeck && (sessionTabletMode || sessionDrawingMode || UserDefaults.standard.flag(forKey: "controlPC"))
         if sessionWantsInput != input { sessionWantsInput = input }
         if !input, note == .touchOn { note = nil }
         let rate = UserDefaults.standard.frameRatePreference()

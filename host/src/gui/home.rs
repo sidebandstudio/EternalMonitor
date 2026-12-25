@@ -478,7 +478,7 @@ impl AnalyzerApp {
                 way.action,
                 Action::Start | Action::Network | Action::Cable { fix: false }
             )
-        }) || client.info.as_ref().is_some_and(|info| !info.only_deck())
+        }) || client.viewer().is_some()
             && match self.screen_mode() {
                 ScreenMode::Second => self.second_screen_problem().is_some(),
                 ScreenMode::Tablet => self.tablet_monitors().gone,
