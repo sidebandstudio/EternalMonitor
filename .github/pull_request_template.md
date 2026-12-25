@@ -1,12 +1,14 @@
-## What and why
+## What changed and why
 
-<!-- What does this change, and what problem does it solve? Link the issue if there is one. -->
 
-## How it was tested
+## How you tested it
 
-<!-- Commands you ran, and for hardware changes the GPU, Windows version and iPad model. -->
 
-- [ ] `cargo clippy --workspace --all-targets --locked -- -D warnings` and `cargo test --workspace --locked`
-- [ ] `scripts/test_ios.sh` for iPad changes
-- [ ] `SETUP.md` updated if a label, setting or message in either app changed
-- [ ] No pairing tokens, codes, QR codes or private screenshots in the diff
+## Screenshots (for UI changes)
+
+
+## Checks
+
+- [ ] Ran the tests and lints for the code I changed (`cargo fmt`, `cargo clippy`, `cargo test`, `scripts/test_ios.sh`).
+- [ ] Updated both sides and golden vectors if wire formats changed, and updated doc labels if UI text changed.
+- [ ] Checked that no pairing codes, tokens, logs with codes or desktop screenshots are included.

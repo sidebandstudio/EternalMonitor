@@ -2,64 +2,31 @@
 
 ## Supported versions
 
-Security fixes go into the latest release, the one on the
-[download page](https://eternalmonitor.dev/download.html). Older releases are
-not maintained; please update both apps.
+Security fixes go into the latest release on the [download page](https://eternalmonitor.dev/download.html). Older releases aren't maintained, so update both apps.
 
 ## Reporting a vulnerability
 
-Please report privately rather than in a public issue:
+Report security issues privately rather than in a public issue or on Discord:
 
 - Use GitHub's [private vulnerability reporting](https://github.com/sidebandstudio/EternalMonitor/security/advisories/new), or
 - email [hello@sideband.studio](mailto:hello@sideband.studio).
 
-Include the versions of both apps, what an attacker can do, and the steps to
-reproduce it. Leave out real pairing tokens and codes. Please allow time for a fix
-before you publish details.
+Include the versions of both apps, what an attacker can do and the steps to reproduce it. Leave out real pairing tokens and codes. Give us time to ship a fix before publishing details.
 
 ## Security model
 
-Knowing these limits helps you judge whether a finding is new.
+Knowing what EternalMonitor protects helps you tell whether a finding is new.
 
-- The stream is not encrypted. Video, audio and input cross the local network in
-  the clear. Until a future protocol version, someone who can watch the local
-  network can read the stream and the pairing token. This is documented and
-  intended to change; it does not need a report.
-- Pairing controls who may connect. A new iPad on Wi-Fi needs the host's six-digit
-  code or its QR token. The host limits wrong guesses, and the iPad keeps the token
-  in its Keychain. USB connections trust physical access and need no code.
-- The Windows host runs as the signed-in user. It turns the virtual display on and
-  off through two scheduled tasks that the installer registers to run as SYSTEM.
-- From 0.3.9 on, the installer, the app and its update helper are code-signed by
-  Ali Younes. The installer's SHA-256 is on the release page.
-- In-app updates (Windows) trust the network for nothing: the host fetches over
-  HTTPS from an allowlist of GitHub hosts, and the installer must match the
-  SHA-256 in both eternalmonitor.dev/latest.json and the GitHub release. A Beta
-  build may also update to the newer Beta from the fixed `beta` GitHub release.
-  Beta updates are signed: the release must carry a manifest with a valid
-  Ed25519 signature by a public key pinned in the app, made with a key the
-  release workflows don't have, and the manifest's version, SHA-256 and size
-  must match the release body, GitHub's digest of the installer and the
-  downloaded file. Without a valid signature no Beta is offered, and a signed
-  Beta older than one the install has already verified is refused, so an old
-  signed release can't be replayed to hold testers back. Stable builds never
-  take a Beta. Against
-  other software already running as your Windows user, the updater adds defense
-  in depth rather than a guarantee. Its helper loads DLLs only from System32 and
-  imports only Windows system libraries. It inherits only its output pipe from
-  the host, and Setup and the restarted app inherit no handles from it. It refuses an update folder reached
-  through a link and keeps the installer open so it can't be changed. Setup
-  starts suspended and runs only if it is the verified file. If the old host
-  takes more than 60 seconds to close, Setup does not run, but the helper keeps
-  waiting for that process and starts the app once it exits, however late: a
-  start while the old host still runs would only show its window and quit,
-  leaving nothing running when it finally closed. Microsoft does not
-  treat UAC as a security boundary, and such software could ask for elevation
-  itself, so same-user races beyond these are out of scope.
+- **Encryption.** In Stable, video, audio and input travel over Wi-Fi without encryption. Use Stable on trusted local networks. This is documented and doesn't need a report. When both devices run 0.4 or newer (the Beta), the connection is encrypted.
+- **Pairing.** A new device on Wi-Fi must pair using the six-digit code or the QR code before connecting. Wrong guesses are rate-limited. USB trusts physical access and needs no code.
+- **Windows privileges.** The Windows host runs as the signed-in user. The installer registers two scheduled tasks that run as SYSTEM to turn the virtual display on and off.
+- **Signed releases and updates.** The Windows installer, app and update helper are code-signed by Ali Younes, and each release page lists the installer's SHA-256. In-app Windows updates download over HTTPS and verify checksums before running. Beta updates also require a valid signature and reject downgrades, and Stable builds never take a Beta. Against software already running as the same Windows user, the updater adds defense in depth rather than a guarantee, since Windows doesn't treat UAC as a security boundary. Same-user races beyond that are out of scope.
 
-Reports are welcome for anything that lets someone:
+## What to report
+
+We welcome reports for anything that lets someone:
 
 - connect or inject input without pairing;
-- get a pairing token without watching the local network;
+- get a pairing token without watching an unencrypted local network;
 - run code through the host, the installer or its scheduled tasks;
-- crash the host or the iPad app with crafted network traffic.
+- crash the computer app or the iPad or iPhone app with crafted network traffic.

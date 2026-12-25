@@ -1,0 +1,14 @@
+# The file name is the category's slug: Discussions > Q&A.
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Your question
+      description: Keep pairing codes, QR codes and personal details out of screenshots and logs.
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Your devices and version
+      placeholder: Windows PC or Mac, iPad or iPhone, Stable or Beta

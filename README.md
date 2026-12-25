@@ -6,307 +6,93 @@
 
 # EternalMonitor
 
-A free, open-source second monitor for Windows.<br>
-Connect your iPad over Wi-Fi or USB, with touch and Apple Pencil support.
+Use your iPad or iPhone as a second screen for Windows and Mac.<br>
+Free forever. Open source.
 
-[![Release](https://img.shields.io/github/v/release/sidebandstudio/EternalMonitor?label=release&labelColor=111&color=e8ff47)](https://github.com/sidebandstudio/EternalMonitor/releases/latest)
-[![CI](https://img.shields.io/github/actions/workflow/status/sidebandstudio/EternalMonitor/ci.yml?branch=main&label=CI&labelColor=111)](https://github.com/sidebandstudio/EternalMonitor/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-e8ff47?labelColor=111)](LICENSE)
-[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20iPadOS-e8ff47?labelColor=111)](#download)
-[![Website](https://img.shields.io/badge/website-eternalmonitor.dev-e8ff47?labelColor=111)](https://eternalmonitor.dev)
-[![Discord](https://img.shields.io/badge/discord-Sideband-e8ff47?labelColor=111&logo=discord&logoColor=white)](https://discord.gg/Xc7NykBZ6z)
+[![Download](https://img.shields.io/github/v/release/sidebandstudio/EternalMonitor?style=for-the-badge&label=Download&color=e8ff47&labelColor=e8ff47)](https://eternalmonitor.dev/download.html)
+[![Docs](https://img.shields.io/badge/Docs-333339?style=for-the-badge)](https://eternalmonitor.dev/docs/)
+[![Discord](https://img.shields.io/badge/Discord-333339?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/Xc7NykBZ6z)
 
-[Download](#download) · [Setup guide](SETUP.md) · [Website](https://eternalmonitor.dev) · [Roadmap](ROADMAP.md) · [Release notes](RELEASE_NOTES.md) · [Discord](https://discord.gg/Xc7NykBZ6z)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/readme/hero.png">
+  <img src="docs/assets/readme/hero.webp" width="860" alt="A window moves from a monitor onto the iPad beside it. An Apple Pencil draws a boat in it. Then the iPhone moves, and so does the picture in a video call on the PC.">
+</picture>
 
 </div>
 
-<p align="center">
-  <img src="docs/assets/readme-demo.webp" width="860" alt="A Windows PC and an iPad. On the PC, the EternalMonitor window switches the iPad to Second screen, and a window is dragged off the monitor onto the iPad. Then an Apple Pencil draws blades of grass on a painting on the iPad, the strokes thick where it presses and thin where it lifts.">
-</p>
-
-EternalMonitor turns an iPad into a monitor for your Windows PC. It is free, open
-source under the MIT license, and needs no account. The PC streams at up to
-120 fps, with hardware encoding on supported graphics cards and hardware decoding
-on the iPad, and every tap, keystroke and Pencil stroke goes back to the PC.
-
 <a id="download"></a>
 
-## Quick start
+## Get it
 
-[![Download for Windows](https://img.shields.io/github/v/release/sidebandstudio/EternalMonitor?style=for-the-badge&label=Download%20for%20Windows&color=e8ff47&labelColor=111)](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe)
-[![Download on the App Store](https://img.shields.io/badge/iPad_app-App_Store-e8ff47?style=for-the-badge&labelColor=111)](https://apps.apple.com/app/id6774838098)
+| On your computer | On your iPad or iPhone |
+| --- | --- |
+| **Windows 10 or 11**<br>[Download for Windows](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe) | **iPad**<br>[Get it on the App Store](https://apps.apple.com/app/id6774838098) |
+| **Mac with an Apple chip**<br>[Download for Mac](https://eternalmonitor.dev/download.html#mac) | **iPhone and iPhone Duo**<br>[Get it on TestFlight](https://eternalmonitor.dev/download.html#iphone) |
 
-1. **Install the Windows app.** Run [EternalMonitor-Setup.exe](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe)
-   on Windows 10 (version 1809 or later) or Windows 11, 64-bit, with NVIDIA, AMD
-   or Intel graphics. If Windows SmartScreen asks, choose **More info**, then
-   **Run anyway**. The [release page](https://github.com/sidebandstudio/EternalMonitor/releases/latest)
-   lists the file's SHA-256. Mirroring works on Windows 10. Second screen is built
-   for Windows 11 and only works on some Windows 10 PCs.
-2. **Install the iPad app.** On an iPad with iPadOS 17 or later, open
-   [EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098) and tap **Get**.
-3. **Connect.** With both apps open on the same network, tap your PC on the iPad
-   or scan the QR code the PC shows. For USB, on Windows 10 22H2 or Windows 11,
-   plug in the cable and keep Apple's free
-   [Apple Devices](https://apps.microsoft.com/detail/9np83lwlpz9k) app open on the PC.
+For a Mac or an iPhone, get the [0.4 Beta](https://eternalmonitor.dev/download.html?channel=beta) on both devices. It has the webcam and the Deck too.
+The Windows installer is signed, and each [release page](https://github.com/sidebandstudio/EternalMonitor/releases/latest) lists its SHA-256.
 
-The [setup guide](SETUP.md) walks through every step with the exact button names.
-The [download page](https://eternalmonitor.dev/download.html) lists the Windows and
-iPad versions that go together.
+## What it does
 
-If EternalMonitor is useful to you, a star helps other people find it.
+<table>
+  <tr>
+    <td width="50%" valign="top"><img src="docs/assets/readme/second-screen.webp" width="400" alt=""><br><b>Second screen.</b> Extend your desktop onto your iPad or iPhone, or mirror any monitor at up to 120 fps.</td>
+    <td width="50%" valign="top"><img src="docs/assets/readme/drawing.webp" width="400" alt=""><br><b>Drawing tablet.</b> Draw in your art apps with Apple Pencil pressure and tilt. No tablet driver needed.</td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/assets/readme/touch-and-sound.webp" width="400" alt=""><br><b>Touch, keyboard and sound.</b> Tap, scroll, type on a hardware keyboard and play computer audio on the iPad or iPhone.</td>
+    <td valign="top"><img src="docs/assets/readme/cable.webp" width="400" alt=""><br><b>Wi-Fi or cable.</b> Stream over your local network, or plug in a USB cable that also charges your device.</td>
+  </tr>
+  <tr>
+    <td valign="top"><img src="docs/assets/readme/webcam.webp" width="400" alt=""><br><b>Webcam.</b> Use your iPhone or iPad as a 1080p camera in Zoom, Teams or Discord on Windows 11, only after you tap to allow it.</td>
+    <td valign="top"><img src="docs/assets/readme/deck.webp" width="400" alt=""><br><b>Deck.</b> Put buttons on your iPad or iPhone for volume, your microphone, music, shortcuts, programs, folders, web pages and OBS.</td>
+  </tr>
+</table>
 
-## Features
+## Free forever
 
-<img src="docs/assets/ipad-app.webp" align="right" width="270" alt="The iPad app's connect screen with Connect, Scan QR code and Find PCs">
+EternalMonitor is free forever. No subscription, no paid tier, no trial, no ads and no account. The code is open source under the MIT license right here, so nobody can take it away.
 
-- **Extend or mirror.** Add the iPad as a second display beside your monitor, or
-  mirror any screen you have. The second display stays for 10 seconds after the
-  iPad disconnects, so a quick reconnect reuses it and Windows never keeps a
-  phantom monitor around.
-- **Wi-Fi or USB.** Stream over your home network, or plug in a cable for a
-  steadier picture that can also charge the iPad from a USB-C port. A cable takes over a running
-  Wi-Fi session, and unplugging it falls back to Wi-Fi.
-- **Apple Pencil as a real pen.** Windows receives Windows Ink pressure and tilt,
-  and the pen lands under the tip on any monitor layout. Drawing mode ignores your
-  palm on the canvas, and Clip Studio Paint works with its Tablet PC setting.
-- **[Graphics tablet](SETUP.md#use-the-ipad-as-a-graphics-tablet-optional)** (needs the iPad app
-  from TestFlight for now). Draw on the iPad while watching your PC monitor. Map the active area to a
-  display and optionally blank the iPad screen. Video and audio stay off.
-- **Touch, keyboard and pointer.** Tap to click, drag, scroll with two fingers and
-  hold to right-click. Hardware keyboards, trackpads and mice work too, with
-  sticky modifiers and middle-click.
-- **Hardware encoding.** Supported NVIDIA, AMD and Intel graphics encode the
-  stream at 30, 60, 90 or 120 fps.
-- **Loss repair on Wi-Fi.** When a packet goes missing, the iPad asks for it again
-  right away, so one dropped packet rarely costs a frame. The bitrate follows your
-  network.
-- **PC audio.** Sound plays on the iPad, and you can mute it without stopping the
-  video.
-- **Fit or fill.** Fit shows the whole PC picture, with bars where the shapes
-  differ. Fill uses the iPad's entire screen and trims the edges that don't fit.
-- **Pairing.** The first Wi-Fi connection asks for a six-digit code or a QR scan.
-  After that the iPad remembers the PC. USB needs no code.
-- **Recovers and explains.** The picture comes back by itself after the lock
-  screen, a display change or a stream restart. Both apps say what happened and
-  what to do, and **Send feedback** writes an email to the studio with your setup
-  filled in.
-- **Windows tray.** Close the window and keep your iPad connected.
-  Right-click the icon near the clock to change display modes, stop or
-  restart the stream, or quit. [See the controls](SETUP.md#windows-tray).
-- **Updates.** On Windows, **Update now** verifies and installs the download
-  with one Windows prompt. Get iPad updates from the App Store or, if you
-  joined the [beta](https://testflight.apple.com/join/ppc9QfXc), from TestFlight.
+## Help
 
-This README and the [website](https://eternalmonitor.dev) are available in 11 languages.
-
-<br clear="right">
-
-## Learn more
-
-- [Use an iPad as a second monitor for Windows](https://eternalmonitor.dev/ipad-second-monitor-windows.html): the full guide.
-- [Compatibility](https://eternalmonitor.dev/compatibility.html): PCs and iPads people run EternalMonitor on.
-- [Alternatives](https://eternalmonitor.dev/alternatives.html): how EternalMonitor compares with other ways to use an iPad as a screen.
-- [Roadmap](ROADMAP.md): what is coming next.
-
-**Share your setup.** Tell us which PC and iPad you use with the
-[compatibility report](https://github.com/sidebandstudio/EternalMonitor/issues/new?template=compatibility.yml),
-or post it on the [Sideband Discord](https://discord.gg/Xc7NykBZ6z). With your
-permission, it goes on the compatibility page.
-
-## Status
-
-Windows 0.3.7 works with the iPad app on the [App Store](https://apps.apple.com/app/id6774838098).
-Both apps come in 11 languages. The [download page](https://eternalmonitor.dev/download.html)
-lists the latest installer, its checksum and the current TestFlight build.
-
-See [release notes](RELEASE_NOTES.md) for changes, the [roadmap](ROADMAP.md)
-for upcoming work and [hardware verification](docs/hardware-verification.md)
-for results from real PCs and iPads.
-
-Windows and iPad diagnostics include device details, app errors and stream
-statistics. Reports include graphics card and display names and network
-addresses, but exclude screen content, audio and pairing credentials. From
-0.3.4, Windows uploads remove the PC's name, the user name, the user folder,
-the iPad's name and audio device names, keeping only each audio device's kind,
-and iPad uploads remove the PC's name. Disable automatic sharing in Settings.
-Diagnostics are kept up to 30 days and may be removed sooner. Deleted or
-expired diagnostics can remain in daily backups for up to 7 more days. See
-[Automatic diagnostics](SETUP.md#automatic-diagnostics) and the
-[privacy notice](https://eternalmonitor.dev/privacy.html).
-On iPad, open Settings > Support > Diagnostics to copy or export a report.
-
-## How it works
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/how-it-works-dark.svg">
-  <img src="docs/assets/readme/how-it-works-light.svg" width="1120" alt="The Windows PC captures the desktop, encodes the video on the GPU and sends it over Wi-Fi or USB. The iPad reassembles the video, asking for missing fragments on Wi-Fi, decodes it with VideoToolbox and shows it with Metal. PC audio is captured with WASAPI, encoded as Opus and played on the iPad. Touch, Pencil, keyboard and trackpad input travels back to the PC, which injects it.">
-</picture>
-
-The Windows host is written in Rust. It captures the desktop with DXGI, encodes
-through FFmpeg with NVIDIA NVENC, AMD AMF or Intel Quick Sync on supported
-graphics hardware (H.264 by default, or HEVC), and sends each frame as numbered UDP fragments. Over USB
-the same messages travel through a framed tunnel that Apple's device service
-provides. The iPad app is native Swift. It reassembles fragments, decodes with
-VideoToolbox and renders with Metal. On Wi-Fi it also requests any fragments
-that are missing. PC audio is captured with WASAPI and sent as Opus; the iPad
-plays it through a jitter buffer and conceals lost audio instead of requesting it
-again. Input and receiver reports go back on the same session, and the host uses
-those reports to adapt the bitrate between 4 and 50 Mbps.
-
-[ARCHITECTURE.md](ARCHITECTURE.md) describes the pipeline and protocol v2, and
-[docs/decisions.md](docs/decisions.md) explains why each part works the way it
-does.
+- [Read the docs](https://eternalmonitor.dev/docs/)
+- [Fix a problem](https://eternalmonitor.dev/docs/fix-a-problem/)
+- [Ask on Discord](https://discord.gg/Xc7NykBZ6z)
+- [Open an issue](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose)
 
 ## Build from source
 
-The workspace holds the Rust host (`host/`), the protocol crate `eternal-wire`
-(`proto/`) and the Swift iPad app (`ios/`).
+One command sets up your build.
 
-<details>
-<summary><b>Windows host</b></summary>
-
-Requirements: Windows 10 version 1809 or later, Rust 1.98.0 (pinned by
-`rust-toolchain.toml`, MSVC), an FFmpeg **7.1 shared** SDK and LLVM/libclang for
-bindgen.
+```bash
+scripts/setup.sh    # Mac or Linux
+```
 
 ```powershell
-# Point the build at your FFmpeg 7.1 shared SDK (the folder with bin\avcodec-*.dll)
-$env:FFMPEG_DIR = "C:\ffmpeg"
-cargo build --release -p eternal-host
-.\target\release\eternal-host.exe          # optional port argument, default 9876
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1    # Windows
 ```
 
-The host is a Windows GUI program, so it opens no console window. Started
-from a terminal it prints its log there, but the prompt returns at once;
-`cargo run -p eternal-host` waits for it. With `ETERNAL_HEADLESS=1` and output
-redirected (`> host.log`) it gets its own console, so Ctrl+C in the terminal
-can't reach it: press Ctrl+C in that console's window, or use Task Manager.
-`scripts\win\Stop-Host.ps1` stops the hosts that `remote.sh run-host` started and
-leaves any others running.
+See the [build guide](https://eternalmonitor.dev/docs/build/) for Windows, macOS, the iPad app, tests and environment variables. [ARCHITECTURE.md](ARCHITECTURE.md) explains how it works.
 
-`scripts\build-installer.ps1` builds the full Setup.exe with Inno Setup and the
-same `FFMPEG_DIR`. `scripts\package.ps1` builds a bare zip.
+## Join in
 
-</details>
+You don't need code experience to help. Start with a typo in the docs, a translation, a device report or a [good first issue](https://github.com/sidebandstudio/EternalMonitor/labels/good%20first%20issue). Read [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
 
-<details>
-<summary><b>macOS development loop</b> (no Windows needed)</summary>
+## Built by these people
 
-On macOS the host swaps screen capture for a synthetic test pattern. The
-protocol, encoder, transport and supervisor all run for real.
-
-```bash
-brew install ffmpeg@7 pkgconf xcodegen
-export PKG_CONFIG_PATH=/opt/homebrew/opt/ffmpeg@7/lib/pkgconfig
-cargo test --workspace          # unit, golden-vector and synthetic end-to-end tests
-ETERNAL_CAPTURE=synthetic cargo run -p eternal-host
-```
-
-If Xcode's command-line tools are the selected developer directory, prefix Xcode
-commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
-
-</details>
-
-<details>
-<summary><b>iPad app</b></summary>
-
-```bash
-cd ios
-xcodegen generate               # project.yml is the source of truth
-xcodebuild test -project EternalMonitor.xcodeproj -scheme EternalMonitor \
-  -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M4)'
-```
-
-To run on a physical iPad, open the generated project in Xcode and pick your own
-signing team.
-
-</details>
-
-<details>
-<summary><b>End-to-end tests</b></summary>
-
-```bash
-./scripts/e2e_ios.sh              # synthetic host to the iPad simulator, H.264
-EM_CODEC=hevc ./scripts/e2e_ios.sh
-scripts/test_ios.sh               # iPad unit and UI tests
-scripts/e2e_matrix.sh             # UDP, loss, burst, USB, audio, pairing, input, lifecycle
-scripts/soak.sh 1800              # 30-minute frame-rate and memory check
-```
-
-Each row checks the decoded frame rate (at least 55 fps), drops, repairs and the
-rendered pixels. `e2e_matrix.sh --real` runs the Windows hardware rows through the
-runner in `scripts/win/`; read [scripts/win/README.md](scripts/win/README.md)
-first. CI runs the Rust suites on Linux, macOS and Windows, the iPad tests and a
-streaming system test on every pull request.
-
-</details>
-
-<details>
-<summary><b>Host environment variables</b></summary>
-
-| Variable | Effect |
-| --- | --- |
-| `ETERNAL_ENCODER` | Force an encoder (`h264_nvenc`, `h264_amf`, `h264_qsv`, `libx264`) |
-| `ETERNAL_HEVC` | `1` or `0` overrides the HEVC preference |
-| `ETERNAL_FPS` | Override the host frame rate; the iPad's preference still caps it |
-| `ETERNAL_INPUT` | Encoder input: `automatic` (default: BGRA for NVIDIA, YUV420 for others), `yuv420`, `auto` or `bgra` |
-| `ETERNAL_MAX_DGRAM` | Media datagram size, 576 to 1400 bytes |
-| `ETERNAL_CAPTURE` | `synthetic` swaps DXGI for a generated test pattern |
-| `ETERNAL_SYNTH_SIZE` | Synthetic capture size as `WxH`, 16x16 to 7680x4320 (default 1280x720) |
-| `ETERNAL_AUDIO` | `synthetic` selects the deterministic audio test source |
-| `ETERNAL_HEADLESS` | `1` runs without the window; Ctrl+C shuts down cleanly |
-| `ETERNAL_ABR` | `0` disables adaptive bitrate |
-| `ETERNAL_VDD_TIMEOUT_SECS` | How long to wait for the virtual display to attach (default 30) |
-| `ETERNAL_AMF_DIAG` | `1` writes AMF bitstream diagnostics |
-| `ETERNAL_LEGACY_PTS` | `1` restores the old frame-counter timestamps |
-| `ETERNAL_DROP`, `ETERNAL_REORDER`, `ETERNAL_JITTER_MS` | Test only: inject loss, reordering or jitter |
-| `ETERNAL_FORCE_IDR_PERIOD` | Test only: request a keyframe on every Nth captured frame, to test keyframe bursts. AMD encoders (AMF) ignore it |
-| `ETERNAL_USB_DIRECT` | Test only: a TCP endpoint in place of the USB tunnel. Read only by debug builds and builds with the `usb-direct` feature |
-
-</details>
-
-## Documentation
-
-| Document | What it covers |
-| --- | --- |
-| [SETUP.md](SETUP.md) | Step-by-step setup for anyone, including USB and drawing |
-| [Known issues](https://eternalmonitor.dev/known-issues.html) | Problems we know about, and what to do about each (`docs/known-issues.html`) |
-| [Privacy](https://eternalmonitor.dev/privacy.html) | What the apps send, why, how long it is kept and how to turn it off (`docs/privacy.html`) |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | The pipeline, protocol v2 and each component |
-| [docs/decisions.md](docs/decisions.md) | Why things are the way they are, with measurements |
-| [docs/pencil-drawing.md](docs/pencil-drawing.md) | Apple Pencil, Windows Ink and Clip Studio Paint |
-| [docs/pairing.md](docs/pairing.md), [docs/keyboard-input.md](docs/keyboard-input.md), [docs/host-settings.md](docs/host-settings.md), [docs/audio-codec.md](docs/audio-codec.md) | Feature details |
-| [docs/hardware-verification.md](docs/hardware-verification.md) | The release test record and the hands-on checklist |
-| [Release testing](docs/beta-testing.md) | Shipping a build through TestFlight: signing and what to test |
-| [docs/design.md](docs/design.md) | The shared look of the apps and the website |
-| [RELEASE_NOTES.md](RELEASE_NOTES.md) | What changed in each version |
-| [ROADMAP.md](ROADMAP.md) | What is coming next |
-
-## Contributing
-
-Contributions of every kind are welcome: issues, ideas, fixes, docs, translations
-and new features. Pull requests are welcome, big or small.
-[CONTRIBUTING.md](CONTRIBUTING.md) explains how to send one and lists good first
-contributions, and [ROADMAP.md](ROADMAP.md) shows the larger work ahead. Questions
-and ideas are welcome on the [Sideband Discord](https://discord.gg/Xc7NykBZ6z).
-
-## Contact
-
-The [Sideband Discord](https://discord.gg/Xc7NykBZ6z) is the place for questions,
-setup help and ideas. You can also email
-[hello@sideband.studio](mailto:hello@sideband.studio).
-
-Found a bug? [Open an issue](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose)
-with both app versions and the host log, or use the
-[feedback form on the download page](https://eternalmonitor.dev/download.html#feedback),
-which emails the studio. Report security problems privately as
-described in [SECURITY.md](SECURITY.md), not on Discord or in an issue.
+<!-- contributors:start -->
+<a href="https://github.com/whoisaldo"><img src=".github/contributors/whoisaldo.webp" width="64" height="64" alt="Ali Younes" title="Ali Younes"></a>
+<a href="https://github.com/Alitleis123"><img src=".github/contributors/alitleis123.webp" width="64" height="64" alt="Ali Tleis" title="Ali Tleis"></a>
+<a href="https://github.com/itsmankirat"><img src=".github/contributors/itsmankirat.webp" width="64" height="64" alt="Mankirat Singh" title="Mankirat Singh"></a>
+<a href="https://github.com/Duresa7"><img src=".github/contributors/duresa7.webp" width="64" height="64" alt="Duresa Kadi" title="Duresa Kadi"></a>
+<a href="https://github.com/Mehmet-2222"><img src=".github/contributors/mehmet-2222.webp" width="64" height="64" alt="Mehmet" title="Mehmet"></a>
+<a href="https://github.com/Karan4248"><img src=".github/contributors/karan4248.webp" width="64" height="64" alt="Karan anand" title="Karan anand"></a>
+<a href="https://github.com/closedtab"><img src=".github/contributors/closedtab.webp" width="64" height="64" alt="Jasiu" title="Jasiu"></a>
+<a href="https://github.com/Kivan12"><img src=".github/contributors/kivan12.webp" width="64" height="64" alt="Kivan12" title="Kivan12"></a>
+<a href="CONTRIBUTING.md"><img src=".github/contributors/you.svg" width="64" height="64" alt="You?" title="Join them"></a>
+<!-- contributors:end -->
 
 ## License
 
 EternalMonitor is released under the [MIT License](LICENSE), © 2026 Sideband Studio.
-The Windows installer also ships third-party components under their own licenses,
-including the [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver)
-and FFmpeg.
-
-Built by [Sideband Studio](https://sideband.studio).
+The Windows installer also ships third-party components under their own licenses, including the [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) and FFmpeg.

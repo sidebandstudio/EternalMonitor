@@ -1,0 +1,19 @@
+# The file name is the category's slug: Discussions > Show and tell.
+body:
+  - type: textarea
+    id: setup
+    attributes:
+      label: Your setup
+      description: A photo or a short note. Hide any pairing codes, QR codes or private windows before uploading a screenshot.
+    validations:
+      required: true
+  - type: input
+    id: devices
+    attributes:
+      label: Your devices
+      placeholder: Mac, iPhone, USB cable
+  - type: input
+    id: use
+    attributes:
+      label: What you use it for
+      placeholder: Second screen, drawing with Apple Pencil, webcam or Deck buttons

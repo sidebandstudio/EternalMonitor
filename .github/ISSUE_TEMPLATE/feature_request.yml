@@ -1,21 +1,19 @@
-name: Feature request
-description: Suggest something EternalMonitor should do.
+name: I have an idea
+description: Suggest a feature or improvement.
+title: "[Idea]: "
 labels: [enhancement]
 body:
   - type: textarea
-    id: problem
+    id: idea
     attributes:
-      label: What are you trying to do?
-      description: Describe the situation, not the solution. For example, "I draw on the iPad and want to switch brushes without reaching for the keyboard."
+      label: What would you like to see?
+      description: Describe the problem you want to solve or the change you have in mind.
+      placeholder: Let me dim the iPad screen from the PC window.
     validations:
       required: true
   - type: textarea
-    id: idea
+    id: more
     attributes:
-      label: What would help?
-      description: Your idea for how it could work, if you have one.
-  - type: input
-    id: setup
-    attributes:
-      label: Your setup
-      description: Windows version, graphics card and iPad model, if it matters for this idea.
+      label: Anything else
+      description: Your devices, how you use EternalMonitor or screenshots.
+      placeholder: I use an iPad Pro beside my laptop on Windows 11.

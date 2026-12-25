@@ -1,0 +1,4 @@
+- **Docs:** [eternalmonitor.dev/docs](https://eternalmonitor.dev/docs/)
+- **Questions:** [GitHub Discussions](https://github.com/sidebandstudio/EternalMonitor/discussions)
+- **Chat:** [Sideband Discord](https://discord.gg/Xc7NykBZ6z)
+- **Email:** [hello@sideband.studio](mailto:hello@sideband.studio)
