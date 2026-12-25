@@ -1077,7 +1077,7 @@
   "While you use this Mac.": "在你使用这台 Mac 期间。",
   "Changed since last time, not on this Mac": "上次之后有更改，不是在这台 Mac 上",
   "Touch is in this device's own Settings": "触控在这台设备自己的“设置”中",
-  "To change it here, turn on \"{setting}\" under \"This app\". Then connect your iPad again.": "要在这里更改，请在“此应用”中打开“{setting}”，然后重新连接 iPad。",
+  "To change it here, turn on \"{setting}\" under \"This app\". Then connect your iPad again.": "要在这里更改触控，请在“此应用”中打开“{setting}”，然后重新连接 iPad。",
   "Until then, touch is in its own Settings.": "在此之前，触控在设备自己的“设置”中。",
   "No answer": "没有回应",
   "Reconnecting": "正在重新连接",

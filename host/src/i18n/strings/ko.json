@@ -1077,7 +1077,7 @@
   "While you use this Mac.": "이 Mac을 사용하는 동안입니다.",
   "Changed since last time, not on this Mac": "지난번 이후 이 Mac이 아닌 곳에서 변경됨",
   "Touch is in this device's own Settings": "터치는 이 기기의 설정에 있습니다",
-  "To change it here, turn on \"{setting}\" under \"This app\". Then connect your iPad again.": "여기서 바꾸려면 [이 앱]에서 [{setting}]을 켜세요. 그런 다음 iPad를 다시 연결하세요.",
+  "To change it here, turn on \"{setting}\" under \"This app\". Then connect your iPad again.": "여기서 터치를 바꾸려면 [이 앱]에서 [{setting}]을 켜세요. 그런 다음 iPad를 다시 연결하세요.",
   "Until then, touch is in its own Settings.": "그때까지 터치는 기기의 설정에 있습니다.",
   "No answer": "응답 없음",
   "Reconnecting": "다시 연결 중",

@@ -1077,7 +1077,7 @@
   "While you use this Mac.": "このMacを使っている間です。",
   "Changed since last time, not on this Mac": "前回のあと、このMac以外で変更されました",
   "Touch is in this device's own Settings": "タッチはこのデバイス側の「設定」にあります",
-  "To change it here, turn on \"{setting}\" under \"This app\". Then connect your iPad again.": "ここで変更するには、「このアプリ」で「{setting}」をオンにしてから、iPadを接続し直してください。",
+  "To change it here, turn on \"{setting}\" under \"This app\". Then connect your iPad again.": "ここでタッチを変更するには、「このアプリ」で「{setting}」をオンにしてから、iPadを接続し直してください。",
   "Until then, touch is in its own Settings.": "それまでは、タッチはデバイス側の「設定」にあります。",
   "No answer": "応答なし",
   "Reconnecting": "再接続中",
