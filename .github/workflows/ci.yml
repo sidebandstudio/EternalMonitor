@@ -699,6 +699,8 @@ jobs:
         env:
           EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
           EM_PREBUILT: 1
+          # Leaves the services on: turning them off took up to five minutes on iOS 27.
+          EM_QUIET: 0
           TESTS: ${{ matrix.tests }}
         run: |
           choice=()
@@ -779,6 +781,8 @@ jobs:
         env:
           EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
           EM_PREBUILT: 1
+          # Leaves the services on: turning them off took up to five minutes on iOS 27.
+          EM_QUIET: 0
           TESTS: ${{ matrix.tests }}
           SKIP: ${{ matrix.skip }}
         run: |

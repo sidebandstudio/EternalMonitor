@@ -70,7 +70,7 @@ fi
 # meantime, so turn off what no test needs, and wait until a system app opens
 # quickly twice in a row.
 if [ "${EM_PREBUILT:-0}" = 1 ] && [ "${EM_SETTLE:-1}" = 1 ]; then
-    "$ROOT/scripts/ci_quiet_simulator.sh" "$UDID"
+    if [ "${EM_QUIET:-1}" = 1 ]; then "$ROOT/scripts/ci_quiet_simulator.sh" "$UDID"; fi
     "$ROOT/scripts/ci_settle_simulator.sh" "$UDID"
 fi
 if [ "${EM_PREBUILT:-0}" != 1 ]; then
