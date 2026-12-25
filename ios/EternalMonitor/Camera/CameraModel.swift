@@ -83,6 +83,10 @@ final class CameraModel: ObservableObject {
     /// A camera that shows nothing for this long is turned off. Sooner than
     /// the PC does it, which can't say why.
     private let darkness: Duration
+    /// The system may hold the camera back for this long. Then the app is as
+    /// good as gone from the screen, and the camera doesn't come back unasked.
+    private let absence: Duration
+    private let isOnTheScreen: () -> Bool
 
     private var send: CameraFeed.Send?
     private var feed: CameraFeed?
@@ -94,6 +98,7 @@ final class CameraModel: ObservableObject {
     private var epoch: UInt32 = 0
     private var ends: Task<Void, Never>?
     private var staysDark: Task<Void, Never>?
+    private var staysHeld: Task<Void, Never>?
     private var askedAt = ContinuousClock.now
     /// The last wish the person said no to, or stopped. After a new connection
     /// the PC still has it, and nobody is asked twice.
@@ -103,9 +108,12 @@ final class CameraModel: ObservableObject {
     private var answeredOther: CameraState.Other?
 
     init(access: Access = .device, silence: Duration = .seconds(3), settling: Duration = .milliseconds(500),
-         darkness: Duration = .seconds(4), makeSource: @escaping () -> CameraSource = { DeviceCamera() }) {
+         darkness: Duration = .seconds(4), absence: Duration = .seconds(4),
+         isOnTheScreen: @escaping () -> Bool = { UIApplication.shared.applicationState != .background },
+         makeSource: @escaping () -> CameraSource = { DeviceCamera() }) {
         (self.access, self.silence, self.makeSource) = (access, silence, makeSource)
         (self.settling, self.darkness) = (settling, darkness)
+        (self.absence, self.isOnTheScreen) = (absence, isOnTheScreen)
     }
 
     // MARK: The connection
@@ -252,11 +260,24 @@ final class CameraModel: ObservableObject {
             phase = .on(side, limit: limit)
             tell()
         case .ended(let end): turnOff(.ended(end))
+        case .held(let isHeld): held(isHeld)
+        }
+    }
+
+    /// It goes on only where the person sees it, and soon.
+    private func held(_ isHeld: Bool) {
+        staysHeld?.cancel()
+        guard isOnTheScreen() else { return leftTheScreen() }
+        guard isHeld else { return }
+        staysHeld = Task { [weak self, absence] in
+            try? await Task.sleep(for: absence)
+            if !Task.isCancelled { self?.leftTheScreen() }
         }
     }
 
     private func close() {
         staysDark?.cancel()
+        staysHeld?.cancel()
         feed?.stop()
         feed = nil
         other = nil

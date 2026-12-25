@@ -6,6 +6,9 @@ protocol CameraSource: AnyObject {
     var onPicture: ((CVPixelBuffer, CMTime) -> Void)? { get set }
     /// It ended by itself.
     var onEnd: ((CameraFeed.End) -> Void)? { get set }
+    /// The system holds the pictures back, or no longer does. It goes on by
+    /// itself.
+    var onHeld: ((Bool) -> Void)? { get set }
     /// Oneself, for the screen. One for as long as the camera is on: a view
     /// that comes or goes only shows it, and changes nothing about the camera.
     var preview: CameraPreviewLayer? { get }
@@ -34,6 +37,7 @@ final class CameraPreviewLayer: AVCaptureVideoPreviewLayer {
 final class DeviceCamera: NSObject, CameraSource, AVCaptureVideoDataOutputSampleBufferDelegate {
     var onPicture: ((CVPixelBuffer, CMTime) -> Void)?
     var onEnd: ((CameraFeed.End) -> Void)?
+    var onHeld: ((Bool) -> Void)?
     let preview: CameraPreviewLayer?
 
     private let capture = AVCaptureSession()
@@ -166,16 +170,20 @@ final class DeviceCamera: NSObject, CameraSource, AVCaptureVideoDataOutputSample
         CameraFeed.note("turned preview=\(connection.videoPreviewLayer != nil) angle=\(Int(angle)) running=\(capture.isRunning)")
     }
 
-    private func watch(on queue: DispatchQueue) {
+    func watch(on queue: DispatchQueue) {
         for name in [AVCaptureSession.wasInterruptedNotification, AVCaptureSession.runtimeErrorNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: capture, queue: nil) { [weak self] note in
                 CameraFeed.note(Self.words(note))
-                if let end = Self.end(note) { queue.async { self?.onEnd?(end) } }
+                let end = Self.end(note)
+                queue.async { if let end { self?.onEnd?(end) } else { self?.onHeld?(true) } }
             })
         }
         observers.append(NotificationCenter.default.addObserver(
             forName: AVCaptureSession.interruptionEndedNotification, object: capture, queue: nil
-        ) { _ in CameraFeed.note("interruption ended") })
+        ) { [weak self] _ in
+            CameraFeed.note("interruption ended")
+            queue.async { self?.onHeld?(false) }
+        })
     }
 
     /// For the diagnostics.
@@ -184,7 +192,8 @@ final class DeviceCamera: NSObject, CameraSource, AVCaptureVideoDataOutputSample
         return "interrupted reason=\(note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int ?? 0)"
     }
 
-    /// Nil when the app only left the screen: that is known already.
+    /// Nil when the app isn't on the screen for the system. That may be for a
+    /// moment only, as when it moves to a device's other screen.
     private static func end(_ note: Notification) -> CameraFeed.End? {
         let reason = (note.userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int).flatMap(AVCaptureSession.InterruptionReason.init)
         return switch reason {
@@ -214,6 +223,7 @@ final class DeviceCamera: NSObject, CameraSource, AVCaptureVideoDataOutputSample
 final class TestCamera: CameraSource {
     var onPicture: ((CVPixelBuffer, CMTime) -> Void)?
     var onEnd: ((CameraFeed.End) -> Void)?
+    var onHeld: ((Bool) -> Void)?
     let preview: CameraPreviewLayer? = nil
 
     var isUpright = false

@@ -9,6 +9,8 @@ final class CameraFeed: @unchecked Sendable {
         /// Pictures are on their way. Again when their shape or the limit changes.
         case on(CameraSide, epoch: UInt32, limit: CameraQuality.Limit?)
         case ended(End)
+        /// The system holds the pictures back, or no longer does.
+        case held(Bool)
     }
 
     enum End: Equatable {
@@ -57,6 +59,10 @@ final class CameraFeed: @unchecked Sendable {
     private var watch: DispatchSourceTimer?
     private var takenAt = ContinuousClock.now
     private var restartedAt: ContinuousClock.Instant?
+    private var isHeld = false
+    /// Since when the main thread hasn't answered.
+    private var askedMainAt: ContinuousClock.Instant?
+    private var mainIsLate = false
     /// Pictures the camera gave, and those that were encoded.
     private var (taken, made) = (0, 0)
 
@@ -71,6 +77,7 @@ final class CameraFeed: @unchecked Sendable {
         gate = Gate(send)
         source.onPicture = { [weak self] picture, time in self?.took(picture, at: time) }
         source.onEnd = { [weak self] in self?.end($0) }
+        source.onHeld = { [weak self] in self?.held($0) }
     }
 
     /// For the diagnostics: numbers, never a picture or a program's name.
@@ -118,7 +125,7 @@ final class CameraFeed: @unchecked Sendable {
         }
     }
 
-    /// How long there has been no picture.
+    /// How long there has been no picture, though nothing holds them back.
     var darkFor: Duration { gate.darkFor }
 
     func heard(_ kind: UInt8, _ body: Data) {
@@ -157,10 +164,30 @@ final class CameraFeed: @unchecked Sendable {
         watch.resume()
     }
 
+    /// Without the main thread there is no Stop, and nobody sees why.
+    private func checkMain() {
+        guard let since = askedMainAt else {
+            askedMainAt = .now
+            DispatchQueue.main.async { [weak self] in
+                self?.queue.async { [weak self] in self?.mainAnswered() }
+            }
+            return
+        }
+        guard !mainIsLate, ContinuousClock.now - since > .seconds(1) else { return }
+        mainIsLate = true
+        Self.note("main thread doesn't answer taken=\(taken)")
+    }
+
+    private func mainAnswered() {
+        if mainIsLate, let since = askedMainAt { Self.note("main thread answered after=\(ContinuousClock.now - since)") }
+        (askedMainAt, mainIsLate) = (nil, false)
+    }
+
     /// iPadOS may say that the camera runs, and give no pictures.
     private func checkPictures() {
+        checkMain()
         let now = ContinuousClock.now
-        guard side != nil, now - takenAt > Self.patience, restartedAt.map({ now - $0 > Self.helpsFor }) ?? true else { return }
+        guard side != nil, !isHeld, now - takenAt > Self.patience, restartedAt.map({ now - $0 > Self.helpsFor }) ?? true else { return }
         restartedAt = now
         Self.note("no pictures, starting again taken=\(taken) encoded=\(made)")
         let runs = source.restart()
@@ -185,6 +212,15 @@ final class CameraFeed: @unchecked Sendable {
         guard side != nil else { return }
         close()
         tell(.ended(reason))
+    }
+
+    private func held(_ isHeld: Bool) {
+        guard side != nil else { return }
+        self.isHeld = isHeld
+        gate.held(isHeld)
+        // From here on they may be awaited again.
+        takenAt = .now
+        tell(.held(isHeld))
     }
 
     private func adjust() {
@@ -256,11 +292,13 @@ final class CameraFeed: @unchecked Sendable {
         private let out: Send
         private var open = true
         private var pictureAt = ContinuousClock.now
+        private var isHeld = false
 
         init(_ out: @escaping Send) { self.out = out }
 
         var isOpen: Bool { lock.withLock { open } }
-        var darkFor: Duration { lock.withLock { ContinuousClock.now - pictureAt } }
+        var darkFor: Duration { lock.withLock { isHeld ? .zero : ContinuousClock.now - pictureAt } }
+        func held(_ isHeld: Bool) { lock.withLock { (self.isHeld, pictureAt) = (isHeld, .now) } }
         func close() { lock.withLock { open = false } }
         func sawPicture() { lock.withLock { pictureAt = .now } }
         func send(_ kind: UInt8, _ body: Data) { lock.withLock { if open { out(kind, body) } } }
