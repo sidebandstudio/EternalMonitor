@@ -366,8 +366,8 @@ struct NoPCScreen<Notices: View>: View {
                 .frame(width: iconSize + 7)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.app(17, relativeTo: .body)).foregroundStyle(Theme.text)
-                Text(detail).font(.app(15, relativeTo: .callout)).foregroundStyle(Theme.textMuted)
+                Text(title.keptTogether).accessibilityLabel(title).font(.app(17, relativeTo: .body)).foregroundStyle(Theme.text)
+                Text(detail.keptTogether).accessibilityLabel(detail).font(.app(15, relativeTo: .callout)).foregroundStyle(Theme.textMuted)
             }
             .multilineTextAlignment(.leading)
             .fixedSize(horizontal: false, vertical: true)

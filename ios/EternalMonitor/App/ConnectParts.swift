@@ -85,9 +85,11 @@ extension View {
     }
 }
 
-private extension String {
-    /// No line ends inside "Wi-Fi".
-    var keptTogether: String { replacingOccurrences(of: "Wi-Fi", with: "Wi\u{2060}-\u{2060}Fi") }
+extension String {
+    /// No line ends inside "Wi-Fi", or between an Arabic article and the name it belongs to.
+    var keptTogether: String {
+        replacingOccurrences(of: "Wi-Fi", with: "Wi\u{2060}-\u{2060}Fi").replacingOccurrences(of: "\u{0640} ", with: "\u{0640}\u{00A0}")
+    }
 }
 
 /// Where the last thing on a connect screen's page ends, from the top of the
