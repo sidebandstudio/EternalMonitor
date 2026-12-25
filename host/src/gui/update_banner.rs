@@ -353,7 +353,7 @@ impl AnalyzerApp {
             .show_separator_line(false)
             .frame(Frame::new().fill(CANVAS))
             .show(ui, |ui| {
-                let side = super::page_side(ui.available_width());
+                let side = super::page_side(ui.available_width(), self.page);
                 let page = ui.available_rect_before_wrap().shrink2(vec2(side, 0.0));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;

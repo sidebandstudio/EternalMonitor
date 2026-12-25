@@ -76,15 +76,16 @@ impl StoreCode {
         ui: &mut Ui,
         room: Rect,
         shown: f32,
+        grown: f32,
         logo: impl Fn(&Painter, Rect),
     ) -> Rect {
         let words = beta_words_height(ui, room.width());
         let under = GAPS.0 + CHOICE;
         let ipad = vec2(
-            IPAD.x,
-            IPAD.y
+            IPAD.x * grown,
+            (IPAD.y * grown)
                 .min(room.height() - under - GAPS.1 - words)
-                .max(TILE + 24.0),
+                .max(TILE * grown + 24.0),
         );
         let lowest = room.bottom() - words - GAPS.1 - under - ipad.y;
         let top = (room.center().y - (ipad.y + under) / 2.0)
@@ -133,8 +134,10 @@ impl StoreCode {
     ) -> Rect {
         let painter = ui.painter();
         desk::paint_frame(painter, ipad);
-        let name = (ipad.height() - TILE - 24.0).clamp(0.0, 36.0);
-        let tile = Rect::from_center_size(ipad.center() - vec2(0.0, name / 2.0), vec2(TILE, TILE));
+        let grown = (ipad.width() / IPAD.x).max(1.0);
+        let side = TILE * grown;
+        let name = (ipad.height() - side - 24.0).clamp(0.0, 36.0 * grown);
+        let tile = Rect::from_center_size(ipad.center() - vec2(0.0, name / 2.0), vec2(side, side));
         painter.rect_filled(tile, 14.0, Color32::WHITE);
         // One goes before the other comes: two at once are neither.
         let beta = self.beta(ui);
@@ -151,10 +154,10 @@ impl StoreCode {
         }
         if name > 24.0 {
             painter.text(
-                pos2(ipad.center().x, tile.bottom() + 28.0),
+                pos2(ipad.center().x, tile.bottom() + 28.0 * grown),
                 Align2::CENTER_CENTER,
                 store.page().0,
-                FontId::new(15.0, semibold()),
+                FontId::new(15.0 * grown, semibold()),
                 TEXT.gamma_multiply(part),
             );
         }

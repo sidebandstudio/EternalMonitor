@@ -60,32 +60,42 @@ impl AnalyzerApp {
             widgets::fold(ui, "advanced", self.advanced_open, |ui| {
                 widgets::rule(ui);
                 self.live_numbers(ui, snap, client);
-                section(ui, tr("Video"));
-                self.video_format_row(ui);
-                if windows {
-                    widgets::rule(ui);
-                    self.encoder_rows(ui, snap);
-                    widgets::rule(ui);
-                    self.graphics_card_row(ui);
-                }
-                section(ui, tr("Network"));
-                self.packet_row(ui);
-                widgets::rule(ui);
-                self.listen_on_row(ui);
-                widgets::rule(ui);
-                self.connection_rows(ui, snap);
-                section(ui, tr("Stream"));
-                self.stream_rows(ui, snap, client);
-                section(ui, tr("About this app"));
-                if windows {
-                    self.window_drawing_row(ui);
-                    widgets::rule(ui);
-                }
-                self.update_rows(ui);
-                widgets::rule(ui);
-                self.reset_row(ui);
-                widgets::rule(ui);
-                self.about(ui);
+                widgets::in_card_columns(ui, [0, 1, 0, 1], |ui, part| match part {
+                    0 => {
+                        section(ui, tr("Video"));
+                        self.video_format_row(ui);
+                        if windows {
+                            widgets::rule(ui);
+                            self.encoder_rows(ui, snap);
+                            widgets::rule(ui);
+                            self.graphics_card_row(ui);
+                        }
+                    }
+                    1 => {
+                        section(ui, tr("Network"));
+                        self.packet_row(ui);
+                        widgets::rule(ui);
+                        self.listen_on_row(ui);
+                        widgets::rule(ui);
+                        self.connection_rows(ui, snap);
+                    }
+                    2 => {
+                        section(ui, tr("Stream"));
+                        self.stream_rows(ui, snap, client);
+                    }
+                    _ => {
+                        section(ui, tr("About this app"));
+                        if windows {
+                            self.window_drawing_row(ui);
+                            widgets::rule(ui);
+                        }
+                        self.update_rows(ui);
+                        widgets::rule(ui);
+                        self.reset_row(ui);
+                        widgets::rule(ui);
+                        self.about(ui);
+                    }
+                });
             });
         });
     }
@@ -860,7 +870,7 @@ impl AnalyzerApp {
                     .stroke(egui::Stroke::new(1.0, BORDER_STRONG)),
             )
             .show(ui, |ui| {
-                let side = super::page_side(ui.available_width());
+                let side = super::page_side(ui.available_width(), self.page);
                 let page = ui.available_rect_before_wrap().shrink2(vec2(side, 0.0));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
                     let shown = widgets::appear(ui, ui.id().with("restart"), 0.16);

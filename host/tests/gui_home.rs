@@ -343,6 +343,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     an_older_app_is_let_in_with_a_click(&pc, &mut results);
     another_ipad_gets_the_code_after_disconnect(&pc, &mut results);
     several_new_pairings_are_one_notice(&pc, &mut results);
+    a_large_window_is_used(&pc, &mut results);
     the_pc_gets_the_name_its_user_gives_it(&pc, &mut results);
     a_name_in_another_script_is_drawn(&pc, &mut results);
     the_short_tour_is_done_in_the_window(&pc, &mut results);
@@ -2245,6 +2246,87 @@ fn another_ipad_gets_the_code_after_disconnect(pc: &Pc, results: &mut SnapshotRe
     }
 }
 
+/// The header is the window's bar here, as on a PC.
+fn a_large_window_is_used(pc: &Pc, results: &mut SnapshotResults) {
+    let shared = desk_with_three_screens(pc);
+    let (supervisor_tx, _commands) = std::sync::mpsc::channel();
+    let control = GuiControl {
+        shared: shared.clone(),
+        supervisor_tx,
+    };
+    // A picture for each sixtieth of a second, to see one that is wrong.
+    let mut home = Harness::builder()
+        .with_size(OPENS)
+        .with_step_dt(1.0 / 60.0)
+        .with_theme(egui::Theme::Dark)
+        .wgpu()
+        .build_eframe(|cc| {
+            AnalyzerApp::for_platform(cc, control, Platform::Windows).with_its_own_bar(false)
+        });
+    home.run_steps(60);
+    let place = |home: &Harness<'_, AnalyzerApp>, button: &str| {
+        home.get_by_role_and_label(Role::Button, button).rect()
+    };
+    let usual = place(&home, "Disconnect");
+    snapshot(&mut home, "home-own-bar");
+    results.extend_harness(&mut home);
+
+    // The three buttons are the last in the header, at the window's edge.
+    let names = ["Settings", "Minimize", "Maximize", "Close"];
+    let buttons = names.map(|name| place(&home, name));
+    for pair in buttons.windows(2) {
+        assert!(pair[0].right() <= pair[1].left(), "{pair:?}");
+    }
+    assert_eq!(buttons[3].right(), OPENS.x);
+    assert_eq!(buttons[3].top(), 0.0);
+
+    // It is there at once and stays: nothing slides or plays a second time.
+    for size in [
+        vec2(1920.0, 1032.0),
+        vec2(3440.0, 1392.0),
+        vec2(1707.0, 912.0),
+        vec2(960.0, 1032.0),
+        OPENS,
+    ] {
+        home.set_size(size);
+        home.run_steps(2);
+        let first = place(&home, "Disconnect");
+        home.run_steps(60);
+        assert_eq!(place(&home, "Disconnect"), first, "{size}");
+        disconnect_is_in_sight(&home, &format!("{size}"));
+        let page = first.right() - place(&home, "Sound on iPad").left();
+        assert!(size.x < 1500.0 || page > 0.6 * size.x, "{size}: {page}");
+    }
+    assert_eq!(place(&home, "Disconnect"), usual);
+
+    home.set_size(vec2(1920.0, 1032.0));
+    home.run_steps(10);
+    snapshot(&mut home, "home-large");
+    results.extend_harness(&mut home);
+    press(&mut home, "Settings");
+    home.run_steps(60);
+    // Side by side, and Tab goes down the first column before the second.
+    let heading = |name: &str| home.get_by_role_and_label(Role::Label, name).rect();
+    let (left, right) = (heading("Everyday"), heading("Try the Beta"));
+    assert_eq!(left.top(), right.top());
+    assert!(right.left() > left.right());
+    home.snapshot("settings-large");
+    results.extend_harness(&mut home);
+}
+
+fn desk_with_three_screens(pc: &Pc) -> SharedControl {
+    pc.afresh();
+    pc.save(known_ipad(second_screen()));
+    let shared = shared();
+    let mut ipad = pc_screen(5360, 1210, 834);
+    ipad.ipad = true;
+    let screens = vec![pc_screen(0, 3440, 1440), pc_screen(3440, 1920, 1080), ipad];
+    shared.desk.seen(0, screens, Some(7));
+    live(&shared, wifi());
+    eternal_host::capture::second_screen::set_test_second_screen(&shared);
+    shared
+}
+
 /// Each device that paired is named, and can be removed by itself. One click
 /// says what it removes, and Dismiss removes nothing.
 fn several_new_pairings_are_one_notice(pc: &Pc, results: &mut SnapshotResults) {
@@ -3833,6 +3915,10 @@ fn review_window() {
         ("wqhd", vec2(1707.0, 912.0), 1.5, "en"),
         ("wide", vec2(3440.0, 1392.0), 1.0, "en"),
     ] {
+        let only = std::env::var("EM_ONLY").unwrap_or_default();
+        if !only.is_empty() && !only.split(',').any(|only| only == name) {
+            continue;
+        }
         let save = |home: &mut Harness<'_, AnalyzerApp>, page: &str| {
             home.run_steps(10);
             let path = folder.join(format!("{name}-{page}.png"));
@@ -3891,6 +3977,11 @@ fn review_window() {
         save(&mut home, "home");
         go(&mut home, "Settings");
         save(&mut home, "settings");
+        go(&mut home, "Open");
+        save(&mut home, "agents");
+        go(&mut home, "Back");
+        go(&mut home, "Advanced");
+        save(&mut home, "advanced");
         go(&mut home, "iPad tab");
         save(&mut home, "device");
         go(&mut home, "Back");
@@ -3905,6 +3996,9 @@ fn review_window() {
         go(&mut home, "Help");
         go(&mut home, "What's new");
         save(&mut home, "news");
+        go(&mut home, "All changes");
+        save(&mut home, "changes");
+        go(&mut home, "Back");
         go(&mut home, "Back");
         desk.pairing.lock().turn_private();
         for (name, slot) in [("iPhone", 1), ("iPhone", 2), ("Kitchen iPad", 3)] {

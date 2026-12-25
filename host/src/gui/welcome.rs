@@ -34,6 +34,8 @@ const HELP_AFTER: f64 = 45.0;
 /// "You're connected" stands for this long.
 const DONE_FOR: f64 = 6.0;
 const RING: f32 = 0.45;
+/// The first start in a large window.
+pub(super) const MOST_GROWN: f32 = 1.4;
 /// A page that goes by itself has its check mark for this long.
 const CHECKED_FOR: f64 = 0.7;
 
@@ -256,7 +258,7 @@ impl AnalyzerApp {
             .show_separator_line(false)
             .frame(Frame::new().fill(CANVAS))
             .show(ui, |ui| {
-                let all = super::over_the_page(ui);
+                let all = super::over_the_page(ui, self.page);
                 ui.painter()
                     .hline(all.x_range(), all.top(), Stroke::new(1.0, BORDER));
                 chosen = path(ui, all, steps, at, checked, turns);
@@ -339,7 +341,7 @@ impl AnalyzerApp {
             ui.set_opacity(shown);
             ui.spacing_mut().item_spacing.y = 0.0;
             // What the bar, the strip and the page's own edges leave.
-            let height = (window.y - 44.0 - STRIP - 32.0).max(380.0);
+            let height = (window.y - super::window_bar::HEIGHT - STRIP - 32.0).max(380.0);
             match page {
                 Now::Move => self.move_page(ui, height, shown),
                 Now::Allow(permission) => {
@@ -458,7 +460,8 @@ impl AnalyzerApp {
             },
         );
         let logo = |painter: &Painter, at| self.paint_logo(painter, at);
-        let code = welcome.app.with_choice(ui, picture, shown, logo);
+        let grown = grown(ui, height);
+        let code = welcome.app.with_choice(ui, picture, shown, grown, logo);
         if let Some(gone) = checked {
             // The code makes way for it.
             let eased = settled(ui, gone, 0.24);
@@ -502,7 +505,7 @@ impl AnalyzerApp {
                 });
             },
         );
-        self.paint_move(ui, picture, shown);
+        self.paint_move(ui, picture, shown, grown(ui, height));
         if yes {
             #[cfg(target_os = "macos")]
             let move_it = |_| crate::relaunch::move_to_applications();
@@ -572,7 +575,8 @@ impl AnalyzerApp {
                 });
             },
         );
-        let list = self.paint_switch(ui, picture, shown, permission, now);
+        let grown = grown(ui, height);
+        let list = self.paint_switch(ui, picture, shown, grown, permission, now);
         if let Some(gone) = checked {
             let radius = 17.0 * settled(ui, gone, 0.24);
             paint_check(ui.painter(), list.right_top(), radius, 1.0);
@@ -709,11 +713,13 @@ impl AnalyzerApp {
     // ── Pictures ────────────────────────────────────────────────────────────
 
     /// The app on its way into the Applications folder.
-    fn paint_move(&self, ui: &Ui, room: Rect, shown: f32) {
+    fn paint_move(&self, ui: &Ui, room: Rect, shown: f32, grown: f32) {
         let painter = ui.painter();
         let middle = room.center();
-        let app = Rect::from_center_size(middle - vec2(84.0, 0.0), vec2(76.0, 76.0));
-        let folder = Rect::from_center_size(middle + vec2(84.0, 0.0), vec2(108.0, 84.0));
+        let app =
+            Rect::from_center_size(middle - vec2(84.0, 0.0) * grown, vec2(76.0, 76.0) * grown);
+        let folder =
+            Rect::from_center_size(middle + vec2(84.0, 0.0) * grown, vec2(108.0, 84.0) * grown);
         painter.rect(
             app.expand(10.0),
             20.0,
@@ -751,12 +757,16 @@ impl AnalyzerApp {
         ui: &Ui,
         room: Rect,
         shown: f32,
+        grown: f32,
         permission: Permission,
         now: f64,
     ) -> Rect {
-        const ROW: f32 = 50.0;
+        let row_height = 50.0 * grown;
         let painter = ui.painter();
-        let list = Rect::from_center_size(room.center(), vec2(room.width().min(312.0), 3.0 * ROW));
+        let list = Rect::from_center_size(
+            room.center(),
+            vec2(room.width().min(312.0 * grown), 3.0 * row_height),
+        );
         painter.rect(
             list,
             12.0,
@@ -766,13 +776,17 @@ impl AnalyzerApp {
         );
         for n in 0..3 {
             let row = Rect::from_min_size(
-                list.min + vec2(0.0, n as f32 * ROW),
-                vec2(list.width(), ROW),
+                list.min + vec2(0.0, n as f32 * row_height),
+                vec2(list.width(), row_height),
             );
-            let icon =
-                Rect::from_center_size(pos2(row.left() + 29.0, row.center().y), vec2(26.0, 26.0));
-            let switch =
-                Rect::from_center_size(pos2(row.right() - 34.0, row.center().y), vec2(38.0, 22.0));
+            let icon = Rect::from_center_size(
+                pos2(row.left() + 29.0 * grown, row.center().y),
+                vec2(26.0, 26.0) * grown,
+            );
+            let switch = Rect::from_center_size(
+                pos2(row.right() - 34.0 * grown, row.center().y),
+                vec2(38.0, 22.0) * grown,
+            );
             if n == 1 {
                 painter.rect_filled(row.shrink2(vec2(1.0, 0.0)), 0.0, SURFACE_HOVER);
                 self.paint_logo(painter, icon);
@@ -780,7 +794,7 @@ impl AnalyzerApp {
                     pos2(icon.right() + 12.0, row.center().y),
                     Align2::LEFT_CENTER,
                     "EternalMonitor",
-                    FontId::new(14.0, medium()),
+                    FontId::new(14.0 * grown, medium()),
                     TEXT,
                 );
                 let since = ui.id().with(("switch-since", permission as u8));
@@ -861,6 +875,13 @@ fn paint_check(painter: &Painter, at: Pos2, radius: f32, strength: f32) {
     );
 }
 
+/// How much larger the page is in a large window, `height` of which it has.
+fn grown(ui: &Ui, height: f32) -> f32 {
+    (ui.available_width() / super::PAGE_WIDTH)
+        .min(height / 600.0)
+        .clamp(1.0, MOST_GROWN)
+}
+
 /// Words and a button at the left and, at the right, room for a picture.
 /// Both stand in the middle of `height`, with room for the longer one of the
 /// title and the one that can take its place. Where the picture goes.
@@ -873,14 +894,15 @@ fn columns(
     logo: impl FnOnce(&Painter, Rect),
     action: impl FnOnce(&mut Ui),
 ) -> Rect {
-    const LOGO: f32 = 44.0;
+    let grown = grown(ui, height);
+    let mark = 44.0 * grown;
     let width = ui.available_width();
     let (all, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     // The page comes from where the path goes.
     let all = all.translate(vec2((1.0 - shown) * 14.0, 0.0));
-    let gap = 36.0;
-    let left = (width * 0.52 - gap / 2.0).min(400.0);
-    let picture_width = (width - left - gap).min(330.0);
+    let gap = 36.0 * grown;
+    let left = (width * 0.52 - gap / 2.0).min(400.0 * grown);
+    let picture_width = (width - left - gap).min(330.0 * grown);
     let from = all.left() + (width - left - gap - picture_width) / 2.0;
     let sized = |size: f32| {
         move |text: String| {
@@ -890,31 +912,32 @@ fn columns(
                 .color(TEXT)
         }
     };
+    let large = 27.0 * grown;
     // A little smaller rather than a letter or two alone on the last line.
-    let lines = widgets::wrapped_galley(ui, title, left, sized(27.0));
+    let lines = widgets::wrapped_galley(ui, title, left, sized(large));
     let last = lines
         .rows
         .last()
         .map(|row| row.char_count_excluding_newline().0);
     let big = sized(if lines.rows.len() == 2 && last < Some(3) {
-        let line = widgets::wrapped_galley(ui, title, f32::INFINITY, sized(27.0));
-        (27.0 * left / line.size().x).floor()
+        let line = widgets::wrapped_galley(ui, title, f32::INFINITY, sized(large));
+        (large * left / line.size().x).floor()
     } else {
-        27.0
+        large
     });
-    let small = |text: String| RichText::new(text).size(15.0).color(TEXT_MUTED);
+    let small = |text: String| RichText::new(text).size(15.0 * grown).color(TEXT_MUTED);
     let title_height = |title| widgets::wrapped_galley(ui, title, left, big).size().y;
     let spare = (title_height(other) - title_height(title)).max(0.0);
     let words =
         title_height(title) + spare + widgets::wrapped_galley(ui, body, left, small).size().y;
-    let tall = LOGO + 16.0 + words + 10.0 + 24.0 + 34.0;
+    let tall = mark + 16.0 + words + 10.0 + 24.0 + 34.0;
     let top = all.center().y - tall / 2.0;
     let text = Rect::from_min_size(pos2(from, top), vec2(left, tall));
     ui.scope_builder(egui::UiBuilder::new().max_rect(text), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        let (at, _) = ui.allocate_exact_size(vec2(LOGO, LOGO), Sense::hover());
+        let (at, _) = ui.allocate_exact_size(vec2(mark, mark), Sense::hover());
         // Its lines, not their dark tile, stand over the words.
-        logo(ui.painter(), at.translate(vec2(-LOGO * 0.27, 0.0)));
+        logo(ui.painter(), at.translate(vec2(-mark * 0.27, 0.0)));
         ui.add_space(16.0);
         widgets::wrapped(ui, title, big);
         ui.add_space(10.0 + spare);

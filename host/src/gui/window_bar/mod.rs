@@ -3,7 +3,7 @@
 
 use eframe::egui::{self, pos2, vec2, Color32, Rect, Sense, Stroke, StrokeKind, Ui};
 
-use super::theme::{CANVAS, SURFACE_HOVER, TEXT, TEXT_FAINT, TEXT_MUTED};
+use super::theme::{BORDER_STRONG, CANVAS, SURFACE_HOVER, TEXT, TEXT_FAINT, TEXT_MUTED};
 use super::widgets;
 use crate::i18n::tr;
 
@@ -89,7 +89,7 @@ impl Bar {
 
     /// Draws the buttons, after everything else: they are above a question
     /// too, and the last ones Tab gets to.
-    pub(super) fn buttons(self, ctx: &egui::Context) {
+    pub(super) fn buttons(self, ctx: &egui::Context, windows_10: bool) {
         if !self.has_buttons() {
             return;
         }
@@ -115,6 +115,13 @@ impl Bar {
                     if draw(ui, rect, button, maximized) {
                         self.click(button);
                     }
+                }
+                // Windows 10 draws the window's edge on the other three sides.
+                if windows_10 && !maximized {
+                    let line = Stroke::new(1.0 / ctx.pixels_per_point(), BORDER_STRONG);
+                    let y = window.top() + line.width / 2.0;
+                    let top = ui.painter().with_clip_rect(window);
+                    top.hline(window.x_range(), y, line);
                 }
                 ui.advance_cursor_after_rect(place);
             });

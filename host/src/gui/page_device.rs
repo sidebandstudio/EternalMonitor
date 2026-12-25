@@ -282,13 +282,20 @@ impl AnalyzerApp {
                 app.picture_rows(ui, client, Some(&device))
             })
         };
+        let beside = !device.has_settings() && widgets::has_two_columns(ui);
         let more = |app: &mut Self, ui: &mut Ui| {
             ui.add_space(GAP);
+            // It has no heading, and stands beside a card that has one.
+            if beside {
+                ui.add_space(widgets::heading_height(ui) - GAP);
+            }
             app.device_more(ui, Some(&device));
         };
         if !device.has_settings() {
-            picture(self, ui);
-            more(self, ui);
+            widgets::in_columns(ui, [0, 1], |ui, part| match part {
+                0 => picture(self, ui),
+                _ => more(self, ui),
+            });
         } else if self.platform == Platform::Windows {
             widgets::in_columns(ui, [0, 1, 0, 1], |ui, part| match part {
                 0 => self.device_group(ui, &device, tr("Everyday"), Self::device_everyday),

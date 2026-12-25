@@ -113,14 +113,15 @@ impl AnalyzerApp {
         }
         self.buttons.page = self.buttons.page.min(view.pages.len().saturating_sub(1));
         // In a narrow window the buttons make room for the list.
-        let cell = vec2(
-            if ui.available_width() < 700.0 {
-                76.0
-            } else {
-                92.0
-            },
-            88.0,
-        );
+        let room = ui.available_width();
+        let cell = if room < 700.0 {
+            vec2(76.0, 88.0)
+        } else {
+            // In a large one they grow with it, as far as they all fit.
+            let grown = 1.0 + (room - super::PAGE_WIDTH).max(0.0) / 1200.0;
+            let high = (ui.ctx().content_rect().height() - 290.0) / (ROWS as f32 * 88.0);
+            vec2(92.0, 88.0) * grown.min(high.max(1.0))
+        };
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 24.0;
             ui.vertical(|ui| {

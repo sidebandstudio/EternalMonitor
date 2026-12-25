@@ -102,15 +102,25 @@ pub fn list_card() -> Frame {
         .inner_margin(Margin::symmetric(ROW_INSET, 0))
 }
 
+fn group_heading(title: String) -> RichText {
+    RichText::new(title)
+        .family(semibold())
+        .size(14.0)
+        .color(TEXT)
+}
+
+/// How far under its top the card of a [`group`] begins.
+pub fn heading_height(ui: &Ui) -> f32 {
+    let line = wrapped_galley(ui, "", f32::INFINITY, group_heading)
+        .size()
+        .y;
+    8.0 + line + ui.spacing().item_spacing.y - 3.0
+}
+
 /// A heading and the [`list_card`] under it.
 pub fn group(ui: &mut Ui, title: &str, rows: impl FnOnce(&mut Ui)) {
     ui.add_space(8.0);
-    let heading = ui.label(
-        RichText::new(title)
-            .family(semibold())
-            .size(14.0)
-            .color(TEXT),
-    );
+    let heading = ui.label(group_heading(title.to_owned()));
     automation_id(&heading, title);
     ui.add_space(-3.0);
     list_card().show(ui, |ui| {
@@ -125,24 +135,51 @@ pub fn group(ui: &mut Ui, title: &str, rows: impl FnOnce(&mut Ui)) {
 pub fn in_columns<const N: usize>(
     ui: &mut Ui,
     columns: [usize; N],
-    mut part: impl FnMut(&mut Ui, usize),
+    part: impl FnMut(&mut Ui, usize),
 ) {
-    const BETWEEN: f32 = 24.0;
+    columns_apart(ui, COLUMNS_APART, columns, part);
+}
+
+/// [`in_columns`] for the rows of one [`list_card`], with a line between the
+/// two.
+pub fn in_card_columns<const N: usize>(
+    ui: &mut Ui,
+    columns: [usize; N],
+    part: impl FnMut(&mut Ui, usize),
+) {
+    if let Some(both) = columns_apart(ui, 2.0 * f32::from(ROW_INSET), columns, part) {
+        let line = Stroke::new(1.0, BORDER);
+        ui.painter().vline(both.center().x, both.y_range(), line);
+    }
+}
+
+/// Whether [`in_columns`] has room for two.
+pub fn has_two_columns(ui: &Ui) -> bool {
+    ui.available_width() >= 2.0 * LEAST_COLUMN + COLUMNS_APART
+}
+
+/// Where both are, if there are two.
+fn columns_apart<const N: usize>(
+    ui: &mut Ui,
+    apart: f32,
+    columns: [usize; N],
+    mut part: impl FnMut(&mut Ui, usize),
+) -> Option<Rect> {
     // The same in both, so nothing in a part starts anew when they change.
     let id = |ui: &Ui, n: usize| egui::UiBuilder::new().id(ui.id().with(("part", n)));
-    if ui.available_width() < 2.0 * LEAST_COLUMN + BETWEEN {
+    if !has_two_columns(ui) {
         for n in 0..N {
             let id = id(ui, n);
             ui.scope_builder(id, |ui| part(ui, n));
         }
-        return;
+        return None;
     }
     let room = ui.available_rect_before_wrap();
-    let width = (room.width() - BETWEEN) / 2.0;
+    let width = (room.width() - apart) / 2.0;
     let mut below = [room.top(); 2];
     let space = ui.spacing().item_spacing.y;
     for (n, column) in columns.into_iter().enumerate() {
-        let left = room.left() + column as f32 * (width + BETWEEN);
+        let left = room.left() + column as f32 * (width + apart);
         let place =
             Rect::from_min_max(pos2(left, below[column]), pos2(left + width, room.bottom()));
         let mut inside = ui.new_child(id(ui, n).max_rect(place));
@@ -150,7 +187,9 @@ pub fn in_columns<const N: usize>(
         below[column] = inside.min_rect().bottom() + space;
     }
     let bottom = below[0].max(below[1]) - space;
-    ui.advance_cursor_after_rect(room.with_max_y(bottom));
+    let both = room.with_max_y(bottom);
+    ui.advance_cursor_after_rect(both);
+    Some(both)
 }
 
 /// The line between two rows of a [`list_card`], from edge to edge.
@@ -174,6 +213,8 @@ pub fn row_note(ui: &mut Ui, text: &str, color: Color32) {
 
 /// The least a column of settings gets.
 const LEAST_COLUMN: f32 = 480.0;
+/// Between two of them.
+const COLUMNS_APART: f32 = 24.0;
 
 /// The row that shows and hides the [`fold`] under it. A screen reader says
 /// which it is.

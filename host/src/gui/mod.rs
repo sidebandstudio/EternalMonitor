@@ -416,23 +416,32 @@ const READ_ADDRESS_EVERY: f64 = 3.0;
 const WINDOW_SIZE: egui::Vec2 = vec2(820.0, 640.0);
 /// Pages grow with the window up to this.
 const PAGE_WIDTH: f32 = 880.0;
-/// From here on they grow again, by half of what the window has more.
+/// From here on they grow again, each kind by its share of the rest.
 const BIG_WINDOW: f32 = 1200.0;
 /// The most a page gets, in a window as wide as the screen.
 const WIDEST_PAGE: f32 = 1560.0;
+/// And the home page, for its desk.
+const WIDEST_HOME: f32 = 2300.0;
 
 /// What a wide window leaves on each side of a page.
-fn page_side(window: f32) -> f32 {
-    let more = (window - BIG_WINDOW).max(0.0) / 2.0;
-    let page = (PAGE_WIDTH + more).min(WIDEST_PAGE);
+fn page_side(window: f32, page: Page) -> f32 {
+    let (share, widest) = match page {
+        // The desk is a picture, and a wider one is a higher one.
+        Page::Home => (0.9, WIDEST_HOME),
+        // One list to read, and a line of it is long enough.
+        Page::Fix | Page::Changes | Page::Agents | Page::Obs => (0.0, PAGE_WIDTH),
+        _ => (0.5, WIDEST_PAGE),
+    };
+    let more = (window - BIG_WINDOW).max(0.0) * share;
+    let page = (PAGE_WIDTH + more).min(widest);
     ((window - page) / 2.0).max(28.0)
 }
 
 /// Where a strip has its text and buttons, in line with the page. The
 /// buttons at its end have a margin of their own.
-fn over_the_page(ui: &egui::Ui) -> Rect {
+fn over_the_page(ui: &egui::Ui, page: Page) -> Rect {
     let mut bar = ui.max_rect();
-    let side = page_side(bar.width());
+    let side = page_side(bar.width(), page);
     bar.min.x += side;
     bar.max.x -= side - 10.0;
     bar
@@ -1898,7 +1907,7 @@ impl eframe::App for AnalyzerApp {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         // A wide window centres the page.
-                        let side = page_side(ui.available_width());
+                        let side = page_side(ui.available_width(), self.page);
                         let page = ui.available_rect_before_wrap().shrink2(vec2(side, 0.0));
                         ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
                             // Each page fades and settles in when opened.
@@ -1948,7 +1957,7 @@ impl eframe::App for AnalyzerApp {
         self.quit_question(&ctx);
         self.star_question(&ctx, &snap, &client);
         self.escape_goes_back(&ctx);
-        self.window_bar.buttons(&ctx);
+        self.window_bar.buttons(&ctx, self.windows_10());
         self.finish_sign_in_pass(&ctx);
     }
 
@@ -2300,7 +2309,13 @@ impl AnalyzerApp {
     /// scale or graphics device.
     fn load_logo(&mut self, ctx: &egui::Context) {
         const LARGEST: f32 = 44.0;
-        let ppp = ctx.pixels_per_point();
+        // The first start is larger in a large window.
+        let grown = if ctx.content_rect().width() > BIG_WINDOW {
+            welcome::MOST_GROWN
+        } else {
+            1.0
+        };
+        let ppp = ctx.pixels_per_point() * grown;
         let device = renderer::devices();
         if self
             .logo

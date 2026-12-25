@@ -38,6 +38,7 @@ use crate::gui::tray::high_contrast;
 const SUBCLASS_ID: usize = 3;
 /// The left button is down, in a mouse message.
 const LEFT_IS_DOWN: usize = 1;
+const SPACE: usize = 0x20;
 /// What a taskbar that hides itself needs of the screen's edge to come out.
 const TASKBAR_EDGE: i32 = 2;
 
@@ -396,6 +397,13 @@ unsafe extern "system" fn window_proc(
         WM_NCDESTROY => {
             let _ = RemoveWindowSubclass(hwnd, Some(window_proc), id);
         }
+        // Alt+Space opens the window's menu, whoever draws the bar. winit
+        // keeps the key to itself.
+        WM_SYSCHAR if wparam.0 == SPACE => {
+            let command = WPARAM(SC_KEYMENU as usize);
+            let _ = PostMessageW(hwnd, WM_SYSCOMMAND, command, LPARAM(SPACE as isize));
+            return LRESULT(0);
+        }
         _ if !is_ours() => {}
         WM_NCCALCSIZE if wparam.0 != 0 => return page_size(hwnd, wparam, lparam),
         WM_NCHITTEST => {
@@ -612,6 +620,14 @@ mod tests {
             SetWindowPos(hwnd, None, 0, 0, width, height + bar, flags).unwrap();
             TOO_HIGH.store(0, Ordering::Relaxed);
             assert_eq!(page(hwnd), size);
+
+            // Nobody waits for messages here, so it stays to be found.
+            let mut posted = MSG::default();
+            SendMessageW(hwnd, WM_SYSCHAR, WPARAM(SPACE), LPARAM(0));
+            let kind = WM_SYSCOMMAND;
+            assert!(PeekMessageW(&mut posted, hwnd, kind, kind, PM_REMOVE).as_bool());
+            assert_eq!(posted.wParam, WPARAM(SC_KEYMENU as usize));
+            assert_eq!(posted.lParam, LPARAM(SPACE as isize));
 
             take(hwnd, false);
             assert!(!is_ours());
