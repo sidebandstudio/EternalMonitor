@@ -448,7 +448,6 @@ private struct CameraNoticeView: View {
                     .font(.app(16, .medium, relativeTo: .body))
                     .foregroundStyle(Theme.text)
                     .multilineTextAlignment(.center)
-                    .allowsHitTesting(false)
                     .accessibilityIdentifier("camera.notice")
                 if notice.offersAgain {
                     Button(action: ask) { Label(L("Choose a camera"), systemImage: "video") }
@@ -461,6 +460,8 @@ private struct CameraNoticeView: View {
             .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.borderStrong, lineWidth: 1))
             .padding(.horizontal, 16)
+            // What is under it can be touched.
+            .allowsHitTesting(notice.offersAgain)
         }
     }
 }
