@@ -19,6 +19,13 @@ final class LowScreenTests: UITestCase {
             let turned = NSPredicate { _, _ in app.frame.width > app.frame.height && shown.frame.maxY <= app.frame.maxY }
             XCTAssertEqual(XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: turned, object: nil)], timeout: 5), .completed,
                            "\(mode): \(shown.frame) of \(app.frame)")
+            if button == "display.disconnect" {
+                XCTAssertTrue(shown.isHittable, mode)
+                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                shot.name = "low-\(mode)"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
             // With the keyboard up, above it.
             if app.keyboards.firstMatch.exists { XCTAssertLessThanOrEqual(shown.frame.maxY, app.keyboards.firstMatch.frame.minY, mode) }
         }

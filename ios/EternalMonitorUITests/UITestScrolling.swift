@@ -30,6 +30,8 @@ extension XCUIApplication {
             // panel's lower edge takes no taps.
             let edge: CGFloat = controlPanel.exists ? 32 : 22
             if let row, row.midY - 22 >= top, row.midY + edge <= frame.maxY, Self.settled(element, timeout: 3) { return true }
+            // Not in what scrolls: it stays below the panel's list.
+            if let row, row.minY >= frame.maxY, controlPanel.exists, element.isHittable, Self.settled(element, timeout: 3) { return true }
             // It can also go while the row was given its time.
             guard list.exists else { continue }
             let back = row.map { $0.midY - 22 < top } ?? false

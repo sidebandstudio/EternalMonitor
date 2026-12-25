@@ -19,8 +19,8 @@ PC and on your iPad or iPhone.
   back, hold a finger where the bar was.
 - After an update from 0.3.9 the app finds your PC again by itself.
 - If an older iPad app can't connect, choose **Let it connect** on the PC.
-- The picture stays smooth on an NVIDIA card, also while you drag a window, and
-  monitors wider than 4096 pixels run on the graphics card.
+- An NVIDIA card makes the pictures faster, so there is less delay, and monitors
+  wider than 4096 pixels run on the graphics card.
 - A Mac with a 5K or 6K screen should show its picture.
 - Buttons stay in sight on small iPhones and in small windows.
 

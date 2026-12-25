@@ -94,8 +94,10 @@ struct ControlPanel: View, Equatable {
     private var narrow: Bool { width < 520 || textSize.isAccessibilitySize }
     /// Very large text on an upright iPhone: a word needs the whole width.
     private var slim: Bool { DeviceNoun.isPhone && width < 520 && textSize.isAccessibilitySize }
-    /// Settings and Disconnect stay in sight below the tiles.
     private var compact: Bool { low && !narrow }
+    /// Settings and Disconnect stay in sight below the tiles, however many
+    /// there are.
+    private var footStays: Bool { compact && page == .tiles }
     private var screen: ScreenControls { facts.screen }
     private var mac: Bool { screen.isMac }
     private var kind: Computer.Kind { mac ? .mac : .windows }
@@ -126,7 +128,7 @@ struct ControlPanel: View, Equatable {
                         foot.padding(.top, 2)
                     }
                 }
-                .padding(compact ? 13 : 18)
+                .padding(footStays ? [.horizontal, .top] : .all, compact ? 13 : 18)
                 // The longest words, as "Einstellungen", in one piece.
                 .dynamicTypeSize(...(slim ? .accessibility4 : .accessibility5))
                 .background(GeometryReader { Color.clear.preference(key: MoreBelow.self, value: $0.frame(in: .named(MoreBelow.panel)).maxY) })
@@ -136,6 +138,7 @@ struct ControlPanel: View, Equatable {
             .accessibilityIdentifier("display.panel")
             .coordinateSpace(.named(MoreBelow.panel))
             .overlayPreferenceValue(MoreBelow.self) { MoreBelow.Hint(end: $0) }
+            if footStays { foot.padding(.top, 12).padding([.horizontal, .bottom], 13) }
         }
         .frame(width: width)
         .background(shape.fill(Color(hex: 0x111113)))
@@ -219,7 +222,7 @@ struct ControlPanel: View, Equatable {
                 note(failure.sentence(mac: mac), "exclamationmark.triangle", Theme.warning)
                     .accessibilityIdentifier("display.screenFailure")
             }
-            foot.padding(.top, 2)
+            if !footStays { foot.padding(.top, 2) }
         }
     }
 
@@ -818,15 +821,25 @@ private struct TourScroll<Content: View>: View {
     }
 }
 
-/// As tall as its content, or as there is room for, and then it scrolls.
+/// As tall as its content, or as there is room for, and then the first part
+/// scrolls. A second one stays below it.
 private struct FitOrScroll: Layout {
+    private func below(_ width: CGFloat?, _ subviews: Subviews) -> CGFloat {
+        subviews.dropFirst().reduce(0) { $0 + $1.sizeThatFits(.init(width: width, height: nil)).height }
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let whole = subviews[0].sizeThatFits(.init(width: proposal.width, height: nil))
-        return CGSize(width: whole.width, height: min(whole.height, proposal.height ?? .infinity))
+        return CGSize(width: whole.width, height: min(whole.height + below(proposal.width, subviews), proposal.height ?? .infinity))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews[0].place(at: bounds.origin, proposal: .init(bounds.size))
+        var y = bounds.minY + max(0, bounds.height - below(bounds.width, subviews))
+        subviews[0].place(at: bounds.origin, proposal: .init(width: bounds.width, height: y - bounds.minY))
+        for part in subviews.dropFirst() {
+            part.place(at: CGPoint(x: bounds.minX, y: y), proposal: .init(width: bounds.width, height: nil))
+            y += part.sizeThatFits(.init(width: bounds.width, height: nil)).height
+        }
     }
 }
 
