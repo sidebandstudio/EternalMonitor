@@ -1304,7 +1304,7 @@ fn tagged_title(ui: &mut Ui, title: &str, tag: &str, width: f32) {
         ui.painter()
             .layout_no_wrap(tag.to_owned(), FontId::new(11.0, medium()), TEXT_MUTED);
     let size = galley.size() + vec2(14.0, 4.0);
-    let mut pill = |ui: &mut Ui| {
+    let pill = |ui: &mut Ui| {
         let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, tag));
         automation_id(&response, tag);
@@ -1382,7 +1382,7 @@ pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str
     }
     if let Some(mark) = mark {
         let seconds = moving(ui.ctx(), 0.16);
-        let mut edge = |name, to| ui.ctx().animate_value_with_time(id.with(name), to, seconds);
+        let edge = |name, to| ui.ctx().animate_value_with_time(id.with(name), to, seconds);
         let (from, to) = (edge("from", mark.left()), edge("to", mark.right()));
         let under = Rect::from_x_y_ranges(from..=to, bar.bottom() - 2.0..=bar.bottom());
         ui.painter().rect_filled(under, 1.0, ACCENT);
