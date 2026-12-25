@@ -9,6 +9,19 @@ It looks new on both sides, and everyday things take fewer steps. Your
 paired PCs and settings stay. For everything here, update it on the PC and on
 your iPad or iPhone.
 
+### New in this Beta
+
+- **Stop and start streaming** with the **Streaming** switch on the PC's or Mac's
+  first page.
+- **Hide the bar over the picture** in the app's Settings. To get the controls
+  back, hold a finger where the bar was.
+- After an update from 0.3.9 the app finds your PC again by itself.
+- If an older iPad app can't connect, choose **Let it connect** on the PC.
+- Monitors wider than 4096 pixels run on the graphics card, and the picture stays
+  smooth on an NVIDIA card with little to do.
+- A Mac with a 5K or 6K screen should show its picture now. Tell us if it doesn't.
+- Buttons stay in sight on small iPhones and in small windows.
+
 ### Private connection
 
 - Picture, sound and what you type are now encrypted between your PC and your
@@ -77,7 +90,6 @@ your iPad or iPhone.
 - On an older iPad, leave the quality limit at **Automatic**.
 - The code on the PC changes every 10 minutes. Paired iPads stay paired.
 - The camera needs Windows 11 and the 0.4 app. A Mac needs the 0.4 app on your iPad or iPhone.
-- Turning streaming off on the PC is in **Settings > Advanced**.
 
 This is a Beta. To go back, install the current version from eternalmonitor.dev
 over it. Then choose **Forget this PC** on your iPad or iPhone and pair again.
