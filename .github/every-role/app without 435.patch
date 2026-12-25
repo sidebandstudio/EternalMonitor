@@ -1,0 +1,12 @@
+diff --git a/ios/EternalMonitor/Network/ControlChannel.swift b/ios/EternalMonitor/Network/ControlChannel.swift
+--- a/ios/EternalMonitor/Network/ControlChannel.swift
++++ b/ios/EternalMonitor/Network/ControlChannel.swift
+@@ -346,7 +346,7 @@
+             // The PC still advertises its tablet mode when we ask for just the buttons.
+             let onlyDeck = offered & Hello2.featureOnlyDeck != 0 && ack.hostCaps & HelloAck.hostCapDeck != 0
+             let tablet = offered & Hello2.featureTablet != 0 && offered & Hello2.featureWantsInput != 0
+-            guard onlyDeck || tablet else {
++            guard tablet || (onlyDeck && false) else {
+                 clientNonce = 0
+                 onRejected?(.tabletNeedsInput)
+                 return
