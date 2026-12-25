@@ -1846,3 +1846,57 @@ fn a_fold_moves_only_what_is_under_it_and_turns_around_where_it_is() {
         [300.0, 300.0, 0.0, 0.0]
     );
 }
+
+/// Where the mark under two [`widgets::tabs`] begins, after each of `steps`:
+/// which is chosen, or `None` while another page shows, and for how many
+/// sixtieths of a second.
+fn under_the_tabs(reduced: bool, steps: &[(Option<usize>, usize)]) -> Vec<f32> {
+    let ctx = egui::Context::default();
+    theme::install(&ctx, i18n::Lang::En);
+    widgets::set_reduced_motion(&ctx, reduced);
+    let mut time = 0.0;
+    let mut places = Vec::new();
+    for &(chosen, frames) in steps {
+        for _ in 0..frames {
+            time += 1.0 / 60.0;
+            let input = egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            };
+            let output = ctx.run_ui(input, |ui| {
+                if let Some(mut chosen) = chosen {
+                    let tabs = [(0, "one", "One"), (1, "two", "Two")];
+                    widgets::tabs(ui, "test", &mut chosen, &tabs);
+                }
+            });
+            places.extend(output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(mark) if mark.fill == theme::ACCENT => Some(mark.rect.left()),
+                _ => None,
+            }));
+            output.drop_without_applying_deltas();
+        }
+    }
+    places
+}
+
+#[test]
+fn the_mark_under_the_tabs_slides_and_turns_around_where_it_is() {
+    let slid = under_the_tabs(false, &[(Some(0), 2), (Some(1), 30)]);
+    let (one, two) = (slid[0], *slid.last().unwrap());
+    assert!(two > one + 20.0, "{slid:?}");
+    assert!(slid.windows(2).all(|w| w[1] >= w[0]), "{slid:?}");
+    assert!(slid[5] > one && slid[5] < two, "{slid:?}");
+
+    // Clicked again on its way: it goes back from where it is on that frame.
+    let turned = under_the_tabs(false, &[(Some(0), 2), (Some(1), 4), (Some(0), 30)]);
+    assert!(turned[6] > one && turned[6] < two, "{turned:?}");
+    assert!(turned[6..].windows(2).all(|w| w[1] <= w[0]), "{turned:?}");
+    assert_eq!(turned.last(), Some(&one));
+
+    // The page opens at the other one: nothing slides there.
+    let opened = under_the_tabs(false, &[(Some(0), 2), (None, 2), (Some(1), 2)]);
+    assert_eq!(opened, [one, one, two, two]);
+    // Nor with reduced motion.
+    let still = under_the_tabs(true, &[(Some(0), 2), (Some(1), 2)]);
+    assert_eq!(still, [one, one, two, two]);
+}

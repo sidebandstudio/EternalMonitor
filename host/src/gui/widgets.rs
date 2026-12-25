@@ -1341,36 +1341,94 @@ pub fn tabs<T: PartialEq + Copy>(
     value: &mut T,
     options: &[(T, &str, &str)],
 ) {
+    // The tabs belong to a list for a screen reader, which says how many.
+    ui.scope(|ui| {
+        ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
+            node.set_role(egui::accesskit::Role::TabList);
+            node.set_size_of_set(options.len());
+        });
+        draw_tabs(ui, egui::Id::new(("tabs", id)), value, options);
+    });
+}
+
+const TABS_TURN: f32 = 0.16;
+
+/// Where the mark under the tabs is on its way to `to`: from wherever it is
+/// when that changes. It stands there already when the tabs come up.
+fn slide(ui: &Ui, id: egui::Id, to: egui::Rangef) -> egui::Rangef {
+    #[derive(Clone, Copy)]
+    struct Way {
+        from: egui::Rangef,
+        to: egui::Rangef,
+        since: f64,
+        frame: u64,
+    }
+    let ctx = ui.ctx();
+    let (now, frame) = (ui.input(|input| input.time), ctx.cumulative_frame_nr());
+    let seconds = moving(ctx, TABS_TURN);
+    let at = |way: Way| {
+        let part = ((now - way.since) as f32 / seconds.max(f32::EPSILON)).clamp(0.0, 1.0);
+        let part = egui::emath::easing::cubic_out(part);
+        let between = |from: f32, to: f32| egui::lerp(from..=to, part);
+        egui::Rangef::new(
+            between(way.from.min, way.to.min),
+            between(way.from.max, way.to.max),
+        )
+    };
+    let last = ui.data(|data| data.get_temp::<Way>(id));
+    let way = match last.filter(|way| way.frame + 1 >= frame && seconds > 0.0) {
+        Some(way) if way.to == to => Way { frame, ..way },
+        Some(way) => Way {
+            from: at(way),
+            to,
+            since: now,
+            frame,
+        },
+        None => Way {
+            from: to,
+            to,
+            since: now,
+            frame,
+        },
+    };
+    ui.data_mut(|data| data.insert_temp(id, way));
+    let mark = at(way);
+    if mark != to {
+        ctx.request_repaint();
+    }
+    mark
+}
+
+fn draw_tabs<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    id: egui::Id,
+    value: &mut T,
+    options: &[(T, &str, &str)],
+) {
     let font = FontId::new(15.0, medium());
     let height = 36.0;
     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let line = Stroke::new(1.0, BORDER);
     ui.painter().hline(bar.x_range(), bar.bottom() - 0.5, line);
-    let id = egui::Id::new(("tabs", id));
-    // The mark slides from one to the other, and stands there when the page
-    // opens.
-    let frame = ui.ctx().cumulative_frame_nr();
-    let last = ui.data_mut(|data| {
-        let last = data.get_temp::<u64>(id);
-        data.insert_temp(id, frame);
-        last
-    });
-    let slides = last.is_some_and(|last| last + 1 >= frame);
-    let seconds = moving(ui.ctx(), if slides { 0.16 } else { 0.0 });
-    let most = bar.width() * 0.6;
     let mut left = bar.left();
-    let mut mark = None;
-    for (n, (option, author, name)) in options.iter().enumerate() {
-        let shown = i18n::bidi::visual_name(name);
-        let mut job = LayoutJob::simple_singleline(shown, font.clone(), Color32::PLACEHOLDER);
-        job.wrap = egui::text::TextWrapping::truncate_at_width(most);
-        let galley = ui.painter().layout_job(job);
-        let rect = Rect::from_min_size(pos2(left, bar.top()), vec2(galley.size().x, height));
-        left = rect.right() + 26.0;
-        let response = ui.interact(rect.expand2(vec2(8.0, 0.0)), id.with(n), Sense::click());
-        if response.clicked() {
-            *value = *option;
-        }
+    let tabs: Vec<_> = (options.iter().enumerate())
+        .map(|(n, (option, _, name))| {
+            let shown = i18n::bidi::visual_name(name);
+            let mut job = LayoutJob::simple_singleline(shown, font.clone(), Color32::PLACEHOLDER);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(bar.width() * 0.6);
+            let galley = ui.painter().layout_job(job);
+            let rect = Rect::from_min_size(pos2(left, bar.top()), vec2(galley.size().x, height));
+            left = rect.right() + 26.0;
+            let response = ui.interact(rect.expand2(vec2(8.0, 0.0)), id.with(n), Sense::click());
+            if response.clicked() {
+                *value = *option;
+            }
+            (rect, galley, response)
+        })
+        .collect();
+    for (n, ((rect, galley, response), (option, author, name))) in
+        tabs.into_iter().zip(options).enumerate()
+    {
         let selected = *value == *option;
         let enabled = ui.is_enabled();
         response.widget_info(|| {
@@ -1379,13 +1437,17 @@ pub fn tabs<T: PartialEq + Copy>(
         automation_id_as(&response, author, name);
         ui.ctx().accesskit_node_builder(response.id, |node| {
             node.set_role(egui::accesskit::Role::Tab);
+            // Chosen, not switched on.
+            node.clear_toggled();
             node.set_selected(selected);
+            node.set_position_in_set(n);
         });
         if selected {
-            mark = Some(rect);
+            let mark = slide(ui, id, rect.x_range());
+            let under = Rect::from_x_y_ranges(mark, bar.bottom() - 2.0..=bar.bottom());
+            ui.painter().rect_filled(under, 1.0, ACCENT);
         }
-        let ctx = ui.ctx();
-        let on = ctx.animate_bool_with_time(response.id.with("on"), selected, seconds);
+        let on = glide(ui, response.id.with("on"), selected, TABS_TURN);
         let color = if response.hovered() {
             TEXT
         } else {
@@ -1395,12 +1457,6 @@ pub fn tabs<T: PartialEq + Copy>(
         ui.painter().galley(at, galley, color);
         focus_ring(ui, &response, rect.expand2(vec2(6.0, -4.0)), 6.0);
         response.on_hover_cursor(CursorIcon::PointingHand);
-    }
-    if let Some(mark) = mark {
-        let edge = |name, to| ui.ctx().animate_value_with_time(id.with(name), to, seconds);
-        let (from, to) = (edge("from", mark.left()), edge("to", mark.right()));
-        let under = Rect::from_x_y_ranges(from..=to, bar.bottom() - 2.0..=bar.bottom());
-        ui.painter().rect_filled(under, 1.0, ACCENT);
     }
 }
 

@@ -32,7 +32,7 @@ use crate::device_settings::Failure;
 use crate::i18n::{self, tr, trf};
 use crate::input::Touch;
 use crate::picture::{Instead, Picture};
-use crate::settings::{KnownIpad, KnownSetting};
+use crate::settings::KnownSetting;
 use crate::transport::session::ClientInfo;
 use crate::vdd_settings::TextSize;
 

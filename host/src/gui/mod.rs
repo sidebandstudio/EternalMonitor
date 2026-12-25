@@ -25,7 +25,7 @@
 //! - there too, once an iPad was connected, "iPad settings" for its own
 //!   settings and the "Picture", and the switch "Streaming";
 //! - "Settings" and "iPad settings" lead to one page with two tabs, "iPad
-//!   settings", which shows the iPad's name, and "This app";
+//!   tab", which shows the iPad's name, and "This app";
 //! - on the iPad's, "More", which opens when clicked, with the "Frame rate
 //!   limit" and "Quality limit";
 //! - on the app's, "Advanced", which opens when clicked, with the

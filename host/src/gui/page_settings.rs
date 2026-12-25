@@ -30,7 +30,7 @@ impl AnalyzerApp {
             "settings",
             &mut self.page,
             &[
-                (Page::Device, "iPad settings", &device),
+                (Page::Device, "iPad tab", &device),
                 (Page::Settings, "This app", this_app),
             ],
         );
