@@ -2,7 +2,7 @@
 //! All COM interfaces and event handles remain on the dedicated audio thread.
 
 use std::any::Any;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -406,22 +406,20 @@ fn plays(device: &IMMDevice) -> bool {
             Ok(false)
         }
     };
-    ask().unwrap_or(false)
+    // If Windows can't say, better twice than not at all.
+    ask().unwrap_or(true)
 }
 
 /// -60 dB: what a recording can't have lost to rounding.
 const AUDIBLE: f32 = 0.001;
 
-/// The outputs whose recordings went silent with their mute, by id.
-static STOP_WITH_THE_MUTE: parking_lot::Mutex<BTreeSet<String>> =
-    parking_lot::Mutex::new(BTreeSet::new());
+/// How the sound of each output arrived while this PC was silent, by id.
+static ARRIVES: parking_lot::Mutex<BTreeMap<String, Option<From>>> =
+    parking_lot::Mutex::new(BTreeMap::new());
 
-fn known(id: &str) -> From {
-    if STOP_WITH_THE_MUTE.lock().contains(id) {
-        From::Programs
-    } else {
-        From::Output
-    }
+fn known(id: &str) -> Option<From> {
+    let known = ARRIVES.lock().get(id).copied();
+    known.unwrap_or(Some(From::Output))
 }
 
 fn silence() -> Box<dyn Any> {
@@ -470,29 +468,43 @@ impl Stream {
         }
         let block = self.heard.read()?;
         if let Some(block) = &block {
-            let silence = block.samples.iter().all(|sample| *sample == 0.0);
+            let quiet = |sample: &f32| sample.abs() < AUDIBLE / 100.0;
+            let silence = block.samples.iter().all(quiet);
             moving.heard(silence, Instant::now(), || plays(&self.device));
         }
+        self.remember(moving);
         Ok(block)
+    }
+
+    fn remember(&self, moving: &Moving) {
+        let arrives = moving.arrives();
+        if known(&self.id) == arrives {
+            return;
+        }
+        ARRIVES.lock().insert(self.id.clone(), arrives);
+        match arrives {
+            Some(from) => {
+                tracing::info!(output = %self.name, ?from, "This PC's sound arrives another way while it is silent");
+            }
+            None => {
+                tracing::warn!(output = %self.name, "This PC plays too: its sound doesn't arrive while it is silent");
+            }
+        }
     }
 
     fn record(&mut self, from: From, moving: &mut Moving) -> AudioResult<()> {
         self.heard = match from {
             From::Output => Loopback::of_output(&self.device)?,
-            From::Programs => {
-                STOP_WITH_THE_MUTE.lock().insert(self.id.clone());
-                match Loopback::of_programs() {
-                    Ok(programs) => programs,
-                    Err(error) => {
-                        tracing::warn!(%error, "This PC plays too: its programs' sound can't be recorded");
-                        moving.no_programs();
-                        return Ok(());
-                    }
+            From::Programs => match Loopback::of_programs() {
+                Ok(programs) => programs,
+                Err(error) => {
+                    tracing::warn!(%error, "The programs' sound can't be recorded");
+                    moving.no_programs();
+                    return Ok(());
                 }
-            }
+            },
         };
         self.from = from;
-        tracing::info!(?from, "The sound for the device is recorded another way");
         Ok(())
     }
 }

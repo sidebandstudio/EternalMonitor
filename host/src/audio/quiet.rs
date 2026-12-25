@@ -259,14 +259,17 @@ impl<O: Outputs> Silencer<O> {
             settles,
             note,
         };
-        silencer.keep();
+        // From here on they are this helper's.
+        if let Some(note) = &silencer.note {
+            note.write(&silencer.ours);
+        }
         silencer
     }
 
-    /// False if there should be a note and isn't.
+    /// False if there should be a note and isn't, or it is another's now.
     fn keep(&self) -> bool {
         let note = self.note.as_ref();
-        note.is_none_or(|note| note.write(&self.ours))
+        note.is_none_or(|note| !note.is_taken() && note.write(&self.ours))
     }
 
     /// What it did, for the log.
@@ -1054,6 +1057,24 @@ mod tests {
             folder.start(&desk);
             assert_eq!(desk.get("speakers"), SPEAKERS);
         }
+    }
+
+    /// The device left and is back at once: the first helper sees the second
+    /// one's mute, and neither it nor its end touches what that noted.
+    #[test]
+    fn an_earlier_helper_leaves_the_note_of_a_later_one_alone() {
+        let folder = Folder::new("both");
+        let desk = Fake::with(&[("speakers", SPEAKERS)]);
+        let mut first = Silencer::new(desk.clone(), LONG, folder.note(1));
+        first.look();
+        first.give_back(None);
+        Silencer::new(desk.clone(), LONG, folder.note(2)).look();
+        first.forget_the_users();
+        first.give_back(None);
+        first.forget_what_plays();
+        assert!(desk.get("speakers").muted);
+        folder.start(&desk);
+        assert_eq!(desk.get("speakers"), SPEAKERS);
     }
 
     /// Also while it is still noted.

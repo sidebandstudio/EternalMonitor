@@ -19,9 +19,9 @@ pub enum From {
     Programs,
 }
 
-/// How long a program may play without anything arriving. A few times what a
-/// sound takes from one to the other.
-const ARRIVES_WITHIN: Duration = Duration::from_millis(200);
+/// How long a program may play without anything arriving. Many times what a
+/// sound takes, so that a busy PC's stutter doesn't count.
+const ARRIVES_WITHIN: Duration = Duration::from_millis(500);
 /// How often to look whether one plays, while nothing arrives.
 const LOOK_EVERY: Duration = Duration::from_millis(50);
 
@@ -30,18 +30,21 @@ pub struct Moving {
     from: From,
     /// The PC is silent until this is dropped.
     quiet: Option<Box<dyn Any>>,
+    /// The sound arrives neither way while the PC is silent.
     plays_too: bool,
+    was_wanted: bool,
     plays_since: Option<Instant>,
     look_at: Option<Instant>,
 }
 
 impl Moving {
-    /// `known`: how the sound of this output arrived before.
-    pub fn new(known: From) -> Self {
+    /// `known`: what [`Self::arrives`] said about this output before.
+    pub fn new(known: Option<From>) -> Self {
         Self {
-            from: known,
+            from: known.unwrap_or(From::Programs),
             quiet: None,
-            plays_too: false,
+            plays_too: known.is_none(),
+            was_wanted: false,
             plays_since: None,
             look_at: None,
         }
@@ -49,7 +52,7 @@ impl Moving {
 
     /// The PC plays on another output now. It stays silent meanwhile: what
     /// keeps it so follows the sound.
-    pub fn follow(&mut self, known: From) {
+    pub fn follow(&mut self, known: Option<From>) {
         let quiet = self.quiet.take();
         *self = Self {
             quiet,
@@ -57,11 +60,19 @@ impl Moving {
         };
     }
 
+    /// How this output's sound arrives while the PC is silent. `None`: it
+    /// doesn't, so the PC plays too.
+    pub fn arrives(&self) -> Option<From> {
+        (!self.plays_too).then_some(self.from)
+    }
+
     /// Where to record now, if the PC is `wanted` silent or not.
     pub fn from(&mut self, wanted: bool, silence: impl FnOnce() -> Box<dyn Any>) -> From {
-        if !wanted {
+        // Who had both and wants it silent again gets another try.
+        if !wanted && std::mem::take(&mut self.was_wanted) {
             self.plays_too = false;
         }
+        self.was_wanted |= wanted;
         if !wanted || self.plays_too {
             self.quiet = None;
             self.plays_since = None;
@@ -132,7 +143,7 @@ mod tests {
     impl Pc {
         fn new(output_stops: bool, programs_stop: bool) -> Self {
             Self {
-                moving: Moving::new(From::Output),
+                moving: Moving::new(Some(From::Output)),
                 silent: Rc::default(),
                 now: Instant::now(),
                 output_stops,
@@ -181,7 +192,7 @@ mod tests {
         let mut pc = Pc::new(true, false);
         let heard = pc.steps(200, true);
         let missed = heard.iter().filter(|arrives| !**arrives).count();
-        assert!((1..=26).contains(&missed), "{missed} steps without sound");
+        assert!((1..=56).contains(&missed), "{missed} steps without sound");
         assert!(heard[missed..].iter().all(|arrives| *arrives));
         assert_eq!(pc.silent.get(), 1);
         // Known from then on, also after the user had both for a while.
@@ -192,20 +203,39 @@ mod tests {
     #[test]
     fn sound_that_arrives_neither_way_plays_on_both() {
         let mut pc = Pc::new(true, true);
-        pc.steps(100, true);
+        let missed = pc.steps(200, true).iter().filter(|it| !**it).count();
+        assert!((1..=112).contains(&missed), "{missed} steps without sound");
         assert_eq!(pc.silent.get(), 0);
+        assert_eq!(pc.moving.arrives(), None);
         assert!(pc.steps(200, true).iter().all(|arrives| *arrives));
         assert_eq!(pc.silent.get(), 0, "it doesn't try again and again");
         // Another output may do it, and so may another try by the user.
-        pc.moving.follow(From::Output);
+        pc.moving.follow(Some(From::Output));
         pc.step(true);
         assert_eq!(pc.silent.get(), 1);
+    }
+
+    /// The next time the sound moves, nothing is missed at all.
+    #[test]
+    fn an_output_whose_sound_never_arrived_is_known() {
+        let mut pc = Pc::new(true, true);
+        pc.moving = Moving::new(None);
+        // Until the device says that it plays.
+        pc.steps(5, false);
+        assert!(pc.steps(200, true).iter().all(|arrives| *arrives));
+        assert_eq!(pc.silent.get(), 0);
+        // The user has both, and then not: it may have been a bad moment.
+        (pc.output_stops, pc.programs_stop) = (true, false);
+        pc.step(false);
+        pc.steps(200, true);
+        assert_eq!(pc.silent.get(), 1);
+        assert_eq!(pc.moving.arrives(), Some(From::Programs));
     }
 
     #[test]
     fn programs_that_cannot_be_recorded_leave_the_pc_playing() {
         let mut pc = Pc::new(true, false);
-        pc.steps(50, true);
+        pc.steps(100, true);
         assert_eq!(pc.moving.from, From::Programs);
         pc.moving.no_programs();
         assert!(pc.steps(50, true).iter().all(|arrives| *arrives));
@@ -230,7 +260,7 @@ mod tests {
     fn the_pc_stays_silent_when_its_output_changes() {
         let mut pc = Pc::new(false, false);
         pc.step(true);
-        pc.moving.follow(From::Programs);
+        pc.moving.follow(Some(From::Programs));
         assert_eq!(pc.silent.get(), 1);
         pc.step(true);
         assert_eq!(pc.silent.get(), 1);

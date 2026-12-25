@@ -619,12 +619,22 @@ out. If it is ended all the same, the note gives the sound back: at once while t
 app runs, otherwise when the app or Windows starts next (`RunOnce`), and the
 uninstaller does it too. Windows may write an unmute to the disk only later, so
 the note stays two minutes longer than the mute. Headphones that left while muted
-are awaited for a month. Whether a muted output still gives loopback its sound depends on the output:
+are awaited for a month.
+
+One case stays: the app and the helper are both killed and nobody starts either
+again. The PC is then muted until someone unmutes it, as its own volume icon shows.
+The same holds for headphones that are unplugged while muted when the program is
+uninstalled.
+
+Whether a muted output still gives loopback its sound depends on the output:
 [mute applies to the stream](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/ksproperty-audioloopback)
-on some and not on others. So the host listens after muting. If the programs play
-and nothing arrives, it takes the mute back and listens to the programs instead of
-the output (process loopback, Windows 10 2004 and later). If that is silent too,
-the PC plays along: sound on both is better than on neither.
+on some and not on others. So the host listens after muting. If a program plays, as
+its session's own meter says, and nothing arrives for half a second, it listens to
+the programs instead of the output (process loopback, Windows 10 2004 and later).
+If nothing arrives that way either, it takes the mute back and the PC plays along:
+sound on both is better than on neither. It remembers this for the output until the
+app closes, says so once in the log, and tries again when the user switches from
+both to the device alone.
 
 ### Our own VideoToolbox session, not FFmpeg's
 
