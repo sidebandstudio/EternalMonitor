@@ -32,9 +32,19 @@ jobs:
         run: cargo test -p eternal-wire -p eternal-credstore --locked
 
   rust-windows:
-    name: Rust (windows, full host)
+    name: Rust (windows, ${{ matrix.part }})
     runs-on: windows-2022
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Lints too, and tests Setup: the other part takes as long as all of it.
+          - part: streaming, lint and Setup
+            tests: --only e2e_synthetic
+            lint: true
+          - part: everything else
+            tests: --except e2e_synthetic
     env:
       # ffmpeg-sys-next bindgen needs libclang; preinstalled LLVM on the runner image
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
@@ -66,12 +76,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Build workspace
+        if: matrix.lint
         run: cargo build --workspace --locked
 
       - name: Lint workspace
+        if: matrix.lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Test workspace
+        if: ${{ !cancelled() }}
         env:
           # The runner has no AMD driver, so AMF must fail to open and the
           # encode stage must fall back to libx264 (host/tests/amf_encoder.rs).
@@ -79,59 +92,82 @@ jobs:
           # A test program that ends on a memory fault leaves nothing else that
           # says where.
           RUST_BACKTRACE: 1
-        run: python scripts/cargo_test.py --workspace --locked
+        run: python scripts/cargo_shard.py ${{ matrix.tests }}
 
       - name: Test virtual display task scripts
+        if: ${{ !cancelled() && matrix.lint }}
         shell: powershell
         run: |
           ./scripts/win/Test-VddToggle.ps1
           ./scripts/win/Test-VddState.ps1
           ./scripts/win/Test-VddTask.ps1
       - name: Verify virtual display driver ownership on uninstall
+        if: ${{ !cancelled() && matrix.lint }}
         shell: powershell
         run: ./installer/tests/Test-VddDriverRemoval.ps1
       - name: Verify virtual display driver binding checks
+        if: ${{ !cancelled() && matrix.lint }}
         shell: powershell
         run: ./installer/tests/Test-VddDriverVerification.ps1
       - name: Verify Setup repairs a preserved virtual display driver
+        if: ${{ !cancelled() && matrix.lint }}
         shell: powershell
         run: ./installer/tests/Test-VddDriverRepair.ps1
       - name: Verify Setup restores lost screens and never fails on it
+        if: ${{ !cancelled() && matrix.lint }}
         shell: powershell
         run: ./installer/tests/Test-DisplayGuard.ps1
       - name: Verify Setup hands its language to the app
+        if: ${{ !cancelled() && matrix.lint }}
         shell: powershell
         run: ./installer/tests/Test-InstallerLanguages.ps1
       - name: Verify Setup installs the virtual display driver on Windows 10
+        if: ${{ !cancelled() && matrix.lint }}
         shell: powershell
         run: ./installer/tests/Test-InstallerWindows10.ps1
       - name: Verify the uninstaller asks first and Setup never runs it
+        if: ${{ !cancelled() && matrix.lint }}
         shell: powershell
         run: ./installer/tests/Test-Uninstaller.ps1
       - name: Verify the app cleans up as the person who uses it
+        if: ${{ !cancelled() && matrix.lint }}
         shell: powershell
         run: ./installer/tests/Test-CleanUp.ps1
 
   rust-macos:
-    name: Rust (macOS, full workspace + E2E)
+    name: Rust (macOS, ${{ matrix.part }})
     runs-on: macos-15
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: streaming
+            tests: --only e2e_synthetic
+          # Draws the window and compares the pictures.
+          - part: window
+            tests: --only 'gui_*'
+          - part: everything else
+            tests: --except e2e_synthetic 'gui_*'
     steps:
       - uses: actions/checkout@v4
       - name: Install FFmpeg 7.1 SDK
         run: brew install ffmpeg@7 pkgconf
       - uses: Swatinem/rust-cache@v2
       - name: Lint workspace
+        if: matrix.part == 'streaming'
         env:
           PKG_CONFIG_PATH: /opt/homebrew/opt/ffmpeg@7/lib/pkgconfig
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - name: Test workspace (includes synthetic end-to-end stream)
+      - name: Test workspace
+        if: ${{ !cancelled() }}
         # Goes on after a failure, so one run draws every picture that changed.
         env:
           PKG_CONFIG_PATH: /opt/homebrew/opt/ffmpeg@7/lib/pkgconfig
           RUST_BACKTRACE: 1
-        run: python3 scripts/cargo_test.py --workspace --locked --no-fail-fast
+        run: python3 scripts/cargo_shard.py ${{ matrix.tests }}
       - name: Test the iPad's transport v3 core against the Rust reference
+        if: ${{ !cancelled() && matrix.part == 'everything else' }}
         # Golden transcripts, the state machine, fuzz-like parser tests and a
         # live loopback run against the Rust host table.
         env:
@@ -140,7 +176,7 @@ jobs:
       - name: Check the host-gui-snapshots artifact for secret values
         # Artifacts are public and not masked like the job log.
         id: snapshot-scan
-        if: always()
+        if: always() && matrix.part == 'window'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/artifact_secrets.py scan --secrets GITHUB_TOKEN host/tests/snapshots/
