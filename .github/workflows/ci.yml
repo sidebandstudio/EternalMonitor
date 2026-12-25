@@ -302,11 +302,9 @@ jobs:
           EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
           EM_PREBUILT: 1
           TESTS: ${{ matrix.tests }}
-          SKIP: ${{ matrix.skip }}
         run: |
           choice=()
           for tests in $TESTS; do choice+=("-only-testing:$tests"); done
-          for tests in $SKIP; do choice+=("-skip-testing:$tests"); done
           scripts/test_ios.sh "${choice[@]}"
       - name: Check the ios-test-evidence artifact for secret values
         # Artifacts are public and not masked like the job log.
@@ -376,11 +374,9 @@ jobs:
           EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
           EM_PREBUILT: 1
           TESTS: ${{ matrix.tests }}
-          SKIP: ${{ matrix.skip }}
         run: |
           choice=()
           for tests in $TESTS; do choice+=("-only-testing:$tests"); done
-          for tests in $SKIP; do choice+=("-skip-testing:$tests"); done
           scripts/test_ios.sh "${choice[@]}"
       - name: Check the iphone-test-evidence artifact for secret values
         id: evidence-scan
