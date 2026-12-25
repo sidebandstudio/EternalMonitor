@@ -26,7 +26,7 @@ import SwiftUI
 /// `reconnecting-touched` loses the PC once a finger is down on its picture,
 /// and with `EM_UI_CARD=untouchable` the card stays as it is at first.
 /// Use `EM_UI_PREVIEW=tablet` for an input-only session or `tablet-missing`
-/// while the mapped monitor is disconnected.
+/// while the mapped monitor is disconnected. `EM_UI_STROKES=1` writes on it.
 /// `deck` shows nothing but buttons, `deck-panel` has them in the panel
 /// (`EM_UI_PANEL=deck`), and `role` asks what an iPhone is to be.
 /// `EM_UI_DIM=5` lets `deck` get dark after that many seconds, until it is
@@ -57,6 +57,7 @@ enum UIPreview {
     /// The bar over the picture is hidden for the first time.
     static let handleGoes = ProcessInfo.processInfo.environment["EM_UI_HANDLE_GOES"] == "1"
     static var showsTour: Bool { ProcessInfo.processInfo.environment["EM_UI_TOUR"] == "1" }
+    static var writes: Bool { ProcessInfo.processInfo.environment["EM_UI_STROKES"] == "1" }
     static var secondsToDim: Double? { ProcessInfo.processInfo.environment["EM_UI_DIM"].flatMap(Double.init) }
     static var opensQuality: Bool { mode == "quality" }
     static var opensSettings: Bool { mode == "settings" || mode == "settings-back" }

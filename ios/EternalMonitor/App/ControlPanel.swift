@@ -10,7 +10,7 @@ struct ControlPanel: View, Equatable {
     enum Action: Hashable {
         case mode(ScreenControls.Mode), side(ScreenControls.Side), text(ScreenControls.TextSize)
         case turn, position, sound, keyboard, fit, stayAwake, touch, drawingMode
-        case tool, area, dim, moveOnly, matchDisplay, resetArea
+        case tool, area, dim, moveOnly, grid, strokes, matchDisplay, resetArea
         case slider(Slider)
         case settings, disconnect, done
         case tab(Page), deck(UInt32, Deck.Part), deckAdd(UInt32), deckPage(Int), onlyDeck
@@ -64,6 +64,8 @@ struct ControlPanel: View, Equatable {
         var hasPen = false
         var moveOnly = false
         var dimmed = false
+        var grid = TabletGrid.wide
+        var strokes = TabletStrokes.fading
         /// The pad shows, so there is something to dim.
         var canDim = true
         var area = TabletLayout()
@@ -263,6 +265,8 @@ struct ControlPanel: View, Equatable {
         tile(.dim, L("Dim screen"), facts.dimmed ? L("On") : L("Off"), "moon", on: facts.dimmed, enabled: facts.canDim, id: "tablet.blank")
         tile(.moveOnly, L("Move without clicking"), facts.moveOnly ? L("On") : L("Off"), "cursorarrow.motionlines",
              on: facts.moveOnly, id: "tablet.moveOnly")
+        tile(.grid, L("Grid"), facts.grid.words, "grid", on: facts.grid != .off, id: "tablet.grid")
+        tile(.strokes, L("Show strokes"), facts.strokes.words, "scribble.variable", on: facts.strokes != .off, id: "tablet.strokes")
     }
 
     private func tile(_ action: Action, _ title: String, _ detail: String, _ symbol: String, on: Bool = false, lit: Bool = false,
@@ -588,6 +592,25 @@ extension ScreenControls.TextSize {
         case .moreRoom: L("More room for windows")
         case .normal: L("Normal")
         case .bigger: L("Bigger and easier to tap")
+        }
+    }
+}
+
+extension TabletGrid {
+    var words: String {
+        switch self {
+        case .off: L("Off")
+        case .wide: L("Wide")
+        case .fine: L("Fine")
+        }
+    }
+}
+
+extension TabletStrokes {
+    var words: String {
+        switch self {
+        case .off: L("Off")
+        case .fading: L("For a few seconds")
         }
     }
 }

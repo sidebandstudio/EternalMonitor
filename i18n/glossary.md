@@ -100,6 +100,8 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Mouse | Ratón | الفأرة | 鼠标 | माउस | Мышь | マウス | Mouse | Souris | Maus | 마우스 |
 | Touchscreen | Pantalla táctil | شاشة لمس | 触摸屏 | टचस्क्रीन | Сенсорный экран | タッチスクリーン | Tela sensível ao toque | Écran tactile | Touchscreen | 터치스크린 |
 | Drawing area | Área de dibujo | منطقة الرسم | 绘画区域 | ड्रॉइंग क्षेत्र | Область рисования | 描画エリア | Área de desenho | Zone de dessin | Zeichenbereich | 그리기 영역 |
+| Grid (on the graphics tablet: Wide, Fine or Off) | Cuadrícula | الشبكة | 网格 | ग्रिड | Сетка | グリッド | Grade | Quadrillage | Raster | 격자 |
+| Show strokes | Mostrar trazos | إظهار ما ترسمه | 显示笔迹 | स्ट्रोक दिखाएँ | Показывать штрихи | 線を表示 | Mostrar traços | Afficher les traits | Striche zeigen | 획 표시 |
 | Bar (at the top of the picture, opens the controls) | barra | شريط | 横条 | पट्टी | полоска | バー | barra | barre | Balken | 막대 |
 | Automatic | Automático | تلقائي | 自动 | ऑटोमैटिक | Автоматически | 自動 | Automático | Automatique | Automatisch | 자동 |
 | Picture | Imagen | الصورة | 画面 | तस्वीर | Изображение | 映像 | Imagem | Image | Bild | 화면 |
