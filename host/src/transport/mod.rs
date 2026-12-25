@@ -841,6 +841,10 @@ pub async fn start_sender(
                         }
                         let datagram = datagram.as_slice();
                         let classified = classify(datagram);
+                        let is_call = || matches!(eternal_wire::v2::control::parse_control(datagram), Ok((_, ControlMessage::Call(_))));
+                        if src.link.is_usb() && !is_call() {
+                            shared.cables.tried(src);
+                        }
                         // A browser's link is encrypted by the browser viewer.
                         if !matches!(src.link, LinkId::Browser { .. }) && !matches!(classified, Classified::LegacyHello) {
                             if let Some(actions) = v3::on_datagram(&shared, src, datagram, &config, now()) {
