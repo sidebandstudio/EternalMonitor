@@ -67,8 +67,10 @@ if [ "${EM_BUILD_ONLY:-0}" != 1 ]; then
 fi
 # A simulator that has just started stays busy for minutes, and the first test to
 # open the app ran into XCTest's own time limit. Nothing is compiled here in the
-# meantime, so wait until a system app opens quickly twice in a row.
+# meantime, so turn off what no test needs, and wait until a system app opens
+# quickly twice in a row.
 if [ "${EM_PREBUILT:-0}" = 1 ] && [ "${EM_SETTLE:-1}" = 1 ]; then
+    "$ROOT/scripts/ci_quiet_simulator.sh" "$UDID"
     quick=0 began=$SECONDS
     while [ "$quick" -lt 2 ] && [ $((SECONDS - began)) -lt 240 ]; do
         opened=$SECONDS
