@@ -77,6 +77,9 @@ The Windows host and the iPad app must agree byte for byte.
   holds traces that both must pass.
 - New messages and fields must be negotiated with capability bits, so older builds
   ignore what they don't know.
+- `proto/testdata/every_role.json` says what must be true for each device role with
+  each mode of the computer. A new mode, role or `FEATURE_` bit needs its place there.
+  `scripts/e2e_every_role.sh` lets the real app meet the real program by it.
 
 ## User-facing text
 
@@ -95,6 +98,10 @@ or screenshots of someone's desktop. The host log records the current pairing co
 Describe what changed and why, and how you tested it: the commands you ran and,
 for hardware changes, the GPU, Windows version and iPad model. Screenshots help for
 UI changes. Draft pull requests are welcome if you'd like feedback early.
+
+CI tests a draft on Linux, Windows, macOS and an iPad with iOS 18, so the
+answer comes sooner. The small iPhone, the iPhone Duo, the oldest iOS, streaming
+from the simulator and the browser viewer follow once you mark it ready for review.
 
 ## Maintainer review
 

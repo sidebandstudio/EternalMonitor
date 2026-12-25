@@ -79,6 +79,8 @@ mod star_ask;
 mod store_code;
 mod streaming;
 mod tablet_monitor;
+#[cfg(all(debug_assertions, feature = "test-hooks"))]
+pub mod test_window;
 mod theme;
 mod tour;
 #[cfg(any(windows, test))]
