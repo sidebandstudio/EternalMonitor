@@ -6,7 +6,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
-use eframe::egui::vec2;
+use eframe::egui::{accesskit::Role, vec2};
+use egui_kittest::kittest::{By, Queryable};
 use egui_kittest::Harness;
 use eternal_host::control::{CaptureTarget, GuiControl, SharedControl};
 use eternal_host::gui::{AnalyzerApp, Platform};
@@ -41,6 +42,26 @@ fn started() -> SharedControl {
     shared
 }
 
+/// Every row of both pages of settings is drawn, and none is touched.
+fn look_at_the_settings(window: &mut Harness<'_, AnalyzerApp>) {
+    // By its name in English, whatever the language.
+    let mut open = |id: &'static str, role: Role| {
+        let node = window.get(
+            By::new()
+                .role(role)
+                .predicate(move |node| node.author_id() == Some(id)),
+        );
+        node.click();
+        window.run_steps(12);
+    };
+    open("Settings", Role::Button);
+    open("Advanced", Role::Button);
+    open("iPad tab", Role::Tab);
+    open("More", Role::Button);
+    let limit = By::new().role(Role::ComboBox);
+    window.get(limit.predicate(|node| node.author_id() == Some("Quality limit")));
+}
+
 /// Opens the window for a while, and has it save everything it knows.
 fn open_and_save(platform: Platform) -> SharedControl {
     let shared = started();
@@ -50,11 +71,12 @@ fn open_and_save(platform: Platform) -> SharedControl {
         supervisor_tx,
     };
     let mut window = Harness::builder()
-        .with_size(vec2(820.0, 640.0))
+        .with_size(vec2(820.0, 3000.0))
         .with_step_dt(0.25)
         .wgpu()
         .build_eframe(|cc| AnalyzerApp::for_platform(cc, control, platform));
     window.run_steps(12);
+    look_at_the_settings(&mut window);
     // It saves for a new token, and there the same one stands again.
     {
         let mut pairing = shared.pairing.lock();
