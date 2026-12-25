@@ -190,6 +190,25 @@ final class ChangingTheScreenTests: XCTestCase {
         XCTAssertEqual(manager.state, .connected)
     }
 
+    func testDeckConnectsWithoutInputWhileThePCIsAGraphicsTablet() async throws {
+        UserDefaults.standard.set(true, forKey: "onlyDeck")
+        UserDefaults.standard.set(true, forKey: "controlPC")
+        let host = FakeUDPHost()
+        let caps = HelloAck.hostCapTablet | HelloAck.hostCapDeck | HelloAck.hostCapDeviceSettings
+        let manager = try await stream(host, caps: caps)
+        defer { manager.cancel() }
+        let offered = try XCTUnwrap(host.lastHello).featureCaps
+        XCTAssertNotEqual(offered & Hello2.featureOnlyDeck, 0)
+        XCTAssertEqual(offered & (Hello2.featureTablet | Hello2.featureWantsInput), 0)
+        XCTAssertTrue(manager.showsOnlyDeck)
+        XCTAssertTrue(manager.deck.isConnected)
+        XCTAssertFalse(manager.sessionTabletMode)
+        XCTAssertFalse(manager.sessionWantsInput)
+        XCTAssertNil(manager.videoDecoder)
+        let messages = await Task.detached { host.received(within: 1) }.value
+        XCTAssertTrue(messages.contains(.receiverReport))
+    }
+
     /// The full screen of buttons waits for its PC. The way back works then
     /// too, also for a try that already asked for the buttons alone.
     func testTheWayBackFromTheDeckNeedsNoPC() async throws {
