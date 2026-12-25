@@ -980,12 +980,13 @@ final class OnlyPrivatelyTests: XCTestCase {
     /// PC has that name: not at all if it is an older one's, and only beside
     /// its network name if it is a private one's.
     func testWhatAComputerIsCalledIsNoOtherPCsName() async throws {
-        ComputerNames.shared.forgetAll()
         addTeardownBlock { @MainActor in ComputerNames.shared.forgetAll() }
         let old = Data(33...48)
         for (n, called) in ["Test PC", "Living room", "Main PC"].enumerated() {
             let id = id16(0xE0 + UInt8(n)), pc = UpdatedPC(host: id, key: theirs, token: old, pairs: "Laptop", computer: called)
             KnownPCs.forgetAll()
+            // Or the PC before, of the same network name, answers for this one until it speaks.
+            ComputerNames.shared.forgetAll()
             storage.values = [:]
             pc.start(); defer { pc.stop() }
             let manager = try app(for: OtherPC()); defer { manager.cancel() }
