@@ -1,0 +1,57 @@
+import XCTest
+
+// XCTest looks for the first time after a second, even at what is already
+// there, and then once a second. In some parts of the UI tests half the time
+// went by between two looks. These look at once and then ten times a second.
+// Swift prefers a module's own names to the ones it imports, so every test
+// here uses them without saying so.
+
+extension XCUIElement {
+    /// Whether the element is there within `timeout` seconds. If it is, it has
+    /// a moment to finish fading or sliding in: the tests go on to press and
+    /// measure what came with it.
+    func waitForExistence(timeout: TimeInterval) -> Bool {
+        guard looks(within: timeout, { self.exists }) else { return false }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.3))
+        return true
+    }
+
+    /// Whether the element is gone within `timeout` seconds.
+    func waitForNonExistence(timeout: TimeInterval) -> Bool {
+        looks(within: timeout) { !self.exists }
+    }
+}
+
+/// Whether `condition` holds within `timeout` seconds. The last look begins
+/// after them, so a slow look before does not make it a failure.
+func looks(within timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+    let end = Date(timeIntervalSinceNow: timeout)
+    while true {
+        let last = Date() >= end
+        if condition() { return true }
+        if last { return false }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+    }
+}
+
+/// Fulfilled once `predicate` holds for `object`.
+final class XCTNSPredicateExpectation: XCTestExpectation, @unchecked Sendable {
+    private let predicate: NSPredicate
+    private let object: Any?
+
+    init(predicate: NSPredicate, object: Any?) {
+        self.predicate = predicate
+        self.object = object
+        super.init(description: "Expect predicate `\(predicate)` for object \(object.map { "\($0)" } ?? "nil")")
+        look(after: 0)
+    }
+
+    /// Looks again only after a look, because a look can run the run loop too.
+    private func look(after seconds: TimeInterval) {
+        let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            if self.predicate.evaluate(with: self.object) { self.fulfill() } else { self.look(after: 0.1) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+}
