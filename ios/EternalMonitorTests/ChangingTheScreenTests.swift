@@ -82,6 +82,8 @@ final class ChangingTheScreenTests: XCTestCase {
     /// and an older PC, which doesn't know the word, never gets it.
     func testThePCHearsWhereItsSoundPlays() async throws {
         UserDefaults.standard.set(true, forKey: "playPCaudio")
+        // A graphics tablet plays nothing.
+        UserDefaults.standard.set(false, forKey: "drawingMode")
         let host = FakeUDPHost()
         let manager = try await stream(host)
         defer { manager.cancel() }
