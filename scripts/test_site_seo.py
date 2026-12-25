@@ -7,7 +7,8 @@ import unittest
 
 DOCS = pathlib.Path(__file__).resolve().parents[1] / "docs"
 SITE = "https://eternalmonitor.dev/"
-PAGES = {path.name: path.read_text(encoding="utf-8") for path in sorted(DOCS.glob("*.html"))}
+# google….html only proves to Google Search Console that the site is ours.
+PAGES = {path.name: path.read_text(encoding="utf-8") for path in sorted(DOCS.glob("[!g]*.html"))}
 LLMS = (DOCS / "llms.txt").read_text(encoding="utf-8")
 
 
