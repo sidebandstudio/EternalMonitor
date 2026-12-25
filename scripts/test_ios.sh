@@ -67,8 +67,10 @@ if [ "${EM_BUILD_ONLY:-0}" != 1 ]; then
 fi
 # A simulator that has just started stays busy for minutes, and the first test to
 # open the app ran into XCTest's own time limit. Nothing is compiled here in the
-# meantime, so wait until a system app opens quickly twice in a row.
+# meantime, so turn off what no test needs, and wait until a system app opens
+# quickly twice in a row.
 if [ "${EM_PREBUILT:-0}" = 1 ] && [ "${EM_SETTLE:-1}" = 1 ]; then
+    "$ROOT/scripts/ci_quiet_simulator.sh" "$UDID"
     quick=0 began=$SECONDS
     while [ "$quick" -lt 2 ] && [ $((SECONDS - began)) -lt 240 ]; do
         opened=$SECONDS
@@ -87,7 +89,7 @@ if [ "${EM_PREBUILT:-0}" != 1 ]; then
     # Compiling while a software encoder and a newly booting simulator compete
     # for the runner's three CPUs can starve both the host and UI automation.
     if ! xcodebuild build-for-testing -project "$ROOT/ios/EternalMonitor.xcodeproj" -scheme EternalMonitor \
-        "${destination[@]}" -parallel-testing-enabled NO \
+        "${destination[@]}" -parallel-testing-enabled NO -enableCodeCoverage NO \
         -derivedDataPath "$DERIVED" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- "$@" > "$LOG" 2>&1; then
         tail -60 "$LOG"
         exit 1
@@ -176,6 +178,11 @@ if sys.argv[5]=='1':
     if not code: sys.exit('No pairing code in the host log')
     env.update(EM_PAIRING_CODE=code, EM_PAIRING_HOST=os.environ.get('EM_PAIRING_HOST','127.0.0.1:19878'),
                EM_PRIVATE=os.environ.get('EM_PRIVATE','0'))
+if os.environ.get('GITHUB_ACTIONS')=='true':
+    # Otherwise Xcode films every test and throws the film away if it passes.
+    # Of one that fails, pictures of its steps are left.
+    for name in ['EternalMonitorTests','EternalMonitorUITests']:
+        data[name]['PreferredScreenCaptureFormat']='screenshots'
 runfile.write_bytes(plistlib.dumps(data))
 print(runfile)
 PYRUN

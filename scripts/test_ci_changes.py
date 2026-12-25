@@ -60,7 +60,8 @@ class CiChangesTest(unittest.TestCase):
         expected = {
             'rust-windows': 'rust', 'rust-macos': 'rust', 'browser-viewer': 'rust',
             'ios-app': 'ios stream', 'ios-build': 'ios', 'ios-iphone': 'ios',
-            'duo-app': 'ios stream', 'pc-current': 'ios stream', 'pc-older': 'ios stream', 'ios-duo': 'ios stream',
+            'duo-app': 'ios stream', 'pc-current': 'ios stream', 'pc-older': 'ios stream',
+            'ios-duo': 'ios', 'duo-pc': 'ios stream',
             'stream-app': 'stream', 'system-e2e': 'stream',
         }
         self.assertEqual(set(re.findall(r'(?m)^  ([a-z0-9-]+):$', WORKFLOW.split('\njobs:\n')[1])),

@@ -69,6 +69,8 @@ jobs:
           # Lints too, and tests Setup: the other part takes as long as all of it.
           - part: streaming, lint and Setup
             tests: --only e2e_synthetic
+            # With 3, a stream now and then missed what it has to reach in time.
+            at_once: 2
             lint: true
           - part: everything else
             tests: --except e2e_synthetic
@@ -122,6 +124,7 @@ jobs:
           # A test program that ends on a memory fault leaves nothing else that
           # says where.
           RUST_BACKTRACE: 1
+          EM_AT_ONCE: ${{ matrix.at_once }}
         run: python scripts/cargo_shard.py ${{ matrix.tests }}
 
       - name: Test virtual display task scripts
@@ -174,35 +177,33 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: streaming
+          - part: streaming and lint
             tests: --only e2e_synthetic
-          # Draws the window and compares the pictures.
-          - part: window
-            tests: --only 'gui_*'
+            # With 3, a stream now and then missed what it has to reach in time.
+            at_once: 2
+            lint: true
+          # Draws the window too, and compares the pictures.
           - part: everything else
-            tests: --except e2e_synthetic 'gui_*'
+            tests: --except e2e_synthetic
     steps:
       - uses: actions/checkout@v4
-      - name: Install FFmpeg 7.1 SDK
-        run: brew install ffmpeg@7 pkgconf
+      - uses: ./.github/actions/ffmpeg
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: dev
           save-if: false
       - name: Lint workspace
-        if: matrix.part == 'streaming'
-        env:
-          PKG_CONFIG_PATH: /opt/homebrew/opt/ffmpeg@7/lib/pkgconfig
+        if: matrix.lint
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Test workspace
         if: ${{ !cancelled() }}
         # Goes on after a failure, so one run draws every picture that changed.
         env:
-          PKG_CONFIG_PATH: /opt/homebrew/opt/ffmpeg@7/lib/pkgconfig
           RUST_BACKTRACE: 1
+          EM_AT_ONCE: ${{ matrix.at_once }}
         run: python3 scripts/cargo_shard.py ${{ matrix.tests }}
       - name: Test the iPad's transport v3 core against the Rust reference
-        if: ${{ !cancelled() && matrix.part == 'everything else' }}
+        if: ${{ !cancelled() && !matrix.lint }}
         # Golden transcripts, the state machine, fuzz-like parser tests and a
         # live loopback run against the Rust host table.
         env:
@@ -211,7 +212,7 @@ jobs:
       - name: Check the host-gui-snapshots artifact for secret values
         # Artifacts are public and not masked like the job log.
         id: snapshot-scan
-        if: always() && matrix.part == 'window'
+        if: always() && !matrix.lint
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/artifact_secrets.py scan --secrets GITHUB_TOKEN host/tests/snapshots/
@@ -260,11 +261,8 @@ jobs:
           "FFMPEG_DIR=C:\ffmpeg" | Out-File -FilePath $env:GITHUB_ENV -Append
           "LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Append
           "C:\ffmpeg\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
-      - name: Install FFmpeg 7.1 SDK (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          brew install ffmpeg@7 pkgconf
-          echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@7)/lib/pkgconfig" >> "$GITHUB_ENV"
+      - if: runner.os == 'macOS'
+        uses: ./.github/actions/ffmpeg
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -272,8 +270,16 @@ jobs:
           save-if: false
       - name: Lint the host with the viewer
         run: cargo clippy -p eternal-host --all-targets --features browser-viewer --locked -- -D warnings
+      - name: Build the viewer and its tests
+        run: cargo test -p eternal-host --features browser-viewer --locked --lib --test browser_viewer --no-run
+      - name: Test the host with the viewer in it
+        env:
+          # Most of the time these wait, as in scripts/cargo_shard.py.
+          RUST_TEST_THREADS: 8
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/cargo_test.py -p eternal-host --features browser-viewer --locked --lib
       - name: Test the viewer
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/cargo_test.py -p eternal-host --features browser-viewer --locked --lib --test browser_viewer
+        if: ${{ !cancelled() }}
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/cargo_test.py -p eternal-host --features browser-viewer --locked --test browser_viewer
 
   # The app and its tests, built once for every iPad and iPhone below.
   # scripts/test_ios_parts.py checks that what one part skips, another runs.
@@ -316,21 +322,49 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: unit tests
-            tests: EternalMonitorTests
-          - part: connecting
-            tests: EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests EternalMonitorUITests/WhatsNewUITests
-          - part: settings and buttons
-            tests: EternalMonitorUITests/SettingsTests EternalMonitorUITests/DeckScreenTests
+          # Each part begins with some of the unit tests. The long ones wait more than
+          # they compute, and a new simulator is busy with itself for minutes.
           - part: panel and tour
-            tests: EternalMonitorUITests/ControlPanelTests EternalMonitorUITests/TourTests
+            tests: >-
+              EternalMonitorTests/PCReturnTests
+              EternalMonitorTests/OnlyPrivatelyTests
+              EternalMonitorUITests/ControlPanelTests
+              EternalMonitorUITests/TourTests
+          - part: settings
+            tests: >-
+              EternalMonitorTests/ComingBackTests
+              EternalMonitorTests/USBLinkFailureTests
+              EternalMonitorTests/GoodbyeTests
+              EternalMonitorUITests/SettingsTests
+          - part: connecting
+            tests: >-
+              EternalMonitorTests/PrivateConnectionTests
+              EternalMonitorTests/MovedPCTests
+              EternalMonitorTests/NoVideoFallbackTests
+              EternalMonitorUITests/ConnectScreenTests
+          - part: buttons and welcome
+            tests: >-
+              EternalMonitorTests
+              EternalMonitorUITests/DeckScreenTests
+              EternalMonitorUITests/WelcomeTests
+              EternalMonitorUITests/WhatsNewUITests
+            skip: >-
+              EternalMonitorTests/PCReturnTests
+              EternalMonitorTests/OnlyPrivatelyTests
+              EternalMonitorTests/ComingBackTests
+              EternalMonitorTests/USBLinkFailureTests
+              EternalMonitorTests/GoodbyeTests
+              EternalMonitorTests/PrivateConnectionTests
+              EternalMonitorTests/MovedPCTests
+              EternalMonitorTests/NoVideoFallbackTests
           # The oldest iOS the app runs on, once through every screen. Get help hung there and nowhere else.
-          - part: iOS 17, unit tests
-            runtime: 17.5
-            tests: EternalMonitorTests
-          - part: iOS 17, screens
+          - part: iOS 17, connecting
             runtime: 17.5
             tests: >-
+              EternalMonitorTests/PCReturnTests
+              EternalMonitorTests/ComingBackTests
+              EternalMonitorTests/OnlyPrivatelyTests
+              EternalMonitorTests/USBLinkFailureTests
               EternalMonitorUITests/WelcomeTests/testAFreshInstallStartsWithOneButton
               EternalMonitorUITests/WhatsNewUITests/testAfterAnUpdateThePageComesBeforeTheComputers
               EternalMonitorUITests/ConnectScreenTests/testThePCsAreTheButtons
@@ -339,6 +373,10 @@ jobs:
               EternalMonitorUITests/ConnectScreenTests/testHelpShowsTheReportBeforeItGoes
               EternalMonitorUITests/ConnectScreenTests/testSendFeedbackStaysWhenThePCComesBack
               EternalMonitorUITests/ConnectScreenTests/testDiagnosticsCanBeCopiedAndSharedWithoutAConnection
+          - part: iOS 17, other screens
+            runtime: 17.5
+            tests: >-
+              EternalMonitorTests
               EternalMonitorUITests/SettingsTests/testAdvancedIsFoldedAndHoldsTheRest
               EternalMonitorUITests/SettingsTests/testAboutHasTheVersionAndTheWebsite
               EternalMonitorUITests/SettingsTests/testHelpOpensFromSettingsAndStaysWhenThePCComesBack
@@ -351,6 +389,11 @@ jobs:
               EternalMonitorUITests/DeckScreenTests/testThePanelHasBothTabs
               EternalMonitorUITests/DeckScreenTests/testAPressIsSent
               EternalMonitorUITests/DeckScreenTests/testTheFirstTouchInTheDarkOnlyWakesIt
+            skip: >-
+              EternalMonitorTests/PCReturnTests
+              EternalMonitorTests/ComingBackTests
+              EternalMonitorTests/OnlyPrivatelyTests
+              EternalMonitorTests/USBLinkFailureTests
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
@@ -385,9 +428,11 @@ jobs:
           EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
           EM_PREBUILT: 1
           TESTS: ${{ matrix.tests }}
+          SKIP: ${{ matrix.skip }}
         run: |
           choice=()
           for tests in $TESTS; do choice+=("-only-testing:$tests"); done
+          for tests in $SKIP; do choice+=("-skip-testing:$tests"); done
           scripts/test_ios.sh "${choice[@]}"
       - name: Check the ios-test-evidence artifact for secret values
         # Artifacts are public and not masked like the job log.
@@ -421,16 +466,40 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: unit tests
-            tests: EternalMonitorTests
           - part: connecting
-            tests: EternalMonitorUITests/ConnectScreenTests
-          - part: welcome, pairing and camera
-            tests: EternalMonitorUITests/WelcomeTests EternalMonitorUITests/WhatsNewUITests EternalMonitorUITests/PairingLandscapeTests EternalMonitorUITests/CameraScreenTests
-          - part: settings and buttons
-            tests: EternalMonitorUITests/SettingsTests EternalMonitorUITests/DeckScreenTests EternalMonitorUITests/LowScreenTests
+            tests: >-
+              EternalMonitorTests/NoPictureTimeoutTests
+              EternalMonitorTests/ChangingTheScreenTests
+              EternalMonitorUITests/ConnectScreenTests
+          - part: settings
+            tests: >-
+              EternalMonitorTests/USBLinkFailureTests
+              EternalMonitorUITests/SettingsTests
+              EternalMonitorUITests/LowScreenTests
           - part: panel and tour
-            tests: EternalMonitorUITests/ControlPanelTests EternalMonitorUITests/TourTests
+            tests: >-
+              EternalMonitorTests/PCReturnTests
+              EternalMonitorUITests/ControlPanelTests
+              EternalMonitorUITests/TourTests
+          - part: welcome, pairing and camera
+            tests: >-
+              EternalMonitorTests/ComingBackTests
+              EternalMonitorTests/OnlyPrivatelyTests
+              EternalMonitorUITests/WelcomeTests
+              EternalMonitorUITests/WhatsNewUITests
+              EternalMonitorUITests/PairingLandscapeTests
+              EternalMonitorUITests/CameraScreenTests
+          - part: buttons
+            tests: >-
+              EternalMonitorTests
+              EternalMonitorUITests/DeckScreenTests
+            skip: >-
+              EternalMonitorTests/NoPictureTimeoutTests
+              EternalMonitorTests/ChangingTheScreenTests
+              EternalMonitorTests/USBLinkFailureTests
+              EternalMonitorTests/PCReturnTests
+              EternalMonitorTests/ComingBackTests
+              EternalMonitorTests/OnlyPrivatelyTests
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
     steps:
@@ -458,9 +527,11 @@ jobs:
           EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
           EM_PREBUILT: 1
           TESTS: ${{ matrix.tests }}
+          SKIP: ${{ matrix.skip }}
         run: |
           choice=()
           for tests in $TESTS; do choice+=("-only-testing:$tests"); done
+          for tests in $SKIP; do choice+=("-skip-testing:$tests"); done
           scripts/test_ios.sh "${choice[@]}"
       - name: Check the iphone-test-evidence artifact for secret values
         id: evidence-scan
@@ -523,10 +594,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Install FFmpeg 7.1 SDK
-        run: |
-          brew install ffmpeg@7 pkgconf
-          echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@7)/lib/pkgconfig" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/ffmpeg
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: stream-host
@@ -557,15 +625,21 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Install FFmpeg 7.1 SDK
-        run: |
-          brew install ffmpeg@7 pkgconf
-          echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@7)/lib/pkgconfig" >> "$GITHUB_ENV"
-      - uses: Swatinem/rust-cache@v2
+      # It never changes, so rust-cache.yml keeps it.
+      - uses: actions/cache/restore@v4
+        id: kept
+        with:
+          path: build/pc-0.3.9
+          key: pc-0.3.9-091f8fe2-1
+      - if: steps.kept.outputs.cache-hit != 'true'
+        uses: ./.github/actions/ffmpeg
+      - if: steps.kept.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
         with:
           shared-key: stream-host
           save-if: false
       - name: Build
+        if: steps.kept.outputs.cache-hit != 'true'
         # Many people update the app first, and 0.3.9 never met a phone.
         run: |
           EM_HOST_COMMIT=091f8fe2a1dc319be3aad9dc93e9dd6e0f84cfdd scripts/build_test_host.sh
@@ -586,22 +660,14 @@ jobs:
 
   ios-duo:
     name: iOS (iPhone Duo, ${{ matrix.part }})
-    needs: [changes, duo-app, pc-current, pc-older]
-    if: ${{ !cancelled() && needs.duo-app.result == 'success' && needs.pc-current.result == 'success' && needs.pc-older.result == 'success' && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.stream != 'false') }}
+    needs: [changes, duo-app]
+    if: ${{ !cancelled() && needs.duo-app.result == 'success' && needs.changes.outputs.ios != 'false' }}
     runs-on: xcode-27
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
-          # Folds and unfolds it while it connects, pairs and streams.
-          - part: folding the screens
-            host: current
-            tests: EternalMonitorUITests/DuoFoldTests/testSettingsPagesStayAcrossFolds EternalMonitorUITests/DuoFoldTests/testEveryConnectScreenStaysAcrossFolds EternalMonitorUITests/DuoFoldTests/testFoldingWhileAFingerDraws EternalMonitorUITests/DuoFoldTests/testFoldingWhileThePCChangesTheMode
-          - part: folding while it streams
-            host: current
-            tests: EternalMonitorUITests/DuoFoldTests
-            skip: EternalMonitorUITests/DuoFoldTests/testSettingsPagesStayAcrossFolds EternalMonitorUITests/DuoFoldTests/testEveryConnectScreenStaysAcrossFolds EternalMonitorUITests/DuoFoldTests/testFoldingWhileAFingerDraws EternalMonitorUITests/DuoFoldTests/testFoldingWhileThePCChangesTheMode
           # Its unit tests, and UI tests for each kind of screen.
           - part: closed, panel and camera
             tests: >-
@@ -623,6 +689,71 @@ jobs:
               EternalMonitorUITests/ConnectScreenTests/testHelpShowsTheReportBeforeItGoes
               EternalMonitorUITests/PairingLandscapeTests
               EternalMonitorUITests/DeckScreenTests
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: duo-app
+          path: build
+      - name: Unpack the app
+        run: mkdir -p /tmp/eternalmonitor-ios-tests && tar -xf build/duo-app.tar -C /tmp/eternalmonitor-ios-tests
+      - name: Create an iPhone Duo simulator, folded closed
+        # The tests expect its outer screen. Nothing public folds a simulator.
+        id: sim
+        run: |
+          DEVICE_TYPE=com.apple.CoreSimulator.SimDeviceType.iPhone-Duo
+          UDID=$(python3 scripts/ci_simulator.py ciduo "$DEVICE_TYPE" com.apple.CoreSimulator.SimRuntime.iOS-27-1)
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl spawn "$UDID" /tmp/eternalmonitor-ios-tests/Build/Products/duo-hinge 0
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+      - name: Run its tests
+        env:
+          EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
+          EM_PREBUILT: 1
+          TESTS: ${{ matrix.tests }}
+        run: |
+          choice=()
+          for tests in $TESTS; do choice+=("-only-testing:$tests"); done
+          scripts/test_ios.sh "${choice[@]}"
+      - name: Check the duo-test-evidence artifact for secret values
+        id: evidence-scan
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/artifact_secrets.py scan --secrets GITHUB_TOKEN build/ios-tests-*.log build/ios-tests-*.xcresult build/screenshots/ui-*
+      - name: Retain iPhone Duo test evidence
+        if: always() && steps.evidence-scan.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: duo-test-evidence-${{ matrix.part }}
+          path: |
+            build/ios-tests-*.log
+            build/ios-tests-*.xcresult
+            build/screenshots/ui-*
+          retention-days: 7
+
+  # With a PC program. The tests above need none and don't wait for one.
+  duo-pc:
+    name: iOS (iPhone Duo, ${{ matrix.part }})
+    needs: [changes, duo-app, pc-current, pc-older]
+    if: ${{ !cancelled() && needs.duo-app.result == 'success' && needs.pc-current.result == 'success' && needs.pc-older.result == 'success' && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.stream != 'false') }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Folds and unfolds it while it connects, pairs and streams.
+          - part: folding the screens
+            host: current
+            tests: EternalMonitorUITests/DuoFoldTests/testSettingsPagesStayAcrossFolds EternalMonitorUITests/DuoFoldTests/testEveryConnectScreenStaysAcrossFolds EternalMonitorUITests/DuoFoldTests/testFoldingWhileAFingerDraws EternalMonitorUITests/DuoFoldTests/testFoldingWhileThePCChangesTheMode
+          - part: folding while it streams
+            host: current
+            tests: EternalMonitorUITests/DuoFoldTests
+            skip: EternalMonitorUITests/DuoFoldTests/testSettingsPagesStayAcrossFolds EternalMonitorUITests/DuoFoldTests/testEveryConnectScreenStaysAcrossFolds EternalMonitorUITests/DuoFoldTests/testFoldingWhileAFingerDraws EternalMonitorUITests/DuoFoldTests/testFoldingWhileThePCChangesTheMode
           - part: PC with 0.3.9
             host: 0.3.9
             tests: >-
@@ -639,14 +770,12 @@ jobs:
       - name: Unpack the app
         run: mkdir -p /tmp/eternalmonitor-ios-tests && tar -xf build/duo-app.tar -C /tmp/eternalmonitor-ios-tests
       - uses: actions/download-artifact@v4
-        if: matrix.host
         with:
           name: pc-${{ matrix.host }}
           path: build/pc
-      - name: Put the PC program and its FFmpeg in place
-        if: matrix.host
+      - uses: ./.github/actions/ffmpeg
+      - name: Put the PC program in place
         run: |
-          brew install ffmpeg@7
           mkdir -p target/release
           install -m 755 build/pc/eternal-host target/release/eternal-host
       - name: Create an iPhone Duo simulator, folded closed
@@ -745,10 +874,7 @@ jobs:
           done
           xcrun simctl list devices booted
           xcrun simctl shutdown all
-      - name: Install FFmpeg 7.1
-        run: |
-          brew install ffmpeg@7 pkgconf
-          echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@7)/lib/pkgconfig" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/ffmpeg
       - uses: actions/download-artifact@v4
         with:
           name: ios-app
@@ -776,22 +902,9 @@ jobs:
           # Finish the cold boot before compilation gives background setup time to settle.
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
-          # This daemon forwards the simulator's live diagnostic stream and
-          # consumes a CPU on the three-core VM. Milestones are read directly
-          # from the app's file mirror; host logs and screenshots stay enabled.
-          xcrun simctl spawn "$UDID" launchctl bootout system/com.apple.diagnosticd
-          # This app does not use push notifications. Hosted process samples
-          # show apsd and its launchd traffic consuming another CPU fraction.
-          xcrun simctl spawn "$UDID" launchctl print system/com.apple.apsd
-          xcrun simctl spawn "$UDID" launchctl bootout system/com.apple.apsd
-          # The three-core VM also starts Health and speech data maintenance
-          # during app launch. Resource traces show these unrelated services
-          # competing with both software codecs. Only this disposable streaming
-          # simulator is trimmed; the iOS unit/UI job keeps its normal services.
-          for service in com.apple.healthappd com.apple.healthd com.apple.triald com.apple.sirittsd; do
-            xcrun simctl spawn "$UDID" launchctl print "user/$(id -u)/$service"
-            xcrun simctl spawn "$UDID" launchctl bootout "user/$(id -u)/$service"
-          done
+          # Resource traces showed the simulator's own services competing with
+          # both software codecs for the three processors.
+          scripts/ci_quiet_simulator.sh "$UDID"
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
           sysctl -n hw.model hw.ncpu hw.memsize
       - name: Measure standalone software codec capacity
