@@ -311,6 +311,8 @@ final class CameraTests: XCTestCase {
         model.start(.front)
         await wait("the camera") { model.isOn }
         camera.hold(true)
+        // The program takes more now, which waits.
+        model.heard(CameraMessage.wanted, wanted(1, 1080))
         // Longer than a camera without pictures would have.
         try? await Task.sleep(for: .seconds(2.5))
         XCTAssertEqual(model.phase, .on(.front, limit: nil))
@@ -318,6 +320,7 @@ final class CameraTests: XCTestCase {
         pc.forget()
         camera.hold(false)
         await wait("pictures again") { self.pc.pieces.count > 30 }
+        model.heard(CameraMessage.wanted, wanted(1, 1080))
         XCTAssertEqual(model.phase, .on(.front, limit: nil))
         XCTAssertEqual(camera.restarts, 0)
         model.stop()
@@ -791,7 +794,8 @@ private final class HeldCamera: CameraSource, @unchecked Sendable {
 
     func start(_ side: CameraSide, lines: Int, on queue: DispatchQueue) -> Bool {
         lock.withLock { self.queue = queue }
-        return pictures.start(side, lines: lines, on: queue)
+        // As the system does while it holds the camera back.
+        return pictures.start(side, lines: lines, on: queue) && !pictures.isDark
     }
 
     func restart() -> Bool {

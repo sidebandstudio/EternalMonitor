@@ -224,7 +224,8 @@ final class CameraFeed: @unchecked Sendable {
     }
 
     private func adjust() {
-        guard side != nil, quality.lines != lines else { return }
+        // Nor can it be changed while it is held back.
+        guard side != nil, !isHeld, quality.lines != lines else { return }
         open()
     }
 

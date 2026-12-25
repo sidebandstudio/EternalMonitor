@@ -325,13 +325,18 @@ extension CameraModel {
 
     /// The real camera, or for screenshots a picture made here.
     static func make() -> CameraModel {
-        guard UIPreview.mode.hasPrefix("camera") else { return CameraModel() }
+        guard UIPreview.mode.hasPrefix("camera") || UIPreview.filmsOnTheDeck else { return CameraModel() }
         let access = Access(status: { UIPreview.mode.hasSuffix("refused") ? .denied : .authorized }, request: { true })
-        return CameraModel(access: access, silence: .seconds(3600), settling: .zero) { TestCamera() }
+        return CameraModel(access: access, silence: .seconds(3600), settling: .zero) {
+            let camera = TestCamera()
+            camera.isDark = UIPreview.mode.hasSuffix("dark")
+            return camera
+        }
     }
 
     /// A program wants the camera. "-on" says yes, "-off" stops it again, and
     /// "-other" says yes before another program comes, which stays after a no.
+    /// With "-dark" no picture ever comes.
     func preview() {
         isSwitchedOn = true
         func wants(_ other: UInt8, isRefused: Bool = false) {
@@ -354,7 +359,7 @@ extension CameraModel {
             }
         }
         wants(0)
-        if UIPreview.mode.hasSuffix("on") || UIPreview.mode.hasSuffix("other") { start(.front) }
+        if UIPreview.mode.hasSuffix("on") || UIPreview.mode.hasSuffix("other") || UIPreview.filmsOnTheDeck { start(.front) }
         if UIPreview.mode.hasSuffix("other") { wants(2) }
         if UIPreview.mode.hasSuffix("off") { notNow() }
     }
