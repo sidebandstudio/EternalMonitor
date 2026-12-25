@@ -1,4 +1,4 @@
-# The file name is the category's slug: Discussions > Questions.
+# The file name is the category's slug: Discussions > Q&A.
 body:
   - type: textarea
     id: question
@@ -11,4 +11,4 @@ body:
     id: setup
     attributes:
       label: Your devices and version
-      placeholder: Windows PC, iPad, Stable
+      placeholder: Windows PC or Mac, iPad or iPhone, Stable or Beta

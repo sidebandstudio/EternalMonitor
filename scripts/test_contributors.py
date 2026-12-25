@@ -48,6 +48,16 @@ class ContributorsTest(unittest.TestCase):
         self.assertEqual(self.update([account("aaron", 9), PEOPLE[1]]), ["anna", "aaron"])
         self.assertEqual(sorted(p.name for p in self.photos.iterdir()), ["aaron.webp", "anna.webp"])
 
+    def test_translations_get_the_same_people(self):
+        (self.root / "i18n").mkdir()
+        german = self.root / "i18n" / "README.de.md"
+        german.write_text(f"Hallo\n{co.START}\n{co.END}\nBis bald\n", encoding="utf-8")
+        people = self.update()
+        text = german.read_text(encoding="utf-8")
+        self.assertEqual(re.findall(r'src="\.\./\.github/contributors/([\w-]+)\.webp', text), people)
+        self.assertIn('href="../CONTRIBUTING.md"', text)
+        self.assertTrue(text.startswith("Hallo\n") and text.endswith("-->\nBis bald\n"))
+
     def test_a_failure_leaves_everything_as_it_was(self):
         self.update()
         files = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}

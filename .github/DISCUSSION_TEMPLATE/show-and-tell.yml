@@ -1,4 +1,4 @@
-# The file name is the category's slug: Discussions > Show your setup.
+# The file name is the category's slug: Discussions > Show and tell.
 body:
   - type: textarea
     id: setup
@@ -11,7 +11,7 @@ body:
     id: devices
     attributes:
       label: Your devices
-      placeholder: Windows PC, iPad, USB cable
+      placeholder: Mac, iPhone, USB cable
   - type: input
     id: use
     attributes:

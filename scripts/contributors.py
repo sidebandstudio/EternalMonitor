@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Thank everyone who contributed, in README.md.
+"""Thank everyone who contributed, in README.md and its translations.
 
 Run it now and then: python3 scripts/contributors.py
 
 It asks GitHub who contributed, saves their photos in .github/contributors/ and
-writes them into README.md between the two comments. Everyone keeps their place
+writes them into each README between the two comments. Everyone keeps their place
 and new people join at the end. Bots and tools stay out. It needs gh, ffmpeg and
 cwebp. If anything fails, it writes nothing.
 """
@@ -72,7 +72,12 @@ def update(root=ROOT, get=gh_get, fetch=download, cut=round_photo):
         path.unlink()
     for path, data in photos.items():
         path.write_bytes(data)
-    readme.write_text(before + START + "\n" + "\n".join(lines) + "\n" + END + after, encoding="utf-8")
+    block = START + "\n" + "\n".join(lines) + "\n" + END
+    readme.write_text(before + block + after, encoding="utf-8")
+    block = block.replace('src="', 'src="../').replace('"CONTRIBUTING.md"', '"../CONTRIBUTING.md"')
+    for path in (root / "i18n").glob("README.*.md"):
+        before, rest = path.read_text(encoding="utf-8").split(START)
+        path.write_text(before + block + rest.split(END)[1], encoding="utf-8")
 
 
 if __name__ == "__main__":
