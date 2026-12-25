@@ -1375,5 +1375,8 @@
   "This PC keeps the picture, the second screen and both limits.": "This PC keeps the picture, the second screen and both limits.",
   "This Mac keeps the picture and both limits.": "This Mac keeps the picture and both limits.",
   "{number} devices were paired": "{number} devices were paired",
-  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Not all yours? Show them and remove the one that isn't."
+  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Not all yours? Show them and remove the one that isn't.",
+  "Minimize": "Minimize",
+  "Maximize": "Maximize",
+  "Restore": "Restore"
 }

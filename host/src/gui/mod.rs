@@ -97,7 +97,6 @@ mod update_banner;
 mod welcome;
 mod whats_new;
 mod widgets;
-#[cfg(windows)]
 mod window_bar;
 
 #[cfg(debug_assertions)]
@@ -417,20 +416,38 @@ const READ_ADDRESS_EVERY: f64 = 3.0;
 const WINDOW_SIZE: egui::Vec2 = vec2(820.0, 640.0);
 /// Pages grow with the window up to this.
 const PAGE_WIDTH: f32 = 880.0;
+/// From here on they grow again, by half of what the window has more.
+const BIG_WINDOW: f32 = 1200.0;
+/// The most a page gets, in a window as wide as the screen.
+const WIDEST_PAGE: f32 = 1560.0;
 
 /// What a wide window leaves on each side of a page.
 fn page_side(window: f32) -> f32 {
-    ((window - PAGE_WIDTH) / 2.0).max(28.0)
+    let more = (window - BIG_WINDOW).max(0.0) / 2.0;
+    let page = (PAGE_WIDTH + more).min(WIDEST_PAGE);
+    ((window - page) / 2.0).max(28.0)
 }
 
-/// Where a bar has its text and buttons, in line with the page. The buttons
-/// at its end have a margin of their own.
+/// Where a strip has its text and buttons, in line with the page. The
+/// buttons at its end have a margin of their own.
 fn over_the_page(ui: &egui::Ui) -> Rect {
     let mut bar = ui.max_rect();
     let side = page_side(bar.width());
     bar.min.x += side;
     bar.max.x -= side - 10.0;
     bar
+}
+
+/// Where the bar has its text and buttons: at the window's own edges. The
+/// buttons at its end have a margin of their own.
+fn on_the_bar(ui: &egui::Ui, bar: window_bar::Bar) -> Rect {
+    let mut rect = ui.max_rect();
+    rect.min.x += 28.0;
+    rect.max.x -= match bar.end() {
+        0.0 => 18.0,
+        buttons => buttons + 8.0,
+    };
+    rect
 }
 
 const HISTORY_SAMPLES: usize = 240; // one minute at 4 Hz
@@ -499,6 +516,7 @@ pub struct AnalyzerApp {
     goes_with_iphones: bool,
     /// As the last pass ended, Escape was for something open on the page.
     escape_is_taken: bool,
+    window_bar: window_bar::Bar,
     settings_beta_updates: bool,
     settings_try_beta: bool,
     /// The code for the app's Beta, while Settings shows it.
@@ -639,6 +657,13 @@ impl AnalyzerApp {
         Self::for_platform(cc, control, Platform::current())
     }
 
+    /// The window as it is with the header for its bar, for a picture.
+    #[doc(hidden)]
+    pub fn with_its_own_bar(mut self, maximized: bool) -> Self {
+        self.window_bar = window_bar::Bar::Pictured(maximized);
+        self
+    }
+
     pub fn for_platform(
         cc: &eframe::CreationContext<'_>,
         control: GuiControl,
@@ -646,8 +671,6 @@ impl AnalyzerApp {
     ) -> Self {
         renderer::remember_window(cc);
         first_look::dark(cc);
-        #[cfg(windows)]
-        window_bar::ours(cc);
         widgets::set_reduced_motion(&cc.egui_ctx, reduced_motion(platform));
         // Load persisted settings first; values fall back to the live runtime state when the
         // file is missing or unreadable.
@@ -781,6 +804,7 @@ impl AnalyzerApp {
         let saved_gpu_switch = control.shared.gpu_switch.lock().clone();
         let restart = crate::relaunch::Restart::new(control.shared.handoff.clone());
         let mut app = Self {
+            window_bar: Default::default(),
             settings_encoder_input: persisted.encoder_input,
             settings_check_updates: persisted.check_for_updates,
             settings_beta_updates: persisted.beta_updates,
@@ -1924,6 +1948,7 @@ impl eframe::App for AnalyzerApp {
         self.quit_question(&ctx);
         self.star_question(&ctx, &snap, &client);
         self.escape_goes_back(&ctx);
+        self.window_bar.buttons(&ctx);
         self.finish_sign_in_pass(&ctx);
     }
 
@@ -2131,11 +2156,11 @@ impl AnalyzerApp {
     fn draw_bar(&mut self, ui: &mut egui::Ui, snap: &StatsSnapshot) {
         let (mut open, mut back) = (None, false);
         egui::Panel::top("bar")
-            .exact_size(44.0)
+            .exact_size(window_bar::HEIGHT)
             .show_separator_line(false)
             .frame(Frame::new().fill(CANVAS))
             .show(ui, |ui| {
-                let bar = over_the_page(ui);
+                let bar = on_the_bar(ui, self.window_bar);
                 let bar = egui::UiBuilder::new().max_rect(bar);
                 ui.scope_builder(
                     bar.layout(egui::Layout::left_to_right(egui::Align::Center)),
@@ -2746,7 +2771,8 @@ pub fn run_gui(
         Box::new(move |cc| {
             #[cfg(unix)]
             close_when_requested(cc.egui_ctx.clone(), quit.clone());
-            let app = AnalyzerApp::new(cc, control).telling_whats_new();
+            let mut app = AnalyzerApp::new(cc, control).telling_whats_new();
+            app.window_bar = window_bar::Bar::set_up(cc);
             #[cfg(target_os = "macos")]
             app.quits_through_the_window(&cc.egui_ctx);
             #[cfg(target_os = "macos")]

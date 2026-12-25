@@ -1375,5 +1375,8 @@
   "This PC keeps the picture, the second screen and both limits.": "映像、セカンドスクリーン、2つの上限はこのPCに保存されます。",
   "This Mac keeps the picture and both limits.": "映像と2つの上限はこのMacに保存されます。",
   "{number} devices were paired": "{number}台のデバイスとペアリングしました",
-  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}。自分のものでないデバイスがあれば、表示して外してください。"
+  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}。自分のものでないデバイスがあれば、表示して外してください。",
+  "Minimize": "最小化",
+  "Maximize": "最大化",
+  "Restore": "元のサイズに戻す"
 }

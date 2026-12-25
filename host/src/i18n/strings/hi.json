@@ -1375,5 +1375,8 @@
   "This PC keeps the picture, the second screen and both limits.": "तस्वीर, दूसरी स्क्रीन और दोनों सीमाएँ इस PC पर रहती हैं।",
   "This Mac keeps the picture and both limits.": "तस्वीर और दोनों सीमाएँ इस Mac पर रहती हैं।",
   "{number} devices were paired": "{number} डिवाइस पेयर हो गए",
-  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}। सभी आपके नहीं हैं? उन्हें देखें और जो आपका नहीं है उसे निकालें।"
+  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}। सभी आपके नहीं हैं? उन्हें देखें और जो आपका नहीं है उसे निकालें।",
+  "Minimize": "छोटा करें",
+  "Maximize": "बड़ा करें",
+  "Restore": "पुनर्स्थापित करें"
 }

@@ -1375,5 +1375,8 @@
   "This PC keeps the picture, the second screen and both limits.": "Este PC guarda la imagen, la segunda pantalla y los dos límites.",
   "This Mac keeps the picture and both limits.": "Este Mac guarda la imagen y los dos límites.",
   "{number} devices were paired": "Se vincularon {number} dispositivos",
-  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. ¿No son todos tuyos? Muéstralos y quita el que no lo sea."
+  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. ¿No son todos tuyos? Muéstralos y quita el que no lo sea.",
+  "Minimize": "Minimizar",
+  "Maximize": "Maximizar",
+  "Restore": "Restaurar"
 }

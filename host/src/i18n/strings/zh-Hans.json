@@ -1375,5 +1375,8 @@
   "This PC keeps the picture, the second screen and both limits.": "画面、第二屏幕和两个上限保存在这台电脑上。",
   "This Mac keeps the picture and both limits.": "画面和两个上限保存在这台 Mac 上。",
   "{number} devices were paired": "已与 {number} 台设备配对",
-  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}。有不是你的？显示它们，然后移除。"
+  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}。有不是你的？显示它们，然后移除。",
+  "Minimize": "最小化",
+  "Maximize": "最大化",
+  "Restore": "还原"
 }

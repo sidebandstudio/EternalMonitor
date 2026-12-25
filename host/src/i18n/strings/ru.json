@@ -1375,5 +1375,8 @@
   "This PC keeps the picture, the second screen and both limits.": "Изображение, второй экран и оба предела хранятся на этом компьютере.",
   "This Mac keeps the picture and both limits.": "Изображение и оба предела хранятся на этом Mac.",
   "{number} devices were paired": "Сопряжено устройств: {number}",
-  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Не все ваши? Посмотрите и уберите чужое."
+  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Не все ваши? Посмотрите и уберите чужое.",
+  "Minimize": "Свернуть",
+  "Maximize": "Развернуть",
+  "Restore": "Восстановить"
 }
