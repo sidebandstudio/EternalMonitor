@@ -159,7 +159,8 @@ if sys.argv[3]=='1':
     env['EM_INPUT_HOST']=os.environ.get('EM_INPUT_HOST','127.0.0.1:19875')
 if sys.argv[5]=='1':
     code=os.environ.get('EM_PAIRING_CODE')
-    deadline=time.monotonic()+10
+    # A GitHub Mac that stood still took longer than ten seconds to start the program.
+    deadline=time.monotonic()+60
     while not code and time.monotonic()<deadline:
         text=pathlib.Path(sys.argv[2]).read_text(errors='replace') if pathlib.Path(sys.argv[2]).exists() else ''
         text=re.sub(r'\x1b\[[0-9;]*m','',text)

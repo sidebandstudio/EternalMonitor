@@ -62,7 +62,7 @@ APPDATA="$PRIVATE/state" ETERNAL_E2E_DIR="$PRIVATE/clicks" ETERNAL_KEYRING_IN_ME
     ETERNAL_CAPTURE=synthetic ETERNAL_AUDIO=synthetic ETERNAL_SYNTH_SIZE=640x360 ETERNAL_ENCODER=libx264 ETERNAL_FPS=30 \
     ETERNAL_USB_DIRECT="$CABLE" "$ROOT/target/debug/eternal-host" "$PORT" > "$OUT/host.log" 2>&1 &
 HOST_PID=$!
-for _ in $(seq 100); do [ -f "$PRIVATE/clicks/now.json" ] && break; sleep 0.2; done
+for _ in $(seq 300); do [ -f "$PRIVATE/clicks/now.json" ] && break; sleep 0.2; done
 [ -f "$PRIVATE/clicks/now.json" ] || { tail -30 "$OUT/host.log"; echo "FAIL: the program didn't start" >&2; exit 1; }
 
 RUNFILE=$(python3 - "$DERIVED/Build/Products" "$PRIVATE/clicks" "$ROOT/proto/testdata/every_role.json" "$WAY" "127.0.0.1:$PORT" <<'PY'
