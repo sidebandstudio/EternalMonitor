@@ -1,0 +1,47 @@
+name: One tap over the cable
+
+# Only for this branch.
+on:
+  push:
+    branches: [test/0.4-cable-question]
+
+permissions:
+  contents: read
+
+jobs:
+  pair:
+    name: app ${{ matrix.app }}
+    runs-on: macos-15
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [new, before]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.app == 'before'
+        run: git apply -R .github/question/app.patch
+      - run: |
+          brew install xcodegen ffmpeg@7 pkgconf
+          echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@7)/lib/pkgconfig" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: cable-question
+          cache-on-failure: true
+      - id: sim
+        run: |
+          UDID=$(python3 scripts/ci_simulator.py cicable com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M4-8GB com.apple.CoreSimulator.SimRuntime.iOS-18-6)
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+      - env:
+          EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
+        run: scripts/e2e_cable_question.sh ${{ matrix.app }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cable-question-${{ matrix.app }}
+          path: build/e2e/question/
+          retention-days: 7

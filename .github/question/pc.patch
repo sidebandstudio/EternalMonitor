@@ -1,0 +1,75 @@
+diff --git a/host/src/transport/mod.rs b/host/src/transport/mod.rs
+index 5c35d392..cb876215 100644
+--- a/host/src/transport/mod.rs
++++ b/host/src/transport/mod.rs
+@@ -841,6 +841,10 @@ pub async fn start_sender(
+                         }
+                         let datagram = datagram.as_slice();
+                         let classified = classify(datagram);
++                        let is_call = || matches!(eternal_wire::v2::control::parse_control(datagram), Ok((_, ControlMessage::Call(_))));
++                        if src.link.is_usb() && !is_call() {
++                            shared.cables.tried(src);
++                        }
+                         // A browser's link is encrypted by the browser viewer.
+                         if !matches!(src.link, LinkId::Browser { .. }) && !matches!(classified, Classified::LegacyHello) {
+                             if let Some(actions) = v3::on_datagram(&shared, src, datagram, &config, now()) {
+diff --git a/host/src/transport/usb.rs b/host/src/transport/usb.rs
+index 4aa835c7..304ff85c 100644
+--- a/host/src/transport/usb.rs
++++ b/host/src/transport/usb.rs
+@@ -123,7 +123,7 @@ struct Cable {
+     /// The iPad on it is disconnected and answers for itself.
+     quiet: bool,
+     /// The user asks for that iPad, or took its cable out to put it back
+-    /// in, until it connects.
++    /// in, until it tries to connect.
+     wanted: bool,
+     /// It has yet to be told so.
+     call: bool,
+@@ -211,6 +211,17 @@ impl Cables {
+         }
+     }
+ 
++    /// The iPad at `peer` tries to connect, as it was asked to. If the person
++    /// has to answer something there first, or it is turned down, it holds the
++    /// line again, and asking once more would only repeat that.
++    pub(super) fn tried(&self, peer: PeerId) {
++        for cable in self.0.lock().values_mut() {
++            if cable.is_at(peer) {
++                cable.wanted = false;
++            }
++        }
++    }
++
+     /// The user asks for `ipad` again, or for whichever is left alone.
+     pub fn connect(&self, ipad: Option<u64>) {
+         for cable in self.0.lock().values_mut() {
+@@ -1981,7 +1992,7 @@ mod tests {
+     }
+ 
+     /// Who takes the cable out and puts it back in wants the iPad to
+-    /// connect. It hears so until it has.
++    /// connect. It hears so until it has tried.
+     #[test]
+     fn a_disconnected_ipad_is_asked_for_when_its_cable_is_back() {
+         let cables = disconnected(3);
+@@ -2014,6 +2025,19 @@ mod tests {
+         cables.plugged_in("one", 8);
+         assert_eq!(cables.quiet(PeerId::usb(8)), CallWish::Connect);
+ 
++        // It heard it and tried, and now waits for the person there, or was
++        // turned down: not asked for again before its cable was out.
++        cables.tried(PeerId::usb(7));
++        assert_eq!(cables.quiet(PeerId::usb(8)), CallWish::Connect);
++        cables.tried(PeerId::usb(8));
++        for _ in 0..2 {
++            assert_eq!(cables.quiet(PeerId::usb(8)), CallWish::Waiting);
++        }
++        assert!(cables.left_alone(None), "the home page offers it");
++        cables.keep(&HashMap::new(), &HashMap::new());
++        cables.plugged_in("one", 8);
++        assert_eq!(cables.quiet(PeerId::usb(8)), CallWish::Connect);
++
+         // Another cable that comes and goes is no wish for this iPad.
+         cables.connected(PeerId::usb(8), 7);
+         cables.plugged_in("two", 9);
