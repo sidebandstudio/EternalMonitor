@@ -36,8 +36,9 @@ use eternal_wire::v2::control::{
     ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES, FEATURE_DECK,
     FEATURE_ONLY_DECK, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE,
     MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE,
-    SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_BETWEEN, TEXT_BIGGER, TOUR_BROKEN_OFF,
-    TOUR_DONE, TOUR_ON, TURN_SIDEWAYS, TURN_UPRIGHT,
+    SCREEN_SOUND, SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_BETWEEN, SOUND_HERE,
+    SOUND_NOT_HERE, SOUND_ONLY_HERE, SOUND_ON_BOTH, TEXT_BIGGER, TOUR_BROKEN_OFF, TOUR_DONE,
+    TOUR_ON, TURN_SIDEWAYS, TURN_UPRIGHT,
 };
 
 #[path = "support/tapper.rs"]
@@ -142,6 +143,8 @@ fn shared() -> SharedControl {
     // The same QR code in every picture.
     shared.pairing.lock().set_test_qr_key(QR_KEY);
     let saved = SettingsFile::load();
+    let too = saved.computer_plays_too(false);
+    shared.computer_plays_too.store(too, Ordering::SeqCst);
     *shared.capture_target.lock() = CaptureTarget::from_setting(saved.capture_display.as_deref());
     shared.vdd_resolutions.lock().normal_text = saved.new_ipads_normal_text;
     shared.computer.restore(saved.computer_name.as_deref());
@@ -309,6 +312,8 @@ fn home_from_the_code_to_the_picture_and_back() {
     a_disconnected_ipad_waits_for_its_button(&pc, &mut results);
     the_ipad_that_takes_over_is_remembered(&pc, &mut results);
     silence_is_named_on_its_button(&pc, &mut results);
+    the_sound_moves_to_the_ipad_or_plays_on_both(&pc, &mut results);
+    the_choice_of_where_it_plays_fits_every_language(&pc);
     the_network_comes_back(&pc, &mut results);
     the_ipad_moves_where_the_user_puts_it(&pc, &mut results);
     each_mode_says_what_it_does(&pc, &mut results);
@@ -584,6 +589,104 @@ fn silence_is_named_on_its_button(pc: &Pc, results: &mut SnapshotResults) {
         .query_by_label_contains("The sound stopped working.")
         .is_none());
     results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// The choice between the iPad alone and both, for an app that says that it
+/// plays the sound. For an older one the PC plays, whatever is chosen.
+fn the_sound_moves_to_the_ipad_or_plays_on_both(pc: &Pc, results: &mut SnapshotResults) {
+    let too = |home: &Harness<'_, AnalyzerApp>| {
+        let switch = home.query_by_role_and_label(Role::CheckBox, "Play on the PC too")?;
+        let on = switch.accesskit_node().toggled();
+        Some(on == Some(egui::accesskit::Toggled::True))
+    };
+    for (new_install, picture) in [(false, "home-sound-on-both"), (true, "home-sound-moves")] {
+        let plays_too = !new_install;
+        pc.afresh();
+        let mut settings = second_screen();
+        settings.pc_plays_too = plays_too;
+        pc.save(settings);
+        let shared = shared();
+        live(&shared, wifi());
+        let (mut home, _commands) = window(&shared, OPENS, 1.0);
+        // An older app says nothing.
+        assert_eq!((too(&home), shared.sound_can_move(false)), (None, false));
+
+        let mut ipad = Tapper::new(&shared, IPAD_ID);
+        ipad.tap(SCREEN_SOUND, SOUND_HERE);
+        home.run_steps(4);
+        assert_eq!(too(&home), Some(plays_too));
+        assert_eq!(pc.saved().pc_plays_too, plays_too, "nobody chose yet");
+        let says = |both| if both { SOUND_ON_BOTH } else { SOUND_ONLY_HERE };
+        assert_eq!(ipad.hears().sound, says(plays_too));
+        assert_ne!(ipad.hears().can & 1 << SCREEN_SOUND, 0);
+        snapshot(&mut home, picture);
+
+        // Chosen on the iPad, then here.
+        ipad.tap(SCREEN_SOUND, says(!plays_too));
+        home.run_steps(4);
+        assert_eq!(too(&home), Some(!plays_too));
+        assert_eq!(pc.saved().pc_plays_too, !plays_too);
+        home.get_by_role_and_label(Role::CheckBox, "Play on the PC too")
+            .click();
+        home.run_steps(4);
+        assert_eq!(pc.saved().pc_plays_too, plays_too);
+        assert_eq!(ipad.hears().sound, says(plays_too));
+
+        // The iPad stops playing it, so the PC does, and there is no choice.
+        ipad.tap(SCREEN_SOUND, SOUND_NOT_HERE);
+        home.run_steps(4);
+        assert_eq!((too(&home), shared.sound_can_move(false)), (None, false));
+        ipad.tap(SCREEN_SOUND, SOUND_HERE);
+        press(&mut home, "Sound on iPad");
+        assert_eq!(too(&home), None, "no sound goes to the iPad");
+        assert_eq!(ipad.hears().can & 1 << SCREEN_SOUND, 0);
+        results.extend_harness(&mut home);
+    }
+    pc.afresh();
+}
+
+/// In the smallest window, beside every button that row can have.
+fn the_choice_of_where_it_plays_fits_every_language(pc: &Pc) {
+    let folder = std::env::var("EM_UI_REVIEW_DIR").ok();
+    for lang in eternal_host::i18n::Lang::ALL {
+        pc.save(SettingsFile {
+            language: Some(lang.code().into()),
+            ..second_screen()
+        });
+        let shared = shared();
+        let features = FEATURE_TABLET | FEATURE_SCREEN_CONTROLS | FEATURE_DECK;
+        connect_with(
+            &shared,
+            wifi(),
+            Duration::ZERO,
+            hello_with(12, TOKEN, features),
+        );
+        picture(&shared, wifi());
+        eternal_host::capture::second_screen::set_test_second_screen(&shared);
+        let (mut home, _commands) = window(&shared, SMALLEST, 1.0);
+        Tapper::new(&shared, IPAD_ID).tap(SCREEN_SOUND, SOUND_HERE);
+        home.run_steps(6);
+        if let Some(folder) = &folder {
+            let file = Path::new(folder).join(format!("sound-{}.png", lang.code()));
+            home.render().unwrap().save(file).unwrap();
+        }
+        let tr = |text| {
+            let shown = eternal_host::i18n::tr(text);
+            eternal_host::i18n::logical(shown).unwrap_or(shown)
+        };
+        let switch = home
+            .get_by_role_and_label(Role::CheckBox, tr("Play on the PC too"))
+            .rect();
+        let leave = home
+            .get_by_role_and_label(Role::Button, tr("Disconnect"))
+            .rect();
+        let screen = home.ctx.content_rect();
+        for rect in [switch, leave] {
+            assert!(screen.contains_rect(rect), "{lang:?}: {rect:?}");
+        }
+        assert!(!switch.intersects(leave), "{lang:?}");
+    }
     pc.afresh();
 }
 
@@ -982,7 +1085,8 @@ fn the_ipad_changes_what_this_page_shows(pc: &Pc, results: &mut SnapshotResults)
     let mut ipad = Tapper::new(&shared, IPAD_ID);
     let now = ipad.hears();
     assert_eq!((now.mode, now.busy, now.fit), (MODE_MIRROR, 0, 0));
-    assert_eq!(now.can, 1 << SCREEN_MODE | 1 << SCREEN_FIT);
+    let sound = 1 << SCREEN_SOUND;
+    assert_eq!(now.can, 1 << SCREEN_MODE | 1 << SCREEN_FIT | sound);
 
     // Fill, there and here.
     ipad.tap(SCREEN_FIT, FIT_FILL);

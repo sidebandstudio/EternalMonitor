@@ -1359,5 +1359,7 @@
   "Another iPad wants to connect": "Другой iPad хочет подключиться",
   "Another device wants to connect": "Другое устройство хочет подключиться",
   "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "Подключить можно только одно устройство. Если отключить это, его изображение пропадёт, а здесь появится код для другого.",
-  "Get the Beta on this PC too": "Получить бета-версию и на этом ПК"
+  "Get the Beta on this PC too": "Получить бета-версию и на этом ПК",
+  "Play on the PC too": "Воспроизводить и на ПК",
+  "Play on the Mac too": "Воспроизводить и на Mac"
 }

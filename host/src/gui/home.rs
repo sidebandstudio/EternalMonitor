@@ -1445,6 +1445,15 @@ impl AnalyzerApp {
             if !tablet && widgets::button(ui, Tone::Secondary, Some(icon), label).clicked() {
                 self.set_stream_audio(!sound);
             }
+            if !tablet && sound && !silent && shared.sound_can_move(mac) {
+                let label = self
+                    .platform
+                    .says(tr("Play on the PC too"), tr("Play on the Mac too"));
+                let too = shared.computer_plays_too.load(Ordering::SeqCst);
+                if let Some(too) = switch_in_row(ui, label, too) {
+                    self.set_computer_plays_too(too);
+                }
+            }
             if info.feature_caps & FEATURE_DECK != 0
                 && widgets::button(ui, Tone::Secondary, Some(Icon::Grid), tr("Buttons")).clicked()
             {
@@ -1494,29 +1503,10 @@ impl AnalyzerApp {
     /// Windows' own dot is hard to find on a large monitor.
     fn pen_ring_switch(&mut self, ui: &mut Ui) {
         let label = tr("Show a ring where the Pencil is");
-        let mut on = self.control.shared.mark_pen.load(Ordering::SeqCst);
-        // As tall as the buttons beside it.
-        ui.allocate_ui_with_layout(
-            vec2(ui.available_width(), 34.0),
-            Layout::left_to_right(Align::Center),
-            |ui| {
-                ui.set_min_height(34.0);
-                let name = i18n::automation(label).map_or(label.to_string(), |names| names.name);
-                let switch = widgets::toggle(ui, &mut on, &name);
-                let text = ui.add(
-                    egui::Label::new(RichText::new(label).size(13.0).color(TEXT_MUTED))
-                        // The keyboard has the switch.
-                        .sense(Sense::CLICK),
-                );
-                widgets::automation_id(&text, label);
-                if text.clicked() {
-                    on = !on;
-                }
-                if switch.changed() || text.clicked() {
-                    self.set_mark_pen(on);
-                }
-            },
-        );
+        let on = self.control.shared.mark_pen.load(Ordering::SeqCst);
+        if let Some(on) = switch_in_row(ui, label, on) {
+            self.set_mark_pen(on);
+        }
     }
 
     /// Mirror on a screen of another shape: bars, or the edges cut off. An
@@ -1755,6 +1745,32 @@ fn stage_id(stage: &Stage) -> u8 {
         Stage::Starting(..) => 2,
         Stage::Live => 3,
     }
+}
+
+/// A switch and what it does, beside a row's buttons and as tall as they are.
+/// Returns what it was switched to.
+fn switch_in_row(ui: &mut Ui, label: &'static str, mut on: bool) -> Option<bool> {
+    let font = egui::FontId::proportional(13.0);
+    let words = ui.painter().layout_no_wrap(label.into(), font, TEXT_MUTED);
+    let gap = ui.spacing().item_spacing.x;
+    let width = widgets::SWITCH.x + gap + words.size().x.ceil();
+    let size = vec2(width.min(ui.max_rect().width()), 34.0);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_height(34.0);
+        let name = i18n::automation(label).map_or(label.to_string(), |names| names.name);
+        let switch = widgets::toggle(ui, &mut on, &name);
+        let text = ui.add(
+            egui::Label::new(RichText::new(label).size(13.0).color(TEXT_MUTED))
+                // The keyboard has the switch.
+                .sense(Sense::CLICK),
+        );
+        widgets::automation_id(&text, label);
+        if text.clicked() {
+            on = !on;
+        }
+        (switch.changed() || text.clicked()).then_some(on)
+    })
+    .inner
 }
 
 /// Why the code there is doesn't let an older iPad app in.

@@ -1359,5 +1359,7 @@
   "Another iPad wants to connect": "Otro iPad quiere conectarse",
   "Another device wants to connect": "Otro dispositivo quiere conectarse",
   "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "Solo puede haber uno conectado a la vez. Si desconectas este, su imagen se detiene y aquí aparece el código para el otro.",
-  "Get the Beta on this PC too": "Obtener la beta también en este PC"
+  "Get the Beta on this PC too": "Obtener la beta también en este PC",
+  "Play on the PC too": "Reproducir también en el PC",
+  "Play on the Mac too": "Reproducir también en la Mac"
 }
