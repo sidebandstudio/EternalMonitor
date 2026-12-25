@@ -4,6 +4,7 @@ use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, DXGI_ERROR_NOT_FOUND,
 };
 
+use crate::encoder::amf::AmdCard;
 use crate::encoder::{nvidia_adapters_listed, NvidiaAdapter};
 use crate::stall::Call;
 
@@ -310,6 +311,39 @@ fn largest_nvidia(cards: impl Iterator<Item = (u32, u32, usize)>) -> Option<u32>
     best.map(|(index, _)| index)
 }
 
+/// The PC's AMD cards, the one with the most memory first.
+pub(crate) fn amd_cards() -> Vec<AmdCard> {
+    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+        return Vec::new();
+    };
+    distinct_amd((0..).map_while(|index| {
+        let desc = unsafe { factory.EnumAdapters1(index).ok()?.GetDesc1() }.ok()?;
+        Some((
+            desc.VendorId,
+            desc.Flags,
+            desc.DeviceId,
+            desc.DedicatedVideoMemory,
+        ))
+    }))
+}
+
+/// [`amd_cards`] among cards given as vendor ID, flags, device ID and
+/// memory. The second screen's own adapter is listed as the card it is drawn
+/// on, so each model counts once, at its first place.
+fn distinct_amd(cards: impl Iterator<Item = (u32, u32, u32, usize)>) -> Vec<AmdCard> {
+    let mut found: Vec<(AmdCard, usize)> = Vec::new();
+    for (index, (vendor, flags, device_id, memory)) in (0..).zip(cards) {
+        if vendor == VENDOR_AMD
+            && flags & FLAG_SOFTWARE == 0
+            && found.iter().all(|(card, _)| card.device_id != device_id)
+        {
+            found.push((AmdCard { index, device_id }, memory));
+        }
+    }
+    found.sort_by_key(|(_, memory)| std::cmp::Reverse(*memory));
+    found.into_iter().map(|(card, _)| card).collect()
+}
+
 /// The names of the PC's graphics cards, as Windows lists them, without the
 /// software renderer or repeats. Empty if DXGI can't be asked.
 pub fn adapter_names() -> Vec<String> {
@@ -406,6 +440,23 @@ mod tests {
             chosen(&[nvidia(4 * GB), software, nvidia(8 * GB), nvidia(8 * GB)]),
             Some(2)
         );
+    }
+
+    #[test]
+    fn a_second_screen_is_no_second_amd_card() {
+        const GB: usize = 1 << 30;
+        let ryzen = (VENDOR_AMD, 0, 0x1681, GB / 2);
+        let radeon = (VENDOR_AMD, 0, 0x7480, 8 * GB);
+        let nvidia = (VENDOR_NVIDIA, 0, 0x2c02, 16 * GB);
+        let software = (VENDOR_AMD, FLAG_SOFTWARE, 0x8c, 0);
+        let places = |cards: &[_]| -> Vec<u32> {
+            let cards = distinct_amd(cards.iter().copied());
+            cards.iter().map(|card| card.index).collect()
+        };
+        // The one with the most memory comes first.
+        assert_eq!(places(&[ryzen, radeon, ryzen, software]), [1, 0]);
+        assert_eq!(places(&[radeon, radeon, nvidia]), [0]);
+        assert!(places(&[nvidia, software]).is_empty());
     }
 
     /// `vendors_listed` over these adapters (vendor ID and flags, or the
