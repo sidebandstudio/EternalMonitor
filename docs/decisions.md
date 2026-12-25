@@ -804,6 +804,18 @@ or 200 %, as on any monitor. The Duo's outer screen has 100, 125 and 150 %.
   connection tries them at once, as does someone who picks a text size. After a time as
   too slow, one slow stretch is enough, until the PC has kept up with three minutes of
   movement.
+- That took up to four minutes on a PC that needed 6.8 of its 8.3 ms to convert and
+  encode a picture at 120 a second, and began anew with each connection. So the time a
+  picture takes is measured too. If it is more than 60 % of what there is, even in the
+  best second so far, no game is to blame: the three slow stretches may follow each
+  other at once, nine seconds of movement, and the next connection and another text size
+  start with the smaller size. A card that was faster before the game started has the
+  minutes from above. The way back is the same quiet moment after ten minutes, another
+  encoder or frame rate, or Restart, which a changed setting needs anyway. It is not
+  saved: a new version or another graphics card starts the app anew.
+- Half the pictures at full size would keep the text sharp too. But 60 is the default,
+  so 120 is there only where someone chose it, and with Smoother the first bad moment
+  already rests at 60 on AMD and Intel. So the size gives way, as before.
 - Someone who chose Smoother wants it smooth. Encoders that open again for another frame
   rate (AMD, Intel, libx265) rest at Automatic's when fewer than three quarters of the
   pictures come. At the iPad's own pixels the PC can be the reason, if the screen showed

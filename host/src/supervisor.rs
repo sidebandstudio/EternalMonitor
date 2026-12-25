@@ -614,11 +614,12 @@ pub fn run(
         }
 
         let effect = match message {
-            Ok(SupMsg::Command(command)) => machine.on_queued_command(
-                command,
-                &PIPELINE_STATS,
-                crate::encoder::forget_launch_failures,
-            ),
+            Ok(SupMsg::Command(command)) => {
+                machine.on_queued_command(command, &PIPELINE_STATS, || {
+                    crate::encoder::forget_launch_failures();
+                    shared.sharp_text.restarted();
+                })
+            }
             Ok(SupMsg::Health {
                 generation: g,
                 stage,
