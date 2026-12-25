@@ -102,7 +102,8 @@ final class EveryRoleTableTests: XCTestCase {
                 XCTAssertEqual(hello.featureCaps & roles, try bits(device.asks, Self.features), of)
                 guard row.connected else {
                     try await until("turned down: \(of)") { manager.connectionError != nil }
-                    XCTAssertEqual(manager.connectionError, row.says, of)
+                    // The table has the iPad's words.
+                    XCTAssertEqual(manager.connectionError, row.says?.replacingOccurrences(of: "this iPad", with: "this \(DeviceNoun.current)"), of)
                     XCTAssertEqual(manager.state, .disconnected, of)
                     continue
                 }
