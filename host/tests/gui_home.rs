@@ -345,6 +345,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     an_iphone_is_never_called_an_ipad(&pc);
     a_beta_waits_for_an_iphone_or_an_ipad(&pc, &mut results);
     a_code_nobody_here_asked_for_is_replaced(&pc);
+    a_device_that_asks_is_seen_on_every_page(&pc, &mut results);
     an_older_app_is_let_in_with_a_click(&pc, &mut results);
     another_ipad_gets_the_code_after_disconnect(&pc, &mut results);
     several_new_pairings_are_one_notice(&pc, &mut results);
@@ -2258,6 +2259,72 @@ fn a_code_nobody_here_asked_for_is_replaced(pc: &Pc) {
     home.get_by_role_and_label(Role::Image, "QR code");
 }
 
+/// A device tells its user to look here for the code, whatever this window
+/// shows. Whoever doesn't know it goes on where they were.
+fn a_device_that_asks_is_seen_on_every_page(pc: &Pc, results: &mut SnapshotResults) {
+    let pages: [(&[&str], &str); 7] = [
+        (&["Settings"], "Ask new iPads for a code"),
+        (&["Settings", "Advanced", "Performance"], "Connected iPad"),
+        (&["Settings", "Open"], "Use with your AI agent"),
+        (&["iPad settings"], "Not connected"),
+        (&["Help", "Fix a problem"], "What's going wrong?"),
+        (&["Help", "What's new"], "What's new in EternalMonitor"),
+        (&["Help", "What's new", "All changes"], "All changes"),
+    ];
+    let open = |home: &mut Harness<'_, AnalyzerApp>, button: &str| {
+        home.get_by_role_and_label(Role::Button, button)
+            .scroll_to_me();
+        home.run_steps(4);
+        press(home, button);
+    };
+    let shows = |home: &Harness<'_, AnalyzerApp>, text: &str| {
+        home.query_all_by_label(text).next().is_some()
+    };
+    for (way, says) in pages {
+        pc.save(known_ipad(second_screen()));
+        let shared = shared();
+        let (mut home, _commands) = window(&shared, OPENS, 1.0);
+        for button in way {
+            open(&mut home, button);
+        }
+        assert!(shows(&home, says), "{says}");
+        ask(&shared);
+        home.run_steps(4);
+        assert!(shows(&home, "Type this code on Test iPad"), "{says}");
+        press(&mut home, "That's not my iPad");
+        assert!(shows(&home, says), "back to {says}");
+        // That was the answer.
+        home.run_steps(4);
+        assert!(shows(&home, says), "still {says}");
+        results.extend_harness(&mut home);
+    }
+
+    pc.afresh();
+    let shared = self::shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    open(&mut home, "Help");
+    open(&mut home, "Check connection");
+    assert!(shows(&home, "Check again"));
+    ask(&shared);
+    home.run_steps(4);
+    assert!(shows(&home, "Type this code on Test iPad") && !shows(&home, "Check again"));
+    results.extend_harness(&mut home);
+
+    // Fix it goes on by itself once the device is in.
+    pc.afresh();
+    let shared = self::shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    open(&mut home, "Help");
+    open(&mut home, "Fix a problem");
+    ask(&shared);
+    home.run_steps(4);
+    assert!(shows(&home, "Type this code on Test iPad"));
+    connect(&shared, wifi(), Duration::ZERO);
+    home.run_steps(4);
+    assert!(shows(&home, "What's going wrong?"));
+    results.extend_harness(&mut home);
+}
+
 /// An iPad from before the private connection, at a PC that turns such away:
 /// one card says so, with a way out.
 fn an_older_app_is_let_in_with_a_click(pc: &Pc, results: &mut SnapshotResults) {
@@ -2323,7 +2390,7 @@ fn an_older_app_is_let_in_with_a_click(pc: &Pc, results: &mut SnapshotResults) {
 fn another_ipad_gets_the_code_after_disconnect(pc: &Pc, results: &mut SnapshotResults) {
     const WANTS: &str = "Another iPad wants to connect";
     let other = PeerId::udp(SocketAddr::from(([192, 0, 2, 78], 50000)));
-    for lets_it in [false, true] {
+    for (lets_it, elsewhere) in [(false, false), (false, true), (true, true)] {
         pc.afresh();
         let shared = shared();
         connect(&shared, wifi(), Duration::from_secs(9));
@@ -2337,15 +2404,23 @@ fn another_ipad_gets_the_code_after_disconnect(pc: &Pc, results: &mut SnapshotRe
             let ipads = &mut shared.pairing.lock().ipads;
             ipads.asks_beside(beside.unwrap(), eternal_host::ipads::now_s());
         };
+        // The other one's user looks here, whatever this window shows.
+        if elsewhere {
+            press(&mut home, "Settings");
+        }
         asks();
         home.run_steps(4);
         assert!(shows(&home, WANTS));
         if !lets_it {
-            snapshot(&mut home, "home-another-ipad");
+            if !elsewhere {
+                snapshot(&mut home, "home-another-ipad");
+            }
             press(&mut home, "Not now");
             asks();
             home.run_steps(4);
             assert!(!shows(&home, WANTS));
+            // Back on Settings, or still here.
+            assert_eq!(shows(&home, "Disconnect"), !elsewhere);
             assert!(shared.session.lock().session_id().is_some());
         } else {
             let buttons = home.get_all_by_role_and_label(Role::Button, "Disconnect");
