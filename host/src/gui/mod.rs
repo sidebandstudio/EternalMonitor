@@ -97,6 +97,8 @@ mod update_banner;
 mod welcome;
 mod whats_new;
 mod widgets;
+#[cfg(windows)]
+mod window_bar;
 
 #[cfg(debug_assertions)]
 #[doc(hidden)]
@@ -526,6 +528,8 @@ pub struct AnalyzerApp {
     pairing_error: Option<String>,
     /// The device the question before Remove is about.
     removing: Option<NewPairing>,
+    /// The notice about several new pairings shows each of them.
+    pairings_open: bool,
     address_read: Option<f64>,
     settings_start_on_boot: bool,
     /// The one question after the first picture hasn't been answered.
@@ -642,6 +646,8 @@ impl AnalyzerApp {
     ) -> Self {
         renderer::remember_window(cc);
         first_look::dark(cc);
+        #[cfg(windows)]
+        window_bar::ours(cc);
         widgets::set_reduced_motion(&cc.egui_ctx, reduced_motion(platform));
         // Load persisted settings first; values fall back to the live runtime state when the
         // file is missing or unreadable.
@@ -809,6 +815,7 @@ impl AnalyzerApp {
             start_refused: false,
             pairing_error: None,
             removing: None,
+            pairings_open: false,
             address_read: None,
             settings_start_on_boot: start_on_boot,
             ask_start_on_boot: persisted.ask_start_on_boot,

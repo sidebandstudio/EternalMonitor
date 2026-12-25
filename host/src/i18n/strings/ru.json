@@ -1373,5 +1373,7 @@
   "\"{choice}\" counts for every iPad.": "«{choice}» действует для всех iPad.",
   "\"{choice}\" counts for every device.": "«{choice}» действует для всех устройств.",
   "This PC keeps the picture, the second screen and both limits.": "Изображение, второй экран и оба предела хранятся на этом компьютере.",
-  "This Mac keeps the picture and both limits.": "Изображение и оба предела хранятся на этом Mac."
+  "This Mac keeps the picture and both limits.": "Изображение и оба предела хранятся на этом Mac.",
+  "{number} devices were paired": "Сопряжено устройств: {number}",
+  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Не все ваши? Посмотрите и уберите чужое."
 }

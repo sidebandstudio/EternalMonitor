@@ -140,6 +140,7 @@ fn languages_home_and_settings() {
     a_new_install_opens_at_home_and_a_language_applies_at_once(&dir, &shared);
     home_fits_in_every_language(&shared, &mut results);
     an_older_app_fits_in_every_language(&shared, &mut results);
+    several_new_pairings_fit_in_every_language();
     the_cable_window_fits_in_every_language(&shared, &mut results);
     every_translation_keeps_an_english_id(&shared);
     every_switch_has_an_english_id(&shared);
@@ -414,6 +415,34 @@ fn an_older_app_fits_in_every_language(shared: &SharedControl, results: &mut Sna
     shared.session.lock().set_connections(before);
     let ipads = &mut shared.pairing.lock().ipads;
     ipads.not_now(eternal_host::ipads::now_s());
+}
+
+/// Three devices that paired, closed and with each of them.
+fn several_new_pairings_fit_in_every_language() {
+    // That turns pairing private, for good.
+    let shared = SharedControl::new(9876, 15_000_000);
+    shared.pairing.lock().configure(true, TOKEN);
+    shared.pairing.lock().turn_private();
+    for (name, slot) in [("iPhone", 1), ("iPhone", 2), ("The iPad in the studio", 3)] {
+        let slot = Some([slot; 16]);
+        let new = eternal_host::pairing::NewPairing {
+            name: name.into(),
+            slot,
+        };
+        shared.pairing.lock().paired(new);
+    }
+    for lang in eternal_host::i18n::Lang::ALL {
+        let code = lang.code();
+        save_language(Some(code));
+        let mut h = harness(&shared, SMALLEST);
+        h.run_steps(20);
+        assert!(h.query(id("3 devices were paired")).is_some(), "{code}");
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, several paired"));
+        click(&mut h, Role::Button, "Show");
+        h.run_steps(20);
+        assert_eq!(h.query_all(id("Remove")).count(), 3, "{code}");
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, each of several"));
+    }
 }
 
 /// The longest window about a cable, with what Install agrees to.

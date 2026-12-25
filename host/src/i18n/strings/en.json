@@ -1373,5 +1373,7 @@
   "\"{choice}\" counts for every iPad.": "\"{choice}\" counts for every iPad.",
   "\"{choice}\" counts for every device.": "\"{choice}\" counts for every device.",
   "This PC keeps the picture, the second screen and both limits.": "This PC keeps the picture, the second screen and both limits.",
-  "This Mac keeps the picture and both limits.": "This Mac keeps the picture and both limits."
+  "This Mac keeps the picture and both limits.": "This Mac keeps the picture and both limits.",
+  "{number} devices were paired": "{number} devices were paired",
+  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Not all yours? Show them and remove the one that isn't."
 }

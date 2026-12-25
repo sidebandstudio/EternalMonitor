@@ -1373,5 +1373,7 @@
   "\"{choice}\" counts for every iPad.": "“{choice}” हर iPad पर लागू होता है।",
   "\"{choice}\" counts for every device.": "“{choice}” हर डिवाइस पर लागू होता है।",
   "This PC keeps the picture, the second screen and both limits.": "तस्वीर, दूसरी स्क्रीन और दोनों सीमाएँ इस PC पर रहती हैं।",
-  "This Mac keeps the picture and both limits.": "तस्वीर और दोनों सीमाएँ इस Mac पर रहती हैं।"
+  "This Mac keeps the picture and both limits.": "तस्वीर और दोनों सीमाएँ इस Mac पर रहती हैं।",
+  "{number} devices were paired": "{number} डिवाइस पेयर हो गए",
+  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}। सभी आपके नहीं हैं? उन्हें देखें और जो आपका नहीं है उसे निकालें।"
 }

@@ -22,7 +22,7 @@ use eternal_host::control::{
     CAPTURE_VIRTUAL_SENTINEL,
 };
 use eternal_host::gui::{AnalyzerApp, Platform};
-use eternal_host::pairing::Pairing;
+use eternal_host::pairing::{NewPairing, Pairing};
 use eternal_host::settings::{KnownIpad, SettingsFile, Welcome};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
 use eternal_host::supervisor::{StreamStatus, CURRENT_GENERATION};
@@ -342,6 +342,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     a_code_nobody_here_asked_for_is_replaced(&pc);
     an_older_app_is_let_in_with_a_click(&pc, &mut results);
     another_ipad_gets_the_code_after_disconnect(&pc, &mut results);
+    several_new_pairings_are_one_notice(&pc, &mut results);
     the_pc_gets_the_name_its_user_gives_it(&pc, &mut results);
     a_name_in_another_script_is_drawn(&pc, &mut results);
     the_short_tour_is_done_in_the_window(&pc, &mut results);
@@ -2242,6 +2243,94 @@ fn another_ipad_gets_the_code_after_disconnect(pc: &Pc, results: &mut SnapshotRe
         }
         results.extend_harness(&mut home);
     }
+}
+
+/// Each device that paired is named, and can be removed by itself. One click
+/// says what it removes, and Dismiss removes nothing.
+fn several_new_pairings_are_one_notice(pc: &Pc, results: &mut SnapshotResults) {
+    pc.afresh();
+    let shared = shared();
+    let news = || shared.pairing.lock().news().len();
+    let pairs = |name: &str, slot: u8| {
+        shared.pairing.lock().paired(NewPairing {
+            name: name.into(),
+            slot: Some([slot; 16]),
+        });
+    };
+    shared.pairing.lock().turn_private();
+    live(&shared, wifi());
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    let removes = |home: &Harness<'_, AnalyzerApp>| {
+        let buttons = home.query_all_by_role(Role::Button);
+        let names = buttons.filter_map(|button| button.accesskit_node().label());
+        names.filter(|name| name.starts_with("Remove")).count()
+    };
+
+    pairs("iPhone", 1);
+    home.run_steps(20);
+    assert!(shows(&home, "Paired with an iPhone"));
+    assert!(shows(&home, "Not yours? Remove it."));
+    assert_eq!(removes(&home), 1);
+
+    pairs("iPhone", 2);
+    pairs("Kitchen iPad", 3);
+    home.run_steps(20);
+    assert!(shows(&home, "3 devices were paired"));
+    let which = "Kitchen iPad, iPhone (2). Not all yours? Show them and remove the one that isn't.";
+    assert!(shows(&home, which));
+    assert!(!shows(&home, "Paired with an iPhone"));
+    assert_eq!(removes(&home), 0);
+    snapshot(&mut home, "home-several-paired");
+
+    // Without a mouse the focus goes on to what is left.
+    let show = home.get_by_role_and_label(Role::Button, "Show");
+    show.focus();
+    home.run_steps(2);
+    home.key_press(Key::Enter);
+    home.run_steps(20);
+    let dismiss = home.get_by_role_and_label(Role::Button, "Dismiss");
+    assert!(dismiss.accesskit_node().is_focused());
+    assert_eq!(removes(&home), 3);
+    home.run_steps(4);
+    home.snapshot("home-several-paired-open");
+    press(&mut home, "Remove, Kitchen iPad");
+    assert!(shows(&home, "Remove Kitchen iPad?"));
+    // Another one pairs during the question, which stays.
+    pairs("Desk iPad", 4);
+    home.run_steps(4);
+    assert!(shows(&home, "4 devices were paired") && shows(&home, "Remove Kitchen iPad?"));
+    press(&mut home, "Cancel");
+    assert_eq!((news(), removes(&home)), (4, 4));
+    press(&mut home, "Remove, Kitchen iPad");
+    press(&mut home, "Remove");
+    assert_eq!((news(), removes(&home)), (3, 3));
+    assert!(!shows(&home, "Remove, Kitchen iPad"));
+    assert!(shows(&home, "Remove, Desk iPad"));
+
+    let token = shared.pairing.lock().token();
+    press(&mut home, "Dismiss");
+    home.run_steps(20);
+    assert_eq!((news(), removes(&home)), (0, 0));
+    assert_eq!(shared.pairing.lock().token(), token, "nobody is removed");
+
+    // The next ones start closed again, and one that is left is as ever.
+    pairs("iPhone", 5);
+    pairs("iPhone", 6);
+    home.run_steps(20);
+    assert!(shows(&home, "2 devices were paired") && removes(&home) == 0);
+    press(&mut home, "Show");
+    home.run_steps(20);
+    let first = home.get_all_by_role_and_label(Role::Button, "Remove, iPhone");
+    first
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .unwrap()
+        .click();
+    home.run_steps(4);
+    press(&mut home, "Remove");
+    home.run_steps(20);
+    assert!(shows(&home, "Paired with an iPhone"));
+    assert_eq!(shared.pairing.lock().news()[0].slot, Some([5; 16]));
+    results.extend_harness(&mut home);
 }
 
 /// A program that takes pictures of 1280 by 720 all the time, and while it is

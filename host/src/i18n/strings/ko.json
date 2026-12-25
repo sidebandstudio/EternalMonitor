@@ -1373,5 +1373,7 @@
   "\"{choice}\" counts for every iPad.": "[{choice}]는 모든 iPad에 적용됩니다.",
   "\"{choice}\" counts for every device.": "[{choice}]는 모든 기기에 적용됩니다.",
   "This PC keeps the picture, the second screen and both limits.": "화면, 두 번째 화면, 두 한도는 이 PC에 저장됩니다.",
-  "This Mac keeps the picture and both limits.": "화면과 두 한도는 이 Mac에 저장됩니다."
+  "This Mac keeps the picture and both limits.": "화면과 두 한도는 이 Mac에 저장됩니다.",
+  "{number} devices were paired": "기기 {number}대와 페어링됨",
+  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. 내 기기가 아닌 것이 있나요? 표시한 다음 제거하세요."
 }
