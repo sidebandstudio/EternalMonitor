@@ -1979,6 +1979,7 @@ impl eframe::App for AnalyzerApp {
             self.camera_note();
         }
         self.ipads_tour_ends(&client);
+        self.show_who_asks();
         self.screen_asks(&client);
         self.follow_device(&client);
         let seen = ctx.input(|input| input.viewport().visible() != Some(false));

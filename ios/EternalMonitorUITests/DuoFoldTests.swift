@@ -52,12 +52,12 @@ final class DuoFoldTests: UITestCase {
         // Unfolding in the middle of typing keeps what was typed.
         fold(to: 180, app: app, expecting: .inner)
         XCTAssertEqual(hostField.value as? String, String(host[0].prefix(4)), "Unfolding lost the address")
-        // The address is in the middle of its field, and a tap on it can put the
-        // cursor before the dot. Beside it the cursor goes to the end.
-        if !app.keyboards.firstMatch.exists { hostField.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap() }
+        // Behind the text: a tap on it can put the cursor before the last dot.
+        if !app.keyboards.firstMatch.exists { hostField.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap() }
         hostField.typeText(String(host[0].dropFirst(4)) + ":" + host[1])
-        let whole = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", host.joined(separator: ":")), object: hostField)
-        XCTAssertEqual(XCTWaiter().wait(for: [whole], timeout: 5), .completed, "The address is \(hostField.value ?? "")")
+        let address = host.joined(separator: ":"), limit = Date().addingTimeInterval(5)
+        while hostField.value as? String != address, Date() < limit { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertEqual(hostField.value as? String, address)
         capture("address", on: .inner, app: app)
         connect.tap()
 
