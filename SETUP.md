@@ -242,7 +242,8 @@ click another one in the picture at the top of the PC window. To see the PC on t
 Click **iPad settings** in the PC window. There you decide whether touch controls
 the PC, whether the iPad's screen stays on, how the picture looks and how you
 draw. You can also give the iPad a name. Clear the name to get back the one it had
-at first. On a Mac it is **Device settings**, without drawing and the ⌘ key.
+at first. With an iPhone the button is **iPhone settings**. On a Mac the page has no
+drawing and no ⌘ key.
 
 - Changes apply at once. If the iPad says that one didn't work, it goes back and the
   window says so. If the iPad was gone before it could answer, the window shows what
@@ -437,7 +438,7 @@ while it doesn't know which one you have. If your problem isn't here, see [Known
 | **Another app is recording or sharing your screen** | Windows lets only a few apps capture the screen at once. | Close the screen recorder or meeting app. The picture comes back by itself. |
 | **This Windows session is disconnected** | A Remote Desktop session disconnected, so there's no screen to share. | Sign in at the PC itself. |
 | **Restart the stream to use your changes** | Some choices under **Advanced** only apply when the stream restarts. | Click **Restart now**. The iPad reconnects by itself. |
-| **Update the iPad app to connect** | The iPad app is older than EternalMonitor on the PC. | On the iPad, update EternalMonitor in the App Store, or in TestFlight if you're in the beta. |
+| **Update the iPad app to connect** | The iPad app is older than EternalMonitor on the PC. | On the iPad, update EternalMonitor in the App Store, or in TestFlight if you're in the Beta. |
 | **Update this PC to connect your iPad** | EternalMonitor on the PC is older than the iPad app. | Click **Update now**. If the button says **Check for updates** instead, the PC doesn't know about the new version yet: click it, then click **Update now** when it appears. If it still finds nothing, click **Download from the website** and run the installer. |
 | **Your iPad app is out of date** | The connected iPad has an app older than 0.3.2. It still works. | Update EternalMonitor on the iPad in the App Store or, for beta builds, in TestFlight. |
 | **… is ready**, with EternalMonitor and the version, or **A new Beta is ready** | There is an update for the PC. **What's new** shows what it brings. | Click **Update now**, or **When I'm done** to finish your session first. |
@@ -447,7 +448,7 @@ while it doesn't know which one you have. If your problem isn't here, see [Known
 | **The update was stopped halfway** or **Setup couldn't finish** | Some parts may be new and some old. | Click **Update again**. If that doesn't help, click **Download from the website** and run the installer. |
 | **Updated, but the second screen needs a repair** | The new version runs, but Setup couldn't repair the display driver. | Click **Fix it**. |
 | **EternalMonitor could not start** or **EternalMonitor stopped unexpectedly** | The app hit an error. The message names it and the log file. | Open EternalMonitor again; after a failed start it tries another way to draw its window. Update the graphics driver. If it happens again, send the log file it names, from `%APPDATA%\EternalMonitor\logs`, through the feedback form. |
-| **The sound stopped working. Turn PC audio off and on to try again.** | The PC's sound couldn't be captured. The picture keeps working. | Open **Settings**, click **Advanced** and turn **PC audio** off and on again. Or click **Sound on iPad** in the PC window twice. |
+| **The sound stopped working.** | The PC's sound couldn't be captured. The picture keeps working. | Click **Try again** beside the message. |
 
 ### Messages from Windows, and problems without a message
 

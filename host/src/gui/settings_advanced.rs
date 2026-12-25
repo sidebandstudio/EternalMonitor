@@ -171,10 +171,7 @@ impl AnalyzerApp {
             &env_or(
                 self.platform,
                 fixed,
-                self.platform.says(
-                    tr("Pictures per second. The iPad can ask for less."),
-                    tr("Pictures per second. Your device can ask for less."),
-                ),
+                tr("Pictures per second. The iPad can ask for less."),
             ),
             fixed.is_none(),
             current,
@@ -569,10 +566,7 @@ impl AnalyzerApp {
         let picked = combo_row(
             ui,
             tr("Listen on"),
-            self.platform.says(
-                tr("The network iPads connect over. A cable always works."),
-                tr("The network your devices connect over. A cable always works."),
-            ),
+            tr("The network iPads connect over. A cable always works."),
             true,
             |choice| *choice == current,
             &choices,
@@ -602,20 +596,10 @@ impl AnalyzerApp {
                     "If it doesn't connect and both are on the same network, use {address}.",
                     &[("address", &home.to_string())],
                 ),
-                None => platform
-                    .says(
-                        tr("For typing into the iPad by hand."),
-                        tr("For typing into your device by hand."),
-                    )
-                    .to_string(),
+                None => tr("For typing into the iPad by hand.").to_string(),
             }
         } else {
-            platform
-                .says(
-                    tr("Connect it to Wi-Fi or Ethernet, or plug your iPad in with a cable."),
-                    tr("Connect it to Wi-Fi or Ethernet, or plug your iPhone or iPad in with a cable."),
-                )
-                .to_string()
+            tr("Connect it to Wi-Fi or Ethernet, or plug your iPad in with a cable.").to_string()
         };
         let mut copy = false;
         widgets::setting_row(ui, tr("Address"), &address, CHOICE, |ui| {
@@ -645,20 +629,10 @@ impl AnalyzerApp {
             )
         };
         let text = match (needed, paused) {
-            (false, _) => platform
-                .says(
-                    tr("Not needed. Ask new iPads for a code is off."),
-                    tr("Not needed. Ask new devices for a code is off."),
-                )
-                .to_string(),
+            (false, _) => tr("Not needed. Ask new iPads for a code is off.").to_string(),
             (true, Some(left)) => code_pairing_paused_text(left, snap.usb_service_reachable),
             (true, None) if older.is_some() => older_paused_text(older.unwrap_or_default()),
-            (true, None) => platform
-                .says(
-                    tr("A new iPad on Wi-Fi types it once."),
-                    tr("A new iPhone or iPad on Wi-Fi types it once."),
-                )
-                .to_string(),
+            (true, None) => tr("A new iPad on Wi-Fi types it once.").to_string(),
         };
         let (mut rotate, mut resume, mut show) = (false, false, false);
         let open = {
@@ -726,21 +700,15 @@ impl AnalyzerApp {
             })
             .sum();
         let mut command = None;
-        widgets::setting_row(
-            ui,
-            tr("Streaming"),
-            streaming_text(self.platform, state),
-            width,
-            |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                for &button in buttons {
-                    let (icon, label, tone) = header_button(button);
-                    if widgets::button(ui, tone, Some(icon), label).clicked() {
-                        command = Some(button);
-                    }
+        widgets::setting_row(ui, tr("Streaming"), streaming_text(state), width, |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for &button in buttons {
+                let (icon, label, tone) = header_button(button);
+                if widgets::button(ui, tone, Some(icon), label).clicked() {
+                    command = Some(button);
                 }
-            },
-        );
+            }
+        });
         if let Some(command) = command {
             self.run_header_command(command, snap.stream_start_attempt);
         }
@@ -766,7 +734,17 @@ impl AnalyzerApp {
             widgets::toggle(ui, &mut audio, name);
         });
         if let Some(note) = note {
-            widgets::row_note(ui, &note, WARNING);
+            if snap.audio.error.is_some() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 18.0;
+                    let text = ui.label(muted(note.as_str()).color(WARNING));
+                    widgets::automation_id(&text, &note);
+                    self.sound_again(ui);
+                });
+                ui.add_space(8.0);
+            } else {
+                widgets::row_note(ui, &note, WARNING);
+            }
         }
         if audio != enabled {
             self.set_stream_audio(audio);
@@ -874,32 +852,32 @@ impl AnalyzerApp {
         if !self.restart_pending {
             return;
         }
-        let body = self.platform.says(
-            tr("Your iPad reconnects by itself."),
-            tr("Your device reconnects by itself."),
-        );
+        let body = tr("Your iPad reconnects by itself.");
         let mut restart = false;
         egui::Panel::bottom("restart")
             .show_separator_line(false)
             .frame(
                 egui::Frame::new()
                     .fill(SURFACE_RAISED)
-                    .stroke(egui::Stroke::new(1.0, BORDER_STRONG))
-                    .inner_margin(egui::Margin::symmetric(28, 0)),
+                    .stroke(egui::Stroke::new(1.0, BORDER_STRONG)),
             )
             .show(ui, |ui| {
-                let shown = widgets::appear(ui, ui.id().with("restart"), 0.16);
-                ui.set_opacity(shown);
-                let label = tr("Restart now");
-                widgets::setting_row(
-                    ui,
-                    tr("Restart the stream to use your changes"),
-                    body,
-                    widgets::button_width(ui, None, label),
-                    |ui| {
-                        restart = widgets::button(ui, Tone::Primary, None, label).clicked();
-                    },
-                );
+                let side = super::page_side(ui.available_width());
+                let page = ui.available_rect_before_wrap().shrink2(vec2(side, 0.0));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
+                    let shown = widgets::appear(ui, ui.id().with("restart"), 0.16);
+                    ui.set_opacity(shown);
+                    let label = tr("Restart now");
+                    widgets::setting_row(
+                        ui,
+                        tr("Restart the stream to use your changes"),
+                        body,
+                        widgets::button_width(ui, None, label),
+                        |ui| {
+                            restart = widgets::button(ui, Tone::Primary, None, label).clicked();
+                        },
+                    );
+                });
             });
         if restart {
             self.restart_stream();
@@ -947,7 +925,8 @@ fn pick<T: Clone>(
     for option in options {
         let label = label(option);
         let entry = ui.add_enabled_ui(offered(option), |ui| {
-            let entry = ui.selectable_label(chosen(option), &label);
+            let entry = egui::Button::selectable(chosen(option), &label);
+            let entry = widgets::menu_item(ui, entry);
             widgets::automation_id(&entry, &label);
             entry
         });
@@ -1035,22 +1014,15 @@ enum SecondScreenSize {
     Windows,
 }
 
-fn streaming_text(platform: Platform, state: StreamState) -> &'static str {
+fn streaming_text(state: StreamState) -> &'static str {
     match state {
-        StreamState::Off | StreamState::ShuttingDown => platform.says(
-            tr("Off. Your iPad can't connect until you start it."),
-            tr("Off. Your device can't connect until you start it."),
-        ),
+        StreamState::Off | StreamState::ShuttingDown => {
+            tr("Off. Your iPad can't connect until you start it.")
+        }
         StreamState::Starting | StreamState::Recovering => tr("Starting"),
         StreamState::WaitingForPort => tr("Starts by itself once nothing is in the way."),
-        StreamState::Ready => platform.says(
-            tr("Ready for your iPad"),
-            tr("Ready for your iPhone or iPad"),
-        ),
-        StreamState::Streaming => platform.says(
-            tr("Your iPad is connected."),
-            tr("Your device is connected."),
-        ),
+        StreamState::Ready => tr("Ready for your iPad"),
+        StreamState::Streaming => tr("Your iPad is connected."),
         StreamState::Paused => tr("Paused"),
     }
 }
@@ -1151,7 +1123,7 @@ pub(super) fn usb_summary(
     }
     let failed = cable.say.failed();
     if failed || devices == 0 && cabled && cable.trying {
-        let (text, badge) = i18n::about_device(cable.iphone, || {
+        let (text, badge) = i18n::about_device(i18n::Device::of(cable.iphone), || {
             if failed {
                 (
                     tr("Your iPad is plugged in, but the cable didn't connect."),
@@ -1178,33 +1150,15 @@ pub(super) fn usb_summary(
     };
     let (text, badge) = match link_state {
         LINK_QUIET => (
-            platform.says(
-                tr("Your iPad is plugged in. Tap Use the cable on it."),
-                tr("Your device is plugged in. Tap Use the cable on it."),
-            ),
+            tr("Your iPad is plugged in. Tap Use the cable on it."),
             "Ready",
         ),
-        LINK_USED => (
-            platform.says(
-                tr("Your iPad is connected by cable."),
-                tr("Your device is connected by cable."),
-            ),
-            "Connected",
-        ),
+        LINK_USED => (tr("Your iPad is connected by cable."), "Connected"),
         LINK_WAITS => (
-            platform.says(
-                tr("Your iPad is plugged in. Open EternalMonitor on it."),
-                tr("Your device is plugged in. Open EternalMonitor on it."),
-            ),
+            tr("Your iPad is plugged in. Open EternalMonitor on it."),
             "Ready",
         ),
-        "Waiting for an iPad" => (
-            platform.says(
-                tr("Plug in your iPad to use a cable."),
-                tr("Plug in your iPhone or iPad to use a cable."),
-            ),
-            "Ready",
-        ),
+        "Waiting for an iPad" => (tr("Plug in your iPad to use a cable."), "Ready"),
         "Checking Apple device service" => (tr("Looking for a cable."), "Checking"),
         other => {
             let plugged = match devices {
@@ -1236,15 +1190,7 @@ pub(super) fn audio_summary(
     enabled: bool,
 ) -> (String, egui::Color32) {
     if audio.error.is_some() {
-        return (
-            platform
-                .says(
-                    tr("The sound stopped working. Turn PC audio off and on to try again."),
-                    tr("The sound stopped working. Turn Mac audio off and on to try again."),
-                )
-                .into(),
-            WARNING,
-        );
+        return (tr("The sound stopped working.").into(), WARNING);
     }
     if !enabled {
         let off = platform.says(
@@ -1254,7 +1200,7 @@ pub(super) fn audio_summary(
         return (off.to_string(), TEXT_MUTED);
     }
     if audio.status == "Streaming" {
-        let playing = platform.says(tr("Playing on your iPad"), tr("Playing on your device"));
+        let playing = tr("Playing on your iPad");
         let text = if audio.device.is_empty() {
             playing.to_owned()
         } else {
@@ -1270,10 +1216,7 @@ pub(super) fn audio_summary(
     }
     // The audio stage's idle status names the protocol, not the device.
     if audio.status == "Waiting for client" {
-        let starts = platform.says(
-            tr("Starts when your iPad connects."),
-            tr("Starts when your device connects."),
-        );
+        let starts = tr("Starts when your iPad connects.");
         return (starts.into(), TEXT_MUTED);
     }
     if audio.status == "Stopped" {

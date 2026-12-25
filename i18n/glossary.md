@@ -124,6 +124,9 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Later | Más tarde | لاحقًا | 稍后 | बाद में | Позже | あとで | Mais tarde | Plus tard | Später | 다음에 |
 | Restart | Reiniciar | إعادة التشغيل | 重新启动 | रीस्टार्ट करें | Перезапустить | 再起動 | Reiniciar | Redémarrer | Neu starten | 다시 시작 |
 | Update now | Actualizar ahora | التحديث الآن | 立即更新 | अभी अपडेट करें | Обновить сейчас | 今すぐアップデート | Atualizar agora | Mettre à jour | Jetzt aktualisieren | 지금 업데이트 |
+| Beta | Beta | النسخة التجريبية | 测试版 | बीटा | Бета-версия | ベータ版 | Beta | Bêta | Beta | 베타 |
+| Beta app (the app from TestFlight) | app beta | التطبيق التجريبي | 测试版 App | बीटा ऐप | бета-версия приложения | ベータ版アプリ | app beta | app bêta | Beta-App | 베타 앱 |
+| Private connection (only the owner's own devices can read it) | conexión privada | اتصال خاص | 加密连接 | निजी कनेक्शन | защищённое подключение | 保護された接続 | conexão privada | connexion privée | private Verbindung | 비공개 연결 |
 
 When a new term comes up, use it the same way in every place it appears and
 list it in your report so it can be added here.

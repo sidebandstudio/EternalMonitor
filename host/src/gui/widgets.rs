@@ -688,6 +688,42 @@ fn link_like(ui: &mut Ui, label: &str, icon: Icon, role: WidgetType) -> Response
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// Brings something new into view where the window is too low for all of it.
+pub fn scroll_to(ui: &Ui, rect: Rect) {
+    let still = moving(ui.ctx(), 1.0) == 0.0;
+    let animation = if still {
+        egui::style::ScrollAnimation::none()
+    } else {
+        ui.style().scroll_animation
+    };
+    ui.scroll_to_rect_animation(rect, None, animation);
+}
+
+/// Brings the control the keyboard has just come to into view, which egui
+/// leaves to its user. Call it at the end of what a scroll area holds.
+pub fn follow_focus(ui: &Ui) {
+    let focused = ui.memory(|memory| memory.focused());
+    let last = ui.id().with("followed");
+    let before = ui.data_mut(|data| {
+        std::mem::replace(
+            data.get_temp_mut_or_default::<Option<egui::Id>>(last),
+            focused,
+        )
+    });
+    let Some(id) = focused.filter(|_| focused != before) else {
+        return;
+    };
+    // `read_response` would take the focus back from what a click has just
+    // given it to.
+    let control = ui
+        .ctx()
+        .viewport(|viewport| viewport.this_pass.widgets.get(id).copied());
+    if let Some(control) = control.filter(|control| control.layer_id == ui.layer_id()) {
+        // With its ring.
+        scroll_to(ui, control.rect.expand(8.0));
+    }
+}
+
 pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32) {
     if response.has_focus() {
         ui.painter().rect_stroke(
@@ -1531,11 +1567,19 @@ pub fn combo_rich(
         })
 }
 
+/// One line of a menu or of an opened [`combo`].
+pub fn menu_item(ui: &mut Ui, item: egui::Button<'_>) -> Response {
+    let response = ui.add(item);
+    focus_ring(ui, &response, response.rect.shrink(4.0), 4.0);
+    response
+}
+
 /// Names a [`combo`] in a row by the row's title as a screen reader reads
 /// it, in English too, with the title's English as its AutomationId, and
 /// gives it the choice it shows, in reading order, as its value. Call it
 /// after `show_ui`, which describes the combo box.
 pub fn name_combo(ui: &Ui, response: &Response, shown: &str) {
+    focus_ring(ui, response, response.rect, 8.0);
     let value = i18n::automation(shown).map_or_else(|| shown.to_string(), |names| names.name);
     let title = row_title(ui).as_deref().and_then(i18n::automation);
     response.ctx.accesskit_node_builder(response.id, |node| {

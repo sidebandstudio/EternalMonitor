@@ -2058,7 +2058,7 @@ pub fn mismatch_text(side: OlderSide) -> (&'static str, &'static str) {
         ),
         OlderSide::Ipad => (
             tr("Update the iPad app to connect"),
-            tr("The iPad app is older than EternalMonitor on this PC, so they can't connect. On the iPad, update EternalMonitor in the App Store, or in TestFlight if you're in the beta."),
+            tr("The iPad app is older than EternalMonitor on this PC, so they can't connect. On the iPad, update EternalMonitor in the App Store, or in TestFlight if you're in the Beta."),
         ),
     }
 }

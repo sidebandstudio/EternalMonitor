@@ -290,15 +290,9 @@ impl AnalyzerApp {
         }
         ui.add_space(4.0);
         let foot = if own {
-            self.platform.says(
-                tr("Your iPad keeps these settings, so they are the same on every computer you use it with. Language, help and how it connects stay on the iPad."),
-                tr("Your device keeps these settings, so they are the same on every computer you use it with. Language, help and how it connects stay on the device."),
-            )
+            tr("Your iPad keeps these settings, so they are the same on every computer you use it with. Language, help and how it connects stay on the iPad.")
         } else {
-            self.platform.says(
-                tr("Language, help and how it connects stay on the iPad."),
-                tr("Language, help and how it connects stay on the device."),
-            )
+            tr("Language, help and how it connects stay on the iPad.")
         };
         widgets::wrapped(ui, foot, faint);
         ui.add_space(8.0);
@@ -383,9 +377,7 @@ impl AnalyzerApp {
             });
             return;
         };
-        let label = self
-            .platform
-            .says(tr("Name of this iPad"), tr("Name of this device"));
+        let label = tr("Name of this iPad");
         let answer = widgets::name_field(ui, &mut typing, widgets::Named::As(label));
         self.device.named = answer.is_some();
         match answer {
@@ -426,18 +418,12 @@ impl AnalyzerApp {
             Stands::Live | Stands::Between => {}
             Stands::Away if device.has_settings() => info_card(
                 ui,
-                platform.says(
-                    tr("Open EternalMonitor on your iPad to change these"),
-                    tr("Open EternalMonitor on your device to change these"),
-                ),
+                tr("Open EternalMonitor on your iPad to change these"),
                 tr("This is how they were last time. You can change the picture at any time."),
             ),
             Stands::Away => info_card(
                 ui,
-                platform.says(
-                    tr("Open EternalMonitor on your iPad to see its settings here"),
-                    tr("Open EternalMonitor on your device to see its settings here"),
-                ),
+                tr("Open EternalMonitor on your iPad to see its settings here"),
                 tr("You can change the picture at any time."),
             ),
             Stands::Buttons => info_card(
@@ -461,7 +447,7 @@ impl AnalyzerApp {
                     Platform::Mac => (
                         tr("Touch is in this device's own Settings"),
                         trf(
-                            "To change it here, turn on \"{setting}\" in Settings on this Mac. Then connect your device again.",
+                            "To change it here, turn on \"{setting}\" in Settings on this Mac. Then connect your iPad again.",
                             &[("setting", tr("Ask new devices for a code"))],
                         ),
                     ),
@@ -470,10 +456,7 @@ impl AnalyzerApp {
             }
             Stands::Older => info_card(
                 ui,
-                platform.says(
-                    tr("Update EternalMonitor on your iPad to change more here"),
-                    tr("Update EternalMonitor on your device to change more here"),
-                ),
+                tr("Update EternalMonitor on your iPad to change more here"),
                 platform.says(
                     tr("Until then, touch and drawing are in its own Settings."),
                     tr("Until then, touch is in its own Settings."),
@@ -775,10 +758,7 @@ impl AnalyzerApp {
                     &options,
                 );
                 widgets::rule(ui);
-                let text = self.platform.says(
-                    tr("In a corner of the iPad."),
-                    tr("In a corner of its screen."),
-                );
+                let text = tr("In a corner of the iPad.");
                 self.device_switch(
                     ui,
                     device,
@@ -863,10 +843,7 @@ fn picture_text(
         }
         Some(Picture::Automatic) => tr("Picks the best for your Wi-Fi or cable."),
         Some(Picture::Smoother) if ipad.is_some_and(|ipad| (1..120).contains(&ipad.refresh_hz)) => {
-            platform.says(
-                tr("The screen of this iPad can't show it, so it looks like Automatic."),
-                tr("The screen of this device can't show it, so it looks like Automatic."),
-            )
+            tr("The screen of this iPad can't show it, so it looks like Automatic.")
         }
         Some(Picture::Smoother)
             if ipad.is_some_and(|ipad| (1..120).contains(&ipad.preferred_fps)) =>
@@ -874,16 +851,12 @@ fn picture_text(
             if has_frame_rate {
                 tr("Under Advanced, set Frame rate to Automatic or 120.")
             } else {
-                platform.says(
-                    tr("On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120."),
-                    tr("On your device, open EternalMonitor's Settings and set Frame rate to Automatic or 120."),
-                )
+                tr("On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120.")
             }
         }
-        Some(_) if instead == Some(Instead::Connection) => platform.says(
-            tr("Your connection is too slow for this right now, so your iPad gets Automatic."),
-            tr("Your connection is too slow for this right now, so your device gets Automatic."),
-        ),
+        Some(_) if instead == Some(Instead::Connection) => {
+            tr("Your connection is too slow for this right now, so your iPad gets Automatic.")
+        }
         Some(Picture::Sharper) => tr("Crisper text. Best on a cable or strong Wi-Fi."),
         Some(Picture::Smoother) => match instead {
             Some(Instead::Screen(hz)) => {
@@ -892,7 +865,7 @@ fn picture_text(
                 return match platform {
                     Platform::Windows if second => trf("Your second screen shows {count} pictures a second, so your iPad can't show more.", &count),
                     Platform::Windows => trf("Your monitor shows {count} pictures a second, so your iPad can't show more.", &count),
-                    Platform::Mac => trf("Your screen shows {count} pictures a second, so your device can't show more.", &count),
+                    Platform::Mac => trf("Your screen shows {count} pictures a second, so your iPad can't show more.", &count),
                 };
             }
             Some(Instead::FewPictures) => platform.says(

@@ -304,14 +304,8 @@ impl AnalyzerApp {
             let words = match said {
                 Said::Done => tr("That's all. Help can show you this again"),
                 Said::NotNow => tr("OK. It stays in Help if you want it later"),
-                Said::Later => self.platform.says(
-                    tr("It comes once your iPad shows a picture"),
-                    tr("It comes once your device shows a picture"),
-                ),
-                Said::AfterIpads => self.platform.says(
-                    tr("It comes after the tour on your iPad"),
-                    tr("It comes after the tour on your device"),
-                ),
+                Said::Later => tr("It comes once your iPad shows a picture"),
+                Said::AfterIpads => tr("It comes after the tour on your iPad"),
             };
             if let Some(help) = self.tour.help {
                 say(ctx, help, words);
@@ -346,14 +340,8 @@ impl AnalyzerApp {
             Step::Help => run.tried |= menu.is_some(),
         }
         let words = match (step, run.tried) {
-            (Step::Side, _) => platform.says(
-                tr("Drag the iPad to the side it sits on"),
-                tr("Drag your device to the side it sits on"),
-            ),
-            (Step::Window, false) => platform.says(
-                tr("Now drag this window onto your iPad"),
-                tr("Now drag this window onto your device"),
-            ),
+            (Step::Side, _) => tr("Drag the iPad to the side it sits on"),
+            (Step::Window, false) => tr("Now drag this window onto your iPad"),
             (Step::Window, true) => tr("There it is. Any window can do that"),
             (Step::Help, false) => tr("Something wrong one day? Click Help"),
             // What Help has here.
