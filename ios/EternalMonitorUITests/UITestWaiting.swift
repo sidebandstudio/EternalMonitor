@@ -1,54 +1,33 @@
 import XCTest
 
-// XCTest looks for the first time after a second, even at what is already
-// there, and then once a second. In some parts of the UI tests half the time
-// went by between two looks. These look at once and then ten times a second,
-// and once more a moment after they found it: the app may put something in its
-// place only to see whether it fits. By then it has also finished fading or
-// sliding in, and the tests go on to press and measure what came with it.
+// XCTest looks for the first time after a second and then once a second, so
+// time goes by between something coming and the test going on. These look as
+// late as XCTest the first time, which gives the app the moment to finish
+// moving that the tests count on, and then ten times a second. What has only
+// just come gets a moment too and has to be there still: the app may put
+// something in its place only to see whether it fits.
 // Swift prefers a module's own names to the ones it imports, so every test
 // here uses them without saying so.
 
+private let firstLook: TimeInterval = 1
+private let nextLook: TimeInterval = 0.1
+private let aMoment: TimeInterval = 0.3
+
 extension XCUIElement {
-    /// Whether the element is there within `timeout` seconds, and stays.
+    /// Whether the element is there within `timeout` seconds.
     func waitForExistence(timeout: TimeInterval) -> Bool {
-        looks(within: timeout) {
-            guard self.exists else { return false }
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: aMoment))
-            return self.exists
-        }
+        XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in self.exists }, object: nil)],
+                         timeout: timeout) == .completed || exists
     }
 
     /// Whether the element is gone within `timeout` seconds.
     func waitForNonExistence(timeout: TimeInterval) -> Bool {
-        looks(within: timeout) { !self.exists }
+        XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in !self.exists }, object: nil)],
+                         timeout: timeout) == .completed || !exists
     }
 }
 
-extension XCUIElement {
-    /// A picture of the element once what came with it has faded in.
-    func screenshot() -> XCUIScreenshot {
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
-        // The protocol leads to XCTest's own.
-        return (self as XCUIScreenshotProviding).screenshot()
-    }
-}
-
-private let aMoment: TimeInterval = 0.3
-
-/// Whether `condition` holds within `timeout` seconds. The last look begins
-/// after them, so a slow look before does not make it a failure.
-func looks(within timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
-    let end = Date(timeIntervalSinceNow: timeout)
-    while true {
-        let last = Date() >= end
-        if condition() { return true }
-        if last { return false }
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
-    }
-}
-
-/// Fulfilled once `predicate` holds for `object`, and still does a moment later.
+/// Fulfilled once `predicate` holds for `object`.
 final class XCTNSPredicateExpectation: XCTestExpectation, @unchecked Sendable {
     private let predicate: NSPredicate
     private let object: Any?
@@ -57,16 +36,29 @@ final class XCTNSPredicateExpectation: XCTestExpectation, @unchecked Sendable {
         self.predicate = predicate
         self.object = object
         super.init(description: "Expect predicate `\(predicate)` for object \(object.map { "\($0)" } ?? "nil")")
-        look(after: 0, heldBefore: false)
+        look(after: firstLook, held: true)
     }
 
-    /// Looks again only after a look, because a look can run the run loop too.
-    private func look(after seconds: TimeInterval, heldBefore: Bool) {
+    /// `held`: whether this look alone is enough. Looks again only after a
+    /// look, because a look can run the run loop too.
+    private func look(after seconds: TimeInterval, held: Bool) {
         let timer = Timer(timeInterval: seconds, repeats: false) { [weak self] _ in
             guard let self else { return }
             let holds = self.predicate.evaluate(with: self.object)
-            if holds && heldBefore { self.fulfill() } else { self.look(after: holds ? aMoment : 0.1, heldBefore: holds) }
+            if holds && held { self.fulfill() } else { self.look(after: holds ? aMoment : nextLook, held: holds) }
         }
         RunLoop.main.add(timer, forMode: .common)
+    }
+}
+
+/// Whether `condition` holds within `timeout` seconds, seen as soon as it does.
+func looks(within timeout: TimeInterval, _ condition: () -> Bool) -> Bool {
+    let end = Date(timeIntervalSinceNow: timeout)
+    while true {
+        // The last look begins after the time is up, so a slow one before is no failure.
+        let last = Date() >= end
+        if condition() { return true }
+        if last { return false }
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: nextLook))
     }
 }
