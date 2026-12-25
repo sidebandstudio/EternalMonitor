@@ -1900,3 +1900,28 @@ fn the_mark_under_the_tabs_slides_and_turns_around_where_it_is() {
     let still = under_the_tabs(true, &[(Some(0), 2), (Some(1), 2)]);
     assert_eq!(still, [one, one, two, two]);
 }
+
+/// Under a name in Arabic the line stands no higher than under "Test iPad".
+#[test]
+fn both_tabs_stand_on_one_line_in_every_language() {
+    for lang in i18n::Lang::ALL {
+        let ctx = egui::Context::default();
+        theme::install(&ctx, lang);
+        let this_app = i18n::text_in(lang, "This app", &[]);
+        let tabs = [(0, "one", "Test iPad"), (1, "two", this_app.as_str())];
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            widgets::tabs(ui, "test", &mut 0, &tabs);
+        });
+        let lines: Vec<_> = (output.shapes.iter())
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => {
+                    Some((text.pos.y + widgets::baseline(&text.galley)?).round())
+                }
+                _ => None,
+            })
+            .collect();
+        output.drop_without_applying_deltas();
+        assert_eq!(lines.len(), 2, "{lang:?}");
+        assert_eq!(lines[0], lines[1], "{lang:?}");
+    }
+}

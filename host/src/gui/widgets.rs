@@ -1399,6 +1399,14 @@ fn slide(ui: &Ui, id: egui::Id, to: egui::Rangef) -> egui::Rangef {
     mark
 }
 
+/// The line that the letters of `text`, one line of it, stand on. Scripts from
+/// different fonts have different ones, and a space is always Latin.
+pub(super) fn baseline(text: &egui::Galley) -> Option<f32> {
+    let glyphs = text.rows.iter().flat_map(|row| &row.glyphs);
+    let letters = glyphs.filter(|glyph| !glyph.chr.is_whitespace());
+    letters.map(|glyph| glyph.pos.y).reduce(f32::max)
+}
+
 fn draw_tabs<T: PartialEq + Copy>(
     ui: &mut Ui,
     id: egui::Id,
@@ -1410,6 +1418,8 @@ fn draw_tabs<T: PartialEq + Copy>(
     let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let line = Stroke::new(1.0, BORDER);
     ui.painter().hline(bar.x_range(), bar.bottom() - 0.5, line);
+    // Every name stands on the line a Latin one has, whatever its script.
+    let latin = (ui.painter()).layout_no_wrap("A".into(), font.clone(), Color32::PLACEHOLDER);
     let mut left = bar.left();
     let tabs: Vec<_> = (options.iter().enumerate())
         .map(|(n, (option, _, name))| {
@@ -1453,7 +1463,10 @@ fn draw_tabs<T: PartialEq + Copy>(
         } else {
             TEXT_MUTED.lerp_to_gamma(TEXT, on)
         };
-        let at = pos2(rect.left(), rect.center().y - galley.size().y / 2.0 - 1.0);
+        let top = rect.center().y - galley.size().y / 2.0 - 1.0;
+        let lower = baseline(&latin).zip(baseline(&galley));
+        let lower = lower.map_or(0.0, |(latin, name)| latin - name);
+        let at = pos2(rect.left(), top + lower);
         ui.painter().galley(at, galley, color);
         focus_ring(ui, &response, rect.expand2(vec2(6.0, -4.0)), 6.0);
         response.on_hover_cursor(CursorIcon::PointingHand);
