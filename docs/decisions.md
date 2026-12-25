@@ -621,10 +621,16 @@ uninstaller does it too. Windows may write an unmute to the disk only later, so
 the note stays two minutes longer than the mute. Headphones that left while muted
 are awaited for a month.
 
-One case stays: the app and the helper are both killed and nobody starts either
-again. The PC is then muted until someone unmutes it, as its own volume icon shows.
-The same holds for headphones that are unplugged while muted when the program is
-uninstalled.
+What Windows can't tell at the moment, such as while its sound service starts, is
+no answer: the mute stays noted and is taken back once it can be read.
+
+Windows has one mute per output for all its users. So the PC plays while another
+user sits at it, though the first one's programs run on.
+
+One case stays: the app and the helper are both killed, and nobody signs in or
+starts the app again. The PC is then muted until someone unmutes it, as its own
+volume icon shows. The same holds for headphones that are unplugged while muted
+when the program is uninstalled.
 
 Whether a muted output still gives loopback its sound depends on the output:
 [mute applies to the stream](https://learn.microsoft.com/en-us/windows-hardware/drivers/audio/ksproperty-audioloopback)

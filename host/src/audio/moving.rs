@@ -8,6 +8,7 @@
 //! none.
 
 use std::any::Any;
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 /// Where the sound is recorded.
@@ -24,6 +25,27 @@ pub enum From {
 const ARRIVES_WITHIN: Duration = Duration::from_millis(500);
 /// How often to look whether one plays, while nothing arrives.
 const LOOK_EVERY: Duration = Duration::from_millis(50);
+/// How often Windows is asked who sits at this PC.
+const AWAY_EVERY: Duration = Duration::from_millis(500);
+
+/// `moves`, but not while another user sits at this PC: Windows has one mute
+/// per output for all of them.
+pub fn here_only(
+    moves: impl Fn() -> bool + 'static,
+    away: impl Fn() -> bool + 'static,
+) -> Box<dyn Fn() -> bool> {
+    let looked = Cell::new(None);
+    Box::new(move || {
+        if !moves() {
+            return false;
+        }
+        let known: Option<(Instant, bool)> = looked.get();
+        let known = known.filter(|(at, _)| at.elapsed() < AWAY_EVERY);
+        let (at, away) = known.unwrap_or_else(|| (Instant::now(), away()));
+        looked.set(Some((at, away)));
+        !away
+    })
+}
 
 /// One output of a PC, and its sound on the way to the device.
 pub struct Moving {
@@ -119,7 +141,6 @@ impl Moving {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::Cell;
     use std::rc::Rc;
 
     /// A PC whose recordings may stop with the mute.
@@ -213,6 +234,27 @@ mod tests {
         pc.moving.follow(Some(From::Output));
         pc.step(true);
         assert_eq!(pc.silent.get(), 1);
+    }
+
+    #[test]
+    fn the_pc_is_silent_only_for_the_user_who_sits_at_it() {
+        let (moves, away) = (Rc::new(Cell::new(true)), Rc::new(Cell::new(false)));
+        let (asks, who) = (Rc::clone(&moves), Rc::clone(&away));
+        let silent = here_only(move || asks.get(), move || who.get());
+        assert!(silent());
+        away.set(true);
+        let changes = |to: bool| {
+            let from = Instant::now();
+            while silent() != to {
+                assert!(from.elapsed() < Duration::from_secs(5));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        changes(false);
+        away.set(false);
+        changes(true);
+        moves.set(false);
+        assert!(!silent());
     }
 
     /// The next time the sound moves, nothing is missed at all.

@@ -54,6 +54,7 @@ impl Source {
         };
         #[cfg(windows)]
         if selection.as_deref() != Some("synthetic") {
+            let moves = super::moving::here_only(moves, crate::power::switched_away);
             let source = super::wasapi::WasapiSource::new(moves)?;
             return Ok(Self::Wasapi(Box::new(source)));
         }
