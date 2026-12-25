@@ -533,9 +533,10 @@ fn a_device_that_asks_for_the_code_comes_before_whats_new(pc: &Pc, results: &mut
     const CODE: &str = "Type this code on Test iPad";
     let kept = ended(pc, "0.3.8", CURRENT, "setup_exit=0\n");
     let shared = pc.opens(Some("0.3.8"), "en", kept);
-    let ask = || {
+    let ask = |nonce| {
         let mut hello = hello();
         if let ControlMessage::Hello2(hello) = &mut hello {
+            hello.client_nonce = nonce;
             hello.auth_token = [0; 16];
         }
         let from = PeerId::udp(([192, 0, 2, 77], 50000).into());
@@ -546,7 +547,7 @@ fn a_device_that_asks_for_the_code_comes_before_whats_new(pc: &Pc, results: &mut
     let seen = || SettingsFile::load().whats_new_seen;
     let mut home = window(&shared, OPENS, 1.0);
     assert!(shows(&home, PAGE));
-    ask();
+    ask(1);
     home.run_steps(4);
     assert!(shows(&home, CODE) && !shows(&home, PAGE));
     let code = format!("{:06}", shared.pairing.lock().code());
@@ -556,8 +557,9 @@ fn a_device_that_asks_for_the_code_comes_before_whats_new(pc: &Pc, results: &mut
     press(&mut home, "That's not my iPad");
     assert!(shows(&home, PAGE));
     assert_eq!(seen().as_deref(), Some(CURRENT));
-    ask();
+    ask(2);
     home.run_steps(4);
+    assert!(shows(&home, CODE));
     live(&shared);
     home.run_steps(8);
     assert!(!shows(&home, PAGE) && shows(&home, "What's new"));

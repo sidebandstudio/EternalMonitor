@@ -485,6 +485,8 @@ impl AnalyzerApp {
             self.home.asked_on = (self.page != Page::Home).then_some(self.page);
             self.whats_new_makes_way();
             self.page = Page::Home;
+            // It would hide the code, and only reads.
+            self.connection_check = None;
         } else if !asked && self.home.asked_on == Some(Page::Fix) {
             // Its repair goes on, and says that the device is in.
             self.back_to_what_was_open();

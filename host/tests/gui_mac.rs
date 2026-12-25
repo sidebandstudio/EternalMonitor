@@ -358,6 +358,7 @@ fn the_mac_window_offers_what_the_mac_host_does_and_nothing_else() {
     let mac = Mac::new();
     let mut results = SnapshotResults::new();
     a_new_device_goes_from_the_code_to_the_second_screen(&mac, &mut results);
+    the_code_comes_before_an_open_page(&mac, &mut results);
     the_mac_gets_the_name_its_user_gives_it(&mac, &mut results);
     the_device_moves_where_the_user_puts_it(&mac, &mut results);
     mirror_shows_the_main_screen(&mac, &mut results);
@@ -1104,6 +1105,20 @@ fn a_known_device_is_waited_for_by_name(mac: &Mac, results: &mut SnapshotResults
 }
 
 /// Settings, Performance and the feedback form, with a device connected.
+fn the_code_comes_before_an_open_page(mac: &Mac, results: &mut SnapshotResults) {
+    mac.afresh();
+    let shared = shared();
+    let mut window = window(&shared, OPENS);
+    press(&mut window, "Help");
+    press(&mut window, "What's new");
+    window.get_by_label("What's new in EternalMonitor");
+    ask(&shared);
+    window.run_steps(4);
+    let code = format!("{:06}", shared.pairing.lock().code());
+    window.get_by_label(&format!("{} {}", &code[..3], &code[3..]));
+    results.extend_harness(&mut window);
+}
+
 fn the_other_pages_speak_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
     let shared = shared();
     live(&shared, cable());
