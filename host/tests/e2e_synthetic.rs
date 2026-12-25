@@ -3021,6 +3021,131 @@ fn lossy_legacy_stream_uses_keyframe_recovery() {
         .expect("supervisor must shut down within 5s");
 }
 
+/// Mirror of a 5120x1440 monitor from a real graphics card, which goes out
+/// as HEVC. An iPad that reports the frames but no picture gets H.264 from
+/// the processor well before it gives up at 10 s, on the same connection.
+/// One that shows the picture keeps HEVC. Skipped without such a card.
+#[cfg(windows)]
+#[test]
+fn an_ipad_that_shows_no_large_hevc_gets_h264_before_it_gives_up() {
+    use eternal_wire::v2::control::CAP_DECODE_HEVC;
+
+    let _env = test_env();
+    init_test_tracing();
+    ffmpeg_next::init().unwrap();
+    std::env::set_var("ETERNAL_CAPTURE", "synthetic");
+    std::env::set_var("ETERNAL_SYNTH_SIZE", "5120x1440");
+    for name in ["ETERNAL_DROP", "ETERNAL_REORDER", "ETERNAL_JITTER_MS"] {
+        std::env::remove_var(name);
+    }
+    let (listen_port, shared) = on_a_free_port(pipeline::DEFAULT_BITRATE_BPS);
+    shared.pairing.lock().required = false;
+    let encoder = std::env::var("ETERNAL_TEST_ENCODER").unwrap_or_else(|_| "h264_amf".into());
+    *shared.encoder_override.lock() = Some(encoder);
+    let (supervisor_tx, supervisor_rx) = mpsc::channel();
+    let supervisor_shared = shared.clone();
+    let supervisor_sender = supervisor_tx.clone();
+    let supervisor = std::thread::spawn(move || {
+        eternal_host::supervisor::run(
+            listen_port,
+            supervisor_shared,
+            GpuInfo::software_fallback(),
+            supervisor_sender,
+            supervisor_rx,
+        )
+    });
+
+    // When the first HEVC and the first H.264 keyframe after it were whole,
+    // since the iPad began to connect.
+    let watch = |nonce: u32, asks: bool, shows: bool| {
+        let started = Instant::now();
+        let caps = CAP_DECODE_H264 | CAP_DECODE_HEVC;
+        let mut receiver = FakeReceiver::connect_as(listen_port, caps, 0, 0, nonce);
+        // An iPad reports by the clock. After a longer wait here, each report
+        // would follow the first packet of a frame, with the rest on its way.
+        let wait = Some(Duration::from_millis(5));
+        receiver.socket.set_read_timeout(wait).unwrap();
+        let mut reassembler = Reassembler::new();
+        let mut datagram = [0u8; 2048];
+        let (mut epoch, mut decoded) = (0, 0u16);
+        let mut last_ask = Instant::now();
+        let (mut hevc, mut h264) = (None, None);
+        while h264.is_none() && started.elapsed() < Duration::from_secs(10) {
+            if receiver.last_report.elapsed() >= Duration::from_millis(500) {
+                receiver.last_report = Instant::now();
+                let counters = reassembler.counters();
+                receiver.send(&ControlMessage::ReceiverReport(ReceiverReport {
+                    stream_epoch: epoch,
+                    highest_seq: counters.highest_seq,
+                    frames_complete: counters.frames_complete as u32,
+                    frames_dropped: counters.frames_dropped as u32,
+                    frags_received: counters.frags_received as u32,
+                    frags_lost: counters.frags_lost as u32,
+                    assembler_depth: reassembler.waiting_frames().count() as u8,
+                    decode_fps_x10: std::mem::take(&mut decoded) * 20,
+                    ..Default::default()
+                }));
+            }
+            if asks && hevc.is_some() && last_ask.elapsed() >= Duration::from_millis(600) {
+                last_ask = Instant::now();
+                receiver.send(&ControlMessage::KeyframeRequest(KeyframeRequest {
+                    stream_epoch: epoch,
+                    last_complete_seq: 0,
+                    reason: KeyframeReason::DecodeError,
+                    max_media_dgram: 0,
+                }));
+            }
+            let Ok((len, _)) = receiver.socket.recv_from(&mut datagram) else {
+                continue;
+            };
+            let Ok((header, payload)) = MediaHeader::decode(&datagram[..len]) else {
+                continue;
+            };
+            epoch = header.stream_epoch;
+            if let AddOutcome::Completed(frame) = reassembler.add_fragment(
+                header.frame_seq,
+                header.frag_index,
+                header.frag_count,
+                header.stream_epoch,
+                payload,
+                Instant::now(),
+            ) {
+                decoded += u16::from(shows);
+                if eternal_wire::hevc::contains_parameter_sets(&frame) {
+                    hevc.get_or_insert_with(|| started.elapsed());
+                } else if hevc.is_some() && header.is_keyframe {
+                    assert!(contains_nal_type(&frame, 7), "not H.264");
+                    h264 = Some(started.elapsed());
+                }
+            }
+        }
+        receiver.send(&ControlMessage::Bye(ByeReason::UserDisconnect));
+        eprintln!(
+            "LARGE_HEVC asks={asks} shows={shows} hevc={hevc:?} h264={h264:?} {:?}",
+            reassembler.counters()
+        );
+        (hevc, h264)
+    };
+
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let (hevc, h264) = watch(1, false, false);
+        if hevc.is_none() {
+            eprintln!("skipping: no graphics card here encodes 5120x1440 as HEVC");
+            return;
+        }
+        assert!(h264.expect("no H.264") < Duration::from_secs(8));
+        let (_, h264) = watch(2, true, false);
+        assert!(h264.expect("no H.264") < Duration::from_secs(8));
+        let (hevc, h264) = watch(3, false, true);
+        assert!(hevc.is_some() && h264.is_none(), "{hevc:?} {h264:?}");
+    }));
+    let _ = supervisor_tx.send(SupervisorCommand::Shutdown);
+    supervisor.join().unwrap();
+    if let Err(panic) = outcome {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 /// HEVC negotiation end to end: with the host preference on and a client
 /// advertising HEVC decode, the encoder switches to H.265 mid-session —
 /// keyframes carry VPS/SPS/PPS, pictures decode with advancing counters, and

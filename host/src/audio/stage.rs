@@ -451,6 +451,9 @@ fn run_stage(
         }
         let session_id = wanted.unwrap();
         let now = clock.now();
+        if shared.audio_again.swap(false, Ordering::SeqCst) {
+            failed_session = None;
+        }
         if failed_session == Some(session_id)
             || !stalled.due(now)
             || in_use.as_ref().is_some_and(|wait| !wait.retry.due(now))
@@ -993,18 +996,13 @@ mod tests {
             let crate::supervisor::SupMsg::Health {
                 generation,
                 stage: Stage::Audio,
-                outcome: StageOutcome::Completed,
+                outcome: outcome @ (StageOutcome::Completed | StageOutcome::Failed(_)),
             } = message
             else {
                 panic!("{message:?}")
             };
             assert_eq!(
-                machine.on_stage_exit(
-                    *generation,
-                    Stage::Audio,
-                    &StageOutcome::Completed,
-                    clock.now()
-                ),
+                machine.on_stage_exit(*generation, Stage::Audio, outcome, clock.now()),
                 crate::supervisor::Effect::None
             );
         }
@@ -1085,6 +1083,33 @@ mod tests {
         let (lines, _) = run_stepped(&shared, open, &clock);
         let waiting = ("Waiting for the graphics driver".to_string(), None);
         assert_eq!(opens.borrow()[1..], [(500, waiting)], "{lines}");
+        assert_eq!(*seen.borrow(), Some(("Streaming".to_string(), None)));
+    }
+
+    #[test]
+    fn sound_that_failed_starts_with_one_click() {
+        let _stats = crate::audio::STATS_TEST_LOCK.lock();
+        ffmpeg_next::init().unwrap();
+        let (shared, _) = audio_session();
+        let clock = StepClock::new(|elapsed| {
+            if at(elapsed, 500) {
+                assert!(audio_status().1.is_some());
+                shared.audio_again.store(true, Ordering::SeqCst);
+            }
+        });
+        let seen = Default::default();
+        let opens = std::cell::RefCell::new(Vec::new());
+        let open = || {
+            opens.borrow_mut().push(clock.ms());
+            if opens.borrow().len() == 1 {
+                return Err("no output device".into());
+            }
+            Ok(tone_then_stop(&shared, &seen))
+        };
+        let (lines, packets) = run_stepped(&shared, open, &clock);
+        // Not before the click, and at once after it.
+        assert_eq!(opens.into_inner(), [0, 500], "{lines}");
+        assert!(!packets.is_empty());
         assert_eq!(*seen.borrow(), Some(("Streaming".to_string(), None)));
     }
 

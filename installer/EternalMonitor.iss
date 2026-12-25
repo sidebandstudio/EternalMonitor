@@ -341,12 +341,48 @@ begin
   end;
 end;
 
-{ What Windows needs for the camera. The camera itself belongs to the person who
-  made it, so the app took it away before (host\src\clean_up.rs). }
+const
+  { Where Windows lists every camera of the PC, also one that isn't there now. }
+  CameraList = 'SYSTEM\CurrentControlSet\Control\DeviceClasses\{E5323777-F976-4F5B-9B55-B94699C46E44}';
+  { How the name of a camera begins that a program made. }
+  MadeByProgram = 'SWD\VCAMDEVAPI\';
+
+{ The camera of everybody who used it on this PC. Each belongs to the person who
+  made it, and the app took away only that of the person at the screen
+  (host\src\clean_up.rs): the others' would stay in their programs' lists and
+  show nothing. Windows notes with each camera whose class it runs. }
+procedure RemoveCameraOfEverybody;
+var
+  Cameras, Parts: TArrayOfString;
+  Camera, Runs, Device: String;
+  I, J, ExitCode: Integer;
+begin
+  if not RegGetSubkeyNames(HKLM64, CameraList, Cameras) then
+    Exit;
+  for I := 0 to GetArrayLength(Cameras) - 1 do begin
+    Camera := CameraList + '\' + Cameras[I];
+    if not RegQueryStringValue(HKLM64, Camera, 'DeviceInstance', Device) or
+        (Pos(MadeByProgram, Uppercase(Device)) <> 1) or not RegGetSubkeyNames(HKLM64, Camera, Parts) then
+      Continue;
+    for J := 0 to GetArrayLength(Parts) - 1 do
+      if RegQueryStringValue(HKLM64, Camera + '\' + Parts[J] + '\Device Parameters',
+          'CustomCaptureSourceClsid', Runs) and
+          (CompareText(Runs, ExtractFileName('{#CameraClass}')) = 0) then begin
+        if not Exec(ExpandConstant('{sysnative}\pnputil.exe'), '/remove-device "' + Device + '"', '',
+            SW_HIDE, ewWaitUntilTerminated, ExitCode) then
+          ExitCode := -1;
+        Log('Removed the camera ' + Device + ' with code ' + IntToStr(ExitCode));
+        Break;
+      end;
+  end;
+end;
+
+{ What Windows needs for the camera, and the camera itself. }
 procedure RemoveCamera;
 begin
   if not RegKeyExists(HKLM64, '{#CameraClass}') then
     Exit;
+  RemoveCameraOfEverybody;
   RegDeleteKeyIncludingSubkeys(HKLM64, '{#CameraClass}');
   RemoveCameraFiles;
 end;

@@ -1,0 +1,31 @@
+{
+  "checked_at": 1766000000,
+  "latest": {
+    "version": "0.9.0",
+    "installer": "https://example.com/Sample-Setup.exe",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "news": {},
+    "rollout": null
+  },
+  "later": [
+    "0.9.0",
+    1766000100
+  ],
+  "laters": 2,
+  "asked_at_close": "0.9.0",
+  "pending": [
+    "0.8.0",
+    "0.9.0"
+  ],
+  "pending_result": "update-result.txt",
+  "rollout_id": "00112233445566778899aabbccddeeff",
+  "rollout_reached": "0.9.0",
+  "beta": {
+    "version": "0.9.1-beta.5",
+    "installer": "https://example.com/Sample-Setup.exe",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "news": {},
+    "rollout": null
+  },
+  "beta_highest": "0.9.1-beta.5"
+}

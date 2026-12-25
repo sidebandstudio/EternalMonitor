@@ -76,6 +76,9 @@ jobs:
           # The runner has no AMD driver, so AMF must fail to open and the
           # encode stage must fall back to libx264 (host/tests/amf_encoder.rs).
           ETERNAL_AMF_TEST: fallback
+          # A test program that ends on a memory fault leaves nothing else that
+          # says where.
+          RUST_BACKTRACE: 1
         run: python scripts/cargo_test.py --workspace --locked
 
       - name: Test virtual display task scripts
@@ -126,6 +129,7 @@ jobs:
         # Goes on after a failure, so one run draws every picture that changed.
         env:
           PKG_CONFIG_PATH: /opt/homebrew/opt/ffmpeg@7/lib/pkgconfig
+          RUST_BACKTRACE: 1
         run: python3 scripts/cargo_test.py --workspace --locked --no-fail-fast
       - name: Test the iPad's transport v3 core against the Rust reference
         # Golden transcripts, the state machine, fuzz-like parser tests and a

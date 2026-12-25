@@ -80,7 +80,6 @@ impl AnalyzerApp {
             self.agents_page.found = Some(found);
         }
         self.agents_connected();
-        let platform = self.platform;
         let heading = ui.label(title(tr(AGENTS_TITLE)));
         widgets::automation_id(&heading, tr(AGENTS_TITLE));
         ui.add_space(4.0);
@@ -95,10 +94,7 @@ impl AnalyzerApp {
             widgets::group(ui, tr("What you can say"), |ui| {
                 ui.add_space(11.0);
                 for example in [
-                    platform.says(
-                        tr("“Put the iPad on the left”"),
-                        tr("“Put my device on the left”"),
-                    ),
+                    tr("“Put the iPad on the left”"),
                     tr("“Make the text bigger”"),
                     tr("“Add a button for my music”"),
                     tr("“Why does it stutter?”"),
@@ -174,10 +170,7 @@ impl AnalyzerApp {
         widgets::setting_row(
             ui,
             tr("Let AI agents use EternalMonitor"),
-            self.platform.says(
-                tr("They see how your iPad is set, your buttons, and the names of your programs, folders and OBS scenes. They can't press a button, see your screen or connect an iPad."),
-                tr("They see how your device is set, your buttons, and the names of your programs, folders and OBS scenes. They can't press a button, see your screen or connect a device."),
-            ),
+            tr("They see how your iPad is set, your buttons, and the names of your programs, folders and OBS scenes. They can't press a button, see your screen or connect an iPad."),
             64.0,
             |ui| {
                 widgets::toggle(ui, &mut wanted, "Let AI agents use EternalMonitor");
@@ -516,7 +509,7 @@ fn what(made: &Made, platform: Platform) -> String {
             let what = match *kind {
                 SCREEN_TEXT => tr("Text size"),
                 SCREEN_FIT => tr("Picture"),
-                _ => platform.says(tr("Your iPad"), tr("Your device")),
+                _ => tr("Your iPad"),
             };
             let value = |of| value(*kind, of, platform).map(written);
             (what, value(*before), value(*after))
@@ -629,7 +622,7 @@ fn value(kind: u8, value: u8, platform: Platform) -> Option<&'static str> {
         (SCREEN_TEXT, TEXT_MORE_ROOM) => tr("More room"),
         (SCREEN_TEXT, TEXT_BIGGER) => tr("Bigger text"),
         (SCREEN_TEXT, _) => tr("Normal"),
-        (_, FIT_FILL) => platform.says(tr("Fill the iPad"), tr("Fill your device")),
+        (_, FIT_FILL) => tr("Fill the iPad"),
         _ => tr("Show everything"),
     })
 }

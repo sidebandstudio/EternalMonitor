@@ -1785,3 +1785,21 @@ fn a_needed_key_picture_is_small_and_gets_sharp() {
         assert!(sharp > 45.0 && sharp > key.2, "{} to {sharp}", key.2);
     }
 }
+
+/// Mirror on a Mac whose screen no session takes: the size it is captured in
+/// gives a picture, as HEVC and as H.264.
+#[test]
+#[ignore = "needs a hardware VideoToolbox encoder"]
+fn a_screen_too_large_for_a_session_still_gives_a_picture() {
+    for codec in [Codec::Hevc, Codec::H264] {
+        for screen in [(5120, 2880), (6016, 3384), (4128, 2694), (5120, 1440)] {
+            let size = super::picture_for(&loop_control(codec, screen, 60, 0), codec, screen);
+            let (units, _, _) =
+                run_loop_with_bitrate_increase(codec, size, 60, 1.0, 15_000_000, 15_000_000);
+            // As many as this test can copy.
+            assert!(units.len() >= 10, "{codec:?} {size:?}: {}", units.len());
+            let plan = plan_session(codec, size.0, size.1, 60, 15_000_000, Limits::default());
+            assert_loop_stream_decodes(&format!("{screen:?}"), plan.unwrap(), &units);
+        }
+    }
+}

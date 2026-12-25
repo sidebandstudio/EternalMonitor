@@ -99,6 +99,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_ipads_an_earlier_version_knew_are_known() {
+        let old = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/old/0.4.0-beta.235/changed/cable.json"
+        );
+        let known = Known::load(Some(old.into()));
+        assert!(known.has("SAMPLE0001") && known.has("SAMPLE0002"));
+        assert!(!known.has("SAMPLE0003"));
+    }
+
+    #[test]
     fn an_ipad_is_known_until_all_are_forgotten_and_never_by_its_number() {
         let dir = std::env::temp_dir().join(format!("eternal-known-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

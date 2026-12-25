@@ -151,6 +151,10 @@ fn settings_in_each_language(shared: &SharedControl, results: &mut SnapshotResul
         let code = lang.code();
         save_language(Some(code));
         let mut settings = harness(shared, egui::vec2(SMALLEST.x, 3000.0));
+        settings.state_mut().go_with_iphones();
+        open_settings(&mut settings, true);
+        nothing_is_covered(&settings, SMALLEST.x, &format!("{code}, a Beta's Settings"));
+        let mut settings = harness(shared, egui::vec2(SMALLEST.x, 3000.0));
         open_settings(&mut settings, true);
         nothing_is_covered(&settings, SMALLEST.x, &format!("{code}, Settings"));
         // Every id below stays English whatever the window shows. The
@@ -278,6 +282,9 @@ fn home_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         save_language(Some(code));
         let mut h = harness(shared, SMALLEST);
         state("waiting", &mut h, "Scan the code");
+        h.state_mut().go_with_iphones();
+        h.run_steps(6);
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, waiting for either"));
 
         ask_without_the_code(shared, n);
         state("pairing", &mut h, "That's not my iPad");
@@ -884,6 +891,15 @@ fn help_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         if LANGUAGES.contains(&code) {
             snapshot(&mut h, shared, &format!("lang-{code}-feedback"));
             results.extend_harness(&mut h);
+        }
+        // In a low window the middle scrolls, and the rest stays in sight.
+        h.set_size(SMALLEST);
+        h.run_steps(8);
+        for part in ["Tell us how it's going", "Close", "Copy email address"] {
+            let rect = h.get(id(part)).rect();
+            let window = egui::Rect::from_min_size(egui::Pos2::ZERO, SMALLEST);
+            let inside = window.shrink(28.0).contains_rect(rect);
+            assert!(inside, "{code}: {part:?} at {rect:?}");
         }
     }
 }

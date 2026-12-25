@@ -38,8 +38,11 @@ use crate::WindowWords;
 /// Setup looks for a window of this class, hides its own while there is one,
 /// and tells it how far it is.
 pub const CLASS: PCWSTR = w!("EternalMonitorUpdating");
-/// From Setup. `wParam` 1: Windows gave its permission. 3: Setup is done.
+/// From Setup. `wParam` 1: Windows gave its permission. 2: the files are in
+/// place. 3: Setup is done. [`MAY_ASK`].
 const SETUP_STEP: u32 = WM_APP + 1;
+/// From here to the next step Windows may ask about a driver.
+const MAY_ASK: usize = 4;
 /// From Setup. `wParam`: how much of the files is there, 0 to 1000.
 const SETUP_FILES: u32 = WM_APP + 2;
 /// From the helper. `wParam`: a [`Now`].
@@ -57,6 +60,12 @@ const OPENING: f32 = 0.98;
 /// Setup takes about this long, for a bar that moves even if Setup says
 /// nothing.
 const SETUP_TAKES: f32 = 13.0;
+
+/// From then on the window no longer says that half a minute is enough. Counted
+/// from when Setup may work.
+const SLOW_AFTER: Duration = Duration::from_secs(40);
+/// How often it looks for the question about a driver.
+const LOOK_AGAIN: Duration = Duration::from_millis(500);
 
 const WIDTH: f32 = 380.0;
 const PAD: f32 = 22.0;
@@ -186,25 +195,45 @@ fn main_window(pid: u32) -> Option<(HWND, RECT)> {
 
 /// Whether Windows is asking somebody for permission right now.
 fn windows_asks() -> bool {
+    !running("consent.exe").is_empty()
+}
+
+/// Windows asks with this program before it installs a driver of a publisher
+/// it doesn't know yet (pnpui.dll). It comes from the background, so it can
+/// open behind other windows.
+const ASKS_ABOUT_DRIVER: &str = "rundll32.exe";
+
+/// That question. Others use the same program, so not one of `before`.
+fn driver_question(before: &[u32]) -> Option<(HWND, RECT)> {
+    running(ASKS_ABOUT_DRIVER)
+        .into_iter()
+        .filter(|pid| !before.contains(pid))
+        .find_map(main_window)
+}
+
+/// Every process of the program `name`.
+fn running(name: &str) -> Vec<u32> {
+    let mut found = Vec::new();
     unsafe {
         let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return false;
+            return found;
         };
         let mut entry = PROCESSENTRY32W {
             dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
         };
         let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
-        let mut found = false;
-        while more && !found {
-            let name = entry.szExeFile;
-            let length = name.iter().position(|&c| c == 0).unwrap_or(name.len());
-            found = String::from_utf16_lossy(&name[..length]).eq_ignore_ascii_case("consent.exe");
+        while more {
+            let exe = entry.szExeFile;
+            let length = exe.iter().position(|&c| c == 0).unwrap_or(exe.len());
+            if String::from_utf16_lossy(&exe[..length]).eq_ignore_ascii_case(name) {
+                found.push(entry.th32ProcessID);
+            }
             more = Process32NextW(snapshot, &mut entry).is_ok();
         }
         let _ = windows::Win32::Foundation::CloseHandle(snapshot);
-        found
     }
+    found
 }
 
 /// `0xRRGGBB`.
@@ -385,6 +414,15 @@ struct State {
     now: Now,
     asks: bool,
     looked: Option<Instant>,
+    /// It takes longer than it says. Stays so.
+    slow: bool,
+    /// Setup says that Windows may ask about a driver.
+    driver: bool,
+    /// Programs that were open before the update and may ask about nothing.
+    before: Vec<u32>,
+    looked_for_question: Instant,
+    /// The question about a driver that this window made room for.
+    question: Option<isize>,
     /// Windows gave its permission, or Setup said that it works.
     allowed: Option<Instant>,
     /// What Setup says it has done.
@@ -439,7 +477,7 @@ fn lay_out(words: &WindowWords, fonts: (HFONT, HFONT), scale: f32) -> Layout {
         &[&words.title, &words.asks, &words.opens, &words.by_hand],
         fonts.0,
     );
-    let body = highest(&[words.line()], fonts.1);
+    let body = highest(&[words.line(), &words.slow, &words.driver], fonts.1);
     let texts = title + px(4.0) + body;
     let block = texts.max(logo);
     let left = if words.right_to_left {
@@ -509,13 +547,46 @@ impl WindowWords {
 
 impl State {
     fn says(&self) -> (&str, &str) {
-        let line = self.words.line();
+        let line = match (self.driver, self.slow) {
+            (true, _) => &self.words.driver,
+            (_, true) => &self.words.slow,
+            _ => self.words.line(),
+        };
         match self.now {
             Now::Installs if self.asks => (&self.words.asks, line),
             Now::Closes | Now::Installs => (&self.words.title, line),
             Now::Opens => (&self.words.opens, ""),
             Now::ByHand => (&self.words.by_hand, ""),
         }
+    }
+
+    /// The window's name, which screen readers say when a text changes: what
+    /// is new.
+    fn name(&self) -> &str {
+        match self.says() {
+            (_, line) if (self.slow || self.driver) && !self.asks && !line.is_empty() => line,
+            (title, _) => title,
+        }
+    }
+
+    /// `true` when it just became slow.
+    fn becomes_slow(&mut self) -> bool {
+        let works = self.now == Now::Closes || self.now == Now::Installs && !self.asks;
+        let since = self.allowed.unwrap_or(self.opened);
+        let becomes = works && !self.slow && since.elapsed() >= SLOW_AFTER;
+        self.slow |= becomes;
+        becomes && !self.driver
+    }
+
+    /// The question about a driver, once for each.
+    fn new_question(&mut self) -> Option<(HWND, RECT)> {
+        if !self.driver || self.looked_for_question.elapsed() < LOOK_AGAIN {
+            return None;
+        }
+        self.looked_for_question = Instant::now();
+        let found = driver_question(&self.before)?;
+        let new = self.question.replace(found.0 .0 as isize) != Some(found.0 .0 as isize);
+        new.then_some(found)
     }
 
     /// Where the bar is heading.
@@ -539,6 +610,7 @@ impl State {
 
     /// `true` when the texts changed.
     fn tick(&mut self) -> bool {
+        let slow = self.becomes_slow();
         let passed = self.drawn.elapsed().as_secs_f32().min(0.1);
         self.drawn = Instant::now();
         let target = self.target().max(self.shown);
@@ -553,7 +625,7 @@ impl State {
                 .looked
                 .is_some_and(|at| at.elapsed() < Duration::from_millis(150))
         {
-            return false;
+            return slow;
         }
         self.looked = Some(Instant::now());
         let asked = std::mem::replace(&mut self.asks, windows_asks());
@@ -562,7 +634,7 @@ impl State {
         if self.allowed.is_none() && !self.asks && (asked || waited) {
             self.allowed = Some(Instant::now());
         }
-        asked != self.asks
+        slow || asked != self.asks
     }
 
     fn step(&mut self, now: Now) {
@@ -571,6 +643,7 @@ impl State {
         }
         self.now = now;
         self.asks &= now == Now::Installs;
+        self.driver &= now == Now::Installs;
     }
 
     fn alpha(&self) -> u8 {
@@ -702,6 +775,11 @@ fn run(words: WindowWords, host_pid: u32, opened: &mpsc::Sender<isize>) {
                 now: Now::Closes,
                 asks: false,
                 looked: None,
+                slow: false,
+                driver: false,
+                before: running(ASKS_ABOUT_DRIVER),
+                looked_for_question: now,
+                question: None,
                 allowed: None,
                 files: None,
                 shown: crate::DOWNLOADED,
@@ -766,6 +844,63 @@ fn middle(over: RECT, screen: RECT, size: SIZE) -> POINT {
     }
 }
 
+/// Where the window goes so that all of `question` can be seen: beside it, or
+/// where it is when they don't meet or there is no room.
+fn beside(ours: RECT, question: RECT, screen: RECT, gap: i32) -> POINT {
+    let stays = POINT {
+        x: ours.left,
+        y: ours.top,
+    };
+    let meet = ours.left < question.right
+        && question.left < ours.right
+        && ours.top < question.bottom
+        && question.top < ours.bottom;
+    let (width, height) = (ours.right - ours.left, ours.bottom - ours.top);
+    let x = stays.x.min(screen.right - width).max(screen.left);
+    let y = stays.y.min(screen.bottom - height).max(screen.top);
+    let (above, below) = (question.top - gap - height, question.bottom + gap);
+    let (before, after) = (question.left - gap - width, question.right + gap);
+    match () {
+        _ if !meet => stays,
+        _ if above >= screen.top => POINT { x, y: above },
+        _ if below + height <= screen.bottom => POINT { x, y: below },
+        _ if before >= screen.left => POINT { x: before, y },
+        _ if after + width <= screen.right => POINT { x: after, y },
+        _ => stays,
+    }
+}
+
+/// Windows asks about a driver: this window moves beside the question and
+/// behind it, and passes the keyboard on if it has it.
+fn make_room(hwnd: HWND, (question, there): (HWND, RECT)) {
+    unsafe {
+        let mut ours = RECT::default();
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let monitor = MonitorFromWindow(question, MONITOR_DEFAULTTONEAREST);
+        if GetWindowRect(hwnd, &mut ours).is_err() || !GetMonitorInfoW(monitor, &mut info).as_bool()
+        {
+            return;
+        }
+        let had_keyboard = GetForegroundWindow() == hwnd;
+        let at = beside(ours, there, info.rcWork, 12);
+        let _ = SetWindowPos(
+            hwnd,
+            question,
+            at.x,
+            at.y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOACTIVATE,
+        );
+        if had_keyboard {
+            let _ = SetForegroundWindow(question);
+        }
+    }
+}
+
 /// Windows 11 rounds the corners when asked; Windows 10 has none.
 fn round_corners(hwnd: HWND) {
     type SetAttribute = unsafe extern "system" fn(HWND, u32, *const c_void, u32) -> i32;
@@ -792,11 +927,11 @@ fn move_to(text: HWND, place: RECT) {
 
 /// Writes what the window says now, and lets screen readers say it.
 fn write_texts(hwnd: HWND) {
-    let Some((title, body, says, places)) = with_state(|state| {
+    let Some((title, body, says, places, name)) = with_state(|state| {
         let (first, second) = state.says();
         let places = state.layout.places((first, second), state.fonts);
         let says = (wide(first), wide(second));
-        (state.title, state.body, says, places)
+        (state.title, state.body, says, places, wide(state.name()))
     }) else {
         return;
     };
@@ -805,8 +940,8 @@ fn write_texts(hwnd: HWND) {
         let _ = SetWindowTextW(body, PCWSTR(says.1.as_ptr()));
         move_to(title, places.0);
         move_to(body, places.1);
-        // The window is named by its title, read out as an alert.
-        let _ = SetWindowTextW(hwnd, PCWSTR(says.0.as_ptr()));
+        // The window is named by what is new, read out as an alert.
+        let _ = SetWindowTextW(hwnd, PCWSTR(name.as_ptr()));
         NotifyWinEvent(EVENT_SYSTEM_ALERT, hwnd, OBJID_WINDOW.0, 0);
     }
 }
@@ -975,6 +1110,9 @@ unsafe extern "system" fn window_proc(
                 return LRESULT(0);
             }
             WM_TIMER => {
+                if let Some(question) = with_state(State::new_question).flatten() {
+                    make_room(hwnd, question);
+                }
                 let drawn = with_state(|state| {
                     let changed = state.tick();
                     let gone = state
@@ -1009,7 +1147,14 @@ unsafe extern "system" fn window_proc(
                         _ => 0.0,
                     };
                     state.files = Some(state.files.unwrap_or(0.0).max(files));
-                    std::mem::take(&mut state.asks)
+                    let asked = std::mem::take(&mut state.asks);
+                    let could_ask = state.driver;
+                    if message == SETUP_STEP {
+                        state.driver = wparam.0 == MAY_ASK;
+                    }
+                    // After that step half a minute has nothing to do with it.
+                    state.slow |= could_ask;
+                    asked || could_ask != state.driver
                 });
                 if changed == Some(true) {
                     write_texts(hwnd);
@@ -1091,6 +1236,34 @@ mod tests {
     }
 
     #[test]
+    fn it_makes_room_for_a_question() {
+        let rect = |left, top, width, height| RECT {
+            left,
+            top,
+            right: left + width,
+            bottom: top + height,
+        };
+        let screen = rect(0, 0, 1920, 1040);
+        let to = |ours, question, screen| {
+            let at = beside(ours, question, screen, 12);
+            (at.x, at.y)
+        };
+        let ours = rect(770, 455, 380, 130);
+        // Above, below, and to a side where neither has room.
+        assert_eq!(to(ours, rect(700, 400, 520, 260), screen), (770, 258));
+        assert_eq!(to(ours, rect(700, 100, 520, 460), screen), (770, 572));
+        assert_eq!(to(ours, rect(700, 100, 520, 900), screen), (308, 455));
+        assert_eq!(to(ours, rect(300, 100, 520, 900), screen), (832, 455));
+        // It is not in the way, or there is no room at all.
+        assert_eq!(to(ours, rect(100, 100, 520, 260), screen), (770, 455));
+        assert_eq!(to(ours, rect(0, 0, 1920, 1040), screen), (770, 455));
+        // A screen to the left of the first one.
+        let left = rect(-1920, 0, 1920, 1040);
+        let there = rect(-1220, 400, 520, 260);
+        assert_eq!(to(rect(-1150, 455, 380, 130), there, left), (-1150, 258));
+    }
+
+    #[test]
     fn the_texts_stay_together_in_the_middle() {
         let room = RECT {
             left: 80,
@@ -1111,6 +1284,38 @@ mod tests {
         assert!((title.top - room.top - (room.bottom - body.bottom)).abs() <= 1);
         let (alone, _) = layout.places(("Opening", ""), fonts);
         assert!((alone.top - room.top - (room.bottom - alone.bottom)).abs() <= 1);
+    }
+
+    #[test]
+    fn it_speaks_of_a_driver_only_while_setup_says_so() {
+        let words = WindowWords::default();
+        let Some(window) = Window::open(words.clone(), 0) else {
+            return;
+        };
+        let name = || {
+            let mut text = [0u16; 200];
+            unsafe {
+                let length = GetWindowTextW(window.hwnd(), &mut text) as usize;
+                String::from_utf16_lossy(&text[..length])
+            }
+        };
+        let after = |step| {
+            window.post(SETUP_STEP, step);
+            std::thread::sleep(Duration::from_millis(200));
+            name()
+        };
+        // Not before Setup runs, whatever it says.
+        assert_eq!(after(MAY_ASK), words.title);
+        window.now(Now::Installs);
+        assert_eq!(after(1), words.title);
+        assert_eq!(after(2), words.title);
+        assert_eq!(after(MAY_ASK), words.driver);
+        // And half a minute is not promised again.
+        assert_eq!(after(2), words.slow);
+        assert_eq!(after(3), words.slow);
+        window.now(Now::Opens);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(name(), words.opens);
     }
 
     #[test]

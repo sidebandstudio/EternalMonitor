@@ -103,7 +103,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, pos2, vec2, Color32, Frame, Margin, Rect, Sense};
+use eframe::egui::{self, pos2, vec2, Color32, Frame, Rect, Sense};
 use tracing::{info, warn};
 
 use crate::autostart::{first_lan_ipv4, read_startup_registry, set_startup_registry};
@@ -417,6 +417,16 @@ fn page_side(window: f32) -> f32 {
     ((window - PAGE_WIDTH) / 2.0).max(28.0)
 }
 
+/// Where a bar has its text and buttons, in line with the page. The buttons
+/// at its end have a margin of their own.
+fn over_the_page(ui: &egui::Ui) -> Rect {
+    let mut bar = ui.max_rect();
+    let side = page_side(bar.width());
+    bar.min.x += side;
+    bar.max.x -= side - 10.0;
+    bar
+}
+
 const HISTORY_SAMPLES: usize = 240; // one minute at 4 Hz
 
 impl History {
@@ -479,6 +489,10 @@ pub struct AnalyzerApp {
     settings_picture: Option<Picture>,
     settings_encoder_input: crate::encoder::input::EncoderInput,
     settings_check_updates: bool,
+    /// iPhones connect as well as iPads.
+    goes_with_iphones: bool,
+    /// As the last pass ended, Escape was for something open on the page.
+    escape_is_taken: bool,
     settings_beta_updates: bool,
     settings_try_beta: bool,
     /// The code for the app's Beta, while Settings shows it.
@@ -761,6 +775,9 @@ impl AnalyzerApp {
             settings_check_updates: persisted.check_for_updates,
             settings_beta_updates: persisted.beta_updates,
             settings_try_beta: persisted.try_beta,
+            goes_with_iphones: platform == Platform::Mac
+                || store_code::Store::of(env!("CARGO_PKG_VERSION")).has_iphone(),
+            escape_is_taken: false,
             beta_code: (false, store_code::StoreCode::new(store_code::Store::Beta)),
             update_video: update_banner::UpdateVideo {
                 waiting: updates.just_installed(),
@@ -877,6 +894,12 @@ impl AnalyzerApp {
     #[cfg(feature = "test-hooks")]
     pub fn sent_for_screen_recording(&mut self) {
         self.sent_for_screen_recording = true;
+    }
+
+    /// The window of a Beta, which iPhones connect to as well.
+    #[cfg(feature = "test-hooks")]
+    pub fn go_with_iphones(&mut self) {
+        self.goes_with_iphones = true;
     }
 
     /// Windows started this launch at sign-in ("Start with Windows"): the
@@ -1314,6 +1337,7 @@ impl AnalyzerApp {
             .shared
             .hevc_enabled
             .store(enabled, Ordering::SeqCst);
+        self.control.shared.session.lock().hevc_chosen(enabled);
         info!(
             enabled,
             "HEVC preference changed — applies at the next frame"
@@ -1423,10 +1447,7 @@ impl AnalyzerApp {
     fn paired_with(&self, device: &NewPairing) -> String {
         let ipad = || tr("Paired with an iPad");
         match device.name.as_str() {
-            "" => self
-                .platform
-                .says(ipad(), tr("Paired with a device"))
-                .into(),
+            "" => i18n::about_device(self.some_device(), ipad).into(),
             name => home::about(name, |device| trf("Paired with {device}", device), ipad),
         }
     }
@@ -1449,7 +1470,7 @@ impl AnalyzerApp {
     fn remove_question(&self, device: &NewPairing) -> (String, String) {
         let ipad = || tr("Remove this iPad?");
         let title = match device.name.as_str() {
-            "" => self.platform.says(ipad(), tr("Remove this device?")).into(),
+            "" => i18n::about_device(self.some_device(), ipad).into(),
             name => home::about(name, |device| trf("Remove {device}?", device), ipad),
         };
         let mut text = tr("It can only connect after pairing again.").to_owned();
@@ -1719,6 +1740,11 @@ impl AnalyzerApp {
         self.set_picture(Picture::Automatic);
         self.set_encoder_choice(ENCODER_AUTO_LABEL);
         self.set_encoder_input(crate::encoder::input::EncoderInput::default());
+        self.control
+            .shared
+            .session
+            .lock()
+            .forget_large_hevc_refusals();
         let hevc = self.platform == Platform::Mac;
         if self.settings_hevc_enabled != hevc {
             self.set_hevc(hevc);
@@ -1848,7 +1874,9 @@ impl eframe::App for AnalyzerApp {
                             let top = ui.cursor().top();
                             self.mismatch_notice(ui, &client);
                             self.restart_banner(ui);
-                            self.star.notice = ui.cursor().top() > top;
+                            let notices = ui.cursor().top() - top;
+                            self.star.notice = notices > 0.0;
+                            let window = window - vec2(0.0, notices);
                             // Rated at every report, whichever page shows it.
                             self.quality
                                 .update(client.session_id, client.report.as_ref());
@@ -1865,6 +1893,7 @@ impl eframe::App for AnalyzerApp {
                                 Page::Changes => self.changes_page(ui),
                             }
                             ui.add_space(12.0);
+                            widgets::follow_focus(ui);
                         });
                     });
             });
@@ -1875,6 +1904,7 @@ impl eframe::App for AnalyzerApp {
         self.tour(&ctx, &client);
         self.quit_question(&ctx);
         self.star_question(&ctx, &snap, &client);
+        self.escape_goes_back(&ctx);
         self.finish_sign_in_pass(&ctx);
     }
 
@@ -1899,7 +1929,7 @@ impl eframe::App for AnalyzerApp {
         // is started here, once its wait is over.
         crate::capture::second_screen::retry_saving(&self.control.shared);
         let client = ClientSnapshot::take(&self.control);
-        i18n::for_iphone(self.owner_has_iphone(&client));
+        i18n::set_device(self.owners_device(&client));
         self.observe_session(&client);
         self.star_logic(ctx, &client);
         self.fix_logic();
@@ -2080,67 +2110,85 @@ impl AnalyzerApp {
 impl AnalyzerApp {
     /// The app's name with Help and Settings, or the way back from a page.
     fn draw_bar(&mut self, ui: &mut egui::Ui, snap: &StatsSnapshot) {
-        let mut open = None;
+        let (mut open, mut back) = (None, false);
         egui::Panel::top("bar")
             .exact_size(44.0)
             .show_separator_line(false)
-            .frame(Frame::new().fill(CANVAS).inner_margin(Margin {
-                left: 28,
-                right: 18,
-                top: 0,
-                bottom: 0,
-            }))
+            .frame(Frame::new().fill(CANVAS))
             .show(ui, |ui| {
-                ui.horizontal_centered(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    match self.page {
-                        // There is nowhere to go back to.
-                        Page::WhatsNew if self.whats_new_came_by_itself() => self.draw_brand(ui),
-                        Page::Home => {
-                            // The first pages have the logo themselves.
-                            let has_logo = |welcome: &welcome::Welcome| welcome.has_logo();
-                            if !self.welcome.as_ref().is_some_and(has_logo) {
-                                self.draw_brand(ui);
+                let bar = over_the_page(ui);
+                let bar = egui::UiBuilder::new().max_rect(bar);
+                ui.scope_builder(
+                    bar.layout(egui::Layout::left_to_right(egui::Align::Center)),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        match self.page {
+                            // There is nowhere to go back to.
+                            Page::WhatsNew if self.whats_new_came_by_itself() => {
+                                self.draw_brand(ui)
                             }
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    if widgets::tool_button(ui, Icon::Gear, tr("Settings"))
-                                        .clicked()
-                                    {
-                                        open = Some(Page::Settings);
-                                    }
-                                    self.help_menu(ui, snap);
-                                    if self.welcome.is_none() {
-                                        self.whats_new_button(ui);
-                                        self.small_update_button(ui);
-                                    }
-                                },
-                            );
-                        }
-                        page => {
-                            // The arrow lines up with the page under it.
-                            ui.add_space(-12.0);
-                            if widgets::tool_button(ui, Icon::Back, tr("Back")).clicked() {
-                                open = Some(match page {
-                                    Page::Performance | Page::Agents => Page::Settings,
-                                    Page::Obs => Page::Buttons,
-                                    _ => Page::Home,
-                                });
+                            Page::Home => {
+                                // The first pages have the logo themselves.
+                                let has_logo = |welcome: &welcome::Welcome| welcome.has_logo();
+                                if !self.welcome.as_ref().is_some_and(has_logo) {
+                                    self.draw_brand(ui);
+                                }
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if widgets::tool_button(ui, Icon::Gear, tr("Settings"))
+                                            .clicked()
+                                        {
+                                            open = Some(Page::Settings);
+                                        }
+                                        self.help_menu(ui, snap);
+                                        if self.welcome.is_none() {
+                                            self.whats_new_button(ui);
+                                            self.small_update_button(ui);
+                                        }
+                                    },
+                                );
+                            }
+                            _ => {
+                                // The arrow lines up with the page under it.
+                                ui.add_space(-12.0);
+                                back = widgets::tool_button(ui, Icon::Back, tr("Back")).clicked();
                             }
                         }
-                    }
-                });
+                    },
+                );
             });
-        match open {
-            Some(_) if self.page == Page::Fix => self.leave_fix(),
-            Some(_) if self.page == Page::WhatsNew => self.leave_whats_new(),
-            Some(_) if self.page == Page::Changes => self.leave_changes(),
-            Some(page) => {
-                self.device.close();
-                self.page = page;
-            }
-            None => {}
+        if let Some(page) = open {
+            self.page = page;
+        } else if back {
+            self.go_back();
+        }
+    }
+
+    fn go_back(&mut self) {
+        match self.page {
+            Page::Fix => return self.leave_fix(),
+            Page::WhatsNew => return self.leave_whats_new(),
+            Page::Changes => return self.leave_changes(),
+            Page::Performance | Page::Agents => self.page = Page::Settings,
+            Page::Obs => self.page = Page::Buttons,
+            _ => self.page = Page::Home,
+        }
+        self.device.close();
+    }
+
+    /// Escape is Back, unless something else took it: what was open on the
+    /// page when it was pressed closes first, and only that.
+    fn escape_goes_back(&mut self, ctx: &egui::Context) {
+        let taken = egui::Popup::is_any_open(ctx)
+            || ctx.memory(|memory| memory.top_modal_layer().is_some())
+            || ctx.text_edit_focused()
+            || ctx.dragged_id().is_some();
+        let was_taken = std::mem::replace(&mut self.escape_is_taken, taken);
+        let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+        if escape && !was_taken && self.page != Page::Home {
+            self.go_back();
+            ctx.request_repaint();
         }
     }
 
@@ -2149,12 +2197,14 @@ impl AnalyzerApp {
         let button = widgets::tool_button(ui, Icon::Help, tr("Help"));
         self.tour.help = Some(button.rect);
         let mut stands = false;
-        let menu = egui::Popup::menu(&button).gap(4.0).show(|ui| {
+        // No stop for Tab itself.
+        let menu = egui::Popup::menu(&button).gap(4.0).sense(Sense::CLICK);
+        let menu = menu.show(|ui| {
             stands = !ui.is_sizing_pass();
             ui.set_min_width(190.0);
             let mut item = |label| {
-                let item =
-                    ui.add(egui::Button::selectable(false, label).min_size(vec2(190.0, 30.0)));
+                let item = egui::Button::selectable(false, label).min_size(vec2(190.0, 30.0));
+                let item = widgets::menu_item(ui, item);
                 widgets::automation_id(&item, label);
                 item.clicked()
             };
@@ -2619,7 +2669,9 @@ pub fn run_gui(
         viewport: egui::ViewportBuilder::default()
             .with_title("EternalMonitor")
             .with_inner_size(WINDOW_SIZE)
-            .with_min_inner_size([760.0, 560.0])
+            // The pages are laid out for 560. Lower they scroll, for a screen
+            // with no room for that, such as a small one at 200 %.
+            .with_min_inner_size([760.0, 480.0])
             .with_icon(std::sync::Arc::new(icon)),
         ..Default::default()
     };
