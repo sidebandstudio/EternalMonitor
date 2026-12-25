@@ -29,7 +29,7 @@ import SwiftUI
 /// while the mapped monitor is disconnected.
 /// `deck` shows nothing but buttons, `deck-panel` has them in the panel
 /// (`EM_UI_PANEL=deck`), and `role` asks what an iPhone is to be.
-/// `EM_UI_DIM=5` lets `deck` get dark after that many seconds, until it is
+/// `EM_UI_DIM=5` lets `deck` get darker after that many seconds, until it is
 /// touched.
 /// `mac|mac-mirror` show a Mac in that mode which answers the panel,
 /// `mac-locked` a locked one, `mac-no-control` one without Accessibility, and
@@ -56,6 +56,8 @@ enum UIPreview {
     }
     /// The bar over the picture is hidden for the first time.
     static let handleGoes = ProcessInfo.processInfo.environment["EM_UI_HANDLE_GOES"] == "1"
+    /// The camera is on over the deck.
+    static let filmsOnTheDeck = ProcessInfo.processInfo.environment["EM_UI_CAMERA"] == "1"
     static var showsTour: Bool { ProcessInfo.processInfo.environment["EM_UI_TOUR"] == "1" }
     static var secondsToDim: Double? { ProcessInfo.processInfo.environment["EM_UI_DIM"].flatMap(Double.init) }
     static var opensQuality: Bool { mode == "quality" }
@@ -133,6 +135,7 @@ enum UIPreview {
             let only = mode == "deck" || mode == "mac-deck"
             UserDefaults.standard.set(mode == "role" ? nil : only, forKey: ConnectionManager.onlyDeckKey)
             manager.previewDeck(only: only, mac: mode == "mac-deck")
+            if filmsOnTheDeck { manager.camera.preview() }
         case "draw": manager.previewScreen(.tablet)
         case "mac", "mac-no-control": manager.previewScreen(.secondScreen, mac: true, control: mode == "mac")
         case "mac-mirror": manager.previewScreen(.mirror, mac: true)
