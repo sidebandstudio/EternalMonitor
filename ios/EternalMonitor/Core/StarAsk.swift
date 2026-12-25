@@ -16,6 +16,13 @@ struct StarAsk {
     /// How long after the end of a stream, in seconds.
     static let wait: TimeInterval = 2
 
+    /// Whether the card, whose upper edge is at `top`, leaves the page free
+    /// that ends at `pageEnd`. Nil until both are measured.
+    static func fits(top: CGFloat?, pageEnd: CGFloat?) -> Bool? {
+        guard let top, let pageEnd else { return nil }
+        return top >= pageEnd + 4
+    }
+
     static let keptKey = "starAsk"
     /// Written by the card of earlier versions. Whoever answered that one is
     /// never asked. A tap on the star is still kept under the first.

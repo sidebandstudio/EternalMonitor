@@ -161,6 +161,8 @@ final class SettingsTests: UITestCase {
         let drawing = app.switches["settings.drawingMode"]
         XCTAssertTrue(drawing.waitForExistence(timeout: 15))
         XCTAssertEqual(drawing.value as? String, "1")
+        // Below the edge of the smallest iPhone.
+        XCTAssertTrue(app.swipeUp(toReveal: drawing))
         capture("drawing-in-settings-without-pc", app)
         press(drawing, until: "0")
         // It stays under the finger.

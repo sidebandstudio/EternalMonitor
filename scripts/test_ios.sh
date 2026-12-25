@@ -207,6 +207,9 @@ if (shots/'manifest.json').is_file():
             # screen that happened.
             if shot[1].endswith('never-finished-opening'):
                 plain.add(attachment['exportedFileName'])
+            # The bar over the picture is hidden, and the words about it have just gone.
+            if shot == ('ControlPanelTests/testAHiddenBarSaysTheWayBackAndAlwaysOpens()', 'bar-hidden'):
+                plain.add(attachment['exportedFileName'])
             # The short tour has just gone.
             if shot in [('TourTests/testSkipIsThereFromTheFirstMoment()', 'skipped'),
                         ('TourTests/testWhatWentWrongIsSaidInsteadOfTheTour()', 'refused, closed')]:
