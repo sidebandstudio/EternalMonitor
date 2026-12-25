@@ -646,8 +646,8 @@ small { font-size: 0.875rem; }
 .edge-menu span { display: block; width: fit-content; padding: 2.4cqw 0; margin-left: 6cqw; line-height: 1.2; }
 .hit { position: relative; }
 .ring { position: absolute; max-width: none; left: 50%; top: 50%; width: calc(100% + 15cqw); height: calc(100% + 11cqw); transform: translate(-50%, -50%) rotate(-2deg); overflow: visible; }
-.ring path { stroke: var(--accent); stroke-width: clamp(2px, 1.25cqw, 3.5px); stroke-linecap: round; vector-effect: non-scaling-stroke; stroke-dasharray: 1; }
-.js .reveal .ring path { stroke-dashoffset: 1; }
+.ring path { stroke: var(--accent); stroke-width: clamp(2px, 1.25cqw, 3.5px); stroke-linecap: round; vector-effect: non-scaling-stroke; stroke-dasharray: 4; }
+.js .reveal .ring path { stroke-dashoffset: 4; }
 .js .reveal.visible .ring path { stroke-dashoffset: 0; transition: stroke-dashoffset 0.7s ease-in-out 0.7s; }
 .js .reveal.visible li + li .ring path { transition-delay: 1.5s; }
 @container (max-width: 400px) { .ask-pics { grid-auto-flow: row; } }

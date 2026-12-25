@@ -1,0 +1,1700 @@
+# EternalMonitor docs
+
+> How to install EternalMonitor, connect your iPad or iPhone, use it as a second screen, drawing tablet, webcam or Deck, and fix what doesn’t work.
+
+Every page of https://eternalmonitor.dev/docs/ in one file. Where the two versions differ, the text says **In Stable** and **In the Beta**.
+
+---
+
+# Install EternalMonitor
+
+Address: https://eternalmonitor.dev/docs/install/
+
+Install one app on your computer and one on your iPad or iPhone. EternalMonitor is free forever, with no subscription, trial, ads or account. It is open source under the MIT license, so the code can't be taken away.
+
+## What you need
+
+- A 64-bit PC with Windows 10 version 1809 or later, or Windows 11, and NVIDIA, AMD or Intel graphics. Mirror works on both. Second screen is built for Windows 11 and works on some Windows 10 PCs.
+- An iPad with iPadOS 17 or later (every iPad from 2018 onward, plus 2017 iPad Pro models).
+- The same Wi-Fi network (not a guest network), or a USB cable that carries data.
+- For a Mac, iPhone or iPhone Duo, use the Beta on both devices. See [Use your iPad or iPhone with a Mac](https://eternalmonitor.dev/docs/mac/) or [Use your iPhone as a second screen](https://eternalmonitor.dev/docs/iphone/).
+
+## Install on your PC
+
+**In Stable**
+
+1. Go to [eternalmonitor.dev/download.html](https://eternalmonitor.dev/download.html) and click **Download for Windows**.
+2. Open `EternalMonitor-Setup.exe` and click **Yes** when Windows asks for permission.
+3. Pick your language, click **OK** and follow the steps.
+4. If Windows asks **Would you like to install this device software?**, click **Install**.
+5. Leave **Launch EternalMonitor now** ticked and click **Finish**. Finish the short setup or click **Skip setup**.
+
+**In the Beta**
+
+1. Go to [eternalmonitor.dev/download.html?channel=beta](https://eternalmonitor.dev/download.html?channel=beta) and click **Get the Beta for Windows**.
+2. Open the downloaded installer and click **Yes** when Windows asks for permission.
+3. Click **Install**. If Windows asks **Would you like to install this device software?**, click **Install** again. EternalMonitor opens by itself.
+
+### If you see a blue Windows window
+
+If Microsoft Edge warns about the download, click **Keep**. If **Windows protected your PC** appears, click **More info**, then **Run anyway**.
+
+![The blue window Windows protected your PC: click More info.](https://eternalmonitor.dev/docs/pictures/install-more-info.webp)
+
+![The same blue window after that, now with the publisher Ali Younes: click Run anyway.](https://eternalmonitor.dev/docs/pictures/install-run-anyway.webp)
+
+The installer is signed by Ali Younes, though Windows can still warn on a new download. Continue only if you downloaded it from eternalmonitor.dev.
+
+## Install on your iPad
+
+**In Stable**
+
+1. Open [EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098) on your iPad.
+2. Tap **Get**, then **Open**.
+
+**In the Beta**
+
+1. Install **TestFlight** from the App Store on your iPad or iPhone.
+2. Open the [EternalMonitor beta invite](https://testflight.apple.com/join/ppc9QfXc) on that device.
+3. Tap **Accept**, then **Install**.
+
+Next: [Connect your iPad](https://eternalmonitor.dev/docs/connect/).
+
+---
+
+# Connect your iPad
+
+Address: https://eternalmonitor.dev/docs/connect/
+
+Open EternalMonitor on both devices, then connect over Wi-Fi or with a cable.
+
+## Over Wi-Fi
+
+Put your PC and iPad on the same Wi-Fi. When iPadOS asks for local network access, tap **Allow**.
+
+**In Stable**
+
+Tap your PC under **Found on this network**. Tap **Find PCs** to search again.
+
+**In the Beta**
+
+Tap **Find my computer**, then tap your PC.
+
+![The iPad shows the computer STUDIO-PC: tap Connect.](https://eternalmonitor.dev/docs/pictures/connect-find.webp)
+
+If Windows asks about the firewall, click **Allow**. On Windows 10, tick **Private networks** and click **Allow access**.
+
+## With the code
+
+Your first Wi-Fi connection pairs the iPad once. Scanning the QR code skips typing the digits. Keep the QR code private while it is on your screen.
+
+**In Stable**
+
+Type the **Pairing code** from the PC's **Stream** page and tap **Pair iPad**. Or click **QR code** on the PC, tap **Scan QR code** on the iPad and point the camera at the code.
+
+![Connect an iPad, in the PC window: click QR code.](https://eternalmonitor.dev/docs/pictures/connect-qr-code.webp)
+
+![The iPad app: tap Scan QR code.](https://eternalmonitor.dev/docs/pictures/connect-scan-qr-code.webp)
+
+**In the Beta**
+
+Type the six digits shown on the PC. It connects with the last one. Or tap **It isn't here**, then **Scan the code**, and point the camera at the code on the PC. If the PC still shows the code for the app, click **I have it already** first.
+
+![The PC window says Type this code on My iPad and shows six digits: type them on the iPad.](https://eternalmonitor.dev/docs/pictures/connect-code.webp)
+
+## By cable
+
+A USB data cable gives a steadier picture, charges your iPad, and needs no code. Plug it in while you use Wi-Fi and it takes over.
+
+**In Stable**
+
+Install Apple's free [Apple Devices](https://apps.microsoft.com/detail/9np83lwlpz9k) app (Windows 10 version 22H2 or Windows 11). Open **Apple Devices** and leave it open.
+
+**In the Beta**
+
+No Apple app is needed first. The first time, your PC needs the internet.
+
+1. Plug your iPad into the PC and make sure it isn't locked.
+2. Tap **Trust** if asked and enter your passcode.
+3. Open EternalMonitor on the iPad. It connects by itself.
+
+## Your PC isn't in the list
+
+- Check that EternalMonitor is open on the PC and both share the same Wi-Fi, not a guest network.
+- On the iPad, open **Settings > Privacy & Security > Local Network** and turn on **EternalMonitor**.
+- Scan the QR code, use a cable, or type the PC's address.
+
+**In Stable**
+
+Type the **Address** from the PC window into the iPad and tap **Connect**.
+
+**In the Beta**
+
+On the PC, open **Settings**, click **Advanced** and find **Address** under **Network**. On the iPad, tap **It isn't here**, then **Type an address**, type it and tap **Connect**.
+
+Still stuck? See [Fix a problem](https://eternalmonitor.dev/docs/fix-a-problem/).
+
+## Next time
+
+Your iPad remembers your PC and asks for no code.
+
+**In Stable**
+
+Tap your PC under **Recent**.
+
+**In the Beta**
+
+Open EternalMonitor and it connects by itself. Turn off **Connect by itself** in the iPad's **Settings** to choose each time.
+
+Next: [Use your iPad as a second screen, or copy your screen](https://eternalmonitor.dev/docs/second-screen/).
+
+---
+
+# Use your iPad as a second screen
+
+Address: https://eternalmonitor.dev/docs/second-screen/
+
+Use your iPad as an extra screen beside your monitor, or mirror a monitor you already have. Mirroring works on Windows 10 and Windows 11. Second screen is built for Windows 11 and works on some Windows 10 PCs.
+
+## Switch between second screen and mirror
+
+**In Stable**
+
+Stable starts by mirroring your main screen. On the **Stream** page in the PC window, next to **Use the iPad as**, click **Second screen** or **Mirror my screen**. Your iPad reconnects by itself.
+
+![Use the iPad as, in the PC window: click Second screen.](https://eternalmonitor.dev/docs/pictures/second-screen-mode-stable.webp)
+
+**In the Beta**
+
+Windows 11 starts in **Second screen** and Windows 10 starts in **Mirror**. Click **Second screen** or **Mirror** in the PC window while connected, or tap the bar at the top of your iPad to switch.
+
+![Second screen and Mirror, in the PC window: click Mirror to switch.](https://eternalmonitor.dev/docs/pictures/second-screen-mode.webp)
+
+To move a window onto your iPad in second screen mode, drag it past the edge of your main monitor.
+
+## Choose which side your iPad sits on
+
+**In Stable**
+
+Click **Arrange screens** next to **Use the iPad as**. Windows opens **Display** settings, where you drag the screens into place.
+
+**In the Beta**
+
+In the picture of your desk in the PC window, drag the iPad to where it sits, or select it and press the arrow keys. You can also tap **Position** in the top controls on your iPad. EternalMonitor remembers the side for each iPad.
+
+![The picture of the desk in the PC window: drag the iPad to a free place beside the monitor.](https://eternalmonitor.dev/docs/pictures/second-screen-side.webp)
+
+## Text size and turning the iPad upright
+
+In the Beta, use **Text size** in the PC window to make everything larger or fit more on the screen. Click **Turn upright** for a tall screen. Both are also in the top controls on your iPad as **Text size** and **Upright**.
+
+![Turn upright and Text size, in the PC window: click the larger A for bigger text.](https://eternalmonitor.dev/docs/pictures/second-screen-text-size.webp)
+
+## Mirror a specific monitor
+
+Open **Settings** on your PC:
+
+**In Stable**
+
+Pick the monitor under **How the iPad shows your PC**.
+
+**In the Beta**
+
+Click **Advanced** and pick the monitor under **Mirror this monitor**.
+
+## How the extra screen goes away
+
+The extra screen exists only while your iPad is connected. When you disconnect, Windows removes it after a few seconds. You can close the PC window and stay connected.
+
+**In Stable**
+
+Right-click the EternalMonitor icon near the clock and click **Stop** to disconnect and remove the second screen.
+
+**In the Beta**
+
+Click the EternalMonitor icon near the clock and click **Disconnect**. Your iPad stays disconnected, even on a cable, until you click **Connect again**, replug the cable or tap your PC on the iPad.
+
+If Windows still shows an extra monitor, click **Quit** from that icon and open EternalMonitor again.
+
+---
+
+# Set up Apple Pencil and Drawing mode
+
+Address: https://eternalmonitor.dev/docs/drawing/
+
+Apple Pencil works as a Windows pen with pressure and tilt. No tablet driver is needed, and a USB cable gives the steadiest strokes.
+
+## Which Apple Pencils have pressure
+
+Apple Pencil (1st or 2nd generation) and Apple Pencil Pro send pressure and tilt. Apple Pencil (USB-C) has no pressure sensor, so its strokes stay one width.
+
+## Turn on Drawing mode
+
+Drawing mode ignores your palm and fingers on the canvas and mutes PC audio.
+
+**In Stable**
+
+Open **Settings** on your iPad, turn on **Drawing mode**, and tap **Reconnect now to apply** (or reconnect). Tap the round sliders button in the top right corner for controls.
+
+**In the Beta**
+
+Click **iPad settings** on the PC and turn on **Drawing mode**. Your iPad reconnects by itself. Switch **Drawing mode** off from the iPad's top bar or on the PC.
+
+![Drawing mode, under iPad settings in the PC window: turn on its switch.](https://eternalmonitor.dev/docs/pictures/drawing-mode.webp)
+
+## Set up your art app
+
+Open your art app normally, because running it as administrator can block the pen.
+
+- Clip Studio Paint: open **Preferences**, then **Tablet**, choose **Tablet PC** under **Using tablet service**, then test pressure under **File**, **Pen Pressure Settings**.
+- Krita: open **Settings**, **Configure Krita**, **Tablet settings**, choose **Windows 8+ Pointer Input** under **Tablet Input API**, and restart Krita.
+- Photoshop: reads Windows Ink by itself. Check that your brush's **Shape Dynamics** use **Pen Pressure**.
+- Other apps: pick **Windows Ink** in pen or tablet settings.
+
+## Use your iPad as a graphics tablet
+
+Draw on your iPad while watching your PC monitor, with no picture or sound sent. Stable needs the iPad app from [TestFlight](https://testflight.apple.com/join/ppc9QfXc).
+
+**In Stable**
+
+1. In iPad **Settings**, turn on **Control PC** or **Drawing mode**.
+2. On the PC's **Stream** page, under **Use the iPad as**, pick **Graphics tablet** and choose a monitor under **Map to**.
+
+   ![Use the iPad as, in the PC window: click Graphics tablet.](https://eternalmonitor.dev/docs/pictures/drawing-graphics-tablet-stable.webp)
+3. On the iPad, tap **Active area** to adjust the pad, or **Blank screen** to hide guides (tap the top edge for controls).
+
+**In the Beta**
+
+1. Click **iPad settings** on the PC and turn on **Touch controls this PC** or **Drawing mode**.
+2. Choose **Graphics tablet** from the iPad's top bar or the PC window. With multiple monitors, click one in the PC window.
+
+   ![The controls at the top of the iPad: tap Graphics tablet.](https://eternalmonitor.dev/docs/pictures/drawing-graphics-tablet.webp)
+3. Open the top bar again for **Draw with**, **Drawing area**, or **Dim screen** to turn the pad black.
+
+Pick **Apple Pencil** (rest your hand on the screen) or **Finger**. Set **Size**, **Horizontal position** and **Vertical position**, keep **Match display proportions** on, and tap **Done**. Tap **Reset area** to reset.
+
+For osu!, turn on **Move without clicking** to aim with the pointer and click with your keyboard or mouse. It works without Apple Pencil hover.
+
+---
+
+# Touch, keyboard and mouse
+
+Address: https://eternalmonitor.dev/docs/touch-and-keyboard/
+
+Tap, scroll and type on your iPad to control your computer. Turn touch off to watch without controlling.
+
+**In Stable**
+
+Switch **Control PC** in the iPad's **Settings**.
+
+**In the Beta**
+
+Switch **Touch controls this PC** under **iPad settings** on the PC, or **Touch controls your PC** in the iPad's top controls.
+
+## Touch gestures
+
+| Gesture | What it does |
+| --- | --- |
+| Tap | Click |
+| Drag | Move or drag |
+| Two fingers | Scroll |
+| Touch and hold | Right-click |
+| Three-finger tap | Open the controls |
+
+In the Beta, you can also tap or pull down the small bar at the top of the picture. Slide it sideways if it covers something.
+
+## Fingers as a mouse or a touchscreen
+
+In the Beta on Windows, open **iPad settings** on the PC and pick under **Fingers work as**:
+
+- **Mouse** uses the gestures above.
+- **Touchscreen** sends up to ten fingers to Windows, so apps scroll, pinch and rotate. Only the top bar opens the controls.
+
+   ![Mouse and Touchscreen, next to Fingers work as in the PC window: click Touchscreen.](https://eternalmonitor.dev/docs/pictures/touch-and-keyboard-touchscreen.webp)
+
+To send three- and four-finger gestures to Windows apps, turn off **Settings > Bluetooth & devices > Touch > Three- and four-finger touch gestures** on Windows 11, and **Settings > Multitasking & Gestures > Four & Five Finger Gestures** on your iPad.
+
+Touchscreen mode needs the Beta on both sides and works on Windows only.
+
+## On-screen keyboard
+
+Open the controls and tap **Keyboard** for the iPad keyboard plus a row of PC keys: Esc, Tab, Ctrl, Alt, Win, arrows, Home, End and Delete.
+
+![The controls at the top of the iPad: tap Keyboard.](https://eternalmonitor.dev/docs/pictures/touch-and-keyboard-keyboard.webp)
+
+Tap Ctrl, Alt or Win once to hold it for the next key, or tap again to cancel. Tap **Done** or **Hide keyboard** to close it. On a Mac, the row shows **Option** and **Cmd**.
+
+## Real keyboard, trackpad or mouse
+
+A keyboard attached to your iPad types on your computer, including function keys and the numeric keypad. A mouse or trackpad sends left, right and middle clicks, scrolling and hover.
+
+iPadOS keeps system shortcuts like ⌘H, ⌘Tab and ⌘Space for itself, so they may not reach your PC.
+
+## The ⌘ key
+
+On Windows, ⌘ works as Ctrl for copy and paste. To send the Windows key instead, change **⌘ key acts as**.
+
+**In Stable**
+
+Open **Settings** on your iPad and change **⌘ key acts as**.
+
+**In the Beta**
+
+Open **iPad settings** on your PC, click **Advanced** and change **⌘ key acts as**.
+
+On a Mac, ⌘ always works as Command.
+
+---
+
+# Picture and sound
+
+Address: https://eternalmonitor.dev/docs/picture-and-sound/
+
+Adjust picture sharpness and frame rate, fit the picture to your iPad, and turn PC sound on or off.
+
+## Smoother or sharper
+
+In the Beta, click **iPad settings** on the PC and pick under **Picture**:
+
+- **Automatic** balances sharpness and smoothness for your connection.
+- **Sharper** makes text crisper on a cable or strong Wi-Fi.
+- **Smoother** raises motion up to 120 fps on an iPad with ProMotion. In **Mirror**, your PC monitor must also run above 60 Hz.
+
+   ![Automatic, Sharper and Smoother, next to Picture in the PC window: click Smoother.](https://eternalmonitor.dev/docs/pictures/picture-and-sound-smoother.webp)
+
+On a slow connection, **Sharper** and **Smoother** drop back to **Automatic** for a while.
+
+## Frame rate
+
+Your PC and iPad use the lower of their two limits, up to 120 fps on ProMotion iPads.
+
+**In Stable**
+
+On an iPad with ProMotion, open the app's **Settings** on the iPad and set **Frame rate** to 120.
+
+**In the Beta**
+
+**Smoother** sets 120 fps. To pick 30, 60, 90 or 120 fps yourself, open **Settings**, click **Advanced** and change **Frame rate limit**. To cap one iPad, open **iPad settings**, click **Advanced** and change **Frame rate** (**Automatic** follows the PC).
+
+## Video format (HEVC)
+
+EternalMonitor uses H.264 by default and also supports HEVC. If the picture goes black with HEVC, open **Settings** on the PC and click **Advanced**:
+
+**In Stable**
+
+Turn off **Sharper video format (HEVC)**.
+
+**In the Beta**
+
+Set **Video format** to **Automatic**.
+
+## Fit or fill
+
+When mirroring a screen with a different shape from your iPad, fit shows the whole picture with bars on the edges. Fill uses the whole screen and trims the edges.
+
+**In Stable**
+
+Open the app's **Settings** on the iPad and set **Picture** to **Fit** or **Fill**.
+
+**In the Beta**
+
+While you mirror, tap the small bar at the top of the iPad, then **Picture**. It switches between **Show everything** and **Fill the screen**.
+
+## PC sound on your iPad
+
+PC sound plays on your iPad. You can mute it and keep the picture. **Drawing mode** mutes sound while on.
+
+**In Stable**
+
+Sound plays when **Stream PC audio** is on in the PC window and **Play PC audio** is on in the iPad's **Settings**. Turn either off to mute.
+
+**In the Beta**
+
+Sound plays when the PC window says **Sound on iPad** and **Sound** in the iPad's top controls says **On this iPad**. Click **Sound on iPad** or change **Sound** on the iPad to mute.
+
+![The PC window: click Sound on iPad.](https://eternalmonitor.dev/docs/pictures/picture-and-sound-sound.webp)
+
+## If the picture isn't smooth
+
+- Move closer to your router or switch to 5 GHz Wi-Fi.
+- Connect your PC by Ethernet, or connect your iPad with a USB cable.
+- On a VPN or hotspot, open **Settings**, click **Advanced** and set **Packet size** to **1200** in Stable or **Smaller** in the Beta.
+
+Still stuttering or freezing? See [Fix a problem](https://eternalmonitor.dev/docs/fix-a-problem/).
+
+---
+
+# Set up the EternalMonitor camera on Windows 11
+
+Address: https://eternalmonitor.dev/docs/webcam/
+
+Needs the Beta: https://eternalmonitor.dev/download.html?channel=beta
+
+EternalMonitor turns your iPhone or iPad into a free webcam for Zoom, Teams, Discord, OBS, and other apps on Windows 11.
+
+## What you need
+
+- A Windows 11 PC with an Intel or AMD processor. Windows 10, Mac, and Arm PCs aren't supported.
+- An iPhone with iOS 17 or later, or an iPad with iPadOS 17 or later.
+- Both devices on the same Wi-Fi, or connected with a USB data cable.
+
+## Start the webcam
+
+1. Connect your iPhone or iPad to your Windows 11 PC. See [Connect your iPad](https://eternalmonitor.dev/docs/connect/).
+2. Keep EternalMonitor open on your iPhone or iPad.
+3. Open Zoom, Teams, Discord, OBS, or another camera app.
+4. Open its video settings and choose **EternalMonitor**.
+5. Look at your iPhone or iPad and tap **Front** or **Back**.
+
+   ![The iPad says Video Call wants to use this iPad's camera: tap Front or Back.](https://eternalmonitor.dev/docs/pictures/webcam-front.webp)
+
+The camera stays off until you tap **Front** or **Back**. While it runs, your device shows a red frame and the icon next to your PC clock shows a red dot.
+
+## Stop or turn off the camera
+
+- Tap **Stop the camera** or **Stop** on your device, or click **Stop** in the small window next to the clock on your PC.
+- Leaving EternalMonitor on your device, disconnecting, or closing your call app also stops the camera.
+- To disable the webcam feature, open **Settings** on your device and turn off **Camera for video calls**. Turning **Camera for video calls** off in **Settings** on your PC removes **EternalMonitor** from your PC's camera list.
+
+## Good to know
+
+- No microphone audio is sent. Pick your microphone in your call app as usual.
+- Video streams up to 1080p, dropping to 720p if your device gets warm or Wi-Fi is weak. A cable gives a steadier picture and charges your device.
+- If **EternalMonitor** isn't in your camera list, connect your device first, then close Zoom, Teams, Discord, or OBS completely and reopen it.
+- Video stays encrypted between your device and PC and never reaches our servers. EternalMonitor is free forever, with no account or ads.
+
+---
+
+# Set up and edit Deck buttons
+
+Address: https://eternalmonitor.dev/docs/deck/
+
+Needs the Beta: https://eternalmonitor.dev/download.html?channel=beta
+
+The Deck turns your iPad or iPhone into on-screen buttons for sound, music, shortcuts, programs, folders, web pages, and OBS on your Windows PC or Mac.
+
+## What you need
+
+- A 64-bit PC with Windows 10 version 1809 or later, or Windows 11, or a Mac with an Apple chip and macOS 14 or later.
+- An iPad with iPadOS 17 or later, or an iPhone with iOS 17 or later.
+- Both devices connected over Wi-Fi or USB. See [Connect your iPad](https://eternalmonitor.dev/docs/connect/).
+
+## Open the Deck
+
+**Buttons only**
+
+1. On your computer, open EternalMonitor.
+2. Click **Deck**. The buttons fill your iPad or iPhone.
+
+   ![Graphics tablet and Deck, in the PC window: click Deck.](https://eternalmonitor.dev/docs/pictures/deck-open.webp)
+
+**Over your screen**
+
+1. On your iPad or iPhone, tap the small bar at the top of the picture, or tap with three fingers.
+2. Switch from **Screen** to **Deck**.
+3. Tap **Full screen** to show only the buttons.
+
+An iPhone vibrates lightly when you press a button.
+
+## What a button can do
+
+- **Sound.** Change volume, mute speakers, or mute your microphone.
+- **Music.** Play, pause, and skip tracks.
+- **Shortcuts.** Press copy, paste, full screen, or your own keys.
+- **Open things.** Open programs, folders, and web pages.
+- **OBS.** Switch scenes, record, and go live.
+
+> **Note:** On a Mac, shortcuts and playback need Accessibility permission, and music shows Play or pause without track titles or cover art. On Windows, a muted microphone stays muted after closing or uninstalling EternalMonitor until you unmute it.
+
+## Change your buttons
+
+**On your computer**
+
+1. In the EternalMonitor window, with your iPad or iPhone showing the Deck, click **Change the buttons**. The **Buttons** page opens.
+2. Your page is on the left. What you can add is on the right, under **Programs**, **Sound**, **Shortcuts**, and **More**.
+3. Drag an item onto your page, or click it.
+4. Click a button on your page to change its **Name** or **Picture**, move it with **Move back** and **Move on**, or click **Remove**.
+5. Click the plus beside **Page 1** to add a page. **Undo** is at the top right.
+
+**On your iPad or iPhone**
+
+1. Tap **Add a button** to add an action, shortcut, or web page.
+2. Hold a button to move it.
+
+You can also ask your AI agent to add, rename, move, or remove buttons. See [Let your AI agent look after it](https://eternalmonitor.dev/docs/ai-agents/).
+
+## Connect OBS
+
+You need OBS 28 or later on the same computer.
+
+1. On your computer, open **Buttons** in EternalMonitor and choose **OBS**.
+
+   ![The list under Buttons in the PC window: click OBS.](https://eternalmonitor.dev/docs/pictures/deck-obs.webp)
+2. Open OBS, click **Tools**, then **WebSocket Server Settings**.
+3. Tick **Enable WebSocket server** and click **Apply**.
+4. Click **Show Connect Info**, copy the password, and paste it into EternalMonitor.
+
+Going live and ending a stream need a second tap within half a second to four seconds, so an accidental double tap won't trigger either.
+
+EternalMonitor is free forever under the MIT license, with no account or extra hardware.
+
+---
+
+# Set up EternalMonitor on an iPhone or iPhone Duo
+
+Address: https://eternalmonitor.dev/docs/iphone/
+
+EternalMonitor turns your iPhone or iPhone Duo into a second screen for your Windows PC or Mac, over Wi-Fi or a USB cable. It is free forever, open source under the MIT license, with no account.
+
+## What you need
+
+- An iPhone or iPhone Duo with iOS 17 or later (iPhone XS, iPhone XR, iPhone SE 2nd generation and newer).
+- A 64-bit PC with Windows 11, or Windows 10 version 1809 or later. Second screen works on Windows 11 and some Windows 10 PCs; mirror works on both.
+- Or a Mac with an Apple chip (M1 or later) and macOS 14 or later.
+
+The same app works on iPad, iPhone and iPhone Duo.
+
+## Set it up
+
+1. Download the Windows or Mac installer from [eternalmonitor.dev/download.html?channel=beta](https://eternalmonitor.dev/download.html?channel=beta) and install it.
+2. Install **TestFlight** from the App Store on your iPhone, open the [EternalMonitor beta invite](https://testflight.apple.com/join/ppc9QfXc), and tap **Accept**, then **Install**.
+3. Open EternalMonitor on your iPhone and tap **Find my computer**. Tap your computer and type the six digits it shows, or plug in a USB cable.
+4. In the picture of your desk on your computer, drag your iPhone to where it sits. Drag a window past that edge of your monitor.
+
+## On an iPhone Duo
+
+Fold or unfold your iPhone Duo at any time. The picture follows by itself.
+
+iPhone Duo works only with Apple Pencil (USB-C), which has no pressure sensor.
+
+## Make text easier to read
+
+If text looks too small, change **Text size** in your computer's EternalMonitor window or in the top controls on your iPhone.
+
+You can also use your iPhone as a [webcam on Windows 11](https://eternalmonitor.dev/docs/webcam/) or a [deck of buttons](https://eternalmonitor.dev/docs/deck/).
+
+---
+
+# Set up EternalMonitor on a Mac
+
+Address: https://eternalmonitor.dev/docs/mac/
+
+EternalMonitor turns your iPad, iPhone or iPhone Duo into a second screen for your Mac, over Wi-Fi or a USB cable. It is free forever, open source under the MIT license, and needs no shared Apple Account.
+
+## What you need
+
+- A Mac with an Apple chip (M1 or later) and macOS 14 or later. Intel Macs are not supported.
+- An iPad with iPadOS 17 or later, or an iPhone or iPhone Duo with iOS 17 or later.
+
+## Install on your Mac
+
+1. Download the `.dmg` file from [eternalmonitor.dev/download.html?channel=beta](https://eternalmonitor.dev/download.html?channel=beta).
+2. Open it, drag **EternalMonitor** to **Applications**, and open it there. When macOS asks, choose **Open**.
+3. Install **TestFlight** on your iPad or iPhone, open the [EternalMonitor beta invite](https://testflight.apple.com/join/ppc9QfXc), and tap **Accept**, then **Install**.
+
+## Allow the three permissions
+
+- **Screen Recording** lets your device show your Mac's screen and play its sound. Click **Open System Settings** in EternalMonitor, turn the switch on, then click **Reopen EternalMonitor**.
+
+   ![The Mac window while Screen Recording is off: click Open System Settings.](https://eternalmonitor.dev/docs/pictures/mac-screen-recording.webp)
+- **Accessibility** lets you tap, type and use shortcuts from your device. Click **Open System Settings** and turn the switch on. Without it you still see the picture, but can't control the Mac.
+- **Local Network** lets your device find the Mac over Wi-Fi. When macOS asks, choose **Allow**.
+
+## Connect and use as a second screen
+
+1. Open EternalMonitor on your iPad or iPhone and tap **Find my computer**.
+2. Tap your Mac and type the six digits it shows, or tap **It isn't here**, then **Scan the code**, and point the camera at the code on the Mac. A USB cable works too.
+3. Move windows onto your iPad or iPhone as a second screen, or mirror your display. Open **Device settings** on your Mac to adjust device options.
+
+## What you can do on a Mac
+
+- Second screen and mirroring over Wi-Fi or USB.
+- Touch as a mouse, keyboard and trackpad with **Accessibility** on. The keyboard bar shows **Option** and **Cmd**, and ⌘ works as Command.
+- Apple Pencil with pressure and tilt, in apps that support a pen tablet. It needs **Accessibility** too.
+- Mac sound on your device. It stays on your Mac until you switch it over.
+- [Deck](https://eternalmonitor.dev/docs/deck/) buttons and [AI agents](https://eternalmonitor.dev/docs/ai-agents/).
+
+The [webcam](https://eternalmonitor.dev/docs/webcam/), **Touchscreen**, **Drawing mode** and **Graphics tablet** are for Windows.
+
+To update, download the newest version from [eternalmonitor.dev/download.html?channel=beta](https://eternalmonitor.dev/download.html?channel=beta).
+
+---
+
+# Let your AI agent look after it
+
+Address: https://eternalmonitor.dev/docs/ai-agents/
+
+Needs the Beta: https://eternalmonitor.dev/download.html?channel=beta
+
+You can connect an AI agent like Claude, Codex, or Cursor to EternalMonitor on Windows or Mac to check your stream, change screen settings, and manage Deck buttons.
+
+This is off until you turn it on.
+
+## What you can ask
+
+- "Put the iPad on the left."
+- "Make the text bigger."
+- "Add a button for my music."
+- "Why is it not smooth?"
+
+## Turn it on and connect an agent
+
+1. On your computer, open **Settings**, then **Use with your AI agent**.
+2. Turn on **Let AI agents use EternalMonitor**.
+3. Click **Connect now** next to your agent, or look under **More agents**.
+
+   ![Cursor, in the list of agents on your computer: click Connect now.](https://eternalmonitor.dev/docs/pictures/ai-agents-connect.webp)
+4. Close your agent completely and open it again so it reads the new settings.
+
+Direct setup supports Claude, Claude Code, ChatGPT's desktop app and Codex, Cursor, VS Code with GitHub Copilot, Gemini CLI, and Antigravity. For another MCP agent, pick **Another agent**, click **Copy two lines**, and paste them into its MCP server settings.
+
+Before changing an agent's settings file, EternalMonitor saves a copy beside it ending in `.before-eternalmonitor`.
+
+> **Note:** After an EternalMonitor update, an open agent can lose its connection. Close the agent completely and reopen it.
+
+## What an agent can and can't do
+
+Each agent can be set to look and change, or only look.
+
+An agent can read connection status, stream health, device settings, and Deck buttons. It can switch between Second screen, Mirror, and Graphics tablet, change side, upright layout, text size, fit or fill, picture quality, frame rate, live numbers, device name, and the ⌘ key, and add, rename, move, or remove Deck buttons from EternalMonitor's action list.
+
+An agent can't see your screen, press buttons, pair or forget devices, read pairing codes, use a camera or microphone, install updates, run **Fix it**, or close EternalMonitor. It can't change touch or Drawing mode, or rename or remove microphone, recording, or go-live buttons. What an agent reads goes to its maker, never to our servers.
+
+## Undo and disconnect
+
+Every agent change appears under **What they changed** with **Undo**; the ten newest show first, and up to 200 under **Show more**. Your own changes win, so if you changed a setting after the agent did, its older change can't overwrite yours.
+
+Click **Disconnect** next to an agent to remove its entry and revoke its key at once. On Windows, uninstalling removes every agent connected with **Connect now**, keeping only **Another agent** entries you added by hand.
+
+> **Careful:** On a Mac, click **Disconnect** for every agent before deleting EternalMonitor. If you already deleted it, remove `eternalmonitor` from the agent's settings file, or run `claude mcp remove eternalmonitor --scope user` for Claude Code.
+
+---
+
+# Fix a problem
+
+Address: https://eternalmonitor.dev/docs/fix-a-problem/
+
+Start with these three checks. They fix most problems.
+
+## Try these first
+
+1. Open both apps on the same home Wi-Fi, not a guest network. If two icons sit by the PC clock, right-click the extra one and click **Quit**.
+2. Close and reopen both apps, then install any update. See [Update, go back or remove it](https://eternalmonitor.dev/docs/update/).
+3. Let your PC check for the cause.
+
+**In Stable**
+
+On your PC, open **Stream**, click **Check connection**, click **Fix it** if offered, then **Check again**.
+
+![The Stream page in the PC window: click Check connection.](https://eternalmonitor.dev/docs/pictures/fix-a-problem-check-stable.webp)
+
+**In the Beta**
+
+On your PC, click **Help**, **Fix a problem**, and pick what went wrong. Or click **Help**, **Check connection**, and **Fix it** beside any finding.
+
+![The Help menu in the PC window: click Fix a problem.](https://eternalmonitor.dev/docs/pictures/fix-a-problem-help.webp)
+
+For an exact message, see [What a message means](https://eternalmonitor.dev/docs/messages/).
+
+## My iPad doesn't find my PC
+
+1. Put both devices on the same home Wi-Fi, not a guest network, with your PC app open.
+2. On your iPad, open Apple **Settings**, **Privacy & Security**, **Local Network**, and turn on **EternalMonitor**.
+3. On your PC, run **Check connection** and click **Fix it** for firewall warnings. If you clicked **Cancel** on **Windows Security**, run `EternalMonitor-Setup.exe` again.
+4. Connect by code or address.
+
+**In Stable**
+
+On your PC, open **Stream** and click **QR code**. On your iPad, tap **Scan QR code**, or type **Address** and tap **Connect**.
+
+**In the Beta**
+
+On your iPad, tap **It isn't here**, **Scan the code**. Click **I have it already** on your PC if it shows the app code. Or open **Settings**, **Advanced**, **Network** for **Address**, then tap **It isn't here**, **Type an address**, **Connect** on your iPad.
+
+When it works, your PC appears on your iPad.
+
+## The cable doesn't connect
+
+1. Try another USB cable. Your iPad's cable carries data. Some cheap cables only charge.
+2. Plug your iPad into your PC and unlock it.
+3. On your iPad, tap **Trust** if asked **Trust This Computer?**, then enter your passcode.
+4. Check USB setup below, unplug and replug the cable, and open EternalMonitor on your iPad.
+
+**In Stable**
+
+Install **Apple Devices** from the Microsoft Store and keep it open. It needs Windows 10 version 22H2 or Windows 11. Tap **Turn on** on your iPad's **USB cable** card if shown.
+
+**In the Beta**
+
+Connect your PC to the internet the first time. If it says **Sorry, the cable didn't connect**, click **Install**, or **Use Apple Devices** if installed. On your iPad, tap **It isn't here**, **Use a cable** if cable access is off.
+
+![The PC window says Sorry, the cable didn't connect: click Install.](https://eternalmonitor.dev/docs/pictures/fix-a-problem-cable.webp)
+
+When it works, your PC appears with no code. It shows **Connected by cable** in the Beta, or **An iPad is streaming over the cable.** in Stable.
+
+## The picture is black or frozen
+
+1. Check your PC screen first. Windows pauses the picture for:
+   - Lock screens or prompts. Unlock or answer them.
+   - Full-screen apps or display changes. Wait a moment.
+   - Another recorder or meeting app. Close it.
+2. On a laptop with two graphics cards, open Windows **Settings**, **System**, **Display**, **Graphics**. Pick **EternalMonitor**, choose **Power saving** or your screen's card, and reopen it.
+3. If your laptop screen goes black in Second screen, save your work on the iPad, restart, and use Mirror.
+4. Change the video format.
+
+**In Stable**
+
+On your PC, open **Settings**, **Advanced**, and turn off **Sharper video format (HEVC)**.
+
+**In the Beta**
+
+On your PC, click **Fix it** if it says **The picture keeps freezing**. Otherwise open **Settings**, **Advanced**, and set **Video format** to **Automatic**.
+
+When it works, the live picture returns.
+
+## It isn't smooth
+
+1. Improve your connection:
+   - Move closer to your router or use 5 GHz Wi-Fi.
+   - Use a network cable on your PC, or USB.
+2. If your PC says **Video is using the processor instead of the graphics card**, click **Use recommended settings** if shown. Otherwise update your graphics driver, click **Restart**, or mirror a smaller monitor.
+3. On a VPN like Tailscale or a hotspot, lower **Packet size** below.
+4. On a ProMotion iPad, raise the frame rate below. In Mirror, your PC monitor must show over 60 pictures a second.
+
+**In Stable**
+
+On your PC, open **Settings**, **Advanced**, and set **Packet size** to **1200**. For smoother motion, open **Settings** on your iPad and set **Frame rate** to **120**.
+
+**In the Beta**
+
+On your PC, open **Settings**, **Advanced**, and set **Packet size** to **Smaller**. Click **iPad settings**, **Smoother** for smoother motion.
+
+When it works, motion stops stuttering.
+
+## No sound
+
+1. Turn on sound on both devices.
+
+**In Stable**
+
+On your PC, open **Stream** and turn on **Stream PC audio**. On your iPad, tap the gear button for **Settings** and turn on **Play PC audio**. If sound stops, turn **Stream PC audio** off and on.
+
+**In the Beta**
+
+On your PC, check for **Sound on iPad**. On your iPad, tap the top bar and check **Sound** is **On this iPad**. If sound stops, click **Sound on iPad** twice, or open **Settings**, **Advanced**, and turn **PC audio** off and on.
+
+2. Turn off **Drawing mode**, which mutes PC sound.
+3. On a Mac, press the volume keys after a power cut.
+
+When it works, sound plays on your iPad.
+
+## Touch or Pencil does nothing
+
+1. Turn on touch control, and **Drawing mode** for Pencil.
+
+**In Stable**
+
+On your iPad, tap the gear button for **Settings**, turn on **Control PC**, turn on **Drawing mode**, and tap **Reconnect now to apply**.
+
+**In the Beta**
+
+On your PC, click **iPad settings** and turn on **Touch controls this PC**, or turn on **Touch controls your PC** from the top bar. Turn on **Drawing mode** under **iPad settings**.
+
+2. Reopen your art app normally, not as administrator.
+3. Pick Windows Ink:
+   - In Clip Studio Paint, open **Preferences**, **Tablet**, **Tablet PC** under **Using tablet service**.
+   - In Krita, open **Settings**, **Configure Krita**, **Tablet settings**, **Windows 8+ Pointer Input**, and restart.
+   - In Photoshop, turn on **Pen Pressure** under **Shape Dynamics**.
+4. Apple Pencil (USB-C) has no pressure sensor.
+
+When it works, taps click your PC and harder strokes draw thicker lines.
+
+## The second screen doesn't appear
+
+1. Second screen is built for Windows 11 and works only on some Windows 10 PCs.
+2. If Windows' display driver stopped responding, restart your PC.
+3. If files are missing or blocked, click **Download installer**, run `EternalMonitor-Setup.exe`, then click **Try again** in Stable or **Fix it** in the Beta.
+4. If blurry, open Windows **Settings**, **System**, **Display**, pick your iPad, and raise **Display resolution**.
+5. If an extra monitor stays after disconnecting, right-click the icon by the clock, click **Quit**, and reopen EternalMonitor.
+
+When it works, you can drag a window onto your iPad.
+
+## Something else
+
+Use **Send feedback** on your PC, [Sideband Discord](https://discord.gg/Xc7NykBZ6z), `hello@sideband.studio`, or a [GitHub issue](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose).
+
+Include what you tried, your iPad model, Wi-Fi or USB, and logs:
+
+**In Stable**
+
+On your PC, open **Performance**, **Copy logs**. On your iPad, open **Settings**, **Support**, **Diagnostics**, then **Export diagnostics** or **Copy diagnostics**.
+
+**In the Beta**
+
+On your PC, open **Settings**, **Advanced**, **Performance**, **Copy logs**. On your iPad, open **Settings**, **Diagnostics**, then **Export diagnostics** or **Copy diagnostics**.
+
+Otherwise copy **Support ID** from that screen. Never share pairing or QR codes.
+
+---
+
+# What a message means
+
+Address: https://eternalmonitor.dev/docs/messages/
+
+Find the exact message you see on your computer, iPad, or iPhone to learn what it means and what to do next.
+
+Some app messages use a curly apostrophe (`’`), so search with fewer words if a full search finds nothing. For problems without a message, see [Fix a problem](https://eternalmonitor.dev/docs/fix-a-problem/).
+
+## On the computer
+
+### Streaming is off
+
+EternalMonitor isn't accepting connections right now. Click **Start streaming**.
+
+### No network found. Connect this PC to Wi-Fi or Ethernet, or use a USB cable.
+
+Stable only, shown under **Address**. Your PC isn't connected to Wi-Fi or Ethernet. Connect your PC to your network, or use a USB cable.
+
+### This PC isn't on a network
+
+Beta only. Your PC isn't connected to Wi-Fi or Ethernet. Connect your PC to your network, or use a USB cable.
+
+### Your iPad is plugged in, but Apple Devices is not running
+
+Stable only. Windows can reach your iPad over a cable only while **Apple Devices** is open. Click **Open Apple Devices** and leave it open, even minimized.
+
+### Your iPad is plugged in, but Apple Devices is not installed
+
+Stable only. Apple's free **Apple Devices** app is missing. Click **Get Apple Devices**, install it from the Microsoft Store, open it, and leave it open.
+
+### Sorry, the cable didn't connect
+
+Beta only. Your PC couldn't reach your iPad over the cable by itself. Click **Install**, or **Use Apple Devices** if you have it. Click **Use Wi-Fi** to keep going without the cable.
+
+### Windows is still getting ready for your iPad
+
+Beta only. Windows sets up a new iPad the first time and downloads what it needs from the internet. Connect your PC to the internet and wait a few minutes, or use Wi-Fi meanwhile.
+
+### Unplug the cable and plug it in again.
+
+Beta only. Windows stopped reaching your iPad over the cable. Unplug the USB cable and plug it back in.
+
+### Apple Devices can't see your iPad.
+
+Beta only. **Apple Devices** can't see your iPad while EternalMonitor uses it as a second screen. Click **Let Apple Devices use it** when you want to use Apple Devices.
+
+### Video is using the processor instead of the graphics card
+
+Your graphics card couldn't encode the video, so the picture may lag and your PC may run hot. Click **Use recommended settings** if shown, or update your NVIDIA, AMD, or Intel graphics driver and click **Restart**. Some graphics cards can't encode video at all.
+
+### The second screen couldn't start, so your main screen is mirrored
+
+Stable only. Your iPad couldn't become a second screen, so it mirrors your main screen instead. Follow the line below the title:
+
+- **Windows' display driver stopped responding. Restart the PC to use the second screen.** Restart Windows.
+- **The second screen isn't installed…** or **Part of the EternalMonitor install is missing or blocked…** Click **Download installer**, run `EternalMonitor-Setup.exe`, then click **Try again**.
+- **Windows didn't add the second screen in time…** Click **Try again**. If it keeps happening, run `EternalMonitor-Setup.exe` again.
+
+If the line ends with **EternalMonitor also tries again by itself later.**, EternalMonitor waits before retrying, from an hour up to a week, or until a driver, Windows, or EternalMonitor update. Click **Try again** to test it now.
+
+### The second screen didn't start
+
+Beta only. Your iPad couldn't become a second screen, so it mirrors your main screen instead. Check **What happened**:
+
+- **Windows' display driver stopped responding. Restart the PC to use the second screen.** Restart Windows.
+- **The second screen isn't installed…** or **Part of the EternalMonitor install is missing or blocked…** Click **Download installer**, run `EternalMonitor-Setup.exe`, then click **Fix it**.
+- **Windows didn't add the second screen in time…** Click **Fix it**. If it keeps happening, run `EternalMonitor-Setup.exe` again.
+
+If the line ends with **EternalMonitor also tries again by itself later.**, EternalMonitor waits before retrying, from an hour up to a week, or until a driver, Windows, or EternalMonitor update. Click **Fix it** to try now.
+
+### The picture keeps freezing
+
+Beta only. The picture stopped several times within a minute. Click **Fix it** so EternalMonitor can try common fixes one at a time and tell you what it changed.
+
+### Streaming to … is paused
+
+Stable only. Your iPad is connected, but Windows stopped sharing the screen while the iPad holds the last picture. Follow the message above it on the **Stream** page, and the picture returns once Windows allows it.
+
+### Paused
+
+Beta only. Your iPad is connected, but Windows stopped sharing the screen while the iPad holds the last picture. Follow the message at the top of the window, and the picture returns once Windows allows it.
+
+### Your PC is showing the lock screen or a permission prompt
+
+Windows hides the screen from apps while it is locked or showing a permission prompt, so the iPad holds the last picture. Unlock your PC or answer the prompt, and the picture comes back by itself.
+
+### Windows is changing the display
+
+The screen resolution changed, or a full-screen game or app opened. Wait a moment and the picture comes back by itself.
+
+### Windows won't share this screen from the graphics card EternalMonitor uses
+
+On PCs with two graphics chips, often laptops, Windows shares the screen only from the chip connected to that display. Open Windows **Settings**, **System**, **Display**, **Graphics**, choose EternalMonitor, and pick the graphics card connected to your screen, usually **Power saving**. Quit and reopen EternalMonitor.
+
+### Another app is recording or sharing your screen
+
+Windows allows only a few apps to capture the screen at the same time. Close your screen recorder or meeting app, and the picture comes back by itself.
+
+### This Windows session is disconnected
+
+A Remote Desktop session disconnected, leaving no screen to share. Sign in at the PC itself.
+
+### Restart the stream to apply your changes
+
+Stable only. Some display and video settings take effect only after the stream restarts. Click **Restart now**, and your iPad reconnects by itself.
+
+### Restart the stream to use your changes
+
+Beta only. Some settings under **Advanced** take effect only after the stream restarts. Click **Restart now**, and your iPad reconnects by itself.
+
+### Update the iPad app to connect
+
+Your iPad app is older than EternalMonitor on your PC. Update EternalMonitor on your iPad in the App Store, or in TestFlight if you use the Beta.
+
+### Update this PC to connect your iPad
+
+EternalMonitor on your PC is older than your iPad app. Click **Update now**, or click **Check for updates** first and then **Update now**. If no update appears, click **Download from the website** and run the installer.
+
+### EternalMonitor … is ready
+
+Stable only. A new version is ready and recommended. Click **Update now**, or click **Later** to be asked again in three days.
+
+### Your iPad app is out of date
+
+Your connected iPad runs an older version of EternalMonitor, though it still works. Update EternalMonitor on your iPad in the App Store or TestFlight.
+
+### EternalMonitor … for Windows is available
+
+Stable only. A Windows update is ready. Click **Update after streaming** to finish your session first, or **Update now** when idle.
+
+### EternalMonitor update queued on this PC
+
+Stable only. An update is waiting for your stream to end. Click **Stop and update** to install now, or **Cancel** to drop it.
+
+### The update did not finish
+
+Stable only. The update couldn't download or install, so your old version stays in place. Click **Try again**, or click **Download from the website** and run the installer.
+
+### … is ready or A new Beta is ready
+
+Beta only, shown with EternalMonitor and the version number, or as **A new Beta is ready**. A PC update is ready, and **What's new** shows what changed. Click **Update now**, or click **When I'm done** to finish your session first.
+
+### It updates when you disconnect
+
+Beta only. An update is queued until your iPad disconnects. Keep working as long as you want, click **Do it now** to update right away, or click **Cancel** to drop it.
+
+### Not updated. Windows needs a Yes
+
+Beta only. Windows asked for permission and didn't get it, so nothing changed. Click **Try again**, then click **Yes** when Windows asks.
+
+### The download didn't come through or The update couldn't start
+
+Beta only. The update didn't start and nothing changed. Check your internet connection and click **Try again**, or click **Download from the website** and run the installer.
+
+### The update was stopped halfway or Setup couldn't finish
+
+Beta only. Some files may be updated and others old. Click **Update again**, or click **Download from the website** and run the installer.
+
+### Updated, but the second screen needs a repair
+
+Beta only. The new version installed, but Setup couldn't repair the display driver. Click **Fix it**.
+
+### EternalMonitor could not start or EternalMonitor stopped unexpectedly
+
+The app hit an error and names the error and log file. Reopen EternalMonitor and update your graphics driver; after a failed start, it tries another way to draw its window. If it keeps happening, send the named log file from `%APPDATA%\EternalMonitor\logs` through the feedback form.
+
+### Audio unavailable: …. Video continues. Turn Stream PC audio off and on to retry.
+
+Stable only; the message names the reason. Windows couldn't capture your PC's sound, though video keeps working. Turn **Stream PC audio** off and back on from the **Stream** page.
+
+### The sound stopped working. Turn PC audio off and on to try again.
+
+Beta only. Windows couldn't capture your PC's sound, though video keeps working. Open **Settings**, then **Advanced**, and turn **PC audio** off and back on, or click **Sound on iPad** twice.
+
+### Windows protected your PC
+
+Shown by Windows when installing a newly downloaded file. The installer is signed by **Ali Younes**, though Windows can still show this screen for a new download. If you downloaded it from `eternalmonitor.dev`, click **More info**, then **Run anyway**.
+
+### Windows Security Alert
+
+Shown by Windows 10 when Windows Firewall asks if EternalMonitor may use your network. Tick **Private networks** and click **Allow access**.
+
+### Windows Security: Do you want to allow public and private networks to access this app?
+
+Shown by Windows 11 when Windows Firewall asks if EternalMonitor may use your network. Click **Allow**. If you clicked **Cancel** and your iPad can't find your PC, run `EternalMonitor-Setup.exe` again.
+
+## On the iPad or iPhone
+
+### No PCs found. Check that EternalMonitor is open on the PC and both are on the same Wi-Fi, not a guest network. Or type the Address shown on the PC.
+
+Stable only. Your iPad looked on the network and no PC running EternalMonitor answered. Make sure EternalMonitor is open on your PC and both devices share the same Wi-Fi, not a guest network, then tap **Search again** or type the **Address** from the PC window.
+
+### Open EternalMonitor on your PC
+
+Beta only. Your iPad looked on the network and no PC running EternalMonitor answered, though it keeps looking. Make sure EternalMonitor is open on your PC and both devices share the same Wi-Fi, not a guest network, or tap **Scan the code**, **Use a cable**, or **Type an address**.
+
+### EternalMonitor can't look for PCs
+
+Stable only. Your iPad isn't allowed to search your local network. Tap **Open Settings** and turn on **Local Network**, or open **Settings**, **Privacy & Security**, **Local Network** and turn on **EternalMonitor**. Then tap **Search again** or use a USB cable.
+
+### One switch is off
+
+Beta only. Your iPad isn't allowed to use your local network, so it can't find or reach your PC over Wi-Fi. Tap **Open Settings** and turn on **Local Network**, or open **Settings**, **Privacy & Security**, **Local Network** and turn on **EternalMonitor**. Then return to the app or use a USB cable.
+
+### Couldn't search for PCs
+
+Stable only. Searching for PCs failed for a reason other than Local Network access. Tap **Search again**, scan the QR code, or type the **Address** shown on your PC. If it keeps failing, turn on **Local Network** for EternalMonitor in iPad Settings.
+
+### Couldn't get its address. Type the Address shown on the PC.
+
+Stable only, shown under a found PC. Your iPad saw the PC's name but not its address. Type the **Address** shown in the PC window and tap **Connect to PC**.
+
+### We can't get its address. Scan the code it shows instead.
+
+Beta only, shown under a found PC. Your iPad saw the PC's name but not its address. Scan the QR code in the PC window, or type the **Address** from **Settings**, **Advanced** on your PC.
+
+### Your PC didn't answer
+
+Stable only. Your iPad received no reply. Wake your PC, check that **Stream** says **Ready for your iPad**, join the same network, open **Check connection** on your PC, and tap **Try again**.
+
+### Your PC isn't answering
+
+Beta only. Your iPad received no reply where your PC was. Wake your PC and make sure EternalMonitor is open. With **Connect by itself** on, a paired iPad reconnects once your PC is back, or tap **Try again**.
+
+### We can't reach that PC
+
+Beta only. Nothing answered at the address you typed. Check the **Address** on your PC under **Settings**, **Advanced**, and confirm EternalMonitor is open.
+
+### Your PC answered, but no picture arrived
+
+Stable only. Your iPad didn't get a complete picture. On your PC's **Stream** page, switch from Second screen to **Mirror my screen**, or click **Restart** if already mirroring, then tap **Try again** on your iPad.
+
+### Your PC answered, but no picture came
+
+Beta only. Your iPad didn't get a complete picture. On your PC, switch from Second screen to **Mirror**, or open **Settings**, **Advanced**, and click **Restart** next to **Streaming** if already mirroring, then tap **Try again**. If it happens again, close and reopen EternalMonitor on your PC.
+
+### Your PC can't share its screen yet or The second screen didn't start
+
+Beta only. On PCs with two graphics chips, often laptops, Windows shares the screen only from the chip connected to that display. Check EternalMonitor on your PC for steps to pick the other graphics card.
+
+### That looks like the pairing code, not the PC's address
+
+Stable only. You typed a six-digit code into the address box. Enter the **Address** from the PC window, such as `192.168.1.20`. The iPad asks for the pairing code after connecting.
+
+### That's the code, not the address
+
+Beta only. You typed a six-digit code into the address box. Enter the **Address** from your PC, such as `192.168.1.20`. The iPad asks for the code after connecting.
+
+### That looks like your router's address, not your PC's
+
+Stable only. Nothing answered at an address ending in `.1`, which is usually your Wi-Fi router. Type the **Address** shown in the PC window instead.
+
+### That looks like your router
+
+Beta only. Nothing answered at an address ending in `.1`, which is usually your Wi-Fi router. Type the **Address** shown in the PC window instead.
+
+### That address doesn't look right
+
+Stable only. Your iPad couldn't find a device at that address. Type the **Address** exactly as shown in the PC window.
+
+### We can't find that address
+
+Beta only. Your iPad couldn't find a device at that address. Type the **Address** exactly as shown in the PC window.
+
+### We found your PC, but it didn't answer
+
+Stable only. Your PC appeared on the same network at that address, but didn't reply. On your PC, open **Stream**, click **Check connection**, look for a firewall warning, and try again.
+
+### Your PC is on, but it isn't answering
+
+Beta only. Your PC appeared on the same network at that address, but didn't reply. Click **Fix it** if the PC window shows a firewall warning, or click **Help**, then **Check connection**, and try again.
+
+### Check the network first
+
+Stable only. That address looks like a different network and your iPad didn't find your PC. Join your PC's Wi-Fi network and scan the QR code on **Stream**.
+
+### You're on a different Wi-Fi or That PC is on a different network
+
+Beta only. Your PC's address belongs to a different network than your iPad's. Join your PC's network, then return to EternalMonitor.
+
+### Your iPad is offline
+
+Stable only. Your iPad has no network connection. Connect to Wi-Fi or use a USB cable.
+
+### This iPad isn't on Wi-Fi
+
+Beta only. Your iPad has no Wi-Fi connection, or is using mobile data, which can't reach a PC on your home network. Connect to Wi-Fi or use a USB cable.
+
+### Check the network connection
+
+Stable only. Your iPad couldn't reach that address. Check your PC's **Address** and make sure both devices are on the same network.
+
+### Your PC didn't answer over USB
+
+Stable only. The cable connection failed. Unlock your iPad, tap **Trust** if asked, and check that your iPad appears in **Apple Devices** on your PC.
+
+### The cable isn't working yet
+
+Beta only. The cable connection failed. Open EternalMonitor on your PC, unlock your iPad and tap **Trust** if asked, then unplug the cable and plug it back in.
+
+### Local Network is turned off for EternalMonitor
+
+Stable only. Local Network access is off for EternalMonitor on your iPad, blocking Wi-Fi connections. Tap **Open Settings** and turn on **Local Network**, or open **Settings**, **Privacy & Security**, **Local Network** and turn on **EternalMonitor**. Then tap **Try again**, or use a USB cable.
+
+### Couldn't connect to your PC
+
+Stable only. The connection failed for another reason. Make sure EternalMonitor is open on your PC and both devices share the same Wi-Fi, then tap **Try again**.
+
+### We couldn't connect
+
+Beta only. The connection failed for another reason. Make sure EternalMonitor is open on your PC and both devices share the same Wi-Fi, then tap **Try again**.
+
+### This iPad couldn't start the connection
+
+Stable only. Something on your iPad didn't start properly. Close EternalMonitor on your iPad and open it again.
+
+### Something went wrong on this iPad
+
+Beta only. Something on your iPad didn't start properly. Close EternalMonitor on your iPad and open it again.
+
+### Pair with your PC
+
+Stable only. This is your first Wi-Fi connection to this PC. Type the six-digit **Pairing code** from the PC window and tap **Pair iPad**.
+
+### That code didn’t match. Check the PC and try again.
+
+Stable only. The code you entered doesn't match the current code on your PC; clicking **New code** changes it. Type the six digits shown on your PC right now.
+
+### That isn't the code. Try again.
+
+Beta only. The code you entered doesn't match the current code on your PC; clicking **New code** changes it. Type the six digits shown on your PC right now.
+
+### Too many attempts. Wait before trying again.
+
+Stable only. Your PC blocks codes from one iPad for a minute after five wrong guesses, and pauses code pairing for ten minutes while changing the code after ten wrong guesses across all devices. Wait for the countdown and try again, or scan the QR code, use a USB cable, or click **Resume code pairing** on your PC and type the new code.
+
+### Too many tries. Try again in … s.
+
+Beta only. Your PC blocks codes from one iPad for a minute after five wrong guesses, and pauses code pairing for ten minutes while changing the code after ten wrong guesses across all devices. Wait for the countdown and try again. If your PC says **Too many wrong codes**, scan the QR code, use a USB cable, or click **Show a new code** on your PC and type that one.
+
+### Lost the connection to your PC
+
+Stable only. Your PC stopped responding during the stream because it may have slept, closed EternalMonitor, or lost its network. Wake your PC, check that EternalMonitor is open, and tap **Try again**.
+
+### Lost your PC. Checking why
+
+Beta only. Your PC stopped responding during the stream and your iPad is checking what happened. Wait a moment for the next message.
+
+### Reconnecting to your PC…
+
+Stable only. Your iPad is trying to restore the stream by itself. Keep EternalMonitor open on your PC and wait.
+
+### Couldn't reconnect to your PC
+
+Stable only. Every automatic reconnect attempt failed. Check that your PC is awake and EternalMonitor is open, then tap **Try again**.
+
+### The connection over the cable stopped
+
+Stable only. The USB connection dropped after starting. Keep EternalMonitor and **Apple Devices** open on your PC, unlock your iPad, then unplug the cable and plug it back in.
+
+### The USB cable was disconnected
+
+Stable only. The cable came out or your PC lost it. Plug the cable back in and your iPad reconnects by itself.
+
+### The cable came out
+
+Beta only. The cable came out or your PC lost it. Plug the cable back in and your iPad reconnects by itself.
+
+### USB connections were turned off
+
+Stable only. **Allow USB connections** is turned off in the iPad app's settings. Turn **Allow USB connections** back on to use the cable again.
+
+### The cable is turned off
+
+Beta only. **Connect by cable** is turned off in the iPad app's settings under **Advanced**. Tap **Use a cable** to turn it back on.
+
+### Your PC ended the session
+
+Stable only. Someone clicked **Stop**, changed a setting that restarts the stream, or closed EternalMonitor on your PC. Tap **Try again** once your PC says **Ready for your iPad**.
+
+### It was stopped on your PC
+
+Beta only. Someone clicked **Disconnect** or **Stop**, or closed EternalMonitor on your PC. Tap **Try again** once your PC says **Ready for your iPad**. Over a cable, click **Connect again** on your PC or unplug and replug the cable.
+
+### Your PC isn't sharing its screen
+
+Beta only. EternalMonitor is open on your PC, but streaming is turned off. Click **Start streaming** on your PC and your iPad connects by itself.
+
+### Your PC had to stop sharing its screen
+
+Beta only. Your PC hit an error while streaming, named on the line below. Start streaming again on your PC and your iPad connects by itself.
+
+### The connection to your PC ended
+
+Stable only. The connection dropped, such as during a Wi-Fi stall, an error, or a host restart. Tap **Try again**. With **Reconnect automatically** on, your iPad retries by itself first.
+
+### The connection ended
+
+Beta only. The connection dropped, such as during a Wi-Fi stall or a host restart. Tap **Try again**. With **Connect by itself** on, your iPad retries by itself first.
+
+### Your PC went to sleep
+
+Windows put your PC to sleep while streaming. Wake your PC, then tap **Try again**. With **Connect by itself** on in the Beta, your iPad reconnects by itself.
+
+### Your PC is shutting down or signing out
+
+Stable only. Windows shut down, restarted, or signed out while streaming. Turn your PC on, sign in, open EternalMonitor, and tap **Try again**.
+
+### Your PC is shutting down
+
+Beta only. Windows shut down, restarted, or signed out while streaming. Turn your PC on, sign in, open EternalMonitor, and let your iPad reconnect or tap **Try again**.
+
+### Your PC is already streaming to another device
+
+Stable only. Only one iPad can connect at a time. Disconnect the other iPad first, then tap **Try again**.
+
+### Your PC is busy with another screen
+
+Beta only. Only one iPad can connect at a time. Disconnect the other iPad first, then tap **Try again**.
+
+### Your PC is updating EternalMonitor
+
+Your PC is installing an update. Wait for it to finish. With automatic reconnect on, your iPad connects by itself, or tap **Try again** once EternalMonitor reopens on your PC.
+
+### Your PC hasn't come back from its update yet
+
+Stable only. The update is taking longer than expected. Check your PC to make sure EternalMonitor reopened and Windows isn't waiting for you to click **Yes**, then tap **Try again**.
+
+### Your PC isn't back from its update yet
+
+Beta only. The update is taking longer than expected. Check your PC to make sure EternalMonitor reopened and Windows isn't waiting for you to click **Yes**, then tap **Try again**.
+
+### This iPad app is older than EternalMonitor on your PC, so they can't connect. Update the iPad app: open the App Store and tap Update.
+
+Stable only; TestFlight builds name TestFlight instead of the App Store. Your iPad app is too old for the PC version. Tap **Open App Store** or **Open TestFlight**, tap **Update**, and connect again.
+
+### This app needs an update
+
+Beta only. Your iPad app is older than EternalMonitor on your PC, so they can't connect. Tap **Open the App Store** or **Open TestFlight**, tap **Update**, and connect again.
+
+### EternalMonitor on your PC is older than this iPad app, so they can't connect. Update EternalMonitor on your PC: click Update now on the PC, or download it from eternalmonitor.dev.
+
+Stable only. Your PC app is too old for your iPad app. On your PC, click **Update now**, or click **Check for updates** and then **Update now**. If no update appears, click **Download from the website** and run the installer.
+
+### Your PC needs an update
+
+Beta only. EternalMonitor on your PC is older than your iPad app, so they can't connect. On your PC, click **Update now**, or click **Check for updates** and then **Update now**. If no update appears, click **Download from the website** and run the installer.
+
+### This app and EternalMonitor on your PC are different versions. Update both, then try again.
+
+The two apps are incompatible versions and can't connect. Install matching versions on both devices and connect again.
+
+### A new version is ready in TestFlight
+
+TestFlight builds only. A newer iPad or iPhone Beta is available. Tap **Open TestFlight**, then **Update**.
+
+### A new version of EternalMonitor is ready
+
+TestFlight builds only. A newer TestFlight build is available and recommended. Tap **Open TestFlight**, then **Update**, or tap **Later** to be asked again in three days.
+
+### Apple Pencil can't draw on this PC. Update EternalMonitor on the PC; Windows 10 needs version 1809 or later.
+
+Your PC runs an older EternalMonitor or a Windows 10 version before 1809. Update EternalMonitor on your PC and update Windows.
+
+### That QR code isn't from EternalMonitor. Scan the code shown on the PC’s Stream page. or That QR code couldn't be read. Try again, or type the address instead.
+
+Stable only. Your camera read a different code or couldn't read it. Scan the code from **QR code** on your PC's **Stream** page, or type the address instead.
+
+### That code isn't from EternalMonitor. Scan the one your PC shows. or That code couldn't be read. Scan it again, or type the address.
+
+Beta only. Your camera read a different code or couldn't read it. Scan the code in the PC window, or type the address instead.
+
+---
+
+# Update, go back or remove it
+
+Address: https://eternalmonitor.dev/docs/update/
+
+EternalMonitor checks for Windows updates by itself, and you can switch between Stable and the Beta or uninstall it anytime.
+
+Your computer and iPad apps can have different version numbers. Update the device named in the message.
+
+## Update EternalMonitor
+
+### On Windows
+
+**In Stable**
+
+1. On your PC, click **Update now** on the banner. While connected, click **Update after streaming** or **Stop and update**.
+2. Click **Yes** when Windows asks. Click **Later** to wait until tomorrow.
+3. To check by hand, open **Settings** on your PC and click **Check now**. Turn **Check for updates automatically** on or off there.
+
+**In the Beta**
+
+1. At the bottom of the PC window, click **Update now**, then click **Yes** when Windows asks.
+
+   ![The bottom of the PC window when an update is ready: click Update now.](https://eternalmonitor.dev/docs/pictures/update-now.webp)
+2. While connected, click **When I'm done** to wait. When quitting, click **Update and close** to install and stay closed. Click **Later** to wait a week.
+3. To check by hand, open **Settings** on your PC, click **Advanced**, and click **Check now**. Turn **Check for updates automatically** on or off in **Settings**.
+
+If **Update now** opens the download page, run the installer yourself. The check reads a small file from `eternalmonitor.dev` and sends nothing about you.
+
+### On a Mac
+
+1. On your Mac, open the [Beta download page](https://eternalmonitor.dev/download.html?channel=beta) and download the `.dmg` file.
+2. Open it and drag **EternalMonitor** to **Applications**.
+
+### On your iPad or iPhone
+
+**In Stable**
+
+On your iPad, open [EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098) and tap **Update**.
+
+**In the Beta**
+
+On your iPad or iPhone, tap **Open TestFlight**, then **Update**. To update by itself, open **TestFlight**, tap **EternalMonitor**, and turn on **Automatic Updates**.
+
+## Switch between Stable and the Beta
+
+To try the Beta:
+
+1. On your Windows PC or Mac, install the Beta from the [Beta download page](https://eternalmonitor.dev/download.html?channel=beta).
+2. On your iPad or iPhone, install **TestFlight**, open the [EternalMonitor beta invite](https://testflight.apple.com/join/ppc9QfXc), tap **Accept**, and tap **Install**.
+
+To go back to Stable:
+
+1. On your Windows PC, install Stable from the [download page](https://eternalmonitor.dev/download.html) over the Beta. Your settings stay.
+2. On your iPad or iPhone, open EternalMonitor **Settings**, tap **Forget this PC** or **Forget** at **Forget paired PCs**, and pair again. Install from the App Store for Stable on your iPad.
+
+## Uninstall EternalMonitor
+
+**On Windows**
+
+1. Turn any muted microphone back on in EternalMonitor first, or in Windows sound settings later.
+2. Open Windows **Settings**, click **Apps**, pick **EternalMonitor**, and click **Uninstall**.
+3. Click **No** to keep your settings and paired devices, or **Yes** to remove them. **Open when Windows starts**, your graphics card choice, and AI agent connections go either way.
+
+**On a Mac**
+
+1. In EternalMonitor, open **Settings**, click **Use with your AI agent**, and click **Disconnect** next to any agent. See [Let your AI agent look after it](https://eternalmonitor.dev/docs/ai-agents/#undo-and-disconnect).
+2. Open **Applications** in Finder and delete **EternalMonitor**.
+
+**On your iPad or iPhone**
+
+Delete EternalMonitor from your Home Screen like any other app.
+
+---
+
+# Questions people ask
+
+Address: https://eternalmonitor.dev/docs/faq/
+
+Here are straight answers to the questions people ask most about EternalMonitor.
+
+## Price, license and studio
+
+### Is EternalMonitor free, and will it stay free?
+
+Yes. EternalMonitor is free forever, with no subscription, no paid version, no trial, no ads, and no account. It is open source under the MIT license, so the code can't be taken away either.
+
+### Is EternalMonitor safe? Is it a virus?
+
+Yes, it's safe. The source code is public on GitHub under the MIT license, the Windows installer is signed by Ali Younes, and your screen goes straight from your computer to your iPad without passing through our servers. See [Is EternalMonitor safe?](https://eternalmonitor.dev/docs/is-it-safe/) for what it installs, sends, and encrypts.
+
+### Do I need an account?
+
+No. EternalMonitor requires no account to install or use on your computer or iPad. You only need an Apple Account to download the iPad or iPhone app from the App Store or TestFlight.
+
+### Can I use EternalMonitor at work or commercially?
+
+Yes. EternalMonitor is released under the MIT license, which allows both personal and commercial use at work at no cost.
+
+### How is EternalMonitor different from spacedesk or Duet Display?
+
+Unlike Duet Display, which requires a paid plan after a 7-day trial, and spacedesk, which is closed source and requires a paid license for commercial use, EternalMonitor is free and open source under the MIT license for personal and commercial use. See [Eight apps compared](https://eternalmonitor.dev/alternatives.html) for the full comparison.
+
+### Who makes EternalMonitor?
+
+EternalMonitor is made by Sideband Studio, run by Ali Younes. You can reach the studio at `hello@sideband.studio` or inspect the code at [github.com/sidebandstudio/EternalMonitor](https://github.com/sidebandstudio/EternalMonitor).
+
+## Devices that work
+
+### Which Windows PCs work with EternalMonitor?
+
+EternalMonitor runs on 64-bit Windows 10 version 1809 or later, or Windows 11, with NVIDIA, AMD, or Intel graphics. Mirroring works on both Windows 10 and Windows 11, while Second screen is built for Windows 11 and works on some Windows 10 PCs. Windows PCs with Arm processors haven't been tested.
+
+### Which iPads work with EternalMonitor?
+
+EternalMonitor works on any iPad running iPadOS 17 or later. That covers every iPad released since 2018 and both 2017 iPad Pro models.
+
+### Does EternalMonitor work on a Mac?
+
+Yes, with an Apple chip, M1 or later, and macOS 14 or later. Get the Beta on your Mac and on your iPad or iPhone. Macs with an Intel chip aren't supported.
+
+### Does EternalMonitor work with an iPhone?
+
+Yes, any iPhone or iPhone Duo with iOS 17 or later: iPhone XS, iPhone XR, iPhone SE 2nd generation and newer. Get the Beta on your iPhone and on your Windows PC or Mac.
+
+### Can I use more than one iPad at a time?
+
+No. EternalMonitor connects to one iPad or iPhone per computer at a time. Disconnect the current device before connecting another one.
+
+## Connections and features
+
+### Does EternalMonitor work without Wi-Fi?
+
+Yes. EternalMonitor works over a USB data cable without Wi-Fi, giving you a steadier picture and charging your device from a USB-C port. In Stable on Windows, USB requires Apple's free **Apple Devices** app open on Windows 10 version 22H2 or Windows 11. In the Beta, no Apple app is needed first, though your PC needs the internet the first time.
+
+### Does Apple Pencil pressure work in EternalMonitor?
+
+Yes, with tilt too. On Windows it reaches drawing apps through Windows Ink. On a Mac it works in apps that support a pen tablet. You need an Apple Pencil (1st or 2nd generation) or Apple Pencil Pro. Apple Pencil (USB-C) has no pressure sensor.
+
+### How smooth is the picture in EternalMonitor?
+
+EternalMonitor streams at up to 120 frames per second on an iPad with ProMotion, limited by the slower of your computer and iPad. Choose **Smoother** under **iPad settings** in the Beta, or set **Frame rate** to **120** in Stable.
+
+### Is my connection encrypted in EternalMonitor?
+
+EternalMonitor encrypts your picture, sound, and input when both devices run version 0.4 or newer in the Beta. In Stable, or when either device runs an older version, the Wi-Fi stream isn't encrypted, so use a trusted network or a USB cable.
+
+---
+
+# Is EternalMonitor safe?
+
+Address: https://eternalmonitor.dev/docs/is-it-safe/
+
+Yes. The code is public on [GitHub](https://github.com/sidebandstudio/EternalMonitor) under the MIT license, the Windows installer is signed, and your screen goes straight from your computer to your iPad and never to us. EternalMonitor is free forever, with no ads or account.
+
+## What it installs on Windows
+
+Setup installs the app and a display driver so Windows sees an extra screen. That's why Windows asks **Do you want to allow this app to make changes to your device?** and **Would you like to install this device software?**.
+
+The installer, app, and update helper are signed by **Ali Younes**, who runs Sideband Studio. Check your download's SHA-256 on the [release page](https://github.com/sidebandstudio/EternalMonitor/releases/latest).
+
+Windows may show a blue **Windows protected your PC** warning until it knows the signature. For a file from `eternalmonitor.dev`, click **More info**, then **Run anyway**.
+
+## What it sends and doesn't send
+
+Your screen, sound, webcam video, and pairing codes never go to us. Update checks read a small file from `eternalmonitor.dev` and send nothing about you. AI agents stay off until you turn them on, and send data only to their maker.
+
+By default, Windows, iPad, and iPhone send diagnostics over HTTPS: device and graphics details, errors, connection summaries, local network addresses, and a random ID. Current builds strip PC, Windows user, user folder, iPad, and audio device names. Reports stay up to 30 days, plus 7 in backups. The Mac app sends nothing by itself. See the [privacy notice](https://eternalmonitor.dev/privacy.html).
+
+Turn sharing off anytime:
+
+**In Stable**
+
+- Windows: open **Settings**, under **Support diagnostics**, turn off **Automatically share diagnostics**.
+- iPad: open **Settings**, **Support**, **Diagnostics**, turn off **Automatically share diagnostics**.
+
+**In the Beta**
+
+- Windows: open **Settings**, turn off **Share technical details**.
+- iPad or iPhone: open **Settings**, **Diagnostics**, turn off **Share technical details**.
+
+Turning sharing off clears queued uploads. To delete sent reports, turn it off on each device, then email `hello@sideband.studio` with each ID from **Automatically share diagnostics**, **See what is shared**, or **Support ID**.
+
+## Who can connect and what is encrypted
+
+Your first Wi-Fi connection asks for a six-digit code or QR scan; USB needs no code. Keep the QR code private while shown. Forget devices with **Forget all iPads** in **Settings** on Windows, and **Forget paired PCs** on iPad or iPhone.
+
+In the Beta, everything between your devices is encrypted when both have 0.4 or newer. Stable doesn't encrypt Wi-Fi, so use it at home or with a cable.
+
+## Permissions on iPad, iPhone, and Mac
+
+- iPad and iPhone **Local Network**: finds your computer on Wi-Fi.
+- iPad and iPhone camera: scans the QR code, and in the Beta runs the Windows 11 webcam after you tap **Front** or **Back**.
+- Mac **Screen Recording**: shares your Mac's screen and sound.
+- Mac **Accessibility**: lets touch and keyboard control your Mac.
+- Mac **Local Network**: finds your Mac on Wi-Fi.
+
+## Remove it completely
+
+See [Update, go back or remove it](https://eternalmonitor.dev/docs/update/#uninstall-eternalmonitor) to remove EternalMonitor on Windows, Mac, iPad, or iPhone.
+
+## Report a security problem
+
+Report issues privately through [GitHub's private vulnerability reporting](https://github.com/sidebandstudio/EternalMonitor/security/advisories/new) or `hello@sideband.studio`, without pairing codes.
+
+---
+
+# Build from source
+
+Address: https://eternalmonitor.dev/docs/build/
+
+Build the Rust host (`host/`), the `eternal-wire` protocol crate (`proto/`) and the Swift iPad app (`ios/`) from the [EternalMonitor repository](https://github.com/sidebandstudio/EternalMonitor).
+
+## Quick setup
+
+Run one command to set up your local build environment.
+
+On macOS and Linux:
+
+```bash
+git clone https://github.com/sidebandstudio/EternalMonitor
+cd EternalMonitor
+scripts/setup.sh
+```
+
+On Windows:
+
+```powershell
+git clone https://github.com/sidebandstudio/EternalMonitor
+cd EternalMonitor
+scripts\setup.ps1
+```
+
+## Build on Windows
+
+You need Windows 10 version 1809 or later (64-bit) or Windows 11, Rust 1.98.0 (pinned by `rust-toolchain.toml`, MSVC toolchain), an FFmpeg **7.1 shared** SDK and LLVM/libclang for bindgen.
+
+Point `FFMPEG_DIR` at your FFmpeg 7.1 shared SDK (the folder containing `bin\avcodec-*.dll`), then build and run:
+
+```powershell
+$env:FFMPEG_DIR = "C:\ffmpeg"
+cargo build --release -p eternal-host
+.\target\release\eternal-host.exe
+```
+
+Pass an optional port number as an argument to `eternal-host.exe` (default `9876`).
+
+The host is a Windows GUI program, so it opens no console window. Started from a terminal, it prints its log there while the prompt returns right away; `cargo run -p eternal-host` waits for it to exit. With `ETERNAL_HEADLESS=1` and redirected output (`> host.log`), it opens its own console, so press Ctrl+C in that window or use Task Manager. `scripts\win\Stop-Host.ps1` stops hosts started by `remote.sh run-host` and leaves others running.
+
+To package a release on Windows, run `scripts\build-installer.ps1` with Inno Setup and the same `FFMPEG_DIR` for `EternalMonitor-Setup.exe`, or `scripts\package.ps1` for a bare zip.
+
+## Build on macOS
+
+On macOS, `ETERNAL_CAPTURE=synthetic` swaps screen capture for a test pattern and turns Mac control off, so it needs no permissions while running the real protocol, encoder, transport and supervisor. Without it, the host shares and controls your Mac as [the Mac app](https://github.com/sidebandstudio/EternalMonitor/blob/main/packaging/macos/README.md) does.
+
+```bash
+brew install ffmpeg@7 pkgconf xcodegen
+export PKG_CONFIG_PATH=/opt/homebrew/opt/ffmpeg@7/lib/pkgconfig
+cargo test --workspace
+ETERNAL_CAPTURE=synthetic cargo run -p eternal-host
+```
+
+If Xcode's command-line tools are selected as your developer directory, prefix Xcode commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
+
+## Build the iPad app
+
+`project.yml` is the source of truth for the Xcode project. Generate it and run the simulator test suite:
+
+```bash
+cd ios
+xcodegen generate
+xcodebuild test -project EternalMonitor.xcodeproj -scheme EternalMonitor \
+  -destination 'platform=iOS Simulator,name=iPad Pro 11-inch (M4)'
+```
+
+To run on a physical iPad, open the generated `EternalMonitor.xcodeproj` in Xcode and choose your own signing team.
+
+## Run the tests
+
+Run the Rust checks and iPad unit and UI tests before opening a pull request:
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+scripts/test_ios.sh
+```
+
+Run the end-to-end and soak suites on macOS:
+
+```bash
+./scripts/e2e_ios.sh
+EM_CODEC=hevc ./scripts/e2e_ios.sh
+scripts/e2e_matrix.sh
+scripts/soak.sh 1800
+```
+
+- `./scripts/e2e_ios.sh` runs the synthetic host against the iPad simulator in H.264 (or HEVC with `EM_CODEC=hevc`).
+- `scripts/test_ios.sh` runs iPad unit and UI tests.
+- `scripts/e2e_matrix.sh` covers UDP, loss, burst, USB, audio, pairing, input and lifecycle.
+- `scripts/soak.sh 1800` runs a 30-minute frame-rate and memory check.
+
+Each row checks decoded frame rate (at least 55 fps), drops, repairs and rendered pixels. `e2e_matrix.sh --real` runs the Windows hardware rows through `scripts/win/`; read [scripts/win/README.md](https://github.com/sidebandstudio/EternalMonitor/blob/main/scripts/win/README.md) first. CI runs the Rust suites on Linux, macOS and Windows, the iPad tests and a streaming system test on every pull request.
+
+## Host environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `ETERNAL_ENCODER` | Force an encoder (`h264_nvenc`, `h264_amf`, `h264_qsv`, `libx264`) |
+| `ETERNAL_HEVC` | `1` or `0` overrides the HEVC preference |
+| `ETERNAL_FPS` | Override the host frame rate; the iPad's preference still caps it |
+| `ETERNAL_INPUT` | Encoder input: `automatic` (default: BGRA for NVIDIA, YUV420 for others), `yuv420`, `auto` or `bgra` |
+| `ETERNAL_MAX_DGRAM` | Media datagram size, 576 to 1400 bytes |
+| `ETERNAL_CAPTURE` | `synthetic` swaps screen capture for a generated test pattern; on a Mac it also turns control off |
+| `ETERNAL_SYNTH_SIZE` | Synthetic capture size as `WxH`, 16x16 to 7680x4320 (default 1280x720) |
+| `ETERNAL_AUDIO` | `synthetic` selects the deterministic audio test source |
+| `ETERNAL_HEADLESS` | `1` runs without the window; Ctrl+C shuts down cleanly |
+| `ETERNAL_ABR` | `0` disables adaptive bitrate |
+| `ETERNAL_VDD_TIMEOUT_SECS` | How long to wait for the virtual display to attach (default 30) |
+| `ETERNAL_AMF_DIAG` | `1` writes AMF bitstream diagnostics |
+| `ETERNAL_LEGACY_PTS` | `1` restores the old frame-counter timestamps |
+| `ETERNAL_DROP`, `ETERNAL_REORDER`, `ETERNAL_JITTER_MS` | Test only: inject loss, reordering or jitter |
+| `ETERNAL_FORCE_IDR_PERIOD` | Test only: request a keyframe on every Nth captured frame, to test keyframe bursts. AMD encoders (AMF) ignore it |
+| `ETERNAL_USB_DIRECT` | Test only: a TCP endpoint in place of the USB tunnel. Read only by debug builds and builds with the `usb-direct` feature |
+
+See [How it works](https://eternalmonitor.dev/docs/how-it-works/) for the pipeline design, or [Help make it better](https://eternalmonitor.dev/docs/contribute/) to send a pull request.
+
+---
+
+# How it works
+
+Address: https://eternalmonitor.dev/docs/how-it-works/
+
+EternalMonitor pairs a Rust host on the computer with a native Swift app on the iPad or iPhone. Both sides speak a compact binary protocol (v2) over Wi-Fi or a USB cable.
+
+## Capture and encode
+
+Capture, encoding and audio each run on their own thread. On Windows, DXGI captures the selected monitor or the managed virtual display (for Second screen) and writes the newest raw frame into a single latest-frame slot. If encoding falls behind, stale raw frames are skipped instead of queuing up latency.
+
+The encoder copies that frame into its input buffer and compresses it through FFmpeg using NVIDIA NVENC, AMD AMF or Intel Quick Sync (H.264 by default, or HEVC), with software x264 as a fallback. Fresh settings feed BGRA straight to NVIDIA encoders on the GPU and YUV420P (or NV12 on Quick Sync) to other encoders. On macOS, ScreenCaptureKit captures system audio alongside screen capture. For development and CI, `ETERNAL_CAPTURE=synthetic` replaces screen capture with a moving test pattern.
+
+A supervisor owns pipeline generations, watchdogs and restart backoff. Driver calls that can block indefinitely run under time limits in `stall.rs`. When capture or the encoder restarts, a new stream epoch resets assembly and requests a fresh keyframe without dropping the client session.
+
+## Transport, repair and bitrate
+
+Encoded access units move through a bounded channel so arbitrary P-frames are never dropped mid-GOP. Over Wi-Fi, the host splits each frame into numbered UDP datagrams (up to 1400 bytes) carrying session, epoch, frame sequence and timestamp headers. Over USB, those same datagrams travel through a length-prefixed EMLINK v1 tunnel to loopback port `9877` on the device. On Windows, the host talks to Apple's `usbmuxd` service on `127.0.0.1:27015`, and in the Beta it reaches the device directly when that service isn't running.
+
+On Wi-Fi, the host keeps the last 96 frames (up to 12 MiB) in a per-session history. When the device sees a later fragment arrive before an earlier one, it sends a NACK immediately and holds up to eight frames behind the gap for an RTT-aware 8 to 25 ms repair window. Every 500 ms, the device sends a `RECEIVER_REPORT` with loss, repair, queue and jitter counters, and the host adapts bitrate across a 4 to 50 Mbps ladder.
+
+Pairing controls who may connect on Wi-Fi; USB trusts physical access. Between 0.4 and newer (the Beta), connections are encrypted. With an older version on either side, local network traffic isn't encrypted.
+
+## Decode, display and audio
+
+The Swift app reassembles fragments in `FrameAssembler`, decodes bitstreams in hardware with VideoToolbox and renders NV12 frames with Metal. When the host sends separate pointer shapes and positions, the video leaves the cursor out and the device draws it directly.
+
+For audio, Windows captures the default render endpoint with WASAPI loopback, resamples to 48 kHz stereo and encodes 20 ms Opus packets at 128 kbps. The device plays audio through a 60 to 120 ms jitter buffer and uses Opus packet-loss concealment rather than asking for lost audio packets again.
+
+## Input back to the computer
+
+Touch coordinates are normalized inside the active video rectangle (excluding letterbox bars) and mapped onto the desktop. Hardware keyboards send USB HID page `0x07` usages and UTF-16 text. Apple Pencil samples bypass touch throttling and arrive on Windows through a native `PT_PEN` device via `InjectSyntheticPointerInput` with pressure, signed tilt and hover. On a Mac they arrive as tablet pointer events that carry pressure and tilt. In the Beta, the same session also carries Deck button state and the Windows 11 virtual webcam feed.
+
+## Read deeper
+
+- [ARCHITECTURE.md](https://github.com/sidebandstudio/EternalMonitor/blob/main/ARCHITECTURE.md) covers every packet type, session timeout and subsystem.
+- [docs/decisions.md](https://github.com/sidebandstudio/EternalMonitor/blob/main/docs/decisions.md) records why each part works the way it does, with measurements.
+- [Build from source](https://eternalmonitor.dev/docs/build/) shows how to compile and run the test suites locally.
+
+---
+
+# Help make it better
+
+Address: https://eternalmonitor.dev/docs/contribute/
+
+You can help EternalMonitor with or without writing code. Pick whichever fits what you want to do.
+
+## Ways to help
+
+- **Report a problem or suggest an idea.** Open an [issue on GitHub](https://github.com/sidebandstudio/EternalMonitor/issues/new/choose). Say whether you use Stable or the Beta, and which devices you have.
+- **Fix a line in these docs.** Click **Edit this page** on any docs page to propose a wording fix or update a button label on GitHub.
+- **Translate.** Both apps and the website come in 11 languages. Open an issue or pull request to improve a translation or add another language.
+- **Share your setup.** Send a [compatibility report](https://github.com/sidebandstudio/EternalMonitor/issues/new?template=compatibility.yml) with your computer, iPad or iPhone and how it ran. With your permission, it goes on the [compatibility page](https://eternalmonitor.dev/compatibility.html).
+- **Write code.** Browse the [good first issues](https://github.com/sidebandstudio/EternalMonitor/labels/good%20first%20issue) for small tasks, or check the [roadmap](https://github.com/sidebandstudio/EternalMonitor/blob/main/ROADMAP.md) for larger features.
+
+## Ready to send a pull request
+
+Read [CONTRIBUTING.md](https://github.com/sidebandstudio/EternalMonitor/blob/main/CONTRIBUTING.md) for the fork workflow, test commands and review rules.
+
+If you want to build the apps locally first, start with [Build from source](https://eternalmonitor.dev/docs/build/) and [How it works](https://eternalmonitor.dev/docs/how-it-works/). To talk an idea through before writing code, ask on the [Sideband Discord](https://discord.gg/Xc7NykBZ6z).

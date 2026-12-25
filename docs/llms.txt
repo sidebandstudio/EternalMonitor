@@ -1,37 +1,54 @@
 # EternalMonitor
 
-> EternalMonitor is a free, open source app that turns an iPad or iPhone into a second screen for a Windows PC or Mac, over Wi-Fi or a USB cable. It can also mirror the PC's screen, work as a drawing tablet with Apple Pencil pressure, act as a webcam for Windows 11 and show buttons for the computer. It is made by Sideband Studio and needs no account.
+> EternalMonitor is a free, open source app that turns an iPad or iPhone into a second monitor for a Windows PC or Mac, over Wi-Fi or a USB cable. It is free forever under the MIT license, with no paid version, subscription, trial, ads or account. It can also mirror the screen, work as a drawing tablet with Apple Pencil pressure, act as a webcam for Windows 11 and show a deck of buttons for the computer. It is made by Sideband Studio.
 
 ## Facts
 
-- Price: free. No account, no subscription, no ads.
+- Price: free forever, for personal and business use. No account, no subscription, no ads.
 - License: MIT. Source: https://github.com/sidebandstudio/EternalMonitor
-- Stable version: 0.3.9 for Windows. The Stable iPad app is on the App Store.
-- Beta version: 0.4 Beta, December 24, 2026. For Windows, Mac, iPad, iPhone and iPhone Duo.
+- Works with: Windows PCs and Macs on one side, iPad, iPhone and iPhone Duo on the other.
 - Windows: 64-bit Windows 10 version 1809 or later, or Windows 11, with NVIDIA, AMD or Intel graphics. Second screen is built for Windows 11 and works on some Windows 10 PCs. Mirror works on both.
+- Mac: an Apple chip (M1 or later) and macOS 14 or later. Macs with an Intel chip are not supported.
 - iPad: iPadOS 17 or later.
-- Mac (Beta): an Apple chip (M1 or later) and macOS 14 or later. Macs with an Intel chip are not supported.
-- iPhone and iPhone Duo (Beta): iOS 17 or later.
-- Connection: Wi-Fi or a USB cable. In the 0.4 Beta the cable needs no Apple app on the PC. Stable needs Apple's free Apple Devices app.
+- iPhone and iPhone Duo: iOS 17 or later.
+- Connection: Wi-Fi or a USB cable.
 - Frame rate: up to 120 fps on an iPad with ProMotion.
-- Apple Pencil: pressure and tilt reach Windows apps through Windows Ink, for example Clip Studio Paint, Krita and Photoshop.
-- Encryption: in the 0.4 Beta, picture, sound and typing are encrypted when both devices have the newest version. Stable does not encrypt them.
+- Sound: plays the computer's sound on the iPad or iPhone, over Wi-Fi or USB.
+- Touch and keyboard: tap, drag, scroll and type on the iPad or iPhone to control the computer.
+- Apple Pencil: pressure and tilt, on Windows through Windows Ink (for example Clip Studio Paint, Krita and Photoshop) and on a Mac in apps that support a pen tablet.
 - Languages: the apps and the website come in 11 languages.
 
-## New in the 0.4 Beta
+## Two versions
 
-- iPhone, iPhone Duo and Mac support.
+- Stable version: 0.3.9 for Windows. The Stable iPad app is on the App Store. The cable needs Apple's free Apple Devices app on the PC.
+- Newest version: 0.4 Beta, December 24, 2026, for Windows, Mac, iPad, iPhone and iPhone Duo. Mac and iPhone use this version on both devices.
+- The 0.4 Beta adds encryption of picture, sound and typing, a cable connection with no Apple app on the PC, and everything under "More than a screen".
+
+## More than a screen
+
 - Webcam: choose the camera "EternalMonitor" in Zoom, Teams or Discord on Windows 11. The iPhone or iPad asks first. No sound is sent.
 - Deck: big buttons for volume, microphone, music, shortcuts, programs, folders, web pages and OBS. A free alternative to a hardware button deck.
 - Touchscreen: use fingers on the iPad as on a Windows tablet. Windows only.
+- Graphics tablet: draw on the iPad while watching the PC monitor. Windows only.
 - AI agents: Claude Code, Codex, Cursor and others can move the iPad or add buttons through MCP. It is off until someone turns it on.
-- Fix it: a repair tool in the Windows app.
 
 ## Download
 
 - [Download page](https://eternalmonitor.dev/download.html): Windows, Mac, iPad and iPhone, Stable and Beta
 - [iPad app on the App Store](https://apps.apple.com/app/id6774838098)
-- [Beta for iPad and iPhone in TestFlight](https://testflight.apple.com/join/ppc9QfXc)
+- [iPad and iPhone app in TestFlight](https://testflight.apple.com/join/ppc9QfXc)
+
+## Docs
+
+- [All docs](https://eternalmonitor.dev/docs/): how to install, connect, use and fix it
+- [All docs as one text file](https://eternalmonitor.dev/llms-full.txt)
+- [Install](https://eternalmonitor.dev/docs/install/)
+- [Connect](https://eternalmonitor.dev/docs/connect/): Wi-Fi, code or cable
+- [Mac](https://eternalmonitor.dev/docs/mac/)
+- [iPhone](https://eternalmonitor.dev/docs/iphone/)
+- [Fix a problem](https://eternalmonitor.dev/docs/fix-a-problem/)
+- [Questions](https://eternalmonitor.dev/docs/faq/)
+- [Is it safe?](https://eternalmonitor.dev/docs/is-it-safe/)
 
 ## Guides
 
@@ -44,8 +61,12 @@
 
 ## Compare
 
+- [Nine apps compared](https://eternalmonitor.dev/alternatives.html): Duet Display, spacedesk, Splashtop Wired XDisplay, Twomon SE, Luna Display, Any Display, Deskreen, OpenDisplay and EternalMonitor
+- [EternalMonitor or spacedesk](https://eternalmonitor.dev/spacedesk-alternative.html)
+- [A free alternative to Duet Display](https://eternalmonitor.dev/duet-display-alternative.html)
+- [EternalMonitor or Deskreen](https://eternalmonitor.dev/deskreen-alternative.html)
+- [EternalMonitor or OpenDisplay](https://eternalmonitor.dev/opendisplay-alternative.html)
 - [Sidecar for Windows](https://eternalmonitor.dev/sidecar-for-windows.html): Apple's Sidecar needs a Mac
-- [Eight apps compared](https://eternalmonitor.dev/alternatives.html): Duet Display, spacedesk, Splashtop Wired XDisplay, Twomon SE, Luna Display, Any Display, Deskreen and EternalMonitor
 - [Compatibility](https://eternalmonitor.dev/compatibility.html): tested PCs and iPads, with measurements
 
 ## More

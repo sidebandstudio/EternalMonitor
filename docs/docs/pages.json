@@ -1,0 +1,61 @@
+{
+  "home": {
+    "title": "EternalMonitor docs: set up, use and fix it",
+    "description": "How to install EternalMonitor, connect your iPad or iPhone, use it as a second screen, drawing tablet, webcam or Deck, and fix what doesn’t work.",
+    "hints": [
+      "connect with a cable",
+      "draw with Apple Pencil",
+      "turn off the sound",
+      "use my iPhone as a webcam",
+      "move a window over"
+    ],
+    "scenes": [
+      { "page": "second-screen", "name": "Move a window over" },
+      { "page": "drawing", "name": "Draw" },
+      { "page": "connect", "name": "Connect" },
+      { "page": "deck", "name": "Press big buttons" },
+      { "page": "webcam", "name": "Webcam" }
+    ]
+  },
+  "groups": [
+    {
+      "name": "Start",
+      "pages": [
+        { "slug": "install", "name": "Install" },
+        { "slug": "connect", "name": "Connect" }
+      ]
+    },
+    {
+      "name": "Use it",
+      "pages": [
+        { "slug": "second-screen", "name": "Second screen" },
+        { "slug": "drawing", "name": "Drawing" },
+        { "slug": "touch-and-keyboard", "name": "Touch and keyboard" },
+        { "slug": "picture-and-sound", "name": "Picture and sound" },
+        { "slug": "webcam", "name": "Webcam" },
+        { "slug": "deck", "name": "Deck" },
+        { "slug": "iphone", "name": "iPhone" },
+        { "slug": "mac", "name": "Mac" },
+        { "slug": "ai-agents", "name": "AI agents" }
+      ]
+    },
+    {
+      "name": "Help",
+      "pages": [
+        { "slug": "fix-a-problem", "name": "Fix a problem" },
+        { "slug": "messages", "name": "Messages", "filter": true },
+        { "slug": "update", "name": "Update or remove" },
+        { "slug": "faq", "name": "Questions", "faq": true },
+        { "slug": "is-it-safe", "name": "Is it safe?" }
+      ]
+    },
+    {
+      "name": "Developers",
+      "pages": [
+        { "slug": "build", "name": "Build from source" },
+        { "slug": "how-it-works", "name": "How it works" },
+        { "slug": "contribute", "name": "Contribute" }
+      ]
+    }
+  ]
+}
