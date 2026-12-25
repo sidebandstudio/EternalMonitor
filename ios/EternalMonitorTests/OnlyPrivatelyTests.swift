@@ -147,7 +147,9 @@ private final class SealedPC: OtherPC, @unchecked Sendable {
     /// What the iPad said since, each with its type.
     private var said: [(kind: UInt8, body: [UInt8])] = []
 
-    init(host: Id16, key: ClientKey, name: String = "Test PC", rights: DeviceRights = []) {
+    /// It says nothing by itself, not even that it is still there: after
+    /// `silence` the app opens a new session with it.
+    init(host: Id16, key: ClientKey, name: String = "Test PC", rights: DeviceRights = [], silence: UInt16 = 3000) {
         super.init()
         let port = port
         answer = { [unowned self] data in
@@ -181,7 +183,7 @@ private final class SealedPC: OtherPC, @unchecked Sendable {
                 accept.sessionId = 41
                 accept.heartbeatIntervalMs = 1000
                 accept.reportIntervalMs = 500
-                accept.livenessTimeoutMs = 3000
+                accept.livenessTimeoutMs = silence
                 accept.streamConfig.width = 64
                 accept.streamConfig.height = 64
                 accept.streamConfig.fps = 60
@@ -506,7 +508,7 @@ final class OnlyPrivatelyTests: XCTestCase {
     func testARunningCameraIsOnlyHeardSealed() async throws {
         offerTheCamera()
         for overCable in [false, true] {
-            let pc = SealedPC(host: host, key: real, rights: [.screen, .controls, .camera])
+            let pc = SealedPC(host: host, key: real, rights: [.screen, .controls, .camera], silence: 60_000)
             pc.start(); defer { pc.stop() }
             let camera = filming()
             let manager = try app(for: pc, camera: camera); defer { manager.cancel() }
