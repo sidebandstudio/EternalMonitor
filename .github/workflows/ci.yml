@@ -700,6 +700,8 @@ jobs:
         env:
           EM_SIM_NAME: cistream
           EM_PREBUILT: 1
+          # The stream rows come first, so the simulator has settled by the UI rows.
+          EM_SETTLE: 0
           EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
           # This three-vCPU VM cannot run software x264/x265 encoding and the
           # simulator's software decoder at 55 FPS together (compare the codec

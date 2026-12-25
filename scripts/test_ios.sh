@@ -65,6 +65,21 @@ if [ "${EM_BUILD_ONLY:-0}" != 1 ]; then
     # slide-to-type, which takes the taps meant for the keyboard bar.
     xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
 fi
+# A simulator that has just started stays busy for minutes, and the first test to
+# open the app ran into XCTest's own time limit. Nothing is compiled here in the
+# meantime, so wait until a system app opens quickly twice in a row.
+if [ "${EM_PREBUILT:-0}" = 1 ] && [ "${EM_SETTLE:-1}" = 1 ]; then
+    quick=0 began=$SECONDS
+    while [ "$quick" -lt 2 ] && [ $((SECONDS - began)) -lt 240 ]; do
+        opened=$SECONDS
+        if perl -e 'alarm 60; exec @ARGV' xcrun simctl launch --terminate-running-process "$UDID" com.apple.Preferences >/dev/null 2>&1 \
+            && [ $((SECONDS - opened)) -le 3 ]; then quick=$((quick + 1)); else quick=0; fi
+        echo "Settings opened after $((SECONDS - opened)) s"
+        sleep 3
+    done
+    xcrun simctl terminate "$UDID" com.apple.Preferences >/dev/null 2>&1 || true
+    echo "The simulator settled after $((SECONDS - began)) s"
+fi
 if [ "${EM_PREBUILT:-0}" != 1 ]; then
     (cd "$ROOT/ios" && xcodegen generate)
     destination=(-destination "platform=iOS Simulator,id=$UDID")
