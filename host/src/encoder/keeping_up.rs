@@ -81,9 +81,18 @@ impl Work {
 #[derive(Debug)]
 pub(super) struct SleepingCard {
     work: Work,
-    /// The last time, how long a picture took then, and the least since.
-    woken: Option<(Instant, Duration, Duration)>,
+    woken: Option<Woken>,
     wait: Duration,
+}
+
+/// The last time a card was woken.
+#[derive(Debug)]
+struct Woken {
+    at: Instant,
+    /// How long a picture took then, and the least since.
+    before: Duration,
+    least: Duration,
+    helped: bool,
 }
 
 impl SleepingCard {
@@ -93,6 +102,9 @@ impl SleepingCard {
     const AGAIN_AT_MOST: Duration = Duration::from_secs(600);
     /// Little enough that no picture is missed yet.
     const BUSY: f64 = 0.75;
+    /// A card is awake within 0.3 s. Pictures that get faster later do so for
+    /// another reason: a game beside it has less to draw.
+    const HELPS_WITHIN: Duration = Duration::from_millis(1500);
 
     pub fn new() -> Self {
         Self {
@@ -107,9 +119,15 @@ impl SleepingCard {
         let Some(span) = self.work.picture(number, busy, now) else {
             return false;
         };
-        if let Some((_, _, least)) = self.woken.as_mut() {
-            *least = span.per_picture.min(*least);
-            if span.per_picture > least.mul_f64(1.5) {
+        if let Some(woken) = self.woken.as_mut() {
+            if now.saturating_duration_since(woken.at) <= Self::HELPS_WITHIN
+                && span.per_picture < woken.before.mul_f64(0.65)
+            {
+                woken.helped = true;
+            }
+            woken.least = span.per_picture.min(woken.least);
+            // Asleep it takes about three times as long.
+            if span.per_picture > woken.least.mul_f64(2.0) {
                 // It was awake and has dozed off since.
                 self.wait = Self::AGAIN;
             }
@@ -117,17 +135,22 @@ impl SleepingCard {
         if span.busy < Self::BUSY {
             return false;
         }
-        if let Some((at, before, least)) = self.woken {
-            if now.saturating_duration_since(at) < self.wait {
+        if let Some(woken) = &self.woken {
+            if now.saturating_duration_since(woken.at) < self.wait {
                 return false;
             }
-            self.wait = if least < before.mul_f64(0.8) {
+            self.wait = if woken.helped {
                 Self::AGAIN
             } else {
                 (self.wait * 2).min(Self::AGAIN_AT_MOST)
             };
         }
-        self.woken = Some((now, span.per_picture, span.per_picture));
+        self.woken = Some(Woken {
+            at: now,
+            before: span.per_picture,
+            least: span.per_picture,
+            helped: false,
+        });
         true
     }
 }
@@ -291,6 +314,22 @@ mod tests {
             woken += u32::from(card.picture(number, busy, at));
         }
         assert!((8..=14).contains(&woken), "{woken} times in an hour");
+    }
+
+    #[test]
+    fn a_card_beside_a_game_is_not_woken_all_the_time() {
+        // Awake, but pictures take 10 to 16 ms, as the game has more or less
+        // to draw. Faster ones aren't what waking did.
+        for every in [2.0, 4.0, 7.0, 15.0, 40.0] {
+            let (mut card, mut screen) = (SleepingCard::new(), Screen::new());
+            let mut woken = 0;
+            while screen.ms < 600_000.0 {
+                let turn = screen.ms / 1000.0 / every * std::f64::consts::TAU;
+                let (number, busy, at) = screen.picture(13.0 + 3.0 * turn.sin());
+                woken += u32::from(card.picture(number, busy, at));
+            }
+            assert!(woken <= 12, "{woken} times in ten minutes, every {every} s");
+        }
     }
 
     #[test]
