@@ -39,7 +39,7 @@ enum Source {
 
 impl Source {
     /// `this_mac`: the app on a Mac, not a test on one.
-    fn open(this_mac: bool) -> AudioResult<Self> {
+    fn open(this_mac: bool, shared: &SharedControl) -> AudioResult<Self> {
         let selection = std::env::var("ETERNAL_AUDIO").ok();
         if selection
             .as_deref()
@@ -47,9 +47,15 @@ impl Source {
         {
             return Err("ETERNAL_AUDIO must be synthetic or wasapi".into());
         }
+        #[cfg(any(windows, target_os = "macos"))]
+        let moves = {
+            let shared = shared.clone();
+            Box::new(move || shared.sound_moves())
+        };
         #[cfg(windows)]
         if selection.as_deref() != Some("synthetic") {
-            return Ok(Self::Wasapi(Box::new(super::wasapi::WasapiSource::new()?)));
+            let source = super::wasapi::WasapiSource::new(moves)?;
+            return Ok(Self::Wasapi(Box::new(source)));
         }
         #[cfg(not(windows))]
         if selection.as_deref() == Some("wasapi") {
@@ -57,10 +63,12 @@ impl Source {
         }
         #[cfg(target_os = "macos")]
         if this_mac && selection.is_none() {
-            return Ok(Self::Mac(super::mac::MacSource::new()));
+            return Ok(Self::Mac(super::mac::MacSource::new(moves)));
         }
         #[cfg(not(target_os = "macos"))]
         let _ = this_mac;
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let _ = shared;
         Ok(Self::Synthetic {
             source: SyntheticSource::default(),
             next: Instant::now(),
@@ -401,7 +409,8 @@ pub fn run_audio_stage(
     let this_mac = shared.this_mac;
     #[cfg(not(target_os = "macos"))]
     let this_mac = false;
-    let open = || Source::open(this_mac);
+    let control = shared.clone();
+    let open = || Source::open(this_mac, &control);
     run_stage(tx, shared, generation, reporter, open, &SystemClock);
 }
 
@@ -1253,8 +1262,9 @@ mod tests {
         let mut late_starts = 0;
         for delay in delays.split(',').map(|value| value.parse::<u64>().unwrap()) {
             for trial in 0..trials {
-                let source =
-                    Source::Wasapi(Box::new(super::super::wasapi::WasapiSource::new().unwrap()));
+                let source = Source::Wasapi(Box::new(
+                    super::super::wasapi::WasapiSource::new(Box::new(|| false)).unwrap(),
+                ));
                 std::thread::sleep(Duration::from_millis(delay));
                 let mut session = CaptureSession {
                     id: 1,

@@ -99,6 +99,13 @@ pub struct SettingsFile {
     /// chooses the device.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stream_mac_audio: bool,
+    /// The PC plays its sound too while the device does, as it always did
+    /// before there was a choice. A new install starts without.
+    #[serde(default = "default_true")]
+    pub pc_plays_too: bool,
+    /// The same on a Mac, which was always silent then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mac_plays_too: bool,
     #[serde(default = "default_true")]
     pub require_pairing: bool,
     #[serde(default)]
@@ -451,6 +458,8 @@ impl Default for SettingsFile {
             hevc_enabled: default_hevc_enabled(),
             stream_audio: true,
             stream_mac_audio: false,
+            pc_plays_too: true,
+            mac_plays_too: false,
             require_pairing: true,
             auth_token_hex: String::new(),
             listen_on: Default::default(),
@@ -494,9 +503,19 @@ impl SettingsFile {
         }
     }
 
+    /// Whether this computer goes on playing while the device has its sound.
+    pub fn computer_plays_too(&self, mac: bool) -> bool {
+        if mac {
+            self.mac_plays_too
+        } else {
+            self.pc_plays_too
+        }
+    }
+
     /// What a new install starts with, besides the defaults: a second screen
     /// where Windows can add one (`windows_11`), else a mirror, Normal text,
-    /// the one question and the short tour. Settings saved by any earlier run stay as they are.
+    /// the one question, the short tour, and sound that moves to the device.
+    /// Settings saved by any earlier run stay as they are.
     pub fn start_new_install(&mut self, windows_11: bool) {
         if windows_11 {
             self.capture_display = Some(crate::control::CAPTURE_VIRTUAL_SENTINEL.into());
@@ -507,6 +526,7 @@ impl SettingsFile {
         self.whats_new_seen = Some(env!("CARGO_PKG_VERSION").into());
         self.welcome = Welcome::GetApp;
         self.new_ipads_normal_text = true;
+        self.pc_plays_too = false;
     }
 
     /// Whether `version` is offered Betas.
@@ -775,6 +795,7 @@ mod tests {
                 target
             );
             assert!(saved.ask_start_on_boot && saved.tour_due && saved.new_ipads_normal_text);
+            assert!(!saved.computer_plays_too(false) && !saved.computer_plays_too(true));
             assert_eq!(saved.welcome, Welcome::GetApp);
             let now = Some(env!("CARGO_PKG_VERSION"));
             assert_eq!(saved.whats_new_seen.as_deref(), now, "nothing is new yet");
@@ -787,6 +808,8 @@ mod tests {
         assert!(!old.ask_start_on_boot && !old.tour_due && !old.new_ipads_normal_text);
         assert_eq!(old.welcome, Welcome::Over);
         assert_eq!(old.whats_new_seen, None);
+        // The PC goes on playing, and a Mac stays silent.
+        assert!(old.computer_plays_too(false) && !old.computer_plays_too(true));
     }
 
     #[test]

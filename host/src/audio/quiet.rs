@@ -1,25 +1,52 @@
-//! Keeps this Mac silent while its sound plays on the device.
+//! Keeps this computer silent while its sound plays on the device.
 //!
 //! macOS hands ScreenCaptureKit the sound before the output's volume, so
 //! muting the output leaves the device's sound alone and needs no
-//! permission. A mute outlives the app that asked for it, though. So another
+//! permission. On Windows that depends on the output, and `moving` finds out.
+//! A mute outlives the app that asked for it, though. So another
 //! process does it: a second copy of this program that mutes the output,
 //! waits for its standard input to end, and takes the mute back. The input
 //! ends when the app lets go of it and also when the app crashes or is
-//! killed, so the Mac never stays silent.
+//! killed, so the computer never stays silent.
+//!
+//! Windows keeps a mute even over a restart, and can end both processes at
+//! once. There the helper also takes the mute back when Windows signs out or
+//! an installer closes it, and a [`Note`] tells the next start of the app
+//! what is still silent because of it.
 
-use std::ffi::c_void;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::process::{Command, Stdio};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
+
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(windows)]
+mod windows;
+
 const HELPER_ARG: &str = "--keep-this-mac-quiet";
-/// The helper's last line once the Mac plays again.
+/// Only takes back what a [`Note`] says.
+const PLAY_ARG: &str = "--let-this-computer-play";
+/// Follows either of them once the helper is nobody's child: ending the app
+/// together with the processes it started then leaves the helper.
+#[cfg(windows)]
+const APART: &str = "apart";
+#[cfg(windows)]
+const FILE: &str = "output-silenced.json";
+const THIS: &str = if cfg!(target_os = "macos") {
+    "this Mac"
+} else {
+    "this PC"
+};
+/// The helper's last line once the computer plays again.
 const DONE: &str = "done";
 /// How often the helper looks for another output.
 const LOOK_EVERY: Duration = Duration::from_millis(500);
-/// How long the app waits for the Mac to play again. It takes milliseconds.
+/// How long the app waits for the computer to play again. It takes
+/// milliseconds.
 const DONE_WITHIN: Duration = Duration::from_secs(1);
 /// Headphones that left while they were muted are unmuted when they are
 /// back, if that is within this time after the app let go.
@@ -30,12 +57,26 @@ const AWAIT_OUTPUT: Duration = Duration::from_secs(3600);
 const SETTLES: Duration = Duration::from_millis(250);
 
 /// What was changed on an output that played.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 struct Silenced {
     /// It took a mute, though it may not have shown it.
     mute: bool,
     /// The volume it had, if that was set to nothing.
     volume: Option<f32>,
+}
+
+/// An output that is silent because of this program.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Ours {
+    output: String,
+    silenced: Silenced,
+    /// It was seen silent. If it isn't any more, the user turned it up.
+    #[serde(skip, default = "was_seen")]
+    showed: bool,
+}
+
+fn was_seen() -> bool {
+    true
 }
 
 trait Outputs {
@@ -97,28 +138,82 @@ fn soon(limit: Duration, shows: impl Fn() -> bool) -> bool {
     }
 }
 
+/// Which outputs are silent because of this program, in a file for as long as
+/// there are any. The helper that wrote it last looks after them.
+struct Note {
+    file: PathBuf,
+    owner: u32,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+struct Noted {
+    owner: u32,
+    outputs: Vec<Ours>,
+}
+
+impl Note {
+    fn read(&self) -> Noted {
+        std::fs::read_to_string(&self.file)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    fn write(&self, outputs: &[Ours]) {
+        if outputs.is_empty() {
+            let _ = std::fs::remove_file(&self.file);
+            return;
+        }
+        let noted = Noted {
+            owner: self.owner,
+            outputs: outputs.to_vec(),
+        };
+        let text = serde_json::to_string(&noted).expect("names and numbers");
+        // Without it the mute is still taken back, only not by a later start.
+        let _ = crate::settings::replace_file(&self.file, &text);
+    }
+
+    /// A newer helper looks after the outputs now.
+    fn is_taken(&self) -> bool {
+        self.file.exists() && self.read().owner != self.owner
+    }
+}
+
 /// Silences the current output, and only that. An output the user turned up
 /// again, or had silent before, is the user's.
 struct Silencer<O> {
     outputs: O,
     current: Option<String>,
-    ours: Vec<(String, Silenced)>,
+    ours: Vec<Ours>,
     settles: Duration,
+    note: Option<Note>,
 }
 
 impl<O: Outputs> Silencer<O> {
-    fn new(outputs: O, settles: Duration) -> Self {
-        Self {
+    /// With what an earlier helper left silent, if there is a `note`.
+    fn new(outputs: O, settles: Duration, note: Option<Note>) -> Self {
+        let ours = note.as_ref().map(|note| note.read().outputs);
+        let silencer = Self {
             outputs,
             current: None,
-            ours: Vec::new(),
+            ours: ours.unwrap_or_default(),
             settles,
+            note,
+        };
+        silencer.keep();
+        silencer
+    }
+
+    fn keep(&self) {
+        if let Some(note) = &self.note {
+            note.write(&self.ours);
         }
     }
 
     /// What it did, for the log.
     fn look(&mut self) -> Option<String> {
         let current = self.outputs.current();
+        self.forget_the_users();
         self.give_back(current.as_deref());
         if current == self.current {
             return None;
@@ -129,90 +224,226 @@ impl<O: Outputs> Silencer<O> {
             return None;
         }
         if self.outputs.is_silent(&output) {
-            return Some("this Mac's output is silent already".into());
+            return Some(format!("{THIS}'s output is silent already"));
         }
-        let Some(silenced) = self.outputs.silence(&output, self.settles) else {
-            return Some("this Mac's output has no volume and plays too".into());
-        };
+        // Noted first: this process may end at any moment.
+        self.ours.push(Ours {
+            output: output.clone(),
+            silenced: Silenced {
+                mute: true,
+                volume: None,
+            },
+            showed: false,
+        });
+        self.keep();
+        let silenced = self.outputs.silence(&output, self.settles);
         let shows = self.outputs.is_silent(&output);
-        self.ours.push((output, silenced));
+        match (silenced, self.ours.last_mut()) {
+            (Some(silenced), Some(ours)) => (ours.silenced, ours.showed) = (silenced, shows),
+            _ => drop(self.ours.pop()),
+        }
+        self.keep();
+        let Some(silenced) = silenced else {
+            return Some(format!("{THIS}'s output has no volume and plays too"));
+        };
         Some(if shows {
-            format!("this Mac is silent: {silenced:?}")
+            format!("{THIS} is silent: {silenced:?}")
         } else {
-            format!("this Mac's output doesn't show that it is silent: {silenced:?}")
+            format!("{THIS}'s output doesn't show that it is silent: {silenced:?}")
         })
+    }
+
+    /// One that was silent and plays was turned up by the user. If it is
+    /// silent again later, that is the user's too.
+    fn forget_the_users(&mut self) {
+        let (outputs, before) = (&self.outputs, self.ours.len());
+        self.ours.retain_mut(|ours| {
+            if !outputs.is_there(&ours.output) {
+                return true;
+            }
+            let silent = outputs.is_silent(&ours.output);
+            let turned_up = ours.showed && !silent;
+            ours.showed |= silent;
+            !turned_up
+        });
+        if self.ours.len() != before {
+            self.keep();
+        }
     }
 
     /// Lets every output but `except` play again. One that isn't there is
     /// kept for later.
     fn give_back(&mut self, except: Option<&str>) {
         let (outputs, settles) = (&self.outputs, self.settles);
-        self.ours.retain(|(output, silenced)| {
-            if Some(output.as_str()) == except || !outputs.is_there(output) {
+        let before = self.ours.len();
+        self.ours.retain(|ours| {
+            if Some(ours.output.as_str()) == except || !outputs.is_there(&ours.output) {
                 return true;
             }
-            outputs.restore(output, *silenced, settles);
+            outputs.restore(&ours.output, ours.silenced, settles);
             false
         });
+        if self.ours.len() != before {
+            self.keep();
+        }
     }
 }
 
-/// Keeps the output silent until `input` ends, then lets it play again.
+/// Why the helper stops.
+enum Ends {
+    /// The app let go, or is gone.
+    App,
+    /// Windows ends this process once this is answered.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Now(Sender<()>),
+}
+
+/// Says when `input` ends.
+fn follow(mut input: impl Read + Send + 'static, ends: Sender<Ends>) {
+    std::thread::spawn(move || {
+        let mut bytes = [0; 16];
+        while matches!(input.read(&mut bytes), Ok(read) if read > 0) {}
+        let _ = ends.send(Ends::App);
+    });
+}
+
+/// Keeps the output silent until told that it `ends`, then lets it play again.
 fn keep_quiet<O: Outputs>(
-    outputs: O,
-    mut input: impl Read + Send + 'static,
+    mut silencer: Silencer<O>,
+    ends: &Receiver<Ends>,
     mut say: impl FnMut(&str),
     every: Duration,
     await_output: Duration,
-    settles: Duration,
 ) {
-    let (open, ended) = mpsc::channel::<()>();
-    std::thread::spawn(move || {
-        let _open = open;
-        let mut bytes = [0; 16];
-        while matches!(input.read(&mut bytes), Ok(read) if read > 0) {}
-    });
-    let mut silencer = Silencer::new(outputs, settles);
-    loop {
+    let end = loop {
         if let Some(what) = silencer.look() {
             say(&what);
         }
-        if ended.recv_timeout(every) == Err(RecvTimeoutError::Disconnected) {
-            break;
+        match ends.recv_timeout(every) {
+            Err(RecvTimeoutError::Timeout) => {}
+            end => break end.unwrap_or(Ends::App),
         }
-    }
+    };
+    silencer.forget_the_users();
     silencer.give_back(None);
     say(DONE);
+    match end {
+        Ends::App => let_play(silencer, ends, every, await_output),
+        Ends::Now(answer) => drop(answer.send(())),
+    }
+}
+
+/// Lets those play again that weren't there so far, once they are.
+fn let_play<O: Outputs>(
+    mut silencer: Silencer<O>,
+    ends: &Receiver<Ends>,
+    every: Duration,
+    await_output: Duration,
+) {
     let until = Instant::now() + await_output;
-    while !silencer.ours.is_empty() && Instant::now() < until {
-        std::thread::sleep(every);
+    loop {
+        if silencer.note.as_ref().is_some_and(Note::is_taken) {
+            return;
+        }
+        silencer.forget_the_users();
         silencer.give_back(None);
+        if silencer.ours.is_empty() || Instant::now() >= until {
+            return;
+        }
+        match ends.recv_timeout(every) {
+            Ok(Ends::Now(answer)) => {
+                let _ = answer.send(());
+                return;
+            }
+            Err(RecvTimeoutError::Disconnected) => std::thread::sleep(every),
+            Ok(Ends::App) | Err(RecvTimeoutError::Timeout) => {}
+        }
     }
 }
 
 /// Runs the helper and exits if this process was started as one. Before
 /// anything else in `main`: it has no window, settings or log.
 pub fn run_if_requested() {
-    if !std::env::args_os().skip(1).eq([HELPER_ARG]) {
-        return;
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let quiet = match args.first() {
+        Some(arg) if arg == HELPER_ARG => true,
+        Some(arg) if arg == PLAY_ARG => false,
+        _ => return,
+    };
+    #[cfg(windows)]
+    if args.len() == 1 && windows::start_apart(args[0].as_ref()).is_ok() {
+        std::process::exit(0);
     }
     // Ctrl+C in a terminal and a logout reach this process too. It ends with
-    // its input, once the Mac plays again.
+    // its input, once the computer plays again.
+    #[cfg(unix)]
     for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
         // SAFETY: ignoring a signal installs no handler.
         unsafe { libc::signal(signal, libc::SIG_IGN) };
     }
-    let mut out = std::io::stdout();
-    // The app may be gone by the last line.
-    let say = move |line: &str| {
-        let _ = writeln!(out, "{line}").and_then(|()| out.flush());
+    // Stays open: only a message ends the helper.
+    let (tell, ends) = mpsc::channel();
+    #[cfg(windows)]
+    windows::watch(tell.clone());
+    #[cfg(target_os = "macos")]
+    let outputs = mac::CoreAudio;
+    #[cfg(windows)]
+    let Some(outputs) = windows::Endpoints::new() else {
+        std::process::exit(1);
     };
-    let input = std::io::stdin();
-    keep_quiet(CoreAudio, input, say, LOOK_EVERY, AWAIT_OUTPUT, SETTLES);
+    let silencer = Silencer::new(outputs, SETTLES, note());
+    if quiet {
+        let mut out = std::io::stdout();
+        // The app may be gone by the last line.
+        let say = move |line: &str| {
+            let _ = writeln!(out, "{line}").and_then(|()| out.flush());
+        };
+        follow(std::io::stdin(), tell.clone());
+        keep_quiet(silencer, &ends, say, LOOK_EVERY, AWAIT_OUTPUT);
+    } else {
+        let_play(silencer, &ends, LOOK_EVERY, AWAIT_OUTPUT);
+    }
     std::process::exit(0);
 }
 
-/// This Mac is silent until this is dropped.
+/// A Mac needs none: nothing but a crash of the helper itself leaves it
+/// silent.
+#[cfg(target_os = "macos")]
+fn note() -> Option<Note> {
+    None
+}
+
+#[cfg(windows)]
+fn note() -> Option<Note> {
+    Some(Note {
+        file: crate::settings::app_data_dir()?.join(FILE),
+        owner: std::process::id(),
+    })
+}
+
+/// Lets outputs play again that an earlier run left silent, as after a power
+/// cut. Called when the app starts.
+#[cfg(windows)]
+pub fn bring_back() {
+    if note().is_none_or(|note| note.read().outputs.is_empty()) {
+        return;
+    }
+    tracing::info!("An earlier run left this PC's output silent; it plays again");
+    if let Err(error) = helper(PLAY_ARG, Stdio::null) {
+        tracing::warn!(%error, "This PC's output may still be silent");
+    }
+}
+
+fn helper(arg: &str, pipe: fn() -> Stdio) -> std::io::Result<Child> {
+    Command::new(std::env::current_exe()?)
+        .arg(arg)
+        .stdin(pipe())
+        .stdout(pipe())
+        .stderr(Stdio::null())
+        .spawn()
+}
+
+/// This computer is silent until this is dropped.
 pub struct Quiet {
     input: Option<std::process::ChildStdin>,
     done: mpsc::Receiver<()>,
@@ -220,12 +451,7 @@ pub struct Quiet {
 
 impl Quiet {
     pub fn start() -> std::io::Result<Self> {
-        let mut child = Command::new(std::env::current_exe()?)
-            .arg(HELPER_ARG)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
+        let mut child = helper(HELPER_ARG, Stdio::piped)?;
         let input = child.stdin.take();
         let output = child.stdout.take();
         let (tell, done) = mpsc::channel();
@@ -252,180 +478,8 @@ impl Drop for Quiet {
         // The next one must not find this one's mute and take it for the
         // user's.
         if self.done.recv_timeout(DONE_WITHIN).is_err() {
-            tracing::warn!("This Mac didn't say in time that it plays again");
+            tracing::warn!("{THIS} didn't say in time that it plays again");
         }
-    }
-}
-
-// ── CoreAudio ───────────────────────────────────────────────────────────────
-
-#[repr(C)]
-struct Address {
-    selector: u32,
-    scope: u32,
-    element: u32,
-}
-
-const SYSTEM: u32 = 1;
-const GLOBAL: u32 = u32::from_be_bytes(*b"glob");
-const OUTPUT: u32 = u32::from_be_bytes(*b"outp");
-const DEFAULT_OUTPUT: u32 = u32::from_be_bytes(*b"dOut");
-const DEVICES: u32 = u32::from_be_bytes(*b"dev#");
-const UID: u32 = u32::from_be_bytes(*b"uid ");
-const MUTE: u32 = u32::from_be_bytes(*b"mute");
-/// `kAudioHardwareServiceDeviceProperty_VirtualMainVolume`: one volume, also
-/// for outputs that only have one per channel.
-const VOLUME: u32 = u32::from_be_bytes(*b"vmvc");
-
-#[link(name = "CoreAudio", kind = "framework")]
-extern "C" {
-    fn AudioObjectGetPropertyDataSize(
-        object: u32,
-        address: *const Address,
-        qualifier_size: u32,
-        qualifier: *const c_void,
-        size: *mut u32,
-    ) -> i32;
-    fn AudioObjectGetPropertyData(
-        object: u32,
-        address: *const Address,
-        qualifier_size: u32,
-        qualifier: *const c_void,
-        size: *mut u32,
-        data: *mut c_void,
-    ) -> i32;
-    fn AudioObjectSetPropertyData(
-        object: u32,
-        address: *const Address,
-        qualifier_size: u32,
-        qualifier: *const c_void,
-        size: u32,
-        data: *const c_void,
-    ) -> i32;
-}
-
-// Its main volume belongs to this framework.
-#[link(name = "AudioToolbox", kind = "framework")]
-extern "C" {}
-
-/// One property of `object`. `T` must be what CoreAudio keeps there.
-unsafe fn get<T: Default>(object: u32, selector: u32, scope: u32) -> Option<T> {
-    let address = Address {
-        selector,
-        scope,
-        element: 0,
-    };
-    let mut value = T::default();
-    let mut size = size_of::<T>() as u32;
-    let status = AudioObjectGetPropertyData(
-        object,
-        &address,
-        0,
-        std::ptr::null(),
-        &mut size,
-        (&mut value as *mut T).cast(),
-    );
-    (status == 0 && size as usize == size_of::<T>()).then_some(value)
-}
-
-/// As [`get`]; false if the output can't be set.
-unsafe fn set<T>(object: u32, selector: u32, value: T) -> bool {
-    let address = Address {
-        selector,
-        scope: OUTPUT,
-        element: 0,
-    };
-    AudioObjectSetPropertyData(
-        object,
-        &address,
-        0,
-        std::ptr::null(),
-        size_of::<T>() as u32,
-        (&value as *const T).cast(),
-    ) == 0
-}
-
-struct CoreAudio;
-
-impl CoreAudio {
-    fn devices() -> Vec<u32> {
-        let address = Address {
-            selector: DEVICES,
-            scope: GLOBAL,
-            element: 0,
-        };
-        let mut size = 0;
-        // SAFETY: the list is read into a buffer of the size CoreAudio named.
-        unsafe {
-            if AudioObjectGetPropertyDataSize(SYSTEM, &address, 0, std::ptr::null(), &mut size) != 0
-            {
-                return Vec::new();
-            }
-            let mut devices = vec![0u32; size as usize / 4];
-            size = devices.len() as u32 * 4;
-            if AudioObjectGetPropertyData(
-                SYSTEM,
-                &address,
-                0,
-                std::ptr::null(),
-                &mut size,
-                devices.as_mut_ptr().cast(),
-            ) != 0
-            {
-                return Vec::new();
-            }
-            devices.truncate(size as usize / 4);
-            devices
-        }
-    }
-
-    /// A device's name for good: its number changes when it comes back.
-    fn uid(device: u32) -> Option<String> {
-        use objc2_core_foundation::{CFRetained, CFString};
-        // SAFETY: a CFString the caller owns.
-        unsafe {
-            let uid = get::<usize>(device, UID, GLOBAL)? as *mut CFString;
-            let uid = CFRetained::from_raw(std::ptr::NonNull::new(uid)?);
-            Some(uid.to_string())
-        }
-    }
-
-    fn find(output: &str) -> Option<u32> {
-        Self::devices()
-            .into_iter()
-            .find(|device| Self::uid(*device).as_deref() == Some(output))
-    }
-}
-
-impl Outputs for CoreAudio {
-    fn current(&self) -> Option<String> {
-        // SAFETY: a device number.
-        let device = unsafe { get::<u32>(SYSTEM, DEFAULT_OUTPUT, GLOBAL) }?;
-        (device != 0).then(|| Self::uid(device))?
-    }
-
-    fn is_there(&self, output: &str) -> bool {
-        Self::find(output).is_some()
-    }
-
-    fn mute(&self, output: &str) -> Option<bool> {
-        // SAFETY: a mute is a u32.
-        unsafe { get::<u32>(Self::find(output)?, MUTE, OUTPUT) }.map(|mute| mute != 0)
-    }
-
-    fn volume(&self, output: &str) -> Option<f32> {
-        // SAFETY: a volume is an f32.
-        unsafe { get(Self::find(output)?, VOLUME, OUTPUT) }
-    }
-
-    fn set_mute(&self, output: &str, mute: bool) -> bool {
-        // SAFETY: as in `mute`.
-        Self::find(output).is_some_and(|device| unsafe { set(device, MUTE, u32::from(mute)) })
-    }
-
-    fn set_volume(&self, output: &str, volume: f32) -> bool {
-        // SAFETY: as in `volume`.
-        Self::find(output).is_some_and(|device| unsafe { set(device, VOLUME, volume) })
     }
 }
 
@@ -433,7 +487,6 @@ impl Outputs for CoreAudio {
 mod tests {
     use super::*;
     use std::collections::{HashMap, VecDeque};
-    use std::os::unix::net::UnixStream;
     use std::sync::Arc;
 
     #[derive(Clone, Copy, PartialEq, Debug)]
@@ -538,8 +591,11 @@ mod tests {
     fn an_output_that_answers_late_plays_again() {
         let desk = Fake::with(&[("headphones", SPEAKERS)]);
         desk.0.lock().mute_after = 3;
-        let mut silencer = Silencer::new(desk.clone(), LONG);
-        assert!(silencer.look().unwrap().starts_with("this Mac is silent"));
+        let mut silencer = Silencer::new(desk.clone(), LONG, None);
+        assert!(silencer
+            .look()
+            .unwrap()
+            .starts_with(&format!("{THIS} is silent")));
         let muted = Output {
             muted: true,
             ..SPEAKERS
@@ -562,9 +618,13 @@ mod tests {
             for (comes, comes_later) in [(true, true), (false, true), (false, false)] {
                 let desk = Fake::with(&[("airplay", before)]);
                 desk.0.lock().mute_after = usize::MAX;
-                let mut silencer = Silencer::new(desk.clone(), Duration::ZERO);
+                let mut silencer = Silencer::new(desk.clone(), Duration::ZERO, None);
                 let what = silencer.look().unwrap();
-                assert_eq!(what.starts_with("this Mac is"), before.has_volume, "{what}");
+                assert_eq!(
+                    what.starts_with(&format!("{THIS} is")),
+                    before.has_volume,
+                    "{what}"
+                );
                 assert_eq!(desk.get("airplay").volume == 0.0, before.has_volume);
                 let land = || {
                     let late = std::mem::take(&mut desk.0.lock().late);
@@ -588,7 +648,7 @@ mod tests {
     #[test]
     fn the_output_is_silent_only_for_as_long_as_it_should_be() {
         let desk = Fake::with(&[("speakers", SPEAKERS)]);
-        let mut silencer = Silencer::new(desk.clone(), LONG);
+        let mut silencer = Silencer::new(desk.clone(), LONG, None);
         assert!(silencer.look().is_some());
         assert!(desk.get("speakers").muted);
         assert_eq!(silencer.look(), None);
@@ -603,7 +663,7 @@ mod tests {
             ..SPEAKERS
         };
         let desk = Fake::with(&[("dac", plain)]);
-        let mut silencer = Silencer::new(desk.clone(), LONG);
+        let mut silencer = Silencer::new(desk.clone(), LONG, None);
         silencer.look();
         assert_eq!(desk.get("dac").volume, 0.0);
         silencer.give_back(None);
@@ -617,7 +677,7 @@ mod tests {
             ..SPEAKERS
         };
         let desk = Fake::with(&[("muted before", muted), ("turned up", SPEAKERS)]);
-        let mut silencer = Silencer::new(desk.clone(), LONG);
+        let mut silencer = Silencer::new(desk.clone(), LONG, None);
         silencer.look();
         desk.play_on("turned up");
         silencer.look();
@@ -637,7 +697,7 @@ mod tests {
     #[test]
     fn another_output_is_silenced_and_the_first_one_plays_again() {
         let desk = Fake::with(&[("speakers", SPEAKERS), ("headphones", SPEAKERS)]);
-        let mut silencer = Silencer::new(desk.clone(), LONG);
+        let mut silencer = Silencer::new(desk.clone(), LONG, None);
         silencer.look();
         desk.play_on("headphones");
         silencer.look();
@@ -653,26 +713,50 @@ mod tests {
             ..SPEAKERS
         };
         let desk = Fake::with(&[("hdmi", hdmi)]);
-        let mut silencer = Silencer::new(desk.clone(), LONG);
+        let mut silencer = Silencer::new(desk.clone(), LONG, None);
         assert!(silencer.look().unwrap().contains("plays too"));
         silencer.give_back(None);
         assert_eq!(desk.get("hdmi"), hdmi);
     }
 
+    /// A pipe whose other end is the app.
+    struct Pipe(Receiver<u8>);
+
+    impl Read for Pipe {
+        fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+            Ok(self.0.recv().map_or(0, |byte| {
+                bytes[0] = byte;
+                1
+            }))
+        }
+    }
+
+    const TICK: Duration = Duration::from_millis(1);
+
+    /// A helper for `desk`: what ends it, what it says, and its end.
+    fn helper_for(
+        desk: &Fake,
+        note: Option<Note>,
+    ) -> (Sender<Ends>, Receiver<String>, std::thread::JoinHandle<()>) {
+        let (tell, ends) = mpsc::channel();
+        let (say, said) = mpsc::channel();
+        let silencer = Silencer::new(desk.clone(), LONG, note);
+        let kept = tell.clone();
+        let helper = std::thread::spawn(move || {
+            let _kept = kept;
+            let say = move |line: &str| say.send(line.to_string()).unwrap();
+            keep_quiet(silencer, &ends, say, TICK, LONG);
+        });
+        (tell, said, helper)
+    }
+
     /// The input's end is all the helper gets to see of a crash.
     #[test]
-    fn the_mac_plays_again_when_the_app_is_gone() {
+    fn the_computer_plays_again_when_the_app_is_gone() {
         let desk = Fake::with(&[("headphones", SPEAKERS), ("speakers", SPEAKERS)]);
-        let (app, input) = UnixStream::pair().unwrap();
-        let (say, said) = mpsc::channel();
-        let helper = std::thread::spawn({
-            let desk = desk.clone();
-            move || {
-                let say = move |line: &str| say.send(line.to_string()).unwrap();
-                let tick = Duration::from_millis(1);
-                keep_quiet(desk, input, say, tick, LONG, LONG);
-            }
-        });
+        let (tell, said, helper) = helper_for(&desk, None);
+        let (app, input) = mpsc::channel();
+        follow(Pipe(input), tell);
         assert!(said.recv().unwrap().contains("silent"));
         assert!(desk.get("headphones").muted);
         // Headphones that are gone get their sound back when they return.
@@ -690,15 +774,114 @@ mod tests {
         assert_eq!(desk.get("headphones"), SPEAKERS);
     }
 
-    /// Only reads this Mac's outputs.
+    /// Signing out, shutting down, or an installer that needs the file.
     #[test]
-    fn this_macs_outputs_can_be_read() {
-        let Some(output) = CoreAudio.current() else {
-            return;
+    fn the_computer_plays_again_before_windows_ends_the_helper() {
+        let desk = Fake::with(&[("speakers", SPEAKERS)]);
+        let (tell, said, helper) = helper_for(&desk, None);
+        assert!(said.recv().unwrap().contains("silent"));
+        let (answer, answered) = mpsc::channel();
+        tell.send(Ends::Now(answer)).unwrap();
+        answered.recv().unwrap();
+        assert_eq!(desk.get("speakers"), SPEAKERS);
+        helper.join().unwrap();
+    }
+
+    #[test]
+    fn a_mute_the_user_set_meanwhile_stays() {
+        let desk = Fake::with(&[("speakers", SPEAKERS)]);
+        let mut silencer = Silencer::new(desk.clone(), LONG, None);
+        silencer.look();
+        for muted in [false, true] {
+            desk.change("speakers", |output| output.muted = muted);
+            assert_eq!(silencer.look(), None);
+        }
+        silencer.give_back(None);
+        assert!(desk.get("speakers").muted);
+    }
+
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let name = format!("eternal-quiet-{name}-{}", std::process::id());
+            let dir = std::env::temp_dir().join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+        fn note(&self, owner: u32) -> Option<Note> {
+            let file = self.0.join("note.json");
+            Some(Note { file, owner })
+        }
+        fn is_empty(&self) -> bool {
+            std::fs::read_dir(&self.0).unwrap().next().is_none()
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Everything ended at once, as in a power cut. Only what was taken then
+    /// is given back, and only if nobody else turned it up since.
+    #[test]
+    fn the_next_start_gives_back_what_a_power_cut_left_silent() {
+        for turned_up in [false, true] {
+            let folder = Folder::new("power-cut");
+            let muted = Output {
+                muted: true,
+                ..SPEAKERS
+            };
+            let desk = Fake::with(&[("speakers", SPEAKERS), ("the user's", muted)]);
+            Silencer::new(desk.clone(), LONG, folder.note(1)).look();
+            assert!(desk.get("speakers").muted);
+            assert!(!folder.is_empty());
+
+            desk.change("speakers", |output| {
+                output.muted = !turned_up;
+                output.volume = 0.7;
+            });
+            let (_tell, ends) = mpsc::channel();
+            let next = Silencer::new(desk.clone(), LONG, folder.note(2));
+            let_play(next, &ends, TICK, LONG);
+            let speakers = desk.get("speakers");
+            assert_eq!((speakers.muted, speakers.volume), (false, 0.7));
+            assert!(desk.get("the user's").muted);
+            assert!(folder.is_empty());
+        }
+    }
+
+    /// Headphones that left muted, and the next connection before they are
+    /// back: one helper has them, and it is the later one.
+    #[test]
+    fn a_later_helper_takes_over_what_is_still_away() {
+        let folder = Folder::new("later");
+        let desk = Fake::with(&[("headphones", SPEAKERS), ("speakers", SPEAKERS)]);
+        let (tell, said, first) = helper_for(&desk, folder.note(1));
+        assert!(said.recv().unwrap().contains("silent"));
+        let gone = {
+            let mut desk = desk.0.lock();
+            desk.current = Some("speakers".into());
+            desk.outputs.remove("headphones").unwrap()
         };
-        assert!(CoreAudio.is_there(&output));
-        assert!(!CoreAudio.is_there("no such output"));
-        assert_eq!(CoreAudio.mute("no such output"), None);
-        assert_eq!(CoreAudio.volume("no such output"), None);
+        assert!(said.recv().unwrap().contains("silent"));
+        tell.send(Ends::App).unwrap();
+        assert_eq!(said.recv().unwrap(), DONE);
+
+        let (tell, said, second) = helper_for(&desk, folder.note(2));
+        assert!(said.recv().unwrap().contains("silent"));
+        first.join().unwrap();
+        // Back in use while the sound is on the device: still silent.
+        desk.0.lock().outputs.insert("headphones".into(), gone);
+        desk.play_on("headphones");
+        assert!(said.recv().unwrap().contains("silent"));
+        assert!(desk.get("headphones").muted);
+        tell.send(Ends::App).unwrap();
+        second.join().unwrap();
+        assert_eq!(desk.get("headphones"), SPEAKERS);
+        assert_eq!(desk.get("speakers"), SPEAKERS);
+        assert!(folder.is_empty());
     }
 }

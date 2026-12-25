@@ -730,6 +730,10 @@ impl AnalyzerApp {
             .shared
             .audio_enabled
             .store(sound_on_device, Ordering::SeqCst);
+        control.shared.computer_plays_too.store(
+            persisted.computer_plays_too(platform == Platform::Mac),
+            Ordering::SeqCst,
+        );
 
         // The registry is the ground truth; an entry that is on is written
         // again for the current exe, with the sign-in argument.
@@ -946,6 +950,11 @@ impl AnalyzerApp {
         let pairing = self.control.shared.pairing.lock();
         let mac = self.platform == Platform::Mac;
         let sound_on_device = self.control.shared.audio_enabled.load(Ordering::SeqCst);
+        let plays_too = self
+            .control
+            .shared
+            .computer_plays_too
+            .load(Ordering::SeqCst);
         SettingsFile {
             new_ipads_normal_text,
             bitrate_mbps: self.settings_bitrate_mbps,
@@ -982,6 +991,12 @@ impl AnalyzerApp {
                 sound_on_device
             } else {
                 on_disk.stream_mac_audio
+            },
+            pc_plays_too: if mac { on_disk.pc_plays_too } else { plays_too },
+            mac_plays_too: if mac {
+                plays_too
+            } else {
+                on_disk.mac_plays_too
             },
             vdd_match_resolution: self.settings_vdd_match,
             vdd_orientation: self.settings_vdd_orientation,
@@ -1350,6 +1365,14 @@ impl AnalyzerApp {
             .shared
             .audio_enabled
             .store(enabled, Ordering::SeqCst);
+        self.persist_settings();
+    }
+
+    fn set_computer_plays_too(&mut self, too: bool) {
+        self.control
+            .shared
+            .computer_plays_too
+            .store(too, Ordering::SeqCst);
         self.persist_settings();
     }
 

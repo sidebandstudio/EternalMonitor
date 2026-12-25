@@ -83,6 +83,7 @@ fn when_new() -> Map<String, Value> {
         "listen_on": "all",
         "mirror_display": null,
         "new_ipads_normal_text": false,
+        "pc_plays_too": true,
         "picture": null,
         "star_clicked": false,
         "tablet_display": null,
