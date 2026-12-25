@@ -704,6 +704,8 @@
   "Didn't start": "لم تبدأ",
   "Don't send": "عدم الإرسال",
   "Download the EternalMonitor installer and run it again. It puts the driver back.": "نزّل برنامج تثبيت EternalMonitor وشغّله مرة أخرى. سيعيد برنامج التشغيل.",
+  "The second screen's driver doesn't work on this PC": "برنامج تشغيل الشاشة الثانية لا يعمل على هذا الكمبيوتر",
+  "Download the EternalMonitor installer and run it again. It tries a newer driver, and goes back to this one if that doesn't work either.": "نزّل برنامج تثبيت EternalMonitor وشغّله مرة أخرى. سيجرّب برنامج تشغيل أحدث، ويعود إلى هذا إن لم يعمل ذاك أيضًا.",
   "Draw": "الرسم",
   "EternalMonitor is running": "EternalMonitor يعمل",
   "EternalMonitor now uses the {card}": "يستخدم EternalMonitor الآن {card}",

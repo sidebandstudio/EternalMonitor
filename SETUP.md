@@ -309,7 +309,9 @@ device named in the message.
 
 **On the PC**, a line at the bottom of the window says what gets better.
 Click **Update now**. It takes about half a minute, and Windows asks for
-permission once. A small window says how far it is while EternalMonitor is
+permission once. If Windows then asks **Would you like to install this device
+software?**, click **Install**. That update brings a newer second screen driver.
+A small window says how far it is while EternalMonitor is
 closed, and then the app opens again. If your iPad is connected, its picture
 comes back by itself. **When I'm done** waits until you disconnect.
 

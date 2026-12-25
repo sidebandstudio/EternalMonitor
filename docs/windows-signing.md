@@ -13,7 +13,7 @@ uninstaller it writes, `EternalMonitor-host.exe`, `EternalMonitor-updater.exe` a
 `SignTool=eternal` in `installer/EternalMonitor.iss` turns this on, and
 `scripts/build-installer.ps1 -SignCommand` supplies the command.
 
-The FFmpeg DLLs, `ffmpeg.exe` and the Virtual Display Driver setup ship as their
+The FFmpeg DLLs, `ffmpeg.exe` and the Virtual Display Driver package ship as their
 publishers built them. We didn't build them, so they don't carry our signature.
 
 Every signature gets a timestamp from Microsoft's timestamp server. Artifact

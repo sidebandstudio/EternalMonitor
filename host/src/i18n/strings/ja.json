@@ -704,6 +704,8 @@
   "Didn't start": "起動しませんでした",
   "Don't send": "送信しない",
   "Download the EternalMonitor installer and run it again. It puts the driver back.": "EternalMonitorのインストーラーをダウンロードして、もう一度実行してください。ドライバーが元に戻ります。",
+  "The second screen's driver doesn't work on this PC": "セカンドスクリーンのドライバーがこのPCで動作しません",
+  "Download the EternalMonitor installer and run it again. It tries a newer driver, and goes back to this one if that doesn't work either.": "EternalMonitorのインストーラーをダウンロードして、もう一度実行してください。新しいドライバーを試し、それも動作しない場合は今のドライバーに戻します。",
   "Draw": "絵を描く",
   "EternalMonitor is running": "EternalMonitorの動作",
   "EternalMonitor now uses the {card}": "EternalMonitorは{card}を使用しています",

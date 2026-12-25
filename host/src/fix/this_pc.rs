@@ -225,6 +225,13 @@ impl Pc for ThisPc {
         None
     }
 
+    fn other_driver(&mut self) -> bool {
+        #[cfg(windows)]
+        return second_screen::setup_changes_driver(&self.control.shared);
+        #[cfg(not(windows))]
+        false
+    }
+
     /// The card Windows' refusal points to; for a second screen that shows
     /// nothing, the one the app isn't on. A screen of the PC itself is wired
     /// to its card, so mirroring it from another one can't help.

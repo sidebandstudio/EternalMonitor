@@ -704,6 +704,8 @@
   "Didn't start": "Не запустился",
   "Don't send": "Не отправлять",
   "Download the EternalMonitor installer and run it again. It puts the driver back.": "Скачайте установщик EternalMonitor и запустите его ещё раз. Он вернёт драйвер.",
+  "The second screen's driver doesn't work on this PC": "Драйвер второго экрана не работает на этом ПК",
+  "Download the EternalMonitor installer and run it again. It tries a newer driver, and goes back to this one if that doesn't work either.": "Скачайте установщик EternalMonitor и запустите его ещё раз. Он попробует более новый драйвер и вернёт этот, если новый тоже не заработает.",
   "Draw": "Рисовать",
   "EternalMonitor is running": "EternalMonitor работает",
   "EternalMonitor now uses the {card}": "EternalMonitor теперь использует {card}",

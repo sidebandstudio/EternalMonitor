@@ -17,6 +17,7 @@ pub struct World {
     pub now: Duration,
     pub facts: Facts,
     pub driver: Option<DeviceState>,
+    pub other_driver: bool,
     pub card: Option<Card>,
     /// The graphics card it runs on.
     pub runs_on: Option<String>,
@@ -134,6 +135,7 @@ impl World {
             now: Duration::ZERO,
             facts,
             driver: Some(DeviceState::Problem(22)),
+            other_driver: false,
             card: None,
             runs_on: Some("Test graphics".into()),
             refuses: None,
@@ -321,6 +323,10 @@ impl Pc for StandIn {
 
     fn driver(&mut self) -> Option<DeviceState> {
         self.0.lock().driver
+    }
+
+    fn other_driver(&mut self) -> bool {
+        self.0.lock().other_driver
     }
 
     fn other_card(&mut self) -> Option<Card> {
