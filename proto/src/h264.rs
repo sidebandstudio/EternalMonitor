@@ -840,4 +840,32 @@ mod tests {
 
         assert!(!access_unit_is_intra_only(&payload));
     }
+
+    #[test]
+    fn describes_extradata_format_for_logging() {
+        // No extradata at all.
+        assert_eq!(describe_extradata_format(&[]), "None");
+        // AVCC extradata starts with the configuration version byte 1.
+        assert_eq!(
+            describe_extradata_format(&[1, 66, 0, 30, 0xFF, 0xE1]),
+            "AVCC"
+        );
+        // Annex B extradata carries SPS/PPS behind start codes.
+        assert_eq!(
+            describe_extradata_format(&[0, 0, 0, 1, 0x67, 0x42, 0, 0, 0, 1, 0x68, 0xCE]),
+            "AnnexB"
+        );
+        // Anything else is reported as-is so support can spot the odd GPU.
+        assert_eq!(describe_extradata_format(&[0x42, 0x00, 0x1E]), "Unknown");
+    }
+
+    #[test]
+    fn hex_prefix_limits_bytes_for_logging() {
+        assert_eq!(hex_prefix(&[], 16), "");
+        assert_eq!(hex_prefix(&[0x00, 0x0A, 0xFF], 16), "00 0A FF");
+        assert_eq!(
+            hex_prefix(&[0x00, 0x00, 0x00, 0x01, 0x67, 0x42], 4),
+            "00 00 00 01"
+        );
+    }
 }
