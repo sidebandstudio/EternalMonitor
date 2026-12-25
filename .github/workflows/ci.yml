@@ -17,6 +17,24 @@ env:
 
 # Every rust-cache step here only reads. rust-cache.yml fills the caches.
 jobs:
+  # Skips the jobs a pull request cannot affect. scripts/ci_changes.py has the
+  # rules; without an answer from it, everything runs.
+  changes:
+    name: What this changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.changes.outputs.rust }}
+      ios: ${{ steps.changes.outputs.ios }}
+      stream: ${{ steps.changes.outputs.stream }}
+    steps:
+      # The merge commit and its parents, for the diff.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: changes
+        run: python3 scripts/ci_changes.py ${{ github.event_name != 'pull_request' && '--all' || '' }} | tee -a "$GITHUB_OUTPUT"
+
   rust-linux:
     name: Rust (linux, pure crates)
     runs-on: ubuntu-latest
@@ -40,6 +58,8 @@ jobs:
 
   rust-windows:
     name: Rust (windows, ${{ matrix.part }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: windows-2022
     timeout-minutes: 45
     strategy:
@@ -146,6 +166,8 @@ jobs:
 
   rust-macos:
     name: Rust (macOS, ${{ matrix.part }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     runs-on: macos-15
     timeout-minutes: 45
     strategy:
@@ -205,6 +227,8 @@ jobs:
     # The viewer is off in shipped builds, so the jobs above don't compile it.
     # Everything else in the host is tested there.
     name: Browser viewer (${{ matrix.os }})
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
     strategy:
       fail-fast: false
       matrix:
@@ -255,6 +279,8 @@ jobs:
   # scripts/test_ios_parts.py checks that what one part skips, another runs.
   ios-app:
     name: iOS (build the app for its tests)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.stream != 'false') }}
     runs-on: macos-15
     timeout-minutes: 30
     env:
@@ -282,7 +308,8 @@ jobs:
 
   ios-build:
     name: iOS (simulator, ${{ matrix.part }})
-    needs: ios-app
+    needs: [changes, ios-app]
+    if: ${{ !cancelled() && needs.ios-app.result == 'success' && needs.changes.outputs.ios != 'false' }}
     runs-on: macos-15
     timeout-minutes: 45
     strategy:
@@ -386,7 +413,8 @@ jobs:
 
   ios-iphone:
     name: iOS (small iPhone, oldest iOS, ${{ matrix.part }})
-    needs: ios-app
+    needs: [changes, ios-app]
+    if: ${{ !cancelled() && needs.ios-app.result == 'success' && needs.changes.outputs.ios != 'false' }}
     runs-on: macos-15
     timeout-minutes: 45
     strategy:
@@ -453,6 +481,8 @@ jobs:
 
   duo-app:
     name: iOS (build the app for iPhone Duo)
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.stream != 'false') }}
     runs-on: xcode-27
     timeout-minutes: 30
     env:
@@ -487,6 +517,8 @@ jobs:
 
   pc-current:
     name: PC program for the streaming tests
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.stream != 'false') }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -519,6 +551,8 @@ jobs:
 
   pc-older:
     name: PC program 0.3.9 for the iPhone Duo tests
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.stream != 'false') }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -552,7 +586,8 @@ jobs:
 
   ios-duo:
     name: iOS (iPhone Duo, ${{ matrix.part }})
-    needs: [duo-app, pc-current, pc-older]
+    needs: [changes, duo-app, pc-current, pc-older]
+    if: ${{ !cancelled() && needs.duo-app.result == 'success' && needs.pc-current.result == 'success' && needs.pc-older.result == 'success' && (needs.changes.outputs.ios != 'false' || needs.changes.outputs.stream != 'false') }}
     runs-on: xcode-27
     timeout-minutes: 45
     strategy:
@@ -657,6 +692,8 @@ jobs:
 
   stream-app:
     name: iOS (build the optimized app)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.stream != 'false' }}
     runs-on: macos-15
     timeout-minutes: 30
     env:
@@ -685,8 +722,9 @@ jobs:
 
   system-e2e:
     name: System E2E (simulator streaming)
+    needs: [changes, ios-app, stream-app, pc-current]
+    if: ${{ !cancelled() && needs.ios-app.result == 'success' && needs.stream-app.result == 'success' && needs.pc-current.result == 'success' && needs.changes.outputs.stream != 'false' }}
     # Measure the real encoder and client together on a fresh runner.
-    needs: [ios-app, stream-app, pc-current]
     runs-on: macos-15
     timeout-minutes: 45
     env:
