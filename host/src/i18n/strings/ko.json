@@ -1359,5 +1359,7 @@
   "Another iPad wants to connect": "다른 iPad가 연결하려고 합니다",
   "Another device wants to connect": "다른 기기가 연결하려고 합니다",
   "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "한 번에 한 대만 연결할 수 있습니다. 지금 기기의 연결을 해제하면 그 화면이 멈추고 다른 기기의 코드가 여기에 표시됩니다.",
-  "Get the Beta on this PC too": "이 PC에서도 베타 받기"
+  "Get the Beta on this PC too": "이 PC에서도 베타 받기",
+  "{number} devices were paired": "기기 {number}대와 페어링됨",
+  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. 내 기기가 아닌 것이 있나요? 표시한 다음 제거하세요."
 }

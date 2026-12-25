@@ -15,56 +15,169 @@ use super::{AnalyzerApp, Platform, StatsSnapshot, ENCODER_AUTO_LABEL};
 use crate::capture::recovery::CaptureBlock;
 use crate::control::VddStatus;
 use crate::encoder::{NvidiaDriverUpdate, NVENC_MIN_DRIVER};
-use crate::i18n::{join, tr, trf};
+use crate::i18n::{self, join, tr, trf, Lang};
+use crate::pairing::NewPairing;
+use crate::transport::v3::Paired;
 use crate::vdd::VddTaskHealth;
 use crate::vdd_device::VddProblem;
 #[cfg(target_os = "macos")]
 use crate::virtual_display::SecondScreenStatus;
 
-/// Devices said to have paired at once. The others follow.
-const PAIRED_SHOWN: usize = 3;
+/// `names` in one line, each once, with how many there are of it.
+fn counted(names: &[&str]) -> String {
+    let mut each: Vec<(&str, usize)> = Vec::new();
+    for name in names {
+        match each.iter_mut().find(|(known, _)| known == name) {
+            Some((_, count)) => *count += 1,
+            None => each.push((name, 1)),
+        }
+    }
+    let each = each.iter().map(|(name, count)| match count {
+        1 => (*name).to_owned(),
+        _ => format!("{name} ({count})"),
+    });
+    each.collect::<Vec<_>>().join(match i18n::active() {
+        Lang::ZhHans | Lang::Ja => "、",
+        Lang::Ar => "، ",
+        _ => ", ",
+    })
+}
 
 impl AnalyzerApp {
-    /// Every device that paired since the window last heard of it, the newest
-    /// first, with a way to turn it out again.
+    /// Every device that paired since the window last heard of it, with a way
+    /// to turn it out again: one by itself, several in one notice.
     fn paired_notices(&mut self, ui: &mut Ui) {
         let news = self.control.shared.pairing.lock().news().to_vec();
-        for new in news.iter().rev().take(PAIRED_SHOWN) {
-            let asks = self.removing.as_ref() == Some(new);
-            let (title, body) = if asks {
-                self.remove_question(new)
-            } else {
-                (
-                    self.paired_with(new),
-                    tr("Not yours? Remove it.").to_owned(),
-                )
-            };
-            let other = if asks { tr("Cancel") } else { tr("Dismiss") };
-            let width = widgets::buttons_width(ui, &[tr("Remove"), other]);
-            let (mut remove, mut leave) = (false, false);
-            ui.push_id((&new.name, new.slot, asks), |ui| {
-                widgets::banner(ui, ACCENT, Icon::Tablet, &title, &body, width, |ui| {
-                    if asks {
-                        let answer = widgets::remove_or_cancel(ui);
-                        (remove, leave) = (answer == Some(true), answer == Some(false));
-                    } else {
-                        leave = widgets::button(ui, Tone::Secondary, None, other).clicked();
-                        ui.add_space(8.0);
-                        remove = widgets::button(ui, Tone::Ghost, None, tr("Remove")).clicked();
-                    }
-                });
-            });
-            ui.add_space(GAP - 10.0);
-            match (asks, remove, leave) {
-                (false, true, _) => self.removing = Some(new.clone()),
-                (false, _, true) => self.control.shared.pairing.lock().seen(new),
-                (true, true, _) => {
-                    self.removing = None;
-                    self.remove_ipad(new);
-                }
-                (true, _, true) => self.removing = None,
-                _ => {}
+        match news.as_slice() {
+            [] => self.pairings_open = false,
+            [new] => {
+                self.pairings_open = false;
+                self.paired_notice(ui, new);
             }
+            several => self.several_paired_notice(ui, several),
+        }
+    }
+
+    fn paired_notice(&mut self, ui: &mut Ui, new: &NewPairing) {
+        let asks = self.removing.as_ref() == Some(new);
+        let (title, body) = if asks {
+            self.remove_question(new)
+        } else {
+            (
+                self.paired_with(new),
+                tr("Not yours? Remove it.").to_owned(),
+            )
+        };
+        let other = if asks { tr("Cancel") } else { tr("Dismiss") };
+        let width = widgets::buttons_width(ui, &[tr("Remove"), other]);
+        let (mut remove, mut leave) = (false, false);
+        ui.push_id((&new.name, new.slot, asks), |ui| {
+            widgets::banner(ui, ACCENT, Icon::Tablet, &title, &body, width, |ui| {
+                if asks {
+                    let answer = widgets::remove_or_cancel(ui);
+                    (remove, leave) = (answer == Some(true), answer == Some(false));
+                } else {
+                    leave = widgets::button(ui, Tone::Secondary, None, other).clicked();
+                    ui.add_space(8.0);
+                    remove = widgets::button(ui, Tone::Ghost, None, tr("Remove")).clicked();
+                }
+            });
+        });
+        ui.add_space(GAP - 10.0);
+        match (asks, remove, leave) {
+            (false, true, _) => self.removing = Some(new.clone()),
+            (false, _, true) => self.control.shared.pairing.lock().seen(new),
+            (true, true, _) => {
+                self.removing = None;
+                self.remove_ipad(new);
+            }
+            (true, _, true) => self.removing = None,
+            _ => {}
+        }
+    }
+
+    /// How many, and which. Each is removed by itself, in its own row, which
+    /// asks first.
+    fn several_paired_notice(&mut self, ui: &mut Ui, several: &[NewPairing]) {
+        // The newest first.
+        let names: Vec<_> = several
+            .iter()
+            .rev()
+            .map(|new| self.shown_name(new))
+            .collect();
+        draw_names(ui.ctx(), &names);
+        // A question that was open stays open when another device pairs.
+        self.pairings_open |= (self.removing.as_ref()).is_some_and(|new| several.contains(new));
+        let open = self.pairings_open;
+        let number = several.len().to_string();
+        let title = trf("{number} devices were paired", &[("number", &number)]);
+        let body = if open {
+            tr("Not yours? Remove it.").to_owned()
+        } else {
+            trf(
+                "{devices}. Not all yours? Show them and remove the one that isn't.",
+                &[("devices", &i18n::name_in_text(&counted(&names)))],
+            )
+        };
+        let (show, dismiss) = (tr("Show"), tr("Dismiss"));
+        let width = match open {
+            true => widgets::button_width(ui, None, dismiss),
+            false => widgets::buttons_width(ui, &[show, dismiss]),
+        };
+        let (mut shows, mut leaves) = (false, false);
+        let buttons = |ui: &mut Ui| {
+            let leave = widgets::button(ui, Tone::Secondary, None, dismiss);
+            leaves = leave.clicked();
+            if !open {
+                ui.add_space(8.0);
+                let button = widgets::button(ui, Tone::Ghost, None, show);
+                shows = button.clicked();
+                if shows && button.has_focus() {
+                    // Its button goes.
+                    leave.request_focus();
+                }
+            }
+        };
+        let rows = |ui: &mut Ui| {
+            widgets::fold(ui, "pairings", open, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.add_space(14.0);
+                let paired = crate::transport::v3::paired(&self.control.shared);
+                let paired = paired.and_then(Result::ok).unwrap_or_default();
+                for new in several.iter().rev() {
+                    let is_it = |device: &Paired| device.connected && new.slot == Some(device.slot);
+                    widgets::rule(ui);
+                    // Under the title, which has a picture before it.
+                    let inset = egui::Margin {
+                        left: 26,
+                        ..Default::default()
+                    };
+                    egui::Frame::new().inner_margin(inset).show(ui, |ui| {
+                        self.pairing_row(ui, new, paired.iter().any(is_it));
+                    });
+                }
+            });
+        };
+        let (icon, id) = (Icon::Tablet, "several paired");
+        widgets::banner_of(ui, id, icon, &title, &body, width, buttons, rows);
+        ui.add_space(GAP - 10.0);
+        self.pairings_open |= shows;
+        if leaves {
+            // Those that were shown. One that paired meanwhile has its own.
+            let mut pairing = self.control.shared.pairing.lock();
+            several.iter().for_each(|new| pairing.seen(new));
+            drop(pairing);
+            self.removing = None;
+            self.pairings_open = false;
+        }
+    }
+
+    /// What to call a device in a list, also one that gave no name.
+    pub(super) fn shown_name<'a>(&self, device: &'a NewPairing) -> &'a str {
+        match device.name.as_str() {
+            "" if self.goes_with_iphones => "iPhone / iPad",
+            "" => "iPad",
+            name => name,
         }
     }
 
