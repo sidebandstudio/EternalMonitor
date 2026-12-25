@@ -121,6 +121,8 @@ if ($driverZip) {
         }
         Write-Warning "Driver catalog signature is '$($sig.Status)', expected 'Valid'. Bundling anyway. Verify the source."
     }
+    # Setup says whose name Windows asks about.
+    & (Join-Path $repo "installer\tests\Test-DriverPublisher.ps1") -Catalog (Join-Path $driverStage "MttVDD.cat")
     # Redistribute the driver's license alongside it (it's a separate MIT
     # project we bundle, not code we link).
     Get-ChildItem $vddDir -Filter "LICENSE*" -ErrorAction SilentlyContinue |

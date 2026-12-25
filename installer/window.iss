@@ -110,6 +110,9 @@ const
   ButtonWidth = 216;
   BarTop = 6;
   BarHeight = 7;
+  { From the bottom to the advice for Windows' question, which leaves the lowest
+    150 of the page free when both are in the middle of the screen. }
+  AdviceBottom = 28;
   { Around each button, for the ring that shows the focus. }
   Halo = 5;
   { From the edges to the shortcut and the languages. }
@@ -125,6 +128,8 @@ const
   TurnTakes = 240;
   { From then on there is room for the words under it. }
   WordsFrom = 0.8;
+  { The advice comes and goes in so many milliseconds. }
+  AdviceTakes = 200;
   { The bar is full for at least so long. }
   DoneFor = 600;
   { By then the app has a window, or something keeps it from opening. }
@@ -154,8 +159,9 @@ const
 var
   Page: TPanel;
   Light, Bar, Tick: TBitmapImage;
-  { The title, what is below it, and what is below the bar. }
-  Heading, Line, Now: TNewStaticText;
+  { The title, what is below it, what is below the bar, and what to choose
+    when Windows asks. }
+  Heading, Line, Now, Advice: TNewStaticText;
   MainButton, QuietButton, LanguageButton: TBitmapButton;
   Shortcut: TNewCheckBox;
   { In front of the box Windows draws. }
@@ -178,6 +184,8 @@ var
   Progress, ProgressGoal, ProgressTakes: Extended;
   { From 0, the button, to 1, the bar. }
   Turned: Extended;
+  { From 0 to 1: how much of the advice can be seen. }
+  Advised: Extended;
   DrawnBar, DrawnTurn: Integer;
   HotButton: TBitmapButton;
   Timer: Longword;
@@ -463,6 +471,17 @@ begin
   end;
 end;
 
+{ How wide a text is on the page: all of it, or two lines of about the same length. }
+function WidthFor(const Text: String; const Size: Integer): Integer;
+var
+  Whole: Integer;
+begin
+  Result := Page.Width - Px(100);
+  Whole := TextWidth(Text, Size);
+  if (Whole > Result) and ((Whole * 6) div 10 < Result) then
+    Result := (Whole * 6) div 10;
+end;
+
 { In the text's own direction. The window keeps the one Setup started with, and
   Windows takes each line by itself: so each line says it. }
 procedure Say(const Control: TNewStaticText; const Text: String; const Width: Integer);
@@ -651,7 +670,7 @@ begin
   end;
 end;
 
-{ These wait for the person, and say what to choose for as long as it takes. }
+{ These wait for the person. The advice says what to choose for as long as it takes. }
 function WindowsMayAsk: Boolean;
 begin
   Result := (Step = 'StepDriver') or (Step = 'StepNewDriver');
@@ -779,12 +798,7 @@ begin
   Heading.AdjustHeight;
 
   SetFont(Line.Font, 18, False, Shade(MutedColor, clWindowText));
-  Y := Page.Width - Px(100);
-  if TextWidth(Text, 18) > Y then
-    { Two lines of about the same length. }
-    Y := (TextWidth(Text, 18) * 6) div 10;
-  if Y > Page.Width - Px(100) then
-    Y := Page.Width - Px(100);
+  Y := WidthFor(Text, 18);
   Say(Line, Text, Y - 4);
   Line.SetBounds(Middle - Y div 2, Heading.Top + Heading.Height + Px(6), Y, Px(24));
   Line.AdjustHeight;
@@ -1122,6 +1136,45 @@ begin
     Result := From + (Goal - From) * Part(Passed * 2.5 / Takes);
 end;
 
+{ Windows' question covers the middle of the page. What to choose there is below
+  it, for as long as Windows may ask. }
+procedure ShowAdvice(Passed: Longword);
+var
+  Before: Extended;
+  Text: String;
+  W: Integer;
+begin
+  Before := Advised;
+  { A slow PC takes longer, and doesn't jump. }
+  if Passed > 40 then
+    Passed := 40;
+  if Asks then
+    Advised := Part(Advised + Passed * 1.0 / AdviceTakes)
+  else
+    Advised := Part(Advised - Passed * 1.0 / AdviceTakes);
+  if StandsStill or HighContrast then begin
+    Advised := 0;
+    if Asks then
+      Advised := 1;
+  end;
+  if Advised = Before then
+    exit;
+  if Before = 0 then begin
+    Text := T('DriverAdvice');
+    SetFont(Advice.Font, 20, False, Shade(CanvasColor, clWindowText));
+    W := WidthFor(Text, 20);
+    Say(Advice, Text, W - 4);
+    Advice.SetBounds((Page.Width - W) div 2, 0, W, Px(28));
+    Advice.AdjustHeight;
+    Advice.Top := Page.Height - Px(AdviceBottom) - Advice.Height;
+  end;
+  if not HighContrast then
+    Advice.Font.Color := Mixed(CanvasColor, TextColor, Advised);
+  Advice.Visible := Advised > 0;
+  if Before = 0 then
+    Announce(Advice);
+end;
+
 function IsUnderMouse(const Button: TBitmapButton): Boolean;
 var
   Mouse, Corner: TSpot;
@@ -1239,6 +1292,7 @@ begin
   end else if Shows = shOpening then
     Progress := Closer(Progress, 1, 300, Passed);
   DrawBar;
+  ShowAdvice(Passed);
 
   if Starting and (Turned >= 1) then begin
     Starting := False;
@@ -1469,6 +1523,8 @@ begin
   Bar.Visible := False;
   DrawnBar := -1;
   Now := AddText;
+  Advice := AddText;
+  Advice.Visible := False;
 
   MainButton := AddButton(@PressMain);
   Shortcut := TNewCheckBox.Create(WizardForm);
