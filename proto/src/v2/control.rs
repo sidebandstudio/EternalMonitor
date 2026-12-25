@@ -816,6 +816,11 @@ pub const SCREEN_FIT: u8 = 5;
 /// [`ScreenState`].
 pub const SCREEN_TOUR: u8 = 6;
 
+/// Where the computer's sound plays. A device with this says after it has
+/// connected whether it plays the sound, and again when that changes: a PC
+/// falls silent only for one that does.
+pub const SCREEN_SOUND: u8 = 7;
+
 /// Values of [`SCREEN_MODE`]. In every kind, 0 is "not known".
 pub const MODE_SECOND_SCREEN: u8 = 1;
 pub const MODE_MIRROR: u8 = 2;
@@ -844,6 +849,13 @@ pub const FIT_FILL: u8 = 2;
 pub const TOUR_ON: u8 = 1;
 pub const TOUR_DONE: u8 = 2;
 pub const TOUR_BROKEN_OFF: u8 = 3;
+/// Values of [`SCREEN_SOUND`]: the device plays nothing, or it does and the
+/// computer keeps to its own choice. The other two are that choice, and the
+/// only ones in [`ScreenState`]: the computer is silent, or it plays too.
+pub const SOUND_NOT_HERE: u8 = 1;
+pub const SOUND_HERE: u8 = 2;
+pub const SOUND_ONLY_HERE: u8 = 3;
+pub const SOUND_ON_BOTH: u8 = 4;
 
 /// The most wishes one [`ScreenAsk`] carries.
 pub const MAX_WISHES: usize = 8;
@@ -893,6 +905,8 @@ pub struct ScreenState {
     pub turn: u8,
     pub text: u8,
     pub fit: u8,
+    /// Not from a host before 0.4's second Beta.
+    pub sound: u8,
 }
 
 /// The version of the device settings below. A later one adds kinds; the
@@ -1316,7 +1330,7 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
         ControlMessage::ScreenState(s) => {
             body.extend_from_slice(&s.handled.to_le_bytes());
             body.extend_from_slice(&[
-                s.can, s.busy, s.modes, s.mode, s.side, s.turn, s.text, s.fit,
+                s.can, s.busy, s.modes, s.mode, s.side, s.turn, s.text, s.fit, s.sound,
             ]);
         }
         ControlMessage::Call(wish) => body.push(*wish as u8),
@@ -1744,6 +1758,7 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
             turn: r.u8()?,
             text: r.u8()?,
             fit: r.u8()?,
+            sound: r.u8().unwrap_or(0),
         }),
         PacketType::Call => ControlMessage::Call(
             CallWish::from_u8(r.u8()?).ok_or(WireError::InvalidField("call_wish"))?,
@@ -2321,6 +2336,7 @@ mod tests {
                 turn: TURN_UPRIGHT,
                 text: TEXT_NORMAL,
                 fit: FIT_FILL,
+                sound: SOUND_ON_BOTH,
             }),
             ControlMessage::Call(CallWish::Connect),
             ControlMessage::Offer(Offer {
@@ -2546,6 +2562,24 @@ mod tests {
                 value: SIDE_LEFT,
             })
             .collect()
+    }
+
+    /// An older host says nothing about the sound, and the rest still counts.
+    #[test]
+    fn a_screen_state_without_the_sound_is_read() {
+        let state = |sound| {
+            ControlMessage::ScreenState(ScreenState {
+                handled: 9,
+                fit: FIT_FILL,
+                sound,
+                ..Default::default()
+            })
+        };
+        let mut datagram = encode_control(1, 1, &state(SOUND_ON_BOTH));
+        datagram.pop();
+        let shorter = (datagram.len() - CONTROL_HEADER_SIZE) as u16;
+        datagram[6..8].copy_from_slice(&shorter.to_le_bytes());
+        assert_eq!(parse_control(&datagram).unwrap().1, state(0));
     }
 
     /// The count is checked before anything is read by it, and a kind or

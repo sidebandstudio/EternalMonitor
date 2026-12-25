@@ -1,6 +1,7 @@
 //! This Mac's sound for the device, from ScreenCaptureKit: with the Screen
 //! Recording grant the picture needs anyway, and without this app's own
-//! sound. While it arrives the Mac itself is silent ([`super::quiet`]).
+//! sound. While it arrives the Mac itself is silent ([`super::quiet`]),
+//! unless the user wants both.
 //! Without it, for whatever reason, the Mac plays.
 
 use std::any::Any;
@@ -20,19 +21,23 @@ type Next = Box<dyn FnMut(Duration) -> Option<Delivery<PcmBlock>>>;
 
 struct Live {
     next: Next,
-    /// From the first sound on.
+    /// The first sound came.
+    began: bool,
+    /// From then on, while the sound moves.
     quiet: Option<Box<dyn Any>>,
 }
 
 pub struct MacSource {
     open: Box<dyn FnMut() -> Result<Next, CaptureFailure>>,
     silence: Box<dyn FnMut() -> Box<dyn Any>>,
+    moves: Box<dyn Fn() -> bool>,
     live: Option<Live>,
     retry_at: Instant,
 }
 
 impl MacSource {
-    pub fn new() -> Self {
+    /// `moves`: this Mac is to be silent while its sound is on the device.
+    pub fn new(moves: Box<dyn Fn() -> bool>) -> Self {
         Self::with(
             || {
                 let stream = sound::SoundStream::start()?;
@@ -43,16 +48,19 @@ impl MacSource {
                     tracing::warn!(%error, "This Mac can't be silenced; it plays too");
                 }))
             },
+            moves,
         )
     }
 
     fn with(
         open: impl FnMut() -> Result<Next, CaptureFailure> + 'static,
         silence: impl FnMut() -> Box<dyn Any> + 'static,
+        moves: Box<dyn Fn() -> bool>,
     ) -> Self {
         Self {
             open: Box::new(open),
             silence: Box::new(silence),
+            moves,
             live: None,
             retry_at: Instant::now(),
         }
@@ -66,15 +74,23 @@ impl MacSource {
                 return Ok(None);
             }
             match (self.open)() {
-                Ok(next) => self.live = Some(Live { next, quiet: None }),
+                Ok(next) => {
+                    self.live = Some(Live {
+                        next,
+                        began: false,
+                        quiet: None,
+                    })
+                }
                 Err(failure) => self.lost(failure)?,
             }
             return Ok(None);
         };
         match (live.next)(READ) {
             Some(Delivery::Frame(mut block)) => {
-                if live.quiet.is_none() {
-                    block.discontinuity = true;
+                block.discontinuity |= !std::mem::replace(&mut live.began, true);
+                if !(self.moves)() {
+                    live.quiet = None;
+                } else if live.quiet.is_none() {
                     live.quiet = Some((self.silence)());
                 }
                 Ok(Some(block))
@@ -130,6 +146,13 @@ mod tests {
     /// A source with one made-up stream per entry, and how many times the
     /// Mac is silenced right now.
     fn source(streams: Vec<Vec<Delivery<PcmBlock>>>) -> (MacSource, Rc<Cell<u32>>) {
+        source_that(streams, || true)
+    }
+
+    fn source_that(
+        streams: Vec<Vec<Delivery<PcmBlock>>>,
+        moves: impl Fn() -> bool + 'static,
+    ) -> (MacSource, Rc<Cell<u32>>) {
         let streams = RefCell::new(VecDeque::from(streams));
         let silent = Rc::new(Cell::new(0));
         let count = Rc::clone(&silent);
@@ -141,7 +164,7 @@ mod tests {
             count.set(count.get() + 1);
             Box::new(Silent(Rc::clone(&count)))
         };
-        (MacSource::with(open, silence), silent)
+        (MacSource::with(open, silence, Box::new(moves)), silent)
     }
 
     fn until_sound(source: &mut MacSource) -> PcmBlock {
@@ -170,6 +193,21 @@ mod tests {
         assert_eq!(silent.get(), 1);
         drop(source);
         assert_eq!(silent.get(), 0);
+    }
+
+    #[test]
+    fn the_mac_plays_too_for_as_long_as_the_user_wants_both() {
+        let both = Rc::new(Cell::new(true));
+        let wanted = Rc::clone(&both);
+        let stream = vec![block(), block(), block()];
+        let (mut source, silent) = source_that(vec![stream], move || !wanted.get());
+        assert!(until_sound(&mut source).discontinuity);
+        assert_eq!(silent.get(), 0);
+        for (wants_both, silenced) in [(false, 1), (true, 0)] {
+            both.set(wants_both);
+            assert!(!until_sound(&mut source).discontinuity);
+            assert_eq!(silent.get(), silenced);
+        }
     }
 
     #[test]

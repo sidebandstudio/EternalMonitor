@@ -258,6 +258,8 @@ final class ConnectionManager: ObservableObject {
     /// The chosen frame rate the PC knows of.
     @Published private(set) var sessionFrameRate = UserDefaults.standard.frameRatePreference()
     @Published private(set) var sessionWantsAudio = false
+    /// What this session's PC was told last: whether this device plays its sound.
+    private var soundTold: Bool?
     @Published private(set) var audioStats = AudioStats()
     /// The host's HELLO_ACK identity (name, negotiated timing) for Settings.
     @Published private(set) var hostInfo: ControlChannel.SessionInfo?
@@ -948,10 +950,10 @@ final class ConnectionManager: ObservableObject {
     private static func previewState(_ mode: ScreenControls.Mode, mac: Bool, side: UInt8 = 2, turn: UInt8 = 1, text: UInt8 = 2,
                                      fit: UInt8 = 1) -> ScreenState {
         let second = mode == .secondScreen, turns = second && !mac
-        let kinds: [ScreenControls.Kind] = turns ? [.mode, .side, .turn, .text] : second ? [.mode, .side]
-            : mode == .mirror ? [.mode, .fit] : [.mode]
+        let kinds: [ScreenControls.Kind] = turns ? [.mode, .side, .turn, .text, .sound] : second ? [.mode, .side, .sound]
+            : mode == .mirror ? [.mode, .fit, .sound] : [.mode]
         return ScreenState(handled: 0, can: kinds.reduce(0) { $0 | $1.bit }, busy: 0, modes: mac ? 0b0110 : 0b1110, mode: mode.rawValue,
-                           side: second ? side : 0, turn: turns ? turn : 0, text: turns ? text : 0, fit: fit)
+                           side: second ? side : 0, turn: turns ? turn : 0, text: turns ? text : 0, fit: fit, sound: ScreenControls.Sound.onlyHere.rawValue)
     }
 
     private func previewAnswer() {
@@ -966,7 +968,8 @@ final class ConnectionManager: ObservableObject {
                 case .turn: now.turn = wish.value
                 case .text: now.text = wish.value
                 case .fit: now.fit = wish.value
-                case .tour, nil: break
+                case .sound where wish.value >= ScreenControls.Sound.onlyHere.rawValue: now.sound = wish.value
+                case .sound, .tour, nil: break
                 }
             }
             now.handled = ask.wishes.last?.number ?? 0
@@ -1277,7 +1280,7 @@ final class ConnectionManager: ObservableObject {
     func choose(_ kind: ScreenControls.Kind, _ value: UInt8) {
         // The tour ends because of a failure, and says so to the PC. The person
         // still has to read what went wrong.
-        if kind != .tour { clearScreenFailure() }
+        if kind != .tour, kind != .sound { clearScreenFailure() }
         screen.choose(kind, value, at: ProcessInfo.processInfo.systemUptime)
         record(.info, "screen", "Asked the PC for \(kind)=\(value)")
         askForScreen()
@@ -1364,6 +1367,7 @@ final class ConnectionManager: ObservableObject {
         }
         screen = now
         failures.last.map(note)
+        tellWhereSoundPlays()
         // While this iPad was away nobody could choose for it on this PC, so
         // its own setting is the newer choice. It may be from another PC.
         if first, !now.isChanging(.fit), let own = UserDefaults.standard.string(forKey: "pictureFit").flatMap(PictureFit.init) {
@@ -1371,6 +1375,20 @@ final class ConnectionManager: ObservableObject {
             // Nobody chose for it there at all: that is the whole picture.
             if max(state.fit, 1) != fit.rawValue { choose(.fit, fit.rawValue) }
         }
+    }
+
+    func hearPlayer(_ stats: AudioStats) {
+        let was = audioStats.blocked
+        audioStats = stats
+        if stats.blocked != was { tellWhereSoundPlays() }
+    }
+
+    /// The PC falls silent only for a device that plays its sound.
+    private func tellWhereSoundPlays() {
+        let plays = sessionWantsAudio && !audioStats.blocked && (audioPreference ?? UserDefaults.standard.flag(forKey: "playPCaudio"))
+        guard screen.hasHeard, screen.can(.sound), soundTold != plays else { return }
+        soundTold = plays
+        choose(.sound, (plays ? ScreenControls.Sound.here : .notHere).rawValue)
     }
 
     private func note(_ failure: ScreenControls.Failure) {
@@ -2199,6 +2217,7 @@ final class ConnectionManager: ObservableObject {
                 }
                 self.notPrivate = pairing != nil || !PrivateConnection.isOn ? nil : NotPrivate(info)
                 let changesScreen = info.hostCaps & HelloAck.hostCapScreenControls != 0
+                self.soundTold = nil
                 self.screen.sessionStarted(supported: changesScreen, with: .init(
                     name: info.hostName, pairing: PairingStore.valid(info.authToken) ? info.authToken : Data(),
                     isMac: self.sessionHostIsMac))
@@ -2922,7 +2941,7 @@ final class ConnectionManager: ObservableObject {
     /// heartbeat liveness watchdog. MainActor, 4 Hz.
     private func refreshStatsAndWatchdog() {
         guard let channel = controlChannel else { return }
-        audioStats = audioPlayer?.stats ?? AudioStats()
+        hearPlayer(audioPlayer?.stats ?? AudioStats())
         fps = fpsCounter.currentFPS
 
         // --- Stats snapshot ---
@@ -4019,6 +4038,7 @@ final class ConnectionManager: ObservableObject {
         if !enabled || sessionWantsAudio {
             audioPlayer?.setEnabled(enabled)
             audioStats.playing = false
+            tellWhereSoundPlays()
         } else if state != .disconnected {
             // Audio is negotiated in HELLO2. Enabling it after an audio-free
             // session needs a new handshake; USB's listener accepts the retry.

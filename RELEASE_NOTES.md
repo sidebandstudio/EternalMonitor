@@ -14,6 +14,7 @@ PC and on your iPad or iPhone.
 - **The Deck stays bright** while your PC is there. It also connects while the PC
   is set to **Graphics tablet**, and the PC adds no monitor for it.
 - **Graphics tablet** has a grid you can see, and shows your strokes on the iPad.
+- **Sound only on the iPad:** turn off **Play on the PC too**.
 - **Stop and start streaming** with the **Streaming** switch on the PC's or Mac's
   first page.
 - **Hide the bar over the picture** in the app's Settings. To get the controls

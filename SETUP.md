@@ -293,7 +293,9 @@ stays in the iPad's **Settings**: touch and the screen at the top, drawing under
   iPad gets **Automatic** for a while. You can change this while you're
   connected.
 - **Sound:** PC audio plays on the iPad when the PC window says **Sound on
-  iPad** and **Sound** in the controls on the iPad says **On this iPad**.
+  iPad** and **Sound** in the controls on the iPad says **On this iPad**. To hear
+  it from the PC as well, turn on **Play on the PC too** in the PC window, or **Play
+  on your PC too** on the iPad.
 - **Only watch, don't control:** turn off **Touch controls your PC** in the
   controls on the iPad, or **Touch controls this PC** under **iPad settings** on
   the PC.

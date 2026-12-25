@@ -78,6 +78,8 @@ Spanish is neutral Latin American (no vosotros). Portuguese is Brazilian.
 | Sound on PC | Sonido en el PC | الصوت على الكمبيوتر | 声音在电脑 | आवाज़ PC पर | Звук на ПК | 音はPCから | Som no PC | Son sur le PC | Ton am PC | 소리: PC |
 | Sound on Mac | Sonido en la Mac | الصوت على الـ Mac | 声音在 Mac | आवाज़ Mac पर | Звук на Mac | 音はMacから | Som no Mac | Son sur le Mac | Ton am Mac | 소리: Mac |
 | Sound on iPhone | Sonido en el iPhone | الصوت على iPhone | 声音在 iPhone | आवाज़ iPhone पर | Звук на iPhone | 音はiPhoneから | Som no iPhone | Son sur l’iPhone | Ton am iPhone | 소리: iPhone |
+| Play on the PC too | Reproducir también en el PC | تشغيل الصوت على الكمبيوتر أيضًا | 电脑也播放 | PC पर भी चलाएँ | Воспроизводить и на ПК | PCでも鳴らす | Tocar também no PC | Écouter aussi sur le PC | Auch am PC abspielen | PC에서도 재생 |
+| Play on the Mac too | Reproducir también en la Mac | تشغيل الصوت على الـ Mac أيضًا | Mac 也播放 | Mac पर भी चलाएँ | Воспроизводить и на Mac | Macでも鳴らす | Tocar também no Mac | Écouter aussi sur le Mac | Auch am Mac abspielen | Mac에서도 재생 |
 | Help | Ayuda | مساعدة | 帮助 | सहायता | Справка | ヘルプ | Ajuda | Aide | Hilfe | 도움말 |
 | Get help | Obtener ayuda | الحصول على مساعدة | 获取帮助 | मदद लें | Получить помощь | サポートに連絡 | Obter ajuda | Obtenir de l'aide | Hilfe holen | 도움받기 |
 | Use a second screen (in Get help) | Usar una segunda pantalla | استخدام شاشة ثانية | 使用第二屏幕 | दूसरी स्क्रीन इस्तेमाल करना | Использовать второй экран | セカンドスクリーンを使う | Usar uma segunda tela | Utiliser un second écran | Zweiten Bildschirm nutzen | 두 번째 화면 사용 |

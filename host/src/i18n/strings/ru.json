@@ -1361,5 +1361,7 @@
   "Only one can be connected at a time. If you disconnect this one, its picture stops and the code for the other one shows here.": "Подключить можно только одно устройство. Если отключить это, его изображение пропадёт, а здесь появится код для другого.",
   "Get the Beta on this PC too": "Получить бета-версию и на этом ПК",
   "{number} devices were paired": "Сопряжено устройств: {number}",
-  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Не все ваши? Посмотрите и уберите чужое."
+  "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Не все ваши? Посмотрите и уберите чужое.",
+  "Play on the PC too": "Воспроизводить и на ПК",
+  "Play on the Mac too": "Воспроизводить и на Mac"
 }

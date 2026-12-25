@@ -212,6 +212,11 @@ pub struct SharedControl {
     /// Host permission to capture and stream PC audio. The client must also
     /// negotiate FEATURE_WANTS_AUDIO before the audio stage opens an endpoint.
     pub audio_enabled: Arc<AtomicBool>,
+    /// This computer goes on playing while the device has its sound.
+    pub computer_plays_too: Arc<AtomicBool>,
+    /// The session whose device said last whether it plays the sound itself,
+    /// and what it said. Older apps never do.
+    pub device_plays: Arc<Mutex<Option<(u32, bool)>>>,
     /// The user wants sound that failed for this connection tried again. The
     /// audio stage takes it back.
     pub audio_again: Arc<AtomicBool>,
@@ -404,6 +409,9 @@ impl SharedControl {
             input: Arc::default(),
             hevc_enabled: Arc::new(AtomicBool::new(crate::settings::default_hevc_enabled())),
             audio_enabled: Arc::new(AtomicBool::new(true)),
+            // Until the settings are read: nothing is silenced by default.
+            computer_plays_too: Arc::new(AtomicBool::new(true)),
+            device_plays: Default::default(),
             audio_again: Default::default(),
             active_codec: Arc::new(AtomicU8::new(eternal_wire::v2::control::CODEC_H264)),
             active_fps: Arc::new(AtomicU32::new(0)),
@@ -435,6 +443,24 @@ impl SharedControl {
 
     pub fn stop(&self) {
         self.running.store(false, Ordering::SeqCst);
+    }
+
+    /// Whether the user has a choice of where the sound plays: the device
+    /// says that it plays it. A Mac is silent for an older app too, which
+    /// says nothing, and a PC then plays as it always did.
+    pub fn sound_can_move(&self, mac: bool) -> bool {
+        let said = *self.device_plays.lock();
+        let session = self.session.lock().audio_session_id();
+        match (said, session) {
+            (Some((by, plays)), Some(session)) if by == session => plays,
+            _ => mac,
+        }
+    }
+
+    /// This computer is to be silent while its sound goes to the device.
+    pub fn sound_moves(&self) -> bool {
+        !self.computer_plays_too.load(Ordering::SeqCst)
+            && self.sound_can_move(cfg!(target_os = "macos"))
     }
 
     pub fn effective_fps(&self) -> u32 {

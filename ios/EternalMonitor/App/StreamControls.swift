@@ -441,6 +441,9 @@ struct StreamControls: View {
             connection.showPicture(settings.pictureFit == .fill ? .fit : .fill, settings)
             model.tourGoesOn(from: .picture, after: 0.7)
         case .sound: settings.playPCaudio.toggle()
+        case .soundOnBoth:
+            guard let both = connection.screen.soundOnBoth else { return }
+            connection.choose(.sound, (both ? ScreenControls.Sound.onlyHere : .onBoth).rawValue)
         case .stayAwake: settings.keepScreenAwake.toggle()
         case .touch: settings.controlPC.toggle()
         case .drawingMode:

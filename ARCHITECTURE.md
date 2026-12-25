@@ -264,6 +264,12 @@ On a Mac, ScreenCaptureKit gives everything the Mac plays except EternalMonitor'
 own sound, with the Screen Recording permission the picture needs anyway. The sound
 stays on the Mac until the user chooses the device.
 
+While the device has the sound, the computer is silent, or plays too if the user
+wants both. A Mac is silent unless told otherwise. A PC is silent only for a device
+that says that it plays the sound (`SCREEN_SOUND`, or `sound` in a browser's word),
+so with an older app it plays as before. New installs move the sound; settings from
+before the choice keep both. [Why another process does it](docs/decisions.md).
+
 The iPad builds libopus from the pinned Swift package and uses one decoder path
 on simulator and device. A bounded jitter buffer starts at 60 ms, grows to 120 ms
 after repeated underruns and shrinks after sustained clean playback. Missing
