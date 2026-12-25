@@ -766,6 +766,9 @@ impl AnalyzerApp {
             scale,
         );
         self.paint_arrival(ui, shown.ipad, scale, now);
+        if !small {
+            self.streaming_switch(ui, &shown, state, snap.stream_start_attempt);
+        }
         self.tour.ipad = (*stage == Stage::Live && extended && !small).then_some(shown.ipad);
         if let Some(side) = shown.put {
             self.put_ipad(side);

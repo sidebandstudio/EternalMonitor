@@ -16,6 +16,7 @@ use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::pairing::Pairing;
 use eternal_host::settings::SettingsFile;
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
+use eternal_host::supervisor::StreamStatus;
 use eternal_host::transport::session::ConfigSource;
 use eternal_wire::v2::control::{ControlMessage, Hello2, StreamConfig, FEATURE_CHECKS_UPDATES};
 
@@ -303,6 +304,11 @@ fn home_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         eternal_host::capture::second_screen::set_test_second_screen(shared);
         let mut h = harness(shared, SMALLEST);
         state("connected", &mut h, "Text size");
+        assert!(h.query(id("Streaming").role(Role::CheckBox)).is_some());
+        PIPELINE_STATS.lock().stream_status = Some(StreamStatus::Stopped);
+        h.run_steps(6);
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, switched off"));
+        PIPELINE_STATS.lock().stream_status = None;
         // One card more, for a device that can be nothing but buttons.
         shared.deck.sample_on_a_device(Some(false));
         h.run_steps(6);

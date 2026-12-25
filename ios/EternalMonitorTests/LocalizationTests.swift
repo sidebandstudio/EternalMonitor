@@ -8,8 +8,8 @@ final class LocalizationTests: XCTestCase {
         super.tearDown()
     }
 
-    private func table(_ code: String) throws -> [String: String] {
-        let url = try XCTUnwrap(Bundle.main.url(forResource: "Localizable", withExtension: "strings",
+    private func table(_ code: String, _ name: String = "Localizable") throws -> [String: String] {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: name, withExtension: "strings",
                                                 subdirectory: nil, localization: code), code)
         return try XCTUnwrap(NSDictionary(contentsOf: url) as? [String: String], code)
     }
@@ -23,6 +23,30 @@ final class LocalizationTests: XCTestCase {
     /// English strings whose translations come in a separate pass. Until
     /// then every language shows them in English.
     private let awaitingTranslation: Set<String> = []
+
+    /// The sentences about a Mac or an unknown computer are the ones about a
+    /// PC in other words, in every language.
+    func testEverySentenceForAnotherComputerIsOneAboutAPC() throws {
+        let about = Set(try table("en", "MacWords").keys)
+        XCTAssertGreaterThan(about.count, 60)
+        for language in AppLanguage.allCases {
+            let pcs = try table(language.rawValue)
+            for name in ["MacWords", "ComputerWords"] {
+                let strings = try table(language.rawValue, name)
+                XCTAssertEqual(Set(strings.keys), about, "\(language.rawValue) \(name)")
+                for (key, value) in strings {
+                    XCTAssertNotNil(pcs[key], "\(name): \(key)")
+                    XCTAssertEqual(specifiers(value), specifiers(key), "\(language.rawValue) \(name): \(key)")
+                    XCTAssertNil(value.range(of: #"\bPCs?\b|ПК"#, options: .regularExpression), "\(language.rawValue) \(name): \(value)")
+                }
+            }
+        }
+        LanguageStore.shared.choice = .de
+        XCTAssertEqual(L("Your PC isn't answering", on: .mac), "Dein Mac antwortet nicht")
+        XCTAssertEqual(L("Your PC isn't answering", on: nil), "Dein Computer antwortet nicht")
+        XCTAssertEqual(L("Your PC isn't answering", on: .windows), L("Your PC isn't answering"))
+        XCTAssertEqual(L("Try again", on: .mac), L("Try again"), "this one is the same for every computer")
+    }
 
     /// Every language has exactly English's strings, none empty, each with
     /// the same placeholders.

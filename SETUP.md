@@ -376,13 +376,14 @@ still tap **Try again**.
 Find the message you see in the first column. Each one is quoted exactly as
 the app shows it, so you can search this page for its first few words. The
 apps use curly apostrophes (’) in a few messages; if a search finds nothing,
-try fewer words. If your problem isn't here, see [Known issues](https://eternalmonitor.dev/known-issues.html).
+try fewer words. The iPad says "Mac" where it is about a Mac, and "computer"
+while it doesn't know which one you have. If your problem isn't here, see [Known issues](https://eternalmonitor.dev/known-issues.html).
 
 ### Messages on the iPad
 
 | What the iPad says | What it means | What to do |
 | --- | --- | --- |
-| **Open EternalMonitor on your PC** | The iPad looked on its network and no PC with EternalMonitor open answered. It keeps looking. | Check that EternalMonitor is open on the PC and both are on the same Wi-Fi, not a guest network. If your PC still doesn't show up, tap **Scan the code**, **Use a cable** or **Type an address**. |
+| **Open EternalMonitor on your computer** | The iPad looked on its network and no PC with EternalMonitor open answered. It keeps looking. | Check that EternalMonitor is open on the PC and both are on the same Wi-Fi, not a guest network. If your PC still doesn't show up, tap **Scan the code**, **Use a cable** or **Type an address**. |
 | **One switch is off** | The iPad isn't allowed to use your local network, so it can't find or reach the PC over Wi-Fi. | Tap **Open Settings** and turn on **Local Network**, or go to **Settings > Privacy & Security > Local Network** and turn on **EternalMonitor**. Then come back to the app. A USB cable works without this setting. |
 | **We can't get its address. Scan the code it shows instead.** under a found PC | The iPad saw the PC's name but not its address. | Scan the QR code in the PC window, or type the **Address** from its **Settings**, under **Advanced**. |
 | **Your PC isn't answering** | The iPad got no reply where the PC was. | Wake your PC and check that EternalMonitor is open. With **Connect by itself** on, the iPad connects by itself when a PC you paired is back. Otherwise tap **Try again**. |
@@ -402,7 +403,7 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 | **Something went wrong on this iPad** | Something on the iPad side didn't start. | Close EternalMonitor on the iPad and open it again. |
 | **That isn't the code. Try again.** | The code typed isn't the one the PC shows now. | Type the six digits currently shown on the PC. The code changes when someone clicks **New code** on the PC. |
 | **Too many tries. Try again in … s.** | The PC stops accepting codes from an iPad for a minute after five wrong ones. After ten wrong codes from any iPads in ten minutes, it pauses code pairing for ten minutes and changes the code. | Wait until the button counts down, then enter the code again. If the PC says **Too many wrong codes**, scan the QR code, use a USB cable, or click **Show a new code** on the PC and type that one. |
-| **Lost your PC. Checking why** | The PC stopped responding during the stream. The iPad is finding out what happened. | Wait a moment. It then says what to do. |
+| **Lost your computer. Checking why** | The PC stopped responding during the stream. The iPad is finding out what happened. | Wait a moment. It then says what to do. |
 | **It was stopped on your PC** | Someone clicked **Disconnect** or **Stop** on the PC, or closed EternalMonitor. | Tap **Try again** when the PC says **Ready for your iPad**. On a cable, click **Connect again** on the PC, or unplug the cable and plug it in again. |
 | **Your PC isn't sharing its screen** | EternalMonitor is open on the PC, but streaming is off. | Click **Start streaming** on the PC. The iPad connects by itself. |
 | **Your PC had to stop sharing its screen** | The PC ran into a problem while streaming. The line below says which. | Start streaming again on the PC. The iPad connects by itself. |
@@ -414,16 +415,16 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 | **Your PC isn't back from its update yet** | The update is taking longer than expected. | Check that EternalMonitor opened again on the PC. Windows may be waiting for you to click **Yes** there. Then tap **Try again**. |
 | **This app needs an update** | The iPad app is older than EternalMonitor on your PC, and the two can't connect. | Tap **Open the App Store** or **Open TestFlight**, then **Update**. Connect again afterwards. |
 | **Your PC needs an update** | EternalMonitor on your PC is older than the iPad app, and the two can't connect. | On the PC, the window says **Update this PC to connect your iPad**. Click **Update now**. If the button says **Check for updates** instead, click it, then click **Update now** when it appears. If no update is found, click **Download from the website** and run the installer. |
-| **This app and EternalMonitor on your PC are different versions. Update both, then try again.** | The two apps can't connect. | Install matching versions on both, then connect again. |
+| **This app and EternalMonitor on your computer are different versions. Update both, then try again.** | The two apps can't connect. | Install matching versions on both, then connect again. |
 | **A new version is ready in TestFlight** | A newer iPad app is available. TestFlight builds only. | Tap **Open TestFlight**, then **Update**. |
 | **Apple Pencil can't draw on this PC. Update EternalMonitor on the PC; Windows 10 needs version 1809 or later.** | The PC has an older EternalMonitor, or Windows 10 older than version 1809. | Update EternalMonitor on the PC, and update Windows. |
-| **That code isn't from EternalMonitor. Scan the one your PC shows.** or **That code couldn't be read. Scan it again, or type the address.** | The camera read a different code, or couldn't read it. | Scan the code in the PC window, or type the address instead. |
+| **That code isn't from EternalMonitor. Scan the one your computer shows.** or **That code couldn't be read. Scan it again, or type the address.** | The camera read a different code, or couldn't read it. | Scan the code in the PC window, or type the address instead. |
 
 ### Messages on the PC
 
 | What the PC window says | What it means | What to do |
 | --- | --- | --- |
-| **Streaming is off** | EternalMonitor isn't accepting iPads right now. | Click **Start streaming**. |
+| **Streaming is off** | EternalMonitor isn't accepting iPads right now. | Click **Start streaming**, or turn **Streaming** on in the corner of the picture. |
 | **This PC isn't on a network** | The PC isn't connected to Wi-Fi or Ethernet. | Connect the PC to your network, or use a USB cable. |
 | **Sorry, the cable didn't connect** | The PC couldn't reach the iPad over the cable by itself. | Click **Install**, or **Use Apple Devices** if you have it. **Use Wi-Fi** goes on without the cable. |
 | **Windows is still getting ready for your iPad** | Windows sets up a new iPad and gets what it needs from the internet. | Connect the PC to the internet and wait a few minutes. Wi-Fi works meanwhile. |
@@ -464,7 +465,7 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 up, open **Settings** in the PC window, click **Advanced** and set **Packet
 size** to **Smaller**.
 
-**Start over with pairing.** On the iPad, tap **Forget** at **Forget paired PCs** in
+**Start over with pairing.** On the iPad, tap **Forget** at **Forget paired computers** in
 the app's settings (with an older app on the PC, under **Advanced**). On the PC, **Forget all iPads** in **Settings** makes every
 iPad pair again.
 

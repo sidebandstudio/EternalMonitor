@@ -737,26 +737,40 @@ pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32) {
 
 // ── Inputs ──────────────────────────────────────────────────────────────────
 
+pub const SWITCH: egui::Vec2 = vec2(40.0, 22.0);
+
 /// On/off switch. `label` is its accessible name in English. In a row
 /// whose title is translated it is named by that title as a screen reader
 /// reads it, so a switch reads in the same language as its row. Its
 /// AutomationId is its row's title in English, or `label` outside a row.
 pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
-    let (rect, mut response) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
+    let (rect, mut response) = ui.allocate_exact_size(SWITCH, Sense::click());
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
     }
-    let value = *on;
+    draw_switch(ui, rect, &response, *on, label);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// As [`toggle`], for what a click only asks for: it shows `on` until that
+/// has changed.
+pub fn switch(ui: &mut Ui, on: bool, label: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(SWITCH, Sense::click());
+    draw_switch(ui, rect, &response, on, label);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+fn draw_switch(ui: &Ui, rect: Rect, response: &Response, value: bool, label: &str) {
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, enabled, value, label));
     let title = row_title(ui);
     match title.as_deref().and_then(i18n::automation) {
         Some(names) if i18n::active() != i18n::Lang::En => {
-            set_automation(&response, &names.id, &names.name)
+            set_automation(response, &names.id, &names.name)
         }
-        Some(names) => set_automation(&response, &names.id, label),
-        None => set_automation(&response, title.as_deref().unwrap_or(label), label),
+        Some(names) => set_automation(response, &names.id, label),
+        None => set_automation(response, title.as_deref().unwrap_or(label), label),
     }
     if ui.is_rect_visible(rect) {
         let t = ui.ctx().animate_bool_with_time(response.id, value, 0.12);
@@ -779,9 +793,8 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
         let knob_x = egui::lerp((rect.left() + 11.0)..=(rect.right() - 11.0), t);
         let knob = TEXT_MUTED.lerp_to_gamma(ON_ACCENT, t);
         painter.circle_filled(pos2(knob_x, rect.center().y), 8.0, knob);
-        focus_ring(ui, &response, rect, 11.0);
+        focus_ring(ui, response, rect, 11.0);
     }
-    response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
 /// A name while it is typed in a [`name_field`].

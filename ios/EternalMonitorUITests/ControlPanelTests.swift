@@ -30,6 +30,32 @@ final class ControlPanelTests: UITestCase {
         add(shot)
     }
 
+    /// Hidden in Settings, the bar says once how to get it back. Then a tap in
+    /// its place is the PC's, and a finger held there opens the panel.
+    func testAHiddenBarSaysTheWayBackAndAlwaysOpens() {
+        let app = launch("second", ["EM_UI_HANDLE_GOES": "1"], ["-hidesHandle", "YES"])
+        let place = app.controlsHandle.frame
+        let ok = app.buttons["display.handleGoes.ok"]
+        XCTAssertTrue(ok.waitForExistence(timeout: 10))
+        XCTAssertGreaterThanOrEqual(ok.frame.height, 44)
+        capture("bar-goes", app: app)
+        ok.tap()
+        XCTAssertTrue(ok.waitForNonExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 0.5)
+        capture("bar-hidden", app: app)
+        let there = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: place.midX, dy: place.midY))
+        let disconnect = app.buttons["display.disconnect"]
+        there.tap()
+        XCTAssertFalse(disconnect.waitForExistence(timeout: 1.5), "a tap belongs to the PC")
+        there.press(forDuration: 1)
+        XCTAssertTrue(disconnect.waitForExistence(timeout: 5), "a finger held there opens the panel")
+        app.closeControls()
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            app.typeKey(.downArrow, modifierFlags: [.control, .option, .command])
+            XCTAssertTrue(disconnect.waitForExistence(timeout: 5), "and so does the keyboard")
+        }
+    }
+
     func testEveryChoiceIsMadeAndConfirmed() {
         let app = launch("second")
         app.openControls()

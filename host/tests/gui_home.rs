@@ -25,7 +25,7 @@ use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::pairing::Pairing;
 use eternal_host::settings::{KnownIpad, SettingsFile, Welcome};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
-use eternal_host::supervisor::CURRENT_GENERATION;
+use eternal_host::supervisor::{StreamStatus, CURRENT_GENERATION};
 use eternal_host::transport::cable::way::{NotInstalled, Say};
 use eternal_host::transport::cable::{Cable, Progress, View, Wish};
 use eternal_host::transport::link::PeerId;
@@ -358,6 +358,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     the_first_start_ends_with_the_first_picture(&pc, &mut results);
     the_first_start_goes_on_by_itself(&pc);
     the_first_start_can_be_skipped_and_shown_again(&pc);
+    the_switch_stops_and_starts_streaming(&pc, &mut results);
     a_camera_reads_the_code_for_the_app(&pc);
     std::fs::remove_dir_all(&pc.dir).unwrap();
     results.unwrap();
@@ -3366,6 +3367,104 @@ fn a_name_in_another_script_is_drawn(pc: &Pc, results: &mut SnapshotResults) {
         snapshot(&mut home, picture);
         results.extend_harness(&mut home);
     }
+    pc.afresh();
+}
+
+/// Whether the switch for streaming is on, and whether it can be used.
+fn streaming(home: &Harness<'_, AnalyzerApp>) -> Option<(bool, bool)> {
+    let switch = home.query_by_role_and_label(Role::CheckBox, "Streaming")?;
+    let node = switch.accesskit_node();
+    let on = node.toggled() == Some(egui::accesskit::Toggled::True);
+    Some((on, !node.is_disabled()))
+}
+
+/// What Stop and Start do in Settings, from the first page. It stands where
+/// the stream stands, not where it was clicked.
+fn the_switch_stops_and_starts_streaming(pc: &Pc, results: &mut SnapshotResults) {
+    pc.afresh();
+    let shared = shared();
+    let (mut home, commands) = window(&shared, OPENS, 1.0);
+    assert_eq!(streaming(&home), None, "nobody has been here");
+
+    // An iPad connects, and from then on there is something to stop.
+    live(&shared, cable());
+    home.run_steps(4);
+    let click = |home: &mut Harness<'_, AnalyzerApp>| {
+        home.get_by_role_and_label(Role::CheckBox, "Streaming")
+            .click();
+        home.run_steps(1);
+    };
+    let is = |home: &mut Harness<'_, AnalyzerApp>, status| {
+        PIPELINE_STATS.lock().stream_status = Some(status);
+        home.run_steps(4);
+        streaming(home)
+    };
+    assert_eq!(streaming(&home), Some((true, true)));
+    click(&mut home);
+    assert_eq!(commands.try_recv(), Ok(SupervisorCommand::Stop));
+    assert_eq!(streaming(&home), Some((true, true)), "it isn't off yet");
+    assert_eq!(
+        is(&mut home, StreamStatus::Recovering),
+        Some((true, true)),
+        "it can be stopped while it tries again"
+    );
+    assert_eq!(
+        is(&mut home, StreamStatus::ShuttingDown),
+        Some((false, false))
+    );
+
+    shared.disconnect_ipad();
+    assert_eq!(is(&mut home, StreamStatus::Stopped), Some((false, true)));
+    // The way it has always been is still there.
+    home.get_by_role_and_label(Role::Button, "Start streaming");
+    snapshot(&mut home, "home-switched-off");
+    assert!(commands.try_recv().is_err());
+    // With the keyboard, as any other.
+    home.get_by_role_and_label(Role::CheckBox, "Streaming")
+        .focus();
+    home.run_steps(1);
+    home.key_press(Key::Space);
+    home.run_steps(1);
+    assert_eq!(
+        commands.try_recv(),
+        Ok(SupervisorCommand::StartFromHeader {
+            restart: false,
+            attempt: 0
+        })
+    );
+    assert_eq!(streaming(&home), Some((false, true)), "it isn't on yet");
+    assert_eq!(is(&mut home, StreamStatus::Starting), Some((true, false)));
+    click(&mut home);
+    assert!(commands.try_recv().is_err(), "nothing to ask for meanwhile");
+    assert_eq!(is(&mut home, StreamStatus::Running), Some((true, true)));
+    results.extend_harness(&mut home);
+
+    // No room for its word: the status keeps its own, and it keeps its name.
+    let (home, _commands) = window(&shared, vec2(300.0, 640.0), 1.0);
+    assert_eq!(streaming(&home), Some((true, true)));
+    assert!(home
+        .query_by_role_and_label(Role::Label, "Streaming")
+        .is_none());
+
+    // Who used a version that kept no name of the iPad had a stream to stop.
+    pc.afresh();
+    pc.save(SettingsFile {
+        feedback_sessions: 1,
+        ..second_screen()
+    });
+    let (mut home, _commands) = window(&self::shared(), OPENS, 1.0);
+    assert_eq!(streaming(&home), Some((true, true)));
+    results.extend_harness(&mut home);
+
+    // The first start is about one thing at a time.
+    pc.save(first_start());
+    let shared = self::shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    assert_eq!(streaming(&home), None);
+    connect(&shared, cable(), Duration::ZERO);
+    home.run_steps(4);
+    assert_eq!(streaming(&home), None);
+    results.extend_harness(&mut home);
     pc.afresh();
 }
 

@@ -186,7 +186,7 @@ final class ComputerTests: XCTestCase {
         }
         names.heard("MacBook Pro", name: "Work Mac", kind: .mac)
         XCTAssertEqual(shown(), ["Home Mac", "Work Mac"])
-        // Forget paired PCs, and the search goes on.
+        // Forget paired computers, and the search goes on.
         names.forgetAll()
         XCTAssertEqual(shown(), ["Home Mac", "Work Mac"])
         // One that announces nothing is as it was last heard of.

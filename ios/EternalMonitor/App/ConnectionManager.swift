@@ -1023,6 +1023,10 @@ final class ConnectionManager: ObservableObject {
     var sessionHostIsMac: Bool {
         (hostInfo?.hostCaps ?? 0) & HelloAck.hostCapMac != 0
     }
+    /// What the connected computer is. One that says nothing is an older PC.
+    var sessionKind: Computer.Kind? {
+        hostInfo == nil ? nil : sessionHostIsMac ? .mac : .windows
+    }
     /// Touches control the computer. A Mac says when they can't.
     var sessionHasControl: Bool {
         sessionWantsInput && (!sessionHostIsMac || sessionHasKeyboard)
@@ -1404,7 +1408,7 @@ final class ConnectionManager: ObservableObject {
         problem = nil
         connectionError = switch error {
         case .thisApp: L("That code gets this app, and you have it already. Click \"I have it already\" on your computer and scan the next code.")
-        case .wrongScheme: L("That code isn't from EternalMonitor. Scan the one your PC shows.")
+        case .wrongScheme: L("That code isn't from EternalMonitor. Scan the one your computer shows.")
         default: L("That code couldn't be read. Scan it again, or type the address.")
         }
     }
@@ -1452,12 +1456,17 @@ final class ConnectionManager: ObservableObject {
     /// itself" is on while either of its two parts is.
     func returnToLastPC() {
         guard state == .disconnected, lastTarget == nil,
-              autoReconnectEnabled || UserDefaults.standard.flag(forKey: "autoResumeOnForeground"),
-              UserDefaults.standard.bool(forKey: Self.returnKey) else { return }
+              autoReconnectEnabled || UserDefaults.standard.flag(forKey: "autoResumeOnForeground") else { return }
+        // 0.3 never wrote it. The first start after the update goes back to
+        // the PC that was used last too, if it was paired.
+        let isUpdate = UserDefaults.standard.object(forKey: Self.returnKey) == nil
+        guard isUpdate || UserDefaults.standard.bool(forKey: Self.returnKey) else { return }
         if UserDefaults.standard.bool(forKey: Self.returnByCableKey) { return waitForCable(.returning) }
         guard let host = UserDefaults.standard.string(forKey: "lastHost"), !host.isEmpty else { return }
         let saved = UserDefaults.standard.integer(forKey: "lastPort")
-        returnTo(host: host, port: UInt16(exactly: saved).flatMap { $0 == 0 ? nil : $0 } ?? 9876)
+        let port = UInt16(exactly: saved).flatMap { $0 == 0 ? nil : $0 } ?? 9876
+        guard !isUpdate || savedPairing(host: host, port: port) != nil else { return }
+        returnTo(host: host, port: port)
     }
 
     /// Connects to the PC that was in use, without a tap. Another PC may have
@@ -2300,6 +2309,7 @@ final class ConnectionManager: ObservableObject {
                     // may belong to another PC that had this address.
                     self.awaitingPairing = true
                     let prompt = self.pairingPrompt ?? PairingModel()
+                    prompt.kind = self.attemptComputer?.kind
                     prompt.goes(open: connection?.codeIsOpen == true)
                     if showsNoCode { prompt.showsNoCode() } else { prompt.reject(status) }
                     self.pairingPrompt = prompt
@@ -2310,12 +2320,12 @@ final class ConnectionManager: ObservableObject {
                 case .busy:
                     self.problem = .pcBusy
                 case .tabletNeedsInput:
-                    self.connectionError = L("Graphics tablet needs input. In Settings on this iPad, turn on \"Touch controls the PC\", then reconnect.")
+                    self.connectionError = L("Graphics tablet needs input. In Settings on this iPad, turn on \"Touch controls the PC\", then reconnect.", on: nil)
                 case .versionUnsupported:
                     self.versionMismatch = mismatch
                     self.connectionError = self.versionMismatch?.message ?? VersionMismatch.unknownMessage
                 default:
-                    self.connectionError = L("Your PC turned down the connection. Look at EternalMonitor on the PC.")
+                    self.connectionError = L("Your PC turned down the connection. Look at EternalMonitor on the PC.", on: self.attemptComputer?.kind)
                 }
                 self.record(.error, "ctrl", self.connectionError ?? self.problem.map { "\($0)" } ?? "rejected")
                 switch status {
@@ -4121,11 +4131,14 @@ final class ConnectionManager: ObservableObject {
 
     /// Whether to ask for a star now. If so, this counts as one of the times.
     func asksForStar(around: StarAround) -> Bool {
-        let today = StarAsk.day(of: Date())
-        guard around.isCalm, starAsk.due(on: today, feedbackDue: feedbackAsk.due(streaming: false)) else { return false }
-        starAsk.asked(on: today)
+        guard starIsDue(around: around) else { return false }
+        starAsk.asked(on: StarAsk.day(of: Date()))
         record(.info, "feedback", "Asked for a GitHub star times=\(starAsk.kept.asked)")
         return true
+    }
+
+    func starIsDue(around: StarAround) -> Bool {
+        around.isCalm && starAsk.due(on: StarAsk.day(of: Date()), feedbackDue: feedbackAsk.due(streaming: false))
     }
 
     func starNotNow() { starAsk.notNow() }
@@ -4488,6 +4501,10 @@ final class AppSettings: ObservableObject {
     @Published var showHUD: Bool {
         didSet { UserDefaults.standard.set(showHUD, forKey: "showHUD") }
     }
+    /// The bar at the top of the picture goes away. See `HandleShows`.
+    @Published var hidesHandle: Bool {
+        didSet { UserDefaults.standard.set(hidesHandle, forKey: "hidesHandle") }
+    }
     /// Keep the display from dimming/locking while streaming (default on).
     @Published var keepScreenAwake: Bool {
         didSet { UserDefaults.standard.set(keepScreenAwake, forKey: "keepScreenAwake") }
@@ -4568,6 +4585,7 @@ final class AppSettings: ObservableObject {
         self.playPCaudio = defaults.flag(forKey: "playPCaudio")
         self.allowUSB = defaults.flag(forKey: "allowUSB")
         self.showHUD = defaults.flag(forKey: "showHUD")
+        self.hidesHandle = defaults.bool(forKey: "hidesHandle")
         self.keepScreenAwake = defaults.flag(forKey: "keepScreenAwake")
         self.autoResumeOnForeground =
             defaults.flag(forKey: "autoResumeOnForeground")

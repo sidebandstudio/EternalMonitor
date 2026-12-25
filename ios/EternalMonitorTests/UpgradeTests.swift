@@ -100,6 +100,40 @@ final class UpgradeTests: XCTestCase {
         XCTAssertEqual(manager.state, .disconnected, "nor connect when the app opens")
     }
 
+    /// The first start of this version. 0.3 kept the PC and its pairing, and
+    /// nothing about going back to it.
+    func testTheFirstStartGoesBackToThePairedPC() async throws {
+        let host = FakeUDPHost(), token = Data(repeating: 7, count: 16), defaults = UserDefaults.standard
+        defaults.set(Int(host.port), forKey: "lastPort")
+        func opened(paired: Bool = true) throws -> ConnectionManager {
+            defaults.removeObject(forKey: "returnToLastPC")
+            let pairings = PairingStore(storage: Pairings())
+            if paired { try pairings.save(token: token, hostName: "Desk PC", address: PairingStore.address(host: "127.0.0.1", port: host.port)) }
+            let manager = ConnectionManager(timing: .init(connectTimeoutSeconds: 5), pairingStore: pairings)
+            manager.findPCs = { _ in [] }
+            manager.returnToLastPC()
+            return manager
+        }
+        XCTAssertEqual(try opened().state, .disconnected, "Connect by itself is off")
+
+        defaults.set(true, forKey: "autoReconnect")
+        defaults.set(true, forKey: "autoResumeOnForeground")
+        XCTAssertEqual(try opened(paired: false).state, .disconnected, "nothing says which PC it was")
+        let manager = try opened()
+        defer { manager.cancel() }
+        XCTAssertEqual(ConnectFacts(manager).screen, .returning)
+        let accepted = await Task.detached { host.acceptSession(authToken: token) }.value
+        XCTAssertTrue(accepted, "the iPad never asked its PC")
+        host.sendKeyframe(try FakeUDPHost.keyframe())
+        try await until("streaming without a tap") { manager.state == .connected }
+
+        // Somebody ended it since: that is remembered as before.
+        manager.cancel()
+        XCTAssertEqual(defaults.object(forKey: "returnToLastPC") as? Bool, false)
+        manager.returnToLastPC()
+        XCTAssertEqual(manager.state, .disconnected)
+    }
+
     func testALostPCIsLeftAlone() async throws {
         let host = FakeUDPHost()
         let manager = try await stream(host)
@@ -120,5 +154,14 @@ final class UpgradeTests: XCTestCase {
         let features = try XCTUnwrap(host.lastHello).featureCaps
         XCTAssertNotEqual(features & Hello2.featureWantsInput, 0)
         XCTAssertEqual(features & Hello2.featureWantsAudio, 0)
+    }
+}
+
+private final class Pairings: PairingStorage {
+    private var values: [String: Data] = [:]
+    func records() throws -> [PairingRecord] { values.map { PairingRecord(account: $0.key, token: $0.value) } }
+    func save(account: String, token: Data) throws { values[account] = token }
+    func remove(account: String?) throws {
+        if let account { values.removeValue(forKey: account) } else { values.removeAll() }
     }
 }

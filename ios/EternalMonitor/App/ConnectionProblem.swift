@@ -340,7 +340,7 @@ enum USBStatusText {
         case "USB: off": return L("Off. Turn on to connect with a cable.")
         case "USB: waiting for a cable" where appleDevicesUnreachable:
             return L("Last time, your PC couldn't reach Apple Devices. Open it on the PC, or get it from the Microsoft Store.")
-        case "USB: waiting for a cable", "USB: disconnected": return L("Plug in the cable and open EternalMonitor on your PC.")
+        case "USB: waiting for a cable", "USB: disconnected": return L("Plug in the cable and open EternalMonitor on your computer.")
         case "USB: connecting": return L("Connecting over the cable…")
         case "USB: unavailable": return L("The cable can't be used right now. Wi-Fi still works.")
         default:

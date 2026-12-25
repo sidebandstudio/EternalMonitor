@@ -24,7 +24,7 @@ pub fn nothing_is_covered(h: &Harness<'_, AnalyzerApp>, width: f32, place: &str)
         .filter(|node| {
             matches!(
                 node.accesskit_node().role(),
-                Role::Label | Role::Button | Role::Link | Role::RadioButton
+                Role::Label | Role::Button | Role::CheckBox | Role::Link | Role::RadioButton
             )
         })
         // The whole row that opens is its button.

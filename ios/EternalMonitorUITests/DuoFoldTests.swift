@@ -96,6 +96,16 @@ final class DuoFoldTests: UITestCase {
         app.tapControl("display.disconnect", until: app.buttons["connect.addressBack"])
     }
 
+    /// The longest title of the address page still leaves the buttons in sight.
+    func testTheAddressButtonsStayAboveTheKeyboard() {
+        fold(to: 0)
+        let app = launchPreview("address", [:], ["-appLanguage", "de"])
+        let connect = app.buttons["connect.button"]
+        XCTAssertTrue(connect.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 15))
+        assertAboveTheKeyboard([connect, app.buttons["connect.addressBack"]], app, on: .outer)
+    }
+
     /// Folding in the middle of any connect screen keeps that screen.
     func testEveryConnectScreenStaysAcrossFolds() {
         for (mode, stays) in [("welcome", "welcome.find"), ("two", "connect.notHere"), ("none", "connect.type"), ("cable", "connect.cableBack"),
