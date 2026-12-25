@@ -204,6 +204,9 @@ if (shots/'manifest.json').is_file():
             if shot in [('DeckScreenTests/testTheFirstTouchInTheDarkOnlyWakesIt()', 'deck-dark'),
                         ('DeckScreenTests/testTheFirstTouchPressesAButtonWhileTheComputerIsThere()', 'deck-darker')]:
                 plain.add(attachment['exportedFileName'])
+            # With the largest text of a small iPhone nothing but words is there.
+            if shot == ('CameraScreenTests/testACameraWithoutAPictureSaysSo()', 'camera-dark-no-picture'):
+                plain.add(attachment['exportedFileName'])
             # Evidence of a simulator that got stuck while opening, on whatever
             # screen that happened.
             if shot[1].endswith('never-finished-opening'):
