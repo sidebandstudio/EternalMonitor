@@ -875,6 +875,31 @@ which few people knew. Now the PC reaches the iPad by itself
 - Older iPad apps say that Apple Devices is missing when a PC doesn't offer
   `HOSTCAP_USB`. A PC with its own way always offers it.
 
+### The app's header is the window's bar
+
+Windows' own bar stood above the app's header, in the accent colour. On
+Windows the window keeps Windows' frame, and only the strip on top becomes
+part of the page (`WM_NCCALCSIZE`). The header answers `WM_NCHITTEST` as a
+bar does, so dragging, Snap with its menu, double clicks, the window menu,
+the shadow and the edges stay Windows' own. The three buttons are drawn by the
+app and send the same commands as Windows' would. With high contrast, or if
+the strip can't be taken, Windows' bar is there.
+
+On a Mac the page reaches under a transparent title bar, and the system's own
+three buttons are moved to the middle of the header. AppKit puts them back
+with every new size, so they are placed again on each one and before each
+picture. In full screen they are the system's.
+
+Rejected: a window without a frame, which would have to build the shadow,
+Snap and the edges again. An empty toolbar on a Mac, which places the buttons
+by itself, but on macOS 15 takes the clicks meant for the header.
+
+### A large window grows the page
+
+Up to 1200 points wide nothing changes. Above that the home page grows for its
+desk, settings stand in two columns, and pages with one list to read stay as
+wide as they were: a long line is harder to read.
+
 ## Deferred
 
 - Physical iPad and full reference-PC campaign results: tracked in the hardware runbook.
