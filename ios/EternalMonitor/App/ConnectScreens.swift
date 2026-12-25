@@ -217,9 +217,11 @@ struct PCsScreen<Notices: View>: View {
     let notHere: () -> Void
     /// A cable is in and waits for the user.
     var cable: (() -> Void)?
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        GeometryReader { geometry in page(rows: geometry.size.width < 600 || geometry.size.isLowPage) }
+        // Very large, a name needs the width of an iPad mini.
+        GeometryReader { geometry in page(rows: geometry.size.width < (textSize.isAccessibilitySize ? 900 : 600) || geometry.size.isLowPage) }
     }
 
     private func page(rows: Bool) -> some View {
