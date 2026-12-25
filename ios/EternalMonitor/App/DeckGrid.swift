@@ -312,6 +312,8 @@ struct DeckTile: View {
                 }
             }
             .opacity(now.look == .gone || !model.isConnected || model.deck.notReady != nil ? 0.5 : 1)
+            // Without it iOS 17 finds no button in a tile at half strength.
+            .contentShape(Rectangle())
             .background { if let editor, !isLifted { DeckSpot(mover: mover, kind: .button(button.id)) { menu(editor) } } }
             .accessibilityActions {
                 if let editor { ForEach(menu(editor).flat) { item in Button(item.spoken ?? item.title, action: item.act) } }
