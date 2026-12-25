@@ -219,6 +219,8 @@ struct Browser {
     video_types: Option<(u8, u8)>,
     started: Instant,
     last_word: Instant,
+    /// What it says about the PC's sound in every word.
+    plays_sound: bool,
     closed: bool,
 }
 
@@ -317,6 +319,7 @@ impl Browser {
             video_types: None,
             started: now,
             last_word: now,
+            plays_sound: false,
             closed: false,
         }
     }
@@ -432,7 +435,7 @@ impl Browser {
         if ready && now.duration_since(self.last_word) >= Duration::from_millis(500) {
             self.last_word = now;
             let time = now.duration_since(self.started).as_millis() as u64;
-            self.say(&json!({ "time": time, "video": self.counts() }));
+            self.say(&json!({ "time": time, "video": self.counts(), "sound": self.plays_sound }));
         }
     }
 
@@ -823,6 +826,10 @@ fn a_paired_browser_controls_the_pc_and_hears_it() {
     );
 
     viewer.until("heard the PC", |browser| browser.audio.len() >= 50);
+    // The PC plays too until the page says that it plays the sound.
+    assert!(!host.shared.sound_can_move(false));
+    viewer.plays_sound = true;
+    viewer.until("said so", |_| host.shared.sound_can_move(false));
     let steps: Vec<_> = viewer
         .audio
         .windows(2)
