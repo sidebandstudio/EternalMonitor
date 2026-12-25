@@ -468,6 +468,11 @@ final class OnlyPrivatelyTests: XCTestCase {
     /// The question about a new PC on the cable stays until the person says
     /// yes, whatever the PC asks for meanwhile. One tap is enough.
     func testTheQuestionOverTheCableStaysAndOneTapAnswersIt() async throws {
+        // The tap takes the line that is held. No listener at the app's real port.
+        let previousPort = ProcessInfo.processInfo.environment["EM_USB_PORT"]
+        defer { if let previousPort { setenv("EM_USB_PORT", previousPort, 1) } else { unsetenv("EM_USB_PORT") } }
+        setenv("EM_USB_PORT", "0", 1)
+        UserDefaults.standard.set(true, forKey: "allowUSB")
         let pc = newPCOnTheCable(); pc.start(); defer { pc.stop() }
         let manager = try app(for: pc, paired: false); defer { manager.cancel() }
         manager.acceptUSBLink(try await pc.plugIn())
