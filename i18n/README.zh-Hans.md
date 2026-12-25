@@ -28,7 +28,7 @@
 
 | 在电脑上 | 在 iPad 或 iPhone 上 |
 | --- | --- |
-| **Windows 10 或 11**<br>[下载 Windows 版](https://eternalmonitor.dev/zh-hans/download.html) | **iPad**<br>[在 App Store 下载](https://apps.apple.com/app/id6774838098) |
+| **Windows 10 或 11**<br>[下载 Windows 版](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe) | **iPad**<br>[在 App Store 下载](https://apps.apple.com/app/id6774838098) |
 | **搭载 Apple 芯片的 Mac**<br>[下载 Mac 版](https://eternalmonitor.dev/zh-hans/download.html#mac) | **iPhone 和 iPhone Duo**<br>[通过 TestFlight 获取](https://eternalmonitor.dev/zh-hans/download.html#iphone) |
 
 用 Mac 或 iPhone 的话，请在两台设备上都安装 [0.4 Beta](https://eternalmonitor.dev/zh-hans/download.html?channel=beta)，里面还有摄像头和 Deck 功能。

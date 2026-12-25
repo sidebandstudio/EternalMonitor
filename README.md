@@ -26,7 +26,7 @@ Free forever. Open source.
 
 | On your computer | On your iPad or iPhone |
 | --- | --- |
-| **Windows 10 or 11**<br>[Download for Windows](https://eternalmonitor.dev/download.html) | **iPad**<br>[Get it on the App Store](https://apps.apple.com/app/id6774838098) |
+| **Windows 10 or 11**<br>[Download for Windows](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe) | **iPad**<br>[Get it on the App Store](https://apps.apple.com/app/id6774838098) |
 | **Mac with an Apple chip**<br>[Download for Mac](https://eternalmonitor.dev/download.html#mac) | **iPhone and iPhone Duo**<br>[Get it on TestFlight](https://eternalmonitor.dev/download.html#iphone) |
 
 For a Mac or an iPhone, get the [0.4 Beta](https://eternalmonitor.dev/download.html?channel=beta) on both devices. It has the webcam and the Deck too.

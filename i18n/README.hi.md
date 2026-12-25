@@ -28,7 +28,7 @@
 
 | आपके कंप्यूटर पर | आपके iPad या iPhone पर |
 | --- | --- |
-| **Windows 10 या 11**<br>[Windows के लिए डाउनलोड करें](https://eternalmonitor.dev/hi/download.html) | **iPad**<br>[App Store से डाउनलोड करें](https://apps.apple.com/app/id6774838098) |
+| **Windows 10 या 11**<br>[Windows के लिए डाउनलोड करें](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe) | **iPad**<br>[App Store से डाउनलोड करें](https://apps.apple.com/app/id6774838098) |
 | **Apple चिप वाला Mac**<br>[Mac के लिए डाउनलोड करें](https://eternalmonitor.dev/hi/download.html#mac) | **iPhone और iPhone Duo**<br>[TestFlight से पाएँ](https://eternalmonitor.dev/hi/download.html#iphone) |
 
 Mac या iPhone के लिए दोनों डिवाइस पर [0.4 Beta](https://eternalmonitor.dev/hi/download.html?channel=beta) इंस्टॉल करें। इसमें वेबकैम और Deck भी हैं।
