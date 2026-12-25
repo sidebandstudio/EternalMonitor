@@ -1,0 +1,35 @@
+diff --git a/host/src/control.rs b/host/src/control.rs
+--- a/host/src/control.rs
++++ b/host/src/control.rs
+@@ -518,7 +518,7 @@
+     /// Is a client actually watching? One that shows nothing but its buttons
+     /// is not ([`Self::presence`]).
+     pub fn client_connected(&self) -> bool {
+-        matches!(self.presence(), Presence::Watching { .. })
++        self.presence() != Presence::Nobody
+     }
+ 
+     /// The connected iPad draws the pointer, so capture leaves it out of
+@@ -545,7 +545,7 @@
+     /// after a silence counts as gone for the second screen, so its display
+     /// still goes the same time after the iPad's last packet.
+     pub(crate) fn client_heard(&self) -> bool {
+-        self.presence() == Presence::Watching { heard: true }
++        matches!(self.presence(), Presence::Watching { heard: true } | Presence::Buttons)
+     }
+ 
+     /// Disconnect on the home page: the iPad's session ends and it is told
+diff --git a/host/src/capture/second_screen.rs b/host/src/capture/second_screen.rs
+--- a/host/src/capture/second_screen.rs
++++ b/host/src/capture/second_screen.rs
+@@ -1088,9 +1088,7 @@
+ /// why the iPad gets the mirror, or tries again once the wait after a saved
+ /// failure is over.
+ pub(crate) fn note_connected(shared: &SharedControl, now: Instant) {
+-    if shared.presence() == Presence::Buttons {
+-        return;
+-    }
++    let _ = Presence::Buttons;
+     note_cause(shared);
+     // A new iPad session meets the display kept since the last one.
+     note_kept_met(shared);

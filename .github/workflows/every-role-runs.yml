@@ -1,0 +1,64 @@
+name: Every role with every mode, runs
+
+# Only for this branch.
+on:
+  push:
+    branches: [test/0.4-every-role]
+
+concurrency:
+  group: every-role-${{ github.sha }}
+
+permissions:
+  contents: read
+
+jobs:
+  every-role:
+    name: ${{ matrix.variant }}, ${{ matrix.way }}
+    # The real app with the real PC program, by proto/testdata/every_role.json.
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        way: [wifi]
+        variant: ["PC without 1", "app without 435, PC without 3", "app without 435"]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - name: Take out what this run is to miss
+        if: matrix.variant != 'as it is'
+        run: git apply ".github/every-role/${{ matrix.variant }}.patch"
+      - name: Install XcodeGen and streaming SDK
+        run: |
+          brew install xcodegen ffmpeg@7 pkgconf
+          echo "PKG_CONFIG_PATH=$(brew --prefix ffmpeg@7)/lib/pkgconfig" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: every-role
+          cache-on-failure: true
+      - name: Create iPad simulator
+        id: sim
+        run: |
+          UDID=$(python3 scripts/ci_simulator.py ciroles com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M4-8GB com.apple.CoreSimulator.SimRuntime.iOS-18-6)
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+      - name: Meet in every combination
+        env:
+          EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
+        run: GITHUB_ACTIONS=once scripts/e2e_every_role.sh ${{ matrix.way }}
+      - name: Check the every-role artifact for secret values
+        id: evidence-scan
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/artifact_secrets.py scan --secrets GITHUB_TOKEN build/e2e/
+      - name: Retain what each meeting showed
+        if: always() && steps.evidence-scan.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: every-role-${{ matrix.variant }}-${{ matrix.way }}
+          path: build/e2e/
+          retention-days: 7
