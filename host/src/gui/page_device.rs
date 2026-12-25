@@ -22,6 +22,7 @@ use eternal_wire::v2::control::{
 use super::desk::{self, Shows};
 use super::home::{about, problem_card, title};
 use super::icons::{self, Icon};
+use super::settings_advanced::section;
 use super::theme::*;
 use super::widgets::{self, Dot, GAP, ROW_INSET};
 use super::{AnalyzerApp, ClientSnapshot, Platform, ScreenMode};
@@ -31,7 +32,7 @@ use crate::device_settings::Failure;
 use crate::i18n::{self, tr, trf};
 use crate::input::Touch;
 use crate::picture::{Instead, Picture};
-use crate::settings::KnownSetting;
+use crate::settings::{KnownIpad, KnownSetting};
 use crate::transport::session::ClientInfo;
 use crate::vdd_settings::TextSize;
 
@@ -62,6 +63,8 @@ pub(super) struct DevicePage {
     /// It was typed: the pencil gets the keyboard back.
     named: bool,
     advanced_open: bool,
+    /// One that was here before the last, chosen to look at.
+    other: Option<u64>,
 }
 
 impl DevicePage {
@@ -71,6 +74,7 @@ impl DevicePage {
         self.failure = None;
         self.naming = None;
         self.named = false;
+        self.other = None;
     }
 }
 
@@ -99,6 +103,8 @@ pub(super) struct Device {
     /// What it is asked for now, and since when.
     wishes: BTreeMap<u8, (Vec<u8>, Instant)>,
     last_seen: Option<u64>,
+    /// Another one than the last: whatever is connected isn't this one.
+    other: bool,
 }
 
 impl Device {
@@ -217,9 +223,26 @@ impl AnalyzerApp {
         }
     }
 
-    /// The iPad that has a page: the one that was here last.
+    /// The iPad the page is about: the one that was here last, or another
+    /// that was chosen there.
+    pub(super) fn shown_ipad(&self) -> Option<&KnownIpad> {
+        let other = self.device.other;
+        let other = self.other_ipads.iter().find(|ipad| Some(ipad.id) == other);
+        other.or(self.last_ipad.as_ref())
+    }
+
     fn device_known(&self, client: &ClientSnapshot) -> Option<Device> {
-        let known = self.last_ipad.as_ref()?;
+        let known = self.shown_ipad()?;
+        if Some(known.id) != self.last_ipad.as_ref().map(|last| last.id) {
+            return Some(Device {
+                name: known.name.clone(),
+                stands: Stands::Away,
+                settings: known.settings.clone(),
+                wishes: BTreeMap::new(),
+                last_seen: known.last_seen,
+                other: true,
+            });
+        }
         let said = client
             .session_id
             .and_then(|session| self.control.shared.device_settings.said(session));
@@ -244,6 +267,7 @@ impl AnalyzerApp {
             settings: known.settings.clone(),
             wishes,
             last_seen: known.last_seen,
+            other: false,
         })
     }
 
@@ -260,10 +284,16 @@ impl AnalyzerApp {
 
     pub(super) fn device_page(&mut self, ui: &mut Ui, client: &ClientSnapshot) {
         let Some(device) = self.device_known(client) else {
-            // Forgotten.
-            self.page = super::Page::Home;
-            self.device.close();
-            ui.ctx().request_repaint();
+            info_card(
+                ui,
+                tr("Open EternalMonitor on your iPad to see its settings here"),
+                tr("You can change the picture at any time."),
+            );
+            widgets::group(ui, tr("Picture"), |ui| self.picture_rows(ui, client, None));
+            ui.add_space(GAP);
+            self.device_more(ui, None);
+            ui.add_space(4.0);
+            self.device_foot(ui, None);
             return;
         };
         self.device_head(ui, client, &device);
@@ -275,36 +305,73 @@ impl AnalyzerApp {
             });
         }
         widgets::group(ui, tr("Picture"), |ui| {
-            self.device_picture(ui, client, &device)
+            self.picture_rows(ui, client, Some(&device))
         });
-        if own {
+        // For the graphics tablet and for Windows apps.
+        if own && self.platform == Platform::Windows {
             ui.add_enabled_ui(device.live(), |ui| {
                 ui.spacing_mut().item_spacing.y = 10.0;
-                // For the graphics tablet and for Windows apps.
-                if self.platform == Platform::Windows {
-                    widgets::group(ui, tr("Drawing"), |ui| self.device_drawing(ui, &device));
-                }
-                ui.add_space(GAP);
-                self.device_advanced(ui, &device);
+                widgets::group(ui, tr("Drawing"), |ui| self.device_drawing(ui, &device));
             });
         }
+        ui.add_space(GAP);
+        self.device_more(ui, Some(&device));
         ui.add_space(4.0);
-        let foot = if own {
-            tr("Your iPad keeps these settings, so they are the same on every computer you use it with. Language, help and how it connects stay on the iPad.")
-        } else {
-            tr("Language, help and how it connects stay on the iPad.")
-        };
-        widgets::wrapped(ui, foot, faint);
-        ui.add_space(8.0);
+        self.device_foot(ui, Some(&device));
         if matches!(device.stands, Stands::Live | Stands::Between) {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
+        }
+    }
+
+    /// What counts for whom.
+    fn device_foot(&self, ui: &mut Ui, device: Option<&Device>) {
+        let mut lines = vec![self.platform.says(
+            tr("Marked rows are the same for every device that uses this PC."),
+            tr("Marked rows are the same for every device that uses this Mac."),
+        )];
+        if device.is_some_and(Device::has_settings) {
+            lines.push(self.platform.says(
+                tr("Text size and second screen size are kept on this PC, for this iPad only."),
+                tr("Text size is kept on this Mac, for this iPad only."),
+            ));
+            lines.push(tr("Your iPad keeps the rest itself, the same on every computer you use it with. Language, help and how it connects stay on the iPad."));
+        } else {
+            lines.push(tr("Language, help and how it connects stay on the iPad."));
+        }
+        widgets::wrapped(ui, &i18n::join(&lines), faint);
+        ui.add_space(8.0);
+    }
+
+    /// The iPads this PC knows, where there are several.
+    fn choose_ipad(&mut self, ui: &mut Ui) {
+        let shown = self.shown_ipad().map(|ipad| ipad.id);
+        let mut picked = None;
+        let known = || self.last_ipad.iter().chain(&self.other_ipads);
+        let names: Vec<_> = known().map(|ipad| ipad.name.as_str()).collect();
+        draw_names(ui.ctx(), &names);
+        let label = tr("Another iPad");
+        let combo = widgets::combo(ui.id().with("ipads"), label, 150.0).show_ui(ui, |ui| {
+            for ipad in known() {
+                let name = i18n::bidi::visual_name(&ipad.name);
+                let item = egui::Button::selectable(Some(ipad.id) == shown, name);
+                if widgets::menu_item(ui, item).clicked() {
+                    picked = Some(ipad.id);
+                }
+            }
+        });
+        widgets::name_combo(ui, &combo.response, label);
+        widgets::automation_id(&combo.response, label);
+        if let Some(id) = picked {
+            self.device.close();
+            self.device.other = Some(id);
         }
     }
 
     // ── Its name, and how it is connected ───────────────────────────────────
 
     fn device_head(&mut self, ui: &mut Ui, client: &ClientSnapshot, device: &Device) {
-        let away = client.info.is_none();
+        let away = client.info.is_none() || device.other;
+        let several = !self.other_ipads.is_empty();
         let screens = self.control.shared.desk.screens();
         let shows = match self.screen_mode() {
             _ if away => Shows::Outline,
@@ -313,12 +380,14 @@ impl AnalyzerApp {
             ScreenMode::Second => Shows::Second { zoom: 1.0 },
             ScreenMode::Mirror => Shows::Mirror,
         };
+        ui.add_space(6.0);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 18.0;
             let (picture, _) = ui.allocate_exact_size(vec2(104.0, 78.0), Sense::hover());
             desk::portrait(ui, picture.shrink(2.0), &screens, shows, !away);
+            let choice = if several { 178.0 } else { 0.0 };
             ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), 78.0),
+                vec2(ui.available_width() - choice, 78.0),
                 Layout::top_down(Align::Min),
                 |ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
@@ -344,6 +413,11 @@ impl AnalyzerApp {
                     });
                 },
             );
+            if several {
+                let rest = vec2(ui.available_width(), 78.0);
+                let layout = Layout::right_to_left(Align::Center);
+                ui.allocate_ui_with_layout(rest, layout, |ui| self.choose_ipad(ui));
+            }
         });
     }
 
@@ -587,13 +661,15 @@ impl AnalyzerApp {
         self.device_switch(ui, device, DEVICE_SCREEN_ON, tr("Keep the screen on"), text);
     }
 
-    fn picture_row(&mut self, ui: &mut Ui, client: &ClientSnapshot, device: &Device) {
+    fn picture_row(&mut self, ui: &mut Ui, client: &ClientSnapshot, device: Option<&Device>) {
         let fixed = self.overrides.target_fps.env();
         let current = self.picture().filter(|_| fixed.is_none());
         let instead = self.control.shared.picture.lock().instead();
         let second = *self.control.shared.vdd_status.lock() == VddStatus::Active;
         let ipad = client.info.as_ref().filter(|info| !info.only_deck());
-        let text = picture_text(self.platform, current, ipad, device.live(), instead, second);
+        let ipad = ipad.filter(|_| device.is_some_and(|device| !device.other));
+        let live = device.is_some_and(Device::live);
+        let text = picture_text(self.platform, current, ipad, live, instead, second);
         let options = [
             (Some(Picture::Automatic), tr("Automatic")),
             (Some(Picture::Sharper), tr("Sharper")),
@@ -611,8 +687,19 @@ impl AnalyzerApp {
         }
     }
 
-    fn device_picture(&mut self, ui: &mut Ui, client: &ClientSnapshot, device: &Device) {
-        self.picture_row(ui, client, device);
+    fn picture_rows(&mut self, ui: &mut Ui, client: &ClientSnapshot, device: Option<&Device>) {
+        let all = tr("All iPads");
+        widgets::tagged(ui, all, |ui| self.picture_row(ui, client, device));
+        if device.is_some_and(|device| !device.other) {
+            self.text_size_row(ui, client);
+        }
+        if self.platform == Platform::Windows && !self.tablet_mode() {
+            widgets::rule(ui);
+            widgets::tagged(ui, all, |ui| self.monitor_row(ui));
+        }
+    }
+
+    fn text_size_row(&mut self, ui: &mut Ui, client: &ClientSnapshot) {
         let shared = self.control.shared.clone();
         let shown = client.info.as_ref().is_some_and(|info| !info.only_deck());
         let menu = (shown && self.second_screen_shapes())
@@ -733,56 +820,81 @@ impl AnalyzerApp {
         }
     }
 
-    fn device_advanced(&mut self, ui: &mut Ui, device: &Device) {
+    /// What is seldom needed: the second screen and the limits, which are
+    /// this PC's, and what the iPad itself has under Advanced.
+    fn device_more(&mut self, ui: &mut Ui, device: Option<&Device>) {
         widgets::list_card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
             let open = self.device.advanced_open;
+            let windows = self.platform == Platform::Windows;
             let text = self.platform.says(
-                tr("Frame rate, live numbers, ⌘ key."),
-                tr("Frame rate and live numbers."),
+                tr("Second screen size, orientation, limits, live numbers."),
+                tr("Limits and live numbers."),
             );
-            if widgets::fold_row(ui, tr("Advanced"), text, open).clicked() {
+            if widgets::fold_row(ui, tr("More"), text, open).clicked() {
                 self.device.advanced_open = !open;
             }
-            widgets::fold(ui, "device-advanced", self.device.advanced_open, |ui| {
-                widgets::rule(ui);
-                let options = [(0, tr("Automatic")), (30, "30"), (60, "60"), (120, "120")];
-                let text = tr("Automatic is right for most people.");
-                self.device_choice(
-                    ui,
-                    device,
-                    DEVICE_FRAME_RATE,
-                    tr("Frame rate"),
-                    text,
-                    &options,
-                );
-                widgets::rule(ui);
-                let text = tr("In a corner of the iPad.");
-                self.device_switch(
-                    ui,
-                    device,
-                    DEVICE_LIVE_NUMBERS,
-                    tr("Show live numbers"),
-                    text,
-                );
-                // There it is Command, whatever this says.
-                if self.platform == Platform::Mac {
-                    return;
+            widgets::fold(ui, "device-more", self.device.advanced_open, |ui| {
+                let all = tr("All iPads");
+                if windows {
+                    section(ui, tr("Second screen"));
+                    let here = device.is_some_and(|device| !device.other);
+                    self.second_screen_size_row(ui, here);
+                    widgets::rule(ui);
+                    widgets::tagged(ui, all, |ui| self.orientation_row(ui));
                 }
-                widgets::rule(ui);
-                let options = [(COMMAND_CONTROL, "Ctrl"), (COMMAND_WINDOWS, "Win")];
-                let text = tr("On a keyboard at the iPad.");
-                self.device_choice(
-                    ui,
-                    device,
-                    DEVICE_COMMAND_KEY,
-                    tr("⌘ key acts as"),
-                    text,
-                    &options,
-                );
+                section(ui, tr("Limits"));
+                widgets::tagged(ui, all, |ui| {
+                    self.frame_rate_row(ui);
+                    widgets::rule(ui);
+                    self.limit_row(ui);
+                });
+                let Some(device) = device.filter(|device| device.has_settings()) else {
+                    return;
+                };
+                section(ui, tr("On the iPad"));
+                ui.add_enabled_ui(device.live(), |ui| self.device_seldom(ui, device));
             });
         });
+    }
+
+    fn device_seldom(&mut self, ui: &mut Ui, device: &Device) {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let options = [(0, tr("Automatic")), (30, "30"), (60, "60"), (120, "120")];
+        let text = tr("Automatic is right for most people.");
+        self.device_choice(
+            ui,
+            device,
+            DEVICE_FRAME_RATE,
+            tr("Frame rate"),
+            text,
+            &options,
+        );
+        widgets::rule(ui);
+        let text = tr("In a corner of the iPad.");
+        self.device_switch(
+            ui,
+            device,
+            DEVICE_LIVE_NUMBERS,
+            tr("Show live numbers"),
+            text,
+        );
+        // There it is Command, whatever this says.
+        if self.platform == Platform::Mac {
+            return;
+        }
+        widgets::rule(ui);
+        let options = [(COMMAND_CONTROL, "Ctrl"), (COMMAND_WINDOWS, "Win")];
+        let text = tr("On a keyboard at the iPad.");
+        self.device_choice(
+            ui,
+            device,
+            DEVICE_COMMAND_KEY,
+            tr("⌘ key acts as"),
+            text,
+            &options,
+        );
     }
 }
 
@@ -838,9 +950,7 @@ fn picture_text(
 ) -> String {
     let instead = instead.filter(|_| ipad.is_some());
     let text = match picture {
-        None => {
-            tr("Your own settings, from Advanced in Settings. Choosing one here replaces them.")
-        }
+        None => tr("Your own limits, from More. Choosing one here replaces them."),
         Some(Picture::Automatic) => tr("Picks the best for your Wi-Fi or cable."),
         Some(Picture::Smoother) if ipad.is_some_and(|ipad| (1..120).contains(&ipad.refresh_hz)) => {
             tr("The screen of this iPad can't show it, so it looks like Automatic.")
@@ -849,7 +959,7 @@ fn picture_text(
             if ipad.is_some_and(|ipad| (1..120).contains(&ipad.preferred_fps)) =>
         {
             if has_frame_rate {
-                tr("Under Advanced, set Frame rate to Automatic or 120.")
+                tr("Under More, set Frame rate to Automatic or 120.")
             } else {
                 tr("On your iPad, open EternalMonitor's Settings and set Frame rate to Automatic or 120.")
             }

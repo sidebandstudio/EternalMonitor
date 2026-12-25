@@ -942,3 +942,93 @@ fn an_ipad_that_is_not_paired_keeps_its_settings(pc: &Pc, results: &mut Snapshot
     let here = "Under Advanced, set Frame rate to Automatic or 120.";
     assert!(shows(&app, here));
 }
+
+/// Both pages of settings in every state, to look at: `EM_UI_REVIEW_DIR` says
+/// where to.
+#[test]
+#[ignore = "writes review images; run explicitly"]
+fn review_settings() {
+    use egui_kittest::kittest::By;
+    use eternal_host::i18n::{self, Lang};
+    let folder = PathBuf::from(std::env::var("EM_UI_REVIEW_DIR").expect("EM_UI_REVIEW_DIR"));
+    let pc = Pc::new();
+    let save = |page: &mut Harness<'_, AnalyzerApp>, name: &str| {
+        page.run_steps(12);
+        let path = folder.join(format!("{name}.png"));
+        page.render().unwrap().save(path).unwrap();
+    };
+    // By its name in English, whatever the language, if it is there.
+    let go = |page: &mut Harness<'_, AnalyzerApp>, id: &str| {
+        let wanted = id.to_owned();
+        let by = By::new().predicate(move |node| {
+            node.author_id() == Some(&wanted)
+                && matches!(node.role(), Role::Button | Role::Tab | Role::ComboBox)
+        });
+        let there = page.query(by).map(|node| node.click()).is_some();
+        page.run_steps(12);
+        there
+    };
+    let one = |lang: Option<Lang>| SettingsFile {
+        language: lang.map(|lang| lang.code().into()),
+        last_ipad: Some(KnownIpad {
+            id: 7,
+            name: IPAD.into(),
+            ..Default::default()
+        }),
+        ..second_screen()
+    };
+    const TALL: Vec2 = vec2(820.0, 1720.0);
+    for lang in [None, Some(Lang::De), Some(Lang::Ar)] {
+        let code = lang.map_or("en", |lang| lang.code());
+        pc.save(one(lang));
+        let shared = shared();
+        let ipad = Ipad::new(&shared);
+        for (size, name) in [(OPENS, "normal"), (SMALLEST, "smallest"), (TALL, "tall")] {
+            let mut page = window(&shared, size, 1.0);
+            ipad.say();
+            go(&mut page, "iPad settings");
+            if size == TALL && !go(&mut page, "More") {
+                go(&mut page, "Advanced");
+            }
+            save(&mut page, &format!("{code}-device-{name}"));
+            if !go(&mut page, "This app") {
+                go(&mut page, "Back");
+                go(&mut page, "Settings");
+            }
+            if size == TALL {
+                go(&mut page, "Advanced");
+            }
+            save(&mut page, &format!("{code}-app-{name}"));
+        }
+        ipad.leave();
+    }
+    i18n::activate(Lang::En);
+
+    // It is away, and none has ever been here.
+    pc.save(one(None));
+    let shared = shared();
+    let ipad = Ipad::new(&shared);
+    let mut page = window(&shared, OPENS, 1.0);
+    ipad.leave();
+    go(&mut page, "iPad settings");
+    save(&mut page, "en-device-away");
+    // Another one comes, and the first is still known.
+    let _phone = Ipad::named(&shared, 8, "Living room iPad");
+    save(&mut page, "en-device-two");
+    if go(&mut page, "Another iPad") {
+        save(&mut page, "en-device-two-menu");
+        page.get_by_role_and_label(Role::Button, IPAD).click();
+        save(&mut page, "en-device-two-other");
+    }
+    let mut page = window(&shared, SMALLEST, 1.0);
+    go(&mut page, "iPad settings");
+    save(&mut page, "en-device-two-smallest");
+    pc.afresh();
+    let shared = self::shared();
+    let mut page = window(&shared, OPENS, 1.0);
+    go(&mut page, "Settings");
+    save(&mut page, "en-app-none");
+    if go(&mut page, "iPad settings") {
+        save(&mut page, "en-device-none");
+    }
+}

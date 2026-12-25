@@ -59,20 +59,6 @@ impl AnalyzerApp {
             widgets::fold(ui, "advanced", self.advanced_open, |ui| {
                 widgets::rule(ui);
                 self.live_numbers(ui, snap, client);
-                section(ui, tr("Screen"));
-                self.frame_rate_row(ui);
-                widgets::rule(ui);
-                self.limit_row(ui);
-                if windows {
-                    widgets::rule(ui);
-                    self.second_screen_size_row(ui);
-                    widgets::rule(ui);
-                    self.orientation_row(ui);
-                    if !self.tablet_mode() {
-                        widgets::rule(ui);
-                        self.monitor_row(ui);
-                    }
-                }
                 section(ui, tr("Video"));
                 self.video_format_row(ui);
                 if windows {
@@ -89,7 +75,7 @@ impl AnalyzerApp {
                 self.connection_rows(ui, snap);
                 section(ui, tr("Stream"));
                 self.stream_rows(ui, snap, client);
-                section(ui, tr("This app"));
+                section(ui, tr("About this app"));
                 if windows {
                     self.window_drawing_row(ui);
                     widgets::rule(ui);
@@ -159,7 +145,7 @@ impl AnalyzerApp {
 
     // ── Screen ──────────────────────────────────────────────────────────────
 
-    fn frame_rate_row(&mut self, ui: &mut Ui) {
+    pub(super) fn frame_rate_row(&mut self, ui: &mut Ui) {
         let fixed = self.overrides.target_fps.env();
         let current = match fixed {
             Some(_) => self.overrides.target_fps.value,
@@ -183,7 +169,7 @@ impl AnalyzerApp {
         }
     }
 
-    fn limit_row(&mut self, ui: &mut Ui) {
+    pub(super) fn limit_row(&mut self, ui: &mut Ui) {
         let current = self.settings_bitrate_mbps;
         let picked = choice_row(
             ui,
@@ -206,9 +192,11 @@ impl AnalyzerApp {
 
     /// The second screen's size: the iPad's own, a smaller one at its
     /// shape, a common one in another shape, or whatever Windows picks.
-    fn second_screen_size_row(&mut self, ui: &mut Ui) {
+    pub(super) fn second_screen_size_row(&mut self, ui: &mut Ui, here: bool) {
         let matching = self.settings_vdd_match;
-        let menu = crate::capture::vdd_resolution_menu(&self.control.shared);
+        let menu = here
+            .then(|| crate::capture::vdd_resolution_menu(&self.control.shared))
+            .flatten();
         let sizes = menu
             .as_ref()
             .filter(|_| matching)
@@ -262,7 +250,7 @@ impl AnalyzerApp {
         }
     }
 
-    fn orientation_row(&mut self, ui: &mut Ui) {
+    pub(super) fn orientation_row(&mut self, ui: &mut Ui) {
         let matching = self.settings_vdd_match;
         let on = self.control.shared.vdd_output.lock().is_some();
         let text = orientation_text(matching, on, self.second_screen_turns());
@@ -284,7 +272,7 @@ impl AnalyzerApp {
 
     /// The monitor Mirror shows. A graphics tablet has its own choice, on the
     /// home page.
-    fn monitor_row(&mut self, ui: &mut Ui) {
+    pub(super) fn monitor_row(&mut self, ui: &mut Ui) {
         let title = tr("Mirror this monitor");
         let text = tr("What the iPad shows with Mirror.");
         let current = self.mirror_display.clone();
@@ -806,7 +794,7 @@ impl AnalyzerApp {
         widgets::setting_row(
             ui,
             tr("Set everything to Automatic"),
-            tr("Each choice under Advanced that has Automatic goes back to it."),
+            tr("Each choice here and under More that has Automatic goes back to it."),
             widgets::button_width(ui, None, reset),
             |ui| {
                 clicked = widgets::button(ui, Tone::Secondary, None, reset).clicked();
@@ -886,7 +874,7 @@ impl AnalyzerApp {
 }
 
 /// A heading between Advanced's rows.
-fn section(ui: &mut Ui, title: &str) {
+pub(super) fn section(ui: &mut Ui, title: &str) {
     widgets::rule(ui);
     ui.add_space(16.0);
     let heading = ui.label(muted(title).family(medium()));

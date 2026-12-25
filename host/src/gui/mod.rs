@@ -563,6 +563,10 @@ pub struct AnalyzerApp {
     obs: page_obs::ObsPage,
     /// The iPad that showed a picture last.
     last_ipad: Option<crate::settings::KnownIpad>,
+    /// The ones that were here before it, the latest first.
+    other_ipads: Vec<crate::settings::KnownIpad>,
+    /// The page of settings that was open last.
+    settings_tab: Option<Page>,
     ipad_fit: Vec<crate::settings::IpadFit>,
     asks: screen_asks::ScreenAsks,
     device: page_device::DevicePage,
@@ -836,6 +840,8 @@ impl AnalyzerApp {
             buttons: Default::default(),
             obs: Default::default(),
             last_ipad: persisted.last_ipad,
+            other_ipads: persisted.other_ipads,
+            settings_tab: None,
             ipad_fit: persisted.ipad_fit,
             asks: Default::default(),
             device: Default::default(),
@@ -994,6 +1000,7 @@ impl AnalyzerApp {
                 .map_or_else(Default::default, |welcome| welcome.to_save()),
             whats_new_seen: self.news.seen.clone(),
             last_ipad: self.last_ipad.clone(),
+            other_ipads: self.other_ipads.clone(),
             ipad_fit: self.ipad_fit.clone(),
             keep_running_in_tray: self.settings_keep_running_in_tray,
             camera_for_calls: self.settings_camera,
@@ -1437,6 +1444,7 @@ impl AnalyzerApp {
         match crate::transport::v3::remove(&self.control.shared, None) {
             Ok(()) => {
                 self.last_ipad = None;
+                self.other_ipads.clear();
                 cable::forget();
             }
             Err(error) => self.pairing_failed("Could not reset pairing", &error),
@@ -1843,7 +1851,8 @@ impl eframe::App for AnalyzerApp {
         }
 
         self.draw_bar(ui, &snap);
-        if self.page == Page::Settings {
+        let settings = matches!(self.page, Page::Settings | Page::Device);
+        if settings {
             self.restart_bar(ui);
         }
         self.welcome_strip(ui, &client);
@@ -1865,8 +1874,8 @@ impl eframe::App for AnalyzerApp {
                         let page = ui.available_rect_before_wrap().shrink2(vec2(side, 0.0));
                         ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
                             // Each page fades and settles in when opened.
-                            let shown =
-                                widgets::appear(ui, egui::Id::new(("page", self.page)), 0.22);
+                            let page = if settings { Page::Settings } else { self.page };
+                            let shown = widgets::appear(ui, egui::Id::new(("page", page)), 0.22);
                             ui.add_space(4.0 + (1.0 - shown) * 10.0);
                             ui.set_opacity(shown);
                             ui.spacing_mut().item_spacing.y = 10.0;
@@ -1880,6 +1889,12 @@ impl eframe::App for AnalyzerApp {
                             // Rated at every report, whichever page shows it.
                             self.quality
                                 .update(client.session_id, client.report.as_ref());
+                            if settings {
+                                self.settings_tabs(ui);
+                                let tab = egui::Id::new(("tab", self.page));
+                                let shown = widgets::appear(ui, tab, 0.16);
+                                ui.multiply_opacity(shown);
+                            }
                             match self.page {
                                 Page::Home => self.home_page(ui, &snap, &client, window),
                                 Page::Performance => self.performance_page(ui, &snap, &client),
@@ -2139,7 +2154,12 @@ impl AnalyzerApp {
                                         if widgets::tool_button(ui, Icon::Gear, tr("Settings"))
                                             .clicked()
                                         {
-                                            open = Some(Page::Settings);
+                                            // The iPad's, when one is known.
+                                            let first = match self.last_ipad {
+                                                Some(_) => Page::Device,
+                                                None => Page::Settings,
+                                            };
+                                            open = Some(self.settings_tab.unwrap_or(first));
                                         }
                                         self.help_menu(ui, snap);
                                         if self.welcome.is_none() {

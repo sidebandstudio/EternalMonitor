@@ -1787,3 +1787,52 @@ fn film_first_start() {
     shoot(&mut home, 225);
     mac.afresh();
 }
+
+/// Both pages of settings, to look at: `EM_UI_REVIEW_DIR` says where to.
+#[test]
+#[ignore = "writes review images; run explicitly"]
+fn review_settings() {
+    let folder = std::env::var("EM_UI_REVIEW_DIR").expect("EM_UI_REVIEW_DIR");
+    let folder = Path::new(&folder);
+    let mac = Mac::new();
+    known_device().save().unwrap();
+    let shared = shared();
+    let ControlMessage::Hello2(mut hello) = hello(13, TOKEN) else {
+        unreachable!()
+    };
+    hello.feature_caps |= FEATURE_DEVICE_SETTINGS;
+    let hello = ControlMessage::Hello2(hello);
+    let now = Instant::now();
+    let mut session = shared.session.lock();
+    session.handle_control(cable(), 0, hello, &Fixture(&shared), now);
+    drop(session);
+    picture(&shared, cable());
+    let save = |page: &mut Harness<'_, AnalyzerApp>, name: &str| {
+        page.run_steps(12);
+        let path = folder.join(format!("mac-{name}.png"));
+        page.render().unwrap().save(path).unwrap();
+    };
+    for (size, name) in [(OPENS, "normal"), (vec2(820.0, 1300.0), "tall")] {
+        let mut page = window(&shared, size);
+        says_its_settings(&shared, DEVICE_ALLOWS);
+        press(&mut page, "iPhone settings");
+        let fold = ["More", "Advanced"];
+        let fold = fold.into_iter().find(|name| buttons(&page, name) > 0);
+        if name == "tall" {
+            press(&mut page, fold.unwrap());
+        }
+        save(&mut page, &format!("device-{name}"));
+        if page.query_all_by_role(Role::Tab).count() == 2 {
+            page.get_by_role_and_label(Role::Tab, "This app").click();
+            page.run_steps(4);
+        } else {
+            press(&mut page, "Back");
+            press(&mut page, "Settings");
+        }
+        if name == "tall" {
+            press(&mut page, "Advanced");
+        }
+        save(&mut page, &format!("app-{name}"));
+    }
+    mac.afresh();
+}

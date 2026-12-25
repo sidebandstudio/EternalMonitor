@@ -140,6 +140,9 @@ pub struct SettingsFile {
     /// by name.
     #[serde(default, deserialize_with = "read_last_ipad")]
     pub last_ipad: Option<KnownIpad>,
+    /// Those that were here before it, to look at their settings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_ipads: Vec<KnownIpad>,
     /// The iPads someone chose Fill or the whole picture for, in Mirror.
     #[serde(default, deserialize_with = "read_ipad_fit")]
     pub ipad_fit: Vec<IpadFit>,
@@ -463,6 +466,7 @@ impl Default for SettingsFile {
             welcome: Welcome::Over,
             new_ipads_normal_text: false,
             last_ipad: None,
+            other_ipads: Vec::new(),
             ipad_fit: Vec::new(),
             keep_running_in_tray: true,
             camera_for_calls: true,

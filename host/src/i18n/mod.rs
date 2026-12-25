@@ -261,7 +261,9 @@ impl Device {
 
 /// What is read where a text is about every device that may connect, when that
 /// isn't iPads alone.
-const EVERY_DEVICE: [(&str, &str); 21] = [
+const EVERY_DEVICE: [(&str, &str); 23] = [
+    ("All iPads", "All devices"),
+    ("Another iPad", "Another device"),
     (
         "Forget all iPads",
         "Forget all devices",

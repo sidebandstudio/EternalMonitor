@@ -1128,7 +1128,12 @@ fn row_with_leading(
                     let title = wrapped_galley(ui, title, text_width, strong);
                     ui.add_space(((32.0 - title.size().y) / 2.0).max(0.0));
                 }
-                wrapped(ui, title, strong);
+                match ui.data(|data| data.get_temp::<String>(row_tag_id())) {
+                    Some(tag) => tagged_title(ui, title, &tag, text_width),
+                    None => {
+                        wrapped(ui, title, strong);
+                    }
+                }
                 if !description.is_empty() {
                     wrapped(ui, description, muted);
                 }
@@ -1176,6 +1181,17 @@ pub fn named_by<R>(ui: &mut Ui, title: &str, control: impl FnOnce(&mut Ui) -> R)
 }
 
 /// Where a row keeps its title while its control draws.
+/// The rows `rows` draws have `tag` behind their titles.
+pub fn tagged(ui: &mut Ui, tag: &str, rows: impl FnOnce(&mut Ui)) {
+    ui.data_mut(|data| data.insert_temp(row_tag_id(), tag.to_owned()));
+    rows(ui);
+    ui.data_mut(|data| data.remove::<String>(row_tag_id()));
+}
+
+fn row_tag_id() -> egui::Id {
+    egui::Id::new("setting row tag")
+}
+
 fn row_title_id() -> egui::Id {
     egui::Id::new("setting row title")
 }
@@ -1278,6 +1294,98 @@ pub fn status_dot(ui: &Ui, center: Pos2, color: Color32, radius: f32, style: Dot
         Dot::Idle => {
             painter.circle_filled(center, radius, color);
         }
+    }
+}
+
+/// A row's title with a quiet pill behind it, or under it where both don't
+/// fit in one line.
+fn tagged_title(ui: &mut Ui, title: &str, tag: &str, width: f32) {
+    let galley =
+        ui.painter()
+            .layout_no_wrap(tag.to_owned(), FontId::new(11.0, medium()), TEXT_MUTED);
+    let size = galley.size() + vec2(14.0, 4.0);
+    let mut pill = |ui: &mut Ui| {
+        let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, tag));
+        automation_id(&response, tag);
+        let edge = Stroke::new(1.0, BORDER_STRONG);
+        ui.painter()
+            .rect_stroke(rect, size.y / 2.0, edge, StrokeKind::Inside);
+        let at = rect.center() - galley.size() / 2.0;
+        ui.painter().galley(at, galley.clone(), TEXT_MUTED);
+    };
+    let alone = text_width(ui, title, strong);
+    if alone + 8.0 + size.x <= width {
+        // As high as a title alone.
+        ui.spacing_mut().interact_size.y = 0.0;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            wrapped(ui, title, strong);
+            pill(ui);
+        });
+    } else {
+        wrapped(ui, title, strong);
+        pill(ui);
+    }
+}
+
+/// The parts of a page, one of them shown: their names over a line, with a
+/// mark under the one that is. Each option has its AutomationId and name.
+pub fn tabs<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str, &str)]) {
+    let font = FontId::new(15.0, medium());
+    let height = 36.0;
+    let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let line = Stroke::new(1.0, BORDER);
+    ui.painter().hline(bar.x_range(), bar.bottom() - 0.5, line);
+    let id = ui.id().with("tabs");
+    let most = bar.width() * 0.6;
+    let mut left = bar.left();
+    let mut mark = None;
+    for (n, (option, author, name)) in options.iter().enumerate() {
+        let shown = i18n::bidi::visual_name(name);
+        let mut job = LayoutJob::simple_singleline(shown, font.clone(), Color32::PLACEHOLDER);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(most);
+        let galley = ui.painter().layout_job(job);
+        let rect = Rect::from_min_size(pos2(left, bar.top()), vec2(galley.size().x, height));
+        left = rect.right() + 26.0;
+        let response = ui.interact(rect.expand2(vec2(8.0, 0.0)), id.with(n), Sense::click());
+        if response.clicked() {
+            *value = *option;
+        }
+        let selected = *value == *option;
+        let enabled = ui.is_enabled();
+        response.widget_info(|| {
+            WidgetInfo::selected(WidgetType::SelectableLabel, enabled, selected, *name)
+        });
+        automation_id_as(&response, author, name);
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_role(egui::accesskit::Role::Tab);
+            node.set_selected(selected);
+        });
+        if selected {
+            mark = Some(rect);
+        }
+        let on = ui.ctx().animate_bool_with_time(
+            response.id.with("on"),
+            selected,
+            moving(ui.ctx(), 0.16),
+        );
+        let color = if response.hovered() {
+            TEXT
+        } else {
+            TEXT_MUTED.lerp_to_gamma(TEXT, on)
+        };
+        let at = pos2(rect.left(), rect.center().y - galley.size().y / 2.0 - 1.0);
+        ui.painter().galley(at, galley, color);
+        focus_ring(ui, &response, rect.expand2(vec2(6.0, -4.0)), 6.0);
+        response.on_hover_cursor(CursorIcon::PointingHand);
+    }
+    if let Some(mark) = mark {
+        let seconds = moving(ui.ctx(), 0.16);
+        let mut edge = |name, to| ui.ctx().animate_value_with_time(id.with(name), to, seconds);
+        let (from, to) = (edge("from", mark.left()), edge("to", mark.right()));
+        let under = Rect::from_x_y_ranges(from..=to, bar.bottom() - 2.0..=bar.bottom());
+        ui.painter().rect_filled(under, 1.0, ACCENT);
     }
 }
 

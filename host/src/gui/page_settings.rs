@@ -8,21 +8,43 @@ use super::connection_check;
 use super::fonts::name_family;
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
-use super::{AnalyzerApp, ClientSnapshot, Platform, StatsSnapshot};
+use super::{AnalyzerApp, ClientSnapshot, Page, Platform, StatsSnapshot};
 use crate::i18n::{self, tr, trf, Lang};
 use crate::pairing::NewPairing;
 use crate::transport::session::Connections;
 use crate::transport::v3::NoList;
 
 impl AnalyzerApp {
+    /// The title of both pages of settings, and the way from one to the other.
+    pub(super) fn settings_tabs(&mut self, ui: &mut Ui) {
+        let heading = ui.label(title(tr("Settings")));
+        widgets::automation_id(&heading, tr("Settings"));
+        ui.add_space(-6.0);
+        let device = match self.shown_ipad() {
+            Some(known) if !known.name.is_empty() => known.name.clone(),
+            _ => tr("Your iPad").to_owned(),
+        };
+        draw_names(ui.ctx(), &[&device]);
+        let this_app = i18n::logical(tr("This app")).unwrap_or(tr("This app"));
+        widgets::tabs(
+            ui,
+            &mut self.page,
+            &[
+                (Page::Device, "iPad settings", &device),
+                (Page::Settings, "This app", this_app),
+            ],
+        );
+        if self.settings_tab.replace(self.page) != Some(self.page) {
+            self.device.close();
+        }
+    }
+
     pub(super) fn settings_page(
         &mut self,
         ui: &mut Ui,
         snap: &StatsSnapshot,
         client: &ClientSnapshot,
     ) {
-        let heading = ui.label(title(tr("Settings")));
-        widgets::automation_id(&heading, tr("Settings"));
         widgets::group(ui, tr("Everyday"), |ui| self.everyday_rows(ui));
         let devices = tr("Your iPads");
         widgets::group(ui, devices, |ui| self.ipad_rows(ui));
