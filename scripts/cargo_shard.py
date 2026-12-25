@@ -32,10 +32,16 @@ WORKSPACE = ['--workspace', '--locked']
 # Its tests set variables of the whole process and take turns, so each gets a
 # process of its own.
 ONE_BY_ONE = ('e2e_synthetic',)
-# These give a thread or a packet so little time that others must not take the
-# processors from them. The unit tests are thousands, and those that take long
-# wait, so among themselves many can run at a time.
-ALONE = {('eternal-host', '--lib'): {'RUST_TEST_THREADS': '8'}, ('eternal-host', '--test', 'weak_wifi'): {}}
+# These run before the others, one after another. The unit tests and weak_wifi give
+# a thread or a packet so little time that nobody may take the processors from
+# them; most of the unit tests wait, so among themselves many can run at a time.
+# mac_name watches the network for the name of this Mac, which other test
+# programs announce too.
+ALONE = {
+    ('eternal-host', '--lib'): {'RUST_TEST_THREADS': '8'},
+    ('eternal-host', '--test', 'weak_wifi'): {},
+    ('eternal-host', '--test', 'mac_name'): {},
+}
 
 
 def programs():

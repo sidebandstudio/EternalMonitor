@@ -106,6 +106,13 @@ class RunTest(unittest.TestCase):
         self.assertEqual(len(order), 7)
 
 
+    def test_what_runs_alone_is_there(self):
+        """A test program with another name would silently run beside the others."""
+        for crate, kind, *name in cargo_shard.ALONE:
+            with self.subTest(name=name):
+                self.assertEqual(crate, 'eternal-host')
+                self.assertTrue(kind == '--lib' or (ROOT / f'host/tests/{name[0]}.rs').is_file())
+
     def test_any_character_can_be_shown(self):
         script = "import cargo_shard; cargo_shard.show('test 日本 → ok')"
         ran = subprocess.run([sys.executable, '-c', script], cwd=ROOT / 'scripts', capture_output=True,
