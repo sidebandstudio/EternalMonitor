@@ -17,7 +17,10 @@ pages, carry hreflang links to each other, and docs/sitemap.xml lists them.
 Run build after changing docs/index.html, docs/download.html, any
 docs/i18n/<code>.json or the language list in docs/i18n.js; check (and the CI
 test) fails until the written pages match. Never edit docs/<code>/ by hand.
+A page whose <main> changes gets the day's date in the sitemap. The English
+pages are written by hand, and so are their dates.
 """
+import datetime
 import json
 import re
 import sys
@@ -440,14 +443,32 @@ def page_urls():
     return [url_of(name, lang) for lang in site_i18n.LANGS for name in site_i18n.TRANSLATED]
 
 
-def with_sitemap(text):
+def main_content(text):
+    """What a page is about: its <main>, without the head, navigation and footer."""
+    found = re.search(r"<main\b.*</main>", text, re.S)
+    return found[0] if found else text
+
+
+def rewritten(files):
+    """The URLs of the pages whose main content these files change."""
+    return [url_of(path.name, lang) for path, text in files.items() for lang in site_i18n.LANGS[1:]
+            if path.parent.name == folder(lang)
+            and not (path.exists() and main_content(path.read_text(encoding="utf-8")) == main_content(text))]
+
+
+def with_sitemap(text, changed=(), day=""):
     """The sitemap with an entry for every page build writes, added before
-    </urlset>; the entries it has stay as they are."""
+    </urlset>, and the day as the date of the changed ones; the other entries
+    stay as they are."""
     missing = [url for url in page_urls() if f"<loc>{url}</loc>" not in text]
-    if not missing:
-        return text
-    at = text.rfind("\n", 0, text.rindex("</urlset>")) + 1
-    return text[:at] + "".join(f"  <url><loc>{url}</loc></url>\n" for url in missing) + text[at:]
+    if missing:
+        at = text.rfind("\n", 0, text.rindex("</urlset>")) + 1
+        text = text[:at] + "".join(f"  <url><loc>{url}</loc></url>\n" for url in missing) + text[at:]
+    for url in changed:
+        loc = f"<loc>{url}</loc>"
+        text = re.sub(re.escape(loc) + r"(?:(\s*)<lastmod>[^<]*</lastmod>)?",
+                      lambda m: f"{loc}{m[1] or ''}<lastmod>{day}</lastmod>", text)
+    return text
 
 
 def write(files):
@@ -465,6 +486,7 @@ def build(docs=None):
     """Bring every written page and the sitemap up to date; returns the paths changed."""
     docs = docs or DOCS
     files = outputs(docs)
+    dated = rewritten(files)
     changed = write(files)
     for path in generated(docs):
         if path not in files:
@@ -474,8 +496,9 @@ def build(docs=None):
                 path.parent.rmdir()
     sitemap = docs / "sitemap.xml"
     text = sitemap.read_text(encoding="utf-8")
-    if with_sitemap(text) != text:
-        sitemap.write_text(with_sitemap(text), encoding="utf-8")
+    new = with_sitemap(text, dated, datetime.date.today().isoformat())
+    if new != text:
+        sitemap.write_text(new, encoding="utf-8")
         changed.append(sitemap)
     return changed
 

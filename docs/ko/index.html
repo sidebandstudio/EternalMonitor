@@ -85,13 +85,13 @@
   <meta property="og:description" content="iPad나 iPhone을 Windows PC와 Mac의 보조 모니터로 쓰세요. Wi-Fi나 케이블로 연결하고 웹캠, 버튼, 그래픽 태블릿으로도 씁니다. 무료 오픈 소스." data-i18n-content="index.description">
   <meta property="og:locale" content="ko_KR" data-i18n-content="meta.ogLocale">
   <meta property="og:url" content="https://eternalmonitor.dev/ko/">
-  <meta property="og:image" content="https://eternalmonitor.dev/assets/og.png">
+  <meta property="og:image" content="https://eternalmonitor.dev/assets/og/second-screen.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="iPad를 보조 모니터로, Windows·Mac 무료 앱 | EternalMonitor" data-i18n-content="index.title">
   <meta name="twitter:description" content="iPad나 iPhone을 Windows PC와 Mac의 보조 모니터로 쓰세요. Wi-Fi나 케이블로 연결하고 웹캠, 버튼, 그래픽 태블릿으로도 씁니다. 무료 오픈 소스." data-i18n-content="index.description">
-  <meta name="twitter:image" content="https://eternalmonitor.dev/assets/og.png">
+  <meta name="twitter:image" content="https://eternalmonitor.dev/assets/og/second-screen.png">
   <meta name="author" content="Sideband Studio">
   <meta name="theme-color" content="#0a0a0b">
   <link rel="icon" type="image/png" href="/assets/favicon.png">
@@ -108,6 +108,7 @@
         "@type": "WebSite",
         "@id": "https://eternalmonitor.dev/#site",
         "name": "EternalMonitor",
+        "alternateName": "Eternal Monitor",
         "url": "https://eternalmonitor.dev/",
         "publisher": {
           "@id": "https://eternalmonitor.dev/#org"
@@ -129,15 +130,16 @@
         "@type": "SoftwareApplication",
         "@id": "https://eternalmonitor.dev/#app",
         "name": "EternalMonitor",
+        "alternateName": "Eternal Monitor",
         "description": "Turn your iPad or iPhone into a second screen for a Windows PC or Mac, over Wi-Fi or a cable. Also a webcam, buttons and a drawing tablet. Free and open source.",
         "url": "https://eternalmonitor.dev/",
-        "image": "https://eternalmonitor.dev/assets/og.png",
+        "image": "https://eternalmonitor.dev/assets/og/ipad-second-monitor.jpg",
         "screenshot": [
-          "https://eternalmonitor.dev/assets/og.png",
+          "https://eternalmonitor.dev/assets/og/second-screen.png",
           "https://eternalmonitor.dev/assets/og/webcam.jpg",
           "https://eternalmonitor.dev/assets/og/deck.jpg"
         ],
-        "operatingSystem": "Windows 10 version 1809 or later, Windows 11, iPadOS 17 or later. In Beta: macOS 14 or later, iOS 17 or later",
+        "operatingSystem": "Windows 10 version 1809 or later, Windows 11, macOS 14 or later, iPadOS 17 or later, iOS 17 or later",
         "applicationCategory": "UtilitiesApplication",
         "offers": {
           "@type": "Offer",
@@ -156,9 +158,9 @@
           "Up to 120 fps on iPads with ProMotion",
           "PC sound on the iPad",
           "11 languages",
-          "0.4 Beta: works with iPhone, iPhone Duo and Mac",
+          "Works with iPhone, iPhone Duo and Mac",
           "0.4 Beta: encrypted picture, sound and typing",
-          "0.4 Beta: iPhone or iPad as a webcam on Windows 11",
+          "iPhone or iPad as a webcam on Windows 11",
           "0.4 Beta: Deck, buttons for volume, shortcuts, programs and OBS",
           "0.4 Beta: the iPad as a touchscreen for Windows",
           "0.4 Beta: works with AI agents such as Claude Code, Codex and Cursor"
@@ -190,7 +192,7 @@
       <div class="nav-links">
         <a href="#features" class="nav-link hide-sm" data-i18n="nav.features">기능</a>
         <a href="/updates.html" class="nav-link hide-sm" data-i18n="nav.updates">업데이트</a>
-        <a href="/known-issues.html" class="nav-link hide-sm" data-i18n="nav.help">도움말</a>
+        <a href="/docs/" class="nav-link hide-sm" data-i18n="nav.docs">문서</a>
         <a href="https://github.com/sidebandstudio/EternalMonitor" class="nav-link" target="_blank" rel="noopener" title="GitHub 별표" data-i18n-title="nav.star">
           <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
           <span aria-hidden="true">GitHub</span>
@@ -217,7 +219,7 @@
 
   <aside class="mac-notice" aria-label="Mac 사용자 안내" data-i18n-aria-label="mac.label">
     <div class="container mac-notice-inner">
-      <p data-i18n="mac.line">Mac을 쓰시나요? <a href="download.html#mac">Mac용 베타</a>를 받으세요. Apple 칩과 macOS 14 이상이 필요합니다.</p>
+      <p data-i18n="mac.line">Mac을 쓰시나요? <a href="download.html#mac">Mac용 EternalMonitor</a>를 받으세요. Apple 칩과 macOS 14 이상이 필요합니다.</p>
       <button type="button" class="mac-notice-close" aria-label="닫기" data-i18n-aria-label="mac.dismiss">&times;</button>
     </div>
   </aside>
@@ -228,7 +230,7 @@
       <div class="container hero-head">
         <h1 id="hero-title" data-i18n="index.hero.title">iPad를 Windows와 Mac의 보조 모니터로 쓰세요</h1>
         <div class="hero-row">
-          <p class="lead" data-i18n="index.hero.lead">EternalMonitor는 무료입니다. Wi‑Fi나 케이블로 연결하며, iPhone도 보조 모니터로 쓸 수 있습니다.</p>
+          <p class="lead" data-i18n="index.hero.lead">EternalMonitor는 영원히 무료입니다. Wi‑Fi나 케이블로 연결하며, iPhone도 보조 모니터로 쓸 수 있습니다.</p>
           <div class="hero-actions">
             <a href="download.html?channel=beta" class="btn btn-primary btn-lg" data-i18n="index.hero.beta">0.4 베타 받기</a>
             <a href="download.html?channel=stable" class="btn btn-secondary btn-lg" data-i18n="index.hero.stable">안정 버전 받기</a>
@@ -449,8 +451,8 @@
         <div class="row-head reveal">
           <h2 id="family-title" data-i18n="index.family.title">이제 Mac과 iPhone에서도</h2>
           <div class="family-go">
-            <a href="download.html#mac" class="btn btn-primary btn-lg" data-i18n="beta.mac.get">Mac용 베타 받기</a>
-            <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-primary btn-lg" target="_blank" rel="noopener" data-i18n="beta.phone.get">iPhone용 베타 받기</a>
+            <a href="download.html#mac" class="btn btn-primary btn-lg" data-i18n="beta.mac.get">Mac용 다운로드</a>
+            <a href="https://testflight.apple.com/join/ppc9QfXc" class="btn btn-primary btn-lg" target="_blank" rel="noopener" data-i18n="beta.phone.get">iPhone용 받기</a>
           </div>
         </div>
         <div class="family-stage" id="family">
@@ -521,8 +523,8 @@
         <div class="faq reveal">
           <div>
             <details><summary data-i18n="index.faq.what.q">EternalMonitor는 어떤 앱인가요?</summary><div><p data-i18n="index.faq.what.a">iPad나 iPhone을 Windows PC나 Mac의 보조 모니터로 만들어 주는 무료 오픈 소스 앱입니다. 화면을 미러링하거나 <a href="/ipad-drawing-tablet-windows.html">그래픽 태블릿</a>, <a href="/ipad-stream-deck.html">PC용 버튼</a>, <a href="/iphone-webcam-windows.html">웹캠</a>으로도 쓸 수 있습니다.</p></div></details>
-            <details><summary data-i18n="index.faq.free.q">무료인가요?</summary><div><p data-i18n="index.faq.free.a">네. 모든 앱이 무료 오픈 소스입니다. 계정도 필요 없습니다.</p></div></details>
-            <details><summary data-i18n="index.faq.beta.q">안정 버전과 베타 중 무엇을 받아야 하나요?</summary><div><p data-i18n="index.faq.beta.a">베타에는 이 페이지에서 소개한 기능이 모두 있습니다. 새로 나온 버전이라 문제가 생길 수 있습니다. 안정 버전은 Windows와 iPad용이며 두 번째 화면, 미러링, Apple Pencil 그리기를 쓸 수 있습니다. <a href="download.html">언제든 서로 바꿀 수 있습니다</a>.</p></div></details>
+            <details><summary data-i18n="index.faq.free.q">무료인가요?</summary><div><p data-i18n="index.faq.free.a">네. EternalMonitor는 영원히 무료입니다. 유료 버전, 구독, 체험 기간, 광고, 계정이 모두 없습니다. MIT 라이선스 오픈 소스입니다.</p></div></details>
+            <details><summary data-i18n="index.faq.beta.q">안정 버전과 베타 중 무엇을 받아야 하나요?</summary><div><p data-i18n="index.faq.beta.a">베타에는 이 페이지에서 소개한 기능이 모두 있으며 Windows, Mac, iPad, iPhone에서 쓸 수 있습니다. 안정 버전은 Windows와 iPad용이며 두 번째 화면, 미러링, Apple Pencil 그리기를 쓸 수 있습니다. <a href="download.html">언제든 서로 바꿀 수 있습니다</a>.</p></div></details>
             <details><summary data-i18n="index.faq.usb.q">케이블과 Wi‑Fi 중 무엇이 좋나요?</summary><div><p data-i18n="index.faq.usb.a">먼저 Wi‑Fi로 시작해 보세요. 케이블을 쓰면 화면이 더 안정적이고 iPad를 충전할 수도 있습니다. 베타는 케이블로 연결할 때 PC에 Apple 앱이 필요 없습니다. 처음 한 번은 PC가 인터넷에 연결되어 있어야 합니다. 안정 버전에는 Apple의 무료 앱 <a href="/ipad-second-monitor-windows.html#usb">Apple Devices</a>가 필요합니다.</p></div></details>
           </div>
           <div>
@@ -558,7 +560,7 @@
           <li><a href="download.html" data-i18n="nav.download">다운로드</a></li>
           <li><a href="/updates.html" data-i18n="nav.updates">업데이트</a></li>
           <li><a href="/compatibility.html" data-i18n="footer.compatibility">호환성</a></li>
-          <li><a href="/ipad-second-monitor-windows.html#setup" data-i18n="footer.setup">설정 가이드</a></li>
+          <li><a href="/docs/" data-i18n="nav.docs">문서</a></li>
           <li><a href="/known-issues.html" data-i18n="nav.help">도움말</a></li>
         </ul>
         <ul class="footer-links">

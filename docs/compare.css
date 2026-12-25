@@ -1,0 +1,107 @@
+/* The comparison pages (docs/*-alternative.html): EternalMonitor beside one
+   other app, and the big table on docs/alternatives.html (at the end). The two answers stand over their own columns of the table, and
+   both columns look the same. */
+
+.versus .page-head { padding: clamp(32px, 3.6vw, 56px) 0 clamp(20px, 2.4vw, 36px); }
+.versus .page-head h1 { max-width: none; font-size: clamp(2.5rem, 1.2rem + 3.6vw, 4.75rem); }
+.versus .page-head .lead { display: grid; gap: 14px; max-width: none; font-size: clamp(1.0625rem, 1rem + 0.25vw, 1.25rem); text-wrap: pretty; }
+
+/* --- Table ------------------------------------------------------------------- */
+
+.vs, .vs tbody { display: block; }
+.vs { line-height: 1.45; }
+.vs th, .vs td { padding: 15px 0; text-align: start; vertical-align: top; }
+.vs tbody th { font-weight: 400; color: var(--muted); }
+.vs tbody tr { border-top: 1px solid var(--border); }
+.vs tr { display: grid; }
+/* The two names stay in view, under the site's own header. */
+.vs thead { position: sticky; top: var(--nav-h); z-index: 2; display: block; background: var(--bg); }
+.vs thead th { font-size: 1.25rem; font-weight: 600; letter-spacing: -0.02em; }
+
+@media (min-width: 721px) {
+  .versus { --cols: minmax(0, 0.55fr) minmax(0, 1fr) minmax(0, 1fr); --gap: clamp(24px, 3vw, 48px); }
+  .versus .page-head .lead { grid-template-columns: var(--cols); column-gap: var(--gap); }
+  .versus .page-head .lead > :first-child { grid-column: 2; }
+  .vs tr { grid-template-columns: var(--cols); column-gap: var(--gap); }
+}
+/* On a phone: the row's name, and the two answers under it. */
+@media (max-width: 720px) {
+  .vs tr { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; }
+  .vs thead th:first-child { position: absolute; }
+  .vs thead th { padding: 12px 0; font-size: 1.125rem; }
+  .vs tbody th { grid-column: 1 / -1; padding: 14px 0 2px; font-size: 0.875rem; }
+  .vs tbody td { padding: 0 0 16px; }
+}
+
+/* --- Little screens ------------------------------------------------------------
+   Where the difference is one you can see, the row shows it: the same painting on
+   one screen, on sixteen, on several, or in a browser. */
+
+.scr { display: grid; width: min(100%, 208px); aspect-ratio: 16 / 10; margin-top: 12px; }
+.scr i { display: block; border-radius: 10px; background: var(--raised) url("assets/world/bay.webp") 50% 50% / cover; }
+.scr-wall { grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.scr-wall i {
+  --c: 0; --r: 0;
+  border-radius: 4px;
+  background-size: 400% 400%;
+  background-position: calc(var(--c) * 100% / 3) calc(var(--r) * 100% / 3);
+}
+.scr-wall i:nth-child(4n+2) { --c: 1; }
+.scr-wall i:nth-child(4n+3) { --c: 2; }
+.scr-wall i:nth-child(4n) { --c: 3; }
+.scr-wall i:nth-child(n+5) { --r: 1; }
+.scr-wall i:nth-child(n+9) { --r: 2; }
+.scr-wall i:nth-child(n+13) { --r: 3; }
+.scr-many { grid-template-columns: 1.333fr 0.5fr 0.75fr; gap: 8px; width: min(100%, 352px); aspect-ratio: auto; }
+.scr-many i:nth-child(1) { aspect-ratio: 4 / 3; background-position: 0 50%; }
+.scr-many i:nth-child(2) { aspect-ratio: 1 / 2; border-radius: 7px; background-position: 52% 50%; }
+.scr-many i:nth-child(3) { aspect-ratio: 3 / 4; background-position: 100% 50%; }
+.scr-tab { grid-template-rows: 20px 1fr; overflow: hidden; border-radius: 10px; background: #2b2b31; }
+.scr-tab::before { content: ""; align-self: center; height: 8px; margin-inline: 26px 8px; border-radius: 4px; background: #4a4a53; }
+.scr-tab i { border-radius: 0; }
+
+/* --- Pick, switch, sources ------------------------------------------------------ */
+
+.picks { display: grid; gap: 12px; margin-top: clamp(40px, 5vw, 80px); }
+.pick { padding: clamp(24px, 2.8vw, 40px); border-radius: var(--r-lg); background: var(--surface); }
+.pick h2 { font-size: clamp(1.5rem, 1.1rem + 1.2vw, 2.125rem); letter-spacing: -0.04em; line-height: 1.1; }
+.pick ul { margin-top: 20px; list-style: none; }
+.pick li { padding-block: 14px; border-top: 1px solid var(--border); text-wrap: pretty; }
+.pick li:last-child { padding-bottom: 0; }
+@media (min-width: 721px) { .picks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.switch { display: grid; gap: 24px; padding-top: clamp(48px, 6vw, 96px); }
+.switch h2 { font-size: clamp(1.75rem, 1.1rem + 1.9vw, 2.75rem); letter-spacing: -0.045em; line-height: 1.05; }
+.switch ol { display: grid; gap: 14px; padding-inline-start: 1.4em; }
+.switch li { padding-inline-start: 6px; }
+.switch li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
+.switch .btn { margin-top: 28px; }
+@media (min-width: 721px) {
+  .switch { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .switch > div { padding-inline-start: clamp(24px, 2.8vw, 40px); }
+}
+.get { padding-top: clamp(36px, 4vw, 64px); }
+.checked { padding: clamp(40px, 5vw, 72px) 0 clamp(40px, 5vw, 80px); font-size: 0.875rem; line-height: 1.6; color: var(--faint); }
+.checked p { max-width: 72em; }
+.checked a { color: var(--muted); }
+
+/* The one picture comes apart into sixteen as it scrolls into view. */
+html.js .scr-wall.reveal { opacity: 1; transform: none; gap: 0; transition: gap 0.45s var(--ease-out) 0.15s; }
+html.js .scr-wall.reveal i { border-radius: 0; transition: border-radius 0.45s var(--ease-out) 0.15s; }
+html.js .scr-wall.reveal.visible { gap: 4px; }
+html.js .scr-wall.reveal.visible i { border-radius: 4px; }
+@media (prefers-reduced-motion: reduce) {
+  html.js .scr-wall.reveal { gap: 4px; }
+  html.js .scr-wall.reveal i { border-radius: 4px; }
+}
+
+/* --- All apps in one table -------------------------------------------------------
+   Where it scrolls sideways, the app's name stays. */
+
+@media (max-width: 1400px) {
+  .compare-table.wide :is(th:first-child, tbody th) { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+  .compare-table.wide .ours th { background: #1f2017; }
+}
+@media (max-width: 600px) {
+  .compare-table.wide :is(th:first-child, tbody th) { min-width: 8.2em; max-width: 8.2em; padding-inline-end: 8px; white-space: normal; }
+}

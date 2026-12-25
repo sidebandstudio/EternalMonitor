@@ -1,4 +1,5 @@
 """site_pages.py must write each language's pages as docs/i18n.js would show them."""
+import datetime
 import pathlib
 import re
 import shutil
@@ -141,6 +142,12 @@ class RealSiteTest(unittest.TestCase):
                     for url in urls:
                         ok = url.startswith(("/", "#", "?")) or site_pages.SCHEME.match(url) or local.fullmatch(url)
                         self.assertTrue(ok, (name, lang, el.tag, attr, url))
+
+    def test_the_beta_link_without_javascript_is_translated(self):
+        for lang in LANGS[1:]:
+            text = (DOCS / site_pages.folder(lang) / "download.html").read_text(encoding="utf-8")
+            link = re.search(r"<noscript>.*?<a [^>]*>(.*?)</a>", text, re.S)[1]
+            self.assertEqual(link, site_pages.escape_text(site_pages.strings_for(DOCS, lang)["index.get.windows"]))
 
     def test_generated_pages_are_not_translation_sources(self):
         for name in site_i18n.TRANSLATED + site_i18n.UNTRANSLATED:
@@ -366,6 +373,26 @@ class CheckTest(unittest.TestCase):
         self.edit("sitemap.xml", self.sitemap_line("https://eternalmonitor.dev/es/"),
                   "  <url>\n    <loc>https://eternalmonitor.dev/es/</loc>\n    <lastmod>2026-12-14</lastmod>\n  </url>\n")
         self.assertEqual(site_pages.check(self.docs), [])
+
+    def test_a_changed_page_gets_the_days_date(self):
+        def dates():
+            return dict(re.findall(r"<loc>([^<]*)</loc>\s*<lastmod>([^<]*)</lastmod>",
+                                   (self.docs / "sitemap.xml").read_text()))
+        sitemap = self.docs / "sitemap.xml"
+        sitemap.write_text(re.sub(r"<lastmod>[^<]*", "<lastmod>2026-01-02", sitemap.read_text()))
+        before = dates()
+        # The navigation and the footer are on every page and date none.
+        self.edit("i18n/ja.json", '"lang.label": "', '"lang.label": "X')
+        self.edit("index.html", '<footer class="', '<footer class="new ')
+        self.edit("download.html", "<head>", "<head>\n  <!-- new -->")
+        self.assertEqual(len(site_pages.build(self.docs)), 20)
+        self.assertEqual(dates(), before)
+        # The page itself does, and only where it changed.
+        self.edit("i18n/ja.json", '"download.heading": "', '"download.heading": "X')
+        self.assertIn(sitemap, site_pages.build(self.docs))
+        today = datetime.date.today().isoformat()
+        self.assertEqual(dates(), {**before, "https://eternalmonitor.dev/ja/download.html": today})
+        self.assertEqual(site_pages.build(self.docs), [])
 
     def test_a_page_the_generator_cannot_read(self):
         self.edit("index.html", '<h1 id="hero-title"', '<p>unclosed\n<h1 id="hero-title"')
