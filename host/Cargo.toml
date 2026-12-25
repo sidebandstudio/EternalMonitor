@@ -103,6 +103,11 @@ pkg-config = "0.3"
 name = "mac_keyboard_layouts"
 harness = false
 
+# A window is made on the main thread too.
+[[test]]
+name = "mac_window_bar"
+harness = false
+
 # Direct VideoToolbox encoder (encoder/videotoolbox): CF types for its FFI.
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = "0.10"

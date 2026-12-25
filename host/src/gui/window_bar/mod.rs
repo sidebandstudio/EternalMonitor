@@ -7,6 +7,8 @@ use super::theme::{BORDER_STRONG, CANVAS, SURFACE_HOVER, TEXT, TEXT_FAINT, TEXT_
 use super::widgets;
 use crate::i18n::tr;
 
+#[cfg(target_os = "macos")]
+pub(super) mod mac;
 #[cfg(windows)]
 mod native;
 
@@ -33,8 +35,13 @@ pub(super) enum Bar {
     /// The header is the bar, with buttons that work on a real window.
     #[cfg(windows)]
     Windows,
-    /// The same in a picture. `true` for a maximized window.
+    /// The header is the bar, and the system's buttons stand in it.
+    #[cfg(target_os = "macos")]
+    Mac,
+    /// The one with our buttons in a picture. `true` for a maximized window.
     Pictured(bool),
+    /// The one of a Mac in a picture. `true` in full screen.
+    PicturedMac(bool),
 }
 
 impl Bar {
@@ -44,37 +51,88 @@ impl Bar {
             native::set_up(cc);
             Self::Windows
         }
-        #[cfg(not(windows))]
+        #[cfg(target_os = "macos")]
+        {
+            mac::set_up(cc);
+            Self::Mac
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             let _ = cc;
             Self::System
         }
     }
 
-    /// The room the buttons take at the header's end.
-    pub(super) fn end(self) -> f32 {
-        match self.has_buttons() {
-            true => 3.0 * BUTTON,
-            false => 0.0,
+    /// What the window is to be made with.
+    pub(super) fn before(window: egui::ViewportBuilder) -> egui::ViewportBuilder {
+        #[cfg(target_os = "macos")]
+        {
+            mac::under_the_title(window)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            window
+        }
+    }
+
+    /// The header's own part of `bar`: beside the window's buttons, which
+    /// have a margin of their own, as the header's last button has.
+    pub(super) fn inside(self, bar: Rect) -> Rect {
+        let [start, end] = match self {
+            _ if self.has_buttons() => [0.0, 3.0 * BUTTON + 8.0],
+            #[cfg(target_os = "macos")]
+            Self::Mac => mac::place(),
+            Self::PicturedMac(false) => [96.0, 0.0],
+            _ => [0.0; 2],
+        };
+        let or = |taken: f32, margin: f32| if taken > 0.0 { taken } else { margin };
+        let left = bar.left() + or(start, 28.0);
+        let right = bar.right() - or(end, 18.0);
+        Rect::from_min_max(pos2(left, bar.top()), pos2(right, bar.bottom()))
+    }
+
+    /// On a Mac the header moves the window. The page has the mouse up there,
+    /// so it says so itself. Before everything else in the header.
+    pub(super) fn moves_the_window(self, ui: &Ui) {
+        #[cfg(target_os = "macos")]
+        if self == Self::Mac {
+            // Nothing for Tab to stop at.
+            let sense = Sense::CLICK | Sense::DRAG;
+            let bar = ui.interact(ui.max_rect(), ui.id().with("window"), sense);
+            if bar.double_clicked() {
+                mac::double_click();
+            } else if bar.drag_started_by(egui::PointerButton::Primary) {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                // The system has the mouse from here on.
+                ui.ctx().stop_dragging();
+            }
+        }
+        if self == Self::PicturedMac(false) {
+            let colors = [(255, 95, 87), (254, 188, 46), (40, 200, 64)];
+            for (n, (r, g, b)) in colors.into_iter().enumerate() {
+                let at = ui.max_rect().left_center() + vec2(27.0 + 23.0 * n as f32, 0.0);
+                let color = Color32::from_rgb(r, g, b);
+                ui.painter().circle_filled(at, 7.0, color);
+            }
         }
     }
 
     fn has_buttons(self) -> bool {
         match self {
-            Self::System => false,
             // Not with high contrast.
             #[cfg(windows)]
             Self::Windows => native::is_ours(),
             Self::Pictured(_) => true,
+            _ => false,
         }
     }
 
     fn is_maximized(self) -> bool {
         match self {
-            Self::System => false,
             #[cfg(windows)]
             Self::Windows => native::is_maximized(),
             Self::Pictured(maximized) => maximized,
+            _ => false,
         }
     }
 
@@ -95,7 +153,7 @@ impl Bar {
         }
         let window = ctx.content_rect();
         let place = Rect::from_min_max(
-            pos2(window.right() - self.end(), window.top()),
+            pos2(window.right() - 3.0 * BUTTON, window.top()),
             pos2(window.right(), window.top() + HEIGHT),
         );
         let maximized = self.is_maximized();

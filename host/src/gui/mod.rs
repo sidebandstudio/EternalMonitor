@@ -423,6 +423,19 @@ const WIDEST_PAGE: f32 = 1560.0;
 /// And the home page, for its desk.
 const WIDEST_HOME: f32 = 2300.0;
 
+/// Puts the buttons of a Mac's window in the header, for a test. What the
+/// header leaves them at its left and at its right.
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub fn window_buttons_in_the_header(
+    window: Option<objc2::rc::Retained<objc2::runtime::AnyObject>>,
+) -> [f32; 2] {
+    if let Some(window) = window {
+        window_bar::mac::keep(window);
+    }
+    window_bar::mac::place()
+}
+
 /// What a wide window leaves on each side of a page.
 fn page_side(window: f32, page: Page) -> f32 {
     let (share, widest) = match page {
@@ -445,18 +458,6 @@ fn over_the_page(ui: &egui::Ui, page: Page) -> Rect {
     bar.min.x += side;
     bar.max.x -= side - 10.0;
     bar
-}
-
-/// Where the bar has its text and buttons: at the window's own edges. The
-/// buttons at its end have a margin of their own.
-fn on_the_bar(ui: &egui::Ui, bar: window_bar::Bar) -> Rect {
-    let mut rect = ui.max_rect();
-    rect.min.x += 28.0;
-    rect.max.x -= match bar.end() {
-        0.0 => 18.0,
-        buttons => buttons + 8.0,
-    };
-    rect
 }
 
 const HISTORY_SAMPLES: usize = 240; // one minute at 4 Hz
@@ -669,7 +670,10 @@ impl AnalyzerApp {
     /// The window as it is with the header for its bar, for a picture.
     #[doc(hidden)]
     pub fn with_its_own_bar(mut self, maximized: bool) -> Self {
-        self.window_bar = window_bar::Bar::Pictured(maximized);
+        self.window_bar = match self.platform {
+            Platform::Windows => window_bar::Bar::Pictured(maximized),
+            Platform::Mac => window_bar::Bar::PicturedMac(maximized),
+        };
         self
     }
 
@@ -2169,7 +2173,8 @@ impl AnalyzerApp {
             .show_separator_line(false)
             .frame(Frame::new().fill(CANVAS))
             .show(ui, |ui| {
-                let bar = on_the_bar(ui, self.window_bar);
+                self.window_bar.moves_the_window(ui);
+                let bar = self.window_bar.inside(ui.max_rect());
                 let bar = egui::UiBuilder::new().max_rect(bar);
                 ui.scope_builder(
                     bar.layout(egui::Layout::left_to_right(egui::Align::Center)),
@@ -2725,7 +2730,7 @@ pub fn run_gui(
         .expect("embedded icon PNG is valid");
 
     let mut options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
+        viewport: window_bar::Bar::before(egui::ViewportBuilder::default())
             .with_title("EternalMonitor")
             .with_inner_size(WINDOW_SIZE)
             // The pages are laid out for 560. Lower they scroll, for a screen

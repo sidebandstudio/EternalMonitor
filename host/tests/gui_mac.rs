@@ -363,6 +363,7 @@ fn the_mac_window_offers_what_the_mac_host_does_and_nothing_else() {
     a_new_device_goes_from_the_code_to_the_second_screen(&mac, &mut results);
     the_mac_gets_the_name_its_user_gives_it(&mac, &mut results);
     the_device_moves_where_the_user_puts_it(&mac, &mut results);
+    the_windows_own_buttons_stand_in_the_header(&mac, &mut results);
     mirror_shows_the_main_screen(&mac, &mut results);
     the_device_asks_for_what_a_mac_can_do(&mac);
     each_permission_has_one_button(&mac, &mut results);
@@ -532,6 +533,57 @@ fn the_device_moves_where_the_user_puts_it(mac: &Mac, results: &mut SnapshotResu
     snapshot(&mut home, "mac-not-moved");
     results.extend_harness(&mut home);
     mac.afresh();
+}
+
+/// A Mac with two screens and an iPad left of them.
+fn two_screens(mac: &Mac) -> SharedControl {
+    mac.afresh();
+    let shared = shared();
+    let mut device = screen(-1210, 1210, 834);
+    device.ipad = true;
+    let screens = vec![device, screen(0, 1512, 982), screen(1512, 2560, 1440)];
+    shared.desk.seen(0, screens, Some(DEVICE_ID));
+    live(&shared, wifi());
+    shared
+}
+
+/// Nothing of the header is under them, on the first page and on the others.
+/// In full screen they are away.
+fn the_windows_own_buttons_stand_in_the_header(mac: &Mac, results: &mut SnapshotResults) {
+    let shared = two_screens(mac);
+    for (full_screen, first) in [(false, 90.0..100.0), (true, 25.0..30.0)] {
+        let mut home = window_of(&shared, OPENS, |app| app.with_its_own_bar(full_screen));
+        let logo = home.get_by_label("EternalMonitor").rect();
+        assert!(logo.left() > first.start, "{logo:?}");
+        if !full_screen {
+            snapshot(&mut home, "mac-own-bar");
+        }
+        press(&mut home, "Settings");
+        let back = home.get_by_role_and_label(Role::Button, "Back").rect();
+        assert!(first.contains(&(back.left() + 12.0)), "{back:?}");
+        results.extend_harness(&mut home);
+    }
+    mac.afresh();
+}
+
+/// Not a check: pictures to look at, in the folder `EM_UI_REVIEW_DIR`.
+#[test]
+#[ignore = "writes pictures for a review"]
+fn review_window() {
+    let folder = PathBuf::from(std::env::var("EM_UI_REVIEW_DIR").expect("EM_UI_REVIEW_DIR"));
+    let mac = Mac::new();
+    let shared = two_screens(&mac);
+    for (name, size) in [("mac", OPENS), ("mac-large", vec2(1728.0, 1080.0))] {
+        for (bar, own) in [("old", false), ("own", true)] {
+            let mut home = window_of(&shared, size, |app| match own {
+                true => app.with_its_own_bar(false),
+                false => app,
+            });
+            home.run_steps(10);
+            let path = folder.join(format!("{name}-{bar}.png"));
+            home.render().unwrap().save(path).unwrap();
+        }
+    }
 }
 
 fn mirror_shows_the_main_screen(mac: &Mac, results: &mut SnapshotResults) {
