@@ -17,6 +17,10 @@ final class UITestProbe: ObservableObject {
     /// Something was typed or touched for the PC.
     func sentInput() { inputs += 1 }
 
+    /// What the Pencil's quick menu did.
+    @Published private(set) var ranFromMenu: [String] = []
+    func ran(_ action: String) { ranFromMenu.append(action) }
+
     func signalLost() { signalLosses += 1 }
 
     /// How often a stream started, and how often a lost one was given up.
@@ -35,7 +39,7 @@ final class UITestProbe: ObservableObject {
                     .frame(width: 1, height: 1)
                     .accessibilityElement()
                     .accessibilityIdentifier("debug.probe")
-                    .accessibilityValue("signalLosses=\(probe.signalLosses) connects=\(probe.connects) reconnects=\(probe.reconnects) tabletPresses=\(probe.tabletPresses) inputs=\(probe.inputs)")
+                    .accessibilityValue("signalLosses=\(probe.signalLosses) connects=\(probe.connects) reconnects=\(probe.reconnects) tabletPresses=\(probe.tabletPresses) inputs=\(probe.inputs) menu=\(probe.ranFromMenu.joined(separator: ","))")
                     .allowsHitTesting(false)
             }
         }

@@ -74,6 +74,8 @@ struct TabletInput: UIViewRepresentable {
 
     func makeUIView(context: Context) -> TabletPad {
         let view = TabletPad()
+        view.menu = connection.quickMenu
+        connection.quickMenu.pad = view
         view.send = { [weak connection] events in
             #if DEBUG
             if UIPreview.mode == "tablet", events.contains(where: { $0.phase == TouchRelayMachine.Phase.began }) {
@@ -84,6 +86,7 @@ struct TabletInput: UIViewRepresentable {
         }
         view.onTouching = onTouching
         #if DEBUG
+        PencilPlayer.play(on: view)
         if UIPreview.writes { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak view] in view?.writeSomething() } }
         #endif
         return view
@@ -123,6 +126,9 @@ final class TabletPad: UIView {
     private var relay = PencilRelayMachine()
     var pressure = PencilPressure.shared
     let ink = TabletInk()
+    weak var menu: QuickMenuModel?
+    /// Where the tip was last, over the pad or on it.
+    private var tip: CGPoint?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -157,7 +163,10 @@ final class TabletPad: UIView {
         // Release under the old settings: a contact that pressed must lift.
         // One that began on another mapping has to lift and touch again.
         if tool != self.tool || nativePen != self.nativePen || moveOnly != self.moveOnly
-            || mapping != self.mapping || rect != self.rect || !active { cancel() }
+            || mapping != self.mapping || rect != self.rect || !active {
+            cancel()
+            menu?.close()
+        }
         // Another monitor or another area: what was drawn isn't there.
         if mapping != self.mapping || rect != self.rect { ink.clear() }
         ink.showsPressure = tool == .pencil && nativePen
@@ -231,6 +240,7 @@ final class TabletPad: UIView {
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let contact, touches.contains(contact) else { return }
         touchesMoved(touches, with: event)
+        tip = contact.location(in: self)
         emit(relay.ended(reading(contact, clamp: true), cancelled: false))
         self.contact = nil
     }
@@ -240,20 +250,49 @@ final class TabletPad: UIView {
     }
 
     @objc private func hovered(_ gesture: UIHoverGestureRecognizer) {
+        let isOver = gesture.state == .began || gesture.state == .changed
+        hover(isOver ? gesture.location(in: self) : nil, altitude: gesture.altitudeAngle, azimuth: gesture.azimuthAngle(in: self))
+    }
+
+    /// The tip is over the pad, or no longer.
+    func hover(_ location: CGPoint?, altitude: CGFloat, azimuth: CGFloat) {
+        if let menu, menu.isOpen {
+            if let location { menu.hover(at: convert(location, to: nil)) }
+            return
+        }
         guard tool == .pencil, contact == nil else { return }
-        if (gesture.state == .began || gesture.state == .changed),
-           let point = TabletLayout.point(gesture.location(in: self), in: bounds, clamp: false) {
-            emit(relay.hover(PencilReading(point: point, force: 0, maximumForce: 1,
-                altitude: gesture.altitudeAngle, azimuth: gesture.azimuthAngle(in: self),
-                timeUs: ControlChannel.clientNowUs())))
+        if let location { tip = location }
+        if let point = location.flatMap({ TabletLayout.point($0, in: bounds, clamp: false) }) {
+            emit(relay.hover(PencilReading(point: point, force: 0, maximumForce: 1, altitude: altitude, azimuth: azimuth,
+                                           timeUs: ControlChannel.clientNowUs())))
         } else {
             emit(relay.hover(nil))
         }
     }
 }
 
+extension TabletPad: PencilPad {
+    var place: CGRect { convert(bounds, to: nil) }
+    var lastTip: CGPoint? { tip.map { convert($0, to: nil) } }
+    var isDrawing: Bool { relay.isDown }
+    func leaveComputer() { cancel() }
+}
+
 #if DEBUG
-extension TabletPad {
+extension TabletPad: PencilPlayed {
+    func play(_ step: PencilStep, on location: CGPoint) {
+        guard step != .over else { return hover(location, altitude: 1, azimuth: 0) }
+        guard let point = TabletLayout.point(location, in: bounds, clamp: true) else { return }
+        let sample = PencilReading(point: point, force: 0.5, maximumForce: 1, altitude: 1, azimuth: 0, timeUs: ControlChannel.clientNowUs())
+        switch step {
+        case .down: press(sample)
+        case .drawn: move([sample])
+        case .over, .up:
+            tip = location
+            emit(relay.ended(sample, cancelled: false))
+        }
+    }
+
     /// A line of writing with changing pressure, for pictures: no simulator
     /// has a Pencil.
     fileprivate func writeSomething() {

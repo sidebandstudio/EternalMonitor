@@ -720,6 +720,12 @@ enum DeckSymbol {
         ("mail", "envelope"), ("game", "gamecontroller"), ("star", "star"), ("heart", "heart"), ("lightning", "bolt"),
     ]
 
+    /// What only the Pencil's quick menu has.
+    private static let pencil = [
+        "redo": "arrow.uturn.forward", "brush": "paintbrush.pointed", "eraser": "eraser",
+        "smaller": "smallcircle.filled.circle", "bigger": "largecircle.fill.circle", "right_click": "contextualmenu.and.cursorarrow",
+    ]
+
     /// What it shows, for who can't see it.
     static func label(_ name: String) -> String {
         switch name {
@@ -758,5 +764,5 @@ enum DeckSymbol {
     }
 
     /// One from a later version is a plain square.
-    static func name(_ name: String) -> String { all.first { $0.name == name }?.symbol ?? "square" }
+    static func name(_ name: String) -> String { all.first { $0.name == name }?.symbol ?? pencil[name] ?? "square" }
 }

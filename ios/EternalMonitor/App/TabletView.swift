@@ -64,6 +64,7 @@ struct TabletView: View {
         }
         .foregroundStyle(Theme.text)
         .background((blank ? Color.black : Theme.canvas).ignoresSafeArea())
+        .overlay { QuickMenuLayer(menu: connection.quickMenu, active: ready && !controls.takesInput) }
         .statusBarHidden()
         .edgeTouchesFirst()
         .onChange(of: ready) { _, available in

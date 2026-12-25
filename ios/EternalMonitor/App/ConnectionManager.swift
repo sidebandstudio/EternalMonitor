@@ -367,6 +367,8 @@ final class ConnectionManager: ObservableObject {
 
     /// The buttons this device shows for the computer.
     let deck = DeckModel()
+    /// What a squeeze of the Pencil opens.
+    let quickMenu = QuickMenuModel()
     let frameSlot = FrameSlot()
     /// The PC's pointer, drawn by `MetalView` when the PC sends it apart.
     let pointerOverlay = PointerOverlay()
@@ -852,6 +854,7 @@ final class ConnectionManager: ObservableObject {
         hostStreamConfig = display
         sessionWantsInput = true
         transportMode = "USB"
+        PencilPlayer.prepare(quickMenu)
         state = .connected
     }
 
