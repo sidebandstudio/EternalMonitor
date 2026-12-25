@@ -233,12 +233,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Half of the unit tests' time: they wait in real time.
-          - part: unit tests that wait
-            tests: EternalMonitorTests/PCReturnTests EternalMonitorTests/ComingBackTests EternalMonitorTests/OnlyPrivatelyTests EternalMonitorTests/USBLinkFailureTests EternalMonitorTests/PrivateConnectionTests
           - part: unit tests
             tests: EternalMonitorTests
-            skip: EternalMonitorTests/PCReturnTests EternalMonitorTests/ComingBackTests EternalMonitorTests/OnlyPrivatelyTests EternalMonitorTests/USBLinkFailureTests EternalMonitorTests/PrivateConnectionTests
           - part: connecting
             tests: EternalMonitorUITests/ConnectScreenTests EternalMonitorUITests/WelcomeTests EternalMonitorUITests/WhatsNewUITests
           - part: settings and buttons
@@ -246,13 +242,9 @@ jobs:
           - part: panel and tour
             tests: EternalMonitorUITests/ControlPanelTests EternalMonitorUITests/TourTests
           # The oldest iOS the app runs on, once through every screen. Get help hung there and nowhere else.
-          - part: iOS 17, unit tests that wait
-            runtime: 17.5
-            tests: EternalMonitorTests/PCReturnTests EternalMonitorTests/ComingBackTests EternalMonitorTests/OnlyPrivatelyTests EternalMonitorTests/USBLinkFailureTests EternalMonitorTests/PrivateConnectionTests
           - part: iOS 17, unit tests
             runtime: 17.5
             tests: EternalMonitorTests
-            skip: EternalMonitorTests/PCReturnTests EternalMonitorTests/ComingBackTests EternalMonitorTests/OnlyPrivatelyTests EternalMonitorTests/USBLinkFailureTests EternalMonitorTests/PrivateConnectionTests
           - part: iOS 17, screens
             runtime: 17.5
             tests: >-
@@ -347,11 +339,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: unit tests that wait
-            tests: EternalMonitorTests/PCReturnTests EternalMonitorTests/ComingBackTests EternalMonitorTests/OnlyPrivatelyTests EternalMonitorTests/USBLinkFailureTests EternalMonitorTests/PrivateConnectionTests
           - part: unit tests
             tests: EternalMonitorTests
-            skip: EternalMonitorTests/PCReturnTests EternalMonitorTests/ComingBackTests EternalMonitorTests/OnlyPrivatelyTests EternalMonitorTests/USBLinkFailureTests EternalMonitorTests/PrivateConnectionTests
           - part: connecting
             tests: EternalMonitorUITests/ConnectScreenTests
           - part: welcome, pairing and camera
