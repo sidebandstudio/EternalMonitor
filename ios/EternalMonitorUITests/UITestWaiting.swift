@@ -27,6 +27,15 @@ extension XCUIElement {
     }
 }
 
+extension XCUIElement {
+    /// A picture of the element once what has come with it has faded in.
+    func screenshot() -> XCUIScreenshot {
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
+        // The protocol leads to XCTest's own.
+        return (self as XCUIScreenshotProviding).screenshot()
+    }
+}
+
 /// Fulfilled once `predicate` holds for `object`.
 final class XCTNSPredicateExpectation: XCTestExpectation, @unchecked Sendable {
     private let predicate: NSPredicate

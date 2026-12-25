@@ -180,7 +180,7 @@ if sys.argv[5]=='1':
                EM_PRIVATE=os.environ.get('EM_PRIVATE','0'))
 if os.environ.get('GITHUB_ACTIONS')=='true':
     # Otherwise Xcode films every test and throws the film away if it passes.
-    # Pictures of the steps are left of one that fails.
+    # Of one that fails, pictures of its steps are left.
     for name in ['EternalMonitorTests','EternalMonitorUITests']:
         data[name]['PreferredScreenCaptureFormat']='screenshots'
 runfile.write_bytes(plistlib.dumps(data))
@@ -224,7 +224,7 @@ then status=1; fi
 if [ -d "$RESULT" ]; then
     xcrun xcresulttool export attachments --path "$RESULT" --output-path "$SHOTS" || status=1
     python3 - "$ROOT/scripts/pixels.sh" "$SHOTS" <<'PY' || status=1
-import json,pathlib,re,subprocess,sys
+import json,pathlib,subprocess,sys
 shots=pathlib.Path(sys.argv[2])
 paths=sorted(shots.glob('*.png'))
 # The tablet test deliberately turns every pixel off. Check that exact
@@ -236,13 +236,9 @@ plain=set()
 # While the camera is on, the edge and the way to stop it are red, and
 # nothing else has a color.
 red=set()
-# Xcode's own pictures of the steps of a test that failed, on any screen.
-steps=set()
 if (shots/'manifest.json').is_file():
     for test in json.loads((shots/'manifest.json').read_text()):
         for attachment in test.get('attachments', []):
-            if re.match(r'Screenshot \d{4}-', attachment.get('suggestedHumanReadableName', '')):
-                steps.add(attachment['exportedFileName'])
             shot=(test.get('testIdentifier'), attachment.get('suggestedHumanReadableName', '').split('_')[0])
             # Nobody touched the deck for a while.
             if shot in [('DeckScreenTests/testTheFirstTouchInTheDarkOnlyWakesIt()', 'deck-dark'),
@@ -275,7 +271,6 @@ if (shots/'manifest.json').is_file():
                         ('StreamLifecycleTests/testHostRestart()', 'signal-lost')]:
                 plain.add(attachment['exportedFileName'])
 for path in paths:
-    if path.name in steps: continue
     print(path, flush=True)
     check=[] if path.name in blank | plain | red else ['--assert-ui']
     result=subprocess.run([sys.argv[1],str(path),*check],text=True,capture_output=True)
