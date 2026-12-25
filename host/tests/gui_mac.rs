@@ -1050,6 +1050,7 @@ fn a_known_device_is_waited_for_by_name(mac: &Mac, results: &mut SnapshotResults
     let mut home = window(&shared, OPENS);
     assert!(shows(&home, "Ready when you are") && !shows_code(&home));
     snapshot(&mut home, "mac-back");
+    home.get_by_role_and_label(Role::CheckBox, "Streaming");
     press(&mut home, "Connect another device");
     assert!(shows_code(&home));
     no_windows_wording(&mut home, "another device");

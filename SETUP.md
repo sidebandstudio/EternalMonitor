@@ -423,7 +423,7 @@ try fewer words. If your problem isn't here, see [Known issues](https://eternalm
 
 | What the PC window says | What it means | What to do |
 | --- | --- | --- |
-| **Streaming is off** | EternalMonitor isn't accepting iPads right now. | Click **Start streaming**. |
+| **Streaming is off** | EternalMonitor isn't accepting iPads right now. | Click **Start streaming**, or turn **Streaming** on in the corner of the picture. |
 | **This PC isn't on a network** | The PC isn't connected to Wi-Fi or Ethernet. | Connect the PC to your network, or use a USB cable. |
 | **Sorry, the cable didn't connect** | The PC couldn't reach the iPad over the cable by itself. | Click **Install**, or **Use Apple Devices** if you have it. **Use Wi-Fi** goes on without the cable. |
 | **Windows is still getting ready for your iPad** | Windows sets up a new iPad and gets what it needs from the internet. | Connect the PC to the internet and wait a few minutes. Wi-Fi works meanwhile. |

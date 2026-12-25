@@ -481,6 +481,8 @@ pub(super) struct Shown {
     pub outer: Rect,
     /// Where the iPad is drawn.
     pub ipad: Rect,
+    /// Where the status is.
+    pub status: Rect,
     /// The side the user just put the iPad on.
     pub put: Option<Side>,
     /// The user wants to rename the PC: what they clicked.
@@ -644,7 +646,7 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Shown {
         };
         paint_mark(ui, &painter, to_window(point(at)).min, scale);
     }
-    status(ui, &painter, desk, outer.left_top() + vec2(18.0, 20.0));
+    let status = status(ui, &painter, desk, outer.left_top() + vec2(18.0, 20.0));
 
     if let Some(response) = ipad {
         describe(&response, desk);
@@ -658,6 +660,7 @@ pub(super) fn show(ui: &mut Ui, desk: &Desk<'_>, scale: f32) -> Shown {
     Shown {
         outer,
         ipad: rect,
+        status,
         put,
         rename,
         picked,
@@ -1392,7 +1395,7 @@ fn paint_mark(ui: &Ui, painter: &Painter, at: Pos2, scale: f32) {
 }
 
 /// The dot and the few words in the corner.
-fn status(ui: &Ui, painter: &Painter, desk: &Desk<'_>, at: Pos2) {
+fn status(ui: &Ui, painter: &Painter, desk: &Desk<'_>, at: Pos2) -> Rect {
     widgets::status_dot(ui, at, desk.status_color, 4.0, desk.status_dot);
     let galley = painter.layout_no_wrap(
         desk.status.to_owned(),
@@ -1404,6 +1407,7 @@ fn status(ui: &Ui, painter: &Painter, desk: &Desk<'_>, at: Pos2) {
     let response = ui.interact(rect, ui.id().with("desk-status"), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, desk.status));
     widgets::automation_id(&response, desk.status);
+    rect
 }
 
 #[cfg(test)]
