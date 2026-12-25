@@ -3,12 +3,14 @@
 **EternalMonitor now runs on the iPhone and the iPhone Duo, too.** Almost
 everything here for the iPad works there.
 
-It looks new on both sides, and everyday things take fewer steps. Your
-paired PCs and settings stay. For everything here, update it on the PC and on
-your iPad or iPhone.
+It looks new on both sides. Your paired PCs and settings stay. Update it on the
+PC and on your iPad or iPhone.
 
 ### New in this Beta
 
+- **The camera keeps going.** On an iPhone it went off again after a few seconds.
+- **The Deck stays bright** while your PC is there. It also connects while the PC
+  is set to **Graphics tablet**, and the PC adds no monitor for it.
 - **Stop and start streaming** with the **Streaming** switch on the PC's or Mac's
   first page.
 - **Hide the bar over the picture** in the app's Settings. To get the controls
@@ -17,14 +19,14 @@ your iPad or iPhone.
 - If an older iPad app can't connect, choose **Let it connect** on the PC.
 - Monitors wider than 4096 pixels run on the graphics card, and the picture stays
   smooth on an NVIDIA card with little to do.
-- A Mac with a 5K or 6K screen should show its picture now. Tell us if it doesn't.
+- A Mac with a 5K or 6K screen should show its picture now.
 - Buttons stay in sight on small iPhones and in small windows.
 
 ### Private connection
 
 - Picture, sound and what you type are now encrypted between your PC and your
-  iPad or iPhone. There is nothing to set up. With an older version on one side
-  it works as before, without encryption.
+  iPad or iPhone. With an older version on one side it works as before, without
+  encryption.
 
 ### Your iPad as a camera
 
@@ -58,8 +60,7 @@ your iPad or iPhone.
   **iPad settings > Fingers work as > Touchscreen**.
 - Tap the small handle at the top of the picture for the mode, the position,
   the text size and the sound.
-- Taps on the taskbar should now react at once. To leave the app, swipe up
-  twice.
+- Taps on the taskbar react at once. To leave the app, swipe up twice.
 
 ### Fix it
 
@@ -76,8 +77,7 @@ your iPad or iPhone.
 ### Please try
 
 - Connect by cable and over Wi-Fi, move the iPad to another side and turn it.
-- Use it as a camera in a call.
-- Tap the taskbar with Apple Pencil. Does it still feel late?
+- Use it as a camera in a call, on an iPhone too.
 - If something breaks, try **Fix it** first and tell us what it said.
 
 ### Good to know
@@ -85,7 +85,6 @@ your iPad or iPhone.
 - After the update your PC says **Paired with** and the name of each iPad or
   iPhone that connects again. That's normal. Only remove one you don't know.
 - If you renamed your PC, it may ask for its code once.
-- On an older iPad, leave the quality limit at **Automatic**.
 - The code on the PC changes every 10 minutes. Paired iPads stay paired.
 - The camera needs Windows 11 and the 0.4 app. A Mac needs the 0.4 app on your iPad or iPhone.
 
