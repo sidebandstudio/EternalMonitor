@@ -109,7 +109,7 @@ use tracing::{info, warn};
 use crate::autostart::{first_lan_ipv4, read_startup_registry, set_startup_registry};
 use crate::capture::recovery::CaptureBlock;
 use crate::capture::{listing, OutputInfo};
-use crate::control::{CaptureTarget, GuiControl};
+use crate::control::{CaptureTarget, GuiControl, Presence};
 use crate::gpu_preference::{Change, Preference, SwitchRecord};
 use crate::handoff::Handoff;
 use crate::i18n::{self, join, tr, trf, Lang};
@@ -306,6 +306,12 @@ impl ClientSnapshot {
         }
     }
 
+    /// The device that shows a picture or draws: not one with only its
+    /// buttons.
+    fn viewer(&self) -> Option<&ClientInfo> {
+        self.info.as_ref().filter(|info| !info.only_deck())
+    }
+
     /// Whether an iPad is streaming over the USB cable right now.
     fn on_usb(&self) -> bool {
         self.peer
@@ -350,7 +356,7 @@ impl StreamState {
         Self::from_status(
             status,
             client.info.is_some(),
-            client.capture_block.is_some(),
+            client.capture_block.is_some() && client.viewer().is_some(),
         )
     }
 
@@ -1457,7 +1463,7 @@ impl AnalyzerApp {
     /// the sign-in is nobody's yet.
     fn cable_wish(&self, seen: bool, client: &ClientSnapshot) -> Wish {
         let iphone = self.awaits_iphone(client);
-        match client.info.as_ref().filter(|info| !info.only_deck()) {
+        match client.viewer() {
             None if seen && self.sign_in.is_none() => Wish::Person { iphone },
             Some(_) if !client.on_usb() => Wish::Wifi {
                 iphone: iphone == Some(true),
@@ -2229,7 +2235,7 @@ impl AnalyzerApp {
             if item(tr("Show the short tour")) {
                 self.tour.asked = true;
             }
-            let alone = !self.control.shared.client_connected();
+            let alone = self.control.shared.presence() == Presence::Nobody;
             if alone && self.welcome.is_none() && item(tr("Show the first start again")) {
                 self.show_welcome_again();
             }

@@ -26,7 +26,7 @@ use eternal_wire::v2::talk::Talk;
 use eternal_wire::v3::wire::{Declined, HelloPayload};
 use tracing::{info, warn};
 
-use crate::control::TabletLeft;
+use crate::control::{Presence, TabletLeft};
 use crate::screen_controls::Asker;
 
 /// Host-dictated timing, advertised to the client in HELLO_ACK.
@@ -394,9 +394,10 @@ impl PowerDown {
 /// How far a session got and how it ended, for its support summary.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionEnd {
-    /// This session intentionally had no picture, even if a mode change
-    /// has already selected another display for the next connection.
-    pub tablet: bool,
+    /// This session intentionally had no picture, as a graphics tablet or
+    /// with only the buttons, even if a mode change has already selected
+    /// another display for the next connection.
+    pub pictureless: bool,
     /// `None` for a HELLO2 the host turned down.
     pub session_id: Option<u32>,
     /// The nonce of the client's HELLO2, which its own summary also names.
@@ -1997,7 +1998,18 @@ impl Session {
 
     /// The device shows its buttons and no picture.
     pub fn only_deck(&self) -> bool {
-        self.active.as_ref().is_some_and(|s| s.info.only_deck())
+        self.presence() == Presence::Buttons
+    }
+
+    /// Who is connected ([`Presence`]).
+    pub fn presence(&self) -> Presence {
+        match &self.active {
+            None => Presence::Nobody,
+            Some(session) if session.info.only_deck() => Presence::Buttons,
+            Some(session) => Presence::Watching {
+                heard: session.held_since.is_none(),
+            },
+        }
     }
 
     /// How much longer than usual something took that the device sent at
@@ -2895,7 +2907,7 @@ impl Session {
         Actions {
             replies,
             ended: summarized.then_some(SessionEnd {
-                tablet: config.tablet_mode(),
+                pictureless: config.tablet_mode(),
                 session_id: None,
                 client_nonce: hello.client_nonce,
                 link: source.link,
@@ -3222,7 +3234,7 @@ impl ActiveSession {
     fn end(&self, reason: EndReason, now: Instant) -> SessionEnd {
         let start = self.info.connected_at;
         SessionEnd {
-            tablet: self.tablet,
+            pictureless: self.tablet || self.info.only_deck(),
             session_id: Some(self.session_id),
             client_nonce: self.accepted_hello.client_nonce,
             link: self.peer.link,
@@ -3857,7 +3869,7 @@ mod tests {
             }
             let lost = session.tick(&config, false, now + LIVENESS_TIMEOUT);
             assert!(lost.client_lost);
-            assert!(ended(&lost).tablet);
+            assert!(ended(&lost).pictureless);
         }
     }
 
@@ -6279,7 +6291,7 @@ mod tests {
         assert_eq!(
             ended(&bye),
             SessionEnd {
-                tablet: false,
+                pictureless: false,
                 session_id: Some(id),
                 client_nonce: 0xA1,
                 link: LinkId::Udp,
@@ -6537,7 +6549,7 @@ mod tests {
         assert_eq!(
             ended(&refused),
             SessionEnd {
-                tablet: false,
+                pictureless: false,
                 session_id: None,
                 client_nonce: 9,
                 link: LinkId::Udp,

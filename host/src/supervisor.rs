@@ -598,7 +598,7 @@ pub fn run(
 
         #[cfg(target_os = "macos")]
         {
-            let connected = shared.client_connected();
+            let connected = shared.presence() != crate::control::Presence::Nobody;
             speed.follow(connected);
             if shared.this_mac && connected {
                 machine.a_device_waits();

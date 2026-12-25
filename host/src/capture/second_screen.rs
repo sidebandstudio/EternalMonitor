@@ -42,7 +42,7 @@ use tracing::warn;
 use crate::arrangement::Side;
 #[cfg(any(windows, test, debug_assertions))]
 use crate::arrangement::{NotMoved, Screen};
-use crate::control::{CaptureTarget, SharedControl, VddStatus};
+use crate::control::{CaptureTarget, Presence, SharedControl, VddStatus};
 #[cfg(any(windows, test, debug_assertions))]
 use crate::display_scale::Scales;
 use crate::gpu_preference::AdapterId;
@@ -1088,6 +1088,9 @@ pub fn load_memory(shared: &SharedControl) {
 /// why the iPad gets the mirror, or tries again once the wait after a saved
 /// failure is over.
 pub(crate) fn note_connected(shared: &SharedControl, now: Instant) {
+    if shared.presence() == Presence::Buttons {
+        return;
+    }
     note_cause(shared);
     // A new iPad session meets the display kept since the last one.
     note_kept_met(shared);
@@ -3575,7 +3578,7 @@ mod tests {
     use super::*;
     use crate::arrangement::Failed;
     use crate::capture::tests::{
-        connect_ipad, connect_ipad_at, connect_viewer, prepare_for_connected,
+        connect_buttons, connect_ipad, connect_ipad_at, connect_viewer, prepare_for_connected,
         reconcile_virtual_display,
     };
     use crate::transport::link::LinkId;
@@ -4593,6 +4596,56 @@ mod tests {
             Step::Nothing,
             "one release"
         );
+    }
+
+    /// A device that shows only its buttons sees no screen: the second screen
+    /// goes as if nobody were connected, a grace period after the switch. A
+    /// shorter look at the buttons leaves it on.
+    #[test]
+    fn a_device_with_nothing_but_buttons_does_not_keep_the_second_screen() {
+        let shared = second_screen_selected();
+        *shared.vdd_status.lock() = VddStatus::Active;
+        connect_viewer(&shared);
+        let start = Instant::now();
+        assert_eq!(next_step(&shared, start), Step::Nothing);
+
+        // A short look at the buttons, and back.
+        connect_buttons(&shared, 0);
+        let back = start + RELEASE_GRACE - secs(0.25);
+        assert_eq!(next_step(&shared, start), Step::Nothing);
+        assert_eq!(next_step(&shared, back), Step::Nothing);
+        connect_viewer(&shared);
+        assert_eq!(next_step(&shared, back), Step::Nothing);
+
+        // The buttons stay.
+        connect_buttons(&shared, 0);
+        let left = back + secs(1.0);
+        assert_eq!(next_step(&shared, left), Step::Nothing);
+        assert_eq!(
+            next_step(&shared, left + RELEASE_GRACE - secs(0.25)),
+            Step::Nothing
+        );
+        assert_eq!(next_step(&shared, left + RELEASE_GRACE), Step::Release);
+        // Nor do they bring it back.
+        *shared.vdd_status.lock() = VddStatus::WaitingForClient;
+        assert_eq!(
+            next_step(&shared, left + RELEASE_GRACE + secs(60.0)),
+            Step::Nothing
+        );
+    }
+
+    /// Its connecting is no reason to try a failed second screen again, nor
+    /// to look at one that is still on.
+    #[test]
+    fn buttons_that_connect_leave_the_second_screen_alone() {
+        let shared = second_screen_selected();
+        connect_ipad(&shared, 1, (1488, 2266));
+        prepare_for_connected(&shared);
+        note_attached(&shared, "virtual".into());
+        disconnect(&shared);
+        connect_buttons(&shared, 2);
+        note_connected(&shared, Instant::now());
+        assert!(!shared.second_screen.lock().kept_met);
     }
 
     /// An iPad that had a picture and goes silent keeps its session, on

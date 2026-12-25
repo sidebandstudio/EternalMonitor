@@ -157,7 +157,7 @@ impl AnalyzerApp {
     /// Before every pass and while the window is minimised: counts the days
     /// and notices the end of a stream.
     pub(super) fn star_logic(&mut self, ctx: &egui::Context, client: &ClientSnapshot) {
-        let picture = client.info.as_ref().filter(|info| !info.only_deck());
+        let picture = client.viewer();
         let stream = client
             .session_id
             .zip(picture.map(|info| info.connected_at.elapsed()));

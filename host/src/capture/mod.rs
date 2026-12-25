@@ -2498,8 +2498,27 @@ pub(crate) mod tests {
     pub(super) fn connect_ipad_at(
         shared: &SharedControl,
         device_id: u64,
+        panel: (u16, u16),
+        refresh_hz: u8,
+    ) {
+        connect_with(shared, device_id, panel, refresh_hz, 0);
+        assert!(shared.client_connected());
+    }
+
+    /// The device `device_id` shows its buttons and no picture from now on.
+    pub(crate) fn connect_buttons(shared: &SharedControl, device_id: u64) {
+        use eternal_wire::v2::control::{FEATURE_DECK, FEATURE_ONLY_DECK};
+        let buttons = FEATURE_DECK | FEATURE_ONLY_DECK;
+        connect_with(shared, device_id, (1170, 2532), 60, buttons);
+        assert!(shared.session.lock().only_deck());
+    }
+
+    fn connect_with(
+        shared: &SharedControl,
+        device_id: u64,
         (w, h): (u16, u16),
         refresh_hz: u8,
+        feature_caps: u16,
     ) {
         use crate::transport::link::PeerId;
         use crate::transport::session::ConfigSource;
@@ -2524,10 +2543,10 @@ pub(crate) mod tests {
         let hello = ControlMessage::Hello2(Hello2 {
             proto_min: 2,
             proto_max: 2,
-            client_nonce: 1,
+            client_nonce: 1 + u32::from(feature_caps),
             listen_port: 50000,
             decoder_caps: CAP_DECODE_H264,
-            feature_caps: 0,
+            feature_caps,
             screen_px_w: w,
             screen_px_h: h,
             screen_pt_w: w / 2,
@@ -2544,7 +2563,6 @@ pub(crate) mod tests {
             .session
             .lock()
             .handle_control(peer, 0, hello, &Config, Instant::now());
-        assert!(shared.client_connected());
     }
 
     /// What `prepare_vdd_settings` writes for the connected iPad.

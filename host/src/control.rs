@@ -244,6 +244,21 @@ pub struct SharedControl {
     pub(crate) pointer_confirmed: Arc<AtomicU32>,
 }
 
+/// Who is connected. What is there for a picture (capture, the encoder, the
+/// second screen) asks for `Watching`; what is there for any device asks for
+/// anything but `Nobody`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    Nobody,
+    /// A device that shows its buttons and no picture.
+    Buttons,
+    /// A device with the picture, or one that is a graphics tablet.
+    Watching {
+        /// Not while its session is on hold after a silence.
+        heard: bool,
+    },
+}
+
 /// Runtime state of the managed virtual extended display.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VddStatus {
@@ -491,20 +506,21 @@ impl SharedControl {
             && !self.tablet_requested.load(Ordering::SeqCst)
     }
 
-    /// Is a client actually watching? Protocol v2 makes the session the only
-    /// truth: media needs a session id, so a target address on its own (a
-    /// persisted `target_ip`, a stale value from a previous client) must never
-    /// read as "someone is connected" — that would keep the capture loop at
-    /// full rate with nobody watching and bring the virtual display up with no
-    /// viewer. Nor does a device that shows nothing but its buttons.
-    pub fn client_connected(&self) -> bool {
-        let session = self.session.lock();
-        session.is_active() && !session.only_deck()
+    /// Who is connected. Protocol v2 makes the session the only truth: media
+    /// needs a session id, so a target address on its own (a persisted
+    /// `target_ip`, a stale value from a previous client) must never read as
+    /// "someone is connected" — that would keep the capture loop at full rate
+    /// with nobody watching and bring the virtual display up with no viewer.
+    pub fn presence(&self) -> Presence {
+        self.session.lock().presence()
     }
 
-    /// A client is connected and heard from: one whose session is on hold
-    /// after a silence counts as gone for the second screen, so its display
-    /// still goes the same time after the iPad's last packet.
+    /// Is a client actually watching? One that shows nothing but its buttons
+    /// is not ([`Self::presence`]).
+    pub fn client_connected(&self) -> bool {
+        matches!(self.presence(), Presence::Watching { .. })
+    }
+
     /// The connected iPad draws the pointer, so capture leaves it out of
     /// the video. From when its reports say it holds the current pointer
     /// image whole: until then it has nothing to draw, so the pointer stays
@@ -525,9 +541,11 @@ impl SharedControl {
         }
     }
 
+    /// A client is watching and heard from: one whose session is on hold
+    /// after a silence counts as gone for the second screen, so its display
+    /// still goes the same time after the iPad's last packet.
     pub(crate) fn client_heard(&self) -> bool {
-        let session = self.session.lock();
-        session.is_active() && !session.on_hold()
+        self.presence() == Presence::Watching { heard: true }
     }
 
     /// Disconnect on the home page: the iPad's session ends and it is told
