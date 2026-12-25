@@ -19,6 +19,7 @@ use crate::control::SharedControl;
 use crate::gpu::{GpuInfo, GpuVendor};
 use crate::supervisor::Publisher;
 
+pub(crate) mod amf;
 pub mod input;
 use input::{select_input, EncoderInput};
 mod keeping_up;
@@ -966,7 +967,8 @@ fn run_encode_loop(
             .then(crate::diagnostics::FfmpegWatch::start);
         let mut reset_refused: Option<String> = None;
         // An error of a session on Direct3D: the next one opens on CUDA.
-        let on_direct3d = nvenc::on_direct3d(&encoder.encoder);
+        let on_direct3d =
+            encoder.opened_encoder.ends_with("_nvenc") && nvenc::on_direct3d(&encoder.encoder);
         let calling = || on_direct3d.then(|| nvenc::DIRECT3D.enter());
         let sent = if on_direct3d && direct3d_fault == Some(encoder.frames_submitted) {
             Err(ffmpeg_next::Error::External)
@@ -1855,6 +1857,9 @@ fn open_encoder_on(
             if cfg!(windows) && name.ends_with("_nvenc") {
                 return nvenc::open(&name, &context);
             }
+            if cfg!(windows) && name.ends_with("_amf") {
+                return amf::open(&name, &context);
+            }
             let encoder = context()?;
             let options = open_options(&name, &encoder);
             encoder.open_with(options)
@@ -2456,6 +2461,7 @@ pub fn forget_launch_failures() {
         )
     };
     nvenc::DIRECT3D.forget();
+    amf::CARDS.forget();
     if !forgotten.opens.is_empty() {
         info!(
             encoders = forgotten.opens.len(),
