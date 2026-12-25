@@ -13,15 +13,16 @@ PC and on your iPad or iPhone.
 - **The camera keeps going.** On an iPhone it went off again after a few seconds.
 - **The Deck stays bright** while your PC is there. It also connects while the PC
   is set to **Graphics tablet**, and the PC adds no monitor for it.
+- **Graphics tablet** has a grid you can see, and shows your strokes on the iPad.
 - **Stop and start streaming** with the **Streaming** switch on the PC's or Mac's
   first page.
 - **Hide the bar over the picture** in the app's Settings. To get the controls
   back, hold a finger where the bar was.
 - After an update from 0.3.9 the app finds your PC again by itself.
 - If an older iPad app can't connect, choose **Let it connect** on the PC.
-- Monitors wider than 4096 pixels run on the graphics card, and the picture stays
-  smooth on an NVIDIA card with little to do.
-- A Mac with a 5K or 6K screen should show its picture now.
+- The picture stays smooth on an NVIDIA card, also while you drag a window, and
+  monitors wider than 4096 pixels run on the graphics card.
+- A Mac with a 5K or 6K screen should show its picture.
 - Buttons stay in sight on small iPhones and in small windows.
 
 ### Private connection
@@ -41,7 +42,6 @@ PC and on your iPad or iPhone.
 - Drag the iPad to where it stands, and windows move across that edge.
 - Choose **Second screen**, **Mirror** or **Graphics tablet**, and which monitor
   you draw on. **Text size** has three steps.
-- Setup is one window with one button, and EternalMonitor opens by itself.
 
 ### Plug in the cable
 
@@ -54,7 +54,7 @@ PC and on your iPad or iPhone.
   the whole screen: tap **Full screen**, or choose **Deck** on the PC.
 - Hold a button to move it. An iPhone vibrates a little when you press.
 - Let Claude Code, Codex, Cursor and others move the iPad or add buttons:
-  **Settings > Use with your AI agent**. You can undo every change.
+  **Settings > Use with your AI agent**.
 
 ### On the iPad
 
@@ -80,13 +80,13 @@ PC and on your iPad or iPhone.
 
 - Connect by cable and over Wi-Fi, move the iPad to another side and turn it.
 - Use it as a camera in a call, on an iPhone too.
-- If something breaks, try **Fix it** first and tell us what it said.
 
 ### Good to know
 
 - After the update your PC says **Paired with** and the name of each iPad or
   iPhone that connects again. That's normal. Only remove one you don't know.
 - If you renamed your PC, it may ask for its code once.
+- If you had picked **YUV420** against wrong colors, pick it again.
 - The code on the PC changes every 10 minutes. Paired iPads stay paired.
 - The camera needs Windows 11 and the 0.4 app. A Mac needs the 0.4 app on your iPad or iPhone.
 
