@@ -324,6 +324,7 @@ impl AnalyzerApp {
             shared.disconnect_ipad();
         } else if no {
             shared.pairing.lock().ipads.not_beside(now_s);
+            self.back_to_what_was_open();
         }
     }
 
