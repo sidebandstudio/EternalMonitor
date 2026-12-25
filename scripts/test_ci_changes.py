@@ -8,7 +8,8 @@ import ci_changes
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 # What a draft pull request leaves for the moment it is marked ready.
-FULL = {'browser-viewer', 'ios-iphone', 'duo-app', 'pc-current', 'pc-older', 'ios-duo', 'duo-pc', 'stream-app', 'system-e2e'}
+FULL = {'browser-viewer', 'ios-iphone', 'duo-app', 'pc-current', 'pc-older', 'ios-duo', 'duo-pc', 'stream-app', 'system-e2e',
+        'every-role'}
 CRATES = ('camera', 'credstore', 'host', 'proto', 'updater')
 WORKFLOW = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
 
@@ -64,7 +65,7 @@ class CiChangesTest(unittest.TestCase):
             'ios-app': 'ios stream', 'ios-build': 'ios', 'ios-iphone': 'ios',
             'duo-app': 'ios stream', 'pc-current': 'ios stream', 'pc-older': 'ios stream',
             'ios-duo': 'ios', 'duo-pc': 'ios stream',
-            'stream-app': 'stream', 'system-e2e': 'stream',
+            'stream-app': 'stream', 'system-e2e': 'stream', 'every-role': 'stream',
         }
         self.assertEqual(set(re.findall(r'(?m)^  ([a-z0-9-]+):$', WORKFLOW.split('\njobs:\n')[1])),
                          {'changes', 'rust-linux', *expected})

@@ -71,16 +71,7 @@ fi
 # quickly twice in a row.
 if [ "${EM_PREBUILT:-0}" = 1 ] && [ "${EM_SETTLE:-1}" = 1 ]; then
     "$ROOT/scripts/ci_quiet_simulator.sh" "$UDID"
-    quick=0 began=$SECONDS
-    while [ "$quick" -lt 2 ] && [ $((SECONDS - began)) -lt 240 ]; do
-        opened=$SECONDS
-        if perl -e 'alarm 60; exec @ARGV' xcrun simctl launch --terminate-running-process "$UDID" com.apple.Preferences >/dev/null 2>&1 \
-            && [ $((SECONDS - opened)) -le 3 ]; then quick=$((quick + 1)); else quick=0; fi
-        echo "Settings opened after $((SECONDS - opened)) s"
-        sleep 3
-    done
-    xcrun simctl terminate "$UDID" com.apple.Preferences >/dev/null 2>&1 || true
-    echo "The simulator settled after $((SECONDS - began)) s"
+    "$ROOT/scripts/ci_settle_simulator.sh" "$UDID"
 fi
 if [ "${EM_PREBUILT:-0}" != 1 ]; then
     (cd "$ROOT/ios" && xcodegen generate)
@@ -199,20 +190,7 @@ xcodebuild test-without-building -xctestrun "$RUNFILE" \
     "$@" >> "$LOG" 2>&1 || status=$?
 tail -60 "$LOG"
 if [ ${#again[@]} -gt 0 ]; then
-    python3 - "$LOG" <<'PYAGAIN'
-import collections, os, pathlib, re, sys
-tries = collections.defaultdict(list)
-text = pathlib.Path(sys.argv[1]).read_text(errors='replace')
-for name, result in re.findall(r"Test Case '-\[\w+\.(\w+ \w+)\]' (passed|failed) \(", text):
-    tries[name.replace(' ', '.')].append(result)
-second = sorted(name for name, results in tries.items() if 'failed' in results and results[-1] == 'passed')
-for name in second:
-    print(f'::warning title=Passed only on the second try::{name}')
-summary = os.environ.get('GITHUB_STEP_SUMMARY')
-if second and summary:
-    with open(summary, 'a') as out:
-        out.write('Passed only on the second try:\n\n' + ''.join(f'- `{name}`\n' for name in second))
-PYAGAIN
+    python3 "$ROOT/scripts/ios_second_tries.py" "$LOG"
 fi
 if ! python3 - "$LOG" <<'PYCOUNT'
 import pathlib,re,sys

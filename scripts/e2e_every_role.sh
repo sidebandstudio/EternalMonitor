@@ -5,7 +5,8 @@
 # The program runs without a window and shares a made-up picture. The table
 # says what else is made up here, and is checked on a PC before a release.
 # For GitHub's machines: on a Mac somebody uses, macOS may ask about incoming
-# connections.
+# connections. EM_PREBUILT=1 tests the app that is in EM_DERIVED_DATA, as in
+# test_ios.sh.
 set -euo pipefail
 WAY="${1:?wifi or cable}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,17 +29,30 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "==> Building the program and the app"
-(cd "$ROOT/ios" && xcodegen generate > /dev/null)
 # The made-up display driver and the clicks from a file are in debug builds
-# only. A little optimization keeps the encoder's work small.
-(cd "$ROOT" && CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_DEV_DEBUG=0 \
-    cargo build -q -p eternal-host --bin eternal-host --features usb-direct,test-hooks --locked) &
-CARGO=$!
-xcodebuild build-for-testing -project "$ROOT/ios/EternalMonitor.xcodeproj" -scheme EternalMonitor \
-    -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO -derivedDataPath "$DERIVED" \
-    -only-testing:EternalMonitorUITests CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- > "$OUT/build.log" 2>&1 || { tail -60 "$OUT/build.log"; exit 1; }
-wait "$CARGO"
+# only. A little optimization keeps the encoder's work small. It is for this
+# crate alone, so what GitHub's cache has of the others still fits.
+build_program() {
+    (cd "$ROOT" && CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-0}" \
+        cargo build -q -p eternal-host --bin eternal-host --features usb-direct,test-hooks --locked \
+        --config profile.dev.package.eternal-host.opt-level=1)
+}
+if [ "${EM_PREBUILT:-0}" = 1 ]; then
+    echo "==> Building the program"
+    build_program
+    xcrun simctl bootstatus "$UDID" -b
+    "$ROOT/scripts/ci_quiet_simulator.sh" "$UDID"
+    "$ROOT/scripts/ci_settle_simulator.sh" "$UDID"
+else
+    echo "==> Building the program and the app"
+    (cd "$ROOT/ios" && xcodegen generate > /dev/null)
+    build_program &
+    CARGO=$!
+    xcodebuild build-for-testing -project "$ROOT/ios/EternalMonitor.xcodeproj" -scheme EternalMonitor \
+        -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO -derivedDataPath "$DERIVED" \
+        -only-testing:EternalMonitorUITests CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- > "$OUT/build.log" 2>&1 || { tail -60 "$OUT/build.log"; exit 1; }
+    wait "$CARGO"
+fi
 
 echo "==> Starting the program ($WAY)"
 mkdir -p "$PRIVATE/state/EternalMonitor" "$PRIVATE/clicks"
@@ -52,11 +66,13 @@ for _ in $(seq 100); do [ -f "$PRIVATE/clicks/now.json" ] && break; sleep 0.2; d
 [ -f "$PRIVATE/clicks/now.json" ] || { tail -30 "$OUT/host.log"; echo "FAIL: the program didn't start" >&2; exit 1; }
 
 RUNFILE=$(python3 - "$DERIVED/Build/Products" "$PRIVATE/clicks" "$ROOT/proto/testdata/every_role.json" "$WAY" "127.0.0.1:$PORT" <<'PY'
-import pathlib,plistlib,sys
+import os,pathlib,plistlib,sys
 runfile=max(pathlib.Path(sys.argv[1]).glob('*.xctestrun'),key=lambda p:p.stat().st_mtime)
 data=plistlib.loads(runfile.read_bytes())
 data['EternalMonitorUITests'].setdefault('EnvironmentVariables',{}).update(
     EM_ROLE_DIR=sys.argv[2],EM_ROLE_TABLE=sys.argv[3],EM_ROLE_WAY=sys.argv[4],EM_ROLE_HOST=sys.argv[5])
+# No film of every test, as in test_ios.sh.
+if os.environ.get('GITHUB_ACTIONS')=='true': data['EternalMonitorUITests']['PreferredScreenCaptureFormat']='screenshots'
 runfile.write_bytes(plistlib.dumps(data))
 print(runfile)
 PY
@@ -70,6 +86,7 @@ xcodebuild test-without-building -xctestrun "$RUNFILE" -destination "platform=iO
     -parallel-testing-enabled NO -resultBundlePath "$RESULT" ${again[@]+"${again[@]}"} \
     -only-testing:EternalMonitorUITests/EveryRoleTests > "$OUT/tests.log" 2>&1 || status=$?
 grep -E "^ROLE |EveryRoleTests\.swift:[0-9]+: error|^Test Case .*(passed|failed)|Executed " "$OUT/tests.log" || true
+[ ${#again[@]} = 0 ] || python3 "$ROOT/scripts/ios_second_tries.py" "$OUT/tests.log"
 xcrun xcresulttool export attachments --path "$RESULT" --output-path "$OUT/pictures" > /dev/null || true
 # The films of a failed test are 60 MB each.
 rm -f "$OUT"/pictures/*.mp4

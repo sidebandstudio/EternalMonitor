@@ -22,9 +22,10 @@ jobs:
   # Skips the jobs a pull request cannot affect. scripts/ci_changes.py has the
   # rules; without an answer from it, everything runs.
   #
-  # A draft skips the small iPhone, the iPhone Duo, the streaming matrix and the
-  # browser viewer too. GitHub merges no draft, and marking it ready runs them.
-  # With the label full-ci a draft's next push runs them as well.
+  # A draft skips the small iPhone, the iPhone Duo, the streaming matrix, the walk
+  # through every role and the browser viewer too. GitHub merges no draft, and
+  # marking it ready runs them. With the label full-ci a draft's next push runs
+  # them as well.
   changes:
     name: What this changes
     runs-on: ubuntu-latest
@@ -935,4 +936,59 @@ jobs:
             build/e2e-report.md
             build/e2e/
             build/screenshots/e2e-*.png
+          retention-days: 7
+
+  # The real app with the real PC program, in every role of a device with every
+  # mode of the PC: proto/testdata/every_role.json.
+  every-role:
+    name: Every role with every mode (${{ matrix.way }})
+    needs: [changes, ios-app]
+    if: ${{ !cancelled() && needs.changes.outputs.full != 'false' && needs.ios-app.result == 'success' && needs.changes.outputs.stream != 'false' }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [wifi, cable]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      # It starts while the PC program is built.
+      - name: Create iPad simulator
+        id: sim
+        run: |
+          UDID=$(python3 scripts/ci_simulator.py ciroles com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M4-8GB com.apple.CoreSimulator.SimRuntime.iOS-18-6)
+          xcrun simctl boot "$UDID"
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/ffmpeg
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev
+          save-if: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-app
+          path: build
+      - name: Unpack the app
+        run: mkdir -p /tmp/eternalmonitor-ios-tests && tar -xf build/ios-app.tar -C /tmp/eternalmonitor-ios-tests
+      - name: Meet in every combination
+        env:
+          EM_SIM_UDID: ${{ steps.sim.outputs.udid }}
+          EM_PREBUILT: 1
+          EM_DERIVED_DATA: /tmp/eternalmonitor-ios-tests
+        run: scripts/e2e_every_role.sh ${{ matrix.way }}
+      - name: Check the every-role artifact for secret values
+        # Artifacts are public and not masked like the job log.
+        id: evidence-scan
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/artifact_secrets.py scan --secrets GITHUB_TOKEN build/e2e/
+      - name: Retain what each meeting showed
+        if: always() && steps.evidence-scan.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: every-role-${{ matrix.way }}
+          path: build/e2e/
           retention-days: 7
