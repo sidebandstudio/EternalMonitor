@@ -420,7 +420,6 @@
   "Beta fixes": "베타 수정 버전",
   "Beta {version} may help. Betas can have bugs.": "베타 {version}이 도움이 될 수 있습니다. 베타에는 문제가 있을 수 있습니다.",
   "Built by Sideband Studio": "Sideband Studio 제작",
-  "Can't check for updates. Is this PC online?": "업데이트를 확인할 수 없습니다. 이 PC가 인터넷에 연결되어 있나요?",
   "Check again": "다시 확인",
   "Check for a fix": "해결 방법 찾기",
   "Check for a test version that fixes this. Nothing installs by itself.": "이 문제를 해결하는 테스트 버전을 찾아보세요. 저절로 설치되지는 않습니다.",
@@ -1364,5 +1363,15 @@
   "Play on the PC too": "PC에서도 재생",
   "Play on the Mac too": "Mac에서도 재생",
   "The monitor you chose isn't connected": "선택한 모니터가 연결되어 있지 않습니다",
-  "Mirroring {monitor}. Click another monitor above to switch.": "{monitor} 화면을 미러링하고 있습니다. 전환하려면 위에서 다른 모니터를 클릭하세요."
+  "Mirroring {monitor}. Click another monitor above to switch.": "{monitor} 화면을 미러링하고 있습니다. 전환하려면 위에서 다른 모니터를 클릭하세요.",
+  "Connect this PC to the internet to check for updates.": "업데이트를 확인하려면 이 PC를 인터넷에 연결하세요.",
+  "This PC can't find the update site by name, so try another network.": "이 PC에서 업데이트 사이트의 이름을 찾을 수 없으니 다른 네트워크를 사용해 보세요.",
+  "The update connection was refused, so try another network.": "업데이트 사이트 연결이 거부되었으니 다른 네트워크를 사용해 보세요.",
+  "The update connection was interrupted, so try again or switch networks.": "업데이트 사이트 연결이 끊겼으니 다시 시도하거나 네트워크를 변경하세요.",
+  "The update site took too long to respond, so try again later.": "업데이트 사이트 응답이 너무 늦어졌으니 나중에 다시 시도하세요.",
+  "Check this PC's date and time because the update site's certificate couldn't be verified.": "업데이트 사이트의 인증서를 확인할 수 없으니 이 PC의 날짜와 시간을 확인하세요.",
+  "A secure connection to the update site failed, so try another network.": "업데이트 사이트에 안전하게 연결할 수 없으니 다른 네트워크를 사용해 보세요.",
+  "The update site returned an error, so try again later.": "업데이트 사이트에서 오류를 반환했으니 나중에 다시 시도하세요.",
+  "The update information couldn't be verified, so try again later.": "업데이트 정보를 확인할 수 없으니 나중에 다시 시도하세요.",
+  "This PC couldn't reach the update site, so check your internet connection.": "이 PC에서 업데이트 사이트에 접속할 수 없으니 인터넷 연결을 확인하세요."
 }

@@ -420,7 +420,6 @@
   "Beta fixes": "बीटा सुधार",
   "Beta {version} may help. Betas can have bugs.": "बीटा {version} से मदद मिल सकती है। बीटा में गड़बड़ियाँ हो सकती हैं।",
   "Built by Sideband Studio": "Sideband Studio ने बनाया",
-  "Can't check for updates. Is this PC online?": "अपडेट नहीं जाँचे जा सके। क्या यह PC ऑनलाइन है?",
   "Check again": "फिर से जाँचें",
   "Check for a fix": "सुधार खोजें",
   "Check for a test version that fixes this. Nothing installs by itself.": "ऐसा टेस्ट वर्शन खोजें जो इसे ठीक करता हो। अपने आप कुछ इंस्टॉल नहीं होता।",
@@ -1364,5 +1363,15 @@
   "Play on the PC too": "PC पर भी चलाएँ",
   "Play on the Mac too": "Mac पर भी चलाएँ",
   "The monitor you chose isn't connected": "आपने जो मॉनिटर चुना है वह कनेक्ट नहीं है",
-  "Mirroring {monitor}. Click another monitor above to switch.": "{monitor} की स्क्रीन दिख रही है। बदलने के लिए ऊपर किसी दूसरे मॉनिटर पर क्लिक करें।"
+  "Mirroring {monitor}. Click another monitor above to switch.": "{monitor} की स्क्रीन दिख रही है। बदलने के लिए ऊपर किसी दूसरे मॉनिटर पर क्लिक करें।",
+  "Connect this PC to the internet to check for updates.": "अपडेट देखने के लिए इस पीसी को इंटरनेट से कनेक्ट करें।",
+  "This PC can't find the update site by name, so try another network.": "यह पीसी नाम से अपडेट की साइट नहीं ढूँढ पाया, इसलिए किसी दूसरे नेटवर्क का इस्तेमाल करें।",
+  "The update connection was refused, so try another network.": "अपडेट साइट से कनेक्शन अस्वीकार हो गया, इसलिए किसी दूसरे नेटवर्क का इस्तेमाल करें।",
+  "The update connection was interrupted, so try again or switch networks.": "अपडेट साइट से कनेक्शन टूट गया, इसलिए फिर से कोशिश करें या नेटवर्क बदलें।",
+  "The update site took too long to respond, so try again later.": "अपडेट साइट से जवाब मिलने में बहुत समय लगा, इसलिए बाद में फिर से कोशिश करें।",
+  "Check this PC's date and time because the update site's certificate couldn't be verified.": "अपडेट साइट के प्रमाणपत्र की पुष्टि नहीं हो सकी, इसलिए इस पीसी की तारीख और समय जाँचें।",
+  "A secure connection to the update site failed, so try another network.": "अपडेट साइट से सुरक्षित कनेक्शन नहीं बन पाया, इसलिए किसी दूसरे नेटवर्क का इस्तेमाल करें।",
+  "The update site returned an error, so try again later.": "अपडेट साइट ने गड़बड़ी की सूचना दी, इसलिए बाद में फिर से कोशिश करें।",
+  "The update information couldn't be verified, so try again later.": "अपडेट की जानकारी की पुष्टि नहीं हो सकी, इसलिए बाद में फिर से कोशिश करें।",
+  "This PC couldn't reach the update site, so check your internet connection.": "यह पीसी अपडेट साइट तक नहीं पहुँच पाया, इसलिए अपना इंटरनेट कनेक्शन जाँचें।"
 }

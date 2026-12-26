@@ -420,7 +420,6 @@
   "Beta fixes": "Исправления в бета-версии",
   "Beta {version} may help. Betas can have bugs.": "Бета-версия {version} может помочь. В бета-версиях бывают ошибки.",
   "Built by Sideband Studio": "Создано в Sideband Studio",
-  "Can't check for updates. Is this PC online?": "Не удаётся проверить обновления. Этот ПК в интернете?",
   "Check again": "Проверить ещё раз",
   "Check for a fix": "Найти исправление",
   "Check for a test version that fixes this. Nothing installs by itself.": "Поищите тестовую версию с исправлением. Само ничего не установится.",
@@ -1364,5 +1363,15 @@
   "Play on the PC too": "Воспроизводить и на ПК",
   "Play on the Mac too": "Воспроизводить и на Mac",
   "The monitor you chose isn't connected": "Выбранный монитор не подключён",
-  "Mirroring {monitor}. Click another monitor above to switch.": "Сейчас отображается {monitor}. Чтобы сменить монитор, нажмите на другой выше."
+  "Mirroring {monitor}. Click another monitor above to switch.": "Сейчас отображается {monitor}. Чтобы сменить монитор, нажмите на другой выше.",
+  "Connect this PC to the internet to check for updates.": "Подключите этот ПК к интернету, чтобы проверить наличие обновлений.",
+  "This PC can't find the update site by name, so try another network.": "Этот ПК не нашёл сайт обновлений по имени, попробуйте другую сеть.",
+  "The update connection was refused, so try another network.": "В подключении к сайту обновлений отказано, попробуйте другую сеть.",
+  "The update connection was interrupted, so try again or switch networks.": "Связь с сайтом обновлений прервалась, попробуйте ещё раз или смените сеть.",
+  "The update site took too long to respond, so try again later.": "Сайт обновлений не ответил вовремя, попробуйте позже.",
+  "Check this PC's date and time because the update site's certificate couldn't be verified.": "Проверьте дату и время на этом ПК, так как не удалось проверить сертификат сайта обновлений.",
+  "A secure connection to the update site failed, so try another network.": "Не удалось установить защищённое соединение с сайтом обновлений, попробуйте другую сеть.",
+  "The update site returned an error, so try again later.": "Сайт обновлений вернул ошибку, попробуйте позже.",
+  "The update information couldn't be verified, so try again later.": "Не удалось проверить данные об обновлении, попробуйте позже.",
+  "This PC couldn't reach the update site, so check your internet connection.": "Этот ПК не смог связаться с сайтом обновлений, проверьте подключение к интернету."
 }

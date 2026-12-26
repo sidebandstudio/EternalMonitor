@@ -420,7 +420,6 @@
   "Beta fixes": "Beta fixes",
   "Beta {version} may help. Betas can have bugs.": "Beta {version} may help. Betas can have bugs.",
   "Built by Sideband Studio": "Built by Sideband Studio",
-  "Can't check for updates. Is this PC online?": "Can't check for updates. Is this PC online?",
   "Check again": "Check again",
   "Check for a fix": "Check for a fix",
   "Check for a test version that fixes this. Nothing installs by itself.": "Check for a test version that fixes this. Nothing installs by itself.",
@@ -1364,5 +1363,15 @@
   "Play on the PC too": "Play on the PC too",
   "Play on the Mac too": "Play on the Mac too",
   "The monitor you chose isn't connected": "The monitor you chose isn't connected",
-  "Mirroring {monitor}. Click another monitor above to switch.": "Mirroring {monitor}. Click another monitor above to switch."
+  "Mirroring {monitor}. Click another monitor above to switch.": "Mirroring {monitor}. Click another monitor above to switch.",
+  "Connect this PC to the internet to check for updates.": "Connect this PC to the internet to check for updates.",
+  "This PC can't find the update site by name, so try another network.": "This PC can't find the update site by name, so try another network.",
+  "The update connection was refused, so try another network.": "The update connection was refused, so try another network.",
+  "The update connection was interrupted, so try again or switch networks.": "The update connection was interrupted, so try again or switch networks.",
+  "The update site took too long to respond, so try again later.": "The update site took too long to respond, so try again later.",
+  "Check this PC's date and time because the update site's certificate couldn't be verified.": "Check this PC's date and time because the update site's certificate couldn't be verified.",
+  "A secure connection to the update site failed, so try another network.": "A secure connection to the update site failed, so try another network.",
+  "The update site returned an error, so try again later.": "The update site returned an error, so try again later.",
+  "The update information couldn't be verified, so try again later.": "The update information couldn't be verified, so try again later.",
+  "This PC couldn't reach the update site, so check your internet connection.": "This PC couldn't reach the update site, so check your internet connection."
 }

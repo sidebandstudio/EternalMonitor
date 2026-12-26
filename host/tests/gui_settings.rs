@@ -237,7 +237,55 @@ fn settings_say_and_do_what_they_are_for() {
     a_second_screen_keeps_the_saved_mirror_choice();
     advanced_opens_without_moving_the_rows_above();
     a_stream_restart_is_offered_at_the_foot_of_the_window();
+    #[cfg(debug_assertions)]
+    a_failed_check_shows_what_went_wrong();
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A manual check reaches the worker. An error from the site is different
+/// from this PC being offline, both here and when the iPad needs a newer PC.
+#[cfg(debug_assertions)]
+fn a_failed_check_shows_what_went_wrong() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut request = BufReader::new(&socket).lines();
+        assert!(request
+            .next()
+            .unwrap()
+            .unwrap()
+            .starts_with("GET /latest.json "));
+        for header in request {
+            if header.unwrap().is_empty() {
+                break;
+            }
+        }
+        socket
+            .write_all(b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n")
+            .unwrap();
+    });
+    std::env::set_var("ETERNAL_UPDATE_BASE", format!("http://{address}"));
+    let (_, mut window) = settings(quiet(), vec2(820.0, 3000.0));
+    std::env::remove_var("ETERNAL_UPDATE_BASE");
+    fold(&mut window);
+    press(&mut window, "Check now");
+    let advice = "The update site returned an error, so try again later.";
+    let start = Instant::now();
+    while window.query_by_label(advice).is_none() {
+        assert!(start.elapsed().as_secs() < 15, "missing the update error");
+        window.run_steps(2);
+    }
+    server.join().unwrap();
+    press(&mut window, "Back");
+    eternal_host::updates::note_ipad_protocol(99, 100);
+    window.run_steps(6);
+    window.get_by_role_and_label(Role::Button, "Check for updates");
+    window.get_by_label(advice);
+    eternal_host::updates::clear_mismatch();
 }
 
 /// Tab comes to everything, and shows where it is.

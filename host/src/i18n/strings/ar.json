@@ -420,7 +420,6 @@
   "Beta fixes": "إصلاحات تجريبية",
   "Beta {version} may help. Betas can have bugs.": "قد تساعد النسخة التجريبية {version}. قد تحتوي النسخ التجريبية على أخطاء.",
   "Built by Sideband Studio": "من إنتاج Sideband Studio",
-  "Can't check for updates. Is this PC online?": "تعذر التحقق من التحديثات. هل هذا الكمبيوتر متصل بالإنترنت؟",
   "Check again": "الفحص مرة أخرى",
   "Check for a fix": "البحث عن إصلاح",
   "Check for a test version that fixes this. Nothing installs by itself.": "ابحث عن إصدار اختباري يصلح هذا. لا يُثبَّت أي شيء من تلقاء نفسه.",
@@ -1364,5 +1363,15 @@
   "Play on the PC too": "تشغيل الصوت على الكمبيوتر أيضًا",
   "Play on the Mac too": "تشغيل الصوت على الـ Mac أيضًا",
   "The monitor you chose isn't connected": "الشاشة التي اخترتها غير متصلة",
-  "Mirroring {monitor}. Click another monitor above to switch.": "يتم عرض محتوى {monitor}. للتبديل، انقر على شاشة أخرى أعلاه."
+  "Mirroring {monitor}. Click another monitor above to switch.": "يتم عرض محتوى {monitor}. للتبديل، انقر على شاشة أخرى أعلاه.",
+  "Connect this PC to the internet to check for updates.": "وصّل هذا الكمبيوتر بالإنترنت للبحث عن تحديثات.",
+  "This PC can't find the update site by name, so try another network.": "جرّب شبكة أخرى لأن هذا الكمبيوتر لم يتمكن من العثور على موقع التحديثات بالاسم.",
+  "The update connection was refused, so try another network.": "جرّب شبكة أخرى لأن الاتصال بموقع التحديثات رُفض.",
+  "The update connection was interrupted, so try again or switch networks.": "انقطع الاتصال بموقع التحديثات، فحاول مرة أخرى أو استخدم شبكة أخرى.",
+  "The update site took too long to respond, so try again later.": "تأخر موقع التحديثات في الرد، فحاول مرة أخرى لاحقًا.",
+  "Check this PC's date and time because the update site's certificate couldn't be verified.": "تحقق من التاريخ والوقت على هذا الكمبيوتر لأنه تعذّر التحقق من شهادة موقع التحديثات.",
+  "A secure connection to the update site failed, so try another network.": "تعذّر الاتصال بموقع التحديثات بأمان، فجرّب شبكة أخرى.",
+  "The update site returned an error, so try again later.": "أبلغ موقع التحديثات عن خطأ، فحاول مرة أخرى لاحقًا.",
+  "The update information couldn't be verified, so try again later.": "تعذّر التحقق من معلومات التحديث، فحاول مرة أخرى لاحقًا.",
+  "This PC couldn't reach the update site, so check your internet connection.": "تعذّر على هذا الكمبيوتر الوصول إلى موقع التحديثات، فتحقق من اتصالك بالإنترنت."
 }

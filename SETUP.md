@@ -339,6 +339,8 @@ It's in **Settings** too, and on the PC under **Help**.
 
 In the PC window's **Settings**, **Check for updates automatically** turns the
 daily check on or off. **Check now**, under **Advanced**, checks right away.
+If that check fails, the same row explains what happened. You can still
+install a version the PC found earlier if it remains on offer.
 
 **On the iPad:** open [EternalMonitor in the App Store](https://apps.apple.com/app/id6774838098)
 and tap **Update** if an update is available.
@@ -459,6 +461,13 @@ while it doesn't know which one you have. If your problem isn't here, see [Known
 | **Update this PC to connect your iPad** | EternalMonitor on the PC is older than the iPad app. | Click **Update now**. If the button says **Check for updates** instead, the PC doesn't know about the new version yet: click it, then click **Update now** when it appears. If it still finds nothing, click **Download from the website** and run the installer. |
 | **Your iPad app is out of date** | The connected iPad has an app older than 0.3.2. It still works. | Update EternalMonitor on the iPad in the App Store or, for beta builds, in TestFlight. |
 | **… is ready**, with EternalMonitor and the version, or **A new Beta is ready** | There is an update for the PC. **What's new** shows what it brings. | Click **Update now**, or **When I'm done** to finish your session first. |
+| **Connect this PC to the internet to check for updates.** or **This PC couldn't reach the update site, so check your internet connection.** | The PC couldn't get online or reach the site. | Check that a website opens on this PC, then click **Check now**. |
+| **This PC can't find the update site by name, so try another network.** | The PC couldn't find the site's address. | Try another network, then click **Check now**. |
+| **The update connection was refused, so try another network.** or **The update connection was interrupted, so try again or switch networks.** | The connection was refused or cut short. | Try again on another network. |
+| **Check this PC's date and time because the update site's certificate couldn't be verified.** | This PC couldn't confirm the site's identity. | In Windows, check **Settings → Time & language → Date & time**, then try again. |
+| **A secure connection to the update site failed, so try another network.** | The PC couldn't set up a secure connection. | Try another network. |
+| **The update site took too long to respond, so try again later.** or **The update site returned an error, so try again later.** | The check timed out or the site reported an error. | Click **Check now** again later. |
+| **The update information couldn't be verified, so try again later.** | The reply didn't contain the expected update information or it didn't pass the checks. | If the network asks you to sign in, do that first. Try the check again later. |
 | **It updates when you disconnect** | The update waits until your iPad disconnects. | Go on as long as you like. **Do it now** ends the session and updates at once, **Cancel** drops it. |
 | **Not updated. Windows needs a Yes** | Windows asked for permission and didn't get it. Nothing was changed. | Click **Try again**, then **Yes** when Windows asks. |
 | **The download didn't come through** or **The update couldn't start** | Nothing was changed. | Check the internet, then click **Try again**. If it fails again, click **Download from the website** and run the installer. |
