@@ -70,4 +70,30 @@ final class PairingCodeTests: XCTestCase {
     func testRejectsPortZero() {
         expectFailure("eternaldisplay://10.0.0.5:0", .missingOrInvalidPort)
     }
+
+    func testAlternateAddressesPreserveTheOriginalPairingFields() throws {
+        let hex = String(repeating: "01", count: 16)
+        let addresses = ["192.168.252.251", "192.168.250.249", "192.168.248.247"]
+        let host = "192.168.254.253"
+        let invite = "v=3&h=\(hex)&n=\(hex)&s=\(hex)\(hex)&hv=0.4.1"
+        for legacy in ["", "t=\(hex)"] {
+            for scan in ["", invite] {
+                let query = [legacy, scan].filter { !$0.isEmpty }.joined(separator: "&")
+                let base = "eternaldisplay://\(host):65535?" + query
+                let code = base + (query.isEmpty ? "" : "&") + "alt=" + addresses.joined(separator: ",")
+                for enabled in [false, true] {
+                    let original = try PairingCode.parse(base, privately: enabled).get()
+                    let parsed = try PairingCode.parse(code, privately: enabled).get()
+                    XCTAssertEqual(parsed.host, host)
+                    XCTAssertEqual(parsed.port, 65535)
+                    XCTAssertEqual(parsed.token, original.token)
+                    XCTAssertEqual(parsed.scan?.hostId, original.scan?.hostId)
+                    XCTAssertEqual(parsed.alternatives, enabled && !scan.isEmpty ? addresses : [])
+                    if !enabled || scan.isEmpty {
+                        XCTAssertEqual(parsed.token, legacy.isEmpty ? nil : Data(repeating: 1, count: 16))
+                    }
+                }
+            }
+        }
+    }
 }

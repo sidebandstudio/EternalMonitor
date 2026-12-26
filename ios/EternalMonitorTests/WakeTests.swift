@@ -32,6 +32,18 @@ final class WakeTests: XCTestCase {
     }
 
     func testWakeConnectsWhenThePairedPCAnswersWithoutBonjour() async throws {
+        try await checkWake(savedHost: "127.0.0.1", signed: [127, 0, 0, 1])
+    }
+
+    func testWakeChecksTheAdapterThenDialsTheSavedName() async throws {
+        try await checkWake(savedHost: "studio.local", signed: [192, 168, 1, 10])
+    }
+
+    func testWakeKeepsAnExplicitVPNRoute() async throws {
+        try await checkWake(savedHost: "100.64.1.4", signed: [100, 64, 1, 4])
+    }
+
+    private func checkWake(savedHost: String, signed: [UInt8]) async throws {
         let keys = InMemoryKeyStore()
         let hostID = id16(21)
         let key = clientKey(11, 12)
@@ -44,12 +56,12 @@ final class WakeTests: XCTestCase {
         defer { UserDefaults.standard.set(saved, forKey: WakeCards.key) }
         let host = FakeUDPHost()
         let pairings = PairingStore(storage: MemoryPairingStorage())
-        let manager = ConnectionManager(pairingStore: pairings, privateKeys: keys)
+        let manager = ConnectionManager(udpReceiver: { LoopbackRoute($0) }, pairingStore: pairings, privateKeys: keys)
         defer { manager.cancel() }
         manager.makePCBrowser = { FakePCBrowser() }
-        manager.connect(target: .udp(host: "127.0.0.1", port: host.port))
+        manager.connect(target: .udp(host: savedHost, port: host.port))
         manager.cancel()
-        let address = PairingStore.address(host: "127.0.0.1", port: host.port)
+        let address = PairingStore.address(host: savedHost, port: host.port)
         try pairings.save(token: token, hostName: "Studio", address: address)
         WakeCards.save(WakeCard(payload), for: token)
         manager.localRoute = { [route] _, _ in route }
@@ -59,13 +71,14 @@ final class WakeTests: XCTestCase {
         XCTAssertEqual(manager.wakeState, .ready)
         manager.wake()
         let answered = await Task.detached {
-            host.answerIdentify(token: Data()) { body in
+            host.answerIdentify(token: Data(), addresses: [Data(signed)]) { body in
                 Data(HMAC<SHA256>.authenticationCode(for: Data("identify".utf8) + body, using: key.kDev.symmetricKey))
             }
         }.value
         XCTAssertTrue(answered)
         for _ in 0..<100 where manager.state != .connecting { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(manager.state, .connecting)
+        XCTAssertEqual(manager.debugState.host, savedHost)
         XCTAssertEqual(manager.debugState.port, host.port)
         XCTAssertNil(manager.wakeState)
         XCTAssertNil(manager.problem)
@@ -125,4 +138,23 @@ private final class MemoryPairingStorage: PairingStorage {
     func remove(account: String?) throws {
         if let account { values.removeValue(forKey: account) } else { values.removeAll() }
     }
+}
+
+private final class LoopbackRoute: MediaLink {
+    let underlying: UDPReceiver
+    var datagrams: MediaDatagrams { underlying.datagrams }
+    var controlQueue: DispatchQueue { underlying.controlQueue }
+    var onConnectionEstablished: (() -> Void)?
+    var onError: ((LinkError) -> Void)?
+    var onListenerReady: ((UInt16) -> Void)?
+    var onClosed: (() -> Void)?
+    init(_ port: UInt16) { underlying = UDPReceiver(port: port) }
+    func start(host: String) -> Bool {
+        underlying.onError = onError
+        underlying.onConnectionEstablished = onConnectionEstablished
+        underlying.onListenerReady = onListenerReady
+        return underlying.start(host: "127.0.0.1")
+    }
+    func send(_ data: Data) { underlying.send(data) }
+    func stop() { underlying.stop() }
 }

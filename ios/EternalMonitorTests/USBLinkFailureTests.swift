@@ -1,5 +1,6 @@
 import Darwin
 import Network
+import SwiftUI
 import XCTest
 @testable import EternalMonitor
 
@@ -1090,6 +1091,48 @@ final class USBLinkFailureTests: XCTestCase {
         XCTAssertGreaterThan(attempts, 0)
         let wrong = await Task.detached { other.helloAttempts(within: 0.2) }.value
         XCTAssertEqual(wrong, 0)
+    }
+
+    func testAHeldPictureLosesItsTouchRelay() async throws {
+        let defaults = UserDefaults.standard
+        let saved = ["controlPC", "onlyDeck", "playPCaudio", "drawingMode"].map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        for (key, _) in saved { defaults.set(key == "controlPC", forKey: key) }
+        let wifi = FakeUDPHost()
+        enableWiFiFallback(to: wifi)
+        let token = Data(17...32)
+        let pairings = PairingStore(storage: MemoryPairingStorage())
+        try pairings.save(token: token, hostName: "Test PC", address: PairingStore.address(host: "127.0.0.1", port: wifi.port))
+        var timing = answering
+        timing.reconnectBackoffSeconds = { _ in 0.05 }
+        timing.connectTimeoutSeconds = 8
+        let caps = HelloAck.hostCapKeyboard | HelloAck.hostCapPen | HelloAck.hostCapDeck
+        let (manager, link) = try await streamOverCable(timing: timing, hostCaps: caps, token: token, pairings: pairings)
+        defer { manager.cancel(); link.stop() }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = ContentView().environmentObject(manager).environmentObject(AppSettings())
+        window.rootViewController = UIHostingController(rootView: root)
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        func hasRelay() -> Bool {
+            var tree = [window as UIView]
+            while let view = tree.popLast() {
+                if view is RelayTouchUIView { return true }
+                tree += view.subviews
+            }
+            return false
+        }
+        try await until("relay before loss") { hasRelay() }
+        unplug()
+        try await until("hold over Wi-Fi") { manager.holdsPicture && manager.state == .connecting && manager.transportMode != "USB" }
+        try await until("touch relay removed") { !hasRelay() }
+        XCTAssertTrue(manager.holdsPicture)
+        XCTAssertFalse(manager.sessionHasControl)
+        try await until("reconnect card") { manager.showsPictureWait }
+        XCTAssertFalse(hasRelay())
+        XCTAssertTrue(manager.holdsPicture)
+        XCTAssertFalse(manager.sessionHasControl)
     }
 
     func testTheLastPictureWaitsForItsPCAndStopAlwaysReleasesIt() async throws {

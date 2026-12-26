@@ -71,8 +71,8 @@ final class DiscoveryTests: XCTestCase {
         let saved = DiscoveredHost(name: name, address: "192.168.1.20", port: 9888)
         scanner.merge(saved)
         scanner.merge(DiscoveredHost(name: "Another app", address: "192.168.1.20", port: 9876))
-        let moved = MovedPC.newAddresses(pcName: "Studio", host: "192.168.1.20", port: 9876, found: scanner.claims).first
-        XCTAssertEqual(moved?.port, 9888)
+        let moved = MovedPC.newAddresses(pcName: "Studio", host: "192.168.1.20", port: 9876, found: scanner.claims)
+        XCTAssertEqual(moved.map { PairingStore.address(host: $0.host, port: $0.port) }, ["192.168.1.20:9888"])
         XCTAssertEqual(scanner.hosts.count, 2)
         scanner.merge(DiscoveredHost(name: name, address: "192.168.1.21", port: 9899))
         XCTAssertEqual(scanner.hosts.count, 2)

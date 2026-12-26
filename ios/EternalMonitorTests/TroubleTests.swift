@@ -207,7 +207,8 @@ final class TroubleTests: XCTestCase {
     func testWhatWasFoundOutPicksTheAdvice() {
         let silent = ConnectionProblem.noReply(usb: false)
         XCTAssertEqual(Trouble(silent, help: .otherNetwork).action, .openSettings)
-        XCTAssertNotEqual(Trouble(silent, help: .visible).title, Trouble(silent).title)
+        XCTAssertEqual(Trouble(silent, help: .visible).title.english, "Your computer is listed but didn't answer")
+        XCTAssertTrue(Trouble(silent, help: .visible).detail.english.hasPrefix("On Windows"))
         // An address typed for the first time is more likely wrong than asleep.
         XCTAssertEqual(Trouble(silent, known: false).action, .editAddress)
         XCTAssertNotEqual(Trouble(silent, known: false).title, Trouble(silent).title)
@@ -218,7 +219,7 @@ final class TroubleTests: XCTestCase {
         let mac = Computer(name: "Studio", kind: .mac)
         for (problem, help) in [(ConnectionProblem.noReply(usb: false), ConnectionHelp.visible), (.noReplyAtNewAddress("192.0.2.31"), nil)] {
             let silent = Trouble(problem, help: help, pc: mac)
-            XCTAssertTrue(silent.shownTitle.contains(mac.name))
+            XCTAssertEqual(silent.shownTitle, "Studio is listed but didn't answer")
             XCTAssertEqual(silent.detail.text, "Open EternalMonitor on your Mac, then try again.")
             XCTAssertEqual(silent.action, .retry)
             // Nothing there to tap while this iPad asks by itself.
@@ -254,7 +255,7 @@ final class TroubleTests: XCTestCase {
     }
 
     func testMobileDataIsNotWiFi() {
-        XCTAssertNotEqual(Trouble(.noReply(usb: false), help: .mobileData).title, Trouble(.wifiOff).title)
+        XCTAssertEqual(Trouble(.noReply(usb: false), help: .mobileData).title.english, "You're using mobile data")
         XCTAssertEqual(Trouble(.noReply(usb: false), help: .mobileData).action, .openSettings)
     }
 

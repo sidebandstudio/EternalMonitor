@@ -1,4 +1,5 @@
 import Combine
+import SwiftUI
 import XCTest
 @testable import EternalMonitor
 
@@ -39,20 +40,30 @@ final class MovedPCTests: XCTestCase {
         DiscoveredHost(name: name, address: address, port: port)
     }
 
+    private static func endpoint(_ address: (host: String, port: UInt16)) -> String {
+        PairingStore.address(host: address.host, port: address.port)
+    }
+
     // MARK: - The choice
+
+    func testEveryUsableLocalEndpointKeepsItsServiceOrderAndPort() {
+        var service = found("EternalMonitor (Studio)", "192.168.1.20", port: 9900)
+        service.alternatives = ["10.0.0.1", "100.64.0.2", "192.168.1.21"]
+        let options = MovedPC.newAddresses(pcName: "Studio", host: "10.0.0.1", port: 9900, found: [service])
+        XCTAssertEqual(options.map(Self.endpoint), ["192.168.1.20:9900", "192.168.1.21:9900"])
+    }
 
     func testAStaleSavedAddressMovesToTheFreshBonjourAddress() {
         let fresh = [found("EternalMonitor (Office PC)", "192.0.2.40"), found("EternalMonitor (Studio PC)", "192.0.2.31")]
-        let moved = MovedPC.newAddresses(pcName: "Studio PC", host: "192.0.2.20", port: 9876, found: fresh, homeAddress: Self.home).first
-        XCTAssertEqual(moved?.host, "192.0.2.31")
-        XCTAssertEqual(moved?.port, 9876)
+        let moved = MovedPC.newAddresses(pcName: "Studio PC", host: "192.0.2.20", port: 9876, found: fresh, homeAddress: Self.home)
+        XCTAssertEqual(moved.map(Self.endpoint), ["192.0.2.31:9876"])
         // A new port is a new address too.
         let port = MovedPC.newAddresses(pcName: "Studio PC", host: "192.0.2.31", port: 9876,
-                                      found: [found("EternalMonitor (Studio PC)", "192.0.2.31", port: 9900)], homeAddress: Self.home).first
-        XCTAssertEqual(port?.port, 9900)
+                                      found: [found("EternalMonitor (Studio PC)", "192.0.2.31", port: 9900)], homeAddress: Self.home)
+        XCTAssertEqual(port.map(Self.endpoint), ["192.0.2.31:9900"])
         // Still at the saved address: it is just not answering.
-        XCTAssertNil(MovedPC.newAddresses(pcName: "Studio PC", host: "192.0.2.31", port: 9876, found: fresh, homeAddress: Self.home).first)
-        XCTAssertNil(MovedPC.newAddresses(pcName: "Studio PC", host: "192.0.2.20", port: 9876, found: [], homeAddress: Self.home).first)
+        XCTAssertTrue(MovedPC.newAddresses(pcName: "Studio PC", host: "192.0.2.31", port: 9876, found: fresh, homeAddress: Self.home).isEmpty)
+        XCTAssertTrue(MovedPC.newAddresses(pcName: "Studio PC", host: "192.0.2.20", port: 9876, found: [], homeAddress: Self.home).isEmpty)
     }
 
     /// Only a paired PC that Bonjour listed, on a home network address,
@@ -74,8 +85,8 @@ final class MovedPCTests: XCTestCase {
             XCTAssertFalse(MovedPC.canLookUp(host: other, pcName: "Studio PC", found: true, paired: true), other)
         }
         // Bonjour giving a VPN address is no move either.
-        XCTAssertNil(MovedPC.newAddresses(pcName: "Studio PC", host: "10.255.255.254", port: 9876,
-                                        found: [found("EternalMonitor (Studio PC)", "100.64.0.9")]).first)
+        XCTAssertTrue(MovedPC.newAddresses(pcName: "Studio PC", host: "10.255.255.254", port: 9876,
+                                        found: [found("EternalMonitor (Studio PC)", "100.64.0.9")]).isEmpty)
 
         // An entry saved before this version doesn't say where it came from.
         let legacy = #"[{"host":"192.0.2.20","port":9876,"lastUsed":0,"isUSB":false}]"#
@@ -103,14 +114,14 @@ final class MovedPCTests: XCTestCase {
         let ours = found("EternalMonitor (Studio PC)", "192.0.2.31")
         // Bonjour renamed the second service: either one may be the saved PC.
         let renamed = found("EternalMonitor (Studio PC) (2)", "192.0.2.40")
-        let choose = { MovedPC.newAddresses(pcName: "Studio PC", host: "192.0.2.20", port: 9876, found: $0, homeAddress: Self.home).first }
-        XCTAssertNil(choose([ours, renamed]))
-        XCTAssertNil(choose([renamed]))
-        XCTAssertNil(choose([ours, found("EternalMonitor (Studio PC) (2)", nil)]))
+        let choose = { MovedPC.newAddresses(pcName: "Studio PC", host: "192.0.2.20", port: 9876, found: $0, homeAddress: Self.home) }
+        XCTAssertTrue(choose([ours, renamed]).isEmpty)
+        XCTAssertTrue(choose([renamed]).isEmpty)
+        XCTAssertTrue(choose([ours, found("EternalMonitor (Studio PC) (2)", nil)]).isEmpty)
         // Other PCs, however alike their names, are no claim.
         let others = [found("EternalMonitor (Studio PC 2)", "192.0.2.41"), found("EternalMonitor (Studio)", "192.0.2.42")]
-        XCTAssertNil(choose(others))
-        XCTAssertEqual(choose(others + [ours])?.host, "192.0.2.31")
+        XCTAssertTrue(choose(others).isEmpty)
+        XCTAssertEqual(choose(others + [ours]).map(Self.endpoint), ["192.0.2.31:9876"])
     }
 
     /// The real scanner: a second service still resolving when the lookup
@@ -119,16 +130,16 @@ final class MovedPCTests: XCTestCase {
         let scanner = NetworkScanner()
         defer { scanner.stopScan() }
         let choose = { MovedPC.newAddresses(pcName: "Studio PC", host: "192.0.2.20", port: 9876, found: scanner.claims,
-                                          homeAddress: Self.home).first }
+                                          homeAddress: Self.home) }
         scanner.merge(found("EternalMonitor (Studio PC)", "192.0.2.31"))
-        XCTAssertEqual(choose()?.host, "192.0.2.31")
+        XCTAssertEqual(choose().map(Self.endpoint), ["192.0.2.31:9876"])
         scanner.netServiceBrowser(NetServiceBrowser(), didFind: NetService(domain: "local.", type: "_eternaldisplay._udp.",
                                                                           name: "EternalMonitor (Studio PC) (2)"), moreComing: false)
         let deadline = Date().addingTimeInterval(5)
         while scanner.claims.count < 2, Date() < deadline { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(scanner.hosts.map(\.name), ["EternalMonitor (Studio PC)"], "not listed: no address yet")
         XCTAssertEqual(scanner.claims.map(\.name), ["EternalMonitor (Studio PC)", "EternalMonitor (Studio PC) (2)"])
-        XCTAssertNil(choose())
+        XCTAssertTrue(choose().isEmpty)
     }
 
     /// The same known answer as the host's pairing tests and the wire's
@@ -220,6 +231,114 @@ final class MovedPCTests: XCTestCase {
         try await until("handshake", seconds: 60) { setup.manager.hostInfo != nil }
         new.sendKeyframe(try FakeUDPHost.keyframe())
         try await until("streaming", seconds: 60) { setup.manager.state == .connected }
+    }
+
+    func testAnUnreachableFirstAddressDoesNotEndTheSearch() async throws {
+        let host = FakeUDPHost()
+        var tries = 0
+        let manager = ConnectionManager(timing: .init(connectTimeoutSeconds: 4), udpReceiver: { port in
+            tries += 1
+            if tries == 1 { return UnreachableLink() }
+            return UDPReceiver(port: port)
+        }, pairingStore: PairingStore(storage: MemoryPairingStorage()))
+        defer { manager.cancel() }
+        manager.homeAddress = { _ in true }
+        manager.localRoute = { _, _ in .init(interface: "en0", direct: true, address: "127.0.0.7", netmask: "255.0.0.0") }
+        manager.connect(host: "127.0.0.2", port: host.port, found: true, name: "Studio", alternatives: ["127.0.0.1"])
+        let hellos = await Task.detached { host.helloAttempts(within: 3.5) }.value
+        XCTAssertGreaterThan(hellos, 0)
+    }
+
+    func testAnUnpairedRecentStillTriesAllAddressesOfItsService() async throws {
+        let host = FakeUDPHost()
+        RecentConnectionStore.shared.connections = [
+            RecentConnection(host: "127.0.0.2", port: host.port, lastUsed: .now, isUSB: false, name: "Studio", found: true)]
+        let manager = ConnectionManager(timing: .init(connectTimeoutSeconds: 4),
+                                            pairingStore: PairingStore(storage: MemoryPairingStorage()))
+        defer { manager.cancel() }
+        manager.homeAddress = { _ in true }
+        manager.localRoute = { _, _ in .init(interface: "en0", direct: true, address: "127.0.0.7", netmask: "255.0.0.0") }
+        manager.connect(host: "127.0.0.2", port: host.port, found: true, name: "Studio", alternatives: ["127.0.0.1"])
+        let hellos = await Task.detached { host.helloAttempts(within: 5) }.value
+        XCTAssertGreaterThan(hellos, 0)
+    }
+
+    func testCancelDuringLocalRouteLookupDoesNotDialTheNextAddress() async throws {
+        let host = FakeUDPHost()
+        let manager = ConnectionManager(pairingStore: PairingStore(storage: MemoryPairingStorage()))
+        defer { manager.cancel() }
+        manager.homeAddress = { _ in true }
+        var pending: CheckedContinuation<MovedPC.Route?, Never>?
+        manager.localRoute = { _, _ in await withCheckedContinuation { pending = $0 } }
+        manager.connect(host: "127.0.0.2", port: host.port, found: true, name: "Studio", alternatives: ["127.0.0.1"])
+        try await until("request", seconds: 5) { pending != nil }
+        manager.cancel()
+        pending?.resume(returning: .init(interface: "en0", direct: true, address: "127.0.0.7", netmask: "255.0.0.0"))
+        let hellos = await Task.detached { host.helloAttempts(within: 1.0) }.value
+        XCTAssertEqual(hellos, 0)
+        XCTAssertEqual(manager.state, .disconnected)
+    }
+
+    func testTheExactComputerAppearingBeforeOrAfterTimeoutGetsOneRetry() async throws {
+        let defaults = UserDefaults.standard
+        let saved = ["hasReachedComputer", "autoReconnect", "didSeeOnboarding", "allowUSB", "playPCaudio"]
+            .map { ($0, defaults.object(forKey: $0)) }
+        defer { for (name, value) in saved { defaults.set(value, forKey: name) } }
+        defaults.set(false, forKey: "hasReachedComputer")
+        defaults.set(true, forKey: "autoReconnect")
+        defaults.set(true, forKey: "didSeeOnboarding")
+        defaults.set(false, forKey: "allowUSB")
+        defaults.set(false, forKey: "playPCaudio")
+        enum Arrival: String, CaseIterable { case starting, waiting, timedOut }
+        for phase in Arrival.allCases {
+            RecentConnectionStore.shared.connections = []
+            let host = FakeUDPHost()
+            let manager = ConnectionManager(timing: .init(connectTimeoutSeconds: 4),
+                                            pairingStore: PairingStore(storage: MemoryPairingStorage()))
+            let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+            let window = UIWindow(windowScene: scene)
+            let root = ContentView().environmentObject(manager).environmentObject(AppSettings()).environment(\.scenePhase, .active)
+            window.rootViewController = UIHostingController(rootView: root)
+            window.isHidden = false
+            defer { manager.cancel(); window.isHidden = true; window.rootViewController = nil }
+            try await until("connect screen", seconds: 6) { manager.discoveryForHelp != nil }
+            let scanner = try XCTUnwrap(manager.discoveryForHelp)
+            scanner.stopScan()
+            let route = MovedPC.Route(interface: "en0", direct: true, address: "127.0.0.7", netmask: "255.0.0.0")
+            manager.localRoute = { _, _ in route }
+            manager.logPath = { _, _ in .init(kind: "wifi", route: route) }
+            var attempts = 0
+            let watch = manager.$state.sink { if $0 == .connecting { attempts += 1 } }
+            defer { watch.cancel() }
+            manager.connect(host: "127.0.0.1", port: host.port)
+            if phase == .waiting {
+                try await until("initial hellos sent", seconds: 6) { manager.debugState.helloAttempts == 8 }
+                XCTAssertEqual(manager.state, .connecting)
+            } else if phase == .timedOut {
+                try await until("first timeout", seconds: 8) { manager.firstContact }
+            }
+            scanner.merge(DiscoveredHost(name: "EternalMonitor (Studio)", address: "127.0.0.1", port: host.port))
+            try await until("retry after listing", seconds: 8) { attempts == 2 }
+            try await until("retry finished", seconds: 8) { manager.state == .disconnected }
+            let hellos = await Task.detached { host.helloAttempts(within: 0.3) }.value
+            XCTAssertEqual(hellos, 2, phase.rawValue)
+            XCTAssertEqual(attempts, 2, phase.rawValue)
+        }
+    }
+
+    func testAnUnreachableSavedAddressStillRequiresProofAtTheNextAddress() async throws {
+        let old = FakeUDPHost(), new = FakeUDPHost()
+        let setup = try setUp(old: old, new: new, token: Self.token, connectTimeout: 10)
+        defer { setup.manager.cancel() }
+        let oldPort = old.port
+        setup.manager.makeUDPLink = { port in
+            if port == oldPort { return UnreachableLink() }
+            return UDPReceiver(port: port)
+        }
+        setup.manager.connect(host: "127.0.0.1", port: old.port)
+        try await stream(setup, from: new)
+        XCTAssertFalse(new.helloBeforeIdentify)
+        XCTAssertEqual(new.lastAuthToken, Self.token)
     }
 
     func testAPrivateInvitationTriesItsOtherLocalAddress() async throws {
@@ -529,5 +648,22 @@ private final class TwoAnswersLink: MediaLink {
                 proof: MovedPC.proof(token: token, nonce: request.nonce, port: 9876, addresses: addresses)))))
         }
     }
+    func stop() {}
+}
+
+private final class UnreachableLink: MediaLink {
+    let datagrams = MediaDatagrams()
+    let controlQueue = DispatchQueue(label: "test.offline-link")
+    var onConnectionEstablished: (() -> Void)?
+    var onError: ((LinkError) -> Void)?
+    var onListenerReady: ((UInt16) -> Void)?
+    var onClosed: (() -> Void)?
+    func start(host: String) -> Bool {
+        controlQueue.async { [weak self] in
+            self?.onError?(LinkError(.connectionFailed, "host unreachable", underlying: POSIXError(.EHOSTUNREACH)))
+        }
+        return true
+    }
+    func send(_ data: Data) {}
     func stop() {}
 }
