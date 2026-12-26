@@ -3548,6 +3548,13 @@ impl Film {
 const RENAME: &str = "Rename this PC";
 const NAME: &str = "Name of this PC";
 
+/// A picture for whoever asks for one with `EM_PICTURES`, a folder.
+fn pictured(home: &mut Harness<'_, AnalyzerApp>, name: &str) {
+    if let Some(folder) = std::env::var_os("EM_PICTURES") {
+        save(home, &PathBuf::from(folder).join(format!("{name}.png")));
+    }
+}
+
 /// The pencil is there, and says which name it changes.
 fn pencil(home: &Harness<'_, AnalyzerApp>, name: &str) {
     let pencil = home.get_by_role_and_label(Role::Button, RENAME);
@@ -3632,6 +3639,34 @@ fn the_pc_gets_the_name_its_user_gives_it(pc: &Pc, results: &mut SnapshotResults
     assert_eq!(tap_this_pc(&home), "Tap Brother's PC on your iPad.");
     snapshot(&mut home, "home-named");
     results.extend_harness(&mut home);
+
+    // A name that can't be saved says so and stays in the box. It goes there
+    // as soon as it can.
+    let folder = pc.dir.join("EternalMonitor");
+    let writes = |mode| {
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
+        std::fs::set_permissions(&folder, mode).unwrap();
+    };
+    let lost = "This change couldn't be saved. It is gone when EternalMonitor starts again.";
+    writes(0o500);
+    type_name(&mut home, "Brother's PC", "Studio");
+    press(&mut home, "Save");
+    let box_is_open = |home: &Harness<'_, AnalyzerApp>| {
+        let field = home.query_by_role_and_label(Role::TextInput, NAME);
+        field.is_some()
+    };
+    let (said, field) = (shows(&home, lost), box_is_open(&home));
+    writes(0o700);
+    assert!(said && field);
+    let saved = pc.saved().computer_name;
+    assert_eq!(saved.as_deref(), Some("Brother's PC"), "not yet");
+    pictured(&mut home, "home-name-not-saved");
+    press(&mut home, "Save");
+    assert!(!shows(&home, lost) && !box_is_open(&home));
+    assert_eq!(pc.saved().computer_name.as_deref(), Some("Studio"));
+    type_name(&mut home, "Studio", "Brother's PC");
+    press(&mut home, "Save");
+    home.run_steps(20);
 
     // The next launch knows it, and an empty one goes back.
     let shared = self::shared();
