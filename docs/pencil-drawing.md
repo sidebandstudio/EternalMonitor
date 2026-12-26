@@ -67,6 +67,22 @@ it needs an update.
 No simulator has a Pencil. In debug builds `EM_UI_PENCIL` plays one into the same
 code (`PencilPlayer.swift`).
 
+## Barrel roll
+
+Apple Pencil Pro tells how far it is turned around its own length, touching and
+hovering, on iPadOS 17.5 or later. A computer that takes it says so with
+`MORE_PEN_ROLL`, and only then the iPad appends `roll` to each Pencil sample: 0 to 359
+degrees, clockwise. UIKit's `rollAngle` counts the other way round, so the iPad turns
+it over. A Pencil that can't tell always says 0, so nothing is appended until the
+first other angle.
+
+Windows gets it as the pen's `rotation`, with `PEN_MASK_ROTATION`. A Mac gets it in
+its tablet events, counter-clockwise, as Qt reads it. A brush needs to use the pen's
+rotation for one of its properties.
+
+The direction and where zero lies follow what other programs do with the same values.
+They haven't been compared with an Apple Pencil Pro.
+
 ## On a Mac
 
 On a Mac the Pencil is a tablet pen: pointer events that carry pressure and

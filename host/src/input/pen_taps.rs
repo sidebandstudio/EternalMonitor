@@ -201,6 +201,7 @@ mod tests {
                 client_time_us: 9_000_000 + (at * 1e6) as u64,
                 tilt_x: (number % 60) as i16,
                 tilt_y: -((number % 50) as i16),
+                roll: None,
             });
         }
 

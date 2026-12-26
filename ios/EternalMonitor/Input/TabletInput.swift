@@ -208,7 +208,7 @@ final class TabletPad: UIView {
     private func reading(_ touch: UITouch, clamp: Bool) -> PencilReading? {
         guard let point = TabletLayout.point(touch.preciseLocation(in: self), in: bounds, clamp: clamp) else { return nil }
         return PencilReading(point: point, force: touch.force, maximumForce: touch.maximumPossibleForce,
-                             altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: self),
+                             altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: self), roll: PencilRoll.shared.degrees(touch),
                              timeUs: UInt64(max(0, touch.timestamp) * 1_000_000),
                              expectsForce: touch.estimatedPropertiesExpectingUpdates.contains(.force))
     }
@@ -251,11 +251,12 @@ final class TabletPad: UIView {
 
     @objc private func hovered(_ gesture: UIHoverGestureRecognizer) {
         let isOver = gesture.state == .began || gesture.state == .changed
-        hover(isOver ? gesture.location(in: self) : nil, altitude: gesture.altitudeAngle, azimuth: gesture.azimuthAngle(in: self))
+        hover(isOver ? gesture.location(in: self) : nil, altitude: gesture.altitudeAngle, azimuth: gesture.azimuthAngle(in: self),
+              roll: PencilRoll.shared.degrees(gesture))
     }
 
     /// The tip is over the pad, or no longer.
-    func hover(_ location: CGPoint?, altitude: CGFloat, azimuth: CGFloat) {
+    func hover(_ location: CGPoint?, altitude: CGFloat, azimuth: CGFloat, roll: UInt16? = nil) {
         if let menu, menu.isOpen {
             if let location { menu.hover(at: convert(location, to: nil)) }
             return
@@ -263,7 +264,7 @@ final class TabletPad: UIView {
         guard tool == .pencil, contact == nil else { return }
         if let location { tip = location }
         if let point = location.flatMap({ TabletLayout.point($0, in: bounds, clamp: false) }) {
-            emit(relay.hover(PencilReading(point: point, force: 0, maximumForce: 1, altitude: altitude, azimuth: azimuth,
+            emit(relay.hover(PencilReading(point: point, force: 0, maximumForce: 1, altitude: altitude, azimuth: azimuth, roll: roll,
                                            timeUs: ControlChannel.clientNowUs())))
         } else {
             emit(relay.hover(nil))

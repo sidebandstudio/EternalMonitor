@@ -4623,6 +4623,7 @@ mod tests {
             client_time_us: 0,
             tilt_x: 0,
             tilt_y: 0,
+            roll: None,
         })
     }
 

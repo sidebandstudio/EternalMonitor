@@ -1233,6 +1233,7 @@ pub(crate) mod tests {
             client_time_us: 0,
             tilt_x: 0,
             tilt_y: 0,
+            roll: None,
         }
     }
 
@@ -1905,6 +1906,7 @@ pub(crate) mod tests {
                         pressure: 512,
                         tilt_x: 0,
                         tilt_y: 0,
+                        roll: None,
                     };
                     device.deliver(sample, native_pen::SCREEN, Some(OUTPUT), Instant::now());
                 }

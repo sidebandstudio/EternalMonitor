@@ -330,6 +330,7 @@ mod tests {
             client_time_us: 0,
             tilt_x: 0,
             tilt_y: 0,
+            roll: None,
         };
         let mut relay = InputRelay::default();
         relay.relay(1, &hover(1), output);

@@ -231,6 +231,7 @@ pub fn build(event: &MacEvent, source: &CGEventSource) -> Option<Vec<CFRetained<
             at,
             pressure,
             tilt,
+            rotation,
             clicks,
             flags,
         } => {
@@ -260,6 +261,7 @@ pub fn build(event: &MacEvent, source: &CGEventSource) -> Option<Vec<CFRetained<
             set_double(&built, CGEventField::MouseEventPressure, *pressure);
             set_double(&built, CGEventField::TabletEventTiltX, tilt.0);
             set_double(&built, CGEventField::TabletEventTiltY, tilt.1);
+            set_double(&built, CGEventField::TabletEventRotation, *rotation);
             set_int(&built, CGEventField::TabletEventDeviceID, PEN_DEVICE_ID);
             Some(vec![built])
         }
@@ -616,6 +618,7 @@ mod tests {
                 at: AT,
                 pressure: 0.734,
                 tilt: (0.5, -1.0),
+                rotation: 359.0,
                 clicks,
                 flags: FLAG_SHIFT,
             });
@@ -635,6 +638,7 @@ mod tests {
             );
             assert!((double(&event, CGEventField::TabletEventTiltX) - 0.5).abs() < 1e-4);
             assert!((double(&event, CGEventField::TabletEventTiltY) + 1.0).abs() < 1e-4);
+            assert_eq!(double(&event, CGEventField::TabletEventRotation), 359.0);
             assert_eq!(
                 int(&event, CGEventField::TabletEventDeviceID),
                 PEN_DEVICE_ID

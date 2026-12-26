@@ -624,18 +624,19 @@ final class RelayTouchUIView: UIView {
         }
         guard let point = point(location) else { return nil }
         return PencilReading(point: point, force: touch.force, maximumForce: touch.maximumPossibleForce,
-            altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: self),
+            altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: self), roll: PencilRoll.shared.degrees(touch),
             timeUs: UInt64(max(0, touch.timestamp) * 1_000_000),
             expectsForce: touch.estimatedPropertiesExpectingUpdates.contains(.force))
     }
 
     @objc private func pencilHovered(_ gesture: UIHoverGestureRecognizer) {
         let isOver = gesture.state == .began || gesture.state == .changed
-        hover(isOver ? gesture.location(in: self) : nil, altitude: gesture.altitudeAngle, azimuth: gesture.azimuthAngle(in: self))
+        hover(isOver ? gesture.location(in: self) : nil, altitude: gesture.altitudeAngle, azimuth: gesture.azimuthAngle(in: self),
+              roll: PencilRoll.shared.degrees(gesture))
     }
 
     /// The tip is over the picture, or no longer.
-    private func hover(_ location: CGPoint?, altitude: CGFloat, azimuth: CGFloat) {
+    private func hover(_ location: CGPoint?, altitude: CGFloat, azimuth: CGFloat, roll: UInt16? = nil) {
         guard active else { return }
         if let menu, menu.isOpen {
             if let location { menu.hover(at: convert(location, to: nil)) }
@@ -644,7 +645,7 @@ final class RelayTouchUIView: UIView {
         if let location { tip = location }
         guard nativePenSupported, !pencil.isDown else { return }
         if let point = location.flatMap(point) {
-            onEvents?(pencil.hover(PencilReading(point: point, force: 0, maximumForce: 1, altitude: altitude, azimuth: azimuth,
+            onEvents?(pencil.hover(PencilReading(point: point, force: 0, maximumForce: 1, altitude: altitude, azimuth: azimuth, roll: roll,
                                                  timeUs: ControlChannel.clientNowUs())))
         } else {
             onEvents?(pencil.hover(nil))

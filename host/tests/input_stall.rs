@@ -181,6 +181,7 @@ fn input_windows_holds_never_stops_the_transport_loop() {
             client_time_us: 0,
             tilt_x: 0,
             tilt_y: 0,
+            roll: None,
         }),
     );
     let started = Instant::now();

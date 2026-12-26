@@ -134,6 +134,8 @@ pub const HOSTCAP_DECK: u16 = 1 << 14;
 /// The host takes [`Fingers`] and hands them to Windows as a touchscreen's.
 /// Without it, fingers work as the mouse, with [`InputEvent`]s.
 pub const MORE_TOUCH: u32 = 1 << 0;
+/// The host takes [`InputEvent::roll`]. An iPad sends it to no other.
+pub const MORE_PEN_ROLL: u32 = 1 << 1;
 /// The smallest media datagram an iPad may ask for: the IPv4 minimum
 /// reassembly size, also the smallest packet size the PC's own setting takes.
 pub const MIN_MEDIA_DGRAM: u16 = 576;
@@ -569,6 +571,10 @@ pub struct InputEvent {
     /// input_ver 2 appends signed degrees, positive right / toward the user.
     pub tilt_x: i16,
     pub tilt_y: i16,
+    /// How far the pen is turned around its own length: 0..=359 degrees,
+    /// clockwise. `None` for a pen that can't tell. Appended after the tilt of
+    /// input_ver 2, and only to a host with [`MORE_PEN_ROLL`].
+    pub roll: Option<u16>,
 }
 
 /// The version of [`Fingers`].
@@ -1286,6 +1292,9 @@ pub fn encode_control(session_id: u32, msg_seq: u32, message: &ControlMessage) -
             if e.input_ver == 2 {
                 body.extend_from_slice(&e.tilt_x.to_le_bytes());
                 body.extend_from_slice(&e.tilt_y.to_le_bytes());
+                if let Some(roll) = e.roll {
+                    body.extend_from_slice(&roll.to_le_bytes());
+                }
             }
         }
         ControlMessage::Fingers(f) => {
@@ -1617,6 +1626,11 @@ pub fn parse_control(datagram: &[u8]) -> Result<(ControlHeader, ControlMessage),
                 client_time_us: r.u64()?,
                 tilt_x: if input_ver == 2 { r.i16()? } else { 0 },
                 tilt_y: if input_ver == 2 { r.i16()? } else { 0 },
+                roll: if input_ver == 2 && r.remaining() >= 2 {
+                    Some(r.u16()?).filter(|roll| *roll < 360)
+                } else {
+                    None
+                },
             })
         }
         PacketType::Fingers => {
@@ -2292,6 +2306,7 @@ mod tests {
                 client_time_us: 1_000_001,
                 tilt_x: 0,
                 tilt_y: 0,
+                roll: None,
             }),
             ControlMessage::PointerShape(PointerShapeChunk {
                 shape_id: 7,

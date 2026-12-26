@@ -22,6 +22,18 @@ final class PencilRelayTests: XCTestCase {
         XCTAssertTrue(pen.moved(reading(2_000)).isEmpty)
     }
 
+    /// UIKit counts against the clock, a pen on a PC with it.
+    func testTheTurnOfAPencilCountsWithTheClock() {
+        let roll = PencilRoll()
+        XCTAssertNil(roll.degrees(0), "a Pencil that can't tell says 0")
+        XCTAssertNil(roll.degrees(.nan))
+        let turned: [CGFloat] = [-.pi / 2, 0, .pi / 2, .pi, -.pi, 0.001, -0.001]
+        XCTAssertEqual(turned.map(roll.degrees), [90, 0, 270, 180, 180, 0, 0])
+        var pen = PencilRelayMachine()
+        let sample = PencilReading(point: .init(x: 1, y: 2), force: 1, maximumForce: 2, altitude: 1, azimuth: 0, roll: 270, timeUs: 5)
+        XCTAssertEqual((pen.hover(sample) + pen.began(sample) + pen.ended(nil, cancelled: false)).map(\.roll), [270, 270, 270, 270])
+    }
+
     func testTiltProjectionUsesSignedViewAxesAndSanitizesSensors() {
         func sample(_ altitude: CGFloat, _ azimuth: CGFloat) -> PencilReading {
             PencilReading(point: .init(x: 0, y: 0), force: .nan, maximumForce: 0,

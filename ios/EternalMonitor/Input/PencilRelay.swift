@@ -1,5 +1,5 @@
 import CoreGraphics
-import Foundation
+import UIKit
 
 /// A measured Pencil sample. No predicted points are sent to a remote app:
 /// Windows cannot retract an already-painted brush stroke.
@@ -8,6 +8,8 @@ struct PencilReading {
     var pressure: UInt16
     var tiltX: Int16
     var tiltY: Int16
+    /// As `WireInputEvent.roll`.
+    var roll: UInt16?
     var timeUs: UInt64
     let force: CGFloat
     let maximumForce: CGFloat
@@ -16,7 +18,7 @@ struct PencilReading {
     let expectsForce: Bool
 
     init(point: TouchRelayMachine.Point, force: CGFloat, maximumForce: CGFloat,
-         altitude: CGFloat, azimuth: CGFloat, timeUs: UInt64, expectsForce: Bool = false) {
+         altitude: CGFloat, azimuth: CGFloat, roll: UInt16? = nil, timeUs: UInt64, expectsForce: Bool = false) {
         self.point = point
         self.force = force
         self.maximumForce = maximumForce
@@ -38,6 +40,7 @@ struct PencilReading {
             tiltX = 0
             tiltY = 0
         }
+        self.roll = roll
         self.timeUs = timeUs
     }
 
@@ -45,7 +48,33 @@ struct PencilReading {
         WireInputEvent(inputVer: 2, kind: 1, phase: phase, buttons: contact ? 1 : 0,
             eventId: 0, xNorm: point.x, yNorm: point.y,
             pressureX1000: contact && phase < 2 ? pressure : 0,
-            clientTimeUs: timeUs, tiltX: tiltX, tiltY: tiltY)
+            clientTimeUs: timeUs, tiltX: tiltX, tiltY: tiltY, roll: roll)
+    }
+}
+
+/// How far the Pencil is turned around its own length, as the PC takes it.
+///
+/// UIKit gives radians from -π to π and counts them against the clock; a pen on
+/// a PC counts degrees with it. A Pencil that can't tell always says 0, so the
+/// PC hears of a turn from the first that isn't 0, until the app restarts.
+final class PencilRoll {
+    static let shared = PencilRoll()
+    private var isThere = false
+
+    func degrees(_ angle: CGFloat) -> UInt16? {
+        guard angle.isFinite else { return nil }
+        if angle != 0 { isThere = true }
+        guard isThere else { return nil }
+        let turned = Int((-angle * 180 / .pi).rounded()) % 360
+        return UInt16(turned < 0 ? turned + 360 : turned)
+    }
+
+    func degrees(_ touch: UITouch) -> UInt16? {
+        if #available(iOS 17.5, *) { degrees(touch.rollAngle) } else { nil }
+    }
+
+    func degrees(_ gesture: UIHoverGestureRecognizer) -> UInt16? {
+        if #available(iOS 17.5, *) { degrees(gesture.rollAngle) } else { nil }
     }
 }
 

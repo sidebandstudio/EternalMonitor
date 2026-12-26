@@ -497,6 +497,7 @@ fn drive(new: CaptureGeometry, old: CaptureGeometry) {
             client_time_us: u64::from(events) * 8_000,
             tilt_x: 0,
             tilt_y: 0,
+            roll: None,
         };
         injector.relay(1, event, new, false);
         pause(8);
@@ -874,6 +875,7 @@ impl Pencil {
             client_time_us: u64::from(self.events) * 4_000,
             tilt_x: 0,
             tilt_y: 0,
+            roll: None,
         };
         take();
         let started = Instant::now();

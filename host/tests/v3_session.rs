@@ -453,6 +453,7 @@ fn key_event(event_id: u32) -> ControlMessage {
         client_time_us: 0,
         tilt_x: 0,
         tilt_y: 0,
+        roll: None,
     })
 }
 

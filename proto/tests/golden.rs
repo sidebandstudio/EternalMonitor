@@ -149,15 +149,17 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                     client_time_us: 123456789,
                     tilt_x: 0,
                     tilt_y: 0,
+                    roll: None,
                 }),
             ),
         ));
     }
 
-    for (name, phase, buttons, pressure) in [
-        ("input_pen_down", 0, 1, 750),
-        ("input_pen_hover", 1, 0, 0),
-        ("input_pen_cancel", 3, 1, 0),
+    for (name, phase, buttons, pressure, roll) in [
+        ("input_pen_down", 0, 1, 750, None),
+        ("input_pen_hover", 1, 0, 0, None),
+        ("input_pen_cancel", 3, 1, 0, None),
+        ("input_pen_roll", 1, 1, 750, Some(270)),
     ] {
         vectors.push((
             name,
@@ -180,6 +182,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                     client_time_us: 123456789,
                     tilt_x: -37,
                     tilt_y: 62,
+                    roll,
                 }),
             ),
         ));
@@ -418,6 +421,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 client_time_us: 1_000_001,
                 tilt_x: 0,
                 tilt_y: 0,
+                roll: None,
             }),
         ),
     ];

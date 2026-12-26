@@ -159,17 +159,19 @@ final class WireProtocolGoldenTests: XCTestCase {
     }
 
     func testNativePenVectorsAndTruncatedTilt() throws {
-        for (name, phase, buttons, pressure): (String, UInt8, UInt8, UInt16) in [
-            ("input_pen_down", 0, 1, 750), ("input_pen_hover", 1, 0, 0), ("input_pen_cancel", 3, 1, 0)
+        for (name, phase, buttons, pressure, roll): (String, UInt8, UInt8, UInt16, UInt16?) in [
+            ("input_pen_down", 0, 1, 750, nil), ("input_pen_hover", 1, 0, 0, nil), ("input_pen_cancel", 3, 1, 0, nil),
+            ("input_pen_roll", 1, 1, 750, 270)
         ] {
             let data = try vector(name)
             let (header, message) = try XCTUnwrap(Wire.parseControl(data))
             guard case .inputEvent(let event) = message else { return XCTFail("wrong type") }
             XCTAssertEqual(event, WireInputEvent(inputVer: 2, kind: 1, phase: phase, buttons: buttons,
                 eventId: 43, xNorm: 65535, yNorm: 16384, pressureX1000: pressure,
-                clientTimeUs: 123456789, tiltX: -37, tiltY: 62))
+                clientTimeUs: 123456789, tiltX: -37, tiltY: 62, roll: roll))
             XCTAssertEqual(Wire.encodeControl(sessionId: header.sessionId, msgSeq: header.msgSeq, message: message), data)
-            for missing in 1...4 {
+            // Without the roll it is what an older iPad sends.
+            for missing in (roll == nil ? 1...4 : 3...6) {
                 var truncated = Data(data.dropLast(missing))
                 truncated[6] = UInt8(truncated.count - 16)
                 XCTAssertNil(Wire.parseControl(truncated))

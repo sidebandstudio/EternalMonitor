@@ -29,8 +29,9 @@ use windows::Win32::UI::Input::Pointer::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     GetClientRect, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowTextW,
-    GetWindowThreadProcessId, PEN_MASK_PRESSURE, PEN_MASK_TILT_X, PEN_MASK_TILT_Y, PT_PEN,
-    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    GetWindowThreadProcessId, PEN_MASK_PRESSURE, PEN_MASK_ROTATION, PEN_MASK_TILT_X,
+    PEN_MASK_TILT_Y, PT_PEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    SM_YVIRTUALSCREEN,
 };
 
 use super::pen_contact::{
@@ -167,6 +168,10 @@ fn inject_frame(
     let screen = context.screen;
     let pointer = PointerFrame::new(frame, screen);
     let (x, y) = pointer.location;
+    let mut mask = PEN_MASK_PRESSURE | PEN_MASK_TILT_X | PEN_MASK_TILT_Y;
+    if pointer.roll.is_some() {
+        mask |= PEN_MASK_ROTATION;
+    }
     let info = POINTER_TYPE_INFO {
         r#type: PT_PEN,
         Anonymous: POINTER_TYPE_INFO_0 {
@@ -178,8 +183,9 @@ fn inject_frame(
                     ptPixelLocation: POINT { x, y },
                     ..Default::default()
                 },
-                penMask: PEN_MASK_PRESSURE | PEN_MASK_TILT_X | PEN_MASK_TILT_Y,
+                penMask: mask,
                 pressure: pointer.pressure,
+                rotation: u32::from(pointer.roll.unwrap_or(0)),
                 tiltX: pointer.tilt_x,
                 tiltY: pointer.tilt_y,
                 ..Default::default()

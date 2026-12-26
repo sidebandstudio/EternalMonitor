@@ -45,6 +45,7 @@ pub(super) fn parse(message: &[u8], event_id: u32) -> Option<InputEvent> {
         client_time_us: page_time_us(time),
         tilt_x,
         tilt_y,
+        roll: None,
     })
 }
 

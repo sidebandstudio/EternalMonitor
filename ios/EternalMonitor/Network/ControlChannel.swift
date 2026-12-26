@@ -569,7 +569,8 @@ final class ControlChannel {
     func sendInputs(_ events: [WireInputEvent]) {
         queue.async { [self] in
             guard sessionId != 0 else { return }
-            for event in events {
+            for var event in events {
+                if more & HelloAck.morePenRoll == 0 { event.roll = nil }
                 if event.inputVer == 2 && self.hostCaps & HelloAck.hostCapPen == 0 { continue }
                 // Only key and text events need a keyboard. Kind 6 is
                 // absolute mouse hover, including the Pencil fallback.

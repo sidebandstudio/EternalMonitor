@@ -40,6 +40,31 @@ final class PCNoticeTests: XCTestCase {
         XCTAssertNil(manager.appleDevicesUnreachable)
     }
 
+    /// An older PC gets the Pencil's samples as it always did.
+    func testTheTurnOfAPencilGoesToAPCThatTakesIt() async throws {
+        let manager = ConnectionManager()
+        addTeardownBlock { await MainActor.run { manager.cancel() } }
+        let host = FakeUDPHost()
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let caps = HelloAck.hostCapPen
+        let accepted = await Task.detached { host.acceptSession(hostCaps: caps) }.value
+        XCTAssertTrue(accepted, "the iPad never sent HELLO2")
+        try await until("accepted") { manager.hostInfo != nil }
+        let sample = PencilReading(point: .init(x: 1, y: 2), force: 0, maximumForce: 1, altitude: 1, azimuth: 0, roll: 45, timeUs: 5)
+        func rolls() async -> [UInt16?] {
+            manager.sendInputs([sample.event(phase: 1, contact: false)])
+            return await Task.detached {
+                host.receivedMessages(within: 0.7).compactMap { if case .inputEvent(let event) = $0 { .some(event.roll) } else { nil } }
+            }.value
+        }
+        let old = await rolls()
+        XCTAssertEqual(old, [nil])
+        host.sendHeartbeat(framesSent: 0, hostCaps: caps, more: HelloAck.morePenRoll)
+        try await until("the turn is wanted") { manager.hostInfo?.more == HelloAck.morePenRoll }
+        let new = await rolls()
+        XCTAssertEqual(new, [45])
+    }
+
     /// Fingers are a touchscreen's only while the PC says that it takes them.
     func testFingersGoToAPCThatTakesThem() async throws {
         for (key, value) in ["controlPC": true, "drawingMode": false] {

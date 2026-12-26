@@ -466,11 +466,13 @@ impl ConfigSource for SharedConfigSource<'_> {
     }
 
     fn more(&self) -> u32 {
+        use eternal_wire::v2::control::{MORE_PEN_ROLL, MORE_TOUCH};
+        let roll = if self.pen_available { MORE_PEN_ROLL } else { 0 };
         // A graphics tablet has only its Pencil.
         if !self.tablet_mode() && self.shared.input.touch() == crate::input::Touch::Ready {
-            eternal_wire::v2::control::MORE_TOUCH
+            roll | MORE_TOUCH
         } else {
-            0
+            roll
         }
     }
 
@@ -3098,6 +3100,7 @@ mod tests {
                 client_time_us: 1,
                 tilt_x: 0,
                 tilt_y: 0,
+                roll: None,
             };
             state.input.relay(1, down, output, false);
             clean.recv_timeout(Duration::from_secs(5)).unwrap()
@@ -3699,6 +3702,7 @@ mod tests {
                 client_time_us: 0,
                 tilt_x: 0,
                 tilt_y: 0,
+                roll: None,
             })
         };
         assert!(!shared.sharp_text.was_touched());
@@ -4061,21 +4065,28 @@ mod tests {
         assert_eq!(config.host_caps() & HOSTCAP_POINTER, HOSTCAP_POINTER);
     }
 
-    /// Fingers reach the PC only where its screen is shown.
+    /// Fingers reach the PC only where its screen is shown, the turn of a pen
+    /// wherever there is one.
     #[cfg(not(windows))]
     #[test]
-    fn a_graphics_tablet_has_no_touchscreen() {
+    fn a_graphics_tablet_has_a_pen_and_no_touchscreen() {
+        use eternal_wire::v2::control::{MORE_PEN_ROLL, MORE_TOUCH};
         let mut shared = SharedControl::new(9876, 15_000_000);
         let _input = shared.input.begin(Default::default());
-        for (tablet_mode, more) in [(false, eternal_wire::v2::control::MORE_TOUCH), (true, 0)] {
+        for (tablet_mode, pen_available, more) in [
+            (false, true, MORE_TOUCH | MORE_PEN_ROLL),
+            (false, false, MORE_TOUCH),
+            (true, true, MORE_PEN_ROLL),
+            (true, false, 0),
+        ] {
             shared.tablet_mode = tablet_mode;
             let config = SharedConfigSource {
                 shared: &shared,
                 stream_epoch: 1,
-                pen_available: true,
+                pen_available,
                 listen: SocketAddr::from(([127, 0, 0, 1], 0)),
             };
-            assert_eq!(config.more(), more, "tablet {tablet_mode}");
+            assert_eq!(config.more(), more, "tablet {tablet_mode} {pen_available}");
         }
     }
 
@@ -4454,6 +4465,7 @@ mod tests {
                     client_time_us: 0,
                     tilt_x: 0,
                     tilt_y: 0,
+                    roll: None,
                 }),
             );
             heartbeats += heard(Instant::now() + Duration::from_millis(100))

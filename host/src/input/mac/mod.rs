@@ -130,6 +130,10 @@ pub enum MacEvent {
         at: Point,
         pressure: f64,
         tilt: (f64, f64),
+        /// Degrees the other way round than [`InputEvent::roll`] counts them.
+        ///
+        /// [`InputEvent::roll`]: eternal_wire::v2::control::InputEvent::roll
+        rotation: f64,
         clicks: i64,
         flags: u64,
     },
@@ -189,8 +193,8 @@ impl ClickCounter {
 #[derive(Debug, Default)]
 struct PenState {
     in_range: bool,
-    /// Where the tip is down, and with what tilt.
-    contact: Option<(Point, (f64, f64))>,
+    /// Where the tip is down, and with what tilt and rotation.
+    contact: Option<(Point, (f64, f64), f64)>,
     /// A stroke's start was dropped, so the rest of it is too.
     skip_stroke: bool,
 }
@@ -230,6 +234,14 @@ pub struct MacInput {
     owed: bool,
     /// Parts of a point scrolled but not yet posted.
     scroll_rest: (f64, f64),
+}
+
+/// [`InputEvent::roll`] as a tablet event has it. Qt reads its rotation as
+/// counter-clockwise, as AppKit counts angles.
+///
+/// [`InputEvent::roll`]: eternal_wire::v2::control::InputEvent::roll
+fn rotation(roll: Option<u16>) -> f64 {
+    f64::from((360 - roll.unwrap_or(0) % 360) % 360)
 }
 
 /// Wire tilt in degrees to CGEvent's -1..=1, which Qt reads as ±60°.
@@ -634,6 +646,7 @@ impl MacInput {
         let at = target.point(pen.at);
         let pressure = f64::from(pen.pressure_x1000) / 1000.0;
         let tilt = (tilt_unit(pen.tilt_x), tilt_unit(pen.tilt_y));
+        let rotation = rotation(pen.roll);
         self.pointer = Some(at);
         match pen.phase {
             PenPhase::Hover => {
@@ -647,6 +660,7 @@ impl MacInput {
                     at,
                     pressure: 0.0,
                     tilt,
+                    rotation,
                     clicks: 0,
                     flags: self.held_flags(),
                 });
@@ -654,12 +668,13 @@ impl MacInput {
             // A lost down recovers at the first sample of the stroke.
             PenPhase::Down | PenPhase::Move if self.pen.contact.is_none() => {
                 self.enter_range(at, out);
-                self.pen.contact = Some((at, tilt));
+                self.pen.contact = Some((at, tilt, rotation));
                 out.push(MacEvent::Pen {
                     stroke: PenStroke::Down,
                     at,
                     pressure,
                     tilt,
+                    rotation,
                     clicks: self.clicks.press(Button::Left, at, now),
                     flags: self.held_flags(),
                 });
@@ -670,19 +685,20 @@ impl MacInput {
                 self.pen(pen, target, now, out);
             }
             PenPhase::Move => {
-                self.pen.contact = Some((at, tilt));
+                self.pen.contact = Some((at, tilt, rotation));
                 out.push(MacEvent::Pen {
                     stroke: PenStroke::Drag,
                     at,
                     pressure,
                     tilt,
+                    rotation,
                     clicks: 0,
                     flags: self.held_flags(),
                 });
             }
             PenPhase::Up => {
-                if let Some((_, tilt)) = self.pen.contact {
-                    self.pen.contact = Some((at, tilt));
+                if let Some((_, tilt, rotation)) = self.pen.contact {
+                    self.pen.contact = Some((at, tilt, rotation));
                     self.end_pen(out);
                 }
             }
@@ -700,13 +716,14 @@ impl MacInput {
     /// Lift a down tip where it last was, then leave proximity.
     fn end_pen(&mut self, out: &mut Vec<MacEvent>) {
         let mut at = self.pointer;
-        if let Some((last, tilt)) = self.pen.contact.take() {
+        if let Some((last, tilt, rotation)) = self.pen.contact.take() {
             at = Some(last);
             out.push(MacEvent::Pen {
                 stroke: PenStroke::Up,
                 at: last,
                 pressure: 0.0,
                 tilt,
+                rotation,
                 clicks: self.clicks.release(),
                 flags: self.held_flags(),
             });
@@ -785,6 +802,7 @@ mod tests {
             client_time_us: 0,
             tilt_x: 0,
             tilt_y: 0,
+            roll: None,
         }
     }
 
@@ -1057,6 +1075,7 @@ mod tests {
             at,
             pressure,
             tilt,
+            rotation: 0.0,
             clicks: 1,
             flags: 0,
         }] = down[..]
@@ -1352,6 +1371,25 @@ mod tests {
             "{after:?}"
         );
         assert_eq!(s.key(0x07, true).len(), 1);
+    }
+
+    #[test]
+    fn a_turned_pencil_turns_the_pen_until_it_lifts() {
+        let mut s = Session::new();
+        let mut turned = |phase, roll| {
+            let mut event = pen(phase, 1, 200, 750);
+            event.roll = roll;
+            let sent = s.send(&event);
+            sent.iter().find_map(|event| match event {
+                MacEvent::Pen { rotation, .. } => Some(*rotation),
+                _ => None,
+            })
+        };
+        assert_eq!(turned(PHASE_BEGAN, Some(0)), Some(0.0));
+        assert_eq!(turned(PHASE_MOVED, Some(90)), Some(270.0));
+        assert_eq!(turned(PHASE_MOVED, Some(359)), Some(1.0));
+        assert_eq!(turned(PHASE_ENDED, Some(20)), Some(1.0), "as it last drew");
+        assert_eq!(turned(PHASE_BEGAN, None), Some(0.0));
     }
 
     #[test]

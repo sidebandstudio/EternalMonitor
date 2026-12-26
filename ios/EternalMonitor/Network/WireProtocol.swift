@@ -399,6 +399,8 @@ struct HelloAck: Equatable {
     var more: UInt32 = 0
     /// The PC takes `Fingers`, as a touchscreen's.
     static let moreTouch: UInt32 = 1 << 0
+    /// The PC takes `WireInputEvent.roll`.
+    static let morePenRoll: UInt32 = 1 << 1
 }
 
 struct Heartbeat: Equatable {
@@ -720,6 +722,9 @@ struct WireInputEvent: Equatable {
     var clientTimeUs: UInt64
     var tiltX: Int16 = 0
     var tiltY: Int16 = 0
+    /// How far the Pencil is turned around its own length: 0 to 359 degrees,
+    /// clockwise. Only to a PC with `HelloAck.morePenRoll`.
+    var roll: UInt16?
 }
 
 enum FingerPhase: UInt8 {
@@ -1033,6 +1038,7 @@ extension Wire {
             if e.inputVer == 2 {
                 body.appendLE(UInt16(bitPattern: e.tiltX))
                 body.appendLE(UInt16(bitPattern: e.tiltY))
+                if let roll = e.roll { body.appendLE(roll) }
             }
         case .pointerShape(let c):
             body.append(PointerShapeChunk.version)
@@ -1363,17 +1369,19 @@ extension Wire {
         else { return nil }
         var tiltX: Int16 = 0
         var tiltY: Int16 = 0
+        var roll: UInt16?
         if inputVer == 2 {
             guard let x = r.readU16(), let y = r.readU16() else { return nil }
             tiltX = Int16(bitPattern: x)
             tiltY = Int16(bitPattern: y)
+            roll = r.readU16().flatMap { $0 < 360 ? $0 : nil }
         }
         return .inputEvent(WireInputEvent(
             inputVer: inputVer, kind: kind, phase: phase, buttons: buttons,
             eventId: eventId, xNorm: xNorm, yNorm: yNorm, pressureX1000: pressureX1000,
             scrollDx: Int16(bitPattern: scrollDxRaw), scrollDy: Int16(bitPattern: scrollDyRaw),
             keycode: keycode, modifiers: modifiers, clientTimeUs: clientTimeUs,
-            tiltX: tiltX, tiltY: tiltY))
+            tiltX: tiltX, tiltY: tiltY, roll: roll))
     }
 }
 

@@ -747,6 +747,7 @@ mod tests {
             },
             tilt_x: 0,
             tilt_y: 0,
+            roll: None,
         })
     }
 
@@ -971,6 +972,7 @@ mod tests {
                     client_time_us: 0,
                     tilt_x: 10,
                     tilt_y: 0,
+                    roll: None,
                 };
                 relay.relay(session, &event, output);
             }

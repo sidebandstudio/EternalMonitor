@@ -39,6 +39,8 @@ pub struct PenIntent {
     /// Degrees, clamped to ±90.
     pub tilt_x: i16,
     pub tilt_y: i16,
+    /// As [`InputEvent::roll`].
+    pub roll: Option<u16>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -127,6 +129,7 @@ pub fn resolve_intents(event: &InputEvent) -> Vec<InputIntent> {
                 },
                 tilt_x: event.tilt_x.clamp(-90, 90),
                 tilt_y: event.tilt_y.clamp(-90, 90),
+                roll: event.roll,
             })]
         }
         KIND_TOUCH | KIND_MOUSE_ABS => match event.phase {
@@ -186,6 +189,7 @@ mod tests {
             client_time_us: 0,
             tilt_x: 0,
             tilt_y: 0,
+            roll: None,
         }
     }
 
@@ -259,6 +263,7 @@ mod tests {
                 pressure_x1000: 1000,
                 tilt_x: -90,
                 tilt_y: 45,
+                roll: None,
             })]
         );
         e.buttons = 0;

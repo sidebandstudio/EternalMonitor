@@ -53,6 +53,7 @@ fn main() {
         client_time_us: 0,
         tilt_x: -40,
         tilt_y: 30,
+        roll: None,
     };
     relay.relay(1, &event, output);
     std::thread::sleep(std::time::Duration::from_millis(30));
@@ -132,6 +133,7 @@ fn placement(mode: &str) {
         client_time_us: 0,
         tilt_x: 0,
         tilt_y: 0,
+        roll: None,
     };
     let send = |relay: &mut InputRelay, event: &mut InputEvent, phase: u8, wait_ms: u64| {
         event.event_id += 1;

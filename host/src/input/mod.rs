@@ -169,6 +169,8 @@ pub struct PenSample {
     pub pressure: u32,
     pub tilt_x: i32,
     pub tilt_y: i32,
+    /// As [`InputEvent::roll`].
+    pub roll: Option<u16>,
 }
 
 /// Map a wire-normalized point (0..65535 over the displayed video, which the
@@ -322,6 +324,7 @@ fn windows_injections(
                 pressure: (u32::from(pen.pressure_x1000) * 1024 + 500) / 1000,
                 tilt_x: i32::from(pen.tilt_x),
                 tilt_y: i32::from(pen.tilt_y),
+                roll: pen.roll,
             })]
         }
         InputIntent::PointerMove { at } => {
@@ -1290,6 +1293,7 @@ mod tests {
             client_time_us: 0,
             tilt_x: 0,
             tilt_y: 0,
+            roll: None,
         }
     }
 
@@ -1459,10 +1463,19 @@ mod tests {
                 pressure: 768,
                 tilt_x: -37,
                 tilt_y: 62,
+                roll: None,
             })]
         );
         e.phase = PHASE_MOVED;
         e.pressure_x1000 = u16::MAX;
+        e.roll = Some(359);
+        assert!(matches!(
+            resolve(&e, output, SINGLE_SCREEN)[..],
+            [Injection::Pen(PenSample {
+                roll: Some(359),
+                ..
+            })]
+        ));
         e.tilt_x = i16::MIN;
         e.tilt_y = i16::MAX;
         let [Injection::Pen(sample)] = resolve(&e, output, SINGLE_SCREEN)[..] else {
@@ -2653,6 +2666,7 @@ mod tests {
             pressure,
             tilt_x: 0,
             tilt_y: 0,
+            roll: None,
         };
         // Desktop (3739, 819) before the move, (-1181, 819) after it, which
         // is (1179, 819) on the virtual screen that now starts at -2360.
@@ -2768,6 +2782,7 @@ mod tests {
                     },
                     tilt_x: i32::from(event.tilt_x.clamp(-90, 90)),
                     tilt_y: i32::from(event.tilt_y.clamp(-90, 90)),
+                    roll: event.roll,
                 })]
             }
             KIND_TOUCH | KIND_MOUSE_ABS => {
