@@ -326,6 +326,17 @@ final class MovedPCTests: XCTestCase {
         }
     }
 
+    func testWiFiOffIsShownWithoutLookingUpThePairedPC() async throws {
+        let old = FakeUDPHost(), new = FakeUDPHost()
+        let setup = try setUp(old: old, new: new, token: Self.token, found: true, route: nil, connectTimeout: 10)
+        defer { setup.manager.cancel() }
+        setup.manager.makeUDPLink = { _ in OfflineLink() }
+        setup.manager.connect(host: "127.0.0.1", port: old.port)
+        try await until("Wi-Fi off", seconds: 1) { setup.manager.problem == .wifiOff }
+        XCTAssertEqual(setup.manager.state, .disconnected)
+        XCTAssertEqual(setup.asked(), [])
+    }
+
     func testAnUnreachableSavedAddressStillRequiresProofAtTheNextAddress() async throws {
         let old = FakeUDPHost(), new = FakeUDPHost()
         let setup = try setUp(old: old, new: new, token: Self.token, connectTimeout: 10)

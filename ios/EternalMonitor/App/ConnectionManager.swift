@@ -2713,7 +2713,8 @@ final class ConnectionManager: ObservableObject {
                     return
                 }
                 guard isUSB else {
-                    if failure != .localNetworkBlocked, self.hostInfo == nil, !self.awaitingPairing, !self.waitingForStream {
+                    if failure != .localNetworkBlocked, failure != .wifiOff,
+                       self.hostInfo == nil, !self.awaitingPairing, !self.waitingForStream {
                         await self.lookForMovedPC(connectionID, host: normalizedHost, port: port)
                         guard self.currentAttempt.withLock({ $0 == connectionID }), self.state == .connecting,
                               self.hostInfo == nil, !self.awaitingPairing, !self.waitingForStream else { return }

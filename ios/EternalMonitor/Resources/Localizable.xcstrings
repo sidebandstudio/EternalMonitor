@@ -1292,7 +1292,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Schließe „%@“​ auf deinem PC, damit es weitergeht."
+            "value" : "Schließe „%@“\u200B auf deinem PC, damit es weitergeht."
           }
         },
         "en" : {
