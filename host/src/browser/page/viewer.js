@@ -92,9 +92,13 @@ $('connect').onsubmit = event => {
     input: () => {
       controls = new Controls(started, video, $('typing'));
       video.classList.add('controlling');
+      if (!$('viewer').hidden) video.focus({preventScroll: true});
       $('keyboard').hidden = $('typing').hidden = false;
     },
-    interrupted: now => notice(now && 'Connection interrupted. Waiting for the PC…'),
+    interrupted: now => {
+      if (now) controls?.release();
+      notice(now && 'Connection interrupted. Waiting for the PC…');
+    },
     leaving: () => controls?.stop(),
     ended: over,
   });
@@ -139,6 +143,7 @@ function showPicture(started, track) {
   $('viewer').hidden = false;
   $('setup').hidden = true;
   showFullscreen();
+  if (controls) video.focus({preventScroll: true});
   // Some browsers wait for a touch before they play anything.
   video.play().catch(() => { video.controls = !controls; });
   countShown();
@@ -180,6 +185,10 @@ const fullscreen = () => document.fullscreenElement || document.webkitFullscreen
 function showFullscreen() {
   $('fullscreen').textContent = fullscreen() ? 'Exit fullscreen' : 'Fullscreen';
   compact(!!fullscreen());
+  if (fullscreen() && controls) {
+    video.focus({preventScroll: true});
+    controls.lockKeyboard();
+  } else controls?.unlockKeyboard();
 }
 function leaveFullscreen() {
   if (fullscreen()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);

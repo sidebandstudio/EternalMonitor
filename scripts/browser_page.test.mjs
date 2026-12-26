@@ -39,3 +39,87 @@ test('a turn waits for Second screen, follows the tablet once and respects chang
   screen.choose(3);
   assert.equal(screen.pending, undefined);
 });
+
+function fire(target, type, props = {}) {
+  target.dispatchEvent(Object.assign(new Event(type, {cancelable: true}), props));
+}
+
+async function control(t) {
+  globalThis.window = new EventTarget();
+  globalThis.document = new EventTarget();
+  const {Controls} = await page('input');
+  const events = [];
+  const connection = {send: e => events.push(e), backlog: 0};
+  const video = Object.assign(new EventTarget(), {
+    videoWidth: 800, videoHeight: 600,
+    getBoundingClientRect: () => ({width: 800, height: 600, top: 0, left: 0}),
+    setPointerCapture() {}, focus() { document.activeElement = video; },
+  });
+  const typing = new EventTarget();
+  const controls = new Controls(connection, video, typing);
+  t.after(() => controls.stop());
+  video.focus();
+  const pointer = (type, id, x, y, props) => fire(video, 'pointer' + type, {
+    pointerId: id, pointerType: 'touch', clientX: x, clientY: y, ...props,
+  });
+  return {events, pointer, video, controls};
+}
+
+test('two fingers scroll without a click, even when one lifts first', async t => {
+  const {events, pointer} = await control(t);
+  pointer('down', 1, 200, 200);
+  pointer('down', 2, 260, 200);
+  pointer('move', 2, 260, 240);
+  pointer('up', 1, 200, 200);
+  pointer('up', 2, 260, 240);
+  assert.deepEqual(events.map(e => [e[0], e[7]]), [[3, 20]]);
+});
+
+test('a drag and a mouse chord let go on blur', async t => {
+  const {events, pointer} = await control(t);
+  pointer('down', 1, 200, 200);
+  assert.equal(events.length, 0);
+  pointer('move', 1, 300, 200);
+  fire(window, 'blur');
+  assert.deepEqual(events.map(e => e[1]), [0, 1, 3]);
+  events.length = 0;
+  const mouse = {pointerType: 'mouse', button: 0, buttons: 1};
+  pointer('down', 2, 100, 100, mouse);
+  pointer('move', 2, 100, 101, {...mouse, button: 2, buttons: 3});
+  fire(window, 'blur');
+  assert.deepEqual(events.filter(e => e[1] === 3).map(e => e[2]), [1, 2]);
+});
+
+test('keys use physical positions and losing focus releases a shortcut exactly once', async t => {
+  const {events, video, controls} = await control(t);
+  for (const code of ['ControlLeft', 'KeyZ']) fire(video, 'keydown', {code});
+  fire(window, 'blur');
+  controls.stop();
+  assert.deepEqual(events.map(e => [e[1], e[8]]), [[0, 224], [0, 29], [3, 29], [3, 224]]);
+});
+
+test('pen contact keeps pressure and signed tilt, followed by hover and leave', async t => {
+  const {events, pointer, controls} = await control(t);
+  const pen = {pointerType: 'pen', pressure: 0.759, tiltX: -43, tiltY: 31};
+  pointer('down', 8, 100, 100, pen);
+  pointer('up', 8, 130, 130, pen);
+  pointer('move', 8, 150, 150, {...pen, pressure: 0});
+  pointer('leave', 8, 180, 150, pen);
+  controls.stop();
+  assert.deepEqual(events[0].slice(5), [759, 0, 0, 0, -43, 31]);
+  assert.deepEqual(events.map(e => e.slice(0, 3)), [[1,0,1], [1,2,1], [1,1,0], [1,2,0]]);
+});
+
+test('a hold is a right button until lift and a cancelled tap is silent', async t => {
+  const {events, pointer} = await control(t);
+  t.mock.timers.enable({apis: ['setTimeout']});
+  pointer('down', 1, 100, 100);
+  pointer('cancel', 1, 100, 100);
+  t.mock.timers.tick(600);
+  assert.equal(events.length, 0);
+  pointer('down', 2, 100, 100);
+  t.mock.timers.tick(500);
+  assert.deepEqual(events.map(e => e.slice(0, 3)), [[0, 0, 2]]);
+  pointer('up', 2, 100, 100);
+  assert.deepEqual(events[1].slice(0, 3), [0, 2, 2]);
+});
