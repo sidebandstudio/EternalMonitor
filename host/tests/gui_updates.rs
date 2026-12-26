@@ -443,6 +443,7 @@ fn a_cancelled_update_leaves_the_questions_at_the_end(pc: &Pc) {
 
 fn what_went_wrong_has_one_button(pc: &Pc, results: &mut SnapshotResults) {
     let went_wrong = [
+        ("", "The update was interrupted", "Update again", ""),
         (
             "setup_exit=2\n",
             "Not updated. Windows needs a Yes",
@@ -457,6 +458,12 @@ fn what_went_wrong_has_one_button(pc: &Pc, results: &mut SnapshotResults) {
         ),
         (
             "setup_exit=5\n",
+            "Setup couldn't finish",
+            "Update again",
+            "",
+        ),
+        (
+            "setup_exit=5\ncancelled=1\n",
             "The update was stopped halfway",
             "Update again",
             "",
@@ -476,6 +483,17 @@ fn what_went_wrong_has_one_button(pc: &Pc, results: &mut SnapshotResults) {
         let shared = pc.opens(Some(CURRENT), "en", kept);
         let mut home = window(&shared, OPENS, 1.0);
         assert!(shows(&home, says), "{result}");
+        if result.is_empty() {
+            assert!(shows(
+                &home,
+                "Update again. If that doesn't help, get it from the website."
+            ));
+            assert!(shows(&home, "Download from the website"));
+        }
+        if result.contains("files_in_use=1") {
+            assert!(shows(&home, "Restart the PC, then update again."));
+            assert!(shows(&home, "Download from the website"));
+        }
         home.get_by_role_and_label(Role::Button, button);
         if !picture.is_empty() {
             snapshot(&mut home, &format!("update-{picture}"));

@@ -53,12 +53,11 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#StagingDir}\..\out
 OutputBaseFilename=EternalMonitor-Setup
-; EternalMonitor can run near the clock with its window closed. Windows only
-; ends its second process, which has no window, when told to use force, and
-; without that closes neither. The app itself is asked first and ends as always.
-CloseApplications=force
-; The camera service serves every camera of the PC and is never closed.
-CloseApplicationsFilterExcludes=EternalMonitor-camera-*.dll
+; PrepareToInstall closes applications and checks the files before copying.
+; Older updaters pass /CLOSEAPPLICATIONS, so also exclude every file from
+; Inno's own shutdown. It aborts a silent update on a single refusal.
+CloseApplications=no
+CloseApplicationsFilterExcludes=*
 Compression=lzma2/max
 SolidCompression=yes
 ; --- Branding (see docs/design.md) --------------------------------------------
@@ -157,10 +156,14 @@ Name: "desktopicon"; Description: "{cm:Shortcut_english}"
 ; Only for Setup's window (window.iss), none of it is installed. They come
 ; first: Setup unpacks everything before a file to get at it.
 Source: "assets\logo.png";                       Flags: dontcopy
+#ifdef IncludeDriver
+; An older host can leave a task running after the host itself has exited.
+Source: "scripts\vdd-tasks-setup.ps1"; DestName: "vdd-stop.ps1"; Flags: dontcopy
+#endif
 Source: "..\host\assets\icon_256.png";           Flags: dontcopy
 Source: "..\host\assets\fonts\Geist-Medium.ttf";   Flags: dontcopy
 Source: "..\host\assets\fonts\Geist-SemiBold.ttf"; Flags: dontcopy
-; "sign" covers our own two exes and the DLL. Inno ignores it when SignTool isn't set.
+; "sign" covers our own programs and the DLL. Inno ignores it when SignTool isn't set.
 ; Third-party files ship exactly as their publishers built them.
 Source: "{#StagingDir}\EternalMonitor-host.exe"; DestDir: "{app}"; Flags: ignoreversion sign
 ; In-app updates run a copy of this helper from the user's update folder.
@@ -180,8 +183,8 @@ Source: "scripts\clean-up.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 #ifdef IncludeDriver
 ; Third-party Virtual Display Driver setup, bundled so the tester never touches GitHub.
 Source: "{#StagingDir}\driver\*"; DestDir: "{app}\driver"; Flags: ignoreversion recursesubdirs
-; Scripts that register/remove the scheduled tasks the host uses to toggle the display, plus the
-; toggle script the tasks invoke (it resolves the VDD device at trigger time).
+; Fixed display actions and their PowerShell fallback.
+Source: "{#StagingDir}\EternalMonitor-vdd.exe"; DestDir: "{app}"; Flags: ignoreversion sign; Check: InOwnFolder
 Source: "scripts\vdd-tasks-setup.ps1";  DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\vdd-tasks-remove.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\vdd-driver-remove.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
@@ -390,11 +393,34 @@ end;
 const
   GpuPreferencesKey = 'Software\Microsoft\DirectX\UserGpuPreferences';
 
+#ifdef IncludeDriver
+procedure StopPreviousDisplayTasks;
+var
+  ExitCode: Integer;
+begin
+  if not FileExists(ExpandConstant('{app}\scripts\vdd-toggle.ps1')) then
+    Exit;
+  try
+    ExtractTemporaryFile('vdd-stop.ps1');
+    if not ExecAndLogOutput(ExpandConstant('{#WindowsPowerShell}'),
+        '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
+        ExpandConstant('{tmp}\vdd-stop.ps1') + '" -StopOnly', '',
+        SW_HIDE, ewWaitUntilTerminated, ExitCode, nil) or (ExitCode <> 0) then
+      Log('Could not confirm the previous display tasks stopped. Registration will retry.');
+  except
+    Log('Could not stop the previous display tasks: ' + GetExceptionMessage);
+  end;
+end;
+#endif
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then begin
     InstallBegan := True;
     BeginFiles;
+#ifdef IncludeDriver
+    StopPreviousDisplayTasks;
+#endif
   end;
   // The app shows the language picked here until one is picked in the app
   // (i18n::installer_language). Setup runs elevated, so it writes next to
@@ -422,14 +448,14 @@ end;
 
 { Windows' Restart Manager, which also closes the app for an update. }
 function RmStartSession(var Session: DWORD; Flags: DWORD; Key: String): DWORD;
-  external 'RmStartSession@rstrtmgr.dll stdcall uninstallonly';
+  external 'RmStartSession@rstrtmgr.dll stdcall';
 function RmRegisterResources(Session: DWORD; Files: UINT; var FileName: String;
   Apps: UINT; AppList: DWORD; Services: UINT; ServiceList: DWORD): DWORD;
-  external 'RmRegisterResources@rstrtmgr.dll stdcall uninstallonly';
+  external 'RmRegisterResources@rstrtmgr.dll stdcall';
 function RmShutdown(Session, Flags, Progress: DWORD): DWORD;
-  external 'RmShutdown@rstrtmgr.dll stdcall uninstallonly';
+  external 'RmShutdown@rstrtmgr.dll stdcall';
 function RmEndSession(Session: DWORD): DWORD;
-  external 'RmEndSession@rstrtmgr.dll stdcall uninstallonly';
+  external 'RmEndSession@rstrtmgr.dll stdcall';
 
 const
   StartupKey = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run';
@@ -466,6 +492,269 @@ begin
   end;
   if Error <> 0 then
     Log('EternalMonitor could not be closed: ' + SysErrorMessage(Error));
+end;
+
+{ Check exactly the files staged for this build, never somebody else's files
+  in the same folder. Camera DLLs have a separate folder in staging and a
+  new name for each version. Never ask Windows to stop the camera service. }
+procedure ReplacementFiles(Files: TStringList);
+begin
+#define Search
+#define More
+#define Folder ""
+#define Mask StagingDir + "\*"
+#sub AddFile
+  Files.Add('{#StringChange(Folder + FindGetFileName(Search), "'", "''")}');
+#endsub
+#sub AddFolder
+  #for {Search = More = FindFirst(Mask, 0); More; More = FindNext(Search)} AddFile
+  #if Search
+    #expr FindClose(Search)
+  #endif
+#endsub
+#expr AddFolder
+#ifdef IncludeDriver
+#expr Folder = "driver\"
+#expr Mask = StagingDir + "\driver\*"
+#expr AddFolder
+#expr Mask = SourcePath + "\scripts\*.ps1"
+#else
+  { A build without the driver only ships the uninstaller's clean-up script. }
+#expr Mask = SourcePath + "\scripts\clean-*.ps1"
+#endif
+#expr Folder = "scripts\"
+#expr AddFolder
+end;
+
+function OpenForReplacement(Path: String; Access, Share, Security, Creation,
+  Flags, Template: DWORD): THandle;
+  external 'CreateFileW@kernel32.dll stdcall setuponly';
+function ReleaseFile(Handle: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall setuponly';
+
+const
+  DeleteAccess = $10000;
+  WriteData = 2;
+  AppendData = 4;
+  ShareAll = 7;
+  OpenExisting = 3;
+  SharingViolation = 32;
+  RmNoShutdown = 2;
+
+function OpenError(const Path: String; Access: DWORD): Integer;
+var
+  Handle: THandle;
+begin
+  Result := 0;
+  Handle := OpenForReplacement(Path, Access, ShareAll, 0, OpenExisting, 0, 0);
+  if Handle = THandle(-1) then begin
+    Result := DLLGetLastError;
+    if (Result = 2) or (Result = 3) then
+      Result := 0;
+  end else
+    ReleaseFile(Handle);
+end;
+
+{ Inno deletes the old file, then moves the new one into place. A running
+  image allows a delete handle but prevents deletion. It blocks writing
+  existing data while still allowing append access. A reader sharing just
+  read and delete blocks both kinds of write and permits replacement.
+  None of these opens changes the file. }
+function ReplacementError(const Path: String; Image: Boolean): Integer;
+begin
+  Result := OpenError(Path, DeleteAccess);
+  if (Result = 0) and Image and (OpenError(Path, WriteData) = SharingViolation) and
+      (OpenError(Path, AppendData) = 0) then
+    Result := SharingViolation;
+end;
+
+{ RM_PROCESS_INFO. The fixed buffers include the terminating wide NUL.
+  Only the local Setup log gets names or process numbers. }
+type
+  TRmProcess = record
+    Pid, StartedLow, StartedHigh: DWORD;
+    Name: array[0..255] of Word;
+    Service: array[0..63] of Word;
+    AppType, Status, SessionId, Restartable: DWORD;
+  end;
+  TRmList = array[0..31] of TRmProcess;
+
+function RmGetList(Session: DWORD; var Needed, Count: UINT; var List: TRmList;
+  var RebootReasons: DWORD): DWORD;
+  external 'RmGetList@rstrtmgr.dll stdcall setuponly';
+function RmAddFilter(Session: DWORD; ModuleName, Application: THandle;
+  Service: String; Action: DWORD): DWORD;
+  external 'RmAddFilter@rstrtmgr.dll stdcall setuponly';
+function OpenProcess(Access: DWORD; Inherit: Boolean; Pid: DWORD): THandle;
+  external 'OpenProcess@kernel32.dll stdcall setuponly';
+function ProcessPath(Handle: THandle; Flags: DWORD; Path: String; var Size: DWORD): Boolean;
+  external 'QueryFullProcessImageNameW@kernel32.dll stdcall setuponly';
+
+function HolderKind(const Item: TRmProcess): String;
+var
+  Handle: THandle;
+  Path: String;
+  Size: DWORD;
+begin
+  if Item.AppType = 3 then
+    Result := 'service'
+  else if Item.AppType = 1000 then
+    Result := 'system'
+  else begin
+    Result := 'program';
+    Handle := OpenProcess($1000, False, Item.Pid);
+    if Handle = 0 then
+      Exit;
+    Size := 1024;
+    Path := StringOfChar(' ', Size);
+    if ProcessPath(Handle, 0, Path, Size) then begin
+      SetLength(Path, Size);
+      if (CompareText(Path, ExpandConstant('{app}\EternalMonitor-host.exe')) = 0) or
+          (CompareText(Path, ExpandConstant('{app}\EternalMonitor-updater.exe')) = 0) or
+          (CompareText(Path, ExpandConstant('{app}\EternalMonitor-vdd.exe')) = 0) then
+        Result := 'app';
+    end;
+    ReleaseFile(Handle);
+  end;
+end;
+
+{ Query again after shutdown. On partial success only those still running
+  can be blocking the replacement. A missing list never decides the update. }
+function ListHolders(Session: DWORD; const Path, When: String; var Kind: String): Boolean;
+var
+  List: TRmList;
+  Count, Needed, Reboot, Error: DWORD;
+  I, J: Integer;
+  Name, Category: String;
+begin
+  Kind := 'unknown';
+  Count := 32;
+  Error := RmGetList(Session, Needed, Count, List, Reboot);
+  if Error <> 0 then begin
+    Log('Cannot list holders for ' + Path + ': ' + IntToStr(Error));
+    Result := True;
+    Exit;
+  end;
+  Result := False;
+  for I := 0 to Integer(Count) - 1 do begin
+    Name := '';
+    for J := 0 to 255 do begin
+      if List[I].Name[J] = 0 then
+        Break;
+      if List[I].Name[J] >= 32 then
+        Name := Name + Chr(List[I].Name[J]);
+    end;
+    { Once the program has exited there is no process path left to query. }
+    if (List[I].Status and 2) <> 0 then
+      Category := 'closed'
+    else
+      Category := HolderKind(List[I]);
+    Log('File holder ' + When + ' shutdown: ' + Path + ' - ' + Name +
+      ' (' + Category + ', pid ' + IntToStr(List[I].Pid) +
+      ', status ' + IntToStr(List[I].Status) + ')');
+    if (List[I].Status and 2) = 0 then begin
+      Result := True;
+      if Kind <> 'service' then
+        Kind := Category;
+    end;
+  end;
+end;
+
+function CloseForUpdate(Path: String; Image: Boolean): String;
+var
+  Session, Error, Flags: DWORD;
+  I: Integer;
+begin
+  Result := 'unknown';
+  Error := RmStartSession(Session, 0, StringOfChar(' ', RmSessionKeyLength + 1));
+  if Error = 0 then
+    try
+      Error := RmRegisterResources(Session, 1, Path, 0, 0, 0, 0);
+      if Error = 0 then
+        if ListHolders(Session, Path, 'before', Result) and Image then begin
+          { Windows first asks the app to end the stream, then can end its
+            windowless helper. Never force a service that refuses Stop. }
+          if (Result = 'service') or (Result = 'unknown') then
+            Flags := 0
+          else
+            Flags := RmForceShutdown;
+          for I := 1 to ParamCount do begin
+            if CompareText(ParamStr(I), '/NOCLOSEAPPLICATIONS') = 0 then
+              Exit;
+            if CompareText(ParamStr(I), '/NOFORCECLOSEAPPLICATIONS') = 0 then
+              Flags := 0;
+          end;
+          { Keep the camera running even if it loaded another library beside ours. }
+          Error := RmAddFilter(Session, 0, 0, 'FrameServer', RmNoShutdown);
+          if Error = 0 then
+            Error := RmAddFilter(Session, 0, 0, 'FrameServerMonitor', RmNoShutdown);
+          if Error = 0 then begin
+            Error := RmShutdown(Session, Flags, 0);
+            Log('RmShutdown for ' + Path + ' returned ' + IntToStr(Error));
+          end;
+          if not ListHolders(Session, Path, 'after', Result) then
+            Log('No running holder remains for ' + Path);
+        end;
+    finally
+      RmEndSession(Session);
+    end;
+  if Error <> 0 then
+    Log('Restart Manager for ' + Path + ': ' + IntToStr(Error) + ' ' + SysErrorMessage(Error));
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Files: TStringList;
+  I, Tries, Error: Integer;
+  Name, Path, Ext, Kind: String;
+  Image: Boolean;
+begin
+  Result := '';
+  Files := TStringList.Create;
+  try
+    ReplacementFiles(Files);
+    { Ask the app first, before its libraries or anything it started. }
+    I := Files.IndexOf('EternalMonitor-host.exe');
+    if I > 0 then begin
+      Files[I] := Files[0];
+      Files[0] := 'EternalMonitor-host.exe';
+    end;
+    for I := 0 to Files.Count - 1 do begin
+      Name := Files[I];
+      Path := ExpandConstant('{app}\') + Name;
+      if not FileExists(Path) then
+        Continue;
+      Ext := Lowercase(ExtractFileExt(Name));
+      Image := (Ext = '.exe') or (Ext = '.dll');
+      Kind := 'unknown';
+      if Image then
+        Kind := CloseForUpdate(Path, True);
+      for Tries := 0 to LetGoTries do begin
+        Error := ReplacementError(Path, Image);
+        if Error = 0 then
+          Break;
+        if Tries = LetGoTries then begin
+          { Earlier updaters recognize this exact sentence in the log. }
+          if not Image then
+            Kind := CloseForUpdate(Path, False);
+          if (Error = SharingViolation) or (Error = 33) or (Error = 1224) or
+              ((Error = 5) and (Kind <> 'unknown')) then
+            Log('The existing file appears to be in use. EM file busy: ' +
+              Name + ' ' + IntToStr(Error) + ' ' + Kind)
+          else
+            Log('Cannot replace ' + Name + ': ' + IntToStr(Error) + ' ' + SysErrorMessage(Error));
+          Problem := 'ProblemRestart';
+          Result := T(Problem);
+          Exit;
+        end;
+        Sleep(LetGoStep);
+        if Image and ((Tries + 1) mod AskAgain = 0) then
+          Kind := CloseForUpdate(Path, True);
+      end;
+    end;
+  finally
+    Files.Free;
+  end;
 end;
 
 { Closes what runs from the file, and says whether something still does:

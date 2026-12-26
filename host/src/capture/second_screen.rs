@@ -811,8 +811,8 @@ impl State {
 
     #[cfg(any(windows, test, debug_assertions))]
     fn toggle_delay(&self, now: Instant, retry_task: bool) -> Duration {
-        // The task gate refuses both directions after a Disable timeout.
-        // A new Start may arrive partway through the cooldown.
+        // Keep the worker's existing backoff on a task retry. Connect
+        // can still wait for an earlier Disable once this gap has passed.
         let gap = if retry_task && self.task_health() == crate::vdd::VddTaskHealth::NotResponding {
             crate::vdd::STUCK_COOLDOWN
         } else {
@@ -1827,6 +1827,7 @@ struct Queue {
 #[cfg(any(windows, test, debug_assertions))]
 struct LateEnable {
     session: u32,
+    confirmed: bool,
     next: Instant,
     until: Instant,
 }
@@ -2200,7 +2201,10 @@ pub(crate) trait Driver {
     fn disable_pending(&self) -> Option<bool> {
         Some(self.disable().is_ok())
     }
-    fn enabled_late(&self) {}
+    fn confirm_enable(&self) -> bool {
+        true
+    }
+    fn note_late_start(&self) {}
     fn set_enabled(&self, enabled: bool) -> bool;
     fn disable(&self) -> Result<(), TaskFailure> {
         if self.set_enabled(false) {
@@ -2647,6 +2651,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         if let Some(session) = session.filter(|_| crate::vdd::enable_may_finish(report)) {
             shared.vdd_worker.queue.lock().late = Some(LateEnable {
                 session,
+                confirmed: false,
                 next: now + DEVICE_READ_EVERY,
                 until: now + Duration::from_secs(120),
             });
@@ -2854,7 +2859,10 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
             == Some(crate::capture::recovery::CaptureBlock::SecureDesktop);
         !secure && !shared.second_screen.lock().desktop_away()
     };
-    let found = available()
+    // The task and the monitor can arrive in either order. Remember the
+    // gate's one confirmation while waiting for DXGI to see the monitor.
+    late.confirmed = late.confirmed || driver.confirm_enable();
+    let found = (late.confirmed && waiting() && available())
         .then(|| driver.active_paths())
         .flatten()
         .and_then(|paths| identified_output(&driver.outputs(), &paths));
@@ -2884,7 +2892,7 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
     let _exit = AttachExit(shared);
     *shared.vdd_output.lock() = None;
     shared.vdd_worker.queue.lock().clear_cleanup();
-    driver.enabled_late();
+    driver.note_late_start();
     // During the fallback the viewer may have changed the PC layout or rates.
     let chosen = size_attached(shared, driver, output);
     if selected() && note_attached_if_selected(shared, chosen.device_name.clone()) {
@@ -3744,7 +3752,11 @@ impl Driver for WindowsDriver<'_> {
         crate::vdd::extend::plan(pc, current, self.previous.borrow().as_ref())
     }
 
-    fn enabled_late(&self) {
+    fn confirm_enable(&self) -> bool {
+        crate::vdd::enabled_late()
+    }
+
+    fn note_late_start(&self) {
         self.note_start();
     }
 
@@ -3989,6 +4001,7 @@ mod tests {
         toggles: RefCell<Vec<(Duration, bool)>>,
         on_sleep: &'a dyn Fn(Duration),
         enable_fails: Option<EnableReport>,
+        confirm_at: Option<Duration>,
         disable_failures: Cell<u32>,
         disable_rejected: Cell<bool>,
         turned_on: TurnedOn,
@@ -4062,6 +4075,7 @@ mod tests {
                 paths: None,
                 enable_already_done: false,
                 enable_fails: None,
+                confirm_at: None,
                 disable_failures: Cell::new(0),
                 disable_rejected: Cell::new(false),
                 turned_on: TurnedOn::Beside,
@@ -4097,6 +4111,10 @@ mod tests {
     }
 
     impl Driver for FakeDriver<'_> {
+        fn confirm_enable(&self) -> bool {
+            self.confirm_at.is_none_or(|at| self.elapsed.get() == at)
+        }
+
         fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
             self.paths.and_then(|read| read(self.elapsed.get()))
         }
@@ -9627,7 +9645,15 @@ mod tests {
     #[test]
     fn a_late_enable_only_moves_the_viewer_who_requested_it() {
         for report in [Err("display task timed out"), Err("display task queued")] {
-            for end in ["watch", "disconnect", "replace", "mirror", "stop", "expire"] {
+            for end in [
+                "watch",
+                "task busy",
+                "disconnect",
+                "replace",
+                "mirror",
+                "stop",
+                "expire",
+            ] {
                 let shared = second_screen_selected();
                 let screens = |at| {
                     let mut out = vec![output("panel", true)];
@@ -9645,6 +9671,8 @@ mod tests {
                     screens: Some(&screens),
                     paths: Some(&|at| Some(paths(&screens(at)))),
                     enable_fails: Some(report),
+                    // The gate confirms exactly once, before or after the monitor appears.
+                    confirm_at: Some(secs(if end == "task busy" { 71.0 } else { 61.0 })),
                     ..FakeDriver::new(secs(16.0), None, &|_| {})
                 };
                 connect_ipad(&shared, 88, (2420, 1668));
@@ -9670,7 +9698,15 @@ mod tests {
                 }
                 driver.sleep(secs(5.0));
                 tick(&shared, &driver);
-                if end == "watch" {
+                if end == "task busy" {
+                    assert!(
+                        shared.vdd_output.lock().is_none(),
+                        "Enable is still running"
+                    );
+                    driver.sleep(secs(5.0));
+                    tick(&shared, &driver);
+                }
+                if matches!(end, "watch" | "task busy") {
                     assert_streams(&shared, &driver, "virtual");
                     assert_eq!(reusable_output(&shared).as_deref(), Some("virtual"));
                     assert_eq!(

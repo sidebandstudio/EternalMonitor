@@ -1,0 +1,15 @@
+[package]
+name = "eternal-vdd"
+version = "0.1.0"
+edition = "2021"
+publish = false
+# Both small helpers use the static CRT and System32-only imports.
+build = "../../updater/build.rs"
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.58"
+features = [
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
+    "Win32_Foundation",
+]

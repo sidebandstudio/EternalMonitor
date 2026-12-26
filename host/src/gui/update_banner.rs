@@ -77,9 +77,9 @@ fn did_not_finish(failure: Failure, agents: bool) -> (&'static str, &'static str
             tr("Nothing was changed. Restart the PC, then try again."),
             again,
         ),
-        Failure::FilesInUse => (
+        Failure::FilesInUse { agent_possible } => (
             tr("Another program was using EternalMonitor's files"),
-            if agents {
+            if agents && agent_possible {
                 tr("Close your AI agent, then update again.")
             } else {
                 tr("Restart the PC, then update again.")
@@ -98,7 +98,7 @@ fn did_not_finish(failure: Failure, agents: bool) -> (&'static str, &'static str
         ),
         Failure::Unknown => (
             tr("The update was interrupted"),
-            tr("You still have the version from before. Click Yes when Windows asks."),
+            tr("Update again. If that doesn't help, get it from the website."),
             once_more,
         ),
     }
@@ -546,7 +546,10 @@ impl AnalyzerApp {
                     ..look
                 };
                 let website = |ui: &mut Ui| {
-                    if *failure == Failure::Setup {
+                    if matches!(
+                        failure,
+                        Failure::Setup | Failure::Unknown | Failure::FilesInUse { .. }
+                    ) {
                         ui.add_space(9.0);
                         widgets::link(ui, tr("Download from the website"), WEBSITE_DOWNLOAD);
                     }
@@ -972,7 +975,12 @@ mod tests {
             (Failure::Start, true),
             (Failure::Refused, true),
             (Failure::StillOpen, true),
-            (Failure::FilesInUse, false),
+            (
+                Failure::FilesInUse {
+                    agent_possible: true,
+                },
+                false,
+            ),
             (Failure::Stopped, false),
             (Failure::Setup, false),
             (Failure::Unknown, false),
@@ -992,7 +1000,22 @@ mod tests {
 
     #[test]
     fn an_agent_is_named_only_where_one_is_connected() {
-        let body = |agents| did_not_finish(Failure::FilesInUse, agents).1;
+        let body = |agents| {
+            did_not_finish(
+                Failure::FilesInUse {
+                    agent_possible: true,
+                },
+                agents,
+            )
+            .1
+        };
+        let service = did_not_finish(
+            Failure::FilesInUse {
+                agent_possible: false,
+            },
+            true,
+        );
+        assert_eq!(service.1, body(false));
         assert!(!body(false).contains("AI agent"));
         assert!(body(true).contains("AI agent"));
         // Restarting the PC would only start the agent again.
