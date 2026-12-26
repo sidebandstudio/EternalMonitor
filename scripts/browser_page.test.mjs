@@ -207,12 +207,36 @@ test('a stalled picture requests a fresh frame once and clears when it moves aga
   sample(0, 181);
   assert.equal(sample(2000, 181).stalled, false);
   assert.equal(sample(3200, 181).refresh, true);
-  assert.equal(sample(4200, 181).refresh, false);
-  assert.equal(sample(8200, 181).stalled, true);
+  const waiting = sample(4200, 181);
+  assert.equal(waiting.refresh, false);
+  assert.equal(waiting.reconnect, false);
+  const stuck = sample(8200, 181);
+  assert.equal(stuck.stalled, true);
+  assert.equal(stuck.reconnect, true);
   assert.equal(sample(9200, 182).stalled, false);
   sample(10000, 182, false);
   assert.equal(sample(32000, 182).stalled, false);
   assert.equal(sample(36500, 182).refresh, true);
+});
+
+test('recovery hints go only to a PC that offered them', async () => {
+  const {Connection} = await page('connection');
+  for (const recovery of [false, true]) {
+    const connection = new Connection({
+      ready() {}, leaving() {}, ended() {},
+      progress: () => ({refresh: true, reduceRate: true}),
+    });
+    connection.tracks = {};
+    connection.stats = async () => ({framesDecoded: 50});
+    const word = await new Promise(resolve => {
+      connection.session = {readyState: 'open', send: data => resolve(JSON.parse(data))};
+      connection.heard({ready: true, recovery});
+    });
+    connection.close();
+    assert.equal(word.video.decoded, 50);
+    assert.equal(word.refresh, recovery || undefined);
+    assert.equal(word.reduceRate, recovery || undefined);
+  }
 });
 
 test('playback adapts to sustained decoder pressure without treating packet loss as slow decoding', async () => {

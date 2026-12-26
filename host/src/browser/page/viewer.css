@@ -22,7 +22,13 @@ header { display: flex; align-items: center; gap: .625rem; font-size: 1.125rem; 
 header img { border-radius: .5rem }
 h1 { margin: 1.75rem 0 .5rem; font-size: 1.65rem; line-height: 1.17; letter-spacing: -.035em; font-weight: 600; overflow-wrap: anywhere }
 p { margin: 0 0 1.25rem; color: var(--muted); line-height: 1.5; overflow-wrap: anywhere }
-.digits { display: block; position: relative; margin: 1.4rem 0 1.1rem }
+.choices { margin: 1.25rem 0; padding: .25rem 1rem; border-radius: .85rem; background: var(--raised) }
+.choices .option:not([hidden]) + .option { border-top: 1px solid var(--line) }
+.choices .option { font-weight: 600; min-height: 3.2rem }
+.option span { flex: 1; overflow-wrap: anywhere }
+.option input { order: 1 }
+#options summary { padding-inline: 0; font-size: .94rem; color: var(--muted); font-weight: 500 }
+.digits { display: block; position: relative; margin: .9rem 0 .5rem }
 #slots { display: grid; grid-template-columns: repeat(3, 1fr) .45fr repeat(3, 1fr); gap: clamp(3px, .9vw, 7px); align-items: center }
 #slots b { display: grid; place-items: center; height: 3.7rem; font: 600 clamp(1.4rem, 7vw, 1.9rem) Geist, monospace;
   font-variant-numeric: tabular-nums; background: var(--raised); border: 1px solid var(--line); border-radius: .6rem }
@@ -30,7 +36,7 @@ p { margin: 0 0 1.25rem; color: var(--muted); line-height: 1.5; overflow-wrap: a
 #code { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .001; font-size: 1.25rem; cursor: text }
 .digits:focus-within .active { outline: 2px solid var(--focus); outline-offset: 2px }
 .option { display: flex; min-height: 2.8rem; align-items: center; gap: .75rem; padding: .4rem 0; font-size: .94rem; cursor: pointer }
-.option input { width: 1.2rem; height: 1.2rem; flex: none; margin: 0; accent-color: var(--focus) }
+.option input { flex: none; margin: 0; accent-color: var(--focus) }
 button, select, summary { border: 0; padding: .75rem 1rem; border-radius: .65rem; font: 600 1rem Geist, system-ui, sans-serif;
   color: inherit; background: transparent; cursor: pointer; min-height: 44px; overflow-wrap: anywhere }
 button:disabled { opacity: .6; cursor: default }
@@ -45,31 +51,42 @@ main button { width: 100%; margin-top: .5rem }
 #display.controlling { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; cursor: none }
 #pad { display: grid; place-items: center; pointer-events: none; color: #a1a1aa; background: #121214; box-shadow: inset 0 0 0 2px #34343b }
 #toolbar, #notice, #play { position: fixed; z-index: 1 }
-#toolbar, #notice { --focus: var(--accent); color-scheme: dark; background: #121214f5; color: #f4f4f5;
-  border: 1px solid #34343b; border-radius: .9rem; box-shadow: 0 3px 16px #0003 }
-#toolbar { top: max(.75rem, env(safe-area-inset-top)); right: max(.75rem, env(safe-area-inset-right));
-  max-width: calc(100% - 1.5rem); max-height: calc(100% - 1.5rem); display: flex; align-items: start;
-  overflow: auto; padding: 4px; gap: .2rem }
-#tools { display: flex; flex-wrap: wrap; align-items: start; gap: .2rem; min-width: 0 }
-#toolbar :is(button, select, summary) { font-size: .9rem; padding: .65rem .85rem; max-width: 100% }
-#toolbar :is(button, select, summary):hover, #mode { background: #29292f }
+#bar, #extras, #notice { --focus: var(--accent); color-scheme: dark; background: #121214f5; color: #f4f4f5;
+  border: 1px solid #34343b; border-radius: .95rem; box-shadow: 0 3px 16px #0003 }
+#toolbar { --top: max(.75rem, env(safe-area-inset-top)); --bottom: max(.75rem, env(safe-area-inset-bottom));
+  top: var(--top); left: max(.75rem, env(safe-area-inset-left)); right: max(.75rem, env(safe-area-inset-right));
+  display: flex; flex-direction: column; align-items: center; gap: .4rem; pointer-events: none }
+#toolbar.bottom { top: auto; bottom: var(--bottom); flex-direction: column-reverse }
+#bar, #tools { display: flex; align-items: center; gap: 2px }
+#bar, #extras { padding: 4px; pointer-events: auto; max-width: 100%; overflow: auto }
+#bar button { display: grid; place-items: center; min-width: 44px; padding: 0 }
+#bar svg { width: 22px; height: 22px; stroke: currentColor; fill: none; stroke-linejoin: round; stroke-linecap: round; stroke-width: 1.8 }
+#fullscreen:not(.full) .shrink, #fullscreen.full .expand { display: none }
+.bottom #toggle svg { transform: rotate(180deg) }
+#toolbar :is(button, select, summary):hover, #mode, #more[aria-expanded=true] { background: #29292f }
 #toolbar button[aria-pressed=true] { background: var(--accent); color: #111114 }
 #toolbar :focus-visible { outline-offset: -2px }
 #disconnect { color: #ffa6a6 }
-#toggle { min-width: 44px }
-#toolbar.compact { opacity: .6 }
-#toolbar.compact:hover, #toolbar.compact:focus-within { opacity: 1 }
-#stats { max-width: 100% }
+#extras { width: min(18rem, 100%); max-height: calc(100dvh - var(--top) - var(--bottom) - 56px - .4rem);
+  overscroll-behavior: contain }
+#extras :is(button, select, summary) { width: 100%; font-size: .94rem; text-align: start; padding: .7rem .85rem }
+#toolbar.compact #bar { padding: 0; border: none; background: transparent; box-shadow: none }
+.compact #toggle { width: 64px; opacity: .75 }
+.compact #toggle svg { display: none }
+.compact #toggle::after { content: ""; width: 38px; height: 5px; border-radius: 6px; background: white;
+  box-shadow: 0 0 0 1px #0007, 0 1px 5px #0009 }
+.compact #toggle:hover, .compact #toggle:focus-visible { background: #121214; opacity: 1 }
 #stats dl { display: grid; grid-template-columns: auto auto; gap: .4rem .7rem; margin: .5rem .8rem; font-size: .85rem }
 #stats dt { color: #c1c6cd; overflow-wrap: anywhere }
 #stats dd { margin: 0; text-align: end; direction: ltr; font-variant-numeric: tabular-nums }
 #notice, #play { left: 50%; bottom: max(1.5rem, env(safe-area-inset-bottom)); padding: .75rem 1rem; margin: 0;
   transform: translateX(-50%); width: max-content; max-width: calc(100% - 2rem) }
+#toolbar.bottom ~ #notice { bottom: auto; top: max(1.5rem, env(safe-area-inset-top)) }
 #play { bottom: 50%; z-index: 2 }
 #typing { position: fixed; left: 1rem; bottom: 1rem; width: 1px; height: 1px; padding: 0; border: 0; opacity: .01; pointer-events: none }
 @media (prefers-reduced-motion: no-preference) {
   button, #toolbar { transition: opacity 150ms ease-out, background-color 150ms ease-out }
-  #toolbar:not(.compact) #tools { animation: reveal 180ms ease-out }
+  #toolbar:not(.compact) #tools, #extras { animation: reveal 180ms ease-out }
   @keyframes reveal { from { opacity: 0; transform: translateY(-4px) } }
 }
 :lang(ar) { letter-spacing: normal }

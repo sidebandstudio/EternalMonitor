@@ -6,7 +6,7 @@
    the page's own code and the browser's own WebRTC.
 
    Playwright is not a dependency of this repository. Run with one installed:
-     cargo build -p eternal-host --features browser-viewer
+     cargo build -p eternal-host --features browser-viewer,test-hooks
      NODE_PATH=/path/to/node_modules node scripts/browser_viewer_check.js
    It uses the installed Google Chrome, headless. BROWSER=webkit or firefox
    uses Playwright's (BROWSER_PATH= for one it did not install), HOST= another
@@ -157,10 +157,14 @@ async function run() {
     const unanswered = offerUnanswered(browser, host);
     await page.goto(host.url);
     await shot('form');
+    for (const choice of ['#remember', '#control']) {
+      check(await page.isVisible(choice) && !await page.isChecked(choice), choice + ' starts visible and off');
+    }
     await page.fill('#code', '000001');
     await until('turned away', async () => (await status(page)).includes('code is not right'));
     check(true, 'a wrong code is explained');
 
+    await page.click('#options summary');
     for (const box of ['#remember', '#control', '#sound']) await page.check(box);
     const clicked = Date.now();
     await page.fill('#code', host.code());
@@ -187,7 +191,8 @@ async function run() {
       return ['LeftDown', 'LeftUp', 'Wheel', 'Unicode(104)', 'Unicode(233)', 'KeyDown'].every(part => log.includes(part)) && log;
     }).catch(() => false);
     check(input, 'clicks, scrolls and types on the PC', input ? undefined : recorded().slice(-600));
-    if (await page.isHidden('#mute')) await page.click('#toggle');
+    if (await page.isHidden('#more')) await page.click('#toggle');
+    await page.click('#more');
     await page.click('#mute');
     await page.waitForFunction(() => document.querySelector('audio').currentTime > 0);
     const audio = await page.evaluate(async () => {
@@ -198,9 +203,10 @@ async function run() {
 
     await page.reload();
     check(await page.isHidden('#code') && (await page.textContent('#start')) === 'Reconnect', 'the pairing is remembered');
-    await page.click('#start');
     await viewing(page);
     check((await shown(page)).fps >= 40, 'a reload reconnects without a code');
+    check(await page.isChecked('#control') && !await page.isChecked('#sound'),
+      'returning keeps the control choice and leaves sound off');
 
     // Held as the view ends, in each way it can. Playwright shows no page as
     // hidden, so that one is told.
@@ -242,17 +248,14 @@ async function run() {
     await page.goto(host.url);
 
     check((await unanswered).includes('did not answer in time'), 'an offer has a deadline', await unanswered);
-    await page.click('#start');
     await viewing(page);
 
     const second = await context.newPage();
     await second.goto(host.url);
-    // By keyboard: Firefox gives a new tab no clicks from Playwright once a
-    // page was left with a button held.
-    await second.press('#start', 'Enter');
     await viewing(second);
     await until('told the first tab', async () => (await status(page)).includes('another window'));
     check(!(await open(page)), 'a second tab takes over, and the first says so');
+    if (await second.isHidden('#disconnect')) await second.press('#toggle', 'Enter');
     await second.press('#disconnect', 'Enter');
     check((await status(second)) === 'Disconnected.', 'Disconnect goes back to the form');
     await second.close();

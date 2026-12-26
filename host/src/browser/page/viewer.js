@@ -1,6 +1,6 @@
 // Pair, show a screen, then explain how the view ended. Only a saved
 // pairing can be tried again without another action from the user.
-import {Connection, invitation, screenSize} from './connection.js';
+import {Connection, invitation, Playback, screenSize} from './connection.js';
 import {Controls} from './input.js';
 import {words as w} from './words.js';
 
@@ -11,21 +11,34 @@ const SAVED_KEY = 'eternal-monitor.browser.v3';
 const STATS_EVERY = 1000;
 const TEMPORARY = new Set(['lost', 'offline', 'sleeping', 'powering_off', 'no_answer',
   'timeout', 'reconnect', 'restarting', 'unavailable', 'network_changed']);
-let connection, controls, statsTimer, shown, shownCallback, hideTimer, wake;
+let connection, controls, shown, shownCallback, hideTimer, wake, stalled;
+let light = navigator.maxTouchPoints > 0 && (navigator.deviceMemory <= 3 || navigator.hardwareConcurrency <= 2);
+let retriedPicture = false;
 let saved, retryTimer, attempts = 0, returning = false;
-const scan = invitation();
+let scan = invitation();
 if (!scan.room && !scan.code) {
   try { saved = JSON.parse(localStorage.getItem(SAVED_KEY)) || undefined; } catch { /* Private browsing. */ }
 }
 for (const element of document.querySelectorAll('[data-word]')) element.textContent = w[element.dataset.word];
-for (const element of document.querySelectorAll('[data-label]')) element.setAttribute('aria-label', w[element.dataset.label]);
+function label(element, text) {
+  element.setAttribute('aria-label', text);
+  if (element.tagName === 'BUTTON') element.title = text;
+}
+for (const element of document.querySelectorAll('[data-label]')) label(element, w[element.dataset.label]);
 
 function save(pairing) {
   saved = pairing;
+  if (!pairing) resetChoices();
   try {
     if (pairing) localStorage.setItem(SAVED_KEY, JSON.stringify(pairing));
     else localStorage.removeItem(SAVED_KEY);
   } catch { /* Paired for this visit only. */ }
+}
+
+function resetChoices() {
+  $('connect').reset();
+  $('options').open = false;
+  digits();
 }
 
 function setup(reason) {
@@ -33,7 +46,8 @@ function setup(reason) {
   $('setup').hidden = false;
   $('heading').textContent = reason && reason !== 'wrong_code' && reason !== 'code_expired' ? w.ended : saved ? w.saved : w.pair;
   $('status').textContent = reason ? w[reason] || w.lost : saved ? w.savedHint : w.instruction;
-  $('pairing').hidden = code.disabled = !!saved;
+  $('pairing').hidden = $('rememberRow').hidden = code.disabled = !!saved;
+  code.setAttribute('aria-invalid', String(reason === 'wrong_code'));
   $('forget').hidden = !saved;
   $('start').textContent = saved ? w.again : w.connect;
   $('cancel').hidden = true;
@@ -49,6 +63,7 @@ function digits() {
 }
 function enter(value) {
   if (connection || saved) return;
+  code.removeAttribute('aria-invalid');
   // A pasted code may have spaces, a dash, or Arabic or Persian digits.
   const clean = value.replace(/[٠-٩۰-۹]/g, d => d.charCodeAt(0) & 15).replace(/[^0-9]/g, '').slice(0, 6);
   if (clean !== code.value) code.value = clean;
@@ -76,7 +91,7 @@ $('cancel').onclick = () => {
 };
 $('connect').onsubmit = event => {
   event.preventDefault();
-  if (!connection) { cancelRetry(); connect(); }
+  if (!connection) { cancelRetry(); retriedPicture = false; connect(); }
 };
 
 function connect() {
@@ -85,17 +100,19 @@ function connect() {
   $('cancel').hidden = false;
   for (const option of document.querySelectorAll('.option input')) option.disabled = true;
   $('status').textContent = w.connecting;
+  const playback = new Playback();
+  let lastStats, lastCheck = -Infinity, pausedByHost = false, interrupted = false;
   const login = {
-    controls: true, code: saved ? '' : code.value, room: scan.room,
+    controls: true, recovery: true, light, code: saved ? '' : code.value, room: scan.room,
     saved: saved?.credential || '', remember: !!saved || $('remember').checked,
     input: $('control').checked, audio: $('sound').checked,
-    ...screenSize(screen, devicePixelRatio, $('fast').checked),
+    ...screenSize(screen, devicePixelRatio, $('fast').checked, light),
   };
   code.value = '';
   digits();
   const started = connection = new Connection({
     ready: message => {
-      if (message.saved) save(message.saved);
+      if (message.saved) save({...message.saved, input: login.input, fast: $('fast').checked});
       cancelRetry();
       returning = !!saved;
       $('status').textContent = w.waiting;
@@ -107,6 +124,7 @@ function connect() {
     },
     screen: showScreen,
     notice: message => {
+      pausedByHost = !!message.notice;
       if (message.touch !== undefined) offerTouch(message.touch);
       if (video.tablet) tablet(message);
       notice([null, w.locked, w.noDisplay, w.graphics, w.graphics, w.restarting, w.windows, w.recording][message.notice]);
@@ -118,7 +136,35 @@ function connect() {
       showViewer();
       play();
       countShown();
-      measure(started);
+    },
+    progress: stats => {
+      const time = performance.now();
+      if (video.tablet || time - lastCheck < STATS_EVERY) return;
+      lastCheck = time;
+      const presented = shown ?? stats?.framesRendered ??
+        (stats?.framesDecoded === undefined ? video.getVideoPlaybackQuality?.().totalVideoFrames : undefined);
+      const now = {...stats, shown: presented};
+      showStats(now, lastStats);
+      lastStats = now;
+      const measurable = presented !== undefined || stats?.framesDecoded !== undefined || !video.videoWidth;
+      const visible = measurable && !pausedByHost && !interrupted && !document.hidden && $('play').hidden;
+      const state = playback.observe(time, visible, now);
+      if (state.reduceRate) light = true;
+      if (state.stalled !== stalled) {
+        stalled = state.stalled;
+        if (stalled) {
+          if ($('viewer').hidden) $('status').textContent = w.stalled;
+          else { notice(w.stalled); compact(false); }
+        } else {
+          if ($('notice').textContent === w.stalled) notice();
+          autoHide();
+        }
+      }
+      if (state.reconnect && saved && !retriedPicture) {
+        retriedPicture = true;
+        started.end('reconnect');
+      }
+      return state;
     },
     sound: track => {
       player.srcObject = new MediaStream([track]);
@@ -134,6 +180,7 @@ function connect() {
       $('keyboard').hidden = $('typing').hidden = false;
     },
     interrupted: now => {
+      interrupted = now;
       if (now) controls?.release();
       notice(now && w.interrupted);
     },
@@ -148,7 +195,7 @@ function over(reason) {
   connection = controls = undefined;
   if (reason === 'saved_expired' || reason === 'pairing_changed') save();
   setup(reason);
-  clearTimeout(statsTimer);
+  stalled = false;
   clearTimeout(hideTimer);
   if (shownCallback !== undefined) video.cancelVideoFrameCallback(shownCallback);
   shownCallback = shown = video.tablet = undefined;
@@ -158,7 +205,7 @@ function over(reason) {
   offerTouch(false);
   $('typing').blur();
   $('keyboard').hidden = $('typing').hidden = $('mute').hidden = true;
-  $('stats').open = false;
+  extras(false);
   notice();
   releaseWake();
   leaveFullscreen();
@@ -201,6 +248,7 @@ video.onloadeddata = () => {
   autoHide();
 };
 function notice(text) {
+  if (!text && stalled) text = w.stalled;
   if (!text && waiting()) text = w.waiting;
   $('notice').textContent = text || '';
   $('notice').hidden = !text;
@@ -224,6 +272,10 @@ $('mute').onclick = async () => {
   $('mute').textContent = player.muted ? w.sound : w.mute;
 };
 function offerTouch(available) {
+  if (available && $('touch').hidden && navigator.maxTouchPoints > 0) {
+    $('touch').setAttribute('aria-pressed', 'true');
+    controls?.useTouchscreen(true);
+  }
   $('touch').hidden = !available;
   if (!available && $('touch').getAttribute('aria-pressed') === 'true') {
     controls?.useTouchscreen(false);
@@ -234,6 +286,7 @@ $('touch').onclick = () => {
   const on = $('touch').getAttribute('aria-pressed') !== 'true';
   controls?.useTouchscreen(on);
   $('touch').setAttribute('aria-pressed', String(on));
+  extras(false);
   video.focus({preventScroll: true});
 };
 $('keyboard').onclick = () => controls?.showKeyboard();
@@ -262,27 +315,56 @@ document.addEventListener('visibilitychange', () => {
 
 function autoHide() {
   clearTimeout(hideTimer);
-  if ($('tools').hidden || $('viewer').hidden || waiting()) return;
+  if ($('tools').hidden || $('viewer').hidden || waiting() || stalled) return;
   hideTimer = setTimeout(() => {
     const hovering = matchMedia('(hover: hover)').matches && toolbar.matches(':hover');
-    if (!$('stats').open && !hovering && !toolbar.querySelector(':focus-visible')) compact(true);
+    if ($('extras').hidden && !hovering && !toolbar.querySelector(':focus-visible')) compact(true);
   }, 3600);
 }
 function compact(hide) {
   toolbar.classList.toggle('compact', hide);
   $('tools').hidden = hide;
-  $('toggle').textContent = hide ? '•••' : '−';
+  extras(false);
   $('toggle').setAttribute('aria-expanded', String(!hide));
-  $('toggle').setAttribute('aria-label', hide ? w.show : w.hide);
+  label($('toggle'), hide ? w.show : w.hide);
   autoHide();
 }
+function extras(open) {
+  $('extras').hidden = !open;
+  $('more').setAttribute('aria-expanded', String(open));
+  if (!open) $('stats').open = false;
+}
 $('toggle').onclick = () => compact(!$('tools').hidden);
+$('more').onclick = event => {
+  extras($('extras').hidden);
+  if (!event.detail && !$('extras').hidden) $('extras').querySelector(':is(button, select):not([hidden]):enabled').focus();
+};
+$('move').onclick = () => {
+  const bottom = toolbar.classList.toggle('bottom');
+  $('move').textContent = bottom ? w.top : w.bottom;
+  extras(false);
+  $('more').focus({preventScroll: true});
+};
+toolbar.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  if (!$('extras').hidden) { extras(false); $('more').focus(); }
+  else { compact(true); video.focus({preventScroll: true}); }
+});
 for (const type of ['pointerleave', 'focusout', 'click']) toolbar.addEventListener(type, autoHide);
-video.addEventListener('pointerdown', autoHide);
+video.addEventListener('pointerdown', event => {
+  if (!$('extras').hidden) {
+    extras(false);
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    video.focus({preventScroll: true});
+  }
+  autoHide();
+}, true);
 
 const fullscreen = () => document.fullscreenElement || document.webkitFullscreenElement;
 function showFullscreen() {
-  $('fullscreen').textContent = fullscreen() ? w.exit : w.full;
+  label($('fullscreen'), fullscreen() ? w.exit : w.full);
+  $('fullscreen').classList.toggle('full', !!fullscreen());
   compact(!!fullscreen());
   if (fullscreen() && controls) {
     video.focus({preventScroll: true});
@@ -334,15 +416,6 @@ function countShown() {
   shownCallback = video.requestVideoFrameCallback?.((_, frame) => { shown = frame.presentedFrames; countShown(); });
 }
 
-async function measure(started, before) {
-  let now;
-  try { now = await started.stats(); } catch { /* Not every browser has them. */ }
-  if (connection !== started) return;
-  if (now) now = {...now, shown: shown ?? now.framesRendered};
-  showStats(now, before);
-  statsTimer = setTimeout(() => measure(started, now), STATS_EVERY);
-}
-
 function showStats(now, before) {
   const show = (id, value, unit, digits = 0) => {
     $(id).textContent = Number.isFinite(value) ? value.toFixed(digits) + unit : '—';
@@ -359,11 +432,32 @@ function showStats(now, before) {
   show('buffer', 1000 * since('jitterBufferDelay') / since('jitterBufferEmittedCount'), ' ms', 1);
 }
 
-setup();
-if (scan.code) {
-  // Let the person choose control, sound and remembering before connecting.
-  code.value = scan.code;
-  scan.code = '';
-  $('start').focus();
+function begin() {
+  setup();
+  if (scan.code) {
+    // Let the person choose control, sound and remembering before connecting.
+    code.value = scan.code;
+    scan.code = '';
+    $('start').focus();
+  } else if (saved) {
+    // Only reuse options chosen for this pairing. Sound still needs a tap.
+    $('control').checked = saved.input === true;
+    $('fast').checked = saved.fast === true;
+    returning = true;
+    retry();
+  }
+  digits();
 }
-digits();
+
+// Opening another invitation in this tab may only change the fragment.
+window.addEventListener('hashchange', () => {
+  const next = invitation();
+  if (!next.room) return;
+  cancelRetry();
+  connection?.close();
+  saved = undefined;
+  scan = next;
+  resetChoices();
+  begin();
+});
+begin();

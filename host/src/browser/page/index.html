@@ -19,18 +19,23 @@
 <main id="setup">
   <header dir="ltr"><img src="/icon.png" width="36" height="36" alt="">EternalMonitor</header>
   <h1 id="heading" tabindex="-1"></h1>
-  <p id="status" role="status" aria-live="polite"></p>
   <form id="connect">
+    <div class="choices">
+      <label class="option" id="rememberRow"><input id="remember" type="checkbox"><span data-word="remember"></span></label>
+      <label class="option"><input id="control" type="checkbox"><span data-word="control"></span></label>
+    </div>
+    <p id="status" role="status" aria-live="polite"></p>
     <div id="pairing">
       <label class="digits" dir="ltr">
         <span id="slots" aria-hidden="true"><b></b><b></b><b></b><i></i><b></b><b></b><b></b></span>
         <input id="code" type="text" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" aria-describedby="status" data-label="code" required>
       </label>
-      <label class="option"><input id="remember" type="checkbox"><span data-word="remember"></span></label>
     </div>
-    <label class="option"><input id="control" type="checkbox"><span data-word="control"></span></label>
-    <label class="option"><input id="sound" type="checkbox"><span data-word="sound"></span></label>
-    <label class="option"><input id="fast" type="checkbox"><span data-word="fast"></span></label>
+    <details id="options">
+      <summary data-word="more"></summary>
+      <label class="option"><input id="sound" type="checkbox"><span data-word="sound"></span></label>
+      <label class="option"><input id="fast" type="checkbox"><span data-word="fast"></span></label>
+    </details>
     <button id="start"></button>
     <button id="cancel" type="button" hidden data-word="cancel"></button>
     <button id="forget" type="button" hidden data-word="forget"></button>
@@ -41,17 +46,38 @@
   <div id="pad" hidden aria-hidden="true"><span data-word="tablet"></span></div>
   <audio id="player"></audio>
   <div id="toolbar" role="group" data-label="viewer">
-    <button id="toggle" type="button" aria-expanded="true" aria-controls="tools"></button>
-    <div id="tools">
+    <div id="bar">
+      <button id="toggle" type="button" aria-expanded="true" aria-controls="tools">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+      </button>
+      <div id="tools">
+        <button id="fullscreen" type="button">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path class="expand" d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/>
+            <path class="shrink" d="M9 4v5H4m16 0h-5V4M4 15h5v5m6 0v-5h5"/>
+          </svg>
+        </button>
+        <button id="keyboard" type="button" hidden data-label="keyboard">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="3"/>
+            <path d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></svg>
+        </button>
+        <button id="more" type="button" aria-controls="extras" aria-expanded="false" data-label="more">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.1M12 12h.1M19 12h.1" stroke-width="3.5"/></svg>
+        </button>
+        <button id="disconnect" type="button" data-label="disconnect">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v9M6.5 5.5a9 9 0 1 0 11 0"/></svg>
+        </button>
+      </div>
+    </div>
+    <div id="extras" hidden>
       <select id="mode" data-label="mode" hidden>
         <option value="1" data-word="second"></option>
         <option value="2" data-word="mirror"></option>
         <option value="3" data-word="tablet"></option>
       </select>
-      <button id="fullscreen" type="button"></button>
       <button id="touch" type="button" aria-pressed="false" hidden data-word="touch"></button>
-      <button id="keyboard" type="button" hidden data-word="keyboard"></button>
       <button id="mute" type="button" hidden></button>
+      <button id="move" type="button" data-word="bottom"></button>
       <details id="stats">
         <summary data-word="stats"></summary>
         <dl>
@@ -64,7 +90,6 @@
           <dt data-word="buffer"></dt><dd id="buffer">—</dd>
         </dl>
       </details>
-      <button id="disconnect" type="button" data-word="disconnect"></button>
     </div>
   </div>
   <button id="play" type="button" hidden data-word="play"></button>
