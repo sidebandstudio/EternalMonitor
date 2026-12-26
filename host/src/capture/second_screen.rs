@@ -2228,6 +2228,12 @@ pub(crate) trait Driver {
         None
     }
 
+    /// Check whether a Disable whose result was unknown has left the
+    /// display off. A Disable still running keeps its usual cooldown.
+    fn disabled_late(&self) -> bool {
+        false
+    }
+
     /// Prepare the driver's settings for the connected iPad, just before the
     /// Enable: the graphics card to render on and the modes. `outputs` are
     /// the displays before it.
@@ -2644,7 +2650,19 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     }
     // A fresh Enable lets Task Scheduler finish any earlier Disable first.
     let pending = shared.vdd_worker.queue.lock().cleanup.is_some();
-    if !wait_for_toggle_gap(shared, driver, &selected, pending) {
+    if !wait_for_toggle_gap(shared, driver, &selected, false) {
+        return;
+    }
+    // The startup Disable can time out too, without a queued release.
+    // Even if Windows says it finished, keep the normal gap above and
+    // have the scheduler check for earlier work before starting Enable.
+    let stalled =
+        shared.second_screen.lock().task_health() == crate::vdd::VddTaskHealth::NotResponding;
+    if stalled
+        && !driver.disabled_late()
+        && pending
+        && !wait_for_toggle_gap(shared, driver, &selected, true)
+    {
         return;
     }
     if !shared.client_connected() {
@@ -3714,6 +3732,10 @@ impl Driver for WindowsDriver<'_> {
         crate::vdd_snapshot::active_paths()
     }
 
+    fn disabled_late(&self) -> bool {
+        crate::vdd::disabled_late()
+    }
+
     fn enable(&self) -> Result<(), EnableReport> {
         let result = crate::vdd::enable(|| {});
         if result.is_ok() {
@@ -4080,6 +4102,11 @@ mod tests {
     impl Driver for FakeDriver<'_> {
         fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
             self.paths.and_then(|read| read(self.elapsed.get()))
+        }
+
+        fn disabled_late(&self) -> bool {
+            self.device() == Some(DeviceState::Problem(22))
+                && !self.outputs().iter().any(|o| !o.is_primary)
         }
 
         fn device(&self) -> Option<DeviceState> {
@@ -8392,6 +8419,23 @@ mod tests {
         assert_eq!(*shared.vdd_status.lock(), VddStatus::Active);
         assert_eq!(remembered_failure(shared), None);
         assert_eq!(tick(shared, driver), Step::Switch);
+    }
+
+    #[test]
+    fn a_disable_that_finished_late_only_waits_for_the_normal_gap() {
+        let shared = second_screen_selected();
+        let driver = FakeDriver::new(Duration::ZERO, Some(Duration::ZERO), &|_| {});
+        driver.disable_failures.set(1);
+        disable(&shared, &driver);
+        set_task_health(&shared, crate::vdd::VddTaskHealth::NotResponding);
+        assert!(needs_release(&shared));
+        assert_eq!(driver.device(), Some(DeviceState::Problem(22)));
+        connect_and_attach(&shared, &driver);
+        assert_eq!(
+            *driver.toggles.borrow(),
+            [(Duration::ZERO, false), (MIN_TOGGLE_GAP, true)]
+        );
+        assert_streams(&shared, &driver, "virtual");
     }
 
     #[test]

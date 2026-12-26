@@ -260,6 +260,30 @@ impl DriverTasks {
         self.gate.lock().health
     }
 
+    /// A slow Disable can finish after its caller timed out. A new
+    /// Enable still runs through the scheduler's wait for both tasks.
+    /// Clear only that Disable's cooldown, never the cleanup obligation.
+    fn disabled_late(&self, off: impl FnOnce() -> bool) -> bool {
+        let at = {
+            let gate = self.gate.lock();
+            match gate.stuck {
+                Some((at, false)) if gate.health == VddTaskHealth::NotResponding => at,
+                _ => return false,
+            }
+        };
+        if !off() {
+            return false;
+        }
+        let mut gate = self.gate.lock();
+        if gate.stuck != Some((at, false)) || gate.health != VddTaskHealth::NotResponding {
+            return false;
+        }
+        gate.health = VddTaskHealth::Ok;
+        gate.stuck = None;
+        tracing::info!("Windows confirmed the virtual display is off after a slow Disable");
+        true
+    }
+
     /// The Disable at startup and at quit: on its own turn, no task runs
     /// when this host has nothing recorded (the state is unknown, and no
     /// Enable ran since the last completed Disable) and `already_off` then
@@ -417,6 +441,30 @@ fn task_command(script: &str) -> std::io::Result<Command> {
     Ok(command)
 }
 
+/// The script reports elapsed milliseconds after connecting to the
+/// scheduler, waiting for both tasks, submitting the request and reading
+/// the result. The rest includes PowerShell startup and exit.
+#[cfg(any(windows, test))]
+fn task_times(stdout: &[u8], total: u64) -> Option<[u64; 5]> {
+    let text = std::str::from_utf8(stdout).ok()?;
+    let line = text
+        .lines()
+        .find_map(|line| line.strip_prefix("vdd_clock "))?;
+    let mut times = line.split_ascii_whitespace();
+    let mut read = || times.next()?.parse::<u64>().ok();
+    let connected = read()?;
+    let ready = read()?;
+    let submitted = read()?;
+    let done = read()?;
+    Some([
+        total.checked_sub(done)?,
+        connected,
+        ready.checked_sub(connected)?,
+        submitted.checked_sub(ready)?,
+        done.checked_sub(submitted)?,
+    ])
+}
+
 /// Trigger a pre-registered scheduled task by name. Returns true on success. Missing tasks
 /// (e.g. a build installed without the VDD feature) just log a warning and return false —
 /// the caller falls back to the primary display.
@@ -475,7 +523,28 @@ fn run_task(task: &str, progress: &mut dyn FnMut()) -> TaskOutcome {
     }
     crate::stall::note_finished(call, call.limits(), started.elapsed());
 
-    match child.wait_with_output() {
+    let result = child.wait_with_output();
+    if let Ok(out) = &result {
+        let elapsed = started.elapsed();
+        if elapsed >= call.limits().warn || !out.status.success() {
+            let took_ms = elapsed.as_millis() as u64;
+            if let Some([shell_ms, scheduler_ms, previous_ms, submit_ms, action_ms]) =
+                task_times(&out.stdout, took_ms)
+            {
+                warn!(
+                    task,
+                    took_ms,
+                    shell_ms,
+                    scheduler_ms,
+                    previous_ms,
+                    submit_ms,
+                    action_ms,
+                    "Time spent starting and waiting for the display task"
+                );
+            }
+        }
+    }
+    match result {
         Ok(out) if out.status.success() => {
             info!(
                 task,
@@ -715,6 +784,17 @@ pub fn disable_in_background() {
 #[cfg_attr(not(windows), allow(dead_code))] // Driver tasks exist only on Windows.
 const DEVICE_READ_LIMIT: Duration = Duration::from_secs(2);
 
+/// Only a positive read of problem 22 ends a slow Disable's cooldown.
+#[cfg(windows)]
+pub(crate) fn disabled_late() -> bool {
+    TASKS.disabled_late(|| {
+        off_within(
+            || crate::vdd_device::query_confirmed().filter(|device| reports_disabled(*device)),
+            DEVICE_READ_LIMIT,
+        )
+    })
+}
+
 /// Whether Configuration Manager reads the device disabled, or confirms
 /// there is none, said in the log.
 #[cfg(windows)]
@@ -746,7 +826,7 @@ fn off_within(
         Some(Ok(Some(device))) => {
             let off = reports_disabled(device);
             if off {
-                tracing::info!("Virtual display already off — not running the Disable task");
+                tracing::info!("Virtual display already off");
             }
             off
         }
@@ -754,7 +834,7 @@ fn off_within(
         _ => {
             tracing::warn!(
                 limit_ms = limit.as_millis() as u64,
-                "Could not read the virtual display's state in time — running the Disable task"
+                "Could not read the virtual display's state in time"
             );
             false
         }
@@ -821,6 +901,21 @@ mod tests {
         assert!(program.is_absolute());
         assert!(program.ends_with(r"WindowsPowerShell\v1.0\powershell.exe"));
         assert!(command.env_remove("PATH").status().unwrap().success());
+    }
+
+    #[test]
+    fn task_times_separate_startup_from_waiting_for_the_driver() {
+        assert_eq!(
+            task_times(b"vdd_clock 200 3200 3300 15000\r\n", 19500),
+            Some([4500, 200, 3000, 100, 11700])
+        );
+        assert_eq!(
+            task_times(b"vdd_clock 80 10080 10080 10080", 12000),
+            Some([1920, 80, 10000, 0, 0])
+        );
+        assert_eq!(task_times(b"", 1), None);
+        assert_eq!(task_times(b"vdd_clock 2 1 3 4", 5), None);
+        assert_eq!(task_times(b"vdd_clock 1 2 3 4", 3), None);
     }
 
     #[test]
@@ -1126,6 +1221,30 @@ mod tests {
             gate.before(true, Purpose::Attempt, now + Duration::from_secs(5)),
             Gate::Refuse
         );
+    }
+
+    #[test]
+    fn a_late_disable_must_be_confirmed_and_still_be_the_last_task() {
+        let tasks = DriverTasks::new();
+        let now = Instant::now();
+        let after = |enabled| tasks.gate.lock().after(enabled, TaskOutcome::TimedOut, now);
+        after(true);
+        assert!(!tasks.disabled_late(|| panic!("not a Disable")));
+        after(false);
+        assert!(!tasks.disabled_late(|| false));
+        assert_eq!(tasks.health(), VddTaskHealth::NotResponding);
+        assert!(!tasks.disabled_late(|| {
+            after(true);
+            true
+        }));
+        assert_eq!(tasks.health(), VddTaskHealth::NotResponding);
+        after(false);
+        assert!(tasks.disabled_late(|| true));
+        let gate = tasks.gate.lock();
+        assert_eq!(gate.health, VddTaskHealth::Ok);
+        assert!(gate.enable_ran);
+        assert_eq!(gate.before(true, Purpose::Attempt, now), Gate::Run);
+        assert_eq!(gate.before(false, Purpose::Cleanup, now), Gate::Run);
     }
 
     #[test]
