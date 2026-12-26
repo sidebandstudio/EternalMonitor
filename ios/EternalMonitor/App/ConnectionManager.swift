@@ -2396,6 +2396,9 @@ final class ConnectionManager: ObservableObject {
                 // No reconnect attempt is spent while the PC says why it
                 // isn't streaming. If it stops answering, the timeout says so.
                 self.waitingForStream = true
+                // A code on its way there goes on being sent. Its screen would
+                // hide what to do on the PC.
+                if self.pairingPrompt?.submitting == true { self.pairingPrompt = nil }
                 self.problem = .pcNotStreaming(wait)
                 self.lostPC?.reason = .pcNotStreaming(wait)
                 self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds)
