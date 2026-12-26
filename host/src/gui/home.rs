@@ -733,7 +733,12 @@ impl AnalyzerApp {
         let disconnected = *stage == Stage::Waiting && self.disconnected(snap);
         let small = scale == desk::SMALL_DESK;
         // Too small a code to scan.
-        let needs_code = way.is_some_and(|w| w.action == Action::Scan);
+        let needs_code = way.is_some_and(|w| {
+            matches!(
+                w.action,
+                Action::Scan | Action::Firewall(_) | Action::Security
+            )
+        });
         let outline = (expected.is_some() && !needs_code) || disconnected || small;
         let blocked = way.filter(|way| !way.still_connects);
         if *stage == Stage::Waiting && blocked.is_none() && !outline {
@@ -888,6 +893,20 @@ impl AnalyzerApp {
         } else {
             snap.listen_addr.clone()
         };
+        let automatic = *self.control.shared.listen_on.lock() == crate::network::ListenOn::All;
+        let mut cards = if automatic {
+            crate::network::qr_addresses()
+        } else {
+            Vec::new()
+        };
+        let address = if automatic && self.platform == Platform::Windows {
+            match (address.parse(), crate::firewall::latest()) {
+                (Ok(shown), Some(report)) => report.pairing_address(shown, &mut cards).to_string(),
+                _ => address,
+            }
+        } else {
+            address
+        };
         let url = match link(&address, &self.control.shared) {
             Ok(url) => url,
             Err(error) => {
@@ -897,12 +916,7 @@ impl AnalyzerApp {
             }
         };
         let primary_len = url.len();
-        let automatic = *self.control.shared.listen_on.lock() == crate::network::ListenOn::All;
-        let url = if automatic {
-            with_alternates(url, &address, &crate::network::qr_addresses())
-        } else {
-            url
-        };
+        let url = with_alternates(url, &address, &cards);
         if self
             .home
             .qr

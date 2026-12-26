@@ -359,6 +359,14 @@ fn network(
     }
 }
 
+fn firewall_title(report: Option<&firewall::Report>) -> String {
+    let title = tr("Windows Firewall");
+    match report.and_then(firewall::Report::shown_address) {
+        Some(ip) => format!("{title} · {ip}"),
+        None => title.into(),
+    }
+}
+
 fn firewall_row(report: Option<&firewall::Report>, waiting: bool, link: Link) -> Row {
     use State::*;
     let row = |status, detail| Row::new(Icon::Lock, "Windows Firewall", status, detail);
@@ -635,19 +643,19 @@ fn in_the_way(
                 },
             ),
         ),
-        Action::Firewall(_) | Action::Security if report?.certain_block().is_none() => InTheWay {
-            still_connects: true,
-            ..way(tr("Windows Firewall"), (tr("Windows Firewall"), row.detail))
-        },
-        Action::Firewall(_) | Action::Security => way(
-            tr("Can't reach your iPad"),
-            firewall_notice(report, cables.reachable)?,
-        ),
+        Action::Firewall(_) | Action::Security => {
+            let title = firewall_title(report);
+            let body =
+                firewall_notice(report, cables.reachable).map_or(row.detail, |(_, body)| body);
+            InTheWay {
+                still_connects: true,
+                ..way(tr("Windows Firewall"), (&title, body))
+            }
+        }
         Action::Cable { .. } => {
             let (title, body, _) = cable_window::card(cables.say, cables.iphone)?;
             InTheWay {
-                still_connects: !wrong(&network)
-                    && report.and_then(firewall::Report::certain_block).is_none(),
+                still_connects: !wrong(&network),
                 ..way(tr("The cable isn't ready"), (title, body))
             }
         }
@@ -964,6 +972,7 @@ impl AnalyzerApp {
         ];
         let mut done = false;
         let mut recheck = false;
+        let firewall_title = firewall_title(report.as_ref());
         let mut feedback = false;
         let modal = egui::Modal::new(egui::Id::new("connection-check"))
             .backdrop_color(Color32::from_black_alpha(175))
@@ -998,7 +1007,11 @@ impl AnalyzerApp {
                             ui,
                             icon,
                             color,
-                            tr(row.title),
+                            if row.issue == Some("firewall") {
+                                &firewall_title
+                            } else {
+                                tr(row.title)
+                            },
                             row.detail,
                             width,
                             |ui| match row.action {
@@ -1285,6 +1298,34 @@ mod tests {
                 assert_eq!(row(Link::Wifi), ready);
                 // No completed frame has been reported yet.
                 assert_eq!(row(Link::None), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn a_block_on_the_displayed_network_never_takes_away_the_code() {
+        use firewall::{judge, Profile, Rule, PRIVATE, PUBLIC};
+        let exe = std::path::Path::new(r"C:\Current\Host.exe");
+        let rules = [
+            Rule::unscoped(&exe.to_string_lossy(), true, PRIVATE),
+            Rule::unscoped(&exe.to_string_lossy(), false, PUBLIC),
+        ];
+        let profiles = [PUBLIC, PRIVATE].map(|bit| Profile {
+            bit,
+            on: true,
+            block_all_inbound: false,
+        });
+        for active in [&profiles[..], &profiles[..1], &profiles[1..]] {
+            let report = judge(active, &rules, exe, 2345, true, |_| None);
+            for plugged in [0, 1] {
+                let way = in_the_way(
+                    StreamState::Ready,
+                    true,
+                    None,
+                    Some(&report),
+                    cables(false, plugged, plugged),
+                );
+                assert!(way.is_none_or(|it| it.still_connects));
             }
         }
     }

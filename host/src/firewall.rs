@@ -21,6 +21,7 @@
 //! The log line names profiles and counts rules. It holds no path, rule name
 //! or address.
 
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -398,6 +399,8 @@ pub struct Report {
     pub lan: bool,
     // Never persisted or included in the policy summary.
     proof: Option<StreamProof>,
+    // In pairing order, with the verdict for each address's own profile.
+    routes: Vec<(Ipv4Addr, Verdict)>,
 }
 
 /// What the home page may say: a block certain on every network in use,
@@ -425,6 +428,55 @@ impl Report {
                 && old.policy == new.policy
                 && self.profiles == previous.profiles;
         }
+    }
+
+    pub(crate) fn shown_address(&self) -> Option<Ipv4Addr> {
+        self.proof.as_ref().map(|p| p.address)
+    }
+
+    /// Automatic only. Don't displace the usual home address on suspicion.
+    /// A small code might fit just one endpoint, so put a usable one first.
+    pub(crate) fn pairing_address(
+        &self,
+        mut shown: SocketAddrV4,
+        cards: &mut Vec<Ipv4Addr>,
+    ) -> SocketAddrV4 {
+        if self.port != shown.port()
+            || self.shown_address() != Some(*shown.ip())
+            || self.streamed()
+            || self.bypass_rules != 0
+        {
+            return shown;
+        }
+        let blocked = |ip: &Ipv4Addr| self.routes.iter().any(|(addr, v)| addr == ip && v.blocks());
+        cards.retain(|ip| !blocked(ip));
+        if blocked(shown.ip()) {
+            if let Some(&(ip, _)) = self
+                .routes
+                .iter()
+                .filter(|(_, v)| !v.blocks())
+                .min_by_key(|(_, v)| !matches!(v, Verdict::Allowed | Verdict::Off))
+            {
+                shown.set_ip(ip);
+                if !cards.contains(&ip) {
+                    cards.push(ip);
+                }
+            }
+        }
+        shown
+    }
+
+    #[cfg(any(windows, test))]
+    fn map_routes(&mut self, routes: &[(Ipv4Addr, Option<Network>)]) {
+        self.routes = routes
+            .iter()
+            .map(|&(ip, network)| {
+                let verdict = network
+                    .and_then(|net| self.profiles.iter().find(|(bit, _)| *bit == net.profile))
+                    .map_or(Verdict::Uncertain, |(_, v)| *v);
+                (ip, verdict)
+            })
+            .collect();
     }
 
     /// The whole picture in one word for the log.
@@ -749,6 +801,7 @@ pub fn judge(
         bypass_rules,
         lan,
         proof: None,
+        routes: Vec::new(),
     }
 }
 
@@ -907,7 +960,7 @@ struct Network {
 
 #[cfg(any(windows, test))]
 fn select_network(
-    profiles: &mut Vec<Profile>,
+    profiles: &[Profile],
     adapters: &[Option<u128>],
     connections: &[Network],
 ) -> Option<Network> {
@@ -917,8 +970,57 @@ fn select_network(
     if matches.next().is_some() || !profiles.iter().any(|p| p.bit == selected.profile) {
         return None;
     }
-    profiles.retain(|p| p.bit == selected.profile);
     Some(selected)
+}
+
+#[cfg(any(windows, test))]
+struct Networks {
+    lan: bool,
+    shown: Option<Network>,
+    routes: Vec<(Ipv4Addr, Option<Network>)>,
+}
+
+#[cfg(any(windows, test))]
+fn networks(
+    profiles: &[Profile],
+    shown: Option<Ipv4Addr>,
+    cards: &[crate::network::Adapter],
+    ids: &[Option<u128>],
+    links: &[Network],
+) -> Networks {
+    use crate::network::{home_addresses_of, rank, Kind, Reach};
+    let identify = |ip| {
+        let matches: Vec<_> = cards
+            .iter()
+            .zip(ids)
+            .filter(|(card, _)| card.up && card.ipv4.contains(&ip))
+            .map(|(_, &id)| id)
+            .collect();
+        select_network(profiles, &matches, links)
+    };
+    let mut addresses = home_addresses_of(cards);
+    addresses.retain(Ipv4Addr::is_private);
+    // The iPad accepts only private LAN alternatives. A VPN can be
+    // the primary address, just as when it owns the default route.
+    for card in cards
+        .iter()
+        .filter(|card| card.up && card.kind == Kind::Vpn)
+    {
+        for &ip in &card.ipv4 {
+            if !ip.is_loopback()
+                && !ip.is_unspecified()
+                && !ip.is_link_local()
+                && !addresses.contains(&ip)
+            {
+                addresses.push(ip);
+            }
+        }
+    }
+    Networks {
+        lan: rank(cards).iter().any(|a| a.reach == Reach::Lan),
+        shown: shown.and_then(identify),
+        routes: addresses.into_iter().map(|ip| (ip, identify(ip))).collect(),
+    }
 }
 
 #[cfg(windows)]
@@ -994,28 +1096,23 @@ pub(crate) mod windows_policy {
         Ok(result)
     }
 
-    fn network_for_address(
-        profiles: &mut Vec<Profile>,
-        shown: Option<std::net::Ipv4Addr>,
-    ) -> (bool, Option<super::Network>) {
+    fn networks(profiles: &[Profile], shown: Option<std::net::Ipv4Addr>) -> super::Networks {
         use windows::Win32::NetworkManagement::IpHelper::ConvertInterfaceLuidToGuid;
         let mut ids = Vec::new();
         let cards = crate::network::native_adapters(|card, native| {
-            if card.up && shown.is_some_and(|ip| card.ipv4.contains(&ip)) {
-                let mut id = windows::core::GUID::zeroed();
-                let ok = unsafe { ConvertInterfaceLuidToGuid(&native.Luid, &mut id) }.is_ok();
-                ids.push(ok.then(|| id.to_u128()));
-            }
+            let mut id = windows::core::GUID::zeroed();
+            let ok = unsafe { ConvertInterfaceLuidToGuid(&native.Luid, &mut id) }.is_ok();
+            ids.push(ok.then(|| id.to_u128()));
             card
         })
         .unwrap_or_default();
-        let lan = crate::network::rank(&cards)
-            .iter()
-            .any(|a| a.reach == crate::network::Reach::Lan);
-        let selected = connections()
-            .ok()
-            .and_then(|links| super::select_network(profiles, &ids, &links));
-        (lan, selected)
+        super::networks(
+            profiles,
+            shown,
+            &cards,
+            &ids,
+            &connections().unwrap_or_default(),
+        )
     }
 
     pub fn read(
@@ -1026,17 +1123,29 @@ pub(crate) mod windows_policy {
         let _apartment = Apartment::new()?;
         let policy: INetFwPolicy2 =
             unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER)? };
-        let mut profiles = current_profiles(&policy)?;
-        let (lan, selected) = network_for_address(&mut profiles, shown);
+        let profiles = current_profiles(&policy)?;
+        let networks = networks(&profiles, shown);
+        let selected = networks.shown;
+        let mut active = profiles.clone();
+        if let Some(net) = selected {
+            active.retain(|p| p.bit == net.profile);
+        }
         let rules = inbound_rules(&policy)?;
         super::DISCOVERY_BLOCKED.store(
-            super::discovery_blocked(&profiles, &rules, exe),
+            super::discovery_blocked(&active, &rules, exe),
             std::sync::atomic::Ordering::Relaxed,
         );
-        let mut report = judge(&profiles, &rules, exe, port, lan, super::machine_env);
+        let mut report = judge(
+            &profiles,
+            &rules,
+            exe,
+            port,
+            networks.lan,
+            super::machine_env,
+        );
         if let (Some(address), Some(network)) = (shown, selected) {
             report.proof = Some(super::StreamProof::new(
-                address, network, exe, port, &profiles, &rules,
+                address, network, exe, port, &active, &rules,
             ));
         }
         // An administrator may have changed the default for a profile.
@@ -1050,6 +1159,10 @@ pub(crate) mod windows_policy {
                 }
             }
         }
+        report.map_routes(&networks.routes);
+        if let Some(net) = selected {
+            report.profiles.retain(|(bit, _)| *bit == net.profile);
+        }
         Ok(report)
     }
 
@@ -1059,16 +1172,15 @@ pub(crate) mod windows_policy {
         let _apartment = Apartment::new().unwrap();
         let policy: INetFwPolicy2 =
             unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER).unwrap() };
-        let mut profiles = current_profiles(&policy).unwrap();
+        let profiles = current_profiles(&policy).unwrap();
         let address = crate::gui::detect_local_ip(44510)
             .parse::<std::net::SocketAddrV4>()
             .unwrap();
-        let (_, selected) = network_for_address(&mut profiles, Some(*address.ip()));
-        assert_eq!(profiles.len(), 1);
-        assert_eq!(profiles[0].bit, selected.unwrap().profile);
+        let selected = networks(&profiles, Some(*address.ip())).shown.unwrap();
+        assert!(profiles.iter().any(|p| p.bit == selected.profile));
         println!(
             "Displayed profile: {}",
-            super::profile_name(profiles[0].bit)
+            super::profile_name(selected.profile)
         );
     }
 
@@ -1423,6 +1535,66 @@ mod tests {
     }
 
     #[test]
+    fn pairing_uses_a_working_route_before_a_definite_block_only() {
+        use crate::network::{automatic, Adapter, Kind};
+        let adapter = |kind, ip: [u8; 4]| Adapter {
+            kind,
+            name: String::new(),
+            up: true,
+            gateway: true,
+            ipv4: vec![ip.into()],
+        };
+        let cards = [
+            adapter(Kind::Vpn, [100, 64, 1, 2]),
+            adapter(Kind::Ethernet, [192, 168, 1, 2]),
+            adapter(Kind::Wifi, [10, 0, 0, 2]),
+        ];
+        let [vpn, home, wifi] = cards.each_ref().map(|card| card.ipv4[0]);
+        assert_eq!(automatic(&cards, Some(vpn.into())), Some(home));
+        let shown = SocketAddrV4::new(home, PORT);
+        let profiles = [on(PUBLIC), on(PRIVATE)];
+        let links = [PRIVATE, PUBLIC, PRIVATE]
+            .into_iter()
+            .enumerate()
+            .map(|(i, profile)| Network {
+                adapter: i as u128,
+                network: i as u128,
+                profile,
+            })
+            .collect::<Vec<_>>();
+        for (count, expected) in [(2, vpn), (3, wifi)] {
+            let map = networks(
+                &profiles,
+                Some(home),
+                &cards[..count],
+                &[Some(0), Some(1), Some(2)],
+                &links,
+            );
+            assert!(map.lan);
+            let rules = [Rule::unscoped(EXE, true, PRIVATE), prompt_block(PUBLIC)];
+            for (n, first) in [(1, home), (2, expected)] {
+                let mut reading = report(&profiles, &rules[..n]);
+                reading.map_routes(&map.routes);
+                reading.proof = Some(StreamProof::new(
+                    home,
+                    map.shown.unwrap(),
+                    Path::new(EXE),
+                    PORT,
+                    &profiles,
+                    &rules[..n],
+                ));
+                let mut extras = crate::network::home_addresses_of(&cards[..count]);
+                assert_eq!(
+                    reading.pairing_address(shown, &mut extras),
+                    SocketAddrV4::new(first, PORT)
+                );
+                assert_eq!(extras.contains(&home), n == 1);
+                assert!(extras.contains(&first));
+            }
+        }
+    }
+
+    #[test]
     fn only_an_unambiguous_network_selects_a_profile() {
         let home = Network {
             adapter: 1,
@@ -1455,7 +1627,11 @@ mod tests {
             ),
         ] {
             let mut profiles = vec![on(PRIVATE), on(PUBLIC)];
-            assert_eq!(select_network(&mut profiles, &ids, &links), expected);
+            let selected = select_network(&profiles, &ids, &links);
+            assert_eq!(selected, expected);
+            if let Some(net) = selected {
+                profiles.retain(|p| p.bit == net.profile);
+            }
             let permission = Rule::unscoped(EXE, true, PRIVATE);
             let result = report(&profiles, &[permission]);
             assert_eq!(result.missing_permission(), expected == Some(home));
