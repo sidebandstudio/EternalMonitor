@@ -453,8 +453,21 @@ final class ChangingTheScreenTests: XCTestCase {
         try await assertNothingCoversTheEnd("update") { _, host in host.sendBye(.hostShuttingDown) }
     }
 
+    /// The PC goes on answering, but no picture of its can be shown.
     func testAPictureThatStallsIsNotCovered() async throws {
-        try await assertNothingCoversTheEnd("stall") { manager, _ in manager.videoDecoder?.onStalled?() }
+        try await assertNothingCoversTheEnd("stall") { manager, host in
+            let answers = Task.detached {
+                while !Task.isCancelled {
+                    host.sendHeartbeat()
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+            defer { answers.cancel() }
+            let broken = Date()
+            host.sendFrame(Data([0, 0, 0, 1, 0x65, 0x80]), seq: 100, isKeyframe: true)
+            try await self.until("the picture is given up") { manager.state != .connected }
+            XCTAssertGreaterThan(Date().timeIntervalSince(broken), 4.5, "it ended for another reason")
+        }
     }
 
     /// The iPad is locked and opened again, with resuming on and off.
