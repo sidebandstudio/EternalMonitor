@@ -2177,6 +2177,8 @@ pub(crate) trait Driver {
     }
     /// Windows added the requested display after the task stopped answering.
     fn enabled_late(&self) {}
+    /// The only PC screen may have been copied onto the new display.
+    fn extend_clone(&self, _monitor: &Monitor) {}
     /// Bring a display that just attached to `wanted`, the mode asked for
     /// now, and return it as it ends up. None leaves the mode to Windows.
     /// And whether the change was undone, because the PC's own screens moved
@@ -2619,13 +2621,34 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         result
     } else {
         let mut watch = NoMonitorWatch::default();
+        let mut check_copy = match monitors.as_deref() {
+            Some([monitor]) if !monitor.ipad => Some(monitor),
+            _ => None,
+        };
         wait_for_virtual_output(
             &before,
             timeout,
             || selected().then(|| listed(shared, driver)),
             || driver.now(),
             |duration| driver.sleep(duration),
-            || watch.gave_up(driver.now(), || driver.device()),
+            || {
+                watch.gave_up(driver.now(), || {
+                    let state = driver.device();
+                    // Let Windows finish its initial layout. A ready monitor
+                    // with no new output may be a copy of the only screen.
+                    if state == Some(DeviceState::Ready)
+                        && driver.now().duration_since(waiting_since) >= DEVICE_READ_EVERY
+                    {
+                        if let Some(monitor) = check_copy
+                            .take()
+                            .filter(|_| selected() && shared.client_connected())
+                        {
+                            driver.extend_clone(monitor);
+                        }
+                    }
+                    state
+                })
+            },
         )
     };
     #[cfg(windows)]
@@ -3551,6 +3574,16 @@ impl Driver for WindowsDriver<'_> {
     fn enabled_late(&self) {
         crate::vdd::enabled_late();
         self.note_start();
+    }
+
+    fn extend_clone(&self, monitor: &Monitor) {
+        crate::vdd::extend::try_extend(monitor, || {
+            !desktop_away()
+                && self.shared.second_screen_chosen()
+                && self.shared.client_connected()
+                && !quitting(self.shared)
+                && !ending_queued(self.shared)
+        });
     }
 
     fn settle(&self, chosen: OutputInfo, wanted: Option<VddMode>) -> (OutputInfo, bool, bool) {
@@ -8208,6 +8241,78 @@ mod tests {
         assert_eq!(*shared.vdd_status.lock(), VddStatus::Active);
         assert_eq!(remembered_failure(shared), None);
         assert_eq!(tick(shared, driver), Step::Switch);
+    }
+
+    #[test]
+    fn a_new_copy_of_the_only_monitor_gets_its_own_desktop_once() {
+        struct Copied {
+            now: Cell<Duration>,
+            start: Instant,
+            attempts: Cell<usize>,
+            can_extend: bool,
+            on: Cell<bool>,
+        }
+        impl Driver for Copied {
+            fn outputs(&self) -> Vec<OutputInfo> {
+                if self.on.get() && self.can_extend && self.attempts.get() == 1 {
+                    extended(self.now.get())
+                } else {
+                    vec![output("panel", true)]
+                }
+            }
+            fn prepare(&self, _: &[OutputInfo]) {}
+            fn monitors(&self) -> Option<Vec<Monitor>> {
+                Some(vec![Monitor {
+                    id: "panel".into(),
+                    device: "panel".into(),
+                    ipad: false,
+                    place: (0, 0),
+                    size: (1920, 1080),
+                    hz: 60,
+                    saved: None,
+                }])
+            }
+            fn set_enabled(&self, on: bool) -> bool {
+                self.on.set(on);
+                true
+            }
+            fn device(&self) -> Option<DeviceState> {
+                Some(DeviceState::Ready)
+            }
+            fn extend_clone(&self, monitor: &Monitor) {
+                assert_eq!(monitor.id, "panel");
+                self.attempts.set(self.attempts.get() + 1);
+            }
+            fn sleep(&self, d: Duration) {
+                self.now.set(self.now.get() + d);
+            }
+            fn now(&self) -> Instant {
+                self.start + self.now.get()
+            }
+        }
+        for can_extend in [true, false] {
+            let driver = Copied {
+                now: Cell::default(),
+                start: Instant::now(),
+                attempts: Cell::default(),
+                can_extend,
+                on: Cell::default(),
+            };
+            let shared = second_screen_selected();
+            connect_viewer(&shared);
+            assert_eq!(next_step(&shared, driver.now()), Step::Attach);
+            attach(&shared, &driver, ATTACH_TIMEOUT);
+            assert_eq!(driver.attempts.get(), 1);
+            if can_extend {
+                assert_eq!(next_step(&shared, driver.now()), Step::Switch);
+                assert!(driver.now.get() < secs(4.0));
+                assert_eq!(reusable_output(&shared).as_deref(), Some("virtual"));
+            } else {
+                assert_eq!(remembered_failure(&shared), Some("attach_timeout"));
+                assert!(!driver.on.get());
+                assert!(driver.now.get() >= ATTACH_TIMEOUT);
+            }
+        }
     }
 
     #[test]

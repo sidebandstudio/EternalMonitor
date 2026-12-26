@@ -9,6 +9,9 @@
 //! host can flip the virtual display on and off seamlessly.
 
 #[cfg(windows)]
+pub(crate) mod extend;
+
+#[cfg(windows)]
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 #[cfg(windows)]
