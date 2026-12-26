@@ -110,10 +110,11 @@ fn monitor_owner(path: &str) -> Owner {
         if let Some((_, owner)) = seen.iter().find(|(id, _)| id.eq_ignore_ascii_case(path)) {
             return *owner;
         }
+        // A monitor that has just arrived may have no answer yet. Ask again.
         let owner = match crate::vdd_device::monitor_driver(path) {
             Some(true) => Owner::Driver,
             Some(false) => Owner::Other,
-            None => Owner::Unknown,
+            None => return Owner::Unknown,
         };
         if seen.len() == 64 {
             seen.remove(0);
