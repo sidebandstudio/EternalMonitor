@@ -263,6 +263,9 @@ async function run() {
     if (await second.isHidden('#disconnect')) await second.press('#toggle', 'Enter');
     await second.press('#disconnect', 'Enter');
     check((await status(second)) === 'Disconnected.', 'Disconnect goes back to the form');
+    const available = await second.textContent('#start');
+    await until('the first tab offers the saved PC again', async () => (await page.textContent('#start')) === available);
+    check(available.startsWith('Connect to ') && !(await open(page)), 'ending the view leaves both tabs idle');
     await second.close();
     await until('ended the session', () => {
       const count = line => host.log().match(line)?.length;

@@ -48,18 +48,21 @@ function setup(reason) {
   $('heading').textContent = reason && reason !== 'wrong_code' && reason !== 'code_expired' ? w.ended : saved ? w.saved : w.pair;
   const explanation = reason === 'timeout' ? w.timeout + ' ' + w.no_answer : w[reason];
   $('status').textContent = reason ? explanation || w.lost : saved ? w.savedHint : w.instruction;
-  $('pairing').hidden = $('rememberRow').hidden = code.disabled = !!saved;
-  code.setAttribute('aria-invalid', String(reason === 'wrong_code'));
   const needInvite = !saved && !scan.room && !scan.manual;
-  $('start').hidden = $('options').hidden = $('rememberRow').parentElement.hidden = needInvite;
+  const unsupported = !window.RTCPeerConnection || reason === 'web_rtc' || reason === 'unsupported';
+  const blocked = needInvite || unsupported;
+  $('pairing').hidden = $('rememberRow').hidden = code.disabled = !!saved || blocked;
+  code.setAttribute('aria-invalid', String(reason === 'wrong_code'));
+  $('start').hidden = $('options').hidden = $('rememberRow').parentElement.hidden = blocked;
   if (needInvite) {
-    $('pairing').hidden = code.disabled = true;
     const message = reason && !['code_expired', 'left', 'saved_expired'].includes(reason) && explanation;
     $('heading').textContent = reason ? w.code_expired : w.pair;
     $('status').textContent = message || (scan.typed ? w.address : w.invite);
+  } else if (unsupported) {
+    $('status').textContent = reason === 'unsupported' ? w.unsupported : w.web_rtc;
   }
   $('forget').hidden = !saved;
-  offerConnection();
+  if (!blocked) offerConnection();
   $('cancel').hidden = true;
   $('start').disabled = $('forget').disabled = false;
   for (const option of document.querySelectorAll('.option input')) option.disabled = false;
@@ -104,7 +107,7 @@ function offerConnection() {
   if (saved && elsewhere) $('status').textContent = w.elsewhere;
 }
 function otherTab(showing) {
-  if (!saved || connection || returning || claiming || release || showing === elsewhere) return;
+  if (!saved || $('start').hidden || connection || returning || claiming || release || showing === elsewhere) return;
   elsewhere = showing;
   if (!showing) $('status').textContent = w.savedHint;
   offerConnection();
@@ -114,7 +117,9 @@ if (tabs) tabs.onmessage = ({data}) => {
     if (release) tabs.postMessage('showing');
   } else if (data === 'left') {
     otherTab(false);
-    if (!release) checkTabs();
+    // The old tab's lock can still be listed while it is being released.
+    // Ask any remaining viewer directly.
+    if (saved && !release) tabs.postMessage('query');
   } else otherTab(data === 'showing');
 };
 function checkTabs() {
