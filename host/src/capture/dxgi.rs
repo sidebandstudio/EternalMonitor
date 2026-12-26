@@ -17,6 +17,7 @@ use super::recovery::{
     LossStep, OpenStep, Reopen, LOSS_GIVE_UP,
 };
 use super::rotation::Rotation;
+use super::second_screen::first_picture;
 use super::{
     acquired, client_connected, composite_pointer, frame_budget_for, frame_buffer, heartbeat,
     idle_heartbeat, keepalive_allowed, keepalive_due, nap_unless, pointer_apart, pointer_place,
@@ -135,6 +136,7 @@ const IDLE_TEARDOWN_DELAY: Duration = Duration::from_secs(5);
 enum ActiveExit {
     Stop,
     Idle,
+    Reopen(CaptureTarget),
 }
 
 /// Enumerate adapters, select the output to duplicate, create duplication,
@@ -155,6 +157,7 @@ pub fn run_capture_loop(
     if reconcile_virtual_display(&requested_target, Publisher::new(&shared, generation)).is_none() {
         return Ok(());
     }
+    let mut reopen = None;
     loop {
         while super::capture_is_current(&shared, generation)
             && !client_connected(&shared)
@@ -172,8 +175,12 @@ pub fn run_capture_loop(
             generation,
             frame_number,
             &requested_target,
+            reopen.take(),
         )? {
             ActiveExit::Stop => return Ok(()),
+            // Drop the old duplication and its device before enumerating
+            // again. The original proof and its deadline are still live.
+            ActiveExit::Reopen(target) => reopen = Some(target),
             ActiveExit::Idle => {
                 info!("Released idle DXGI capture device (no client connected)");
             }
@@ -187,6 +194,7 @@ fn run_active_capture_loop(
     generation: u64,
     frame_number: &mut u64,
     requested_target: &CaptureTarget,
+    reopen: Option<CaptureTarget>,
 ) -> Result<ActiveExit, Box<dyn std::error::Error + Send + Sync>> {
     let publisher = Publisher::new(&shared, generation);
     // The capture adapter FOLLOWS the chosen output (which may differ from the
@@ -195,11 +203,17 @@ fn run_active_capture_loop(
     // Turn the virtual display on/off to match the request before enumerating, so the
     // managed virtual output only exists while we're capturing it (and only while an iPad
     // is connected).
-    let Some(target) = reconcile_virtual_display(requested_target, publisher) else {
+    // Reopening an existing capture must never request a driver change.
+    let retrying = reopen.is_some();
+    let Some(target) = reopen.or_else(|| reconcile_virtual_display(requested_target, publisher))
+    else {
         return Ok(ActiveExit::Stop);
     };
     let second_screen = matches!(&target, CaptureTarget::Output(name)
         if shared.vdd_output.lock().as_deref() == Some(name.as_str()));
+    if retrying && (!second_screen || !super::second_screen::proving(&shared)) {
+        return Ok(ActiveExit::Stop);
+    }
     if !client_connected(&shared) && !second_screen {
         // Wait without allocating D3D11/DXGI or waking the encoder while the
         // virtual display finishes turning off in the background.
@@ -256,6 +270,28 @@ fn run_active_capture_loop(
         .into_iter()
         .nth(index)
         .expect("resolved from this list");
+    // resolve_target may otherwise substitute the primary screen if the
+    // virtual output disappears between reconciliation and enumeration.
+    if second_screen
+        && (chosen.is_primary
+            || !matches!(&target, CaptureTarget::Output(name) if *name == chosen.device_name)
+            || super::second_screen::reusable_output(&shared).as_deref()
+                != Some(&chosen.device_name))
+    {
+        return Err(moved_away(&chosen));
+    }
+    let proving = second_screen && super::second_screen::proving(&shared);
+    let mut watch = None;
+    if proving {
+        let (high, low) = chosen.adapter_id;
+        first_picture::record(&shared, generation, |a| {
+            a.output
+                .get_or_insert(((high as u32 as u64) << 32) | low as u64);
+            if !a.retry {
+                watch = Some(first_picture::Watch::default());
+            }
+        });
+    }
     let adapter_name = chosen.adapter_name.clone();
     let capture_label = format!(
         "{} ({}x{})",
@@ -295,11 +331,45 @@ fn run_active_capture_loop(
 
     // --- Duplicate the output ---
     let output1: IDXGIOutput1 = output.cast()?;
+    if proving {
+        use windows::Win32::Graphics::Dxgi::{
+            Common::DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, IDXGIDevice, IDXGIOutput6,
+        };
+        // Read the actual D3D device, independently of the enumerated output.
+        let opened = device
+            .cast::<IDXGIDevice>()
+            .and_then(|d| unsafe { d.GetAdapter()?.GetDesc() })
+            .ok()
+            .map(|d| crate::vdd_snapshot::luid_value(d.AdapterLuid));
+        let hdr = output1
+            .cast::<IDXGIOutput6>()
+            .and_then(|o| unsafe { o.GetDesc1() })
+            .ok()
+            .map(|d| d.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
+        first_picture::record(&shared, generation, |a| {
+            if a.open.is_none() {
+                a.opened = opened;
+                a.hdr = hdr;
+            }
+        });
+    }
     // `None` only between releasing a lost duplication and creating its
     // replacement inside the ACCESS_LOST handler.
     let mut duplication: Option<IDXGIOutputDuplication> = Some({
         let _call = super::second_screen::driver_call(&shared, generation);
-        duplicate_output(&output1, &device, super::hold_watchdog(&shared, generation))?
+        let result =
+            duplicate_output(&output1, &device, super::hold_watchdog(&shared, generation))?;
+        if proving {
+            let code = result.as_ref().err().map_or(0, |e| e.code().0);
+            first_picture::record(&shared, generation, |a| {
+                if a.retry {
+                    a.reopened.get_or_insert(code);
+                } else {
+                    a.open.get_or_insert(code);
+                }
+            });
+        }
+        result
             .inspect_err(|error| {
                 if error.code() == DXGI_ERROR_UNSUPPORTED {
                     let card = mirror_card.as_ref().map(|card| card.id);
@@ -323,6 +393,12 @@ fn run_active_capture_loop(
     // These are `mut` because a mid-stream resolution change surfaces as ACCESS_LOST; the error
     // handler re-reads the geometry and rebuilds the staging texture / CPU buffer below.
     let dupl_desc = unsafe { duplication.as_ref().expect("just created").GetDesc() };
+    if proving {
+        first_picture::record(&shared, generation, |a| {
+            a.format.get_or_insert(dupl_desc.ModeDesc.Format.0);
+        });
+    }
+    let mut first_acquire = proving;
     // `ModeDesc` is the desktop's size, upright, as measured on an RTX
     // 5080. A screen turned in Windows' display settings is duplicated as
     // the display scans it out, its sides swapped for a quarter turn (see
@@ -446,6 +522,14 @@ fn run_active_capture_loop(
             break;
         }
         heartbeat(&shared.hb_capture_loop_ms);
+        // Between frames only. A real image ends this watch, and an
+        // ACCESS_LOST already has its own recovery below.
+        if watch
+            .as_mut()
+            .is_some_and(|w| w.poll(&shared, generation, &chosen.device_name))
+        {
+            return Ok(ActiveExit::Reopen(target));
+        }
         // Windows doesn't interrupt capture for every move of a screen.
         let changes = crate::arrangement::changes();
         if changes != desk_changes {
@@ -605,6 +689,14 @@ fn run_active_capture_loop(
             },
         };
         let acquire_us = acquire_start.elapsed().as_micros();
+        if first_acquire || (proving && !picture.seen_image && frame_info.LastPresentTime != 0) {
+            first_acquire = false;
+            first_picture::record(&shared, generation, |a| {
+                a.acquire
+                    .get_or_insert_with(|| hr.as_ref().err().map_or(0, |e| e.code().0));
+                a.presented |= frame_info.LastPresentTime != 0;
+            });
+        }
         let looked = Instant::now();
         let since_last_look = looked.duration_since(last_look.replace(looked).unwrap_or(looked));
         if hr.is_ok()
@@ -855,6 +947,14 @@ fn run_active_capture_loop(
                         None
                     })
                 });
+                if proving && !picture.seen_image {
+                    // A successful read ends the proof in read_back_image.
+                    // Preserve the first empty read or failure, if any.
+                    let code = frame_data.as_ref().err().map_or(1, |e| e.code().0);
+                    first_picture::record(&shared, generation, |a| {
+                        a.readback.get_or_insert(code);
+                    });
+                }
                 let frame_data = match frame_data {
                     Ok(frame_data) => frame_data,
                     Err(error) => {
@@ -864,6 +964,7 @@ fn run_active_capture_loop(
                 };
 
                 if let Some(data) = frame_data {
+                    watch = None;
                     picture.cached();
                     if idle.on_frame(client_connected(&shared), now) == FrameUse::Publish {
                         if !super::note_frame(publisher, (frame_width, frame_height)) {
@@ -942,6 +1043,7 @@ fn run_active_capture_loop(
                 continue;
             }
             Err(e) if e.code() == DXGI_ERROR_ACCESS_LOST => {
+                watch = None;
                 // Normal during UAC prompts, the lock screen, mode changes and
                 // full-screen transitions. A duplication re-created too early is
                 // lost again at once, so the retries back off instead of spinning.

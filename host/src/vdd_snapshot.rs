@@ -28,7 +28,7 @@ pub(crate) struct ActivePath {
 }
 
 #[cfg(windows)]
-pub(crate) use windows_impl::active_paths;
+pub(crate) use windows_impl::{active_paths, virtual_layout};
 
 /// Without path data the existing name-based lookup can still select an
 /// output. A name alone cannot authorize writes to Windows display settings.
@@ -434,10 +434,22 @@ mod windows_impl {
     }
 
     pub(crate) fn active_paths() -> Option<Vec<super::ActivePath>> {
-        use windows::Win32::Devices::Display::{
-            DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE, QDC_ONLY_ACTIVE_PATHS,
-        };
-        let (paths, modes) = display_config(QDC_ONLY_ACTIVE_PATHS)?;
+        let config = display_config(windows::Win32::Devices::Display::QDC_ONLY_ACTIVE_PATHS)?;
+        describe_paths(&config)
+    }
+
+    /// Verify the virtual source from the same snapshot whose modes and
+    /// paths we compare while waiting for a stable desktop.
+    pub(crate) fn virtual_layout(name: &str) -> Option<crate::vdd::extend::Config> {
+        let config = display_config(windows::Win32::Devices::Display::QDC_ONLY_ACTIVE_PATHS)?;
+        let paths = describe_paths(&config)?;
+        super::virtual_source(Some(&paths), name).then_some(config)
+    }
+
+    fn describe_paths(
+        (paths, modes): &crate::vdd::extend::Config,
+    ) -> Option<Vec<super::ActivePath>> {
+        use windows::Win32::Devices::Display::DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
         paths
             .iter()
             .map(|path| {

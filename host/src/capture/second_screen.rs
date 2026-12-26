@@ -28,6 +28,8 @@
 pub(crate) mod facts;
 #[cfg(debug_assertions)]
 pub mod fake;
+#[cfg(any(windows, test))]
+pub(crate) mod first_picture;
 mod memory;
 pub(crate) mod scale;
 
@@ -247,6 +249,8 @@ pub(crate) enum Step {
 struct Proving {
     generation: u64,
     since: Instant,
+    #[cfg(any(windows, test))]
+    picture: first_picture::Attempt,
     capture_failed: bool,
     /// Windows lost or blocked the desktop (a secure screen, a display
     /// change, a GPU reset), and capture hasn't got it back: a failure now is
@@ -567,6 +571,8 @@ impl State {
     ) -> Option<&'static str> {
         let reason = self.unproven(now)?;
         let proving = self.proving?;
+        #[cfg(any(windows, test))]
+        proving.picture.finish(false);
         *self = State {
             last_toggle: self.last_toggle,
             attaching: self.attaching,
@@ -1575,6 +1581,8 @@ fn start_proving_on(state: &mut State, generation: u64, now: Instant, output: Op
             state.proving = Some(Proving {
                 generation,
                 since: now,
+                #[cfg(any(windows, test))]
+                picture: first_picture::Attempt::default(),
                 capture_failed: false,
                 interrupted: false,
                 losses: 0,
@@ -1619,6 +1627,8 @@ fn set_call_pending(shared: &SharedControl, generation: u64, pending: bool) {
 pub fn note_image(shared: &SharedControl, generation: u64) {
     let mut state = shared.second_screen.lock();
     if let Some(proving) = state.proving.filter(|p| p.generation == generation) {
+        #[cfg(any(windows, test))]
+        proving.picture.finish(true);
         state.proving = None;
         state.proven = state
             .proving_output

@@ -119,7 +119,7 @@ fn same_mode(a: &DISPLAYCONFIG_MODE_INFO, b: &DISPLAYCONFIG_MODE_INFO) -> bool {
     }
 }
 
-type Config = (Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>);
+pub(crate) type Config = (Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>);
 
 fn indices(path: &DISPLAYCONFIG_PATH_INFO) -> [u32; 2] {
     unsafe {
@@ -130,7 +130,7 @@ fn indices(path: &DISPLAYCONFIG_PATH_INFO) -> [u32; 2] {
     }
 }
 
-fn unchanged((paths, modes): &Config, (now, current): &Config) -> bool {
+pub(crate) fn unchanged((paths, modes): &Config, (now, current): &Config) -> bool {
     paths.len() == now.len()
         && modes.len() == current.len()
         && paths
