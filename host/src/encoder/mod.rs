@@ -303,6 +303,7 @@ fn run_encode_loop(
                         encoder_state = None;
                         background = None;
                         first_picture_by = None;
+                        card.discard_trial();
                         pending_keyframe = false;
                         idle_since = None;
                         shared.force_next_idr.store(true, Ordering::SeqCst);
@@ -327,6 +328,7 @@ fn run_encode_loop(
                         encoder_state = None;
                         background = None;
                         first_picture_by = None;
+                        card.discard_trial();
                         pending_keyframe = false;
                         idle_since = None;
                         shared.force_next_idr.store(true, Ordering::SeqCst);
@@ -556,7 +558,8 @@ fn run_encode_loop(
             let picture_by =
                 *first_picture_by.get_or_insert_with(|| Instant::now() + FIRST_PICTURE_WAIT);
             let open_at_size = |how| {
-                open(
+                let saved = input_mode;
+                let opened = open(
                     &desired_encoder,
                     raw_frame.width,
                     raw_frame.height,
@@ -565,7 +568,13 @@ fn run_encode_loop(
                     &mut input_mode,
                     how,
                     &mut opening,
-                )
+                );
+                // Refused only because the previous session still holds its
+                // place on the card. That says nothing about the input.
+                if matches!(how, Opening::Replacing(_)) && opened.is_err() {
+                    input_mode = saved;
+                }
+                opened
             };
             match nvenc::at_new_size(prior_nvenc, &desired_encoder, picture_by, open_at_size) {
                 Ok(state) => {
@@ -997,6 +1006,7 @@ fn run_encode_loop(
 
         let mut keyframe_out = false;
         let mut encoded = None;
+        let returned = ready_packet;
         while session_error.is_none() {
             let received = if std::mem::take(&mut ready_packet) {
                 Ok(())
@@ -1102,6 +1112,12 @@ fn run_encode_loop(
 
                     let (timestamp, sequence) =
                         encoder.packet_origin((raw_frame.timestamp, raw_frame.frame_number));
+                    if returned && sequence < raw_frame.frame_number {
+                        // The card keeps a picture back and returned with an
+                        // older one. On a still desktop nothing else would
+                        // bring out the newest.
+                        shared.force_next_idr.store(true, Ordering::SeqCst);
+                    }
                     let nal = NALUnit {
                         data: nal_data,
                         sequence,
@@ -9016,6 +9032,85 @@ mod tests {
         });
         *stats.lock() = previous;
         named
+    }
+
+    /// A card with no free session refuses the overlap at a new size. The
+    /// next open gets the place that was freed, with the input it had.
+    #[test]
+    fn a_full_card_keeps_its_input_after_a_resize() {
+        if ffmpeg_next::init().is_err()
+            || ffmpeg_next::encoder::find_by_name("h264_nvenc").is_none()
+        {
+            return;
+        }
+        let _alone = crate::supervisor::ENCODE_LOOP_TEST.lock();
+        let _audio = crate::audio::STATS_TEST_LOCK.lock();
+        let previous = PIPELINE_STATS.lock().clone();
+        let shared = SharedControl::new(0, 8_000_000);
+        shared.running.store(true, Ordering::SeqCst);
+        *shared.encoder_override.lock() = Some("h264_nvenc".into());
+        let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
+        PIPELINE_STATS.lock().mark_pipeline_started();
+        let (source, frames) = crate::capture::frame_slot();
+        let (sender, mut nals) = mpsc::channel(16);
+        let picture = |number, width: u32| RawFrame {
+            timestamp: Instant::now(),
+            frame_number: number,
+            data: std::sync::Arc::new(crate::capture::frame_buffer((width * 96 * 4) as usize)),
+            width,
+            height: 96,
+            cached: false,
+            #[cfg(target_os = "macos")]
+            surface: None,
+        };
+        source.publish(picture(1, 128));
+        let mut opens = Vec::new();
+        let result = run_encode_loop(
+            frames,
+            sender,
+            shared,
+            GpuInfo::software_fallback(),
+            generation,
+            |_, width, height, bitrate, fps, input, how, progress| {
+                opens.push((width, *input));
+                if matches!(how, Opening::Replacing(_)) {
+                    *input = EncoderInput::Yuv420;
+                    return Err("no free session".into());
+                }
+                let mut state = EncoderState::new(
+                    a_publisher(),
+                    "libx264",
+                    width,
+                    height,
+                    bitrate,
+                    fps,
+                    &mut EncoderInput::Yuv420,
+                    Opening::First,
+                    progress,
+                )?;
+                state.opened_encoder = "h264_nvenc".into();
+                if width == 128 {
+                    source.publish(picture(2, 160));
+                }
+                source.close();
+                Ok(state)
+            },
+        );
+        *PIPELINE_STATS.lock() = previous;
+        result.unwrap();
+        assert_eq!(
+            opens,
+            [
+                (128, EncoderInput::Automatic),
+                (160, EncoderInput::Automatic),
+                (160, EncoderInput::Automatic)
+            ]
+        );
+        let mut sent = Vec::new();
+        while let Some(nal) = nals.blocking_recv() {
+            sent.push((nal.sequence, nal.is_keyframe));
+        }
+        assert_eq!(sent, [(1, true), (2, true)]);
     }
 
     /// A driver can refuse the new size while the old stream is still open.
