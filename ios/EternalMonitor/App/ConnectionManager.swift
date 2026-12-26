@@ -46,6 +46,14 @@ struct ConnectionDebugState {
     var decodedFrames = 0
     var lastDecodedTimestampUs: UInt64 = 0
 
+    mutating func add(_ snapshot: StreamCounters.Snapshot) {
+        datagramsReceived += snapshot.datagrams
+        datagramBytesReceived += snapshot.datagramBytes
+        assembledFrames += snapshot.assembled
+        assembledFrameBytes += snapshot.assembledBytes
+        decodePackets += snapshot.parsed
+    }
+
     /// For the support log. `handshakeDone` says the PC accepted the session.
     func timeoutSummary(handshakeDone: Bool) -> String {
         if listenerReadyPort == nil {
@@ -2052,6 +2060,7 @@ final class ConnectionManager: ObservableObject {
             }
             // Capture only the scalars we need — avoids sending CVPixelBuffer across boundary
             let ts = timestampUs
+            let decodedAt = ProcessInfo.processInfo.systemUptime
             metrics.recordDecoded(at: ControlChannel.clientNowUs(), captureUs: ts)
             let frameWidth = CVPixelBufferGetWidth(pixelBuffer)
             let frameHeight = CVPixelBufferGetHeight(pixelBuffer)
@@ -2059,12 +2068,12 @@ final class ConnectionManager: ObservableObject {
                 guard self.currentAttempt.withLock({ $0 == connectionID }) else { return }
                 self.debugState.decodedFrames += 1
                 self.debugState.lastDecodedTimestampUs = ts
-                self.lastFrameAt = ProcessInfo.processInfo.systemUptime
+                self.lastFrameAt = decodedAt
                 if self.pcRestarting { self.record(.info, "ctrl", "Picture back after the PC's stream restart") }
                 self.clearRestartNotice()
                 if self.restartDuringHold { self.restartDuringHold = false }
                 if self.debugState.decodedFrames == 1 {
-                    self.firstFrameAt = ProcessInfo.processInfo.systemUptime
+                    self.firstFrameAt = decodedAt
                     self.record(.info, "decode", "First frame decoded successfully" + self.attemptTimings)
                     self.endNoVideoStep("video")
                     self.noVideoFallback = nil
@@ -2990,11 +2999,7 @@ final class ConnectionManager: ObservableObject {
                         self.debugState.datagramsReceived == 0 && snapshot.datagrams > 0
                     let firstAssembled =
                         self.debugState.assembledFrames == 0 && snapshot.assembled > 0
-                    self.debugState.datagramsReceived += snapshot.datagrams
-                    self.debugState.datagramBytesReceived += snapshot.datagramBytes
-                    self.debugState.assembledFrames += snapshot.assembled
-                    self.debugState.assembledFrameBytes += snapshot.assembledBytes
-                    self.debugState.decodePackets += snapshot.parsed
+                    self.debugState.add(snapshot)
 
                     if firstDatagrams {
                         let linkName = self.mediaLink?.isUSB == true ? "USB" : "UDP"
@@ -4217,7 +4222,8 @@ final class ConnectionManager: ObservableObject {
         if let accepted = sessionAcceptedAt { text += " ms_since_accept=\(Int((now - accepted) * 1000))" }
         let first = streamCounters.first
         for (step, at) in [("datagram", first.datagram), ("assembly", first.assembly), ("decode", firstFrameAt)] {
-            if let at { text += " first_\(step)_ms=\(Int((at - attemptStartedAt) * 1000))" }
+            let elapsed = at.map { String(Int(($0 - attemptStartedAt) * 1000)) } ?? "-"
+            text += " first_\(step)_ms=\(elapsed)"
         }
         return text
     }
@@ -4242,6 +4248,8 @@ final class ConnectionManager: ObservableObject {
                     self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds)
                     return
                 }
+                // The last fragments can have arrived since the 4 Hz flush.
+                self.debugState.add(self.streamCounters.drain())
                 let debug = self.debugState
                 let handshakeDone = self.hostInfo != nil
                 let isUSB = self.transportMode == "USB"
