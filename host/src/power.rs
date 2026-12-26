@@ -13,6 +13,9 @@
 //! it lists the app as holding up shutdown. Each step here is bounded well
 //! inside that, and nothing ever asks Windows to wait.
 
+#[cfg(any(windows, test))]
+pub(crate) mod wake;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -318,6 +321,10 @@ fn finish(
 
 fn back_up(shared: &SharedControl, why: &'static str) {
     shared.session.lock().power_up();
+    #[cfg(windows)]
+    {
+        crate::discovery::network_changed();
+    }
     info!("{why} — iPads may connect again");
 }
 

@@ -294,6 +294,10 @@ impl PipelineStats {
     }
 
     pub fn set_listen_addr(&mut self, listen_addr: String) {
+        #[cfg(all(windows, not(test)))]
+        if !self.listen_addr.is_empty() && self.listen_addr != listen_addr {
+            crate::discovery::address_changed();
+        }
         self.listen_addr = listen_addr;
     }
 

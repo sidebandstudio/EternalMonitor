@@ -8,21 +8,29 @@
 //! thread reads the firewall policy at startup and every [`RECHECK`] and logs
 //! the result when it changes.
 //!
-//! The home page warns only when the block is certain for the network an
-//! iPad would use, and only for what Setup or one switch removes: this
-//! exe's own unscoped Block rule, or "Blocks all incoming connections", on
-//! every profile in use, with a home network address and no iPad connected.
-//! Everything else is only logged: a Block rule for every program or one
-//! scoped to some addresses, interfaces, a service, a package, users or
-//! machines, a block on one of two networks, and any block an Allow rule
-//! asking for IPsec might let traffic past.
+//! Automatic can change the code's first address. A manual choice wins.
+//!
+//! | Evidence on the displayed network | Window | Pairing code |
+//! | --- | --- | --- |
+//! | Allowed or fresh decoded video | Ready | Keep the address |
+//! | New frames assembled, decode unknown | No repair | Keep the address |
+//! | Missing permission, including a possible profile mismatch | May be blocked | Keep home first |
+//! | Only a narrower rule | May be blocked, open Windows Security | Keep home first |
+//! | Definite block, another address could work | Warn about the affected address | Prefer an allowed address, then an unconfirmed one |
+//! | This program or all incoming traffic blocked on every route | Can't reach this PC | Hide until the block clears |
+//! | Network changed or read failed | No stale advice | Keep the address |
 //!
 //! The log line names profiles and counts rules. It holds no path, rule name
 //! or address.
 
+#[cfg(any(windows, test))]
+use eternal_wire::v2::control::ReceiverReport;
+use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
+#[cfg(any(windows, test))]
+use std::time::Instant;
 
 #[cfg(any(windows, test))]
 use tracing::{info, warn};
@@ -37,7 +45,7 @@ pub const PRIVATE: u32 = 2;
 pub const PUBLIC: u32 = 4;
 
 /// One profile in use on a connected network.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Profile {
     pub bit: u32,
     pub on: bool,
@@ -49,7 +57,7 @@ pub struct Profile {
 /// An inbound rule, as far as the verdict needs it. Text fields hold what
 /// Windows stores (`*` or empty means any); `None` is a field that could not
 /// be read, which the verdict treats as unknown, never as any.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Rule {
     /// The program path as stored, which may use `%ProgramFiles%` and the
     /// like. Empty: the rule is for every program.
@@ -218,13 +226,31 @@ pub fn reach(rule: &Rule, port: u16) -> Reach {
     {
         return Reach::None;
     }
+    if applies_on(rule, None) && rule.secure_flags == Some(0) {
+        Reach::All
+    } else {
+        Reach::Some
+    }
+}
+
+/// Once protocol and port match, check the addresses and interface.
+/// The separate IPsec override check still applies across interfaces.
+fn applies_on(rule: &Rule, interface: Option<&str>) -> bool {
     let all_types = rule
         .interface_types
         .as_deref()
         .map(str::trim)
-        .is_some_and(|types| types.is_empty() || types.eq_ignore_ascii_case("all"));
+        .is_some_and(|types| {
+            types.is_empty()
+                || types.eq_ignore_ascii_case("all")
+                || interface.is_some_and(|kind| {
+                    types
+                        .split(',')
+                        .any(|t| t.trim().eq_ignore_ascii_case(kind))
+                })
+        });
     // Ports that cover the stream's are no limit; ports never read are.
-    let unscoped = rule.local_ports.is_some()
+    rule.local_ports.is_some()
         && any(&rule.remote_ports)
         && any(&rule.local_addresses)
         && any(&rule.remote_addresses)
@@ -240,12 +266,6 @@ pub fn reach(rule: &Rule, port: u16) -> Reach {
         ]
         .iter()
         .all(|value| value.as_deref().is_some_and(|v| v.trim().is_empty()))
-        && rule.secure_flags == Some(0);
-    if unscoped {
-        Reach::All
-    } else {
-        Reach::Some
-    }
 }
 
 /// Whose traffic a rule is for.
@@ -321,6 +341,152 @@ impl Verdict {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StreamProof {
+    address: std::net::Ipv4Addr,
+    policy: u64,
+    // Assembly alone is enough to withhold a warning, never to say Ready.
+    reception: Option<Reception>,
+}
+
+#[cfg(any(windows, test))]
+impl StreamProof {
+    fn new(
+        address: std::net::Ipv4Addr,
+        network: Network,
+        exe: &Path,
+        port: u16,
+        profiles: &[Profile],
+        rules: &[Rule],
+    ) -> Self {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        // COM enumeration order is not part of the policy.
+        let mut rules: Vec<_> = rules
+            .iter()
+            .map(|rule| {
+                let mut key = DefaultHasher::new();
+                rule.hash(&mut key);
+                key.finish()
+            })
+            .collect();
+        rules.sort_unstable();
+        (network, exe, port, profiles, rules).hash(&mut hash);
+        Self {
+            address,
+            policy: hash.finish(),
+            reception: None,
+        }
+    }
+
+    fn confirm(&mut self, source: crate::transport::link::PeerId, reception: Reception) {
+        if source.link == crate::transport::link::LinkId::Udp
+            && source.local_ip == Some(self.address)
+        {
+            self.reception = self.reception.max(Some(reception));
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Reception {
+    #[cfg(any(windows, test))]
+    Assembled,
+    Decoded,
+}
+
+#[derive(Default)]
+struct Readings {
+    report: Option<Report>,
+    failed: bool,
+    #[cfg(any(windows, test))]
+    changed: Option<Instant>,
+}
+
+#[cfg(any(windows, test))]
+impl Readings {
+    fn invalidate(&mut self, now: Instant) {
+        self.report = None;
+        self.changed = Some(now);
+    }
+
+    fn current(&self, started: Instant) -> bool {
+        self.changed.is_none_or(|at| started >= at)
+    }
+
+    fn reception(&self, decoded: bool, now: Instant) -> Option<Reception> {
+        if !self.current(now) {
+            return None;
+        }
+        // The iPad measures decode rate over the preceding second. Wait
+        // until that entire sample belongs to the new network.
+        let fresh = self
+            .changed
+            .is_none_or(|at| now.duration_since(at) > Duration::from_secs(1));
+        Some(if decoded && fresh {
+            Reception::Decoded
+        } else {
+            Reception::Assembled
+        })
+    }
+
+    fn collect(&mut self, pending: &Pending) {
+        if self.report.is_none() {
+            return;
+        }
+        // Take both slots together. Nothing on the stream thread ever
+        // takes the policy lock or waits for Windows to answer.
+        let samples = std::mem::take(&mut *pending.lock());
+        for (decoded, sample) in [false, true].into_iter().zip(samples) {
+            let Some((source, at)) = sample else { continue };
+            let Some(reception) = self.reception(decoded, at) else {
+                continue;
+            };
+            if let Some(proof) = self.report.as_mut().and_then(|r| r.proof.as_mut()) {
+                proof.confirm(source, reception);
+            }
+        }
+    }
+}
+
+// One active session. A later assembly-only report must not overwrite
+// a decode while the first policy read is still in progress.
+#[cfg(any(windows, test))]
+type Pending = parking_lot::Mutex<[Option<(crate::transport::link::PeerId, Instant)>; 2]>;
+
+#[cfg(any(windows, test))]
+static PENDING: Pending = parking_lot::Mutex::new([None; 2]);
+
+#[cfg(any(windows, test))]
+fn progressed(previous: Option<ReceiverReport>, report: ReceiverReport) -> bool {
+    let completed = previous
+        .filter(|r| r.stream_epoch == report.stream_epoch)
+        .map_or(0, |r| r.frames_complete);
+    report.frames_complete > completed
+}
+
+/// Called for this route's current epoch only, after sending video.
+#[cfg(windows)]
+pub(crate) fn streamed(
+    source: crate::transport::link::PeerId,
+    previous: Option<ReceiverReport>,
+    report: ReceiverReport,
+    now: Instant,
+) {
+    if source.link == crate::transport::link::LinkId::Udp
+        && source.local_ip.is_some()
+        && progressed(previous, report)
+    {
+        PENDING.lock()[usize::from(report.decode_fps_x10 > 0)] = Some((source, now));
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn network_changed() {
+    LATEST.lock().invalidate(Instant::now());
+    recheck_now();
+}
+
 /// What the firewall does to this exe's inbound UDP on each network in use.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
@@ -341,11 +507,19 @@ pub struct Report {
     pub bypass_rules: usize,
     /// The PC has a home network address (see [`crate::network::Reach::Lan`]).
     pub lan: bool,
+    // Never persisted or included in the policy summary.
+    proof: Option<StreamProof>,
+    discovery_blocked: bool,
+    // Profile masks. A user's narrow permission must not be widened by a repair.
+    scoped_allow: u32,
+    wireless: u32,
+    ethernet: u32,
+    // In pairing order, with the verdict for each address's own profile.
+    pub(crate) routes: Vec<(Ipv4Addr, Verdict)>,
 }
 
-/// What the home page may say: a block certain on every network in use,
-/// and one Setup or a single switch removes. A rule for every program is
-/// only logged.
+/// A block on the displayed network that Setup or a single switch removes.
+/// Only `Report::blocks_pairing` also considers other listening addresses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CertainBlock {
     /// Block rules for this exe, and on `all_blocked` networks "Blocks all
@@ -356,6 +530,97 @@ pub enum CertainBlock {
 }
 
 impl Report {
+    pub(crate) fn streamed(&self) -> bool {
+        self.proof.as_ref().and_then(|p| p.reception) == Some(Reception::Decoded)
+    }
+
+    pub(crate) fn received(&self) -> bool {
+        self.proof.as_ref().is_some_and(|p| p.reception.is_some())
+    }
+
+    #[cfg(any(windows, test))]
+    fn keep_confirmation(&mut self, previous: &Self) {
+        if let (Some(new), Some(old)) = (&mut self.proof, &previous.proof) {
+            if old.address == new.address
+                && old.policy == new.policy
+                && self.profiles == previous.profiles
+            {
+                new.reception = old.reception;
+            }
+        }
+    }
+
+    pub(crate) fn shown_address(&self) -> Option<Ipv4Addr> {
+        self.proof.as_ref().map(|p| p.address)
+    }
+
+    /// Automatic only. Don't displace the usual home address on suspicion.
+    /// A small code might fit just one endpoint, so put a usable one first.
+    pub(crate) fn pairing_address(
+        &self,
+        mut shown: SocketAddrV4,
+        cards: &mut Vec<Ipv4Addr>,
+    ) -> SocketAddrV4 {
+        if self.port != shown.port()
+            || self.shown_address() != Some(*shown.ip())
+            || self.received()
+            || self.bypass_rules != 0
+        {
+            return shown;
+        }
+        let blocked = |ip: &Ipv4Addr| self.routes.iter().any(|(addr, v)| addr == ip && v.blocks());
+        cards.retain(|ip| !blocked(ip));
+        if blocked(shown.ip()) {
+            if let Some(&(ip, _)) = self
+                .routes
+                .iter()
+                .filter(|(_, v)| !v.blocks())
+                .min_by_key(|(_, v)| !matches!(v, Verdict::Allowed | Verdict::Off))
+            {
+                shown.set_ip(ip);
+                if !cards.contains(&ip) {
+                    cards.push(ip);
+                }
+            }
+        }
+        shown
+    }
+
+    pub(crate) fn has_scoped_allow(&self, bit: u32) -> bool {
+        self.scoped_allow & bit != 0
+    }
+
+    #[cfg(any(windows, test))]
+    fn map_routes(&mut self, networks: &Networks) {
+        use crate::network::Kind;
+        for &(ip, network, kind) in &networks.routes {
+            let matched =
+                network.and_then(|net| self.profiles.iter().find(|(bit, _)| *bit == net.profile));
+            let allowed = match kind {
+                Kind::Wifi => self.wireless,
+                Kind::Ethernet => self.ethernet,
+                _ => 0,
+            };
+            let verdict = match matched {
+                Some((bit, Verdict::NoRule)) if allowed & bit != 0 => Verdict::Allowed,
+                Some((_, v)) => *v,
+                None => Verdict::Uncertain,
+            };
+            self.routes.push((ip, verdict));
+        }
+        if let Some(net) = networks.shown {
+            self.profiles.retain(|(bit, _)| *bit == net.profile);
+            if let Some(shown) = self.shown_address() {
+                if let (Some((_, v)), Some((_, verdict))) = (
+                    self.routes.iter().find(|(ip, _)| *ip == shown),
+                    self.profiles.first_mut(),
+                ) {
+                    *verdict = *v;
+                }
+            }
+        }
+    }
+
     /// The whole picture in one word for the log.
     pub fn verdict(&self) -> &'static str {
         let blocking = self.profiles.iter().filter(|(_, v)| v.blocks()).count();
@@ -375,6 +640,13 @@ impl Report {
         }
     }
 
+    /// A missing permission isn't proof of a block. Keep pairing available
+    /// and let the user decide whether to add the rule. Permission for
+    /// another active profile says nothing about an unidentified adapter.
+    pub(crate) fn missing_permission(&self) -> bool {
+        !self.received() && self.lan && self.verdict() == "no_rule" && self.bypass_rules == 0
+    }
+
     /// A block certain for the network an iPad would use, and one Setup or
     /// a single switch removes: every profile in use is blocked by this
     /// exe's own rule or blocks all incoming connections, the PC has a home
@@ -382,7 +654,8 @@ impl Report {
     /// `None`, and the log line says what is known.
     pub fn certain_block(&self) -> Option<CertainBlock> {
         let fixable = |v: &Verdict| matches!(v, Verdict::Blocked | Verdict::BlocksAll);
-        if !self.lan
+        if self.received()
+            || !self.lan
             || self.bypass_rules > 0
             || self.profiles.is_empty()
             || !self.profiles.iter().all(|(_, v)| fixable(v))
@@ -400,6 +673,23 @@ impl Report {
         } else {
             CertainBlock::Rule { all_blocked }
         })
+    }
+
+    /// A block on the displayed adapter does not rule out pairing on
+    /// another one. A manual listener can only answer on its own address.
+    pub(crate) fn for_listener(mut self, choice: &crate::network::ListenOn) -> Self {
+        if *choice != crate::network::ListenOn::All {
+            self.routes.clear();
+        }
+        self
+    }
+
+    pub(crate) fn has_alternative(&self) -> bool {
+        self.routes.iter().any(|(_, verdict)| !verdict.blocks())
+    }
+
+    pub(crate) fn blocks_pairing(&self) -> bool {
+        self.certain_block().is_some() && !self.has_alternative()
     }
 
     /// The log line: profile names, verdicts and counts only.
@@ -608,8 +898,25 @@ pub fn judge(
     // Windows has many Allow rules for every program, each limited to a
     // service or some addresses: only an unscoped one lets any app in.
     let allows = |r: &Rule, whose, reach| {
-        r.allow && (whose == Whose::Ours || (whose == Whose::AllPrograms && reach == Reach::All))
+        r.allow
+            && ((whose == Whose::Ours && applies_on(r, None))
+                || (whose == Whose::AllPrograms && reach == Reach::All))
     };
+    let mut scoped_allow = 0;
+    let mut wireless = 0;
+    let mut ethernet = 0;
+    for &(rule, whose, scope) in &relevant {
+        if !rule.allow || whose != Whose::Ours || scope != Reach::Some {
+            continue;
+        }
+        scoped_allow |= rule.profiles;
+        if applies_on(rule, Some("Wireless")) {
+            wireless |= rule.profiles;
+        }
+        if applies_on(rule, Some("Lan")) {
+            ethernet |= rule.profiles;
+        }
+    }
     let ours = |r: &Rule, whose, reach| !r.allow && whose == Whose::Ours && reach == Reach::All;
     let everyone =
         |r: &Rule, whose, reach| !r.allow && whose == Whose::AllPrograms && reach == Reach::All;
@@ -664,10 +971,30 @@ pub fn judge(
         scoped_block_rules: count(on, &unsure),
         bypass_rules,
         lan,
+        proof: None,
+        discovery_blocked: false,
+        scoped_allow,
+        wireless,
+        ethernet,
+        routes: Vec::new(),
     }
 }
 
-static LATEST: Mutex<Option<Report>> = Mutex::new(None);
+/// A rule specific to discovery can keep the PC out of the list while
+/// the stream still works. A missing rule alone doesn't establish this.
+#[cfg(any(windows, test))]
+fn discovery_blocked(profiles: &[Profile], rules: &[Rule], exe: &Path) -> bool {
+    let report = judge(profiles, rules, exe, 5353, true, machine_env);
+    report.verdict() == "blocked"
+}
+
+pub(crate) fn discovery_allowed() -> bool {
+    let current = LATEST.lock();
+    current.failed || !current.report.as_ref().is_some_and(|r| r.discovery_blocked)
+}
+
+static LATEST: std::sync::LazyLock<parking_lot::Mutex<Readings>> =
+    std::sync::LazyLock::new(Default::default);
 
 /// Set to read the policy again now rather than at the next [`RECHECK`].
 static RECHECK_NOW: (Mutex<bool>, std::sync::Condvar) =
@@ -718,44 +1045,58 @@ pub fn read_count() -> u64 {
 
 /// The last reading, if the last read worked. `None` off Windows.
 pub fn latest() -> Option<Report> {
-    LATEST.lock().ok()?.clone()
+    let current = LATEST.lock();
+    #[cfg(any(windows, test))]
+    let mut current = current;
+    if current.failed {
+        return None;
+    }
+    #[cfg(any(windows, test))]
+    current.collect(&PENDING);
+    current.report.clone()
 }
 
 /// Debug builds only: the home page shows `report` as the last reading.
 #[cfg(debug_assertions)]
 #[doc(hidden)]
 pub fn set_test_report(report: Option<Report>) {
-    if let Ok(mut latest) = LATEST.lock() {
-        *latest = report;
-    }
+    LATEST.lock().report = report;
 }
 
 /// Takes one read's result: stores and logs a report when it changes, and
-/// clears it when the read failed, so an old block never stays on screen.
+/// hides it when the read failed, so an old block never stays on screen.
 /// The first failure in a row is a warning.
 #[cfg(any(windows, test))]
-fn observe(read: Result<Report, String>, failed: &mut bool) {
-    let Ok(mut latest) = LATEST.lock() else {
-        return;
-    };
+fn observe(started: Instant, read: Result<Report, String>) {
+    let mut current = LATEST.lock();
     READS.fetch_add(1, std::sync::atomic::Ordering::Release);
+    if !current.current(started) {
+        return;
+    }
     match read {
-        Ok(report) => {
-            *failed = false;
-            if latest.as_ref() == Some(&report) {
+        Ok(mut report) => {
+            current.failed = false;
+            current.collect(&PENDING);
+            if let Some(previous) = current.report.as_ref() {
+                report.keep_confirmation(previous);
+            }
+            if current.report.as_ref() == Some(&report) {
                 return;
             }
             let line = report.summary();
-            if report.verdict() == "allowed" || report.verdict() == "no_rule" {
+            // What the home page may warn about shows up in the diagnostics.
+            if report.verdict() == "allowed" {
                 info!("{line}");
             } else {
                 warn!("{line}");
             }
-            *latest = Some(report);
+            current.report = Some(report);
+            current.collect(&PENDING);
         }
         Err(error) => {
-            *latest = None;
-            if !std::mem::replace(failed, true) {
+            // Hide the old report. Only an identical successful reread
+            // can reuse its proof, and a network change still clears it.
+            if !std::mem::replace(&mut current.failed, true) {
                 warn!(%error, "Could not read the Windows Firewall policy");
             }
         }
@@ -772,23 +1113,105 @@ pub fn watch(port: u16) {
         };
         let _ = std::thread::Builder::new()
             .name("firewall".into())
-            .spawn(move || {
-                let mut failed = false;
-                loop {
-                    begin_read();
-                    let lan = crate::network::adapters().is_some_and(|adapters| {
-                        crate::network::rank(&adapters)
-                            .iter()
-                            .any(|address| address.reach == crate::network::Reach::Lan)
-                    });
-                    let read = windows_policy::read(&exe, port, lan).map_err(|e| e.to_string());
-                    observe(read, &mut failed);
-                    wait_for_recheck(RECHECK);
-                }
+            .spawn(move || loop {
+                let started = Instant::now();
+                begin_read();
+                let address = crate::stats::PIPELINE_STATS.lock().listen_addr.clone();
+                let shown = address
+                    .parse::<std::net::SocketAddrV4>()
+                    .ok()
+                    .map(|a| *a.ip());
+                let read = windows_policy::read(&exe, port, shown).map_err(|e| e.to_string());
+                observe(started, read);
+                wait_for_recheck(RECHECK);
             });
     }
     #[cfg(not(windows))]
     let _ = port;
+}
+
+/// A network and its adapter are separate identities. A Wi-Fi card
+/// can join another network without Windows changing its adapter id.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct Network {
+    adapter: u128,
+    network: u128,
+    profile: u32,
+}
+
+#[cfg(any(windows, test))]
+fn select_network(
+    profiles: &[Profile],
+    adapters: &[Option<u128>],
+    connections: &[Network],
+) -> Option<Network> {
+    let [Some(id)] = adapters else { return None };
+    let mut matches = connections.iter().filter(|n| n.adapter == *id);
+    let selected = *matches.next()?;
+    if matches.next().is_some() || !profiles.iter().any(|p| p.bit == selected.profile) {
+        return None;
+    }
+    Some(selected)
+}
+
+#[cfg(any(windows, test))]
+struct Networks {
+    lan: bool,
+    shown: Option<Network>,
+    routes: Vec<(Ipv4Addr, Option<Network>, crate::network::Kind)>,
+}
+
+#[cfg(any(windows, test))]
+fn networks(
+    profiles: &[Profile],
+    shown: Option<Ipv4Addr>,
+    cards: &[crate::network::Adapter],
+    ids: &[Option<u128>],
+    links: &[Network],
+    default_route: Option<std::net::IpAddr>,
+) -> Networks {
+    use crate::network::{home_addresses_of, rank, Kind, Reach};
+    let identify = |ip| {
+        let matches: Vec<_> = cards
+            .iter()
+            .zip(ids)
+            .filter(|(card, _)| card.up && card.ipv4.contains(&ip))
+            .map(|(_, &id)| id)
+            .collect();
+        select_network(profiles, &matches, links)
+    };
+    let mut addresses = home_addresses_of(cards);
+    addresses.retain(Ipv4Addr::is_private);
+    // The iPad accepts only private LAN alternatives. A VPN can be the
+    // primary address, and so can whatever has the default route: a virtual
+    // card is the PC's real one behind an external switch.
+    for card in cards.iter().filter(|card| card.up) {
+        for &ip in &card.ipv4 {
+            if (card.kind == Kind::Vpn || default_route == Some(ip.into()))
+                && !ip.is_loopback()
+                && !ip.is_unspecified()
+                && !ip.is_link_local()
+                && !addresses.contains(&ip)
+            {
+                addresses.push(ip);
+            }
+        }
+    }
+    Networks {
+        lan: rank(cards).iter().any(|a| a.reach == Reach::Lan),
+        shown: shown.and_then(identify),
+        routes: addresses
+            .into_iter()
+            .map(|ip| {
+                let kind = cards
+                    .iter()
+                    .find(|card| card.up && card.ipv4.contains(&ip))
+                    .map_or(Kind::Other, |card| card.kind);
+                (ip, identify(ip), kind)
+            })
+            .collect(),
+    }
 }
 
 #[cfg(windows)]
@@ -829,13 +1252,122 @@ pub(crate) mod windows_policy {
         }
     }
 
-    pub fn read(exe: &Path, port: u16, lan: bool) -> windows::core::Result<Report> {
+    fn connections() -> windows::core::Result<Vec<super::Network>> {
+        use windows::Win32::Networking::NetworkListManager::{
+            INetworkListManager, NetworkListManager, NLM_NETWORK_CATEGORY_DOMAIN_AUTHENTICATED,
+            NLM_NETWORK_CATEGORY_PRIVATE, NLM_NETWORK_CATEGORY_PUBLIC,
+        };
+        let manager: INetworkListManager = unsafe {
+            CoCreateInstance(
+                &NetworkListManager,
+                None,
+                windows::Win32::System::Com::CLSCTX_ALL,
+            )?
+        };
+        let links = unsafe { manager.GetNetworkConnections()? };
+        let mut result = Vec::new();
+        loop {
+            let mut item = [None];
+            let mut count = 0;
+            unsafe { links.Next(&mut item, Some(&mut count))? };
+            let [Some(link)] = item else { break };
+            let network = unsafe { link.GetNetwork()? };
+            let profile = match unsafe { network.GetCategory()? } {
+                NLM_NETWORK_CATEGORY_PRIVATE => PRIVATE,
+                NLM_NETWORK_CATEGORY_PUBLIC => PUBLIC,
+                NLM_NETWORK_CATEGORY_DOMAIN_AUTHENTICATED => DOMAIN,
+                _ => return Err(E_FAIL.into()),
+            };
+            result.push(super::Network {
+                adapter: unsafe { link.GetAdapterId()? }.to_u128(),
+                network: unsafe { network.GetNetworkId()? }.to_u128(),
+                profile,
+            });
+        }
+        Ok(result)
+    }
+
+    fn networks(profiles: &[Profile], shown: Option<std::net::Ipv4Addr>) -> super::Networks {
+        use windows::Win32::NetworkManagement::IpHelper::ConvertInterfaceLuidToGuid;
+        let mut ids = Vec::new();
+        let cards = crate::network::native_adapters(|card, native| {
+            let mut id = windows::core::GUID::zeroed();
+            let ok = unsafe { ConvertInterfaceLuidToGuid(&native.Luid, &mut id) }.is_ok();
+            ids.push(ok.then(|| id.to_u128()));
+            card
+        })
+        .unwrap_or_default();
+        super::networks(
+            profiles,
+            shown,
+            &cards,
+            &ids,
+            &connections().unwrap_or_default(),
+            crate::network::default_route(),
+        )
+    }
+
+    pub fn read(
+        exe: &Path,
+        port: u16,
+        shown: Option<std::net::Ipv4Addr>,
+    ) -> windows::core::Result<Report> {
         let _apartment = Apartment::new()?;
         let policy: INetFwPolicy2 =
             unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER)? };
         let profiles = current_profiles(&policy)?;
+        let networks = networks(&profiles, shown);
+        let selected = networks.shown;
+        let mut active = profiles.clone();
+        if let Some(net) = selected {
+            active.retain(|p| p.bit == net.profile);
+        }
         let rules = inbound_rules(&policy)?;
-        Ok(judge(&profiles, &rules, exe, port, lan, super::machine_env))
+        let mut report = judge(
+            &profiles,
+            &rules,
+            exe,
+            port,
+            networks.lan,
+            super::machine_env,
+        );
+        if let (Some(address), Some(network)) = (shown, selected) {
+            report.proof = Some(super::StreamProof::new(
+                address, network, exe, port, &active, &rules,
+            ));
+        }
+        // An administrator may have changed the default for a profile.
+        for (bit, verdict) in &mut report.profiles {
+            if *verdict == super::Verdict::NoRule {
+                let profile = NET_FW_PROFILE_TYPE2(*bit as i32);
+                match unsafe { policy.get_DefaultInboundAction(profile) } {
+                    Ok(NET_FW_ACTION_ALLOW) => *verdict = super::Verdict::Allowed,
+                    Err(_) => *verdict = super::Verdict::Uncertain,
+                    _ => {}
+                }
+            }
+        }
+        report.discovery_blocked = super::discovery_blocked(&active, &rules, exe);
+        report.map_routes(&networks);
+        Ok(report)
+    }
+
+    #[test]
+    #[ignore = "reads this PC's network profiles"]
+    fn native_displayed_profile() {
+        let _apartment = Apartment::new().unwrap();
+        let policy: INetFwPolicy2 =
+            unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER).unwrap() };
+        let profiles = current_profiles(&policy).unwrap();
+        let address = crate::gui::detect_local_ip(44510)
+            .parse::<std::net::SocketAddrV4>()
+            .unwrap();
+        let selected = networks(&profiles, Some(*address.ip())).shown.unwrap();
+        assert!(profiles.iter().any(|p| p.bit == selected.profile));
+        println!(
+            "Displayed profile: {}",
+            super::profile_name(selected.profile)
+        );
     }
 
     /// One machine value as stored, for [`super::resolve`].
@@ -1102,6 +1634,417 @@ mod tests {
             .iter()
             .map(|(_, v)| *v)
             .collect()
+    }
+
+    #[test]
+    fn a_wireless_permission_does_not_cover_ethernet_on_the_same_profile() {
+        use crate::network::Kind;
+        let wifi = Ipv4Addr::new(192, 168, 1, 3);
+        let wired = Ipv4Addr::new(10, 0, 0, 2);
+        let net = Network {
+            adapter: 1,
+            network: 2,
+            profile: PUBLIC,
+        };
+        let mut rule = Rule::unscoped(EXE, true, PUBLIC);
+        rule.interface_types = Some("Wireless".into());
+        let mut r = report(&[on(PUBLIC)], &[rule]);
+        assert!(r.missing_permission());
+        r.map_routes(&Networks {
+            lan: true,
+            shown: Some(net),
+            routes: vec![
+                (wired, Some(net), Kind::Ethernet),
+                (wifi, Some(Network { adapter: 2, ..net }), Kind::Wifi),
+            ],
+        });
+        assert_eq!(
+            r.routes,
+            [(wired, Verdict::NoRule), (wifi, Verdict::Allowed)]
+        );
+        assert!(r.has_scoped_allow(PUBLIC));
+    }
+
+    #[test]
+    fn a_permission_on_an_unidentified_network_may_still_be_missing_at_home() {
+        let exe = Path::new(r"C:\Current\Host.exe");
+        let home = Rule::unscoped(&exe.to_string_lossy(), true, PRIVATE);
+        let read = |profiles: &[Profile]| {
+            judge(profiles, std::slice::from_ref(&home), exe, 2345, true, env)
+        };
+        let both = read(&[on(PRIVATE), on(PUBLIC)]);
+        assert_eq!(both.verdict(), "no_rule");
+        assert!(both.missing_permission());
+        assert!(!read(&[on(PRIVATE)]).missing_permission());
+        assert!(read(&[on(PUBLIC)]).missing_permission());
+    }
+
+    #[test]
+    fn a_network_change_invalidates_even_a_read_in_progress() {
+        let start = Instant::now();
+        let mut current = Readings {
+            report: Some(report(&[on(PUBLIC)], &[])),
+            ..Readings::default()
+        };
+        let change = start + Duration::from_secs(1);
+        current.invalidate(change);
+        assert!(current.report.is_none());
+        assert!(!current.current(start));
+        assert!(current.current(change + Duration::from_millis(1)));
+    }
+
+    #[test]
+    fn cumulative_assembly_and_the_last_networks_decode_rate_are_not_proof() {
+        let mut current = Readings::default();
+        let change = Instant::now();
+        current.invalidate(change);
+        let old = ReceiverReport {
+            stream_epoch: 1,
+            frames_complete: 12,
+            decode_fps_x10: 600,
+            ..Default::default()
+        };
+        let next = ReceiverReport {
+            frames_complete: 13,
+            ..old
+        };
+        let later = change + Duration::from_secs(2);
+        assert!(!progressed(Some(old), old));
+        assert!(progressed(Some(old), next));
+        assert_eq!(
+            current.reception(next.decode_fps_x10 > 0, change),
+            Some(Reception::Assembled)
+        );
+        assert_eq!(
+            current.reception(next.decode_fps_x10 > 0, later),
+            Some(Reception::Decoded)
+        );
+        let legacy = ReceiverReport {
+            decode_fps_x10: 0,
+            ..next
+        };
+        assert_eq!(
+            current.reception(legacy.decode_fps_x10 > 0, later),
+            Some(Reception::Assembled)
+        );
+    }
+
+    #[test]
+    fn a_short_stream_before_the_first_read_survives_reordered_rules() {
+        use crate::transport::link::PeerId;
+        let start = Instant::now();
+        let address = Ipv4Addr::new(192, 168, 1, 2);
+        let mut device = PeerId::udp("192.168.1.3:44510".parse().unwrap());
+        device.local_ip = Some(address);
+        let pending = Pending::new([
+            Some((device, start + Duration::from_secs(1))),
+            Some((device, start)),
+        ]);
+        let mut current = Readings::default();
+        current.collect(&pending);
+        let mut rules = [
+            Rule::unscoped("a.exe", true, PUBLIC),
+            Rule::unscoped("b.exe", true, PUBLIC),
+        ];
+        let reading = |rules: &[Rule]| {
+            let net = Network {
+                adapter: 1,
+                network: 2,
+                profile: PUBLIC,
+            };
+            let mut r = report(&[on(PUBLIC)], rules);
+            r.proof = Some(StreamProof::new(
+                address,
+                net,
+                Path::new(EXE),
+                PORT,
+                &[on(PUBLIC)],
+                rules,
+            ));
+            r
+        };
+        current.report = Some(reading(&rules));
+        current.collect(&pending);
+        let previous = current.report.as_ref().unwrap();
+        assert!(previous.streamed());
+        rules.reverse();
+        let mut next = reading(&rules);
+        next.keep_confirmation(previous);
+        assert!(next.streamed());
+        assert!(!next.missing_permission());
+
+        pending.lock()[1] = Some((device, start));
+        current.invalidate(start + Duration::from_secs(2));
+        current.report = Some(reading(&rules));
+        current.collect(&pending);
+        assert!(current.report.unwrap().missing_permission());
+    }
+
+    #[test]
+    fn a_confirmed_picture_silences_only_the_unchanged_network() {
+        use crate::transport::link::PeerId;
+        let address = std::net::Ipv4Addr::new(192, 168, 1, 2);
+        let home = Network {
+            adapter: 1,
+            network: 10,
+            profile: PUBLIC,
+        };
+        let reading = |net: Network, exe: &str, port, rules: &[Rule]| {
+            let profiles = [on(net.profile)];
+            let mut report = judge(&profiles, rules, Path::new(exe), port, true, env);
+            report.proof = Some(StreamProof::new(
+                address,
+                net,
+                Path::new(exe),
+                port,
+                &profiles,
+                rules,
+            ));
+            report
+        };
+        let mut previous = reading(home, EXE, PORT, &[]);
+        let mut device = PeerId::udp("192.168.1.8:23001".parse().unwrap());
+        for ip in [None, Some([100, 64, 0, 2].into())] {
+            device.local_ip = ip;
+            previous
+                .proof
+                .as_mut()
+                .unwrap()
+                .confirm(device, Reception::Decoded);
+        }
+        previous
+            .proof
+            .as_mut()
+            .unwrap()
+            .confirm(PeerId::usb(1), Reception::Decoded);
+        assert!(previous.missing_permission());
+        device.local_ip = Some(address);
+        previous
+            .proof
+            .as_mut()
+            .unwrap()
+            .confirm(device, Reception::Assembled);
+        assert!(!previous.streamed());
+        assert!(!previous.missing_permission());
+        previous
+            .proof
+            .as_mut()
+            .unwrap()
+            .confirm(device, Reception::Decoded);
+        assert!(!previous.missing_permission());
+        let mut next = reading(home, EXE, PORT, &[]);
+        next.keep_confirmation(&previous);
+        assert!(next.streamed());
+        for mut changed in [
+            reading(Network { adapter: 3, ..home }, EXE, PORT, &[]),
+            reading(
+                Network {
+                    network: 11,
+                    ..home
+                },
+                EXE,
+                PORT,
+                &[],
+            ),
+            reading(
+                Network {
+                    profile: PRIVATE,
+                    ..home
+                },
+                EXE,
+                PORT,
+                &[],
+            ),
+            reading(home, "new.exe", PORT, &[]),
+            reading(home, EXE, PORT + 1, &[]),
+            reading(
+                home,
+                EXE,
+                PORT,
+                &[Rule::unscoped("other.exe", true, PUBLIC)],
+            ),
+        ] {
+            changed.keep_confirmation(&previous);
+            assert!(changed.missing_permission());
+        }
+        assert!(reading(home, EXE, PORT, &[]).missing_permission());
+    }
+
+    /// The network card can sit behind an external Hyper-V switch. The switch
+    /// then has the PC's address and the default route.
+    #[test]
+    fn a_home_address_on_a_virtual_switch_still_shows_its_code() {
+        use crate::network::{automatic, classify, home_addresses_of, Adapter, Kind};
+        let switch = classify(
+            6,
+            "Hyper-V Virtual Ethernet Adapter",
+            "vEthernet (External)",
+        );
+        let card = |kind, name: &str, ip: [u8; 4]| Adapter {
+            kind,
+            name: name.into(),
+            up: true,
+            gateway: true,
+            ipv4: vec![ip.into()],
+        };
+        let cards = [
+            card(switch, "vEthernet (External)", [192, 168, 12, 42]),
+            card(Kind::Ethernet, "Ethernet 2", [192, 168, 13, 43]),
+        ];
+        let via = cards[0].ipv4[0];
+        let shown = automatic(&cards, Some(via.into())).unwrap();
+        let profiles = [on(PRIVATE), on(PUBLIC)];
+        let links = [(1, PRIVATE), (2, PUBLIC)].map(|(id, profile)| Network {
+            adapter: id,
+            network: id,
+            profile,
+        });
+        let ids = [Some(1), Some(2)];
+        let rules = [Rule::unscoped(EXE, true, PRIVATE), prompt_block(PUBLIC)];
+        for (route, first) in [(Some(via.into()), via), (None, shown)] {
+            let map = networks(&profiles, Some(shown), &cards, &ids, &links, route);
+            let mut reading = report(&profiles, &rules);
+            let network = map.shown.unwrap();
+            let exe = Path::new(EXE);
+            reading.proof = Some(StreamProof::new(
+                shown, network, exe, PORT, &profiles, &rules,
+            ));
+            reading.map_routes(&map);
+            assert_eq!(reading.blocks_pairing(), route.is_none());
+            let mut others = home_addresses_of(&cards);
+            let address = reading.pairing_address(SocketAddrV4::new(shown, PORT), &mut others);
+            assert_eq!(*address.ip(), first);
+        }
+    }
+
+    #[test]
+    fn pairing_uses_a_working_route_before_a_definite_block_only() {
+        use crate::network::{automatic, Adapter, Kind};
+        let adapter = |kind, ip: [u8; 4]| Adapter {
+            kind,
+            name: String::new(),
+            up: true,
+            gateway: true,
+            ipv4: vec![ip.into()],
+        };
+        let cards = [
+            adapter(Kind::Vpn, [100, 64, 1, 2]),
+            adapter(Kind::Ethernet, [192, 168, 1, 2]),
+            adapter(Kind::Wifi, [10, 0, 0, 2]),
+        ];
+        let [vpn, home, wifi] = cards.each_ref().map(|card| card.ipv4[0]);
+        assert_eq!(automatic(&cards, Some(vpn.into())), Some(home));
+        let shown = SocketAddrV4::new(home, PORT);
+        let profiles = [on(PUBLIC), on(PRIVATE)];
+        let links = [PRIVATE, PUBLIC, PRIVATE]
+            .into_iter()
+            .enumerate()
+            .map(|(i, profile)| Network {
+                adapter: i as u128,
+                network: i as u128,
+                profile,
+            })
+            .collect::<Vec<_>>();
+        for (count, expected) in [(2, vpn), (3, wifi)] {
+            let map = networks(
+                &profiles,
+                Some(home),
+                &cards[..count],
+                &[Some(0), Some(1), Some(2)],
+                &links,
+                Some(vpn.into()),
+            );
+            assert!(map.lan);
+            let rules = [Rule::unscoped(EXE, true, PRIVATE), prompt_block(PUBLIC)];
+            for (n, first) in [(1, home), (2, expected)] {
+                let mut reading = report(&profiles, &rules[..n]);
+                reading.proof = Some(StreamProof::new(
+                    home,
+                    map.shown.unwrap(),
+                    Path::new(EXE),
+                    PORT,
+                    &profiles,
+                    &rules[..n],
+                ));
+                reading.map_routes(&map);
+                assert!(!reading.blocks_pairing());
+                let manual = reading
+                    .clone()
+                    .for_listener(&crate::network::ListenOn::Adapter("Ethernet".into()));
+                assert_eq!(manual.blocks_pairing(), n == 2);
+                let mut extras = crate::network::home_addresses_of(&cards[..count]);
+                assert_eq!(
+                    reading.pairing_address(shown, &mut extras),
+                    SocketAddrV4::new(first, PORT)
+                );
+                assert_eq!(extras.contains(&home), n == 1);
+                assert!(extras.contains(&first));
+            }
+        }
+    }
+
+    #[test]
+    fn only_an_unambiguous_network_selects_a_profile() {
+        let home = Network {
+            adapter: 1,
+            network: 10,
+            profile: PUBLIC,
+        };
+        let vpn = Network {
+            adapter: 2,
+            network: 20,
+            profile: PRIVATE,
+        };
+        for (ids, links, expected) in [
+            (vec![Some(1)], vec![home, vpn], Some(home)),
+            (vec![Some(2)], vec![home, vpn], Some(vpn)),
+            (vec![Some(1), Some(2)], vec![home, vpn], None),
+            (vec![Some(1)], vec![vpn], None),
+            (
+                vec![Some(1)],
+                vec![home, Network { adapter: 1, ..vpn }],
+                None,
+            ),
+            (vec![None], vec![home], None),
+            (
+                vec![Some(1)],
+                vec![Network {
+                    profile: DOMAIN,
+                    ..home
+                }],
+                None,
+            ),
+        ] {
+            let mut profiles = vec![on(PRIVATE), on(PUBLIC)];
+            let selected = select_network(&profiles, &ids, &links);
+            assert_eq!(selected, expected);
+            if let Some(net) = selected {
+                profiles.retain(|p| p.bit == net.profile);
+            }
+            let permission = Rule::unscoped(EXE, true, PRIVATE);
+            let result = report(&profiles, &[permission]);
+            assert_eq!(result.missing_permission(), expected != Some(vpn));
+            if expected.is_none() {
+                assert_eq!(profiles.len(), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn discovery_can_be_blocked_while_streaming_is_allowed() {
+        let exe = Path::new(r"C:\Current\Host.exe");
+        let profiles = [on(PUBLIC)];
+        let allow = Rule::unscoped(&exe.to_string_lossy(), true, PUBLIC);
+        let mut block = Rule::unscoped(&exe.to_string_lossy(), false, PUBLIC);
+        block.local_ports = Some("5353".into());
+        let rules = [allow, block];
+        assert!(discovery_blocked(&profiles, &rules, exe));
+        assert_eq!(
+            judge(&profiles, &rules, exe, 2345, true, env).verdict(),
+            "allowed"
+        );
+        assert!(!discovery_blocked(&[on(PRIVATE)], &rules, exe));
+        assert!(!discovery_blocked(&profiles, &[], exe));
     }
 
     #[test]
@@ -1791,16 +2734,15 @@ mod tests {
     #[test]
     fn a_failed_read_clears_the_last_reading() {
         let blocked = report(&[on(PUBLIC)], &[prompt_block(PUBLIC)]);
-        let mut failed = false;
-        observe(Ok(blocked.clone()), &mut failed);
+        observe(Instant::now(), Ok(blocked.clone()));
         assert_eq!(latest(), Some(blocked.clone()));
-        observe(Err("RPC server unavailable".into()), &mut failed);
-        assert!(failed);
+        observe(Instant::now(), Err("RPC server unavailable".into()));
+        assert!(LATEST.lock().failed);
         assert_eq!(latest(), None);
-        observe(Err("again".into()), &mut failed);
+        observe(Instant::now(), Err("again".into()));
         assert_eq!(latest(), None);
-        observe(Ok(blocked.clone()), &mut failed);
-        assert!(!failed);
+        observe(Instant::now(), Ok(blocked.clone()));
+        assert!(!LATEST.lock().failed);
         assert_eq!(latest(), Some(blocked));
     }
 

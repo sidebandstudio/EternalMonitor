@@ -11,7 +11,6 @@ use eframe::egui::{
 };
 use eternal_wire::v2::control::{FEATURE_DECK, FEATURE_SCREEN_CONTROLS};
 use eternal_wire::v3::Zeroizing;
-use qrcode::QrCode;
 use tracing::warn;
 
 use super::connection_check::{Action, InTheWay};
@@ -90,7 +89,7 @@ pub(super) struct Home {
     pub(super) naming: Option<Naming>,
     /// When the name was last changed there.
     pub(super) renamed: Option<f64>,
-    qr: Option<(Zeroizing<String>, QrCode)>,
+    qr: Option<(Zeroizing<String>, desk::PairingCode)>,
     room: Option<Room>,
     /// The height from the desk to the end of the row with "Disconnect", as
     /// last drawn.
@@ -306,6 +305,36 @@ fn link(address: &str, shared: &SharedControl) -> Result<Zeroizing<String>, getr
         link.push_str(&crate::pairing::token_hex(&key));
     }
     Ok(link)
+}
+
+/// Earlier readers stop after the pairing fields. Keep those bytes in
+/// zeroizing storage even when the link grows.
+fn with_alternates(
+    link: Zeroizing<String>,
+    address: &str,
+    cards: &[std::net::Ipv4Addr],
+) -> Zeroizing<String> {
+    let Ok(shown) = address.parse::<std::net::SocketAddrV4>() else {
+        return link;
+    };
+    if !cards.contains(shown.ip()) {
+        return link;
+    }
+    let extra = cards
+        .iter()
+        .filter(|ip| *ip != shown.ip() && ip.is_private())
+        .take(3)
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    if extra.is_empty() {
+        return link;
+    }
+    let mut result = Zeroizing::new(String::with_capacity(link.len() + 5 + extra.len()));
+    result.push_str(&link);
+    result.push_str(if link.contains('?') { "&alt=" } else { "?alt=" });
+    result.push_str(&extra);
+    result
 }
 
 /// Why Mirror leaves bars, or what Fill trims, from the shapes of both
@@ -527,10 +556,15 @@ impl AnalyzerApp {
     /// network that may still be coming up, or an iPad that is locked.
     pub(super) fn home_warns(&self, snap: &StatsSnapshot, client: &ClientSnapshot) -> bool {
         self.in_the_way(snap, client).is_some_and(|way| {
-            !matches!(
-                way.action,
-                Action::Start | Action::Network | Action::Cable { fix: false }
-            )
+            // A possible firewall issue or a missing announcement must
+            // not open the window at sign-in while Windows starts up.
+            match way.action {
+                Action::Start | Action::Network | Action::Cable { fix: false } | Action::Scan => {
+                    false
+                }
+                Action::Firewall(_) | Action::Security => !way.still_connects,
+                _ => true,
+            }
         }) || client.viewer().is_some()
             && match self.screen_mode() {
                 ScreenMode::Second => self.second_screen_problem().is_some(),
@@ -699,7 +733,13 @@ impl AnalyzerApp {
         let disconnected = *stage == Stage::Waiting && self.disconnected(snap);
         let small = scale == desk::SMALL_DESK;
         // Too small a code to scan.
-        let outline = expected.is_some() || disconnected || small;
+        let needs_code = way.is_some_and(|w| {
+            matches!(
+                w.action,
+                Action::Scan | Action::Firewall(_) | Action::Security
+            )
+        });
+        let outline = (expected.is_some() && !needs_code) || disconnected || small;
         let blocked = way.filter(|way| !way.still_connects);
         if *stage == Stage::Waiting && blocked.is_none() && !outline {
             self.encode_qr(snap);
@@ -853,6 +893,20 @@ impl AnalyzerApp {
         } else {
             snap.listen_addr.clone()
         };
+        let automatic = *self.control.shared.listen_on.lock() == crate::network::ListenOn::All;
+        let mut cards = if automatic {
+            crate::network::qr_addresses()
+        } else {
+            Vec::new()
+        };
+        let address = if automatic && self.platform == Platform::Windows {
+            match (address.parse(), crate::firewall::latest()) {
+                (Ok(shown), Some(report)) => report.pairing_address(shown, &mut cards).to_string(),
+                _ => address,
+            }
+        } else {
+            address
+        };
         let url = match link(&address, &self.control.shared) {
             Ok(url) => url,
             Err(error) => {
@@ -861,6 +915,8 @@ impl AnalyzerApp {
                 return;
             }
         };
+        let primary_len = url.len();
+        let url = with_alternates(url, &address, &cards);
         if self
             .home
             .qr
@@ -869,7 +925,7 @@ impl AnalyzerApp {
         {
             return;
         }
-        self.home.qr = match QrCode::new(url.as_bytes()) {
+        self.home.qr = match desk::PairingCode::new(&url, primary_len) {
             Ok(code) => Some((url, code)),
             Err(error) => {
                 warn!(%error, "Failed to encode QR code");
@@ -2289,6 +2345,69 @@ mod tests {
             assert_eq!(id, "Your iPad shows this screen");
         }
         i18n::set_device(Device::Ipad);
+    }
+
+    #[test]
+    fn a_short_desk_omits_alternatives_that_would_shrink_the_squares() {
+        let address = "192.168.254.253:65535";
+        let cards = [
+            [192, 168, 254, 253],
+            [192, 168, 252, 251],
+            [192, 168, 250, 249],
+            [192, 168, 248, 247],
+        ]
+        .map(std::net::Ipv4Addr::from);
+        let h = "b6f8d130c712ea40920c1f41683dbda8";
+        for version in ["0.4.1", "0.4.1-beta.20261226.999"] {
+            let base =
+                format!("eternaldisplay://{address}?t={h}&v=3&h={h}&n={h}&s={h}{h}&hv={version}");
+            let primary = qrcode::QrCode::new(base.as_bytes()).unwrap();
+            let compact =
+                qrcode::QrCode::with_error_correction_level(base.as_bytes(), qrcode::EcLevel::L)
+                    .unwrap();
+            for count in [1, 4] {
+                let link = with_alternates(Zeroizing::new(base.clone()), address, &cards[..count]);
+                let all = qrcode::QrCode::new(link.as_bytes()).unwrap();
+                let code = desk::PairingCode::new(&link, base.len()).unwrap();
+                for scale in [0.8, 1.0, 1.25] {
+                    let tile = desk::CODE * scale;
+                    for dpi in [1.0, 1.25, 1.5] {
+                        let shown = code.for_tile(tile, dpi);
+                        let fits =
+                            |qr: &qrcode::QrCode| desk::module_pixels(tile, dpi, qr.width()) >= 2.0;
+                        assert!(
+                            fits(shown),
+                            "{version}, {count} addresses, {scale} at {dpi}"
+                        );
+                        let expected = if fits(&all) {
+                            &all
+                        } else if fits(&primary) {
+                            &primary
+                        } else {
+                            &compact
+                        };
+                        assert_eq!(shown.to_colors(), expected.to_colors());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn qr_keeps_the_primary_address_and_pairing_fields_first() {
+        let cards =
+            [[192, 168, 1, 2], [169, 254, 1, 2], [10, 0, 0, 2]].map(std::net::Ipv4Addr::from);
+        let address = "192.168.1.2:2345";
+        for query in ["", "?t=00112233445566778899aabbccddeeff"] {
+            let base = format!("eternaldisplay://{address}{query}");
+            let original = || Zeroizing::new(base.clone());
+            let separator = if query.is_empty() { '?' } else { '&' };
+            assert_eq!(
+                *with_alternates(original(), address, &cards),
+                format!("{base}{separator}alt=10.0.0.2")
+            );
+            assert_eq!(*with_alternates(original(), address, &cards[1..]), base);
+        }
     }
 
     /// The code in the window carries a key that runs out, never the one

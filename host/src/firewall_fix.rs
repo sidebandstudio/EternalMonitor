@@ -158,11 +158,11 @@ fn allowed_everywhere(
 ) -> bool {
     let rules: Vec<Rule> = rules.iter().map(|rule| (*rule).clone()).collect();
     let report = judge(profiles, &rules, exe, port, true, lookup);
-    report.profiles.iter().all(|(_, verdict)| {
+    report.profiles.iter().all(|&(bit, verdict)| {
         matches!(
             verdict,
             Verdict::Allowed | Verdict::BlocksAll | Verdict::Off
-        )
+        ) || (verdict == Verdict::NoRule && report.has_scoped_allow(bit))
     })
 }
 
@@ -935,7 +935,11 @@ mod tests {
             remote_addresses: Some("LocalSubnet".into()),
             ..Rule::unscoped(EXE, true, PRIVATE)
         };
-        for allow in [private_only, lan_only] {
+        let wifi_only = Rule {
+            interface_types: Some("Wireless".into()),
+            ..Rule::unscoped(EXE, true, PRIVATE)
+        };
+        for allow in [private_only, lan_only, wifi_only] {
             let mut store = Fake::new(
                 &[on(PRIVATE)],
                 vec![("Mine", allow.clone()), (PROMPT_UDP, prompt_block(PRIVATE))],

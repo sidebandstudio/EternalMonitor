@@ -28,7 +28,7 @@ pub(super) const CANVAS: Vec2 = vec2(702.0, 252.0);
 /// The scale above other content, where the names are left out.
 pub(super) const SMALL_DESK: f32 = 0.62;
 /// The edge of the QR code's white tile.
-const CODE: f32 = 172.0;
+pub(super) const CODE: f32 = 172.0;
 /// How long the screens take to get where they go.
 const MOVE: f32 = 0.24;
 const FADE: f32 = 0.14;
@@ -43,7 +43,7 @@ const DASHES: Color32 = Color32::from_rgb(74, 75, 82);
 #[derive(Clone, Copy)]
 pub(super) enum Shows<'a> {
     /// The QR code an iPad scans.
-    Code(Option<&'a QrCode>),
+    Code(Option<&'a PairingCode>),
     /// A dashed outline: an iPad this PC knows, not connected.
     Outline,
     /// The iPad, without a picture yet.
@@ -1180,6 +1180,7 @@ fn paint_ipad(
     if code > 0.0 {
         painter.rect_filled(rect, 6.0 * scale, Color32::WHITE.gamma_multiply(code));
         if let Shows::Code(Some(qr)) = desk.shows {
+            let qr = qr.for_tile(rect.width(), ui.ctx().pixels_per_point());
             paint_code(ui, painter, rect, qr, code);
         } else if matches!(desk.shows, Shows::Code(None)) {
             icons::paint(
@@ -1217,16 +1218,55 @@ pub(super) fn portrait(ui: &Ui, rect: Rect, screens: &[Screen], shows: Shows<'_>
     paint_ipad(ui, ui.painter(), id, &desk, rect, 0.7, live, false);
 }
 
+/// Cache both links so resizing the desk doesn't encode a QR every frame.
+pub(super) struct PairingCode {
+    primary: QrCode,
+    alternatives: Option<QrCode>,
+    compact: Option<QrCode>,
+}
+
+impl PairingCode {
+    pub(super) fn new(link: &str, primary_len: usize) -> qrcode::QrResult<Self> {
+        let base = &link.as_bytes()[..primary_len];
+        let primary = QrCode::new(base)?;
+        let alternatives = (link.len() > primary_len)
+            .then(|| QrCode::new(link.as_bytes()).ok())
+            .flatten();
+        // Even a single long invitation can be dense on the shortest desk.
+        // Keep the usual correction level whenever the original matrix fits.
+        let compact = (module_pixels(CODE * 0.8, 1.0, primary.width()) < 2.0)
+            .then(|| QrCode::with_error_correction_level(base, qrcode::EcLevel::L).ok())
+            .flatten();
+        Ok(Self {
+            primary,
+            alternatives,
+            compact,
+        })
+    }
+
+    pub(super) fn for_tile(&self, width: f32, pixels: f32) -> &QrCode {
+        self.alternatives
+            .iter()
+            .chain([&self.primary])
+            .chain(&self.compact)
+            .find(|qr| module_pixels(width, pixels, qr.width()) >= 2.0)
+            .unwrap_or(&self.primary)
+    }
+}
+
+pub(super) fn module_pixels(tile: f32, pixels: f32, width: usize) -> f32 {
+    let quiet = tile * 11.0 / CODE;
+    ((tile - 2.0 * quiet) * pixels / width as f32)
+        .floor()
+        .max(1.0)
+}
+
 /// The code's squares on whole pixels, so a camera sees sharp edges.
 /// How wide one of them is.
 pub(super) fn paint_code(ui: &Ui, painter: &Painter, tile: Rect, qr: &QrCode, shown: f32) -> f32 {
     let pixels = ui.ctx().pixels_per_point();
     let width = qr.width();
-    let quiet = tile.width() * 11.0 / CODE;
-    let square = ((tile.width() - 2.0 * quiet) * pixels / width as f32)
-        .floor()
-        .max(1.0)
-        / pixels;
+    let square = module_pixels(tile.width(), pixels, width) / pixels;
     let corner = tile.center() - Vec2::splat(square * width as f32 / 2.0);
     let corner = pos2(
         (corner.x * pixels).round() / pixels,

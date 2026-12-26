@@ -1,11 +1,5 @@
-//! A hint under the Address row when the shown address is a VPN's or a
-//! virtual switch's.
-//!
-//! The Address row and the QR code show what they always have: the address
-//! the OS would route toward the internet (`gui::detect_local_ip`). With a
-//! VPN or a Hyper-V/WSL switch owning that route, an iPad on the home Wi-Fi
-//! may not reach it, so one more line offers the home network's Wi-Fi or
-//! Ethernet address. A wrong guess here can only show or hide that line.
+//! Prefer a live home network for the Address row and the QR code. A
+//! specific Listen on choice takes precedence over automatic selection.
 //!
 //! The startup line counts the addresses by kind. It never logs an address or
 //! an adapter's name: uploads carry it, and adapter names can name the user
@@ -198,6 +192,8 @@ const IF_TYPE_TUNNEL: u32 = 131;
 const VPN_DRIVERS: &[&str] = &[
     "tailscale",
     "wireguard",
+    "cloudflare warp",
+    "cloudflare wintun",
     "wintun",
     "zerotier",
     "tap-windows",
@@ -278,6 +274,27 @@ pub fn rank(adapters: &[Adapter]) -> Vec<Ranked> {
         .collect();
     ranked.sort_by_key(|address| address.reach);
     ranked
+}
+
+/// Automatic only. Prefer a working card to a tunnel or switch. The
+/// route breaks ties between equally good cards. Unix doesn't report
+/// gateways here, so keep real cards ahead of unclassified bridges too.
+pub(crate) fn automatic(adapters: &[Adapter], route: Option<IpAddr>) -> Option<Ipv4Addr> {
+    rank(adapters)
+        .into_iter()
+        .filter(|a| {
+            adapters
+                .iter()
+                .any(|card| card.up && card.kind == a.kind && card.ipv4.contains(&a.ip))
+        })
+        .min_by_key(|a| {
+            (
+                a.reach,
+                !matches!(a.kind, Kind::Wifi | Kind::Ethernet),
+                Some(IpAddr::V4(a.ip)) != route,
+            )
+        })
+        .map(|a| a.ip)
 }
 
 /// The home network address to offer under `shown`: only when `shown` is on
@@ -491,7 +508,7 @@ impl Drop for HomeListing {
     }
 }
 
-fn listed_home() -> Option<Vec<Adapter>> {
+pub(crate) fn listed_home() -> Option<Vec<Adapter>> {
     listed().or_else(interfaces)
 }
 
@@ -499,6 +516,22 @@ fn listed_home() -> Option<Vec<Adapter>> {
 /// [`HomeCache`]).
 pub fn home_addresses() -> Vec<Ipv4Addr> {
     HOME.get()
+}
+
+/// While a background refresh runs, leave the QR code steady. This grace
+/// period is for display only, never for signed identity replies.
+pub(crate) fn qr_addresses() -> Vec<Ipv4Addr> {
+    let fresh = HOME.get();
+    if !fresh.is_empty() {
+        return fresh;
+    }
+    HOME.state
+        .lock()
+        .listed
+        .as_ref()
+        .filter(|(when, _)| when.elapsed() < HOME_TTL * 2)
+        .map(|(_, addresses)| addresses.clone())
+        .unwrap_or_default()
 }
 
 /// [`home_addresses`], listed now: for a thread that may wait for it.
@@ -654,15 +687,6 @@ pub fn set_test_adapters(adapters: Option<Vec<Adapter>>) {
     HOME.clear();
 }
 
-/// Debug builds only: the address of the first network the test's adapters
-/// lead to, if a test set any.
-#[cfg(debug_assertions)]
-pub(crate) fn test_address() -> Option<Option<Ipv4Addr>> {
-    let adapters = TEST_ADAPTERS.lock();
-    let mut networks = adapters.as_ref()?.iter().filter(|a| a.up && a.gateway);
-    Some(networks.find_map(|adapter| adapter.ipv4.first().copied()))
-}
-
 /// The PC's network adapters. `None` when Windows can't say.
 pub(crate) fn listed() -> Option<Vec<Adapter>> {
     #[cfg(debug_assertions)]
@@ -721,6 +745,17 @@ fn fill(
 /// when Windows can't list them.
 #[cfg(windows)]
 pub fn adapters() -> Option<Vec<Adapter>> {
+    native_adapters(|card, _| card)
+}
+
+/// Project extra IP Helper fields while the enumeration buffer is alive.
+#[cfg(windows)]
+pub(crate) fn native_adapters<T>(
+    mut project: impl FnMut(
+        Adapter,
+        &windows::Win32::NetworkManagement::IpHelper::IP_ADAPTER_ADDRESSES_LH,
+    ) -> T,
+) -> Option<Vec<T>> {
     use windows::Win32::NetworkManagement::IpHelper::{
         GetAdaptersAddresses, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST,
         GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
@@ -766,17 +801,20 @@ pub fn adapters() -> Option<Vec<Adapter>> {
             }
             unicast = address.Next;
         }
-        out.push(Adapter {
-            name: text(adapter.FriendlyName),
-            kind: classify(
-                adapter.IfType,
-                &text(adapter.Description),
-                &text(adapter.FriendlyName),
-            ),
-            up: adapter.OperStatus == IfOperStatusUp,
-            gateway: !adapter.FirstGatewayAddress.is_null(),
-            ipv4,
-        });
+        out.push(project(
+            Adapter {
+                name: text(adapter.FriendlyName),
+                kind: classify(
+                    adapter.IfType,
+                    &text(adapter.Description),
+                    &text(adapter.FriendlyName),
+                ),
+                up: adapter.OperStatus == IfOperStatusUp,
+                gateway: !adapter.FirstGatewayAddress.is_null(),
+                ipv4,
+            },
+            adapter,
+        ));
         next = adapter.Next;
     }
     Some(out)
@@ -805,6 +843,48 @@ mod tests {
         Adapter {
             name: name.into(),
             ..adapter(kind, kind != Kind::Vpn, ip)
+        }
+    }
+
+    #[test]
+    fn automatic_prefers_a_live_card_then_the_route_among_equals() {
+        let wifi = adapter(Kind::Wifi, true, [192, 168, 1, 3]);
+        let cable = adapter(Kind::Ethernet, true, [10, 0, 0, 2]);
+        for driver in [
+            "Cloudflare WARP Interface Tunnel",
+            "WireGuard Tunnel",
+            "Hyper-V Virtual Ethernet Adapter",
+            "VirtualBox Host-Only Ethernet Adapter",
+            "Tailscale Tunnel",
+        ] {
+            let tunnel = adapter(classify(6, driver, ""), true, [100, 80, 1, 2]);
+            let route = Some(IpAddr::V4(tunnel.ipv4[0]));
+            let mut cards = [tunnel, wifi.clone(), cable.clone()];
+            assert_eq!(automatic(&cards, route), Some(wifi.ipv4[0]), "{driver}");
+            assert_eq!(
+                automatic(&cards, Some(IpAddr::V4(cable.ipv4[0]))),
+                Some(cable.ipv4[0])
+            );
+            cards[1].up = false;
+            cards[2].gateway = false;
+            assert_eq!(automatic(&cards, route), Some(cable.ipv4[0]));
+            cards[2].up = false;
+            assert_eq!(automatic(&cards, route), Some(cards[0].ipv4[0]));
+            cards[0].up = false;
+            assert_eq!(automatic(&cards, route), None);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn automatic_address_on_this_pc_is_on_a_live_adapter() {
+        let Some(cards) = adapters() else { return };
+        let chosen = automatic(&cards, default_route());
+        if let Some(ip) = chosen {
+            assert!(cards.iter().any(|c| c.up && c.ipv4.contains(&ip)));
+        }
+        if rank(&cards).iter().any(|a| a.reach == Reach::Lan) {
+            assert!(home_addresses_of(&cards).contains(&chosen.unwrap()));
         }
     }
 

@@ -591,7 +591,11 @@ impl AnalyzerApp {
         let online = snap.online();
         let copied = self.recently_copied(Copied::Address);
         let address = if online {
-            match home_address(&self.address_hint, &snap.listen_addr) {
+            let automatic = *self.control.shared.listen_on.lock() == crate::network::ListenOn::All;
+            match automatic
+                .then(|| home_address(&self.address_hint, &snap.listen_addr))
+                .flatten()
+            {
                 Some(home) => trf(
                     "If it doesn't connect and both are on the same network, use {address}.",
                     &[("address", &home.to_string())],
