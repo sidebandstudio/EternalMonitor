@@ -305,7 +305,7 @@ function over(reason) {
   stalled = false;
   clearTimeout(hideTimer);
   clearTimeout(noteTimer);
-  connectionNote = undefined;
+  noteTimer = connectionNote = undefined;
   if (shownCallback !== undefined) video.cancelVideoFrameCallback(shownCallback);
   shownCallback = shown = video.tablet = undefined;
   $('mode').hidden = $('pad').hidden = $('play').hidden = $('again').hidden = true;
@@ -372,12 +372,18 @@ video.onloadeddata = () => {
 function notice(text) {
   if (!text && stalled) text = w.stalled;
   if (!text && waiting()) text = w.waiting;
+  // An ordinary heartbeat carries no notice. Leave the welcome note in
+  // place until its timer ends or there is more important news.
+  if (!text && noteTimer !== undefined) return;
+  clearTimeout(noteTimer);
+  noteTimer = undefined;
   if (!text && connectionNote && !$('viewer').hidden) {
     rate.explained = true;
     text = connectionNote;
     connectionNote = undefined;
     noteTimer = setTimeout(() => {
-      if ($('notice').textContent === text) notice();
+      noteTimer = undefined;
+      notice();
     }, 10000);
   }
   $('notice').textContent = text || '';
