@@ -204,6 +204,26 @@ final class TroubleTests: XCTestCase {
         XCTAssertNotEqual(Trouble(silent, known: false).title, Trouble(silent).title)
     }
 
+    /// Only Windows has the firewall notice with Fix it.
+    func testAMacIsNotAskedToFixItsFirewall() {
+        let mac = Computer(name: "Studio", kind: .mac)
+        for (problem, help) in [(ConnectionProblem.noReply(usb: false), ConnectionHelp.visible), (.noReplyAtNewAddress("192.0.2.31"), nil)] {
+            let silent = Trouble(problem, help: help, pc: mac)
+            XCTAssertEqual(silent.shownTitle, "Studio is on, but it isn't answering")
+            XCTAssertEqual(silent.detail.text, "Open EternalMonitor on your Mac, then try again.")
+            XCTAssertEqual(silent.action, .retry)
+            // Nothing there to tap while this iPad asks by itself.
+            let waiting = Trouble(problem, help: help, pc: mac, comesBack: true)
+            XCTAssertEqual(waiting.detail.text, "EternalMonitor should be open there")
+            XCTAssertNil(waiting.action)
+            let unasked = Trouble(problem, help: help, pc: mac, comesBack: true, tryAgain: true)
+            XCTAssertEqual(unasked.detail.text, silent.detail.text)
+            for pc in [Computer(name: "Studio", kind: .windows), Computer(name: "Studio")] {
+                XCTAssertTrue(Trouble(problem, help: help, pc: pc).detail.text.contains("Fix it"), "\(pc)")
+            }
+        }
+    }
+
     /// Only a PC that said so is asleep.
     func testOnlyAPCThatSaidSoIsAsleep() {
         for problem in Self.problems where problem != .pcAsleep {
@@ -222,6 +242,14 @@ final class TroubleTests: XCTestCase {
     func testNoPictureAgainGivesOtherAdvice() {
         XCTAssertEqual(Trouble(.noPicture).title, Trouble(.noPicture, again: true).title)
         XCTAssertNotEqual(Trouble(.noPicture).detail, Trouble(.noPicture, again: true).detail)
+        // Nothing on the computer changes its mode while no device is connected.
+        for (pc, word) in [(Computer(name: "Studio", kind: .windows), "PC"), (Computer(name: "Studio", kind: .mac), "Mac"),
+                           (Computer(name: "Studio"), "computer")] {
+            let first = Trouble(.noPicture, pc: pc), second = Trouble(.noPicture, pc: pc, again: true)
+            XCTAssertEqual(first.detail.text, "Open EternalMonitor on your \(word), then try again.")
+            XCTAssertEqual(second.detail.text, "Close EternalMonitor on your \(word) and open it again. Then try again.")
+            XCTAssertEqual([first.action, second.action], [.retry, .retry])
+        }
     }
 
     /// The PC leaves the cable alone after Disconnect, so Try again on this

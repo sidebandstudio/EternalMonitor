@@ -29,7 +29,8 @@ struct ConnectView: View {
     /// The PCs shown when "It isn't here" was tapped. A new one brings
     /// the list back.
     @State private var notMine: Set<String>?
-    @State private var address = AddressEntry()
+    /// Read once: what is typed stays, also when all of it is taken away.
+    @State private var address = AddressEntry.last
     @State private var showSettings = false
     @State private var showQRScanner = false
     @State private var preparingFeedback = false
@@ -137,7 +138,6 @@ struct ConnectView: View {
         .onAppear {
             connectionManager.discoveryForHelp = scanner
             scanner.searchesUntilStopped = true
-            address.fill(from: settings)
             if !didSeeOnboarding {
                 let new = FirstRun.isFreshInstall(saved: FirstRun.saved, hasPairings: pairings.hasPairings)
                 if new { UserDefaults.standard.set(true, forKey: Tour.waitsKey) } else { didSeeOnboarding = true }
@@ -236,7 +236,7 @@ struct ConnectView: View {
                            cable: manager.transportMode == "USB", again: manager.noPictureAgain,
                            isPrivate: !manager.attemptPrivatePCs.isEmpty)
         case .refusal?:
-            return manager.versionMismatch.map { Trouble($0, pc: manager.attemptComputer) } ?? manager.connectionError.map(Trouble.init(message:))
+            return manager.versionMismatch.map { Trouble($0, pc: manager.attemptComputer) } ?? manager.connectionError.map { Trouble(message: $0, scanFailed: manager.scanFailed) }
         case nil: return nil
         }
     }
@@ -374,6 +374,7 @@ struct ConnectView: View {
         case .pairAgain, .pair, .connect: connectionManager.pairAgain()
         case .forgetPC: forgetsPC = true
         case .forgetAll: forgetsPairings = true
+        case .scan: showQRScanner = true
         }
     }
 

@@ -5761,6 +5761,77 @@
         }
       }
     },
+    "Reconnect automatically" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "إعادة الاتصال تلقائيًا"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatisch neu verbinden"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconnect automatically"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconectar automáticamente"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconnexion automatique"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "अपने-आप फिर से कनेक्ट करें"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自動的に再接続"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "자동으로 다시 연결"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reconectar automaticamente"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переподключаться автоматически"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动重新连接"
+          }
+        }
+      }
+    },
     "Remote control surface. Touches control the PC." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -14723,144 +14794,73 @@
         }
       }
     },
-    "On the computer, open Settings, then Advanced. Copy the address you see there." : {
+    "On the computer, open Settings, then Advanced. In version 0.3, open Stream instead. Copy the address you see there." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "على الكمبيوتر، افتح الإعدادات ثم «متقدم». انسخ العنوان الظاهر هناك."
+            "value" : "على الكمبيوتر، افتح الإعدادات ثم «متقدم». في الإصدار 0.3، افتح «البث» بدلًا من ذلك. انسخ العنوان الظاهر هناك."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Öffne auf dem Computer die Einstellungen und dann „Erweitert“. Übernimm die Adresse, die dort steht."
+            "value" : "Öffne auf dem Computer die Einstellungen und dann „Erweitert“, in Version 0.3 stattdessen „Stream“. Übernimm die Adresse, die dort steht."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "On the computer, open Settings, then Advanced. Copy the address you see there."
+            "value" : "On the computer, open Settings, then Advanced. In version 0.3, open Stream instead. Copy the address you see there."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En la computadora, abre Ajustes y luego Avanzado. Copia la dirección que aparece allí."
+            "value" : "En la computadora, abre Ajustes y luego Avanzado. En la versión 0.3, abre Transmisión. Copia la dirección que aparece allí."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sur l’ordinateur, ouvrez Paramètres, puis Avancé. Recopiez l'adresse affichée."
+            "value" : "Sur l’ordinateur, ouvrez Paramètres, puis Avancé. Dans la version 0.3, ouvrez plutôt Diffusion. Recopiez l'adresse affichée."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "कंप्यूटर पर सेटिंग्स और फिर “उन्नत” खोलें। वहाँ दिख रहा पता यहाँ लिखें।"
+            "value" : "कंप्यूटर पर सेटिंग्स और फिर “उन्नत” खोलें। संस्करण 0.3 में इसकी जगह “स्ट्रीम” खोलें। वहाँ दिख रहा पता यहाँ लिखें।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "コンピューターで「設定」、「詳細」の順に開き、表示されたアドレスを入力してください。"
+            "value" : "コンピューターで「設定」、「詳細」の順に開き、表示されたアドレスを入力してください。バージョン 0.3 では、代わりに「ストリーム」を開いてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "컴퓨터에서 설정을 열고 고급을 여세요. 거기에 표시된 주소를 입력하세요."
+            "value" : "컴퓨터에서 설정을 열고 고급을 여세요. 버전 0.3에서는 대신 스트림을 여세요. 거기에 표시된 주소를 입력하세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No computador, abra Configurações e depois Avançado. Copie o endereço que aparece ali."
+            "value" : "No computador, abra Configurações e depois Avançado. Na versão 0.3, abra Transmissão. Copie o endereço que aparece ali."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "На компьютере откройте «Настройки», затем «Дополнительно». Введите адрес, который там показан."
+            "value" : "На компьютере откройте «Настройки», затем «Дополнительно». В версии 0.3 вместо этого откройте «Трансляция». Введите адрес, который там показан."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在电脑上打开“设置”，再打开“高级”。照着输入那里显示的地址。"
-          }
-        }
-      }
-    },
-    "On your PC, open EternalMonitor and choose Mirror. Then try again." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "على الكمبيوتر، افتح EternalMonitor واختر «انعكاس الشاشة». ثم أعد المحاولة."
-          }
-        },
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Öffne auf deinem PC EternalMonitor und wähle „Spiegeln“. Versuch es dann noch einmal."
-          }
-        },
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "On your PC, open EternalMonitor and choose Mirror. Then try again."
-          }
-        },
-        "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "En tu PC, abre EternalMonitor y elige Duplicar. Luego vuelve a intentarlo."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Sur votre PC, ouvrez EternalMonitor et choisissez Recopie. Puis réessayez."
-          }
-        },
-        "hi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "अपने PC पर EternalMonitor खोलें और “मिरर” चुनें। फिर दोबारा कोशिश करें।"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PC で EternalMonitor を開き、「ミラーリング」を選んでから、もう一度お試しください。"
-          }
-        },
-        "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "PC에서 EternalMonitor를 열고 '미러링'을 선택하세요. 그런 다음 다시 시도하세요."
-          }
-        },
-        "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No seu PC, abra o EternalMonitor e escolha Espelhar. Depois tente de novo."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "На ПК откройте EternalMonitor и выберите «Повтор экрана». Затем повторите попытку."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在电脑上打开 EternalMonitor，选择“镜像”，然后重试。"
+            "value" : "在电脑上打开“设置”，再打开“高级”。在 0.3 版本中，请改为打开“串流”。照着输入那里显示的地址。"
           }
         }
       }
@@ -26296,73 +26296,73 @@
         }
       }
     },
-    "To change the mode or the text size, use EternalMonitor on your PC." : {
+    "To change the mode, use EternalMonitor on your PC." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "لتغيير الوضع أو حجم النص، استخدم EternalMonitor على الكمبيوتر."
+            "value" : "لتغيير الوضع، استخدم EternalMonitor على الكمبيوتر."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Modus und Textgröße änderst du in EternalMonitor am PC."
+            "value" : "Den Modus änderst du in EternalMonitor am PC."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "To change the mode or the text size, use EternalMonitor on your PC."
+            "value" : "To change the mode, use EternalMonitor on your PC."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Para cambiar el modo o el tamaño del texto, usa EternalMonitor en tu PC."
+            "value" : "Para cambiar el modo, usa EternalMonitor en tu PC."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pour changer le mode ou la taille du texte, utilisez EternalMonitor sur votre PC."
+            "value" : "Pour changer le mode, utilisez EternalMonitor sur votre PC."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "मोड या टेक्स्ट का आकार बदलने के लिए अपने PC पर EternalMonitor इस्तेमाल करें।"
+            "value" : "मोड बदलने के लिए अपने PC पर EternalMonitor इस्तेमाल करें।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "モードや文字サイズを変えるには、PC の EternalMonitor を使ってください。"
+            "value" : "モードを変えるには、PC の EternalMonitor を使ってください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "모드나 텍스트 크기를 바꾸려면 PC의 EternalMonitor를 사용하세요."
+            "value" : "모드를 바꾸려면 PC의 EternalMonitor를 사용하세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Para mudar o modo ou o tamanho do texto, use o EternalMonitor no seu PC."
+            "value" : "Para mudar o modo, use o EternalMonitor no seu PC."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Чтобы сменить режим или размер текста, откройте EternalMonitor на ПК."
+            "value" : "Чтобы сменить режим, откройте EternalMonitor на ПК."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "如需更改模式或文字大小，请使用电脑上的 EternalMonitor。"
+            "value" : "如需更改模式，请使用电脑上的 EternalMonitor。"
           }
         }
       }
@@ -36736,73 +36736,73 @@
         }
       }
     },
-    "Touch and picture are now on %@: open EternalMonitor there and click Device settings." : {
+    "Touch and picture are now on %@: open EternalMonitor there and click iPad settings." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "أصبحت إعدادات اللمس والصورة على %@: افتح EternalMonitor هناك وانقر على «إعدادات الجهاز»."
+            "value" : "أصبحت إعدادات اللمس والصورة على %@: افتح EternalMonitor هناك وانقر على «إعدادات iPad»."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Touch und Bild sind jetzt auf %@: Öffne dort EternalMonitor und klicke auf „Geräteeinstellungen“."
+            "value" : "Touch und Bild sind jetzt auf %@: Öffne dort EternalMonitor und klicke auf „iPad-Einstellungen“."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Touch and picture are now on %@: open EternalMonitor there and click Device settings."
+            "value" : "Touch and picture are now on %@: open EternalMonitor there and click iPad settings."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "El tacto y la imagen están ahora en %@: abre EternalMonitor allí y haz clic en Ajustes del dispositivo."
+            "value" : "El tacto y la imagen están ahora en %@: abre EternalMonitor allí y haz clic en Ajustes del iPad."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Le toucher et l’image sont maintenant sur %@ : ouvrez-y EternalMonitor et cliquez sur Paramètres de l’appareil."
+            "value" : "Le toucher et l’image sont maintenant sur %@ : ouvrez-y EternalMonitor et cliquez sur Paramètres de l’iPad."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "टच और तस्वीर अब %@ पर हैं: वहाँ EternalMonitor खोलें और “डिवाइस की सेटिंग्स” पर क्लिक करें।"
+            "value" : "टच और तस्वीर अब %@ पर हैं: वहाँ EternalMonitor खोलें और “iPad की सेटिंग्स” पर क्लिक करें।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "タッチと画面の設定は %@ にあります。そこで EternalMonitor を開き、「デバイスの設定」をクリックしてください。"
+            "value" : "タッチと画面の設定は %@ にあります。そこで EternalMonitor を開き、「iPadの設定」をクリックしてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "터치와 화면 설정은 이제 %@에 있습니다. 그 Mac에서 EternalMonitor를 열고 [기기 설정]을 클릭하세요."
+            "value" : "터치와 화면 설정은 이제 %@에 있습니다. 그 Mac에서 EternalMonitor를 열고 [iPad 설정]을 클릭하세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Toque e imagem agora ficam em %@: abra o EternalMonitor lá e clique em Configurações do dispositivo."
+            "value" : "Toque e imagem agora ficam em %@: abra o EternalMonitor lá e clique em Configurações do iPad."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Касания и изображение теперь на %@: откройте там EternalMonitor и нажмите «Настройки устройства»."
+            "value" : "Касания и изображение теперь на %@: откройте там EternalMonitor и нажмите «Настройки iPad»."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "触控和画面设置现在在 %@ 上：在那里打开 EternalMonitor，然后点击“设备设置”。"
+            "value" : "触控和画面设置现在在 %@ 上：在那里打开 EternalMonitor，然后点击“iPad 设置”。"
           }
         }
       }

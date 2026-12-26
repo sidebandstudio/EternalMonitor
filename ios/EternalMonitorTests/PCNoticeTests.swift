@@ -211,6 +211,14 @@ final class PCNoticeTests: XCTestCase {
         manager.cancel()
     }
 
+    /// Apple Devices is a Windows app. A Mac needs none.
+    func testAMacWithoutItsUSBServiceIsNotSentToTheMicrosoftStore() async throws {
+        let manager = ConnectionManager()
+        addTeardownBlock { await MainActor.run { manager.cancel() } }
+        try await session(manager, FakeUDPHost(), caps: HelloAck.hostCapMac)
+        XCTAssertNil(manager.appleDevicesUnreachable)
+    }
+
     /// A sighting is one sample: it applies from when it was seen until it
     /// expires, and not under a clock set back.
     func testASightingGoesStale() {

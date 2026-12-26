@@ -152,8 +152,129 @@ final class DeckScreenTests: UITestCase {
         rotate(.portrait)
     }
 
-    private func waitUntil(_ condition: @escaping () -> Bool) -> Bool {
-        XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)], timeout: 10) == .completed
+    private func waitUntil(_ seconds: TimeInterval = 10, _ condition: @escaping () -> Bool) -> Bool {
+        XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)], timeout: seconds) == .completed
+    }
+
+    /// Undo, and why something failed, stand above the camera's bar.
+    func testTheCamerasBarCoversNeitherUndoNorAMessage() {
+        let largest = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        for (name, side, arguments) in [("upright", UIDeviceOrientation.portrait, []), ("sideways", .landscapeLeft, []), ("largest-text", .portrait, largest)] {
+            for answers in [true, false] {
+                rotate(side)
+                let app = launch("deck", answers ? nil : "silent", films: true, arguments)
+                let bar = app.descendants(matching: .any)["camera.bar"].firstMatch, key = app.buttons["deck.edit.2"]
+                XCTAssertTrue(app.buttons["deck.2"].waitForExistence(timeout: 15), name)
+                assertTurned(app, to: side)
+                XCTAssertTrue(bar.waitForExistence(timeout: 5), name)
+                app.buttons["deck.change"].tap()
+                XCTAssertTrue(key.waitForExistence(timeout: 5), name)
+                key.tap()
+                let move = app.buttons["Move back"]
+                XCTAssertTrue(move.waitForExistence(timeout: 5), name)
+                move.tap()
+                if answers {
+                    let undo = app.buttons["deck.undo"]
+                    XCTAssertTrue(undo.waitForExistence(timeout: 5), name)
+                    XCTAssertTrue(waitUntil { undo.isHittable && !undo.frame.intersects(bar.frame) }, "\(name): \(undo.frame) \(bar.frame)")
+                    capture("undo-over-the-camera-\(name)")
+                    undo.tap()
+                    XCTAssertTrue(undo.waitForNonExistence(timeout: 5), "\(name): it was pressed")
+                } else {
+                    // The PC says nothing, so the button comes back, with the reason.
+                    let why = app.staticTexts["deck.why"]
+                    XCTAssertTrue(why.waitForExistence(timeout: 8), name)
+                    XCTAssertFalse(why.frame.intersects(bar.frame), "\(name): \(why.frame) \(bar.frame)")
+                    capture("no-answer-over-the-camera-\(name)")
+                }
+            }
+        }
+        rotate(.portrait)
+    }
+
+    /// Whoever types while the computer goes away keeps what they typed, and
+    /// adds it once it is back.
+    func testWhatIsTypedStaysWhileTheComputerIsAway() {
+        let app = launch("deck", "leaves-and-returns")
+        XCTAssertTrue(app.buttons["deck.5"].waitForExistence(timeout: 15))
+        app.buttons["deck.change"].tap()
+        app.buttons["deck.add"].firstMatch.tap()
+        let offer = app.buttons["deck.offer.b"], away = app.staticTexts["deck.away"]
+        XCTAssertTrue(offer.waitForExistence(timeout: 5))
+        XCTAssertFalse(away.exists)
+        // The PC leaves a second after this.
+        offer.tap()
+        app.buttons["deck.own.web"].tap()
+        let address = app.textFields["deck.web.address"], add = app.navigationBars.buttons["Add"]
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        address.tap()
+        address.typeText("example.org")
+        XCTAssertTrue(away.waitForExistence(timeout: 10))
+        XCTAssertEqual(away.label, "No connection. Trying again by itself.")
+        XCTAssertFalse(add.isEnabled)
+        address.typeText("\n")
+        capture("deck-draft-while-away")
+        XCTAssertTrue(address.exists, "Return keeps it too")
+        XCTAssertEqual(address.value as? String, "example.org")
+        XCTAssertTrue(waitUntil(40) { add.isEnabled })
+        XCTAssertFalse(away.exists)
+        XCTAssertEqual(address.value as? String, "example.org")
+        add.tap()
+        XCTAssertTrue(address.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["deck.add.done"].exists)
+    }
+
+    /// Without the computer nothing can be added, and that shows.
+    func testNothingIsAddedWhileTheComputerIsAway() {
+        let app = launch("deck", "leaves")
+        XCTAssertTrue(app.buttons["deck.5"].waitForExistence(timeout: 15))
+        app.buttons["deck.change"].tap()
+        let add = app.buttons["deck.add"].firstMatch, notes = app.buttons["deck.edit.5"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        XCTAssertTrue(add.isEnabled)
+        notes.tap()
+        app.buttons["Remove"].tap()
+        XCTAssertTrue(app.staticTexts["deck.trouble"].waitForExistence(timeout: 8))
+        XCTAssertTrue(waitUntil { !add.isEnabled })
+        capture("deck-changing-while-away")
+    }
+
+    /// The keyboard is on the microphone when somebody turns the page. Space
+    /// then presses nothing that isn't there.
+    func testSpacePressesNothingOfThePageBefore() throws {
+        try XCTSkipIf(EMHingeAvailable(), "The iPhone Duo's simulator passes on no hardware keys")
+        let app = launch("deck-panel", "silent")
+        let microphone = app.buttons["deck.2"], second = app.buttons["Page 2"], first = app.buttons["Page 1"]
+        XCTAssertTrue(microphone.waitForExistence(timeout: 15))
+        func onTheMicrophone() {
+            // Both tabs, the three parts of Volume, and there it is.
+            for _ in 0..<6 { app.typeKey(.tab, modifierFlags: []) }
+        }
+        onTheMicrophone()
+        capture("keyboard-on-the-microphone")
+        XCTAssertTrue(app.swipeUp(toReveal: second))
+        second.tap()
+        XCTAssertTrue(app.buttons["deck.8"].waitForExistence(timeout: 5))
+        app.typeKey(.space, modifierFlags: [])
+        first.tap()
+        XCTAssertTrue(microphone.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(microphone.value as? String, "Muted")
+        // The other tab.
+        app.buttons["display.tab.screen"].tap()
+        XCTAssertTrue(app.buttons["display.mode.2"].waitForExistence(timeout: 5))
+        app.typeKey(.space, modifierFlags: [])
+        app.buttons["display.tab.deck"].tap()
+        XCTAssertTrue(microphone.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(microphone.value as? String, "Muted")
+        // Where it is seen, one press is enough.
+        app.closeControls()
+        app.openControls()
+        XCTAssertTrue(microphone.waitForExistence(timeout: 5))
+        onTheMicrophone()
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(waitUntil { microphone.value as? String != "Muted" })
     }
 
     /// A Mac's keys, with the one most of its shortcuts begin with.

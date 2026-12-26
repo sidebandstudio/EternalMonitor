@@ -73,6 +73,8 @@ struct DeckGrid: View {
             editor.edit(.add(page.id))
         }
             .modifier(FirstPlace(action: isFirst ? .deckAdd(page.id) : nil, frames: frames))
+            .disabled(editor.isAway)
+            .opacity(editor.isAway ? 0.5 : 1)
     }
 
     private var addWidth: Int { if case .key(let width) = keys?.add { width } else { 1 } }
@@ -122,6 +124,8 @@ enum DeckEdit: Equatable {
 struct DeckEditor {
     /// Changing is on: a tap opens the button's menu instead of pressing it.
     var isOn: Bool
+    /// The computer can't hear of a new button now.
+    var isAway = false
     let edit: (DeckEdit) -> Void
     let change: (DeckSaid.Change) -> Void
 }

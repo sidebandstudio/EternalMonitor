@@ -76,6 +76,24 @@ final class LocalizationTests: XCTestCase {
         }
     }
 
+    /// The button on the computer that leads to this device's settings, as
+    /// host/src/i18n/strings names it. A Mac has the same one as a PC.
+    func testTheWayToTheSettingsOnTheComputerNamesItsButton() {
+        let button: [AppLanguage: String] = [
+            .en: "iPad settings", .es: "Ajustes del iPad", .ar: "إعدادات iPad", .zhHans: "iPad 设置", .hi: "iPad की सेटिंग्स",
+            .ru: "Настройки iPad", .ja: "iPadの設定", .ptBR: "Configurações do iPad", .fr: "Paramètres de l’iPad",
+            .de: "iPad-Einstellungen", .ko: "iPad 설정",
+        ]
+        for language in AppLanguage.allCases {
+            LanguageStore.shared.choice = language
+            for isMac in [true, false] {
+                let words = SettingsMoved(pc: "Studio", isMac: isMac).words
+                XCTAssertTrue(words.contains(DeviceNoun.worded(button[language]!)), "\(language.rawValue): \(words)")
+                XCTAssertTrue(words.contains("Studio"), words)
+            }
+        }
+    }
+
     /// Every language has exactly English's strings, none empty, each with
     /// the same placeholders.
     func testEveryLanguageHasEveryString() throws {
@@ -202,6 +220,25 @@ final class RightToLeftMappingTests: XCTestCase {
         ContentRectMapper(viewSize: relay.bounds.size, videoSize: CGSize(width: 1920, height: 1080), fit: .fit)
             .normalize(relay.convert(point, from: nil))
             .map { CGPoint(x: Double($0.x) / 65535, y: Double($0.y) / 65535) }
+    }
+
+    /// VoiceOver doesn't promise touch where Drawing mode takes none.
+    func testThePictureSaysThatFingersDoNothingInDrawingMode() {
+        let previous = LanguageStore.shared.choice
+        defer { LanguageStore.shared.choice = previous }
+        let relay = RelayTouchUIView()
+        for language in AppLanguage.allCases {
+            LanguageStore.shared.choice = language
+            for (mac, words) in [(false, L("Remote control surface. Touches control the PC.")),
+                                 (true, L("Remote control surface. Touches control the PC.", on: .mac))] {
+                relay.macKeys = mac
+                for drawing in [false, true, false] {
+                    relay.drawingMode = drawing
+                    relay.updateLanguage()
+                    XCTAssertEqual(relay.accessibilityLabel, drawing ? L("Drawing mode is on, so your fingers do nothing on the picture") : words)
+                }
+            }
+        }
     }
 
     func testStreamSurfaceKeepsLeftToRightUnderArabic() throws {

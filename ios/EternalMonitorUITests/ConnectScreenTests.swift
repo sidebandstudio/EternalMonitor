@@ -181,6 +181,34 @@ final class ConnectScreenTests: UITestCase {
         XCTAssertTrue(app.buttons["connect.button"].isEnabled)
     }
 
+    /// The address used last is where typing starts, and never comes over
+    /// what somebody typed or took away.
+    func testATypedAddressIsNotReplaced() {
+        let app = launch("none", ["-lastHost", "192.168.1.77", "-lastPort", "9922"])
+        let port = app.textFields["connect.port"]
+        XCTAssertEqual(openAddress(app).value as? String, "192.168.1.77")
+        XCTAssertEqual(port.value as? String, "9922")
+        func delete(_ count: Int, of field: XCUIElement) {
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count))
+        }
+        // On an iPad the first tap can put only the keyboard away.
+        func goBack() {
+            for _ in 0..<3 where !app.buttons["connect.type"].waitForExistence(timeout: 1) { app.buttons["connect.addressBack"].tap() }
+        }
+        delete(2, of: app.textFields["connect.host"])
+        delete(1, of: port)
+        goBack()
+        XCTAssertEqual(openAddress(app).value as? String, "192.168.1.")
+        XCTAssertEqual(port.value as? String, "992")
+        delete(10, of: app.textFields["connect.host"])
+        goBack()
+        // Empty, it reads as its example.
+        XCTAssertFalse((openAddress(app).value as? String ?? "").contains("77"))
+        XCTAssertFalse(app.buttons["connect.button"].isEnabled)
+        XCTAssertEqual(port.value as? String, "992")
+    }
+
     func testCustomPortIsKeptUntilTheUserChooses() {
         let app = launch("address", ["-lastHost", "studio.local:9888", "-lastPort", "9955"])
         let keep = app.buttons["Keep 9955"]
