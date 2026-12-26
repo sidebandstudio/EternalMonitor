@@ -142,7 +142,8 @@ fn verified_setup_runs_silently_then_the_app_starts() {
         UpdateResult::read(&c.dir.join(RESULT_FILE)),
         Some(UpdateResult::Setup {
             exit: 0,
-            files_in_use: false
+            files_in_use: false,
+            detail: None,
         })
     );
 }
@@ -220,7 +221,8 @@ fn a_failing_setup_still_brings_the_app_back() {
         UpdateResult::read(&c.dir.join(RESULT_FILE)),
         Some(UpdateResult::Setup {
             exit: 7,
-            files_in_use: false
+            files_in_use: false,
+            detail: None,
         })
     );
 }
@@ -239,7 +241,8 @@ fn a_setup_stopped_by_a_file_in_use_says_so() {
         UpdateResult::read(&c.dir.join(RESULT_FILE)),
         Some(UpdateResult::Setup {
             exit: 5,
-            files_in_use: true
+            files_in_use: true,
+            detail: None,
         })
     );
 }
@@ -264,8 +267,29 @@ fn an_agents_helper_is_ended_for_the_update() {
         UpdateResult::read(&c.dir.join(RESULT_FILE)),
         Some(UpdateResult::Setup {
             exit: 0,
-            files_in_use: false
+            files_in_use: false,
+            detail: None,
         })
     );
     assert!(appears(&c.dir.join("relaunched"), Duration::from_secs(60)));
+}
+
+#[test]
+fn the_local_holders_name_stays_out_of_the_result_for_the_app() {
+    let mut c = case(
+        "locked-dll",
+        r#"cat > "$(dirname "$0")/setup.log" <<'LOG'
+2026-12-02 13:00:00.000   File holder before shutdown: C:\Program Files\EternalMonitor\avcodec-61.dll - Private Service (service, pid 33, status 1)
+2026-12-02 13:00:01.000   The existing file appears to be in use. EM file busy: avcodec-61.dll 32 service
+LOG
+exit 7"#,
+    );
+    assert_eq!(run(&mut c), (READY.to_string(), 0));
+    let result = std::fs::read_to_string(c.dir.join(RESULT_FILE)).unwrap();
+    // Earlier apps read exactly the first two keys and ignore the new one.
+    assert_eq!(
+        result,
+        "setup_exit=7\nfiles_in_use=1\nfile_busy=avcodec-61.dll 32 service\n"
+    );
+    assert_eq!(UpdateResult::parse(&result).unwrap().to_text(), result);
 }

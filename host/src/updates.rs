@@ -1417,8 +1417,21 @@ fn take_pending(current: &str, saved: &mut Saved) -> Option<(String, Previous)> 
         return Some((from, ended));
     }
     match &result {
-        Some(UpdateResult::Setup { exit, files_in_use }) => {
-            tracing::warn!(%from, %to, setup_exit = exit, files_in_use, "Update did not finish")
+        Some(UpdateResult::Setup {
+            exit,
+            files_in_use,
+            detail,
+        }) => {
+            if let Some(eternal_updater::SetupDetail::FileBusy {
+                file,
+                error,
+                holder,
+            }) = detail
+            {
+                tracing::warn!(%from, %to, setup_exit = exit, files_in_use, file, win_error = error, holder, "Update did not finish");
+            } else {
+                tracing::warn!(%from, %to, setup_exit = exit, files_in_use, "Update did not finish");
+            }
         }
         Some(UpdateResult::Skipped(reason)) => {
             tracing::warn!(%from, %to, %reason, "Update did not finish")

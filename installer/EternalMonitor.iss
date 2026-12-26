@@ -616,7 +616,11 @@ begin
       if List[I].Name[J] >= 32 then
         Name := Name + Chr(List[I].Name[J]);
     end;
-    Category := HolderKind(List[I]);
+    { Once the program has exited there is no process path left to query. }
+    if (List[I].Status and 2) <> 0 then
+      Category := 'closed'
+    else
+      Category := HolderKind(List[I]);
     Log('File holder ' + When + ' shutdown: ' + Path + ' - ' + Name +
       ' (' + Category + ', pid ' + IntToStr(List[I].Pid) +
       ', status ' + IntToStr(List[I].Status) + ')');

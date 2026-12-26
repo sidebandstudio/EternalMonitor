@@ -2167,6 +2167,11 @@ fn a_failed_update_is_logged_and_explained_from_the_helper_s_result() {
             "setup_exit=5 files_in_use=true",
             Failure::FilesInUse,
         ),
+        (
+            "setup_exit=7\nfiles_in_use=1\nfile_busy=avcodec-61.dll 32 service\n",
+            "file=\"avcodec-61.dll\" win_error=32 holder=\"service\"",
+            Failure::FilesInUse,
+        ),
         // Another copy did not close, so Setup never ran.
         (
             "reason=another-copy-open\n",

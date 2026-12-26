@@ -1462,8 +1462,11 @@ begin
     exit;
   { Before anything happened there is nothing to ask. }
   Confirm := False;
-  if CurPageID = wpInstalling then
+  if CurPageID = wpInstalling then begin
     Cancel := MsgBox(T('StopQuestion'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+    if Cancel then
+      Log('EM cancelled by user.');
+  end;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
