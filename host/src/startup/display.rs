@@ -95,6 +95,39 @@ pub(crate) fn change<P: FnMut()>(enabled: bool, progress: P, run: impl FnOnce(P)
     }
 }
 
+/// A timer can outlive the host's ownership of the screen. Unlike an
+/// explicit change it can wait for the next tick if the lock is busy.
+pub(crate) fn retry_disable(run: impl FnOnce(bool) -> bool) {
+    if let Some((path, lock)) = paths() {
+        retry_at(&path, &lock, ProcessId::is_running, run);
+    }
+}
+
+fn retry_at(
+    path: &Path,
+    lock: &Path,
+    running: impl FnOnce(ProcessId) -> bool,
+    run: impl FnOnce(bool) -> bool,
+) {
+    let Ok(_driver) = super::lock::try_lock(lock) else {
+        return;
+    };
+    let me = ProcessId::current();
+    let other = match fs::read_to_string(path) {
+        Ok(text) => {
+            let Some(owner) = ProcessId::from_name(text.trim()) else {
+                return;
+            };
+            owner != me && running(owner)
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+        Err(_) => return,
+    };
+    if run(other) && !other {
+        let _ = delete_if_owned(path, me, || true, true);
+    }
+}
+
 fn change_at<P: FnMut()>(
     path: &Path,
     lock: &Path,
@@ -523,6 +556,44 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ))
+    }
+
+    #[test]
+    fn a_timer_checks_the_owner_with_the_driver_locked() {
+        let path = owner_file("retry");
+        let lock = path.with_extension("lock");
+        let other = ProcessId { pid: 7, start: 1 };
+        record(&path, other).unwrap();
+        let held = super::super::lock::try_lock(&lock).unwrap();
+        retry_at(&path, &lock, |_| panic!(), |_| panic!());
+        drop(held);
+        let mut saw_other = None;
+        retry_at(
+            &path,
+            &lock,
+            |owner| {
+                assert!(super::super::lock::try_lock(&lock).is_err());
+                owner == other
+            },
+            |taken| {
+                saw_other = Some(taken);
+                true
+            },
+        );
+        assert_eq!(saw_other, Some(true));
+        assert_eq!(owner_at(&path), Some(other));
+        record(&path, ProcessId::current()).unwrap();
+        retry_at(
+            &path,
+            &lock,
+            |_| panic!(),
+            |taken| {
+                assert!(!taken);
+                true
+            },
+        );
+        assert!(!path.exists());
+        let _ = fs::remove_file(lock);
     }
 
     #[test]

@@ -60,6 +60,7 @@ enum Gate {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TaskOutcome {
     Done,
+    TakenOver,
     TimedOut,
     Queued,
     Missing,
@@ -86,7 +87,7 @@ impl TaskOutcome {
             Self::TimedOut => Err("display task timed out"),
             Self::Queued => Err("display task queued"),
             Self::Missing | Self::MissingBeforeRun => Err("display tasks missing"),
-            Self::Done => Err("display task finished"),
+            Self::Done | Self::TakenOver => Err("display task finished"),
         }
     }
 
@@ -218,6 +219,7 @@ impl TaskGate {
             TaskOutcome::Missing | TaskOutcome::MissingBeforeRun => {
                 self.health = VddTaskHealth::TasksMissing
             }
+            TaskOutcome::TakenOver => self.enable_ran = false,
             TaskOutcome::Rejected | TaskOutcome::Failed(_) => {}
         }
     }
@@ -399,7 +401,7 @@ impl DriverTasks {
         let outcome = run(enabled, &mut progress);
         self.gate.lock().after(enabled, outcome, Instant::now());
         match outcome {
-            TaskOutcome::Done => Ok(()),
+            TaskOutcome::Done | TaskOutcome::TakenOver => Ok(()),
             TaskOutcome::Rejected | TaskOutcome::MissingBeforeRun => Err(TaskFailure::Rejected),
             _ => Err(TaskFailure::Unknown),
         }
@@ -614,13 +616,29 @@ pub(crate) enum TaskFailure {
 }
 
 #[cfg(windows)]
-pub(crate) fn disable_for_stream() -> Result<(), TaskFailure> {
+pub(crate) fn disable_for_stream(timed: bool) -> Result<(), TaskFailure> {
     TASKS.set_enabled_on_turn(
         false,
         Purpose::Attempt,
         || {},
         || {},
-        |enabled, progress| run_on_turn(enabled, Purpose::Attempt, progress),
+        |enabled, progress| {
+            if !timed {
+                return run_on_turn(enabled, Purpose::Attempt, progress);
+            }
+            let mut outcome = TaskOutcome::Failed(None);
+            crate::startup::display::retry_disable(|taken| {
+                outcome = if taken {
+                    TaskOutcome::TakenOver
+                } else if device_off() {
+                    TaskOutcome::Done
+                } else {
+                    run_guarded(false, Purpose::Attempt, progress)
+                };
+                outcome == TaskOutcome::Done
+            });
+            outcome
+        },
     )
 }
 
@@ -707,27 +725,31 @@ fn request_on_turn(
 #[cfg(windows)]
 fn run_on_turn(enabled: bool, purpose: Purpose, progress: &mut dyn FnMut()) -> TaskOutcome {
     let mut outcome = TaskOutcome::Failed(None);
-    // Read here, after the gate decided and before the task runs.
-    let display_off = TASKS.gate.lock().known_enabled == Some(false);
     crate::startup::display::change(enabled, progress, |progress| {
-        let change = crate::display_guard::Change {
-            enabled,
-            owner: crate::startup::ProcessId::current(),
-            log: log_screens,
-            display_off,
-            // Start-up, quit and panics: nothing streams it after.
-            cleanup: !enabled && purpose == Purpose::Cleanup,
-        };
-        outcome = crate::display_guard::around(
-            change,
-            || run_task(if enabled { TASK_ENABLE } else { TASK_DISABLE }, progress),
-            |outcome| *outcome == TaskOutcome::Done,
-            // Left on: the next turn off tries again.
-            || TaskOutcome::Rejected,
-        );
+        outcome = run_guarded(enabled, purpose, progress);
         outcome == TaskOutcome::Done
     });
     outcome
+}
+
+#[cfg(windows)]
+fn run_guarded(enabled: bool, purpose: Purpose, progress: &mut dyn FnMut()) -> TaskOutcome {
+    let display_off = TASKS.gate.lock().known_enabled == Some(false);
+    let change = crate::display_guard::Change {
+        enabled,
+        owner: crate::startup::ProcessId::current(),
+        log: log_screens,
+        display_off,
+        // Start-up, quit and panics: nothing streams it after.
+        cleanup: !enabled && purpose == Purpose::Cleanup,
+    };
+    crate::display_guard::around(
+        change,
+        || run_task(if enabled { TASK_ENABLE } else { TASK_DISABLE }, progress),
+        |outcome| *outcome == TaskOutcome::Done,
+        // Left on: the next turn off tries again.
+        || TaskOutcome::Rejected,
+    )
 }
 
 /// `run_on_turn` for the Disable at startup, at quit and in a panic.
