@@ -429,10 +429,12 @@ final class MetalRenderer {
             return nil
         }
 
+        // BT.601 has two numbers. NVIDIA's encoder writes 5, for which Apple
+        // has no constant, only a name made from the number.
         let matrixIndex: UInt32
         if let attachment = CVBufferCopyAttachment(pixelBuffer, kCVImageBufferYCbCrMatrixKey, nil),
            CFGetTypeID(attachment) == CFStringGetTypeID(),
-           (attachment as! CFString) == kCVImageBufferYCbCrMatrix_ITU_R_601_4 {
+           [5, 6].contains(CVYCbCrMatrixGetIntegerCodePointForString((attachment as! CFString))) {
             matrixIndex = 1
         } else {
             matrixIndex = 0 // BT.709 default

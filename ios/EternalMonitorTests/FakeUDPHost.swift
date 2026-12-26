@@ -123,7 +123,7 @@ final class FakeUDPHost: @unchecked Sendable {
     /// loaded machine's slow start does not reach. An attempt told the PC
     /// isn't streaming keeps its nonce and can be answered again.
     func acceptSession(status: HelloStatus = .ok, acceptedVersion: UInt8 = 2, hostCaps: UInt16 = 0,
-                       hostName: String = "Test PC", authToken: Data = Data(17...32), reason: String = "") -> Bool {
+                       hostName: String = "Test PC", authToken: Data = Data(17...32), reason: String = "", more: UInt32 = 0) -> Bool {
         for _ in 0..<100 {
             guard let (data, from, length) = receive() else { continue }
             guard case .hello2(let hello) = Wire.parseControl(data)?.message,
@@ -136,7 +136,7 @@ final class FakeUDPHost: @unchecked Sendable {
             lastAuthToken = hello.authToken
             lastHelloArrival = arrival
             send(Self.ack(nonce: hello.clientNonce, status: status, acceptedVersion: acceptedVersion,
-                          hostName: hostName, authToken: authToken, hostCaps: hostCaps, reason: reason))
+                          hostName: hostName, authToken: authToken, hostCaps: hostCaps, reason: reason, more: more))
             return true
         }
         return false
@@ -146,12 +146,12 @@ final class FakeUDPHost: @unchecked Sendable {
     /// with pairing token `authToken`: session 41, unless `status` refuses it.
     static func ack(nonce: UInt32, status: HelloStatus = .ok, acceptedVersion: UInt8 = 2,
                     hostName: String = "Test PC", authToken: Data = Data(17...32), hostCaps: UInt16 = 0,
-                    reason: String = "") -> Data {
+                    reason: String = "", more: UInt32 = 0) -> Data {
         Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .helloAck(HelloAck(
             status: status, acceptedVersion: acceptedVersion, clientNonce: nonce, sessionId: status == .ok ? 41 : 0,
             heartbeatIntervalMs: 1000, reportIntervalMs: 500, livenessTimeoutMs: 3000,
             streamConfig: StreamConfig(), hostName: hostName, authToken: authToken, hostCaps: hostCaps,
-            reason: reason)))
+            reason: reason, more: more)))
     }
 
     private func send(_ datagram: Data) {

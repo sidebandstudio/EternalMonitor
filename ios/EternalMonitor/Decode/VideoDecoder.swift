@@ -54,6 +54,8 @@ final class VideoDecoder {
     enum StreamCodec { case h264, hevc }
 
     private var formatDescription: CMVideoFormatDescription?
+    /// An older PC's colours: BT.601, whatever its stream says.
+    private var isAlwaysBT601 = false
     private var decompressionSession: VTDecompressionSession?
     private var codec: StreamCodec = .h264
     private var vps: Data?
@@ -208,6 +210,11 @@ final class VideoDecoder {
     /// The session's PC numbers sent frames contiguously per epoch.
     func setFrameSeqContiguous(_ contiguous: Bool) {
         decodeQueue.async { [weak self] in self?.continuity.frameSeqContiguous = contiguous }
+    }
+
+    /// The session's PC is an older one (`SessionInfo.isAlwaysBT601`).
+    func setAlwaysBT601(_ always: Bool) {
+        decodeQueue.async { [weak self] in self?.isAlwaysBT601 = always }
     }
 
     /// `seq`: the wire frame number of the picture that started it, when one did.
@@ -853,6 +860,7 @@ final class VideoDecoder {
             last &+= 1
             return last
         }
+        let isAlwaysBT601 = isAlwaysBT601
         let status = VTDecompressionSessionDecodeFrame(
             session,
             sampleBuffer: sampleBuffer,
@@ -873,6 +881,9 @@ final class VideoDecoder {
                 return
             }
             guard let pixelBuffer = imageBuffer else { return }
+            if isAlwaysBT601 {
+                CVBufferSetAttachment(pixelBuffer, kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_601_4, .shouldPropagate)
+            }
             self.lastDecodedUs.withLock { $0 = self.nowUs() }
             let ended = self.hold.withLock { current -> UInt64? in
                 guard let held = current, held.resumeGeneration == generation else { return nil }

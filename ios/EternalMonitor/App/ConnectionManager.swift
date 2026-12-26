@@ -2163,6 +2163,7 @@ final class ConnectionManager: ObservableObject {
             } else {
                 assembler?.repairEnabled = !isUSB && info.hostCaps & HelloAck.hostCapNack != 0
                 decoder?.setFrameSeqContiguous(info.hostCaps & HelloAck.hostCapContiguousFrameSeq != 0)
+                decoder?.setAlwaysBT601(info.isAlwaysBT601)
                 assembler?.framePeriodUs = 1_000_000 / UInt64(max(1, info.streamConfig.fps))
                 receiver?.setAcceptedSessionId(info.sessionId)
             }

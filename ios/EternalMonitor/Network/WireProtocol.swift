@@ -399,6 +399,9 @@ struct HelloAck: Equatable {
     var more: UInt32 = 0
     /// The PC takes `Fingers`, as a touchscreen's.
     static let moreTouch: UInt32 = 1 << 0
+    /// The picture says truly which colour table it was converted with, or
+    /// says nothing and is BT.709.
+    static let moreColours: UInt32 = 1 << 1
 }
 
 struct Heartbeat: Equatable {

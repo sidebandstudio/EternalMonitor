@@ -20,6 +20,11 @@ final class ControlChannel {
         var hostCaps: UInt16
         var more: UInt32 = 0
         var authToken: Data
+
+        /// A PC from before `HelloAck.moreColours` converted with BT.601, also
+        /// where its picture says BT.709: some AMD drivers write that by
+        /// themselves. A Mac's picture was always BT.709.
+        var isAlwaysBT601: Bool { more & HelloAck.moreColours == 0 && hostCaps & HelloAck.hostCapMac == 0 }
     }
 
     var onSessionEstablished: ((SessionInfo) -> Void)?
