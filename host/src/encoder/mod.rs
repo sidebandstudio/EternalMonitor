@@ -979,6 +979,7 @@ fn run_encode_loop(
         let on_direct3d =
             encoder.opened_encoder.ends_with("_nvenc") && nvenc::on_direct3d(&encoder.encoder);
         let calling = || on_direct3d.then(|| nvenc::DIRECT3D.enter());
+        let first_submission = encoder.frames_submitted == 0;
         let sent = if ready_packet {
             Ok(())
         } else if on_direct3d && direct3d_fault == Some(encoder.frames_submitted) {
@@ -1141,11 +1142,17 @@ fn run_encode_loop(
         }
         // AMF can silently ignore a usage it doesn't implement. Check the
         // first output while we still have its original picture to retry.
-        if encoder.amf_wait.is_some() && encoder.frames_submitted == 1 && encoded.is_none() {
+        // Once a picture has come out, a later fault belongs to ordinary
+        // card recovery. Let the returning card use this mode again.
+        let opening_wait = encoder
+            .amf_wait
+            .as_ref()
+            .filter(|_| first_submission && encoded.is_none());
+        if opening_wait.is_some() {
             session_error.get_or_insert_with(|| "AMF held the opening picture".to_string());
         }
         if let Some(error) = session_error {
-            if let Some(wait) = &encoder.amf_wait {
+            if let Some(wait) = opening_wait {
                 // Some drivers accept a usage at open but fail on input.
                 // Give the same card its usual settings and the first
                 // picture again before treating this as a card failure.
@@ -1178,7 +1185,7 @@ fn run_encode_loop(
             // On an idle desktop this may have been the only changed
             // picture. Reuse it if the card refused it and we still have
             // the buffer. Otherwise ask capture to redraw from its cache.
-            if rejected || encoder.amf_wait.is_some() {
+            if rejected || opening_wait.is_some() {
                 kept_frame = picture;
             }
             if kept_frame.is_none() {

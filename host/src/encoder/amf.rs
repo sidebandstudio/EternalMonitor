@@ -58,6 +58,17 @@ pub(super) struct OutputWait {
 }
 
 impl OutputWait {
+    #[cfg(test)]
+    pub(super) fn for_test() -> Self {
+        Self {
+            mode: Mode {
+                device_id: Some(u32::MAX),
+                hevc: false,
+            },
+            behind: Duration::ZERO,
+        }
+    }
+
     /// Ignore occasional slow pictures. If conversion and the driver together
     /// lose two pictures, let submissions overlap encoding again.
     pub(super) fn too_slow(&mut self, busy: Duration, budget: Duration) -> bool {
@@ -298,13 +309,7 @@ mod tests {
 
     #[test]
     fn sustained_work_over_budget_returns_to_overlapping_submissions() {
-        let mut wait = OutputWait {
-            mode: Mode {
-                device_id: None,
-                hevc: true,
-            },
-            behind: Duration::ZERO,
-        };
+        let mut wait = OutputWait::for_test();
         let budget = Duration::from_millis(16);
         for _ in 0..20 {
             assert!(!wait.too_slow(Duration::from_millis(19), budget));
