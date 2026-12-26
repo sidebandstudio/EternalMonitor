@@ -54,6 +54,25 @@ impl ReAdvertLog {
     }
 }
 
+/// Wake can leave the same address in place. In that case the daemon
+/// sees no interface change and peers can miss its announcement.
+#[cfg(not(target_os = "macos"))]
+static REFRESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn network_changed() {
+    if !REFRESH.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        crate::firewall::recheck_now();
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn refresh_due(changed: &std::sync::atomic::AtomicBool, renamed: bool, elapsed: Duration) -> bool {
+    changed.swap(false, std::sync::atomic::Ordering::AcqRel)
+        || renamed
+        || elapsed >= RE_ADVERT_INTERVAL
+}
+
 /// Registration is asynchronous. A successful enqueue alone doesn't
 /// mean an announcement was made, much less that a device heard it.
 static FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -139,6 +158,7 @@ pub fn advertise_service(
                 let mut deadline = Instant::now() + Duration::from_secs(8);
                 loop {
                     match events.recv_deadline(deadline) {
+                        Ok(DaemonEvent::IpAdd(_) | DaemonEvent::IpDel(_)) => network_changed(),
                         Ok(DaemonEvent::Announce(..)) => {
                             announced(true);
                             deadline =
@@ -164,10 +184,14 @@ pub fn advertise_service(
     let host_fqdn_for_thread = host_fqdn.clone();
     let instance_for_thread = instance_name.clone();
     let mut log = ReAdvertLog::default();
+    let mut last = Instant::now();
     thread::spawn(move || loop {
-        if computer.wait_for_change(&mut names_seen, RE_ADVERT_INTERVAL) {
-            info!("mDNS announces this computer's new name");
+        // Coalesce the burst of removals and additions on a Wi-Fi change.
+        let renamed = computer.wait_for_change(&mut names_seen, Duration::from_secs(2));
+        if !refresh_due(&REFRESH, renamed, last.elapsed()) {
+            continue;
         }
+        last = Instant::now();
         let Some(info) = build_service_info(
             port,
             &host_fqdn_for_thread,
@@ -764,6 +788,22 @@ mod tests {
         let info = build_service_info(9876, "PC.local.", "EternalMonitor (PC)", "PC", "2").unwrap();
         assert!(info.is_addr_auto());
         assert!(info.get_addresses().is_empty());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn wake_or_new_addresses_bring_the_next_announcement_forward() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let changed = AtomicBool::new(false);
+        let soon = Duration::from_secs(2);
+        assert!(!refresh_due(&changed, false, soon));
+        for _ in 0..3 {
+            changed.store(true, Ordering::Release);
+        }
+        assert!(refresh_due(&changed, false, soon));
+        assert!(!refresh_due(&changed, false, soon));
+        assert!(refresh_due(&changed, true, soon));
+        assert!(refresh_due(&changed, false, RE_ADVERT_INTERVAL));
     }
 
     /// The minute's re-advertisement is logged when its addresses change and
