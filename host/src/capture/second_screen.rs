@@ -1708,6 +1708,7 @@ impl PictureViewers {
         }
         self.ended(now);
         if shared.tablet_mode
+            || session.tablet_session()
             || session.presence() != (Presence::Watching { heard: true })
             || session
                 .peer()
@@ -3640,8 +3641,8 @@ mod tests {
     use super::*;
     use crate::arrangement::Failed;
     use crate::capture::tests::{
-        connect_buttons, connect_ipad, connect_ipad_at, connect_viewer, prepare_for_connected,
-        reconcile_virtual_display,
+        connect_buttons, connect_ipad, connect_ipad_at, connect_tablet, connect_viewer,
+        prepare_for_connected, reconcile_virtual_display,
     };
     use crate::transport::link::LinkId;
     use crate::vdd_settings::{Orientation, TextSize};
@@ -3761,6 +3762,10 @@ mod tests {
         assert!(!viewers.arrived(&s, now));
         disconnect(&s);
         s.tablet_mode = false;
+        // A capture from before the mode change still has the old mode.
+        connect_tablet(&s, 1);
+        assert!(!viewers.arrived(&s, now));
+        disconnect(&s);
         connect_ipad(&s, 1, (1488, 2266));
         assert!(viewers.arrived(&s, now));
     }
