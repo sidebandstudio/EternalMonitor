@@ -49,6 +49,8 @@ fn wait_for_output(name: &str, options: &mut ffmpeg_next::Dictionary<'_>) {
     if name == "h264_amf" {
         // Restore lowlatency's gradual intra refresh. HQ turns it off.
         options.set("intra_refresh_mb", "255");
+        // Keep the old rate ceiling on fast motion at lower bitrates.
+        options.set("frame_skipping", "1");
     }
 }
 
@@ -253,6 +255,8 @@ mod tests {
             assert_eq!(options.get("vbaq"), Some("0"));
             let refresh = (name == "h264_amf").then_some("255");
             assert_eq!(options.get("intra_refresh_mb"), refresh);
+            let skips = (name == "h264_amf").then_some("1");
+            assert_eq!(options.get("frame_skipping"), skips);
             for (key, value) in super::super::open_options(name, &encoder).iter() {
                 if key != "usage" {
                     assert_eq!(options.get(key), Some(value), "{name} {key}");

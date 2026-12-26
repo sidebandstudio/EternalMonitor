@@ -118,7 +118,22 @@ impl CardRecovery {
             }
         }
         let trial = self.trial.as_mut()?;
-        match trial.picture(frame, now) {
+        let first = trial.state.frames_submitted == 0
+            && trial.state.accepts_frame(frame.width, frame.height);
+        let outcome = trial.picture(frame, now);
+        if first && !matches!(outcome, Ok(true)) {
+            if let Some(wait) = &trial.state.amf_wait {
+                // As when a stream opens: this card gets its usual settings
+                // before the try counts. The time of the failure stays, so
+                // they are due on the next capture.
+                wait.disable();
+                warn!("Trying AMF again without waiting for output");
+                self.trial = None;
+                self.attempts = self.attempts.saturating_sub(1);
+                return None;
+            }
+        }
+        match outcome {
             Ok(false) => None,
             Err(error) => {
                 warn!(%error, "The graphics encoder did not deliver a keyframe; the processor keeps streaming");

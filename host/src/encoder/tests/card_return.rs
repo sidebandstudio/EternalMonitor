@@ -149,6 +149,38 @@ fn refusals_and_failed_first_pictures_share_three_tries() {
 }
 
 #[test]
+fn a_returning_amd_card_tries_both_modes_before_a_try_counts() {
+    ffmpeg_next::init().unwrap();
+    let mut card = CardRecovery::default();
+    let mut at = Instant::now();
+    card.failed(at);
+    at += Duration::from_secs(10);
+    let name = "h264_amf";
+    assert!(card.due(at, name, true, &mut None, true));
+    card.starting(name);
+    let mut fast = failed_session();
+    fast.amf_wait = Some(amf::OutputWait::for_test());
+    let frame = capture();
+    assert!(card
+        .picture(Some((Ok(fast), reopen())), &frame, at)
+        .is_none());
+    // The usual settings are due at once, and count as the first try.
+    assert!(card.due(at, name, true, &mut None, true));
+    card.starting(name);
+    assert!(card
+        .picture(Some((Ok(failed_session()), reopen())), &frame, at)
+        .is_none());
+    at += Duration::from_secs(30);
+    assert!(!card.due(at - Duration::from_millis(1), name, true, &mut None, true));
+    assert!(card.due(at, name, true, &mut None, true));
+    card.starting(name);
+    assert!(card
+        .picture(Some((Ok(session()), reopen())), &frame, at)
+        .is_some());
+    assert!(!card.waiting());
+}
+
+#[test]
 fn a_card_that_fails_again_soon_stays_off() {
     ffmpeg_next::init().unwrap();
     for (seconds, retry) in [(1, false), (60, true)] {
