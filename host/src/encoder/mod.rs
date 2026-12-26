@@ -25,6 +25,7 @@ use input::{select_input, EncoderInput};
 mod keeping_up;
 use keeping_up::{SleepingCard, WideScreen};
 mod nvenc;
+mod recovery;
 #[cfg(target_os = "macos")]
 pub mod videotoolbox;
 #[cfg(target_os = "macos")]
@@ -246,6 +247,7 @@ fn run_encode_loop(
     let mut sleeping_card = SleepingCard::new();
     let mut wide_screen = WideScreen::new();
     let mut stall_recovery = StallRecovery::default();
+    let mut card = recovery::CardRecovery::default();
     // An open in the lane going on in the background while libx264 streams.
     let mut background: Option<Behind> = None;
     // When a picture is due while no session is open: FIRST_PICTURE_WAIT
@@ -277,8 +279,8 @@ fn run_encode_loop(
     let mut owed_keyframe: Option<OwedKeyframe> = None;
     let mut cadence = CaptureCadence::default();
     let mut idle_since: Option<Instant> = None;
-    // A frame whose encoder failed to open goes to the next one: on a still
-    // desktop another could be most of a second away.
+    // Hand a retained frame to the next encoder if opening or submission
+    // fails. On a still desktop another could be most of a second away.
     let mut kept_frame: Option<RawFrame> = None;
     loop {
         let (raw_frame, given_again) = match owed_keyframe.as_mut() {
@@ -301,6 +303,7 @@ fn run_encode_loop(
                         encoder_state = None;
                         background = None;
                         first_picture_by = None;
+                        card.discard_trial();
                         pending_keyframe = false;
                         idle_since = None;
                         shared.force_next_idr.store(true, Ordering::SeqCst);
@@ -325,6 +328,7 @@ fn run_encode_loop(
                         encoder_state = None;
                         background = None;
                         first_picture_by = None;
+                        card.discard_trial();
                         pending_keyframe = false;
                         idle_since = None;
                         shared.force_next_idr.store(true, Ordering::SeqCst);
@@ -444,17 +448,48 @@ fn run_encode_loop(
         } else {
             preferred
         };
+        // Nothing at the new size goes to the old buffers. Keeping NVENC
+        // alive through the next open saves the driver a cold start.
+        let mut prior_nvenc = None;
+        if encoder_state
+            .as_ref()
+            .is_some_and(|state| !state.accepts_frame(size.0, size.1))
+        {
+            info!(
+                width = size.0,
+                height = size.1,
+                "Opening the encoder at the new capture size"
+            );
+            prior_nvenc = encoder_state
+                .take()
+                .filter(|state| state.opened_encoder.ends_with("_nvenc"));
+            background = None;
+            stall_recovery.trying = false;
+            failed_reopen = None;
+            owed_keyframe = None;
+            pending_keyframe = true;
+        }
         // An HEVC open going on in the background is of no use once this
         // frame wants H.264: the stream goes on, and reopens from there.
-        if drop_obsolete_background(&mut background, &preferred) {
+        if !card.waiting() && drop_obsolete_background(&mut background, &preferred) {
             stall_recovery.trying = false;
         }
         // No open given up on, or going on in the background, still holds
         // FFmpeg's lock. Until then, an open in that lane would only be
         // refused.
         let lane_clear = crate::stall::abandoned(crate::stall::Call::EncoderOpen) == 0;
-        let desired_encoder =
-            stall_recovery.encoder_for_frame(&preferred, Instant::now(), lane_clear);
+        let now = Instant::now();
+        let desired_encoder = if card.due(
+            now,
+            &preferred,
+            encoder_state.is_some(),
+            &mut background,
+            lane_clear,
+        ) {
+            stall_recovery.encoder_for_frame(&preferred, now, lane_clear)
+        } else {
+            "libx264".into()
+        };
         // While an encoder opens in the background, libx264 streams on.
         let desired_encoder = match (&background, &encoder_state) {
             (Some(_), Some(state)) => state.opened_encoder.clone(),
@@ -506,20 +541,6 @@ fn run_encode_loop(
             )
         });
 
-        // Capture rebuilds at the new size after a display mode change (Radeon
-        // Super Resolution, VSR, GPU scaling, a resized virtual display). The
-        // open session's frame buffers no longer fit.
-        let size_changed = encoder_state
-            .as_ref()
-            .is_some_and(|state| !state.accepts_frame(raw_frame.width, raw_frame.height));
-        if size_changed {
-            if let Some(behind) = background.take() {
-                info!(
-                    encoder = behind.open.encoder(),
-                    "The capture size changed while an encoder opened in the background; that session will not be used"
-                );
-            }
-        }
         // Latch requests before deciding whether to reopen. Requests received
         // during the rate limit must survive until AMF can emit an IDR.
         pending_keyframe |= shared.force_next_idr.swap(false, Ordering::SeqCst);
@@ -532,25 +553,36 @@ fn run_encode_loop(
                 )
             });
 
+        let mut ready_packet = false;
         if encoder_state.is_none() {
             let picture_by =
                 *first_picture_by.get_or_insert_with(|| Instant::now() + FIRST_PICTURE_WAIT);
-            match open(
-                &desired_encoder,
-                raw_frame.width,
-                raw_frame.height,
-                desired_bitrate,
-                target_fps,
-                &mut input_mode,
-                first_open(&desired_encoder, picture_by),
-                &mut opening,
-            ) {
+            let open_at_size = |how| {
+                let saved = input_mode;
+                let opened = open(
+                    &desired_encoder,
+                    raw_frame.width,
+                    raw_frame.height,
+                    desired_bitrate,
+                    target_fps,
+                    &mut input_mode,
+                    how,
+                    &mut opening,
+                );
+                // Refused only because the previous session still holds its
+                // place on the card. That says nothing about the input.
+                if matches!(how, Opening::Replacing(_)) && opened.is_err() {
+                    input_mode = saved;
+                }
+                opened
+            };
+            match nvenc::at_new_size(prior_nvenc, &desired_encoder, picture_by, open_at_size) {
                 Ok(state) => {
                     encoder_state = Some(state);
                     first_picture_by = None;
                     bitrate_pacer.opened(Instant::now());
                     stall_recovery.opened(&desired_encoder, &preferred);
-                    if !note_opened(&desired_encoder, target_fps, too_large) {
+                    if !note_opened(&desired_encoder, target_fps, too_large && !card.waiting()) {
                         return Ok(());
                     }
                 }
@@ -590,6 +622,11 @@ fn run_encode_loop(
                     );
                     // After a stall HEVC is tried again later.
                     let stalled = is_open_stall(e.as_ref());
+                    // An explicit HEVC encoder has no H.264 choice under
+                    // it. Retrying it here would keep this frame forever.
+                    if is_hevc_encoder(&encoder_name) {
+                        encoder_name = "libx264".into();
+                    }
                     let using = if too_large { "libx264" } else { &encoder_name };
                     if !stall_recovery.failed(stalled, &preferred, using, Instant::now()) {
                         hevc_open_failed = true;
@@ -676,7 +713,9 @@ fn run_encode_loop(
                 })
             }) {
                 let behind = background.take().expect("it was just polled");
-                if let Err(error) = &result {
+                // A failed trial is local to this pipeline. Remembering it
+                // for the whole launch would prevent the next attempt.
+                if let (Err(error), false) = (&result, card.waiting()) {
                     note_open_failure(
                         publisher,
                         (&LAUNCH_FAILURES, resets),
@@ -688,27 +727,23 @@ fn run_encode_loop(
                 }
                 Some((result, behind.reopen))
             } else if background.is_none()
-                && (size_changed
-                    || encoder_state.as_ref().is_some_and(|state| {
-                        reopen_needed(
-                            (
-                                &state.opened_encoder,
-                                state.opened_bitrate,
-                                state.opened_fps,
-                            ),
-                            (&desired_encoder, wanted_bitrate, target_fps),
-                            keyframe_reopen,
-                            failed_reopen.as_ref(),
-                            lane_clear,
-                        )
-                    }))
+                && encoder_state.as_ref().is_some_and(|state| {
+                    reopen_needed(
+                        (
+                            &state.opened_encoder,
+                            state.opened_bitrate,
+                            state.opened_fps,
+                        ),
+                        (&desired_encoder, wanted_bitrate, target_fps),
+                        keyframe_reopen,
+                        failed_reopen.as_ref(),
+                        lane_clear,
+                    )
+                })
             {
-                // Bitrate changed (ABR rung or the user's slider), the
-                // negotiated codec changed (HEVC toggle / client capability), the
-                // capture size changed (display mode change), or AMF owes a
-                // keyframe: hardware encoders ignore parameter pokes on an open
-                // context, so each means a session reopen (~50-200ms hiccup, no
-                // transport teardown, same stream epoch) followed by a forced IDR.
+                // A change of bitrate, frame rate or codec, or a keyframe
+                // AMF owes, can need a new session. It starts with an IDR
+                // on the same stream epoch.
                 // So does a try of the preferred encoder after a stalled open.
                 // Every reopen takes the newest bitrate target, paced or not.
                 if keyframe_reopen {
@@ -720,7 +755,6 @@ fn run_encode_loop(
                         let reason = reopen_reason(
                             (&s.opened_encoder, s.opened_fps),
                             (&desired_encoder, target_fps),
-                            size_changed,
                             keyframe_reopen,
                             stall_recovery
                                 .owed
@@ -731,10 +765,8 @@ fn run_encode_loop(
                     })
                     .unwrap_or_default();
                 stall_recovery.starting(&desired_encoder);
-                // The old session cannot take a frame of the new size.
-                let how = if size_changed {
-                    Opening::First
-                } else if opens_behind(&current_encoder, &desired_encoder) {
+                card.starting(&desired_encoder);
+                let how = if opens_behind(&current_encoder, &desired_encoder) {
                     Opening::Behind
                 } else {
                     Opening::Reopen
@@ -744,7 +776,6 @@ fn run_encode_loop(
                     from: previous,
                     current: current_encoder,
                     reason,
-                    size_changed,
                     keyframe: keyframe_reopen,
                     bitrate: desired_bitrate,
                     fps: target_fps,
@@ -783,6 +814,13 @@ fn run_encode_loop(
             } else {
                 None
             };
+            let reopened = if card.waiting() {
+                let checked = card.picture(reopened, &raw_frame, Instant::now());
+                ready_packet = !card.waiting();
+                checked
+            } else {
+                reopened
+            };
             match reopened {
                 None => {}
                 Some((Ok(state), reopen)) => {
@@ -792,7 +830,6 @@ fn run_encode_loop(
                         encoder = %reopen.encoder,
                         width = state.frame.width(),
                         height = state.frame.height(),
-                        size_changed = reopen.size_changed,
                         keyframe = reopen.keyframe,
                         reason = reopen.reason,
                         in_background = reopen.in_background,
@@ -802,40 +839,11 @@ fn run_encode_loop(
                     encoder_state = Some(state);
                     bitrate_pacer.opened(Instant::now());
                     failed_reopen = None;
-                    pending_keyframe = true;
+                    pending_keyframe = !ready_packet;
                     stall_recovery.opened(&reopen.encoder, &preferred);
                     if !note_opened(&reopen.encoder, opened_fps, too_large) {
                         return Ok(());
                     }
-                }
-                // The card refuses the new size as HEVC: the processor goes on
-                // with this frame, without a pipeline restart.
-                Some((Err(e), reopen))
-                    if reopen.size_changed && too_large && is_hevc_encoder(&reopen.encoder) =>
-                {
-                    warn!(
-                        encoder = %reopen.encoder,
-                        error = %e,
-                        "HEVC encoder failed to open at the new size — staying on H.264"
-                    );
-                    let stalled = is_open_stall(e.as_ref());
-                    if !stall_recovery.failed(stalled, &preferred, "libx264", Instant::now()) {
-                        hevc_open_failed = true;
-                    }
-                    encoder_state = None;
-                    owed_keyframe = None;
-                    kept_frame = Some(raw_frame);
-                    continue;
-                }
-                // The old session cannot take a frame of the new size. A
-                // pipeline restart opens a fresh encoder, with the software
-                // fallback if the hardware one rejects this size.
-                Some((Err(e), reopen)) if reopen.size_changed => {
-                    return Err(format!(
-                        "{} could not reopen at {}x{}: {e}",
-                        reopen.encoder, raw_frame.width, raw_frame.height
-                    )
-                    .into());
                 }
                 // The pipeline's first open, which went on in the background.
                 Some((Err(e), reopen)) if reopen.first => {
@@ -915,7 +923,9 @@ fn run_encode_loop(
         let follows = follows_fewer_pictures(&encoder.opened_encoder, refused_this_launch);
 
         let convert_start = Instant::now();
-        encoder.convert(&raw_frame.data, (raw_frame.width * 4) as usize)?;
+        if !ready_packet {
+            encoder.convert(&raw_frame.data, (raw_frame.width * 4) as usize)?;
+        }
         // The picture is kept only while a session's first keyframe may stay
         // inside the encoder, to be given to it again.
         let picture = (holds_last_frame(&encoder.opened_encoder)
@@ -937,21 +947,28 @@ fn run_encode_loop(
             info!("Encoder loop stopping (stop requested or generation superseded)");
             break;
         }
-        let pts = encoder.next_pts(raw_frame.timestamp, raw_frame.frame_number);
-        encoder.frame.set_pts(Some(pts));
-        let force_idr = take_keyframe_request(
-            &mut pending_keyframe,
-            &encoder.opened_encoder,
-            encoder.frames_submitted,
-        ) || test_idr_period
-            .is_some_and(|period| raw_frame.frame_number.is_multiple_of(period));
-        let _forced_intra = prepare_frame_for_encode(
-            &mut encoder.frame,
-            raw_frame.frame_number,
-            &encoder.opened_encoder,
-            &mut frames_since_last_idr,
-            force_idr,
-        );
+        let pts = if ready_packet {
+            // The trial already submitted this capture and got its first IDR.
+            frames_since_last_idr = 0;
+            encoder.last_pts
+        } else {
+            let pts = encoder.next_pts(raw_frame.timestamp, raw_frame.frame_number);
+            encoder.frame.set_pts(Some(pts));
+            let force_idr = take_keyframe_request(
+                &mut pending_keyframe,
+                &encoder.opened_encoder,
+                encoder.frames_submitted,
+            ) || test_idr_period
+                .is_some_and(|period| raw_frame.frame_number.is_multiple_of(period));
+            prepare_frame_for_encode(
+                &mut encoder.frame,
+                raw_frame.frame_number,
+                &encoder.opened_encoder,
+                &mut frames_since_last_idr,
+                force_idr,
+            );
+            pts
+        };
 
         let encode_start = Instant::now();
         // A bitrate Quick Sync took in place applies with this frame: an
@@ -965,28 +982,35 @@ fn run_encode_loop(
             .bitrate_change
             .is_some_and(|change| change.live == LiveBitrate::NvencReconfig)
             .then(crate::diagnostics::FfmpegWatch::start);
-        let mut reset_refused: Option<String> = None;
+        let by_card = is_hardware_encoder(&encoder.opened_encoder);
+        let mut session_error: Option<String> = None;
         // An error of a session on Direct3D: the next one opens on CUDA.
         let on_direct3d =
             encoder.opened_encoder.ends_with("_nvenc") && nvenc::on_direct3d(&encoder.encoder);
         let calling = || on_direct3d.then(|| nvenc::DIRECT3D.enter());
-        let sent = if on_direct3d && direct3d_fault == Some(encoder.frames_submitted) {
+        let sent = if ready_packet {
+            Ok(())
+        } else if on_direct3d && direct3d_fault == Some(encoder.frames_submitted) {
             Err(ffmpeg_next::Error::External)
         } else {
             let _inside = calling();
             encoder.send_frame(pts, raw_frame.timestamp, raw_frame.frame_number)
         };
+        let rejected = sent.is_err();
         if let Err(error) = sent {
-            if !qsv_change && !on_direct3d {
+            if !by_card {
                 return Err(error.into());
             }
-            reset_refused = Some(error.to_string());
+            session_error = Some(error.to_string());
         }
 
         let mut keyframe_out = false;
         let mut encoded = None;
-        while reset_refused.is_none() {
-            let received = {
+        let returned = ready_packet;
+        while session_error.is_none() {
+            let received = if std::mem::take(&mut ready_packet) {
+                Ok(())
+            } else {
                 let _inside = calling();
                 encoder.encoder.receive_packet(&mut encoder.packet)
             };
@@ -1088,6 +1112,12 @@ fn run_encode_loop(
 
                     let (timestamp, sequence) =
                         encoder.packet_origin((raw_frame.timestamp, raw_frame.frame_number));
+                    if returned && sequence < raw_frame.frame_number {
+                        // The card keeps a picture back and returned with an
+                        // older one. On a still desktop nothing else would
+                        // bring out the newest.
+                        shared.force_next_idr.store(true, Ordering::SeqCst);
+                    }
                     let nal = NALUnit {
                         data: nal_data,
                         sequence,
@@ -1107,36 +1137,53 @@ fn run_encode_loop(
                     }
                 }
                 Err(e) if is_eagain(&e) => break,
-                Err(e) if qsv_change || on_direct3d => reset_refused = Some(e.to_string()),
+                Err(e) if by_card => session_error = Some(e.to_string()),
                 Err(e) => return Err(e.into()),
             }
         }
         if let Some(watch) = nvenc_watch {
             if nvenc_reconfigured(&watch.finish()) {
                 encoder.bitrate_change = None;
-            } else if reset_refused.is_none() {
-                reset_refused = Some("NVENC did not reconfigure the session's bitrate".to_string());
+            } else if session_error.is_none() {
+                session_error = Some("NVENC did not reconfigure the session's bitrate".to_string());
             }
         }
-        if let Some(error) = reset_refused {
+        if let Some(error) = session_error {
             if on_direct3d {
                 nvenc::DIRECT3D.session_failed(&encoder.opened_encoder, &error);
-            } else {
-                let live = encoder
-                    .bitrate_change
-                    .map_or(LiveBitrate::QsvReset, |change| change.live);
-                live.refused().store(true, Ordering::Relaxed);
+            } else if let Some(change) = encoder.bitrate_change {
+                change.live.refused().store(true, Ordering::Relaxed);
                 warn!(
                     %error,
                     encoder = %encoder.opened_encoder,
                     bitrate = encoder.opened_bitrate,
                     "The encoder did not take the new bitrate on the open session; reopening it, as for its bitrate changes from now on"
                 );
+            } else {
+                // A card that opened successfully can still stop taking
+                // pictures. Keep capture and the connection running and
+                // start the next picture on the processor.
+                warn!(
+                    %error,
+                    encoder = %encoder.opened_encoder,
+                    "The graphics encoder stopped working, continuing on libx264"
+                );
+                card.failed(Instant::now());
+                background = None;
+                stall_recovery = StallRecovery::default();
+                failed_reopen = None;
+            }
+            // On an idle desktop this may have been the only changed
+            // picture. Reuse it if the card refused it and we still have
+            // the buffer. Otherwise ask capture to redraw from its cache.
+            if rejected {
+                kept_frame = picture;
+            }
+            if kept_frame.is_none() {
+                shared.force_next_idr.store(true, Ordering::SeqCst);
             }
             encoder_state = None;
             pending_keyframe = true;
-            // A kept picture belonged to that session; the new one starts
-            // with an IDR.
             owed_keyframe = None;
             continue;
         }
@@ -1156,7 +1203,6 @@ fn run_encode_loop(
                     crate::gpu_wake::wake(card, || true);
                 }
             }
-            let by_card = is_hardware_encoder(&encoder.opened_encoder);
             if too_large && wide_screen.picture(by_card, number, busy, now) {
                 info!(
                     now = if by_card {
@@ -1766,6 +1812,8 @@ enum Opening {
     /// whatever came before the open: a fallback's earlier tries, a BGRA
     /// open retried at YUV420, a call's thread that was slow to start.
     Probe(Instant),
+    /// A probe while the previous NVENC session still owns a slot.
+    Replacing(Instant),
     /// The live session, which goes on if the reopen is given up on. The
     /// picture freezes until then, so the limit is shorter.
     Reopen,
@@ -1850,7 +1898,7 @@ fn open_encoder_on(
     mut progress: &mut dyn FnMut(),
 ) -> Opened {
     let name = encoder_name.to_string();
-    let probing = matches!(opening, Opening::Probe(_));
+    let probing = matches!(opening, Opening::Probe(_) | Opening::Replacing(_));
     // On the thread that makes the call, where FFmpeg logs.
     let open = move || {
         let open = || {
@@ -1891,7 +1939,7 @@ fn wait_or_park<T, N: Fn() -> Instant>(
     progress: &mut impl FnMut(),
 ) -> Result<Result<T, crate::stall::Stall>, crate::stall::Pending<T, N>> {
     let waited = match opening {
-        Opening::Probe(by) => pending.wait_until(by, progress),
+        Opening::Probe(by) | Opening::Replacing(by) => pending.wait_until(by, progress),
         Opening::Behind => None,
         Opening::First | Opening::Reopen => pending.wait_up_to(Duration::MAX, progress),
     };
@@ -1916,7 +1964,7 @@ fn first_open(encoder_name: &str, by: Instant) -> Opening {
 
 fn open_limits(encoder_name: &str, opening: Opening) -> crate::stall::Limits {
     match opening {
-        Opening::First | Opening::Probe(_) | Opening::Behind => {
+        Opening::First | Opening::Probe(_) | Opening::Replacing(_) | Opening::Behind => {
             crate::stall::encoder_open_limits(encoder_name)
         }
         Opening::Reopen => crate::stall::encoder_reopen_limits(encoder_name),
@@ -2501,6 +2549,11 @@ fn open_session(
         opening,
         progress,
     );
+    // A card at its session limit can still open at this size once the
+    // preceding session is gone. Only remember the result of that try.
+    if matches!(opening, Opening::Replacing(_)) {
+        return opened;
+    }
     if let Err(error) = &opened {
         note_open_failure(
             publisher,
@@ -2641,7 +2694,6 @@ struct Reopening {
     /// The session that streams until it opens.
     current: String,
     reason: &'static str,
-    size_changed: bool,
     keyframe: bool,
     bitrate: u32,
     fps: u32,
@@ -2667,7 +2719,6 @@ impl Behind {
             from: bitrate,
             current: "libx264".to_string(),
             reason: "recovery",
-            size_changed: false,
             keyframe: false,
             bitrate: open.args.bitrate_bps,
             fps: open.args.target_fps,
@@ -2929,13 +2980,10 @@ impl BitratePacer {
 fn reopen_reason(
     opened: (&str, u32),
     wanted: (&str, u32),
-    size_changed: bool,
     keyframe: bool,
     owed_try: bool,
 ) -> &'static str {
-    if size_changed {
-        "size"
-    } else if opened.0 != wanted.0 {
+    if opened.0 != wanted.0 {
         if owed_try || is_hevc_encoder(opened.0) == is_hevc_encoder(wanted.0) {
             "recovery"
         } else {
@@ -3963,6 +4011,7 @@ fn find_ffmpeg_exe() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    mod card_return;
     use super::*;
     use crate::stats::PIPELINE_STATS;
 
@@ -6889,26 +6938,22 @@ mod tests {
     fn the_reopen_line_says_why() {
         let nvenc = ("h264_nvenc", 60);
         let x264 = ("libx264", 60);
-        assert_eq!(reopen_reason(nvenc, nvenc, false, false, false), "bitrate");
+        assert_eq!(reopen_reason(nvenc, nvenc, false, false), "bitrate");
         assert_eq!(
-            reopen_reason(nvenc, ("h264_nvenc", 30), false, false, false),
+            reopen_reason(nvenc, ("h264_nvenc", 30), false, false),
             "fps"
         );
         assert_eq!(
-            reopen_reason(nvenc, ("hevc_nvenc", 60), false, false, false),
+            reopen_reason(nvenc, ("hevc_nvenc", 60), false, false),
             "codec"
         );
-        assert_eq!(reopen_reason(x264, nvenc, false, false, true), "recovery");
+        assert_eq!(reopen_reason(x264, nvenc, false, true), "recovery");
         assert_eq!(
-            reopen_reason(x264, ("hevc_nvenc", 60), false, false, true),
+            reopen_reason(x264, ("hevc_nvenc", 60), false, true),
             "recovery"
         );
         let amf = ("h264_amf", 60);
-        assert_eq!(reopen_reason(amf, amf, false, true, false), "keyframe");
-        assert_eq!(
-            reopen_reason(nvenc, ("hevc_nvenc", 30), true, true, false),
-            "size"
-        );
+        assert_eq!(reopen_reason(amf, amf, true, false), "keyframe");
     }
 
     #[test]
@@ -8802,7 +8847,18 @@ mod tests {
                 ("hevc_nvenc".to_string(), false)
             ]
         );
-        assert_eq!(tried, ["hevc_nvenc", "hevc_nvenc", "libx264", "hevc_nvenc"]);
+        // The tall size was refused both with the previous session
+        // held and with its slot free. Turning back still takes one open.
+        assert_eq!(
+            tried,
+            [
+                "hevc_nvenc",
+                "hevc_nvenc",
+                "hevc_nvenc",
+                "libx264",
+                "hevc_nvenc"
+            ]
+        );
     }
 
     /// A very wide screen on the processor says nothing about the second
@@ -8976,6 +9032,195 @@ mod tests {
         });
         *stats.lock() = previous;
         named
+    }
+
+    /// A card with no free session refuses the overlap at a new size. The
+    /// next open gets the place that was freed, with the input it had.
+    #[test]
+    fn a_full_card_keeps_its_input_after_a_resize() {
+        if ffmpeg_next::init().is_err()
+            || ffmpeg_next::encoder::find_by_name("h264_nvenc").is_none()
+        {
+            return;
+        }
+        let _alone = crate::supervisor::ENCODE_LOOP_TEST.lock();
+        let _audio = crate::audio::STATS_TEST_LOCK.lock();
+        let previous = PIPELINE_STATS.lock().clone();
+        let shared = SharedControl::new(0, 8_000_000);
+        shared.running.store(true, Ordering::SeqCst);
+        *shared.encoder_override.lock() = Some("h264_nvenc".into());
+        let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
+        PIPELINE_STATS.lock().mark_pipeline_started();
+        let (source, frames) = crate::capture::frame_slot();
+        let (sender, mut nals) = mpsc::channel(16);
+        let picture = |number, width: u32| RawFrame {
+            timestamp: Instant::now(),
+            frame_number: number,
+            data: std::sync::Arc::new(crate::capture::frame_buffer((width * 96 * 4) as usize)),
+            width,
+            height: 96,
+            cached: false,
+            #[cfg(target_os = "macos")]
+            surface: None,
+        };
+        source.publish(picture(1, 128));
+        let mut opens = Vec::new();
+        let result = run_encode_loop(
+            frames,
+            sender,
+            shared,
+            GpuInfo::software_fallback(),
+            generation,
+            |_, width, height, bitrate, fps, input, how, progress| {
+                opens.push((width, *input));
+                if matches!(how, Opening::Replacing(_)) {
+                    *input = EncoderInput::Yuv420;
+                    return Err("no free session".into());
+                }
+                let mut state = EncoderState::new(
+                    a_publisher(),
+                    "libx264",
+                    width,
+                    height,
+                    bitrate,
+                    fps,
+                    &mut EncoderInput::Yuv420,
+                    Opening::First,
+                    progress,
+                )?;
+                state.opened_encoder = "h264_nvenc".into();
+                if width == 128 {
+                    source.publish(picture(2, 160));
+                }
+                source.close();
+                Ok(state)
+            },
+        );
+        *PIPELINE_STATS.lock() = previous;
+        result.unwrap();
+        assert_eq!(
+            opens,
+            [
+                (128, EncoderInput::Automatic),
+                (160, EncoderInput::Automatic),
+                (160, EncoderInput::Automatic)
+            ]
+        );
+        let mut sent = Vec::new();
+        while let Some(nal) = nals.blocking_recv() {
+            sent.push((nal.sequence, nal.is_keyframe));
+        }
+        assert_eq!(sent, [(1, true), (2, true)]);
+    }
+
+    /// A driver can refuse the new size while the old stream is still open.
+    /// The new picture must go out without restarting capture or transport.
+    #[test]
+    fn a_refused_resize_keeps_the_stream_on_the_processor() {
+        ffmpeg_next::init().unwrap();
+        let resized = std::sync::atomic::AtomicBool::new(false);
+        let mut opened = false;
+        let mut refused = false;
+        let gpu = GpuInfo {
+            encoder_name: "mpeg4".to_string(),
+            ..GpuInfo::software_fallback()
+        };
+        let mut pictures = Vec::new();
+        let named = stream_to(
+            |mut nals, _| {
+                while let Some(nal) = nals.blocking_recv() {
+                    if nal.is_keyframe {
+                        let codec =
+                            ffmpeg_next::decoder::find(ffmpeg_next::codec::Id::H264).unwrap();
+                        let mut decoder = ffmpeg_next::codec::Context::new_with_codec(codec)
+                            .decoder()
+                            .video()
+                            .unwrap();
+                        decoder
+                            .send_packet(&ffmpeg_next::Packet::copy(&nal.data))
+                            .unwrap();
+                        let mut picture = ffmpeg_next::frame::Video::empty();
+                        decoder.receive_frame(&mut picture).unwrap();
+                        pictures.push((picture.width(), picture.height()));
+                    }
+                }
+            },
+            || {
+                if resized.load(Ordering::SeqCst) {
+                    (96, 64)
+                } else {
+                    (64, 64)
+                }
+            },
+            gpu,
+            |_| {},
+            |name| {
+                if name == "mpeg4" && std::mem::replace(&mut opened, true) {
+                    refused = true;
+                    return Some(Err("size refused".into()));
+                }
+                None
+            },
+            |encoder| {
+                if encoder == "mpeg4" {
+                    resized.store(true, Ordering::SeqCst);
+                }
+                encoder == "libx264"
+            },
+        );
+        assert!(refused);
+        assert_eq!(pictures.first(), Some(&(64, 64)));
+        assert_eq!(pictures.last(), Some(&(96, 64)));
+        assert_eq!(
+            named,
+            [("mpeg4".to_string(), false), ("libx264".to_string(), true)]
+        );
+    }
+
+    /// An open card session stops accepting frames. An encoder drained
+    /// before its first picture gives send_frame a real FFmpeg error.
+    #[test]
+    fn a_failed_card_session_keeps_streaming_from_the_processor() {
+        ffmpeg_next::init().unwrap();
+        let mut tried = Vec::new();
+        let mut keyframe = false;
+        stream_to(
+            |mut nals, _| {
+                while let Some(nal) = nals.blocking_recv() {
+                    keyframe |= nal.is_keyframe;
+                }
+            },
+            || (64, 64),
+            GpuInfo {
+                encoder_name: "mpeg4".to_string(),
+                ..GpuInfo::software_fallback()
+            },
+            |_| {},
+            |name| {
+                tried.push(name.to_string());
+                if name == "libx264" {
+                    return None;
+                }
+                let mut state = EncoderState::new(
+                    a_publisher(),
+                    "libx264",
+                    64,
+                    64,
+                    8_000_000,
+                    60,
+                    &mut EncoderInput::Yuv420,
+                    Opening::First,
+                    &mut || {},
+                )
+                .unwrap();
+                state.opened_encoder = "h264_amf".into();
+                state.encoder.send_eof().unwrap();
+                Some(Ok(state))
+            },
+            |encoder| encoder == "libx264",
+        );
+        assert_eq!(tried, ["mpeg4", "libx264"]);
+        assert!(keyframe);
     }
 
     /// H.265 takes long to open, so the processor streams meanwhile, and

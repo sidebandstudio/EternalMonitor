@@ -107,6 +107,26 @@ impl Direct3d {
     }
 }
 
+/// Release the previous session once the new open is under way. If the
+/// card refused a second session, retry once with the slot free and on
+/// the original deadline. A parked or stalled open still owns the lane.
+pub(super) fn at_new_size<T, P>(
+    prior: Option<P>,
+    name: &str,
+    by: Instant,
+    mut open: impl FnMut(super::Opening) -> Result<T, Box<dyn std::error::Error + Send + Sync>>,
+) -> Result<T, Box<dyn std::error::Error + Send + Sync>> {
+    if prior.is_some() && name.ends_with("_nvenc") {
+        let result = open(super::Opening::Replacing(by));
+        match result {
+            Err(error) if !super::is_open_stall(error.as_ref()) => {}
+            other => return other,
+        }
+    }
+    drop(prior);
+    open(super::first_open(name, by))
+}
+
 /// Opens NVENC on Direct3D, or on CUDA where that fails.
 pub(super) fn open(
     name: &str,
@@ -199,6 +219,35 @@ pub(super) fn on_direct3d(encoder: &Encoder) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resize_releases_the_old_session_before_retrying_a_full_card() {
+        use super::super::Opening;
+        use std::sync::Arc;
+        let by = Instant::now() + SLOW;
+        for limit in [1, 2] {
+            let slot = Arc::new(());
+            let previous = Arc::downgrade(&slot);
+            let mut tries = 0;
+            let opened = at_new_size(Some(slot), "h264_nvenc", by, |how| {
+                tries += 1;
+                if tries == 1 {
+                    assert_eq!(how, Opening::Replacing(by));
+                    assert!(previous.upgrade().is_some());
+                    if limit == 1 {
+                        return Err("no free session".into());
+                    }
+                } else {
+                    assert_eq!(how, Opening::Probe(by));
+                    assert!(previous.upgrade().is_none());
+                }
+                Ok(())
+            });
+            opened.unwrap();
+            assert_eq!(tries, if limit == 1 { 2 } else { 1 });
+            assert!(previous.upgrade().is_none());
+        }
+    }
 
     fn opens(way: &Direct3d, direct3d: Result<(), &str>, cuda: Result<(), &str>) -> String {
         match way.open(

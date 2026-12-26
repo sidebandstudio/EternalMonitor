@@ -159,7 +159,8 @@ pub const UNANSWERED_MEDIA_BUDGET: usize = 512 * 1024;
 const UNANSWERED_KEPT: usize = 64;
 const UNANSWERED_FOR: Duration = Duration::from_secs(60);
 
-/// How long a session is kept alive through restarts with no picture. Past
+/// How long a session is kept alive through restarts with no picture.
+/// A running stream waiting on blocked capture resets this timer. Past
 /// this, its iPad is told to connect again: it shows why while the PC
 /// keeps restarting, instead of a frozen picture. Restarts that fail
 /// quickly end sooner, at the storm brake.
@@ -2523,9 +2524,16 @@ impl Session {
     pub fn transport_resumed(&mut self, now: Instant, stopping: bool) -> bool {
         if let Some(session) = self.active.as_mut() {
             session.liveness_deadline = session.liveness_deadline.max(now + LIVENESS_TIMEOUT);
-            // No first frame will arrive to clear the restart hold.
-            if session.tablet && !stopping {
-                session.restart_held_since = None;
+            if !stopping {
+                if session.tablet || session.info.only_deck() {
+                    // No first frame will arrive to clear the restart hold.
+                    session.restart_held_since = None;
+                } else if session.last_frame_at.is_some() {
+                    // A display change can go straight to the next pipeline
+                    // without a standby tick. Keep saying we're restarting
+                    // until its first frame. Never extend an existing hold.
+                    session.restart_held_since.get_or_insert(now);
+                }
             }
         }
         if stopping {
@@ -2580,6 +2588,25 @@ impl Session {
         if forgotten && session.paired {
             info!(peer = %session.peer, "This device was forgotten: it has no buttons any more");
             session.paired = false;
+        }
+
+        // Once the transport is back, a locked desktop or missing screen
+        // needs the user to act. Keep checking the viewer's own liveness.
+        let capture_notice = send_heartbeat.then(|| config.notice());
+        if self.not_streaming.is_none()
+            && session.restart_held_since.is_some()
+            && matches!(
+                capture_notice,
+                Some(
+                    eternal_wire::v2::control::NOTICE_PC_LOCKED
+                        | eternal_wire::v2::control::NOTICE_NO_DISPLAY
+                        | eternal_wire::v2::control::NOTICE_UNSUPPORTED_GPU
+                        | eternal_wire::v2::control::NOTICE_SECOND_SCREEN_UNSUPPORTED_GPU
+                        | eternal_wire::v2::control::NOTICE_SCREEN_RECORDING_OFF
+                )
+            )
+        {
+            session.restart_held_since = Some(now);
         }
 
         // Kept alive through a restart and no frame since: past the limit,
@@ -2640,7 +2667,7 @@ impl Session {
             return actions;
         };
         session.late_input.log(session.session_id, now);
-        if send_heartbeat {
+        if let Some(capture_notice) = capture_notice {
             let peer = session.peer;
             let session_id = session.session_id;
             let features = session.info.feature_caps;
@@ -2652,7 +2679,7 @@ impl Session {
             // that understands it says the picture comes back by itself,
             // unless the capture has more to say (a locked PC, no display).
             // Last, a Second screen held on Windows 10 says why.
-            let notice = match config.notice() {
+            let notice = match capture_notice {
                 eternal_wire::v2::control::NOTICE_NONE
                     if session.restart_held_since.is_some()
                         && session.info.feature_caps & FEATURE_STANDBY_STATUS != 0 =>
@@ -2702,6 +2729,7 @@ impl Session {
     /// [`RESTART_HOLD_LIMIT`] has passed since its last frame, the session
     /// ends with the goodbye that tells its iPad to connect again, on this
     /// tick or the next stream's ([`Self::tick`]) until a frame goes out.
+    /// Buttons alone have no frame to wait for.
     /// Does nothing unless the PC is restarting.
     pub fn restart_tick(&mut self, config: &impl ConfigSource, now: Instant) -> Actions {
         if self.not_streaming != Some(NotStreaming::Restarting) {
@@ -2711,8 +2739,10 @@ impl Session {
             return self.tick(config, false, now);
         };
         // Counted from the last frame, so a restart ladder keeps counting.
-        let last_frame = session.last_frame_at.unwrap_or(now);
-        session.restart_held_since.get_or_insert(last_frame);
+        if !session.info.only_deck() {
+            let last_frame = session.last_frame_at.unwrap_or(now);
+            session.restart_held_since.get_or_insert(last_frame);
+        }
         let answered = session.answered;
         self.tick(config, answered, now)
     }
@@ -8636,6 +8666,130 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn buttons_stay_connected_after_direct_and_standby_restarts() {
+        use eternal_wire::v2::control::NOTICE_NONE;
+        for standby in [false, true] {
+            let config = pair_config(true);
+            let now = Instant::now();
+            let mut session = Session::new(10);
+            let mut hello = pair_hello(1);
+            hello.auth_token = [7; 16];
+            hello.feature_caps = FEATURE_DECK | FEATURE_ONLY_DECK | FEATURE_STANDBY_STATUS;
+            let peer = addr([192, 0, 2, 1], 50000);
+            let ack = pair_ack(&pair_send(&mut session, &config, peer, hello, now));
+            assert_eq!(ack.status, HelloStatus::Ok);
+            assert!(session.only_deck());
+            session.handle_control(peer, ack.session_id, report(0), &config, now);
+            session.set_not_streaming(Some(NotStreaming::Restarting));
+            if standby {
+                assert_eq!(notices(&session.restart_tick(&config, now)), [NOTICE_NONE]);
+            }
+            session.set_not_streaming(None);
+            session.transport_resumed(now, false);
+            for i in 1..=21 {
+                let at = now + Duration::from_secs(i);
+                session.handle_control(peer, ack.session_id, report(0), &config, at);
+                let tick = session.tick(&config, true, at);
+                assert!(
+                    !tick.client_lost,
+                    "standby={standby}, gone at {i}s despite reports"
+                );
+                assert_eq!(notices(&tick), [NOTICE_NONE]);
+            }
+            assert_eq!(session.session_id(), Some(ack.session_id));
+        }
+    }
+
+    struct Blocked(u8);
+    impl ConfigSource for Blocked {
+        fn stream_config(&self) -> StreamConfig {
+            TestConfig.stream_config()
+        }
+        fn host_name(&self) -> String {
+            TestConfig.host_name()
+        }
+        fn notice(&self) -> u8 {
+            self.0
+        }
+    }
+
+    #[test]
+    fn a_direct_restart_waits_for_unlock_but_still_expires_a_silent_ipad() {
+        use eternal_wire::v2::control::{NOTICE_PC_LOCKED, NOTICE_RESTARTING};
+        let blocked = Blocked(NOTICE_PC_LOCKED);
+        let wait = RESTART_HOLD_LIMIT + Duration::from_secs(1);
+        for unlock in [true, false] {
+            let now = Instant::now();
+            let peer = addr([10, 0, 0, 5], 50000);
+            let mut session = Session::new(1234);
+            let ControlMessage::Hello2(mut hello) = hello(1, 50000) else {
+                unreachable!()
+            };
+            hello.feature_caps |= FEATURE_STANDBY_STATUS;
+            session.handle_control_authed(peer, ControlMessage::Hello2(hello), &TestConfig, now);
+            session.handle_control_authed(peer, report(10), &TestConfig, now);
+            let id = session.session_id().unwrap();
+            assert!(session.may_send_media(id, 1000, now));
+            session.set_not_streaming(Some(NotStreaming::Restarting));
+            session.set_not_streaming(None);
+            session.transport_resumed(now, false);
+            for second in 1..=wait.as_secs() {
+                let at = now + Duration::from_secs(second);
+                session.handle_control(peer, id, report(10), &blocked, at);
+                let tick = session.tick(&blocked, true, at);
+                assert!(!tick.client_lost, "lost at {second}s");
+                assert_eq!(notices(&tick), [NOTICE_PC_LOCKED]);
+            }
+            if !unlock {
+                assert!(
+                    session
+                        .tick(&blocked, true, now + wait + HOLD_LIMIT)
+                        .client_lost
+                );
+                assert_eq!(session.session_id(), None);
+                continue;
+            }
+            let back = now + wait + Duration::from_secs(1);
+            assert_eq!(
+                notices(&session.tick(&TestConfig, true, back)),
+                [NOTICE_RESTARTING]
+            );
+            assert_eq!(session.session_id(), Some(id));
+            assert!(session.may_send_media(id, 1000, back));
+        }
+    }
+
+    /// Settings changes go straight to the new transport. There is no
+    /// standby tick to tell the iPad why it is waiting.
+    #[test]
+    fn a_direct_restart_holds_the_picture_until_the_new_stream_sends_one() {
+        use eternal_wire::v2::control::{NOTICE_NONE, NOTICE_RESTARTING};
+        let now = Instant::now();
+        for peer in [addr([10, 0, 0, 5], 50000), PeerId::usb(17)] {
+            let mut session = Session::new(1234);
+            let ControlMessage::Hello2(mut hello) = hello(1, 50000) else {
+                unreachable!()
+            };
+            hello.feature_caps |= FEATURE_STANDBY_STATUS;
+            session.handle_control_authed(peer, ControlMessage::Hello2(hello), &TestConfig, now);
+            session.handle_control_authed(peer, report(10), &TestConfig, now);
+            let id = session.session_id().unwrap();
+            assert!(session.may_send_media(id, 1000, now));
+            session.set_not_streaming(Some(NotStreaming::Restarting));
+            session.set_not_streaming(None);
+            let at = now + Duration::from_secs(1);
+            session.transport_resumed(at, false);
+            assert_eq!(
+                notices(&session.tick(&TestConfig, true, at)),
+                [NOTICE_RESTARTING]
+            );
+            assert_eq!(session.session_id(), Some(id));
+            assert!(session.may_send_media(id, 1000, at));
+            assert_eq!(notices(&session.tick(&TestConfig, true, at)), [NOTICE_NONE]);
+        }
+    }
+
     /// While a session is held through a restart, its heartbeats say so to
     /// an iPad that understands it, on the standby's ticks and on the next
     /// stream's until its first frame; then they stop saying it.
@@ -8700,18 +8854,6 @@ mod tests {
             NOTICE_NONE, NOTICE_NO_DISPLAY, NOTICE_PC_LOCKED, NOTICE_RESTARTING,
             NOTICE_SECOND_SCREEN_UNSUPPORTED_GPU, NOTICE_UNSUPPORTED_GPU,
         };
-        struct Blocked(u8);
-        impl ConfigSource for Blocked {
-            fn stream_config(&self) -> StreamConfig {
-                TestConfig.stream_config()
-            }
-            fn host_name(&self) -> String {
-                TestConfig.host_name()
-            }
-            fn notice(&self) -> u8 {
-                self.0
-            }
-        }
         let now = Instant::now();
         let peer = addr([10, 0, 0, 5], 50000);
         let mut session = Session::new(1234);
