@@ -20,9 +20,9 @@
 
 ## Two versions
 
-- Stable version: 0.3.9 for Windows. The Stable iPad app is on the App Store. The cable needs Apple's free Apple Devices app on the PC.
-- Newest version: 0.4 Beta, December 24, 2026, for Windows, Mac, iPad, iPhone and iPhone Duo. Mac and iPhone use this version on both devices.
-- The 0.4 Beta adds encryption of picture, sound and typing, a cable connection with no Apple app on the PC, and everything under "More than a screen".
+- Stable version: 0.3.9 for Windows. The Mac app is also on the download page. Get the iPad and iPhone app on the App Store.
+- With 0.4 or later on both devices, picture, sound and typing are encrypted. On Windows, the first USB connection needs internet access. No Apple app is required.
+- Beta offers early fixes and new features on all four platforms.
 
 ## More than a screen
 

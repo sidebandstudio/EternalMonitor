@@ -587,7 +587,6 @@
         else a.removeAttribute('aria-current');
       });
       if (beta) { loadBeta(); night(); }
-      else { choose('pc', 'windows'); choose('screen', 'ipad'); }
     };
     var switchTo = function (channel) {
       history.replaceState(null, '', document.querySelector('[data-channel="' + channel + '"]').getAttribute('href'));
@@ -598,18 +597,14 @@
       showChannel(channel);
     };
     var asked = new URLSearchParams(window.location.search).get('channel');
-    // Which two devices: the picker. Mac and iPhone are only in the Beta, so
-    // choosing one of them shows it, and going back to Stable lets go of them.
+    // Switching channels keeps both device choices.
     var pick = document.getElementById('pick');
     var choose = function (name, value) {
       pick.querySelector('input[name="' + name + '"][value="' + value + '"]').checked = true;
       pick.setAttribute('data-' + name, value);
-      var needs = pick.getAttribute('data-pc') === 'mac' || pick.getAttribute('data-screen') === 'iphone';
-      root.classList.toggle('needs-beta', needs);
-      return needs;
     };
     pick.addEventListener('change', function (e) {
-      if (choose(e.target.name, e.target.value) && !root.classList.contains('channel-beta')) switchTo('beta');
+      choose(e.target.name, e.target.value);
     });
     // What to do next, once the download starts.
     pick.addEventListener('click', function (e) {
@@ -621,10 +616,10 @@
       var to = window.location.hash.slice(1);
       if (to === 'mac' || to === 'windows') choose('pc', to);
       if (to === 'ipad' || to === 'iphone') choose('screen', to);
-      return to === 'ipad' || root.classList.contains('needs-beta');
+      return to === 'ipad' && !new URLSearchParams(location.search).has('channel');
     };
     var asks = asked === 'beta' || asked === 'nightly';
-    if (/iPhone/.test(navigator.userAgent) && !(asked === 'stable')) choose('screen', 'iphone');
+    if (/iPhone/.test(navigator.userAgent)) choose('screen', 'iphone');
     showChannel(fromLink() || asks ? 'beta' : 'stable');
     window.addEventListener('hashchange', function () { if (fromLink()) showChannel('beta'); });
     channelLinks.forEach(function (a) {

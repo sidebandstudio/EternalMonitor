@@ -66,7 +66,7 @@ class RealSiteTest(unittest.TestCase):
                     self.assertIn("only-beta", beta["class"].split())
                     self.assertTrue(beta["href"].startswith("https://testflight.apple.com/join/"))
 
-    def test_the_betas_are_offered_in_every_language(self):
+    def test_mac_and_iphone_downloads_keep_stable_and_beta_separate(self):
         testflight = "https://testflight.apple.com/join/ppc9QfXc"
         mac = "https://github.com/sidebandstudio/EternalMonitor/releases/tag/mac-beta"
         for name, lang, text in self.pages():
@@ -78,7 +78,17 @@ class RealSiteTest(unittest.TestCase):
                                                  else n.attrs.get("id") in ("mac", "iphone"))]
                 buttons = [n.attrs["href"] for section in sections for n in section.walk()
                            if n.tag == "a" and "btn" in n.attrs.get("class", "").split()]
-                self.assertEqual(buttons, ["download.html#mac" if home else mac, testflight])
+                store = "https://apps.apple.com/app/id6774838098"
+                if home:
+                    self.assertEqual(buttons, ["download.html#mac", store])
+                else:
+                    stable, beta = "only-stable", "only-beta"
+                    self.assertRegex(buttons[0], r"^https://github\.com/sidebandstudio/EternalMonitor/releases/download/v(\d+\.\d+\.\d+)/EternalMonitor-\1\.dmg$")
+                    self.assertEqual(buttons[1:], [mac, store, testflight])
+                    channels = [n.attrs["class"].split() for section in sections for n in section.walk()
+                                if n.tag == "a" and "btn" in n.attrs.get("class", "").split()]
+                    for classes, channel in zip(channels, [stable, beta, stable, beta]):
+                        self.assertEqual(set(classes) & {stable, beta}, {channel})
                 if not home:
                     joins = [n.attrs["href"] for n in nodes if "testflight.apple.com/join" in n.attrs.get("href", "")]
                     self.assertEqual(set(joins), {testflight})

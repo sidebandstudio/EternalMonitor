@@ -88,7 +88,7 @@ const copy = page => page.evaluate(() => {
 });
 const diff = (a, b) => Object.keys(a).filter(k => a[k] !== b[k]).slice(0, 3).map(k => [k, a[k], b[k]]);
 
-const ENGLISH = { 'index.html': 'Your Windows PC, on your iPad.', 'download.html': null, 'privacy.html': 'Privacy' };
+const ENGLISH = { 'index.html': 'Use your iPad as a second screen for Windows and Mac', 'download.html': null, 'privacy.html': 'Privacy and diagnostics' };
 
 (async () => {
   const browser = await chromium.launch(process.env.PLAYWRIGHT_CHANNEL === '' ? {} : { channel: process.env.PLAYWRIGHT_CHANNEL || 'chrome' });
@@ -375,6 +375,29 @@ const ENGLISH = { 'index.html': 'Your Windows PC, on your iPad.', 'download.html
     const en = await state(v.page);
     check(en.lang === 'en' && en.saved === 'en' && en.h1 === ENGLISH[name] && !en.toggleShown && en.switcher === 'English',
       `${start}: the English link opens the English page and saves English`, en);
+    await done(v);
+  }
+
+  // Mac and iPhone have Stable downloads too. Keep the chosen pair across channel changes.
+  {
+    const v = await open(browser);
+    const visible = () => v.page.$$eval('#pick .dl-opt a.btn', links => links
+      .filter(a => a.getClientRects().length).map(a => a.href));
+    for (const device of ['mac', 'iphone']) {
+      await v.page.goto(SITE + 'download.html#' + device, { waitUntil: 'load' });
+      const urls = await visible();
+      check(urls.length === 2 && urls.some(url => device === 'mac' ? url.endsWith('.dmg') : url.startsWith('https://apps.apple.com/')),
+        device + ' link opens Stable', urls);
+    }
+    await v.page.click('label:has(input[value="mac"])');
+    for (const channel of ['beta', 'stable']) {
+      await v.page.click('[data-channel="' + channel + '"]');
+      const urls = await visible();
+      const beta = channel === 'beta';
+      check(urls.length === 2 && urls[0].endsWith(beta ? '/mac-beta' : '.dmg') &&
+        urls[1].startsWith(beta ? 'https://testflight.apple.com/' : 'https://apps.apple.com/'),
+        channel + ' keeps Mac and iPhone and changes both links', urls);
+    }
     await done(v);
   }
 
