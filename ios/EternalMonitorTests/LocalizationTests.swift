@@ -194,6 +194,25 @@ final class RightToLeftMappingTests: XCTestCase {
             .map { CGPoint(x: Double($0.x) / 65535, y: Double($0.y) / 65535) }
     }
 
+    /// VoiceOver doesn't promise touch where Drawing mode takes none.
+    func testThePictureSaysThatFingersDoNothingInDrawingMode() {
+        let previous = LanguageStore.shared.choice
+        defer { LanguageStore.shared.choice = previous }
+        let relay = RelayTouchUIView()
+        for language in AppLanguage.allCases {
+            LanguageStore.shared.choice = language
+            for (mac, words) in [(false, L("Remote control surface. Touches control the PC.")),
+                                 (true, L("Remote control surface. Touches control the PC.", on: .mac))] {
+                relay.macKeys = mac
+                for drawing in [false, true, false] {
+                    relay.drawingMode = drawing
+                    relay.updateLanguage()
+                    XCTAssertEqual(relay.accessibilityLabel, drawing ? L("Drawing mode is on, so your fingers do nothing on the picture") : words)
+                }
+            }
+        }
+    }
+
     func testStreamSurfaceKeepsLeftToRightUnderArabic() throws {
         let relay = RelayTouchUIView()
         let window = host(

@@ -284,7 +284,8 @@ final class RelayTouchUIView: UIView {
     @objc private func resumeInput() { updateKeyboardPresentation() }
 
     func updateLanguage() {
-        accessibilityLabel = L("Remote control surface. Touches control the PC.", on: macKeys ? .mac : .windows)
+        accessibilityLabel = drawingMode ? L("Drawing mode is on, so your fingers do nothing on the picture")
+            : L("Remote control surface. Touches control the PC.", on: macKeys ? .mac : .windows)
         keyboardInput.updateLanguage()
     }
 
