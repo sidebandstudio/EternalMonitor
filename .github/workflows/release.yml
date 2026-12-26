@@ -17,13 +17,13 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   # The bundled Virtual Display Driver (VirtualDrivers/Virtual-Display-Driver,
-  # MIT). Pinned by tag AND by the asset's SHA-256: upstream ships this setup
-  # wrapper unsigned (the driver files inside are the signed part), so exact-
-  # bytes pinning is the supply-chain gate — a re-tagged or replaced asset
-  # fails the build loudly.
-  VDD_RELEASE_TAG: "25.5.2"
-  VDD_ASSET: "Virtual.Display.Driver-v25.05.03-setup-x64.exe"
-  VDD_SHA256: "ca10b85babecfb636c85b3f04d2306968d4f940dd3dd35767f866207bfba846e"
+  # MIT). Pinned by tag AND by the asset's SHA-256: the zip itself is unsigned
+  # (the driver package inside is the signed part), so exact-bytes pinning is
+  # the supply-chain gate — a re-tagged or replaced asset fails the build
+  # loudly.
+  VDD_RELEASE_TAG: "26.12.3"
+  VDD_ASSET: "VirtualDisplayDriver-x64.Driver.Only.zip"
+  VDD_SHA256: "9238068c6288e05445381e7bfb111d71e1a554d44f5f9293d5156d181c83c066"
   # Azure Artifact Signing's SignTool plugin and the SignTool it needs, from
   # NuGet, pinned by version AND the package's SHA-256 like the driver above.
   SIGNING_CLIENT_VERSION: "1.0.146"
@@ -136,11 +136,12 @@ jobs:
           if ($hash -ne $env:VDD_SHA256) {
               throw "Driver asset hash mismatch — upstream bytes changed; re-vet the driver before updating the pin."
           }
-          # Informational: upstream's setup wrapper is unsigned today (the
-          # driver files inside are the signed part). If this ever reports
-          # Valid, tighten this step into a hard signature check too.
-          $sig = Get-AuthenticodeSignature $path
-          Write-Host "Authenticode status (informational): $($sig.Status)"
+          # Windows installs the package only with its publisher's signature.
+          $files = Join-Path $env:RUNNER_TEMP "vdd-package"
+          Expand-Archive $path $files
+          $sig = Get-AuthenticodeSignature (Join-Path $files "MttVDD.cat")
+          Write-Host "Catalog: $($sig.Status), $($sig.SignerCertificate.Subject)"
+          if ($sig.Status -ne "Valid") { throw "The driver package's catalog is not validly signed." }
 
       - name: Install Inno Setup
         shell: pwsh
@@ -224,6 +225,18 @@ jobs:
               Write-Host "::warning::Artifact Signing is not configured, so this installer is unsigned. See docs/windows-signing.md."
           }
           .\scripts\build-installer.ps1 -SignCommand "$env:INSTALLER_SIGN_COMMAND"
+
+      # The build script makes an app-only installer when it finds no driver, for
+      # local builds. A published one always has it. The nightly's source branch
+      # can look for another file than this workflow downloads.
+      - name: Check the installer contains the driver
+        shell: pwsh
+        run: |
+          foreach ($file in "MttVDD.inf", "MttVDD.cat", "MttVDD.dll", "vdd_settings.xml", "LICENSE-VirtualDisplayDriver.txt") {
+              if (!(Test-Path "build\installer-staging\driver\$file")) {
+                  throw "The installer was built without the virtual display driver: $file is missing."
+              }
+          }
 
       - name: Check the Authenticode signatures
         if: vars.ARTIFACT_SIGNING_ACCOUNT != ''

@@ -272,8 +272,10 @@ device named in the message.
 If you installed with Setup and you're streaming, click **Update after streaming**
 to keep your iPad connected. Stop streaming when you're ready, or use
 **Stop and update** to start the update right away. Otherwise, use **Update now**.
-Windows asks for permission before the installer runs. When the app opens
-again, connect your iPad. The banner confirms when the connected iPad
+Windows asks for permission before the installer runs. If Windows then asks
+**Would you like to install this device software?**, click **Install**. That
+update brings a newer second screen driver. When the app opens again, connect
+your iPad. The banner confirms when the connected iPad
 reports receiving video. If you switch iPads, it waits for the new iPad to
 confirm its own picture.
 
