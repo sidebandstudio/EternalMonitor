@@ -706,6 +706,7 @@ private struct TroublePicture: View {
 /// What happened, one thing to do, and two other ways on: the cable and help.
 struct TroubleScreen: View {
     let trouble: Trouble
+    let failedAddress: String?
     /// Another PC that could be used now.
     let other: HomePC?
     let connect: (HomePC) -> Void
@@ -726,7 +727,7 @@ struct TroubleScreen: View {
                     .accessibilityHidden(true)
             }
             ConnectTitle(text: trouble.shownTitle).padding(.top, 14)
-            KindLine(pc: trouble.pc).padding(.top, 10)
+            KindLine(pc: trouble.pc, text: failedAddress).padding(.top, 10)
             if let symbol = trouble.stepSymbol {
                 VStack(alignment: .leading, spacing: 16) {
                     instruction(symbol, trouble.detail.text, id: "connect.detail")

@@ -1120,6 +1120,25 @@ final class USBLinkFailureTests: XCTestCase {
         }
     }
 
+    func testCableTakeoverEndsTheSearchForAMovedPC() async throws {
+        let old = FakeUDPHost(), new = FakeUDPHost()
+        let cable = try await openCable()
+        let pairings = PairingStore(storage: MemoryPairingStorage())
+        try pairings.save(token: Data(17...32), hostName: "Studio", address: PairingStore.address(host: "127.0.0.1", port: old.port))
+        let manager = ConnectionManager(pairingStore: pairings)
+        defer { manager.cancel() }
+        manager.homeAddress = { _ in true }
+        manager.localRoute = { _, _ in .init(interface: "en0", direct: true, address: "127.0.0.7", netmask: "255.0.0.0") }
+        manager.findPCs = { name in [DiscoveredHost(name: name, address: "127.0.0.1", port: new.port)] }
+        manager.connect(host: "127.0.0.1", port: old.port, found: true, name: "Studio")
+        let initial = await Task.detached { new.received(within: 2.6) }.value
+        XCTAssertTrue(initial.contains(.identify))
+        manager.acceptUSBLink(cable)
+        let after = await Task.detached { new.received(within: 0.8) }.value
+        XCTAssertTrue(after.isEmpty)
+        XCTAssertEqual(manager.transportMode, "USB")
+    }
+
     func testCableLossFindsThePairedComputerBeyondTheLastAddress() async throws {
         let other = FakeUDPHost(), wifi = FakeUDPHost()
         let pairings = PairingStore(storage: MemoryPairingStorage())

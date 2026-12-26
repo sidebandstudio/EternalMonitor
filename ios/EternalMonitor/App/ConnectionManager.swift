@@ -206,6 +206,16 @@ final class ConnectionManager: ObservableObject {
     private var explicitPairingToken: Data?
     /// Untried addresses of one tapped service or private invitation.
     private var alternatives: [String] = []
+    /// Silence and a route failure can arrive together. Even a finished
+    /// search belongs to this attempt until it ends.
+    private var movedLookup: Task<Void, Never>?
+    /// A failed link is closed while its search finishes behind the card.
+    private var searchBehindCard: UUID?
+    var failedAddress: String? {
+        guard problem == .couldNotConnect || problem == .noNetwork,
+              !debugState.host.isEmpty, transportMode != "USB" else { return nil }
+        return debugState.host
+    }
     /// See `unansweredScan`.
     private var scannedKey: (address: String, key: Data, scan: Invitation?, at: Date)?
     /// As long as a PC shows one QR code.
@@ -801,6 +811,7 @@ final class ConnectionManager: ObservableObject {
     /// The user asked for the cable: it is used at once if it is in. A PC
     /// that went away is still looked for meanwhile.
     func useCable() {
+        stopCardSearch()
         guard state != .connected else { return }
         if state == .connecting && lostPC == nil {
             disconnect()
@@ -1894,6 +1905,7 @@ final class ConnectionManager: ObservableObject {
     /// Starts one attempt. The reconnect cycle calls this directly, so its
     /// own attempts don't end it.
     private func startAttempt(_ target: ConnectionTarget) {
+        stopCardSearch()
         guard state == .disconnected else { return }
         alternatives = []
         let normalizedHost: String
@@ -2304,6 +2316,7 @@ final class ConnectionManager: ObservableObject {
                 self.noPictureStreak.answered(by: info.hostName, pairingToken: info.authToken,
                                               at: isUSB ? nil : "\(normalizedHost):\(port)")
                 self.livenessTimeoutUs = UInt64(info.livenessTimeoutMs) * 1000
+                self.movedLookup?.cancel()
                 self.hostInfo = info
                 self.sessionCamera = cameraWay
                 if !self.picturePaused, let cameraWay {
@@ -2438,6 +2451,7 @@ final class ConnectionManager: ObservableObject {
                     self.scannedKey = nil
                     // The saved pairing stays until a code replaces it: it
                     // may belong to another PC that had this address.
+                    self.movedLookup?.cancel()
                     self.awaitingPairing = true
                     let prompt = self.pairingPrompt ?? PairingModel()
                     prompt.kind = self.attemptComputer?.kind
@@ -2485,6 +2499,7 @@ final class ConnectionManager: ObservableObject {
                 // No reconnect attempt is spent while the PC says why it
                 // isn't streaming. If it stops answering, the timeout says so.
                 self.reachedComputer()
+                self.movedLookup?.cancel()
                 self.waitingForStream = true
                 // A code on its way there goes on being sent. Its screen would
                 // hide what to do on the PC.
@@ -2757,7 +2772,7 @@ final class ConnectionManager: ObservableObject {
                 guard isUSB else {
                     if failure != .localNetworkBlocked, failure != .wifiOff,
                        self.hostInfo == nil, !self.awaitingPairing, !self.waitingForStream {
-                        await self.lookForMovedPC(connectionID, host: normalizedHost, port: port)
+                        await self.recoverLink(failure, connectionID, host: normalizedHost, port: port)
                         guard self.currentAttempt.withLock({ $0 == connectionID }), self.state == .connecting,
                               self.hostInfo == nil, !self.awaitingPairing, !self.waitingForStream else { return }
                     }
@@ -3470,11 +3485,16 @@ final class ConnectionManager: ObservableObject {
     /// once where Bonjour has it now, until it does or `seconds` pass. With
     /// 0 seconds it is asked once, briefly.
     private func askPC(_ target: (host: String, port: UInt16), token: Data, for seconds: Double,
-                       probeHost: String? = nil, while current: () -> Bool) async -> PCAnswer? {
+                       probeHost: String? = nil, wakeAdapter: String? = nil, while current: () -> Bool) async -> PCAnswer? {
         let deadline = ProcessInfo.processInfo.systemUptime + seconds
         var looked = false
         while true {
-            let answer = await ask(host: probeHost ?? target.host, port: target.port, token: token, attempts: seconds > 0 ? 8 : 3)
+            var answer = await ask(host: probeHost ?? target.host, port: target.port, token: token, attempts: seconds > 0 ? 8 : 3)
+            // A PC listening on every network lists only its home addresses.
+            // Check the adapter we woke, keeping the chosen route for the call.
+            if case .silent = answer, let wakeAdapter, current() {
+                answer = await ask(host: wakeAdapter, port: target.port, token: token)
+            }
             if case .same = answer { return .same(host: target.host, port: target.port, move: nil) }
             if case .unreadable = answer { return .unreadable }
             guard current() else { return nil }
@@ -3493,20 +3513,67 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
+    /// Allow a known local address 60 ms to answer without
+    /// flashing a card. A fresh Bonjour search can take several seconds.
+    private func recoverLink(_ failure: ConnectionProblem, _ id: UUID, host: String, port: UInt16) async {
+        let card = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled, currentAttempt.withLock({ $0 == id }), state == .connecting,
+                  hostInfo == nil, !awaitingPairing, !waitingForStream, reconnectCycleID == nil,
+                  alternatives.isEmpty, let lookup = movedLookup else { return }
+            // Retire the old socket and its timeout, keeping only the
+            // paired identity check. No late error can replace this card.
+            movedLookup = nil
+            disconnect(.linkFailed)
+            movedLookup = lookup
+            problem = failure
+            searchBehindCard = id
+            let left = attemptStartedAt + timing.connectTimeoutSeconds - ProcessInfo.processInfo.systemUptime
+            if left > 0 { try? await Task.sleep(for: .seconds(left)) }
+            if !Task.isCancelled { finishCardSearch(id) }
+        }
+        await lookForMovedPC(id, host: host, port: port)
+        card.cancel()
+        finishCardSearch(id)
+    }
+
+    private func finishCardSearch(_ id: UUID) {
+        guard searchBehindCard == id else { return }
+        stopCardSearch()
+        if showsOffline { refreshPCRecovery() }
+    }
+
+    func stopCardSearch() {
+        guard searchBehindCard != nil else { return }
+        searchBehindCard = nil
+        movedLookup?.cancel()
+        movedLookup = nil
+    }
+
     /// Both a silent address and a route failure can lead here. A late
     /// reply or Cancel always wins over a lookup in progress.
     private func lookForMovedPC(_ connectionID: UUID, host: String, port: UInt16) async {
         guard attemptMove == nil else { return }
         let current = {
-            self.currentAttempt.withLock { $0 == connectionID } && self.state == .connecting
+            guard !Task.isCancelled else { return false }
+            if self.searchBehindCard == connectionID { return self.state == .disconnected }
+            return self.currentAttempt.withLock { $0 == connectionID } && self.state == .connecting
                 && self.hostInfo == nil && !self.awaitingPairing && !self.waitingForStream
         }
         guard current() else { return }
-        if !alternatives.isEmpty {
-            await tryAnotherAddress(host: host, port: port, while: current)
-        } else if let moved = await movedPC(from: (host, port), while: current) {
-            moveAttempt(moved.move, to: moved.host, moved.port, end: .pcMoved)
+        if let movedLookup { return await movedLookup.value }
+        let lookup = Task { @MainActor [self] in
+            guard current() else { return }
+            if !alternatives.isEmpty {
+                await tryAnotherAddress(host: host, port: port, while: current)
+            } else if let moved = await movedPC(from: (host, port), while: current) {
+                movedLookup = nil
+                searchBehindCard = nil
+                moveAttempt(moved.move, to: moved.host, moved.port, end: .pcMoved)
+            }
         }
+        movedLookup = lookup
+        await lookup.value
     }
 
     /// An address in Recents can belong to a PC with pairing switched off.
@@ -3535,6 +3602,7 @@ final class ConnectionManager: ObservableObject {
                 knownBy = (next, name)
                 foundAddresses.insert(next)
             }
+            movedLookup = nil
             disconnect(.pcMoved)
             explicitPairingToken = invitation
             startAttempt(.udp(host: other, port: port))
@@ -3551,26 +3619,41 @@ final class ConnectionManager: ObservableObject {
         let saved = RecentConnectionStore.shared.entry(host: from.host, port: from.port)
         guard let name = saved?.name ?? pairingStore.pcName(address: address), !name.isEmpty,
               let token = savedPairing(host: from.host, port: from.port), homeAddress(from.host) else { return nil }
-        var found = discoveryForHelp?.claims ?? []
-        if !found.contains(where: { $0.name == MovedPC.serviceName(pcName: name) }),
-           MovedPC.canLookUp(host: from.host, pcName: name, found: foundAddresses.contains(address) || saved?.found == true,
-                             paired: true, homeAddress: homeAddress) {
-            found = await findPCs(MovedPC.serviceName(pcName: name))
+        let found = discoveryForHelp?.claims ?? []
+        let service = MovedPC.serviceName(pcName: name)
+        func ambiguous(_ hosts: [DiscoveredHost]) -> Bool {
+            hosts.filter { $0.name == service || $0.name.hasPrefix(service + " (") }.count > 1
         }
+        guard !ambiguous(found) else { return nil }
         var candidates = MovedPC.newAddresses(pcName: name, host: from.host, port: from.port, found: found,
                                              homeAddress: homeAddress)
+        var maySearch = MovedPC.canLookUp(host: from.host, pcName: name, found: foundAddresses.contains(address) || saved?.found == true,
+                                         paired: true, homeAddress: homeAddress)
         for pc in RecentConnectionStore.shared.connections where !pc.isUSB && pc.name == name && homeAddress(pc.host)
             && (pc.host != from.host || pc.port != from.port) && !candidates.contains(where: { $0 == (pc.host, pc.port) }) {
             if savedPairing(host: pc.host, port: pc.port) == token { candidates.append((pc.host, pc.port)) }
         }
-        for moved in candidates {
-            guard current() else { return nil }
+        // A listing can still name the old address, be resolving, or
+        // offer only routes that no longer reach this computer.
+        var tried = Set<String>()
+        while current() {
+            if candidates.isEmpty {
+                guard maySearch else { break }
+                maySearch = false
+                let fresh = await findPCs(service)
+                guard current(), !ambiguous(fresh) else { return nil }
+                candidates = MovedPC.newAddresses(pcName: name, host: from.host, port: from.port, found: fresh,
+                                                  homeAddress: homeAddress)
+                continue
+            }
+            let moved = candidates.removeFirst()
+            guard tried.insert(PairingStore.address(host: moved.host, port: moved.port)).inserted else { continue }
             guard let route = await localRoute(moved.host, moved.port), current(), MovedPC.isLocal(moved.host, over: route) else {
                 if current() { record(.info, "connection", "The saved PC was found, but not on this iPad's local network") }
                 continue
             }
             guard await proves(host: moved.host, port: moved.port, token: token), current(),
-                  savedPairing(host: from.host, port: from.port) == token else { continue }
+                  !ambiguous(discoveryForHelp?.claims ?? []), savedPairing(host: from.host, port: from.port) == token else { continue }
             record(.info, "connection", "It is the saved PC: connecting there")
             return (moved.host, moved.port, Move(from: from, name: name, token: token))
         }
@@ -4003,8 +4086,13 @@ final class ConnectionManager: ObservableObject {
             // The PC signs IPv4 addresses. For a saved name, verify the
             // adapter just contacted, then reconnect by the original name.
             let probe = IPv4Address(target.host) == nil && !target.host.contains(":") ? card.host : nil
+            // A VPN can use private addresses too. The route we already
+            // checked tells us if the saved address is off this LAN.
+            let outside = !self.homeAddress(target.host) || MovedPC.onSubnet(target.host, over: path) == false
+            let adapter = probe == nil && outside && target.host != card.host ? card.host : nil
             guard case .same(let host, let port, let move) = await self.askPC(target, token: token, for: limit,
-                                                                             probeHost: probe, while: current),
+                                                                             probeHost: probe, wakeAdapter: adapter,
+                                                                             while: current),
                   current() else { return }
             self.expect(target, token: token, move: move)
             self.connect(target: .udp(host: host, port: port))
@@ -4017,6 +4105,7 @@ final class ConnectionManager: ObservableObject {
     /// that starts clears the card too; a user's own ends the watch where
     /// it starts.
     private func problemChanged() {
+        stopCardSearch()
         if let problem, holdsPicture {
             switch problem {
             case .reconnecting: break
@@ -4070,6 +4159,7 @@ final class ConnectionManager: ObservableObject {
     /// The setting or the network can change while either recovery card is
     /// visible.
     private func refreshPCRecovery() {
+        guard movedLookup == nil else { return }
         guard autoReconnectEnabled else { return endPCReturn() }
         guard showsOffline || showsNoReplyOverWiFi || showsGonePC, !startingPCReturnTry else { return }
         guard reconnectCycleID == nil, state == .disconnected, transportMode != "USB",
@@ -4211,6 +4301,7 @@ final class ConnectionManager: ObservableObject {
                 livenessTimeoutMs: 3000, streamConfig: .init(), hostCaps: 0, authToken: Data())
         }
         self.state = state
+        if problem == .noNetwork || problem == .couldNotConnect { debugState.host = "192.0.2.20" }
         self.problem = problem
         if deckOnly { sessionWantsOnlyDeck = true }
         wakeState = wake
@@ -4477,6 +4568,7 @@ final class ConnectionManager: ObservableObject {
     /// The app is leaving the foreground: say goodbye so the host stops
     /// streaming promptly instead of waiting out its liveness window.
     func handleAppBackgrounded() {
+        stopCardSearch()
         stopWake()
         // Fallback for a transition that did not send willResignActive.
         prepareForBackground()
@@ -4623,6 +4715,7 @@ final class ConnectionManager: ObservableObject {
     /// `.userDisconnect`. `forTheMode`: the PC ends the session to change its
     /// mode, and comes back.
     func disconnect(_ end: AttemptEnd = .userDisconnect, forTheMode: Bool = false) {
+        stopCardSearch()
         if end == .userDisconnect || end == .connectTimeout || forTheMode { releasePicture() }
         // Still checking the remembered address: nothing went out yet.
         if redirectCheck != nil {
@@ -4651,6 +4744,8 @@ final class ConnectionManager: ObservableObject {
         noVideoFallback = nil
         pairingPrompt = nil
         currentAttempt.withLock { $0 = nil }
+        movedLookup?.cancel()
+        movedLookup = nil
         attemptPC = nil
         timeoutTask?.cancel()
         timeoutTask = nil

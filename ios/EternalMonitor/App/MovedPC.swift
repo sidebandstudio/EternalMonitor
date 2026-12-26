@@ -54,7 +54,7 @@ enum MovedPC {
         scanner.startScan()
         let deadline = Date().addingTimeInterval(seconds)
         var foundAt: Date?
-        while Date() < deadline {
+        while !Task.isCancelled, Date() < deadline {
             try? await Task.sleep(nanoseconds: 250_000_000)
             if foundAt == nil, scanner.hosts.contains(where: { $0.name == name && $0.address != nil }) { foundAt = Date() }
             if let foundAt, Date().timeIntervalSince(foundAt) >= 0.75 { break }

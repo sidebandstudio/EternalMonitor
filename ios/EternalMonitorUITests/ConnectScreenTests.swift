@@ -590,6 +590,16 @@ final class ConnectScreenTests: UITestCase {
 
     /// An address where nothing answers: the steps say how far it got,
     /// Cancel works during them, and then there is one thing to do.
+    func testTheUnreachableCardShowsTheAddress() {
+        for mode in ["error-path", "error-unreachable"] {
+            let app = launch(mode)
+            let address = app.staticTexts["connect.kind"]
+            XCTAssertTrue(address.waitForExistence(timeout: 10), mode)
+            XCTAssertEqual(address.label, "192.0.2.20")
+            XCTAssertTrue(app.buttons["connect.help"].exists)
+        }
+    }
+
     func testUnreachablePCSaysWhatToDo() {
         // 192.0.2.1 is a documentation address: nothing ever answers.
         let app = launch("none", ["-lastHost", "192.0.2.1", "-lastPort", "9876"])

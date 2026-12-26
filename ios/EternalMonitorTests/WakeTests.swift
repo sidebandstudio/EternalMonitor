@@ -1,4 +1,5 @@
 import CryptoKit
+import os
 import XCTest
 @testable import EternalTransportV3
 @testable import EternalMonitor
@@ -39,11 +40,18 @@ final class WakeTests: XCTestCase {
         try await checkWake(savedHost: "studio.local", signed: [192, 168, 1, 10])
     }
 
+    /// The PC listens on all networks but signs only its home address.
+    func testWakeChecksTheLocalAdapterWithoutReplacingTheSavedRoute() async throws {
+        for address in ["100.64.1.4", "10.7.0.12", "192.168.23.5"] {
+            try await checkWake(savedHost: address, signed: [192, 168, 1, 10], replies: 9)
+        }
+    }
+
     func testWakeKeepsAnExplicitVPNRoute() async throws {
         try await checkWake(savedHost: "100.64.1.4", signed: [100, 64, 1, 4])
     }
 
-    private func checkWake(savedHost: String, signed: [UInt8]) async throws {
+    private func checkWake(savedHost: String, signed: [UInt8], replies: Int = 1) async throws {
         let keys = InMemoryKeyStore()
         let hostID = id16(21)
         let key = clientKey(11, 12)
@@ -56,7 +64,8 @@ final class WakeTests: XCTestCase {
         defer { UserDefaults.standard.set(saved, forKey: WakeCards.key) }
         let host = FakeUDPHost()
         let pairings = PairingStore(storage: MemoryPairingStorage())
-        let manager = ConnectionManager(udpReceiver: { LoopbackRoute($0) }, pairingStore: pairings, privateKeys: keys)
+        let routes = OSAllocatedUnfairLock(initialState: [String]())
+        let manager = ConnectionManager(udpReceiver: { LoopbackRoute($0, routes) }, pairingStore: pairings, privateKeys: keys)
         defer { manager.cancel() }
         manager.makePCBrowser = { FakePCBrowser() }
         manager.connect(target: .udp(host: savedHost, port: host.port))
@@ -66,17 +75,26 @@ final class WakeTests: XCTestCase {
         WakeCards.save(WakeCard(payload), for: token)
         manager.localRoute = { [route] _, _ in route }
         manager.sendWake = { _, _ in true }
+        manager.timing.wakeLimitSeconds = 4.0
         manager.problem = .noReply(usb: false)
         for _ in 0..<100 where manager.wakeState == nil { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(manager.wakeState, .ready)
+        routes.withLock { $0.removeAll() }
         manager.wake()
         let answered = await Task.detached {
-            host.answerIdentify(token: Data(), addresses: [Data(signed)]) { body in
-                Data(HMAC<SHA256>.authenticationCode(for: Data("identify".utf8) + body, using: key.kDev.symmetricKey))
+            for _ in 0..<replies {
+                let sent = host.answerIdentify(token: Data(), addresses: [Data(signed)]) { body in
+                    Data(HMAC<SHA256>.authenticationCode(for: Data("identify".utf8) + body, using: key.kDev.symmetricKey))
+                }
+                if !sent { return false }
             }
+            return true
         }.value
         XCTAssertTrue(answered)
         for _ in 0..<100 where manager.state != .connecting { try await Task.sleep(for: .milliseconds(10)) }
+        let adapter = try XCTUnwrap(WakeCard(payload)).host
+        let expected = replies > 1 ? [savedHost, adapter] : [savedHost == "studio.local" ? adapter : savedHost]
+        XCTAssertEqual(routes.withLock { $0 }, expected + [savedHost])
         XCTAssertEqual(manager.state, .connecting)
         XCTAssertEqual(manager.debugState.host, savedHost)
         XCTAssertEqual(manager.debugState.port, host.port)
@@ -148,8 +166,13 @@ private final class LoopbackRoute: MediaLink {
     var onError: ((LinkError) -> Void)?
     var onListenerReady: ((UInt16) -> Void)?
     var onClosed: (() -> Void)?
-    init(_ port: UInt16) { underlying = UDPReceiver(port: port) }
+    let routes: OSAllocatedUnfairLock<[String]>
+    init(_ port: UInt16, _ routes: OSAllocatedUnfairLock<[String]>) {
+        underlying = UDPReceiver(port: port)
+        self.routes = routes
+    }
     func start(host: String) -> Bool {
+        routes.withLock { $0.append(host) }
         underlying.onError = onError
         underlying.onConnectionEstablished = onConnectionEstablished
         underlying.onListenerReady = onListenerReady
