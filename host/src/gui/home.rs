@@ -2344,16 +2344,39 @@ mod tests {
         ]
         .map(std::net::Ipv4Addr::from);
         let h = "b6f8d130c712ea40920c1f41683dbda8";
-        let base = format!(
-            "eternaldisplay://{address}?t={h}&v=3&h={h}&n={h}&s={h}{h}&hv=0.4.1-beta.20261226.999"
-        );
-        let link = with_alternates(Zeroizing::new(base.clone()), address, &cards);
-        let all = qrcode::QrCode::new(link.as_bytes()).unwrap();
-        let small = desk::CODE * 0.8;
-        assert_eq!(desk::module_pixels(small, 1.0, all.width()), 1.0);
-        let code = desk::PairingCode::new(&link, base.len()).unwrap();
-        assert_eq!(code.for_tile(desk::CODE, 1.0).to_colors(), all.to_colors());
-        assert!(desk::module_pixels(small, 1.0, code.for_tile(small, 1.0).width()) >= 2.0);
+        for version in ["0.4.1", "0.4.1-beta.20261226.999"] {
+            let base =
+                format!("eternaldisplay://{address}?t={h}&v=3&h={h}&n={h}&s={h}{h}&hv={version}");
+            let primary = qrcode::QrCode::new(base.as_bytes()).unwrap();
+            let compact =
+                qrcode::QrCode::with_error_correction_level(base.as_bytes(), qrcode::EcLevel::L)
+                    .unwrap();
+            for count in [1, 4] {
+                let link = with_alternates(Zeroizing::new(base.clone()), address, &cards[..count]);
+                let all = qrcode::QrCode::new(link.as_bytes()).unwrap();
+                let code = desk::PairingCode::new(&link, base.len()).unwrap();
+                for scale in [0.8, 1.0, 1.25] {
+                    let tile = desk::CODE * scale;
+                    for dpi in [1.0, 1.25, 1.5] {
+                        let shown = code.for_tile(tile, dpi);
+                        let fits =
+                            |qr: &qrcode::QrCode| desk::module_pixels(tile, dpi, qr.width()) >= 2.0;
+                        assert!(
+                            fits(shown),
+                            "{version}, {count} addresses, {scale} at {dpi}"
+                        );
+                        let expected = if fits(&all) {
+                            &all
+                        } else if fits(&primary) {
+                            &primary
+                        } else {
+                            &compact
+                        };
+                        assert_eq!(shown.to_colors(), expected.to_colors());
+                    }
+                }
+            }
+        }
     }
 
     #[test]

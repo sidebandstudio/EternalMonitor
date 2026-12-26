@@ -110,6 +110,16 @@ impl Watch {
         }
     }
 
+    // Even a disconnected monitor can be followed by a wake or a change
+    // of address. Don't depend on another event to end that check.
+    fn status_at(&self, now: Instant) -> Status {
+        if now >= self.until {
+            Status::Failed
+        } else {
+            self.status
+        }
+    }
+
     fn update(&mut self, now: Instant, result: Option<bool>) {
         match result {
             Some(true) => {
@@ -117,8 +127,7 @@ impl Watch {
                 self.until = now + RE_ADVERT_INTERVAL + Duration::from_secs(15);
             }
             Some(false) => self.status = Status::Failed,
-            None if now >= self.until => self.status = Status::Failed,
-            None => {}
+            None => self.status = self.status_at(now),
         }
     }
 }
@@ -163,7 +172,7 @@ pub(crate) fn failed() -> bool {
     return WATCH
         .lock()
         .as_ref()
-        .is_some_and(|w| w.status == Status::Failed);
+        .is_some_and(|w| w.status_at(Instant::now()) == Status::Failed);
     #[cfg(target_os = "macos")]
     false
 }
@@ -173,7 +182,7 @@ pub(crate) fn checking() -> bool {
     return WATCH
         .lock()
         .as_ref()
-        .is_some_and(|w| w.status == Status::Checking);
+        .is_some_and(|w| w.status_at(Instant::now()) == Status::Checking);
     #[cfg(target_os = "macos")]
     false
 }
@@ -921,6 +930,39 @@ mod tests {
         assert_eq!(watch.status, Status::Checking);
         watch.update(back + Duration::from_secs(8), None);
         assert_eq!(watch.status, Status::Failed);
+    }
+
+    #[test]
+    fn checking_expires_even_if_the_monitor_has_stopped() {
+        let start = Instant::now();
+        let watch = Watch::checking(start);
+        assert_eq!(
+            watch.status_at(start + Duration::from_secs(8)),
+            Status::Failed
+        );
+    }
+
+    #[test]
+    fn a_tunnel_announcement_cannot_clear_a_wifi_timeout_or_finish_a_recheck() {
+        let start = Instant::now();
+        let at = |sec| start + Duration::from_secs(sec);
+        let ip = std::net::Ipv4Addr::new(192, 168, 1, 2);
+        let announcement = |detail| matches_interface(detail, ip, "home").then_some(true);
+        let mut watch = Watch::checking(start);
+        watch.update(start, announcement("monitor:home"));
+        assert_eq!(watch.status, Status::Ready);
+        watch.update(at(75), None);
+        assert_eq!(watch.status, Status::Failed);
+        watch.update(at(76), announcement("monitor:tunnel"));
+        assert_eq!(watch.status, Status::Failed);
+        // IP added, then deleted. Each change starts a new check.
+        for change in [77, 83] {
+            watch = Watch::checking(at(change));
+            watch.update(at(change + 1), announcement("monitor:tunnel"));
+            assert_eq!(watch.status, Status::Checking);
+        }
+        watch.update(at(85), announcement("monitor:home"));
+        assert_eq!(watch.status, Status::Ready);
     }
 
     #[test]

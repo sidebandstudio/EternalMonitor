@@ -1206,6 +1206,9 @@ fn the_address_and_its_copy_follow_wifi(shared: &SharedControl) {
         window.run_steps(1);
     }
     assert!(window.query_by_label(vpn).is_none());
+    assert!(window
+        .query_by_label_contains("both are on the same network")
+        .is_none());
     window.get_by_label("Copy address").scroll_to_me();
     window.run_steps(4);
     window.get_by_label("Copy address").click();

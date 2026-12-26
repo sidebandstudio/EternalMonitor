@@ -1252,6 +1252,44 @@ mod tests {
     }
 
     #[test]
+    fn mixed_networks_only_offer_a_repair_for_the_affected_address() {
+        use firewall::{judge, Profile, Rule, PRIVATE, PUBLIC};
+        let exe = std::path::Path::new(r"C:\Portable\Host.exe");
+        let profiles = [PRIVATE, PUBLIC].map(|bit| Profile {
+            bit,
+            on: true,
+            block_all_inbound: false,
+        });
+        let allow = |bit| Rule::unscoped(&exe.to_string_lossy(), true, bit);
+        let ready = (State::Good, Action::None);
+        let unclear = (State::Unknown, Action::None);
+        let repair = (State::Attention, Action::Firewall(44510));
+        for (rules, home, unknown) in [
+            (vec![allow(PRIVATE)], ready, unclear),
+            (vec![allow(PUBLIC)], repair, unclear),
+            (
+                vec![Rule::unscoped(r"C:\Other\Host.exe", true, PRIVATE)],
+                repair,
+                repair,
+            ),
+            (vec![allow(PRIVATE | PUBLIC)], ready, ready),
+            (vec![], repair, repair),
+        ] {
+            for (active, expected) in [(&profiles[..1], home), (&profiles[..], unknown)] {
+                let report = judge(active, &rules, exe, 44510, true, |_| None);
+                let row = |link| {
+                    let row = firewall_row(Some(&report), false, link);
+                    (row.state, row.action)
+                };
+                assert_eq!(row(Link::Usb), unclear);
+                assert_eq!(row(Link::Wifi), ready);
+                // No completed frame has been reported yet.
+                assert_eq!(row(Link::None), expected);
+            }
+        }
+    }
+
+    #[test]
     fn missing_permission_has_a_repair_and_leaves_the_code_available() {
         use firewall::{judge, Profile, Rule, PRIVATE, PUBLIC};
         let public = Profile {

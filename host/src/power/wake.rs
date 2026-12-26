@@ -181,6 +181,33 @@ mod tests {
     }
 
     #[test]
+    fn three_address_changes_cause_one_extra_read_and_only_new_facts_are_sent() {
+        let start = Instant::now();
+        let at = |sec| start + Duration::from_secs(sec);
+        let peer = PeerId::udp("192.168.1.2:44510".parse().unwrap());
+        let mut cache = Cache::default();
+        let card = card([192, 168, 1, 3], 24, [2, 1, 2, 3, 4, 5], true, true).unwrap();
+        assert!(cache.start(start));
+        cache.finish(start, vec![card]);
+        assert_eq!(cache.outgoing(start, 1, peer), Some(card));
+        for sec in 1..=5 {
+            if sec <= 3 {
+                cache.invalidate(at(sec));
+            }
+            assert!(!cache.start(at(sec)));
+            assert_eq!(cache.outgoing(at(sec), 1, peer), None);
+        }
+        assert!(cache.start(at(6)));
+        cache.finish(at(6), vec![card]);
+        assert_eq!(cache.outgoing(at(6), 1, peer), None);
+        assert!(!cache.start(at(7)));
+        cache.invalidate(at(8));
+        assert!(cache.start(at(11)));
+        cache.finish(at(11), vec![]);
+        assert_eq!(cache.outgoing(at(11), 1, peer), Some(Wake::default()));
+    }
+
+    #[test]
     fn a_late_read_is_discarded_and_unchanged_facts_are_repeated_sparingly() {
         let start = Instant::now();
         let at = |secs| start + Duration::from_secs(secs);
