@@ -767,7 +767,8 @@ fn observe(read: Result<Report, String>, failed: &mut bool) {
                 return;
             }
             let line = report.summary();
-            if report.verdict() == "allowed" || report.verdict() == "no_rule" {
+            // What the home page may warn about shows up in the diagnostics.
+            if report.verdict() == "allowed" {
                 info!("{line}");
             } else {
                 warn!("{line}");

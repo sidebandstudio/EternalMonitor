@@ -66,6 +66,11 @@ struct Cache {
     generation: u64,
 }
 
+/// Reading starts PowerShell, which a slow PC feels while it streams.
+/// A network change or a wake reads again sooner ([`invalidate`]).
+#[cfg(windows)]
+const READ_AGAIN: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
 #[cfg(windows)]
 static CACHE: std::sync::LazyLock<parking_lot::Mutex<Cache>> =
     std::sync::LazyLock::new(Default::default);
@@ -79,7 +84,7 @@ pub(crate) fn invalidate() {
 
 #[cfg(windows)]
 pub(crate) fn current(shared: &crate::control::SharedControl) -> Option<(PeerId, Vec<u8>)> {
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
     if !shared.session.lock().requested_wake() {
         return None;
     }
@@ -89,7 +94,7 @@ pub(crate) fn current(shared: &crate::control::SharedControl) -> Option<(PeerId,
             && cache
                 .read
                 .as_ref()
-                .is_none_or(|(at, _)| at.elapsed() >= Duration::from_secs(60));
+                .is_none_or(|(at, _)| at.elapsed() >= READ_AGAIN);
         cache.busy |= refresh;
         (
             refresh.then_some(cache.generation),
@@ -132,7 +137,8 @@ fn read() -> Option<Vec<Wake>> {
     }
     let system = std::path::PathBuf::from(std::ffi::OsString::from_wide(&path[..n]));
     let mut child = Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"))
-        .creation_flags(0x0800_0000)
+        // No window, and below normal priority: the stream goes first.
+        .creation_flags(0x0800_0000 | 0x4000)
         .args([
             "-NoProfile",
             "-NonInteractive",
