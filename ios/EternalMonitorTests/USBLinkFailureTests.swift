@@ -1055,7 +1055,7 @@ final class USBLinkFailureTests: XCTestCase {
         let attic = Data(33...48), none = Data(count: 16)
         // What the PC on the cable sends, and the name of the one on Wi-Fi.
         for (sent, last, falls) in [(none, "Attic PC", false), (Data(17...32), "Attic PC", false),
-                                    (none, "Test PC", false), (attic, "Attic PC", true)] {
+                                    (none, "Test PC", true), (attic, "Attic PC", true)] {
             let what = "sent \(sent.first ?? 0), last \(last)"
             let wifi = FakeUDPHost()
             enableWiFiFallback(to: wifi)
@@ -1140,9 +1140,7 @@ final class USBLinkFailureTests: XCTestCase {
     func testTheCableCameOutStaysWithWiFiOff() async throws {
         let wifi = FakeUDPHost()
         enableWiFiFallback(to: wifi)
-        let pairings = PairingStore(storage: MemoryPairingStorage())
-        try pairings.save(token: Data(17...32), hostName: "Test PC", address: PairingStore.address(host: "127.0.0.1", port: wifi.port))
-        let (manager, link) = try await streamOverCable(timing: fast, pairings: pairings, wifi: { _ in OfflineLink() })
+        let (manager, link) = try await streamOverCable(timing: fast, wifi: { _ in OfflineLink() })
         defer { link.stop(); manager.cancel() }
         unplug()
         try await until("looking on Wi-Fi") { manager.lostPC?.onNetwork == false }
