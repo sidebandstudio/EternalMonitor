@@ -51,7 +51,16 @@ final class ConnectScreenTests: UITestCase {
             XCTAssertEqual(app.buttons["connect.wake"].exists, wake, mode)
             XCTAssertEqual(app.buttons["connect.retry"].exists, retry, mode)
             if wake { XCTAssertTrue(app.buttons["connect.wake"].label.contains("STUDIO-PC")) }
+            if !wake && retry { XCTAssertTrue(app.swipeUp(toReveal: app.buttons["connect.forgetPC"]), mode) }
         }
+    }
+
+    func testListedPrivatePCOffersPairingRecoveryBeforeWake() {
+        let app = launch("error-visible-private", ["-playPCaudio", "NO"])
+        let forget = app.buttons["connect.forgetPC"]
+        XCTAssertTrue(forget.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.swipeUp(toReveal: forget))
+        XCTAssertFalse(app.buttons["connect.wake"].exists)
     }
 
     func testConnectionStepsAreReadable() throws {

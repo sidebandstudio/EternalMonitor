@@ -296,4 +296,25 @@ final class TroubleTests: XCTestCase {
         LanguageStore.shared.choice = .de
         XCTAssertEqual(Trouble(.pcAsleep).title.english, english)
     }
+
+    func testWakeKeepsPrivatePairingRecoveryAvailable() {
+        let pc = Computer(name: "Studio", kind: .windows)
+        for help in [ConnectionHelp.visible, .unlisted] {
+            let card = Trouble(.noReply(usb: false), help: help, pc: pc, wake: .ready, isPrivate: true)
+            XCTAssertEqual(card.action, help == .visible ? .retry : .wake)
+            XCTAssertEqual(card.otherwise, help == .visible ? .forgetPC : .retry)
+        }
+        let asleep = Trouble(.pcAsleep, wake: .ready, isPrivate: true)
+        XCTAssertEqual(asleep.action, .wake)
+        XCTAssertEqual(asleep.otherwise, .retry)
+        for problem in [ConnectionProblem.pcAsleep, .noReply(usb: false), .reconnectFailed] {
+            XCTAssertNil(Trouble(problem, wake: .waiting, isPrivate: true).otherwise)
+            for status in [ConnectionManager.WakeState.timedOut, .failed] {
+                let card = Trouble(problem, pc: pc, wake: status, isPrivate: true)
+                XCTAssertEqual(card.action, .retry)
+                XCTAssertEqual(card.otherwise, .forgetPC)
+                XCTAssertNil(Trouble(problem, wake: status).otherwise)
+            }
+        }
+    }
 }

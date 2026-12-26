@@ -200,10 +200,13 @@ enum UIPreview {
         case "error-virtual": manager.previewTimeout(.virtualAddress)
         case "error-wake": manager.preview(problem: .pcAsleep, wake: .ready)
         case "error-waking": manager.preview(problem: .pcAsleep, wake: .waiting)
-        case "error-wake-timeout": manager.preview(problem: .pcAsleep, wake: .timedOut)
-        case "error-wake-failed": manager.preview(problem: .pcAsleep, wake: .failed)
+        case "error-wake-timeout": manager.preview(problem: .pcAsleep, wake: .timedOut, isPrivate: true)
+        case "error-wake-failed": manager.preview(problem: .pcAsleep, wake: .failed, isPrivate: true)
         case "error-tablet": manager.preview(problem: .tabletNeedsInput)
         case "error-mobile": manager.previewTimeout(.mobileData)
+        case "error-visible-private":
+            manager.preview(problem: .noReply(usb: false), isPrivate: true)
+            manager.previewTimeout(.visible, wake: .ready)
         case "error-visible":
             manager.previewTimeout(.visible)
         case "error-network":

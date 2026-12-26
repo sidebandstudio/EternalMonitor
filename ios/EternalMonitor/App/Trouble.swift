@@ -256,7 +256,9 @@ struct Trouble: Equatable {
         }
         // The one on the cable isn't the one it was looking for.
         if case .newPC = problem {} else { isAbout(pc?.kind) }
-        if let wake {
+        // A listing already points the user to Check connection.
+        let listed = problem == .noReply(usb: false) && help == .visible
+        if let wake, wake != .ready || !listed {
             switch wake {
             case .ready:
                 if problem == .pcAsleep {
@@ -271,6 +273,10 @@ struct Trouble: Equatable {
                 self = Trouble("moon.zzz", "No answer after a minute", "Press a key on it, then try again.")
             case .failed:
                 self = Trouble("wifi.slash", "Couldn't send the wake request", "Press a key on it, then try again.")
+            }
+            if isPrivate, wake == .timedOut || wake == .failed {
+                otherwise = .forgetPC
+                isAbout(pc?.kind)
             }
             return
         }

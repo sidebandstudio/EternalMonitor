@@ -4083,8 +4083,9 @@ final class ConnectionManager: ObservableObject {
     }
 
     #if DEBUG
-    func previewTimeout(_ help: ConnectionHelp) {
+    func previewTimeout(_ help: ConnectionHelp, wake: WakeState? = nil) {
         problem = .noReply(usb: false)
+        wakeState = wake
         firstContact = false
         connectionHelp = help
     }
