@@ -163,11 +163,12 @@ fn after_stop(owner: &DisplayOwner) {
     }
 }
 
-/// The client of the transport's live session, if there is one.
+/// The client of the transport's live session, if there is one. A device that
+/// shows only its buttons sees no screen, so it counts as nobody here.
 fn live_info(shared: &SharedControl) -> Option<crate::transport::session::ClientInfo> {
     let session = shared.session.lock();
     if session.is_active() {
-        session.client_info()
+        session.client_info().filter(|info| !info.only_deck())
     } else {
         None
     }
@@ -814,6 +815,11 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn connect(shared: &SharedControl, device_id: u64, screen: (u16, u16)) {
+        connect_as(shared, device_id, screen, 0);
+        assert!(shared.client_connected());
+    }
+
+    fn connect_as(shared: &SharedControl, device_id: u64, screen: (u16, u16), feature_caps: u16) {
         use crate::transport::link::PeerId;
         use crate::transport::session::ConfigSource;
         use eternal_wire::v2::control::{ControlMessage, Hello2, StreamConfig, CAP_DECODE_HEVC};
@@ -837,10 +843,10 @@ pub(crate) mod tests {
         let hello = ControlMessage::Hello2(Hello2 {
             proto_min: 2,
             proto_max: 2,
-            client_nonce: 1,
+            client_nonce: 1 + u32::from(feature_caps),
             listen_port: 50000,
             decoder_caps: CAP_DECODE_HEVC,
-            feature_caps: 0,
+            feature_caps,
             screen_px_w: screen.0,
             screen_px_h: screen.1,
             screen_pt_w: screen.0 / 2,
@@ -857,7 +863,8 @@ pub(crate) mod tests {
             .session
             .lock()
             .handle_control(peer, 0, hello, &Config, Instant::now());
-        assert!(shared.client_connected());
+        let session = shared.session.lock();
+        assert_eq!(session.client_info().unwrap().device_id, device_id);
     }
 
     /// A display owner over fake displays that reports what it does. It
@@ -1184,6 +1191,63 @@ pub(crate) mod tests {
             Ok(Op::Remove(id))
         );
         assert!(gone.elapsed() >= crate::virtual_display::MIN_GRACE);
+    }
+
+    /// A device that shows only its buttons sees no screen: its display goes a
+    /// grace period after the switch, and it gets none. A shorter look at the
+    /// buttons, or buttons over the picture, leave it as it is.
+    #[test]
+    fn a_device_with_nothing_but_buttons_does_not_keep_the_second_screen() {
+        use eternal_wire::v2::control::{FEATURE_DECK, FEATURE_ONLY_DECK};
+        const BUTTONS: u16 = FEATURE_DECK | FEATURE_ONLY_DECK;
+        let duo = (2670, 1878);
+        let shared = SharedControl::new(0, 15_000_000);
+        let (owner, ops) = fake_owner(&shared);
+        let settings = SettingsFile {
+            mac_second_screen_grace_secs: 5,
+            ..enabled()
+        };
+        let mut targets = targets(
+            &shared,
+            &owner,
+            Box::new(MemorySettings {
+                next: Some(settings),
+            }),
+            FakeLister::listed(),
+        );
+        let made = |ops: &mpsc::Receiver<Op>| ops.try_iter().collect::<Vec<_>>();
+        connect(&shared, 0xd0, duo);
+        let id = targets.shown(Instant::now());
+        assert!(matches!(made(&ops)[..], [Op::Create(_)]));
+
+        // Over the picture.
+        connect_as(&shared, 0xd0, duo, FEATURE_DECK);
+        assert_eq!(targets.shown(Instant::now()), id);
+
+        // Nothing but them for a moment, and back.
+        connect_as(&shared, 0xd0, duo, BUTTONS);
+        assert_eq!(targets.display(Instant::now()), Some(id));
+        std::thread::sleep(Duration::from_millis(300));
+        connect(&shared, 0xd0, duo);
+        assert_eq!(targets.shown(Instant::now()), id);
+
+        // Then a phone comes for its buttons, and stays.
+        let left = Instant::now();
+        let _ = shared
+            .session
+            .lock()
+            .link_lost(crate::transport::link::LinkId::Udp);
+        connect_as(&shared, 0xd1, (1206, 2622), BUTTONS);
+        assert_eq!(targets.display(left), Some(id), "the other may be back");
+        assert_eq!(made(&ops), [], "it needs none of its own");
+        assert_eq!(targets.display(left + LEFT_FOR), None);
+        assert_eq!(
+            ops.recv_timeout(Duration::from_secs(10)),
+            Ok(Op::Remove(id))
+        );
+        assert!(left.elapsed() >= crate::virtual_display::MIN_GRACE);
+        assert_eq!(targets.display(Instant::now() + LEFT_FOR), None);
+        assert_eq!(made(&ops), []);
     }
 
     /// What is on disk, and when it was last written.
