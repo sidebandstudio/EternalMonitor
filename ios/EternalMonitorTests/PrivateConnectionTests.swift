@@ -1453,11 +1453,15 @@ final class PrivateConnectionTests: XCTestCase {
             XCTAssertEqual(pc.hello.featureCaps, features)
             try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), pc.sealer)
             _ = try (sent(), heard())
-            for body in [payload, [3], Array(repeating: 0, count: 12)] {
+            var disabled = payload
+            disabled[0] = 0
+            let clear = Array(repeating: UInt8(0), count: 12)
+            for body in [payload, payload, [3], payload, disabled, disabled, clear, clear, payload] {
                 let record = try pc.sealer.seal(innerType: 0x28, body: body)
                 queue.sync { connection.receive(Data(record)) }
             }
-            XCTAssertEqual(queue.sync { cards.map(\.bytes) }, features == 4 ? [] : [Data(payload), Data(count: 12)])
+            let changed = [Data(payload), Data(disabled), Data(clear), Data(payload)]
+            XCTAssertEqual(queue.sync { cards.map(\.bytes) }, features == 4 ? [] : changed)
             XCTAssertEqual(try heard(), [])
         }
     }

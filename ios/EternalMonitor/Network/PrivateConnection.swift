@@ -102,6 +102,9 @@ final class PrivateConnection {
     var onRenewed: (() -> Void)?
     /// The network adapter reported by this paired computer.
     var onWake: ((Id16, WakeCard) -> Void)?
+    /// A heartbeat can repeat the same report. Keep it on the link queue
+    /// until a change needs the app's attention.
+    private var lastWake: (host: Id16, card: WakeCard)?
     /// What the PC says about the camera, its type and body.
     var onCamera: CameraFeed.Send?
     var onDiagnostic: ((String) -> Void)?
@@ -819,7 +822,8 @@ final class PrivateConnection {
                 guard isMedia || !draining else { break }
                 if innerType == WakeCard.packetType {
                     if hasSession, let hostId, let hello, hello.featureCaps & Hello2.featureWake != 0,
-                       let card = WakeCard(Data(body)) {
+                       let card = WakeCard(Data(body)), lastWake?.host != hostId || lastWake?.card != card {
+                        lastWake = (hostId, card)
                         onWake?(hostId, card)
                     }
                     break
