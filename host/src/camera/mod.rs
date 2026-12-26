@@ -18,6 +18,7 @@ pub mod wishes;
 mod words;
 
 use std::collections::{BTreeMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver as Inbox, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -31,7 +32,7 @@ use tracing::{info, warn};
 use crate::settings::SettingsFile;
 use fit::Fit;
 use pc_camera::Problem;
-use receiver::Receiver;
+use receiver::{Counts, Receiver};
 use wishes::{Device, Other, Status, Wishes};
 
 /// Whether this app offers the camera at all. Off, nothing starts it, no
@@ -156,6 +157,7 @@ pub struct Camera {
     events: Sender<Event>,
     pieces: Pieces,
     shown: Arc<Mutex<Shown>>,
+    only_deck: Arc<AtomicBool>,
 }
 
 impl Camera {
@@ -169,14 +171,16 @@ impl Camera {
         let (events, inbox) = channel();
         let shown = Arc::new(Mutex::new(Shown::default()));
         let pieces = Pieces::default();
+        let only_deck = Arc::new(AtomicBool::new(false));
         let camera = Self {
             events,
             pieces: pieces.clone(),
             shown: shown.clone(),
+            only_deck: only_deck.clone(),
         };
         std::thread::Builder::new()
             .name("camera".into())
-            .spawn(move || Service::new(is_on, make, pieces, shown).run(&inbox))?;
+            .spawn(move || Service::new(is_on, make, pieces, shown, only_deck).run(&inbox))?;
         Ok(camera)
     }
 
@@ -199,6 +203,12 @@ impl Camera {
     /// has a new one in place of its last.
     pub fn came(&self, device: Device, name: String, send: SendTo) {
         self.tell(Event::Came(device, name, send));
+    }
+
+    /// The connected device shows only its buttons, or the PC's screen too.
+    /// For the log.
+    pub fn is_with_only_deck(&self, only: bool) {
+        self.only_deck.store(only, Ordering::Relaxed);
     }
 
     pub fn left(&self, device: Device) {
@@ -268,6 +278,7 @@ struct Service<P, M> {
     programs: Option<P>,
     problem: Option<Problem>,
     shown: Arc<Mutex<Shown>>,
+    only_deck: Arc<AtomicBool>,
 
     pieces: Pieces,
     wishes: Wishes,
@@ -296,7 +307,13 @@ struct Service<P, M> {
 }
 
 impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
-    fn new(is_on: bool, make: M, pieces: Pieces, shown: Arc<Mutex<Shown>>) -> Self {
+    fn new(
+        is_on: bool,
+        make: M,
+        pieces: Pieces,
+        shown: Arc<Mutex<Shown>>,
+        only_deck: Arc<AtomicBool>,
+    ) -> Self {
         let now = Instant::now();
         Self {
             make,
@@ -306,6 +323,7 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
             programs: None,
             problem: None,
             shown,
+            only_deck,
             pieces,
             wishes: Wishes::new(),
             devices: BTreeMap::new(),
@@ -351,7 +369,6 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
                     .map_or(now, |(_, came, ..)| *came);
                 self.receive(at, |receiver, picture| receiver.tick(at, picture));
                 if self.dark_for >= NO_PICTURE_FOR {
-                    warn!("The camera gave no picture, so it is off");
                     self.wishes.gave_no_picture();
                     self.changed(now);
                 }
@@ -547,6 +564,7 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
         let camera = self.wishes.camera();
         let on = camera.map(|(device, _)| device);
         if on != self.on {
+            self.log_end();
             self.on = on;
             self.receiver = camera.and_then(|(_, epoch)| {
                 Receiver::new(epoch, now)
@@ -567,6 +585,52 @@ impl<P: Programs, M: FnMut(bool) -> Result<Option<P>, Problem>> Service<P, M> {
         self.tell_soon = TELL_AGAIN.0;
         self.tell_devices(now);
         self.publish();
+    }
+
+    /// Says how far the pictures of the camera came that ends now. Only
+    /// numbers: whose it was and which program had it stay out of the log.
+    fn log_end(&self) {
+        let Some(receiver) = &self.receiver else {
+            return;
+        };
+        let Counts {
+            pieces,
+            complete,
+            decoded,
+            failed,
+        } = receiver.counts();
+        let (width, height) = (self.picture.width(), self.picture.height());
+        let epoch = receiver.epoch();
+        let only_deck = self.only_deck.load(Ordering::Relaxed);
+        let none_for = self.dark_for;
+        // The device says so, or this PC waited in vain.
+        if matches!(self.wishes.status(), Status::NoPicture { .. }) {
+            warn!(
+                pieces,
+                complete,
+                decoded,
+                failed,
+                width,
+                height,
+                epoch,
+                only_deck,
+                ?none_for,
+                "The camera gave no picture, so it is off"
+            );
+        } else {
+            info!(
+                pieces,
+                complete,
+                decoded,
+                failed,
+                width,
+                height,
+                epoch,
+                only_deck,
+                ?none_for,
+                "The camera is off"
+            );
+        }
     }
 
     fn tell_devices(&mut self, now: Instant) {

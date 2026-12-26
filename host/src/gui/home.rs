@@ -82,6 +82,10 @@ pub(super) struct Home {
     /// A new pairing code couldn't be made.
     code_failed: bool,
     desk_read: Option<f64>,
+    /// A device wants to connect, and its user looks here.
+    asked: bool,
+    /// The page that made way for that.
+    asked_on: Option<Page>,
     /// The box that changes this PC's name, while it is open.
     pub(super) naming: Option<Naming>,
     /// When the name was last changed there.
@@ -332,6 +336,13 @@ fn mirror_text(platform: Platform, pc: (u32, u32), ipad: (u16, u16), fills: bool
     }
 }
 
+/// How the device is used.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Way {
+    Mode(ScreenMode),
+    Deck,
+}
+
 impl AnalyzerApp {
     pub(super) fn home_page(
         &mut self,
@@ -457,6 +468,48 @@ impl AnalyzerApp {
         stage
     }
 
+    /// At every pass, also while the window is minimised or in the tray: a
+    /// device that wants to connect tells its user to look here for the code,
+    /// or for the way to it ([`Self::another_card`]). Whatever page is open
+    /// makes way, once for each time.
+    pub(super) fn show_who_asks(&mut self) {
+        let shared = &self.control.shared;
+        let (session, code) = {
+            let session = shared.session.lock();
+            let code = session.asking_for_code(Instant::now()).is_some();
+            (session.session_id(), code)
+        };
+        // Fix it is about the connected one, and its card may not show there.
+        let during = session.filter(|_| self.page != Page::Fix);
+        let beside = during.is_some_and(|session| {
+            let ipads = &shared.pairing.lock().ipads;
+            ipads.is_asked_beside(session, crate::ipads::now_s())
+        });
+        let asked = code || beside;
+        let is_new = asked && !self.home.asked;
+        self.home.asked = asked;
+        if is_new {
+            self.home.asked_on = (self.page != Page::Home).then_some(self.page);
+            self.whats_new_makes_way();
+            self.page = Page::Home;
+            // It would hide the code, and only reads.
+            self.connection_check = None;
+        } else if !asked && self.home.asked_on == Some(Page::Fix) {
+            // Its repair goes on, and says that the device is in.
+            self.back_to_what_was_open();
+        }
+    }
+
+    /// The person doesn't want that device: they go on where they were.
+    pub(super) fn back_to_what_was_open(&mut self) {
+        if let Some(page) = self.home.asked_on.take() {
+            if self.page == Page::Home {
+                self.page = page;
+                self.whats_new_is_back();
+            }
+        }
+    }
+
     /// The desk above a repair: small, and nothing on it can be moved.
     pub(super) fn small_desk(
         &mut self,
@@ -478,7 +531,7 @@ impl AnalyzerApp {
                 way.action,
                 Action::Start | Action::Network | Action::Cable { fix: false }
             )
-        }) || client.info.as_ref().is_some_and(|info| !info.only_deck())
+        }) || client.viewer().is_some()
             && match self.screen_mode() {
                 ScreenMode::Second => self.second_screen_problem().is_some(),
                 ScreenMode::Tablet => self.tablet_monitors().gone,
@@ -1069,6 +1122,8 @@ impl AnalyzerApp {
             if !self.home.code_failed {
                 let mut session = self.control.shared.session.lock();
                 session.dismiss_asking(Instant::now());
+                drop(session);
+                self.back_to_what_was_open();
             }
         }
     }
@@ -1306,11 +1361,6 @@ impl AnalyzerApp {
     /// How the device is used. One that can be told to show nothing but its
     /// buttons has that as one more choice.
     fn mode_cards(&mut self, ui: &mut Ui, mode: ScreenMode, running: bool) {
-        #[derive(Clone, Copy, PartialEq)]
-        enum Way {
-            Mode(ScreenMode),
-            Deck,
-        }
         let second = if self.windows_10() {
             tr("Works on some Windows 10 PCs")
         } else {
@@ -1370,15 +1420,21 @@ impl AnalyzerApp {
             (Platform::Mac, true) => row(ui, [second, mirror, deck]),
             (Platform::Mac, false) => row(ui, [second, mirror]),
         };
+        if let Some(chosen) = chosen {
+            self.choose_way(chosen, running);
+        }
+    }
+
+    /// One of those cards was clicked.
+    pub(super) fn choose_way(&mut self, chosen: Way, running: bool) {
         match chosen {
-            Some(Way::Mode(chosen)) => {
+            Way::Mode(chosen) => {
                 self.home.explain = false;
                 // First: the stream may start anew for the other mode.
                 self.control.shared.deck.fill_the_device(false);
                 self.set_screen_mode(chosen, running);
             }
-            Some(Way::Deck) => self.control.shared.deck.fill_the_device(true),
-            None => {}
+            Way::Deck => self.control.shared.deck.fill_the_device(true),
         }
     }
 
@@ -1445,6 +1501,15 @@ impl AnalyzerApp {
             if !tablet && widgets::button(ui, Tone::Secondary, Some(icon), label).clicked() {
                 self.set_stream_audio(!sound);
             }
+            if !tablet && sound && !silent && shared.sound_can_move(mac) {
+                let label = self
+                    .platform
+                    .says(tr("Play on the PC too"), tr("Play on the Mac too"));
+                let too = shared.computer_plays_too.load(Ordering::SeqCst);
+                if let Some(too) = switch_in_row(ui, label, too) {
+                    self.set_computer_plays_too(too);
+                }
+            }
             if info.feature_caps & FEATURE_DECK != 0
                 && widgets::button(ui, Tone::Secondary, Some(Icon::Grid), tr("Buttons")).clicked()
             {
@@ -1479,11 +1544,19 @@ impl AnalyzerApp {
                 .flatten();
             if let Some(menu) = menu.filter(|menu| menu.text_sizes().is_some()) {
                 let label = tr("Text size");
-                let response = ui.label(RichText::new(label).size(13.0).color(TEXT_MUTED));
-                widgets::automation_id(&response, label);
                 let chosen = menu.text.map(|text| text as usize);
                 let names = [tr("More room"), tr("Normal"), tr("Bigger text")];
-                let picked = widgets::letter_sizes(ui, chosen, names).map(|at| TextSize::ALL[at]);
+                let show = |ui: &mut Ui| {
+                    let response = ui.label(RichText::new(label).size(13.0).color(TEXT_MUTED));
+                    widgets::automation_id(&response, label);
+                    widgets::letter_sizes(ui, chosen, names).map(|at| TextSize::ALL[at])
+                };
+                let wide = widgets::LETTER_SIZES;
+                let picked = if width_beside(ui, label, wide) <= ui.available_size_before_wrap().x {
+                    show(ui)
+                } else {
+                    beside(ui, label, wide, show)
+                };
                 if let Some(picked) = picked {
                     crate::capture::pick_text_size(&shared, picked);
                 }
@@ -1494,29 +1567,10 @@ impl AnalyzerApp {
     /// Windows' own dot is hard to find on a large monitor.
     fn pen_ring_switch(&mut self, ui: &mut Ui) {
         let label = tr("Show a ring where the Pencil is");
-        let mut on = self.control.shared.mark_pen.load(Ordering::SeqCst);
-        // As tall as the buttons beside it.
-        ui.allocate_ui_with_layout(
-            vec2(ui.available_width(), 34.0),
-            Layout::left_to_right(Align::Center),
-            |ui| {
-                ui.set_min_height(34.0);
-                let name = i18n::automation(label).map_or(label.to_string(), |names| names.name);
-                let switch = widgets::toggle(ui, &mut on, &name);
-                let text = ui.add(
-                    egui::Label::new(RichText::new(label).size(13.0).color(TEXT_MUTED))
-                        // The keyboard has the switch.
-                        .sense(Sense::CLICK),
-                );
-                widgets::automation_id(&text, label);
-                if text.clicked() {
-                    on = !on;
-                }
-                if switch.changed() || text.clicked() {
-                    self.set_mark_pen(on);
-                }
-            },
-        );
+        let on = self.control.shared.mark_pen.load(Ordering::SeqCst);
+        if let Some(on) = switch_in_row(ui, label, on) {
+            self.set_mark_pen(on);
+        }
     }
 
     /// Mirror on a screen of another shape: bars, or the edges cut off. An
@@ -1755,6 +1809,43 @@ fn stage_id(stage: &Stage) -> u8 {
         Stage::Starting(..) => 2,
         Stage::Live => 3,
     }
+}
+
+/// A switch and what it does, beside a row's buttons and as tall as they are.
+/// Returns what it was switched to.
+fn switch_in_row(ui: &mut Ui, label: &'static str, mut on: bool) -> Option<bool> {
+    beside(ui, label, widgets::SWITCH.x, |ui| {
+        let name = i18n::automation(label).map_or(label.to_string(), |names| names.name);
+        let switch = widgets::toggle(ui, &mut on, &name);
+        let text = ui.add(
+            egui::Label::new(RichText::new(label).size(13.0).color(TEXT_MUTED))
+                // The keyboard has the switch.
+                .sense(Sense::CLICK),
+        );
+        widgets::automation_id(&text, label);
+        if text.clicked() {
+            on = !on;
+        }
+        (switch.changed() || text.clicked()).then_some(on)
+    })
+}
+
+fn width_beside(ui: &Ui, label: &str, wide: f32) -> f32 {
+    let font = egui::FontId::proportional(13.0);
+    let words = ui.painter().layout_no_wrap(label.into(), font, TEXT_MUTED);
+    words.size().x.ceil() + ui.spacing().item_spacing.x + wide
+}
+
+/// Shows `label` and what is `wide` beside it as one piece, which a full row
+/// passes on to the next.
+fn beside<T>(ui: &mut Ui, label: &str, wide: f32, show: impl FnOnce(&mut Ui) -> T) -> T {
+    let width = width_beside(ui, label, wide);
+    let size = vec2(width.min(ui.max_rect().width()), 34.0);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+        ui.set_min_height(34.0);
+        show(ui)
+    })
+    .inner
 }
 
 /// Why the code there is doesn't let an older iPad app in.

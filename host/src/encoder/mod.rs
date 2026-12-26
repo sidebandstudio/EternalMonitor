@@ -19,6 +19,7 @@ use crate::control::SharedControl;
 use crate::gpu::{GpuInfo, GpuVendor};
 use crate::supervisor::Publisher;
 
+pub(crate) mod amf;
 pub mod input;
 use input::{select_input, EncoderInput};
 mod keeping_up;
@@ -966,7 +967,8 @@ fn run_encode_loop(
             .then(crate::diagnostics::FfmpegWatch::start);
         let mut reset_refused: Option<String> = None;
         // An error of a session on Direct3D: the next one opens on CUDA.
-        let on_direct3d = nvenc::on_direct3d(&encoder.encoder);
+        let on_direct3d =
+            encoder.opened_encoder.ends_with("_nvenc") && nvenc::on_direct3d(&encoder.encoder);
         let calling = || on_direct3d.then(|| nvenc::DIRECT3D.enter());
         let sent = if on_direct3d && direct3d_fault == Some(encoder.frames_submitted) {
             Err(ffmpeg_next::Error::External)
@@ -1143,6 +1145,7 @@ fn run_encode_loop(
         }
         if !given_again {
             let busy = converted + encoded.unwrap_or_else(|| encode_start.elapsed());
+            shared.sharp_text.worked(busy);
             let (number, now) = (raw_frame.frame_number, Instant::now());
             if session_id.is_some()
                 && encoder.opened_encoder.ends_with("_nvenc")
@@ -1854,6 +1857,9 @@ fn open_encoder_on(
             if cfg!(windows) && name.ends_with("_nvenc") {
                 return nvenc::open(&name, &context);
             }
+            if cfg!(windows) && name.ends_with("_amf") {
+                return amf::open(&name, &context);
+            }
             let encoder = context()?;
             let options = open_options(&name, &encoder);
             encoder.open_with(options)
@@ -2455,6 +2461,7 @@ pub fn forget_launch_failures() {
         )
     };
     nvenc::DIRECT3D.forget();
+    amf::CARDS.forget();
     if !forgotten.opens.is_empty() {
         info!(
             encoders = forgotten.opens.len(),
@@ -7522,6 +7529,7 @@ mod tests {
         *PIPELINE_STATS.lock() = previous;
         let counted = shared.sharp_text.encoded_so_far();
         assert_eq!(u64::from(counted), number, "to tell a slow PC");
+        assert!(shared.sharp_text.worked_so_far() > std::time::Duration::ZERO);
         assert_eq!(opened, [("libx264".to_string(), BPS, 120)]);
         assert!(shown.iter().all(|bps| bps.abs_diff(BPS) <= 1), "{shown:?}");
         let lines = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();

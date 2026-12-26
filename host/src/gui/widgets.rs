@@ -2148,11 +2148,14 @@ pub fn tool_button(ui: &mut Ui, icon: Icon, label: &str) -> Response {
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
+/// How wide [`letter_sizes`] is.
+pub const LETTER_SIZES: f32 = 114.0;
+
 /// Three letters, small to big: how large text is on the iPad. `names` say
 /// what each does. The one the user clicked, also the chosen one.
 pub fn letter_sizes(ui: &mut Ui, chosen: Option<usize>, names: [&str; 3]) -> Option<usize> {
-    const WIDTH: f32 = 36.0;
-    let (outer, _) = ui.allocate_exact_size(vec2(3.0 * WIDTH + 6.0, BUTTON_HEIGHT), Sense::hover());
+    const WIDTH: f32 = (LETTER_SIZES - 6.0) / 3.0;
+    let (outer, _) = ui.allocate_exact_size(vec2(LETTER_SIZES, BUTTON_HEIGHT), Sense::hover());
     ui.painter().rect(
         outer,
         10.0,

@@ -1378,5 +1378,7 @@
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}。自分のものでないデバイスがあれば、表示して外してください。",
   "Minimize": "最小化",
   "Maximize": "最大化",
-  "Restore": "元のサイズに戻す"
+  "Restore": "元のサイズに戻す",
+  "Play on the PC too": "PCでも鳴らす",
+  "Play on the Mac too": "Macでも鳴らす"
 }

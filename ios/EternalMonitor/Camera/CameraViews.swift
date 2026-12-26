@@ -13,20 +13,9 @@ struct CameraOverlay: View {
 
     var body: some View {
         ZStack {
-            switch model.phase {
-            case .idle:
-                EmptyView()
-            case .asking:
-                question(.camera)
-            case .off(.notAllowed):
-                question(.refused)
-            case .starting(let side):
-                camera(side, limit: nil)
-            case .on(let side, let limit):
-                camera(side, limit: limit)
-            case .off:
-                if !overPicture { CameraWaits(model: model).transition(.opacity) }
-            }
+            // One view from the yes on: the first picture changes only what it
+            // says.
+            if let (side, limit) = model.phase.filming { camera(side, limit: limit) } else { idle }
             if let notice {
                 CameraNoticeView(notice: notice) {
                     self.notice = nil
@@ -44,12 +33,27 @@ struct CameraOverlay: View {
     }
 
     @ViewBuilder
+    private var idle: some View {
+        switch model.phase {
+        case .asking:
+            question(.camera)
+        case .off(.notAllowed):
+            question(.refused)
+        case .off:
+            if !overPicture { CameraWaits(model: model).transition(.opacity) }
+        case .idle, .starting, .on:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
     private func camera(_ side: CameraSide, limit: CameraQuality.Limit?) -> some View {
         // The question has a Stop of its own.
         if overPicture, model.asksAbout == nil {
             CameraBar(model: model, side: side, limit: limit)
                 .takesTouches()
-                .padding(12)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { model.barHeight = $0 }
+                .padding(CameraModel.barMargin)
                 .frame(maxHeight: .infinity, alignment: .bottom)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
         } else if !overPicture {
@@ -225,7 +229,7 @@ private struct CameraScreen: View {
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            CameraPreview(session: model.session, phase: model.phase).ignoresSafeArea()
+            CameraPreview(preview: model.previewLayer, phase: model.phase).ignoresSafeArea()
             if model.asksAbout == nil { controls }
         }
         .statusBarHidden()
@@ -282,7 +286,7 @@ private struct CameraBar: View {
     }
 
     private func preview(_ width: CGFloat) -> some View {
-        CameraPreview(session: model.session, phase: model.phase)
+        CameraPreview(preview: model.previewLayer, phase: model.phase)
             .frame(width: width, height: 60)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
@@ -399,7 +403,10 @@ struct CameraSwitch: View {
 /// to the question.
 struct CameraNotice: Equatable {
     var words: String
+    /// The words are a button that asks again.
     var asksAgain = false
+    /// A button that asks again is under the words.
+    var offersAgain = false
 
     @MainActor
     init?(from old: CameraModel.Phase, to new: CameraModel.Phase, overPicture: Bool) {
@@ -413,6 +420,8 @@ struct CameraNotice: Equatable {
             words = L("The camera only works while no other app is on the screen.")
         case .off(.ended(.noPicture)):
             words = L("No picture came from the camera, so it is off.")
+            // Else there is one on the screen already.
+            offersAgain = overPicture
         case .off(.notNow) where overPicture, .off(.stopped) where overPicture:
             words = L("The PC wants the camera")
             asksAgain = true
@@ -434,17 +443,25 @@ private struct CameraNoticeView: View {
                 .buttonStyle(PillButtonStyle(fill: Theme.surfaceRaised))
                 .accessibilityIdentifier("camera.askAgain")
         } else {
-            Text(notice.words)
-                .font(.app(16, .medium, relativeTo: .body))
-                .foregroundStyle(Theme.text)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
-                .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.borderStrong, lineWidth: 1))
-                .padding(.horizontal, 16)
-                .allowsHitTesting(false)
-                .accessibilityIdentifier("camera.notice")
+            VStack(spacing: 10) {
+                Text(notice.words)
+                    .font(.app(16, .medium, relativeTo: .body))
+                    .foregroundStyle(Theme.text)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("camera.notice")
+                if notice.offersAgain {
+                    Button(action: ask) { Label(L("Choose a camera"), systemImage: "video") }
+                        .buttonStyle(PillButtonStyle())
+                        .accessibilityIdentifier("camera.askAgain")
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(Theme.borderStrong, lineWidth: 1))
+            .padding(.horizontal, 16)
+            // What is under it can be touched.
+            .allowsHitTesting(notice.offersAgain)
         }
     }
 }
@@ -496,47 +513,61 @@ private extension CameraQuality.Limit {
 }
 
 /// Oneself, as in a mirror with the front camera. The PC gets the picture the
-/// way round it is.
+/// way round it is. The camera's own layer moves here and away again, so that
+/// no view changes anything about a camera that runs.
 private struct CameraPreview: UIViewRepresentable {
-    let session: AVCaptureSession?
-    /// With it changes the camera in the session.
+    let preview: CameraPreviewLayer?
+    /// The model says nothing when there is a layer. This changes then.
     let phase: CameraModel.Phase
 
-    func makeUIView(context: Context) -> PreviewView {
-        let view = PreviewView()
+    func makeUIView(context: Context) -> Host {
+        let view = Host()
         view.isAccessibilityElement = false
         view.backgroundColor = UIColor(Theme.surfaceRaised)
+        view.clipsToBounds = true
         return view
     }
 
-    func updateUIView(_ view: PreviewView, context: Context) { view.show(session) }
+    func updateUIView(_ view: Host, context: Context) { view.show(preview) }
 
-    static func dismantleUIView(_ view: PreviewView, coordinator: ()) { view.show(nil) }
+    static func dismantleUIView(_ view: Host, coordinator: ()) { view.show(nil) }
 
-    final class PreviewView: UIView {
-        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
-        private var preview: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
-        private var rotation: AVCaptureDevice.RotationCoordinator?
-        private var rotates: NSKeyValueObservation?
-        private weak var camera: AVCaptureDevice?
+    final class Host: UIView {
+        private var preview: CameraPreviewLayer?
 
-        func show(_ session: AVCaptureSession?) {
-            if preview.session !== session {
-                preview.session = session
-                preview.videoGravity = .resizeAspectFill
-            }
-            let camera = (session?.inputs.first as? AVCaptureDeviceInput)?.device
-            guard camera !== self.camera else { return }
-            self.camera = camera
-            rotates = nil
-            rotation = camera.map { AVCaptureDevice.RotationCoordinator(device: $0, previewLayer: preview) }
-            rotates = rotation?.observe(\.videoRotationAngleForHorizonLevelPreview, options: .initial) { [weak self] rotation, _ in
-                let angle = rotation.videoRotationAngleForHorizonLevelPreview
-                DispatchQueue.main.async {
-                    guard let connection = self?.preview.connection, connection.isVideoRotationAngleSupported(angle) else { return }
-                    connection.videoRotationAngle = angle
-                }
-            }
+        func show(_ new: CameraPreviewLayer?) {
+            guard new !== preview else { return }
+            // Another view may have it by now.
+            if preview?.superlayer === layer { preview?.removeFromSuperlayer() }
+            preview = new
+            take()
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            take()
+        }
+
+        /// The view that came to the screen last shows it.
+        private func take() {
+            guard window != nil, let preview, preview.superlayer !== layer else { return }
+            layer.addSublayer(preview)
+            fit()
+            // Not within the view's own update.
+            DispatchQueue.main.async { preview.onShown?() }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            fit()
+        }
+
+        private func fit() {
+            guard let preview, preview.superlayer === layer else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            preview.frame = bounds
+            CATransaction.commit()
         }
     }
 }

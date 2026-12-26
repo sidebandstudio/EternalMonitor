@@ -18,6 +18,8 @@ export class Connection {
     this.events = events;
     this.over = false;
     this.ready = false;
+    // The page has played the PC's sound, which may then fall silent there.
+    this.playsSound = false;
     this.timers = new Set();
     this.offer = new AbortController();
   }
@@ -120,7 +122,7 @@ export class Connection {
     let video;
     try { video = counts(await this.stats()); } catch { /* Without statistics it still counts as a word. */ }
     if (this.over) return;
-    if (this.session.readyState === 'open') this.session.send(JSON.stringify({time: clock(), video}));
+    if (this.session.readyState === 'open') this.session.send(JSON.stringify({time: clock(), video, sound: this.playsSound}));
     this.after(WORD_EVERY, () => this.sayWord());
   }
 

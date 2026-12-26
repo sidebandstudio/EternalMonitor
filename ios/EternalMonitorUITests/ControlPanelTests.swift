@@ -5,10 +5,10 @@ import XCTest
 final class ControlPanelTests: UITestCase {
     /// `handle`: where it sits. Fixed for the whole run: with nil it can move.
     private func launch(_ preview: String, _ environment: [String: String] = [:], _ arguments: [String] = [],
-                        handle: String? = "0.5") -> XCUIApplication {
+                        handle: String? = "0.5", soundHere: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO", "-pictureFit", "fit",
+        app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", soundHere ? "YES" : "NO", "-pictureFit", "fit",
                                "-controlPC", "YES", "-controlsFound", "YES"] + (handle.map { ["-controls.handle", $0] } ?? []) + arguments
         app.launchEnvironment = environment
         app.launchEnvironment["EM_UI_PREVIEW"] = preview
@@ -38,6 +38,8 @@ final class ControlPanelTests: UITestCase {
         let ok = app.buttons["display.handleGoes.ok"]
         XCTAssertTrue(ok.waitForExistence(timeout: 10))
         XCTAssertGreaterThanOrEqual(ok.frame.height, 44)
+        // It is there before it has faded in.
+        Thread.sleep(forTimeInterval: 1)
         capture("bar-goes", app: app)
         ok.tap()
         XCTAssertTrue(ok.waitForNonExistence(timeout: 5))
@@ -104,6 +106,42 @@ final class ControlPanelTests: UITestCase {
         XCTAssertTrue(app.buttons["tablet.area"].waitForExistence(timeout: 5))
         app.closeControls()
         XCTAssertTrue(app.controlsHandle.waitForExistence(timeout: 5))
+    }
+
+    /// Beside the sound it is about, and only while that plays here. The
+    /// made-up PC sends none.
+    func testThePCPlaysTooWhenAsked() {
+        let quiet = launch("second")
+        quiet.openControls()
+        XCTAssertEqual(quiet.buttons["display.sound"].value as? String, "On your PC")
+        XCTAssertFalse(quiet.switches["display.soundOnBoth"].exists)
+        for (preview, name) in [("second", "sound-on-both"), ("mirror", "sound-on-both-mirror")] {
+            let app = launch(preview, soundHere: true)
+            app.openControls()
+            let both = app.switches["display.soundOnBoth"]
+            XCTAssertTrue(app.swipeUp(toReveal: both))
+            XCTAssertEqual(both.label, "Play on your PC too")
+            XCTAssertEqual(both.value as? String, "0", "only here until someone wants both")
+            capture("\(name)-off", app: app)
+            both.tap()
+            wait(both, "value == %@", "1")
+            capture("\(name)-on", app: app)
+        }
+    }
+
+    /// The row in the languages and sizes that need the most room.
+    func testTheSoundRowFitsEveryLanguage() {
+        for (name, arguments) in [("de", ["-AppleLanguages", "(de)", "-appLanguage", "de"]), ("ar", ["-AppleLanguages", "(ar)", "-appLanguage", "ar"]),
+                                  ("largest", ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])] {
+            let app = launch("second", [:], arguments, soundHere: true)
+            app.openControls()
+            let both = app.switches["display.soundOnBoth"]
+            XCTAssertTrue(app.swipeUp(toReveal: both), name)
+            // With the largest text it's higher than what is left below, and scrolls.
+            let window = app.windows.firstMatch.frame
+            XCTAssertTrue(both.frame.minX >= window.minX - 1 && both.frame.maxX <= window.maxX + 1, "\(name): \(both.frame)")
+            capture("sound-on-both-\(name)", app: app)
+        }
     }
 
     /// A Mac: what it can't do isn't there, and everything that is works.

@@ -689,7 +689,7 @@ impl AnalyzerApp {
         let current = self.picture().filter(|_| fixed.is_none());
         let instead = self.control.shared.picture.lock().instead();
         let second = *self.control.shared.vdd_status.lock() == VddStatus::Active;
-        let ipad = client.info.as_ref().filter(|info| !info.only_deck());
+        let ipad = client.viewer();
         let live = device.is_some_and(Device::live);
         let text = picture_text(self.platform, current, ipad, live, instead, second);
         let options = [
@@ -723,7 +723,7 @@ impl AnalyzerApp {
 
     fn text_size_row(&mut self, ui: &mut Ui, client: &ClientSnapshot) {
         let shared = self.control.shared.clone();
-        let shown = client.info.as_ref().is_some_and(|info| !info.only_deck());
+        let shown = client.viewer().is_some();
         let menu = (shown && self.second_screen_shapes())
             .then(|| crate::capture::vdd_resolution_menu(&shared))
             .flatten();

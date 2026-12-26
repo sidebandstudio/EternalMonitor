@@ -83,6 +83,8 @@ mod star_ask;
 mod store_code;
 mod streaming;
 mod tablet_monitor;
+#[cfg(all(debug_assertions, feature = "test-hooks"))]
+pub mod test_window;
 mod theme;
 mod tour;
 #[cfg(any(windows, test))]
@@ -114,7 +116,7 @@ use tracing::{info, warn};
 use crate::autostart::{first_lan_ipv4, read_startup_registry, set_startup_registry};
 use crate::capture::recovery::CaptureBlock;
 use crate::capture::{listing, OutputInfo};
-use crate::control::{CaptureTarget, GuiControl};
+use crate::control::{CaptureTarget, GuiControl, Presence};
 use crate::gpu_preference::{Change, Preference, SwitchRecord};
 use crate::handoff::Handoff;
 use crate::i18n::{self, join, tr, trf, Lang};
@@ -311,6 +313,12 @@ impl ClientSnapshot {
         }
     }
 
+    /// The device that shows a picture or draws: not one with only its
+    /// buttons.
+    fn viewer(&self) -> Option<&ClientInfo> {
+        self.info.as_ref().filter(|info| !info.only_deck())
+    }
+
     /// Whether an iPad is streaming over the USB cable right now.
     fn on_usb(&self) -> bool {
         self.peer
@@ -355,7 +363,7 @@ impl StreamState {
         Self::from_status(
             status,
             client.info.is_some(),
-            client.capture_block.is_some(),
+            client.capture_block.is_some() && client.viewer().is_some(),
         )
     }
 
@@ -776,6 +784,10 @@ impl AnalyzerApp {
             .shared
             .audio_enabled
             .store(sound_on_device, Ordering::SeqCst);
+        control.shared.computer_plays_too.store(
+            persisted.computer_plays_too(platform == Platform::Mac),
+            Ordering::SeqCst,
+        );
 
         // The registry is the ground truth; an entry that is on is written
         // again for the current exe, with the sign-in argument.
@@ -994,6 +1006,11 @@ impl AnalyzerApp {
         let pairing = self.control.shared.pairing.lock();
         let mac = self.platform == Platform::Mac;
         let sound_on_device = self.control.shared.audio_enabled.load(Ordering::SeqCst);
+        let plays_too = self
+            .control
+            .shared
+            .computer_plays_too
+            .load(Ordering::SeqCst);
         SettingsFile {
             new_ipads_normal_text,
             bitrate_mbps: self.settings_bitrate_mbps,
@@ -1030,6 +1047,12 @@ impl AnalyzerApp {
                 sound_on_device
             } else {
                 on_disk.stream_mac_audio
+            },
+            pc_plays_too: if mac { on_disk.pc_plays_too } else { plays_too },
+            mac_plays_too: if mac {
+                plays_too
+            } else {
+                on_disk.mac_plays_too
             },
             vdd_match_resolution: self.settings_vdd_match,
             vdd_orientation: self.settings_vdd_orientation,
@@ -1401,6 +1424,14 @@ impl AnalyzerApp {
         self.persist_settings();
     }
 
+    fn set_computer_plays_too(&mut self, too: bool) {
+        self.control
+            .shared
+            .computer_plays_too
+            .store(too, Ordering::SeqCst);
+        self.persist_settings();
+    }
+
     /// False when Windows refused.
     fn set_start_on_boot(&mut self, enabled: bool) -> bool {
         match set_startup_registry(enabled) {
@@ -1505,7 +1536,7 @@ impl AnalyzerApp {
     /// the sign-in is nobody's yet.
     fn cable_wish(&self, seen: bool, client: &ClientSnapshot) -> Wish {
         let iphone = self.awaits_iphone(client);
-        match client.info.as_ref().filter(|info| !info.only_deck()) {
+        match client.viewer() {
             None if seen && self.sign_in.is_none() => Wish::Person { iphone },
             Some(_) if !client.on_usb() => Wish::Wifi {
                 iphone: iphone == Some(true),
@@ -1998,6 +2029,7 @@ impl eframe::App for AnalyzerApp {
             self.camera_note();
         }
         self.ipads_tour_ends(&client);
+        self.show_who_asks();
         self.screen_asks(&client);
         self.follow_device(&client);
         let seen = ctx.input(|input| input.viewport().visible() != Some(false));
@@ -2287,7 +2319,7 @@ impl AnalyzerApp {
             if item(tr("Show the short tour")) {
                 self.tour.asked = true;
             }
-            let alone = !self.control.shared.client_connected();
+            let alone = self.control.shared.presence() == Presence::Nobody;
             if alone && self.welcome.is_none() && item(tr("Show the first start again")) {
                 self.show_welcome_again();
             }

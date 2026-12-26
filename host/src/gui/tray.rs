@@ -122,7 +122,8 @@ impl super::AnalyzerApp {
             session.asking_for_code(Instant::now()).is_some()
         };
         let now = if client.info.is_some() {
-            if mode == ScreenMode::Second && self.second_screen_problem().is_some() {
+            let shown = client.viewer().is_some();
+            if shown && mode == ScreenMode::Second && self.second_screen_problem().is_some() {
                 Now::Fallback
             } else if StreamState::of(&stats, client) == StreamState::Paused {
                 Now::Paused

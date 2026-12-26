@@ -378,6 +378,13 @@ impl<Activity> FullSpeed<Activity> {
 #[cfg(feature = "test-hooks")]
 pub use mac::AT_FULL_SPEED;
 
+/// Whether another user of this PC is in front while this one's programs run
+/// on. False when Windows doesn't say.
+#[cfg(windows)]
+pub fn switched_away() -> bool {
+    windows_impl::switched_away()
+}
+
 /// Whether this PC or Mac is locked: nobody it belongs to is at it.
 #[cfg(windows)]
 pub fn locked() -> bool {
@@ -626,9 +633,10 @@ mod windows_impl {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Power::RegisterSuspendResumeNotification;
     use windows::Win32::System::RemoteDesktop::{
-        WTSActive, WTSFreeMemory, WTSQuerySessionInformationW, WTSRegisterSessionNotification,
-        WTSSessionInfoEx, NOTIFY_FOR_THIS_SESSION, WTSINFOEXW, WTS_CONNECTSTATE_CLASS,
-        WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_UNLOCK,
+        WTSActive, WTSDisconnected, WTSFreeMemory, WTSQuerySessionInformationW,
+        WTSRegisterSessionNotification, WTSSessionInfoEx, NOTIFY_FOR_THIS_SESSION, WTSINFOEXW,
+        WTS_CONNECTSTATE_CLASS, WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION,
+        WTS_SESSIONSTATE_UNLOCK,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
@@ -670,6 +678,11 @@ mod windows_impl {
     /// Also while another user of this PC is in front, and whenever Windows
     /// doesn't say.
     pub(super) fn locked() -> bool {
+        session().is_none_or(|(state, flags)| nobody_there(state, flags))
+    }
+
+    /// Whether this user's session is in front, and is locked.
+    fn session() -> Option<(WTS_CONNECTSTATE_CLASS, i32)> {
         let mut info = windows::core::PWSTR::null();
         let mut len = 0;
         // SAFETY: Windows allocates `info`, at least as long as the structure
@@ -683,17 +696,26 @@ mod windows_impl {
                 &mut len,
             );
             if asked.is_err() || info.is_null() {
-                return true;
+                return None;
             }
             let ex = info.0.cast::<WTSINFOEXW>();
             let level_1 = len as usize >= size_of::<WTSINFOEXW>() && (*ex).Level == 1;
-            let locked = !level_1 || {
+            let session = level_1.then(|| {
                 let session = (*ex).Data.WTSInfoExLevel1;
-                nobody_there(session.SessionState, session.SessionFlags)
-            };
+                (session.SessionState, session.SessionFlags)
+            });
             WTSFreeMemory(info.0.cast());
-            locked
+            session
         }
+    }
+
+    /// Another user of this PC is in front, and this one's programs go on.
+    pub(super) fn switched_away() -> bool {
+        session().is_some_and(|(state, _)| elsewhere(state))
+    }
+
+    fn elsewhere(state: WTS_CONNECTSTATE_CLASS) -> bool {
+        state == WTSDisconnected
     }
 
     fn nobody_there(state: WTS_CONNECTSTATE_CLASS, flags: i32) -> bool {
@@ -806,8 +828,15 @@ mod windows_impl {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use windows::Win32::System::RemoteDesktop::{WTSDisconnected, WTS_SESSIONSTATE_LOCK};
+        use windows::Win32::System::RemoteDesktop::{WTSConnected, WTS_SESSIONSTATE_LOCK};
         use windows::Win32::UI::WindowsAndMessaging::ENDSESSION_CRITICAL;
+
+        #[test]
+        fn only_another_user_in_front_is_somebody_elsewhere() {
+            assert!(elsewhere(WTSDisconnected));
+            assert!(!elsewhere(WTSActive), "locked or not");
+            assert!(!elsewhere(WTSConnected), "nobody signed in yet");
+        }
 
         #[test]
         fn somebody_is_there_only_in_front_of_an_unlocked_session() {

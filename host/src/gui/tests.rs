@@ -373,6 +373,14 @@ fn a_connected_ipad_without_a_picture_is_not_shown_as_streaming() {
     assert!(title.contains("graphics card"), "{title}");
     assert!(body.contains("Power saving"), "{body}");
 
+    // A device that shows only its buttons has no picture to freeze.
+    let caps = |client: &mut ClientSnapshot, caps| {
+        client.info.as_mut().unwrap().feature_caps = caps;
+    };
+    caps(&mut client, eternal_wire::v2::control::FEATURE_ONLY_DECK);
+    assert!(StreamState::of(&snap, &client) == StreamState::Streaming);
+    caps(&mut client, 0);
+
     client.capture_block = None;
     assert!(StreamState::of(&snap, &client) == StreamState::Streaming);
     assert!(capture_block_notice(None, true).is_none());

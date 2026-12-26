@@ -36,8 +36,9 @@ use eternal_wire::v2::control::{
     ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES, FEATURE_DECK,
     FEATURE_ONLY_DECK, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE,
     MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE,
-    SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_BETWEEN, TEXT_BIGGER, TOUR_BROKEN_OFF,
-    TOUR_DONE, TOUR_ON, TURN_SIDEWAYS, TURN_UPRIGHT,
+    SCREEN_SOUND, SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_BETWEEN, SOUND_HERE,
+    SOUND_NOT_HERE, SOUND_ONLY_HERE, SOUND_ON_BOTH, TEXT_BIGGER, TOUR_BROKEN_OFF, TOUR_DONE,
+    TOUR_ON, TURN_SIDEWAYS, TURN_UPRIGHT,
 };
 
 #[path = "support/tapper.rs"]
@@ -142,6 +143,8 @@ fn shared() -> SharedControl {
     // The same QR code in every picture.
     shared.pairing.lock().set_test_qr_key(QR_KEY);
     let saved = SettingsFile::load();
+    let too = saved.computer_plays_too(false);
+    shared.computer_plays_too.store(too, Ordering::SeqCst);
     *shared.capture_target.lock() = CaptureTarget::from_setting(saved.capture_display.as_deref());
     shared.vdd_resolutions.lock().normal_text = saved.new_ipads_normal_text;
     shared.computer.restore(saved.computer_name.as_deref());
@@ -309,6 +312,8 @@ fn home_from_the_code_to_the_picture_and_back() {
     a_disconnected_ipad_waits_for_its_button(&pc, &mut results);
     the_ipad_that_takes_over_is_remembered(&pc, &mut results);
     silence_is_named_on_its_button(&pc, &mut results);
+    the_sound_moves_to_the_ipad_or_plays_on_both(&pc, &mut results);
+    the_choice_of_where_it_plays_fits_every_language(&pc);
     the_network_comes_back(&pc, &mut results);
     the_ipad_moves_where_the_user_puts_it(&pc, &mut results);
     each_mode_says_what_it_does(&pc, &mut results);
@@ -340,6 +345,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     an_iphone_is_never_called_an_ipad(&pc);
     a_beta_waits_for_an_iphone_or_an_ipad(&pc, &mut results);
     a_code_nobody_here_asked_for_is_replaced(&pc);
+    a_device_that_asks_is_seen_on_every_page(&pc, &mut results);
     an_older_app_is_let_in_with_a_click(&pc, &mut results);
     another_ipad_gets_the_code_after_disconnect(&pc, &mut results);
     several_new_pairings_are_one_notice(&pc, &mut results);
@@ -586,6 +592,114 @@ fn silence_is_named_on_its_button(pc: &Pc, results: &mut SnapshotResults) {
         .query_by_label_contains("The sound stopped working.")
         .is_none());
     results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// The choice between the iPad alone and both, for an app that says that it
+/// plays the sound. For an older one the PC plays, whatever is chosen.
+fn the_sound_moves_to_the_ipad_or_plays_on_both(pc: &Pc, results: &mut SnapshotResults) {
+    let too = |home: &Harness<'_, AnalyzerApp>| {
+        let switch = home.query_by_role_and_label(Role::CheckBox, "Play on the PC too")?;
+        let on = switch.accesskit_node().toggled();
+        Some(on == Some(egui::accesskit::Toggled::True))
+    };
+    for (new_install, picture) in [(false, "home-sound-on-both"), (true, "home-sound-moves")] {
+        let plays_too = !new_install;
+        pc.afresh();
+        let mut settings = second_screen();
+        settings.pc_plays_too = plays_too;
+        pc.save(settings);
+        let shared = shared();
+        live(&shared, wifi());
+        let (mut home, _commands) = window(&shared, OPENS, 1.0);
+        // An older app says nothing.
+        assert_eq!((too(&home), shared.sound_can_move(false)), (None, false));
+
+        let mut ipad = Tapper::new(&shared, IPAD_ID);
+        ipad.tap(SCREEN_SOUND, SOUND_HERE);
+        home.run_steps(4);
+        assert_eq!(too(&home), Some(plays_too));
+        assert_eq!(pc.saved().pc_plays_too, plays_too, "nobody chose yet");
+        let says = |both| if both { SOUND_ON_BOTH } else { SOUND_ONLY_HERE };
+        assert_eq!(ipad.hears().sound, says(plays_too));
+        assert_ne!(ipad.hears().can & 1 << SCREEN_SOUND, 0);
+        snapshot(&mut home, picture);
+
+        // Chosen on the iPad, then here.
+        ipad.tap(SCREEN_SOUND, says(!plays_too));
+        home.run_steps(4);
+        assert_eq!(too(&home), Some(!plays_too));
+        assert_eq!(pc.saved().pc_plays_too, !plays_too);
+        home.get_by_role_and_label(Role::CheckBox, "Play on the PC too")
+            .click();
+        home.run_steps(4);
+        assert_eq!(pc.saved().pc_plays_too, plays_too);
+        assert_eq!(ipad.hears().sound, says(plays_too));
+
+        // The iPad stops playing it, so the PC does, and there is no choice.
+        ipad.tap(SCREEN_SOUND, SOUND_NOT_HERE);
+        home.run_steps(4);
+        assert_eq!((too(&home), shared.sound_can_move(false)), (None, false));
+        ipad.tap(SCREEN_SOUND, SOUND_HERE);
+        press(&mut home, "Sound on iPad");
+        assert_eq!(too(&home), None, "no sound goes to the iPad");
+        assert_eq!(ipad.hears().can & 1 << SCREEN_SOUND, 0);
+        results.extend_harness(&mut home);
+    }
+    pc.afresh();
+}
+
+/// In the smallest window, beside every button that row can have.
+fn the_choice_of_where_it_plays_fits_every_language(pc: &Pc) {
+    let folder = std::env::var("EM_UI_REVIEW_DIR").ok();
+    for lang in eternal_host::i18n::Lang::ALL {
+        pc.save(SettingsFile {
+            language: Some(lang.code().into()),
+            ..second_screen()
+        });
+        let shared = shared();
+        let features =
+            FEATURE_CHECKS_UPDATES | FEATURE_TABLET | FEATURE_SCREEN_CONTROLS | FEATURE_DECK;
+        connect_with(
+            &shared,
+            wifi(),
+            Duration::ZERO,
+            hello_with(12, TOKEN, features),
+        );
+        picture(&shared, wifi());
+        eternal_host::capture::second_screen::set_test_second_screen(&shared);
+        let (mut home, _commands) = window(&shared, SMALLEST, 1.0);
+        Tapper::new(&shared, IPAD_ID).tap(SCREEN_SOUND, SOUND_HERE);
+        home.run_steps(6);
+        if let Some(folder) = &folder {
+            let file = Path::new(folder).join(format!("sound-{}.png", lang.code()));
+            home.render().unwrap().save(file).unwrap();
+        }
+        let tr = |text| {
+            let shown = eternal_host::i18n::tr(text);
+            eternal_host::i18n::logical(shown).unwrap_or(shown)
+        };
+        let switch = home
+            .get_by_role_and_label(Role::CheckBox, tr("Play on the PC too"))
+            .rect();
+        let leave = home
+            .get_by_role_and_label(Role::Button, tr("Disconnect"))
+            .rect();
+        // In one piece, wherever it is.
+        let size = home.get_by_label(tr("Text size")).rect();
+        let normal = home
+            .get_by_role_and_label(Role::RadioButton, tr("Normal"))
+            .rect();
+        assert!(
+            (size.center().y - normal.center().y).abs() < 2.0,
+            "{lang:?}"
+        );
+        let screen = home.ctx.content_rect();
+        for rect in [switch, size, normal, leave] {
+            assert!(screen.contains_rect(rect), "{lang:?}: {rect:?}");
+        }
+        assert!(!switch.intersects(leave), "{lang:?}");
+    }
     pc.afresh();
 }
 
@@ -984,7 +1098,8 @@ fn the_ipad_changes_what_this_page_shows(pc: &Pc, results: &mut SnapshotResults)
     let mut ipad = Tapper::new(&shared, IPAD_ID);
     let now = ipad.hears();
     assert_eq!((now.mode, now.busy, now.fit), (MODE_MIRROR, 0, 0));
-    assert_eq!(now.can, 1 << SCREEN_MODE | 1 << SCREEN_FIT);
+    let sound = 1 << SCREEN_SOUND;
+    assert_eq!(now.can, 1 << SCREEN_MODE | 1 << SCREEN_FIT | sound);
 
     // Fill, there and here.
     ipad.tap(SCREEN_FIT, FIT_FILL);
@@ -2145,6 +2260,72 @@ fn a_code_nobody_here_asked_for_is_replaced(pc: &Pc) {
     home.get_by_role_and_label(Role::Image, "QR code");
 }
 
+/// A device tells its user to look here for the code, whatever this window
+/// shows. Whoever doesn't know it goes on where they were.
+fn a_device_that_asks_is_seen_on_every_page(pc: &Pc, results: &mut SnapshotResults) {
+    let pages: [(&[&str], &str); 7] = [
+        (&["Settings"], "Ask new iPads for a code"),
+        (&["Settings", "Advanced", "Performance"], "Connected iPad"),
+        (&["Settings", "Open"], "Use with your AI agent"),
+        (&["iPad settings"], "Not connected"),
+        (&["Help", "Fix a problem"], "What's going wrong?"),
+        (&["Help", "What's new"], "What's new in EternalMonitor"),
+        (&["Help", "What's new", "All changes"], "All changes"),
+    ];
+    let open = |home: &mut Harness<'_, AnalyzerApp>, button: &str| {
+        home.get_by_role_and_label(Role::Button, button)
+            .scroll_to_me();
+        home.run_steps(4);
+        press(home, button);
+    };
+    let shows = |home: &Harness<'_, AnalyzerApp>, text: &str| {
+        home.query_all_by_label(text).next().is_some()
+    };
+    for (way, says) in pages {
+        pc.save(known_ipad(second_screen()));
+        let shared = shared();
+        let (mut home, _commands) = window(&shared, OPENS, 1.0);
+        for button in way {
+            open(&mut home, button);
+        }
+        assert!(shows(&home, says), "{says}");
+        ask(&shared);
+        home.run_steps(4);
+        assert!(shows(&home, "Type this code on Test iPad"), "{says}");
+        press(&mut home, "That's not my iPad");
+        assert!(shows(&home, says), "back to {says}");
+        // That was the answer.
+        home.run_steps(4);
+        assert!(shows(&home, says), "still {says}");
+        results.extend_harness(&mut home);
+    }
+
+    pc.afresh();
+    let shared = self::shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    open(&mut home, "Help");
+    open(&mut home, "Check connection");
+    assert!(shows(&home, "Check again"));
+    ask(&shared);
+    home.run_steps(4);
+    assert!(shows(&home, "Type this code on Test iPad") && !shows(&home, "Check again"));
+    results.extend_harness(&mut home);
+
+    // Fix it goes on by itself once the device is in.
+    pc.afresh();
+    let shared = self::shared();
+    let (mut home, _commands) = window(&shared, OPENS, 1.0);
+    open(&mut home, "Help");
+    open(&mut home, "Fix a problem");
+    ask(&shared);
+    home.run_steps(4);
+    assert!(shows(&home, "Type this code on Test iPad"));
+    connect(&shared, wifi(), Duration::ZERO);
+    home.run_steps(4);
+    assert!(shows(&home, "What's going wrong?"));
+    results.extend_harness(&mut home);
+}
+
 /// An iPad from before the private connection, at a PC that turns such away:
 /// one card says so, with a way out.
 fn an_older_app_is_let_in_with_a_click(pc: &Pc, results: &mut SnapshotResults) {
@@ -2210,7 +2391,7 @@ fn an_older_app_is_let_in_with_a_click(pc: &Pc, results: &mut SnapshotResults) {
 fn another_ipad_gets_the_code_after_disconnect(pc: &Pc, results: &mut SnapshotResults) {
     const WANTS: &str = "Another iPad wants to connect";
     let other = PeerId::udp(SocketAddr::from(([192, 0, 2, 78], 50000)));
-    for lets_it in [false, true] {
+    for (lets_it, elsewhere) in [(false, false), (false, true), (true, true)] {
         pc.afresh();
         let shared = shared();
         connect(&shared, wifi(), Duration::from_secs(9));
@@ -2224,15 +2405,23 @@ fn another_ipad_gets_the_code_after_disconnect(pc: &Pc, results: &mut SnapshotRe
             let ipads = &mut shared.pairing.lock().ipads;
             ipads.asks_beside(beside.unwrap(), eternal_host::ipads::now_s());
         };
+        // The other one's user looks here, whatever this window shows.
+        if elsewhere {
+            press(&mut home, "Settings");
+        }
         asks();
         home.run_steps(4);
         assert!(shows(&home, WANTS));
         if !lets_it {
-            snapshot(&mut home, "home-another-ipad");
+            if !elsewhere {
+                snapshot(&mut home, "home-another-ipad");
+            }
             press(&mut home, "Not now");
             asks();
             home.run_steps(4);
             assert!(!shows(&home, WANTS));
+            // Back on Settings, or still here.
+            assert_eq!(shows(&home, "Disconnect"), !elsewhere);
             assert!(shared.session.lock().session_id().is_some());
         } else {
             let buttons = home.get_all_by_role_and_label(Role::Button, "Disconnect");

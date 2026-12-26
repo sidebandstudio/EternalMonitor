@@ -1378,5 +1378,7 @@
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}। सभी आपके नहीं हैं? उन्हें देखें और जो आपका नहीं है उसे निकालें।",
   "Minimize": "छोटा करें",
   "Maximize": "बड़ा करें",
-  "Restore": "पुनर्स्थापित करें"
+  "Restore": "पुनर्स्थापित करें",
+  "Play on the PC too": "PC पर भी चलाएँ",
+  "Play on the Mac too": "Mac पर भी चलाएँ"
 }

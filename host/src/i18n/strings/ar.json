@@ -1378,5 +1378,7 @@
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. ليست كلها لك؟ أظهِرها وأزِل ما ليس لك.",
   "Minimize": "تصغير",
   "Maximize": "تكبير",
-  "Restore": "استعادة"
+  "Restore": "استعادة",
+  "Play on the PC too": "تشغيل الصوت على الكمبيوتر أيضًا",
+  "Play on the Mac too": "تشغيل الصوت على الـ Mac أيضًا"
 }

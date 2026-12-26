@@ -288,6 +288,7 @@ fn an_update_from_the_offer_to_what_is_new() {
     what_went_wrong_has_one_button(&pc, &mut results);
     a_small_update_is_one_line(&pc, &mut results);
     a_big_one_shows_whats_new_once(&pc, &mut results);
+    a_device_that_asks_for_the_code_comes_before_whats_new(&pc, &mut results);
     the_first_start_comes_before_any_news(&pc, &mut results);
     the_beta_is_one_switch_away(&pc, &mut results);
     the_first_start_has_this_pcs_beta_too(&pc, &mut results);
@@ -574,6 +575,57 @@ fn a_big_one_shows_whats_new_once(pc: &Pc, results: &mut SnapshotResults) {
         assert_eq!((page, line), (comes, !comes), "{seen:?}");
         results.extend_harness(&mut home);
     }
+}
+
+/// What's new makes way for the code, and isn't seen by that: it comes back,
+/// also with the next start.
+fn a_device_that_asks_for_the_code_comes_before_whats_new(pc: &Pc, results: &mut SnapshotResults) {
+    const PAGE: &str = "What's new in EternalMonitor";
+    const CODE: &str = "Type this code on Test iPad";
+    let kept = ended(pc, "0.3.8", CURRENT, "setup_exit=0\n");
+    let shared = pc.opens(Some("0.3.8"), "en", kept);
+    let ask = |nonce| {
+        let mut hello = hello();
+        if let ControlMessage::Hello2(hello) = &mut hello {
+            hello.client_nonce = nonce;
+            hello.auth_token = [0; 16];
+        }
+        let from = PeerId::udp(([192, 0, 2, 77], 50000).into());
+        let mut session = shared.session.lock();
+        let actions = session.handle_control(from, 0, hello, &Fixture(&shared), Instant::now());
+        assert_eq!(actions.new_target, None);
+    };
+    let seen = || SettingsFile::load().whats_new_seen;
+    let mut home = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, PAGE));
+    ask(1);
+    home.run_steps(4);
+    assert!(shows(&home, CODE) && !shows(&home, PAGE));
+    let code = format!("{:06}", shared.pairing.lock().code());
+    assert!(shows(&home, &format!("{} {}", &code[..3], &code[3..])));
+    assert_eq!(seen().as_deref(), Some("0.3.8"));
+    // Nobody here wants that device: the page is back.
+    press(&mut home, "That's not my iPad");
+    assert!(shows(&home, PAGE));
+    assert_eq!(seen().as_deref(), Some(CURRENT));
+    ask(2);
+    home.run_steps(4);
+    assert!(shows(&home, CODE));
+    live(&shared);
+    home.run_steps(8);
+    assert!(!shows(&home, PAGE) && shows(&home, "What's new"));
+    results.extend_harness(&mut home);
+    drop(home);
+
+    shared.disconnect_ipad();
+    let mut again = window(&shared, OPENS, 1.0);
+    assert!(shows(&again, PAGE), "nobody has seen it");
+    press(&mut again, "Done");
+    results.extend_harness(&mut again);
+    drop(again);
+    let mut last = window(&shared, OPENS, 1.0);
+    assert!(!shows(&last, PAGE) && !shows(&last, "What's new"));
+    results.extend_harness(&mut last);
 }
 
 /// A new install has the first start and nothing about versions until that is

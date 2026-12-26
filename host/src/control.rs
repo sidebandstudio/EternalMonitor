@@ -212,6 +212,11 @@ pub struct SharedControl {
     /// Host permission to capture and stream PC audio. The client must also
     /// negotiate FEATURE_WANTS_AUDIO before the audio stage opens an endpoint.
     pub audio_enabled: Arc<AtomicBool>,
+    /// This computer goes on playing while the device has its sound.
+    pub computer_plays_too: Arc<AtomicBool>,
+    /// The session whose device said last whether it plays the sound itself,
+    /// and what it said. Older apps never do.
+    pub device_plays: Arc<Mutex<Option<(u32, bool)>>>,
     /// The user wants sound that failed for this connection tried again. The
     /// audio stage takes it back.
     pub audio_again: Arc<AtomicBool>,
@@ -242,6 +247,21 @@ pub struct SharedControl {
     /// The session whose iPad reported it holds the pointer image whole
     /// (see [`SharedControl::client_draws_pointer`]).
     pub(crate) pointer_confirmed: Arc<AtomicU32>,
+}
+
+/// Who is connected. What is there for a picture (capture, the encoder, the
+/// second screen) asks for `Watching`; what is there for any device asks for
+/// anything but `Nobody`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    Nobody,
+    /// A device that shows its buttons and no picture.
+    Buttons,
+    /// A device with the picture, or one that is a graphics tablet.
+    Watching {
+        /// Not while its session is on hold after a silence.
+        heard: bool,
+    },
 }
 
 /// Runtime state of the managed virtual extended display.
@@ -389,6 +409,9 @@ impl SharedControl {
             input: Arc::default(),
             hevc_enabled: Arc::new(AtomicBool::new(crate::settings::default_hevc_enabled())),
             audio_enabled: Arc::new(AtomicBool::new(true)),
+            // Until the settings are read: nothing is silenced by default.
+            computer_plays_too: Arc::new(AtomicBool::new(true)),
+            device_plays: Default::default(),
             audio_again: Default::default(),
             active_codec: Arc::new(AtomicU8::new(eternal_wire::v2::control::CODEC_H264)),
             active_fps: Arc::new(AtomicU32::new(0)),
@@ -420,6 +443,24 @@ impl SharedControl {
 
     pub fn stop(&self) {
         self.running.store(false, Ordering::SeqCst);
+    }
+
+    /// Whether the user has a choice of where the sound plays: the device
+    /// says that it plays it. A Mac is silent for an older app too, which
+    /// says nothing, and a PC then plays as it always did.
+    pub fn sound_can_move(&self, mac: bool) -> bool {
+        let said = *self.device_plays.lock();
+        let session = self.session.lock().audio_session_id();
+        match (said, session) {
+            (Some((by, plays)), Some(session)) if by == session => plays,
+            _ => mac,
+        }
+    }
+
+    /// This computer is to be silent while its sound goes to the device.
+    pub fn sound_moves(&self) -> bool {
+        !self.computer_plays_too.load(Ordering::SeqCst)
+            && self.sound_can_move(cfg!(target_os = "macos"))
     }
 
     pub fn effective_fps(&self) -> u32 {
@@ -491,20 +532,21 @@ impl SharedControl {
             && !self.tablet_requested.load(Ordering::SeqCst)
     }
 
-    /// Is a client actually watching? Protocol v2 makes the session the only
-    /// truth: media needs a session id, so a target address on its own (a
-    /// persisted `target_ip`, a stale value from a previous client) must never
-    /// read as "someone is connected" — that would keep the capture loop at
-    /// full rate with nobody watching and bring the virtual display up with no
-    /// viewer. Nor does a device that shows nothing but its buttons.
-    pub fn client_connected(&self) -> bool {
-        let session = self.session.lock();
-        session.is_active() && !session.only_deck()
+    /// Who is connected. Protocol v2 makes the session the only truth: media
+    /// needs a session id, so a target address on its own (a persisted
+    /// `target_ip`, a stale value from a previous client) must never read as
+    /// "someone is connected" — that would keep the capture loop at full rate
+    /// with nobody watching and bring the virtual display up with no viewer.
+    pub fn presence(&self) -> Presence {
+        self.session.lock().presence()
     }
 
-    /// A client is connected and heard from: one whose session is on hold
-    /// after a silence counts as gone for the second screen, so its display
-    /// still goes the same time after the iPad's last packet.
+    /// Is a client actually watching? One that shows nothing but its buttons
+    /// is not ([`Self::presence`]).
+    pub fn client_connected(&self) -> bool {
+        matches!(self.presence(), Presence::Watching { .. })
+    }
+
     /// The connected iPad draws the pointer, so capture leaves it out of
     /// the video. From when its reports say it holds the current pointer
     /// image whole: until then it has nothing to draw, so the pointer stays
@@ -525,9 +567,11 @@ impl SharedControl {
         }
     }
 
+    /// A client is watching and heard from: one whose session is on hold
+    /// after a silence counts as gone for the second screen, so its display
+    /// still goes the same time after the iPad's last packet.
     pub(crate) fn client_heard(&self) -> bool {
-        let session = self.session.lock();
-        session.is_active() && !session.on_hold()
+        self.presence() == Presence::Watching { heard: true }
     }
 
     /// Disconnect on the home page: the iPad's session ends and it is told

@@ -111,11 +111,14 @@ fn size_for(shared: &SharedControl, device: u64, modes: &[VddMode]) -> Option<(u
     Some((wanted.mode.width, wanted.mode.height))
 }
 
-/// How far the connected iPad got with the picture; None while there is none
-/// or it is silent.
+/// How far the connected iPad got with the picture; None while there is none,
+/// it is silent or it shows only its buttons.
 pub(crate) fn motion(shared: &SharedControl) -> Option<Motion> {
     let (ipad, (reports, report)) = {
         let session = shared.session.lock();
+        if session.only_deck() {
+            return None;
+        }
         let ipad = match session.client_info()?.device_id {
             // It sent no id.
             0 => session.session_id()?.into(),
@@ -155,7 +158,10 @@ impl Pc for ThisPc {
             // One that is silent for a moment shows nothing now.
             let heard = !session.on_hold();
             (
-                session.client_info().filter(|_| heard),
+                // One with only its buttons has no picture to repair.
+                session
+                    .client_info()
+                    .filter(|info| heard && !info.only_deck()),
                 session.peer(),
                 session.last_report(),
             )
@@ -359,6 +365,16 @@ mod tests {
         };
         let pc = ThisPc::new(control, std::sync::mpsc::channel().0, || None);
         (pc, shared, commands)
+    }
+
+    /// Its buttons work, but it has no picture that could stop or come.
+    #[test]
+    fn a_device_with_nothing_but_buttons_has_no_picture_to_repair() {
+        let (mut pc, shared) = this_pc();
+        crate::capture::tests::connect_buttons(&shared, 7);
+        assert_eq!(pc.look().ipad, None);
+        connect_ipad(&shared, 7, (2420, 1668));
+        assert!(pc.look().ipad.is_some());
     }
 
     /// A look that waits for a lock it holds itself never comes back, and the

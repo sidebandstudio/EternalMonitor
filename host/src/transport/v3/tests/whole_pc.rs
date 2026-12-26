@@ -7,12 +7,12 @@ use crate::pairing::{NewPairing, CODE_BUDGET, CODE_SHOWN};
 use eternal_wire::v2::control::{Hello2, FEATURE_STANDBY_STATUS};
 use eternal_wire::v3::wire::PAIR_REFUSED_SLOT_TAKEN;
 
-const TOKEN: Id16 = [0x22; 16];
+pub(super) const TOKEN: Id16 = [0x22; 16];
 const NONE: Id16 = [0; 16];
 const ADDRESS: &str = "10.0.0.1:9876";
 
-struct Pc {
-    shared: crate::control::SharedControl,
+pub(super) struct Pc {
+    pub(super) shared: crate::control::SharedControl,
     pairing: Arc<parking_lot::Mutex<Pairing>>,
     dir: std::path::PathBuf,
     now: Instant,
@@ -31,6 +31,12 @@ impl ConfigSource for Config<'_> {
     fn host_name(&self) -> String {
         TestConfig.host_name()
     }
+    fn tablet_mode(&self) -> bool {
+        self.real().tablet_mode()
+    }
+    fn host_caps(&self) -> u16 {
+        self.real().host_caps()
+    }
     fn locked(&self) -> bool {
         self.0.locked
     }
@@ -39,8 +45,20 @@ impl ConfigSource for Config<'_> {
     }
 }
 
+impl Config<'_> {
+    /// What the stream answers with.
+    fn real(&self) -> crate::transport::SharedConfigSource<'_> {
+        crate::transport::SharedConfigSource {
+            shared: &self.0.shared,
+            stream_epoch: 1,
+            pen_available: false,
+            listen: SocketAddr::from(([10, 0, 0, 1], 9876)),
+        }
+    }
+}
+
 impl Pc {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let dir = std::env::temp_dir().join(format!("em-pc-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let shared = crate::control::SharedControl::new(0, 10_000_000);
@@ -114,7 +132,7 @@ impl Pc {
         self.hello_with(from, proto_max, device_id, token, code, 0)
     }
 
-    fn hello_with(
+    pub(super) fn hello_with(
         &self,
         from: PeerId,
         proto_max: u8,
@@ -179,7 +197,7 @@ impl Pc {
     }
 
     /// The iPad `device_id`, which has the token from before v3, moves over.
-    fn move_over(&self, from: PeerId, device_id: u64, slot: u8) -> ClientKey {
+    pub(super) fn move_over(&self, from: PeerId, device_id: u64, slot: u8) -> ClientKey {
         let offer = offer(&self.hello(from, device_id, TOKEN, 0)).expect("an offer");
         self.pair(from, &Invitation::from_offer(&offer, &TOKEN), slot)
             .expect("paired")
@@ -197,6 +215,19 @@ impl Pc {
         key: &ClientKey,
         feature_caps: u16,
     ) -> Option<Pad> {
+        let pad = self.ask_with(last, port, device_id, key, feature_caps);
+        pad.live().map(|_| pad)
+    }
+
+    /// The same, whether it gets in or not.
+    pub(super) fn ask_with(
+        &self,
+        last: u8,
+        port: u16,
+        device_id: u64,
+        key: &ClientKey,
+        feature_caps: u16,
+    ) -> Pad {
         let mut pad = Pad::with_hello(port, |hello| hello.device_id = device_id);
         let own = host_id(&self.dir, &mut SeededRandom::new(1)).unwrap();
         pad.client = Client::new(
@@ -219,12 +250,14 @@ impl Pc {
                 for reply in self.say(PeerId::udp(pad.addr), &datagram) {
                     out.extend(pad.client.handle_datagram(Duration::ZERO, &reply, clock));
                 }
+            } else {
+                pad.seen.push(output);
             }
         }
         for reply in self.tick() {
             pad.client.handle_datagram(Duration::ZERO, &reply, clock);
         }
-        pad.live().map(|_| pad)
+        pad
     }
 
     /// Types `code` on an iPad that seals it: its key, or why there is none.
@@ -297,7 +330,7 @@ fn cable() -> PeerId {
     PeerId::usb(3)
 }
 
-fn wifi(last: u8) -> PeerId {
+pub(super) fn wifi(last: u8) -> PeerId {
     PeerId::udp(SocketAddr::from(([10, 0, 0, last], 50_000)))
 }
 

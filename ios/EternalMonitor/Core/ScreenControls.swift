@@ -8,7 +8,11 @@ struct ScreenControls: Equatable {
         case mode = 1, side, turn, text, fit
         /// How this device's short tour is getting on. The PC only listens.
         case tour
+        /// Where the PC's sound plays.
+        case sound
         var bit: UInt8 { 1 << rawValue }
+        /// The others are only told, or switch at once.
+        fileprivate var canFail: Bool { self != .tour && self != .sound }
     }
 
     enum Mode: UInt8, CaseIterable { case secondScreen = 1, mirror, tablet }
@@ -18,6 +22,9 @@ struct ScreenControls: Equatable {
     enum TextSize: UInt8, CaseIterable { case moreRoom = 1, normal, bigger }
     enum Fit: UInt8 { case wholePicture = 1, fill }
     enum Tour: UInt8 { case on = 1, done, brokenOff }
+    /// The first two say what this device does, and leave the PC its choice.
+    /// The others are that choice.
+    enum Sound: UInt8 { case notHere = 1, here, onlyHere, onBoth }
 
     private struct Choice: Equatable {
         var value: UInt8
@@ -99,6 +106,8 @@ struct ScreenControls: Equatable {
 
     mutating func choose(_ kind: Kind, _ value: UInt8, at now: TimeInterval) {
         guard state != nil else { return }
+        // Its choice isn't lost to a word about this device that comes first.
+        if kind == .sound, value == Sound.here.rawValue, let chosen = choices[.sound]?.value, chosen > value { return }
         // What is so already needs nothing, unless a choice on its way
         // would change it. The text size can be the nearest of the three only.
         if kind != .text, choices[kind] == nil, self[kind] == value, !isBusy(kind) { return }
@@ -142,10 +151,10 @@ struct ScreenControls: Equatable {
             let read = choice.wasRead || choice.number.map { stateSeq != nil && !Self.newer($0, than: state.handled) } == true
             choices[kind]?.wasRead = read
             if read, !isBusy(kind) {
-                if kind != .tour, self[kind] != choice.value { failed.append(Failure(kind: kind, value: choice.value)) }
+                if kind.canFail, self[kind] != choice.value { failed.append(Failure(kind: kind, value: choice.value)) }
                 choices[kind] = nil
             } else if now - choice.since > (isBusy(kind) ? Self.secondsWhileBusy : Self.secondsToChange) {
-                if kind != .tour { failed.append(Failure(kind: kind, value: choice.value)) }
+                if kind.canFail { failed.append(Failure(kind: kind, value: choice.value)) }
                 choices[kind] = nil
             }
         }
@@ -169,6 +178,7 @@ struct ScreenControls: Equatable {
         case .turn: value = state.turn
         case .text: value = state.text
         case .fit: value = state.fit
+        case .sound: value = state.sound
         case .tour: return nil
         }
         return value == 0 ? nil : value
@@ -188,6 +198,18 @@ struct ScreenControls: Equatable {
     var turn: Turn? { shown(.turn).flatMap(Turn.init) }
     var text: TextSize? { shown(.text).flatMap(TextSize.init) }
     var fit: Fit? { shown(.fit).flatMap(Fit.init) }
+
+    /// The PC plays its sound too while this device does. Nil when it has no
+    /// such choice, or none now.
+    var soundOnBoth: Bool? {
+        guard can(.sound) else { return nil }
+        let chosen = choices[.sound].flatMap { Sound(rawValue: $0.value) }
+        switch chosen == .onlyHere || chosen == .onBoth ? chosen : self[.sound].flatMap(Sound.init) {
+        case .onlyHere: return false
+        case .onBoth: return true
+        default: return nil
+        }
+    }
 
     private func shown(_ kind: Kind) -> UInt8? { choices[kind]?.value ?? self[kind] }
 

@@ -1378,5 +1378,7 @@
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Не все ваши? Посмотрите и уберите чужое.",
   "Minimize": "Свернуть",
   "Maximize": "Развернуть",
-  "Restore": "Восстановить"
+  "Restore": "Восстановить",
+  "Play on the PC too": "Воспроизводить и на ПК",
+  "Play on the Mac too": "Воспроизводить и на Mac"
 }

@@ -163,6 +163,47 @@ final class AudioPlayerTests: XCTestCase {
         XCTAssertNotNil(player.stats.error)
     }
 
+    /// The PC plays its sound itself meanwhile, so a pause in the music or
+    /// other headphones must not look like it.
+    func testOnlyAPlayerThatCannotPlayIsBlocked() throws {
+        let session = AVAudioSession.sharedInstance()
+        func interrupt(_ type: AVAudioSession.InterruptionType) {
+            NotificationCenter.default.post(name: AVAudioSession.interruptionNotification, object: session,
+                                            userInfo: [AVAudioSessionInterruptionTypeKey: type.rawValue])
+        }
+        let output = FailingOutput(failures: 1)
+        let player = AudioPlayer(output: output)
+        defer { player.stop() }
+        var seq: UInt32 = 0
+        XCTAssertFalse(player.stats.blocked)
+        try feed(player, seconds: 2, from: &seq) { player.stats.error != nil }
+        XCTAssertTrue(player.stats.blocked, "its output didn't start")
+        NotificationCenter.default.post(name: AVAudioSession.mediaServicesWereResetNotification, object: session)
+        try feed(player, seconds: 2, from: &seq) { player.stats.playing }
+        XCTAssertFalse(player.stats.blocked, "it plays")
+
+        Thread.sleep(forTimeInterval: 0.7)
+        XCTAssertFalse(player.stats.blocked, "nothing came for a moment")
+        NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: session)
+        for _ in 0..<20 {
+            try feed(player, seconds: 0.02, from: &seq)
+            XCTAssertFalse(player.stats.blocked, "other headphones")
+        }
+
+        interrupt(.began)
+        try feed(player, seconds: 2, from: &seq) { player.stats.blocked }
+        XCTAssertTrue(player.stats.blocked, "a call")
+        player.setEnabled(false)
+        player.setEnabled(true)
+        try feed(player, seconds: 0.2, from: &seq)
+        XCTAssertTrue(player.stats.blocked, "switched off and on, but the call still has it")
+        interrupt(.ended)
+        Thread.sleep(forTimeInterval: 0.1)
+        XCTAssertTrue(player.stats.blocked, "over, but it doesn't play yet")
+        try feed(player, seconds: 2, from: &seq) { !player.stats.blocked }
+        XCTAssertFalse(player.stats.blocked, "it plays again")
+    }
+
     func testStopWaitsForPendingOutputToCloseBeforeReturning() throws {
         let output = BlockingOutput(entered: expectation(description: "output startup entered"))
         let player = AudioPlayer(output: output)

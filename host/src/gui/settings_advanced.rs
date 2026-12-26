@@ -101,7 +101,7 @@ impl AnalyzerApp {
     }
 
     fn live_numbers(&mut self, ui: &mut Ui, snap: &StatsSnapshot, client: &ClientSnapshot) {
-        let live = client.info.is_some() && !self.tablet_mode();
+        let live = client.viewer().is_some() && !self.tablet_mode();
         let report = client.report.as_ref().filter(|_| live);
         let number = |value: Option<f64>, digits: usize| {
             value.map_or_else(|| "–".to_string(), |value| format!("{value:.digits$}"))

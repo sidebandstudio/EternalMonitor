@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
 # Run unit/UI tests and retain the result bundle, screenshots, and pixel checks.
+#
+# CI builds the app once and tests it on many simulators at the same time:
+#   EM_BUILD_ONLY=1  builds for any simulator into EM_DERIVED_DATA and stops.
+#   EM_PREBUILT=1    tests the app that is there. A test that streams uses the
+#                    PC program in target/release as it is.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
@@ -48,31 +53,52 @@ if [ "$NEED_LIFECYCLE" = 1 ]; then
     export EM_LIFECYCLE_DIR="${EM_LIFECYCLE_DIR:-$ROOT/build/ui-lifecycle-$STAMP}"
     mkdir -p "$EM_LIFECYCLE_DIR"
 fi
+PRODUCTS="$DERIVED/Build/Products"
+if [ "${EM_PREBUILT:-0}" = 1 ]; then
+    # Newer than its source now, so the next line does not compile it.
+    cp "$PRODUCTS/px" "$ROOT/build/px"
+fi
 "$ROOT/scripts/pixels.sh" --prepare
-(cd "$ROOT/ios" && xcodegen generate)
-xcrun simctl bootstatus "$UDID" -b
-# A new iPhone simulator covers its first keyboard with an introduction to
-# slide-to-type, which takes the taps meant for the keyboard bar.
-xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
-# Compiling while a software encoder and a newly booting simulator compete
-# for the runner's three CPUs can starve both the host and UI automation.
-if ! xcodebuild build-for-testing -project "$ROOT/ios/EternalMonitor.xcodeproj" -scheme EternalMonitor \
-    -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO \
-    -derivedDataPath "$DERIVED" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- "$@" > "$LOG" 2>&1; then
-    tail -60 "$LOG"
-    exit 1
+if [ "${EM_BUILD_ONLY:-0}" != 1 ]; then
+    xcrun simctl bootstatus "$UDID" -b
+    # A new iPhone simulator covers its first keyboard with an introduction to
+    # slide-to-type, which takes the taps meant for the keyboard bar.
+    xcrun simctl spawn "$UDID" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true
+fi
+# A simulator that has just started stays busy for minutes, and the first test to
+# open the app ran into XCTest's own time limit. Nothing is compiled here in the
+# meantime, so turn off what no test needs, and wait until a system app opens
+# quickly twice in a row.
+if [ "${EM_PREBUILT:-0}" = 1 ] && [ "${EM_SETTLE:-1}" = 1 ]; then
+    if [ "${EM_QUIET:-1}" = 1 ]; then "$ROOT/scripts/ci_quiet_simulator.sh" "$UDID"; fi
+    "$ROOT/scripts/ci_settle_simulator.sh" "$UDID"
+fi
+if [ "${EM_PREBUILT:-0}" != 1 ]; then
+    (cd "$ROOT/ios" && xcodegen generate)
+    destination=(-destination "platform=iOS Simulator,id=$UDID")
+    if [ "${EM_BUILD_ONLY:-0}" = 1 ]; then destination=(-destination "generic/platform=iOS Simulator" ARCHS=arm64); fi
+    # Compiling while a software encoder and a newly booting simulator compete
+    # for the runner's three CPUs can starve both the host and UI automation.
+    if ! xcodebuild build-for-testing -project "$ROOT/ios/EternalMonitor.xcodeproj" -scheme EternalMonitor \
+        "${destination[@]}" -parallel-testing-enabled NO -enableCodeCoverage NO \
+        -derivedDataPath "$DERIVED" CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- "$@" > "$LOG" 2>&1; then
+        tail -60 "$LOG"
+        exit 1
+    fi
+fi
+if [ "${EM_BUILD_ONLY:-0}" = 1 ]; then
+    cp "$ROOT/build/px" "$PRODUCTS/px"
+    echo "Built for testing: $PRODUCTS"
+    exit 0
 fi
 if [ "$NEED_STREAM" = 1 ] || [ "$NEED_PAIRING" = 1 ]; then
     export PKG_CONFIG_PATH="${PKG_CONFIG_PATH:-/opt/homebrew/opt/ffmpeg@7/lib/pkgconfig}"
-    HOST_SOURCE="$ROOT"
-    if [ -n "${EM_HOST_COMMIT:-}" ]; then
-        # The app of this checkout with an older PC program.
-        HOST_SOURCE="$ROOT/build/older-host"
-        git -C "$ROOT" fetch -q --depth 1 origin "$EM_HOST_COMMIT"
-        git -C "$ROOT" worktree add --force --detach "$HOST_SOURCE" FETCH_HEAD
+    if [ "${EM_PREBUILT:-0}" != 1 ]; then
+        "$ROOT/scripts/build_test_host.sh"
+    elif [ ! -x "$ROOT/target/release/eternal-host" ]; then
+        echo "These tests stream, and there is no PC program in target/release" >&2
+        exit 1
     fi
-    # usb-direct: the USB tests point the host at usb_proxy.py.
-    (cd "$HOST_SOURCE" && CARGO_TARGET_DIR="$ROOT/target" cargo build -q --release -p eternal-host --features usb-direct,test-hooks --locked)
     python3 - "$ROOT" <<'PYSETTINGS'
 import json,pathlib,sys
 for name in ['ui-state', 'ui-usb-state']:
@@ -117,7 +143,7 @@ PYPAIR
 fi
 # Pass the startup code to the XCTest runner, not the application. This is
 # read from the real host log; there is no fixed code or app-side bypass.
-RUNFILE=$(python3 - "$DERIVED/Build/Products" "$PAIR_HOST_LOG" "$NEED_STREAM" "$ROOT/build/ios-ui-host-$STAMP.log" "$NEED_PAIRING" <<'PYRUN'
+RUNFILE=$(python3 - "$PRODUCTS" "$PAIR_HOST_LOG" "$NEED_STREAM" "$ROOT/build/ios-ui-host-$STAMP.log" "$NEED_PAIRING" <<'PYRUN'
 import os,pathlib,plistlib,re,sys,time
 products=pathlib.Path(sys.argv[1])
 runfile=max(products.glob('*.xctestrun'),key=lambda p:p.stat().st_mtime)
@@ -133,7 +159,8 @@ if sys.argv[3]=='1':
     env['EM_INPUT_HOST']=os.environ.get('EM_INPUT_HOST','127.0.0.1:19875')
 if sys.argv[5]=='1':
     code=os.environ.get('EM_PAIRING_CODE')
-    deadline=time.monotonic()+10
+    # A GitHub Mac that stood still took longer than ten seconds to start the program.
+    deadline=time.monotonic()+60
     while not code and time.monotonic()<deadline:
         text=pathlib.Path(sys.argv[2]).read_text(errors='replace') if pathlib.Path(sys.argv[2]).exists() else ''
         text=re.sub(r'\x1b\[[0-9;]*m','',text)
@@ -143,6 +170,11 @@ if sys.argv[5]=='1':
     if not code: sys.exit('No pairing code in the host log')
     env.update(EM_PAIRING_CODE=code, EM_PAIRING_HOST=os.environ.get('EM_PAIRING_HOST','127.0.0.1:19878'),
                EM_PRIVATE=os.environ.get('EM_PRIVATE','0'))
+if os.environ.get('GITHUB_ACTIONS')=='true':
+    # Otherwise Xcode films every test and throws the film away if it passes.
+    # Of one that fails, pictures of its steps are left.
+    for name in ['EternalMonitorTests','EternalMonitorUITests']:
+        data[name]['PreferredScreenCaptureFormat']='screenshots'
 runfile.write_bytes(plistlib.dumps(data))
 print(runfile)
 PYRUN
@@ -159,20 +191,7 @@ xcodebuild test-without-building -xctestrun "$RUNFILE" \
     "$@" >> "$LOG" 2>&1 || status=$?
 tail -60 "$LOG"
 if [ ${#again[@]} -gt 0 ]; then
-    python3 - "$LOG" <<'PYAGAIN'
-import collections, os, pathlib, re, sys
-tries = collections.defaultdict(list)
-text = pathlib.Path(sys.argv[1]).read_text(errors='replace')
-for name, result in re.findall(r"Test Case '-\[\w+\.(\w+ \w+)\]' (passed|failed) \(", text):
-    tries[name.replace(' ', '.')].append(result)
-second = sorted(name for name, results in tries.items() if 'failed' in results and results[-1] == 'passed')
-for name in second:
-    print(f'::warning title=Passed only on the second try::{name}')
-summary = os.environ.get('GITHUB_STEP_SUMMARY')
-if second and summary:
-    with open(summary, 'a') as out:
-        out.write('Passed only on the second try:\n\n' + ''.join(f'- `{name}`\n' for name in second))
-PYAGAIN
+    python3 "$ROOT/scripts/ios_second_tries.py" "$LOG"
 fi
 if ! python3 - "$LOG" <<'PYCOUNT'
 import pathlib,re,sys
@@ -201,7 +220,14 @@ if (shots/'manifest.json').is_file():
         for attachment in test.get('attachments', []):
             shot=(test.get('testIdentifier'), attachment.get('suggestedHumanReadableName', '').split('_')[0])
             # Nobody touched the deck for a while.
-            if shot == ('DeckScreenTests/testTheFirstTouchInTheDarkOnlyWakesIt()', 'deck-dark'):
+            if shot in [('DeckScreenTests/testTheFirstTouchInTheDarkOnlyWakesIt()', 'deck-dark'),
+                        ('DeckScreenTests/testTheFirstTouchPressesAButtonWhileTheComputerIsThere()', 'deck-darker')]:
+                plain.add(attachment['exportedFileName'])
+            # With the largest text of a small iPhone nothing but words is there.
+            if shot == ('CameraScreenTests/testACameraWithoutAPictureSaysSo()', 'camera-dark-no-picture'):
+                plain.add(attachment['exportedFileName'])
+            # The same: the switch is off, so it has no color.
+            if shot == ('ControlPanelTests/testTheSoundRowFitsEveryLanguage()', 'sound-on-both-largest'):
                 plain.add(attachment['exportedFileName'])
             # Evidence of a simulator that got stuck while opening, on whatever
             # screen that happened.

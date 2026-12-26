@@ -25,7 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     eternal_host::clean_up::run_if_requested();
     // The helper an AI agent starts, with no window, settings or log either.
     eternal_host::agents::bridge::run_if_requested();
-    #[cfg(target_os = "macos")]
+    #[cfg(any(windows, target_os = "macos"))]
     eternal_host::audio::quiet::run_if_requested();
     // Before anything below creates the settings folder or a file in it: a
     // folder that held nothing means a fresh install, which starts with its
@@ -116,6 +116,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
+    #[cfg(windows)]
+    eternal_host::audio::quiet::bring_back();
+
     // The other graphics card's driver may be what ends the app, so this comes
     // before anything asks for one.
     if eternal_host::fix::before_any_graphics() {
@@ -170,6 +173,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if eternal_host::settings::fresh_install() {
         // Saved with the pairing token below.
         persisted.start_new_install(capture::second_screen::on_windows_11());
+    }
+    if let Some(dir) = eternal_host::settings::app_data_dir() {
+        persisted.leave_old_input(&dir);
     }
     // The address the stream binds (transport::start_sender), with the
     // Listen on choice applied.
@@ -328,6 +334,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         persisted.sound_on_device(this_mac),
         std::sync::atomic::Ordering::SeqCst,
     );
+    shared.computer_plays_too.store(
+        persisted.computer_plays_too(this_mac),
+        std::sync::atomic::Ordering::SeqCst,
+    );
     *shared.vdd_orientation.lock() = persisted.vdd_orientation;
 
     if persisted.listen_on != eternal_host::network::ListenOn::All {
@@ -415,6 +425,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if !headless {
         shared.screen_controls.expect_window();
     }
+    #[cfg(all(debug_assertions, feature = "test-hooks"))]
+    let mut test_window = headless
+        .then(|| gui::test_window::TestWindow::from_the_environment(&gui_control))
+        .flatten();
     let supervisor_thread = std::thread::spawn(move || {
         eternal_host::supervisor::run(listen_port, shared, gpu_info, supervisor_tx, supervisor_rx);
     });
@@ -560,6 +574,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut last_link = None;
         while !SHUTDOWN_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(250));
+            #[cfg(all(debug_assertions, feature = "test-hooks"))]
+            if let Some(window) = &mut test_window {
+                window.pass();
+                continue;
+            }
             eternal_host::capture::second_screen::retry_saving(&gui_control.shared);
             // Whoever starts it like that wants its cable.
             eternal_host::transport::cable::wish(eternal_host::transport::cable::Wish::Person {

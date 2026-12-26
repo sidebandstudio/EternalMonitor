@@ -9,13 +9,23 @@ struct DeckScreen: View {
     @ObservedObject var model: DeckModel
     /// The same as `controls.deckMover`, to see what it does.
     @ObservedObject var mover: DeckMover
+    @ObservedObject var camera: CameraModel
     @ObservedObject private var language = LanguageStore.shared
     @ObservedObject private var computers = ComputerNames.shared
 
     @State private var editing = false
     @State private var shown: UInt32?
     /// Nobody touched it for a while.
-    @State private var dimmed = false
+    private enum Dimmed {
+        case not
+        /// Spares the screen. All of it can be read and pressed.
+        case little
+        /// The buttons do nothing now, as the computer is away.
+        case dark
+    }
+    @State private var dimmed = Dimmed.not
+    /// This view, among those that keep the screen on.
+    @State private var id = UUID()
     @State private var touched: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var direction
@@ -24,14 +34,29 @@ struct DeckScreen: View {
         #if DEBUG
         if touched == nil, let seconds = UIPreview.secondsToDim { return seconds }
         #endif
-        return 60
+        return isThere ? 600 : 60
     }
+    /// The buttons work.
+    private var isThere: Bool { model.isConnected && trouble == nil }
     /// One page at a time, also where they fit together.
     @AppStorage("deck.largeKeys") private var largeKeys = false
     @State private var fitsTwo = false
     private static let headerHeight: CGFloat = 52
 
     private var pages: [Deck.Page] { mover.arranged(model.deck.pages ?? []) }
+
+    /// What the camera's bar takes of the bottom, once no button is held: that
+    /// one stays under the finger.
+    @State private var barRoom: CGFloat = 0
+    /// The header is at the very top of the screen, and at its right corner.
+    @State private var atTheTop = false
+    @State private var atTheCorner = false
+    private var isFilming: Bool { camera.phase.isFilming }
+
+    private func makeRoom() {
+        guard mover.held == nil, barRoom != camera.barRoom else { return }
+        withAnimation(reduceMotion ? nil : Motion.gentle) { barRoom = camera.barRoom }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,8 +71,11 @@ struct DeckScreen: View {
                         keys(editor, room.size, room.safeAreaInsets)
                     }
                 }
+                .padding(.bottom, barRoom)
             }
         }
+        .onChange(of: camera.barRoom, initial: true) { makeRoom() }
+        .onChange(of: mover.held == nil) { makeRoom() }
         .foregroundStyle(Theme.text)
         .background(Theme.canvas.ignoresSafeArea())
         .overlay {
@@ -56,11 +84,12 @@ struct DeckScreen: View {
         .overlay {
             // Only there while it is dark. On iOS 17 and 18 VoiceOver finds
             // nothing under it, even where it takes no touches.
-            if dimmed {
-                Color.black.opacity(0.7)
+            if dimmed != .not {
+                Color.black.opacity(dimmed == .dark ? 0.7 : 0.35)
                     .ignoresSafeArea()
-                    // The first touch only wakes it.
+                    // The first touch in the dark only wakes it.
                     .onTapGesture(perform: touch)
+                    .allowsHitTesting(dimmed == .dark)
                     .accessibilityHidden(true)
                     .transition(.opacity)
             }
@@ -70,10 +99,11 @@ struct DeckScreen: View {
         .onChange(of: shown) { touch() }
         .onChange(of: editing) { touch() }
         .onChange(of: controls.hasSheet) { touch() }
-        .animation(reduceMotion ? nil : .easeInOut(duration: dimmed ? 1.2 : 0.15), value: dimmed)
+        .onChange(of: isThere) { touch() }
+        .animation(reduceMotion ? nil : .easeInOut(duration: dimmed == .not ? 0.15 : dimmed == .dark ? 1.2 : 2.5), value: dimmed)
         .task(id: touched) {
             try? await Task.sleep(for: .seconds(secondsToDim))
-            if !Task.isCancelled, !editing, !controls.hasSheet, mover.held == nil, settings.keepScreenAwake { dimmed = true }
+            if !Task.isCancelled, !editing, !controls.hasSheet, mover.held == nil, settings.keepScreenAwake { dimmed = isThere ? .little : .dark }
         }
         .statusBarHidden()
         .onAppear {
@@ -82,15 +112,15 @@ struct DeckScreen: View {
         }
         .onDisappear {
             model.look(false)
-            StaysAwake.forDeck = false
+            StaysAwake.forDeck(id, false)
         }
-        // Dark after a minute, but there. A computer that is gone for long,
-        // for the night most likely, lets this device sleep too.
+        // A computer that is gone for long, for the night most likely, lets
+        // this device sleep too.
         .task(id: StayingAwake(isOn: settings.keepScreenAwake, isConnected: model.isConnected)) {
-            StaysAwake.forDeck = settings.keepScreenAwake
+            StaysAwake.forDeck(id, settings.keepScreenAwake)
             guard !model.isConnected else { return }
             try? await Task.sleep(for: .seconds(Self.secondsAwakeAlone))
-            if !Task.isCancelled { StaysAwake.forDeck = false }
+            if !Task.isCancelled { StaysAwake.forDeck(id, false) }
         }
         .sheet(isPresented: $controls.settings) { SettingsView().appLanguage() }
     }
@@ -99,7 +129,7 @@ struct DeckScreen: View {
     private static let secondsAwakeAlone = 600.0
 
     private func touch() {
-        dimmed = false
+        dimmed = .not
         touched = Date()
     }
 
@@ -127,7 +157,19 @@ struct DeckScreen: View {
         .frame(minHeight: Self.headerHeight)
         .besideWindowButtons(.horizontal)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        // The camera's red edge is there.
+        .padding(.top, isFilming && atTheTop ? 6 : 0)
+        // And the system's green light, on the right in every language.
+        .padding(direction == .rightToLeft ? .leading : .trailing, isFilming && atTheCorner ? Self.lightWidth : 0)
+        .animation(reduceMotion ? nil : Motion.gentle, value: isFilming)
+        .onGeometryChange(for: [Bool].self) { [direction] room in
+            let edges = room.safeAreaInsets
+            let isTop = edges.top < 12
+            return [isTop, isTop && (direction == .rightToLeft ? edges.leading : edges.trailing) < 12]
+        } action: { (atTheTop, atTheCorner) = ($0[0], $0[1]) }
     }
+    /// Its middle is about 26 points from both edges.
+    private static let lightWidth: CGFloat = 24
 
     private func bar(says: Bool) -> some View {
         HStack(spacing: 10) {
@@ -292,7 +334,7 @@ struct DeckScreen: View {
 
     private func whereTheyAre(_ size: CGSize) -> DeckMover.Room {
         var room = DeckMover.Room(plans: { plans($0, in: size) }, seen: seen.map { pages[$0].id }, isMirrored: direction == .rightToLeft,
-                                  isOff: dimmed || controls.hasSheet)
+                                  isOff: dimmed == .dark || controls.hasSheet)
         if !together, let at = seen.first {
             room.turn = { forward in
                 // The first page has no name until someone turned it.

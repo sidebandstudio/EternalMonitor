@@ -1378,5 +1378,7 @@
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}。有不是你的？显示它们，然后移除。",
   "Minimize": "最小化",
   "Maximize": "最大化",
-  "Restore": "还原"
+  "Restore": "还原",
+  "Play on the PC too": "电脑也播放",
+  "Play on the Mac too": "Mac 也播放"
 }

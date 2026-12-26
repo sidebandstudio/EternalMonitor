@@ -1378,5 +1378,7 @@
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. ¿No son todos tuyos? Muéstralos y quita el que no lo sea.",
   "Minimize": "Minimizar",
   "Maximize": "Maximizar",
-  "Restore": "Restaurar"
+  "Restore": "Restaurar",
+  "Play on the PC too": "Reproducir también en el PC",
+  "Play on the Mac too": "Reproducir también en la Mac"
 }
