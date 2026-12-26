@@ -428,14 +428,16 @@ impl State {
             && !self.attaching
             && !self.working
             && self.retry_at.is_some_and(|at| now >= at)
-            && matches!(*status, VddStatus::Failed | VddStatus::TaskFailed)
+            && (matches!(*status, VddStatus::Failed | VddStatus::TaskFailed)
+                || (*status == VddStatus::Attaching && self.check_late.is_some()))
         {
             if secure || self.desktop_away() {
                 self.retry_at = Some(now + DESKTOP_CHECK);
                 return Step::Nothing;
             }
             tracing::info!(reason = self.failure, "Trying the second screen again");
-            self.retried_task = *status == VddStatus::TaskFailed;
+            self.retried_task = *status != VddStatus::Failed;
+            self.check_late = None;
             self.retry_at = None;
             self.failure = None;
             *status = VddStatus::Attaching;
@@ -895,7 +897,8 @@ pub(crate) fn next_step(shared: &SharedControl, now: Instant) -> Step {
         // The worker looks for the display during the cooldown, even
         // though the viewer has already been told about the fallback.
         let mut command = None;
-        if state.pending_enable && *status == VddStatus::TaskFailed {
+        if state.pending_enable && (*status == VddStatus::TaskFailed || state.check_late.is_some())
+        {
             if connected {
                 state.viewer_left_at = None;
                 if !secure && !state.working {
@@ -907,7 +910,9 @@ pub(crate) fn next_step(shared: &SharedControl, now: Instant) -> Step {
             } else if now.duration_since(*state.viewer_left_at.get_or_insert(now)) >= RELEASE_GRACE
             {
                 state.pending_enable = false;
-                state.check_late = None;
+                if state.check_late.take().is_some() {
+                    *status = VddStatus::TaskFailed;
+                }
                 state.viewer_left_at = None;
                 command = Some(Command::Release);
             }
@@ -1415,6 +1420,7 @@ pub(crate) fn retry(shared: &SharedControl) {
     let stale = *status == VddStatus::Attaching && !state.attaching;
     if stale || matches!(*status, VddStatus::Failed | VddStatus::TaskFailed) {
         state.retry_at = None;
+        state.check_late = None;
         state.retried_task = false;
         *status = VddStatus::WaitingForClient;
         state.failure = None;
@@ -1925,6 +1931,8 @@ pub(crate) fn stream_stopped(shared: &SharedControl) {
         let mut state = shared.second_screen.lock();
         if *status == VddStatus::Active {
             *status = VddStatus::WaitingForClient;
+        } else if state.check_late.take().is_some() {
+            *status = VddStatus::TaskFailed;
         }
         state.viewer_left_at = None;
         state.switch_pending = false;
@@ -2394,10 +2402,10 @@ impl Drop for AttachExit<'_> {
         let shared = self.0;
         let asked = {
             let mut status = shared.vdd_status.lock();
-            if *status == VddStatus::Attaching {
+            let mut state = shared.second_screen.lock();
+            if *status == VddStatus::Attaching && state.check_late.is_none() {
                 *status = VddStatus::WaitingForClient;
             }
-            let mut state = shared.second_screen.lock();
             state.attaching = false;
             state.settle_asked
         };
@@ -2515,9 +2523,9 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
         return;
     }
     let monitors = {
-        let mut status = shared.vdd_status.lock();
+        let status = shared.vdd_status.lock();
         let mut state = shared.second_screen.lock();
-        if *status != VddStatus::TaskFailed || state.desktop_away() {
+        if *status != VddStatus::Attaching || state.desktop_away() {
             return;
         }
         let Some((_, monitors)) = state.check_late.take() else {
@@ -2525,7 +2533,6 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
         };
         state.failure = None;
         state.attaching = true;
-        *status = VddStatus::Attaching;
         monitors
     };
     let _exit = AttachExit(shared);
@@ -2764,7 +2771,6 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         let mut status = shared.vdd_status.lock();
         *status = VddStatus::TaskFailed;
         let mut state = shared.second_screen.lock();
-        state.failure = Some("enable_failed");
         state.pending_enable = beside && crate::vdd::enable_may_finish(report);
         if beside
             && state.windows == Windows::Supported
@@ -2773,9 +2779,13 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         {
             state.retry_at = state.last_toggle.map(|at| at + crate::vdd::STUCK_COOLDOWN);
             if watch {
+                // The mirror stays live. Keep the PC and viewer on the
+                // waiting notice while Windows can still add the screen.
+                *status = VddStatus::Attaching;
                 state.check_late = Some((now + DESKTOP_CHECK, monitors));
             }
         }
+        state.failure = Some("enable_failed");
         if windows_10 {
             state.windows_10_failed("enable_failed", problem, now);
         }
@@ -8422,6 +8432,25 @@ mod tests {
     }
 
     #[test]
+    fn a_pending_display_keeps_the_waiting_notice_until_the_last_try() {
+        let shared = second_screen_selected();
+        set_task_health(&shared, crate::vdd::VddTaskHealth::NotResponding);
+        let driver = FakeDriver {
+            enable_fails: Some(Err("display task queued")),
+            ..FakeDriver::new(secs(1.0), None, &|_| {})
+        };
+        connect_and_attach(&shared, &driver);
+        assert_eq!(*shared.vdd_status.lock(), VddStatus::Attaching);
+        assert_eq!(notice_failure(&shared), None);
+        disconnect(&shared);
+        assert_eq!(tick(&shared, &driver), Step::Nothing);
+        driver.sleep(RELEASE_GRACE);
+        assert_eq!(tick(&shared, &driver), Step::Nothing);
+        assert!(!needs_release(&shared));
+        assert_ne!(*shared.vdd_status.lock(), VddStatus::Attaching);
+    }
+
+    #[test]
     fn a_disable_that_finished_late_only_waits_for_the_normal_gap() {
         let shared = second_screen_selected();
         let driver = FakeDriver::new(Duration::ZERO, Some(Duration::ZERO), &|_| {});
@@ -8457,7 +8486,7 @@ mod tests {
         };
         set_task_health(&shared, crate::vdd::VddTaskHealth::NotResponding);
         connect_and_attach(&shared, &driver);
-        assert_eq!(remembered_failure(&shared), Some("enable_failed"));
+        assert_eq!(*shared.vdd_status.lock(), VddStatus::Attaching);
         driver.sleep(secs(38.0) - driver.elapsed.get());
         tick(&shared, &driver);
         assert_streams(&shared, &driver, "virtual");
@@ -8518,7 +8547,7 @@ mod tests {
             ..FakeDriver::new(secs(1.0), None, &|_| {})
         };
         connect_and_attach(&shared, &driver);
-        assert_eq!(remembered_failure(&shared), Some("enable_failed"));
+        assert_eq!(*shared.vdd_status.lock(), VddStatus::Attaching);
         driver.sleep(crate::vdd::STUCK_COOLDOWN - ATTACH_TIMEOUT - secs(1.0));
         assert_eq!(tick(&shared, &driver), Step::Nothing);
         driver.sleep(secs(1.0));
@@ -9742,8 +9771,14 @@ mod tests {
                 assert!(toggles[0].0 - secs(3.0) >= MIN_TOGGLE_GAP, "{toggles:?}");
             }
             assert_eq!(driver.calls(), expected, "{report:?}");
-            assert_eq!(*shared.vdd_status.lock(), VddStatus::TaskFailed);
-            assert_eq!(remembered_failure(&shared), Some("enable_failed"));
+            if report == Err("display task timed out") {
+                // Logged for diagnosis while the late display can still arrive.
+                assert_eq!(*shared.vdd_status.lock(), VddStatus::Attaching);
+                assert_eq!(remembered_failure(&shared), None);
+            } else {
+                assert_eq!(*shared.vdd_status.lock(), VddStatus::TaskFailed);
+                assert_eq!(remembered_failure(&shared), Some("enable_failed"));
+            }
         }
     }
 
