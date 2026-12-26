@@ -30,6 +30,13 @@ pub(crate) struct ActivePath {
 #[cfg(windows)]
 pub(crate) use windows_impl::{active_paths, virtual_layout};
 
+/// A screen Windows can't describe leaves the whole reading open only while
+/// the virtual display isn't found: it could be the one.
+#[cfg(any(windows, test))]
+fn recognized(paths: Vec<ActivePath>, unknown: bool) -> Option<Vec<ActivePath>> {
+    (!unknown || paths.iter().any(|p| p.virtual_display)).then_some(paths)
+}
+
 /// Without path data the existing name-based lookup can still select an
 /// output. A name alone cannot authorize writes to Windows display settings.
 #[cfg(any(windows, test, debug_assertions))]
@@ -450,13 +457,13 @@ mod windows_impl {
         (paths, modes): &crate::vdd::extend::Config,
     ) -> Option<Vec<super::ActivePath>> {
         use windows::Win32::Devices::Display::DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
-        paths
+        let mut unknown = false;
+        let described: Option<Vec<super::ActivePath>> = paths
             .iter()
             .map(|path| {
                 let monitor = monitor_path(path);
-                if monitor.is_empty() || !path.targetInfo.targetAvailable.as_bool() {
-                    return None;
-                }
+                let known = !monitor.is_empty() && path.targetInfo.targetAvailable.as_bool();
+                unknown |= !known;
                 // In the virtual-mode layout the low half is the clone group
                 // and the high half is the source mode index.
                 let raw = unsafe { path.sourceInfo.Anonymous.modeInfoIdx };
@@ -478,11 +485,12 @@ mod windows_impl {
                 let pos = unsafe { mode.Anonymous.sourceMode.position };
                 Some(super::ActivePath {
                     source: crate::gpu_preference::source_name(path)?,
-                    virtual_display: super::is_vdd_monitor(&monitor),
+                    virtual_display: known && super::is_vdd_monitor(&monitor),
                     position: (pos.x, pos.y),
                 })
             })
-            .collect()
+            .collect();
+        super::recognized(described?, unknown)
     }
 
     /// Every active path, then each available target no active path uses.
@@ -572,6 +580,28 @@ mod tests {
                     monitor_path: r"\\?\DISPLAY#MTT1337#1&28a6823a&3&UID256#{e6f07b5f}".into(),
                 },
             ],
+        }
+    }
+
+    #[test]
+    fn a_screen_windows_cannot_describe_matters_only_without_the_virtual_display() {
+        let path = |source: &str, virtual_display, left| ActivePath {
+            source: source.into(),
+            virtual_display,
+            position: (left, 0),
+        };
+        let (panel, tablet) = (path("panel", false, 0), path("tablet", true, 1920));
+        let found = recognized(vec![panel.clone(), tablet.clone()], true);
+        assert!(virtual_source(found.as_deref(), "tablet"));
+        assert!(recognized(vec![panel.clone()], true).is_none());
+        assert_eq!(recognized(vec![panel], false).map(|p| p.len()), Some(1));
+        // Sharing the virtual display's source or place still counts.
+        for (source, left) in [("tablet", 0), ("other", 1920)] {
+            let paths = vec![path(source, false, left), tablet.clone()];
+            assert!(!virtual_source(
+                recognized(paths, true).as_deref(),
+                "tablet"
+            ));
         }
     }
 

@@ -2486,37 +2486,25 @@ fn still_virtual(driver: &impl Driver, output: &OutputInfo) -> bool {
         )
 }
 
-/// Require a one-to-one map of active desktop paths to DXGI outputs. A clone
-/// can share a source name or use distinct sources at the same position.
+/// The DXGI output of the one virtual display on the desktop. It must have a
+/// source and a position of its own: a copy can share a source name or use
+/// distinct sources at the same position. The PC's own screens may be copies
+/// of each other, which Windows lists as two paths and DXGI as one output.
 #[cfg(any(windows, test, debug_assertions))]
 fn identified_output(
     outputs: &[OutputInfo],
     paths: &[crate::vdd_snapshot::ActivePath],
 ) -> Option<OutputInfo> {
-    if paths.len() < 2 || paths.len() != outputs.len() {
-        return None;
-    }
-    let mut positions = std::collections::HashSet::new();
-    let mut chosen = None;
-    for path in paths {
-        let mut matches = outputs
-            .iter()
-            .filter(|o| o.device_name.eq_ignore_ascii_case(&path.source));
-        let output = matches.next()?;
-        if matches.next().is_some()
-            || (output.left, output.top) != path.position
-            || !positions.insert(path.position)
-        {
-            return None;
-        }
-        if path.virtual_display {
-            if output.is_primary || chosen.is_some() {
-                return None;
-            }
-            chosen = Some(output);
-        }
-    }
-    chosen.cloned()
+    let target = paths.iter().find(|p| p.virtual_display)?;
+    let mut matches = outputs
+        .iter()
+        .filter(|o| o.device_name.eq_ignore_ascii_case(&target.source));
+    let output = matches.next()?;
+    (matches.next().is_none()
+        && !output.is_primary
+        && (output.left, output.top) == target.position
+        && crate::vdd_snapshot::virtual_source(Some(paths), &output.device_name))
+    .then(|| output.clone())
 }
 
 #[cfg(any(windows, test, debug_assertions))]
@@ -9406,6 +9394,44 @@ mod tests {
             assert_eq!(driver.calls(), calls);
             assert_eq!(driver.elapsed.get(), elapsed);
             assert_eq!(*reads.borrow(), [Duration::ZERO]);
+        }
+    }
+
+    /// A laptop showing its picture on a projector too: Windows lists two
+    /// paths with one source, and DXGI one output.
+    #[test]
+    fn the_second_screen_works_beside_two_real_screens_with_the_same_picture() {
+        for own_source in [false, true] {
+            let screens = |elapsed| {
+                let mut outputs = vec![output("panel", true)];
+                if own_source {
+                    let mut projector = output("projector", false);
+                    projector.left = 0;
+                    outputs.push(projector);
+                }
+                if elapsed >= secs(1.0) {
+                    outputs.push(output("virtual", false));
+                }
+                outputs
+            };
+            let read = |elapsed| {
+                let mut active = paths(&screens(elapsed));
+                if !own_source {
+                    active.insert(1, active[0].clone());
+                }
+                Some(active)
+            };
+            let driver = FakeDriver {
+                screens: Some(&screens),
+                paths: Some(&read),
+                ..FakeDriver::new(secs(1.0), None, &|_| {})
+            };
+            let shared = second_screen_selected();
+            connect_and_attach(&shared, &driver);
+            assert_streams(&shared, &driver, "virtual");
+            // A display kept for the next iPad is recognised as well.
+            let kept = current_output(&driver, &driver.outputs(), "virtual");
+            assert_eq!(kept.map(|o| o.device_name).as_deref(), Some("virtual"));
         }
     }
 
