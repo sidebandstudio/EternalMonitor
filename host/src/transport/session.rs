@@ -2523,9 +2523,16 @@ impl Session {
     pub fn transport_resumed(&mut self, now: Instant, stopping: bool) -> bool {
         if let Some(session) = self.active.as_mut() {
             session.liveness_deadline = session.liveness_deadline.max(now + LIVENESS_TIMEOUT);
-            // No first frame will arrive to clear the restart hold.
-            if session.tablet && !stopping {
-                session.restart_held_since = None;
+            if !stopping {
+                if session.tablet {
+                    // No first frame will arrive to clear the restart hold.
+                    session.restart_held_since = None;
+                } else if session.last_frame_at.is_some() {
+                    // A display change can go straight to the next pipeline
+                    // without a standby tick. Keep saying we're restarting
+                    // until its first frame. Never extend an existing hold.
+                    session.restart_held_since.get_or_insert(now);
+                }
             }
         }
         if stopping {
@@ -8634,6 +8641,36 @@ mod tests {
                 },
             )
             .collect()
+    }
+
+    /// Settings changes go straight to the new transport. There is no
+    /// standby tick to tell the iPad why it is waiting.
+    #[test]
+    fn a_direct_restart_holds_the_picture_until_the_new_stream_sends_one() {
+        use eternal_wire::v2::control::{NOTICE_NONE, NOTICE_RESTARTING};
+        let now = Instant::now();
+        for peer in [addr([10, 0, 0, 5], 50000), PeerId::usb(17)] {
+            let mut session = Session::new(1234);
+            let ControlMessage::Hello2(mut hello) = hello(1, 50000) else {
+                unreachable!()
+            };
+            hello.feature_caps |= FEATURE_STANDBY_STATUS;
+            session.handle_control_authed(peer, ControlMessage::Hello2(hello), &TestConfig, now);
+            session.handle_control_authed(peer, report(10), &TestConfig, now);
+            let id = session.session_id().unwrap();
+            assert!(session.may_send_media(id, 1000, now));
+            session.set_not_streaming(Some(NotStreaming::Restarting));
+            session.set_not_streaming(None);
+            let at = now + Duration::from_secs(1);
+            session.transport_resumed(at, false);
+            assert_eq!(
+                notices(&session.tick(&TestConfig, true, at)),
+                [NOTICE_RESTARTING]
+            );
+            assert_eq!(session.session_id(), Some(id));
+            assert!(session.may_send_media(id, 1000, at));
+            assert_eq!(notices(&session.tick(&TestConfig, true, at)), [NOTICE_NONE]);
+        }
     }
 
     /// While a session is held through a restart, its heartbeats say so to
