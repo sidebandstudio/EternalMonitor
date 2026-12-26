@@ -408,11 +408,14 @@ mod windows_impl {
         })
     }
 
-    pub(crate) fn active_paths() -> Option<Vec<super::ActivePath>> {
+    pub(crate) fn active_paths(
+        previous: &mut Option<crate::vdd::extend::Config>,
+    ) -> Option<Vec<super::ActivePath>> {
         use windows::Win32::Devices::Display::{
             DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE, QDC_ONLY_ACTIVE_PATHS,
         };
-        let (paths, modes) = display_config(QDC_ONLY_ACTIVE_PATHS)?;
+        *previous = display_config(QDC_ONLY_ACTIVE_PATHS);
+        let (paths, modes) = previous.as_ref()?;
         paths
             .iter()
             .map(|path| {

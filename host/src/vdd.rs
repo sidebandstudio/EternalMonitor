@@ -16,6 +16,9 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 use tracing::{info, warn};
 
+#[cfg(windows)]
+pub(crate) mod extend;
+
 static TASKS: DriverTasks = DriverTasks::new();
 
 /// Whether the installer-owned driver tasks can be used. Stable values the GUI
@@ -456,6 +459,50 @@ pub(crate) fn disable_for_stream() -> Result<(), TaskFailure> {
     )
 }
 
+/// An automatic release after a timed-out start gets one turn. A missing
+/// record is possible when Enable could not write it. An unreadable record
+/// or a busy driver lock is not permission to touch the display.
+#[cfg(any(windows, test))]
+fn release_if_ours(
+    dir: &std::path::Path,
+    run: impl FnOnce() -> TaskOutcome,
+) -> Option<TaskOutcome> {
+    // The same per-user files as startup::display. Unlike explicit Stop,
+    // this request must never proceed without the driver lock.
+    let _lock = crate::startup::lock::try_lock(&dir.join("virtual-display.lock")).ok()?;
+    let record = dir.join("virtual-display-owner");
+    let owner = crate::startup::ProcessId::current().to_string();
+    match std::fs::read_to_string(&record) {
+        Ok(text) if text.trim() == owner => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return None,
+    }
+    let outcome = run();
+    if outcome == TaskOutcome::Done {
+        let _ = crate::startup::display::delete_if_its(&record, |text| text.trim() == owner);
+    }
+    Some(outcome)
+}
+
+#[cfg(windows)]
+pub(crate) fn disable_pending() -> Option<bool> {
+    let dir = crate::settings::app_data_dir()?;
+    let mut attempted = None;
+    let _ = TASKS.set_enabled_on_turn(
+        false,
+        Purpose::Attempt,
+        || {},
+        || {},
+        |_, progress| {
+            attempted = release_if_ours(&dir, || {
+                guarded_change(false, Purpose::Attempt, false, progress)
+            });
+            attempted.unwrap_or(TaskOutcome::Rejected)
+        },
+    );
+    attempted.map(|outcome| outcome == TaskOutcome::Done)
+}
+
 /// Why an Enable the gate did not run failed.
 #[cfg_attr(not(windows), allow(dead_code))] // Only Windows capture asks.
 fn refused(health: VddTaskHealth) -> EnableReport {
@@ -544,24 +591,34 @@ fn run_on_turn(enabled: bool, purpose: Purpose, progress: &mut dyn FnMut()) -> T
     // Read here, after the gate decided and before the task runs.
     let display_off = TASKS.gate.lock().known_enabled == Some(false);
     crate::startup::display::change(enabled, progress, |progress| {
-        let change = crate::display_guard::Change {
-            enabled,
-            owner: crate::startup::ProcessId::current(),
-            log: log_screens,
-            display_off,
-            // Start-up, quit and panics: nothing streams it after.
-            cleanup: !enabled && purpose == Purpose::Cleanup,
-        };
-        outcome = crate::display_guard::around(
-            change,
-            || run_task(if enabled { TASK_ENABLE } else { TASK_DISABLE }, progress),
-            |outcome| *outcome == TaskOutcome::Done,
-            // Left on: the next turn off tries again.
-            || TaskOutcome::Rejected,
-        );
+        outcome = guarded_change(enabled, purpose, display_off, progress);
         outcome == TaskOutcome::Done
     });
     outcome
+}
+
+#[cfg(windows)]
+fn guarded_change(
+    enabled: bool,
+    purpose: Purpose,
+    display_off: bool,
+    progress: &mut dyn FnMut(),
+) -> TaskOutcome {
+    let change = crate::display_guard::Change {
+        enabled,
+        owner: crate::startup::ProcessId::current(),
+        log: log_screens,
+        display_off,
+        // Start-up, quit and panics: nothing streams it after.
+        cleanup: !enabled && purpose == Purpose::Cleanup,
+    };
+    crate::display_guard::around(
+        change,
+        || run_task(if enabled { TASK_ENABLE } else { TASK_DISABLE }, progress),
+        |outcome| *outcome == TaskOutcome::Done,
+        // Left on: the next turn off tries again.
+        || TaskOutcome::Rejected,
+    )
 }
 
 /// `run_on_turn` for the Disable at quit and in a panic.
@@ -771,6 +828,39 @@ fn log_screens(warn: bool, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_release_checks_the_record_while_holding_the_driver_lock() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("display-pending-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let lock = dir.join("virtual-display.lock");
+        let record = dir.join("virtual-display-owner");
+        let mine = crate::startup::ProcessId::current().to_string();
+        let disable = || {
+            assert!(crate::startup::lock::try_lock(&lock).is_err());
+            TaskOutcome::Done
+        };
+        assert_eq!(release_if_ours(&dir, disable), Some(TaskOutcome::Done));
+        for other in ["42-123", "incomplete"] {
+            fs::write(&record, other).unwrap();
+            assert_eq!(release_if_ours(&dir, || panic!("not ours")), None);
+            assert_eq!(fs::read_to_string(&record).unwrap(), other);
+        }
+        fs::write(&record, &mine).unwrap();
+        let busy = crate::startup::lock::try_lock(&lock).unwrap();
+        assert_eq!(release_if_ours(&dir, || panic!("busy")), None);
+        drop(busy);
+        assert_eq!(
+            release_if_ours(&dir, || TaskOutcome::TimedOut),
+            Some(TaskOutcome::TimedOut)
+        );
+        assert_eq!(fs::read_to_string(&record).unwrap(), mine);
+        assert_eq!(release_if_ours(&dir, disable), Some(TaskOutcome::Done));
+        assert!(!record.exists());
+        fs::remove_file(lock).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn a_device_already_off_is_not_disabled_again() {
