@@ -564,7 +564,7 @@ fn run_on_turn(enabled: bool, purpose: Purpose, progress: &mut dyn FnMut()) -> T
     outcome
 }
 
-/// `run_on_turn` for the Disable at startup, at quit and in a panic.
+/// `run_on_turn` for the Disable at quit and in a panic.
 #[cfg(windows)]
 fn run_cleanup(enabled: bool, progress: &mut dyn FnMut()) -> TaskOutcome {
     // On our serialized turn, any instance left over is one we gave up
@@ -612,7 +612,10 @@ pub fn disable_in_background() {
                 let _ = held.send(());
             };
             #[cfg(windows)]
-            TASKS.disable_unless_off(on_turn, device_off, run_cleanup);
+            // At startup a late Disable is still wanted. Let it finish.
+            TASKS.disable_unless_off(on_turn, device_off, |enabled, progress| {
+                run_on_turn(enabled, Purpose::Cleanup, progress)
+            });
             #[cfg(not(windows))]
             request_on_turn(false, Purpose::Cleanup, || {}, on_turn, &mut None);
         });
