@@ -446,9 +446,9 @@ fn run_encode_loop(
         } else {
             preferred
         };
-        // The old buffers cannot take a picture at this size. Release
-        // them before asking the card for a new session, and use the same
-        // first-picture deadline and fallback as at startup.
+        // Nothing at the new size goes to the old buffers. Keeping NVENC
+        // alive through the next open saves the driver a cold start.
+        let mut prior_nvenc = None;
         if encoder_state
             .as_ref()
             .is_some_and(|state| !state.accepts_frame(size.0, size.1))
@@ -458,7 +458,9 @@ fn run_encode_loop(
                 height = size.1,
                 "Opening the encoder at the new capture size"
             );
-            encoder_state = None;
+            prior_nvenc = encoder_state
+                .take()
+                .filter(|state| state.opened_encoder.ends_with("_nvenc"));
             background = None;
             stall_recovery.trying = false;
             failed_reopen = None;
@@ -553,16 +555,19 @@ fn run_encode_loop(
         if encoder_state.is_none() {
             let picture_by =
                 *first_picture_by.get_or_insert_with(|| Instant::now() + FIRST_PICTURE_WAIT);
-            match open(
-                &desired_encoder,
-                raw_frame.width,
-                raw_frame.height,
-                desired_bitrate,
-                target_fps,
-                &mut input_mode,
-                first_open(&desired_encoder, picture_by),
-                &mut opening,
-            ) {
+            let open_at_size = |how| {
+                open(
+                    &desired_encoder,
+                    raw_frame.width,
+                    raw_frame.height,
+                    desired_bitrate,
+                    target_fps,
+                    &mut input_mode,
+                    how,
+                    &mut opening,
+                )
+            };
+            match nvenc::at_new_size(prior_nvenc, &desired_encoder, picture_by, open_at_size) {
                 Ok(state) => {
                     encoder_state = Some(state);
                     first_picture_by = None;
@@ -1778,6 +1783,8 @@ enum Opening {
     /// whatever came before the open: a fallback's earlier tries, a BGRA
     /// open retried at YUV420, a call's thread that was slow to start.
     Probe(Instant),
+    /// A probe while the previous NVENC session still owns a slot.
+    Replacing(Instant),
     /// The live session, which goes on if the reopen is given up on. The
     /// picture freezes until then, so the limit is shorter.
     Reopen,
@@ -1862,7 +1869,7 @@ fn open_encoder_on(
     mut progress: &mut dyn FnMut(),
 ) -> Opened {
     let name = encoder_name.to_string();
-    let probing = matches!(opening, Opening::Probe(_));
+    let probing = matches!(opening, Opening::Probe(_) | Opening::Replacing(_));
     // On the thread that makes the call, where FFmpeg logs.
     let open = move || {
         let open = || {
@@ -1903,7 +1910,7 @@ fn wait_or_park<T, N: Fn() -> Instant>(
     progress: &mut impl FnMut(),
 ) -> Result<Result<T, crate::stall::Stall>, crate::stall::Pending<T, N>> {
     let waited = match opening {
-        Opening::Probe(by) => pending.wait_until(by, progress),
+        Opening::Probe(by) | Opening::Replacing(by) => pending.wait_until(by, progress),
         Opening::Behind => None,
         Opening::First | Opening::Reopen => pending.wait_up_to(Duration::MAX, progress),
     };
@@ -1928,7 +1935,7 @@ fn first_open(encoder_name: &str, by: Instant) -> Opening {
 
 fn open_limits(encoder_name: &str, opening: Opening) -> crate::stall::Limits {
     match opening {
-        Opening::First | Opening::Probe(_) | Opening::Behind => {
+        Opening::First | Opening::Probe(_) | Opening::Replacing(_) | Opening::Behind => {
             crate::stall::encoder_open_limits(encoder_name)
         }
         Opening::Reopen => crate::stall::encoder_reopen_limits(encoder_name),
@@ -2513,6 +2520,11 @@ fn open_session(
         opening,
         progress,
     );
+    // A card at its session limit can still open at this size once the
+    // preceding session is gone. Only remember the result of that try.
+    if matches!(opening, Opening::Replacing(_)) {
+        return opened;
+    }
     if let Err(error) = &opened {
         note_open_failure(
             publisher,
@@ -8806,7 +8818,18 @@ mod tests {
                 ("hevc_nvenc".to_string(), false)
             ]
         );
-        assert_eq!(tried, ["hevc_nvenc", "hevc_nvenc", "libx264", "hevc_nvenc"]);
+        // The tall size was refused both with the previous session
+        // held and with its slot free. Turning back still takes one open.
+        assert_eq!(
+            tried,
+            [
+                "hevc_nvenc",
+                "hevc_nvenc",
+                "hevc_nvenc",
+                "libx264",
+                "hevc_nvenc"
+            ]
+        );
     }
 
     /// A very wide screen on the processor says nothing about the second
