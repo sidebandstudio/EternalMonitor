@@ -825,6 +825,8 @@ impl State {
 /// The transport's decision for this tick. Status before state, the order
 /// every caller locks them in.
 pub(crate) fn next_step(shared: &SharedControl, now: Instant) -> Step {
+    #[cfg(all(windows, not(test)))]
+    wake_for_viewer(shared, now);
     note_cause(shared);
     // A tablet generation has no stream to move onto the display, even while
     // the restart that brings Second screen back is on its way.
@@ -1376,6 +1378,9 @@ pub(crate) fn observe_listing(shared: &SharedControl, outputs: &[super::OutputIn
 /// [`observe_listing`] for one a capture pipeline made, while it runs.
 #[cfg(any(windows, test, debug_assertions))]
 pub(crate) fn observe_capture_listing(publisher: Publisher, outputs: &[super::OutputInfo]) {
+    // Capture can reach desktop duplication before the transport's next tick.
+    #[cfg(all(windows, not(test)))]
+    wake_for_viewer(publisher.shared, Instant::now());
     let mut state = publisher.shared.second_screen.lock();
     publisher.publish(|_| judge_listing(&mut state, outputs));
 }
@@ -1678,6 +1683,60 @@ fn input_desktop() -> Option<String> {
     Some(String::from_utf16_lossy(&name[..length]))
 }
 
+/// A tablet left open can reconnect all night. Count the break from the
+/// end of its last picture session, even if another iPad used the PC since.
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct PictureViewers {
+    current: Option<(u32, u64)>,
+    left: std::collections::HashMap<u64, Instant>,
+}
+
+#[cfg(any(windows, test))]
+impl PictureViewers {
+    fn ended(&mut self, now: Instant) {
+        if let Some((_, device)) = self.current.take() {
+            self.left.insert(device, now);
+        }
+    }
+
+    fn arrived(&mut self, shared: &SharedControl, now: Instant) -> bool {
+        use crate::transport::link::LinkId;
+        let session = shared.session.lock();
+        if self.current.map(|(id, _)| id) == session.session_id() {
+            return false;
+        }
+        self.ended(now);
+        if shared.tablet_mode
+            || session.tablet_session()
+            || session.presence() != (Presence::Watching { heard: true })
+            || session
+                .peer()
+                .is_some_and(|p| matches!(p.link, LinkId::Browser { .. }))
+        {
+            return false;
+        }
+        let (Some(id), Some(info)) = (session.session_id(), session.client_info()) else {
+            return false;
+        };
+        self.current = Some((id, info.device_id));
+        self.left
+            .retain(|_, at| now.saturating_duration_since(*at) < Duration::from_secs(600));
+        !self.left.contains_key(&info.device_id)
+    }
+}
+
+#[cfg(all(windows, not(test)))]
+fn wake_for_viewer(shared: &SharedControl, now: Instant) {
+    use windows::Win32::System::Power::{SetThreadExecutionState, ES_DISPLAY_REQUIRED};
+    let mut viewers = shared.vdd_worker.viewers.lock();
+    if viewers.arrived(shared, now) && display_power::off() == Some(true) && !crate::power::locked()
+    {
+        // A single wake. The user's display idle timer still applies.
+        unsafe { SetThreadExecutionState(ES_DISPLAY_REQUIRED) };
+    }
+}
+
 /// Whether Windows has the console's displays off, from its
 /// GUID_CONSOLE_DISPLAY_STATE notifications. Windows sends the current state
 /// as soon as the callback is registered, at app start.
@@ -1777,6 +1836,8 @@ pub(crate) enum Command {
 /// The one thread that turns the virtual display on and off, and its queue.
 #[derive(Default)]
 pub(crate) struct Worker {
+    #[cfg(all(windows, not(test)))]
+    viewers: Mutex<PictureViewers>,
     queue: Mutex<Queue>,
     wake: Condvar,
     /// The next change waits out [`MIN_TOGGLE_GAP`]: this app takes its
@@ -1834,6 +1895,8 @@ pub(super) fn request_release(shared: &SharedControl) {
 /// transport. Hand even a pending start to the same worker that owns it.
 /// A fresh Start can still claim the display before the worker turns it off.
 pub(crate) fn stream_stopped(shared: &SharedControl) {
+    #[cfg(all(windows, not(test)))]
+    shared.vdd_worker.viewers.lock().ended(Instant::now());
     {
         let mut status = shared.vdd_status.lock();
         let mut state = shared.second_screen.lock();
@@ -3578,8 +3641,8 @@ mod tests {
     use super::*;
     use crate::arrangement::Failed;
     use crate::capture::tests::{
-        connect_buttons, connect_ipad, connect_ipad_at, connect_viewer, prepare_for_connected,
-        reconcile_virtual_display,
+        connect_buttons, connect_ipad, connect_ipad_at, connect_tablet, connect_viewer,
+        prepare_for_connected, reconcile_virtual_display,
     };
     use crate::transport::link::LinkId;
     use crate::vdd_settings::{Orientation, TextSize};
@@ -3656,6 +3719,55 @@ mod tests {
 
     fn disconnect(shared: &SharedControl) {
         assert!(shared.session.lock().link_lost(LinkId::Udp).client_lost);
+    }
+
+    #[test]
+    fn a_picture_viewer_can_wake_the_screen_once_after_ten_minutes_away() {
+        let s = second_screen_selected();
+        let mut viewers = PictureViewers::default();
+        let now = Instant::now();
+        connect_ipad(&s, 1, (1488, 2266));
+        assert!(viewers.arrived(&s, now));
+        let end = now + secs(3600.0);
+        assert!(!viewers.arrived(&s, end));
+        disconnect(&s);
+        assert!(!viewers.arrived(&s, end));
+
+        connect_ipad(&s, 2, (1488, 2266));
+        assert!(viewers.arrived(&s, end));
+        disconnect(&s);
+        connect_ipad(&s, 1, (1488, 2266));
+        assert!(!viewers.arrived(&s, end + secs(599.0)));
+        // Even a quiet reconnect starts a new interval when the stream stops.
+        viewers.ended(end + secs(601.0));
+        disconnect(&s);
+        connect_ipad(&s, 1, (1488, 2266));
+        assert!(!viewers.arrived(&s, end + secs(1200.0)));
+        disconnect(&s);
+        assert!(!viewers.arrived(&s, end + secs(1200.0)));
+        connect_ipad(&s, 1, (1488, 2266));
+        assert!(viewers.arrived(&s, end + secs(1800.0)));
+    }
+
+    #[test]
+    fn buttons_and_tablet_sessions_do_not_count_as_a_picture() {
+        let mut s = second_screen_selected();
+        let mut viewers = PictureViewers::default();
+        let now = Instant::now();
+        connect_buttons(&s, 1);
+        assert!(!viewers.arrived(&s, now));
+        disconnect(&s);
+        s.tablet_mode = true;
+        connect_ipad(&s, 1, (1488, 2266));
+        assert!(!viewers.arrived(&s, now));
+        disconnect(&s);
+        s.tablet_mode = false;
+        // A capture from before the mode change still has the old mode.
+        connect_tablet(&s, 1);
+        assert!(!viewers.arrived(&s, now));
+        disconnect(&s);
+        connect_ipad(&s, 1, (1488, 2266));
+        assert!(viewers.arrived(&s, now));
     }
 
     fn output(name: &str, primary: bool) -> OutputInfo {

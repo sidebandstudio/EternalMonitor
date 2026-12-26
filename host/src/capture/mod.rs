@@ -2513,6 +2513,14 @@ pub(crate) mod tests {
         assert!(shared.session.lock().only_deck());
     }
 
+    /// The iPad `device_id` is a drawing tablet without a picture.
+    pub(crate) fn connect_tablet(shared: &SharedControl, device_id: u64) {
+        use eternal_wire::v2::control::{FEATURE_TABLET, FEATURE_WANTS_INPUT};
+        let tablet = FEATURE_TABLET | FEATURE_WANTS_INPUT;
+        connect_with(shared, device_id, (1488, 2266), 60, tablet);
+        assert!(shared.session.lock().tablet_session());
+    }
+
     fn connect_with(
         shared: &SharedControl,
         device_id: u64,
@@ -2523,8 +2531,13 @@ pub(crate) mod tests {
         use crate::transport::link::PeerId;
         use crate::transport::session::ConfigSource;
         use eternal_wire::v2::control::{ControlMessage, Hello2, StreamConfig, CAP_DECODE_H264};
-        struct Config;
+        struct Config {
+            tablet: bool,
+        }
         impl ConfigSource for Config {
+            fn tablet_mode(&self) -> bool {
+                self.tablet
+            }
             fn stream_config(&self) -> StreamConfig {
                 StreamConfig {
                     stream_epoch: 1,
@@ -2540,6 +2553,7 @@ pub(crate) mod tests {
                 "TEST".into()
             }
         }
+        let tablet = feature_caps & eternal_wire::v2::control::FEATURE_TABLET != 0;
         let hello = ControlMessage::Hello2(Hello2 {
             proto_min: 2,
             proto_max: 2,
@@ -2562,7 +2576,7 @@ pub(crate) mod tests {
         shared
             .session
             .lock()
-            .handle_control(peer, 0, hello, &Config, Instant::now());
+            .handle_control(peer, 0, hello, &Config { tablet }, Instant::now());
     }
 
     /// What `prepare_vdd_settings` writes for the connected iPad.

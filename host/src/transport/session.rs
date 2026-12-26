@@ -2009,6 +2009,12 @@ impl Session {
             .map(|session| session.session_id)
     }
 
+    /// A capture from the previous pipeline can return after a mode change.
+    #[cfg(any(windows, test))]
+    pub(crate) fn tablet_session(&self) -> bool {
+        self.active.as_ref().is_some_and(|session| session.tablet)
+    }
+
     /// The device shows its buttons and no picture.
     pub fn only_deck(&self) -> bool {
         self.presence() == Presence::Buttons
