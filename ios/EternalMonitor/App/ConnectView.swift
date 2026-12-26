@@ -26,6 +26,7 @@ struct ConnectView: View {
     @State private var typesAddress = false
     /// Keep a new listing through this wait only, even if the next try uses the same address.
     @State private var appearedDuringAttempt: UUID?
+    @State private var listingRetry: UUID?
     /// The user has no app on the computer yet.
     @State private var getsApp = false
     /// The PCs shown when "It isn't here" was tapped. A new one brings
@@ -171,7 +172,8 @@ struct ConnectView: View {
             offerOldPC()
             // A newly opened app at the exact address the person entered.
             // A different PC always needs a tap, even when it is the only one.
-            guard Self.justAppeared(connectionManager.debugState, before: before, now: hosts) else { return }
+            guard Self.justAppeared(connectionManager.debugState, before: before, now: hosts,
+                                    expectedName: connectionManager.attemptPCName) else { return }
             if connectionManager.state == .connecting {
                 appearedDuringAttempt = connectionManager.debugState.attemptID
             } else {
@@ -207,15 +209,21 @@ struct ConnectView: View {
         guard scenePhase == .active, !showSettings, !showQRScanner, help == nil, feedback == nil,
               manager.state == .disconnected, manager.problem == .noReply(usb: false),
               manager.firstContact, settings.autoReconnect, !typesAddress, manager.cableWait == nil,
-              Self.justAppeared(manager.debugState, before: [], now: scanner.hosts) else { return }
+              manager.debugState.attemptID != listingRetry,
+              Self.justAppeared(manager.debugState, before: [], now: scanner.hosts,
+                                expectedName: manager.attemptPCName) else { return }
         manager.retry()
+        listingRetry = manager.debugState.attemptID
     }
 
-    static func justAppeared(_ tried: ConnectionDebugState, before: [DiscoveredHost], now: [DiscoveredHost]) -> Bool {
+    static func justAppeared(_ tried: ConnectionDebugState, before: [DiscoveredHost], now: [DiscoveredHost],
+                             expectedName: String? = nil) -> Bool {
         func matches(_ pc: DiscoveredHost) -> Bool {
             pc.port == tried.port && pc.endpoints.contains { $0.address == tried.host }
         }
-        return !before.contains(where: matches) && now.filter(matches).count == 1
+        let matching = now.filter(matches)
+        guard !before.contains(where: matches), matching.count == 1 else { return false }
+        return expectedName == nil || matching[0].pcName == expectedName
     }
 
     // MARK: - Which screen

@@ -289,7 +289,7 @@ final class MovedPCTests: XCTestCase {
         defaults.set(true, forKey: "didSeeOnboarding")
         defaults.set(false, forKey: "allowUSB")
         defaults.set(false, forKey: "playPCaudio")
-        enum Arrival: String, CaseIterable { case starting, waiting, timedOut }
+        enum Arrival: String, CaseIterable { case starting, waiting, timedOut, differentName }
         for phase in Arrival.allCases {
             RecentConnectionStore.shared.connections = []
             let host = FakeUDPHost()
@@ -310,19 +310,30 @@ final class MovedPCTests: XCTestCase {
             var attempts = 0
             let watch = manager.$state.sink { if $0 == .connecting { attempts += 1 } }
             defer { watch.cancel() }
-            manager.connect(host: "127.0.0.1", port: host.port)
+            manager.connect(host: "127.0.0.1", port: host.port, found: phase == .differentName,
+                            name: phase == .differentName ? "Kitchen" : nil)
             if phase == .waiting {
                 try await until("initial hellos sent", seconds: 6) { manager.debugState.helloAttempts == 8 }
                 XCTAssertEqual(manager.state, .connecting)
             } else if phase == .timedOut {
                 try await until("first timeout", seconds: 8) { manager.firstContact }
             }
-            scanner.merge(DiscoveredHost(name: "EternalMonitor (Studio)", address: "127.0.0.1", port: host.port))
-            try await until("retry after listing", seconds: 8) { attempts == 2 }
-            try await until("retry finished", seconds: 8) { manager.state == .disconnected }
-            let hellos = await Task.detached { host.helloAttempts(within: 0.3) }.value
-            XCTAssertEqual(hellos, 2, phase.rawValue)
-            XCTAssertEqual(attempts, 2, phase.rawValue)
+            let listing = found("EternalMonitor (Studio)", "127.0.0.1", port: host.port)
+            scanner.merge(listing)
+            if phase != .differentName {
+                try await until("retry after listing", seconds: 8) { attempts == 2 }
+                if phase == .timedOut {
+                    // The same service can disappear and return during the retry.
+                    scanner.hosts = []
+                    try await until("retry sent", seconds: 3) { manager.debugState.helloAttempts >= 2 }
+                    scanner.merge(listing)
+                }
+            }
+            try await until("attempt finished", seconds: 8) { manager.state == .disconnected }
+            let hellos = await Task.detached { host.helloAttempts(within: 0.4) }.value
+            let expected = phase == .differentName ? 1 : 2
+            XCTAssertEqual(hellos, expected, phase.rawValue)
+            XCTAssertEqual(attempts, expected, phase.rawValue)
         }
     }
 
