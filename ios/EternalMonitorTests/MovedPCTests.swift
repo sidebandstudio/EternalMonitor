@@ -222,6 +222,37 @@ final class MovedPCTests: XCTestCase {
         try await until("streaming", seconds: 60) { setup.manager.state == .connected }
     }
 
+    func testAPrivateInvitationTriesItsOtherLocalAddress() async throws {
+        let enabled = UserDefaults.standard.object(forKey: "privateConnection")
+        defer { UserDefaults.standard.set(enabled, forKey: "privateConnection") }
+        UserDefaults.standard.set(true, forKey: "privateConnection")
+        let host = FakeUDPHost()
+        let hex = String(repeating: "01", count: 16)
+        let link = "eternaldisplay://127.0.0.2:\(host.port)?t=\(hex)&v=3&h=\(hex)&n=\(hex)&s=\(hex)\(hex)&hv=0.4.1"
+        let scan = try PairingCode.parse(link).get()
+        XCTAssertNotNil(scan.scan)
+        let manager = ConnectionManager(pairingStore: PairingStore(storage: MemoryPairingStorage()))
+        defer { manager.cancel() }
+        manager.homeAddress = { _ in true }
+        manager.localRoute = { _, _ in .init(interface: "en0", direct: true, address: "127.0.0.1", netmask: "255.0.0.0") }
+        manager.connect(host: scan.host, port: scan.port, token: scan.token, scan: scan.scan, alternatives: ["127.0.0.1"])
+        try await until("other local address of the invitation", seconds: 9) { manager.debugState.host == "127.0.0.1" }
+        XCTAssertTrue(manager.attemptPCKnown)
+        // The private pairing message uses a HELLO2 shell.
+        let hellos = await Task.detached {
+            host.receivedMessages(within: 0.5).compactMap { message -> Hello2? in
+                if case .hello2(let hello) = message { return hello }
+                return nil
+            }
+        }.value
+        XCTAssertFalse(hellos.isEmpty)
+        for hello in hellos {
+            XCTAssertEqual(hello.protoMin, 3)
+            XCTAssertEqual(hello.protoMax, 3)
+            XCTAssertEqual(hello.authToken, Data(count: 16))
+        }
+    }
+
     func testASecondAddressOfTheTappedServiceCanAnswer() async throws {
         let host = FakeUDPHost()
         let manager = ConnectionManager(pairingStore: PairingStore(storage: MemoryPairingStorage()))

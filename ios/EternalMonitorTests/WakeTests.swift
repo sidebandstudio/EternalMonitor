@@ -1,4 +1,6 @@
+import CryptoKit
 import XCTest
+@testable import EternalTransportV3
 @testable import EternalMonitor
 
 @MainActor
@@ -27,6 +29,48 @@ final class WakeTests: XCTestCase {
         other.address = "192.168.2.7"
         other.netmask = "255.255.0.0"
         XCTAssertFalse(card.reachable(over: other))
+    }
+
+    func testWakeConnectsWhenThePairedPCAnswersWithoutBonjour() async throws {
+        let keys = InMemoryKeyStore()
+        let hostID = id16(21)
+        let key = clientKey(11, 12)
+        var ring = KeyRing.fresh(hostId: hostID)
+        XCTAssertEqual(ring.add(key), .added)
+        ring.apply(SlotStatus(held: [(key.devId, .active)]))
+        try keys.save(ring)
+        let token = PairingStore.reference(hostID)
+        let saved = UserDefaults.standard.object(forKey: WakeCards.key)
+        defer { UserDefaults.standard.set(saved, forKey: WakeCards.key) }
+        let host = FakeUDPHost()
+        let pairings = PairingStore(storage: MemoryPairingStorage())
+        let manager = ConnectionManager(pairingStore: pairings, privateKeys: keys)
+        defer { manager.cancel() }
+        manager.makePCBrowser = { FakePCBrowser() }
+        manager.connect(target: .udp(host: "127.0.0.1", port: host.port))
+        manager.cancel()
+        let address = PairingStore.address(host: "127.0.0.1", port: host.port)
+        try pairings.save(token: token, hostName: "Studio", address: address)
+        WakeCards.save(WakeCard(payload), for: token)
+        manager.localRoute = { [route] _, _ in route }
+        manager.sendWake = { _, _ in true }
+        manager.problem = .noReply(usb: false)
+        for _ in 0..<100 where manager.wakeState == nil { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(manager.wakeState, .ready)
+        manager.wake()
+        let answered = await Task.detached {
+            host.answerIdentify(token: Data()) { body in
+                Data(HMAC<SHA256>.authenticationCode(for: Data("identify".utf8) + body, using: key.kDev.symmetricKey))
+            }
+        }.value
+        XCTAssertTrue(answered)
+        for _ in 0..<100 where manager.state != .connecting { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(manager.state, .connecting)
+        XCTAssertEqual(manager.debugState.port, host.port)
+        XCTAssertNil(manager.wakeState)
+        XCTAssertNil(manager.problem)
+        XCTAssertTrue(manager.forgetPairedHosts())
+        XCTAssertNil(WakeCards.card(for: token))
     }
 
     func testWakeWaitsOnceAndChecksTheNetworkAgain() async throws {
@@ -73,6 +117,7 @@ final class WakeTests: XCTestCase {
         XCTAssertNil(WakeCards.card(for: token))
     }
 }
+
 private final class MemoryPairingStorage: PairingStorage {
     var values: [String: Data] = [:]
     func records() throws -> [PairingRecord] { values.map { PairingRecord(account: $0.key, token: $0.value) } }

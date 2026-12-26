@@ -178,15 +178,17 @@ final class FakeUDPHost: @unchecked Sendable {
     /// receiving at this fake's port on `addresses` (loopback unless given),
     /// or with `proof` instead. False after thirty quiet seconds. The question
     /// has a socket of its own, so a session goes on as it was.
-    func answerIdentify(token: Data, proof: Data? = nil, addresses: [Data] = [Data([127, 0, 0, 1])]) -> Bool {
+    func answerIdentify(token: Data, proof: Data? = nil, addresses: [Data] = [Data([127, 0, 0, 1])],
+                        sign: ((Data) -> Data)? = nil) -> Bool {
         for _ in 0..<100 {
             guard let (data, from, length) = receive() else { continue }
             let message = Wire.parseControl(data)?.message
             if case .hello2(let hello)? = message, !answered.contains(hello.clientNonce) { helloBeforeIdentify = true }
             guard case .identify(let request)? = message else { continue }
+            let signed = sign?(WireIdentity.message(nonce: request.nonce, port: port, addresses: addresses))
             send(Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .identity(WireIdentity(
                 nonce: request.nonce, port: port, addresses: addresses,
-                proof: proof ?? MovedPC.proof(token: token, nonce: request.nonce, port: port, addresses: addresses)))),
+                proof: signed ?? proof ?? MovedPC.proof(token: token, nonce: request.nonce, port: port, addresses: addresses)))),
                 to: (from, length))
             return true
         }

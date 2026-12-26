@@ -100,8 +100,9 @@ final class PrivateConnection {
     /// A new session goes on under the app's. For the PC, what the two said
     /// about the buttons begins again.
     var onRenewed: (() -> Void)?
-    /// What the PC says about the camera, its type and body.
+    /// The network adapter reported by this paired computer.
     var onWake: ((Id16, WakeCard) -> Void)?
+    /// What the PC says about the camera, its type and body.
     var onCamera: CameraFeed.Send?
     var onDiagnostic: ((String) -> Void)?
 
