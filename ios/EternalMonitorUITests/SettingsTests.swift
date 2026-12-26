@@ -49,7 +49,7 @@ final class SettingsTests: UITestCase {
         XCTAssertEqual(advanced.value as? String, "Closed")
         let rows = ["settings.targetFPS", "settings.commandMapping", "settings.typeAddress", "settings.forgetPairings",
                     "settings.runSetup", "settings.diagnostics"]
-        let switches = ["settings.showHUD", "settings.allowUSB", "settings.resume"]
+        let switches = ["settings.showHUD", "settings.allowUSB", "settings.reconnect", "settings.resume"]
         for id in rows + switches { XCTAssertFalse(app.descendants(matching: .any)[id].exists, id) }
         XCTAssertTrue(app.openAdvanced())
         XCTAssertEqual(advanced.value as? String, "Open")
@@ -93,7 +93,7 @@ final class SettingsTests: UITestCase {
             // one, and a PC may have turned it on.
             XCTAssertEqual(app.switches["settings.controlPC"].value as? String, touch == "YES" ? "1" : "0")
             XCTAssertFalse(app.switches["settings.drawingMode"].exists)
-            for id in ["settings.connectByItself", "settings.allowUSB", "settings.resume"] {
+            for id in ["settings.connectByItself", "settings.allowUSB", "settings.reconnect", "settings.resume"] {
                 XCTAssertTrue(app.switches[id].exists, id)
             }
             for id in ["settings.language", "settings.help", "settings.typeAddress", "settings.forgetPairings",
@@ -177,8 +177,18 @@ final class SettingsTests: UITestCase {
         press(main, until: "0")
         XCTAssertTrue(app.openAdvanced(toReveal: resume))
         XCTAssertEqual(resume.value as? String, "0")
-        // On its own, as before. Then something does connect by itself.
+        let reconnect = app.switches["settings.reconnect"]
+        XCTAssertEqual(reconnect.value as? String, "0")
+        XCTAssertEqual(reconnect.label, "Reconnect automatically")
+        // Each on its own, as before. Then something does connect by itself.
+        XCTAssertTrue(app.swipeUp(toReveal: reconnect))
+        press(reconnect, until: "1")
+        XCTAssertEqual(resume.value as? String, "0")
+        press(reconnect, until: "0")
+        XCTAssertTrue(app.swipeUp(toReveal: resume))
+        capture("settings-reconnect", app)
         press(resume, until: "1")
+        XCTAssertEqual(reconnect.value as? String, "0")
         XCTAssertTrue(app.swipeUp(toReveal: main))
         XCTAssertEqual(main.value as? String, "1")
     }

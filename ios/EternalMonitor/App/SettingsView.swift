@@ -104,6 +104,8 @@ struct SettingsView: View {
             SettingsLine()
             byCable
             SettingsLine()
+            reconnects
+            SettingsLine()
             resumes
             SettingsLine()
             handle
@@ -176,7 +178,7 @@ struct SettingsView: View {
         }
     }
 
-    // Advanced has the part about switching apps on its own.
+    // Advanced has its two parts on their own.
     private var connectsByItself: some View {
         SettingsSwitch(title: L("Connect by itself"), detail: L("To the computer you used last"),
                        isOn: $settings.connectsByItself, id: "settings.connectByItself")
@@ -199,6 +201,10 @@ struct SettingsView: View {
     private var byCable: some View {
         SettingsSwitch(title: L("Connect by cable"), detail: L("When you plug this iPad into the computer"),
                        isOn: $settings.allowUSB, id: "settings.allowUSB")
+    }
+
+    private var reconnects: some View {
+        SettingsSwitch(title: L("Reconnect automatically"), isOn: $settings.autoReconnect, id: "settings.reconnect")
     }
 
     private var resumes: some View {
@@ -294,6 +300,8 @@ struct SettingsView: View {
             }
             SettingsLine()
             byCable
+            SettingsLine()
+            reconnects
             SettingsLine()
             resumes
             SettingsLine()
