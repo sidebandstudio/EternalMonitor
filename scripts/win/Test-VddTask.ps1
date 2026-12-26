@@ -160,7 +160,7 @@ Assert-FixtureRegistrar (Get-Content -Raw $registrar)
 function Test-MockedRegistrar([string]$SlowCall) {
     # Use the real registrar with a scheduler whose call returns just after
     # its ten-second budget. A ready state must not hide an expired budget.
-    $settings = [pscustomobject]@{ DisallowStartIfOnBatteries = $false; StopIfGoingOnBatteries = $false }
+    $settings = [pscustomobject]@{ Priority = 4; DisallowStartIfOnBatteries = $false; StopIfGoingOnBatteries = $false }
     $task = [pscustomobject]@{ SlowCall = $SlowCall; SlowCallRan = $false
         Definition = [pscustomobject]@{ Settings = $settings } }
     $task | Add-Member ScriptMethod SetSecurityDescriptor { param($descriptor, $flags) }
@@ -187,7 +187,10 @@ function Test-MockedRegistrar([string]$SlowCall) {
 
     function New-Object { param($ComObject) $service }
     function New-ScheduledTaskPrincipal {}
-    function New-ScheduledTaskSettingsSet {}
+    function New-ScheduledTaskSettingsSet {
+        param([int]$Priority)
+        if ($Priority -ne 4) { throw "Expected normal priority, got $Priority" }
+    }
     function New-ScheduledTaskAction {
         param($Execute, $Argument)
         if ($Execute -ne $systemPowerShell) { throw "Unexpected task executable: $Execute" }
@@ -293,6 +296,7 @@ try {
             throw "'$name' must run Windows PowerShell by its full path."
         }
         $settings = $registered.Settings
+        if ($settings.Priority -ne 4) { throw "'$name' must run at normal priority." }
         if ($settings.DisallowStartIfOnBatteries -ne $false -or $settings.StopIfGoingOnBatteries -ne $false) {
             throw "'$name' must be allowed to start and keep running on battery."
         }

@@ -27,7 +27,7 @@ if (-not (Test-Path $toggle)) {
 
 $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
 $settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-    -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
+    -StartWhenAvailable -Priority 4 -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
 
 # Stop all instances before replacing either definition. The in-app updater
 # waits for the host to exit. Interactive Setup offers to close it through
@@ -85,6 +85,9 @@ foreach ($name in $names) {
     $task = $folder.GetTask($name)
     $task.SetSecurityDescriptor('D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;GRGX;;;BU)', 0)
     $actual = $task.Definition.Settings
+    if ($actual.Priority -ne 4) {
+        throw "Scheduled task '$name' did not retain normal priority."
+    }
     if ($actual.DisallowStartIfOnBatteries -ne $false -or $actual.StopIfGoingOnBatteries -ne $false) {
         throw "Scheduled task '$name' did not retain its battery settings."
     }
