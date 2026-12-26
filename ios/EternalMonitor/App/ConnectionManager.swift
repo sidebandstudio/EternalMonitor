@@ -3399,11 +3399,16 @@ final class ConnectionManager: ObservableObject {
     /// once where Bonjour has it now, until it does or `seconds` pass. With
     /// 0 seconds it is asked once, briefly.
     private func askPC(_ target: (host: String, port: UInt16), token: Data, for seconds: Double,
-                       probeHost: String? = nil, while current: () -> Bool) async -> PCAnswer? {
+                       probeHost: String? = nil, wakeAdapter: String? = nil, while current: () -> Bool) async -> PCAnswer? {
         let deadline = ProcessInfo.processInfo.systemUptime + seconds
         var looked = false
         while true {
-            let answer = await ask(host: probeHost ?? target.host, port: target.port, token: token, attempts: seconds > 0 ? 8 : 3)
+            var answer = await ask(host: probeHost ?? target.host, port: target.port, token: token, attempts: seconds > 0 ? 8 : 3)
+            // A PC listening on every network lists only its home addresses.
+            // Check the adapter we woke, keeping the chosen route for the call.
+            if case .silent = answer, let wakeAdapter, current() {
+                answer = await ask(host: wakeAdapter, port: target.port, token: token)
+            }
             if case .same = answer { return .same(host: target.host, port: target.port, move: nil) }
             if case .unreadable = answer { return .unreadable }
             guard current() else { return nil }
@@ -3995,8 +4000,13 @@ final class ConnectionManager: ObservableObject {
             // The PC signs IPv4 addresses. For a saved name, verify the
             // adapter just contacted, then reconnect by the original name.
             let probe = IPv4Address(target.host) == nil && !target.host.contains(":") ? card.host : nil
+            // A VPN can use private addresses too. The route we already
+            // checked tells us if the saved address is off this LAN.
+            let outside = !self.homeAddress(target.host) || MovedPC.onSubnet(target.host, over: path) == false
+            let adapter = probe == nil && outside && target.host != card.host ? card.host : nil
             guard case .same(let host, let port, let move) = await self.askPC(target, token: token, for: limit,
-                                                                             probeHost: probe, while: current),
+                                                                             probeHost: probe, wakeAdapter: adapter,
+                                                                             while: current),
                   current() else { return }
             self.expect(target, token: token, move: move)
             self.connect(target: .udp(host: host, port: port))
