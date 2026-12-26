@@ -1806,6 +1806,8 @@ struct Queue {
     cleanup: Option<TaskFailure>,
     #[cfg(any(windows, test, debug_assertions))]
     late: Option<LateEnable>,
+    #[cfg(any(windows, test, debug_assertions))]
+    started_session: Option<u32>,
 }
 
 #[cfg(any(windows, test, debug_assertions))]
@@ -2176,6 +2178,9 @@ pub(crate) trait Driver {
     fn uptime(&self) -> Option<Duration> {
         None
     }
+    fn extension(&self, _pc: &Monitor, _current: &[Monitor]) -> Option<Extension<'_>> {
+        None
+    }
     fn enabled_late(&self) {}
     fn set_enabled(&self, enabled: bool) -> bool;
     fn disable(&self) -> Result<(), TaskFailure> {
@@ -2364,6 +2369,100 @@ fn identified_output(
     chosen.cloned()
 }
 
+// A validated request is applied at most once, while the same viewer
+// still wants the screen. Windows keeps the supplied layout temporary.
+#[cfg(any(windows, test, debug_assertions))]
+pub(crate) type Extension<'a> = Box<dyn FnOnce(&dyn Fn() -> bool) -> bool + 'a>;
+
+#[cfg(any(windows, test, debug_assertions))]
+struct StartLayout<'a> {
+    before: &'a Monitor,
+    session: u32,
+    next: Instant,
+    until: Instant,
+    plan: Option<(Instant, Vec<Monitor>, Extension<'a>)>,
+}
+
+#[cfg(any(windows, test, debug_assertions))]
+impl<'a> StartLayout<'a> {
+    fn new(session: Option<u32>, before: Option<&'a [Monitor]>, now: Instant) -> Option<Self> {
+        let [pc] = before? else { return None };
+        if pc.ipad || pc.id.is_empty() || pc.place != (0, 0) {
+            return None;
+        }
+        Some(Self {
+            before: pc,
+            session: session?,
+            next: now,
+            until: now + Duration::from_secs(8),
+            plan: None,
+        })
+    }
+
+    // Called only after the normal poll found no new non-primary output.
+    // A copy has no such output. A change once the pair is visible ends
+    // our chance to act, even if the screen is copied again later.
+    fn poll(&mut self, shared: &SharedControl, driver: &'a impl Driver) -> bool {
+        let now = driver.now();
+        if now < self.next || now >= self.until {
+            return false;
+        }
+        self.next = now + Duration::from_millis(360);
+        let selected = || {
+            let viewer = shared.session.lock().session_id();
+            let secure = *shared.capture_block.lock()
+                == Some(crate::capture::recovery::CaptureBlock::SecureDesktop);
+            viewer == Some(self.session)
+                && shared.client_heard()
+                && shared.second_screen_chosen()
+                && !quitting(shared)
+                && !ending_queued(shared)
+                && !secure
+                && !shared.second_screen.lock().desktop_away()
+        };
+        if !selected() {
+            self.until = now;
+            return false;
+        }
+        let Some(current) = driver.monitors() else {
+            self.plan = None;
+            return false;
+        };
+        if let Some((since, seen, apply)) = self.plan.take() {
+            if seen != current {
+                self.until = now;
+            } else if now.duration_since(since) >= Duration::from_millis(1500) {
+                self.until = now;
+                return apply(&selected);
+            } else {
+                self.plan = Some((since, seen, apply));
+            }
+            return false;
+        }
+        if current == std::slice::from_ref(self.before) {
+            return false;
+        }
+        let pc = self.before;
+        let pair = current.len() == 2
+            && current.iter().any(|m| m.ipad && m.place == (0, 0))
+            && current.iter().any(|m| {
+                !m.ipad
+                    && m.place == (0, 0)
+                    && m.id.eq_ignore_ascii_case(&pc.id)
+                    && m.size == pc.size
+                    && m.hz == pc.hz
+            });
+        if pair {
+            if let Some(plan) = driver.extension(pc, &current) {
+                self.plan = Some((driver.now(), current, plan));
+            }
+        } else {
+            self.until = now;
+        }
+        false
+    }
+}
+
 /// Turn the display on, wait for it to attach, and record the result. A
 /// viewer leaving does not cancel it. Stop, a mode change or quitting does.
 /// Capture keeps mirroring throughout.
@@ -2377,6 +2476,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     let outputs = listed(shared, driver);
     let cleanup = shared.vdd_worker.queue.lock().cleanup;
     let owned = shared.vdd_output.lock().clone();
+    let fresh = owned.is_none() && cleanup.is_none();
     let retained = owned.and_then(|name| match cleanup {
         None => outputs
             .iter()
@@ -2504,6 +2604,10 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     // On already, it has changed them.
     let monitors = (!was_on).then(|| driver.monitors()).flatten();
     let session = shared.session.lock().session_id();
+    let first = session.filter(|&id| {
+        let previous = shared.vdd_worker.queue.lock().started_session.replace(id);
+        fresh && previous != Some(id)
+    });
     let Some(enabled) = enable(shared, driver) else {
         info!("Quitting before the virtual display was turned on — leaving it off");
         return;
@@ -2575,13 +2679,22 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         result
     } else {
         let mut watch = NoMonitorWatch::default();
+        let mut layout = StartLayout::new(first, monitors.as_deref(), waiting_since);
         wait_for_virtual_output(
             &before,
             timeout,
             || selected().then(|| listed(shared, driver)),
             || driver.now(),
             |duration| driver.sleep(duration),
-            || watch.gave_up(driver.now(), || driver.device()),
+            || {
+                if watch.gave_up(driver.now(), || driver.device()) {
+                    return true;
+                }
+                if let Some(layout) = &mut layout {
+                    layout.poll(shared, driver);
+                }
+                false
+            },
         )
     };
     #[cfg(windows)]
@@ -3593,6 +3706,17 @@ impl Driver for WindowsDriver<'_> {
 
     fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
         crate::vdd_snapshot::active_paths()
+    }
+
+    fn extension(&self, pc: &Monitor, current: &[Monitor]) -> Option<Extension<'_>> {
+        let request = self.request.borrow();
+        if !matches!(
+            request.as_ref()?.instance,
+            crate::vdd_settings::DriverRun::Off
+        ) {
+            return None;
+        }
+        crate::vdd::extend::plan(pc, current)
     }
 
     fn enabled_late(&self) {
@@ -9538,6 +9662,146 @@ mod tests {
                         assert!(!needs_release(&shared));
                     }
                 }
+            }
+        }
+    }
+
+    /// A real screen before Enable, then no new capturable output until
+    /// Windows separates the desktops.
+    struct Startup<'a> {
+        clock: FakeDriver<'a>,
+        layout: &'a str,
+        resolves: Option<Duration>,
+        writes: RefCell<Vec<Duration>>,
+    }
+
+    impl Startup<'_> {
+        fn fixed(&self) -> bool {
+            self.resolves.is_some_and(|t| self.clock.elapsed.get() >= t)
+                || (self.layout != "declined" && !self.writes.borrow().is_empty())
+        }
+    }
+
+    impl Driver for Startup<'_> {
+        fn outputs(&self) -> Vec<OutputInfo> {
+            if self.fixed() {
+                extended(self.clock.elapsed.get())
+            } else {
+                vec![output("panel", true)]
+            }
+        }
+        fn prepare(&self, _: &[OutputInfo]) {}
+        fn set_enabled(&self, on: bool) -> bool {
+            self.clock.set_enabled(on)
+        }
+        fn sleep(&self, d: Duration) {
+            self.clock.sleep(d);
+        }
+        fn now(&self) -> Instant {
+            self.clock.now()
+        }
+        fn monitors(&self) -> Option<Vec<Monitor>> {
+            let pc = Monitor {
+                id: "panel".into(),
+                device: "panel".into(),
+                ipad: false,
+                size: (1920, 1080),
+                hz: 120,
+                place: (0, 0),
+                saved: None,
+            };
+            let t = self.clock.elapsed.get();
+            if t < secs(3.0) {
+                return Some(vec![pc]);
+            }
+            let mut vdd = Monitor {
+                id: "MTT1337".into(),
+                ipad: true,
+                ..pc.clone()
+            };
+            if self.layout == "two sources" {
+                vdd.device = "second".into();
+            }
+            let mut all = vec![pc.clone(), vdd];
+            match self.layout {
+                "third" => all.push(pc),
+                "moved" if t >= secs(4.0) => all[1].place = (1920, 0),
+                "different" => all[0].id = "dock".into(),
+                "rate" => all[0].hz = 60,
+                "size" => all[0].size = (800, 600),
+                "missing" => return None,
+                _ => {}
+            }
+            Some(all)
+        }
+        fn extension(&self, _: &Monitor, _: &[Monitor]) -> Option<Extension<'_>> {
+            Some(Box::new(|selected| {
+                assert!(selected());
+                self.writes.borrow_mut().push(self.clock.elapsed.get());
+                self.fixed()
+            }))
+        }
+    }
+
+    #[test]
+    fn only_a_stable_copy_in_the_first_start_can_be_extended() {
+        for layout in [
+            "one source",
+            "two sources",
+            "declined",
+            "brief",
+            "third",
+            "moved",
+            "different",
+            "rate",
+            "size",
+            "missing",
+            "left",
+            "lock",
+            "stop",
+            "previous",
+        ] {
+            let s = second_screen_selected();
+            let cancel = Once::at(secs(4.0));
+            let on_sleep = |t| {
+                cancel.run(t, || match layout {
+                    "left" => disconnect(&s),
+                    "stop" => stream_stopped(&s),
+                    "lock" => {
+                        *s.capture_block.lock() =
+                            Some(crate::capture::recovery::CaptureBlock::SecureDesktop)
+                    }
+                    _ => {}
+                })
+            };
+            let d = Startup {
+                clock: FakeDriver::new(secs(1.0), None, &on_sleep),
+                layout,
+                resolves: (layout == "brief").then_some(secs(4.4)),
+                writes: RefCell::default(),
+            };
+            connect_viewer(&s);
+            if layout == "previous" {
+                note_attached(&s, "virtual".into());
+                assert_eq!(next_step(&s, d.now()), Step::Switch);
+                *s.vdd_status.lock() = VddStatus::WaitingForClient;
+            }
+            assert_eq!(next_step(&s, d.now()), Step::Attach);
+            attach(&s, &d, ATTACH_TIMEOUT);
+            if matches!(layout, "one source" | "two sources" | "brief") {
+                assert_eq!(next_step(&s, d.now()), Step::Switch, "{layout}");
+            }
+            if matches!(layout, "one source" | "two sources" | "declined") {
+                assert_eq!(d.writes.borrow().len(), 1, "{layout}");
+                assert!(d.writes.borrow()[0] >= secs(4.5));
+            } else {
+                assert!(d.writes.borrow().is_empty(), "{layout}");
+            }
+            if layout == "declined" {
+                retry(&s);
+                assert_eq!(next_step(&s, d.now()), Step::Attach);
+                attach(&s, &d, ATTACH_TIMEOUT);
+                assert_eq!(d.writes.borrow().len(), 1);
             }
         }
     }

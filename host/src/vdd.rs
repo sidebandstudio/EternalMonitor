@@ -14,6 +14,9 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 use tracing::{info, warn};
 
+#[cfg(windows)]
+pub(crate) mod extend;
+
 static TASKS: DriverTasks = DriverTasks::new();
 
 /// Whether the installer-owned driver tasks can be used. Stable values the GUI
