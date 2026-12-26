@@ -359,6 +359,16 @@ impl StreamProof {
     ) -> Self {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hash = DefaultHasher::new();
+        // COM enumeration order is not part of the policy.
+        let mut rules: Vec<_> = rules
+            .iter()
+            .map(|rule| {
+                let mut key = DefaultHasher::new();
+                rule.hash(&mut key);
+                key.finish()
+            })
+            .collect();
+        rules.sort_unstable();
         (network, exe, port, profiles, rules).hash(&mut hash);
         Self {
             address,
@@ -386,6 +396,7 @@ enum Reception {
 #[derive(Default)]
 struct Readings {
     report: Option<Report>,
+    failed: bool,
     #[cfg(any(windows, test))]
     changed: Option<Instant>,
 }
@@ -401,16 +412,8 @@ impl Readings {
         self.changed.is_none_or(|at| started >= at)
     }
 
-    fn reception(
-        &self,
-        previous: Option<ReceiverReport>,
-        report: ReceiverReport,
-        now: Instant,
-    ) -> Option<Reception> {
-        let completed = previous
-            .filter(|r| r.stream_epoch == report.stream_epoch)
-            .map_or(0, |r| r.frames_complete);
-        if !self.current(now) || report.frames_complete <= completed {
+    fn reception(&self, decoded: bool, now: Instant) -> Option<Reception> {
+        if !self.current(now) {
             return None;
         }
         // The iPad measures decode rate over the preceding second. Wait
@@ -418,12 +421,46 @@ impl Readings {
         let fresh = self
             .changed
             .is_none_or(|at| now.duration_since(at) > Duration::from_secs(1));
-        Some(if report.decode_fps_x10 > 0 && fresh {
+        Some(if decoded && fresh {
             Reception::Decoded
         } else {
             Reception::Assembled
         })
     }
+
+    fn collect(&mut self, pending: &Pending) {
+        if self.report.is_none() {
+            return;
+        }
+        // Take both slots together. Nothing on the stream thread ever
+        // takes the policy lock or waits for Windows to answer.
+        let samples = std::mem::take(&mut *pending.lock());
+        for (decoded, sample) in [false, true].into_iter().zip(samples) {
+            let Some((source, at)) = sample else { continue };
+            let Some(reception) = self.reception(decoded, at) else {
+                continue;
+            };
+            if let Some(proof) = self.report.as_mut().and_then(|r| r.proof.as_mut()) {
+                proof.confirm(source, reception);
+            }
+        }
+    }
+}
+
+// One active session. A later assembly-only report must not overwrite
+// a decode while the first policy read is still in progress.
+#[cfg(any(windows, test))]
+type Pending = parking_lot::Mutex<[Option<(crate::transport::link::PeerId, Instant)>; 2]>;
+
+#[cfg(any(windows, test))]
+static PENDING: Pending = parking_lot::Mutex::new([None; 2]);
+
+#[cfg(any(windows, test))]
+fn progressed(previous: Option<ReceiverReport>, report: ReceiverReport) -> bool {
+    let completed = previous
+        .filter(|r| r.stream_epoch == report.stream_epoch)
+        .map_or(0, |r| r.frames_complete);
+    report.frames_complete > completed
 }
 
 /// Called for this route's current epoch only, after sending video.
@@ -434,13 +471,11 @@ pub(crate) fn streamed(
     report: ReceiverReport,
     now: Instant,
 ) {
-    if let Some(mut current) = LATEST.try_lock() {
-        let Some(reception) = current.reception(previous, report, now) else {
-            return;
-        };
-        if let Some(proof) = current.report.as_mut().and_then(|r| r.proof.as_mut()) {
-            proof.confirm(source, reception);
-        }
+    if source.link == crate::transport::link::LinkId::Udp
+        && source.local_ip.is_some()
+        && progressed(previous, report)
+    {
+        PENDING.lock()[usize::from(report.decode_fps_x10 > 0)] = Some((source, now));
     }
 }
 
@@ -949,11 +984,8 @@ fn discovery_blocked(profiles: &[Profile], rules: &[Rule], exe: &Path) -> bool {
 }
 
 pub(crate) fn discovery_allowed() -> bool {
-    !LATEST
-        .lock()
-        .report
-        .as_ref()
-        .is_some_and(|r| r.discovery_blocked)
+    let current = LATEST.lock();
+    current.failed || !current.report.as_ref().is_some_and(|r| r.discovery_blocked)
 }
 
 static LATEST: std::sync::LazyLock<parking_lot::Mutex<Readings>> =
@@ -1008,7 +1040,15 @@ pub fn read_count() -> u64 {
 
 /// The last reading, if the last read worked. `None` off Windows.
 pub fn latest() -> Option<Report> {
-    LATEST.lock().report.clone()
+    let current = LATEST.lock();
+    #[cfg(any(windows, test))]
+    let mut current = current;
+    if current.failed {
+        return None;
+    }
+    #[cfg(any(windows, test))]
+    current.collect(&PENDING);
+    current.report.clone()
 }
 
 /// Debug builds only: the home page shows `report` as the last reading.
@@ -1022,20 +1062,20 @@ pub fn set_test_report(report: Option<Report>) {
 /// clears it when the read failed, so an old block never stays on screen.
 /// The first failure in a row is a warning.
 #[cfg(any(windows, test))]
-fn observe(started: Instant, read: Result<Report, String>, failed: &mut bool) {
+fn observe(started: Instant, read: Result<Report, String>) {
     let mut current = LATEST.lock();
     READS.fetch_add(1, std::sync::atomic::Ordering::Release);
     if !current.current(started) {
         return;
     }
-    let latest = &mut current.report;
     match read {
         Ok(mut report) => {
-            *failed = false;
-            if let Some(previous) = latest.as_ref() {
+            current.failed = false;
+            current.collect(&PENDING);
+            if let Some(previous) = current.report.as_ref() {
                 report.keep_confirmation(previous);
             }
-            if latest.as_ref() == Some(&report) {
+            if current.report.as_ref() == Some(&report) {
                 return;
             }
             let line = report.summary();
@@ -1045,11 +1085,13 @@ fn observe(started: Instant, read: Result<Report, String>, failed: &mut bool) {
             } else {
                 warn!("{line}");
             }
-            *latest = Some(report);
+            current.report = Some(report);
+            current.collect(&PENDING);
         }
         Err(error) => {
-            *latest = None;
-            if !std::mem::replace(failed, true) {
+            // Hide the old report. Only an identical successful reread
+            // can reuse its proof, and a network change still clears it.
+            if !std::mem::replace(&mut current.failed, true) {
                 warn!(%error, "Could not read the Windows Firewall policy");
             }
         }
@@ -1066,20 +1108,17 @@ pub fn watch(port: u16) {
         };
         let _ = std::thread::Builder::new()
             .name("firewall".into())
-            .spawn(move || {
-                let mut failed = false;
-                loop {
-                    let started = Instant::now();
-                    begin_read();
-                    let address = crate::stats::PIPELINE_STATS.lock().listen_addr.clone();
-                    let shown = address
-                        .parse::<std::net::SocketAddrV4>()
-                        .ok()
-                        .map(|a| *a.ip());
-                    let read = windows_policy::read(&exe, port, shown).map_err(|e| e.to_string());
-                    observe(started, read, &mut failed);
-                    wait_for_recheck(RECHECK);
-                }
+            .spawn(move || loop {
+                let started = Instant::now();
+                begin_read();
+                let address = crate::stats::PIPELINE_STATS.lock().listen_addr.clone();
+                let shown = address
+                    .parse::<std::net::SocketAddrV4>()
+                    .ok()
+                    .map(|a| *a.ip());
+                let read = windows_policy::read(&exe, port, shown).map_err(|e| e.to_string());
+                observe(started, read);
+                wait_for_recheck(RECHECK);
             });
     }
     #[cfg(not(windows))]
@@ -1639,7 +1678,7 @@ mod tests {
         let start = Instant::now();
         let mut current = Readings {
             report: Some(report(&[on(PUBLIC)], &[])),
-            changed: None,
+            ..Readings::default()
         };
         let change = start + Duration::from_secs(1);
         current.invalidate(change);
@@ -1664,13 +1703,14 @@ mod tests {
             ..old
         };
         let later = change + Duration::from_secs(2);
-        assert_eq!(current.reception(Some(old), old, later), None);
+        assert!(!progressed(Some(old), old));
+        assert!(progressed(Some(old), next));
         assert_eq!(
-            current.reception(Some(old), next, change),
+            current.reception(next.decode_fps_x10 > 0, change),
             Some(Reception::Assembled)
         );
         assert_eq!(
-            current.reception(Some(old), next, later),
+            current.reception(next.decode_fps_x10 > 0, later),
             Some(Reception::Decoded)
         );
         let legacy = ReceiverReport {
@@ -1678,9 +1718,60 @@ mod tests {
             ..next
         };
         assert_eq!(
-            current.reception(Some(old), legacy, later),
+            current.reception(legacy.decode_fps_x10 > 0, later),
             Some(Reception::Assembled)
         );
+    }
+
+    #[test]
+    fn a_short_stream_before_the_first_read_survives_reordered_rules() {
+        use crate::transport::link::PeerId;
+        let start = Instant::now();
+        let address = Ipv4Addr::new(192, 168, 1, 2);
+        let mut device = PeerId::udp("192.168.1.3:44510".parse().unwrap());
+        device.local_ip = Some(address);
+        let pending = Pending::new([
+            Some((device, start + Duration::from_secs(1))),
+            Some((device, start)),
+        ]);
+        let mut current = Readings::default();
+        current.collect(&pending);
+        let mut rules = [
+            Rule::unscoped("a.exe", true, PUBLIC),
+            Rule::unscoped("b.exe", true, PUBLIC),
+        ];
+        let reading = |rules: &[Rule]| {
+            let net = Network {
+                adapter: 1,
+                network: 2,
+                profile: PUBLIC,
+            };
+            let mut r = report(&[on(PUBLIC)], rules);
+            r.proof = Some(StreamProof::new(
+                address,
+                net,
+                Path::new(EXE),
+                PORT,
+                &[on(PUBLIC)],
+                rules,
+            ));
+            r
+        };
+        current.report = Some(reading(&rules));
+        current.collect(&pending);
+        let previous = current.report.as_ref().unwrap();
+        assert!(previous.streamed());
+        rules.reverse();
+        let mut next = reading(&rules);
+        next.keep_confirmation(previous);
+        assert!(next.streamed());
+        assert!(!next.missing_permission());
+
+        pending.lock()[1] = Some((device, start));
+        current.invalidate(start + Duration::from_secs(2));
+        current.report = Some(reading(&rules));
+        current.collect(&pending);
+        assert!(current.report.unwrap().missing_permission());
     }
 
     #[test]
@@ -2589,20 +2680,15 @@ mod tests {
     #[test]
     fn a_failed_read_clears_the_last_reading() {
         let blocked = report(&[on(PUBLIC)], &[prompt_block(PUBLIC)]);
-        let mut failed = false;
-        observe(Instant::now(), Ok(blocked.clone()), &mut failed);
+        observe(Instant::now(), Ok(blocked.clone()));
         assert_eq!(latest(), Some(blocked.clone()));
-        observe(
-            Instant::now(),
-            Err("RPC server unavailable".into()),
-            &mut failed,
-        );
-        assert!(failed);
+        observe(Instant::now(), Err("RPC server unavailable".into()));
+        assert!(LATEST.lock().failed);
         assert_eq!(latest(), None);
-        observe(Instant::now(), Err("again".into()), &mut failed);
+        observe(Instant::now(), Err("again".into()));
         assert_eq!(latest(), None);
-        observe(Instant::now(), Ok(blocked.clone()), &mut failed);
-        assert!(!failed);
+        observe(Instant::now(), Ok(blocked.clone()));
+        assert!(!LATEST.lock().failed);
         assert_eq!(latest(), Some(blocked));
     }
 
