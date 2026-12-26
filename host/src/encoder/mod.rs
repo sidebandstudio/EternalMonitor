@@ -931,7 +931,8 @@ fn run_encode_loop(
             .bitrate_change
             .is_some_and(|change| change.live == LiveBitrate::NvencReconfig)
             .then(crate::diagnostics::FfmpegWatch::start);
-        let mut reset_refused: Option<String> = None;
+        let by_card = is_hardware_encoder(&encoder.opened_encoder);
+        let mut session_error: Option<String> = None;
         // An error of a session on Direct3D: the next one opens on CUDA.
         let on_direct3d =
             encoder.opened_encoder.ends_with("_nvenc") && nvenc::on_direct3d(&encoder.encoder);
@@ -943,15 +944,15 @@ fn run_encode_loop(
             encoder.send_frame(pts, raw_frame.timestamp, raw_frame.frame_number)
         };
         if let Err(error) = sent {
-            if !qsv_change && !on_direct3d {
+            if !by_card {
                 return Err(error.into());
             }
-            reset_refused = Some(error.to_string());
+            session_error = Some(error.to_string());
         }
 
         let mut keyframe_out = false;
         let mut encoded = None;
-        while reset_refused.is_none() {
+        while session_error.is_none() {
             let received = {
                 let _inside = calling();
                 encoder.encoder.receive_packet(&mut encoder.packet)
@@ -1073,31 +1074,42 @@ fn run_encode_loop(
                     }
                 }
                 Err(e) if is_eagain(&e) => break,
-                Err(e) if qsv_change || on_direct3d => reset_refused = Some(e.to_string()),
+                Err(e) if by_card => session_error = Some(e.to_string()),
                 Err(e) => return Err(e.into()),
             }
         }
         if let Some(watch) = nvenc_watch {
             if nvenc_reconfigured(&watch.finish()) {
                 encoder.bitrate_change = None;
-            } else if reset_refused.is_none() {
-                reset_refused = Some("NVENC did not reconfigure the session's bitrate".to_string());
+            } else if session_error.is_none() {
+                session_error = Some("NVENC did not reconfigure the session's bitrate".to_string());
             }
         }
-        if let Some(error) = reset_refused {
+        if let Some(error) = session_error {
             if on_direct3d {
                 nvenc::DIRECT3D.session_failed(&encoder.opened_encoder, &error);
-            } else {
-                let live = encoder
-                    .bitrate_change
-                    .map_or(LiveBitrate::QsvReset, |change| change.live);
-                live.refused().store(true, Ordering::Relaxed);
+            } else if let Some(change) = encoder.bitrate_change {
+                change.live.refused().store(true, Ordering::Relaxed);
                 warn!(
                     %error,
                     encoder = %encoder.opened_encoder,
                     bitrate = encoder.opened_bitrate,
                     "The encoder did not take the new bitrate on the open session; reopening it, as for its bitrate changes from now on"
                 );
+            } else {
+                // A card that opened successfully can still stop taking
+                // pictures. Keep capture and the connection running and
+                // start the next picture on the processor.
+                warn!(
+                    %error,
+                    encoder = %encoder.opened_encoder,
+                    "The graphics encoder stopped working, continuing on libx264"
+                );
+                encoder_name = "libx264".into();
+                hevc_open_failed = true;
+                background = None;
+                stall_recovery = StallRecovery::default();
+                failed_reopen = None;
             }
             encoder_state = None;
             pending_keyframe = true;
@@ -1122,7 +1134,6 @@ fn run_encode_loop(
                     crate::gpu_wake::wake(card, || true);
                 }
             }
-            let by_card = is_hardware_encoder(&encoder.opened_encoder);
             if too_large && wide_screen.picture(by_card, number, busy, now) {
                 info!(
                     now = if by_card {
@@ -8997,6 +9008,52 @@ mod tests {
             named,
             [("mpeg4".to_string(), false), ("libx264".to_string(), true)]
         );
+    }
+
+    /// An open card session stops accepting frames. An encoder drained
+    /// before its first picture gives send_frame a real FFmpeg error.
+    #[test]
+    fn a_failed_card_session_keeps_streaming_from_the_processor() {
+        ffmpeg_next::init().unwrap();
+        let mut tried = Vec::new();
+        let mut keyframe = false;
+        stream_to(
+            |mut nals, _| {
+                while let Some(nal) = nals.blocking_recv() {
+                    keyframe |= nal.is_keyframe;
+                }
+            },
+            || (64, 64),
+            GpuInfo {
+                encoder_name: "mpeg4".to_string(),
+                ..GpuInfo::software_fallback()
+            },
+            |_| {},
+            |name| {
+                tried.push(name.to_string());
+                if name == "libx264" {
+                    return None;
+                }
+                let mut state = EncoderState::new(
+                    a_publisher(),
+                    "libx264",
+                    64,
+                    64,
+                    8_000_000,
+                    60,
+                    &mut EncoderInput::Yuv420,
+                    Opening::First,
+                    &mut || {},
+                )
+                .unwrap();
+                state.opened_encoder = "h264_amf".into();
+                state.encoder.send_eof().unwrap();
+                Some(Ok(state))
+            },
+            |encoder| encoder == "libx264",
+        );
+        assert_eq!(tried, ["mpeg4", "libx264"]);
+        assert!(keyframe);
     }
 
     /// H.265 takes long to open, so the processor streams meanwhile, and
