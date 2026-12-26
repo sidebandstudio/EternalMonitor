@@ -323,7 +323,6 @@ fn back_up(shared: &SharedControl, why: &'static str) {
     shared.session.lock().power_up();
     #[cfg(windows)]
     {
-        crate::firewall::resumed();
         crate::discovery::network_changed();
     }
     info!("{why} — iPads may connect again");

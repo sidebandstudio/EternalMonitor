@@ -1856,10 +1856,15 @@ impl Session {
             ControlMessage::Bye(reason) => self.handle_bye(reason, now),
             ControlMessage::KeyframeRequest(request) => self.handle_keyframe(request, now),
             ControlMessage::ReceiverReport(report) => {
+                #[cfg(windows)]
+                let (same_route, previous) = (
+                    session.peer == source && updated_route.is_none(),
+                    session.last_report,
+                );
                 let actions = self.handle_report(report, config, now);
                 #[cfg(windows)]
-                if report.frames_complete > 0 && actions.frames_sent_since_report > 0 {
-                    crate::firewall::streamed(source);
+                if same_route && actions.frames_sent_since_report > 0 {
+                    crate::firewall::streamed(source, previous, report, now);
                 }
                 actions
             }

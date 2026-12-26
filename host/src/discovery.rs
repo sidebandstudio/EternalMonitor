@@ -73,9 +73,9 @@ pub(crate) fn address_changed() {
     if let Some(watch) = WATCH.lock().as_mut() {
         *watch = Watch::checking(Instant::now());
     }
-    if !REFRESH.swap(true, std::sync::atomic::Ordering::AcqRel) {
-        crate::firewall::recheck_now();
-    }
+    REFRESH.store(true, std::sync::atomic::Ordering::Release);
+    #[cfg(windows)]
+    crate::firewall::network_changed();
 }
 
 #[cfg(not(target_os = "macos"))]

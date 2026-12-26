@@ -21,10 +21,14 @@
 //! The log line names profiles and counts rules. It holds no path, rule name
 //! or address.
 
+#[cfg(any(windows, test))]
+use eternal_wire::v2::control::ReceiverReport;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
+#[cfg(any(windows, test))]
+use std::time::Instant;
 
 #[cfg(any(windows, test))]
 use tracing::{info, warn};
@@ -327,7 +331,8 @@ impl Verdict {
 struct StreamProof {
     address: std::net::Ipv4Addr,
     policy: u64,
-    confirmed: bool,
+    // Assembly alone is enough to withhold a warning, never to say Ready.
+    reception: Option<Reception>,
 }
 
 #[cfg(any(windows, test))]
@@ -346,35 +351,91 @@ impl StreamProof {
         Self {
             address,
             policy: hash.finish(),
-            confirmed: false,
+            reception: None,
         }
     }
 
-    fn confirm(&mut self, source: crate::transport::link::PeerId) {
+    fn confirm(&mut self, source: crate::transport::link::PeerId, reception: Reception) {
         if source.link == crate::transport::link::LinkId::Udp
             && source.local_ip == Some(self.address)
         {
-            self.confirmed = true;
+            self.reception = self.reception.max(Some(reception));
         }
     }
 }
 
-/// Only the destination address of a UDP report for completed video
-/// counts. Never wait on the policy reader from a transport thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Reception {
+    #[cfg(any(windows, test))]
+    Assembled,
+    Decoded,
+}
+
+#[derive(Default)]
+struct Readings {
+    report: Option<Report>,
+    #[cfg(any(windows, test))]
+    changed: Option<Instant>,
+}
+
+#[cfg(any(windows, test))]
+impl Readings {
+    fn invalidate(&mut self, now: Instant) {
+        self.report = None;
+        self.changed = Some(now);
+    }
+
+    fn current(&self, started: Instant) -> bool {
+        self.changed.is_none_or(|at| started >= at)
+    }
+
+    fn reception(
+        &self,
+        previous: Option<ReceiverReport>,
+        report: ReceiverReport,
+        now: Instant,
+    ) -> Option<Reception> {
+        let completed = previous
+            .filter(|r| r.stream_epoch == report.stream_epoch)
+            .map_or(0, |r| r.frames_complete);
+        if !self.current(now) || report.frames_complete <= completed {
+            return None;
+        }
+        // The iPad measures decode rate over the preceding second. Wait
+        // until that entire sample belongs to the new network.
+        let fresh = self
+            .changed
+            .is_none_or(|at| now.duration_since(at) > Duration::from_secs(1));
+        Some(if report.decode_fps_x10 > 0 && fresh {
+            Reception::Decoded
+        } else {
+            Reception::Assembled
+        })
+    }
+}
+
+/// Called for this route's current epoch only, after sending video.
 #[cfg(windows)]
-pub(crate) fn streamed(source: crate::transport::link::PeerId) {
-    if let Ok(mut current) = LATEST.try_lock() {
-        if let Some(proof) = current.as_mut().and_then(|r| r.proof.as_mut()) {
-            proof.confirm(source);
+pub(crate) fn streamed(
+    source: crate::transport::link::PeerId,
+    previous: Option<ReceiverReport>,
+    report: ReceiverReport,
+    now: Instant,
+) {
+    if let Some(mut current) = LATEST.try_lock() {
+        let Some(reception) = current.reception(previous, report, now) else {
+            return;
+        };
+        if let Some(proof) = current.report.as_mut().and_then(|r| r.proof.as_mut()) {
+            proof.confirm(source, reception);
         }
     }
 }
 
 #[cfg(windows)]
-pub(crate) fn resumed() {
-    if let Ok(mut latest) = LATEST.lock() {
-        *latest = None;
-    }
+pub(crate) fn network_changed() {
+    LATEST.lock().invalidate(Instant::now());
+    recheck_now();
 }
 
 /// What the firewall does to this exe's inbound UDP on each network in use.
@@ -399,6 +460,7 @@ pub struct Report {
     pub lan: bool,
     // Never persisted or included in the policy summary.
     proof: Option<StreamProof>,
+    discovery_blocked: bool,
     // In pairing order, with the verdict for each address's own profile.
     routes: Vec<(Ipv4Addr, Verdict)>,
 }
@@ -417,16 +479,22 @@ pub enum CertainBlock {
 
 impl Report {
     pub(crate) fn streamed(&self) -> bool {
-        self.proof.as_ref().is_some_and(|p| p.confirmed)
+        self.proof.as_ref().and_then(|p| p.reception) == Some(Reception::Decoded)
+    }
+
+    pub(crate) fn received(&self) -> bool {
+        self.proof.as_ref().is_some_and(|p| p.reception.is_some())
     }
 
     #[cfg(any(windows, test))]
     fn keep_confirmation(&mut self, previous: &Self) {
         if let (Some(new), Some(old)) = (&mut self.proof, &previous.proof) {
-            new.confirmed = old.confirmed
-                && old.address == new.address
+            if old.address == new.address
                 && old.policy == new.policy
-                && self.profiles == previous.profiles;
+                && self.profiles == previous.profiles
+            {
+                new.reception = old.reception;
+            }
         }
     }
 
@@ -443,7 +511,7 @@ impl Report {
     ) -> SocketAddrV4 {
         if self.port != shown.port()
             || self.shown_address() != Some(*shown.ip())
-            || self.streamed()
+            || self.received()
             || self.bypass_rules != 0
         {
             return shown;
@@ -503,7 +571,7 @@ impl Report {
     /// identify the network, any active permission silences the warning.
     pub(crate) fn missing_permission(&self) -> bool {
         let allowed = |(_, verdict): &(u32, Verdict)| *verdict == Verdict::Allowed;
-        !self.streamed()
+        !self.received()
             && self.lan
             && self.verdict() == "no_rule"
             && self.bypass_rules == 0
@@ -517,7 +585,7 @@ impl Report {
     /// `None`, and the log line says what is known.
     pub fn certain_block(&self) -> Option<CertainBlock> {
         let fixable = |v: &Verdict| matches!(v, Verdict::Blocked | Verdict::BlocksAll);
-        if self.streamed()
+        if self.received()
             || !self.lan
             || self.bypass_rules > 0
             || self.profiles.is_empty()
@@ -801,6 +869,7 @@ pub fn judge(
         bypass_rules,
         lan,
         proof: None,
+        discovery_blocked: false,
         routes: Vec::new(),
     }
 }
@@ -813,13 +882,16 @@ fn discovery_blocked(profiles: &[Profile], rules: &[Rule], exe: &Path) -> bool {
     report.verdict() == "blocked"
 }
 
-static DISCOVERY_BLOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
 pub(crate) fn discovery_allowed() -> bool {
-    !DISCOVERY_BLOCKED.load(std::sync::atomic::Ordering::Relaxed)
+    !LATEST
+        .lock()
+        .report
+        .as_ref()
+        .is_some_and(|r| r.discovery_blocked)
 }
 
-static LATEST: Mutex<Option<Report>> = Mutex::new(None);
+static LATEST: std::sync::LazyLock<parking_lot::Mutex<Readings>> =
+    std::sync::LazyLock::new(Default::default);
 
 /// Set to read the policy again now rather than at the next [`RECHECK`].
 static RECHECK_NOW: (Mutex<bool>, std::sync::Condvar) =
@@ -870,27 +942,27 @@ pub fn read_count() -> u64 {
 
 /// The last reading, if the last read worked. `None` off Windows.
 pub fn latest() -> Option<Report> {
-    LATEST.lock().ok()?.clone()
+    LATEST.lock().report.clone()
 }
 
 /// Debug builds only: the home page shows `report` as the last reading.
 #[cfg(debug_assertions)]
 #[doc(hidden)]
 pub fn set_test_report(report: Option<Report>) {
-    if let Ok(mut latest) = LATEST.lock() {
-        *latest = report;
-    }
+    LATEST.lock().report = report;
 }
 
 /// Takes one read's result: stores and logs a report when it changes, and
 /// clears it when the read failed, so an old block never stays on screen.
 /// The first failure in a row is a warning.
 #[cfg(any(windows, test))]
-fn observe(read: Result<Report, String>, failed: &mut bool) {
-    let Ok(mut latest) = LATEST.lock() else {
-        return;
-    };
+fn observe(started: Instant, read: Result<Report, String>, failed: &mut bool) {
+    let mut current = LATEST.lock();
     READS.fetch_add(1, std::sync::atomic::Ordering::Release);
+    if !current.current(started) {
+        return;
+    }
+    let latest = &mut current.report;
     match read {
         Ok(mut report) => {
             *failed = false;
@@ -911,7 +983,6 @@ fn observe(read: Result<Report, String>, failed: &mut bool) {
         }
         Err(error) => {
             *latest = None;
-            DISCOVERY_BLOCKED.store(false, std::sync::atomic::Ordering::Relaxed);
             if !std::mem::replace(failed, true) {
                 warn!(%error, "Could not read the Windows Firewall policy");
             }
@@ -932,6 +1003,7 @@ pub fn watch(port: u16) {
             .spawn(move || {
                 let mut failed = false;
                 loop {
+                    let started = Instant::now();
                     begin_read();
                     let address = crate::stats::PIPELINE_STATS.lock().listen_addr.clone();
                     let shown = address
@@ -939,7 +1011,7 @@ pub fn watch(port: u16) {
                         .ok()
                         .map(|a| *a.ip());
                     let read = windows_policy::read(&exe, port, shown).map_err(|e| e.to_string());
-                    observe(read, &mut failed);
+                    observe(started, read, &mut failed);
                     wait_for_recheck(RECHECK);
                 }
             });
@@ -1131,10 +1203,6 @@ pub(crate) mod windows_policy {
             active.retain(|p| p.bit == net.profile);
         }
         let rules = inbound_rules(&policy)?;
-        super::DISCOVERY_BLOCKED.store(
-            super::discovery_blocked(&active, &rules, exe),
-            std::sync::atomic::Ordering::Relaxed,
-        );
         let mut report = judge(
             &profiles,
             &rules,
@@ -1159,6 +1227,7 @@ pub(crate) mod windows_policy {
                 }
             }
         }
+        report.discovery_blocked = super::discovery_blocked(&active, &rules, exe);
         report.map_routes(&networks.routes);
         if let Some(net) = selected {
             report.profiles.retain(|(bit, _)| *bit == net.profile);
@@ -1464,6 +1533,55 @@ mod tests {
     }
 
     #[test]
+    fn a_network_change_invalidates_even_a_read_in_progress() {
+        let start = Instant::now();
+        let mut current = Readings {
+            report: Some(report(&[on(PUBLIC)], &[])),
+            changed: None,
+        };
+        let change = start + Duration::from_secs(1);
+        current.invalidate(change);
+        assert!(current.report.is_none());
+        assert!(!current.current(start));
+        assert!(current.current(change + Duration::from_millis(1)));
+    }
+
+    #[test]
+    fn cumulative_assembly_and_the_last_networks_decode_rate_are_not_proof() {
+        let mut current = Readings::default();
+        let change = Instant::now();
+        current.invalidate(change);
+        let old = ReceiverReport {
+            stream_epoch: 1,
+            frames_complete: 12,
+            decode_fps_x10: 600,
+            ..Default::default()
+        };
+        let next = ReceiverReport {
+            frames_complete: 13,
+            ..old
+        };
+        let later = change + Duration::from_secs(2);
+        assert_eq!(current.reception(Some(old), old, later), None);
+        assert_eq!(
+            current.reception(Some(old), next, change),
+            Some(Reception::Assembled)
+        );
+        assert_eq!(
+            current.reception(Some(old), next, later),
+            Some(Reception::Decoded)
+        );
+        let legacy = ReceiverReport {
+            decode_fps_x10: 0,
+            ..next
+        };
+        assert_eq!(
+            current.reception(Some(old), legacy, later),
+            Some(Reception::Assembled)
+        );
+    }
+
+    #[test]
     fn a_confirmed_picture_silences_only_the_unchanged_network() {
         use crate::transport::link::PeerId;
         let address = std::net::Ipv4Addr::new(192, 168, 1, 2);
@@ -1489,12 +1607,31 @@ mod tests {
         let mut device = PeerId::udp("192.168.1.8:23001".parse().unwrap());
         for ip in [None, Some([100, 64, 0, 2].into())] {
             device.local_ip = ip;
-            previous.proof.as_mut().unwrap().confirm(device);
+            previous
+                .proof
+                .as_mut()
+                .unwrap()
+                .confirm(device, Reception::Decoded);
         }
-        previous.proof.as_mut().unwrap().confirm(PeerId::usb(1));
+        previous
+            .proof
+            .as_mut()
+            .unwrap()
+            .confirm(PeerId::usb(1), Reception::Decoded);
         assert!(previous.missing_permission());
         device.local_ip = Some(address);
-        previous.proof.as_mut().unwrap().confirm(device);
+        previous
+            .proof
+            .as_mut()
+            .unwrap()
+            .confirm(device, Reception::Assembled);
+        assert!(!previous.streamed());
+        assert!(!previous.missing_permission());
+        previous
+            .proof
+            .as_mut()
+            .unwrap()
+            .confirm(device, Reception::Decoded);
         assert!(!previous.missing_permission());
         let mut next = reading(home, EXE, PORT, &[]);
         next.keep_confirmation(&previous);
@@ -2346,14 +2483,18 @@ mod tests {
     fn a_failed_read_clears_the_last_reading() {
         let blocked = report(&[on(PUBLIC)], &[prompt_block(PUBLIC)]);
         let mut failed = false;
-        observe(Ok(blocked.clone()), &mut failed);
+        observe(Instant::now(), Ok(blocked.clone()), &mut failed);
         assert_eq!(latest(), Some(blocked.clone()));
-        observe(Err("RPC server unavailable".into()), &mut failed);
+        observe(
+            Instant::now(),
+            Err("RPC server unavailable".into()),
+            &mut failed,
+        );
         assert!(failed);
         assert_eq!(latest(), None);
-        observe(Err("again".into()), &mut failed);
+        observe(Instant::now(), Err("again".into()), &mut failed);
         assert_eq!(latest(), None);
-        observe(Ok(blocked.clone()), &mut failed);
+        observe(Instant::now(), Ok(blocked.clone()), &mut failed);
         assert!(!failed);
         assert_eq!(latest(), Some(blocked));
     }
