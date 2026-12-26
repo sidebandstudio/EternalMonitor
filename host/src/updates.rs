@@ -1338,6 +1338,8 @@ pub struct State {
     /// Betas are offered too: on a Beta build unless the user turned it off,
     /// on a finished version only when they turned it on (Settings).
     beta_updates: bool,
+    /// The last look for a Beta got no answer.
+    beta_unknown: bool,
     manual_check: bool,
     saved: Saved,
     /// The release being downloaded, waited for or installed. The helper
@@ -1499,6 +1501,7 @@ impl State {
             current: current.into(),
             auto,
             beta_updates: is_beta(current),
+            beta_unknown: false,
             manual_check: false,
             saved,
             chosen: None,
@@ -1572,6 +1575,7 @@ impl State {
     /// checks, or is older than one verified before, is not offered, and
     /// neither is the one saved before it.
     fn finish_beta(&mut self, result: Result<Release, UpdateError>) {
+        self.beta_unknown = matches!(result, Err(UpdateError::Network(_)));
         match result {
             Ok(release) => match &self.saved.beta_highest {
                 Some(highest) if newer(highest, &release.version) => {
@@ -1651,6 +1655,9 @@ impl State {
                 self.check = if let Some(release) = self.available() {
                     tracing::info!(version = %release.version, manual, "Update available");
                     CheckStatus::Available
+                } else if self.beta_updates && self.beta_unknown {
+                    tracing::info!(manual, "Update check couldn't ask for a Beta");
+                    CheckStatus::Failed
                 } else {
                     tracing::info!(manual, "Update check found no newer version");
                     CheckStatus::UpToDate

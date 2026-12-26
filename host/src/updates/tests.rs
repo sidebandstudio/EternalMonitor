@@ -2664,6 +2664,41 @@ fn a_refused_beta_is_not_offered_and_offline_keeps_the_last_one() {
     assert_eq!(s.saved.beta, None);
 }
 
+/// "You have the latest version" is said only when everything asked for
+/// answered.
+#[test]
+fn a_beta_that_could_not_be_looked_for_is_no_latest_version() {
+    let offline = || Err(UpdateError::Network("offline".into()));
+    let mut wants = State::new("0.3.4", true, Saved::default());
+    wants.beta_updates = true;
+    for mut s in [wants, beta_state(Saved::default())] {
+        s.finish_beta(offline());
+        s.finish_check(1000, true, Ok(release("0.3.4")));
+        assert_eq!(s.check, CheckStatus::Failed);
+        assert_eq!(s.notice(1000), None);
+        // Asked again with GitHub back.
+        s.finish_beta(Ok(beta(OLD_BETA)));
+        s.finish_check(2000, true, Ok(release("0.3.4")));
+        if s.current == OLD_BETA {
+            assert_eq!(s.check, CheckStatus::UpToDate);
+        } else {
+            assert_eq!(s.check, CheckStatus::Available);
+        }
+        // What was found before is offered as ever.
+        s.finish_beta(Ok(beta(BETA)));
+        s.finish_check(3000, true, Ok(release("0.3.4")));
+        s.finish_beta(offline());
+        s.finish_check(4000, true, Ok(release("0.3.4")));
+        assert_eq!(s.check, CheckStatus::Available);
+        assert_eq!(s.notice(4000), Some(Notice::Available(BETA.into())));
+        // Betas were turned off while the check ran.
+        s.finish_beta(offline());
+        s.beta_updates = false;
+        s.finish_check(5000, true, Ok(release("0.3.4")));
+        assert_eq!(s.check, CheckStatus::UpToDate);
+    }
+}
+
 /// A finished version whose user turned on "Get Beta updates": the same
 /// offer and the same refusals as on a Beta, and the way back.
 #[test]
