@@ -304,8 +304,18 @@ struct LateEnable {
     until: Instant,
 }
 
+#[derive(Debug, Default, PartialEq)]
+enum Duplicate {
+    #[default]
+    None,
+    Watching,
+    Restart,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct State {
+    /// Win+P after we attached. Leave the mirror as chosen for this session.
+    duplicate: Duplicate,
     #[cfg(test)]
     displays_off: bool,
     /// The display attached; the stream has not moved onto it yet.
@@ -455,6 +465,9 @@ impl State {
                 self.failure = None;
                 *status = VddStatus::WaitingForClient;
             }
+        }
+        if self.duplicate == Duplicate::Watching {
+            return Step::Nothing;
         }
         if connected
             && (*status == VddStatus::WaitingForClient
@@ -1222,6 +1235,10 @@ pub(crate) fn note_connected(shared: &SharedControl, now: Instant) {
     let blocked = mirror_blocked_now(shared, |status, _| status == VddStatus::Failed);
     let mut status = shared.vdd_status.lock();
     let mut state = shared.second_screen.lock();
+    if state.duplicate == Duplicate::Watching {
+        state.duplicate = Duplicate::Restart;
+    }
+
     // Nothing to try on this Windows, even when the mirror shows nothing.
     if *status == VddStatus::Failed && state.failure == Some(WINDOWS_10) {
         state.windows_held_at = Some(now);
@@ -1455,6 +1472,10 @@ pub(crate) fn notice_failure(shared: &SharedControl) -> Option<&'static str> {
 pub(crate) fn retry(shared: &SharedControl) {
     let mut status = shared.vdd_status.lock();
     let mut state = shared.second_screen.lock();
+    if state.duplicate == Duplicate::Watching {
+        state.duplicate = Duplicate::Restart;
+    }
+
     if state.memory.forget(Instant::now(), true) {
         tracing::info!("Try again — the second screen is tried afresh at the next connection");
     }
@@ -2011,6 +2032,10 @@ pub(crate) fn stream_stopped(shared: &SharedControl) {
     {
         let mut status = shared.vdd_status.lock();
         let mut state = shared.second_screen.lock();
+        if state.duplicate == Duplicate::Watching {
+            state.duplicate = Duplicate::Restart;
+        }
+
         if *status == VddStatus::Active {
             *status = VddStatus::WaitingForClient;
         } else if state.check_late.take().is_some() {
@@ -2776,6 +2801,23 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     let outputs = listed(shared, driver);
     let cleanup = shared.vdd_worker.queue.lock().cleanup;
     let owned = shared.vdd_output.lock().clone();
+    let duplicate = std::mem::take(&mut shared.second_screen.lock().duplicate);
+    if owned.is_some()
+        && cleanup.is_none()
+        && driver.active_paths().is_some_and(|paths| {
+            paths.iter().any(|p| {
+                p.owner == Owner::Driver && source_owner(Some(&paths), &p.source) == Owner::Other
+            })
+        })
+    {
+        if duplicate != Duplicate::Restart {
+            let mut state = shared.second_screen.lock();
+            state.duplicate = Duplicate::Watching;
+            state.forget_proof();
+            return;
+        }
+        disable(shared, driver);
+    }
     let retained = owned.and_then(|name| match cleanup {
         None => current_output(driver, &outputs, &name),
         // A finished task cannot remove the monitor later, but Windows may
@@ -9418,6 +9460,50 @@ mod tests {
             assert!(driver.elapsed.get() >= secs(2.0));
             assert_streams(&shared, &driver, "virtual");
             assert_eq!(driver.calls(), [Call::Prepare, Call::Enable, Call::Settle]);
+        }
+    }
+
+    #[test]
+    fn duplicate_chosen_after_the_first_picture_keeps_the_mirror_until_a_fresh_start() {
+        for again in [true, false] {
+            let screens = |_| vec![output("panel", true)];
+            let read = |t| {
+                let mut map = paths(&screens(t));
+                let mut copy = map[0].clone();
+                copy.owner = Owner::Driver;
+                map.push(copy);
+                Some(map)
+            };
+            let shared = second_screen_selected();
+            let driver = FakeDriver {
+                paths: Some(&read),
+                screens: Some(&screens),
+                ..FakeDriver::new(Duration::ZERO, None, &|_| {})
+            };
+            driver.on_since.set(Some(Duration::ZERO));
+            connect_viewer(&shared);
+            note_connected(&shared, driver.now());
+            note_attached(&shared, "virtual".into());
+            assert_eq!(next_step(&shared, driver.now()), Step::Switch);
+            let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
+            start_proving(&shared, generation, driver.now());
+            note_image(&shared, generation);
+            driver.sleep(secs(90.0));
+            assert_eq!(
+                reconcile_virtual_display(&CaptureTarget::VirtualExtended, &shared, generation),
+                Some(CaptureTarget::PrimaryAuto)
+            );
+            tick(&shared, &driver);
+            driver.sleep(secs(300.0));
+            assert_eq!(tick(&shared, &driver), Step::Nothing);
+            assert!(driver.calls().is_empty());
+            assert!(needs_release(&shared));
+            if again {
+                retry(&shared)
+            } else {
+                note_connected(&shared, driver.now());
+            }
+            assert_eq!(next_step(&shared, driver.now()), Step::Attach);
         }
     }
 
