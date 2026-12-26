@@ -170,7 +170,9 @@ impl Cables {
                 (None, _) => cable.number.and_then(|number| listed.get(&number)) == Some(serial),
             };
             if !still_in {
+                let same = cable.number.filter(|n| listed.get(n) == Some(serial));
                 cable.pulled_out();
+                cable.number = same;
             }
             cable.plug = plug;
         }
@@ -1096,6 +1098,12 @@ impl DeviceWorker {
             return true;
         };
         if *self.plug.get_or_insert(plug) == plug {
+            return true;
+        }
+        // A Windows scan alone can miss a device that Apple lists
+        // continuously. Only a held worker needs revalidation here.
+        if self.listed.as_ref().is_some_and(|listed| *listed.borrow()) {
+            self.plug = Some(plug);
             return true;
         }
         self.stop("new_plug");
@@ -2137,6 +2145,44 @@ mod tests {
                 CallWish::Connect
             };
             assert_eq!(cables.quiet(after), hears);
+            poller.supervisor.abort();
+        }
+    }
+
+    /// Windows' scan can miss a device that Apple's service lists all the
+    /// time, also while that list can't be read. Its tunnel still works.
+    #[tokio::test]
+    async fn a_windows_scan_alone_ends_no_working_tunnel() {
+        for outage in [false, true] {
+            let device = "00008112fake0123";
+            let mut bench = cable::tests::Bench::new(device);
+            let own = bench.cable();
+            let mut service = FlakyService::start().await;
+            let stats: &'static Mutex<PipelineStats> = Box::leak(Box::default());
+            let cables: Arc<Cables> = Arc::default();
+            let (mut poller, mut opened) =
+                Poller::start(&service, Some(own), stats, Arc::clone(&cables)).await;
+            poller.poll(0).await;
+            let mut tunnel = service.tunnel().await;
+            let first = opened.recv().await.unwrap();
+            send_picture(&first, &mut tunnel, 3).await;
+            bench.passes(2);
+            poller.poll(2).await;
+            let old = own.here()[device];
+            service.failing.store(outage, Ordering::SeqCst);
+            poller.poll(3).await;
+            bench.shows(None);
+            bench.passes(1);
+            bench.shows(Some(device));
+            bench.passes(1);
+            assert_ne!(old, own.here()[device]);
+            service.failing.store(false, Ordering::SeqCst);
+            poller.poll(5).await;
+            let entry = cables.0.lock().get(device).unwrap().number;
+            assert_eq!(entry, Some(3), "outage {outage}");
+            assert!(!*first.link.closed_signal().borrow());
+            send_picture(&first, &mut tunnel, 3).await;
+            assert!(opened.try_recv().is_err());
             poller.supervisor.abort();
         }
     }

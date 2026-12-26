@@ -23,6 +23,10 @@ struct Trial {
 }
 
 impl CardRecovery {
+    pub(super) fn discard_trial(&mut self) {
+        self.trial = None;
+    }
+
     pub(super) fn waiting(&self) -> bool {
         self.failed.is_some()
     }
