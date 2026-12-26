@@ -27,7 +27,7 @@ struct ContentView: View {
 
     /// A phone is asked once what it is to be.
     private var asksForRole: Bool {
-        onlyDeck == nil && !connectionManager.sessionWantsOnlyDeck && isPhone
+        !connectionManager.picturePaused && onlyDeck == nil && !connectionManager.sessionWantsOnlyDeck && isPhone
             && connectionManager.state == .connected && connectionManager.sessionHasDeck
     }
 

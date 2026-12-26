@@ -572,13 +572,16 @@ final class USBLinkFailureTests: XCTestCase {
         defer { UserDefaults.standard.set(previousUSB, forKey: "allowUSB") }
         // Try again must not open the app's real USB listener port.
         UserDefaults.standard.set(false, forKey: "allowUSB")
-        enableWiFiFallback(to: FakeUDPHost())  // the saved Wi-Fi PC, silent
+        let wifi = FakeUDPHost()
+        enableWiFiFallback(to: wifi)
+        let pairings = PairingStore(storage: MemoryPairingStorage())
+        try pairings.save(token: Data(17...32), hostName: "Test PC", address: PairingStore.address(host: "127.0.0.1", port: wifi.port))
         // The cable comes back during the fallback's first wait, long before
         // the connect timeout.
         let timing = ConnectionManager.Timing(connectTimeoutSeconds: 5, reconnectGraceSeconds: 0.1,
             reconnectBackoffSeconds: { _ in 1 })
         for fails in [false, true] {
-            let manager = ConnectionManager(timing: timing)
+            let manager = ConnectionManager(timing: timing, pairingStore: pairings)
             var cables: [FramedLink] = []
             defer { cables.forEach { $0.stop() }; manager.cancel() }
             let ending = fails ? "fails" : "closes"

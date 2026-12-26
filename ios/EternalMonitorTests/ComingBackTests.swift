@@ -211,6 +211,38 @@ final class ComingBackTests: XCTestCase {
         XCTAssertNil(manager.lostPC)
     }
 
+    func testTheLastWiFiPictureWaitsOnlyForTheSamePairing() async throws {
+        for other in [false, true] {
+            let host = FakeUDPHost()
+            let manager = try manager(for: host, connect: 5)
+            defer { manager.cancel() }
+            // Older PCs can accept their pairing without echoing it.
+            try await stream(manager, host, proves: false)
+            if other {
+                host.sendBye(.error)
+            } else {
+                try await until("lost signal") { manager.signalLost }
+                XCTAssertTrue(manager.showsPictureWait)
+                XCTAssertFalse(manager.sessionHasControl)
+            }
+            try await until("automatic Wi-Fi retry") { manager.reconnectAttempt > 0 && manager.state == .connecting }
+            XCTAssertTrue(manager.holdsPicture)
+            XCTAssertFalse(manager.sessionHasControl)
+            let accepted = await Task.detached { host.acceptSession(authToken: other ? Data(33...48) : Data(count: 16)) }.value
+            XCTAssertTrue(accepted)
+            try await until("return answered") { manager.hostInfo != nil || manager.state == .disconnected }
+            if other {
+                XCTAssertNil(manager.hostInfo)
+                XCTAssertEqual(manager.state, .disconnected)
+            } else {
+                XCTAssertTrue(manager.holdsPicture)
+                try await shows("picture again", manager, host)
+            }
+            XCTAssertFalse(manager.holdsPicture)
+            XCTAssertEqual(try pairings?.token(address: PairingStore.address(host: "127.0.0.1", port: host.port)), Self.token)
+        }
+    }
+
     /// A PC that never proved a pairing (an older version, or not paired) is
     /// dialled as before.
     func testAPCThatCantProveItselfIsDialledAsBefore() async throws {

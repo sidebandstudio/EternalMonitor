@@ -2292,6 +2292,10 @@ final class ConnectionManager: ObservableObject {
                 self.noVideoFallback = !noPicture && !isUSB && info.hostCaps & HelloAck.hostCapMediaSize != 0
                     ? NoVideoFallback(wait: self.timing.noVideoStepSeconds) : nil
                 let sessionToken = PairingStore.valid(info.authToken) ? info.authToken : pairingToken
+                // Wi-Fi PCs can accept a saved pairing without sending it
+                // back. A cable, by itself, says nothing about the PC on it.
+                let pictureToken = isUSB ? info.authToken : sessionToken
+                self.picturePairing = PairingStore.valid(pictureToken) ? pictureToken : nil
                 if self.noVideoFallback != nil, PairingStore.valid(sessionToken) {
                     self.startWithRememberedSize(connectionID, address: .init(host: normalizedHost, port: port),
                                                  pairing: sessionToken)
@@ -2522,6 +2526,9 @@ final class ConnectionManager: ObservableObject {
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
                 self.record(.info, "ctrl", "Host BYE (\(reason))")
                 if let stop { return self.askPerson(stop, isUSB: isUSB) }
+                // An error can be the PC reporting a lost link first.
+                // Every deliberate goodbye ends the wait immediately.
+                if reason != .error { self.releasePicture() }
                 let failure = ConnectionProblem.pcGoodbye(reason)
                 switch reason {
                 case .hostShuttingDown:
@@ -3192,7 +3199,7 @@ final class ConnectionManager: ObservableObject {
         // A second failure before its first frame ends the wait.
         if holdsPicture {
             releasePicture()
-        } else if reason == .cableUnplugged || (target != nil && failure == nil) {
+        } else if reason == .cableUnplugged || (target != nil && (failure == nil || failure == .pcEndedSessionOnError)) {
             holdPicture()
         }
         // Support logs keep the original wording so reports stay comparable.
@@ -3246,6 +3253,9 @@ final class ConnectionManager: ObservableObject {
     private var sessionCamera: CameraFeed.Send?
     private var waitingForReplacement = false
     var picturePaused: Bool { holdsPicture || waitingForReplacement }
+    var showsPictureWait: Bool {
+        holdsPicture || (signalLost && waitingForReplacement && picturePairing != nil && autoReconnectEnabled && !pcLocked)
+    }
 
     /// A new session can carry sound and buttons before it has a picture.
     /// Keep them off until the replacement frame, even if the wait UI expires.
@@ -3261,13 +3271,14 @@ final class ConnectionManager: ObservableObject {
         tellWhereSoundPlays()
     }
 
+    private var picturePairing: Data?
     private var heldPairing: Data?
     private var pictureWait: Task<Void, Never>?
 
     private func holdPicture() {
         guard state == .connected, autoReconnectEnabled, isForeground, !pcLocked,
               !sessionTabletMode, !sessionOnlyDeck, screen.changingTo == nil,
-              let token = hostInfo?.authToken, PairingStore.valid(token) else { return }
+              let token = picturePairing else { return }
         heldPairing = token
         heldCablePicture = mediaLink?.isUSB == true
         holdsPicture = true
@@ -3358,7 +3369,7 @@ final class ConnectionManager: ObservableObject {
         reconnectCycleID = cycleID
         reconnectFailure = failure
         // Keep the identity beyond the short visual hold, through all retries.
-        let cablePairing = heldCablePicture ? heldPairing : nil
+        let returningPairing = heldPairing
         reconnectTask = Task { @MainActor [weak self] in
             var attemptedHandshake = false
             for attempt in 1...6 {
@@ -3367,7 +3378,7 @@ final class ConnectionManager: ObservableObject {
                 self.problem = .reconnecting(attempt: attempt, of: 6)
                 self.checkWhyLost(target)
                 let backoff = self.timing.reconnectBackoffSeconds(attempt)
-                if let cablePairing, self.savedPairing(host: target.host, port: target.port) != cablePairing {
+                if let returningPairing, self.savedPairing(host: target.host, port: target.port) != returningPairing {
                     return self.stopFor(.notRecognized)
                 }
                 if let token = self.provenPairing(target) {
@@ -3394,17 +3405,20 @@ final class ConnectionManager: ObservableObject {
                     case .other?: return self.stopFor(.notRecognized)
                     case .unreadable?: return self.stopFor(.pairingsUnreadable)
                     case .older?:
+                        // The saved pairing wasn't confirmed. Any pairing
+                        // that follows starts without the old PC's picture.
+                        self.releasePicture()
                         self.expect(target, token: token, move: nil, mayAskForCode: true)
                         self.startAttempt(.udp(host: target.host, port: target.port))
                     }
                 } else {
                     try? await Task.sleep(for: .seconds(backoff))
                     guard self.reconnectCycleID == cycleID else { return }
-                    if let cablePairing {
-                        guard self.savedPairing(host: target.host, port: target.port) == cablePairing else {
+                    if let returningPairing {
+                        guard self.savedPairing(host: target.host, port: target.port) == returningPairing else {
                             return self.stopFor(.notRecognized)
                         }
-                        self.pendingPC = ExpectedPC(pairing: cablePairing, name: nil)
+                        self.pendingPC = ExpectedPC(pairing: returningPairing, name: nil)
                     }
                     self.startAttempt(.udp(host: target.host, port: target.port))
                 }
@@ -4609,7 +4623,7 @@ final class ConnectionManager: ObservableObject {
     /// `.userDisconnect`. `forTheMode`: the PC ends the session to change its
     /// mode, and comes back.
     func disconnect(_ end: AttemptEnd = .userDisconnect, forTheMode: Bool = false) {
-        if end == .userDisconnect || end == .pcGoodbye || end == .connectTimeout { releasePicture() }
+        if end == .userDisconnect || end == .connectTimeout || forTheMode { releasePicture() }
         // Still checking the remembered address: nothing went out yet.
         if redirectCheck != nil {
             redirectCheck = nil
@@ -4696,6 +4710,7 @@ final class ConnectionManager: ObservableObject {
         degradedSinceUs = nil
         prevCounters = FrameAssembler.Counters()
         hostInfo = nil
+        picturePairing = nil
         camera.disconnected()
         sessionCamera = nil
         waitingForReplacement = false

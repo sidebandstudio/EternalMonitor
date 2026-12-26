@@ -40,7 +40,7 @@ struct DisplayView: View {
             if connectionManager.picturePaused && (scenePhase != .active || connectionManager.pcLocked) {
                 Color.black.ignoresSafeArea()
             }
-            if connectionManager.holdsPicture {
+            if connectionManager.showsPictureWait {
                 PictureWait(stop: connectionManager.cancel)
                     .frame(maxHeight: .infinity, alignment: .top)
                     .padding(.top, 12)
@@ -82,7 +82,7 @@ struct DisplayView: View {
             }
 
             VStack {
-                if !connectionManager.holdsPicture && connectionManager.sessionDrawingMode && !connectionManager.sessionHasPen
+                if !connectionManager.picturePaused && connectionManager.sessionDrawingMode && !connectionManager.sessionHasPen
                     && !connectionManager.macNeedsScreenRecording {
                     Text(connectionManager.sessionHostIsMac
                         ? L("Apple Pencil can't draw on this Mac yet. Turn on Accessibility for EternalMonitor on the Mac.")
@@ -127,41 +127,7 @@ struct DisplayView: View {
             : L("Your PC is locked. Unlock it to continue.")
     }
 
-    /// Leave the last frame visible and mark it as paused immediately.
-private struct PictureWait: View {
-    let stop: () -> Void
-    @State private var takesTouches = false
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "pause.fill").accessibilityHidden(true)
-            Text(L("Reconnecting to your computer"))
-                .font(.app(16, .semibold, relativeTo: .callout))
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("display.reconnecting")
-            Button(L("Stop"), action: stop)
-                .font(.app(16, .semibold, relativeTo: .callout))
-                .foregroundStyle(Theme.accent)
-                .frame(minWidth: 44, minHeight: 44)
-                .fixedSize()
-                .keyboardShortcut(.cancelAction)
-                .accessibilityIdentifier("display.stop")
-                .allowsHitTesting(takesTouches)
-        }
-        .foregroundStyle(Theme.text)
-        .padding(.horizontal, 18)
-        .padding(.vertical, 6)
-        .background(glass(RoundedRectangle(cornerRadius: 22, style: .continuous)))
-        .padding(.horizontal, 16)
-        .task {
-            // A stroke already on its way to the PC must not tap Stop.
-            try? await Task.sleep(for: .milliseconds(500))
-            takesTouches = !Task.isCancelled
-        }
-    }
-}
-
-/// Over the held picture while the PC is locked or shows a permission
+    /// Over the held picture while the PC is locked or shows a permission
     /// prompt, until it captures again.
     private var pcLockedPill: some View {
         HStack(spacing: 10) {
@@ -299,6 +265,40 @@ private func glass<S: InsettableShape>(_ shape: S) -> some View {
         .environment(\.colorScheme, .dark)
         .overlay(shape.strokeBorder(Color.white.opacity(0.1), lineWidth: 1))
         .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+}
+
+/// Leave the last frame visible and mark it as paused immediately.
+private struct PictureWait: View {
+    let stop: () -> Void
+    @State private var takesTouches = false
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "pause.fill").accessibilityHidden(true)
+            Text(L("Reconnecting to your computer"))
+                .font(.app(16, .semibold, relativeTo: .callout))
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("display.reconnecting")
+            Button(L("Stop"), action: stop)
+                .font(.app(16, .semibold, relativeTo: .callout))
+                .foregroundStyle(Theme.accent)
+                .frame(minWidth: 44, minHeight: 44)
+                .fixedSize()
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("display.stop")
+                .allowsHitTesting(takesTouches)
+        }
+        .foregroundStyle(Theme.text)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 6)
+        .background(glass(RoundedRectangle(cornerRadius: 22, style: .continuous)))
+        .padding(.horizontal, 16)
+        .task {
+            // A stroke already on its way to the PC must not tap Stop.
+            try? await Task.sleep(for: .milliseconds(500))
+            takesTouches = !Task.isCancelled
+        }
+    }
 }
 
 /// Over the held picture while the PC doesn't answer.
