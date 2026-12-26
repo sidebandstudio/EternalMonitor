@@ -160,7 +160,7 @@ Source: "assets\logo.png";                       Flags: dontcopy
 Source: "..\host\assets\icon_256.png";           Flags: dontcopy
 Source: "..\host\assets\fonts\Geist-Medium.ttf";   Flags: dontcopy
 Source: "..\host\assets\fonts\Geist-SemiBold.ttf"; Flags: dontcopy
-; "sign" covers our own two exes and the DLL. Inno ignores it when SignTool isn't set.
+; "sign" covers our own programs and the DLL. Inno ignores it when SignTool isn't set.
 ; Third-party files ship exactly as their publishers built them.
 Source: "{#StagingDir}\EternalMonitor-host.exe"; DestDir: "{app}"; Flags: ignoreversion sign
 ; In-app updates run a copy of this helper from the user's update folder.
@@ -180,8 +180,8 @@ Source: "scripts\clean-up.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 #ifdef IncludeDriver
 ; Third-party Virtual Display Driver setup, bundled so the tester never touches GitHub.
 Source: "{#StagingDir}\driver\*"; DestDir: "{app}\driver"; Flags: ignoreversion recursesubdirs
-; Scripts that register/remove the scheduled tasks the host uses to toggle the display, plus the
-; toggle script the tasks invoke (it resolves the VDD device at trigger time).
+; Fixed display actions and their PowerShell fallback.
+Source: "{#StagingDir}\EternalMonitor-vdd.exe"; DestDir: "{app}"; Flags: ignoreversion sign; Check: InOwnFolder
 Source: "scripts\vdd-tasks-setup.ps1";  DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\vdd-tasks-remove.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "scripts\vdd-driver-remove.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion

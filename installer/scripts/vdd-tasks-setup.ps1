@@ -5,10 +5,8 @@
 # can flip the virtual display on/off via `schtasks /Run` without a UAC prompt. The task names
 # must match host/src/vdd.rs.
 #
-# Each task invokes vdd-toggle.ps1, which resolves the VDD device at TRIGGER time. We deliberately
-# do NOT bake a device instance id into the tasks here — baking a guessed id (the old
-# ROOT\DISPLAY\0000 fallback) breaks whenever the driver enumerates under a different id or
-# reports a different friendly name.
+# Both actions resolve present display adapters when the request runs.
+# Keep the script for PCs where Windows won't start the native helper.
 
 param(
     [ValidatePattern('^[A-Za-z0-9 -]+$')]
@@ -70,9 +68,39 @@ foreach ($name in $names) {
     }
 }
 
+# A launch with no command must return the usage code, without touching
+# any device. Do not register an executable from a custom install location.
+function Test-VddHelper([string]$Program) {
+    $expected = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'EternalMonitor\EternalMonitor-vdd.exe'
+    try {
+        if ($Program -ne $expected -or !(Test-Path -LiteralPath $Program -PathType Leaf)) { return $false }
+        $start = [Diagnostics.ProcessStartInfo]::new($Program)
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $process = [Diagnostics.Process]::Start($start)
+        try {
+            if (!$process.WaitForExit(5000)) {
+                $process.Kill()
+                return $false
+            }
+            return $process.ExitCode -eq 64
+        } finally { $process.Dispose() }
+    } catch {
+        return $false
+    }
+}
+
+$helper = Join-Path (Split-Path -Parent $PSScriptRoot) 'EternalMonitor-vdd.exe'
+$native = Test-VddHelper $helper
+if (!$native) { Write-Output 'Using the Windows PowerShell virtual display tasks.' }
+
 function Register-VddTask([string]$Name, [string]$ToggleAction) {
-    $argument = "-NoProfile -ExecutionPolicy Bypass -File `"$toggle`" -Action $ToggleAction"
-    $action = New-ScheduledTaskAction -Execute $windowsPowerShell -Argument $argument
+    if ($native) {
+        $action = New-ScheduledTaskAction -Execute $helper -Argument $ToggleAction
+    } else {
+        $argument = "-NoProfile -ExecutionPolicy Bypass -File `"$toggle`" -Action $ToggleAction"
+        $action = New-ScheduledTaskAction -Execute $windowsPowerShell -Argument $argument
+    }
     Register-ScheduledTask -TaskPath '\' -TaskName $Name -Action $action -Principal $principal -Settings $settings -Force | Out-Null
 }
 
