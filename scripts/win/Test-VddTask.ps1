@@ -24,7 +24,7 @@ try {
 $registrar = Join-Path $PSScriptRoot '..\..\installer\scripts\vdd-tasks-setup.ps1'
 Assert-FixtureRegistrar (Get-Content -Raw $registrar)
 
-function Test-MockedRegistrar([string]$SlowCall, [switch]$StopOnly) {
+function Test-MockedRegistrar([string]$SlowCall) {
     # Use the real registrar with a scheduler whose call returns just after
     # its ten-second budget. A ready state must not hide an expired budget.
     $settings = [pscustomobject]@{ Priority = 4; DisallowStartIfOnBatteries = $false; StopIfGoingOnBatteries = $false }
@@ -54,9 +54,7 @@ function Test-MockedRegistrar([string]$SlowCall, [switch]$StopOnly) {
     $service | Add-Member ScriptMethod GetFolder { param($path) $this.Folder }
 
     function New-Object { param($ComObject) $service }
-    function New-ScheduledTaskPrincipal {
-        if ($StopOnly) { throw 'The stop before copying must not prepare new task definitions.' }
-    }
+    function New-ScheduledTaskPrincipal {}
     function New-ScheduledTaskSettingsSet {
         param([int]$Priority)
         if ($Priority -ne 4) { throw "Expected normal priority, got $Priority" }
@@ -70,13 +68,9 @@ function Test-MockedRegistrar([string]$SlowCall, [switch]$StopOnly) {
     }
     function powershell.exe { throw 'The registrar attempted a device toggle. Only Setup should do that.' }
 
-    if ($StopOnly) {
-        & $registrar -TaskNamePrefix 'Fixture VDD' -StopOnly | Out-Null
-        if ($task.Stops -ne 2) { throw 'Setup must stop both display tasks before copying.' }
-        return
-    }
     if (!$SlowCall) {
         & $registrar -TaskNamePrefix 'Fixture VDD' | Out-Null
+        if ($task.Stops -ne 2) { throw 'Setup must stop both display tasks before replacing them.' }
         return
     }
     try {
@@ -87,7 +81,6 @@ function Test-MockedRegistrar([string]$SlowCall, [switch]$StopOnly) {
     }
 }
 
-Test-MockedRegistrar '' -StopOnly
 Test-MockedRegistrar ''
 Test-MockedRegistrar 'Stop'
 Test-MockedRegistrar 'State'

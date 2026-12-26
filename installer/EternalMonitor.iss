@@ -156,10 +156,6 @@ Name: "desktopicon"; Description: "{cm:Shortcut_english}"
 ; Only for Setup's window (window.iss), none of it is installed. They come
 ; first: Setup unpacks everything before a file to get at it.
 Source: "assets\logo.png";                       Flags: dontcopy
-#ifdef IncludeDriver
-; An older host can leave a task running after the host itself has exited.
-Source: "scripts\vdd-tasks-setup.ps1"; DestName: "vdd-stop.ps1"; Flags: dontcopy
-#endif
 Source: "..\host\assets\icon_256.png";           Flags: dontcopy
 Source: "..\host\assets\fonts\Geist-Medium.ttf";   Flags: dontcopy
 Source: "..\host\assets\fonts\Geist-SemiBold.ttf"; Flags: dontcopy
@@ -393,34 +389,11 @@ end;
 const
   GpuPreferencesKey = 'Software\Microsoft\DirectX\UserGpuPreferences';
 
-#ifdef IncludeDriver
-procedure StopPreviousDisplayTasks;
-var
-  ExitCode: Integer;
-begin
-  if not FileExists(ExpandConstant('{app}\scripts\vdd-toggle.ps1')) then
-    Exit;
-  try
-    ExtractTemporaryFile('vdd-stop.ps1');
-    if not ExecAndLogOutput(ExpandConstant('{#WindowsPowerShell}'),
-        '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
-        ExpandConstant('{tmp}\vdd-stop.ps1') + '" -StopOnly', '',
-        SW_HIDE, ewWaitUntilTerminated, ExitCode, nil) or (ExitCode <> 0) then
-      Log('Could not confirm the previous display tasks stopped. Registration will retry.');
-  except
-    Log('Could not stop the previous display tasks: ' + GetExceptionMessage);
-  end;
-end;
-#endif
-
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then begin
     InstallBegan := True;
     BeginFiles;
-#ifdef IncludeDriver
-    StopPreviousDisplayTasks;
-#endif
   end;
   // The app shows the language picked here until one is picked in the app
   // (i18n::installer_language). Setup runs elevated, so it writes next to
@@ -721,6 +694,8 @@ begin
     end;
     for I := 0 to Files.Count - 1 do begin
       Name := Files[I];
+      if (CompareText(Name, 'EternalMonitor-vdd.exe') = 0) and not InOwnFolder then
+        Continue;
       Path := ExpandConstant('{app}\') + Name;
       if not FileExists(Path) then
         Continue;

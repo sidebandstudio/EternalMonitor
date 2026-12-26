@@ -11,12 +11,21 @@
 param(
     [ValidatePattern('^[A-Za-z0-9 -]+$')]
     [string]$TaskNamePrefix = 'EternalMonitor VDD',
-    [string]$ResultMarker,
-    [switch]$StopOnly
+    [string]$ResultMarker
 )
 $ErrorActionPreference = 'Stop'
 $names = "$TaskNamePrefix Enable", "$TaskNamePrefix Disable"
 $windowsPowerShell = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+
+$toggle = Join-Path $PSScriptRoot 'vdd-toggle.ps1'
+if (-not (Test-Path $toggle)) {
+    Write-Error "vdd-toggle.ps1 not found next to this script ($toggle); cannot register VDD tasks."
+    exit 1
+}
+
+$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+$settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+    -StartWhenAvailable -Priority 4 -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
 
 # Stop all instances before replacing either definition. The in-app updater
 # waits for the host to exit. Interactive Setup offers to close it through
@@ -58,21 +67,6 @@ foreach ($name in $names) {
         if ($_.Exception.GetBaseException().HResult -notin @(-2147024894, -2147216629)) { throw }
     }
 }
-
-if ($StopOnly) {
-    Write-Output 'Previous virtual display tasks are idle.'
-    exit 0
-}
-
-$toggle = Join-Path $PSScriptRoot 'vdd-toggle.ps1'
-if (-not (Test-Path $toggle)) {
-    Write-Error "vdd-toggle.ps1 not found next to this script ($toggle); cannot register VDD tasks."
-    exit 1
-}
-
-$principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-$settings  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-    -StartWhenAvailable -Priority 4 -ExecutionTimeLimit (New-TimeSpan -Minutes 2)
 
 # A launch with no command must return the usage code, without touching
 # any device. Do not register an executable from a custom install location.

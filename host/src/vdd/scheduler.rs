@@ -378,13 +378,23 @@ mod windows_task {
                 submitted = true;
                 let running = registered.Run(&empty)?;
                 let sent = started.elapsed();
+                // A status read can outlive the host's wait. Once Run returned,
+                // allow cleanup and do not overwrite its instance on a late read.
+                static LAST_RUN: std::sync::atomic::AtomicU64 =
+                    std::sync::atomic::AtomicU64::new(0);
+                let serial = LAST_RUN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+                drop(turn);
                 let id = running
                     .InstanceGuid()
                     .ok()
                     .map(|guid| guid.to_string())
                     .filter(|id| !id.is_empty());
-                *PENDING.lock() = id.as_ref().map(|key| (task, key.clone()));
-                drop(turn);
+                {
+                    let mut pending = PENDING.lock();
+                    if LAST_RUN.load(Ordering::SeqCst) == serial {
+                        *pending = id.as_ref().map(|key| (task, key.clone()));
+                    }
+                }
                 let deadline = Instant::now() + ACTION;
                 loop {
                     match running.Refresh() {
