@@ -132,7 +132,12 @@ impl Forwarder {
                         }
                         let bitrate = shared.abr_current_bps.load(Ordering::Relaxed);
                         Publisher::new(&shared, generation).publish(|stats| {
-                            stats.record_encode(frame.encode_us, frame.data.len(), bitrate);
+                            stats.record_encode(
+                                frame.encode_us,
+                                frame.delivered.duration_since(frame.captured),
+                                frame.data.len(),
+                                bitrate,
+                            );
                             crate::capture::heartbeat(&shared.hb_encode_frame_ms);
                         });
                         debug!(

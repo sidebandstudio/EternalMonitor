@@ -177,6 +177,7 @@ fn log_stream_summary(shared: &SharedControl) {
         sent = sample.transport_packets_sent, capture_fps = sample.capture_fps,
         encode_fps = sample.encode_fps, send_fps = sample.transport_fps,
         encode_us = sample.encode_time_us, convert_us = sample.convert_time_us,
+        capture_to_packet_us = sample.capture_to_packet_us,
         codec = %sample.codec_name,
         cpu_fallback = sample.using_software_fallback,
         resolution = ?sample.capture_resolution, bitrate = sample.bitrate_bps,

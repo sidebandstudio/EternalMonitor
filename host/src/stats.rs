@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
@@ -33,6 +33,9 @@ pub struct PipelineStats {
     // Encoder
     pub encode_fps: f64,
     pub encode_time_us: u128,
+    /// From the packet's own capture, including conversion and any earlier
+    /// calls during which the encoder kept the picture.
+    pub capture_to_packet_us: u128,
     /// The last frame's conversion from capture's BGRA to the encoder's
     /// input (or its copy into a BGRA frame), before `encode_time_us` starts.
     pub convert_time_us: u128,
@@ -161,6 +164,7 @@ impl PipelineStats {
 
             encode_fps: 0.0,
             encode_time_us: 0,
+            capture_to_packet_us: 0,
             convert_time_us: 0,
             encode_frame_count: 0,
             nal_bytes_last: 0,
@@ -278,6 +282,7 @@ impl PipelineStats {
             return false;
         }
         self.active_encoder = encoder_name.to_string();
+        self.capture_to_packet_us = 0;
         true
     }
 
@@ -321,10 +326,17 @@ impl PipelineStats {
         self.convert_time_us = convert_us;
     }
 
-    pub fn record_encode(&mut self, encode_us: u128, nal_bytes: usize, bitrate_bps: u32) {
+    pub fn record_encode(
+        &mut self,
+        encode_us: u128,
+        capture_to_packet: Duration,
+        nal_bytes: usize,
+        bitrate_bps: u32,
+    ) {
         let now = Instant::now();
         self.encode_frame_count += 1;
         self.encode_time_us = encode_us;
+        self.capture_to_packet_us = capture_to_packet.as_micros();
         self.nal_bytes_last = nal_bytes;
         self.bitrate_bps = bitrate_bps;
         self.encode_timestamps.push_back(now);
@@ -398,6 +410,7 @@ impl PipelineStats {
 #[cfg(test)]
 mod tests {
     use super::{AppleUsbState, PipelineStats};
+    use std::time::Duration;
 
     /// Windows sees an iPad and an iPhone. The iPad is ours, so it is
     /// reached, and nobody waits for the iPhone.
@@ -471,6 +484,18 @@ mod tests {
         assert_eq!(stats.encode_frame_count, 0);
         assert_eq!(stats.transport_packets_sent, 0);
         assert!(stats.encode_time_history.is_empty());
+    }
+
+    #[test]
+    fn a_queued_picture_reports_its_age_separately_from_the_encode_call() {
+        let mut stats = PipelineStats::default();
+        stats.mark_pipeline_started();
+        stats.note_encoder_opened("h264_amf");
+        stats.record_encode(900, Duration::from_millis(18), 100, 8_000_000);
+        assert_eq!(stats.capture_to_packet_us, 18_000);
+        assert_eq!(stats.encode_time_us, 900);
+        stats.note_encoder_opened("h264_qsv");
+        assert_eq!(stats.capture_to_packet_us, 0);
     }
 
     /// The NVIDIA driver notice names the card that encodes: none once the

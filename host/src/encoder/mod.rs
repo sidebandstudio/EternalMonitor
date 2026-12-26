@@ -959,8 +959,10 @@ fn run_encode_loop(
             };
             match received {
                 Ok(()) => {
-                    let encode_us = encode_start.elapsed().as_micros();
-                    encoded.get_or_insert_with(|| encode_start.elapsed());
+                    let ready = Instant::now();
+                    let elapsed = ready.duration_since(encode_start);
+                    let encode_us = elapsed.as_micros();
+                    encoded.get_or_insert(elapsed);
                     let packet_bytes = encoder.packet.data().unwrap_or_default();
                     let packet_is_key = encoder.packet.is_key();
                     let (nal_data, is_keyframe) = if opened_is_hevc {
@@ -1035,8 +1037,15 @@ fn run_encode_loop(
                         shared.force_next_idr.store(true, Ordering::SeqCst);
                     }
 
+                    let (timestamp, sequence) =
+                        encoder.packet_origin((raw_frame.timestamp, raw_frame.frame_number));
                     let live = publisher.publish(|stats| {
-                        stats.record_encode(encode_us, nal_data.len(), current_bitrate);
+                        stats.record_encode(
+                            encode_us,
+                            ready.duration_since(timestamp),
+                            nal_data.len(),
+                            current_bitrate,
+                        );
                         shared.sharp_text.encoded();
                         crate::capture::heartbeat(&shared.hb_encode_frame_ms);
                     });
@@ -1053,8 +1062,6 @@ fn run_encode_loop(
                         "Frame encoded"
                     );
 
-                    let (timestamp, sequence) =
-                        encoder.packet_origin((raw_frame.timestamp, raw_frame.frame_number));
                     let nal = NALUnit {
                         data: nal_data,
                         sequence,
