@@ -306,6 +306,7 @@ struct Hello2: Equatable {
     /// This app shows the name its owner gave the computer, and whether it
     /// is a Windows PC or a Mac (`WireComputer`).
     static let featureComputer: UInt16 = 1 << 14
+    static let featureWake: UInt16 = 1 << 15
     static let maxNameLength = 64
 
     var protoMin: UInt8 = 2

@@ -16,7 +16,7 @@ struct Phrase: Equatable {
 /// then one thing to do.
 struct Trouble: Equatable {
     enum Action: Equatable {
-        case enableInput, retry, useCable, useWiFi, openSettings, editAddress, updateThisApp, pairAgain, pair, connect, forgetPC, forgetAll, scan
+        case wake, enableInput, retry, useCable, useWiFi, openSettings, editAddress, updateThisApp, pairAgain, pair, connect, forgetPC, forgetAll, scan
     }
 
     /// The first instruction uses the usual detail. Further ones apply
@@ -71,7 +71,7 @@ struct Trouble: Equatable {
     /// on the cable. `again`: it sent no picture before either. `isPrivate`:
     /// whether only a private connection will do.
     init(_ problem: ConnectionProblem, help: ConnectionHelp? = nil, pc: Computer? = nil, known: Bool = true,
-         firstTry: Bool = false, onlyDeck: Bool = false, comesBack: Bool = false, tryAgain: Bool = false, cable: Bool = false, again: Bool = false, isPrivate: Bool = false) {
+         firstTry: Bool = false, wake: ConnectionManager.WakeState? = nil, onlyDeck: Bool = false, comesBack: Bool = false, tryAgain: Bool = false, cable: Bool = false, again: Bool = false, isPrivate: Bool = false) {
         let waiting: String.LocalizationValue? = !comesBack ? nil : pc.map { "Waiting for \($0.inText)" } ?? "Waiting for your PC"
         let retry: Action? = comesBack && !tryAgain ? nil : .retry
         switch problem {
@@ -253,6 +253,21 @@ struct Trouble: Equatable {
         }
         // The one on the cable isn't the one it was looking for.
         if case .newPC = problem {} else { isAbout(pc?.kind) }
+        if let wake {
+            switch wake {
+            case .ready:
+                action = .wake
+                otherwise = .retry
+            case .waiting:
+                self = Trouble("moon.zzz", "Trying to wake your computer", "This can take up to a minute.",
+                               waiting: pc.map { "Waiting for \($0.inText)" } ?? "Waiting for your PC", action: nil)
+            case .timedOut:
+                self = Trouble("moon.zzz", "No answer after a minute", "Press a key on it, then try again.")
+            case .failed:
+                self = Trouble("wifi.slash", "Couldn't send the wake request", "Press a key on it, then try again.")
+            }
+            return
+        }
         // Not while this iPad still tries after a drop.
         switch problem {
         case .lost, .reconnecting: return

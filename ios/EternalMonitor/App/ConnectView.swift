@@ -252,7 +252,7 @@ struct ConnectView: View {
             }
             let first = manager.firstContact && scanner.hosts.isEmpty
             return Trouble(problem, help: manager.connectionHelp, pc: manager.attemptComputer,
-                           known: manager.attemptPCKnown || manager.lostPC != nil, firstTry: first,
+                           known: manager.attemptPCKnown || manager.lostPC != nil, firstTry: first, wake: manager.wakeState,
                            onlyDeck: manager.sessionWantsOnlyDeck, comesBack: manager.comesBack(after: problem),
                            tryAgain: manager.needsTryAgain,
                            cable: manager.transportMode == "USB", again: manager.noPictureAgain,
@@ -391,6 +391,7 @@ struct ConnectView: View {
 
     private func act(_ action: Trouble.Action) {
         switch action {
+        case .wake: connectionManager.wake()
         case .enableInput: connectionManager.enableTabletInput(settings)
         case .retry: connectionManager.retry()
         case .useCable: useCable()

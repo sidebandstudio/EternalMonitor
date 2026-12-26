@@ -101,6 +101,7 @@ final class PrivateConnection {
     /// about the buttons begins again.
     var onRenewed: (() -> Void)?
     /// What the PC says about the camera, its type and body.
+    var onWake: ((Id16, WakeCard) -> Void)?
     var onCamera: CameraFeed.Send?
     var onDiagnostic: ((String) -> Void)?
 
@@ -815,6 +816,13 @@ final class PrivateConnection {
                 let isMedia = innerType == V2.mediaType || innerType == V2.audioType
                 // An older session's last messages would come out of order.
                 guard isMedia || !draining else { break }
+                if innerType == WakeCard.packetType {
+                    if hasSession, let hostId, let hello, hello.featureCaps & Hello2.featureWake != 0,
+                       let card = WakeCard(Data(body)) {
+                        onWake?(hostId, card)
+                    }
+                    break
+                }
                 if (CameraMessage.piece...CameraMessage.spare).contains(innerType) {
                     if carriesCamera { onCamera?(innerType, Data(body)) }
                     break

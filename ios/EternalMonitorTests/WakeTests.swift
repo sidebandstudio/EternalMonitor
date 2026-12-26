@@ -1,0 +1,83 @@
+import XCTest
+@testable import EternalMonitor
+
+@MainActor
+final class WakeTests: XCTestCase {
+    private let payload = Data([3, 24, 192, 168, 1, 10, 2, 17, 34, 51, 68, 85])
+    private let route = MovedPC.Route(interface: "en0", direct: true, address: "192.168.1.7", netmask: "255.255.255.0")
+
+    func testMagicPacketAndLocalRoute() throws {
+        let card = try XCTUnwrap(WakeCard(payload))
+        XCTAssertEqual(card.host, "192.168.1.10")
+        XCTAssertTrue(card.reachable(over: route))
+        XCTAssertEqual(card.magicPacket, Data(repeating: 255, count: 6) + Data(Array(repeating: [2, 17, 34, 51, 68, 85], count: 16).joined()))
+        XCTAssertNil(WakeCard(payload.dropFirst()))
+        XCTAssertNil(WakeCard(payload + Data([0])))
+        for (index, byte) in [(0, 1), (0, 2), (1, 0), (1, 31), (1, 33), (2, 224), (5, 0), (5, 255), (6, 3)] {
+            var invalid = payload
+            invalid[index] = UInt8(byte)
+            XCTAssertNotEqual(WakeCard(invalid)?.canWake, true)
+        }
+        var other = route
+        other.direct = false
+        XCTAssertFalse(card.reachable(over: other))
+        other = route
+        other.address = card.host
+        XCTAssertFalse(card.reachable(over: other))
+        other.address = "192.168.2.7"
+        other.netmask = "255.255.0.0"
+        XCTAssertFalse(card.reachable(over: other))
+    }
+
+    func testWakeWaitsOnceAndChecksTheNetworkAgain() async throws {
+        let saved = UserDefaults.standard.object(forKey: WakeCards.key)
+        defer { UserDefaults.standard.set(saved, forKey: WakeCards.key) }
+        let pairings = PairingStore(storage: MemoryPairingStorage())
+        let token = Data([3] + Array(1...16))
+        let host = FakeUDPHost()
+        let manager = ConnectionManager(pairingStore: pairings)
+        defer { manager.cancel() }
+        manager.makePCBrowser = { FakePCBrowser() }
+        manager.connect(target: .udp(host: "127.0.0.1", port: host.port))
+        manager.cancel()
+        try pairings.save(token: token, hostName: "Studio", address: PairingStore.address(host: "127.0.0.1", port: host.port))
+        WakeCards.save(WakeCard(payload), for: token)
+        XCTAssertEqual(WakeCards.card(for: token)?.bytes, payload)
+        XCTAssertNil(WakeCards.card(for: Data(1...16)))
+        XCTAssertEqual(manager.timing.wakeLimitSeconds, 60)
+        manager.timing.wakeLimitSeconds = 0.25
+        var packets = 0
+        manager.sendWake = { card, _ in
+            XCTAssertEqual(card.magicPacket.count, 102)
+            packets += 1
+            return true
+        }
+        for result in [ConnectionManager.WakeState.failed, .timedOut, .waiting] {
+            manager.localRoute = { [route] _, _ in route }
+            manager.problem = .pcAsleep
+            for _ in 0..<100 where manager.wakeState == nil { try await Task.sleep(for: .milliseconds(10)) }
+            XCTAssertEqual(manager.wakeState, .ready)
+            if result == .failed { manager.localRoute = { _, _ in nil } }
+            manager.wake()
+            manager.wake()
+            XCTAssertEqual(manager.wakeState, .waiting)
+            try await Task.sleep(for: .milliseconds(result == .waiting ? 50 : 350))
+            XCTAssertEqual(manager.wakeState, result)
+            manager.cancel()
+            XCTAssertNil(manager.wakeState)
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(manager.wakeState)
+        XCTAssertEqual(packets, 2)
+        WakeCards.save(WakeCard(Data(count: 12)), for: token)
+        XCTAssertNil(WakeCards.card(for: token))
+    }
+}
+private final class MemoryPairingStorage: PairingStorage {
+    var values: [String: Data] = [:]
+    func records() throws -> [PairingRecord] { values.map { PairingRecord(account: $0.key, token: $0.value) } }
+    func save(account: String, token: Data) throws { values[account] = token }
+    func remove(account: String?) throws {
+        if let account { values.removeValue(forKey: account) } else { values.removeAll() }
+    }
+}

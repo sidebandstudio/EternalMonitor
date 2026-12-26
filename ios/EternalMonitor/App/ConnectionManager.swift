@@ -183,12 +183,12 @@ final class ConnectionManager: ObservableObject {
     nonisolated static func featureCaps(wantsInput: Bool, wantsAudio: Bool, isUSB: Bool, onlyDeck: Bool = false) -> UInt16 {
         if onlyDeck {
             return Hello2.featureDeck | Hello2.featureOnlyDeck | Hello2.featureChecksUpdates
-                | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureComputer
+                | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureComputer | Hello2.featureWake
         }
         return (wantsInput ? Hello2.featureWantsInput : 0) | (wantsAudio ? Hello2.featureWantsAudio : 0)
             | (isUSB ? 0 : Hello2.featureSupportsNack | Hello2.featureMediaSize) | Hello2.featureChecksUpdates
             | Hello2.featureStandbyStatus | Hello2.featurePowerBye | Hello2.featureTablet | Hello2.featureLiveHostCaps
-            | Hello2.featureScreenControls | Hello2.featureDeviceSettings | Hello2.featureComputer | Hello2.featureDeck
+            | Hello2.featureScreenControls | Hello2.featureDeviceSettings | Hello2.featureComputer | Hello2.featureWake | Hello2.featureDeck
             | (E2E.drawsPointer ? Hello2.featureDrawsPointer : 0)
     }
     private var awaitingPairing = false
@@ -450,6 +450,7 @@ final class ConnectionManager: ObservableObject {
         /// How long a PC that said it is going down is left alone: it still
         /// answers while it closes.
         var pcGoingDownSeconds = 10.0
+        var wakeLimitSeconds = 60.0
         /// How long a PC that answered may take before the iPad says so.
         var slowPictureSeconds = 4.0
         /// The pause between two rounds of asking a PC that went away.
@@ -1023,6 +1024,7 @@ final class ConnectionManager: ObservableObject {
     /// to come back. Everything that needs an answer has its own screen.
     var showsOnlyDeck: Bool {
         if state == .connected { return sessionOnlyDeck }
+        if wakeState != nil || problem == .tabletNeedsInput { return false }
         // They stay until the screen is there, and are there before the
         // computer answers.
         if isSwitchingDeck, deck.deck.pages != nil, pairingPrompt == nil, versionMismatch == nil, problem == nil { return true }
@@ -1754,6 +1756,8 @@ final class ConnectionManager: ObservableObject {
 
     /// Whether the pairings are gone. The keychain can refuse.
     func forgetPairedHosts() -> Bool {
+        stopWake()
+        WakeCards.forgetAll()
         NoVideoPaths.forgetAll()
         NoVideoSizes.forgetAll()
         ProvenPCs.forgetAll()
@@ -2504,6 +2508,7 @@ final class ConnectionManager: ObservableObject {
                         // next call is waited for: it streams again then.
                         if isUSB, reason != .userDisconnect { self.pauseCable() }
                     }
+                    self.sleepingCablePC = isUSB && reason == .hostSleeping ? self.hostInfo?.authToken : nil
                     self.disconnect(.pcGoodbye)
                     self.problem = failure
                 default:
@@ -2770,6 +2775,12 @@ final class ConnectionManager: ObservableObject {
         connection.onDiagnostic = { [weak self] message in
             Task { @MainActor in self?.record(.info, "private", message) }
         }
+        connection.onWake = { [weak self, weak connection] id, card in
+            Task { @MainActor in
+                guard let self, let connection, self.privateConnection === connection else { return }
+                WakeCards.save(card, for: PairingStore.reference(id))
+            }
+        }
         connection.onCamera = { [weak self, weak connection] kind, body in
             Task { @MainActor in
                 guard let self, let connection, self.privateConnection === connection else { return }
@@ -2907,6 +2918,7 @@ final class ConnectionManager: ObservableObject {
         do {
             try hostIds.forEach { try privateKeys.delete(hostId: $0) }
             try pairingStore.forget(hostIds)
+            for id in hostIds { WakeCards.save(nil, for: PairingStore.reference(id)) }
             KnownPCs.forget(hostIds, names: names)
         } catch {
             record(.error, "pairing", "The PC couldn't be forgotten: \(error)")
@@ -3776,11 +3788,85 @@ final class ConnectionManager: ObservableObject {
         pendingPC = nil
     }
 
+    enum WakeState { case ready, waiting, timedOut, failed }
+    @Published private(set) var wakeState: WakeState?
+    private var sleepingCablePC: Data?
+    private var wakeTask: Task<Void, Never>?
+    private var wakeDeadline: Task<Void, Never>?
+    var sendWake: (WakeCard, MovedPC.Route) -> Bool = { $0.send(over: $1) }
+
+    private var wakePairing: Data? {
+        if transportMode == "USB" { return sleepingCablePC }
+        guard let target = lastTarget else { return nil }
+        return savedPairing(host: target.host, port: target.port)
+    }
+
+    private func stopWake() {
+        wakeDeadline?.cancel()
+        wakeDeadline = nil
+        wakeTask?.cancel()
+        wakeTask = nil
+        if wakeState != nil { wakeState = nil }
+    }
+
+    private func checkWake() {
+        switch problem {
+        case .pcAsleep, .noReply(usb: false), .reconnectFailed, .lost(.pcStoppedResponding): break
+        default: return
+        }
+        guard isForeground, reconnectCycleID == nil, let token = wakePairing,
+              let card = WakeCards.card(for: token), card.canWake else { return }
+        let route = localRoute
+        wakeTask = Task { @MainActor [weak self] in
+            guard let path = await route(card.host, 9), card.reachable(over: path),
+                  !Task.isCancelled, let self, self.state == .disconnected, self.wakePairing == token else { return }
+            self.wakeState = .ready
+        }
+    }
+
+    /// Ask only the adapter the paired PC reported. A route may have
+    /// changed while the button was on screen, so check it again on tap.
+    func wake() {
+        guard wakeState == .ready, state == .disconnected, isForeground, let token = wakePairing,
+              let card = WakeCards.card(for: token) else { return }
+        let target = transportMode == "USB" ? nil : lastTarget
+        let limit = timing.wakeLimitSeconds
+        wakeState = .waiting
+        wakeDeadline = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(limit))
+            guard !Task.isCancelled, let self else { return }
+            self.wakeTask?.cancel()
+            self.wakeState = .timedOut
+        }
+        let route = localRoute
+        wakeTask = Task { @MainActor [weak self] in
+            let path = await route(card.host, 9)
+            guard !Task.isCancelled, let self, self.wakePairing == token else { return }
+            guard let path, card.reachable(over: path), self.sendWake(card, path) else {
+                self.wakeDeadline?.cancel()
+                self.wakeState = .failed
+                return
+            }
+            // A sleeping PC on USB calls back over the cable itself.
+            guard let target else { return }
+            let current = { !Task.isCancelled && self.state == .disconnected && self.wakePairing == token }
+            guard case .same(let host, let port, let move) = await self.askPC(target, token: token, for: limit, while: current),
+                  current() else { return }
+            self.expect(target, token: token, move: move)
+            self.connect(target: .udp(host: host, port: port))
+            self.pendingPC = nil
+            self.pendingMove = nil
+        }
+    }
+
     /// Dismissed, or replaced by another card: the watch ends. An attempt
     /// that starts clears the card too; a user's own ends the watch where
     /// it starts.
     private func problemChanged() {
+        stopWake()
+        if problem != .pcAsleep { sleepingCablePC = nil }
         problemID = UUID()
+        checkWake()
         firstContact = problem == .noReply(usb: false) && !attemptPCKnown && !hasReachedComputer
             && RecentConnectionStore.shared.connections.isEmpty && !pairingStore.hasPairings
         connectionHelp = ConnectionHelp.forProblem(problem)
@@ -3942,7 +4028,7 @@ final class ConnectionManager: ObservableObject {
     /// A state of the connect screens. Nothing is sent.
     func preview(_ state: ConnectionState = .disconnected, pc: String? = "STUDIO-PC", seen: Bool = false, answered: Bool = false,
                  slow: Bool = false, returning: Bool = false, lost: LostPC? = nil, problem: ConnectionProblem? = nil,
-                 watching: Bool = false, cable: Bool = false, cableIsIn: Bool = false, cableWait: CableWait? = nil,
+                 wake: WakeState? = nil, watching: Bool = false, cable: Bool = false, cableIsIn: Bool = false, cableWait: CableWait? = nil,
                  noPictures: Int = 0, signalLost: Bool = false, isPrivate: Bool = false) {
         attemptPrivatePCs = isPrivate ? [Id16(Array(repeating: 1, count: 16))!] : []
         self.signalLost = signalLost
@@ -3958,6 +4044,7 @@ final class ConnectionManager: ObservableObject {
         }
         self.state = state
         self.problem = problem
+        wakeState = wake
         firstContact = pc == nil && problem == .noReply(usb: false)
         lostPC = lost
         reconnectAttempt = lost == nil ? 0 : 1
@@ -4095,6 +4182,7 @@ final class ConnectionManager: ObservableObject {
     }
 
     func cancel() {
+        stopWake()
         wifiBeforeCable = nil
         if mediaLink?.isUSB == true { pauseCable() }
         cableWait = nil
@@ -4197,6 +4285,7 @@ final class ConnectionManager: ObservableObject {
     /// The app is leaving the foreground: say goodbye so the host stops
     /// streaming promptly instead of waiting out its liveness window.
     func handleAppBackgrounded() {
+        stopWake()
         // Fallback for a transition that did not send willResignActive.
         prepareForBackground()
         isForeground = false
@@ -4261,6 +4350,7 @@ final class ConnectionManager: ObservableObject {
     func handleAppForegrounded() {
         endBackgroundGoodbye()
         isForeground = true
+        if wakeTask == nil { checkWake() }
         recheckAppleDevicesSighting()
         // A hold whose wait ran out in the background ends here. Disconnect
         // holds on.
