@@ -1500,7 +1500,7 @@ final class ConnectionManager: ObservableObject {
             return
         }
         connect(target: .udp(host: host, port: port))
-        if state == .connecting, scan != nil || (found && !attemptPCKnown && token == nil) {
+        if state == .connecting, !alternatives.isEmpty, scan != nil || (found && token == nil && unpairedService(host, port)) {
             self.alternatives = alternatives
         }
     }
@@ -2476,7 +2476,7 @@ final class ConnectionManager: ObservableObject {
                     if self.leaveRememberedAddress(.pcMoved, result: "no_reply") {
                         // Back to the address tapped.
                     } else if !isUSB {
-                        self.lookForMovedPC(connectionID, host: normalizedHost, port: port)
+                        await self.lookForMovedPC(connectionID, host: normalizedHost, port: port)
                     }
                 }
             }
@@ -2712,6 +2712,11 @@ final class ConnectionManager: ObservableObject {
                     return
                 }
                 guard isUSB else {
+                    if failure != .localNetworkBlocked, self.hostInfo == nil, !self.awaitingPairing, !self.waitingForStream {
+                        await self.lookForMovedPC(connectionID, host: normalizedHost, port: port)
+                        guard self.currentAttempt.withLock({ $0 == connectionID }), self.state == .connecting,
+                              self.hostInfo == nil, !self.awaitingPairing, !self.waitingForStream else { return }
+                    }
                     self.disconnect(failure == .wifiOff ? .noNetwork : .linkFailed)
                     self.problem = failure
                     return
@@ -3369,11 +3374,11 @@ final class ConnectionManager: ObservableObject {
     /// once where Bonjour has it now, until it does or `seconds` pass. With
     /// 0 seconds it is asked once, briefly.
     private func askPC(_ target: (host: String, port: UInt16), token: Data, for seconds: Double,
-                       while current: () -> Bool) async -> PCAnswer? {
+                       probeHost: String? = nil, while current: () -> Bool) async -> PCAnswer? {
         let deadline = ProcessInfo.processInfo.systemUptime + seconds
         var looked = false
         while true {
-            let answer = await ask(host: target.host, port: target.port, token: token, attempts: seconds > 0 ? 8 : 3)
+            let answer = await ask(host: probeHost ?? target.host, port: target.port, token: token, attempts: seconds > 0 ? 8 : 3)
             if case .same = answer { return .same(host: target.host, port: target.port, move: nil) }
             if case .unreadable = answer { return .unreadable }
             guard current() else { return nil }
@@ -3392,22 +3397,26 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
-    /// The attempt's HELLO2 got no answer at `host:port`: moves the attempt to
-    /// the PC's new address, if it has one. Otherwise it goes on as before.
-    private func lookForMovedPC(_ connectionID: UUID, host: String, port: UInt16) {
+    /// Both a silent address and a route failure can lead here. A late
+    /// reply or Cancel always wins over a lookup in progress.
+    private func lookForMovedPC(_ connectionID: UUID, host: String, port: UInt16) async {
         guard attemptMove == nil else { return }
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let current = {
-                self.currentAttempt.withLock { $0 == connectionID } && self.state == .connecting
-                    && self.hostInfo == nil && !self.awaitingPairing && !self.waitingForStream
-            }
-            if !self.alternatives.isEmpty {
-                await self.tryAnotherAddress(host: host, port: port, while: current)
-            } else if let moved = await self.movedPC(from: (host, port), while: current) {
-                self.moveAttempt(moved.move, to: moved.host, moved.port, end: .pcMoved)
-            }
+        let current = {
+            self.currentAttempt.withLock { $0 == connectionID } && self.state == .connecting
+                && self.hostInfo == nil && !self.awaitingPairing && !self.waitingForStream
         }
+        guard current() else { return }
+        if !alternatives.isEmpty {
+            await tryAnotherAddress(host: host, port: port, while: current)
+        } else if let moved = await movedPC(from: (host, port), while: current) {
+            moveAttempt(moved.move, to: moved.host, moved.port, end: .pcMoved)
+        }
+    }
+
+    /// An address in Recents can belong to a PC with pairing switched off.
+    private func unpairedService(_ host: String, _ port: UInt16) -> Bool {
+        attemptMove == nil && attemptPrivatePCs.isEmpty && !pairingStore.isPaired(host: host, port: port)
+            && unansweredScan(at: PairingStore.address(host: host, port: port)) == nil
     }
 
     /// An unpaired service can have several interfaces. Stay on this LAN
@@ -3425,7 +3434,7 @@ final class ConnectionManager: ObservableObject {
                 guard scannedKey?.scan != nil, savedPairing(host: other, port: port).map({ $0 == invitation }) ?? true else { continue }
                 scannedKey?.address = next
             } else {
-                guard !attemptPCKnown, !pairingStore.isPaired(host: other, port: port),
+                guard unpairedService(host, port), !pairingStore.isPaired(host: other, port: port),
                       unansweredScan(at: next) == nil, let name = attemptPCName else { continue }
                 knownBy = (next, name)
                 foundAddresses.insert(next)
@@ -3895,7 +3904,11 @@ final class ConnectionManager: ObservableObject {
             // A sleeping PC on USB calls back over the cable itself.
             guard let target else { return }
             let current = { !Task.isCancelled && self.state == .disconnected && self.wakePairing == token }
-            guard case .same(let host, let port, let move) = await self.askPC(target, token: token, for: limit, while: current),
+            // The PC signs IPv4 addresses. For a saved name, verify the
+            // adapter just contacted, then reconnect by the original name.
+            let probe = IPv4Address(target.host) == nil && !target.host.contains(":") ? card.host : nil
+            guard case .same(let host, let port, let move) = await self.askPC(target, token: token, for: limit,
+                                                                             probeHost: probe, while: current),
                   current() else { return }
             self.expect(target, token: token, move: move)
             self.connect(target: .udp(host: host, port: port))
