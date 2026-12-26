@@ -108,6 +108,7 @@ impl Card {
                     code,
                     qr,
                     remaining,
+                    control,
                 } = invitation
                 {
                     widgets::row_note(
@@ -159,6 +160,17 @@ impl Card {
                         qr(ui);
                     }
                     ui.add_space(12.0);
+                    let mut on = control;
+                    let title = super::Platform::current().says(
+                        tr("Let this browser control this PC"),
+                        tr("Let this browser control this Mac"),
+                    );
+                    widgets::setting_row(ui, title, "", 64.0, |ui| {
+                        widgets::toggle(ui, &mut on, title);
+                    });
+                    if on != control {
+                        action = Some(Action::Control(on));
+                    }
                 } else {
                     widgets::row_note(ui, tr("This code has expired."), TEXT_MUTED);
                 }
@@ -205,6 +217,7 @@ mod tests {
                             code: "001234".to_owned(),
                             qr: "https://example.invalid/#12345678.001234".to_owned(),
                             remaining: std::time::Duration::from_secs(90),
+                            control: false,
                         }
                     } else {
                         State::Ready

@@ -13,7 +13,7 @@ const TEMPORARY = new Set(['lost', 'offline', 'sleeping', 'powering_off', 'no_an
   'timeout', 'reconnect', 'restarting', 'unavailable', 'network_changed']);
 let connection, controls, shown, shownCallback, hideTimer, wake, stalled;
 const defaultLight = navigator.maxTouchPoints > 0 && (navigator.deviceMemory <= 3 || navigator.hardwareConcurrency <= 2);
-let rate, retriedPicture = false;
+let rate, retriedPicture = false, watchOnly, noteTimer;
 let saved, retryTimer, attempts = 0, returning = false;
 let scan = invitation();
 function remembered() {
@@ -216,11 +216,13 @@ function connect() {
       }
       cancelRetry();
       returning = !!saved;
+      watchOnly = login.input && message.input === false && !rate.explained;
       $('status').textContent = w.waiting;
       offerTouch(message.touch);
       if (message.tablet) {
         tablet(message);
         showViewer();
+        notice();
       }
     },
     screen: showScreen,
@@ -233,8 +235,8 @@ function connect() {
     picture: track => {
       if (video.tablet) return;
       video.srcObject = new MediaStream([track]);
-      notice();
       showViewer();
+      notice();
       play();
       countShown();
     },
@@ -300,6 +302,8 @@ function over(reason) {
   setup(reason);
   stalled = false;
   clearTimeout(hideTimer);
+  clearTimeout(noteTimer);
+  watchOnly = false;
   if (shownCallback !== undefined) video.cancelVideoFrameCallback(shownCallback);
   shownCallback = shown = video.tablet = undefined;
   $('mode').hidden = $('pad').hidden = $('play').hidden = $('again').hidden = true;
@@ -366,6 +370,14 @@ video.onloadeddata = () => {
 function notice(text) {
   if (!text && stalled) text = w.stalled;
   if (!text && waiting()) text = w.waiting;
+  if (!text && watchOnly && !$('viewer').hidden) {
+    rate.explained = true;
+    watchOnly = false;
+    text = w.watchOnly;
+    noteTimer = setTimeout(() => {
+      if ($('notice').textContent === w.watchOnly) notice();
+    }, 10000);
+  }
   $('notice').textContent = text || '';
   $('notice').hidden = !text;
 }

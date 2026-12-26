@@ -1397,5 +1397,9 @@
   "Sep {day}": "9月{day}日",
   "Oct {day}": "10月{day}日",
   "Nov {day}": "11月{day}日",
-  "Dec {day}": "12月{day}日"
+  "Dec {day}": "12月{day}日",
+  "Let this browser control this PC": "このブラウザからこのPCを操作できるようにする",
+  "Let this browser control this Mac": "このブラウザからこのMacを操作できるようにする",
+  "Can control": "操作可能",
+  "Watch only": "表示のみ"
 }

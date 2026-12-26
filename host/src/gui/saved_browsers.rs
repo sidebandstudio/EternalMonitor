@@ -92,6 +92,12 @@ fn rows(ui: &mut Ui, browsers: &[SavedBrowser]) -> Option<Option<[u8; 16]>> {
                     ("end", &date(browser.expires())),
                 ],
             );
+            let permission = if browser.control {
+                tr("Can control")
+            } else {
+                tr("Watch only")
+            };
+            let details = format!("{permission} · {details}");
             ui.push_id(browser.id, |ui| {
                 if remove(ui, &name, &details) {
                     action = Some(Some(browser.id));
@@ -168,6 +174,7 @@ mod tests {
             name: name.into(),
             added: 1780300800,
             last_used: 1782036000,
+            control: name.starts_with("Chrome"),
         });
         let render = std::env::var_os("ETERNAL_BROWSER_PICTURES");
         for (lang, scale) in [

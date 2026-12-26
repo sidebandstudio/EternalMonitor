@@ -62,6 +62,8 @@ pub enum BrowserAction {
     Read,
     Enable(bool),
     Begin,
+    /// Whether the open invitation allows control.
+    Control(bool),
     Cancel,
     Disconnect,
 }
@@ -78,6 +80,7 @@ pub enum BrowserState {
         code: String,
         qr: String,
         remaining: Duration,
+        control: bool,
     },
 }
 

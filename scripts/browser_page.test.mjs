@@ -335,3 +335,19 @@ test('a code keeps its digits however they are written', async () => {
   assert.equal(codeDigits('６７８９ ६७८९'), '678967');
   assert.equal(codeDigits('no code'), '');
 });
+
+test('the keyboard follows the PC choice even if the input channel opens later', async () => {
+  const {Connection} = await page('connection');
+  for (const input of [false, true]) {
+    let offered = false;
+    const connection = new Connection({ready() {}, input() { offered = true; }});
+    connection.tracks = {};
+    connection.sayWord = async () => {};
+    const channel = connection.input = {readyState: 'connecting'};
+    connection.heard({ready: true, input});
+    assert.equal(offered, false);
+    channel.readyState = 'open';
+    connection.showInput();
+    assert.equal(offered, input);
+  }
+});

@@ -19,6 +19,8 @@ pub struct Invitation {
     pub address: String,
     pub qr: String,
     pub remaining: Duration,
+    /// Whether this invitation allows control.
+    pub control: bool,
 }
 
 struct Card {
@@ -27,6 +29,7 @@ struct Card {
     until: Instant,
     next: Instant,
     tries: u8,
+    control: bool,
 }
 
 pub(super) type End = Option<&'static str>;
@@ -184,6 +187,7 @@ impl Door {
             until: at + LIFETIME,
             next: at,
             tries: 0,
+            control: false,
         });
         drop(state);
         self.invitation().ok_or("unavailable")
@@ -200,7 +204,15 @@ impl Door {
             address,
             code: card.code.clone(),
             remaining: card.until.saturating_duration_since(at),
+            control: card.control,
         })
+    }
+
+    /// A new card only lets a browser watch until the PC says otherwise.
+    pub fn allow_control(&self, control: bool) {
+        if let Some(card) = self.0.lock().card(now()) {
+            card.control = control;
+        }
     }
 
     pub fn cancel(&self) {
@@ -306,19 +318,20 @@ impl Proof {
         if state.generation != self.generation {
             return None;
         }
-        if self.returning {
-            state.book.find(&self.id, now_s())?;
+        let control = if self.returning {
+            state.book.find(&self.id, now_s())?.info.control
         } else {
-            if state.card(now())?.room != self.room {
-                return None;
-            }
+            let card = state.card(now()).filter(|card| card.room == self.room)?;
+            let control = card.control;
             state.card = None;
-        }
+            control
+        };
         drop(state);
         let (end, closed) = watch::channel(None);
         Some((
             Access {
                 proof: self,
+                control,
                 end,
                 details: Mutex::default(),
             },
@@ -335,6 +348,7 @@ tokio::task_local! {
 
 pub(super) struct Access {
     proof: Proof,
+    control: bool,
     end: watch::Sender<End>,
     details: Mutex<Option<(String, bool)>>,
 }
@@ -347,6 +361,10 @@ impl Access {
         }
         *self.details.lock() = Some((login.name(), login.remember));
         Ok(proof.id)
+    }
+
+    pub fn control(&self) -> bool {
+        self.control
     }
 
     pub fn ready(&self) -> Option<serde_json::Value> {
@@ -377,7 +395,9 @@ impl Access {
                 record.info.last_used = at;
                 record
             } else {
-                Record::new(proof.id, name.clone(), at).ok_or("saving_failed")?
+                let mut record = Record::new(proof.id, name.clone(), at).ok_or("saving_failed")?;
+                record.info.control = self.control;
+                record
             };
             let saved = serde_json::json!({"pass":token_hex(&proof.id), "credential":record.key});
             state
@@ -461,6 +481,28 @@ mod tests {
         assert!(door.invitation().is_none());
         door.begin().unwrap();
         assert!(door.proof(&door.rooms(false)[0]).is_ok());
+    }
+
+    #[test]
+    fn a_saved_browser_keeps_the_choice_on_the_card() {
+        let door = enabled();
+        for control in [true, false] {
+            assert!(!door.begin().unwrap().control);
+            let proof = door.proof(&door.rooms(false)[0]).unwrap();
+            door.allow_control(control);
+            let (access, _end) = proof.accept().unwrap();
+            assert_eq!(access.control(), control);
+            let login = Login {
+                remember: true,
+                input: !control,
+                ..Default::default()
+            };
+            let id = access.identity(&login, &[1; 16]).unwrap();
+            access.finish().unwrap();
+            assert_eq!(door.saved().last().unwrap().control, control);
+            let returning = door.proof(&token_hex(&id)).unwrap();
+            assert_eq!(returning.accept().unwrap().0.control(), control);
+        }
     }
 
     #[test]

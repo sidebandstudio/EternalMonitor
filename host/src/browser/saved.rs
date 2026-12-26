@@ -21,6 +21,7 @@ pub struct SavedBrowser {
     pub name: String,
     pub added: u64,
     pub last_used: u64,
+    pub control: bool,
 }
 
 impl SavedBrowser {
@@ -44,6 +45,7 @@ impl Record {
                 name,
                 added: now,
                 last_used: now,
+                control: false,
             },
             key,
         })

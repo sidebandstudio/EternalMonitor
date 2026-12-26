@@ -12,7 +12,7 @@ const INTERRUPTED_LIMIT = 6000;
 const WORD_EVERY = 500;
 
 export class Connection {
-  // `events`: ready({saved}), picture(track), sound(track), input(),
+  // `events`: ready({saved, input}), picture(track), sound(track), input(),
   // interrupted(true or false), leaving(), the last moment to send input, and
   // ended(reason). A reason is one of the PC's codes, or "lost", "timeout",
   // "unsupported", "crowded", "offline", "page_error" or "left". Nothing
@@ -102,6 +102,7 @@ export class Connection {
     if (this.ready && message.notice !== undefined) this.events.notice(message);
     if (!message.ready || this.ready) return;
     this.ready = true;
+    if (message.input === false) this.input = undefined;
     this.recovery = message.recovery === true;
     this.restoreRate = message.restoreRate === true;
     clearTimeout(this.loginTimer);

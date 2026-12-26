@@ -1397,5 +1397,9 @@
   "Sep {day}": "{day} sept.",
   "Oct {day}": "{day} oct.",
   "Nov {day}": "{day} nov.",
-  "Dec {day}": "{day} déc."
+  "Dec {day}": "{day} déc.",
+  "Let this browser control this PC": "Autoriser ce navigateur à contrôler ce PC",
+  "Let this browser control this Mac": "Autoriser ce navigateur à contrôler ce Mac",
+  "Can control": "Contrôle autorisé",
+  "Watch only": "Affichage seul"
 }

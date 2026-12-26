@@ -1397,5 +1397,9 @@
   "Sep {day}": "9月{day}日",
   "Oct {day}": "10月{day}日",
   "Nov {day}": "11月{day}日",
-  "Dec {day}": "12月{day}日"
+  "Dec {day}": "12月{day}日",
+  "Let this browser control this PC": "允许此浏览器控制这台电脑",
+  "Let this browser control this Mac": "允许此浏览器控制这台 Mac",
+  "Can control": "可控制",
+  "Watch only": "仅观看"
 }

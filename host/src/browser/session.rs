@@ -221,6 +221,10 @@ async fn enter(
         return Err(Refusal::Unsupported);
     }
     login.audio &= peer.takes_audio();
+    // The PC decides on control. A page can only leave it out.
+    login.input &= super::door::ACCESS
+        .try_with(super::door::Access::control)
+        .unwrap_or(cfg!(any(test, feature = "test-hooks")));
     let token = shared.pairing.lock().ack_token();
     let mut attempt = login.attempt(&token, shared.effective_fps())?;
     // A read-only browser watches at the host's size. Zero denotes no
@@ -274,6 +278,7 @@ async fn enter(
     }
     let touch = controls && login.input && ack.more & MORE_TOUCH != 0;
     if controls {
+        ready["input"] = json!(login.input);
         ready["touch"] = json!(touch);
         ready["tablet"] = json!(ack.host_caps & HOSTCAP_TABLET != 0);
         ready["width"] = json!(ack.stream_config.width);

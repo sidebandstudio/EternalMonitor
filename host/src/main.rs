@@ -453,6 +453,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         return State::Unavailable;
                     }
                 }
+                Action::Control(on) => door.allow_control(on),
                 Action::Cancel => door.cancel(),
                 Action::Disconnect => door.disconnect(),
             }
@@ -466,6 +467,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         code: invite.code,
                         qr: invite.qr,
                         remaining: invite.remaining,
+                        control: invite.control,
                     },
                     None => State::Ready,
                 },
