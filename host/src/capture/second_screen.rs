@@ -2459,8 +2459,15 @@ fn extend_if_stuck(
     // A new desktop can reuse the PC's old name. Take it immediately
     // only if the paths identify it. If DXGI lags, the ordinary poll
     // still has the rest of the original wait.
-    let output = identified_output(&driver.outputs(), &driver.active_paths()?)?;
-    selected().then_some(output)
+    let output = driver
+        .active_paths()
+        .and_then(|paths| identified_output(&driver.outputs(), &paths));
+    if output.is_none() {
+        // Don't immediately reuse the same, possibly retiring, DXGI name.
+        // Resume the ordinary wait on the next poll.
+        driver.sleep(super::VDD_POLL_INTERVAL);
+    }
+    output.filter(|_| selected())
 }
 
 /// Turn the display on, wait for it to attach, and record the result. A
@@ -9804,9 +9811,21 @@ mod tests {
 
     impl Driver for Startup<'_> {
         fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
+            if self.layout == "renaming" && self.fixed() {
+                return None;
+            }
             Some(paths(&self.outputs()))
         }
         fn outputs(&self) -> Vec<OutputInfo> {
+            if self.layout == "renaming"
+                && self
+                    .writes
+                    .borrow()
+                    .first()
+                    .is_some_and(|at| self.clock.elapsed.get() < *at + secs(0.1))
+            {
+                return vec![output("panel", true), output("old", false)];
+            }
             if self.fixed() {
                 extended(self.clock.elapsed.get())
             } else {
@@ -9894,6 +9913,7 @@ mod tests {
             "slow rename",
             "wakes near timeout",
             "restored during check",
+            "renaming",
             "changed during check",
             "third",
             "moved",
@@ -9947,12 +9967,14 @@ mod tests {
                     | "slow rename"
                     | "wakes near timeout"
                     | "restored during check"
+                    | "renaming"
             ) {
                 assert_eq!(next_step(&s, d.now()), Step::Switch, "{layout}");
+                assert_eq!(s.vdd_output.lock().as_deref(), Some("virtual"), "{layout}");
             }
             if matches!(
                 layout,
-                "one source" | "two sources" | "declined" | "wakes near timeout"
+                "one source" | "two sources" | "declined" | "wakes near timeout" | "renaming"
             ) {
                 assert_eq!(d.writes.borrow().len(), 1, "{layout}");
                 assert!((secs(13.0)..secs(14.0))
