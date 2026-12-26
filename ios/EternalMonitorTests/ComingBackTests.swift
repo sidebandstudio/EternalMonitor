@@ -250,7 +250,7 @@ final class ComingBackTests: XCTestCase {
             (.restarting, "", .problem(.pcNotStreaming(.restarting))),
             (.busy, "", .problem(.pcBusy)),
             (.versionUnsupported, "", .refusal),
-            (.tabletNeedsInput, "", .refusal),
+            (.tabletNeedsInput, "", .problem(.tabletNeedsInput)),
         ]
         for (status, reason, obstacle) in answers {
             for silentFirst in [false, true] {

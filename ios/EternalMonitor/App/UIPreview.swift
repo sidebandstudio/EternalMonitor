@@ -196,6 +196,7 @@ enum UIPreview {
             manager.preview(pc: nil, problem: .noReply(usb: false))
         case "error-unlisted": manager.previewTimeout(.unlisted)
         case "error-virtual": manager.previewTimeout(.virtualAddress)
+        case "error-tablet": manager.preview(problem: .tabletNeedsInput)
         case "error-mobile": manager.previewTimeout(.mobileData)
         case "error-visible":
             manager.previewTimeout(.visible)

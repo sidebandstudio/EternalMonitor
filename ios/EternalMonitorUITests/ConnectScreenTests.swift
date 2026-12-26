@@ -43,6 +43,16 @@ final class ConnectScreenTests: UITestCase {
         return host
     }
 
+    func testTabletRefusalOffersInputWithoutOpeningSettings() {
+        let app = launch("error-tablet", ["-playPCaudio", "NO", "-controlPC", "NO"])
+        let consent = app.buttons["connect.enableInput"]
+        XCTAssertTrue(consent.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["connect.retry"].exists)
+        XCTAssertTrue(app.swipeUp(toReveal: consent))
+        consent.tap()
+        XCTAssertTrue(consent.waitForNonExistence(timeout: 5))
+    }
+
     func testFirstAttemptOffersTheDownload() {
         let app = launch("error", ["-playPCaudio", "NO"])
         XCTAssertTrue(app.buttons["connect.download"].waitForExistence(timeout: 8), app.debugDescription)

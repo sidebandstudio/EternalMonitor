@@ -2401,6 +2401,7 @@ final class ConnectionManager: ObservableObject {
                 case .busy:
                     self.problem = .pcBusy
                 case .tabletNeedsInput:
+                    self.problem = .tabletNeedsInput
                     self.connectionError = L("Graphics tablet needs input. In Settings on this iPad, turn on \"Touch controls the PC\", then reconnect.", on: nil)
                 case .versionUnsupported:
                     self.versionMismatch = mismatch
@@ -4111,6 +4112,15 @@ final class ConnectionManager: ObservableObject {
         case .pcNotStreaming, .pcGraphicsCard: problem = nil
         default: break
         }
+    }
+
+    /// A refusal is never permission to send input. Only this button
+    /// changes the setting and releases a cable held after the refusal.
+    func enableTabletInput(_ settings: AppSettings) {
+        guard state == .disconnected, problem == .tabletNeedsInput else { return }
+        if sessionWantsOnlyDeck { beOnlyDeck(false) }
+        settings.controlPC = true
+        retry()
     }
 
     /// Try the last connection again: the cable when that is what failed,

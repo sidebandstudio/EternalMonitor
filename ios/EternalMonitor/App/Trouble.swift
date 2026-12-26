@@ -16,7 +16,7 @@ struct Phrase: Equatable {
 /// then one thing to do.
 struct Trouble: Equatable {
     enum Action: Equatable {
-        case retry, useCable, useWiFi, openSettings, editAddress, updateThisApp, pairAgain, pair, connect, forgetPC, forgetAll, scan
+        case enableInput, retry, useCable, useWiFi, openSettings, editAddress, updateThisApp, pairAgain, pair, connect, forgetPC, forgetAll, scan
     }
 
     /// The first instruction uses the usual detail. Further ones apply
@@ -71,7 +71,7 @@ struct Trouble: Equatable {
     /// on the cable. `again`: it sent no picture before either. `isPrivate`:
     /// whether only a private connection will do.
     init(_ problem: ConnectionProblem, help: ConnectionHelp? = nil, pc: Computer? = nil, known: Bool = true,
-         firstTry: Bool = false, comesBack: Bool = false, tryAgain: Bool = false, cable: Bool = false, again: Bool = false, isPrivate: Bool = false) {
+         firstTry: Bool = false, onlyDeck: Bool = false, comesBack: Bool = false, tryAgain: Bool = false, cable: Bool = false, again: Bool = false, isPrivate: Bool = false) {
         let waiting: String.LocalizationValue? = !comesBack ? nil : pc.map { "Waiting for \($0.inText)" } ?? "Waiting for your PC"
         let retry: Action? = comesBack && !tryAgain ? nil : .retry
         switch problem {
@@ -189,6 +189,11 @@ struct Trouble: Equatable {
                       pc: pc, named: { "It was stopped on \($0)" })
         case .pcEndedSessionOnError:
             self.init("exclamationmark.triangle", "The connection ended", "Try again to carry on where you were.")
+        case .tabletNeedsInput:
+            self.init("hand.tap", "Graphics tablet needs touch controls",
+                      onlyDeck ? "Switch from Deck to Graphics tablet and let touch control your computer."
+                          : "Turn on touch controls to draw and tap on your computer.",
+                      action: .enableInput)
         case .pcBusy:
             self.init("rectangle.on.rectangle", "Your PC is busy with another screen",
                       "Disconnect that one first, then try again.",
@@ -268,7 +273,7 @@ struct Trouble: Equatable {
 
     /// Not when the question is about the PC on the cable, when that is the
     /// one thing to do, or when it is the cable that doesn't work.
-    var offersCable: Bool { action != .pair && action != .useCable && otherwise != .useWiFi }
+    var offersCable: Bool { action != .enableInput && action != .pair && action != .useCable && otherwise != .useWiFi }
 
     /// The PC and this app are different versions.
     init(_ mismatch: VersionMismatch, pc: Computer? = nil) {

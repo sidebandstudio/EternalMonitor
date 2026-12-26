@@ -818,6 +818,7 @@ struct TroubleScreen: View {
 
     private func title(_ action: Trouble.Action) -> String {
         switch action {
+        case .enableInput: return L("Turn on and connect")
         case .retry: return L("Try again")
         case .useCable: return L("Use a cable")
         case .useWiFi: return L("Use Wi-Fi instead")
@@ -835,6 +836,7 @@ struct TroubleScreen: View {
 
     private func id(_ action: Trouble.Action) -> String {
         switch action {
+        case .enableInput: return "connect.enableInput"
         case .retry: return "connect.retry"
         case .useCable: return "connect.useCable"
         case .useWiFi: return "connect.useWiFi"

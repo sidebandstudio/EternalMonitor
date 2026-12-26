@@ -252,7 +252,8 @@ struct ConnectView: View {
             }
             let first = manager.firstContact && scanner.hosts.isEmpty
             return Trouble(problem, help: manager.connectionHelp, pc: manager.attemptComputer,
-                           known: manager.attemptPCKnown || manager.lostPC != nil, firstTry: first, comesBack: manager.comesBack(after: problem),
+                           known: manager.attemptPCKnown || manager.lostPC != nil, firstTry: first,
+                           onlyDeck: manager.sessionWantsOnlyDeck, comesBack: manager.comesBack(after: problem),
                            tryAgain: manager.needsTryAgain,
                            cable: manager.transportMode == "USB", again: manager.noPictureAgain,
                            isPrivate: !manager.attemptPrivatePCs.isEmpty)
@@ -390,6 +391,7 @@ struct ConnectView: View {
 
     private func act(_ action: Trouble.Action) {
         switch action {
+        case .enableInput: connectionManager.enableTabletInput(settings)
         case .retry: connectionManager.retry()
         case .useCable: useCable()
         // The search shows the computer, if this Wi-Fi has it.

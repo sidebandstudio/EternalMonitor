@@ -1280,6 +1280,23 @@ final class USBLinkFailureTests: XCTestCase {
         XCTAssertEqual(manager.state, .connecting, "Try again takes the cable at once")
     }
 
+    func testTurningOnInputReleasesTheCableHold() async throws {
+        let defaults = UserDefaults.standard
+        let saved = ["controlPC", "allowUSB", "onlyDeck", "drawingMode"].map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        for (key, _) in saved { defaults.set(false, forKey: key) }
+        let (manager, first) = try await connectOverCable(timing: answering)
+        var cables = [first]
+        defer { cables.forEach { $0.stop() }; manager.cancel() }
+        await refuse(.tabletNeedsInput)
+        try await until("refused") { manager.problem == .tabletNeedsInput }
+        manager.enableTabletInput(AppSettings())
+        cables.append(try await plugIn(manager))
+        await answer(hostCaps: HelloAck.hostCapTablet)
+        try await until("tablet") { manager.state == .connected }
+        XCTAssertTrue(manager.sessionWantsInput && manager.sessionTabletMode)
+    }
+
     /// A PC set to Graphics tablet turns this iPad down while touch control is
     /// off. The PC may go back to streaming, so the cable is answered again
     /// after a wait, without a tap on the iPad.
