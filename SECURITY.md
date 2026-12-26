@@ -38,7 +38,8 @@ Knowing these limits helps you judge whether a finding is new.
   private connections, updates or administrator rights. It can't remove, rename or
   imitate the buttons for a microphone, recording or going live. Other software already
   running as the same user is outside this limit.
-- The installer is not code-signed yet. Check its SHA-256 against the release page.
+- The Windows installer, the app and its update helper are code-signed by Ali Younes.
+  Each release page also lists the installer's SHA-256.
 - In-app updates (Windows) trust the network for nothing: the host fetches over
   HTTPS from an allowlist of GitHub hosts, and the installer must match the
   SHA-256 in both eternalmonitor.dev/latest.json and the GitHub release. A Beta
