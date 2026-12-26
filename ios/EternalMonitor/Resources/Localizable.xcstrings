@@ -15646,73 +15646,73 @@
         }
       }
     },
-    "Press a key on your computer." : {
+    "Wake your computer, then try again." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "اضغط على أي مفتاح على لوحة مفاتيح الكمبيوتر."
+            "value" : "أيقظ الكمبيوتر من السكون، ثم أعد المحاولة."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Drück eine Taste am Computer."
+            "value" : "Weck deinen Computer auf und versuch es dann noch einmal."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Press a key on your computer."
+            "value" : "Wake your computer, then try again."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Presiona una tecla en la computadora."
+            "value" : "Activa tu computadora y vuelve a intentarlo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Appuyez sur une touche du clavier de l’ordinateur."
+            "value" : "Sortez votre ordinateur de veille, puis réessayez."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "अपने कंप्यूटर पर कोई कुंजी दबाएँ।"
+            "value" : "अपने कंप्यूटर को स्लीप से जगाएँ, फिर दोबारा कोशिश करें।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "コンピューターでいずれかのキーを押してください。"
+            "value" : "コンピューターのスリープを解除してから、もう一度お試しください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "컴퓨터에서 아무 키나 누르세요."
+            "value" : "컴퓨터의 절전 모드를 해제한 다음 다시 시도하세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pressione uma tecla no computador."
+            "value" : "Tire o computador da suspensão e tente de novo."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Нажмите любую клавишу на клавиатуре компьютера."
+            "value" : "Выведите компьютер из спящего режима и повторите попытку."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "按一下电脑上的任意键。"
+            "value" : "请唤醒电脑，然后重试。"
           }
         }
       }
