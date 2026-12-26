@@ -48,6 +48,52 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(L("Try again", on: .mac), L("Try again"), "this one is the same for every computer")
     }
 
+    /// "PC" is a word of its own in these languages. "Tablet PC" is a name in Clip Studio Paint.
+    func testThePCIsNamedInTheLanguagesOwnWord() throws {
+        for code in ["ar", "zh-Hans", "ru"] {
+            for (key, value) in try table(code) {
+                let text = value.replacingOccurrences(of: "Tablet PC", with: "")
+                XCTAssertNil(text.range(of: #"\bPC\b"#, options: .regularExpression), "\(code): \(key)")
+            }
+        }
+    }
+
+    /// A Mac sleeps too, and forgetting is about every computer. English names
+    /// no kind in these, so no language does.
+    func testASentenceAboutAnyComputerNamesNoPC() throws {
+        for language in AppLanguage.allCases {
+            let strings = try table(language.rawValue)
+            for key in ["Press a key on it, then try again.", "Press a key on it. We'll connect as soon as it wakes.",
+                        "Asleep. The buttons come back when it wakes up.", "Over Wi-Fi, each one asks for its code again",
+                        "Remote keyboard", "None of its screens are on.", "Try again once EternalMonitor is open on it.",
+                        "Turn it on and open EternalMonitor, then try again.", "We'll connect as soon as it's back.",
+                        "We'll connect once it's back and EternalMonitor is open.", "Wake it up, and check that EternalMonitor is open.",
+                        "We can't get its address. Scan the code it shows instead.", "To use it again, you pair it with the code it shows.",
+                        "Could not remove saved pairings from this iPad.", "EternalMonitor should be open there"] {
+                let text = try XCTUnwrap(strings[key], "\(language.rawValue): \(key)")
+                XCTAssertNil(text.range(of: #"\bPC|ПК"#, options: .regularExpression), "\(language.rawValue): \(text)")
+            }
+        }
+    }
+
+    /// The button on the computer that leads to this device's settings, as
+    /// host/src/i18n/strings names it. A Mac has the same one as a PC.
+    func testTheWayToTheSettingsOnTheComputerNamesItsButton() {
+        let button: [AppLanguage: String] = [
+            .en: "iPad settings", .es: "Ajustes del iPad", .ar: "إعدادات iPad", .zhHans: "iPad 设置", .hi: "iPad की सेटिंग्स",
+            .ru: "Настройки iPad", .ja: "iPadの設定", .ptBR: "Configurações do iPad", .fr: "Paramètres de l’iPad",
+            .de: "iPad-Einstellungen", .ko: "iPad 설정",
+        ]
+        for language in AppLanguage.allCases {
+            LanguageStore.shared.choice = language
+            for isMac in [true, false] {
+                let words = SettingsMoved(pc: "Studio", isMac: isMac).words
+                XCTAssertTrue(words.contains(DeviceNoun.worded(button[language]!)), "\(language.rawValue): \(words)")
+                XCTAssertTrue(words.contains("Studio"), words)
+            }
+        }
+    }
+
     /// Every language has exactly English's strings, none empty, each with
     /// the same placeholders.
     func testEveryLanguageHasEveryString() throws {
@@ -176,6 +222,25 @@ final class RightToLeftMappingTests: XCTestCase {
             .map { CGPoint(x: Double($0.x) / 65535, y: Double($0.y) / 65535) }
     }
 
+    /// VoiceOver doesn't promise touch where Drawing mode takes none.
+    func testThePictureSaysThatFingersDoNothingInDrawingMode() {
+        let previous = LanguageStore.shared.choice
+        defer { LanguageStore.shared.choice = previous }
+        let relay = RelayTouchUIView()
+        for language in AppLanguage.allCases {
+            LanguageStore.shared.choice = language
+            for (mac, words) in [(false, L("Remote control surface. Touches control the PC.")),
+                                 (true, L("Remote control surface. Touches control the PC.", on: .mac))] {
+                relay.macKeys = mac
+                for drawing in [false, true, false] {
+                    relay.drawingMode = drawing
+                    relay.updateLanguage()
+                    XCTAssertEqual(relay.accessibilityLabel, drawing ? L("Drawing mode is on, so your fingers do nothing on the picture") : words)
+                }
+            }
+        }
+    }
+
     func testStreamSurfaceKeepsLeftToRightUnderArabic() throws {
         let relay = RelayTouchUIView()
         let window = host(
@@ -248,6 +313,13 @@ final class KeyboardBarLanguageTests: XCTestCase {
         waitUntil({ done.configuration?.title == "تم" }, "Done did not relabel to Arabic")
         XCTAssertEqual(control.accessibilityValue, "قيد التشغيل")
         XCTAssertEqual(alt.accessibilityValue, "متوقف")
+
+        // Home and End are read out by the names their keyboards print.
+        LanguageStore.shared.choice = .de
+        let home = try XCTUnwrap(button("keyboard.key.74", in: bar)), end = try XCTUnwrap(button("keyboard.key.77", in: bar))
+        waitUntil({ home.accessibilityLabel == "Pos1" }, "Home is not read out in German")
+        XCTAssertEqual(end.accessibilityLabel, "Ende")
+        XCTAssertEqual(home.configuration?.title, "Home")
 
         LanguageStore.shared.choice = .en
         waitUntil({ done.configuration?.title == "Done" }, "Done did not relabel to English")

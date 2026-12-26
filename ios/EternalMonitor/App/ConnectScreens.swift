@@ -404,11 +404,12 @@ struct AddressEntry: Equatable {
         new.count - old.count > 1 && (old.isEmpty || !new.hasPrefix(old))
     }
 
-    /// The last address that worked, to change rather than type again.
-    mutating func fill(from settings: AppSettings) {
-        guard host.isEmpty, !settings.lastHost.isEmpty else { return }
-        host = settings.lastHost
-        if settings.lastPort != 0 { port = String(settings.lastPort) }
+    /// The last address that worked, to change rather than type again. A
+    /// connection saves it, and `AppSettings` may have read it before that.
+    static var last: AddressEntry {
+        guard let host = UserDefaults.standard.string(forKey: "lastHost"), !host.isEmpty else { return .init() }
+        let port = UInt16(clamping: UserDefaults.standard.integer(forKey: "lastPort"))
+        return port == 0 ? .init(host: host) : .init(host: host, port: String(port))
     }
 }
 
@@ -431,7 +432,7 @@ struct AddressScreen: View {
             let beside = tight && geometry.size.width > 560 && !textSize.isAccessibilitySize
             ConnectPage(margin: tight ? 10 : 54) {
                 ConnectTitle(text: L("Type your computer's address"), size: tight ? 26 : 34)
-                ConnectText(text: L("On the computer, open Settings, then Advanced. Copy the address you see there."))
+                ConnectText(text: L("On the computer, open Settings, then Advanced. In version 0.3, open Stream instead. Copy the address you see there."))
                 fields {
                     field(.host, L("Computer address"), "192.168.1.20", $entry.host, .URL)
                         .onChange(of: entry.host) { old, new in
@@ -797,6 +798,7 @@ struct TroubleScreen: View {
         case .connect: return L("Connect")
         case .forgetPC: return L("Forget this PC", on: trouble.kind)
         case .forgetAll: return L("Forget paired computers")
+        case .scan: return L("Scan the code")
         }
     }
 
@@ -813,6 +815,7 @@ struct TroubleScreen: View {
         case .connect: return "connect.openly"
         case .forgetPC: return "connect.forgetPC"
         case .forgetAll: return "connect.forgetAll"
+        case .scan: return "connect.qr"
         }
     }
 }

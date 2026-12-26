@@ -555,6 +555,29 @@ fn the_texts_are_about_the_device_there_is() {
     assert_eq!(says(Device::Ipad, forget), forget);
 }
 
+/// A text whose English names no device is read for an iPhone just as well,
+/// and in a household with both nothing swaps the name.
+#[test]
+fn texts_about_every_device_name_no_ipad() {
+    for lang in Lang::ALL {
+        let strings = strings(lang);
+        for key in ["Listen on", "Each one types a new code next time."] {
+            let text = &strings[key];
+            assert!(!text.contains("iPad"), "{}: {text:?}", lang.code());
+        }
+    }
+}
+
+/// The rate is any number, and only the unit fits behind each of them.
+#[test]
+fn russian_rates_fit_any_number() {
+    for (key, text) in strings(Lang::Ru) {
+        if key.contains("{count} pictures a second") {
+            assert!(text.contains("{count} fps"), "{text:?}");
+        }
+    }
+}
+
 #[test]
 fn small_things_are_counted_in_every_language() {
     for lang in Lang::ALL {

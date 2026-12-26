@@ -67,7 +67,14 @@ const TOKEN: [u8; 16] = [0x22; 16];
 const QR_KEY: [u8; 16] = [0x11; 16];
 const DEVICE: &str = "Test iPhone";
 const DEVICE_ID: u64 = 7;
-const MAC_DOWNLOAD: &str = "https://eternalmonitor.dev/download.html?channel=beta";
+/// The two kinds of builds, and where newer ones of each are.
+const BUILDS: [(&str, &str); 2] = [
+    (
+        "0.4.0-beta.20261224.1",
+        "https://eternalmonitor.dev/download.html?channel=beta",
+    ),
+    ("0.4.0", "https://eternalmonitor.dev/download.html"),
+];
 const SIDE: &str = "Where your iPhone sits. Use the arrow keys.";
 const ASK_PICTURE: &str = "Your Mac can't share its screen yet";
 const ASK_NETWORK: &str = "Your iPhone or iPad can't find this Mac on the network";
@@ -366,7 +373,7 @@ fn the_mac_window_offers_what_the_mac_host_does_and_nothing_else() {
     a_mac_plays_too_only_when_someone_chose_that(&mac, &mut results);
     each_permission_has_one_button(&mac, &mut results);
     a_mac_without_its_list_says_why(&mac);
-    an_older_app_needs_the_beta(&mac, &mut results);
+    an_older_app_needs_a_newer_one(&mac, &mut results);
     the_short_tour_speaks_of_a_mac(&mac, &mut results);
     a_second_screen_that_failed_mirrors_and_says_so(&mac, &mut results);
     a_picture_that_stops_offers_no_repair(&mac);
@@ -756,9 +763,10 @@ fn each_permission_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     snapshot(&mut home, "mac-screen-recording-off");
 
     // Back from System Settings, macOS wants the app opened again.
+    // Whether it is on by now, the app can't tell before that.
     home.state_mut().sent_for_screen_recording();
     home.run_steps(4);
-    assert_eq!(buttons(&home, open), 0);
+    assert_eq!(buttons(&home, open), 1);
     assert_eq!(buttons(&home, "Reopen EternalMonitor"), 1);
     snapshot(&mut home, "mac-reopen");
     results.extend_harness(&mut home);
@@ -773,6 +781,10 @@ fn each_permission_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     assert_eq!(buttons(&home, open), 1);
     assert_eq!(buttons(&home, "iPhone settings"), 1);
     snapshot(&mut home, "mac-screen-recording-off-connected");
+    home.state_mut().sent_for_screen_recording();
+    home.run_steps(4);
+    assert_eq!(buttons(&home, open), 1);
+    assert_eq!(buttons(&home, "Reopen EternalMonitor"), 1);
 
     *shared.capture_block.lock() = None;
     picture(&shared, wifi());
@@ -928,8 +940,8 @@ fn the_short_tour_speaks_of_a_mac(mac: &Mac, results: &mut SnapshotResults) {
 }
 
 /// A Mac never takes an app from before the private connection, so it offers
-/// only the Beta app. During the first start as well.
-fn an_older_app_needs_the_beta(mac: &Mac, results: &mut SnapshotResults) {
+/// only the newer app that goes with it. During the first start as well.
+fn an_older_app_needs_a_newer_one(mac: &Mac, results: &mut SnapshotResults) {
     const WANTS: &str = "A device with an older app wants to connect";
     for first in [false, true] {
         let mut settings = settings();
@@ -945,8 +957,33 @@ fn an_older_app_needs_the_beta(mac: &Mac, results: &mut SnapshotResults) {
         ask(&shared);
         home.run_steps(4);
         assert!(shows(&home, WANTS));
-        assert_eq!(buttons(&home, "Get the Beta app"), 1);
-        assert_eq!(buttons(&home, "Let it connect"), 0);
+        for (version, says, get, page) in [
+            (
+                "0.4.0-beta.20261224.1",
+                "The Beta app on that device has it.",
+                "Get the Beta app",
+                "https://eternalmonitor.dev/download.html?channel=beta",
+            ),
+            (
+                "0.4.0",
+                "Update EternalMonitor on that device.",
+                "Get the app",
+                "https://apps.apple.com/app/id6774838098",
+            ),
+        ] {
+            home.state_mut().as_version(version);
+            home.run_steps(4);
+            let says = format!("This Mac only takes the private connection. {says}");
+            assert!(shows(&home, &says), "{version}");
+            assert_eq!(buttons(&home, "Let it connect"), 0);
+            // The first start has a "Get the app" further down.
+            let card = home
+                .get_all_by_role_and_label(Role::Button, get)
+                .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+            card.unwrap().click();
+            assert_eq!(opened(&mut home).as_deref(), Some(page));
+            home.run_steps(4);
+        }
         snapshot(
             &mut home,
             ["mac-older-app", "mac-older-app-first"][usize::from(first)],
@@ -1378,6 +1415,12 @@ fn home_fits_in_every_language(mac: &Mac, results: &mut SnapshotResults) {
         home.run_steps(4);
         nothing_is_covered(&home, SMALLEST.x, &format!("{code}, no local network"));
         shared.local_network_refused.store(false, Ordering::SeqCst);
+        *shared.capture_block.lock() = Some(CaptureBlock::ScreenRecordingDenied);
+        let mut sent = window(&shared, SMALLEST);
+        sent.state_mut().sent_for_screen_recording();
+        sent.run_steps(4);
+        nothing_is_covered(&sent, SMALLEST.x, &format!("{code}, open it again"));
+        *shared.capture_block.lock() = None;
         v3::enable_in(&shared, &mac.dir.join("credentials"), NoKeychain);
         home.run_steps(4);
         nothing_is_covered(&home, SMALLEST.x, &format!("{code}, no private connection"));
@@ -1503,12 +1546,16 @@ fn updates_are_off(shared: &SharedControl, dir: &Path, results: &mut SnapshotRes
     ] {
         assert!(window.query_by_label(control).is_none(), "{control}");
     }
-    // "Try the Beta", further up, has its own Download.
-    let lowest = window
-        .get_all_by_role_and_label(Role::Button, "Download")
-        .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
-    lowest.unwrap().click();
-    assert_eq!(opened(&mut window).as_deref(), Some(MAC_DOWNLOAD));
+    for (version, page) in BUILDS {
+        window.state_mut().as_version(version);
+        // "Try the Beta", further up, has its own Download.
+        let lowest = window
+            .get_all_by_role_and_label(Role::Button, "Download")
+            .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+        lowest.unwrap().click();
+        assert_eq!(opened(&mut window).as_deref(), Some(page));
+        window.run_steps(4);
+    }
 
     // This Mac is older than the app: it says so, and where the new one is.
     press(&mut window, "Back");
@@ -1530,10 +1577,14 @@ fn updates_are_off(shared: &SharedControl, dir: &Path, results: &mut SnapshotRes
         assert!(window.query_by_label(offer).is_none(), "{offer}");
     }
     snapshot(&mut window, "mac-version-mismatch");
-    window
-        .get_by_role_and_label(Role::Button, "Download")
-        .click();
-    assert_eq!(opened(&mut window).as_deref(), Some(MAC_DOWNLOAD));
+    for (version, page) in BUILDS {
+        window.state_mut().as_version(version);
+        window
+            .get_by_role_and_label(Role::Button, "Download")
+            .click();
+        assert_eq!(opened(&mut window).as_deref(), Some(page));
+        window.run_steps(4);
+    }
     window.get_by_role_and_label(Role::Button, "OK").click();
     window.run_steps(4);
     assert!(window

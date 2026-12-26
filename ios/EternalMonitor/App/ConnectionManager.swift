@@ -98,6 +98,10 @@ final class ConnectionManager: ObservableObject {
     @Published var fps: Double = 0
     @Published var transportMode: String = "WiFi"
     @Published var connectionError: String?
+    /// `connectionError` as a scan left it.
+    private var scanError: String?
+    /// What is in the way is a code that led nowhere, not a computer.
+    var scanFailed: Bool { connectionError != nil && connectionError == scanError }
     /// A connection problem in plain words, with its next action. Shown in
     /// place of `connectionError` when set.
     @Published var problem: ConnectionProblem? {
@@ -937,13 +941,17 @@ final class ConnectionManager: ObservableObject {
                 deck.previewPages(notReady: nil, connected: true, mac: mac, answers: false)
             }
         }
-        guard trouble == "leaves" else { return }
+        guard trouble == "leaves" || trouble == "leaves-and-returns" else { return }
         // A second after somebody did something.
         Task { @MainActor in
             while deck.used == 0 { try? await Task.sleep(for: .milliseconds(50)) }
             try? await Task.sleep(for: .seconds(1))
             deck.stop()
             (state, reconnectAttempt, problem) = (.disconnected, 1, .reconnecting(attempt: 1, of: 6))
+            guard trouble == "leaves-and-returns" else { return }
+            try? await Task.sleep(for: .seconds(25))
+            (state, reconnectAttempt, problem) = (.connected, 0, nil)
+            deck.previewPages(notReady: nil, connected: true, mac: mac, answers: true)
         }
     }
 
@@ -1453,6 +1461,7 @@ final class ConnectionManager: ObservableObject {
         case .wrongScheme: L("That code isn't from EternalMonitor. Scan the one your computer shows.")
         default: L("That code couldn't be read. Scan it again, or type the address.")
         }
+        scanError = connectionError
     }
 
     /// `found`: the address is the one Bonjour listed for the PC, so the PC
@@ -2151,7 +2160,7 @@ final class ConnectionManager: ObservableObject {
                 self.record(.info, "ctrl", message)
             }
         }
-        channel.onSessionEstablished = { [weak self, weak receiver, weak assembler, weak decoder, weak connection] info in
+        channel.onSessionEstablished = { [weak self, weak channel, weak receiver, weak assembler, weak decoder, weak connection] info in
             let tablet = info.hostCaps & HelloAck.hostCapTablet != 0
             let hasDeck = info.hostCaps & HelloAck.hostCapDeck != 0
             let noPicture = tablet || onlyDeck && hasDeck
@@ -2238,7 +2247,7 @@ final class ConnectionManager: ObservableObject {
                     self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds)
                 }
                 let seen = self.now()
-                self.keepAppleDevicesSighting(info.hostCaps & HelloAck.hostCapUSB == 0
+                self.keepAppleDevicesSighting(info.hostCaps & HelloAck.hostCapUSB == 0 && !self.sessionHostIsMac
                     ? AppleDevicesSighting(target: pcTarget, at: seen,
                                            until: seen.addingTimeInterval(self.timing.appleDevicesNoteSeconds))
                     : nil)
@@ -2396,6 +2405,9 @@ final class ConnectionManager: ObservableObject {
                 // No reconnect attempt is spent while the PC says why it
                 // isn't streaming. If it stops answering, the timeout says so.
                 self.waitingForStream = true
+                // A code on its way there goes on being sent. Its screen would
+                // hide what to do on the PC.
+                if self.pairingPrompt?.submitting == true { self.pairingPrompt = nil }
                 self.problem = .pcNotStreaming(wait)
                 self.lostPC?.reason = .pcNotStreaming(wait)
                 self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds)
@@ -3632,12 +3644,14 @@ final class ConnectionManager: ObservableObject {
         guard let watch = pcReturn, let host = pc.address,
               let token = savedPairing(host: watch.host, port: watch.port) else { return false }
         if host != watch.host {
-            let route = homeAddress(host) ? await localRoute(host, pc.port) : nil
+            let isHome = homeAddress(host)
+            let route = isHome ? await localRoute(host, pc.port) : nil
+            // No way there yet, as while Wi-Fi joins: looked for again in the
+            // next round. The PC may have left the list during the look.
+            guard !Task.isCancelled, pcReturnMayTry, pcReturn?.awaits(pc) == true, !isHome || route != nil else { return false }
             guard let route, MovedPC.isLocal(host, over: route) else {
-                if !Task.isCancelled, pcReturn != nil {
-                    pcReturn?.didTry(pc)
-                    record(.info, "connection", "pc_return result=not_local")
-                }
+                pcReturn?.didTry(pc)
+                record(.info, "connection", "pc_return result=not_local")
                 return false
             }
         }

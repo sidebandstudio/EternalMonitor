@@ -5,7 +5,9 @@ import SwiftUI
 @MainActor
 final class StreamControlsModel: ObservableObject {
     @Published private(set) var isOpen = false
-    @Published var page = ControlPanel.Page.tiles
+    @Published var page = ControlPanel.Page.tiles {
+        didSet { if page != oldValue { leavesPage() } }
+    }
     @Published var focus: ControlPanel.Action?
     /// The on-screen keyboard, wanted. It waits while the panel is open.
     @Published var keyboard = false
@@ -58,6 +60,16 @@ final class StreamControlsModel: ObservableObject {
     }
 
     func toggle() { isOpen ? close() : open() }
+
+    /// Other controls are there now, and the keyboard is on none of them. The
+    /// tabs stay, and so do the names of the Deck's own pages below them.
+    func leavesPage(ofDeck: Bool = false) {
+        switch focus {
+        case .tab: break
+        case .deckPage where ofDeck: break
+        default: focus = nil
+        }
+    }
 
     /// The panel opens where it was closed: on the buttons, or on the screen's
     /// own controls.
@@ -490,8 +502,9 @@ struct StreamControls: View {
 
     private func show(_ page: ControlPanel.Page) {
         let back: ControlPanel.Action = model.page == .area ? .area : .position
+        let focused = model.focus != nil
         withAnimation(Motion.fade) { model.page = page }
-        guard model.focus != nil else { return }
+        guard focused else { return }
         let side = connection.screen.side.flatMap { $0 == .between ? nil : $0 } ?? .right
         model.focus = page == .tiles ? back : page == .position ? .side(side) : .matchDisplay
     }
@@ -505,18 +518,35 @@ struct StreamControls: View {
     }
 
     private func key(_ key: PanelKey) {
-        switch key {
-        case .close: model.close()
-        case .press: if let focus = model.focus { act(focus) } else { fallthrough }
-        default:
-            if case .slider(let slider) = model.focus, key == .left || key == .right {
-                let now = slider == .size ? scale : slider == .horizontal ? horizontal : vertical
-                let to = now + (key == .right ? 0.05 : -0.05)
-                return slide(slider, min(slider.range.upperBound, max(slider.range.lowerBound, to)))
+        if key == .close { return model.close() }
+        let there = frames.frames(in: places)
+        // Only what is still there and switched on is pressed.
+        if let focus = model.focus, there[focus] != nil {
+            var slider: ControlPanel.Slider?
+            if case .slider(let its) = focus, key == .left || key == .right { slider = its }
+            if key == .press || slider != nil {
+                // Nobody presses what they don't see: first it comes back.
+                if frames.hides(focus) { frames.reveal?(focus) } else if let slider { move(slider, by: key == .right ? 0.05 : -0.05) } else { act(focus) }
+                return
             }
-            model.focus = PanelFocus.after(model.focus, key == .press ? .next : key, in: frames.of,
-                                           rightToLeft: language.layoutDirection == .rightToLeft)
         }
+        model.focus = PanelFocus.after(model.focus, key == .press ? .next : key, in: there,
+                                       rightToLeft: language.layoutDirection == .rightToLeft)
+    }
+
+    /// What the panel shows now.
+    private var places: Set<PanelFrames.Place> {
+        var places: Set<PanelFrames.Place> = [.page(model.page)]
+        if model.tour != nil { places.insert(.tour) }
+        if model.page == .tiles { places.insert(.foot) }
+        if model.page == .tiles || model.page == .deck { places.insert(.tabs) }
+        if model.page == .deck, let page = DeckPanel.page(of: connection.deck.deck.pages ?? []) { places.insert(.deck(page.id)) }
+        return places
+    }
+
+    private func move(_ slider: ControlPanel.Slider, by step: Double) {
+        let now = slider == .size ? scale : slider == .horizontal ? horizontal : vertical
+        slide(slider, min(slider.range.upperBound, max(slider.range.lowerBound, now + step)))
     }
 }
 

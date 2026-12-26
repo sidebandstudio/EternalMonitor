@@ -5,13 +5,18 @@ import SwiftUI
 struct DeckEditing<Content: View>: View {
     @ObservedObject var model: DeckModel
     @EnvironmentObject private var controls: StreamControlsModel
+    @EnvironmentObject private var connection: ConnectionManager
     var isOn = false
     @ViewBuilder let content: (DeckEditor) -> Content
 
     @State private var name = ""
 
+    /// Nothing new gets to the computer now. What was typed stays until it
+    /// does.
+    private var isAway: Bool { !model.isConnected || connection.signalLost }
+
     var body: some View {
-        content(DeckEditor(isOn: isOn, edit: { edit in
+        content(DeckEditor(isOn: isOn, isAway: isAway, edit: { edit in
             if case .name(let button) = edit { name = button.name }
             controls.deckEdit = edit
         }, change: change))
@@ -20,7 +25,7 @@ struct DeckEditing<Content: View>: View {
             .onChange(of: model.changeFailure) { _, failure in if failure != nil { Haptics.play(.failed) } }
             .sheet(isPresented: shows { if case .name = $0 { false } else { true } }) {
                 switch controls.deckEdit {
-                case .add(let page): DeckAdd(model: model, page: page, change: change).appLanguage()
+                case .add(let page): DeckAdd(model: model, page: page, isAway: isAway, change: change).appLanguage()
                 case .picture(let button): DeckPictures(button: button) { change(.picture(button.id, $0)) }.appLanguage()
                 case .name, nil: EmptyView()
                 }
@@ -30,8 +35,10 @@ struct DeckEditing<Content: View>: View {
                 Button(L("Cancel"), role: .cancel) {}
                 if case .name(let button) = controls.deckEdit {
                     // Without one it has its own again.
-                    Button(L("Save")) { change(.name(button.id, name.isEmpty ? nil : name)) }
+                    Button(L("Save")) { change(.name(button.id, name.isEmpty ? nil : name)) }.disabled(isAway)
                 }
+            } message: {
+                if isAway { Text(L("No connection. Trying again by itself.")) }
             }
     }
 
@@ -45,6 +52,7 @@ struct DeckEditing<Content: View>: View {
         ZStack {
             if let failure = model.changeFailure {
                 pill { Text(failure).foregroundStyle(Theme.warning) }
+                    .accessibilityIdentifier("deck.why")
                     .onAppear { AccessibilityNotification.Announcement(failure).post() }
             } else if model.showsUndo {
                 Button { change(.undo) } label: {
@@ -84,6 +92,7 @@ extension View {
 private struct DeckAdd: View {
     @ObservedObject var model: DeckModel
     let page: UInt32
+    let isAway: Bool
     let change: (DeckSaid.Change) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -142,9 +151,19 @@ private struct DeckAdd: View {
             }
             .navigationDestination(item: $own) { own in
                 switch own {
-                case .keys: OwnKeys(mac: model.isMac) { put(.keys(mods: $0, key: $1)) }
-                case .web: OwnPage(mac: model.isMac) { put(.web($0)) }
+                case .keys: OwnKeys(mac: model.isMac, isAway: isAway) { put(.keys(mods: $0, key: $1)) }
+                case .web: OwnPage(mac: model.isMac, isAway: isAway) { put(.web($0)) }
                 }
+            }
+        }
+        // On each of its pages, above the keyboard.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if isAway {
+                Text(L("No connection. Trying again by itself."))
+                    .font(.app(15, .medium)).foregroundStyle(Theme.warning).multilineTextAlignment(.center).padding(12)
+                    .frame(maxWidth: .infinity).background(Theme.surface)
+                    .accessibilityIdentifier("deck.away")
+                    .onAppear { AccessibilityNotification.Announcement(L("No connection. Trying again by itself.")).post() }
             }
         }
         .tint(Theme.accent)
@@ -201,6 +220,7 @@ private struct OfferRow: View {
 
 private struct OwnPage: View {
     let mac: Bool
+    let isAway: Bool
     let add: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var address = ""
@@ -223,11 +243,11 @@ private struct OwnPage: View {
         .scrollContentBackground(.hidden)
         .background(Theme.canvas)
         .navigationTitle(L("Web page"))
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("Add"), action: finish).disabled(address.isEmpty) } }
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("Add"), action: finish).disabled(address.isEmpty || isAway) } }
     }
 
     private func finish() {
-        guard !address.isEmpty else { return }
+        guard !address.isEmpty, !isAway else { return }
         add(address)
         dismiss()
     }
@@ -235,14 +255,16 @@ private struct OwnPage: View {
 
 struct OwnKeys: View {
     let mac: Bool
+    let isAway: Bool
     let add: ([String], String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var mods: Set<String>
     @State private var character = ""
     @State private var named = ""
 
-    init(mac: Bool, add: @escaping ([String], String) -> Void) {
+    init(mac: Bool, isAway: Bool, add: @escaping ([String], String) -> Void) {
         self.mac = mac
+        self.isAway = isAway
         self.add = add
         // Most shortcuts begin with it.
         mods = [mac ? "cmd" : "ctrl"]
@@ -302,7 +324,7 @@ struct OwnKeys: View {
                     add(Self.holds(mac: mac).map(\.id).filter(mods.contains), key)
                     dismiss()
                 }
-                .disabled(key.isEmpty)
+                .disabled(key.isEmpty || isAway)
             }
         }
     }

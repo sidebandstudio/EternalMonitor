@@ -93,10 +93,7 @@ impl super::AnalyzerApp {
                             camera.stop();
                         }
                     }
-                    TrayAction::Mode(mode) => {
-                        let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
-                        self.set_screen_mode(mode, running);
-                    }
+                    TrayAction::Mode(mode) => self.choose_in_tray(mode),
                 },
             }
         }
@@ -151,7 +148,7 @@ impl super::AnalyzerApp {
                 .as_ref()
                 .map(|info| info.device_name.clone())
                 .unwrap_or_default(),
-            mode,
+            mode: self.chosen_in_tray(),
             camera: self.camera_on(),
         }
     }

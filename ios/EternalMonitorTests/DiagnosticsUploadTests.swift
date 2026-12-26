@@ -116,6 +116,42 @@ final class DiagnosticsUploadTests: XCTestCase {
         ])
     }
 
+    func testTheStatusSaysDisabledWhileSharingIsOff() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { try? FileManager.default.removeItem(at: directory); defaults.removePersistentDomain(forName: suite) }
+        let network = URLSessionConfiguration.ephemeral
+        network.protocolClasses = [HeldUpload.self]
+        func launch() -> DiagnosticsUpload {
+            DiagnosticsUpload(directory: directory, configuration: .init(endpoint: URL(string: "https://upload.invalid/v1/events")!, ingestKey: "write-only", allowHTTP: false),
+                              defaults: defaults, sessionConfiguration: network, automaticallyFlush: false)
+        }
+        let first = launch()
+        defer { first.shutdown() }
+        first.record(level: "error", category: "decode", message: "status=-12909", timestamp: Date())
+        _ = await first.status()
+        HeldUpload.started = expectation(description: "sending")
+        first.flushSoon()
+        await fulfillment(of: [HeldUpload.started!], timeout: 10)
+        // Off while a request is on its way. Its end comes after that.
+        first.setEnabled(false)
+        for _ in 0..<20 {
+            let status = await first.status()
+            XCTAssertTrue(status.hasPrefix("Automatic upload disabled;"), status)
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        // The app starts again with the switch still off.
+        let second = launch()
+        defer { second.shutdown() }
+        let off = await second.status()
+        XCTAssertTrue(off.hasPrefix("Automatic upload disabled;"), off)
+        second.setEnabled(true)
+        let on = await second.status()
+        XCTAssertFalse(on.contains("disabled"), on)
+    }
+
     func testWrongAcknowledgementKeepsOutboxUntilMatchingRetry() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let suite = UUID().uuidString
@@ -203,5 +239,14 @@ private final class DiagnosticsUploadProtocol: URLProtocol, @unchecked Sendable 
         client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: ["accepted_batch": ack]))
         client?.urlProtocolDidFinishLoading(self)
     }
+    override func stopLoading() {}
+}
+
+/// A request that gets no answer until it is cancelled.
+private final class HeldUpload: URLProtocol, @unchecked Sendable {
+    static var started: XCTestExpectation?
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() { Self.started?.fulfill() }
     override func stopLoading() {}
 }

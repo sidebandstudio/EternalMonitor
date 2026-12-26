@@ -320,7 +320,7 @@ fn the_plain_choices_come_first_and_the_numbers_stay_folded() {
             .next()
             .map(|node| node.rect().top())
     };
-    let order: Vec<f32> = ["Everyday", "Your iPads", "Help", "Advanced"]
+    let order: Vec<f32> = ["Everyday", "Your devices", "Help", "Advanced"]
         .into_iter()
         .map(|heading| top(&window, heading).unwrap_or_else(|| panic!("no {heading}")))
         .collect();
@@ -368,8 +368,8 @@ fn the_plain_choices_come_first_and_the_numbers_stay_folded() {
     window.get_by_label(&format!("Version {}", env!("CARGO_PKG_VERSION")));
     for row in [
         "Check for updates automatically",
-        "Ask new iPads for a code",
-        "Forget all iPads",
+        "Ask new devices for a code",
+        "Forget all devices",
         "Send feedback",
         "Share technical details",
     ] {
@@ -594,8 +594,8 @@ fn advanced_opens_without_moving_the_rows_above() {
     let (_, mut window) = settings_at(quiet(), vec2(820.0, 900.0), 1.0, 1.0 / 60.0);
     let above = [
         "Everyday",
-        "Your iPads",
-        "Forget all iPads",
+        "Your devices",
+        "Forget all devices",
         "Something not working?",
         "Share technical details",
         "Advanced",

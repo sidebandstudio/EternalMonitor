@@ -21,7 +21,7 @@ use eternal_host::control::{
     CaptureTarget, GuiControl, SharedControl, SupervisorCommand, TabletLeft, VddStatus,
     CAPTURE_VIRTUAL_SENTINEL,
 };
-use eternal_host::gui::{AnalyzerApp, Platform};
+use eternal_host::gui::{AnalyzerApp, Platform, ScreenMode};
 use eternal_host::pairing::{NewPairing, Pairing};
 use eternal_host::settings::{KnownIpad, SettingsFile, Welcome};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
@@ -34,11 +34,11 @@ use eternal_host::vdd_settings::Orientation;
 use eternal_wire::camera::wire::{self, Doing, State, Wanted};
 use eternal_wire::v2::control::{
     ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES, FEATURE_DECK,
-    FEATURE_ONLY_DECK, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE,
-    MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE,
-    SCREEN_SOUND, SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_BETWEEN, SOUND_HERE,
-    SOUND_NOT_HERE, SOUND_ONLY_HERE, SOUND_ON_BOTH, TEXT_BIGGER, TOUR_BROKEN_OFF, TOUR_DONE,
-    TOUR_ON, TURN_SIDEWAYS, TURN_UPRIGHT,
+    FEATURE_ONLY_DECK, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FEATURE_WANTS_INPUT, FIT_FILL,
+    FIT_WHOLE_PICTURE, MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE,
+    SCREEN_SIDE, SCREEN_SOUND, SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_BETWEEN,
+    SOUND_HERE, SOUND_NOT_HERE, SOUND_ONLY_HERE, SOUND_ON_BOTH, TEXT_BIGGER, TOUR_BROKEN_OFF,
+    TOUR_DONE, TOUR_ON, TURN_SIDEWAYS, TURN_UPRIGHT,
 };
 
 #[path = "support/tapper.rs"]
@@ -319,6 +319,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     each_mode_says_what_it_does(&pc, &mut results);
     a_click_on_a_monitor_draws_on_it(&pc, &mut results);
     an_ipad_that_cannot_be_a_tablet_ends_that_mode(&pc);
+    mirror_is_there_while_the_window_waits_as_a_tablet(&pc);
     the_button_turns_the_screen_and_says_how_it_stands(&pc, &mut results);
     the_ipad_changes_what_this_page_shows(&pc, &mut results);
     quick_taps_on_the_ipad_restart_the_stream_once(&pc);
@@ -338,12 +339,13 @@ fn home_from_the_code_to_the_picture_and_back() {
     what_is_in_the_way_has_one_button(&pc, &mut results);
     the_window_of_a_cable_that_did_not_connect(&pc, &mut results);
     a_device_becomes_a_deck_and_a_screen_again(&pc, &mut results);
+    a_deck_brings_the_question_about_the_next_start_too(&pc);
     a_second_screen_that_failed_mirrors_and_says_so(&pc, &mut results);
     the_open_window_asks_for_the_cable(&pc);
     a_cable_goes_unused(&pc, &mut results);
     a_known_ipad_is_waited_for_by_name(&pc, &mut results);
     an_iphone_is_never_called_an_ipad(&pc);
-    a_beta_waits_for_an_iphone_or_an_ipad(&pc, &mut results);
+    the_window_waits_for_an_iphone_or_an_ipad(&pc, &mut results);
     a_code_nobody_here_asked_for_is_replaced(&pc);
     a_device_that_asks_is_seen_on_every_page(&pc, &mut results);
     an_older_app_is_let_in_with_a_click(&pc, &mut results);
@@ -491,7 +493,7 @@ fn a_disconnected_ipad_waits_for_its_button(pc: &Pc, results: &mut SnapshotResul
     snapshot(&mut home, "home-disconnected");
 
     // Another iPad can connect meanwhile.
-    press(&mut home, "Connect another iPad");
+    press(&mut home, "Connect another device");
     home.get_by_role_and_label(Role::Image, "QR code");
     press(&mut home, "Back to Test iPad");
     press(&mut home, "Connect again");
@@ -520,7 +522,7 @@ fn a_disconnected_ipad_waits_for_its_button(pc: &Pc, results: &mut SnapshotResul
     home.run_steps(4);
     press(&mut home, "Forget");
     press(&mut home, "Back");
-    press(&mut home, "Connect another iPad");
+    press(&mut home, "Connect another device");
     home.get_by_role_and_label(Role::Image, "QR code");
     press(&mut home, "Back");
     press(&mut home, "Connect again");
@@ -993,6 +995,86 @@ fn a_click_on_a_monitor_draws_on_it(pc: &Pc, results: &mut SnapshotResults) {
     home.get_by_role_and_label(Role::RadioButton, "Built-in screen");
     snapshot(&mut home, "home-tablet-three-monitors");
     results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// A device that may only look can't connect in that mode, and nothing else on
+/// the page would leave it.
+fn mirror_is_there_while_the_window_waits_as_a_tablet(pc: &Pc) {
+    struct Chosen<'a>(&'a SharedControl);
+    impl ConfigSource for Chosen<'_> {
+        fn host_name(&self) -> String {
+            Fixture(self.0).host_name()
+        }
+        fn stream_config(&self) -> StreamConfig {
+            Fixture(self.0).stream_config()
+        }
+        fn pairing(&self) -> Option<&parking_lot::Mutex<Pairing>> {
+            Some(&self.0.pairing)
+        }
+        fn tablet_mode(&self) -> bool {
+            self.0.tablet_requested.load(Ordering::SeqCst)
+        }
+    }
+    let comes = |shared: &SharedControl, nonce: u32| {
+        let ControlMessage::Hello2(hello) = hello_with(nonce, TOKEN, FEATURE_TABLET) else {
+            unreachable!()
+        };
+        let looks = ControlMessage::Hello2(Hello2 {
+            feature_caps: hello.feature_caps & !FEATURE_WANTS_INPUT,
+            ..hello
+        });
+        let mut session = shared.session.lock();
+        let actions = session.handle_control(wifi(), 0, looks, &Chosen(shared), Instant::now());
+        actions.new_target == Some(wifi())
+    };
+    let tablet = SettingsFile {
+        tablet_mode: true,
+        ..mirror()
+    };
+    let new = SettingsFile {
+        welcome: Welcome::Connect,
+        ..tablet.clone()
+    };
+    for (n, (settings, size)) in [
+        (known_ipad(tablet.clone()), OPENS),
+        (tablet.clone(), SMALLEST),
+        (new, SMALLEST),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        pc.save(settings);
+        let shared = shared();
+        shared.tablet_requested.store(true, Ordering::SeqCst);
+        let (mut home, commands) = window(&shared, size, 1.0);
+        home.run_steps(4);
+        assert!(!comes(&shared, 40), "it can't draw");
+        assert!(shows(&home, "Graphics tablet"));
+        pictured(&mut home, &format!("home-waits-as-tablet-{n}"));
+        press(&mut home, "Use Mirror");
+        assert!(!shows(&home, "Graphics tablet") && !shows(&home, "Use Mirror"));
+        assert!(!pc.saved().tablet_mode, "it stays that way");
+        assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+        assert!(comes(&shared, 41));
+        picture(&shared, wifi());
+        home.run_steps(4);
+        let now = ["Test iPad shows this screen", "You're connected"][usize::from(n == 2)];
+        assert!(shows(&home, now));
+    }
+
+    // Not where nothing connects anyway, or in another mode.
+    pc.save(tablet);
+    let shared = shared();
+    shared.tablet_requested.store(true, Ordering::SeqCst);
+    PIPELINE_STATS.lock().pipeline_running = false;
+    let (home, _commands) = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "Start streaming") && !shows(&home, "Use Mirror"));
+    drop(home);
+    pc.save(mirror());
+    PIPELINE_STATS.lock().pipeline_running = true;
+    let (home, _commands) = window(&self::shared(), OPENS, 1.0);
+    assert!(!shows(&home, "Use Mirror"));
     pc.afresh();
 }
 
@@ -1824,7 +1906,7 @@ fn what_is_in_the_way_has_one_button(pc: &Pc, results: &mut SnapshotResults) {
 
     pc.afresh();
     PIPELINE_STATS.lock().pipeline_running = false;
-    let off = "Click Start streaming so your iPad can connect.";
+    let off = "Click Start streaming so your iPhone or iPad can connect.";
     state("home-off", off, "Start streaming", false);
 
     let holder = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
@@ -1848,7 +1930,7 @@ fn what_is_in_the_way_has_one_button(pc: &Pc, results: &mut SnapshotResults) {
         block_all_inbound,
     };
     let rule = Rule::unscoped(&exe.to_string_lossy(), false, PRIVATE);
-    let blocked = "Your iPad can't reach this PC";
+    let blocked = "Your iPhone or iPad can't reach this PC";
     set_test_report(Some(judge(
         &[network(false)],
         &[rule],
@@ -1873,7 +1955,7 @@ fn what_is_in_the_way_has_one_button(pc: &Pc, results: &mut SnapshotResults) {
     let (home, _commands) = window(&shared(), OPENS, 1.0);
     assert!(shows(
         &home,
-        "Your cable works without one: open EternalMonitor on your iPad."
+        "Your cable works without one: open EternalMonitor on your iPhone or iPad."
     ));
     pc.afresh();
 
@@ -2137,7 +2219,107 @@ fn a_device_becomes_a_deck_and_a_screen_again(pc: &Pc, results: &mut SnapshotRes
     assert_eq!(shared.deck.fills_the_device(), Some(false));
     assert!(chosen(&home, "Graphics tablet") && pc.saved().tablet_mode);
     assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+
+    // The same from the tray: the mode it had, and another one.
+    let tray = |home: &Harness<'_, AnalyzerApp>| home.state().chosen_in_tray();
+    assert_eq!(tray(&home), Some(ScreenMode::Tablet));
+    shared.deck.sample_on_a_device(Some(true));
+    home.run_steps(4);
+    assert_eq!(tray(&home), None, "it shows its buttons");
+    home.state_mut().choose_in_tray(ScreenMode::Tablet);
+    home.run_steps(4);
+    assert_eq!(shared.deck.fills_the_device(), Some(false));
+    assert_eq!(tray(&home), Some(ScreenMode::Tablet));
+    assert!(commands.try_recv().is_err());
+    for mode in [ScreenMode::Second, ScreenMode::Mirror] {
+        shared.deck.sample_on_a_device(Some(true));
+        home.state_mut().choose_in_tray(mode);
+        home.run_steps(4);
+        assert_eq!(shared.deck.fills_the_device(), Some(false));
+        assert_eq!(tray(&home), Some(mode));
+        assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+    }
+    // An older app has no buttons to leave.
+    shared.deck.sample_on_a_device(None);
+    home.state_mut().choose_in_tray(ScreenMode::Second);
+    home.run_steps(4);
+    assert_eq!(tray(&home), Some(ScreenMode::Second));
+    assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
     results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// Whoever goes straight to the buttons is asked as well, once. The tour is
+/// still to come, and waits for a screen.
+fn a_deck_brings_the_question_about_the_next_start_too(pc: &Pc) {
+    let installed = || {
+        let shared = new_install(pc);
+        shared.disconnect_ipad();
+        shared
+    };
+    let buttons = |shared: &SharedControl| {
+        let buttons = hello_with(
+            13,
+            TOKEN,
+            FEATURE_CHECKS_UPDATES | FEATURE_DECK | FEATURE_ONLY_DECK,
+        );
+        connect_with(shared, wifi(), Duration::ZERO, buttons);
+    };
+    let change = |home: &Harness<'_, AnalyzerApp>| {
+        home.get_by_role_and_label(Role::Button, "Change the buttons")
+            .rect()
+    };
+    for size in [OPENS, SMALLEST] {
+        let shared = installed();
+        let (mut home, _commands) = window(&shared, size, 1.0);
+        buttons(&shared);
+        home.run_steps(2);
+        assert!(shows(&home, "Test iPad has your buttons"));
+        assert!(!shows(&home, START_QUESTION), "not at once");
+        seconds(&mut home, 4);
+        assert!(shows(&home, START_QUESTION));
+        assert!(!shows(&home, TOUR_SIDE) && pc.saved().tour_due);
+        home.get_by_role_and_label(Role::Button, "Disconnect");
+        pictured(&mut home, &format!("home-deck-question-{}", size.x));
+        // Windows refuses (always, outside Windows): it stays, and says so.
+        press(&mut home, "Yes");
+        home.get_by_label_contains("Windows didn't allow it.");
+        assert!(pc.saved().ask_start_on_boot && !pc.saved().start_on_boot);
+        // Nothing moves under the pointer that has just clicked it away.
+        let before = change(&home);
+        home.get_by_role_and_label(Role::Button, "Not now").click();
+        home.run_steps(3);
+        assert!(!shows(&home, START_QUESTION));
+        assert_eq!(change(&home), before);
+        assert!(!pc.saved().ask_start_on_boot && !pc.saved().start_on_boot);
+
+        // Never again, as a screen neither. The tour comes there.
+        let (mut home, _commands) = window(&shared, size, 1.0);
+        seconds(&mut home, 4);
+        assert!(!shows(&home, START_QUESTION));
+        shared.disconnect_ipad();
+        seconds(&mut home, 1);
+        live(&shared, wifi());
+        seconds(&mut home, 6);
+        assert!(!shows(&home, START_QUESTION) && shows(&home, TOUR_SIDE));
+    }
+
+    // A Mac can't do that yet.
+    let shared = installed();
+    buttons(&shared);
+    let (supervisor_tx, _commands) = std::sync::mpsc::channel();
+    let control = GuiControl {
+        shared,
+        supervisor_tx,
+    };
+    let mut home = Harness::builder()
+        .with_size(OPENS)
+        .with_step_dt(1.0 / 4.0)
+        .wgpu()
+        .build_eframe(|cc| AnalyzerApp::for_platform(cc, control, Platform::Mac));
+    seconds(&mut home, 5);
+    assert!(shows(&home, "Test iPad has your buttons"));
+    assert!(!shows(&home, START_QUESTION));
     pc.afresh();
 }
 
@@ -2216,7 +2398,7 @@ fn a_known_ipad_is_waited_for_by_name(pc: &Pc, results: &mut SnapshotResults) {
     };
     assert!(!code(&home));
     snapshot(&mut home, "home-back");
-    press(&mut home, "Connect another iPad");
+    press(&mut home, "Connect another device");
     assert!(code(&home));
     press(&mut home, "Back to Test iPad");
     assert!(!code(&home));
@@ -2241,7 +2423,7 @@ fn a_known_ipad_is_waited_for_by_name(pc: &Pc, results: &mut SnapshotResults) {
     assert!(shows(&home, "Ready when you are"));
     assert!(shows(
         &home,
-        "Open EternalMonitor on your iPad. Tap this PC there if it doesn't connect by itself."
+        "Open EternalMonitor on your iPhone or iPad. Tap this PC there if it doesn't connect by itself."
     ));
     assert!(code(&home));
     results.extend_harness(&mut home);
@@ -2263,7 +2445,7 @@ fn a_code_nobody_here_asked_for_is_replaced(pc: &Pc) {
 /// shows. Whoever doesn't know it goes on where they were.
 fn a_device_that_asks_is_seen_on_every_page(pc: &Pc, results: &mut SnapshotResults) {
     let pages: [(&[&str], &str); 7] = [
-        (&["Settings"], "Ask new iPads for a code"),
+        (&["Settings"], "Ask new devices for a code"),
         (&["Settings", "Advanced", "Performance"], "Connected iPad"),
         (&["Settings", "Open"], "Use with your AI agent"),
         (&["iPad settings"], "Not connected"),
@@ -2328,7 +2510,7 @@ fn a_device_that_asks_is_seen_on_every_page(pc: &Pc, results: &mut SnapshotResul
 /// An iPad from before the private connection, at a PC that turns such away:
 /// one card says so, with a way out.
 fn an_older_app_is_let_in_with_a_click(pc: &Pc, results: &mut SnapshotResults) {
-    const WANTS: &str = "An iPad with an older app wants to connect";
+    const WANTS: &str = "A device with an older app wants to connect";
     let turns_away = || {
         pc.afresh();
         let shared = shared();
@@ -2343,24 +2525,47 @@ fn an_older_app_is_let_in_with_a_click(pc: &Pc, results: &mut SnapshotResults) {
     ask(&shared);
     home.run_steps(4);
     assert!(shows(&home, WANTS));
-    home.get_by_role_and_label(Role::Button, "Get the Beta app");
+    // The app that goes with this one, and never the other. The picture is of
+    // the finished one.
+    let private = "You can let older apps in for 30 days, but that isn't private.";
+    for (version, says, get, page) in [
+        (
+            "0.4.0-beta.20261224.1",
+            "The Beta app is.",
+            "Get the Beta app",
+            "https://eternalmonitor.dev/download.html?channel=beta",
+        ),
+        (
+            "0.4.0",
+            "The new app is.",
+            "Get the app",
+            "https://apps.apple.com/app/id6774838098",
+        ),
+    ] {
+        home.state_mut().as_version(version);
+        home.run_steps(4);
+        assert!(shows(&home, &format!("{private} {says}")), "{version}");
+        home.get_by_role_and_label(Role::Button, get).click();
+        assert_eq!(opened(&mut home).as_deref(), Some(page));
+        home.run_steps(4);
+    }
     // What the page has below stays in sight.
-    let last = home.get_by_role_and_label(Role::Button, "My iPad can't find this PC");
+    let last = home.get_by_role_and_label(Role::Button, "My iPhone or iPad can't find this PC");
     assert!(last.rect().bottom() < OPENS.y - 8.0, "{:?}", last.rect());
     snapshot(&mut home, "home-older-app");
     assert!(!takes(&shared), "only a click lets it in");
     press(&mut home, "Let it connect");
     assert!(takes(&shared) && !shows(&home, WANTS));
-    assert!(shows(&home, "Now connect again on the iPad."));
+    assert!(shows(&home, "Now connect again on that device."));
     snapshot(&mut home, "home-older-app-let-in");
     // Not once Settings has turned them away again.
     eternal_host::transport::v3::take_older(&shared, false);
     home.run_steps(4);
-    assert!(!shows(&home, "Now connect again on the iPad."));
+    assert!(!shows(&home, "Now connect again on that device."));
     ask(&shared);
     home.run_steps(4);
     press(&mut home, "Let it connect");
-    assert!(takes(&shared) && shows(&home, "Now connect again on the iPad."));
+    assert!(takes(&shared) && shows(&home, "Now connect again on that device."));
     // It does, and types the code as every new one.
     let mut again = hello(13, [0; 16]);
     if let ControlMessage::Hello2(hello) = &mut again {
@@ -2372,7 +2577,7 @@ fn an_older_app_is_let_in_with_a_click(pc: &Pc, results: &mut SnapshotResults) {
     drop(session);
     home.run_steps(4);
     assert!(shows(&home, "Type this code on Test iPad"));
-    assert!(!shows(&home, "Now connect again on the iPad."));
+    assert!(!shows(&home, "Now connect again on that device."));
     results.extend_harness(&mut home);
 
     let shared = turns_away();
@@ -2388,7 +2593,7 @@ fn an_older_app_is_let_in_with_a_click(pc: &Pc, results: &mut SnapshotResults) {
 
 /// A second iPad asks for the code while the first one shows the screen.
 fn another_ipad_gets_the_code_after_disconnect(pc: &Pc, results: &mut SnapshotResults) {
-    const WANTS: &str = "Another iPad wants to connect";
+    const WANTS: &str = "Another device wants to connect";
     let other = PeerId::udp(SocketAddr::from(([192, 0, 2, 78], 50000)));
     for (lets_it, elsewhere) in [(false, false), (false, true), (true, true)] {
         pc.afresh();
@@ -2428,7 +2633,7 @@ fn another_ipad_gets_the_code_after_disconnect(pc: &Pc, results: &mut SnapshotRe
             first.unwrap().click();
             home.run_steps(4);
             assert!(shared.session.lock().session_id().is_none());
-            assert!(shows(&home, "Type this code on your iPad"));
+            assert!(shows(&home, "Type this code on your iPhone or iPad"));
         }
         results.extend_harness(&mut home);
     }
@@ -2948,7 +3153,10 @@ fn the_short_tour_is_done_in_the_window(pc: &Pc, results: &mut SnapshotResults) 
     let (mut home, _commands) = window(&shared, OPENS, 1.0);
     press(&mut home, "Help");
     press(&mut home, "Show the short tour");
-    assert!(shows(&home, "It comes once your iPad shows a picture"));
+    assert!(shows(
+        &home,
+        "It comes once your iPhone or iPad shows a picture"
+    ));
     live(&shared, wifi());
     seconds(&mut home, 6);
     assert!(shows(&home, TOUR_SIDE));
@@ -3385,7 +3593,7 @@ fn an_iphone_is_never_called_an_ipad(pc: &Pc) {
     pc.save(known_ipad(mirror()));
     let shared = shared();
     let (mut home, _commands) = window(&shared, OPENS, 1.0);
-    assert!(shows(&home, "Connect another iPad"));
+    assert!(shows(&home, "Connect another device"));
     let ControlMessage::Hello2(ipad) = hello(13, TOKEN) else {
         unreachable!()
     };
@@ -3421,14 +3629,23 @@ fn an_iphone_is_never_called_an_ipad(pc: &Pc) {
     pc.afresh();
 }
 
+/// The page the window opened with the last click.
+fn opened(home: &mut Harness<'_, AnalyzerApp>) -> Option<String> {
+    (0..4).find_map(|_| {
+        home.step();
+        let commands = &home.output().platform_output.commands;
+        commands.iter().find_map(|command| match command {
+            egui::OutputCommand::OpenUrl(open) => Some(open.url.clone()),
+            _ => None,
+        })
+    })
+}
+
 /// Until it knows which one it is.
-fn a_beta_waits_for_an_iphone_or_an_ipad(pc: &Pc, results: &mut SnapshotResults) {
+fn the_window_waits_for_an_iphone_or_an_ipad(pc: &Pc, results: &mut SnapshotResults) {
     pc.afresh();
     let shared = shared();
     let (mut home, _commands) = window(&shared, OPENS, 1.0);
-    assert!(shows(&home, "Your iPad goes here"), "a finished version");
-    home.state_mut().go_with_iphones();
-    home.run_steps(4);
     assert!(shows(&home, "Your iPhone or iPad goes here"));
     assert!(shows(&home, "Ready for your iPhone or iPad"));
     snapshot(&mut home, "home-either");
@@ -3466,18 +3683,14 @@ fn a_beta_waits_for_an_iphone_or_an_ipad(pc: &Pc, results: &mut SnapshotResults)
         );
         assert!(actions.new_target.is_some());
         picture(&shared, wifi());
-        let (mut home, _commands) = window(&shared, OPENS, 1.0);
-        home.state_mut().go_with_iphones();
-        home.run_steps(4);
+        let (home, _commands) = window(&shared, OPENS, 1.0);
         assert!(shows(&home, sound) && shows(&home, settings));
         let mut either = home.query_all_by_label_contains("iPhone or iPad");
         assert!(either.next().is_none());
         drop(either);
         drop(home);
 
-        let (mut home, _commands) = window(&self::shared(), OPENS, 1.0);
-        home.state_mut().go_with_iphones();
-        home.run_steps(4);
+        let (home, _commands) = window(&self::shared(), OPENS, 1.0);
         assert!(shows(&home, settings));
         assert!(!shows(&home, "iPhone or iPad settings"));
     }
@@ -3522,6 +3735,13 @@ impl Film {
 const RENAME: &str = "Rename this PC";
 const NAME: &str = "Name of this PC";
 
+/// A picture for whoever asks for one with `EM_PICTURES`, a folder.
+fn pictured(home: &mut Harness<'_, AnalyzerApp>, name: &str) {
+    if let Some(folder) = std::env::var_os("EM_PICTURES") {
+        save(home, &PathBuf::from(folder).join(format!("{name}.png")));
+    }
+}
+
 /// The pencil is there, and says which name it changes.
 fn pencil(home: &Harness<'_, AnalyzerApp>, name: &str) {
     let pencil = home.get_by_role_and_label(Role::Button, RENAME);
@@ -3551,7 +3771,7 @@ fn the_pc_gets_the_name_its_user_gives_it(pc: &Pc, results: &mut SnapshotResults
     let shared = shared();
     let (mut home, _commands) = window(&shared, OPENS, 1.0);
     pencil(&home, "DESK-PC");
-    assert_eq!(tap_this_pc(&home), "Tap DESK-PC on your iPad.");
+    assert_eq!(tap_this_pc(&home), "Tap DESK-PC on your iPhone or iPad.");
     press(&mut home, RENAME);
     assert!(shows(
         &home,
@@ -3603,9 +3823,40 @@ fn the_pc_gets_the_name_its_user_gives_it(pc: &Pc, results: &mut SnapshotResults
     press(&mut home, "Save");
     assert_eq!(shared.computer.shown(), "Brother's PC");
     assert_eq!(pc.saved().computer_name.as_deref(), Some("Brother's PC"));
-    assert_eq!(tap_this_pc(&home), "Tap Brother's PC on your iPad.");
+    assert_eq!(
+        tap_this_pc(&home),
+        "Tap Brother's PC on your iPhone or iPad."
+    );
     snapshot(&mut home, "home-named");
     results.extend_harness(&mut home);
+
+    // A name that can't be saved says so and stays in the box. It goes there
+    // as soon as it can.
+    let folder = pc.dir.join("EternalMonitor");
+    let writes = |mode| {
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
+        std::fs::set_permissions(&folder, mode).unwrap();
+    };
+    let lost = "This change couldn't be saved. It is gone when EternalMonitor starts again.";
+    writes(0o500);
+    type_name(&mut home, "Brother's PC", "Studio");
+    press(&mut home, "Save");
+    let box_is_open = |home: &Harness<'_, AnalyzerApp>| {
+        let field = home.query_by_role_and_label(Role::TextInput, NAME);
+        field.is_some()
+    };
+    let (said, field) = (shows(&home, lost), box_is_open(&home));
+    writes(0o700);
+    assert!(said && field);
+    let saved = pc.saved().computer_name;
+    assert_eq!(saved.as_deref(), Some("Brother's PC"), "not yet");
+    pictured(&mut home, "home-name-not-saved");
+    press(&mut home, "Save");
+    assert!(!shows(&home, lost) && !box_is_open(&home));
+    assert_eq!(pc.saved().computer_name.as_deref(), Some("Studio"));
+    type_name(&mut home, "Studio", "Brother's PC");
+    press(&mut home, "Save");
+    home.run_steps(20);
 
     // The next launch knows it, and an empty one goes back.
     let shared = self::shared();
@@ -3841,7 +4092,7 @@ fn the_first_start_goes_on_by_itself(pc: &Pc) {
     assert!(!shows(&home, "Now scan this code"));
     assert!(shows(&home, "Skip"));
     // Another one gets the code.
-    press(&mut home, "Connect another iPad");
+    press(&mut home, "Connect another device");
     assert!(shows_image(&home, "QR code"));
     assert!(
         shows(&home, "Now scan this code") || shows(&home, "Your iPhone or iPad is plugged in")

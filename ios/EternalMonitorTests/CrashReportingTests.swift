@@ -250,6 +250,21 @@ final class CrashReportingTests: XCTestCase {
         }
     }
 
+    /// Everything a crash report brings along is named in the app's privacy
+    /// manifest, for the same purpose and as part of no tracking.
+    func testThePrivacyManifestNamesCrashData() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))
+        let manifest = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any])
+        let types = try XCTUnwrap(manifest["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+        let named = { (name: String) -> NSDictionary? in
+            guard var type = types.first(where: { $0["NSPrivacyCollectedDataType"] as? String == name }) else { return nil }
+            type["NSPrivacyCollectedDataType"] = nil
+            return type as NSDictionary
+        }
+        let crash = try XCTUnwrap(named("NSPrivacyCollectedDataTypeCrashData"))
+        XCTAssertEqual(crash, named("NSPrivacyCollectedDataTypeOtherDiagnosticData"))
+    }
+
     // MARK: - Foreground marker
 
     private func marker(version: String = "0.3.4 (370)", _ defaults: UserDefaults) -> ForegroundMarker {

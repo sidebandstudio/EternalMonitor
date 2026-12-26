@@ -899,15 +899,19 @@ impl AnalyzerApp {
         if let Some(way) = way {
             ui.add_space(8.0);
             let mut fix = None;
-            problem_card(ui, &way.title, &way.body, |ui| {
-                let label = match way.action {
-                    Action::Firewall(_) | Action::Cable { fix: true } => tr("Fix it"),
-                    _ => return self.action_button(ui, way.action, snap),
-                };
-                if widgets::button(ui, Tone::Primary, None, label).clicked() {
-                    fix = Some(way.action);
-                }
-            });
+            if way.action == Action::Reopen {
+                self.reopen_card(ui, way, snap);
+            } else {
+                problem_card(ui, &way.title, &way.body, |ui| {
+                    let label = match way.action {
+                        Action::Firewall(_) | Action::Cable { fix: true } => tr("Fix it"),
+                        _ => return self.action_button(ui, way.action, snap),
+                    };
+                    if widgets::button(ui, Tone::Primary, None, label).clicked() {
+                        fix = Some(way.action);
+                    }
+                });
+            }
             // What comes up is said before the click.
             let comes = match way.action {
                 Action::Firewall(_) => Some(tr(
@@ -928,6 +932,28 @@ impl AnalyzerApp {
             // The headline has it when it shows as well.
             if blocked || !disconnected {
                 self.ipad_settings_below(ui);
+            }
+        }
+        // A device that may not control this PC can't connect in this mode, and
+        // the choice of the mode only comes with a device.
+        if platform == Platform::Windows && self.tablet_mode() && !blocked {
+            let mut mirror = false;
+            ui.add_space(8.0);
+            raised_card(ui, "waits-as-tablet", |ui| {
+                let label = tr("Use Mirror");
+                split(
+                    ui,
+                    widgets::button_width(ui, None, label),
+                    |ui| {
+                        widgets::wrapped(ui, tr("Graphics tablet"), strong);
+                        widgets::wrapped(ui, tr("Draw here, watch your PC"), muted);
+                    },
+                    |ui| mirror = widgets::button(ui, Tone::Secondary, None, label).clicked(),
+                );
+            });
+            ui.add_space(12.0);
+            if mirror {
+                self.set_screen_mode(ScreenMode::Mirror, snap.pipeline_running);
             }
         }
         // The page has no code for an iPad that has been here: it comes back
@@ -1023,6 +1049,27 @@ impl AnalyzerApp {
             {
                 app.home.another = true;
             }
+        });
+    }
+
+    /// The user was in System Settings. Whether they switched it on there
+    /// can't be read before the next start, so the way back stays.
+    fn reopen_card(&mut self, ui: &mut Ui, way: &InTheWay, snap: &StatsSnapshot) {
+        problem_frame(ui, |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                widgets::wrapped(ui, &way.title, strong);
+                widgets::wrapped(ui, &way.body, muted);
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    self.action_button(ui, way.action, snap);
+                    let settings = tr("Open System Settings");
+                    if widgets::button(ui, Tone::Ghost, None, settings).clicked() {
+                        Permission::ScreenRecording.open_settings();
+                    }
+                });
+            });
         });
     }
 
@@ -1180,7 +1227,7 @@ impl AnalyzerApp {
         now: f64,
     ) -> f32 {
         if info.only_deck() {
-            return self.live_deck(ui, info, snap.pipeline_running);
+            return self.live_deck(ui, info, snap.pipeline_running, now);
         }
         let mode = self.screen_mode();
         let arrives = self
@@ -1292,9 +1339,13 @@ impl AnalyzerApp {
         }
         if let Some(permission) = client.permission.filter(|_| !arrives) {
             let way = permission.in_the_way(self.sent_for_screen_recording);
-            problem_card(ui, &way.title, &way.body, |ui| {
-                self.action_button(ui, way.action, snap)
-            });
+            if way.action == Action::Reopen {
+                self.reopen_card(ui, &way, snap);
+            } else {
+                problem_card(ui, &way.title, &way.body, |ui| {
+                    self.action_button(ui, way.action, snap)
+                });
+            }
             ui.add_space(12.0);
             // Without a picture it stands where the headline would.
             if permission == Permission::ScreenRecording {
@@ -1307,24 +1358,11 @@ impl AnalyzerApp {
             return ui.cursor().top();
         }
 
-        if self.ask_start_on_boot && self.settings_start_on_boot {
-            // Already on: nothing to ask.
-            self.answer_start_on_boot(false);
-        }
         let top = ui.cursor().top();
         let mut answered = self.tour_offer(ui, client, now);
-        // The Mac host can't open by itself yet.
-        let ask = self.ask_start_on_boot && self.platform == Platform::Windows;
-        let wait = ASK_AFTER - self.home.live_for(now);
-        if self.tour_comes_first() {
-            // One thing at a time.
-        } else if ask && wait <= 0.0 {
-            answered |= self.start_on_boot_question(ui);
-            ui.add_space(12.0);
-        } else if ask {
-            ui.ctx()
-                .request_repaint_after(Duration::from_secs_f64(wait.max(0.05)));
-        }
+        // One thing at a time.
+        let later = self.tour_comes_first();
+        answered |= self.ask_about_start(ui, later, now);
         let card = ui.cursor().top() - top;
         self.home.keep_room(ui, card, answered, now);
         let silent = silence(snap, self.stream_audio(mode)).is_some();
@@ -1335,7 +1373,7 @@ impl AnalyzerApp {
     }
 
     /// The device shows its buttons and no picture.
-    fn live_deck(&mut self, ui: &mut Ui, info: &ClientInfo, running: bool) -> f32 {
+    fn live_deck(&mut self, ui: &mut Ui, info: &ClientInfo, running: bool, now: f64) -> f32 {
         self.headline(
             ui,
             &about(
@@ -1349,6 +1387,12 @@ impl AnalyzerApp {
             self.mode_cards(ui, self.screen_mode(), running);
             ui.add_space(12.0);
         }
+        // The tour that is still to come needs a screen, and waits for one.
+        let later = self.welcome.is_some() || self.tour_is_on();
+        let top = ui.cursor().top();
+        let answered = self.ask_about_start(ui, later, now);
+        let card = ui.cursor().top() - top;
+        self.home.keep_room(ui, card, answered, now);
         self.beside_disconnect(ui, |app, ui| {
             let change = tr("Change the buttons");
             if widgets::button(ui, Tone::Primary, Some(Icon::Grid), change).clicked() {
@@ -1436,6 +1480,21 @@ impl AnalyzerApp {
             }
             Way::Deck => self.control.shared.deck.fill_the_device(true),
         }
+    }
+
+    /// The same card in the tray was clicked.
+    #[cfg(any(windows, feature = "test-hooks"))]
+    pub fn choose_in_tray(&mut self, mode: ScreenMode) {
+        let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
+        self.choose_way(Way::Mode(mode), running);
+    }
+
+    /// The card that is lit in the tray: none while the device shows only its
+    /// buttons.
+    #[cfg(any(windows, feature = "test-hooks"))]
+    pub fn chosen_in_tray(&self) -> Option<ScreenMode> {
+        let buttons = self.control.shared.deck.fills_the_device() == Some(true);
+        (!buttons).then(|| self.screen_mode())
     }
 
     /// What the device can do, on as many rows as that needs in this language,
@@ -1667,6 +1726,28 @@ impl AnalyzerApp {
             // Only the star, which is in Help as well: nobody scrolls for it.
             self.foot(ui, |_, _| {});
         }
+    }
+
+    /// Once, a moment after the device is there, unless something else comes
+    /// first. Whether it was answered in this pass.
+    fn ask_about_start(&mut self, ui: &mut Ui, later: bool, now: f64) -> bool {
+        if self.ask_start_on_boot && self.settings_start_on_boot {
+            // Already on: nothing to ask.
+            self.answer_start_on_boot(false);
+        }
+        // The Mac host can't open by itself yet.
+        if later || !self.ask_start_on_boot || self.platform != Platform::Windows {
+            return false;
+        }
+        let wait = ASK_AFTER - self.home.live_for(now);
+        if wait > 0.0 {
+            ui.ctx()
+                .request_repaint_after(Duration::from_secs_f64(wait.max(0.05)));
+            return false;
+        }
+        let answered = self.start_on_boot_question(ui);
+        ui.add_space(12.0);
+        answered
     }
 
     /// Whether it was answered in this pass.
@@ -2091,6 +2172,21 @@ pub(super) fn raised_card(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
 
 /// What is wrong, what it means and the one button, in amber.
 pub(super) fn problem_card(ui: &mut Ui, title: &str, body: &str, action: impl FnOnce(&mut Ui)) {
+    problem_frame(ui, |ui| {
+        split(
+            ui,
+            210.0,
+            |ui| {
+                widgets::wrapped(ui, title, strong);
+                widgets::wrapped(ui, body, muted);
+            },
+            action,
+        );
+    });
+}
+
+/// Amber, with the warning in front of what is in it.
+fn problem_frame(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     Frame::new()
         .fill(mix(SURFACE, WARNING, 7))
         .stroke(Stroke::new(1.0, mix(SURFACE, WARNING, 28)))
@@ -2102,15 +2198,7 @@ pub(super) fn problem_card(ui: &mut Ui, title: &str, body: &str, action: impl Fn
                 ui.spacing_mut().item_spacing.x = 12.0;
                 let (icon, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
                 icons::paint(ui.painter(), icon, Icon::Warning, WARNING);
-                split(
-                    ui,
-                    210.0,
-                    |ui| {
-                        widgets::wrapped(ui, title, strong);
-                        widgets::wrapped(ui, body, muted);
-                    },
-                    action,
-                );
+                add(ui);
             });
         });
 }

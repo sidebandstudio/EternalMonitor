@@ -16,7 +16,7 @@ struct Phrase: Equatable {
 /// then one thing to do.
 struct Trouble: Equatable {
     enum Action: Equatable {
-        case retry, useCable, useWiFi, openSettings, editAddress, updateThisApp, pairAgain, pair, connect, forgetPC, forgetAll
+        case retry, useCable, useWiFi, openSettings, editAddress, updateThisApp, pairAgain, pair, connect, forgetPC, forgetAll, scan
     }
 
     let symbol: String
@@ -78,7 +78,9 @@ struct Trouble: Equatable {
                       waiting: waiting, action: .openSettings)
         case .noReply(usb: false) where help == .visible, .noReplyAtNewAddress:
             self.init(Self.noAnswer, "Your PC is on, but it isn't answering",
-                      "Look at EternalMonitor on your PC. If it warns about the firewall, choose Fix it.",
+                      // Only Windows warns, and only there is Fix it.
+                      pc?.kind != .mac ? "Look at EternalMonitor on your PC. If it warns about the firewall, choose Fix it."
+                          : retry == nil ? "EternalMonitor should be open there" : "Open EternalMonitor on your PC, then try again.",
                       waiting: waiting, action: retry,
                       pc: pc, named: { "\($0) is on, but it isn't answering" })
         case .noReply(usb: false) where !known:
@@ -120,7 +122,7 @@ struct Trouble: Equatable {
                       pc: pc, named: { "\($0) answered, but no picture came" })
         case .noPicture:
             self.init("rectangle.slash", "Your PC answered, but no picture came",
-                      "On your PC, open EternalMonitor and choose Mirror. Then try again.",
+                      "Open EternalMonitor on your PC, then try again.",
                       pc: pc, named: { "\($0) answered, but no picture came" })
         case .pcGraphicsCard(.screen):
             self.init("rectangle.slash", "Your PC can't share its screen yet",
@@ -254,7 +256,9 @@ struct Trouble: Equatable {
     }
 
     /// Anything else that ended a connection, in the words it came with.
-    init(message: String) {
-        self.init("exclamationmark.triangle", "We couldn't connect", "\(message)")
+    init(message: String, scanFailed: Bool = false) {
+        // The code is another computer's than the one tried before.
+        self.init("exclamationmark.triangle", "We couldn't connect", "\(message)", action: scanFailed ? .scan : .retry,
+                  otherwise: scanFailed ? .editAddress : nil)
     }
 }

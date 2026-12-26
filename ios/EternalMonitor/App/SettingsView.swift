@@ -104,6 +104,8 @@ struct SettingsView: View {
             SettingsLine()
             byCable
             SettingsLine()
+            reconnects
+            SettingsLine()
             resumes
             SettingsLine()
             handle
@@ -176,7 +178,7 @@ struct SettingsView: View {
         }
     }
 
-    // Advanced has the part about switching apps on its own.
+    // Advanced has its two parts on their own.
     private var connectsByItself: some View {
         SettingsSwitch(title: L("Connect by itself"), detail: L("To the computer you used last"),
                        isOn: $settings.connectsByItself, id: "settings.connectByItself")
@@ -199,6 +201,10 @@ struct SettingsView: View {
     private var byCable: some View {
         SettingsSwitch(title: L("Connect by cable"), detail: L("When you plug this iPad into the computer"),
                        isOn: $settings.allowUSB, id: "settings.allowUSB")
+    }
+
+    private var reconnects: some View {
+        SettingsSwitch(title: L("Reconnect automatically"), isOn: $settings.autoReconnect, id: "settings.reconnect")
     }
 
     private var resumes: some View {
@@ -295,6 +301,8 @@ struct SettingsView: View {
             SettingsLine()
             byCable
             SettingsLine()
+            reconnects
+            SettingsLine()
             resumes
             SettingsLine()
             rest
@@ -371,14 +379,14 @@ struct SettingsView: View {
 }
 
 /// Where the settings went that used to be here.
-private struct SettingsMoved: View {
+struct SettingsMoved: View {
     let pc: String?
     /// It has nothing for drawing.
     let isMac: Bool
 
-    private var words: String {
+    var words: String {
         guard let pc else { return L("Touch, picture and drawing are on your computer while you're connected.") }
-        return isMac ? L("Touch and picture are now on \(pc): open EternalMonitor there and click Device settings.")
+        return isMac ? L("Touch and picture are now on \(pc): open EternalMonitor there and click iPad settings.")
             : L("Touch, picture and drawing are now on \(pc): open EternalMonitor there and click iPad settings.")
     }
 

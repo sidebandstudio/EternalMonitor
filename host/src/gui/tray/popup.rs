@@ -369,7 +369,7 @@ pub(super) unsafe fn system_menu(hwnd: HWND, location: WPARAM, view: &TraySnapsh
                 AppendMenuW(menu, MF_SEPARATOR, 0, None)?;
             }
             let mut style = MF_STRING;
-            if button.mode() == Some(view.mode) {
+            if view.is_chosen(button) {
                 style |= MF_CHECKED;
             }
             let text = HSTRING::from(button.caption());
@@ -813,7 +813,7 @@ mod tests {
         TraySnapshot {
             now,
             device: "Sam's iPad".into(),
-            mode,
+            mode: Some(mode),
             camera: None,
         }
     }
@@ -834,6 +834,18 @@ mod tests {
                 let lit = edge == rgb(theme::ACCENT);
                 assert_eq!(lit, mode == chosen, "{button:?} with {chosen:?}: {edge:?}");
             }
+        }
+    }
+
+    #[test]
+    fn no_mode_is_lit_while_the_device_shows_its_buttons() {
+        let mut view = view(Now::Connected(true), ScreenMode::Second);
+        view.mode = None;
+        let (panel, painted) = paint(&view, 192);
+        for button in Button::ALL.into_iter().filter(|b| b.mode().is_some()) {
+            let r = panel.bounds(button).expect("the modes are there");
+            let edge = painted.at((r.left + r.right) / 2, r.top);
+            assert_ne!(edge, rgb(theme::ACCENT), "{button:?}");
         }
     }
 
