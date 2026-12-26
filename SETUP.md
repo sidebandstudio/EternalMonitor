@@ -207,6 +207,26 @@ Pencil (USB-C) has no pressure sensor, so its strokes don't change width with
 pressure. If the iPad says **Apple Pencil can't draw on this PC**, the PC has
 an older EternalMonitor or a Windows 10 version before 1809. Update both.
 
+### Squeeze and double-tap
+
+**Squeeze** an Apple Pencil Pro and a quick menu opens around its tip: Undo,
+Redo, Brush, Eraser, Smaller brush and Bigger brush. It works on the graphics
+tablet and over the PC's picture.
+
+- Squeeze, move toward an action and let go. The direction is enough.
+- Or squeeze once, then tap an action. A tap beside the menu closes it.
+
+In the iPad's **Settings** > **Apple Pencil** you choose what **Squeeze** and
+**Double-tap** do: open the menu, run one action, or nothing. Double-tap starts as
+**Nothing** and also works with Apple Pencil (2nd generation). Tap **Quick menu**
+there, with the iPad connected, to change what is in it. Each place can press a
+drawing key, a shortcut of your own or a button, or right-click where the tip was.
+
+The first six press **Ctrl+Z**, **Ctrl+Shift+Z**, **B**, **E**, **[** and **]**. If
+your drawing program has other keys, choose **Shortcut of your own** and type its
+key. If nothing happens, look at **Settings** > **Apple Pencil** of the iPad itself:
+what is turned off or runs a shortcut there doesn't reach EternalMonitor.
+
 ## Use the iPad as a graphics tablet (optional)
 
 Use this mode to draw on the iPad while watching a monitor connected to your

@@ -1,0 +1,38 @@
+{
+  "size": "small",
+  "reason": {
+    "en": "Squeeze Apple Pencil Pro and undo is right at its tip.",
+    "es": "Aprieta el Apple Pencil Pro y tendrás Deshacer en la punta.",
+    "ar": "اضغط على Apple Pencil Pro ليظهر التراجع عند رأسه.",
+    "zh-Hans": "轻捏 Apple Pencil Pro，撤销就在笔尖旁。",
+    "hi": "Apple Pencil Pro को स्क्वीज़ करें और Undo उसकी नोक पर पाएँ।",
+    "ru": "Сожмите Apple Pencil Pro, и отмена будет у самого кончика.",
+    "ja": "Apple Pencil Proをスクイーズすると、ペン先で取り消せます。",
+    "pt-BR": "Aperte o Apple Pencil Pro e desfaça bem na ponta dele.",
+    "fr": "Pincez l’Apple Pencil Pro : Annuler est à sa pointe.",
+    "de": "Drück den Apple Pencil Pro und mach etwas rückgängig.",
+    "ko": "Apple Pencil Pro를 스퀴즈하면 펜 끝에서 실행 취소합니다."
+  },
+  "things": [
+    {
+      "id": "quick-menu",
+      "kind": "new",
+      "for": [
+        "ipad"
+      ],
+      "title": {
+        "en": "Squeeze Apple Pencil Pro for a quick menu around its tip",
+        "es": "Aprieta el Apple Pencil Pro para abrir un menú rápido en su punta",
+        "ar": "اضغط على Apple Pencil Pro لفتح قائمة سريعة حول رأسه",
+        "zh-Hans": "轻捏 Apple Pencil Pro，在笔尖周围打开快捷菜单",
+        "hi": "Apple Pencil Pro को स्क्वीज़ करें, नोक पर क्विक मेन्यू खुलेगा",
+        "ru": "Сожмите Apple Pencil Pro, и у кончика откроется быстрое меню",
+        "ja": "Apple Pencil Proをスクイーズして、ペン先のまわりにクイックメニュー",
+        "pt-BR": "Aperte o Apple Pencil Pro para abrir um menu rápido na ponta",
+        "fr": "Pincez l’Apple Pencil Pro pour ouvrir un menu rapide à sa pointe",
+        "de": "Apple Pencil Pro drücken: ein Schnellmenü rund um die Spitze",
+        "ko": "Apple Pencil Pro를 스퀴즈해 펜 끝에 빠른 메뉴 열기"
+      }
+    }
+  ]
+}
