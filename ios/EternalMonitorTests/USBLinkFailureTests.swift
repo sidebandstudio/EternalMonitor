@@ -1059,7 +1059,7 @@ final class USBLinkFailureTests: XCTestCase {
         let attic = Data(33...48), none = Data(count: 16)
         // What the PC on the cable sends, and the name of the one on Wi-Fi.
         for (sent, last, falls) in [(none, "Attic PC", false), (Data(17...32), "Attic PC", false),
-                                    (none, "Test PC", false), (attic, "Attic PC", true)] {
+                                    (none, "Test PC", true), (attic, "Attic PC", true)] {
             let what = "sent \(sent.first ?? 0), last \(last)"
             let wifi = FakeUDPHost()
             enableWiFiFallback(to: wifi)
@@ -1078,19 +1078,22 @@ final class USBLinkFailureTests: XCTestCase {
         }
     }
 
-    func testSameNameAloneCannotMoveTheCablePictureToWiFi() async throws {
+    /// The PC found by its name alone is asked as before 0.4.1. A picture that
+    /// is still held goes away once another PC answers there.
+    func testAPCKnownByNameIsStillAskedOverWiFi() async throws {
         for token in [Data(17...32), Data(count: 16)] {
             let wifi = FakeUDPHost()
             enableWiFiFallback(to: wifi)
             let pairings = PairingStore(storage: MemoryPairingStorage())
-            let (manager, cable) = try await streamOverCable(timing: fast, token: token, pairings: pairings)
+            let (manager, cable) = try await streamOverCable(timing: answering, token: token, pairings: pairings)
             defer { manager.cancel(); cable.stop() }
             unplug()
-            try await until("cable ended") { manager.state == .disconnected }
-            XCTAssertEqual(manager.problem, .lost(.cableUnplugged))
-            let attempts = await Task.detached { wifi.helloAttempts(within: 0.6) }.value
-            XCTAssertEqual(attempts, 0)
+            try await until("cable ended") { manager.state != .connected }
             XCTAssertEqual(manager.holdsPicture, PairingStore.valid(token))
+            let accepted = await Task.detached { wifi.acceptSession(authToken: Data(33...48)) }.value
+            XCTAssertTrue(accepted)
+            try await until("the PC answered") { manager.hostInfo != nil }
+            XCTAssertFalse(manager.holdsPicture)
         }
     }
 

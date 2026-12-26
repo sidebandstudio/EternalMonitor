@@ -3252,13 +3252,20 @@ final class ConnectionManager: ObservableObject {
             return cableTookOver || (defaults.flag(forKey: Self.returnKey) && !defaults.bool(forKey: Self.returnByCableKey))
                 ? lastTarget : nil
         }
-        let token = info.authToken
-        guard PairingStore.valid(token) else { return nil }
-        if let target = lastTarget, savedPairing(host: target.host, port: target.port) == token { return target }
-        for pc in RecentConnectionStore.shared.connections where !pc.isUSB && homeAddress(pc.host) {
-            if savedPairing(host: pc.host, port: pc.port) == token { return (pc.host, pc.port) }
+        let token = PairingStore.valid(info.authToken) ? info.authToken : nil
+        if let token {
+            if let target = lastTarget, savedPairing(host: target.host, port: target.port) == token { return target }
+            for pc in RecentConnectionStore.shared.connections where !pc.isUSB && homeAddress(pc.host) {
+                if savedPairing(host: pc.host, port: pc.port) == token { return (pc.host, pc.port) }
+            }
         }
-        return nil
+        guard let target = lastTarget else { return nil }
+        // Two pairings of one kind that differ are two PCs. An iPad that got
+        // its keys over the cable may still have the token from before them.
+        if let token, let saved = savedPairing(host: target.host, port: target.port),
+           (PairingStore.privateHost(token) == nil) == (PairingStore.privateHost(saved) == nil) { return nil }
+        // A PC that doesn't ask for a pairing sends none: its name has to do.
+        return !info.hostName.isEmpty && info.hostName == knownPCName(host: target.host, port: target.port) ? target : nil
     }
 
     /// Keep the existing Metal view and its last texture. Never copy a
@@ -3384,7 +3391,8 @@ final class ConnectionManager: ObservableObject {
         reconnectCycleID = cycleID
         reconnectFailure = failure
         // Keep the identity beyond the short visual hold, through all retries.
-        let returningPairing = heldPairing
+        // An address chosen by its name alone has none to insist on.
+        let returningPairing = heldPairing.flatMap { savedPairing(host: target.host, port: target.port) == $0 ? $0 : nil }
         reconnectTask = Task { @MainActor [weak self] in
             var attemptedHandshake = false
             for attempt in 1...6 {
