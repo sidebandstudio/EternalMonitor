@@ -585,6 +585,8 @@ pub struct AnalyzerApp {
     copied: Option<(Copied, Instant)>,
     /// The Send feedback dialog, while open.
     feedback: Option<feedback_panel::Draft>,
+    /// What was written there when it closed without its Close button.
+    feedback_kept: Option<feedback_panel::Draft>,
     feedback_ask: crate::feedback::Ask,
     star_clicked: bool,
     star: star_ask::StarQuestion,
@@ -863,6 +865,7 @@ impl AnalyzerApp {
             address_hint: Default::default(),
             copied: None,
             feedback: None,
+            feedback_kept: None,
             feedback_ask: crate::feedback::Ask::new(
                 persisted.feedback_sessions,
                 persisted.feedback_ask_done,

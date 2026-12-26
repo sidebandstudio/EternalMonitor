@@ -611,6 +611,7 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     results.extend_harness(&mut harness);
     feedback_and_star(&shared, &dir, &mut results);
     long_feedback_keeps_its_buttons_on_screen(&shared, &mut results);
+    a_click_beside_the_feedback_keeps_what_was_typed(&shared);
 
     // This iPad app works but can't tell its user about updates. A 0.3.2 or
     // later app, as above, gets no such notice.
@@ -1665,6 +1666,54 @@ fn long_feedback_keeps_its_buttons_on_screen(
         snapshot(&mut window, shared, name);
         results.extend_harness(&mut window);
     }
+}
+
+fn a_click_beside_the_feedback_keeps_what_was_typed(shared: &SharedControl) {
+    let mut window = harness(shared, OPENS, 1.0);
+    let typed = |window: &Harness<'_, AnalyzerApp>| {
+        let field = window.query_by_role(Role::MultilineTextInput)?;
+        Some(field.value().unwrap_or_default())
+    };
+    let beside = |window: &mut Harness<'_, AnalyzerApp>| {
+        for pressed in [true, false] {
+            let pos = egui::pos2(12.0, OPENS.y - 12.0);
+            window.event(egui::Event::PointerMoved(pos));
+            window.event(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+            window.run_steps(2);
+        }
+    };
+    let escape = |window: &mut Harness<'_, AnalyzerApp>| {
+        window.key_press(egui::Key::Escape);
+        window.run_steps(4);
+    };
+    const WRITTEN: &str = "The picture stutters.";
+    help(&mut window, "Send feedback");
+    window.get_by_role(Role::MultilineTextInput).click();
+    window.run_steps(2);
+    window
+        .get_by_role(Role::MultilineTextInput)
+        .type_text(WRITTEN);
+    window.run_steps(4);
+    for closes in [&beside as &dyn Fn(&mut Harness<'_, AnalyzerApp>), &escape] {
+        closes(&mut window);
+        assert_eq!(typed(&window), None, "it is closed");
+        help(&mut window, "Send feedback");
+        assert_eq!(typed(&window).as_deref(), Some(WRITTEN));
+    }
+    // Handed over, and closed with its button: the next one starts empty.
+    window.get_by_label("Copy message").click();
+    window.run_steps(4);
+    window.get_by_label("Close").click();
+    window.run_steps(4);
+    help(&mut window, "Send feedback");
+    assert_eq!(typed(&window).as_deref(), Some(""));
+    window.get_by_label("Close").click();
+    window.run_steps(4);
 }
 
 /// Send feedback, the one-time ask after three long sessions, and the GitHub
