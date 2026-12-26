@@ -17,8 +17,15 @@ use super::session::{self, Context, Serving};
 use crate::pairing::{new_token, token_hex};
 
 pub(super) fn origin() -> Option<String> {
+    #[cfg(feature = "test-hooks")]
     let url = std::env::var("ETERNAL_BROWSER_ORIGIN").ok()?;
-    let uri = url.parse::<hyper::Uri>().ok()?;
+    #[cfg(not(feature = "test-hooks"))]
+    let url = option_env!("ETERNAL_BROWSER_ORIGIN")?;
+    parse_origin(url)
+}
+
+fn parse_origin(url: impl AsRef<str>) -> Option<String> {
+    let uri = url.as_ref().parse::<hyper::Uri>().ok()?;
     let authority = uri.authority()?;
     (uri.scheme_str() == Some("https")
         && uri.path() == "/"
@@ -153,7 +160,14 @@ async fn local(
 async fn post(agent: &ureq::Agent, url: String, body: Value) -> Option<Value> {
     let agent = agent.clone();
     tokio::task::spawn_blocking(move || {
-        let mut response = agent.post(&url).send_json(body).ok()?;
+        let mut request = agent.post(&url);
+        if body["hold"] == true {
+            request = request
+                .config()
+                .timeout_global(Some(Duration::from_secs(30)))
+                .build();
+        }
+        let mut response = request.send_json(body).ok()?;
         response
             .body_mut()
             .with_config()
@@ -180,17 +194,40 @@ async fn listen(origin: String, mut context: Context, door: Door, returning: boo
     let mut listening = false;
     loop {
         let rooms = door.rooms(returning);
-        let stop = context.serving.wait_for(Option::is_none);
+        let stop = async {
+            let _ = context.serving.wait_for(Option::is_none).await;
+        };
         if rooms.is_empty() && !listening {
             tokio::select! {
                 _ = stop => return,
                 _ = tokio::time::sleep(Duration::from_millis(250)) => continue,
             }
         }
-        let request = json!({"rooms":rooms,"owner":owner});
-        let response = tokio::select! {
-            _ = stop => return,
-            response = post(&agent, format!("{origin}/v1/listen"), request) => response,
+        let hold = returning && !rooms.is_empty();
+        let url = format!("{origin}/v1/listen");
+        let request = json!({"rooms":rooms,"owner":owner,"hold":hold});
+        let response = post(&agent, url.clone(), request);
+        let response = {
+            tokio::pin!(response, stop);
+            loop {
+                tokio::select! {
+                    _ = &mut stop => {
+                        if hold {
+                            post(&agent, url, json!({"rooms":[],"owner":owner})).await;
+                        }
+                        return;
+                    }
+                    answer = &mut response => break answer,
+                    _ = tokio::time::sleep(Duration::from_millis(500)), if hold => {
+                        if door.rooms(true) != rooms {
+                            // Dropping a blocking HTTP future leaves its worker
+                            // waiting. Unregister first so both calls finish.
+                            post(&agent, url, json!({"rooms":[],"owner":owner})).await;
+                            break response.await;
+                        }
+                    }
+                }
+            }
         };
         // An idle listener unregisters once, then stays quiet. Rooms also
         // expire on their own if the service cannot be reached.
@@ -230,6 +267,24 @@ mod tests {
     use crate::control::SharedControl;
     use eternal_wire::v3::browser::Client;
     use tokio::sync::mpsc;
+
+    #[test]
+    fn the_packaged_page_has_one_https_origin() {
+        let local = "https://localhost:39935";
+        assert_eq!(parse_origin(local).as_deref(), Some(local));
+        assert_eq!(
+            parse_origin("https://example.org/").as_deref(),
+            Some("https://example.org")
+        );
+        for url in [
+            "http://example.org",
+            "https://example.org/test",
+            "https://example.org/?a",
+            "https://name@example.org",
+        ] {
+            assert!(parse_origin(url).is_none());
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn the_first_connection_waits_for_the_network_listing() {

@@ -88,7 +88,9 @@ impl BrowserViewer {
     fn launch(port: u16, shared: SharedControl, origin: Option<String>) -> io::Result<Self> {
         let setup = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
-            .max_blocking_threads(2)
+            // Two listeners and a short request to release a long poll
+            // when the list of remembered browsers changes.
+            .max_blocking_threads(3)
             .thread_name(SETUP_THREAD)
             .on_thread_start(step_back)
             .enable_all()

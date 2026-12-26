@@ -110,7 +110,11 @@ impl Book {
             .cloned()
             .collect();
         if next.len() >= MAX {
-            return None;
+            let (oldest, _) = next
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, browser)| browser.info.last_used)?;
+            next.remove(oldest);
         }
         next.push(record);
         self.write(next, token)
@@ -155,6 +159,26 @@ impl Book {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_list_keeps_the_browsers_used_most_recently() {
+        let token = [3; 16];
+        let mut book = Book::default();
+        for i in 0..MAX as u8 {
+            let record = Record::new([i; 16], "Browser".into(), u64::from(i)).unwrap();
+            book.put(record, &token).unwrap();
+        }
+        let mut first = book.find(&[0; 16], 100).unwrap().clone();
+        first.info.last_used = 100;
+        book.put(first, &token).unwrap();
+        assert_eq!(book.valid(100).count(), MAX);
+        let new = Record::new([99; 16], "Browser".into(), 101).unwrap();
+        book.put(new, &token).unwrap();
+        assert_eq!(book.valid(101).count(), MAX);
+        assert!(book.find(&[0; 16], 101).is_some());
+        assert!(book.find(&[1; 16], 101).is_none());
+        assert!(book.find(&[99; 16], 101).is_some());
+    }
 
     #[test]
     fn a_browser_keeps_its_own_key_until_removed_or_idle_for_a_month() {

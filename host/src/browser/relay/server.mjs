@@ -32,7 +32,7 @@ function source(req, trustProxy) {
   return [...left, ...Array(8 - left.length - right.length).fill('0'), ...right].slice(0, 4).join(':');
 }
 
-export function relay({limit = 8192, life = 12000, poll = 3000, reply = 8000, trustProxy = false,
+export function relay({limit = 8192, life = 12000, poll = 3000, savedPoll = 25000, reply = 8000, trustProxy = false,
                        roomsPerAddress = 128, ownersPerAddress = 8, waitingPerAddress = 24,
                        burst = 12, now = () => performance.now()} = {}) {
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 65536) throw RangeError('Room limit must be 1 to 65536');
@@ -64,6 +64,7 @@ export function relay({limit = 8192, life = 12000, poll = 3000, reply = 8000, tr
   function retire(host) {
     clearTimeout(host.expiry);
     if (host.listener) send(host.listener, 200);
+    host.listener = null;
     for (const room of host.rooms) {
       if (room.pending) finish(room.pending, 404);
       rooms.delete(room.name);
@@ -76,12 +77,11 @@ export function relay({limit = 8192, life = 12000, poll = 3000, reply = 8000, tr
   }
   function deliver(room) {
     const {host, pending:q} = room;
-    if (!q || !host.listener || q.delivered) return;
+    if (!q || !host.listener || host.listener.writableEnded || q.delivered) return;
     q.delivered = true;
     send(host.listener, 200, {id:q.id, room:room.name, data:q.data});
-    host.listener = null;
   }
-  function listen(res, {rooms:names, owner}, client) {
+  function listen(res, {rooms:names, owner, hold}, client) {
     if (!key(owner) || !Array.isArray(names) || names.length > 32 ||
         new Set(names).size !== names.length) return send(res, 400);
     let host = owners.get(owner);
@@ -113,14 +113,18 @@ export function relay({limit = 8192, life = 12000, poll = 3000, reply = 8000, tr
       counts[kind] += names.length;
       owners.set(owner, host);
     }
+    const wait = kind && hold === true ? savedPoll : poll;
     clearTimeout(host.expiry);
-    host.expiry = setTimeout(() => retire(host), life).unref();
+    host.expiry = setTimeout(() => retire(host), wait + life).unref();
     if (host.listener) send(host.listener, 200);
     host.listener = res;
-    const deadline = setTimeout(() => send(res, 200), poll);
+    const deadline = setTimeout(() => send(res, 200), wait);
     res.on('close', () => {
       clearTimeout(deadline);
-      if (host.listener === res) host.listener = null;
+      if (host.listener !== res) return;
+      host.listener = null;
+      clearTimeout(host.expiry);
+      host.expiry = setTimeout(() => retire(host), res.writableEnded ? life : Math.min(1000, life)).unref();
     });
     host.rooms.forEach(deliver);
   }

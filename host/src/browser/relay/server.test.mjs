@@ -120,3 +120,15 @@ test('an IPv4 address has one allowance in either notation', async t => {
   assert.equal((await post('exchange', message, undefined, first)).status, 404);
   assert.equal((await post('exchange', message, undefined, '::ffff:' + first)).status, 429);
 });
+
+test('only a returning listener can ask for a longer wait', async t => {
+  const post = await fixture(t, {poll:10, savedPoll:120, life:60});
+  const start = performance.now();
+  await post('listen', {owner, rooms:[saved], hold:true});
+  assert.ok(performance.now() - start >= 100);
+  const pending = post('exchange', {room:saved, data:'AQID'});
+  const {body} = await post('listen', {owner, rooms:[saved], hold:true});
+  assert.equal(body.room, saved);
+  await post('reply', {owner,id:body.id,data:'BAUG'});
+  assert.equal((await pending).status, 200);
+});
