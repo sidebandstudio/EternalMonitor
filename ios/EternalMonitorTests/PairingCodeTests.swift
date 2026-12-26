@@ -2,6 +2,15 @@ import XCTest
 @testable import EternalMonitor
 
 final class PairingCodeTests: XCTestCase {
+    func testOnlyAPrivateCodeCarriesOtherLocalAddresses() throws {
+        let hex = String(repeating: "01", count: 16)
+        let code = "eternaldisplay://192.168.1.5:9900?t=\(hex)&v=3&h=\(hex)&n=\(hex)&s=\(hex)\(hex)&hv=0.4.1"
+        let extra = "&alt=10.0.0.4,10.0.0.4,203.0.113.1,10.0.0.6"
+        XCTAssertEqual(try PairingCode.parse(code + extra, privately: true).get().alternatives, ["10.0.0.4"])
+        XCTAssertTrue(try PairingCode.parse(code + extra, privately: false).get().alternatives.isEmpty)
+        XCTAssertTrue(try PairingCode.parse("eternaldisplay://pc:9876?t=\(hex)" + extra).get().alternatives.isEmpty)
+    }
+
     private func expectSuccess(
         _ value: String, host: String, port: UInt16,
         file: StaticString = #filePath, line: UInt = #line

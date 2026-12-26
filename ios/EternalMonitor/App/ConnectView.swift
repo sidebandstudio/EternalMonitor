@@ -299,7 +299,8 @@ struct ConnectView: View {
         }
         address.host = host
         address.port = String(pc.port)
-        connectionManager.connect(host: host, port: pc.port, found: pc.service != nil, name: pc.name)
+        connectionManager.connect(host: host, port: pc.port, found: pc.service != nil, name: pc.name,
+                                  alternatives: scanner.hosts.first { $0.id == pc.id }?.alternatives ?? [])
     }
 
     private func connect(to host: String, port: UInt16) {
@@ -315,7 +316,7 @@ struct ConnectView: View {
         case .success(let target):
             address.host = target.host
             address.port = String(target.port)
-            connectionManager.connect(host: target.host, port: target.port, token: target.token, scan: target.scan)
+            connectionManager.connect(host: target.host, port: target.port, token: target.token, scan: target.scan, alternatives: target.alternatives)
         case .failure(let error):
             connectionManager.reportQRFailure(error)
         }

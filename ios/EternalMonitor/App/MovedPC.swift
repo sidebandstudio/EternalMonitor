@@ -22,18 +22,17 @@ enum MovedPC {
         return homeAddress(host)
     }
 
-    /// Where Bonjour found the PC named `pcName` instead of `host:port`, or
-    /// nil: not found, found at the same address, not on a home network
-    /// address, or not one PC. Another PC with the same name makes Bonjour
-    /// rename one of the two services, so any other service named for it,
-    /// resolved or not, makes it ambiguous.
-    static func newAddress(pcName: String, host: String, port: UInt16, found: [DiscoveredHost],
-                           homeAddress: (String) -> Bool = isHomeAddress) -> (host: String, port: UInt16)? {
+    /// All local candidates from one unambiguous Bonjour service. Two
+    /// computers with the same name get numbered, even before resolving.
+    static func newAddresses(pcName: String, host: String, port: UInt16, found: [DiscoveredHost],
+                             homeAddress: (String) -> Bool = isHomeAddress) -> [(host: String, port: UInt16)] {
         let name = serviceName(pcName: pcName)
         let claims = found.filter { $0.name == name || $0.name.hasPrefix(name + " (") }
-        guard claims.count == 1, let pc = claims.first, pc.name == name, let address = pc.address,
-              homeAddress(address), address != host || pc.port != port else { return nil }
-        return (address, pc.port)
+        guard claims.count == 1, let pc = claims.first, pc.name == name else { return [] }
+        return pc.endpoints.compactMap { endpoint in
+            guard let address = endpoint.address, homeAddress(address), address != host || pc.port != port else { return nil }
+            return (address, pc.port)
+        }
     }
 
     /// A home network address, which the router hands out and may hand to

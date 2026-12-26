@@ -187,6 +187,8 @@ final class ConnectionManager: ObservableObject {
     /// The PC answered that it isn't streaming; the attempt waits for it.
     private var waitingForStream = false
     private var explicitPairingToken: Data?
+    /// Untried addresses of one tapped service or private invitation.
+    private var alternatives: [String] = []
     /// See `unansweredScan`.
     private var scannedKey: (address: String, key: Data, scan: Invitation?, at: Date)?
     /// As long as a PC shows one QR code.
@@ -1467,7 +1469,8 @@ final class ConnectionManager: ObservableObject {
     /// `found`: the address is the one Bonjour listed for the PC, so the PC
     /// may be looked up by name again if the address changes. `name`: the
     /// PC's name where it was picked.
-    func connect(host: String, port: UInt16, token: Data? = nil, scan: Invitation? = nil, found: Bool = false, name: String? = nil) {
+    func connect(host: String, port: UInt16, token: Data? = nil, scan: Invitation? = nil, found: Bool = false,
+                 name: String? = nil, alternatives: [String] = []) {
         guard state == .disconnected else { return }
         if !startingPCReturnTry { endPCReturn() }
         isReturning = startingReturn
@@ -1483,6 +1486,9 @@ final class ConnectionManager: ObservableObject {
             return
         }
         connect(target: .udp(host: host, port: port))
+        if state == .connecting, scan != nil || (found && !attemptPCKnown && token == nil) {
+            self.alternatives = alternatives
+        }
     }
 
     /// The key of the QR code scanned for `address`, while the PC's answer
@@ -1855,6 +1861,7 @@ final class ConnectionManager: ObservableObject {
     /// own attempts don't end it.
     private func startAttempt(_ target: ConnectionTarget) {
         guard state == .disconnected else { return }
+        alternatives = []
         let normalizedHost: String
         let port: UInt16
         let receiver: any MediaLink
@@ -3293,52 +3300,79 @@ final class ConnectionManager: ObservableObject {
     private func lookForMovedPC(_ connectionID: UUID, host: String, port: UInt16) {
         guard attemptMove == nil else { return }
         Task { @MainActor [weak self] in
-            let moved = await self?.movedPC(from: (host, port)) { [weak self] in
-                // The PC may have answered meanwhile, or the attempt ended.
-                guard let self else { return false }
-                return self.currentAttempt.withLock { $0 == connectionID } && self.state == .connecting
-                    && self.hostInfo == nil && !self.awaitingPairing
+            guard let self else { return }
+            let current = {
+                self.currentAttempt.withLock { $0 == connectionID } && self.state == .connecting
+                    && self.hostInfo == nil && !self.awaitingPairing && !self.waitingForStream
             }
-            if let moved { self?.moveAttempt(moved.move, to: moved.host, moved.port, end: .pcMoved) }
+            if !self.alternatives.isEmpty {
+                await self.tryAnotherAddress(host: host, port: port, while: current)
+            } else if let moved = await self.movedPC(from: (host, port), while: current) {
+                self.moveAttempt(moved.move, to: moved.host, moved.port, end: .pcMoved)
+            }
         }
     }
 
-    /// Where the PC saved at `from` is now, if not there. A paired PC that
-    /// this iPad found with Bonjour is looked for by name. Where Bonjour has
-    /// it at another home network address that this iPad reaches directly,
-    /// the iPad checks that it is the same PC, at that address.
+    /// An unpaired service can have several interfaces. Stay on this LAN
+    /// and keep any existing pairing at the other address out of this try.
+    private func tryAnotherAddress(host: String, port: UInt16, while current: () -> Bool) async {
+        let address = PairingStore.address(host: host, port: port)
+        var remaining = alternatives
+        while current(), !remaining.isEmpty {
+            let other = remaining.removeFirst()
+            guard homeAddress(other), let route = await localRoute(other, port),
+                  current(), MovedPC.isLocal(other, over: route) else { continue }
+            let next = PairingStore.address(host: other, port: port)
+            let invitation = unansweredScan(at: address)
+            if let invitation {
+                guard scannedKey?.scan != nil, savedPairing(host: other, port: port).map({ $0 == invitation }) ?? true else { continue }
+                scannedKey?.address = next
+            } else {
+                guard !attemptPCKnown, !pairingStore.isPaired(host: other, port: port),
+                      unansweredScan(at: next) == nil, let name = attemptPCName else { continue }
+                knownBy = (next, name)
+                foundAddresses.insert(next)
+            }
+            disconnect(.pcMoved)
+            explicitPairingToken = invitation
+            startAttempt(.udp(host: other, port: port))
+            alternatives = remaining
+            return
+        }
+    }
+
+    /// One service can have several network cards. Only the PC that proves
+    /// the original pairing can move its saved entry.
     private func movedPC(from: (host: String, port: UInt16), while current: () -> Bool) async
         -> (host: String, port: UInt16, move: Move)? {
         let address = PairingStore.address(host: from.host, port: from.port)
         let saved = RecentConnectionStore.shared.entry(host: from.host, port: from.port)
-        let token = (try? pairingStore.token(address: address)) ?? nil
-        guard let name = saved?.name ?? pairingStore.pcName(address: address), let token,
-              MovedPC.canLookUp(host: from.host, pcName: name, found: foundAddresses.contains(address) || saved?.found == true,
-                                paired: PairingStore.valid(token), homeAddress: homeAddress)
-        else { return nil }
-        record(.info, "connection", "Looking for the saved PC by name: no answer at its address")
-        let found = await findPCs(MovedPC.serviceName(pcName: name))
-        guard current() else { return nil }
-        guard let moved = MovedPC.newAddress(pcName: name, host: from.host, port: from.port, found: found,
-                                             homeAddress: homeAddress) else {
-            record(.info, "connection", "The saved PC wasn't found at another address")
-            return nil
+        guard let name = saved?.name ?? pairingStore.pcName(address: address), !name.isEmpty,
+              let token = savedPairing(host: from.host, port: from.port), homeAddress(from.host) else { return nil }
+        var found = discoveryForHelp?.claims ?? []
+        if !found.contains(where: { $0.name == MovedPC.serviceName(pcName: name) }),
+           MovedPC.canLookUp(host: from.host, pcName: name, found: foundAddresses.contains(address) || saved?.found == true,
+                             paired: true, homeAddress: homeAddress) {
+            found = await findPCs(MovedPC.serviceName(pcName: name))
         }
-        let route = await localRoute(moved.host, moved.port)
-        guard current() else { return nil }
-        guard let route, MovedPC.isLocal(moved.host, over: route) else {
-            record(.info, "connection", "The saved PC was found, but not on this iPad's local network: staying at the saved address")
-            return nil
+        var candidates = MovedPC.newAddresses(pcName: name, host: from.host, port: from.port, found: found,
+                                             homeAddress: homeAddress)
+        for pc in RecentConnectionStore.shared.connections where !pc.isUSB && pc.name == name && homeAddress(pc.host)
+            && (pc.host != from.host || pc.port != from.port) && !candidates.contains(where: { $0 == (pc.host, pc.port) }) {
+            if savedPairing(host: pc.host, port: pc.port) == token { candidates.append((pc.host, pc.port)) }
         }
-        record(.info, "connection", "Checking that the PC at \(moved.host):\(moved.port) is the saved one")
-        let same = await proves(host: moved.host, port: moved.port, token: token)
-        guard current() else { return nil }
-        guard same else {
-            record(.info, "connection", "The PC there didn't show it is the saved one: staying at the saved address")
-            return nil
+        for moved in candidates {
+            guard current() else { return nil }
+            guard let route = await localRoute(moved.host, moved.port), current(), MovedPC.isLocal(moved.host, over: route) else {
+                if current() { record(.info, "connection", "The saved PC was found, but not on this iPad's local network") }
+                continue
+            }
+            guard await proves(host: moved.host, port: moved.port, token: token), current(),
+                  savedPairing(host: from.host, port: from.port) == token else { continue }
+            record(.info, "connection", "It is the saved PC: connecting there")
+            return (moved.host, moved.port, Move(from: from, name: name, token: token))
         }
-        record(.info, "connection", "It is the saved PC: connecting there")
-        return (moved.host, moved.port, Move(from: from, name: name, token: token))
+        return nil
     }
 
     /// Ends the attempt with `end` and starts one at the PC's other address.

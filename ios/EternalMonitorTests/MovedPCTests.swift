@@ -43,16 +43,16 @@ final class MovedPCTests: XCTestCase {
 
     func testAStaleSavedAddressMovesToTheFreshBonjourAddress() {
         let fresh = [found("EternalMonitor (Office PC)", "192.0.2.40"), found("EternalMonitor (Studio PC)", "192.0.2.31")]
-        let moved = MovedPC.newAddress(pcName: "Studio PC", host: "192.0.2.20", port: 9876, found: fresh, homeAddress: Self.home)
+        let moved = MovedPC.newAddresses(pcName: "Studio PC", host: "192.0.2.20", port: 9876, found: fresh, homeAddress: Self.home).first
         XCTAssertEqual(moved?.host, "192.0.2.31")
         XCTAssertEqual(moved?.port, 9876)
         // A new port is a new address too.
-        let port = MovedPC.newAddress(pcName: "Studio PC", host: "192.0.2.31", port: 9876,
-                                      found: [found("EternalMonitor (Studio PC)", "192.0.2.31", port: 9900)], homeAddress: Self.home)
+        let port = MovedPC.newAddresses(pcName: "Studio PC", host: "192.0.2.31", port: 9876,
+                                      found: [found("EternalMonitor (Studio PC)", "192.0.2.31", port: 9900)], homeAddress: Self.home).first
         XCTAssertEqual(port?.port, 9900)
         // Still at the saved address: it is just not answering.
-        XCTAssertNil(MovedPC.newAddress(pcName: "Studio PC", host: "192.0.2.31", port: 9876, found: fresh, homeAddress: Self.home))
-        XCTAssertNil(MovedPC.newAddress(pcName: "Studio PC", host: "192.0.2.20", port: 9876, found: [], homeAddress: Self.home))
+        XCTAssertNil(MovedPC.newAddresses(pcName: "Studio PC", host: "192.0.2.31", port: 9876, found: fresh, homeAddress: Self.home).first)
+        XCTAssertNil(MovedPC.newAddresses(pcName: "Studio PC", host: "192.0.2.20", port: 9876, found: [], homeAddress: Self.home).first)
     }
 
     /// Only a paired PC that Bonjour listed, on a home network address,
@@ -74,8 +74,8 @@ final class MovedPCTests: XCTestCase {
             XCTAssertFalse(MovedPC.canLookUp(host: other, pcName: "Studio PC", found: true, paired: true), other)
         }
         // Bonjour giving a VPN address is no move either.
-        XCTAssertNil(MovedPC.newAddress(pcName: "Studio PC", host: "10.255.255.254", port: 9876,
-                                        found: [found("EternalMonitor (Studio PC)", "100.64.0.9")]))
+        XCTAssertNil(MovedPC.newAddresses(pcName: "Studio PC", host: "10.255.255.254", port: 9876,
+                                        found: [found("EternalMonitor (Studio PC)", "100.64.0.9")]).first)
 
         // An entry saved before this version doesn't say where it came from.
         let legacy = #"[{"host":"192.0.2.20","port":9876,"lastUsed":0,"isUSB":false}]"#
@@ -103,7 +103,7 @@ final class MovedPCTests: XCTestCase {
         let ours = found("EternalMonitor (Studio PC)", "192.0.2.31")
         // Bonjour renamed the second service: either one may be the saved PC.
         let renamed = found("EternalMonitor (Studio PC) (2)", "192.0.2.40")
-        let choose = { MovedPC.newAddress(pcName: "Studio PC", host: "192.0.2.20", port: 9876, found: $0, homeAddress: Self.home) }
+        let choose = { MovedPC.newAddresses(pcName: "Studio PC", host: "192.0.2.20", port: 9876, found: $0, homeAddress: Self.home).first }
         XCTAssertNil(choose([ours, renamed]))
         XCTAssertNil(choose([renamed]))
         XCTAssertNil(choose([ours, found("EternalMonitor (Studio PC) (2)", nil)]))
@@ -118,8 +118,8 @@ final class MovedPCTests: XCTestCase {
     func testAServiceStillResolvingCountsAsAClaim() async throws {
         let scanner = NetworkScanner()
         defer { scanner.stopScan() }
-        let choose = { MovedPC.newAddress(pcName: "Studio PC", host: "192.0.2.20", port: 9876, found: scanner.claims,
-                                          homeAddress: Self.home) }
+        let choose = { MovedPC.newAddresses(pcName: "Studio PC", host: "192.0.2.20", port: 9876, found: scanner.claims,
+                                          homeAddress: Self.home).first }
         scanner.merge(found("EternalMonitor (Studio PC)", "192.0.2.31"))
         XCTAssertEqual(choose()?.host, "192.0.2.31")
         scanner.netServiceBrowser(NetServiceBrowser(), didFind: NetService(domain: "local.", type: "_eternaldisplay._udp.",
@@ -220,6 +220,20 @@ final class MovedPCTests: XCTestCase {
         try await until("handshake", seconds: 60) { setup.manager.hostInfo != nil }
         new.sendKeyframe(try FakeUDPHost.keyframe())
         try await until("streaming", seconds: 60) { setup.manager.state == .connected }
+    }
+
+    func testASecondAddressOfTheTappedServiceCanAnswer() async throws {
+        let host = FakeUDPHost()
+        let manager = ConnectionManager(pairingStore: PairingStore(storage: MemoryPairingStorage()))
+        defer { manager.cancel() }
+        manager.homeAddress = { _ in true }
+        manager.localRoute = { _, _ in .init(interface: "en0", direct: true, address: "127.0.0.1", netmask: "255.0.0.0") }
+        manager.connect(host: "127.0.0.2", port: host.port, found: true, name: "Test PC",
+                        alternatives: ["192.0.2.1", "127.0.0.1"])
+        try await until("second local address", seconds: 9) { manager.debugState.host == "127.0.0.1" }
+        let accepted = await Task.detached { host.acceptSession(status: .unauthorized) }.value
+        XCTAssertTrue(accepted)
+        try await until("pairing", seconds: 5) { manager.pairingPrompt != nil }
     }
 
     /// The saved address stays silent. Bonjour has the same PC at another
