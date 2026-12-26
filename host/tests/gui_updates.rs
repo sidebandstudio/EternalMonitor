@@ -481,6 +481,22 @@ fn what_went_wrong_has_one_button(pc: &Pc, results: &mut SnapshotResults) {
             snapshot(&mut home, &format!("update-{picture}"));
         }
         results.extend_harness(&mut home);
+
+        // Not while the iPad shows a picture: that would end.
+        live(&shared);
+        home.run_steps(4);
+        assert!(shows(&home, says) && !shows(&home, button), "{result}");
+        if picture == "refused" {
+            if let Some(folder) = std::env::var_os("EM_PICTURES") {
+                let to = PathBuf::from(folder).join("update-refused-connected.png");
+                home.render().unwrap().save(to).unwrap();
+            }
+        }
+        press(&mut home, "When I'm done");
+        assert!(shows(&home, "It updates when you disconnect"), "{result}");
+        press(&mut home, "Cancel");
+        assert!(shows(&home, "Update now") && shared.client_connected());
+        shared.disconnect_ipad();
     }
 }
 

@@ -533,6 +533,9 @@ impl AnalyzerApp {
                 let checking = self.updates.rechecking();
                 let agents = self.control.shared.agents.any_connected();
                 let (title, body, again) = did_not_finish(*failure, agents);
+                // Trying again would end the picture without a word.
+                let waits = self.updates.would_interrupt();
+                let again = if waits { tr("When I'm done") } else { again };
                 let later = tr("Later");
                 let look = Look {
                     icon: Icon::Warning,
@@ -555,7 +558,10 @@ impl AnalyzerApp {
                     press(ui, Tone::Ghost, later, Action::Later);
                 });
                 if wants {
-                    action = Some(Action::UpdateNow);
+                    action = Some(match waits {
+                        true => Action::WhenDone,
+                        false => Action::UpdateNow,
+                    });
                 }
             }
             Notice::Incomplete(left_out) => {
