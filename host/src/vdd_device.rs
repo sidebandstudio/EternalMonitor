@@ -427,7 +427,7 @@ fn boot_id() -> Option<u32> {
 fn root_devnodes() -> Option<Vec<Devnode>> {
     use windows::core::{w, PCWSTR};
     use windows::Win32::Devices::DeviceAndDriverInstallation::{
-        CM_Get_Device_ID_ListW, CM_Get_Device_ID_List_SizeW, CM_Locate_DevNodeW, CM_DRP_HARDWAREID,
+        CM_Get_Device_ID_ListW, CM_Get_Device_ID_List_SizeW, CM_Locate_DevNodeW,
         CM_GETIDLIST_FILTER_ENUMERATOR, CM_GETIDLIST_FILTER_PRESENT, CM_LOCATE_DEVNODE_NORMAL,
         CR_SUCCESS,
     };
@@ -453,23 +453,57 @@ fn root_devnodes() -> Option<Vec<Devnode>> {
                 {
                     return Devnode::Unread;
                 }
-                match registry_property(devinst, CM_DRP_HARDWAREID) {
-                    Err(()) => Devnode::Unread,
-                    Ok(Some(hardware_ids))
-                        if hardware_ids.split(|&unit| unit == 0).any(|hwid| {
-                            String::from_utf16_lossy(hwid).eq_ignore_ascii_case(HARDWARE_ID)
-                        }) =>
-                    {
-                        Devnode::Driver {
-                            devinst,
-                            status: devnode_status(devinst),
-                        }
-                    }
+                match is_driver(devinst) {
+                    Ok(Some(true)) => Devnode::Driver {
+                        devinst,
+                        status: devnode_status(devinst),
+                    },
                     Ok(_) => Devnode::Other,
+                    Err(()) => Devnode::Unread,
                 }
             })
             .collect(),
     )
+}
+
+#[cfg(windows)]
+fn is_driver(node: u32) -> Result<Option<bool>, ()> {
+    use windows::Win32::Devices::DeviceAndDriverInstallation::CM_DRP_HARDWAREID;
+    Ok(registry_property(node, CM_DRP_HARDWAREID)?.map(|ids| {
+        ids.split(|&c| c == 0)
+            .any(|id| String::from_utf16_lossy(id).eq_ignore_ascii_case(HARDWARE_ID))
+    }))
+}
+
+/// A custom EDID changes the monitor ID, but the monitor still belongs
+/// to the same adapter the installed tasks enable.
+#[cfg(windows)]
+pub(crate) fn monitor_driver(interface: &str) -> Option<bool> {
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Devices::DeviceAndDriverInstallation::{
+        CM_Get_Device_Interface_PropertyW, CM_Get_Parent, CM_Locate_DevNodeW,
+        CM_LOCATE_DEVNODE_NORMAL, CR_SUCCESS,
+    };
+    use windows::Win32::Devices::Properties::{DEVPKEY_Device_InstanceId, DEVPROPTYPE};
+    let (mut kind, mut id, mut size) = (DEVPROPTYPE::default(), [0u16; 256], 512);
+    let (mut monitor, mut parent) = (0, 0);
+    unsafe {
+        if CM_Get_Device_Interface_PropertyW(
+            &HSTRING::from(interface),
+            &DEVPKEY_Device_InstanceId,
+            &mut kind,
+            Some(id.as_mut_ptr().cast()),
+            &mut size,
+            0,
+        ) != CR_SUCCESS
+            || CM_Locate_DevNodeW(&mut monitor, PCWSTR(id.as_ptr()), CM_LOCATE_DEVNODE_NORMAL)
+                != CR_SUCCESS
+            || CM_Get_Parent(&mut parent, monitor, 0) != CR_SUCCESS
+        {
+            return None;
+        }
+    }
+    is_driver(parent).ok().flatten()
 }
 
 #[cfg(windows)]

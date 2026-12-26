@@ -495,7 +495,10 @@ pub(crate) fn resolve_target(
         // VirtualExtended is reconciled into an Output(name) before resolution; treat any
         // leftover as primary defensively.
         CaptureTarget::PrimaryAuto | CaptureTarget::VirtualExtended => Some(primary),
-        CaptureTarget::Output(name) => match outputs.iter().position(|o| &o.device_name == name) {
+        CaptureTarget::Output(name) => match outputs
+            .iter()
+            .position(|o| o.device_name.eq_ignore_ascii_case(name))
+        {
             Some(i) => Some(i),
             None => {
                 tracing::warn!(
@@ -529,12 +532,15 @@ pub(crate) fn target_moved(
     let wanted = match target {
         CaptureTarget::Output(name) => outputs
             .iter()
-            .find(|o| &o.device_name == name)
+            .find(|o| o.device_name.eq_ignore_ascii_case(name))
             .or_else(primary),
         CaptureTarget::PrimaryAuto | CaptureTarget::VirtualExtended => primary(),
     };
     wanted.is_none_or(|output| {
-        output.device_name != current.device_name || output.adapter_id != current.adapter_id
+        !output
+            .device_name
+            .eq_ignore_ascii_case(&current.device_name)
+            || output.adapter_id != current.adapter_id
     })
 }
 
@@ -1244,7 +1250,12 @@ fn note_frame(publisher: Publisher, (width, height): (u32, u32)) -> bool {
 #[cfg(any(windows, test))]
 fn note_vdd_size(publisher: Publisher, display: &str, size: (u32, u32)) {
     let shared = publisher.shared;
-    if shared.vdd_output.lock().as_deref() == Some(display) {
+    if shared
+        .vdd_output
+        .lock()
+        .as_ref()
+        .is_some_and(|name| name.eq_ignore_ascii_case(display))
+    {
         let mut live = shared.vdd_live.lock();
         publisher.publish(|_| live.size = Some(size));
     }
@@ -1344,7 +1355,7 @@ fn settle_vdd_mode(
             heartbeat();
             if let Some(output) = listing::outputs(shared)
                 .into_iter()
-                .find(|output| output.device_name == chosen.device_name)
+                .find(|output| output.device_name.eq_ignore_ascii_case(&chosen.device_name))
             {
                 now = output;
             }
@@ -1596,9 +1607,9 @@ pub(crate) fn reconcile_virtual_display(
             // managed monitor, and the stream moves onto it this way once it
             // attaches. Reuse that output rather than turning it on again.
             let attached = second_screen::reusable_output(shared).and_then(|name| {
-                listing::outputs_for(publisher)
-                    .into_iter()
-                    .find(|output| !output.is_primary && output.device_name == name)
+                listing::outputs_for(publisher).into_iter().find(|output| {
+                    !output.is_primary && output.device_name.eq_ignore_ascii_case(&name)
+                })
             });
             // Gone from the desktop, the listing cleared its proof.
             if let Some(output) = attached {
@@ -2069,9 +2080,11 @@ fn run_platform_loop(
 /// real second monitor.
 #[cfg(any(windows, test, debug_assertions))]
 fn pick_new_virtual_output<'a>(before: &[String], now: &'a [OutputInfo]) -> Option<&'a OutputInfo> {
-    now.iter()
-        .filter(|o| !o.is_primary)
-        .find(|o| !before.contains(&o.device_name))
+    now.iter().filter(|o| !o.is_primary).find(|o| {
+        !before
+            .iter()
+            .any(|n| n.eq_ignore_ascii_case(&o.device_name))
+    })
 }
 
 #[cfg(test)]

@@ -18,48 +18,50 @@ const MAX_NAME: usize = 48;
 /// The virtual display's monitor reports the driver's EDID ID in its path.
 const VDD_MONITOR: &str = "MTT1337";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Owner {
+    Driver,
+    Other,
+    Unknown,
+}
+
 /// A target on the active desktop and the GDI source DXGI opens for it.
 #[cfg(any(windows, test, debug_assertions))]
 #[derive(Clone)]
 pub(crate) struct ActivePath {
     pub source: String,
-    pub virtual_display: bool,
-    pub position: (i32, i32),
+    pub owner: Owner,
+    pub position: Option<(i32, i32)>,
 }
 
 #[cfg(windows)]
 pub(crate) use windows_impl::{active_paths, virtual_layout};
 
-/// A screen Windows can't describe leaves the whole reading open only while
-/// the virtual display isn't found: it could be the one.
-#[cfg(any(windows, test))]
-fn recognized(paths: Vec<ActivePath>, unknown: bool) -> Option<Vec<ActivePath>> {
-    (!unknown || paths.iter().any(|p| p.virtual_display)).then_some(paths)
-}
-
-/// Without path data the existing name-based lookup can still select an
-/// output. A name alone cannot authorize writes to Windows display settings.
+/// Missing data is local to this target. A copied desktop belongs to
+/// neither output alone, even if Windows reports two different sources.
 #[cfg(any(windows, test, debug_assertions))]
-pub(crate) fn matches_or_unknown(paths: Option<&[ActivePath]>, name: &str) -> bool {
-    paths.is_none() || virtual_source(paths, name)
-}
-
-/// A GDI name can be reused for a physical screen during a mode change.
-#[cfg(any(windows, test, debug_assertions))]
-pub(crate) fn virtual_source(paths: Option<&[ActivePath]>, name: &str) -> bool {
-    let Some(paths) = paths else { return false };
-    let mut virtuals = paths.iter().filter(|p| p.virtual_display);
-    let Some(target) = virtuals.next() else {
-        return false;
+pub(crate) fn source_owner(paths: Option<&[ActivePath]>, name: &str) -> Owner {
+    let paths = paths.unwrap_or_default();
+    let Some(target) = paths.iter().find(|p| p.source.eq_ignore_ascii_case(name)) else {
+        return Owner::Unknown;
     };
-    virtuals.next().is_none()
-        && target.source.eq_ignore_ascii_case(name)
-        && target.position != (0, 0)
-        && paths.iter().any(|p| !p.virtual_display)
-        && paths
-            .iter()
-            .filter(|p| !p.virtual_display)
-            .all(|p| p.position != target.position && !p.source.eq_ignore_ascii_case(name))
+    if paths.iter().any(|p| {
+        !std::ptr::eq(p, target)
+            && (p.source.eq_ignore_ascii_case(name)
+                || (target.position.is_some() && p.position == target.position))
+    }) {
+        return Owner::Other;
+    }
+    if target.owner == Owner::Driver && matches!(target.position, None | Some((0, 0))) {
+        return Owner::Unknown;
+    }
+    target.owner
+}
+
+/// Only writes require proof. A GDI name can change hands during sizing.
+#[cfg(any(windows, test))]
+pub(crate) fn virtual_source(paths: Option<&[ActivePath]>, name: &str) -> bool {
+    source_owner(paths, name) == Owner::Driver
 }
 
 /// A DXGI adapter.
@@ -92,12 +94,39 @@ impl Target {
     }
 }
 
-/// Whether a monitor device path is the virtual display's.
-/// The guard and capture both match the driver's stock EDID marker in the
-/// monitor path. This cannot distinguish a custom EDID or prove a PnP node.
-/// The same driver installed by another app is the device our tasks control.
+fn monitor_owner(path: &str) -> Owner {
+    if path.is_empty() {
+        return Owner::Unknown;
+    }
+    if path.to_ascii_uppercase().contains(VDD_MONITOR) {
+        return Owner::Driver;
+    }
+    #[cfg(windows)]
+    {
+        // Cache the monitor interface, never the reusable GDI display number.
+        // Bound the cache even on PCs with frequent docking changes.
+        static SEEN: parking_lot::Mutex<Vec<(String, Owner)>> = parking_lot::Mutex::new(Vec::new());
+        let mut seen = SEEN.lock();
+        if let Some((_, owner)) = seen.iter().find(|(id, _)| id.eq_ignore_ascii_case(path)) {
+            return *owner;
+        }
+        let owner = match crate::vdd_device::monitor_driver(path) {
+            Some(true) => Owner::Driver,
+            Some(false) => Owner::Other,
+            None => Owner::Unknown,
+        };
+        if seen.len() == 64 {
+            seen.remove(0);
+        }
+        seen.push((path.to_owned(), owner));
+        owner
+    }
+    #[cfg(not(windows))]
+    Owner::Unknown
+}
+
 pub fn is_vdd_monitor(monitor_path: &str) -> bool {
-    monitor_path.to_ascii_uppercase().contains(VDD_MONITOR)
+    monitor_owner(monitor_path) == Owner::Driver
 }
 
 /// The adapters the driver can be pinned to, in DXGI order, without the
@@ -442,28 +471,23 @@ mod windows_impl {
 
     pub(crate) fn active_paths() -> Option<Vec<super::ActivePath>> {
         let config = display_config(windows::Win32::Devices::Display::QDC_ONLY_ACTIVE_PATHS)?;
-        describe_paths(&config)
+        Some(describe_paths(&config))
     }
 
     /// Verify the virtual source from the same snapshot whose modes and
     /// paths we compare while waiting for a stable desktop.
     pub(crate) fn virtual_layout(name: &str) -> Option<crate::vdd::extend::Config> {
         let config = display_config(windows::Win32::Devices::Display::QDC_ONLY_ACTIVE_PATHS)?;
-        let paths = describe_paths(&config)?;
+        let paths = describe_paths(&config);
         super::virtual_source(Some(&paths), name).then_some(config)
     }
 
-    fn describe_paths(
-        (paths, modes): &crate::vdd::extend::Config,
-    ) -> Option<Vec<super::ActivePath>> {
+    fn describe_paths((paths, modes): &crate::vdd::extend::Config) -> Vec<super::ActivePath> {
         use windows::Win32::Devices::Display::DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE;
-        let mut unknown = false;
-        let described: Option<Vec<super::ActivePath>> = paths
+        paths
             .iter()
             .map(|path| {
                 let monitor = monitor_path(path);
-                let known = !monitor.is_empty() && path.targetInfo.targetAvailable.as_bool();
-                unknown |= !known;
                 // In the virtual-mode layout the low half is the clone group
                 // and the high half is the source mode index.
                 let raw = unsafe { path.sourceInfo.Anonymous.modeInfoIdx };
@@ -475,22 +499,28 @@ mod windows_impl {
                 } else {
                     raw
                 };
-                let mode = modes.get(index as usize)?;
-                if mode.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE
-                    || mode.id != path.sourceInfo.id
-                    || mode.adapterId != path.sourceInfo.adapterId
-                {
-                    return None;
+                let position = modes
+                    .get(index as usize)
+                    .filter(|mode| {
+                        mode.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE
+                            && mode.id == path.sourceInfo.id
+                            && mode.adapterId == path.sourceInfo.adapterId
+                    })
+                    .map(|mode| {
+                        let pos = unsafe { mode.Anonymous.sourceMode.position };
+                        (pos.x, pos.y)
+                    });
+                super::ActivePath {
+                    source: crate::gpu_preference::source_name(path).unwrap_or_default(),
+                    owner: if path.targetInfo.targetAvailable.as_bool() {
+                        super::monitor_owner(&monitor)
+                    } else {
+                        super::Owner::Unknown
+                    },
+                    position,
                 }
-                let pos = unsafe { mode.Anonymous.sourceMode.position };
-                Some(super::ActivePath {
-                    source: crate::gpu_preference::source_name(path)?,
-                    virtual_display: known && super::is_vdd_monitor(&monitor),
-                    position: (pos.x, pos.y),
-                })
             })
-            .collect();
-        super::recognized(described?, unknown)
+            .collect()
     }
 
     /// Every active path, then each available target no active path uses.
@@ -584,24 +614,28 @@ mod tests {
     }
 
     #[test]
-    fn a_screen_windows_cannot_describe_matters_only_without_the_virtual_display() {
-        let path = |source: &str, virtual_display, left| ActivePath {
-            source: source.into(),
-            virtual_display,
-            position: (left, 0),
+    fn unreadable_targets_do_not_hide_a_dock_or_block_the_picture() {
+        use Owner::*;
+        let path = |name: &str, owner, left| ActivePath {
+            source: name.into(),
+            owner,
+            position: Some((left, 0)),
         };
-        let (panel, tablet) = (path("panel", false, 0), path("tablet", true, 1920));
-        let found = recognized(vec![panel.clone(), tablet.clone()], true);
-        assert!(virtual_source(found.as_deref(), "tablet"));
-        assert!(recognized(vec![panel.clone()], true).is_none());
-        assert_eq!(recognized(vec![panel], false).map(|p| p.len()), Some(1));
-        // Sharing the virtual display's source or place still counts.
-        for (source, left) in [("tablet", 0), ("other", 1920)] {
-            let paths = vec![path(source, false, left), tablet.clone()];
-            assert!(!virtual_source(
-                recognized(paths, true).as_deref(),
-                "tablet"
-            ));
+        let mut paths = vec![
+            path("panel", Unknown, 0),
+            path("dock", Other, 1920),
+            path("new", Unknown, -1920),
+            path("tablet", Driver, 3840),
+        ];
+        assert_eq!(source_owner(Some(&paths), "DOCK"), Other);
+        assert_eq!(source_owner(Some(&paths), "new"), Unknown);
+        assert!(!virtual_source(Some(&paths), "new"));
+        assert!(virtual_source(Some(&paths), "tablet"));
+        paths[0].position = None;
+        assert_eq!(source_owner(Some(&paths), "DOCK"), Other);
+        for copy in [path("tablet", Unknown, 0), path("side", Other, 3840)] {
+            paths[0] = copy;
+            assert_eq!(source_owner(Some(&paths), "tablet"), Other);
         }
     }
 
@@ -609,14 +643,14 @@ mod tests {
     fn a_lost_path_query_cannot_authorize_a_mode_write_after_a_hotplug() {
         let dock = ActivePath {
             source: "new".into(),
-            virtual_display: false,
-            position: (1920, 0),
+            owner: Owner::Other,
+            position: Some((1920, 0)),
         };
         let paths = [
             ActivePath {
                 source: "panel".into(),
-                virtual_display: false,
-                position: (0, 0),
+                owner: Owner::Other,
+                position: Some((0, 0)),
             },
             dock,
         ];

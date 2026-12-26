@@ -18,9 +18,12 @@ pub(crate) fn try_extend(before: &Monitor, selected: impl Fn() -> bool) {
     };
     if current.len() != 2
         || !current.iter().any(|m| m.ipad && m.place == (0, 0))
-        || !current
-            .iter()
-            .any(|m| !m.ipad && m.id == before.id && m.size == before.size && m.hz == before.hz)
+        || !current.iter().any(|m| {
+            !m.ipad
+                && m.id.eq_ignore_ascii_case(&before.id)
+                && m.size == before.size
+                && m.hz == before.hz
+        })
     {
         return;
     }
@@ -181,8 +184,8 @@ fn split(
     }
     let [a, b] = pair;
     let virtual_index = match (name(&a), name(&b)) {
-        (real, vdd) if real == before.id && is_vdd_monitor(&vdd) => 1,
-        (vdd, real) if real == before.id && is_vdd_monitor(&vdd) => 0,
+        (real, vdd) if real.eq_ignore_ascii_case(&before.id) && is_vdd_monitor(&vdd) => 1,
+        (vdd, real) if real.eq_ignore_ascii_case(&before.id) && is_vdd_monitor(&vdd) => 0,
         _ => return None,
     };
     let source = |p: &DISPLAYCONFIG_PATH_INFO| (p.sourceInfo.adapterId, p.sourceInfo.id);

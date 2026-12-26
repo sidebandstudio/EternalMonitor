@@ -25,6 +25,9 @@
 //! again, no sooner than [`BLOCKED_EXTEND_RETRY`] after Windows kept the
 //! desktop off it.
 
+#[cfg(any(windows, test, debug_assertions))]
+use crate::vdd_snapshot::{source_owner, ActivePath, Owner};
+
 pub(crate) mod facts;
 #[cfg(debug_assertions)]
 pub mod fake;
@@ -293,6 +296,8 @@ const LATE_AWAY_WINDOW: Duration = Duration::from_secs(30);
 
 #[derive(Debug)]
 struct LateEnable {
+    #[cfg(any(windows, test, debug_assertions))]
+    before: Vec<String>,
     next: Instant,
     #[cfg(any(windows, test, debug_assertions))]
     monitors: Option<Vec<Monitor>>,
@@ -1479,9 +1484,9 @@ pub(crate) fn observe_capture_listing(publisher: Publisher, outputs: &[super::Ou
 
 fn judge_listing(state: &mut State, outputs: &[super::OutputInfo]) {
     let shows = |(adapter, name): &ProofOutput| {
-        outputs
-            .iter()
-            .any(|output| output.adapter_id == *adapter && &output.device_name == name)
+        outputs.iter().any(|output| {
+            output.adapter_id == *adapter && output.device_name.eq_ignore_ascii_case(name)
+        })
     };
     if state
         .proven
@@ -1557,10 +1562,9 @@ pub(crate) fn start_proving_kept(publisher: Publisher, output: ProofOutput) -> O
 fn start_proving_on(state: &mut State, generation: u64, now: Instant, output: Option<ProofOutput>) {
     if state.proving.is_none() {
         let proven = output.as_ref().is_some_and(|output| {
-            state
-                .proven
-                .as_ref()
-                .is_some_and(|(by, on)| *by == generation && on == output)
+            state.proven.as_ref().is_some_and(|(by, on)| {
+                *by == generation && on.0 == output.0 && on.1.eq_ignore_ascii_case(&output.1)
+            })
         });
         if proven {
             return;
@@ -1947,10 +1951,7 @@ pub(super) fn reusable_output(shared: &SharedControl) -> Option<String> {
         if fake::installed(shared).is_some() {
             return Some(name);
         }
-        if !crate::vdd_snapshot::matches_or_unknown(
-            crate::vdd_snapshot::active_paths().as_deref(),
-            &name,
-        ) {
+        if source_owner(crate::vdd_snapshot::active_paths().as_deref(), &name) == Owner::Other {
             return None;
         }
     }
@@ -2468,69 +2469,76 @@ impl Drop for AttachExit<'_> {
 
 #[cfg(any(windows, test, debug_assertions))]
 fn current_output(driver: &impl Driver, outputs: &[OutputInfo], name: &str) -> Option<OutputInfo> {
-    match driver.active_paths() {
-        Some(paths) => identified_output(outputs, &paths).filter(|o| o.device_name == name),
-        None => outputs
-            .iter()
-            .find(|o| !o.is_primary && o.device_name == name)
-            .cloned(),
-    }
+    let paths = driver.active_paths();
+    outputs
+        .iter()
+        .find(|o| {
+            !o.is_primary
+                && o.device_name.eq_ignore_ascii_case(name)
+                && source_owner(paths.as_deref(), name) != Owner::Other
+        })
+        .cloned()
+        .or_else(|| identified_output(outputs, paths.as_deref()?))
 }
 
 #[cfg(any(windows, test, debug_assertions))]
 fn still_virtual(driver: &impl Driver, output: &OutputInfo) -> bool {
     !output.is_primary
-        && crate::vdd_snapshot::matches_or_unknown(
-            driver.active_paths().as_deref(),
-            &output.device_name,
-        )
+        && source_owner(driver.active_paths().as_deref(), &output.device_name) != Owner::Other
 }
 
-/// The DXGI output of the one virtual display on the desktop. It must have a
-/// source and a position of its own: a copy can share a source name or use
-/// distinct sources at the same position. The PC's own screens may be copies
-/// of each other, which Windows lists as two paths and DXGI as one output.
+/// A display already on, or back under a different name.
 #[cfg(any(windows, test, debug_assertions))]
-fn identified_output(
-    outputs: &[OutputInfo],
-    paths: &[crate::vdd_snapshot::ActivePath],
-) -> Option<OutputInfo> {
-    let target = paths.iter().find(|p| p.virtual_display)?;
-    let mut matches = outputs
+fn identified_output(outputs: &[OutputInfo], paths: &[ActivePath]) -> Option<OutputInfo> {
+    outputs
         .iter()
-        .filter(|o| o.device_name.eq_ignore_ascii_case(&target.source));
-    let output = matches.next()?;
-    (matches.next().is_none()
-        && !output.is_primary
-        && (output.left, output.top) == target.position
-        && crate::vdd_snapshot::virtual_source(Some(paths), &output.device_name))
-    .then(|| output.clone())
+        .find(|o| !o.is_primary && source_owner(Some(paths), &o.device_name) == Owner::Driver)
+        .cloned()
+}
+
+/// Keep DXGI's order. An unreadable target says nothing about its neighbors.
+/// Remember a dock even if the next path query fails.
+#[cfg(any(windows, test, debug_assertions))]
+fn choose_output(
+    mut outputs: Vec<OutputInfo>,
+    before: &mut Vec<String>,
+    paths: Option<&[ActivePath]>,
+) -> Option<OutputInfo> {
+    if let Some(paths) = paths {
+        for path in paths.iter().filter(|p| p.owner == Owner::Other) {
+            if !before.iter().any(|n| n.eq_ignore_ascii_case(&path.source)) {
+                before.push(path.source.clone());
+            }
+        }
+        outputs.retain(|o| source_owner(Some(paths), &o.device_name) != Owner::Other);
+    }
+    super::pick_new_virtual_output(before, &outputs)
+        .cloned()
+        .or_else(|| identified_output(&outputs, paths?))
 }
 
 #[cfg(any(windows, test, debug_assertions))]
-fn needs_extension(paths: &[crate::vdd_snapshot::ActivePath]) -> bool {
+fn needs_extension(paths: &[ActivePath]) -> bool {
     paths.len() == 2
-        && paths.iter().any(|p| !p.virtual_display)
+        && paths.iter().any(|p| p.owner == Owner::Other)
         && paths
             .iter()
-            .any(|p| p.virtual_display && p.position == (0, 0))
+            .any(|p| p.owner == Owner::Driver && p.position == Some((0, 0)))
 }
 
 #[cfg(any(windows, test, debug_assertions))]
 fn late_output(
     shared: &SharedControl,
     driver: &impl Driver,
+    before: &mut Vec<String>,
     misplaced: impl FnOnce(),
 ) -> Option<OutputInfo> {
-    let paths = driver.active_paths()?;
-    if paths.len() < 2 || !paths.iter().any(|path| path.virtual_display) {
-        return None;
-    }
-    if needs_extension(&paths) {
+    let paths = driver.active_paths();
+    if paths.as_deref().is_some_and(needs_extension) {
         misplaced();
         return None;
     }
-    identified_output(&listed(shared, driver), &paths)
+    choose_output(listed(shared, driver), before, paths.as_deref())
 }
 
 #[cfg(any(windows, test, debug_assertions))]
@@ -2543,14 +2551,14 @@ fn take_late(shared: &SharedControl, driver: &impl Driver) {
 }
 
 /// A queued or running Enable outlives the program that asked for it.
-/// Keep the mirror and the original claim while it finishes. A new name
-/// alone could be a dock plugged in while we waited.
+/// Keep the mirror and the original claim while it finishes.
 #[cfg(any(windows, test, debug_assertions))]
 fn wait_for_late_enable(
     shared: &SharedControl,
     driver: &impl Driver,
     selected: impl Fn() -> bool,
     timeout: Duration,
+    before: &mut Vec<String>,
     original: &mut Option<&Monitor>,
 ) -> AttachResult {
     let start = driver.now();
@@ -2576,7 +2584,7 @@ fn wait_for_late_enable(
             driver.sleep(super::VDD_POLL_INTERVAL);
             continue;
         }
-        if let Some(output) = late_output(shared, driver, || {
+        if let Some(output) = late_output(shared, driver, before, || {
             if driver.now().duration_since(start) >= DEVICE_READ_EVERY
                 && selected()
                 && shared.client_connected()
@@ -2624,7 +2632,17 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
         return;
     }
     // Passive after fallback. A layout chosen since Enable belongs to the user.
-    let Some(output) = late_output(shared, driver, || {}) else {
+    let mut before = {
+        let mut state = shared.second_screen.lock();
+        let Some(late) = state.check_late.as_mut() else {
+            return;
+        };
+        std::mem::take(&mut late.before)
+    };
+    let Some(output) = late_output(shared, driver, &mut before, || {}) else {
+        if let Some(late) = shared.second_screen.lock().check_late.as_mut() {
+            late.before = before;
+        }
         return;
     };
     if !selected() || !shared.client_connected() || !desktop_available(shared) {
@@ -2717,8 +2735,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         None => current_output(driver, &outputs, &name),
         // A finished task cannot remove the monitor later, but Windows may
         // have reassigned the old name since Stop. Verify it on this Start.
-        Some(TaskFailure::Rejected) => identified_output(&outputs, &driver.active_paths()?)
-            .filter(|output| output.device_name == name),
+        Some(TaskFailure::Rejected) => identified_output(&outputs, &driver.active_paths()?),
         Some(TaskFailure::Unknown) => None,
     });
     if let Some(output) = retained {
@@ -2863,7 +2880,14 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         _ => None,
     };
     let late = if watch {
-        match wait_for_late_enable(shared, driver, selected, timeout, &mut original) {
+        match wait_for_late_enable(
+            shared,
+            driver,
+            selected,
+            timeout,
+            &mut before,
+            &mut original,
+        ) {
             AttachResult::TimedOut => None,
             result => Some(result),
         }
@@ -2895,6 +2919,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         if watch && state.windows == Windows::Supported {
             *status = VddStatus::Attaching;
             state.check_late = Some(LateEnable {
+                before,
                 next: now + DESKTOP_CHECK,
                 until: now + Duration::from_secs(120),
                 monitors,
@@ -2933,24 +2958,9 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
                 if !desktop_available(shared) {
                     return Some(Vec::new());
                 }
-                let mut outputs = listed(shared, driver);
-                if let Some(paths) = driver.active_paths() {
-                    let identified = identified_output(&outputs, &paths);
-                    // Do not take a hotplugged dock if the next path query fails.
-                    for path in paths.iter().filter(|p| !p.virtual_display) {
-                        if !before.iter().any(|n| n.eq_ignore_ascii_case(&path.source)) {
-                            before.push(path.source.clone());
-                        }
-                    }
-                    outputs = identified.into_iter().collect();
-                } else {
-                    outputs.retain(|o| {
-                        !before
-                            .iter()
-                            .any(|n| n.eq_ignore_ascii_case(&o.device_name))
-                    });
-                }
-                selected().then_some(outputs)
+                let outputs = listed(shared, driver);
+                let chosen = choose_output(outputs, &mut before, driver.active_paths().as_deref());
+                selected().then(|| chosen.into_iter().collect())
             },
             || driver.now(),
             |duration| driver.sleep(duration),
@@ -3371,9 +3381,18 @@ fn settle_display(
         if !still_virtual(driver, &output) || !can_settle(shared, driver) {
             return None;
         }
-        let (output, undone, slow) = driver.settle(output, mode);
-        if !still_virtual(driver, &output) {
-            return None;
+        let (mut output, undone, slow) = driver.settle(output, mode);
+        let paths = driver.active_paths();
+        let owner = source_owner(paths.as_deref(), &output.device_name);
+        if output.is_primary
+            || owner == Owner::Other
+            || (owner == Owner::Unknown
+                && paths
+                    .as_ref()
+                    .is_some_and(|paths| paths.iter().any(|p| p.owner == Owner::Driver)))
+        {
+            // Windows can renumber the output while it changes mode.
+            output = current_output(driver, &listed(shared, driver), &output.device_name)?;
         }
         // Windows can lock during the call. Record its answer but make
         // no further change until the desktop is back.
@@ -6830,7 +6849,7 @@ mod tests {
             let read_paths = |elapsed| {
                 let mut active = paths(&extended(elapsed));
                 if real_screen.get() {
-                    active[1].virtual_display = false;
+                    active[1].owner = Owner::Other;
                 }
                 Some(active)
             };
@@ -8689,8 +8708,12 @@ mod tests {
             .iter()
             .map(|o| crate::vdd_snapshot::ActivePath {
                 source: o.device_name.to_ascii_uppercase(),
-                virtual_display: o.device_name == "virtual",
-                position: (o.left, o.top),
+                owner: if o.device_name.eq_ignore_ascii_case("virtual") {
+                    Owner::Driver
+                } else {
+                    Owner::Other
+                },
+                position: Some((o.left, o.top)),
             })
             .collect()
     }
@@ -8976,7 +8999,7 @@ mod tests {
                 let mut active = paths(&self.outputs());
                 if self.on.get() && self.arrives.is_none() && active.len() == 1 {
                     let mut copy = active[0].clone();
-                    copy.virtual_display = true;
+                    copy.owner = Owner::Driver;
                     active.push(copy);
                 }
                 Some(active)
@@ -9167,7 +9190,14 @@ mod tests {
                 }
                 out
             };
-            let read = |t| (!path_outage || t <= secs(1.0)).then(|| paths(&screens(t)));
+            let read = |t| {
+                (!path_outage || t <= secs(1.0)).then(|| {
+                    let mut active = paths(&screens(t));
+                    active[0].owner = Owner::Unknown;
+                    active[0].position = None;
+                    active
+                })
+            };
             let driver = FakeDriver {
                 screens: Some(&screens),
                 paths: Some(&read),
@@ -9178,6 +9208,36 @@ mod tests {
             assert_streams(&shared, &driver, "virtual");
             assert_eq!(driver.calls(), [Call::Prepare, Call::Enable, Call::Settle]);
         }
+    }
+
+    #[test]
+    fn a_second_screen_renumbered_during_sizing_keeps_its_picture() {
+        let screens = |t| {
+            let mut out = vec![output("panel", true)];
+            if t >= secs(1.0) {
+                out.push(output(
+                    if t >= secs(2.0) { "renamed" } else { "virtual" },
+                    false,
+                ));
+            }
+            out
+        };
+        let read = |t| {
+            let mut active = paths(&screens(t));
+            if let Some(screen) = active.get_mut(1) {
+                screen.owner = Owner::Driver;
+            }
+            Some(active)
+        };
+        let driver = FakeDriver {
+            screens: Some(&screens),
+            paths: Some(&read),
+            settle_takes: secs(1.0),
+            ..FakeDriver::new(secs(1.0), None, &|_| {})
+        };
+        let shared = second_screen_selected();
+        connect_and_attach(&shared, &driver);
+        assert_streams(&shared, &driver, "renamed");
     }
 
     #[test]
@@ -9193,7 +9253,7 @@ mod tests {
         let read = |t| {
             let mut active = paths(&screens(t));
             if t >= secs(2.0) {
-                active[1].virtual_display = false;
+                active[1].owner = Owner::Other;
             }
             Some(active)
         };
@@ -9234,7 +9294,8 @@ mod tests {
             assert_eq!(reads.borrow()[0], Duration::ZERO);
             assert!(reads.borrow()[1..].iter().all(|&at| at == finished));
             if cached {
-                assert_eq!(driver.calls(), [Call::Prepare, Call::Settle]);
+                // The kept display has a new name but already has its modes.
+                assert!(driver.calls().is_empty());
             } else {
                 assert_eq!(driver.calls(), [Call::Prepare, Call::Enable, Call::Settle]);
             }
@@ -9256,8 +9317,8 @@ mod tests {
         let read = |elapsed: Duration| {
             let mut active = paths(&screens(elapsed));
             if !elapsed.is_zero() {
-                active[1].virtual_display = false;
-                active[2].virtual_display = true;
+                active[1].owner = Owner::Other;
+                active[2].owner = Owner::Driver;
             }
             Some(active)
         };
@@ -9273,7 +9334,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_name_only_suffices_when_windows_cannot_list_paths() {
+    fn a_new_output_still_works_when_windows_has_no_path_for_it() {
         for inventory in [
             None,
             Some(Vec::new()),
@@ -9298,12 +9359,7 @@ mod tests {
                 ..FakeDriver::new(secs(1.0), None, &|_| {})
             };
             connect_and_attach(&shared, &driver);
-            if inventory.is_none() {
-                assert_streams(&shared, &driver, "virtual");
-            } else {
-                assert!(reusable_output(&shared).is_none());
-                assert!(!driver.calls().contains(&Call::Settle));
-            }
+            assert_streams(&shared, &driver, "virtual");
             assert!(reads.borrow().len() > 1);
         }
     }
@@ -9436,7 +9492,47 @@ mod tests {
     }
 
     #[test]
-    fn recognized_display_leaves_clones_ambiguous_maps_and_real_monitors_alone() {
+    fn the_first_new_screen_wins_even_with_a_custom_id_or_two_virtual_screens() {
+        for owner in [Owner::Unknown, Owner::Driver] {
+            let screens = |t| {
+                let mut outputs = vec![output("panel", true)];
+                if t >= secs(1.0) {
+                    let mut extra = output("extra", false);
+                    extra.left = 1920;
+                    outputs.extend([output("virtual", false), extra]);
+                }
+                outputs
+            };
+            let read = |t| {
+                let mut active = paths(&screens(t));
+                if active.len() == 3 {
+                    active[1].source = "VIRTUAL".into();
+                    active[1].owner = owner;
+                    active[2].owner = Owner::Driver;
+                    active.reverse();
+                }
+                Some(active)
+            };
+            let driver = FakeDriver {
+                screens: Some(&screens),
+                paths: Some(&read),
+                ..FakeDriver::new(secs(1.0), None, &|_| {})
+            };
+            let shared = second_screen_selected();
+            connect_and_attach(&shared, &driver);
+            assert_streams(&shared, &driver, "virtual");
+            assert_eq!(driver.elapsed.get(), secs(1.0));
+            assert_eq!(
+                current_output(&driver, &driver.outputs(), "VIRTUAL")
+                    .unwrap()
+                    .device_name,
+                "virtual"
+            );
+        }
+    }
+
+    #[test]
+    fn recognized_display_leaves_clones_and_real_monitors_alone() {
         let mut off = output("dock", false);
         off.left = 1920;
         let mut cloned = output("virtual", false);
@@ -9448,13 +9544,6 @@ mod tests {
                 vec![true, false],
             ),
             (vec![output("panel", true), cloned], vec![false, true]),
-            (
-                extended(Duration::ZERO)
-                    .into_iter()
-                    .chain([off.clone()])
-                    .collect(),
-                vec![false, true, true],
-            ),
             (vec![output("panel", true), off], vec![false, false]),
             (
                 vec![
@@ -9467,7 +9556,7 @@ mod tests {
         ] {
             let mut inventory = paths(&outputs);
             for (p, vdd) in inventory.iter_mut().zip(active) {
-                p.virtual_display = vdd;
+                p.owner = if vdd { Owner::Driver } else { Owner::Other };
             }
             let read = |_: Duration| Some(inventory.clone());
             let screens = |_| outputs.clone();

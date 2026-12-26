@@ -210,7 +210,7 @@ fn run_active_capture_loop(
         return Ok(ActiveExit::Stop);
     };
     let second_screen = matches!(&target, CaptureTarget::Output(name)
-        if shared.vdd_output.lock().as_deref() == Some(name.as_str()));
+        if shared.vdd_output.lock().as_ref().is_some_and(|n|n.eq_ignore_ascii_case(name)));
     if retrying && (!second_screen || !super::second_screen::proving(&shared)) {
         return Ok(ActiveExit::Stop);
     }
@@ -274,9 +274,9 @@ fn run_active_capture_loop(
     // virtual output disappears between reconciliation and enumeration.
     if second_screen
         && (chosen.is_primary
-            || !matches!(&target, CaptureTarget::Output(name) if *name == chosen.device_name)
-            || super::second_screen::reusable_output(&shared).as_deref()
-                != Some(&chosen.device_name))
+            || !matches!(&target, CaptureTarget::Output(name) if name.eq_ignore_ascii_case(&chosen.device_name))
+            || !super::second_screen::reusable_output(&shared)
+                .is_some_and(|name| name.eq_ignore_ascii_case(&chosen.device_name)))
     {
         return Err(moved_away(&chosen));
     }
@@ -1434,14 +1434,15 @@ fn target_moved(
     list: bool,
     mut progress: impl FnMut(),
 ) -> bool {
-    let fallback = matches!(target, CaptureTarget::Output(name) if *name != chosen.device_name);
+    let fallback = matches!(target, CaptureTarget::Output(name) if !name.eq_ignore_ascii_case(&chosen.device_name));
     if !list && !fallback {
         let (output, name) = (output.clone(), chosen.device_name.clone());
         let same = crate::stall::run(
             Call::ListOutputs,
             move || {
                 unsafe { output.GetDesc() }.is_ok_and(|desc| {
-                    desc.AttachedToDesktop.as_bool() && utf16_to_string(&desc.DeviceName) == name
+                    desc.AttachedToDesktop.as_bool()
+                        && utf16_to_string(&desc.DeviceName).eq_ignore_ascii_case(&name)
                 })
             },
             &mut progress,
