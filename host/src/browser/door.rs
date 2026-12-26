@@ -120,7 +120,7 @@ impl Door {
         self.0
             .lock()
             .book
-            .valid(now_s())
+            .listed(now_s())
             .map(|r| r.info.clone())
             .collect()
     }
@@ -128,9 +128,6 @@ impl Door {
     pub fn remove(&self, id: Option<[u8; 16]>) -> bool {
         let mut state = self.0.lock();
         let token = state.book_token;
-        if state.book.remove(id, &token).is_none() {
-            return false;
-        }
         state.card = None;
         if state
             .view
@@ -141,7 +138,7 @@ impl Door {
         } else {
             state.generation = state.generation.wrapping_add(1);
         }
-        true
+        state.book.remove(id, &token).is_some()
     }
 
     pub(super) fn configure(&self, origin: String) {
@@ -577,5 +574,25 @@ mod tests {
         assert!(returning.accept().is_none());
         assert!(door.connected().is_none());
         assert!(door.saved().is_empty());
+    }
+
+    #[test]
+    fn removal_takes_effect_even_when_the_file_is_busy() {
+        let door = enabled();
+        door.begin().unwrap();
+        let room = &door.rooms(false)[0];
+        let (access, end) = door.proof(room).unwrap().accept().unwrap();
+        let login = Login {
+            remember: true,
+            ..Default::default()
+        };
+        let id = access.identity(&login, &[1; 16]).unwrap();
+        access.finish().unwrap();
+        door.0.lock().book.fail_writes();
+        assert!(!door.remove(Some(id)));
+        assert_eq!(door.saved().len(), 1);
+        assert_eq!(*end.borrow(), Some("pairing_changed"));
+        assert!(door.rooms(true).is_empty());
+        assert!(door.proof(&token_hex(&id)).is_err());
     }
 }

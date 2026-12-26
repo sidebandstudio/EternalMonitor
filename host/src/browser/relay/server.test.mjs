@@ -132,3 +132,14 @@ test('only a returning listener can ask for a longer wait', async t => {
   await post('reply', {owner,id:body.id,data:'BAUG'});
   assert.equal((await pending).status, 200);
 });
+
+test('the PC keeps its other saved places when one is already in use', async t => {
+  const post = await fixture(t, {poll:10, limit:2, roomsPerAddress:2});
+  const other = 'f1'.repeat(16);
+  assert.equal((await post('listen', {owner, rooms:[saved]})).status, 200);
+  const second = {owner:another.owner, rooms:[saved, other]};
+  assert.equal((await post('listen', second)).status, 200);
+  assert.equal((await post('listen', {owner, rooms:[]})).status, 200);
+  assert.equal((await post('listen', second)).status, 200);
+  assert.equal((await post('listen', {owner, rooms:[other]})).status, 409);
+});

@@ -81,9 +81,10 @@ export function relay({limit = 8192, life = 12000, poll = 3000, savedPoll = 2500
     q.delivered = true;
     send(host.listener, 200, {id:q.id, room:room.name, data:q.data});
   }
-  function listen(res, {rooms:names, owner, hold}, client) {
-    if (!key(owner) || !Array.isArray(names) || names.length > 32 ||
-        new Set(names).size !== names.length) return send(res, 400);
+  function listen(res, {rooms:asked, owner, hold}, client) {
+    if (!key(owner) || !Array.isArray(asked) || asked.length > 32 ||
+        new Set(asked).size !== asked.length) return send(res, 400);
+    let names = asked;
     let host = owners.get(owner);
     if (!names.length) {
       if (host) retire(host);
@@ -91,7 +92,9 @@ export function relay({limit = 8192, life = 12000, poll = 3000, savedPoll = 2500
     }
     const kind = Number(key(names[0]));
     if (!names.every(kind ? key : short)) return send(res, 400);
-    if (names.some(name => rooms.has(name) && rooms.get(name).host !== host)) return send(res, 409);
+    // A name somebody else holds must not cost this PC its other ones.
+    names = names.filter(name => !rooms.has(name) || rooms.get(name).host === host);
+    if (!names.length) return send(res, 409);
     const previous = host?.client === client ? host.rooms.length : 0;
     if (client.rooms + names.length - previous > roomsPerAddress ||
         (!previous && client.owners >= ownersPerAddress)) return send(res, 429);
@@ -175,7 +178,7 @@ export function relay({limit = 8192, life = 12000, poll = 3000, savedPoll = 2500
     }
     send(res, 404);
   }
-  const server = createServer({headersTimeout:5000, requestTimeout:10000, maxHeaderSize:8192},
+  const server = createServer({connectionsCheckingInterval:1000, headersTimeout:5000, requestTimeout:10000, maxHeaderSize:8192},
     (req, res) => handle(req, res).catch(() => send(res, 400)));
   server.maxConnections = limit * 6;
   server.on('close', () => {

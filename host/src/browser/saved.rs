@@ -34,6 +34,9 @@ impl SavedBrowser {
 pub(super) struct Record {
     pub info: SavedBrowser,
     pub key: String,
+    // Keep the row available for a retry until its removal is on disk.
+    #[serde(skip)]
+    removing: bool,
 }
 
 impl Record {
@@ -48,6 +51,7 @@ impl Record {
                 control: false,
             },
             key,
+            removing: false,
         })
     }
 }
@@ -68,6 +72,11 @@ fn wrapping_key(token: &[u8; 16]) -> aead::LessSafeKey {
 }
 
 impl Book {
+    #[cfg(test)]
+    pub fn fail_writes(&mut self) {
+        self.failed = true;
+    }
+
     pub fn clear(&mut self) {
         self.records.clear();
     }
@@ -98,7 +107,14 @@ impl Book {
     }
 
     pub fn valid(&self, at: u64) -> impl Iterator<Item = &Record> {
-        self.records.iter().filter(move |r| r.info.expires() > at)
+        self.listed(at).filter(|r| !r.removing)
+    }
+
+    pub fn listed(&self, at: u64) -> impl Iterator<Item = &Record> {
+        // One from later than tomorrow was saved while the clock was wrong.
+        self.records
+            .iter()
+            .filter(move |r| r.info.expires() > at && r.info.last_used <= at.saturating_add(86400))
     }
 
     pub fn find(&self, id: &[u8; 16], at: u64) -> Option<&Record> {
@@ -123,10 +139,15 @@ impl Book {
     }
 
     pub fn remove(&mut self, id: Option<[u8; 16]>, token: &[u8; 16]) -> Option<()> {
+        for row in &mut self.records {
+            if id.is_none_or(|id| id == row.info.id) {
+                row.removing = true;
+            }
+        }
         let next = self
             .records
             .iter()
-            .filter(|r| id.is_some_and(|id| r.info.id != id))
+            .filter(|r| !r.removing)
             .cloned()
             .collect();
         self.write(next, token)
@@ -212,5 +233,14 @@ mod tests {
         assert_eq!(open(token).valid(110).count(), 0);
         std::fs::remove_file(dir.join(FILE)).unwrap();
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn a_clock_correction_allows_one_day_of_leeway() {
+        let mut book = Book::default();
+        let record = Record::new([3; 16], "Browser".into(), 86401).unwrap();
+        book.put(record, &[1; 16]).unwrap();
+        assert_eq!(book.valid(1).count(), 1);
+        assert_eq!(book.valid(0).count(), 0);
     }
 }

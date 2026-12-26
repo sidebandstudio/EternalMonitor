@@ -204,6 +204,7 @@ async fn listen(origin: String, mut context: Context, door: Door, returning: boo
             }
         }
         let hold = returning && !rooms.is_empty();
+        let asked = now();
         let url = format!("{origin}/v1/listen");
         let request = json!({"rooms":rooms,"owner":owner,"hold":hold});
         let response = post(&agent, url.clone(), request);
@@ -244,8 +245,12 @@ async fn listen(origin: String, mut context: Context, door: Door, returning: boo
             msg["id"].as_str(),
             msg["data"].as_str(),
         ) else {
+            // Leave at least half a second between empty polls.
+            tokio::time::sleep_until((asked + Duration::from_millis(500)).into()).await;
             continue;
         };
+        // A browser needs three short exchanges to connect.
+        tokio::time::sleep_until((asked + Duration::from_millis(50)).into()).await;
         if !rooms.iter().any(|r| r == room) || crate::pairing::parse_token(id).is_none() {
             continue;
         }

@@ -47,7 +47,8 @@ function setup(reason) {
   $('setup').hidden = false;
   $('heading').textContent = reason && reason !== 'wrong_code' && reason !== 'code_expired' ? w.ended : saved ? w.saved : w.pair;
   const explanation = reason === 'timeout' ? w.timeout + ' ' + w.no_answer : w[reason];
-  $('status').textContent = reason ? explanation || w.lost : saved ? w.savedHint : w.instruction;
+  $('status').textContent = saved && reason === 'offline' ? w.missing :
+    reason ? explanation || w.lost : saved ? w.savedHint : w.instruction;
   const needInvite = !saved && !scan.room && !scan.manual;
   const unsupported = !window.RTCPeerConnection || reason === 'web_rtc' || reason === 'unsupported';
   const blocked = needInvite || unsupported;
@@ -296,8 +297,8 @@ function connect() {
 }
 
 function over(reason) {
+  if (connection?.answered && (reason === 'saved_expired' || reason === 'pairing_changed')) save();
   connection = controls = undefined;
-  if (reason === 'saved_expired' || reason === 'pairing_changed') save();
   if (reason === 'code_expired') scan.room = '';
   setup(reason);
   stalled = false;
