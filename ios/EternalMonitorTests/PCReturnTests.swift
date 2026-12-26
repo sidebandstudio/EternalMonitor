@@ -861,6 +861,30 @@ final class PCReturnTests: XCTestCase {
         XCTAssertFalse(setup.browser.running)
     }
 
+    /// The code is another computer's, so nothing goes to the one tried
+    /// before: the ways on are the camera and the address.
+    func testAFailedScanLeadsToTheCameraOrTheAddress() async throws {
+        let setup = try await noReply()
+        defer { setup.manager.cancel() }
+        for error in [PairingCode.ParseError.wrongScheme, .thisApp, .missingHost, .missingOrInvalidPort, .invalidToken] {
+            setup.manager.reportQRFailure(error)
+            let message = try XCTUnwrap(setup.manager.connectionError)
+            let trouble = Trouble(message: message, scanFailed: setup.manager.scanFailed)
+            XCTAssertEqual(trouble.detail.text, message)
+            XCTAssertEqual(trouble.action, .scan, "\(error)")
+            XCTAssertEqual(trouble.otherwise, .editAddress, "\(error)")
+        }
+        let received = await Task.detached { [host = setup.host] in host.received(within: 1) }.value
+        XCTAssertEqual(received, [])
+        XCTAssertEqual(setup.attempts, 1)
+        // What ends a connection later is tried again as ever.
+        setup.manager.connectionError = "Something else"
+        XCTAssertFalse(setup.manager.scanFailed)
+        XCTAssertEqual(Trouble(message: "Something else").action, .retry)
+        setup.manager.connectionError = nil
+        XCTAssertFalse(setup.manager.scanFailed)
+    }
+
     func testDismissingACardInvalidatesItsSlowRouteLookup() async throws {
         let setup = try paired()
         defer { setup.manager.cancel() }

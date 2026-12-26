@@ -236,7 +236,7 @@ struct ConnectView: View {
                            cable: manager.transportMode == "USB", again: manager.noPictureAgain,
                            isPrivate: !manager.attemptPrivatePCs.isEmpty)
         case .refusal?:
-            return manager.versionMismatch.map { Trouble($0, pc: manager.attemptComputer) } ?? manager.connectionError.map(Trouble.init(message:))
+            return manager.versionMismatch.map { Trouble($0, pc: manager.attemptComputer) } ?? manager.connectionError.map { Trouble(message: $0, scanFailed: manager.scanFailed) }
         case nil: return nil
         }
     }
@@ -374,6 +374,7 @@ struct ConnectView: View {
         case .pairAgain, .pair, .connect: connectionManager.pairAgain()
         case .forgetPC: forgetsPC = true
         case .forgetAll: forgetsPairings = true
+        case .scan: showQRScanner = true
         }
     }
 

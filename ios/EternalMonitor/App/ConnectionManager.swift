@@ -98,6 +98,10 @@ final class ConnectionManager: ObservableObject {
     @Published var fps: Double = 0
     @Published var transportMode: String = "WiFi"
     @Published var connectionError: String?
+    /// `connectionError` as a scan left it.
+    private var scanError: String?
+    /// What is in the way is a code that led nowhere, not a computer.
+    var scanFailed: Bool { connectionError != nil && connectionError == scanError }
     /// A connection problem in plain words, with its next action. Shown in
     /// place of `connectionError` when set.
     @Published var problem: ConnectionProblem? {
@@ -1453,6 +1457,7 @@ final class ConnectionManager: ObservableObject {
         case .wrongScheme: L("That code isn't from EternalMonitor. Scan the one your computer shows.")
         default: L("That code couldn't be read. Scan it again, or type the address.")
         }
+        scanError = connectionError
     }
 
     /// `found`: the address is the one Bonjour listed for the PC, so the PC

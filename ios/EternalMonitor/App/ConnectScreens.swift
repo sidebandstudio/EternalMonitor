@@ -797,6 +797,7 @@ struct TroubleScreen: View {
         case .connect: return L("Connect")
         case .forgetPC: return L("Forget this PC", on: trouble.kind)
         case .forgetAll: return L("Forget paired computers")
+        case .scan: return L("Scan the code")
         }
     }
 
@@ -813,6 +814,7 @@ struct TroubleScreen: View {
         case .connect: return "connect.openly"
         case .forgetPC: return "connect.forgetPC"
         case .forgetAll: return "connect.forgetAll"
+        case .scan: return "connect.qr"
         }
     }
 }

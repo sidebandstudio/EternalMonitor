@@ -16,7 +16,7 @@ struct Phrase: Equatable {
 /// then one thing to do.
 struct Trouble: Equatable {
     enum Action: Equatable {
-        case retry, useCable, useWiFi, openSettings, editAddress, updateThisApp, pairAgain, pair, connect, forgetPC, forgetAll
+        case retry, useCable, useWiFi, openSettings, editAddress, updateThisApp, pairAgain, pair, connect, forgetPC, forgetAll, scan
     }
 
     let symbol: String
@@ -256,7 +256,9 @@ struct Trouble: Equatable {
     }
 
     /// Anything else that ended a connection, in the words it came with.
-    init(message: String) {
-        self.init("exclamationmark.triangle", "We couldn't connect", "\(message)")
+    init(message: String, scanFailed: Bool = false) {
+        // The code is another computer's than the one tried before.
+        self.init("exclamationmark.triangle", "We couldn't connect", "\(message)", action: scanFailed ? .scan : .retry,
+                  otherwise: scanFailed ? .editAddress : nil)
     }
 }
