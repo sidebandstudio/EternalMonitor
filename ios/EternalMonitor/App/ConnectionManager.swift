@@ -2235,9 +2235,11 @@ final class ConnectionManager: ObservableObject {
                 self.record(.info, "ctrl", message)
             }
         }
-        // A code entered later may deliberately choose a new pairing.
-        let expectedPC = attemptPC?.mayAskForCode == true ? nil : attemptPC
+        let originalPC = attemptPC
         channel.onSessionEstablished = { [weak self, weak channel, weak receiver, weak assembler, weak decoder, weak connection] info in
+            // The person's code chooses the PC, as in `submitPairing`. This
+            // queue lets the video in and has to know it by itself.
+            let expectedPC = channel?.retriedWithCode == true ? nil : originalPC
             let tablet = info.hostCaps & HelloAck.hostCapTablet != 0
             let hasDeck = info.hostCaps & HelloAck.hostCapDeck != 0
             let noPicture = tablet || onlyDeck && hasDeck
@@ -2452,6 +2454,8 @@ final class ConnectionManager: ObservableObject {
                     // The saved pairing stays until a code replaces it: it
                     // may belong to another PC that had this address.
                     self.movedLookup?.cancel()
+                    // The old picture would cover the screen for the code.
+                    self.releasePicture()
                     self.awaitingPairing = true
                     let prompt = self.pairingPrompt ?? PairingModel()
                     prompt.kind = self.attemptComputer?.kind
@@ -3121,6 +3125,10 @@ final class ConnectionManager: ObservableObject {
                 // Its goodbye got lost.
                 followModeChange()
             } else if !signalLost {
+                // After a gap the video can be back before the heartbeat.
+                // Even a still desktop repeats its picture within 750 ms.
+                if firstFrameAt != nil, let lastFrameAt,
+                   ProcessInfo.processInfo.systemUptime - lastFrameAt < 1 { return }
                 signalLost = true
                 if state == .connected, firstFrameAt != nil {
                     waitingForReplacement = true
@@ -3141,6 +3149,12 @@ final class ConnectionManager: ObservableObject {
                 beginReconnect(.pcStoppedResponding)
             }
         } else if signalLost, waitingForReplacement {
+            // The PC answers and can't send a picture yet. The wait for one
+            // begins once it can.
+            if waitingForCapture {
+                degradedSinceUs = now
+                return
+            }
             // A heartbeat isn't a picture. Even a quiet desktop must send a
             // fresh frame before input, buttons and sound can follow it.
             if let since = degradedSinceUs, now &- since >= 10_000_000 {
@@ -3275,6 +3289,10 @@ final class ConnectionManager: ObservableObject {
     private var sessionCamera: CameraFeed.Send?
     private var waitingForReplacement = false
     var picturePaused: Bool { holdsPicture || waitingForReplacement }
+    /// Back after a gap, but locked or without a screen to show.
+    var waitingForCapture: Bool {
+        signalLost && waitingForReplacement && (pcLocked || pcNoDisplay || pcGraphicsCard != nil)
+    }
     var showsPictureWait: Bool {
         holdsPicture || (signalLost && waitingForReplacement && picturePairing != nil && autoReconnectEnabled && !pcLocked)
     }
@@ -3441,7 +3459,8 @@ final class ConnectionManager: ObservableObject {
                         guard self.savedPairing(host: target.host, port: target.port) == returningPairing else {
                             return self.stopFor(.notRecognized)
                         }
-                        self.pendingPC = ExpectedPC(pairing: returningPairing, name: nil)
+                        self.pendingPC = ExpectedPC(pairing: returningPairing, name: nil,
+                                                    mayAskForCode: PairingStore.privateHost(returningPairing) == nil)
                     }
                     self.startAttempt(.udp(host: target.host, port: target.port))
                 }

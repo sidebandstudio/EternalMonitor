@@ -243,6 +243,26 @@ final class ComingBackTests: XCTestCase {
         }
     }
 
+    /// An older PC that was reset during a break asks for its code again, and
+    /// the picture that follows comes with a new pairing.
+    func testAnOlderPCThatForgotUsAsksForItsCodeAndStreams() async throws {
+        let host = FakeUDPHost()
+        let manager = try manager(for: host)
+        defer { manager.cancel() }
+        try await stream(manager, host, proves: false)
+        host.sendBye(.error)
+        let refused = await Task.detached { host.acceptSession(status: .unauthorized, authToken: Data(count: 16)) }.value
+        XCTAssertTrue(refused)
+        try await until("the code screen") { manager.pairingPrompt != nil || manager.state == .disconnected }
+        XCTAssertFalse(manager.holdsPicture, "nothing covers the code screen")
+        try XCTUnwrap(manager.pairingPrompt).enter("123456")
+        manager.submitPairing()
+        let accepted = await Task.detached { host.acceptSession(authToken: Data(33...48)) }.value
+        XCTAssertTrue(accepted)
+        try await until("paired again") { manager.hostInfo != nil }
+        try await shows("picture after the code", manager, host)
+    }
+
     /// A PC that never proved a pairing (an older version, or not paired) is
     /// dialled as before.
     func testAPCThatCantProveItselfIsDialledAsBefore() async throws {

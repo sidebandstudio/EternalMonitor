@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import EternalMonitor
 
@@ -57,6 +58,77 @@ final class StreamRecoveryTests: XCTestCase {
             manager.debugState.decodedFrames >= 2 && !manager.signalLost && manager.deck.isConnected
         }
         XCTAssertEqual(manager.state, .connected)
+    }
+
+    /// The video can be back before the heartbeat. The controls stay on.
+    func testPicturesWithoutHeartbeatsKeepTheControls() async throws {
+        let host = FakeUDPHost()
+        let manager = try await streaming(host, hostCaps: HelloAck.hostCapDeck)
+        defer { manager.cancel() }
+        var stops = 0
+        let watch = manager.deck.$isConnected.dropFirst().sink { if !$0 { stops += 1 } }
+        defer { watch.cancel() }
+        host.sendHeartbeat()
+        let frame = try twoGOPs()[4]
+        for seq in 2...46 {
+            try await Task.sleep(for: .milliseconds(100))
+            host.sendFrame(frame, seq: UInt32(seq), isKeyframe: true)
+        }
+        try await until("the last picture", seconds: 2) { manager.debugState.decodedFrames == 46 }
+        XCTAssertEqual(stops, 0)
+        XCTAssertFalse(manager.signalLost)
+    }
+
+    /// A gap, and then the PC says that it is locked. It is still there, and
+    /// its picture comes back once somebody unlocks it.
+    func testALockedPCAfterAGapIsWaitedFor() async throws {
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: "autoReconnect")
+        defaults.set(false, forKey: "autoReconnect")
+        defer { defaults.set(saved, forKey: "autoReconnect") }
+        let host = FakeUDPHost()
+        let manager = try await streaming(host)
+        defer { manager.cancel() }
+        try await until("lost signal", seconds: 6) { manager.signalLost }
+        let start = Date()
+        while manager.state == .connected, Date().timeIntervalSince(start) < 11 {
+            host.sendHeartbeat(notice: Heartbeat.noticePCLocked)
+            try await Task.sleep(for: .milliseconds(350))
+        }
+        XCTAssertEqual(manager.state, .connected)
+        XCTAssertTrue(manager.waitingForCapture)
+        XCTAssertFalse(manager.sessionHasControl)
+        host.sendHeartbeat()
+        host.sendFrame(try twoGOPs()[4], seq: 2, isKeyframe: true)
+        try await until("unlocked picture", seconds: 3) {
+            manager.debugState.decodedFrames == 2 && !manager.signalLost && !manager.pcLocked
+        }
+        XCTAssertFalse(manager.picturePaused)
+    }
+
+    func testTwoShortBreaksGiveEverythingBackBothTimes() async throws {
+        let defaults = UserDefaults.standard
+        let old = ["keepScreenAwake", "controlPC", "playPCaudio"].map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in old { defaults.set(value, forKey: key) } }
+        defaults.set(true, forKey: "keepScreenAwake")
+        defaults.set(true, forKey: "controlPC")
+        defaults.set(false, forKey: "playPCaudio")
+        let host = FakeUDPHost()
+        let manager = try await streaming(host, hostCaps: HelloAck.hostCapDeck)
+        defer { manager.cancel() }
+        XCTAssertTrue(manager.sessionHasControl)
+        let frame = try twoGOPs()[4]
+        for number in 2...3 {
+            try await until("lost signal", seconds: 6) { manager.signalLost }
+            XCTAssertFalse(manager.sessionHasControl)
+            host.sendHeartbeat()
+            host.sendFrame(frame, seq: UInt32(number), isKeyframe: true)
+            try await until("back") {
+                manager.debugState.decodedFrames == number && !manager.signalLost && manager.deck.isConnected
+            }
+            XCTAssertTrue(manager.sessionHasControl)
+            XCTAssertTrue(StaysAwake.forPicture)
+        }
     }
 
     func testRestartNoticeCanEndJustBeforeTheFiveSecondTimer() async throws {

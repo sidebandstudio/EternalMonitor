@@ -40,11 +40,11 @@ struct DisplayView: View {
             if connectionManager.picturePaused && (scenePhase != .active || connectionManager.pcLocked) {
                 Color.black.ignoresSafeArea()
             }
-            if connectionManager.showsPictureWait {
+            if connectionManager.showsPictureWait && !connectionManager.waitingForCapture {
                 PictureWait(stop: connectionManager.cancel)
                     .frame(maxHeight: .infinity, alignment: .top)
                     .padding(.top, 12)
-            } else if connectionManager.signalLost {
+            } else if connectionManager.signalLost && !connectionManager.waitingForCapture {
                 Color(hex: 0x0A0A0B).opacity(0.66).ignoresSafeArea().allowsHitTesting(false).transition(.opacity)
                 ReconnectingCard(pc: connectionManager.attemptComputer, useAnother: connectionManager.cancel)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))

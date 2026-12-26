@@ -12,7 +12,8 @@ struct ContentView: View {
 
     /// Also between two sessions, while the PC changes its mode.
     private var showsControls: Bool {
-        !connectionManager.picturePaused && !connectionManager.showsOnlyDeck && !connectionManager.missesDeck
+        (!connectionManager.picturePaused || connectionManager.waitingForCapture)
+            && !connectionManager.showsOnlyDeck && !connectionManager.missesDeck
             && (connectionManager.state == .connected || connectionManager.modeOnItsWay != nil)
     }
 
