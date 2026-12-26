@@ -11,7 +11,6 @@ use eframe::egui::{
 };
 use eternal_wire::v2::control::{FEATURE_DECK, FEATURE_SCREEN_CONTROLS};
 use eternal_wire::v3::Zeroizing;
-use qrcode::QrCode;
 use tracing::warn;
 
 use super::connection_check::{Action, InTheWay};
@@ -90,7 +89,7 @@ pub(super) struct Home {
     pub(super) naming: Option<Naming>,
     /// When the name was last changed there.
     pub(super) renamed: Option<f64>,
-    qr: Option<(Zeroizing<String>, QrCode)>,
+    qr: Option<(Zeroizing<String>, desk::PairingCode)>,
     room: Option<Room>,
     /// The height from the desk to the end of the row with "Disconnect", as
     /// last drawn.
@@ -890,15 +889,19 @@ impl AnalyzerApp {
             snap.listen_addr.clone()
         };
         let url = match link(&address, &self.control.shared) {
-            Ok(url) if *self.control.shared.listen_on.lock() == crate::network::ListenOn::All => {
-                with_alternates(url, &address, &crate::network::qr_addresses())
-            }
             Ok(url) => url,
             Err(error) => {
                 warn!(%error, "No key for the QR code");
                 self.home.qr = None;
                 return;
             }
+        };
+        let primary_len = url.len();
+        let automatic = *self.control.shared.listen_on.lock() == crate::network::ListenOn::All;
+        let url = if automatic {
+            with_alternates(url, &address, &crate::network::qr_addresses())
+        } else {
+            url
         };
         if self
             .home
@@ -908,7 +911,7 @@ impl AnalyzerApp {
         {
             return;
         }
-        self.home.qr = match QrCode::new(url.as_bytes()) {
+        self.home.qr = match desk::PairingCode::new(&url, primary_len) {
             Ok(code) => Some((url, code)),
             Err(error) => {
                 warn!(%error, "Failed to encode QR code");
@@ -2328,6 +2331,29 @@ mod tests {
             assert_eq!(id, "Your iPad shows this screen");
         }
         i18n::set_device(Device::Ipad);
+    }
+
+    #[test]
+    fn a_short_desk_omits_alternatives_that_would_shrink_the_squares() {
+        let address = "192.168.254.253:65535";
+        let cards = [
+            [192, 168, 254, 253],
+            [192, 168, 252, 251],
+            [192, 168, 250, 249],
+            [192, 168, 248, 247],
+        ]
+        .map(std::net::Ipv4Addr::from);
+        let h = "b6f8d130c712ea40920c1f41683dbda8";
+        let base = format!(
+            "eternaldisplay://{address}?t={h}&v=3&h={h}&n={h}&s={h}{h}&hv=0.4.1-beta.20261226.999"
+        );
+        let link = with_alternates(Zeroizing::new(base.clone()), address, &cards);
+        let all = qrcode::QrCode::new(link.as_bytes()).unwrap();
+        let small = desk::CODE * 0.8;
+        assert_eq!(desk::module_pixels(small, 1.0, all.width()), 1.0);
+        let code = desk::PairingCode::new(&link, base.len()).unwrap();
+        assert_eq!(code.for_tile(desk::CODE, 1.0).to_colors(), all.to_colors());
+        assert!(desk::module_pixels(small, 1.0, code.for_tile(small, 1.0).width()) >= 2.0);
     }
 
     #[test]
