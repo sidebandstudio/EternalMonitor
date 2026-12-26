@@ -1804,6 +1804,16 @@ struct Queue {
     /// An Enable may finish late or a Disable failed. This outlives the
     /// capture mode and may be the only record when no output attached.
     cleanup: Option<TaskFailure>,
+    #[cfg(any(windows, test, debug_assertions))]
+    late: Option<LateEnable>,
+}
+
+#[cfg(any(windows, test, debug_assertions))]
+struct LateEnable {
+    session: Option<u32>,
+    next: Instant,
+    until: Instant,
+    monitors: Option<Vec<Monitor>>,
 }
 
 pub(super) fn needs_release(shared: &SharedControl) -> bool {
@@ -2050,7 +2060,8 @@ pub(crate) fn run(
         let start_saving = start_saving(shared, driver.now());
         let look = shared.sharp_text.is_on() && shared.vdd_output.lock().is_some();
         let look = look.then(|| driver.now() + scale::LOOK_EVERY);
-        let next = start_saving.into_iter().chain(look).min();
+        let late = shared.vdd_worker.queue.lock().late.as_ref().map(|l| l.next);
+        let next = start_saving.into_iter().chain(look).chain(late).min();
         let command = {
             let mut queue = shared.vdd_worker.queue.lock();
             loop {
@@ -2061,6 +2072,9 @@ pub(crate) fn run(
                 }
                 if let Some(command) = queue.commands.pop_front() {
                     break Some(command);
+                }
+                if late.is_some_and(|at| driver.now() >= at) {
+                    break None;
                 }
                 if !wait {
                     return;
@@ -2081,7 +2095,11 @@ pub(crate) fn run(
             }
         };
         let Some(command) = command else {
-            scale::watch(shared, driver);
+            if late.is_some_and(|at| driver.now() >= at) {
+                check_late(shared, driver);
+            } else {
+                scale::watch(shared, driver);
+            }
             continue;
         };
         shared.second_screen.lock().working = true;
@@ -2158,6 +2176,7 @@ pub(crate) trait Driver {
     fn uptime(&self) -> Option<Duration> {
         None
     }
+    fn enabled_late(&self) {}
     fn set_enabled(&self, enabled: bool) -> bool;
     fn disable(&self) -> Result<(), TaskFailure> {
         if self.set_enabled(false) {
@@ -2484,6 +2503,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     };
     // On already, it has changed them.
     let monitors = (!was_on).then(|| driver.monitors()).flatten();
+    let session = shared.session.lock().session_id();
     let Some(enabled) = enable(shared, driver) else {
         info!("Quitting before the virtual display was turned on — leaving it off");
         return;
@@ -2519,6 +2539,14 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         drop((state, status));
         if on_windows_10 {
             windows_10_start_done(shared, driver, "enable_failed", Duration::ZERO);
+        }
+        if let Some(session) = session.filter(|_| crate::vdd::enable_may_finish(report)) {
+            shared.vdd_worker.queue.lock().late = Some(LateEnable {
+                session: Some(session),
+                next: now + DEVICE_READ_EVERY,
+                until: now + Duration::from_secs(120),
+                monitors,
+            });
         }
         return;
     }
@@ -2588,18 +2616,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             disable(shared, driver);
         }
         AttachResult::Attached(chosen) => {
-            // Setting the mode can take seconds, and the user may choose
-            // another mode meanwhile. A size picked while the display came
-            // up counts too.
-            // This settle reads the saved choice: a pick before it is in.
-            shared.second_screen.lock().settle_asked = false;
-            let settled = settle_display(shared, driver, chosen);
-            note_settled(shared, driver, &settled);
-            let chosen = settled.output;
-            stand_as_before(shared, driver);
-            if let Some(monitors) = monitors.filter(|_| selected()) {
-                driver.keep_refresh_rates(&monitors);
-            }
+            let chosen = size_attached(shared, driver, chosen, monitors, selected);
             let (device, width, height) = (chosen.device_name.clone(), chosen.width, chosen.height);
             live_since(shared, &chosen);
             if note_attached_if_selected(shared, chosen.device_name.clone()) {
@@ -2687,6 +2704,115 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     if let Some((outcome, waited)) = windows_10 {
         windows_10_start_done(shared, driver, outcome, waited);
     }
+}
+
+// Only the failed Enable can still add this screen. Leave the mirror alone
+// until both Windows and DXGI identify it for the original viewer.
+#[cfg(any(windows, test, debug_assertions))]
+fn check_late(shared: &SharedControl, driver: &impl Driver) {
+    let Some(mut late) = shared.vdd_worker.queue.lock().late.take() else {
+        return;
+    };
+    if !shared.client_heard() {
+        // Once the viewer leaves, only cleanup can follow. Give a new
+        // start the usual grace period in which to take the display.
+        if late.session.take().is_some() {
+            late.next = driver.now() + RELEASE_GRACE;
+            shared.vdd_worker.queue.lock().late = Some(late);
+        } else {
+            release(shared, driver);
+        }
+        return;
+    }
+    let selected = || {
+        let session = shared.session.lock().session_id();
+        session.is_some()
+            && session == late.session
+            && shared.client_heard()
+            && shared.second_screen_chosen()
+            && !quitting(shared)
+            && !ending_queued(shared)
+    };
+    let waiting = || {
+        selected()
+            && *shared.vdd_status.lock() == VddStatus::TaskFailed
+            && driver.now() < late.until
+    };
+    if !waiting() {
+        return;
+    }
+    let available = || {
+        let secure = *shared.capture_block.lock()
+            == Some(crate::capture::recovery::CaptureBlock::SecureDesktop);
+        !secure && !shared.second_screen.lock().desktop_away()
+    };
+    let found = available()
+        .then(|| driver.active_paths())
+        .flatten()
+        .and_then(|paths| identified_output(&driver.outputs(), &paths));
+    let Some(output) = found.filter(|_| available()) else {
+        late.next = driver.now() + DEVICE_READ_EVERY;
+        shared.vdd_worker.queue.lock().late = Some(late);
+        return;
+    };
+    if !waiting() {
+        return;
+    }
+    {
+        let mut status = shared.vdd_status.lock();
+        if *status != VddStatus::TaskFailed {
+            return;
+        }
+        let mut state = shared.second_screen.lock();
+        *status = VddStatus::Attaching;
+        state.attaching = true;
+        state.failure = None;
+        if matches!(state.windows, Windows::Failed(_)) {
+            state.windows = Windows::Tried;
+        }
+        state.note_toggle(driver.now());
+    }
+    let _exit = AttachExit(shared);
+    *shared.vdd_output.lock() = None;
+    shared.vdd_worker.queue.lock().cleanup = None;
+    driver.enabled_late();
+    let chosen = size_attached(shared, driver, output, late.monitors, selected);
+    if selected() && note_attached_if_selected(shared, chosen.device_name.clone()) {
+        live_since(shared, &chosen);
+    } else if !quitting(shared) {
+        // Losing this viewer during sizing must not start a new Enable.
+        {
+            let mut status = shared.vdd_status.lock();
+            if *status == VddStatus::Attaching {
+                *status = VddStatus::TaskFailed;
+                shared.second_screen.lock().failure = Some("enable_failed");
+            }
+        }
+        disable(shared, driver);
+    }
+}
+
+#[cfg(any(windows, test, debug_assertions))]
+fn size_attached(
+    shared: &SharedControl,
+    driver: &impl Driver,
+    chosen: OutputInfo,
+    monitors: Option<Vec<Monitor>>,
+    selected: impl Fn() -> bool,
+) -> OutputInfo {
+    // Setting the mode can take seconds, and the user may choose
+    // another mode meanwhile. A size picked while the display came
+    // up counts too.
+    // This settle reads the saved choice: a pick before it is in.
+    shared.second_screen.lock().settle_asked = false;
+    let settled = settle_display(shared, driver, chosen);
+    note_settled(shared, driver, &settled);
+    let chosen = settled.output;
+    stand_as_before(shared, driver);
+    if let Some(monitors) = monitors.filter(|_| selected()) {
+        driver.keep_refresh_rates(&monitors);
+    }
+    chosen
 }
 
 /// A second screen start on Windows 10 is done, its result out as on
@@ -3237,7 +3363,9 @@ fn enable(shared: &SharedControl, driver: &impl Driver) -> Option<Result<(), Ena
         Ok(()) => {
             // An old output name may now refer to another Windows display.
             *shared.vdd_output.lock() = None;
-            shared.vdd_worker.queue.lock().cleanup = None;
+            let mut queue = shared.vdd_worker.queue.lock();
+            queue.late = None;
+            queue.cleanup = None;
         }
         Err(_) => {}
     }
@@ -3249,12 +3377,11 @@ fn enable(shared: &SharedControl, driver: &impl Driver) -> Option<Result<(), Ena
 #[cfg(any(windows, test, debug_assertions))]
 fn try_disable(shared: &SharedControl, driver: &impl Driver) -> bool {
     scale::put_back(shared, driver);
-    let previous = shared
-        .vdd_worker
-        .queue
-        .lock()
-        .cleanup
-        .replace(TaskFailure::Unknown);
+    let previous = {
+        let mut queue = shared.vdd_worker.queue.lock();
+        queue.late = None;
+        queue.cleanup.replace(TaskFailure::Unknown)
+    };
     let result = driver.disable();
     shared.second_screen.lock().note_toggle(driver.now());
     if let Err(failure) = result {
@@ -3466,6 +3593,10 @@ impl Driver for WindowsDriver<'_> {
 
     fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
         crate::vdd_snapshot::active_paths()
+    }
+
+    fn enabled_late(&self) {
+        self.note_start();
     }
 
     fn enable(&self) -> Result<(), EnableReport> {
@@ -9342,5 +9473,72 @@ mod tests {
             cancel_after(6.0),
             [Call::Prepare, Call::Enable, Call::Disable]
         );
+    }
+
+    #[test]
+    fn a_late_enable_only_moves_the_viewer_who_requested_it() {
+        for report in [Err("display task timed out"), Err("display task queued")] {
+            for end in ["watch", "disconnect", "replace", "mirror", "stop", "expire"] {
+                let shared = second_screen_selected();
+                let screens = |at| {
+                    let mut out = vec![output("panel", true)];
+                    if at >= secs(20.0) {
+                        let mut dock = output("dock", false);
+                        dock.left = 1920;
+                        out.push(dock);
+                    }
+                    if at >= secs(65.0) {
+                        out.push(output("virtual", false));
+                    }
+                    out
+                };
+                let driver = FakeDriver {
+                    screens: Some(&screens),
+                    paths: Some(&|at| Some(paths(&screens(at)))),
+                    enable_fails: Some(report),
+                    ..FakeDriver::new(secs(16.0), None, &|_| {})
+                };
+                connect_and_attach(&shared, &driver);
+                assert_eq!(*shared.vdd_status.lock(), VddStatus::TaskFailed);
+                driver.sleep(secs(45.0));
+                tick(&shared, &driver);
+                assert!(shared.vdd_output.lock().is_none());
+                match end {
+                    "disconnect" => disconnect(&shared),
+                    "replace" => {
+                        disconnect(&shared);
+                        connect_viewer(&shared);
+                        note_connected(&shared, driver.now());
+                    }
+                    "mirror" => *shared.capture_target.lock() = CaptureTarget::PrimaryAuto,
+                    "stop" => stream_stopped(&shared),
+                    "expire" => driver.sleep(secs(130.0)),
+                    _ => {}
+                }
+                driver.sleep(secs(5.0));
+                tick(&shared, &driver);
+                if end == "watch" {
+                    assert_streams(&shared, &driver, "virtual");
+                    assert_eq!(reusable_output(&shared).as_deref(), Some("virtual"));
+                    assert_eq!(
+                        driver
+                            .calls()
+                            .iter()
+                            .filter(|&&c| c == Call::Enable)
+                            .count(),
+                        1
+                    );
+                    assert!(!driver.calls().contains(&Call::Disable));
+                } else {
+                    assert!(!driver.calls().contains(&Call::Settle), "{end}");
+                    assert!(shared.vdd_output.lock().is_none(), "{end}");
+                    if end == "disconnect" {
+                        driver.sleep(RELEASE_GRACE);
+                        tick(&shared, &driver);
+                        assert!(!needs_release(&shared));
+                    }
+                }
+            }
+        }
     }
 }
