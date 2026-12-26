@@ -127,6 +127,8 @@ impl Change {
 #[derive(Deserialize)]
 struct Greeting {
     #[serde(default)]
+    named: bool,
+    #[serde(default)]
     controls: bool,
     #[serde(default)]
     recovery: bool,
@@ -204,6 +206,7 @@ async fn enter(
     login: &[u8],
 ) -> Result<Option<Viewer>, Refusal> {
     let Greeting {
+        named,
         controls,
         recovery,
         light,
@@ -261,6 +264,9 @@ async fn enter(
     };
     let saved = login.remember.then(|| attempt.keepsake(&granted));
     let mut ready = json!({ "ready": true, "saved": saved });
+    if named {
+        ready["computer"] = json!(shared.computer.shown());
+    }
     let touch = controls && login.input && ack.more & MORE_TOUCH != 0;
     if controls {
         ready["touch"] = json!(touch);

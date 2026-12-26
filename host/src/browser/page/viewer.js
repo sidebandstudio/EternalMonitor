@@ -16,9 +16,10 @@ let light = navigator.maxTouchPoints > 0 && (navigator.deviceMemory <= 3 || navi
 let retriedPicture = false;
 let saved, retryTimer, attempts = 0, returning = false;
 let scan = invitation();
-if (!scan.room && !scan.code) {
-  try { saved = JSON.parse(localStorage.getItem(SAVED_KEY)) || undefined; } catch { /* Private browsing. */ }
+function remembered() {
+  try { return JSON.parse(localStorage.getItem(SAVED_KEY)) || undefined; } catch { /* Private browsing. */ }
 }
+if (!scan.room && !scan.code) saved = remembered();
 for (const element of document.querySelectorAll('[data-word]')) element.textContent = w[element.dataset.word];
 function label(element, text) {
   element.setAttribute('aria-label', text);
@@ -49,7 +50,7 @@ function setup(reason) {
   $('pairing').hidden = $('rememberRow').hidden = code.disabled = !!saved;
   code.setAttribute('aria-invalid', String(reason === 'wrong_code'));
   $('forget').hidden = !saved;
-  $('start').textContent = saved ? w.again : w.connect;
+  offerConnection();
   $('cancel').hidden = true;
   $('start').disabled = $('forget').disabled = false;
   for (const option of document.querySelectorAll('.option input')) option.disabled = false;
@@ -83,15 +84,92 @@ function cancelRetry() {
   returning = false;
   attempts = 0;
 }
-$('forget').onclick = () => { cancelRetry(); save(); setup(); code.focus(); };
+// Advertise only whether this origin's saved PC is in use. The lock
+// also covers the time between attempts during a temporary interruption.
+const tabs = typeof BroadcastChannel === 'function' ? new BroadcastChannel(SAVED_KEY) : null;
+let elsewhere = false, release, claiming = false;
+function offerConnection() {
+  const name = saved?.computer;
+  $('start').textContent = saved && elsewhere ? w.here :
+    name ? w.named.replace('{name}', () => '\u2068' + name + '\u2069') : w.connect;
+  if (saved && elsewhere) $('status').textContent = w.elsewhere;
+}
+function otherTab(showing) {
+  if (!saved || connection || returning || claiming || release || showing === elsewhere) return;
+  elsewhere = showing;
+  if (!showing) $('status').textContent = w.savedHint;
+  offerConnection();
+}
+if (tabs) tabs.onmessage = ({data}) => {
+  if (data === 'query') {
+    if (release) tabs.postMessage('showing');
+  } else if (data === 'left') {
+    otherTab(false);
+    if (!release) checkTabs();
+  } else otherTab(data === 'showing');
+};
+function checkTabs() {
+  if (!saved || connection || release) return;
+  tabs?.postMessage('query');
+  navigator.locks?.query().then(({held}) => otherTab(held.some(lock => lock.name === SAVED_KEY))).catch(() => {});
+}
+function relinquish() {
+  claiming = false;
+  if (!release) return;
+  release();
+  release = undefined;
+  tabs?.postMessage('left');
+}
+function claim(start) {
+  const request = claiming = {};
+  const take = () => new Promise(done => {
+    release = done;
+    claiming = elsewhere = false;
+    tabs?.postMessage('showing');
+    start?.();
+  });
+  const options = elsewhere ? {steal: true} : {ifAvailable: true};
+  if (!navigator.locks) { take(); return; }
+  navigator.locks.request(SAVED_KEY, options, lock => {
+    if (request !== claiming) return;
+    if (lock) return take();
+    claiming = false;
+    otherTab(true);
+  }).catch(() => {
+    // Browsers may disable Web Locks in private mode. The host still
+    // tells the old page when another tab takes over.
+    if (request === claiming) take();
+  });
+}
+function syncSaved() {
+  if (scan.room) return;
+  const current = remembered();
+  if (current?.credential === saved?.credential && current?.pass === saved?.pass) return;
+  cancelRetry();
+  relinquish();
+  connection?.close();
+  saved = current;
+  elsewhere = false;
+  resetChoices();
+  setup();
+  checkTabs();
+}
+window.addEventListener('storage', event => {
+  if (event.key === null || event.key === SAVED_KEY) syncSaved();
+});
+$('forget').onclick = () => { cancelRetry(); relinquish(); save(); setup(); code.focus(); };
 $('cancel').onclick = () => {
   cancelRetry();
   if (connection) connection.close();
-  else setup('left');
+  else { relinquish(); resetChoices(); setup('left'); }
 };
 $('connect').onsubmit = event => {
   event.preventDefault();
-  if (!connection) { cancelRetry(); retriedPicture = false; connect(); }
+  if (connection || claiming) return;
+  cancelRetry();
+  retriedPicture = false;
+  if (saved && !release) claim(connect);
+  else connect();
 };
 
 function connect() {
@@ -103,7 +181,7 @@ function connect() {
   const playback = new Playback();
   let lastStats, lastCheck = -Infinity, pausedByHost = false, interrupted = false;
   const login = {
-    controls: true, recovery: true, light, code: saved ? '' : code.value, room: scan.room,
+    named: true, controls: true, recovery: true, light, code: saved ? '' : code.value, room: scan.room,
     saved: saved?.credential || '', remember: !!saved || $('remember').checked,
     input: $('control').checked, audio: $('sound').checked,
     ...screenSize(screen, devicePixelRatio, $('fast').checked, light),
@@ -112,7 +190,11 @@ function connect() {
   digits();
   const started = connection = new Connection({
     ready: message => {
-      if (message.saved) save({...message.saved, input: login.input, fast: $('fast').checked});
+      if (message.saved) {
+        scan.room = '';
+        save({...message.saved, computer: message.computer});
+        if (!release) claim();
+      }
       cancelRetry();
       returning = !!saved;
       $('status').textContent = w.waiting;
@@ -215,6 +297,10 @@ function over(reason) {
     retryTimer = setTimeout(retry, Math.min(30000, 1500 * 2 ** attempts++));
   } else {
     cancelRetry();
+    relinquish();
+    resetChoices();
+    // On a normal disconnect our own lock may still be winding down.
+    if (reason === 'replaced') checkTabs();
     if (saved) $('start').focus();
     else code.focus();
   }
@@ -224,7 +310,15 @@ function retry() {
   if (returning && saved && !connection && !document.hidden && navigator.onLine !== false) connect();
 }
 window.addEventListener('online', retry);
-window.addEventListener('pagehide', () => { cancelRetry(); connection?.close(); });
+window.addEventListener('pagehide', () => {
+  cancelRetry();
+  relinquish();
+  connection?.close();
+  resetChoices();
+});
+window.addEventListener('pageshow', event => {
+  if (event.persisted) { resetChoices(); syncSaved(); setup(); checkTabs(); }
+});
 for (const type of ['error', 'unhandledrejection']) window.addEventListener(type, () => connection?.end('page_error'));
 
 function showViewer() {
@@ -440,11 +534,8 @@ function begin() {
     scan.code = '';
     $('start').focus();
   } else if (saved) {
-    // Only reuse options chosen for this pairing. Sound still needs a tap.
-    $('control').checked = saved.input === true;
-    $('fast').checked = saved.fast === true;
-    returning = true;
-    retry();
+    resetChoices();
+    checkTabs();
   }
   digits();
 }
@@ -454,7 +545,9 @@ window.addEventListener('hashchange', () => {
   const next = invitation();
   if (!next.room) return;
   cancelRetry();
+  relinquish();
   connection?.close();
+  elsewhere = false;
   saved = undefined;
   scan = next;
   resetChoices();

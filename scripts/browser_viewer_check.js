@@ -202,11 +202,12 @@ async function run() {
     check(!audio.paused && !audio.muted && audio.time > 0, 'PC audio plays', audio);
 
     await page.reload();
-    check(await page.isHidden('#code') && (await page.textContent('#start')) === 'Reconnect', 'the pairing is remembered');
+    check(await page.isHidden('#code') && !(await open(page)), 'the pairing is remembered');
+    check(!await page.isChecked('#control') && !await page.isChecked('#sound'),
+      'a reload waits with control and sound off');
+    await page.click('#start');
     await viewing(page);
-    check((await shown(page)).fps >= 40, 'a reload reconnects without a code');
-    check(await page.isChecked('#control') && !await page.isChecked('#sound'),
-      'returning keeps the control choice and leaves sound off');
+    check((await shown(page)).fps >= 40, 'one tap reconnects without a code');
 
     // Held as the view ends, in each way it can. Playwright shows no page as
     // hidden, so that one is told.
@@ -248,12 +249,16 @@ async function run() {
     await page.goto(host.url);
 
     check((await unanswered).includes('did not answer in time'), 'an offer has a deadline', await unanswered);
+    await page.click('#start');
     await viewing(page);
 
     const second = await context.newPage();
     await second.goto(host.url);
+    await until('offered to switch tabs', async () => (await second.textContent('#start')) === 'Show it here');
+    check(await open(page) && !(await open(second)), 'opening another tab leaves the first alone');
+    await second.click('#start');
     await viewing(second);
-    await until('told the first tab', async () => (await status(page)).includes('another window'));
+    await until('told the first tab', async () => (await status(page)).includes('another'));
     check(!(await open(page)), 'a second tab takes over, and the first says so');
     if (await second.isHidden('#disconnect')) await second.press('#toggle', 'Enter');
     await second.press('#disconnect', 'Enter');
