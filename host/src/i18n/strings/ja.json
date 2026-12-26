@@ -113,7 +113,6 @@
   "Ready for your iPad": "iPadを接続できます",
   "Record": "録画",
   "Recording {time}": "録画中 {time}",
-  "Refresh displays": "ディスプレイを更新",
   "Remove": "外す",
   "Remove this page": "このページを外す",
   "Restart": "再起動",
@@ -510,7 +509,6 @@
   "Match the iPad ({size})": "iPadに合わせる（{size}）",
   "Match the iPad is sharpest.": "「iPadに合わせる」が最もくっきりします。",
   "Match the iPad is sharpest. A change here waits until the second screen starts again.": "「iPadに合わせる」が最もくっきりします。ここでの変更は、セカンドスクリーンが次に始まるときに反映されます。",
-  "Mirror this monitor": "このモニターをミラーリング",
   "Mirror works as usual. Write to us, and we'll help.": "ミラーリングはいつもどおり使えます。ご連絡いただければお手伝いします。",
   "More numbers": "そのほかの数値",
   "Needs attention": "確認が必要",
@@ -640,7 +638,6 @@
   "We're a small studio, and every message reaches the people who build EternalMonitor. Problems, ideas and kind words all help.": "私たちは小さなスタジオです。メッセージはすべてEternalMonitorを作っている人に届きます。困ったこと、アイデア、うれしい言葉、どれも助かります。",
   "What do you like about EternalMonitor?": "EternalMonitorのどこが気に入っていますか？",
   "What happened, and what were you doing when it did?": "何が起きましたか？そのとき何をしていましたか？",
-  "What the iPad shows with Mirror.": "ミラーリングでiPadに表示するものです。",
   "What would make EternalMonitor better for you?": "EternalMonitorがどうなると、もっと使いやすくなりますか？",
   "Window drawing": "ウインドウの描画",
   "Windows Firewall": "Windowsファイアウォール",
@@ -1365,5 +1362,7 @@
   "{number} devices were paired": "{number}台のデバイスとペアリングしました",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}。自分のものでないデバイスがあれば、表示して外してください。",
   "Play on the PC too": "PCでも鳴らす",
-  "Play on the Mac too": "Macでも鳴らす"
+  "Play on the Mac too": "Macでも鳴らす",
+  "The monitor you chose isn't connected": "選択したモニターが接続されていません",
+  "Mirroring {monitor}. Click another monitor above to switch.": "{monitor} をミラーリング中です。切り替えるには上の別のモニターをクリックしてください。"
 }

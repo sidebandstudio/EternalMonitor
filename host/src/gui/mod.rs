@@ -60,6 +60,7 @@ mod icons;
 mod mac_permission;
 #[cfg(target_os = "macos")]
 mod mac_quit;
+mod monitor;
 mod name_box;
 mod notices;
 mod page_agents;
@@ -78,7 +79,6 @@ mod sign_in;
 mod star_ask;
 mod store_code;
 mod streaming;
-mod tablet_monitor;
 #[cfg(all(debug_assertions, feature = "test-hooks"))]
 pub mod test_window;
 mod theme;
@@ -112,7 +112,6 @@ use tracing::{info, warn};
 
 use crate::autostart::{first_lan_ipv4, read_startup_registry, set_startup_registry};
 use crate::capture::recovery::CaptureBlock;
-use crate::capture::{listing, OutputInfo};
 use crate::control::{CaptureTarget, GuiControl, Presence};
 use crate::gpu_preference::{Change, Preference, SwitchRecord};
 use crate::handoff::Handoff;
@@ -388,13 +387,6 @@ pub enum ScreenMode {
 // (shared with the startup preload).
 use crate::control::CAPTURE_VIRTUAL_SENTINEL;
 
-/// Menu label for an enumerated output, e.g. `DISPLAY2 · 1920 × 1080 · primary`.
-fn format_output_label(o: &OutputInfo) -> String {
-    let short = o.device_name.rsplit('\\').next().unwrap_or(&o.device_name);
-    let primary = if o.is_primary { " · primary" } else { "" };
-    format!("{} · {} × {}{}", short, o.width, o.height, primary)
-}
-
 const ENCODER_AUTO_LABEL: &str = "Auto";
 const ENCODER_CHOICES: &[(&str, &str)] = &[
     (ENCODER_AUTO_LABEL, ""),
@@ -568,8 +560,6 @@ pub struct AnalyzerApp {
     settings_tablet_display: String,
     /// The monitor Mirror shows, whichever mode is chosen.
     mirror_display: String,
-    /// Cached enumerated outputs for the capture-display picker; refreshed on demand.
-    available_outputs: Vec<OutputInfo>,
     /// A change that only takes effect when the stream restarts.
     restart_pending: bool,
     home: home::Home,
@@ -734,9 +724,6 @@ impl AnalyzerApp {
                 String::new()
             }
         };
-        // Before the first paint, so a stuck driver must not hold it.
-        let available_outputs = listing::outputs_at_startup(&control.shared);
-
         // Same model as encoder_override: push the persisted preference into
         // SharedControl so the encoder honours it without a restart.
         control
@@ -854,7 +841,6 @@ impl AnalyzerApp {
             },
             settings_capture_display,
             settings_tablet_display,
-            available_outputs,
             restart_pending: false,
             home: Default::default(),
             buttons: Default::default(),
@@ -1177,19 +1163,6 @@ impl AnalyzerApp {
         self.restart_pending = true;
     }
 
-    /// The monitor Mirror shows: now, or once Mirror is chosen.
-    fn set_mirror_display(&mut self, display: String) {
-        if self.settings_capture_display != CAPTURE_VIRTUAL_SENTINEL {
-            self.set_capture_display(display);
-            let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
-            self.apply_display(running);
-        } else if self.mirror_display != display {
-            self.mirror_display = display;
-            info!(display = %self.mirror_display, "Display for Mirror selected");
-            self.persist_settings();
-        }
-    }
-
     /// The tablet's display. Its watcher follows the change at once.
     fn set_tablet_display(&mut self, display: String) {
         if self.settings_tablet_display == display {
@@ -1322,14 +1295,6 @@ impl AnalyzerApp {
         self.set_encoder_choice(ENCODER_AUTO_LABEL);
         self.set_encoder_input(crate::encoder::input::EncoderInput::default());
         self.restart_stream();
-    }
-
-    fn refresh_outputs(&mut self) {
-        self.available_outputs = listing::outputs(&self.control.shared);
-        info!(
-            count = self.available_outputs.len(),
-            "Re-enumerated display outputs"
-        );
     }
 
     fn set_vdd_match(&mut self, enabled: bool) {

@@ -113,7 +113,6 @@
   "Ready for your iPad": "Pronto para seu iPad",
   "Record": "Gravar",
   "Recording {time}": "Gravando {time}",
-  "Refresh displays": "Atualizar telas",
   "Remove": "Remover",
   "Remove this page": "Remover esta página",
   "Restart": "Reiniciar",
@@ -510,7 +509,6 @@
   "Match the iPad ({size})": "Igual ao iPad ({size})",
   "Match the iPad is sharpest.": "“Igual ao iPad” é o mais nítido.",
   "Match the iPad is sharpest. A change here waits until the second screen starts again.": "“Igual ao iPad” é o mais nítido. Uma mudança aqui espera a segunda tela iniciar de novo.",
-  "Mirror this monitor": "Espelhar este monitor",
   "Mirror works as usual. Write to us, and we'll help.": "Espelhar funciona normalmente. Escreva para nós e vamos ajudar.",
   "More numbers": "Mais números",
   "Needs attention": "Precisa de atenção",
@@ -640,7 +638,6 @@
   "We're a small studio, and every message reaches the people who build EternalMonitor. Problems, ideas and kind words all help.": "Somos um estúdio pequeno, e cada mensagem chega a quem faz o EternalMonitor. Problemas, ideias e palavras gentis: tudo ajuda.",
   "What do you like about EternalMonitor?": "Do que você gosta no EternalMonitor?",
   "What happened, and what were you doing when it did?": "O que aconteceu, e o que você estava fazendo na hora?",
-  "What the iPad shows with Mirror.": "O que o iPad mostra com Espelhar.",
   "What would make EternalMonitor better for you?": "O que deixaria o EternalMonitor melhor para você?",
   "Window drawing": "Desenho da janela",
   "Windows Firewall": "Firewall do Windows",
@@ -1365,5 +1362,7 @@
   "{number} devices were paired": "{number} dispositivos foram pareados",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Nem todos são seus? Mostre-os e remova o que não for.",
   "Play on the PC too": "Tocar também no PC",
-  "Play on the Mac too": "Tocar também no Mac"
+  "Play on the Mac too": "Tocar também no Mac",
+  "The monitor you chose isn't connected": "O monitor que você escolheu não está conectado",
+  "Mirroring {monitor}. Click another monitor above to switch.": "Espelhando {monitor}. Para trocar, clique em outro monitor acima."
 }

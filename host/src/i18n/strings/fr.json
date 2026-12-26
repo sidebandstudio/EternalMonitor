@@ -113,7 +113,6 @@
   "Ready for your iPad": "Prêt pour votre iPad",
   "Record": "Enregistrer une vidéo",
   "Recording {time}": "Enregistrement {time}",
-  "Refresh displays": "Actualiser les écrans",
   "Remove": "Retirer",
   "Remove this page": "Retirer cette page",
   "Restart": "Redémarrer",
@@ -510,7 +509,6 @@
   "Match the iPad ({size})": "Comme l’iPad ({size})",
   "Match the iPad is sharpest.": "« Comme l’iPad » est le plus net.",
   "Match the iPad is sharpest. A change here waits until the second screen starts again.": "« Comme l’iPad » est le plus net. Un changement ici attend que le second écran redémarre.",
-  "Mirror this monitor": "Recopier cet écran",
   "Mirror works as usual. Write to us, and we'll help.": "La recopie marche comme d’habitude. Écrivez-nous, et nous vous aiderons.",
   "More numbers": "Plus de chiffres",
   "Needs attention": "À vérifier",
@@ -640,7 +638,6 @@
   "We're a small studio, and every message reaches the people who build EternalMonitor. Problems, ideas and kind words all help.": "Nous sommes un petit studio, et chaque message arrive aux personnes qui créent EternalMonitor. Problèmes, idées et mots gentils : tout aide.",
   "What do you like about EternalMonitor?": "Qu’aimez-vous dans EternalMonitor ?",
   "What happened, and what were you doing when it did?": "Que s’est-il passé, et que faisiez-vous à ce moment-là ?",
-  "What the iPad shows with Mirror.": "Ce que l’iPad montre avec Recopie.",
   "What would make EternalMonitor better for you?": "Qu’est-ce qui rendrait EternalMonitor meilleur pour vous ?",
   "Window drawing": "Affichage de la fenêtre",
   "Windows Firewall": "Pare-feu Windows",
@@ -1365,5 +1362,7 @@
   "{number} devices were paired": "{number} appareils ont été jumelés",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Ils ne sont pas tous à vous ? Affichez-les et retirez celui qui ne l’est pas.",
   "Play on the PC too": "Écouter aussi sur le PC",
-  "Play on the Mac too": "Écouter aussi sur le Mac"
+  "Play on the Mac too": "Écouter aussi sur le Mac",
+  "The monitor you chose isn't connected": "Le moniteur que vous avez choisi n’est pas connecté",
+  "Mirroring {monitor}. Click another monitor above to switch.": "Recopie de {monitor} en cours. Pour changer de moniteur, cliquez sur un autre en haut."
 }

@@ -187,10 +187,13 @@ again. On Wi-Fi, tap **Try again** or your PC on the iPad. On a cable, click
 **Connect again** on the PC, or plug the cable in again. If you clicked **Stop**
 on the PC, click **Start streaming** there first.
 
-To mirror one particular monitor, open **Settings**, click **Advanced** and
-choose it under **Mirror this monitor**.
+You can also switch between **Second screen** and **Mirror** on the iPad,
+in the controls over the picture.
 
-You can also choose on the iPad, in the controls over the picture.
+With **Mirror** selected on Windows, click the monitor you want in the picture
+at the top of the PC window. You can also press **Tab** to reach the monitor
+and **Space** to choose it. The choice appears when you have more than one
+monitor or when the one you chose is missing.
 
 ## Draw with Apple Pencil (optional)
 
@@ -442,6 +445,7 @@ while it doesn't know which one you have. If your problem isn't here, see [Known
 | **Sorry, the cable didn't connect** | The PC couldn't reach the iPad over the cable by itself. | Click **Install**, or **Use Apple Devices** if you have it. **Use Wi-Fi** goes on without the cable. |
 | **Windows is still getting ready for your iPad** | Windows sets up a new iPad and gets what it needs from the internet. | Connect the PC to the internet and wait a few minutes. Wi-Fi works meanwhile. |
 | **Video is using the processor instead of the graphics card** | The graphics card couldn't encode the video, so the picture may lag and the PC may run hot. | If the message has **Use recommended settings**, click it. Otherwise update the graphics driver from NVIDIA, AMD or Intel, then click **Restart** if the message has it, or quit EternalMonitor and open it again. Some graphics cards can't encode video at all. |
+| **The monitor you chose isn't connected** | Mirror uses the main monitor while the one you chose is away. | Reconnect it, choose another monitor in the picture above, or click **Use the main monitor** to follow the Windows main display. |
 | **The second screen didn't start** | The iPad couldn't become a second screen, so it shows your main screen instead. **What happened** says why. | **Windows' display driver stopped responding. Restart the PC to use the second screen.** Restart Windows; this message has no button. **The second screen isn't installed…** or **Part of the EternalMonitor install is missing or blocked…** Click **Download installer** and run EternalMonitor-Setup.exe. It closes EternalMonitor and puts back what is missing. Connect the iPad again, and click **Fix it** only if the message comes back. **Windows didn't add the second screen in time…** Click **Fix it**. If it keeps happening, run EternalMonitor-Setup.exe again. When the line ends with **EternalMonitor also tries again by itself later.**, EternalMonitor remembers the failure on this PC, even after it closes, so iPads that connect get your main screen right away. It tries the second screen again by itself when an iPad connects after a wait of an hour at first, growing to a week if it keeps failing. After a graphics driver, Windows or EternalMonitor update, it tries again the next time it opens. Click **Fix it** to try now. |
 | **The picture keeps freezing** | The picture stopped several times within a minute. | Click **Fix it**. EternalMonitor tries what usually helps, one thing at a time, and tells you what it changed. |
 | **Paused** | Your iPad is connected, but Windows stopped sharing the screen. The message at the top of the window says why. The iPad keeps the last picture. | Follow that message. The picture comes back by itself once Windows allows it. |

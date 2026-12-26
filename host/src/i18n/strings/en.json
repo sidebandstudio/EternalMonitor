@@ -113,7 +113,6 @@
   "Ready for your iPad": "Ready for your iPad",
   "Record": "Record",
   "Recording {time}": "Recording {time}",
-  "Refresh displays": "Refresh displays",
   "Remove": "Remove",
   "Remove this page": "Remove this page",
   "Restart": "Restart",
@@ -508,7 +507,6 @@
   "Match the iPad ({size})": "Match the iPad ({size})",
   "Match the iPad is sharpest.": "Match the iPad is sharpest.",
   "Match the iPad is sharpest. A change here waits until the second screen starts again.": "Match the iPad is sharpest. A change here waits until the second screen starts again.",
-  "Mirror this monitor": "Mirror this monitor",
   "Mirror works as usual. Write to us, and we'll help.": "Mirror works as usual. Write to us, and we'll help.",
   "More numbers": "More numbers",
   "Needs attention": "Needs attention",
@@ -638,7 +636,6 @@
   "We're a small studio, and every message reaches the people who build EternalMonitor. Problems, ideas and kind words all help.": "We're a small studio, and every message reaches the people who build EternalMonitor. Problems, ideas and kind words all help.",
   "What do you like about EternalMonitor?": "What do you like about EternalMonitor?",
   "What happened, and what were you doing when it did?": "What happened, and what were you doing when it did?",
-  "What the iPad shows with Mirror.": "What the iPad shows with Mirror.",
   "What would make EternalMonitor better for you?": "What would make EternalMonitor better for you?",
   "Window drawing": "Window drawing",
   "Windows Firewall": "Windows Firewall",
@@ -1365,5 +1362,7 @@
   "{number} devices were paired": "{number} devices were paired",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Not all yours? Show them and remove the one that isn't.",
   "Play on the PC too": "Play on the PC too",
-  "Play on the Mac too": "Play on the Mac too"
+  "Play on the Mac too": "Play on the Mac too",
+  "The monitor you chose isn't connected": "The monitor you chose isn't connected",
+  "Mirroring {monitor}. Click another monitor above to switch.": "Mirroring {monitor}. Click another monitor above to switch."
 }

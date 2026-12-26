@@ -113,7 +113,6 @@
   "Ready for your iPad": "Готов к подключению iPad",
   "Record": "Записывать",
   "Recording {time}": "Запись {time}",
-  "Refresh displays": "Обновить список экранов",
   "Remove": "Убрать",
   "Remove this page": "Убрать эту страницу",
   "Restart": "Перезапустить",
@@ -510,7 +509,6 @@
   "Match the iPad ({size})": "Как у iPad ({size})",
   "Match the iPad is sharpest.": "«Как у iPad» — самое чёткое изображение.",
   "Match the iPad is sharpest. A change here waits until the second screen starts again.": "«Как у iPad» — самое чёткое изображение. Изменение подействует, когда второй экран запустится снова.",
-  "Mirror this monitor": "Повторять этот монитор",
   "Mirror works as usual. Write to us, and we'll help.": "«Повтор экрана» работает как обычно. Напишите нам, и мы поможем.",
   "More numbers": "Больше показателей",
   "Needs attention": "Нужно внимание",
@@ -640,7 +638,6 @@
   "We're a small studio, and every message reaches the people who build EternalMonitor. Problems, ideas and kind words all help.": "Мы маленькая студия, и каждое сообщение попадает к тем, кто делает EternalMonitor. Помогает всё: проблемы, идеи и добрые слова.",
   "What do you like about EternalMonitor?": "Что вам нравится в EternalMonitor?",
   "What happened, and what were you doing when it did?": "Что произошло и что вы делали в этот момент?",
-  "What the iPad shows with Mirror.": "Что iPad показывает в режиме «Повтор экрана».",
   "What would make EternalMonitor better for you?": "Что сделало бы EternalMonitor лучше для вас?",
   "Window drawing": "Рисование окна",
   "Windows Firewall": "Брандмауэр Windows",
@@ -1365,5 +1362,7 @@
   "{number} devices were paired": "Сопряжено устройств: {number}",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Не все ваши? Посмотрите и уберите чужое.",
   "Play on the PC too": "Воспроизводить и на ПК",
-  "Play on the Mac too": "Воспроизводить и на Mac"
+  "Play on the Mac too": "Воспроизводить и на Mac",
+  "The monitor you chose isn't connected": "Выбранный монитор не подключён",
+  "Mirroring {monitor}. Click another monitor above to switch.": "Сейчас отображается {monitor}. Чтобы сменить монитор, нажмите на другой выше."
 }

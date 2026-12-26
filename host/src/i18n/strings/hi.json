@@ -113,7 +113,6 @@
   "Ready for your iPad": "आपके iPad के लिए तैयार",
   "Record": "रिकॉर्ड करें",
   "Recording {time}": "रिकॉर्डिंग {time}",
-  "Refresh displays": "डिस्प्ले रीफ़्रेश करें",
   "Remove": "निकालें",
   "Remove this page": "यह पेज निकालें",
   "Restart": "रीस्टार्ट करें",
@@ -510,7 +509,6 @@
   "Match the iPad ({size})": "iPad जैसा ({size})",
   "Match the iPad is sharpest.": "“iPad जैसा” सबसे साफ़ दिखता है।",
   "Match the iPad is sharpest. A change here waits until the second screen starts again.": "“iPad जैसा” सबसे साफ़ दिखता है। यहाँ किया गया बदलाव दूसरी स्क्रीन के फिर से शुरू होने पर लागू होता है।",
-  "Mirror this monitor": "इस मॉनिटर को मिरर करें",
   "Mirror works as usual. Write to us, and we'll help.": "मिरर हमेशा की तरह चलता है। हमें लिखें, हम मदद करेंगे।",
   "More numbers": "और आँकड़े",
   "Needs attention": "ध्यान दें",
@@ -640,7 +638,6 @@
   "We're a small studio, and every message reaches the people who build EternalMonitor. Problems, ideas and kind words all help.": "हम एक छोटा स्टूडियो हैं, और हर संदेश EternalMonitor बनाने वालों तक पहुँचता है। समस्याएँ, सुझाव और अच्छे शब्द, सबसे मदद मिलती है।",
   "What do you like about EternalMonitor?": "EternalMonitor में आपको क्या पसंद है?",
   "What happened, and what were you doing when it did?": "क्या हुआ, और तब आप क्या कर रहे थे?",
-  "What the iPad shows with Mirror.": "मिरर में iPad क्या दिखाता है।",
   "What would make EternalMonitor better for you?": "आपके लिए EternalMonitor और अच्छा कैसे हो सकता है?",
   "Window drawing": "विंडो दिखाने का तरीका",
   "Windows Firewall": "Windows फ़ायरवॉल",
@@ -1365,5 +1362,7 @@
   "{number} devices were paired": "{number} डिवाइस पेयर हो गए",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}। सभी आपके नहीं हैं? उन्हें देखें और जो आपका नहीं है उसे निकालें।",
   "Play on the PC too": "PC पर भी चलाएँ",
-  "Play on the Mac too": "Mac पर भी चलाएँ"
+  "Play on the Mac too": "Mac पर भी चलाएँ",
+  "The monitor you chose isn't connected": "आपने जो मॉनिटर चुना है वह कनेक्ट नहीं है",
+  "Mirroring {monitor}. Click another monitor above to switch.": "{monitor} की स्क्रीन दिख रही है। बदलने के लिए ऊपर किसी दूसरे मॉनिटर पर क्लिक करें।"
 }

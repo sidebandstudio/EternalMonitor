@@ -7,15 +7,14 @@ mod keyboard;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::Receiver;
 use std::time::Instant;
 
 use eframe::egui::{self, accesskit::Role, vec2, Vec2};
 use egui_kittest::kittest::{NodeT, Queryable};
 use egui_kittest::Harness;
 use eternal_host::control::{
-    CaptureTarget, GuiControl, SharedControl, SupervisorCommand, VddStatus,
-    CAPTURE_VIRTUAL_SENTINEL, DEFAULT_TARGET_FPS,
+    CaptureTarget, GuiControl, SharedControl, VddStatus, CAPTURE_VIRTUAL_SENTINEL,
+    DEFAULT_TARGET_FPS,
 };
 use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::pairing::Pairing;
@@ -123,17 +122,7 @@ fn window(
     scale: f32,
     dt: f32,
 ) -> Harness<'static, AnalyzerApp> {
-    window_and_commands(shared, size, scale, dt).0
-}
-
-/// The window, and what it asks of the stream.
-fn window_and_commands(
-    shared: &SharedControl,
-    size: Vec2,
-    scale: f32,
-    dt: f32,
-) -> (Harness<'static, AnalyzerApp>, Receiver<SupervisorCommand>) {
-    let (supervisor_tx, commands) = std::sync::mpsc::channel();
+    let (supervisor_tx, _commands) = std::sync::mpsc::channel();
     let control = GuiControl {
         shared: shared.clone(),
         supervisor_tx,
@@ -148,7 +137,7 @@ fn window_and_commands(
     window.run_steps(4);
     press(&mut window, "Settings");
     window.run_steps(20);
-    (window, commands)
+    window
 }
 
 /// An iPad with a screen of `refresh_hz` connects by cable, asking for
@@ -245,8 +234,7 @@ fn settings_say_and_do_what_they_are_for() {
     a_picture_sets_its_two_numbers();
     numbers_of_your_own_are_kept_until_a_picture_is_chosen();
     a_picture_says_what_keeps_the_ipad_from_showing_it();
-    the_monitor_to_mirror_can_be_chosen_while_it_is_a_second_screen();
-    the_monitor_to_mirror_changes_at_once_while_mirroring();
+    a_second_screen_keeps_the_saved_mirror_choice();
     advanced_opens_without_moving_the_rows_above();
     a_stream_restart_is_offered_at_the_foot_of_the_window();
     std::fs::remove_dir_all(dir).unwrap();
@@ -334,7 +322,6 @@ fn the_plain_choices_come_first_and_the_numbers_stay_folded() {
         "Quality limit",
         "Second screen size",
         "Orientation",
-        "Mirror this monitor",
         "Video format",
         "Video encoder",
         "Encoder input",
@@ -509,7 +496,7 @@ fn a_picture_says_what_keeps_the_ipad_from_showing_it() {
     assert_eq!(instead, Some(Instead::Screen(60)));
 }
 
-fn the_monitor_to_mirror_can_be_chosen_while_it_is_a_second_screen() {
+fn a_second_screen_keeps_the_saved_mirror_choice() {
     let second = r"\\.\DISPLAY2";
     let (shared, mut window) = settings(
         SettingsFile {
@@ -520,8 +507,7 @@ fn the_monitor_to_mirror_can_be_chosen_while_it_is_a_second_screen() {
         vec2(820.0, 3000.0),
     );
     fold(&mut window);
-    window.get(menu("Mirror this monitor").value("DISPLAY2 (not connected)"));
-    pick(&mut window, "Mirror this monitor", "Main display");
+    assert!(window.query(menu("Mirror this monitor")).is_none());
     // The second screen stays.
     assert_eq!(
         *shared.capture_target.lock(),
@@ -532,16 +518,10 @@ fn the_monitor_to_mirror_can_be_chosen_while_it_is_a_second_screen() {
         saved.capture_display.as_deref(),
         Some(CAPTURE_VIRTUAL_SENTINEL)
     );
-    assert_eq!(saved.mirror_display, None);
+    assert_eq!(saved.mirror_display.as_deref(), Some(second));
 
-    // And Mirror shows the monitor chosen here, also after a new start.
-    let (shared, mut window) = settings(
-        SettingsFile {
-            mirror_display: Some(second.into()),
-            ..saved
-        },
-        OPENS,
-    );
+    // The choice made before switching to Second screen survives a new start.
+    let (shared, mut window) = settings(saved, OPENS);
     connect(&shared, 120, 60);
     eternal_host::capture::second_screen::set_test_second_screen(&shared);
     press(&mut window, "Back");
@@ -551,42 +531,6 @@ fn the_monitor_to_mirror_can_be_chosen_while_it_is_a_second_screen() {
     assert_eq!(
         *shared.capture_target.lock(),
         CaptureTarget::Output(second.into())
-    );
-}
-
-fn the_monitor_to_mirror_changes_at_once_while_mirroring() {
-    let second = r"\\.\DISPLAY2";
-    let pick_main = |capture: &str| {
-        SettingsFile {
-            capture_display: Some(capture.into()),
-            mirror_display: Some(second.into()),
-            ..quiet()
-        }
-        .save()
-        .unwrap();
-        let shared = SharedControl::new(9876, 15_000_000);
-        *shared.capture_target.lock() = CaptureTarget::from_setting(Some(capture));
-        let (mut window, commands) =
-            window_and_commands(&shared, vec2(820.0, 3000.0), 1.0, 1.0 / 4.0);
-        fold(&mut window);
-        pick(&mut window, "Mirror this monitor", "Main display");
-        assert!(window
-            .query_by_label("Restart the stream to use your changes")
-            .is_none());
-        let shown = shared.capture_target.lock().clone();
-        (shown, commands.try_recv().ok())
-    };
-    assert_eq!(
-        pick_main(second),
-        (
-            CaptureTarget::PrimaryAuto,
-            Some(SupervisorCommand::RestartIfOn)
-        )
-    );
-    // It is for later while the iPad is a second screen: the stream goes on.
-    assert_eq!(
-        pick_main(CAPTURE_VIRTUAL_SENTINEL),
-        (CaptureTarget::VirtualExtended, None)
     );
 }
 
