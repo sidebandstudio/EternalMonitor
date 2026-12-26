@@ -92,13 +92,15 @@ impl Cards {
     }
 
     fn mode(&self, name: &str, device_id: Option<u32>, encoder: &Video) -> Option<Mode> {
-        // At 120 Hz even a 1080p picture can take longer than one interval.
-        // Keep asynchronous submission also for larger, untested pictures.
+        // On a busy card 120 Hz, or a full iPad picture at 60 Hz, needs
+        // overlapping submissions. Stay within the pixel rate of 1080p60.
         let fps = encoder.frame_rate();
-        if fps.numerator() <= 0
-            || i64::from(fps.numerator()) > 60 * i64::from(fps.denominator())
-            || u64::from(encoder.width()) * u64::from(encoder.height()) > 2420 * 1668
-        {
+        if fps.numerator() <= 0 || fps.denominator() <= 0 {
+            return None;
+        }
+        let fps = (fps.numerator() as u64).div_ceil(fps.denominator() as u64);
+        let pixels = u64::from(encoder.width()) * u64::from(encoder.height());
+        if fps > 60 || pixels > 2420 * 1668 || pixels * fps > 1920 * 1080 * 60 {
             return None;
         }
         let mode = Mode {
@@ -230,7 +232,7 @@ mod tests {
 
     #[test]
     fn waiting_keeps_the_ipad_stream_options() {
-        let encoder = video(2420, 1668, 60);
+        let encoder = video(2420, 1668, 30);
         for name in ["h264_amf", "hevc_amf"] {
             let mut options = super::super::open_options(name, &encoder);
             wait_for_output(name, &mut options);
@@ -253,7 +255,9 @@ mod tests {
         let cards = Cards::new();
         for (w, h, fps, wait) in [
             (1920, 1080, 60, true),
-            (1668, 2420, 60, true),
+            (1668, 2420, 30, true),
+            (1668, 2420, 60, false),
+            (1922, 1080, 60, false),
             (1920, 1080, 120, false),
             (2420, 1668, 120, false),
             (2752, 2064, 60, false),
