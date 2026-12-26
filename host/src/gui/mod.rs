@@ -327,8 +327,10 @@ impl ClientSnapshot {
     }
 
     fn on_browser(&self) -> bool {
-        self.peer
-            .is_some_and(|peer| matches!(peer.link, LinkId::Browser { .. }))
+        cfg!(feature = "browser-viewer")
+            && self
+                .peer
+                .is_some_and(|peer| matches!(peer.link, LinkId::Browser { .. }))
     }
 
     fn link_name(&self) -> &'static str {
