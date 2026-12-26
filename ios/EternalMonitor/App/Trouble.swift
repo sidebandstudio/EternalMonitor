@@ -19,6 +19,11 @@ struct Trouble: Equatable {
         case retry, useCable, useWiFi, openSettings, editAddress, updateThisApp, pairAgain, pair, connect, forgetPC, forgetAll, scan
     }
 
+    /// The first instruction uses the usual detail. Further ones apply
+    /// only when discovery and the route support them.
+    var download = false
+    var stepSymbol: String?
+    var nextStep: Phrase?
     let symbol: String
     /// Without the PC's name, as a report says it.
     private(set) var title: Phrase
@@ -66,23 +71,49 @@ struct Trouble: Equatable {
     /// on the cable. `again`: it sent no picture before either. `isPrivate`:
     /// whether only a private connection will do.
     init(_ problem: ConnectionProblem, help: ConnectionHelp? = nil, pc: Computer? = nil, known: Bool = true,
-         comesBack: Bool = false, tryAgain: Bool = false, cable: Bool = false, again: Bool = false, isPrivate: Bool = false) {
+         firstTry: Bool = false, comesBack: Bool = false, tryAgain: Bool = false, cable: Bool = false, again: Bool = false, isPrivate: Bool = false) {
         let waiting: String.LocalizationValue? = !comesBack ? nil : pc.map { "Waiting for \($0.inText)" } ?? "Waiting for your PC"
         let retry: Action? = comesBack && !tryAgain ? nil : .retry
         switch problem {
+        case .noReply(usb: false) where help == .virtualAddress:
+            self.init("network", "This may be a VPN or virtual address",
+                      "Try the Wi-Fi or Ethernet address shown in EternalMonitor on your computer.", action: .editAddress)
+            stepSymbol = "number"
         case .noReply(usb: false) where help == .otherNetwork, .otherNetwork:
-            self.init("wifi", known ? "You're on a different Wi-Fi" : "That PC is on a different network",
+            self.init("wifi", "That address is outside this network",
                       "Join the Wi-Fi your PC is on. Then come back here.", waiting: waiting, action: .openSettings)
-        case .noReply(usb: false) where help == .mobileData, .wifiOff, .noNetwork:
+            stepSymbol = "wifi"
+            nextStep = Phrase("Check the address shown in EternalMonitor on your computer.")
+        case .noReply(usb: false) where help == .mobileData:
+            self.init("antenna.radiowaves.left.and.right", "You're using mobile data",
+                      "Join the Wi-Fi your PC is on. Then come back here.", action: .openSettings)
+        case .noNetwork:
+            self.init("wifi.slash", "We can't reach that address", "Check the address shown in EternalMonitor on your computer.",
+                      waiting: waiting, action: .openSettings)
+        case .wifiOff:
             self.init("wifi.slash", "This iPad isn't on Wi-Fi", "Join the Wi-Fi your PC is on. Then come back here.",
                       waiting: waiting, action: .openSettings)
         case .noReply(usb: false) where help == .visible, .noReplyAtNewAddress:
-            self.init(Self.noAnswer, "Your PC is on, but it isn't answering",
+            self.init(Self.noAnswer, "Your computer is listed but didn't answer",
                       // Only Windows warns, and only there is Fix it.
                       pc?.kind != .mac ? "Look at EternalMonitor on your PC. If it warns about the firewall, choose Fix it."
                           : retry == nil ? "EternalMonitor should be open there" : "Open EternalMonitor on your PC, then try again.",
                       waiting: waiting, action: retry,
-                      pc: pc, named: { "\($0) is on, but it isn't answering" })
+                      pc: pc, named: { "\($0) is listed but didn't answer" })
+            if pc?.kind != .mac {
+                stepSymbol = "shield"
+                nextStep = Phrase("In EternalMonitor on Windows, open Help and choose Check connection.")
+            }
+        case .noReply(usb: false) where firstTry && !known:
+            self.init("desktopcomputer", "Is EternalMonitor open on your computer?",
+                      "If you need the app, get it on your computer at eternalmonitor.dev.", action: .editAddress)
+            download = true
+        case .noReply(usb: false) where help == .unlisted:
+            self.init(Self.noAnswer, "We can't reach that PC",
+                      "Wake it up, and check that EternalMonitor is open.", waiting: waiting,
+                      action: known ? retry : .editAddress, pc: pc, named: { "\($0) isn't answering" })
+            stepSymbol = "desktopcomputer"
+            nextStep = Phrase("Guest Wi-Fi can keep devices apart. Try your main Wi-Fi or a cable.")
         case .noReply(usb: false) where !known:
             self.init(Self.noAnswer, "We can't reach that PC",
                       "Check the address, and that EternalMonitor is open on the PC.", waiting: waiting, action: .editAddress)
@@ -222,6 +253,7 @@ struct Trouble: Equatable {
         case .lost, .reconnecting: return
         default: guard isPrivate, symbol == Self.noAnswer else { return }
         }
+        if stepSymbol != nil { return }
         hint = Phrase("If it was set up again or went back to an older version, forget this PC here, then pair it again. If it's another PC with the same name, rename one of them or update the one with the older version.")
         hint?.kind = kind
         (action, otherwise) = (.retry, .forgetPC)

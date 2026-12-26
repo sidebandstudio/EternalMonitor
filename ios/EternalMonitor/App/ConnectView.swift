@@ -161,7 +161,17 @@ struct ConnectView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { search() } else if phase == .background { scanner.stopScan() }
         }
-        .onChange(of: scanner.hosts) { _, _ in offerOldPC() }
+        .onChange(of: scanner.hosts) { before, hosts in
+            offerOldPC()
+            // A newly opened app at the exact address the person entered.
+            // A different PC always needs a tap, even when it is the only one.
+            let manager = connectionManager
+            guard scenePhase == .active, !showSettings, !showQRScanner, help == nil, feedback == nil,
+                  manager.state == .disconnected, manager.problem == .noReply(usb: false),
+                  manager.firstContact, settings.autoReconnect, !typesAddress,
+                  Self.justAppeared(manager.debugState, before: before, now: hosts) else { return }
+            manager.retry()
+        }
         .task(id: scanner.searchProblem) {
             // Bonjour stops when it fails. Local Network off waits for a
             // visit to Settings instead.
@@ -178,6 +188,13 @@ struct ConnectView: View {
             didSeeOnboarding = true
         }
         .onChange(of: connectionManager.hostInfo == nil) { _, waiting in if !waiting { typesAddress = false } }
+    }
+
+    static func justAppeared(_ tried: ConnectionDebugState, before: [DiscoveredHost], now: [DiscoveredHost]) -> Bool {
+        func matches(_ pc: DiscoveredHost) -> Bool {
+            pc.port == tried.port && pc.endpoints.contains { $0.address == tried.host }
+        }
+        return !before.contains(where: matches) && now.filter(matches).count == 1
     }
 
     // MARK: - Which screen
@@ -230,8 +247,12 @@ struct ConnectView: View {
         let manager = connectionManager
         switch facts.obstacle {
         case .problem(let problem)?:
+            if problem == .noReply(usb: false), scanner.searchProblem == .localNetworkOff {
+                return Trouble(.localNetworkBlocked)
+            }
+            let first = manager.firstContact && scanner.hosts.isEmpty
             return Trouble(problem, help: manager.connectionHelp, pc: manager.attemptComputer,
-                           known: manager.attemptPCKnown || manager.lostPC != nil, comesBack: manager.comesBack(after: problem),
+                           known: manager.attemptPCKnown || manager.lostPC != nil, firstTry: first, comesBack: manager.comesBack(after: problem),
                            tryAgain: manager.needsTryAgain,
                            cable: manager.transportMode == "USB", again: manager.noPictureAgain,
                            isPrivate: !manager.attemptPrivatePCs.isEmpty)
@@ -353,7 +374,14 @@ struct ConnectView: View {
 
     /// A PC on this Wi-Fi that is ready, other than the one in trouble.
     private var otherPC: HomePC? {
-        pcs.first { $0.service != nil && $0.host != nil && $0.name != connectionManager.attemptPCName }
+        let manager = connectionManager
+        let tried = manager.debugState
+        let nearby = pcs.filter { $0.service != nil && $0.host != nil && $0.name != manager.attemptPCName
+            && ($0.host != tried.host || $0.port != tried.port) }
+        if manager.attemptPCName != nil, manager.attemptPCKnown { return nearby.first }
+        guard manager.problem == .noReply(usb: false), scanner.claims.count == 1,
+              manager.connectionHelp != .visible, scanner.searchProblem == nil else { return nil }
+        return nearby.first
     }
 
     private func getHelp() {

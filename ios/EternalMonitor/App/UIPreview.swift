@@ -194,6 +194,9 @@ enum UIPreview {
                 RecentConnection(host: "192.0.2.20", port: 9876, lastUsed: .now, isUSB: false, name: "STUDIO-PC", found: true)]
         case "error":
             manager.preview(pc: nil, problem: .noReply(usb: false))
+        case "error-unlisted": manager.previewTimeout(.unlisted)
+        case "error-virtual": manager.previewTimeout(.virtualAddress)
+        case "error-mobile": manager.previewTimeout(.mobileData)
         case "error-visible":
             manager.previewTimeout(.visible)
         case "error-network":

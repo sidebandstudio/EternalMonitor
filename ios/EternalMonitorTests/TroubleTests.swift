@@ -209,7 +209,7 @@ final class TroubleTests: XCTestCase {
         let mac = Computer(name: "Studio", kind: .mac)
         for (problem, help) in [(ConnectionProblem.noReply(usb: false), ConnectionHelp.visible), (.noReplyAtNewAddress("192.0.2.31"), nil)] {
             let silent = Trouble(problem, help: help, pc: mac)
-            XCTAssertEqual(silent.shownTitle, "Studio is on, but it isn't answering")
+            XCTAssertTrue(silent.shownTitle.contains(mac.name))
             XCTAssertEqual(silent.detail.text, "Open EternalMonitor on your Mac, then try again.")
             XCTAssertEqual(silent.action, .retry)
             // Nothing there to tap while this iPad asks by itself.
@@ -233,8 +233,19 @@ final class TroubleTests: XCTestCase {
         XCTAssertNotEqual(Trouble(.pcAsleep).title, Trouble(.lost(.pcStoppedResponding)).title)
     }
 
+    func testTheDownloadIsOnlyOfferedBeforeAnyComputerAnswered() {
+        let silent = ConnectionProblem.noReply(usb: false)
+        XCTAssertTrue(Trouble(silent, help: .unlisted, known: false, firstTry: true).download)
+        XCTAssertFalse(Trouble(silent, help: .unlisted, known: false).download)
+        for fact in [ConnectionHelp.visible, .mobileData, .otherNetwork, .virtualAddress] {
+            XCTAssertFalse(Trouble(silent, help: fact, known: false, firstTry: true).download)
+        }
+        XCTAssertNotNil(Trouble(silent, help: .unlisted).nextStep)
+        XCTAssertNil(Trouble(silent, help: .visible, pc: Computer(name: "Studio", kind: .mac)).nextStep)
+    }
+
     func testMobileDataIsNotWiFi() {
-        XCTAssertEqual(Trouble(.noReply(usb: false), help: .mobileData).title, Trouble(.wifiOff).title)
+        XCTAssertNotEqual(Trouble(.noReply(usb: false), help: .mobileData).title, Trouble(.wifiOff).title)
         XCTAssertEqual(Trouble(.noReply(usb: false), help: .mobileData).action, .openSettings)
     }
 

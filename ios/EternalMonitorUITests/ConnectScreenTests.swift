@@ -43,6 +43,20 @@ final class ConnectScreenTests: UITestCase {
         return host
     }
 
+    func testFirstAttemptOffersTheDownload() {
+        let app = launch("error", ["-playPCaudio", "NO"])
+        XCTAssertTrue(app.buttons["connect.download"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.buttons["connect.type"].exists)
+        XCTAssertFalse(app.buttons["connect.other"].exists)
+    }
+
+    func testTypedAddressOffersTheOneNearbyComputer() {
+        let app = launch("error", ["-playPCaudio", "NO"], given: "Office")
+        XCTAssertTrue(app.buttons["connect.other"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["connect.type"].exists)
+        XCTAssertFalse(app.buttons["connect.download"].exists)
+    }
+
     /// Whatever is in the way: a title, one main button that does what the
     /// text says, and help one tap away.
     func testEachProblemHasItsOneAction() {

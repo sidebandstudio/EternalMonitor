@@ -110,6 +110,14 @@ final class ConnectionManager: ObservableObject {
     /// An async route lookup belongs only to the card that requested it.
     @Published private(set) var connectionHelp: ConnectionHelp?
     private var problemID = UUID()
+    private(set) var firstContact = false
+    private var hasReachedComputer = UserDefaults.standard.bool(forKey: "hasReachedComputer")
+
+    private func reachedComputer() {
+        guard !hasReachedComputer else { return }
+        hasReachedComputer = true
+        UserDefaults.standard.set(true, forKey: "hasReachedComputer")
+    }
     private var recentAttempts = 0
     /// A paired PC is being watched for and this iPad connects by itself when
     /// the PC shows up on the network (see `PCReturn`).
@@ -1620,6 +1628,7 @@ final class ConnectionManager: ObservableObject {
     /// that Bonjour lists with a number, as a second one of that name, stays
     /// that one.
     private func noteAnswer(from name: String, at address: String?) {
+        reachedComputer()
         guard !name.isEmpty else { return }
         if attemptPCName.map({ $0 != name && Computer.withoutNumber($0) == name }) != true { attemptPCName = name }
         if let address, let attemptPCName { knownBy = (address, attemptPCName) }
@@ -2411,6 +2420,7 @@ final class ConnectionManager: ObservableObject {
                 }
                 // No reconnect attempt is spent while the PC says why it
                 // isn't streaming. If it stops answering, the timeout says so.
+                self.reachedComputer()
                 self.waitingForStream = true
                 // A code on its way there goes on being sent. Its screen would
                 // hide what to do on the PC.
@@ -2822,6 +2832,7 @@ final class ConnectionManager: ObservableObject {
         case .unanswered:
             stopFor(.noReply(usb: isUSB))
             refreshPCRecovery()
+            if !isUSB { explainTimeout(debugState) }
         case .notPaired: stopFor(.notPaired, cable: isUSB ? cablePC : nil)
         case .unreadable: stopFor(.pairingsUnreadable)
         }
@@ -3741,6 +3752,8 @@ final class ConnectionManager: ObservableObject {
     /// it starts.
     private func problemChanged() {
         problemID = UUID()
+        firstContact = problem == .noReply(usb: false) && !attemptPCKnown && !hasReachedComputer
+            && RecentConnectionStore.shared.connections.isEmpty && !pairingStore.hasPairings
         connectionHelp = ConnectionHelp.forProblem(problem)
         if showsOffline || showsGonePC { return refreshPCRecovery() }
         guard pcReturn != nil, !startingPCReturnTry, !showsNoReplyOverWiFi else { return }
@@ -3864,6 +3877,17 @@ final class ConnectionManager: ObservableObject {
         if watchingForPC { watchingForPC = false }
     }
 
+    private func explainTimeout(_ debug: ConnectionDebugState) {
+        var facts = pcReturn
+        if facts == nil, let search = discoveryForHelp, search.searchProblem == nil,
+           !search.claims.isEmpty || search.foundNone {
+            var snapshot = PCReturn(name: nil, host: debug.host, port: debug.port)
+            _ = snapshot.heard(search.claims)
+            facts = snapshot
+        }
+        recordNoReplyFacts("timeout", watch: facts, host: debug.host, port: debug.port)
+    }
+
     /// Logs `NoReplyFacts` for the attempt at `host:port` once the path
     /// there is known, within 2 s; nothing waits for it.
     private func recordNoReplyFacts(_ when: String, watch: PCReturn?, host: String, port: UInt16) {
@@ -3905,6 +3929,7 @@ final class ConnectionManager: ObservableObject {
         }
         self.state = state
         self.problem = problem
+        firstContact = pc == nil && problem == .noReply(usb: false)
         lostPC = lost
         reconnectAttempt = lost == nil ? 0 : 1
         watchingForPC = watching
@@ -3956,14 +3981,7 @@ final class ConnectionManager: ObservableObject {
                 self.problem = problem == .noReply(usb: false) && self.attemptMove != nil
                     ? .noReplyAtNewAddress(debug.host) : problem
                 if self.showsNoReplyOverWiFi {
-                    var facts = self.pcReturn
-                    if facts == nil, let search = self.discoveryForHelp, search.searchProblem == nil,
-                       !search.claims.isEmpty || search.foundNone {
-                        var snapshot = PCReturn(name: nil, host: debug.host, port: debug.port)
-                        _ = snapshot.heard(search.claims)
-                        facts = snapshot
-                    }
-                    self.recordNoReplyFacts("timeout", watch: facts, host: debug.host, port: debug.port)
+                    self.explainTimeout(debug)
                 }
                 // The app gave up, not the user: the PC's log tells them apart.
                 self.disconnect(.connectTimeout)

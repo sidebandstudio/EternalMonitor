@@ -63,6 +63,8 @@ enum ManualAddress: Equatable {
 /// A timeout alone is never evidence of a firewall block.
 enum ConnectionHelp: String, Equatable {
     case visible = "pc_visible"
+    case unlisted = "pc_unlisted"
+    case virtualAddress = "possible_virtual_address"
     case otherNetwork = "other_network"
     case offline = "no_network"
     case mobileData = "mobile_data"
@@ -77,7 +79,13 @@ enum ConnectionHelp: String, Equatable {
         guard let path, ["wifi", "wired"].contains(path.kind), let route = path.route,
               let local = MovedPC.onSubnet(host, over: route) else { return nil }
         if local && watch?.isListed(host: host, port: port) == true { return .visible }
-        if !local && watch?.listedFact == "no" { return .otherNetwork }
+        if watch?.listedFact == "no" {
+            if local { return .unlisted }
+            if let ip = IPv4Address(host)?.rawValue,
+               (ip[0] == 100 && (64...127).contains(ip[1])) || ip.prefix(3) == Data([192, 168, 56])
+                || ip.prefix(3) == Data([10, 0, 2]) { return .virtualAddress }
+            if homeAddress(host) { return .otherNetwork }
+        }
         return nil
     }
 
@@ -95,6 +103,8 @@ enum ConnectionHelp: String, Equatable {
 
     var evidence: String {
         switch self {
+        case .unlisted: return "Address on the local network. PC not listed."
+        case .virtualAddress: return "Address outside the local subnet, in a range also used by virtual networks."
         case .visible: return "PC listed at the tried address on the same network. No reply."
         case .otherNetwork: return "PC not listed. Address outside the local subnet."
         case .offline: return "No usable network path on the \(DeviceNoun.current)."
