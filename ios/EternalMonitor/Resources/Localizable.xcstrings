@@ -8048,7 +8048,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "حدّث EternalMonitor على %@ لبث أسرع وأكثر استقرارًا. نزّله على PC من eternalmonitor.dev."
+            "value" : "حدّث EternalMonitor على %@ لبث أسرع وأكثر استقرارًا. نزّله على الكمبيوتر من eternalmonitor.dev."
           }
         },
         "de" : {
@@ -8102,13 +8102,13 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Обновите EternalMonitor на %@ для более быстрой и стабильной трансляции. Скачайте его на PC с eternalmonitor.dev."
+            "value" : "Обновите EternalMonitor на %@ для более быстрой и стабильной трансляции. Скачайте его на ПК с eternalmonitor.dev."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "更新 %@ 上的 EternalMonitor，让串流更快更稳定。在 PC 上从 eternalmonitor.dev 下载。"
+            "value" : "更新 %@ 上的 EternalMonitor，让串流更快更稳定。在电脑上从 eternalmonitor.dev 下载。"
           }
         }
       }
@@ -8776,19 +8776,19 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "¿Qué debe ser este iPhone?"
+            "value" : "¿Cómo quieres usar este iPhone?"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Que doit être cet iPhone ?"
+            "value" : "Comment voulez-vous utiliser cet iPhone ?"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "यह iPhone क्या बने?"
+            "value" : "आप इस iPhone का इस्तेमाल कैसे करना चाहते हैं?"
           }
         },
         "ja" : {
@@ -8806,7 +8806,7 @@
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O que este iPhone deve ser?"
+            "value" : "Como você quer usar este iPhone?"
           }
         },
         "ru" : {
@@ -9186,7 +9186,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تطبيق PC لديك قديم"
+            "value" : "تطبيق الكمبيوتر لديك قديم"
           }
         },
         "de" : {
@@ -9240,7 +9240,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Приложение на PC устарело"
+            "value" : "Приложение на ПК устарело"
           }
         },
         "zh-Hans" : {
@@ -9330,7 +9330,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "لا توجد شاشة نشطة على PC. شغّل شاشة للمتابعة."
+            "value" : "لا توجد شاشة نشطة على الكمبيوتر. شغّل شاشة للمتابعة."
           }
         },
         "de" : {
@@ -9384,13 +9384,13 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "На PC нет активного экрана. Включите экран, чтобы продолжить."
+            "value" : "На ПК нет активного экрана. Включите экран, чтобы продолжить."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC 没有活动的显示器。打开显示器后即可继续。"
+            "value" : "电脑没有活动的显示器。打开显示器后即可继续。"
           }
         }
       }
@@ -9402,7 +9402,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC مقفل. افتح قفله للمتابعة."
+            "value" : "الكمبيوتر مقفل. افتح قفله للمتابعة."
           }
         },
         "de" : {
@@ -9456,13 +9456,13 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC заблокирован. Разблокируйте его, чтобы продолжить."
+            "value" : "ПК заблокирован. Разблокируйте его, чтобы продолжить."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC 已锁定。解锁后即可继续。"
+            "value" : "电脑已锁定。解锁后即可继续。"
           }
         }
       }
@@ -18788,7 +18788,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Type the code on your computer"
+            "value" : "Type the code shown on your computer"
           }
         },
         "es" : {
@@ -39949,7 +39949,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Auf diesen ist in deinem Wi-Fi EternalMonitor geöffnet."
+            "value" : "Auf diesen Computern in deinem Wi-Fi läuft EternalMonitor."
           }
         },
         "en" : {
@@ -40314,7 +40314,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Type the code on %@"
+            "value" : "Type the code shown on %@"
           }
         },
         "es" : {
@@ -46300,7 +46300,7 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "اجعل هذا الـ iPad شاشة ثانية لجهازك"
+            "value" : "اجعل هذا الـ iPad شاشة ثانية للكمبيوتر"
           }
         },
         "de" : {
@@ -46389,7 +46389,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Encuentra solo tu computadora en tu Wi-Fi. Si iPadOS pregunta, toca Permitir."
+            "value" : "EternalMonitor busca automáticamente tu computadora en la red Wi-Fi. Si iPadOS te pide permiso, toca “Permitir”."
           }
         },
         "fr" : {
@@ -46407,7 +46407,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wi-Fi にあるパソコンを自動で見つけます。iPadOS に聞かれたら「許可」をタップしてください。"
+            "value" : "同じ Wi-Fi に接続しているパソコンを自動で探します。iPadOS で許可を求められたら「許可」をタップしてください。"
           }
         },
         "ko" : {
@@ -46425,7 +46425,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Оно само найдёт компьютер в вашей сети Wi-Fi. Если iPadOS спросит, нажмите «Разрешить»."
+            "value" : "EternalMonitor сам найдёт компьютер в вашей сети Wi-Fi. Если iPadOS запросит разрешение, нажмите «Разрешить»."
           }
         },
         "zh-Hans" : {
@@ -47052,7 +47052,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC에서 EternalMonitor가 열려 있어야 합니다"
+            "value" : "컴퓨터에서 EternalMonitor가 열려 있어야 합니다"
           }
         },
         "pt-BR" : {
@@ -47070,7 +47070,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EternalMonitor 应该在上面打开着"
+            "value" : "请确认电脑上已打开 EternalMonitor"
           }
         }
       }

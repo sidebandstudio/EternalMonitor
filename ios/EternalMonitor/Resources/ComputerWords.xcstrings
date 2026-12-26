@@ -3262,7 +3262,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "更新 %@ 上的 EternalMonitor，让串流更快更稳定。在 电脑 上从 eternalmonitor.dev 下载。"
+            "value" : "更新 %@ 上的 EternalMonitor，让串流更快更稳定。在电脑上从 eternalmonitor.dev 下载。"
           }
         }
       }
@@ -4256,7 +4256,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "电脑 没有活动的显示器。打开显示器后即可继续。"
+            "value" : "电脑没有活动的显示器。打开显示器后即可继续。"
           }
         }
       }

@@ -48,6 +48,16 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(L("Try again", on: .mac), L("Try again"), "this one is the same for every computer")
     }
 
+    /// "PC" is a word of its own in these languages. "Tablet PC" is a name in Clip Studio Paint.
+    func testThePCIsNamedInTheLanguagesOwnWord() throws {
+        for code in ["ar", "zh-Hans", "ru"] {
+            for (key, value) in try table(code) {
+                let text = value.replacingOccurrences(of: "Tablet PC", with: "")
+                XCTAssertNil(text.range(of: #"\bPC\b"#, options: .regularExpression), "\(code): \(key)")
+            }
+        }
+    }
+
     /// A Mac sleeps too, and forgetting is about every computer. English names
     /// no kind in these, so no language does.
     func testASentenceAboutAnyComputerNamesNoPC() throws {

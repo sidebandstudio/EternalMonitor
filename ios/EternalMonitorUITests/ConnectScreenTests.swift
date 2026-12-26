@@ -98,7 +98,7 @@ final class ConnectScreenTests: UITestCase {
                        ["Sam's PC. Windows PC, DESKTOP-7Q2, used today", "Sam's PC. Windows PC, DESKTOP-K41, new here"])
         for (mode, title) in [("returning", nil), ("connecting", "Connecting to Main Mac"), ("checking", "Lost Main Mac. Checking why"),
                               ("silent", "Main Mac isn't answering"), ("stopped-on-pc", "It was stopped on Main Mac"),
-                              ("pairing", "Type the code on Main Mac")] as [(String, String?)] {
+                              ("pairing", "Type the code shown on Main Mac")] as [(String, String?)] {
             app = launch(mode, given: "Main Mac")
             XCTAssertTrue(app.staticTexts[title ?? "Main Mac"].waitForExistence(timeout: 12), mode)
             XCTAssertTrue(app.staticTexts["Mac"].exists, mode)

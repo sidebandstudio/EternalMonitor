@@ -60,15 +60,15 @@
    "try": "fix",
    "title": {
     "en": "Fix it finds the problem",
-    "es": "Corregir encuentra el problema",
+    "es": "“Corregir” encuentra el problema",
     "ar": "«إصلاح» يعثر على المشكلة",
     "zh-Hans": "“修复”帮你找出问题",
     "hi": "“ठीक करें” समस्या ढूँढता है",
     "ru": "«Исправить» найдёт причину",
     "ja": "「修復」が原因を見つけます",
-    "pt-BR": "Corrigir encontra o problema",
-    "fr": "Réparer trouve le problème",
-    "de": "Reparieren findet das Problem",
+    "pt-BR": "“Corrigir” encontra o problema",
+    "fr": "« Réparer » trouve le problème",
+    "de": "„Reparieren“ findet das Problem",
     "ko": "수정이 문제를 찾아요"
    },
    "text": {
@@ -249,7 +249,7 @@
    },
    "text": {
     "en": "Text size has three steps, from more room to easier to tap.",
-    "es": "El tamaño del texto tiene tres pasos, de más espacio a más fácil de tocar.",
+    "es": "Elige uno de los tres tamaños de texto para ver más contenido o tocar los botones con mayor facilidad.",
     "ar": "لحجم النص ثلاث درجات، من مساحة أكبر إلى لمس أسهل.",
     "zh-Hans": "文字大小有三档，从更多空间到更易轻点。",
     "hi": "टेक्स्ट के आकार के तीन स्तर हैं, ज़्यादा जगह से लेकर आसान टैप तक।",
@@ -342,13 +342,13 @@
     "es": "Tus dedos funcionan como en una pantalla táctil",
     "ar": "تعمل أصابعك كما على شاشة لمس",
     "zh-Hans": "手指操作就像在触摸屏上",
-    "hi": "उँगलियाँ टचस्क्रीन जैसी चलती हैं",
+    "hi": "iPad को टचस्क्रीन की तरह इस्तेमाल करके उँगलियों से PC चलाएँ",
     "ru": "Пальцы работают как на сенсорном экране",
-    "ja": "指がタッチスクリーンのように使えます",
+    "ja": "iPadをタッチスクリーンのように使って、指でPCを操作できます",
     "pt-BR": "Seus dedos funcionam como em uma tela sensível ao toque",
     "fr": "Vos doigts agissent comme sur un écran tactile",
     "de": "Deine Finger wirken wie auf einem Touchscreen",
-    "ko": "손가락을 터치스크린처럼 쓰세요"
+    "ko": "iPad를 터치스크린처럼 사용해 손가락으로 PC를 조작할 수 있어요"
    },
    "text": {
     "en": "Scroll, zoom and tap. On your PC, open iPad settings and choose Touchscreen under Fingers work as.",
@@ -410,13 +410,13 @@
     "es": "Usa los dedos en el iPad como en una pantalla táctil",
     "ar": "استخدم أصابعك على iPad كما على شاشة لمس",
     "zh-Hans": "在 iPad 上像用触摸屏一样用手指操作",
-    "hi": "iPad पर उँगलियाँ टचस्क्रीन की तरह इस्तेमाल करें",
+    "hi": "iPad को टचस्क्रीन की तरह इस्तेमाल करके उँगलियों से PC चलाएँ",
     "ru": "Работайте пальцами на iPad как на сенсорном экране",
-    "ja": "iPadで指をタッチスクリーンのように使えます",
+    "ja": "iPadをタッチスクリーンのように使って、指でPCを操作できます",
     "pt-BR": "Use os dedos no iPad como em uma tela sensível ao toque",
     "fr": "Utilisez vos doigts sur l’iPad comme sur un écran tactile",
     "de": "Benutz deine Finger auf dem iPad wie auf einem Touchscreen",
-    "ko": "iPad에서 손가락을 터치스크린처럼 쓰세요"
+    "ko": "iPad를 터치스크린처럼 사용해 손가락으로 PC를 조작할 수 있어요"
    }
   },
   {
@@ -846,7 +846,7 @@
     "iphone"
    ],
    "title": {
-    "en": "It finds your computer again when that wakes up",
+    "en": "EternalMonitor finds your computer again when it wakes up",
     "es": "Vuelve a encontrar tu computadora cuando se activa",
     "ar": "يعثر على الكمبيوتر مجددًا عند استيقاظه",
     "zh-Hans": "电脑唤醒后，会重新找到它",
