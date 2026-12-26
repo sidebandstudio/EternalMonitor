@@ -2706,7 +2706,15 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
                 || watch.gave_up(driver.now(), || driver.device()),
             )
         };
-        let check_at = candidate.map_or(deadline, |_| waiting_since + EXTEND_AFTER);
+        // The PC's own screen is dark while the virtual one is alone, and
+        // the guard has already tried to bring it back. Check right away,
+        // and turn the display off if that doesn't help.
+        let alone = turned_on == TurnedOn::Alone;
+        let check_at = match candidate {
+            Some(_) if alone => driver.now(),
+            Some(_) => waiting_since + EXTEND_AFTER,
+            None => deadline,
+        };
         let mut result = poll(check_at);
         if let Some((id, pc)) = candidate
             .filter(|_| matches!(result, AttachResult::TimedOut) && driver.now() < deadline)
@@ -2726,7 +2734,8 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             if let Some(extended) = extend_if_stuck(shared, driver, id, pc, still_waiting) {
                 preserve_layout = true;
                 result = AttachResult::Attached(extended);
-            } else if matches!(result, AttachResult::TimedOut) && driver.now() < deadline {
+            } else if !alone && matches!(result, AttachResult::TimedOut) && driver.now() < deadline
+            {
                 // The layout may have changed during the check, or Windows
                 // declined Extend. Keep waiting on the original deadline.
                 preserve_layout = true;
@@ -9805,7 +9814,7 @@ mod tests {
     impl Startup<'_> {
         fn fixed(&self) -> bool {
             self.resolves.is_some_and(|t| self.clock.elapsed.get() >= t)
-                || (self.layout != "declined" && !self.writes.borrow().is_empty())
+                || (!self.layout.contains("declined") && !self.writes.borrow().is_empty())
         }
     }
 
@@ -9834,7 +9843,7 @@ mod tests {
         }
         fn turned_on(&self) -> TurnedOn {
             match self.layout {
-                "alone" => TurnedOn::Alone,
+                "alone" | "alone declined" => TurnedOn::Alone,
                 "panel lost" => TurnedOn::PanelLost,
                 _ => TurnedOn::Beside,
             }
@@ -9860,7 +9869,7 @@ mod tests {
                 saved: None,
             };
             let t = self.clock.elapsed.get();
-            if t != Duration::ZERO {
+            if t != Duration::ZERO && !self.layout.starts_with("alone") {
                 assert!(
                     t >= self.clock.enable_takes + secs(10.0),
                     "layout read at {t:?}"
@@ -9880,7 +9889,7 @@ mod tests {
             let mut all = vec![pc.clone(), vdd];
             match self.layout {
                 "primary" => all[0].place = (1920, 0),
-                "alone" | "panel lost" => {
+                "alone" | "alone declined" | "panel lost" => {
                     all.remove(0);
                 }
                 "third" => all.push(pc),
@@ -9994,7 +10003,7 @@ mod tests {
 
     #[test]
     fn a_new_virtual_primary_or_sole_screen_gets_one_chance_to_bring_the_pc_back() {
-        for layout in ["primary", "alone", "panel lost"] {
+        for layout in ["primary", "alone", "alone declined", "panel lost"] {
             let s = second_screen_selected();
             let d = Startup {
                 clock: FakeDriver::new(secs(3.0), None, &|_| {}),
@@ -10009,10 +10018,21 @@ mod tests {
                 assert!(d.writes.borrow().is_empty());
                 assert!(!d.clock.calls().contains(&Call::Disable));
             } else {
+                // A dark screen doesn't wait the first ten seconds.
+                let from = secs(if layout == "primary" { 13.0 } else { 3.0 });
                 assert_eq!(d.writes.borrow().len(), 1, "{layout}");
-                assert!((secs(13.0)..secs(14.0))
+                assert!((from..from + secs(1.0))
                     .contains(&(d.writes.borrow()[0] - d.clock.enable_takes)));
-                assert_eq!(next_step(&s, d.now()), Step::Switch, "{layout}");
+                if layout == "alone declined" {
+                    // Off as soon as the pause after a turn on allows.
+                    let toggles = d.clock.toggles.borrow();
+                    let [(on_at, true), (off_at, false)] = toggles[..] else {
+                        panic!("{toggles:?}");
+                    };
+                    assert!(off_at - on_at < MIN_TOGGLE_GAP + secs(1.0), "{toggles:?}");
+                } else {
+                    assert_eq!(next_step(&s, d.now()), Step::Switch, "{layout}");
+                }
             }
         }
     }
