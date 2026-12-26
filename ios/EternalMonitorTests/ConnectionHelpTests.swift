@@ -72,7 +72,7 @@ final class ConnectionHelpTests: XCTestCase {
         let other = "10.0.0.1"
         XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: path))
         _ = watch.heard([])
-        XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: host, port: 9876, path: path))
+        XCTAssertEqual(ConnectionHelp.timeout(watch: watch, host: host, port: 9876, path: path), .unlisted)
         XCTAssertEqual(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: path), .otherNetwork)
         // Mobile data can't reach a home network. Over a VPN it may.
         let mobile = MovedPC.Path(kind: "cellular", route: local)
@@ -81,6 +81,28 @@ final class ConnectionHelpTests: XCTestCase {
         XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: nil))
         watch.couldNotSearch()
         XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: other, port: 9876, path: path))
+    }
+
+    func testVirtualRangesAreOnlyAHintOutsideTheLocalNetwork() {
+        let route = MovedPC.Route(interface: "en0", direct: true, address: "10.0.2.30", netmask: "255.255.255.0")
+        let path = MovedPC.Path(kind: "wifi", route: route)
+        var watch = PCReturn(name: nil, host: "192.168.56.8", port: 9876)
+        _ = watch.heard([])
+        for address in ["100.64.0.1", "100.127.0.1", "192.168.56.8"] {
+            XCTAssertEqual(ConnectionHelp.timeout(watch: watch, host: address, port: 9876, path: path), .virtualAddress)
+        }
+        XCTAssertEqual(ConnectionHelp.timeout(watch: watch, host: "10.0.2.2", port: 9876, path: path), .unlisted)
+        XCTAssertNil(ConnectionHelp.timeout(watch: watch, host: "100.128.0.1", port: 9876, path: path))
+    }
+
+    @MainActor func testOnlyTheTypedAddressCanContinueOnItsOwn() {
+        let tried = ConnectionDebugState(host: "192.168.1.20", port: 9876)
+        let same = DiscoveredHost(name: "Studio", address: tried.host, port: tried.port)
+        let other = DiscoveredHost(name: "Office", address: "192.168.1.21", port: tried.port)
+        XCTAssertTrue(ConnectView.justAppeared(tried, before: [other], now: [same, other]))
+        XCTAssertFalse(ConnectView.justAppeared(tried, before: [], now: [other]))
+        XCTAssertFalse(ConnectView.justAppeared(tried, before: [same], now: [same, other]))
+        XCTAssertFalse(ConnectView.justAppeared(tried, before: [], now: [same, same]))
     }
 
     func testAPCThatLeftTheListIsNotCalledVisible() {

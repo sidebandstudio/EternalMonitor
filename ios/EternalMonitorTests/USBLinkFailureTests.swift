@@ -1,5 +1,6 @@
 import Darwin
 import Network
+import SwiftUI
 import XCTest
 @testable import EternalMonitor
 
@@ -1074,6 +1075,128 @@ final class USBLinkFailureTests: XCTestCase {
         }
     }
 
+    func testCableTakeoverEndsTheSearchForAMovedPC() async throws {
+        let old = FakeUDPHost(), new = FakeUDPHost()
+        let cable = try await openCable()
+        let pairings = PairingStore(storage: MemoryPairingStorage())
+        try pairings.save(token: Data(17...32), hostName: "Studio", address: PairingStore.address(host: "127.0.0.1", port: old.port))
+        let manager = ConnectionManager(pairingStore: pairings)
+        defer { manager.cancel() }
+        manager.homeAddress = { _ in true }
+        manager.localRoute = { _, _ in .init(interface: "en0", direct: true, address: "127.0.0.7", netmask: "255.0.0.0") }
+        manager.findPCs = { name in [DiscoveredHost(name: name, address: "127.0.0.1", port: new.port)] }
+        manager.connect(host: "127.0.0.1", port: old.port, found: true, name: "Studio")
+        let initial = await Task.detached { new.received(within: 2.6) }.value
+        XCTAssertTrue(initial.contains(.identify))
+        manager.acceptUSBLink(cable)
+        let after = await Task.detached { new.received(within: 0.8) }.value
+        XCTAssertTrue(after.isEmpty)
+        XCTAssertEqual(manager.transportMode, "USB")
+    }
+
+    func testCableLossFindsThePairedComputerBeyondTheLastAddress() async throws {
+        let other = FakeUDPHost(), wifi = FakeUDPHost()
+        let pairings = PairingStore(storage: MemoryPairingStorage())
+        let token = Data(17...32)
+        enableWiFiFallback(to: other)
+        RecentConnectionStore.shared.connections.append(
+            RecentConnection(host: "127.0.0.1", port: wifi.port, lastUsed: .now, isUSB: false, name: "Studio", found: false))
+        try pairings.save(token: token, hostName: "Studio", address: PairingStore.address(host: "127.0.0.1", port: wifi.port))
+        let (manager, link) = try await streamOverCable(timing: fast, token: token, pairings: pairings)
+        manager.homeAddress = { $0 == "127.0.0.1" }
+        defer { link.stop(); manager.cancel() }
+        unplug()
+        let attempts = await Task.detached { wifi.helloAttempts(within: 3) }.value
+        XCTAssertGreaterThan(attempts, 0)
+        let wrong = await Task.detached { other.helloAttempts(within: 0.2) }.value
+        XCTAssertEqual(wrong, 0)
+    }
+
+    func testAHeldPictureLosesItsTouchRelay() async throws {
+        let defaults = UserDefaults.standard
+        let saved = ["controlPC", "onlyDeck", "playPCaudio", "drawingMode"].map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        for (key, _) in saved { defaults.set(key == "controlPC", forKey: key) }
+        let wifi = FakeUDPHost()
+        enableWiFiFallback(to: wifi)
+        let token = Data(17...32)
+        let pairings = PairingStore(storage: MemoryPairingStorage())
+        try pairings.save(token: token, hostName: "Test PC", address: PairingStore.address(host: "127.0.0.1", port: wifi.port))
+        var timing = answering
+        timing.reconnectBackoffSeconds = { _ in 0.05 }
+        timing.connectTimeoutSeconds = 8
+        let caps = HelloAck.hostCapKeyboard | HelloAck.hostCapPen | HelloAck.hostCapDeck
+        let (manager, link) = try await streamOverCable(timing: timing, hostCaps: caps, token: token, pairings: pairings)
+        defer { manager.cancel(); link.stop() }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let root = ContentView().environmentObject(manager).environmentObject(AppSettings())
+        window.rootViewController = UIHostingController(rootView: root)
+        window.isHidden = false
+        defer { window.isHidden = true; window.rootViewController = nil }
+        func hasRelay() -> Bool {
+            var tree = [window as UIView]
+            while let view = tree.popLast() {
+                if view is RelayTouchUIView { return true }
+                tree += view.subviews
+            }
+            return false
+        }
+        try await until("relay before loss") { hasRelay() }
+        unplug()
+        try await until("hold over Wi-Fi") { manager.holdsPicture && manager.state == .connecting && manager.transportMode != "USB" }
+        try await until("touch relay removed") { !hasRelay() }
+        XCTAssertTrue(manager.holdsPicture)
+        XCTAssertFalse(manager.sessionHasControl)
+        try await until("reconnect card") { manager.showsPictureWait }
+        XCTAssertFalse(hasRelay())
+        XCTAssertTrue(manager.holdsPicture)
+        XCTAssertFalse(manager.sessionHasControl)
+    }
+
+    func testTheLastPictureWaitsForItsPCAndStopAlwaysReleasesIt() async throws {
+        for step in ["stop", "stop on USB", "first frame", "different PC", "background", "timeout"] {
+            let wifi = FakeUDPHost()
+            enableWiFiFallback(to: wifi)
+            let token = Data(17...32)
+            let pairings = PairingStore(storage: MemoryPairingStorage())
+            try pairings.save(token: token, hostName: "Test PC", address: PairingStore.address(host: "127.0.0.1", port: wifi.port))
+            var timing = answering
+            timing.reconnectBackoffSeconds = { _ in 0.05 }
+            timing.connectTimeoutSeconds = 8
+            let (manager, link) = try await streamOverCable(timing: timing, token: token, pairings: pairings)
+            defer { link.stop(); manager.cancel() }
+            unplug()
+            try await until("the Wi-Fi attempt") { manager.state == .connecting && manager.transportMode != "USB" }
+            XCTAssertTrue(manager.holdsPicture, step)
+            XCTAssertFalse(manager.sessionHasControl)
+            XCTAssertFalse(manager.showsPictureWait)
+            switch step {
+            case "stop": manager.cancel()
+            case "background": manager.handleAppBackgrounded()
+            case "timeout":
+                try await Task.sleep(for: .seconds(5.2))
+            default:
+                let back = try await plugIn(manager)
+                defer { back.stop() }
+                XCTAssertTrue(manager.holdsPicture)
+                if step == "stop on USB" {
+                    manager.cancel()
+                } else {
+                    await answer(token: step == "different PC" ? Data(33...48) : token)
+                    try await until("the PC answered") { manager.hostInfo != nil }
+                    if step == "first frame" {
+                        XCTAssertTrue(manager.holdsPicture)
+                        try sendKeyframeOverCable()
+                        try await until("the picture") { manager.state == .connected }
+                    }
+                }
+            }
+            XCTAssertFalse(manager.holdsPicture, step)
+            XCTAssertFalse(manager.showsPictureWait)
+        }
+    }
+
     /// The same PC is looked for over Wi-Fi. With Wi-Fi off too, what the
     /// user can do something about stays: the cable.
     func testTheCableCameOutStaysWithWiFiOff() async throws {
@@ -1278,6 +1401,23 @@ final class USBLinkFailureTests: XCTestCase {
         manager.retry()
         cables.append(try await plugIn(manager))
         XCTAssertEqual(manager.state, .connecting, "Try again takes the cable at once")
+    }
+
+    func testTurningOnInputReleasesTheCableHold() async throws {
+        let defaults = UserDefaults.standard
+        let saved = ["controlPC", "allowUSB", "onlyDeck", "drawingMode"].map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in saved { defaults.set(value, forKey: key) } }
+        for (key, _) in saved { defaults.set(false, forKey: key) }
+        let (manager, first) = try await connectOverCable(timing: answering)
+        var cables = [first]
+        defer { cables.forEach { $0.stop() }; manager.cancel() }
+        await refuse(.tabletNeedsInput)
+        try await until("refused") { manager.problem == .tabletNeedsInput }
+        manager.enableTabletInput(AppSettings())
+        cables.append(try await plugIn(manager))
+        await answer(hostCaps: HelloAck.hostCapTablet)
+        try await until("tablet") { manager.state == .connected }
+        XCTAssertTrue(manager.sessionWantsInput && manager.sessionTabletMode)
     }
 
     /// A PC set to Graphics tablet turns this iPad down while touch control is

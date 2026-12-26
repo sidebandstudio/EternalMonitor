@@ -99,9 +99,9 @@ final class PrivateConnectionTests: XCTestCase {
         return try XCTUnwrap(hears(), "nothing in time")
     }
 
-    private func hello(nonce: UInt32 = 7, code: UInt32 = 0, token: Data = Data(count: 16), protoMax: UInt8 = 2) -> Data {
+    private func hello(nonce: UInt32 = 7, code: UInt32 = 0, token: Data = Data(count: 16), protoMax: UInt8 = 2, features: UInt16 = 4) -> Data {
         App.encodeControl(sessionId: 0, msgSeq: 1, message: .hello2(Hello2(
-            protoMax: protoMax, clientNonce: nonce, listenPort: 50_000, decoderCaps: 1, featureCaps: 4, screenPxW: 2420, screenPxH: 1668,
+            protoMax: protoMax, clientNonce: nonce, listenPort: 50_000, decoderCaps: 1, featureCaps: features, screenPxW: 2420, screenPxH: 1668,
             screenPtW: 1210, screenPtH: 834, refreshHz: 120, deviceName: "Test iPad", deviceId: 9,
             authToken: token, pairingCode: code)))
     }
@@ -1435,6 +1435,35 @@ final class PrivateConnectionTests: XCTestCase {
         XCTAssertEqual(PrivateConnection.pairing(saved: older, asked: none, scan: nil), none)
         XCTAssertEqual(PrivateConnection.pairing(saved: older, asked: nil, scan: nil), older)
         XCTAssertNil(PrivateConnection.pairing(saved: nil, asked: nil, scan: nil))
+    }
+
+    func testWakeFactsBelongToThePairedComputer() throws {
+        let key = clientKey(1, 2)
+        try hold(key)
+        let payload: [UInt8] = [3, 24, 192, 168, 1, 10, 2, 17, 34, 51, 68, 85]
+        for features: UInt16 in [4, 4 | Hello2.featureWake] {
+            open()
+            var cards: [WakeCard] = []
+            connection.onWake = { [host] id, card in
+                XCTAssertEqual(id, host)
+                cards.append(card)
+            }
+            queue.sync { connection.sendFromApp(hello(features: features)) }
+            let pc = try take(key, id: 41)
+            XCTAssertEqual(pc.hello.featureCaps, features)
+            try give(.confirmAck(SlotStatus(held: [(key.devId, .active)])), pc.sealer)
+            _ = try (sent(), heard())
+            var disabled = payload
+            disabled[0] = 0
+            let clear = Array(repeating: UInt8(0), count: 12)
+            for body in [payload, payload, [3], payload, disabled, disabled, clear, clear, payload] {
+                let record = try pc.sealer.seal(innerType: 0x28, body: body)
+                queue.sync { connection.receive(Data(record)) }
+            }
+            let changed = [Data(payload), Data(disabled), Data(clear), Data(payload)]
+            XCTAssertEqual(queue.sync { cards.map(\.bytes) }, features == 4 ? [] : changed)
+            XCTAssertEqual(try heard(), [])
+        }
     }
 
     /// Sealed, both ways, and only with a PC that gave this iPad the right.

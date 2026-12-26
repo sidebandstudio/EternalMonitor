@@ -44,6 +44,7 @@ enum ConnectionProblem: Equatable {
     case pcPoweringOff
     /// The PC is streaming to another device, or still to this iPad's cable.
     case pcBusy
+    case tabletNeedsInput
     /// The PC stopped the stream to install an update and restarts on it.
     case pcUpdating(UpdateWait)
     /// The PC answered but isn't streaming. This iPad keeps asking and
@@ -136,7 +137,7 @@ enum ConnectionProblem: Equatable {
     /// The PC said so, or showed it: no guess of this iPad replaces it.
     var isAnswer: Bool {
         switch self {
-        case .noPicture, .pcEndedSession, .pcAsleep, .pcPoweringOff, .pcBusy, .pcUpdating, .pcNotStreaming, .pcGraphicsCard,
+        case .tabletNeedsInput, .noPicture, .pcEndedSession, .pcAsleep, .pcPoweringOff, .pcBusy, .pcUpdating, .pcNotStreaming, .pcGraphicsCard,
              .notRecognized, .notPaired, .newPC, .notPrivate, .pairingsUnreadable:
             return true
         default: return false

@@ -7,7 +7,20 @@ struct DiscoveredHost: Identifiable, Equatable {
     /// The PC's IPv4 address. The host listens on IPv4 only, and Bonjour's
     /// IPv6 answers are often link-local without their interface scope, so
     /// an IPv6-only answer leaves this nil until IPv4 resolves.
-    let address: String?
+    private(set) var address: String?
+    /// More IPv4 answers for this same service, in Bonjour order.
+    var alternatives: [String] = []
+
+    var endpoints: [DiscoveredHost] {
+        guard let address else { return [] }
+        return ([address] + alternatives).map { ip in
+            var endpoint = self
+            endpoint.address = ip
+            endpoint.alternatives = []
+            return endpoint
+        }
+    }
+
     let port: UInt16
     /// The PC's own name, without what every service name starts with.
     var pcName: String {
@@ -55,8 +68,10 @@ struct DiscoveredHost: Identifiable, Equatable {
     /// PC still being found when only IPv6 (or nothing usable) came back.
     static func resolved(name: String, port: Int, addresses: [Data], txt: Data? = nil) -> DiscoveredHost {
         let port = port > 0 ? UInt16(clamping: port) : 9876
-        let ipv4 = addresses.lazy.compactMap { NetworkScanner.pcAddress(from: $0) }.first
-        var host = DiscoveredHost(name: name, address: ipv4, port: port, finding: ipv4 == nil)
+        var seen = Set<String>()
+        let ipv4 = addresses.compactMap { NetworkScanner.pcAddress(from: $0) }.filter { seen.insert($0).inserted }
+        var host = DiscoveredHost(name: name, address: ipv4.first, port: port, finding: ipv4.isEmpty)
+        host.alternatives = Array(ipv4.dropFirst())
         host.read(txt: txt)
         return host
     }

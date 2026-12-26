@@ -194,6 +194,20 @@ enum UIPreview {
                 RecentConnection(host: "192.0.2.20", port: 9876, lastUsed: .now, isUSB: false, name: "STUDIO-PC", found: true)]
         case "error":
             manager.preview(pc: nil, problem: .noReply(usb: false))
+        case "error-unlisted": manager.previewTimeout(.unlisted)
+        case "error-unreachable": manager.preview(problem: .couldNotConnect)
+        case "error-path": manager.preview(problem: .noNetwork)
+        case "error-tablet-deck": manager.preview(problem: .tabletNeedsInput, deckOnly: true)
+        case "error-virtual": manager.previewTimeout(.virtualAddress)
+        case "error-wake": manager.preview(problem: .pcAsleep, wake: .ready)
+        case "error-waking": manager.preview(problem: .pcAsleep, wake: .waiting)
+        case "error-wake-timeout": manager.preview(problem: .pcAsleep, wake: .timedOut, isPrivate: true)
+        case "error-wake-failed": manager.preview(problem: .pcAsleep, wake: .failed, isPrivate: true)
+        case "error-tablet": manager.preview(problem: .tabletNeedsInput)
+        case "error-mobile": manager.previewTimeout(.mobileData)
+        case "error-visible-private":
+            manager.preview(problem: .noReply(usb: false), isPrivate: true)
+            manager.previewTimeout(.visible, wake: .ready)
         case "error-visible":
             manager.previewTimeout(.visible)
         case "error-network":

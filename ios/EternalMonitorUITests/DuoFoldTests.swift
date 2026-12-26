@@ -26,6 +26,28 @@ final class DuoFoldTests: UITestCase {
         super.tearDown()
     }
 
+    func testConnectionHelpFollowsTheFold() {
+        for (mode, action) in [("error", "connect.download"), ("error-visible", "connect.retry"),
+                               ("error-tablet", "connect.enableInput"), ("error-wake", "connect.wake")] {
+            fold(to: 0)
+            let app = XCUIApplication()
+            app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO",
+                                   "-checkForUpdates", "<false/>"]
+            app.launchEnvironment["EM_FRESH_INSTALL"] = "1"
+            app.launchEnvironment["EM_UI_PREVIEW"] = mode
+            launchCleanly(app)
+            let button = app.buttons[action]
+            XCTAssertTrue(button.waitForExistence(timeout: 12), mode)
+            waitUntil(app, isOn: .outer)
+            XCTAssertTrue(app.swipeUp(toReveal: button), mode)
+            capture(mode, on: .outer, app: app)
+            fold(to: 180, app: app, expecting: .inner)
+            XCTAssertTrue(app.swipeUp(toReveal: button), mode)
+            capture(mode, on: .inner, app: app)
+            app.terminate()
+        }
+    }
+
     func testConnectAndPairOnBothScreens() throws {
         let environment = ProcessInfo.processInfo.environment
         let code = try XCTUnwrap(environment["EM_PAIRING_CODE"], "Harness must read the real host's startup code")

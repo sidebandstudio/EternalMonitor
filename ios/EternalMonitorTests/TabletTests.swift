@@ -327,6 +327,32 @@ final class TabletConnectionTests: XCTestCase {
         XCTAssertEqual(inputs.first?.yNorm, 12000)
     }
 
+    func testTurningOnInputRetriesTheSamePCWithConsent() async throws {
+        preference("controlPC", false)
+        preference("drawingMode", false)
+        preference("onlyDeck", false)
+        let settings = AppSettings()
+        for deck in [false, true] {
+            settings.controlPC = false
+            let host = FakeUDPHost()
+            let manager = ConnectionManager()
+            defer { manager.cancel() }
+            manager.beOnlyDeck(deck)
+            manager.connect(host: "127.0.0.1", port: host.port)
+            let refused = await Task.detached { host.acceptSession(status: .tabletNeedsInput) }.value
+            XCTAssertTrue(refused)
+            try await until { manager.problem == .tabletNeedsInput }
+            XCTAssertFalse(settings.controlPC)
+            XCTAssertEqual(Trouble(.tabletNeedsInput, onlyDeck: deck).action, .enableInput)
+            manager.enableTabletInput(settings)
+            let ready = await Task.detached { host.acceptSession(hostCaps: HelloAck.hostCapTablet) }.value
+            XCTAssertTrue(ready)
+            try await until { manager.state == .connected }
+            XCTAssertTrue(manager.sessionTabletMode && manager.sessionWantsInput && settings.controlPC)
+            XCTAssertFalse(manager.sessionWantsOnlyDeck)
+        }
+    }
+
     func testTabletCannotForceInputWhenItWasDisabled() async throws {
         preference("controlPC", false)
         preference("drawingMode", false)

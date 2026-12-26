@@ -6,7 +6,7 @@ final class TroubleTests: XCTestCase {
     static let problems: [ConnectionProblem] = [
         .noReply(usb: false), .noReply(usb: true), .noReplyAtNewAddress("192.0.2.31"), .noPicture, .receiverNotReady,
         .badAddress("studio"), .pairingCodeAsAddress, .routerAddress, .noNetwork, .wifiOff, .localNetworkBlocked,
-        .otherNetwork, .couldNotConnect, .usbFailed, .lost(.pcStoppedResponding), .lost(.cableUnplugged),
+        .otherNetwork, .tabletNeedsInput, .couldNotConnect, .usbFailed, .lost(.pcStoppedResponding), .lost(.cableUnplugged),
         .lost(.usbTurnedOff), .reconnecting(attempt: 2, of: 6), .reconnectFailed, .pcEndedSession,
         .pcEndedSessionOnError, .pcAsleep, .pcPoweringOff, .pcBusy, .pcUpdating(.reconnecting), .pcUpdating(.manual),
         .pcUpdating(.notBack), .pcNotStreaming(.stopped), .pcNotStreaming(.restarting), .pcNotStreaming(.failed("")),
@@ -135,6 +135,15 @@ final class TroubleTests: XCTestCase {
     }
 
     /// Each problem's button does the thing its sentence asks for.
+    func testListedAndMissingComputersKeepThePrivatePairingOption() {
+        for help in [ConnectionHelp.unlisted, .visible] {
+            let card = Trouble(.noReply(usb: false), help: help, isPrivate: true)
+            XCTAssertEqual(card.action, .retry)
+            XCTAssertEqual(card.otherwise, .forgetPC)
+            XCTAssertNotNil(card.nextStep)
+        }
+    }
+
     func testTheButtonIsTheInstruction() {
         for problem: ConnectionProblem in [.localNetworkBlocked, .wifiOff, .noNetwork, .otherNetwork] {
             XCTAssertEqual(Trouble(problem).action, .openSettings, "\(problem)")
@@ -198,7 +207,8 @@ final class TroubleTests: XCTestCase {
     func testWhatWasFoundOutPicksTheAdvice() {
         let silent = ConnectionProblem.noReply(usb: false)
         XCTAssertEqual(Trouble(silent, help: .otherNetwork).action, .openSettings)
-        XCTAssertNotEqual(Trouble(silent, help: .visible).title, Trouble(silent).title)
+        XCTAssertEqual(Trouble(silent, help: .visible).title.english, "Your computer is listed but didn't answer")
+        XCTAssertTrue(Trouble(silent, help: .visible).detail.english.hasPrefix("On Windows"))
         // An address typed for the first time is more likely wrong than asleep.
         XCTAssertEqual(Trouble(silent, known: false).action, .editAddress)
         XCTAssertNotEqual(Trouble(silent, known: false).title, Trouble(silent).title)
@@ -209,7 +219,7 @@ final class TroubleTests: XCTestCase {
         let mac = Computer(name: "Studio", kind: .mac)
         for (problem, help) in [(ConnectionProblem.noReply(usb: false), ConnectionHelp.visible), (.noReplyAtNewAddress("192.0.2.31"), nil)] {
             let silent = Trouble(problem, help: help, pc: mac)
-            XCTAssertEqual(silent.shownTitle, "Studio is on, but it isn't answering")
+            XCTAssertEqual(silent.shownTitle, "Studio is listed but didn't answer")
             XCTAssertEqual(silent.detail.text, "Open EternalMonitor on your Mac, then try again.")
             XCTAssertEqual(silent.action, .retry)
             // Nothing there to tap while this iPad asks by itself.
@@ -233,8 +243,19 @@ final class TroubleTests: XCTestCase {
         XCTAssertNotEqual(Trouble(.pcAsleep).title, Trouble(.lost(.pcStoppedResponding)).title)
     }
 
+    func testTheDownloadIsOnlyOfferedBeforeAnyComputerAnswered() {
+        let silent = ConnectionProblem.noReply(usb: false)
+        XCTAssertTrue(Trouble(silent, help: .unlisted, known: false, firstTry: true).download)
+        XCTAssertFalse(Trouble(silent, help: .unlisted, known: false).download)
+        for fact in [ConnectionHelp.visible, .mobileData, .otherNetwork, .virtualAddress] {
+            XCTAssertFalse(Trouble(silent, help: fact, known: false, firstTry: true).download)
+        }
+        XCTAssertNotNil(Trouble(silent, help: .unlisted).nextStep)
+        XCTAssertNil(Trouble(silent, help: .visible, pc: Computer(name: "Studio", kind: .mac)).nextStep)
+    }
+
     func testMobileDataIsNotWiFi() {
-        XCTAssertEqual(Trouble(.noReply(usb: false), help: .mobileData).title, Trouble(.wifiOff).title)
+        XCTAssertEqual(Trouble(.noReply(usb: false), help: .mobileData).title.english, "You're using mobile data")
         XCTAssertEqual(Trouble(.noReply(usb: false), help: .mobileData).action, .openSettings)
     }
 
@@ -275,5 +296,26 @@ final class TroubleTests: XCTestCase {
         let english = Trouble(.pcAsleep).title.english
         LanguageStore.shared.choice = .de
         XCTAssertEqual(Trouble(.pcAsleep).title.english, english)
+    }
+
+    func testWakeKeepsPrivatePairingRecoveryAvailable() {
+        let pc = Computer(name: "Studio", kind: .windows)
+        for help in [ConnectionHelp.visible, .unlisted] {
+            let card = Trouble(.noReply(usb: false), help: help, pc: pc, wake: .ready, isPrivate: true)
+            XCTAssertEqual(card.action, help == .visible ? .retry : .wake)
+            XCTAssertEqual(card.otherwise, help == .visible ? .forgetPC : .retry)
+        }
+        let asleep = Trouble(.pcAsleep, wake: .ready, isPrivate: true)
+        XCTAssertEqual(asleep.action, .wake)
+        XCTAssertEqual(asleep.otherwise, .retry)
+        for problem in [ConnectionProblem.pcAsleep, .noReply(usb: false), .reconnectFailed] {
+            XCTAssertNil(Trouble(problem, wake: .waiting, isPrivate: true).otherwise)
+            for status in [ConnectionManager.WakeState.timedOut, .failed] {
+                let card = Trouble(problem, pc: pc, wake: status, isPrivate: true)
+                XCTAssertEqual(card.action, .retry)
+                XCTAssertEqual(card.otherwise, .forgetPC)
+                XCTAssertNil(Trouble(problem, wake: status).otherwise)
+            }
+        }
     }
 }

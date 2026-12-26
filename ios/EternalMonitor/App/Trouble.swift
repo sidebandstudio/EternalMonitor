@@ -16,9 +16,14 @@ struct Phrase: Equatable {
 /// then one thing to do.
 struct Trouble: Equatable {
     enum Action: Equatable {
-        case retry, useCable, useWiFi, openSettings, editAddress, updateThisApp, pairAgain, pair, connect, forgetPC, forgetAll, scan
+        case wake, enableInput, retry, useCable, useWiFi, openSettings, editAddress, updateThisApp, pairAgain, pair, connect, forgetPC, forgetAll, scan
     }
 
+    /// The first instruction uses the usual detail. Further ones apply
+    /// only when discovery and the route support them.
+    var download = false
+    var stepSymbol: String?
+    var nextStep: Phrase?
     let symbol: String
     /// Without the PC's name, as a report says it.
     private(set) var title: Phrase
@@ -66,23 +71,53 @@ struct Trouble: Equatable {
     /// on the cable. `again`: it sent no picture before either. `isPrivate`:
     /// whether only a private connection will do.
     init(_ problem: ConnectionProblem, help: ConnectionHelp? = nil, pc: Computer? = nil, known: Bool = true,
-         comesBack: Bool = false, tryAgain: Bool = false, cable: Bool = false, again: Bool = false, isPrivate: Bool = false) {
+         firstTry: Bool = false, wake: ConnectionManager.WakeState? = nil, onlyDeck: Bool = false, comesBack: Bool = false,
+         tryAgain: Bool = false, cable: Bool = false, again: Bool = false, isPrivate: Bool = false) {
         let waiting: String.LocalizationValue? = !comesBack ? nil : pc.map { "Waiting for \($0.inText)" } ?? "Waiting for your PC"
         let retry: Action? = comesBack && !tryAgain ? nil : .retry
         switch problem {
+        case .noReply(usb: false) where help == .virtualAddress:
+            self.init("network", "This may be a VPN or virtual address",
+                      "Try the Wi-Fi or Ethernet address shown in EternalMonitor on your computer.", action: .editAddress)
+            stepSymbol = "number"
         case .noReply(usb: false) where help == .otherNetwork, .otherNetwork:
-            self.init("wifi", known ? "You're on a different Wi-Fi" : "That PC is on a different network",
+            self.init("wifi", "That address is outside this network",
                       "Join the Wi-Fi your PC is on. Then come back here.", waiting: waiting, action: .openSettings)
-        case .noReply(usb: false) where help == .mobileData, .wifiOff, .noNetwork:
+            stepSymbol = "wifi"
+            nextStep = Phrase("Check the address shown in EternalMonitor on your computer.")
+        case .noReply(usb: false) where help == .mobileData:
+            self.init("antenna.radiowaves.left.and.right", "You're using mobile data",
+                      "Join the Wi-Fi your PC is on. Then come back here.", action: .openSettings)
+        case .noNetwork:
+            self.init("wifi.slash", "We can't reach that address", "Join the Wi-Fi your PC is on. Then come back here.",
+                      waiting: waiting, action: .openSettings)
+            stepSymbol = "wifi"
+            nextStep = Phrase("Check the address shown in EternalMonitor on your computer.")
+        case .wifiOff:
             self.init("wifi.slash", "This iPad isn't on Wi-Fi", "Join the Wi-Fi your PC is on. Then come back here.",
                       waiting: waiting, action: .openSettings)
         case .noReply(usb: false) where help == .visible, .noReplyAtNewAddress:
-            self.init(Self.noAnswer, "Your PC is on, but it isn't answering",
-                      // Only Windows warns, and only there is Fix it.
-                      pc?.kind != .mac ? "Look at EternalMonitor on your PC. If it warns about the firewall, choose Fix it."
-                          : retry == nil ? "EternalMonitor should be open there" : "Open EternalMonitor on your PC, then try again.",
-                      waiting: waiting, action: retry,
-                      pc: pc, named: { "\($0) is on, but it isn't answering" })
+            let step: String.LocalizationValue = switch pc?.kind {
+            case .windows: "Look at EternalMonitor on your PC. If it warns about the firewall, choose Fix it."
+            case .mac: retry == nil ? "EternalMonitor should be open there" : "Open EternalMonitor on your PC, then try again."
+            case nil: "On Windows, open EternalMonitor. If you see a firewall warning, choose Fix it."
+            }
+            self.init(Self.noAnswer, "Your computer is listed but didn't answer", step, waiting: waiting, action: retry,
+                      pc: pc, named: { "\($0) is listed but didn't answer" })
+            if pc?.kind != .mac {
+                stepSymbol = "shield"
+                nextStep = Phrase("In EternalMonitor on Windows, open Help and choose Check connection.")
+            }
+        case .noReply(usb: false) where firstTry && !known:
+            self.init("desktopcomputer", "Is EternalMonitor open on your computer?",
+                      "If you need the app, get it on your computer at eternalmonitor.dev.", action: .editAddress)
+            download = true
+        case .noReply(usb: false) where help == .unlisted:
+            self.init(Self.noAnswer, "We can't reach that PC",
+                      "Wake it up, and check that EternalMonitor is open.", waiting: waiting,
+                      action: known ? retry : .editAddress, pc: pc, named: { "\($0) isn't answering" })
+            stepSymbol = "desktopcomputer"
+            nextStep = Phrase("Guest Wi-Fi can keep devices apart. Try your main Wi-Fi or a cable.")
         case .noReply(usb: false) where !known:
             self.init(Self.noAnswer, "We can't reach that PC",
                       "Check the address, and that EternalMonitor is open on the PC.", waiting: waiting, action: .editAddress)
@@ -158,6 +193,11 @@ struct Trouble: Equatable {
                       pc: pc, named: { "It was stopped on \($0)" })
         case .pcEndedSessionOnError:
             self.init("exclamationmark.triangle", "The connection ended", "Try again to carry on where you were.")
+        case .tabletNeedsInput:
+            self.init("hand.tap", "Graphics tablet needs touch controls",
+                      onlyDeck ? "Switch from Deck to Graphics tablet and let touch control your computer."
+                          : "Turn on touch controls to draw and tap on your computer.",
+                      action: .enableInput)
         case .pcBusy:
             self.init("rectangle.on.rectangle", "Your PC is busy with another screen",
                       "Disconnect that one first, then try again.",
@@ -217,10 +257,38 @@ struct Trouble: Equatable {
         }
         // The one on the cable isn't the one it was looking for.
         if case .newPC = problem {} else { isAbout(pc?.kind) }
+        // A listing already points the user to Check connection.
+        let listed = problem == .noReply(usb: false) && help == .visible
+        if let wake, wake != .ready || !listed {
+            switch wake {
+            case .ready:
+                if problem == .pcAsleep {
+                    detail = Phrase("If it doesn't wake, press a key on your computer.")
+                }
+                action = .wake
+                otherwise = .retry
+            case .waiting:
+                self = Trouble("moon.zzz", "Trying to wake your computer", "This can take up to a minute.",
+                               waiting: pc.map { "Waiting for \($0.inText)" } ?? "Waiting for your PC", action: nil)
+            case .timedOut:
+                self = Trouble("moon.zzz", "No answer after a minute", "Press a key on it, then try again.")
+            case .failed:
+                self = Trouble("wifi.slash", "Couldn't send the wake request", "Press a key on it, then try again.")
+            }
+            if isPrivate, wake == .timedOut || wake == .failed {
+                otherwise = .forgetPC
+                isAbout(pc?.kind)
+            }
+            return
+        }
         // Not while this iPad still tries after a drop.
         switch problem {
         case .lost, .reconnecting: return
         default: guard isPrivate, symbol == Self.noAnswer else { return }
+        }
+        if stepSymbol != nil {
+            otherwise = .forgetPC
+            return
         }
         hint = Phrase("If it was set up again or went back to an older version, forget this PC here, then pair it again. If it's another PC with the same name, rename one of them or update the one with the older version.")
         hint?.kind = kind
@@ -236,7 +304,7 @@ struct Trouble: Equatable {
 
     /// Not when the question is about the PC on the cable, when that is the
     /// one thing to do, or when it is the cable that doesn't work.
-    var offersCable: Bool { action != .pair && action != .useCable && otherwise != .useWiFi }
+    var offersCable: Bool { action != .enableInput && action != .pair && action != .useCable && otherwise != .useWiFi }
 
     /// The PC and this app are different versions.
     init(_ mismatch: VersionMismatch, pc: Computer? = nil) {

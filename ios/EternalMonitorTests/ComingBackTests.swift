@@ -139,6 +139,63 @@ final class ComingBackTests: XCTestCase {
         XCTAssertFalse(received.contains(.hello2), "the pause isn't over")
     }
 
+    func testAProvenPCDoesNotWaitOutTheBackoff() async throws {
+        let host = FakeUDPHost()
+        let manager = try manager(for: host, backoff: 30)
+        defer { manager.cancel() }
+        try await stream(manager, host)
+        host.sendBye(.error)
+        let asked = await Task.detached { host.answerIdentify(token: Self.token) }.value
+        XCTAssertTrue(asked)
+        try await until("connecting as soon as the PC answers", seconds: 4) { manager.state == .connecting }
+    }
+
+    func testSixBusyRepliesLeaveRoomBetweenHandshakes() async throws {
+        let host = FakeUDPHost()
+        let manager = try manager(for: host, backoff: 0.8, connect: 0.55)
+        defer { manager.cancel() }
+        try await stream(manager, host)
+        host.sendBye(.error)
+        var previous: TimeInterval?
+        for _ in 0..<6 {
+            let accepted = await Task.detached {
+                host.answerIdentify(token: Self.token) && host.acceptSession(status: .busy)
+            }.value
+            guard accepted else { return XCTFail("Missing retry") }
+            let now = ProcessInfo.processInfo.systemUptime
+            if let previous { XCTAssertGreaterThanOrEqual(now - previous, 1.25) }
+            previous = now
+        }
+        try await until("cycle ended", seconds: 5) { manager.reconnectAttempt == 0 }
+        XCTAssertEqual(manager.problem, .pcBusy)
+    }
+
+    func testSleepWatchRespectsTheGracePeriodExpiryAndCancel() async throws {
+        let host = FakeUDPHost()
+        let manager = try manager(for: host)
+        defer { manager.cancel() }
+        manager.timing.pcReturnLimitSeconds = 3.5
+        try await stream(manager, host)
+        host.sendBye(.hostSleeping)
+        try await until("watch") { manager.watchingForPC }
+        let quiet = await Task.detached { host.received(within: 0.5) }.value
+        XCTAssertFalse(quiet.contains(.identify))
+        XCTAssertFalse(quiet.contains(.hello2))
+        try await until("watch expires", seconds: 6) { !manager.watchingForPC }
+        let probes = await Task.detached { host.received(within: 0.3) }.value
+        XCTAssertTrue(probes.contains(.identify))
+        XCTAssertFalse(probes.contains(.hello2))
+        let expired = await Task.detached { host.received(within: 1) }.value
+        XCTAssertFalse(expired.contains(.identify))
+        manager.handleAppBackgrounded()
+        manager.handleAppForegrounded()
+        try await until("new watch") { manager.watchingForPC }
+        manager.cancel()
+        let later = await Task.detached { host.received(within: 1.5) }.value
+        XCTAssertFalse(later.contains(.identify))
+        XCTAssertFalse(later.contains(.hello2))
+    }
+
     /// The PC comes back in the middle of an attempt's time.
     func testAPCThatComesBackLateIsConnected() async throws {
         let host = FakeUDPHost()
@@ -239,7 +296,7 @@ final class ComingBackTests: XCTestCase {
             (.restarting, "", .problem(.pcNotStreaming(.restarting))),
             (.busy, "", .problem(.pcBusy)),
             (.versionUnsupported, "", .refusal),
-            (.tabletNeedsInput, "", .refusal),
+            (.tabletNeedsInput, "", .problem(.tabletNeedsInput)),
         ]
         for (status, reason, obstacle) in answers {
             for silentFirst in [false, true] {
@@ -433,6 +490,19 @@ final class ComingBackTests: XCTestCase {
         let asked = await Task.detached { host.answerIdentify(token: Self.token) }.value
         XCTAssertTrue(asked)
         try await streamsAgain(manager, host)
+    }
+
+    func testAWakingPCDoesNotHaveToBeListedAgain() async throws {
+        let host = FakeUDPHost()
+        let manager = try manager(for: host)
+        defer { manager.cancel() }
+        try await stream(manager, host)
+        host.sendBye(.hostSleeping)
+        try await until("waiting") { manager.watchingForPC }
+        let asked = await Task.detached { host.received(within: 3) }.value
+        XCTAssertTrue(asked.contains(.identify))
+        XCTAssertFalse(asked.contains(.hello2))
+        XCTAssertEqual(manager.problem, .pcAsleep)
     }
 
     /// Its listing lingers while it goes to sleep, so it isn't asked right

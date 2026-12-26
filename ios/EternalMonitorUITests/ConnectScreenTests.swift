@@ -43,6 +43,61 @@ final class ConnectScreenTests: UITestCase {
         return host
     }
 
+    func testWakeAndTheWaitAreSeparateActions() {
+        for (mode, wake, retry) in [("error-wake", true, true), ("error-waking", false, false),
+                                    ("error-wake-timeout", false, true), ("error-wake-failed", false, true)] {
+            let app = launch(mode, ["-playPCaudio", "NO"])
+            XCTAssertTrue(app.staticTexts["connect.detail"].waitForExistence(timeout: 10), mode)
+            XCTAssertEqual(app.buttons["connect.wake"].exists, wake, mode)
+            XCTAssertEqual(app.buttons["connect.retry"].exists, retry, mode)
+            if wake { XCTAssertTrue(app.buttons["connect.wake"].label.contains("STUDIO-PC")) }
+            if !wake && retry { XCTAssertTrue(app.swipeUp(toReveal: app.buttons["connect.forgetPC"]), mode) }
+        }
+    }
+
+    func testListedPrivatePCOffersPairingRecoveryBeforeWake() {
+        let app = launch("error-visible-private", ["-playPCaudio", "NO"])
+        let forget = app.buttons["connect.forgetPC"]
+        XCTAssertTrue(forget.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.swipeUp(toReveal: forget))
+        XCTAssertFalse(app.buttons["connect.wake"].exists)
+    }
+
+    func testConnectionStepsAreReadable() throws {
+        for mode in ["error", "error-visible", "error-tablet", "error-wake"] {
+            let app = launch(mode, ["-playPCaudio", "NO"])
+            XCTAssertTrue(app.staticTexts["connect.detail"].waitForExistence(timeout: 10), mode)
+            XCTAssertFalse(app.staticTexts["connect.detail"].label.isEmpty)
+            if #available(iOS 17, *) {
+                try app.performAccessibilityAudit(for: [.sufficientElementDescription, .textClipped])
+            }
+        }
+    }
+
+    func testTabletRefusalOffersInputWithoutOpeningSettings() {
+        let app = launch("error-tablet", ["-playPCaudio", "NO", "-controlPC", "NO"])
+        let consent = app.buttons["connect.enableInput"]
+        XCTAssertTrue(consent.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["connect.retry"].exists)
+        XCTAssertTrue(app.swipeUp(toReveal: consent))
+        consent.tap()
+        XCTAssertTrue(consent.waitForNonExistence(timeout: 5))
+    }
+
+    func testFirstAttemptOffersTheDownload() {
+        let app = launch("error", ["-playPCaudio", "NO"])
+        XCTAssertTrue(app.buttons["connect.download"].waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.buttons["connect.type"].exists)
+        XCTAssertFalse(app.buttons["connect.other"].exists)
+    }
+
+    func testTypedAddressOffersTheOneNearbyComputer() {
+        let app = launch("error", ["-playPCaudio", "NO"], given: "Office")
+        XCTAssertTrue(app.buttons["connect.other"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["connect.type"].exists)
+        XCTAssertFalse(app.buttons["connect.download"].exists)
+    }
+
     /// Whatever is in the way: a title, one main button that does what the
     /// text says, and help one tap away.
     func testEachProblemHasItsOneAction() {
@@ -524,6 +579,16 @@ final class ConnectScreenTests: UITestCase {
 
     /// An address where nothing answers: the steps say how far it got,
     /// Cancel works during them, and then there is one thing to do.
+    func testTheUnreachableCardShowsTheAddress() {
+        for mode in ["error-path", "error-unreachable"] {
+            let app = launch(mode)
+            let address = app.staticTexts["connect.kind"]
+            XCTAssertTrue(address.waitForExistence(timeout: 10), mode)
+            XCTAssertEqual(address.label, "192.0.2.20")
+            XCTAssertTrue(app.buttons["connect.help"].exists)
+        }
+    }
+
     func testUnreachablePCSaysWhatToDo() {
         // 192.0.2.1 is a documentation address: nothing ever answers.
         let app = launch("none", ["-lastHost", "192.0.2.1", "-lastPort", "9876"])
