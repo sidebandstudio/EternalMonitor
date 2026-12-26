@@ -28,7 +28,9 @@ final class DuoFoldTests: UITestCase {
 
     func testConnectionHelpFollowsTheFold() {
         for (mode, action) in [("error", "connect.download"), ("error-visible", "connect.retry"),
-                               ("error-tablet", "connect.enableInput"), ("error-wake", "connect.wake")] {
+                               ("error-tablet", "connect.enableInput"), ("error-wake", "connect.wake"),
+                               ("error-wake-timeout", "connect.retry"), ("error-wake-failed", "connect.retry"),
+                               ("reconnecting-picture", "display.stop")] {
             fold(to: 0)
             let app = XCUIApplication()
             app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO", "-playPCaudio", "NO",

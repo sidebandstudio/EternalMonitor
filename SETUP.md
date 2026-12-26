@@ -427,6 +427,8 @@ while it doesn't know which one you have. If your problem isn't here, see [Known
 | **Your PC had to stop sharing its screen** | The PC ran into a problem while streaming. The line below says which. | Start streaming again on the PC. The iPad connects by itself. |
 | **The connection ended** | The connection dropped, for example in a Wi-Fi stall, or EternalMonitor restarted itself on the PC. | Tap **Try again**. With **Connect by itself** on, the iPad tries again by itself first. |
 | **Your PC went to sleep** | Windows put the PC to sleep while it streamed. | Wake the PC. If the iPad shows a button to wake it, tap that and wait up to a minute. It can only do so where the PC allows waking over the network, and that often doesn't work over Wi-Fi. With **Connect by itself** on, the iPad connects by itself. Otherwise tap **Try again**. |
+| **No answer after a minute** | The computer didn't answer the wake request in time. | Press a key on your computer. Then tap **Try again**. |
+| **Couldn't send the wake request** | The iPad couldn't ask the computer to wake up. | Press a key on your computer. Then tap **Try again**. |
 | **Your PC is shutting down** | Windows shut down, restarted or signed out while the PC streamed. | Turn the PC on, sign in and open EternalMonitor. The iPad connects by itself, or tap **Try again**. |
 | **Your PC is busy with another screen** | Only one iPad can connect at a time. | Disconnect the other iPad first, then tap **Try again**. |
 | **Your PC is updating EternalMonitor** | The PC is installing a new version. | Wait. With **Connect by itself** on, the iPad connects again by itself. Otherwise tap **Try again** once EternalMonitor has opened on the PC. |
