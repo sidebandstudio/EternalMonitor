@@ -23,7 +23,7 @@ use super::{Computer, Ready};
 use crate::input::mac::cg::{self, CgPoster};
 use crate::input::mac::current_layout::CurrentLayout;
 use crate::input::mac::keys::{hid_to_kvk, ModifierState};
-use crate::input::mac::layout::{us_character, Held, KeyLayout};
+use crate::input::mac::layout::{us_character, Held, KeyLayout, Stroke};
 use crate::input::mac::{MacEvent, MacInjector};
 use crate::input::InputBlocked;
 
@@ -146,7 +146,13 @@ impl Keyboard for PostKeys {
 /// The keys going down in order and up again the other way round. None when
 /// this keyboard has no such key, or has it only on another shortcut.
 fn events(keys: &Keys, layout: Option<&KeyLayout>) -> Option<Vec<MacEvent>> {
-    let (key, shift) = key_of(keys, layout)?;
+    let (key, shift, option) = match with_option(keys, layout) {
+        Some(stroke) => (stroke.kvk, stroke.shift, true),
+        None => {
+            let (key, shift) = key_of(keys, layout)?;
+            (key, shift, false)
+        }
+    };
     // With Shift and Command these take a picture of the screen, whatever
     // they type: 3, 4, 6 and 5.
     let adds_shift = shift && !keys.mods.contains(&Mod::Shift);
@@ -161,7 +167,10 @@ fn events(keys: &Keys, layout: Option<&KeyLayout>) -> Option<Vec<MacEvent>> {
     ];
     let held: Vec<_> = held
         .into_iter()
-        .filter(|(held, _)| keys.mods.contains(held) || shift && *held == Mod::Shift)
+        .filter(|(held, _)| {
+            let typed_with = shift && *held == Mod::Shift || option && *held == Mod::Alt;
+            typed_with || keys.mods.contains(held)
+        })
         .filter_map(|(_, usage)| hid_to_kvk(usage))
         .collect();
     let mut state = ModifierState::default();
@@ -180,6 +189,19 @@ fn events(keys: &Keys, layout: Option<&KeyLayout>) -> Option<Vec<MacEvent>> {
     edge(key, false);
     held.iter().rev().for_each(|kvk| edge(*kvk, false));
     Some(events)
+}
+
+/// The key of a sign that stands alone, as `[` does in the Pencil's menu, where
+/// this keyboard types it only with Option.
+fn with_option(keys: &Keys, layout: Option<&KeyLayout>) -> Option<Stroke> {
+    if !keys.mods.is_empty() {
+        return None;
+    }
+    let (sign, layout) = (keys.character()?, layout?);
+    if sign.is_alphanumeric() || layout.shortcut(sign, false).is_some() {
+        return None;
+    }
+    layout.with_option(sign)
 }
 
 /// The key, and whether its character needs Shift on this keyboard.
@@ -232,7 +254,16 @@ fn key_of(keys: &Keys, layout: Option<&KeyLayout>) -> Option<(u16, bool)> {
         let usage = usages.find(|usage| us_character(*usage, shift) == Some(character))?;
         Some((hid_to_kvk(usage)?, shift))
     })?;
-    let typed = layout.and_then(|layout| layout.typed(kvk, Held { shift, command }));
+    let typed = layout.and_then(|layout| {
+        layout.typed(
+            kvk,
+            Held {
+                shift,
+                command,
+                option: false,
+            },
+        )
+    });
     let another = typed.is_some_and(|typed| typed.is_ascii_graphic());
     (!another).then_some((kvk, shift))
 }
@@ -360,6 +391,32 @@ mod tests {
         // Russian letters are no shortcut of their own.
         let copy = keys(&[Mod::Ctrl], "C");
         assert_eq!(pressed(&copy, Some(&russian())), [0x3b, 0x08]);
+    }
+
+    /// A German keyboard has [ on the 5 and a French one on Shift and the 5,
+    /// each with Option.
+    #[test]
+    fn a_sign_alone_is_typed_as_on_this_keyboard() {
+        let german = KeyLayout::new(|kvk, held| match (kvk, held.shift, held.option) {
+            (0x17, false, true) => Some('['),
+            (0x16, false, true) => Some(']'),
+            (0x21, false, false) => Some('ü'),
+            (0x0b, false, false) => Some('b'),
+            _ => None,
+        });
+        let french = KeyLayout::new(|kvk, held| match (kvk, held.shift, held.option) {
+            (0x17, true, true) => Some('['),
+            (0x17, false, true) => Some('{'),
+            _ => None,
+        });
+        assert_eq!(pressed(&keys(&[], "["), Some(&german)), [0x3a, 0x17]);
+        assert_eq!(pressed(&keys(&[], "]"), Some(&german)), [0x3a, 0x16]);
+        assert_eq!(pressed(&keys(&[], "["), Some(&french)), [0x3a, 0x38, 0x17]);
+        assert_eq!(pressed(&keys(&[], "B"), Some(&german)), [0x0b]);
+        assert_eq!(pressed(&keys(&[], "["), None), [0x21]);
+        // With Command it would be another shortcut.
+        let shortcut = pressed(&keys(&[Mod::Cmd], "["), Some(&german));
+        assert_eq!(shortcut, [0x37, 0x21]);
     }
 
     #[test]

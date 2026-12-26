@@ -12,9 +12,11 @@
 pub struct Held {
     pub shift: bool,
     pub command: bool,
+    pub option: bool,
 }
 
-/// A key and what it types with nothing, Shift, Command, and both held.
+/// A key and what it types with nothing, Shift, Command, and both held, and
+/// with Option, without and with Shift.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct LayoutKey {
     kvk: u16,
@@ -22,6 +24,8 @@ struct LayoutKey {
     shift: Option<char>,
     command: Option<char>,
     command_shift: Option<char>,
+    option: Option<char>,
+    option_shift: Option<char>,
 }
 
 /// What the keys of one layout type.
@@ -49,13 +53,21 @@ impl KeyLayout {
     pub fn new(types: impl Fn(u16, Held) -> Option<char>) -> Self {
         let keys = character_keys()
             .map(|kvk| {
-                let with = |shift, command| types(kvk, Held { shift, command });
+                let held = |shift, command, option| Held {
+                    shift,
+                    command,
+                    option,
+                };
+                let with = |shift, command| types(kvk, held(shift, command, false));
+                let with_option = |shift| types(kvk, held(shift, false, true));
                 LayoutKey {
                     kvk,
                     plain: with(false, false),
                     shift: with(true, false),
                     command: with(false, true),
                     command_shift: with(true, true),
+                    option: with_option(false),
+                    option_shift: with_option(true),
                 }
             })
             .collect();
@@ -90,6 +102,20 @@ impl KeyLayout {
             .or_else(|| first(true, |key| key.shift, !command))
     }
 
+    /// The key that types `character` only with Option, as `[` on a German
+    /// keyboard.
+    pub fn with_option(&self, character: char) -> Option<Stroke> {
+        let found = |shift: bool, types: fn(&LayoutKey) -> Option<char>| {
+            let mut keys = self.keys.iter();
+            let key = keys.find(|key| types(key) == Some(character))?;
+            Some(Stroke {
+                kvk: key.kvk,
+                shift,
+            })
+        };
+        found(false, |key| key.option).or_else(|| found(true, |key| key.option_shift))
+    }
+
     /// Whether `kvk` types one of the letters shortcuts are made of.
     pub fn is_letter(&self, kvk: u16, command: bool) -> bool {
         self.keys.iter().any(|key| {
@@ -101,11 +127,13 @@ impl KeyLayout {
     /// What `kvk` types with `held`.
     pub fn typed(&self, kvk: u16, held: Held) -> Option<char> {
         let key = self.keys.iter().find(|key| key.kvk == kvk)?;
-        match (held.shift, held.command) {
-            (false, false) => key.plain,
-            (true, false) => key.shift,
-            (false, true) => key.command,
-            (true, true) => key.command_shift,
+        match (held.shift, held.command, held.option) {
+            (false, _, true) => key.option,
+            (true, _, true) => key.option_shift,
+            (false, false, _) => key.plain,
+            (true, false, _) => key.shift,
+            (false, true, _) => key.command,
+            (true, true, _) => key.command_shift,
         }
     }
 

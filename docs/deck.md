@@ -78,7 +78,7 @@ the pages that is one press: no Volume, no player, no going live.
 The first keys are those most drawing programs start with: B, E, [ and ],
 Ctrl+Z and Ctrl+Shift+Z, with Command on a Mac. They are pressed by what is
 written on them, so Ctrl+Z is the key that says Z on a German keyboard, and a
-[ that needs AltGr there is pressed with it.
+[ that needs AltGr there, or Option on a Mac, is pressed with it.
 
 Only a device whose session may control the computer can press or change the
 menu. One that shows nothing but buttons can't. A right-click takes the way of
