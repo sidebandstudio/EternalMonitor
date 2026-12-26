@@ -308,6 +308,36 @@ fn link(address: &str, shared: &SharedControl) -> Result<Zeroizing<String>, getr
     Ok(link)
 }
 
+/// Earlier readers stop after the pairing fields. Keep those bytes in
+/// zeroizing storage even when the link grows.
+fn with_alternates(
+    link: Zeroizing<String>,
+    address: &str,
+    cards: &[std::net::Ipv4Addr],
+) -> Zeroizing<String> {
+    let Ok(shown) = address.parse::<std::net::SocketAddrV4>() else {
+        return link;
+    };
+    if !cards.contains(shown.ip()) {
+        return link;
+    }
+    let extra = cards
+        .iter()
+        .filter(|ip| *ip != shown.ip() && ip.is_private())
+        .take(3)
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    if extra.is_empty() {
+        return link;
+    }
+    let mut result = Zeroizing::new(String::with_capacity(link.len() + 5 + extra.len()));
+    result.push_str(&link);
+    result.push_str(if link.contains('?') { "&alt=" } else { "?alt=" });
+    result.push_str(&extra);
+    result
+}
+
 /// Why Mirror leaves bars, or what Fill trims, from the shapes of both
 /// screens.
 fn mirror_text(platform: Platform, pc: (u32, u32), ipad: (u16, u16), fills: bool) -> &'static str {
@@ -854,6 +884,9 @@ impl AnalyzerApp {
             snap.listen_addr.clone()
         };
         let url = match link(&address, &self.control.shared) {
+            Ok(url) if *self.control.shared.listen_on.lock() == crate::network::ListenOn::All => {
+                with_alternates(url, &address, &crate::network::qr_addresses())
+            }
             Ok(url) => url,
             Err(error) => {
                 warn!(%error, "No key for the QR code");
@@ -2289,6 +2322,23 @@ mod tests {
             assert_eq!(id, "Your iPad shows this screen");
         }
         i18n::set_device(Device::Ipad);
+    }
+
+    #[test]
+    fn qr_keeps_the_primary_address_and_pairing_fields_first() {
+        let cards =
+            [[192, 168, 1, 2], [169, 254, 1, 2], [10, 0, 0, 2]].map(std::net::Ipv4Addr::from);
+        let address = "192.168.1.2:2345";
+        for query in ["", "?t=00112233445566778899aabbccddeeff"] {
+            let base = format!("eternaldisplay://{address}{query}");
+            let original = || Zeroizing::new(base.clone());
+            let separator = if query.is_empty() { '?' } else { '&' };
+            assert_eq!(
+                *with_alternates(original(), address, &cards),
+                format!("{base}{separator}alt=10.0.0.2")
+            );
+            assert_eq!(*with_alternates(original(), address, &cards[1..]), base);
+        }
     }
 
     /// The code in the window carries a key that runs out, never the one

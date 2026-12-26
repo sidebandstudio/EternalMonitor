@@ -161,18 +161,20 @@ fn on_adapter(adapters: &[crate::network::Adapter], address: &str) -> bool {
         .is_ok_and(|addr| adapters.iter().any(|a| a.up && a.ipv4.contains(addr.ip())))
 }
 
-/// The address to show instead of `previous`, found with `detect`. One the PC
-/// still has stays, even when a VPN is now the way to the internet: the iPad
-/// is on the PC's own network.
+/// The address to show instead of `previous`, found with `detect`. Keep a live
+/// address until a better network comes up.
 fn replacement(
     adapters: &[crate::network::Adapter],
     previous: &str,
     detect: impl FnOnce(u16) -> String,
 ) -> Option<String> {
-    if on_adapter(adapters, previous) {
-        return None;
-    }
     let port = previous.rsplit_once(':')?.1.parse().ok()?;
+    if let Ok(old) = previous.parse::<std::net::SocketAddrV4>() {
+        if on_adapter(adapters, previous) {
+            let preferred = crate::network::automatic(adapters, Some((*old.ip()).into()))?;
+            return (preferred != *old.ip()).then(|| format!("{preferred}:{port}"));
+        }
+    }
     Some(detect(port)).filter(|next| next != previous)
 }
 
@@ -1360,6 +1362,23 @@ mod tests {
         assert_ne!(stopped.title, off.title);
         assert_eq!(port(None), None);
         assert_eq!(port(held).unwrap().action, Action::Retry);
+    }
+
+    #[test]
+    fn wifi_returning_replaces_a_still_connected_tunnel() {
+        use crate::network::{Adapter, Kind};
+        let card = |kind, ip: &str| Adapter {
+            name: String::new(),
+            kind,
+            up: true,
+            gateway: true,
+            ipv4: vec![ip.parse().unwrap()],
+        };
+        let adapters = [card(Kind::Vpn, "10.8.0.2"), card(Kind::Wifi, "192.168.1.2")];
+        let shown = replacement(&adapters, "10.8.0.2:2345", |port| {
+            format!("10.8.0.2:{port}")
+        });
+        assert_eq!(shown.as_deref(), Some("192.168.1.2:2345"));
     }
 
     #[test]

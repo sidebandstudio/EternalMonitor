@@ -636,7 +636,7 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     code_pairing_pause_says_why_and_resumes(&shared, &mut results);
     listen_on_is_chosen_and_reset(&shared, &dir, &mut results);
     pairing_off_is_warned(&shared, &dir, &mut results);
-    a_vpn_address_gets_a_home_network_hint(&shared);
+    the_address_and_its_copy_follow_wifi(&shared);
     a_private_connection_always_has_its_code(&shared);
     std::fs::remove_dir_all(dir).unwrap();
     results.unwrap();
@@ -1179,13 +1179,11 @@ fn listen_on_is_chosen_and_reset(
     PIPELINE_STATS.lock().listen_addr = "192.0.2.10:9876".into();
 }
 
-/// Tailscale owns the default route. The Address row and its Copy keep the
-/// address they always had; one line adds the Wi-Fi's IP,
-/// without the port, for the iPad's PC address field.
-fn a_vpn_address_gets_a_home_network_hint(shared: &SharedControl) {
+/// Wi-Fi comes up while the tunnel is still connected.
+fn the_address_and_its_copy_follow_wifi(shared: &SharedControl) {
     use eternal_host::network::{set_test_adapters, Adapter, Kind};
     let vpn = "100.80.1.2:9876";
-    let hint = "If it doesn't connect and both are on the same network, use 192.168.1.20.";
+    let home = "192.168.1.20:9876";
     PIPELINE_STATS.lock().listen_addr = vpn.into();
     let adapter = |kind, ip: [u8; 4]| Adapter {
         name: format!("{kind:?}"),
@@ -1202,31 +1200,17 @@ fn a_vpn_address_gets_a_home_network_hint(shared: &SharedControl) {
     advanced(&mut window);
     // The adapters are listed off the window's thread.
     let deadline = Instant::now() + Duration::from_secs(10);
-    while window.query_by_label(hint).is_none() {
-        assert!(Instant::now() < deadline, "the hint never showed");
+    while window.query_by_label(home).is_none() {
+        assert!(Instant::now() < deadline, "the address never changed");
         std::thread::sleep(Duration::from_millis(10));
         window.run_steps(1);
     }
-    // The iPad has a Port field of its own: the hint gives the IP alone.
-    assert!(window.query_by_label_contains("192.168.1.20:").is_none());
-    window.get_by_label(vpn);
+    assert!(window.query_by_label(vpn).is_none());
     window.get_by_label("Copy address").scroll_to_me();
     window.run_steps(4);
     window.get_by_label("Copy address").click();
     window.step();
-    assert_eq!(copied_text(&window).as_deref(), Some(vpn));
-
-    // Shown on the Wi-Fi itself: nothing more.
-    PIPELINE_STATS.lock().listen_addr = "192.168.1.20:9876".into();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while window
-        .query_by_label_contains("both are on the same network")
-        .is_some()
-    {
-        assert!(Instant::now() < deadline, "the hint stayed");
-        std::thread::sleep(Duration::from_millis(10));
-        window.run_steps(1);
-    }
+    assert_eq!(copied_text(&window).as_deref(), Some(home));
     set_test_adapters(None);
     PIPELINE_STATS.lock().listen_addr = "192.0.2.10:9876".into();
 }
