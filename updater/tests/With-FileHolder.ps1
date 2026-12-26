@@ -11,12 +11,12 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $file = (Get-Item -LiteralPath $File).FullName
-$name = 'UpdateTest' + [guid]::NewGuid().ToString('N')
-$folder = New-Item -ItemType Directory -Path "$env:ProgramFiles\$name"
-$exe = "$folder\Holder.exe"
-$service = $null
+$holderName = 'UpdateTest' + [guid]::NewGuid().ToString('N')
+$holderFolder = New-Item -ItemType Directory -Path "$env:ProgramFiles\$holderName"
+$holderExe = "$holderFolder\Holder.exe"
+$holderService = $null
 try {
-    Add-Type -OutputAssembly $exe -OutputType ConsoleApplication -ReferencedAssemblies System.ServiceProcess -TypeDefinition @'
+    Add-Type -OutputAssembly $holderExe -OutputType ConsoleApplication -ReferencedAssemblies System.ServiceProcess -TypeDefinition @'
 using System;
 using System.IO;
 using System.ServiceProcess;
@@ -29,7 +29,7 @@ class Holder : ServiceBase {
 
     protected override void OnStart(string[] unused) {
         var args = Environment.GetCommandLineArgs();
-        var share = args[2] == "Shared" ? FileShare.ReadWrite | FileShare.Delete : FileShare.Read;
+        var share = args[2] == "Shared" ? FileShare.Read | FileShare.Delete : FileShare.Read;
         var file = File.Open(args[3], FileMode.Open, FileAccess.Read, share);
         ThreadPool.QueueUserWorkItem(delegate {
             using (file) {
@@ -42,28 +42,28 @@ class Holder : ServiceBase {
     }
 }
 '@
-    $command = '"{0}" {1} {2} "{3}"' -f $exe, $name, $Mode, $file
-    $local = [pscredential]::new('NT AUTHORITY\LocalService', [securestring]::new())
-    New-Service -Name $name -BinaryPathName $command -StartupType Manual -Credential $local | Out-Null
-    $service = [System.ServiceProcess.ServiceController]::new($name)
-    $service.Start()
-    $service.WaitForStatus('Running', [TimeSpan]::FromSeconds(10))
+    $holderCommand = '"{0}" {1} {2} "{3}"' -f $holderExe, $holderName, $Mode, $file
+    $holderLocal = [pscredential]::new('NT AUTHORITY\LocalService', [securestring]::new())
+    New-Service -Name $holderName -BinaryPathName $holderCommand -StartupType Manual -Credential $holderLocal | Out-Null
+    $holderService = [System.ServiceProcess.ServiceController]::new($holderName)
+    $holderService.Start()
+    $holderService.WaitForStatus('Running', [TimeSpan]::FromSeconds(10))
     & $Run
-    $service.Refresh()
-    if (!$AllowExit -and $Mode -ne 'Brief' -and $service.Status -ne 'Running') {
-        throw "The test service ended during the update ($($service.Status))"
+    $holderService.Refresh()
+    if (!$AllowExit -and $Mode -ne 'Brief' -and $holderService.Status -ne 'Running') {
+        throw "The test service ended during the update ($($holderService.Status))"
     }
 } finally {
-    if ($service) {
-        [IO.File]::WriteAllText("$exe.done", '')
+    if ($holderService) {
+        [IO.File]::WriteAllText("$holderExe.done", '')
         try {
-            $service.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(10))
+            $holderService.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(10))
         } finally {
-            $service.Dispose()
-            sc.exe delete $name | Out-Null
-            if ($LASTEXITCODE) { throw "Could not remove $name" }
+            $holderService.Dispose()
+            sc.exe delete $holderName | Out-Null
+            if ($LASTEXITCODE) { throw "Could not remove $holderName" }
         }
     }
-    Remove-Item -LiteralPath "$exe.done",$exe -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $folder.FullName
+    Remove-Item -LiteralPath "$holderExe.done",$holderExe -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $holderFolder.FullName
 }

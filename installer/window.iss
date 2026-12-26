@@ -729,7 +729,10 @@ begin
     end;
     shBlocked: begin
       Title := T('BlockedTitle');
-      Text := T('BlockedLine');
+      if Problem = 'ProblemRestart' then
+        Text := T(Problem)
+      else
+        Text := T('BlockedLine');
       MainText := T('CloseButton');
     end;
   end;
