@@ -195,6 +195,7 @@ enum UIPreview {
         case "error":
             manager.preview(pc: nil, problem: .noReply(usb: false))
         case "error-unlisted": manager.previewTimeout(.unlisted)
+        case "error-unreachable": manager.preview(problem: .couldNotConnect)
         case "error-path": manager.preview(problem: .noNetwork)
         case "error-tablet-deck": manager.preview(problem: .tabletNeedsInput, deckOnly: true)
         case "error-virtual": manager.previewTimeout(.virtualAddress)

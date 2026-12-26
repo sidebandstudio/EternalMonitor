@@ -383,7 +383,7 @@ final class MovedPCTests: XCTestCase {
     }
 
     func testEndingAnAttemptStopsIdentityRequestsAlreadyUnderWay() async throws {
-        enum End: CaseIterable { case cancel, background, anotherPC }
+        enum End: CaseIterable { case cancel, background, anotherPC, cardTap }
         for end in End.allCases {
             let old = FakeUDPHost(), new = FakeUDPHost(), other = FakeUDPHost()
             let setup = try setUp(old: old, new: new, token: Self.token, connectTimeout: 10)
@@ -399,13 +399,56 @@ final class MovedPCTests: XCTestCase {
             switch end {
             case .cancel: manager.cancel()
             case .background: manager.handleAppBackgrounded()
+            case .cardTap: manager.stopCardSearch()
             case .anotherPC:
-                manager.cancel()
                 manager.connect(host: "127.0.0.1", port: other.port)
             }
             let after = await Task.detached { new.received(within: 0.8) }.value
             XCTAssertTrue(after.isEmpty, "\(end) sent \(after)")
         }
+    }
+
+    func testTheFailedAddressIsShownWhileTheSearchCanStillFindThePairedPC() async throws {
+        let old = FakeUDPHost(), new = FakeUDPHost()
+        let setup = try setUp(old: old, new: new, token: Self.token, connectTimeout: 10)
+        let manager = setup.manager
+        defer { manager.cancel() }
+        manager.makePCBrowser = { FakePCBrowser() }
+        var pending: CheckedContinuation<[DiscoveredHost], Never>?
+        manager.findPCs = { _ in await withCheckedContinuation { pending = $0 } }
+        manager.makeUDPLink = { port in
+            if port == old.port { return UnreachableLink() }
+            return UDPReceiver(port: port)
+        }
+        manager.connect(host: "127.0.0.1", port: old.port)
+        try await until("unreachable card", seconds: 2) { ConnectFacts(manager).screen == .trouble }
+        XCTAssertEqual(manager.problem, .couldNotConnect)
+        XCTAssertEqual(manager.failedAddress, "127.0.0.1")
+        XCTAssertEqual(manager.state, .disconnected)
+        XCTAssertNotNil(pending)
+        pending?.resume(returning: [found("EternalMonitor (Test PC)", "127.0.0.1", port: new.port)])
+        try await stream(setup, from: new)
+        XCTAssertFalse(new.helloBeforeIdentify)
+    }
+
+    func testTheFailedAddressDoesNotExtendTheSearchDeadline() async throws {
+        let old = FakeUDPHost(), new = FakeUDPHost()
+        let setup = try setUp(old: old, new: new, token: Self.token, connectTimeout: 1.5)
+        let manager = setup.manager
+        defer { manager.cancel() }
+        manager.makePCBrowser = { FakePCBrowser() }
+        var stopped = false
+        manager.findPCs = { _ in
+            try? await Task.sleep(for: .seconds(4))
+            stopped = Task.isCancelled
+            return []
+        }
+        manager.makeUDPLink = { _ in UnreachableLink() }
+        manager.connect(host: "127.0.0.1", port: old.port)
+        try await until("unreachable", seconds: 1) { manager.problem == .couldNotConnect }
+        XCTAssertFalse(stopped)
+        try await until("original deadline", seconds: 2) { stopped }
+        XCTAssertEqual(manager.problem, .couldNotConnect)
     }
 
     func testWiFiOffIsShownWithoutLookingUpThePairedPC() async throws {

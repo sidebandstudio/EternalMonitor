@@ -156,6 +156,7 @@ struct ConnectView: View {
             offerOldPC()
         }
         .onDisappear {
+            connectionManager.stopCardSearch()
             scanner.stopScan()
             oldPC.close()
         }
@@ -387,10 +388,11 @@ struct ConnectView: View {
     // MARK: - Trouble
 
     private func troubleScreen(_ trouble: Trouble) -> some View {
-        TroubleScreen(trouble: trouble, other: otherPC, connect: { pc in
+        TroubleScreen(trouble: trouble, failedAddress: connectionManager.failedAddress, other: otherPC, connect: { pc in
             goHome()
             connect(to: pc)
         }, act: act, useCable: useCable, help: getHelp)
+        .simultaneousGesture(TapGesture().onEnded { connectionManager.stopCardSearch() })
     }
 
     /// A PC on this Wi-Fi that is ready, other than the one in trouble.
@@ -406,10 +408,12 @@ struct ConnectView: View {
     }
 
     private func getHelp() {
+        connectionManager.stopCardSearch()
         help = HelpRequest(problem: trouble?.title.english, context: connectionManager.feedbackContext)
     }
 
     private func act(_ action: Trouble.Action) {
+        connectionManager.stopCardSearch()
         switch action {
         case .wake: connectionManager.wake()
         case .enableInput: connectionManager.enableTabletInput(settings)
@@ -454,7 +458,10 @@ struct ConnectView: View {
             }
             Spacer()
             if [.looking, .pcs, .none, .blocked, .trouble].contains(screen) {
-                CornerButton(symbol: "gearshape", label: L("Settings"), id: "settings.button") { showSettings = true }
+                CornerButton(symbol: "gearshape", label: L("Settings"), id: "settings.button") {
+                    connectionManager.stopCardSearch()
+                    showSettings = true
+                }
             }
         }
         .padding(.horizontal, 20)

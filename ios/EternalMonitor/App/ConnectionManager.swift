@@ -201,6 +201,13 @@ final class ConnectionManager: ObservableObject {
     /// Silence and a route failure can arrive together. Even a finished
     /// search belongs to this attempt until it ends.
     private var movedLookup: Task<Void, Never>?
+    /// A failed link is closed while its search finishes behind the card.
+    private var searchBehindCard: UUID?
+    var failedAddress: String? {
+        guard problem == .couldNotConnect || problem == .noNetwork,
+              !debugState.host.isEmpty, transportMode != "USB" else { return nil }
+        return debugState.host
+    }
     /// See `unansweredScan`.
     private var scannedKey: (address: String, key: Data, scan: Invitation?, at: Date)?
     /// As long as a PC shows one QR code.
@@ -794,6 +801,7 @@ final class ConnectionManager: ObservableObject {
     /// The user asked for the cable: it is used at once if it is in. A PC
     /// that went away is still looked for meanwhile.
     func useCable() {
+        stopCardSearch()
         guard state != .connected else { return }
         if state == .connecting && lostPC == nil {
             disconnect()
@@ -1883,6 +1891,7 @@ final class ConnectionManager: ObservableObject {
     /// Starts one attempt. The reconnect cycle calls this directly, so its
     /// own attempts don't end it.
     private func startAttempt(_ target: ConnectionTarget) {
+        stopCardSearch()
         guard state == .disconnected else { return }
         alternatives = []
         let normalizedHost: String
@@ -2721,7 +2730,7 @@ final class ConnectionManager: ObservableObject {
                 guard isUSB else {
                     if failure != .localNetworkBlocked, failure != .wifiOff,
                        self.hostInfo == nil, !self.awaitingPairing, !self.waitingForStream {
-                        await self.lookForMovedPC(connectionID, host: normalizedHost, port: port)
+                        await self.recoverLink(failure, connectionID, host: normalizedHost, port: port)
                         guard self.currentAttempt.withLock({ $0 == connectionID }), self.state == .connecting,
                               self.hostInfo == nil, !self.awaitingPairing, !self.waitingForStream else { return }
                     }
@@ -3413,12 +3422,51 @@ final class ConnectionManager: ObservableObject {
         }
     }
 
+    /// Allow a known local address 60 ms to answer without
+    /// flashing a card. A fresh Bonjour search can take several seconds.
+    private func recoverLink(_ failure: ConnectionProblem, _ id: UUID, host: String, port: UInt16) async {
+        let card = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled, currentAttempt.withLock({ $0 == id }), state == .connecting,
+                  hostInfo == nil, !awaitingPairing, !waitingForStream, reconnectCycleID == nil,
+                  alternatives.isEmpty, let lookup = movedLookup else { return }
+            // Retire the old socket and its timeout, keeping only the
+            // paired identity check. No late error can replace this card.
+            movedLookup = nil
+            disconnect(.linkFailed)
+            movedLookup = lookup
+            problem = failure
+            searchBehindCard = id
+            let left = attemptStartedAt + timing.connectTimeoutSeconds - ProcessInfo.processInfo.systemUptime
+            if left > 0 { try? await Task.sleep(for: .seconds(left)) }
+            if !Task.isCancelled { finishCardSearch(id) }
+        }
+        await lookForMovedPC(id, host: host, port: port)
+        card.cancel()
+        finishCardSearch(id)
+    }
+
+    private func finishCardSearch(_ id: UUID) {
+        guard searchBehindCard == id else { return }
+        stopCardSearch()
+        if showsOffline { refreshPCRecovery() }
+    }
+
+    func stopCardSearch() {
+        guard searchBehindCard != nil else { return }
+        searchBehindCard = nil
+        movedLookup?.cancel()
+        movedLookup = nil
+    }
+
     /// Both a silent address and a route failure can lead here. A late
     /// reply or Cancel always wins over a lookup in progress.
     private func lookForMovedPC(_ connectionID: UUID, host: String, port: UInt16) async {
         guard attemptMove == nil else { return }
         let current = {
-            !Task.isCancelled && self.currentAttempt.withLock { $0 == connectionID } && self.state == .connecting
+            guard !Task.isCancelled else { return false }
+            if self.searchBehindCard == connectionID { return self.state == .disconnected }
+            return self.currentAttempt.withLock { $0 == connectionID } && self.state == .connecting
                 && self.hostInfo == nil && !self.awaitingPairing && !self.waitingForStream
         }
         guard current() else { return }
@@ -3429,6 +3477,7 @@ final class ConnectionManager: ObservableObject {
                 await tryAnotherAddress(host: host, port: port, while: current)
             } else if let moved = await movedPC(from: (host, port), while: current) {
                 movedLookup = nil
+                searchBehindCard = nil
                 moveAttempt(moved.move, to: moved.host, moved.port, end: .pcMoved)
             }
         }
@@ -3960,6 +4009,7 @@ final class ConnectionManager: ObservableObject {
     /// that starts clears the card too; a user's own ends the watch where
     /// it starts.
     private func problemChanged() {
+        stopCardSearch()
         if let problem, holdsPicture {
             if case .reconnecting = problem {} else { releasePicture() }
         }
@@ -4006,6 +4056,7 @@ final class ConnectionManager: ObservableObject {
     /// The setting or the network can change while either recovery card is
     /// visible.
     private func refreshPCRecovery() {
+        guard movedLookup == nil else { return }
         guard autoReconnectEnabled else { return endPCReturn() }
         guard showsOffline || showsNoReplyOverWiFi || showsGonePC, !startingPCReturnTry else { return }
         guard reconnectCycleID == nil, state == .disconnected, transportMode != "USB",
@@ -4146,6 +4197,7 @@ final class ConnectionManager: ObservableObject {
                 livenessTimeoutMs: 3000, streamConfig: .init(), hostCaps: 0, authToken: Data())
         }
         self.state = state
+        if problem == .noNetwork || problem == .couldNotConnect { debugState.host = "192.0.2.20" }
         self.problem = problem
         if deckOnly { sessionWantsOnlyDeck = true }
         wakeState = wake
@@ -4408,6 +4460,7 @@ final class ConnectionManager: ObservableObject {
     /// The app is leaving the foreground: say goodbye so the host stops
     /// streaming promptly instead of waiting out its liveness window.
     func handleAppBackgrounded() {
+        stopCardSearch()
         stopWake()
         // Fallback for a transition that did not send willResignActive.
         prepareForBackground()
@@ -4554,6 +4607,7 @@ final class ConnectionManager: ObservableObject {
     /// `.userDisconnect`. `forTheMode`: the PC ends the session to change its
     /// mode, and comes back.
     func disconnect(_ end: AttemptEnd = .userDisconnect, forTheMode: Bool = false) {
+        stopCardSearch()
         if end == .userDisconnect || end == .pcGoodbye || end == .connectTimeout { releasePicture() }
         // Still checking the remembered address: nothing went out yet.
         if redirectCheck != nil {
