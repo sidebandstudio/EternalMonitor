@@ -276,6 +276,24 @@ pub(crate) struct Memory {
 }
 
 impl Memory {
+    #[cfg(any(windows, test))]
+    pub(super) fn no_frames(&self) -> bool {
+        self.saved() && self.failed.is_some_and(|f| f.reason == "no_frames")
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_failure(reason: &'static str) -> Self {
+        Self {
+            failed: Some(Failed {
+                reason,
+                failures: 1,
+                failed_at: 1,
+                this_run: false,
+            }),
+            ..Self::default()
+        }
+    }
+
     /// Read the failure saved at `path`, if it is for `fingerprint`. `wall`
     /// is the time at `now` in seconds since 1970; later times count from
     /// `now` on the monotonic clock.

@@ -14,13 +14,14 @@ pub(crate) struct Attempt {
     pub acquire: Option<i32>,
     pub readback: Option<i32>,
     pub presented: bool,
-    pub retry: bool,
+    pub may_reopen: bool,
+    pub reopened_after: Option<Duration>,
     pub reopened: Option<i32>,
 }
 
 impl Attempt {
-    fn summary(mut self, image: bool) -> Option<String> {
-        if image && !self.retry {
+    fn summary(mut self, image: bool, elapsed: Duration) -> Option<String> {
+        if image && self.reopened_after.is_none() {
             return None;
         }
         if image {
@@ -33,20 +34,17 @@ impl Attempt {
             Some(hr) => format!("0x{hr:08x}"),
         };
         let adapter = |id: Option<u64>| id.map_or_else(|| "unknown".into(), |n| format!("{n:x}"));
-        let helped = match (self.retry, image) {
-            (false, _) => "untried",
-            (true, false) => "no",
-            (true, true) => "yes",
-        };
+        let first = self.reopened_after.unwrap_or(elapsed);
+        let second = elapsed.saturating_sub(first);
         Some(format!(
-            "Virtual display first picture output={} opened={} open={} acquire={} readback={} present={} hdr={:?} format={:?} reopen={} helped={}",
+            "Virtual display first picture output={} opened={} open={} acquire={} readback={} present={} hdr={:?} format={:?} reopen={} first_ms={} second_ms={} image={image}",
             adapter(self.output), adapter(self.opened), result(self.open), result(self.acquire),
-            result(self.readback), self.presented, self.hdr, self.format, result(self.reopened), helped
+            result(self.readback), self.presented, self.hdr, self.format, result(self.reopened), first.as_millis(), second.as_millis()
         ))
     }
 
-    pub(super) fn finish(self, image: bool) {
-        if let Some(line) = self.summary(image) {
+    pub(super) fn finish(self, image: bool, elapsed: Duration) {
+        if let Some(line) = self.summary(image, elapsed) {
             tracing::warn!("{line}");
         }
     }
@@ -135,12 +133,13 @@ impl<T> Watch<T> {
         if proof.generation != generation
             || proof.capture_failed
             || proof.interrupted
-            || proof.picture.retry
+            || !proof.picture.may_reopen
+            || proof.picture.reopened_after.is_some()
             || now.saturating_duration_since(proof.since) >= PROVE_TIMEOUT
         {
             return false;
         }
-        proof.picture.retry = true;
+        proof.picture.reopened_after = Some(now.saturating_duration_since(proof.since));
         true
     }
 }
@@ -161,21 +160,52 @@ mod tests {
             format: Some(87),
             ..Attempt::default()
         };
-        assert!(attempt.summary(true).is_none());
-        let failed = attempt.summary(false).unwrap();
-        assert!(failed.contains("acquire=0x887a0027") && failed.contains("helped=untried"));
-        attempt.retry = true;
+        assert!(attempt.summary(true, Duration::from_millis(1600)).is_none());
+        let failed = attempt.summary(false, PROVE_TIMEOUT).unwrap();
+        assert!(failed.contains("acquire=0x887a0027") && failed.contains("second_ms=0"));
+        attempt.reopened_after = Some(Duration::from_millis(1250));
         attempt.reopened = Some(0);
-        let line = attempt.summary(true).unwrap();
-        assert!(line.contains("reopen=ok helped=yes") && line.contains("readback=ok"));
+        let line = attempt.summary(true, Duration::from_millis(1600)).unwrap();
+        assert!(
+            line.contains("reopen=ok first_ms=1250 second_ms=350 image=true")
+                && line.contains("readback=ok")
+        );
         assert!(line.is_ascii() && line.len() < 256 && !line.contains('\n'));
-        assert!(attempt.summary(false).unwrap().contains("helped=no"));
+        assert!(attempt
+            .summary(false, PROVE_TIMEOUT)
+            .unwrap()
+            .contains("image=false"));
     }
     fn start() -> (SharedControl, Instant) {
         let shared = SharedControl::new(9876, 15_000_000);
         let start = Instant::now();
+        shared.second_screen.lock().memory = super::super::Memory::with_failure("no_frames");
         start_proving(&shared, 1, start);
         (shared, start)
+    }
+
+    #[test]
+    fn a_slow_first_picture_keeps_its_capture_without_a_no_frames_record() {
+        for previous in [None, Some("attach_timeout"), Some("duplication_failed")] {
+            let shared = SharedControl::new(9876, 15_000_000);
+            if let Some(reason) = previous {
+                shared.second_screen.lock().memory = super::super::Memory::with_failure(reason);
+            }
+            let start = Instant::now();
+            start_proving(&shared, 1, start);
+            let mut watch = Watch::default();
+            for tick in 0..=6 {
+                assert!(!watch.reopen(
+                    &shared,
+                    1,
+                    start + Duration::from_millis(250 * tick),
+                    Some(1),
+                    u8::eq
+                ));
+            }
+            note_image(&shared, 1);
+            assert_eq!(take_unproven(&shared, start + PROVE_TIMEOUT), None);
+        }
     }
 
     #[test]

@@ -592,7 +592,9 @@ impl State {
         let reason = self.unproven(now)?;
         let proving = self.proving?;
         #[cfg(any(windows, test))]
-        proving.picture.finish(false);
+        proving
+            .picture
+            .finish(false, now.saturating_duration_since(proving.since));
         *self = State {
             last_toggle: self.last_toggle,
             attaching: self.attaching,
@@ -1632,7 +1634,10 @@ fn start_proving_on(state: &mut State, generation: u64, now: Instant, output: Op
                 generation,
                 since: now,
                 #[cfg(any(windows, test))]
-                picture: first_picture::Attempt::default(),
+                picture: first_picture::Attempt {
+                    may_reopen: state.memory.no_frames(),
+                    ..Default::default()
+                },
                 capture_failed: false,
                 interrupted: false,
                 losses: 0,
@@ -1678,7 +1683,7 @@ pub fn note_image(shared: &SharedControl, generation: u64) {
     let mut state = shared.second_screen.lock();
     if let Some(proving) = state.proving.filter(|p| p.generation == generation) {
         #[cfg(any(windows, test))]
-        proving.picture.finish(true);
+        proving.picture.finish(true, proving.since.elapsed());
         state.proving = None;
         state.proven = state
             .proving_output

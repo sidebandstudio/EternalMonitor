@@ -287,7 +287,7 @@ fn run_active_capture_loop(
         first_picture::record(&shared, generation, |a| {
             a.output
                 .get_or_insert(((high as u32 as u64) << 32) | low as u64);
-            if !a.retry {
+            if a.may_reopen && a.reopened_after.is_none() {
                 watch = Some(first_picture::Watch::default());
             }
         });
@@ -362,7 +362,7 @@ fn run_active_capture_loop(
         if proving {
             let code = result.as_ref().err().map_or(0, |e| e.code().0);
             first_picture::record(&shared, generation, |a| {
-                if a.retry {
+                if a.reopened_after.is_some() {
                     a.reopened.get_or_insert(code);
                 } else {
                     a.open.get_or_insert(code);
