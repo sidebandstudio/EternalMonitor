@@ -110,9 +110,13 @@ impl Setup {
                     proof.failed();
                     return Err(1);
                 };
-                let ip = local(&context.serving, crate::network::home_addresses)
-                    .await
-                    .ok_or(5u8)?;
+                let ip = local(
+                    &context.serving,
+                    crate::network::home_addresses,
+                    default_switch(),
+                )
+                .await
+                .ok_or(5u8)?;
                 let place = places.admit(IpAddr::V4(ip)).await.ok_or(4u8)?;
                 let (access, end) = proof.accept().ok_or(3u8)?;
                 let (mut peer, answer) = Peer::answer(
@@ -135,11 +139,33 @@ impl Setup {
     }
 }
 
+/// An external Hyper-V switch can carry the PC's only LAN address. Limit
+/// this fallback to the browser. Identity replies still list physical cards.
+fn external_switch(cards: &[crate::network::Adapter], route: Option<IpAddr>) -> Option<Ipv4Addr> {
+    let IpAddr::V4(ip) = route? else { return None };
+    (ip.is_private()
+        && cards.iter().any(|card| {
+            card.up && card.kind == crate::network::Kind::Virtual && card.ipv4.contains(&ip)
+        }))
+    .then_some(ip)
+}
+
+async fn default_switch() -> Option<Ipv4Addr> {
+    let read = tokio::task::spawn_blocking(|| {
+        external_switch(&crate::network::listed()?, crate::network::default_route())
+    });
+    tokio::time::timeout(Duration::from_secs(1), read)
+        .await
+        .ok()?
+        .ok()?
+}
+
 /// The first read starts a fresh listing when the cache is cold. Give the
 /// network thread a moment and check for a new selection while it works.
 async fn local(
     serving: &watch::Receiver<Serving>,
     home: impl Fn() -> Vec<Ipv4Addr>,
+    fallback: impl std::future::Future<Output = Option<Ipv4Addr>>,
 ) -> Option<Ipv4Addr> {
     let until = now() + Duration::from_secs(2);
     loop {
@@ -151,9 +177,18 @@ async fn local(
             return Some(*ip);
         }
         if now() >= until {
-            return None;
+            break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The user may have picked an address or switched the viewer off
+    // while Windows was reading the adapters.
+    let switch = fallback.await;
+    let current = (*serving.borrow())?;
+    if current.is_unspecified() {
+        switch
+    } else {
+        Some(current)
     }
 }
 
@@ -292,17 +327,70 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn automatic_can_use_an_external_switch_but_respects_a_new_choice() {
+        use crate::network::{home_addresses_of, Adapter, Kind};
+        let via = Ipv4Addr::new(192, 168, 12, 42);
+        let mut cards = [Adapter {
+            kind: Kind::Virtual,
+            name: "vEthernet (External)".into(),
+            up: true,
+            gateway: true,
+            ipv4: vec![via],
+        }];
+        let route = Some(IpAddr::V4(via));
+        let auto = Some(Ipv4Addr::UNSPECIFIED);
+        let (choice, current) = watch::channel(auto);
+        let home = || home_addresses_of(&cards);
+        assert!(home().is_empty());
+        let fallback = async { external_switch(&cards, route) };
+        assert_eq!(local(&current, home, fallback).await, Some(via));
+
+        for picked in [Some(Ipv4Addr::LOCALHOST), None] {
+            choice.send_replace(auto);
+            let changed = async {
+                choice.send_replace(picked);
+                Some(via)
+            };
+            assert_eq!(local(&current, home, changed).await, picked);
+        }
+        assert_eq!(external_switch(&cards, None), None);
+        assert_eq!(
+            external_switch(&cards, Some(Ipv4Addr::LOCALHOST.into())),
+            None
+        );
+        cards[0].up = false;
+        assert_eq!(external_switch(&cards, route), None);
+        cards[0].up = true;
+        cards[0].kind = Kind::Vpn;
+        assert_eq!(external_switch(&cards, route), None);
+        cards[0].kind = Kind::Virtual;
+        let public = Ipv4Addr::new(203, 0, 113, 7);
+        cards[0].ipv4 = vec![public];
+        assert_eq!(external_switch(&cards, Some(public.into())), None);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn the_first_connection_waits_for_the_network_listing() {
         let (choice, current) = watch::channel(Some(Ipv4Addr::UNSPECIFIED));
         let address = Ipv4Addr::new(192, 0, 2, 1);
         let ready = now() + Duration::from_millis(70);
         let listing = || if now() < ready { vec![] } else { vec![address] };
-        assert_eq!(local(&current, listing).await, Some(address));
-        assert!(local(&current, Vec::new).await.is_none());
+        assert_eq!(
+            local(&current, listing, std::future::ready(None)).await,
+            Some(address)
+        );
+        assert!(local(&current, Vec::new, std::future::ready(None))
+            .await
+            .is_none());
         choice.send_replace(Some(Ipv4Addr::LOCALHOST));
-        assert_eq!(local(&current, Vec::new).await, Some(Ipv4Addr::LOCALHOST));
+        assert_eq!(
+            local(&current, Vec::new, std::future::ready(None)).await,
+            Some(Ipv4Addr::LOCALHOST)
+        );
         choice.send_replace(None);
-        assert!(local(&current, listing).await.is_none());
+        assert!(local(&current, listing, std::future::ready(None))
+            .await
+            .is_none());
     }
 
     #[tokio::test]
