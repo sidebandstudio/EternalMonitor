@@ -1820,9 +1820,6 @@ struct Queue {
     late: Option<LateEnable>,
     #[cfg(any(windows, test, debug_assertions))]
     started_session: Option<u32>,
-    // Next check, pause and deadline. Stop can leave us without transport ticks.
-    #[cfg(any(windows, test, debug_assertions))]
-    retry: Option<(Instant, Duration, Instant)>,
 }
 
 #[cfg(any(windows, test, debug_assertions))]
@@ -2078,13 +2075,8 @@ pub(crate) fn run(
         let start_saving = start_saving(shared, driver.now());
         let look = shared.sharp_text.is_on() && shared.vdd_output.lock().is_some();
         let look = look.then(|| driver.now() + scale::LOOK_EVERY);
-        let (late, retry) = {
-            let queue = shared.vdd_worker.queue.lock();
-            let late = queue.late.as_ref().map(|l| l.next);
-            (late, queue.retry.map(|r| r.0))
-        };
-        let timer = late.into_iter().chain(retry).min();
-        let next = start_saving.into_iter().chain(look).chain(timer).min();
+        let late = shared.vdd_worker.queue.lock().late.as_ref().map(|l| l.next);
+        let next = start_saving.into_iter().chain(look).chain(late).min();
         let command = {
             let mut queue = shared.vdd_worker.queue.lock();
             loop {
@@ -2096,7 +2088,7 @@ pub(crate) fn run(
                 if let Some(command) = queue.commands.pop_front() {
                     break Some(command);
                 }
-                if timer.is_some_and(|at| driver.now() >= at) {
+                if late.is_some_and(|at| driver.now() >= at) {
                     break None;
                 }
                 if !wait {
@@ -2120,8 +2112,6 @@ pub(crate) fn run(
         let Some(command) = command else {
             if late.is_some_and(|at| driver.now() >= at) {
                 check_late(shared, driver);
-            } else if retry.is_some_and(|at| driver.now() >= at) {
-                retry_disable(shared, driver);
             } else {
                 scale::watch(shared, driver);
             }
@@ -2203,9 +2193,6 @@ pub(crate) trait Driver {
     }
     fn extension(&self, _pc: &Monitor, _current: &[Monitor]) -> Option<Extension<'_>> {
         None
-    }
-    fn retry_disable(&self) -> bool {
-        self.disable().is_ok()
     }
     fn enabled_late(&self) {}
     fn set_enabled(&self, enabled: bool) -> bool;
@@ -3528,16 +3515,9 @@ fn try_disable(shared: &SharedControl, driver: &impl Driver) -> bool {
     shared.second_screen.lock().note_toggle(driver.now());
     if let Err(failure) = result {
         // A refused retry says nothing about an earlier timeout or overlap.
-        let mut queue = shared.vdd_worker.queue.lock();
         if previous != Some(TaskFailure::Unknown) {
-            queue.cleanup = Some(failure);
+            shared.vdd_worker.queue.lock().cleanup = Some(failure);
         }
-        if queue.cleanup == Some(TaskFailure::Unknown) {
-            let now = driver.now();
-            let pause = crate::vdd::STUCK_COOLDOWN;
-            queue.retry = Some((now + pause, pause, now + Duration::from_secs(1800)));
-        }
-        drop(queue);
         warn!(?failure, "Virtual display turn off was not confirmed");
         return false;
     }
@@ -3551,39 +3531,7 @@ impl Queue {
     fn clear_cleanup(&mut self) {
         self.cleanup = None;
         self.late = None;
-        self.retry = None;
     }
-}
-
-// Separate from an explicit Stop or Quit. Commands in the queue take
-// priority, and a new start can still reclaim the display.
-#[cfg(any(windows, test, debug_assertions))]
-fn retry_disable(shared: &SharedControl, driver: &impl Driver) {
-    let now = driver.now();
-    {
-        let mut queue = shared.vdd_worker.queue.lock();
-        let Some((_, pause, until)) = queue.retry.take() else {
-            return;
-        };
-        if now >= until {
-            return;
-        }
-        let pause = (pause * 2).min(Duration::from_secs(300));
-        queue.retry = Some(((now + pause).min(until), pause, until));
-        if queue.quitting || !queue.commands.is_empty() || queue.late.is_some() {
-            return;
-        }
-    }
-    let starting = shared.second_screen.lock().attaching;
-    if starting || !driver.retry_disable() {
-        return;
-    }
-    *shared.vdd_output.lock() = None;
-    shared.vdd_worker.queue.lock().clear_cleanup();
-    shared.sharp_text.forget();
-    let mut state = shared.second_screen.lock();
-    state.pending_enable = false;
-    state.note_toggle(driver.now());
 }
 
 /// Turn the display off after the gap. Quitting skips it: the quit turns it
@@ -3781,10 +3729,6 @@ impl Driver for WindowsDriver<'_> {
 
     fn disable(&self) -> Result<(), TaskFailure> {
         crate::vdd::disable_for_stream()
-    }
-
-    fn retry_disable(&self) -> bool {
-        crate::vdd::retry_disable()
     }
 
     fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
@@ -9933,58 +9877,6 @@ mod tests {
                 assert_eq!(d.writes.borrow().len(), 1, "{layout}");
                 assert!(d.writes.borrow()[0] >= secs(4.5));
                 assert_eq!(next_step(&s, d.now()), Step::Switch, "{layout}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_timeout_after_stop_is_retried_without_a_transport() {
-        for action in ["idle", "reclaimed", "quit", "unavailable"] {
-            let s = second_screen_selected();
-            let mut d = FakeDriver::new(Duration::ZERO, Some(Duration::ZERO), &|_| {});
-            d.paths = Some(&|_| Some(paths(&[output("primary", true), output("virtual", false)])));
-            d.on_since.set(Some(Duration::ZERO));
-            note_attached(&s, "virtual".into());
-            d.disable_failures.set(2);
-            stream_stopped(&s);
-            run(&s, &d, ATTACH_TIMEOUT, false);
-            assert_eq!(d.calls(), [Call::Disable, Call::Disable]);
-            assert!(needs_release(&s));
-            d.sleep(crate::vdd::STUCK_COOLDOWN);
-            match action {
-                "quit" => shut_down(&s),
-                "reclaimed" => {
-                    connect_and_attach(&s, &d);
-                    assert_streams(&s, &d, "virtual");
-                }
-                "unavailable" => d.disable_failures.set(99),
-                _ => {}
-            }
-            for _ in 0..65 {
-                run(&s, &d, ATTACH_TIMEOUT, false);
-                d.sleep(secs(60.0));
-            }
-            let count = d.calls().iter().filter(|&&c| c == Call::Disable).count();
-            match action {
-                "idle" => {
-                    assert_eq!(count, 3);
-                    assert_eq!(
-                        s.second_screen.lock().last_toggle,
-                        Some(d.start + d.toggles.borrow().last().unwrap().0)
-                    );
-                    assert!(!needs_release(&s));
-                    assert!(d.on_since.get().is_none());
-                }
-                "unavailable" => {
-                    assert!((4..=12).contains(&count));
-                    assert!(needs_release(&s));
-                    assert!(d.toggles.borrow().last().unwrap().0 < secs(1811.0));
-                    d.disable_failures.set(0);
-                    stream_stopped(&s);
-                    run(&s, &d, ATTACH_TIMEOUT, false);
-                    assert!(!needs_release(&s));
-                }
-                _ => assert_eq!(count, 2),
             }
         }
     }

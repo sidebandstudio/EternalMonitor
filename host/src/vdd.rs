@@ -535,41 +535,6 @@ pub(crate) fn disable_for_stream() -> Result<(), TaskFailure> {
     )
 }
 
-/// Only the recorded owner can retry. The owner check runs again under
-/// the driver lock. Keep the usual task gate and sole-screen guard.
-#[cfg(windows)]
-pub(crate) fn retry_disable() -> bool {
-    TASKS.disable_unless_off(
-        || {},
-        device_off,
-        |_, progress| {
-            let owner = crate::startup::ProcessId::current();
-            let mut outcome = TaskOutcome::Rejected;
-            let _ = crate::startup::display::disable_for_ended(
-                owner,
-                || None,
-                || {
-                    let change = crate::display_guard::Change {
-                        enabled: false,
-                        owner,
-                        log: log_screens,
-                        display_off: false,
-                        cleanup: false,
-                    };
-                    outcome = crate::display_guard::around(
-                        change,
-                        || run_task(TASK_DISABLE, progress),
-                        |outcome| *outcome == TaskOutcome::Done,
-                        || TaskOutcome::Rejected,
-                    );
-                    outcome == TaskOutcome::Done
-                },
-            );
-            outcome
-        },
-    )
-}
-
 /// Why an Enable the gate did not run failed.
 #[cfg_attr(not(windows), allow(dead_code))] // Only Windows capture asks.
 fn refused(health: VddTaskHealth) -> EnableReport {
@@ -842,29 +807,6 @@ mod tests {
         assert!(program.is_absolute());
         assert!(program.ends_with(r"WindowsPowerShell\v1.0\powershell.exe"));
         assert!(command.env_remove("PATH").status().unwrap().success());
-    }
-
-    #[test]
-    fn a_queued_enable_outlives_an_off_read_and_refused_retries() {
-        let tasks = DriverTasks::new();
-        let at = Instant::now() - 3 * STUCK_COOLDOWN;
-        tasks.gate.lock().after(true, TaskOutcome::Queued, at);
-        for _ in 0..2 {
-            tasks.gate.lock().after(false, TaskOutcome::Rejected, at);
-        }
-        assert!(!tasks.disable_unless_off(|| {}, || true, |_, _| TaskOutcome::Rejected));
-        assert!(tasks.gate.lock().enable_ran);
-        let mut ran = false;
-        assert!(tasks.disable_unless_off(
-            || {},
-            || true,
-            |_, _| {
-                ran = true;
-                TaskOutcome::Done
-            }
-        ));
-        assert!(ran);
-        assert!(tasks.disable_unless_off(|| {}, || true, |_, _| panic!("already disabled")));
     }
 
     #[test]
