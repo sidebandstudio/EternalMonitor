@@ -1152,7 +1152,8 @@ impl Session {
         self.active.as_ref().is_some_and(|session| {
             session.v3
                 && session.session_id & eternal_wire::v3::SESSION_ID_FLAG != 0
-                && session.info.feature_caps & eternal_wire::v2::control::FEATURE_WAKE != 0
+                && session.accepted_hello.feature_caps & eternal_wire::v2::control::FEATURE_WAKE
+                    != 0
         })
     }
 
@@ -3388,6 +3389,37 @@ mod tests {
             auth_token: [0; 16],
             pairing_code: 0,
         })
+    }
+
+    fn check_wake_without_video(tablet: bool, features: u16) {
+        use eternal_wire::v2::control::FEATURE_WAKE;
+        let mut shared = crate::control::SharedControl::new(0, 1_000_000);
+        shared.tablet_mode = tablet;
+        for wake in [0, FEATURE_WAKE] {
+            let mut session = Session::new(3);
+            let hello = HelloPayload {
+                feature_caps: features | FEATURE_COMPUTER | wake,
+                listen_port: 50000,
+                ..Default::default()
+            };
+            let id = eternal_wire::v3::SESSION_ID_FLAG | 3;
+            let peer = addr([10, 0, 0, 2], 50000);
+            session.begin_v3(peer, id, &hello, &tablet_config(&shared), Instant::now());
+            assert_eq!(session.only_deck(), !tablet);
+            assert_eq!(session.active.as_ref().unwrap().tablet, tablet);
+            let report = crate::power::wake::packet(&mut session, Default::default());
+            assert_eq!(report.is_some(), wake != 0);
+        }
+    }
+
+    #[test]
+    fn wake_information_for_buttons_only() {
+        check_wake_without_video(false, FEATURE_ONLY_DECK | FEATURE_DECK);
+    }
+
+    #[test]
+    fn wake_information_for_a_drawing_tablet() {
+        check_wake_without_video(true, FEATURE_TABLET | FEATURE_WANTS_INPUT);
     }
 
     #[test]
