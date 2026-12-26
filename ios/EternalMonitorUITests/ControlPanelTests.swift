@@ -471,6 +471,35 @@ final class ControlPanelTests: UITestCase {
         wait(app.buttons["display.turn"], "label == %@", "Sideways")
     }
 
+    /// In the largest text the last button is far below. The keyboard brings it
+    /// into sight, and Space presses it only there.
+    func testTheKeyboardPressesOnlyWhatIsSeen() throws {
+        try XCTSkipIf(EMHingeAvailable(), "The iPhone Duo's simulator passes on no hardware keys")
+        let app = launch("second", [:], ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        app.openControls()
+        let disconnect = app.buttons["display.disconnect"], panel = app.controlPanel
+        func isSeen() -> Bool {
+            disconnect.frame.minY >= panel.frame.minY && disconnect.frame.maxY <= panel.frame.maxY && disconnect.isHittable
+        }
+        func wait(_ what: String, _ condition: @escaping () -> Bool) {
+            let seen = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)
+            XCTAssertEqual(XCTWaiter().wait(for: [seen], timeout: 5), .completed, "\(what): \(disconnect.frame) in \(panel.frame)")
+        }
+        XCTAssertFalse(isSeen())
+        app.typeKey(.tab, modifierFlags: .shift)
+        wait("Shift and Tab bring it", isSeen)
+        capture("keyboard-on-disconnect", app: app)
+        // Scrolled away with a finger.
+        for _ in 0..<4 { panel.swipeDown() }
+        wait("away", { !isSeen() })
+        app.typeKey(.space, modifierFlags: [])
+        wait("Space brings it back", isSeen)
+        XCTAssertTrue(panel.exists, "and presses nothing")
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(panel.waitForNonExistence(timeout: 5), "the next one is for it")
+        XCTAssertFalse(app.controlsHandle.exists)
+    }
+
     /// In the largest text everything in the panel can still be reached, also
     /// with the longer words of the drawing mode.
     func testTheLargestTextScrollsToDisconnect() {

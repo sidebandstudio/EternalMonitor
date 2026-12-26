@@ -156,6 +156,44 @@ final class DeckScreenTests: UITestCase {
         XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)], timeout: 10) == .completed
     }
 
+    /// The keyboard is on the microphone when somebody turns the page. Space
+    /// then presses nothing that isn't there.
+    func testSpacePressesNothingOfThePageBefore() throws {
+        try XCTSkipIf(EMHingeAvailable(), "The iPhone Duo's simulator passes on no hardware keys")
+        let app = launch("deck-panel", "silent")
+        let microphone = app.buttons["deck.2"], second = app.buttons["Page 2"], first = app.buttons["Page 1"]
+        XCTAssertTrue(microphone.waitForExistence(timeout: 15))
+        func onTheMicrophone() {
+            // Both tabs, the three parts of Volume, and there it is.
+            for _ in 0..<6 { app.typeKey(.tab, modifierFlags: []) }
+        }
+        onTheMicrophone()
+        capture("keyboard-on-the-microphone")
+        XCTAssertTrue(app.swipeUp(toReveal: second))
+        second.tap()
+        XCTAssertTrue(app.buttons["deck.8"].waitForExistence(timeout: 5))
+        app.typeKey(.space, modifierFlags: [])
+        first.tap()
+        XCTAssertTrue(microphone.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(microphone.value as? String, "Muted")
+        // The other tab.
+        app.buttons["display.tab.screen"].tap()
+        XCTAssertTrue(app.buttons["display.mode.2"].waitForExistence(timeout: 5))
+        app.typeKey(.space, modifierFlags: [])
+        app.buttons["display.tab.deck"].tap()
+        XCTAssertTrue(microphone.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertEqual(microphone.value as? String, "Muted")
+        // Where it is seen, one press is enough.
+        app.closeControls()
+        app.openControls()
+        XCTAssertTrue(microphone.waitForExistence(timeout: 5))
+        onTheMicrophone()
+        app.typeKey(.space, modifierFlags: [])
+        XCTAssertTrue(waitUntil { microphone.value as? String != "Muted" })
+    }
+
     /// A Mac's keys, with the one most of its shortcuts begin with.
     func testAMacHasItsOwnKeys() {
         let app = launch("mac-deck")

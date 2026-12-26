@@ -447,6 +447,11 @@ struct DeckPanel: View {
 
     static let pageKey = "controls.deckPage"
 
+    /// The page that shows, of these.
+    static func page(of pages: [Deck.Page], _ shown: Int = UserDefaults.standard.integer(forKey: pageKey)) -> Deck.Page? {
+        pages.isEmpty ? nil : pages[min(max(0, shown), pages.count - 1)]
+    }
+
     var body: some View {
         DeckEditing(model: model) { editor in
             VStack(spacing: 12) {
@@ -457,6 +462,7 @@ struct DeckPanel: View {
                 if let pages = model.deck.pages.map(mover.arranged), !pages.isEmpty {
                     let at = min(max(0, shown), pages.count - 1)
                     DeckGrid(model: model, mover: mover, page: pages[at], columns: columns, cell: cell, editor: editor, focus: focus, frames: frames)
+                        .environment(\.panelPlace, .deck(pages[at].id))
                         .background(alignment: .top) { DeckField(mover: mover, room: whereTheyAre(pages, at)).frame(height: cell.height) }
                     if pages.count > 1 { tabs(pages.count, at) }
                 } else {
@@ -474,11 +480,13 @@ struct DeckPanel: View {
                 .accessibilityIdentifier("deck.only")
                 .panelItem(.onlyDeck, frames)
                 .givesWay(toNote: model.showsNote)
+                .disabled(model.showsNote)
             }
             .frame(maxWidth: .infinity)
         }
         .onAppear { model.look(true) }
         .onDisappear { model.look(false) }
+        .onChange(of: Self.page(of: model.deck.pages ?? [], shown)?.id) { controls.leavesPage(ofDeck: true) }
     }
 
     private func whereTheyAre(_ pages: [Deck.Page], _ at: Int) -> DeckMover.Room {
