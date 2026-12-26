@@ -639,6 +639,19 @@ impl Report {
         })
     }
 
+    /// A block on the displayed adapter does not rule out pairing on
+    /// another one. A manual listener can only answer on its own address.
+    pub(crate) fn for_listener(mut self, choice: &crate::network::ListenOn) -> Self {
+        if *choice != crate::network::ListenOn::All {
+            self.routes.clear();
+        }
+        self
+    }
+
+    pub(crate) fn blocks_pairing(&self) -> bool {
+        self.certain_block().is_some() && self.routes.iter().all(|(_, verdict)| verdict.blocks())
+    }
+
     /// The log line: profile names, verdicts and counts only.
     pub fn summary(&self) -> String {
         let profiles: Vec<String> = self
@@ -1809,6 +1822,11 @@ mod tests {
                     &rules[..n],
                 ));
                 reading.map_routes(&map);
+                assert!(!reading.blocks_pairing());
+                let manual = reading
+                    .clone()
+                    .for_listener(&crate::network::ListenOn::Adapter("Ethernet".into()));
+                assert_eq!(manual.blocks_pairing(), n == 2);
                 let mut extras = crate::network::home_addresses_of(&cards[..count]);
                 assert_eq!(
                     reading.pairing_address(shown, &mut extras),

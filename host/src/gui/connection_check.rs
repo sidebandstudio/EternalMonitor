@@ -649,10 +649,13 @@ fn in_the_way(
                 },
             ),
         ),
+        Action::Firewall(_) | Action::Security if report?.blocks_pairing() => way(
+            tr("Can't reach your iPad"),
+            firewall_notice(report, cables.reachable)?,
+        ),
         Action::Firewall(_) | Action::Security => {
             let title = firewall_title(report);
-            let body =
-                firewall_notice(report, cables.reachable).map_or(row.detail, |(_, body)| body);
+            let body = row.detail;
             InTheWay {
                 still_connects: true,
                 ..way(tr("Windows Firewall"), (&title, body))
@@ -661,7 +664,8 @@ fn in_the_way(
         Action::Cable { .. } => {
             let (title, body, _) = cable_window::card(cables.say, cables.iphone)?;
             InTheWay {
-                still_connects: !wrong(&network),
+                still_connects: !wrong(&network)
+                    && !report.is_some_and(firewall::Report::blocks_pairing),
                 ..way(tr("The cable isn't ready"), (title, body))
             }
         }
@@ -802,7 +806,9 @@ impl AnalyzerApp {
                 stream,
                 snap.online(),
                 held.as_ref().and_then(port_notice_text),
-                firewall::latest().as_ref(),
+                firewall::latest()
+                    .map(|r| r.for_listener(&shared.listen_on.lock()))
+                    .as_ref(),
                 Cables::of(snap),
             ),
             Platform::Mac => mac_in_the_way(
@@ -1339,7 +1345,7 @@ mod tests {
     }
 
     #[test]
-    fn a_block_on_the_displayed_network_never_takes_away_the_code() {
+    fn only_a_block_on_every_available_network_takes_away_the_code() {
         use firewall::{judge, Profile, Rule, PRIVATE, PUBLIC};
         let exe = std::path::Path::new(r"C:\Current\Host.exe");
         let rules = [
@@ -1361,7 +1367,8 @@ mod tests {
                     Some(&report),
                     cables(false, plugged, plugged),
                 );
-                assert!(way.is_none_or(|it| it.still_connects));
+                let all_blocked = active.len() == 1 && active[0].bit == PUBLIC;
+                assert_eq!(way.is_none_or(|it| it.still_connects), !all_blocked);
             }
         }
     }
