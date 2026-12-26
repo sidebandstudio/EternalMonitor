@@ -1265,7 +1265,9 @@ pub enum Failure {
     Refused,
     StillOpen,
     /// Setup may have replaced some files, and the old app still runs.
-    FilesInUse,
+    FilesInUse {
+        agent_possible: bool,
+    },
     Stopped,
     Setup,
     /// Nothing is known but that the old version runs.
@@ -1417,8 +1419,21 @@ fn take_pending(current: &str, saved: &mut Saved) -> Option<(String, Previous)> 
         return Some((from, ended));
     }
     match &result {
-        Some(UpdateResult::Setup { exit, files_in_use }) => {
-            tracing::warn!(%from, %to, setup_exit = exit, files_in_use, "Update did not finish")
+        Some(UpdateResult::Setup {
+            exit,
+            files_in_use,
+            detail,
+        }) => {
+            if let Some(eternal_updater::SetupDetail::FileBusy {
+                file,
+                error,
+                holder,
+            }) = detail
+            {
+                tracing::warn!(%from, %to, setup_exit = exit, files_in_use, file, win_error = error, holder, "Update did not finish");
+            } else {
+                tracing::warn!(%from, %to, setup_exit = exit, files_in_use, "Update did not finish");
+            }
         }
         Some(UpdateResult::Skipped(reason)) => {
             tracing::warn!(%from, %to, %reason, "Update did not finish")
@@ -1428,18 +1443,30 @@ fn take_pending(current: &str, saved: &mut Saved) -> Option<(String, Previous)> 
     Some((from, Previous::Failed(failure(result.as_ref()))))
 }
 
-/// Setup's exit codes are Inno Setup's: 2 when the user cancels before it
-/// installs, which includes saying No to the Windows permission prompt, and 5
-/// when they cancel while it installs, or when a file it must replace is in
-/// use.
+/// Permission refused or cancelled before installing gives 2. Inno also
+/// returns 5 for a suppressed error, so only a confirmed click means Stop.
 fn failure(result: Option<&UpdateResult>) -> Failure {
-    use eternal_updater::reason;
+    use eternal_updater::{reason, SetupDetail};
     match result {
         Some(UpdateResult::Setup {
-            files_in_use: true, ..
-        }) => Failure::FilesInUse,
+            files_in_use: true,
+            detail,
+            ..
+        }) => Failure::FilesInUse {
+            agent_possible: !matches!(
+                detail,
+                Some(SetupDetail::FileBusy {
+                    holder: "program" | "service" | "system",
+                    ..
+                })
+            ),
+        },
         Some(UpdateResult::Setup { exit: 2, .. }) => Failure::Refused,
-        Some(UpdateResult::Setup { exit: 5, .. }) => Failure::Stopped,
+        Some(UpdateResult::Setup {
+            exit: 5,
+            detail: Some(SetupDetail::Cancelled),
+            ..
+        }) => Failure::Stopped,
         Some(UpdateResult::Skipped(why))
             if why == reason::HOST_OPEN || why == reason::OTHER_COPY =>
         {
