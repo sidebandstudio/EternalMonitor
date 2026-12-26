@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Dwm::{
     DWMWA_TEXT_COLOR, DWMWINDOWATTRIBUTE,
 };
 use windows::Win32::Graphics::Gdi::{
-    ClientToScreen, GetMonitorInfoW, MonitorFromWindow, ScreenToClient, MONITORINFO,
+    ClientToScreen, GetMonitorInfoW, MonitorFromRect, ScreenToClient, MONITORINFO,
     MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
@@ -256,51 +256,61 @@ unsafe fn paint(hwnd: HWND, active: bool) {
 /// Windows has them, outside of what is seen.
 unsafe fn page_size(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let page = &raw mut (*(lparam.0 as *mut NCCALCSIZE_PARAMS)).rgrc[0];
-    let top = (*page).top;
+    // Where the window goes, which can be another screen than it is on.
+    let window = *page;
     let result = DefSubclassProc(hwnd, WM_NCCALCSIZE, wparam, lparam);
     if result.0 != 0 {
         return result;
     }
-    (*page).top = top;
+    (*page).top = window.top;
     if IsZoomed(hwnd).as_bool() {
         (*page).top += edge(hwnd);
-        leave_the_taskbar_its_edge(hwnd, &mut *page);
+        let mut monitor = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let screen = MonitorFromRect(&window, MONITOR_DEFAULTTONEAREST);
+        if GetMonitorInfoW(screen, &mut monitor).as_bool() {
+            let screen = monitor.rcMonitor;
+            *page = beside_the_taskbar(*page, screen, |edge| hides_at(screen, edge));
+        }
     }
     result
 }
 
-/// A taskbar that hides itself comes out when the pointer reaches the edge of
-/// the screen, unless a window covers that edge to its last pixel.
-unsafe fn leave_the_taskbar_its_edge(hwnd: HWND, page: &mut RECT) {
-    let mut monitor = MONITORINFO {
-        cbSize: size_of::<MONITORINFO>() as u32,
+/// Whether a taskbar hides itself at that edge of the screen.
+unsafe fn hides_at(screen: RECT, edge: u32) -> bool {
+    let mut bar = APPBARDATA {
+        cbSize: size_of::<APPBARDATA>() as u32,
+        uEdge: edge,
+        rc: screen,
         ..Default::default()
     };
-    let screen = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-    if !GetMonitorInfoW(screen, &mut monitor).as_bool() {
-        return;
-    }
-    let screen = monitor.rcMonitor;
-    let hides_at = |edge: u32| {
-        let mut bar = APPBARDATA {
-            cbSize: size_of::<APPBARDATA>() as u32,
-            uEdge: edge,
-            rc: screen,
-            ..Default::default()
-        };
-        SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut bar) != 0
-    };
+    SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut bar) != 0
+}
+
+/// A taskbar that hides itself comes out when the pointer reaches the edge of
+/// the screen, unless a window covers that edge to its last pixel. `page` as
+/// it was, if nothing would be left of it: then it isn't on that screen.
+fn beside_the_taskbar(page: RECT, screen: RECT, hides_at: impl Fn(u32) -> bool) -> RECT {
+    let mut rest = page;
     if hides_at(ABE_TOP) {
-        page.top = page.top.max(screen.top + TASKBAR_EDGE);
+        rest.top = rest.top.max(screen.top + TASKBAR_EDGE);
     }
     if hides_at(ABE_BOTTOM) {
-        page.bottom = page.bottom.min(screen.bottom - TASKBAR_EDGE);
+        rest.bottom = rest.bottom.min(screen.bottom - TASKBAR_EDGE);
     }
     if hides_at(ABE_LEFT) {
-        page.left = page.left.max(screen.left + TASKBAR_EDGE);
+        rest.left = rest.left.max(screen.left + TASKBAR_EDGE);
     }
     if hides_at(ABE_RIGHT) {
-        page.right = page.right.min(screen.right - TASKBAR_EDGE);
+        rest.right = rest.right.min(screen.right - TASKBAR_EDGE);
+    }
+    let is_empty = rest.right <= rest.left || rest.bottom <= rest.top;
+    if is_empty {
+        page
+    } else {
+        rest
     }
 }
 
@@ -635,5 +645,35 @@ mod tests {
             assert_eq!(page(hwnd), size);
             DestroyWindow(hwnd).unwrap();
         }
+    }
+
+    /// Maximized on the upper of two screens and sent to the lower one, with
+    /// a taskbar that hides itself.
+    #[test]
+    fn a_hidden_taskbar_takes_its_edge_and_never_the_page() {
+        let screen = |top: i32| RECT {
+            left: 0,
+            top,
+            right: 1920,
+            bottom: top + 1080,
+        };
+        let sides = |page: RECT| [page.left, page.top, page.right, page.bottom];
+        let lower = screen(1080);
+        for (at, left) in [
+            (ABE_LEFT, [2, 1080, 1920, 2160]),
+            (ABE_TOP, [0, 1082, 1920, 2160]),
+            (ABE_RIGHT, [0, 1080, 1918, 2160]),
+            (ABE_BOTTOM, [0, 1080, 1920, 2158]),
+        ] {
+            let page = beside_the_taskbar(lower, lower, |edge| edge == at);
+            assert_eq!(sides(page), left);
+        }
+        assert_eq!(
+            sides(beside_the_taskbar(lower, lower, |_| false)),
+            sides(lower)
+        );
+        // Taken for a window of the upper screen, nothing would be left.
+        let page = beside_the_taskbar(lower, screen(0), |edge| edge == ABE_BOTTOM);
+        assert_eq!(sides(page), sides(lower));
     }
 }
