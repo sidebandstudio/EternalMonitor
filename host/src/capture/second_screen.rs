@@ -2175,6 +2175,8 @@ pub(crate) trait Driver {
             Err(Err("display task failed"))
         }
     }
+    /// Windows added the requested display after the task stopped answering.
+    fn enabled_late(&self) {}
     /// Bring a display that just attached to `wanted`, the mode asked for
     /// now, and return it as it ends up. None leaves the mode to Windows.
     /// And whether the change was undone, because the PC's own screens moved
@@ -2345,6 +2347,57 @@ fn identified_output(
     chosen.cloned()
 }
 
+/// A queued or running Enable outlives the program that asked for it.
+/// Keep the mirror and the original claim while it finishes. A new name
+/// alone could be a dock plugged in while we waited.
+#[cfg(any(windows, test, debug_assertions))]
+fn wait_for_late_enable(
+    shared: &SharedControl,
+    driver: &impl Driver,
+    selected: impl Fn() -> bool,
+    timeout: Duration,
+) -> AttachResult {
+    let start = driver.now();
+    let mut left = None;
+    info!("The display task is still pending — watching for the second screen");
+    loop {
+        if !selected() {
+            return AttachResult::Cancelled;
+        }
+        if shared.client_connected() {
+            left = None;
+        } else if driver
+            .now()
+            .duration_since(*left.get_or_insert_with(|| driver.now()))
+            >= RELEASE_GRACE
+        {
+            return AttachResult::Cancelled;
+        }
+        if let Some(paths) = driver
+            .active_paths()
+            .filter(|paths| paths.len() >= 2 && paths.iter().any(|path| path.virtual_display))
+        {
+            if let Some(output) = identified_output(&listed(shared, driver), &paths) {
+                if !selected() || !claim_start(shared, |_| {}) {
+                    return AttachResult::Cancelled;
+                }
+                info!(
+                    waited_ms = driver.now().duration_since(start).as_millis() as u64,
+                    "The second screen appeared after the task stopped answering"
+                );
+                driver.enabled_late();
+                *shared.vdd_output.lock() = None;
+                shared.vdd_worker.queue.lock().cleanup = None;
+                return AttachResult::Attached(output);
+            }
+        }
+        if driver.now().duration_since(start) >= timeout {
+            return AttachResult::TimedOut;
+        }
+        driver.sleep(super::VDD_POLL_INTERVAL);
+    }
+}
+
 /// Turn the display on, wait for it to attach, and record the result. A
 /// viewer leaving does not cancel it. Stop, a mode change or quitting does.
 /// Capture keeps mirroring throughout.
@@ -2494,7 +2547,20 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             .windows_10_enables
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    if let Err(report) = enabled {
+    let waiting_since = driver.now();
+    let late = if enabled.is_err_and(crate::vdd::enable_may_finish)
+        && !was_on
+        && !pending
+        && driver.turned_on() == TurnedOn::Beside
+    {
+        match wait_for_late_enable(shared, driver, selected, timeout) {
+            AttachResult::TimedOut => None,
+            result => Some(result),
+        }
+    } else {
+        None
+    };
+    if let (Err(report), None) = (enabled, &late) {
         warn!(
             second_screen_fallback = "enable_failed",
             reason = crate::vdd::enable_failure_reason(report),
@@ -2518,11 +2584,15 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         }
         drop((state, status));
         if on_windows_10 {
-            windows_10_start_done(shared, driver, "enable_failed", Duration::ZERO);
+            windows_10_start_done(
+                shared,
+                driver,
+                "enable_failed",
+                driver.now().duration_since(waiting_since),
+            );
         }
         return;
     }
-    let waiting_since = driver.now();
     // No wait for a display that can't attach.
     let turned_on = driver.turned_on();
     let confirm = || {
@@ -2541,7 +2611,9 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             output.map(AttachResult::Attached)
         }
     };
-    let result = if turned_on != TurnedOn::Beside {
+    let result = if let Some(result) = late {
+        result
+    } else if turned_on != TurnedOn::Beside {
         AttachResult::TimedOut
     } else if let Some(result) = confirm() {
         result
@@ -3474,6 +3546,11 @@ impl Driver for WindowsDriver<'_> {
             self.note_start();
         }
         result
+    }
+
+    fn enabled_late(&self) {
+        crate::vdd::enabled_late();
+        self.note_start();
     }
 
     fn settle(&self, chosen: OutputInfo, wanted: Option<VddMode>) -> (OutputInfo, bool, bool) {
@@ -6189,13 +6266,16 @@ mod tests {
             };
             connect_and_attach(&shared, &driver);
             if !during {
+                assert_eq!(driver.elapsed.get(), secs(1.0) + ATTACH_TIMEOUT);
                 mirror();
             }
             run(&shared, &driver, ATTACH_TIMEOUT, false);
-            assert_eq!(
-                *driver.toggles.borrow(),
-                [(secs(1.0) + MIN_TOGGLE_GAP, false)]
-            );
+            let delay = if during {
+                MIN_TOGGLE_GAP
+            } else {
+                ATTACH_TIMEOUT
+            };
+            assert_eq!(*driver.toggles.borrow(), [(secs(1.0) + delay, false)]);
             assert!(!needs_release(&shared));
         }
     }
@@ -8128,6 +8208,76 @@ mod tests {
         assert_eq!(*shared.vdd_status.lock(), VddStatus::Active);
         assert_eq!(remembered_failure(shared), None);
         assert_eq!(tick(shared, driver), Step::Switch);
+    }
+
+    #[test]
+    fn a_late_enable_moves_the_same_viewer_onto_the_identified_display() {
+        for report in [Err("display task timed out"), Err("display task queued")] {
+            let shared = second_screen_selected();
+            let screens = |elapsed| {
+                let mut screens = vec![output("panel", true)];
+                if elapsed >= secs(16.0) {
+                    let mut dock = output("dock", false);
+                    dock.left = 1920;
+                    screens.push(dock);
+                }
+                if elapsed >= secs(22.0) {
+                    screens.push(output("virtual", false));
+                }
+                screens
+            };
+            let read = |elapsed| Some(paths(&screens(elapsed)));
+            let waiting = |elapsed| {
+                assert!(elapsed <= secs(22.5));
+                assert_eq!(*shared.vdd_status.lock(), VddStatus::Attaching);
+            };
+            let driver = FakeDriver {
+                screens: Some(&screens),
+                paths: Some(&read),
+                enable_fails: Some(report),
+                ..FakeDriver::new(secs(16.0), None, &waiting)
+            };
+            connect_and_attach(&shared, &driver);
+            assert_streams(&shared, &driver, "virtual");
+            assert_eq!(driver.calls(), [Call::Prepare, Call::Enable, Call::Settle]);
+            assert_eq!(reusable_output(&shared).as_deref(), Some("virtual"));
+        }
+    }
+
+    #[test]
+    fn a_late_enable_cannot_take_a_dock_or_override_a_stop() {
+        let shared = second_screen_selected();
+        let stop = Once::at(secs(19.0));
+        let screens = |elapsed| {
+            let mut screens = vec![output("panel", true)];
+            if elapsed >= secs(16.0) {
+                screens.push(output("dock", false));
+            }
+            screens
+        };
+        let read = |elapsed| Some(paths(&screens(elapsed)));
+        let on_sleep = |elapsed| {
+            stop.run(elapsed, || stream_stopped(&shared));
+        };
+        let driver = FakeDriver {
+            screens: Some(&screens),
+            paths: Some(&read),
+            enable_fails: Some(Err("display task timed out")),
+            ..FakeDriver::new(secs(16.0), None, &on_sleep)
+        };
+        connect_and_attach(&shared, &driver);
+        assert!(stop.done.get());
+        assert_eq!(
+            driver.calls(),
+            [
+                Call::Prepare,
+                Call::Enable,
+                Call::Report(Failure::Cancelled(secs(3.0))),
+                Call::Disable,
+            ]
+        );
+        assert!(!needs_release(&shared));
+        assert_eq!(remembered_failure(&shared), None);
     }
 
     #[test]

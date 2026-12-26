@@ -174,6 +174,15 @@ impl TaskGate {
         }
     }
 
+    /// The requested output arrived. Keep ownership for cleanup, without
+    /// assuming the scheduled instance has finished or caching its result.
+    fn enabled_late(&mut self) {
+        if matches!(self.stuck, Some((_, true))) && self.health == VddTaskHealth::NotResponding {
+            self.health = VddTaskHealth::Ok;
+            self.stuck = None;
+        }
+    }
+
     fn after(&mut self, enabled: bool, outcome: TaskOutcome, now: Instant) {
         self.known_enabled = None;
         if enabled
@@ -208,6 +217,11 @@ impl TaskGate {
 /// Current health of the driver tasks, for the GUI.
 pub fn task_health() -> VddTaskHealth {
     TASKS.health()
+}
+
+#[cfg(windows)]
+pub(crate) fn enabled_late() {
+    TASKS.gate.lock().enabled_late();
 }
 
 /// The user started or restarted the stream: missing driver tasks are looked
@@ -1109,6 +1123,23 @@ mod tests {
             gate.before(true, Purpose::Attempt, now + Duration::from_secs(5)),
             Gate::Refuse
         );
+    }
+
+    #[test]
+    fn a_confirmed_late_display_clears_only_its_own_timeout_and_still_needs_cleanup() {
+        let now = Instant::now();
+        let mut gate = TaskGate::new();
+        for outcome in [TaskOutcome::TimedOut, TaskOutcome::Queued] {
+            gate.after(true, outcome, now);
+            gate.enabled_late();
+            assert_eq!(gate.health, VddTaskHealth::Ok);
+            assert!(gate.enable_ran);
+            assert_eq!(gate.before(false, Purpose::Cleanup, now), Gate::Run);
+            gate.after(false, outcome, now);
+            gate.enabled_late();
+            assert_eq!(gate.health, VddTaskHealth::NotResponding);
+            assert_eq!(gate.before(true, Purpose::Attempt, now), Gate::Refuse);
+        }
     }
 
     #[test]
