@@ -466,11 +466,12 @@ impl ConfigSource for SharedConfigSource<'_> {
     }
 
     fn more(&self) -> u32 {
+        use eternal_wire::v2::control::{MORE_COLOURS, MORE_TOUCH};
         // A graphics tablet has only its Pencil.
         if !self.tablet_mode() && self.shared.input.touch() == crate::input::Touch::Ready {
-            eternal_wire::v2::control::MORE_TOUCH
+            MORE_COLOURS | MORE_TOUCH
         } else {
-            0
+            MORE_COLOURS
         }
     }
 
@@ -3954,9 +3955,10 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn a_graphics_tablet_has_no_touchscreen() {
+        use eternal_wire::v2::control::{MORE_COLOURS, MORE_TOUCH};
         let mut shared = SharedControl::new(9876, 15_000_000);
         let _input = shared.input.begin(Default::default());
-        for (tablet_mode, more) in [(false, eternal_wire::v2::control::MORE_TOUCH), (true, 0)] {
+        for (tablet_mode, more) in [(false, MORE_COLOURS | MORE_TOUCH), (true, MORE_COLOURS)] {
             shared.tablet_mode = tablet_mode;
             let config = SharedConfigSource {
                 shared: &shared,

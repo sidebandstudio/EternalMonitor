@@ -20,6 +20,8 @@ use crate::gpu::{GpuInfo, GpuVendor};
 use crate::supervisor::Publisher;
 
 pub(crate) mod amf;
+#[cfg(test)]
+mod colours;
 pub mod input;
 use input::{select_input, EncoderInput};
 mod keeping_up;
@@ -2028,6 +2030,9 @@ fn session_context(
     encoder.set_width(args.size.0);
     encoder.set_height(args.size.1);
     encoder.set_format(args.pixel_format);
+    // The table our conversions use, for the stream to say so. FFmpeg's NVENC
+    // ignores this for BGRA: it asks the card for BT.601 and says that.
+    encoder.set_colorspace(ffmpeg_next::color::Space::BT709);
     if args.legacy_pts {
         encoder.set_time_base(ffmpeg_next::Rational(1, 60));
     } else {

@@ -197,6 +197,8 @@ impl Scaler {
         if result < 0 {
             return Err(ffmpeg_next::Error::from(result));
         }
+        // SAFETY: the context is open.
+        unsafe { convert_with_bt709(context)? };
         Ok(scaler)
     }
 
@@ -254,6 +256,25 @@ impl Scaler {
         }
         Ok(())
     }
+}
+
+/// BT.709, video range, as the stream is labelled (`session_context`).
+/// swscale starts with BT.601.
+///
+/// # Safety
+/// `context` must be open.
+unsafe fn convert_with_bt709(
+    context: *mut ffmpeg_next::ffi::SwsContext,
+) -> Result<(), ffmpeg_next::Error> {
+    use ffmpeg_next::ffi::{sws_getCoefficients, sws_setColorspaceDetails, SWS_CS_ITU709};
+    let result = unsafe {
+        let table = sws_getCoefficients(SWS_CS_ITU709);
+        sws_setColorspaceDetails(context, table, 0, table, 0, 0, 1 << 16, 1 << 16)
+    };
+    if result < 0 {
+        return Err(ffmpeg_next::Error::from(result));
+    }
+    Ok(())
 }
 
 impl Drop for Scaler {
@@ -564,7 +585,7 @@ mod tests {
         let frame_bytes = width as usize * 4 * height as usize;
         let copied = copied_frame(&rows[..frame_bytes], width as usize * 4, width, height);
         let mut converted = ffmpeg_next::frame::Video::new(format, width, height);
-        ffmpeg_next::software::scaling::Context::get(
+        let mut scaler = ffmpeg_next::software::scaling::Context::get(
             Pixel::BGRA,
             width,
             height,
@@ -573,9 +594,9 @@ mod tests {
             height,
             ffmpeg_next::software::scaling::Flags::FAST_BILINEAR,
         )
-        .unwrap()
-        .run(&copied, &mut converted)
         .unwrap();
+        unsafe { convert_with_bt709(scaler.as_mut_ptr()) }.unwrap();
+        scaler.run(&copied, &mut converted).unwrap();
         converted
     }
 

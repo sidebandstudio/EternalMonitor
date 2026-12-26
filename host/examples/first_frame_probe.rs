@@ -159,7 +159,7 @@ fn main() {
     }
 }
 
-/// BT.601 limited-range YUV 4:2:0 to RGB for one pixel.
+/// BT.709 limited-range YUV 4:2:0 to RGB for one pixel.
 fn rgb_at(frame: &ffmpeg_next::frame::Video, x: usize, y: usize) -> (u8, u8, u8) {
     let luma = f32::from(frame.data(0)[y * frame.stride(0) + x]);
     let u = f32::from(frame.data(1)[(y / 2) * frame.stride(1) + x / 2]) - 128.0;
@@ -167,9 +167,9 @@ fn rgb_at(frame: &ffmpeg_next::frame::Video, x: usize, y: usize) -> (u8, u8, u8)
     let c = 1.164 * (luma - 16.0);
     let clamp = |value: f32| value.round().clamp(0.0, 255.0) as u8;
     (
-        clamp(c + 1.596 * v),
-        clamp(c - 0.392 * u - 0.813 * v),
-        clamp(c + 2.017 * u),
+        clamp(c + 1.793 * v),
+        clamp(c - 0.213 * u - 0.533 * v),
+        clamp(c + 2.112 * u),
     )
 }
 

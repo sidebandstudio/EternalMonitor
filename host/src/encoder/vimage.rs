@@ -1,7 +1,7 @@
 //! Accelerate's BGRA conversion on macOS. The Windows encoder path is unchanged.
 //! ABI declarations follow the macOS SDK's vImage_Types.h and Conversion.h.
-//! [`Converter`] feeds FFmpeg (BT.601 planar); [`Nv12Converter`] feeds the
-//! direct VideoToolbox encoder (BT.709 biplanar).
+//! [`Converter`] feeds FFmpeg (planar); [`Nv12Converter`] feeds the direct
+//! VideoToolbox encoder (biplanar). Both convert with BT.709.
 use ffmpeg_next::{format::Pixel, frame::Video};
 use std::ffi::c_void;
 
@@ -29,7 +29,6 @@ struct PixelRange {
 
 #[link(name = "Accelerate", kind = "framework")]
 extern "C" {
-    static kvImage_ARGBToYpCbCrMatrix_ITU_R_601_4: *const Matrix;
     static kvImage_ARGBToYpCbCrMatrix_ITU_R_709_2: *const Matrix;
     fn vImageConvert_ARGBToYpCbCr_GenerateConversion(
         matrix: *const Matrix,
@@ -68,10 +67,10 @@ const YPCBCR_420_BIPLANAR: u32 = 4;
 impl Converter {
     pub(super) fn new() -> Result<Self, String> {
         let mut info = Self { opaque: [0; 128] };
-        // BT.601 limited range, matching swscale's existing BGRA -> YUV420P path.
+        // BT.709 limited range, as swscale converts (`input::Scaler`).
         let error = unsafe {
             vImageConvert_ARGBToYpCbCr_GenerateConversion(
-                kvImage_ARGBToYpCbCrMatrix_ITU_R_601_4,
+                kvImage_ARGBToYpCbCrMatrix_ITU_R_709_2,
                 &VIDEO_RANGE,
                 &mut info,
                 0,
@@ -270,16 +269,10 @@ mod tests {
             }
             let mut reference = Video::new(Pixel::YUV420P, width, height);
             let mut output = Video::new(Pixel::YUV420P, width, height);
-            let mut scaler = ffmpeg_next::software::scaling::Context::get(
-                Pixel::BGRA,
-                width,
-                height,
-                Pixel::YUV420P,
-                width,
-                height,
-                ffmpeg_next::software::scaling::Flags::FAST_BILINEAR,
-            )
-            .unwrap();
+            let mut scaler =
+                super::super::input::conversion_context(Pixel::YUV420P, width, height, 1)
+                    .unwrap()
+                    .unwrap();
             scaler.run(&src, &mut reference).unwrap();
             converter
                 .convert(src.data(0), width, height, stride, &mut output)
