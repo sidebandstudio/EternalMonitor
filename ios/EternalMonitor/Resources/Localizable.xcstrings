@@ -14481,7 +14481,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC の画面がすべてオフになっています。"
+            "value" : "コンピューターの画面がすべてオフになっています。"
           }
         },
         "ko" : {
@@ -18173,13 +18173,13 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC で EternalMonitor が開いたら、もう一度お試しください。"
+            "value" : "コンピューターで EternalMonitor が開いたら、もう一度お試しください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC에서 EternalMonitor가 열리면 다시 시도하세요."
+            "value" : "컴퓨터에서 EternalMonitor가 열리면 다시 시도하세요."
           }
         },
         "pt-BR" : {
@@ -18386,13 +18386,13 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC の電源を入れて EternalMonitor を開いてから、もう一度お試しください。"
+            "value" : "コンピューターの電源を入れて EternalMonitor を開いてから、もう一度お試しください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC를 켜고 EternalMonitor를 연 다음 다시 시도하세요."
+            "value" : "컴퓨터를 켜고 EternalMonitor를 연 다음 다시 시도하세요."
           }
         },
         "pt-BR" : {
@@ -19664,13 +19664,13 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "アドレスを取得できません。代わりに、PC に表示されたコードをスキャンしてください。"
+            "value" : "アドレスを取得できません。代わりに、コンピューターに表示されたコードをスキャンしてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "주소를 가져올 수 없습니다. 대신 PC에 표시된 코드를 스캔하세요."
+            "value" : "주소를 가져올 수 없습니다. 대신 컴퓨터에 표시된 코드를 스캔하세요."
           }
         },
         "pt-BR" : {
@@ -19877,13 +19877,13 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC が戻り次第、接続します。"
+            "value" : "コンピューターが戻り次第、接続します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC가 돌아오면 바로 연결합니다."
+            "value" : "컴퓨터가 돌아오면 바로 연결합니다."
           }
         },
         "pt-BR" : {
@@ -19948,13 +19948,13 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC が戻って EternalMonitor が開いたら、接続します。"
+            "value" : "コンピューターが戻って EternalMonitor が開いたら、接続します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC가 돌아오고 EternalMonitor가 열리면 연결합니다."
+            "value" : "컴퓨터가 돌아오고 EternalMonitor가 열리면 연결합니다."
           }
         },
         "pt-BR" : {
@@ -21936,13 +21936,13 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC のスリープを解除し、EternalMonitor が開いていることを確認してください。"
+            "value" : "コンピューターのスリープを解除し、EternalMonitor が開いていることを確認してください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC의 절전 모드를 해제하고 EternalMonitor가 열려 있는지 확인하세요."
+            "value" : "컴퓨터의 절전 모드를 해제하고 EternalMonitor가 열려 있는지 확인하세요."
           }
         },
         "pt-BR" : {
@@ -34914,7 +34914,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No se pudieron borrar los PC vinculados de este iPad."
+            "value" : "No se pudieron borrar las computadoras vinculadas de este iPad."
           }
         },
         "fr" : {
@@ -36287,7 +36287,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "터치, 화면, 그리기 설정은 이제 %@에 있습니다. 그 PC에서 EternalMonitor를 열고 [iPad 설정]을 클릭하세요."
+            "value" : "터치, 화면, 그리기 설정은 이제 %@에 있습니다. 그 컴퓨터에서 EternalMonitor를 열고 [iPad 설정]을 클릭하세요."
           }
         },
         "pt-BR" : {
@@ -44703,13 +44703,13 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "もう一度使うには、PC に表示されるコードでペアリングします。"
+            "value" : "もう一度使うには、コンピューターに表示されるコードでペアリングします。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "다시 사용하려면 PC에 표시되는 코드로 페어링하세요."
+            "value" : "다시 사용하려면 컴퓨터에 표시되는 코드로 페어링하세요."
           }
         },
         "pt-BR" : {

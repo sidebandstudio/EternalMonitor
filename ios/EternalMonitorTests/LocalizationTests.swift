@@ -65,7 +65,11 @@ final class LocalizationTests: XCTestCase {
             let strings = try table(language.rawValue)
             for key in ["Press a key on it, then try again.", "Press a key on it. We'll connect as soon as it wakes.",
                         "Asleep. The buttons come back when it wakes up.", "Over Wi-Fi, each one asks for its code again",
-                        "Remote keyboard"] {
+                        "Remote keyboard", "None of its screens are on.", "Try again once EternalMonitor is open on it.",
+                        "Turn it on and open EternalMonitor, then try again.", "We'll connect as soon as it's back.",
+                        "We'll connect once it's back and EternalMonitor is open.", "Wake it up, and check that EternalMonitor is open.",
+                        "We can't get its address. Scan the code it shows instead.", "To use it again, you pair it with the code it shows.",
+                        "Could not remove saved pairings from this iPad.", "EternalMonitor should be open there"] {
                 let text = try XCTUnwrap(strings[key], "\(language.rawValue): \(key)")
                 XCTAssertNil(text.range(of: #"\bPC|ПК"#, options: .regularExpression), "\(language.rawValue): \(text)")
             }
