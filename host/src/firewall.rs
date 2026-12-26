@@ -38,7 +38,7 @@ pub const PRIVATE: u32 = 2;
 pub const PUBLIC: u32 = 4;
 
 /// One profile in use on a connected network.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Profile {
     pub bit: u32,
     pub on: bool,
@@ -50,7 +50,7 @@ pub struct Profile {
 /// An inbound rule, as far as the verdict needs it. Text fields hold what
 /// Windows stores (`*` or empty means any); `None` is a field that could not
 /// be read, which the verdict treats as unknown, never as any.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Rule {
     /// The program path as stored, which may use `%ProgramFiles%` and the
     /// like. Empty: the rule is for every program.
@@ -322,6 +322,60 @@ impl Verdict {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StreamProof {
+    address: std::net::Ipv4Addr,
+    policy: u64,
+    confirmed: bool,
+}
+
+#[cfg(any(windows, test))]
+impl StreamProof {
+    fn new(
+        address: std::net::Ipv4Addr,
+        network: Network,
+        exe: &Path,
+        port: u16,
+        profiles: &[Profile],
+        rules: &[Rule],
+    ) -> Self {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        (network, exe, port, profiles, rules).hash(&mut hash);
+        Self {
+            address,
+            policy: hash.finish(),
+            confirmed: false,
+        }
+    }
+
+    fn confirm(&mut self, source: crate::transport::link::PeerId) {
+        if source.link == crate::transport::link::LinkId::Udp
+            && source.local_ip == Some(self.address)
+        {
+            self.confirmed = true;
+        }
+    }
+}
+
+/// Only the destination address of a UDP report for completed video
+/// counts. Never wait on the policy reader from a transport thread.
+#[cfg(windows)]
+pub(crate) fn streamed(source: crate::transport::link::PeerId) {
+    if let Ok(mut current) = LATEST.try_lock() {
+        if let Some(proof) = current.as_mut().and_then(|r| r.proof.as_mut()) {
+            proof.confirm(source);
+        }
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn resumed() {
+    if let Ok(mut latest) = LATEST.lock() {
+        *latest = None;
+    }
+}
+
 /// What the firewall does to this exe's inbound UDP on each network in use.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
@@ -342,6 +396,8 @@ pub struct Report {
     pub bypass_rules: usize,
     /// The PC has a home network address (see [`crate::network::Reach::Lan`]).
     pub lan: bool,
+    // Never persisted or included in the policy summary.
+    proof: Option<StreamProof>,
 }
 
 /// What the home page may say: a block certain on every network in use,
@@ -357,6 +413,20 @@ pub enum CertainBlock {
 }
 
 impl Report {
+    pub(crate) fn streamed(&self) -> bool {
+        self.proof.as_ref().is_some_and(|p| p.confirmed)
+    }
+
+    #[cfg(any(windows, test))]
+    fn keep_confirmation(&mut self, previous: &Self) {
+        if let (Some(new), Some(old)) = (&mut self.proof, &previous.proof) {
+            new.confirmed = old.confirmed
+                && old.address == new.address
+                && old.policy == new.policy
+                && self.profiles == previous.profiles;
+        }
+    }
+
     /// The whole picture in one word for the log.
     pub fn verdict(&self) -> &'static str {
         let blocking = self.profiles.iter().filter(|(_, v)| v.blocks()).count();
@@ -381,7 +451,8 @@ impl Report {
     /// identify the network, any active permission silences the warning.
     pub(crate) fn missing_permission(&self) -> bool {
         let allowed = |(_, verdict): &(u32, Verdict)| *verdict == Verdict::Allowed;
-        self.lan
+        !self.streamed()
+            && self.lan
             && self.verdict() == "no_rule"
             && self.bypass_rules == 0
             && !self.profiles.iter().any(allowed)
@@ -394,7 +465,8 @@ impl Report {
     /// `None`, and the log line says what is known.
     pub fn certain_block(&self) -> Option<CertainBlock> {
         let fixable = |v: &Verdict| matches!(v, Verdict::Blocked | Verdict::BlocksAll);
-        if !self.lan
+        if self.streamed()
+            || !self.lan
             || self.bypass_rules > 0
             || self.profiles.is_empty()
             || !self.profiles.iter().all(|(_, v)| fixable(v))
@@ -676,6 +748,7 @@ pub fn judge(
         scoped_block_rules: count(on, &unsure),
         bypass_rules,
         lan,
+        proof: None,
     }
 }
 
@@ -766,8 +839,11 @@ fn observe(read: Result<Report, String>, failed: &mut bool) {
     };
     READS.fetch_add(1, std::sync::atomic::Ordering::Release);
     match read {
-        Ok(report) => {
+        Ok(mut report) => {
             *failed = false;
+            if let Some(previous) = latest.as_ref() {
+                report.keep_confirmation(previous);
+            }
             if latest.as_ref() == Some(&report) {
                 return;
             }
@@ -822,7 +898,7 @@ pub fn watch(port: u16) {
 /// A network and its adapter are separate identities. A Wi-Fi card
 /// can join another network without Windows changing its adapter id.
 #[cfg(any(windows, test))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Network {
     adapter: u128,
     network: u128,
@@ -951,13 +1027,18 @@ pub(crate) mod windows_policy {
         let policy: INetFwPolicy2 =
             unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER)? };
         let mut profiles = current_profiles(&policy)?;
-        let (lan, _) = network_for_address(&mut profiles, shown);
+        let (lan, selected) = network_for_address(&mut profiles, shown);
         let rules = inbound_rules(&policy)?;
         super::DISCOVERY_BLOCKED.store(
             super::discovery_blocked(&profiles, &rules, exe),
             std::sync::atomic::Ordering::Relaxed,
         );
         let mut report = judge(&profiles, &rules, exe, port, lan, super::machine_env);
+        if let (Some(address), Some(network)) = (shown, selected) {
+            report.proof = Some(super::StreamProof::new(
+                address, network, exe, port, &profiles, &rules,
+            ));
+        }
         // An administrator may have changed the default for a profile.
         for (bit, verdict) in &mut report.profiles {
             if *verdict == super::Verdict::NoRule {
@@ -1268,6 +1349,77 @@ mod tests {
         assert_eq!(both.verdict(), "no_rule");
         assert!(!both.missing_permission());
         assert!(read(&[on(PUBLIC)]).missing_permission());
+    }
+
+    #[test]
+    fn a_confirmed_picture_silences_only_the_unchanged_network() {
+        use crate::transport::link::PeerId;
+        let address = std::net::Ipv4Addr::new(192, 168, 1, 2);
+        let home = Network {
+            adapter: 1,
+            network: 10,
+            profile: PUBLIC,
+        };
+        let reading = |net: Network, exe: &str, port, rules: &[Rule]| {
+            let profiles = [on(net.profile)];
+            let mut report = judge(&profiles, rules, Path::new(exe), port, true, env);
+            report.proof = Some(StreamProof::new(
+                address,
+                net,
+                Path::new(exe),
+                port,
+                &profiles,
+                rules,
+            ));
+            report
+        };
+        let mut previous = reading(home, EXE, PORT, &[]);
+        let mut device = PeerId::udp("192.168.1.8:23001".parse().unwrap());
+        for ip in [None, Some([100, 64, 0, 2].into())] {
+            device.local_ip = ip;
+            previous.proof.as_mut().unwrap().confirm(device);
+        }
+        previous.proof.as_mut().unwrap().confirm(PeerId::usb(1));
+        assert!(previous.missing_permission());
+        device.local_ip = Some(address);
+        previous.proof.as_mut().unwrap().confirm(device);
+        assert!(!previous.missing_permission());
+        let mut next = reading(home, EXE, PORT, &[]);
+        next.keep_confirmation(&previous);
+        assert!(next.streamed());
+        for mut changed in [
+            reading(Network { adapter: 3, ..home }, EXE, PORT, &[]),
+            reading(
+                Network {
+                    network: 11,
+                    ..home
+                },
+                EXE,
+                PORT,
+                &[],
+            ),
+            reading(
+                Network {
+                    profile: PRIVATE,
+                    ..home
+                },
+                EXE,
+                PORT,
+                &[],
+            ),
+            reading(home, "new.exe", PORT, &[]),
+            reading(home, EXE, PORT + 1, &[]),
+            reading(
+                home,
+                EXE,
+                PORT,
+                &[Rule::unscoped("other.exe", true, PUBLIC)],
+            ),
+        ] {
+            changed.keep_confirmation(&previous);
+            assert!(changed.missing_permission());
+        }
+        assert!(reading(home, EXE, PORT, &[]).missing_permission());
     }
 
     #[test]

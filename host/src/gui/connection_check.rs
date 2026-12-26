@@ -377,6 +377,7 @@ fn firewall_row(report: Option<&firewall::Report>, waiting: bool, link: Link) ->
         return row(Checking, tr("Checking the firewall…"));
     }
     match report {
+        Some(r) if r.streamed() => row(Good, tr("It lets your iPad through.")),
         Some(r) if firewall_fix_offered(Some(r)) => row(
             Attention,
             tr("It's blocking EternalMonitor. Click Fix it, and Windows asks for permission."),

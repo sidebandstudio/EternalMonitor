@@ -1855,7 +1855,14 @@ impl Session {
         let mut actions = match message {
             ControlMessage::Bye(reason) => self.handle_bye(reason, now),
             ControlMessage::KeyframeRequest(request) => self.handle_keyframe(request, now),
-            ControlMessage::ReceiverReport(report) => self.handle_report(report, config, now),
+            ControlMessage::ReceiverReport(report) => {
+                let actions = self.handle_report(report, config, now);
+                #[cfg(windows)]
+                if report.frames_complete > 0 && actions.frames_sent_since_report > 0 {
+                    crate::firewall::streamed(source);
+                }
+                actions
+            }
             ControlMessage::Ping(ping) => self.handle_ping(ping, now),
             ControlMessage::InputEvent(event) => {
                 self.handle_input(event, datagram.map(|(seq, _)| seq), now)
