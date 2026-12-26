@@ -220,7 +220,8 @@ struct ControlPanel: View, Equatable {
                           on: drawing, id: "display.drawingMode")
             }
             if facts.pcDecides {
-                note(L("To change the mode or the text size, use EternalMonitor on your PC."), "info.circle")
+                // A PC as old as that has no text size.
+                note(L("To change the mode, use EternalMonitor on your PC."), "info.circle")
             }
             if let failure = facts.failure {
                 note(failure.sentence(mac: mac), "exclamationmark.triangle", Theme.warning)

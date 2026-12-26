@@ -345,7 +345,10 @@ final class ControlPanelTests: UITestCase {
             XCTAssertFalse(app.buttons[hidden].exists, hidden)
         }
         let sentence = NSPredicate(format: "label CONTAINS %@", "use EternalMonitor on your PC")
-        XCTAssertTrue(app.controlPanel.descendants(matching: .any).matching(sentence).firstMatch.exists)
+        let said = app.controlPanel.descendants(matching: .any).matching(sentence).firstMatch
+        XCTAssertTrue(said.exists)
+        XCTAssertFalse(said.label.contains("text size"), "it has none: \(said.label)")
+        capture("older-pc", app: app)
     }
 
     /// What 0.3.9 stored for the graphics tablet.

@@ -432,7 +432,7 @@ struct AddressScreen: View {
             let beside = tight && geometry.size.width > 560 && !textSize.isAccessibilitySize
             ConnectPage(margin: tight ? 10 : 54) {
                 ConnectTitle(text: L("Type your computer's address"), size: tight ? 26 : 34)
-                ConnectText(text: L("On the computer, open Settings, then Advanced. Copy the address you see there."))
+                ConnectText(text: L("On the computer, open Settings, then Advanced. In version 0.3, open Stream instead. Copy the address you see there."))
                 fields {
                     field(.host, L("Computer address"), "192.168.1.20", $entry.host, .URL)
                         .onChange(of: entry.host) { old, new in

@@ -14794,73 +14794,73 @@
         }
       }
     },
-    "On the computer, open Settings, then Advanced. Copy the address you see there." : {
+    "On the computer, open Settings, then Advanced. In version 0.3, open Stream instead. Copy the address you see there." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "على الكمبيوتر، افتح الإعدادات ثم «متقدم». انسخ العنوان الظاهر هناك."
+            "value" : "على الكمبيوتر، افتح الإعدادات ثم «متقدم». في الإصدار 0.3، افتح «البث» بدلًا من ذلك. انسخ العنوان الظاهر هناك."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Öffne auf dem Computer die Einstellungen und dann „Erweitert“. Übernimm die Adresse, die dort steht."
+            "value" : "Öffne auf dem Computer die Einstellungen und dann „Erweitert“, in Version 0.3 stattdessen „Stream“. Übernimm die Adresse, die dort steht."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "On the computer, open Settings, then Advanced. Copy the address you see there."
+            "value" : "On the computer, open Settings, then Advanced. In version 0.3, open Stream instead. Copy the address you see there."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "En la computadora, abre Ajustes y luego Avanzado. Copia la dirección que aparece allí."
+            "value" : "En la computadora, abre Ajustes y luego Avanzado. En la versión 0.3, abre Transmisión. Copia la dirección que aparece allí."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Sur l’ordinateur, ouvrez Paramètres, puis Avancé. Recopiez l'adresse affichée."
+            "value" : "Sur l’ordinateur, ouvrez Paramètres, puis Avancé. Dans la version 0.3, ouvrez plutôt Diffusion. Recopiez l'adresse affichée."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "कंप्यूटर पर सेटिंग्स और फिर “उन्नत” खोलें। वहाँ दिख रहा पता यहाँ लिखें।"
+            "value" : "कंप्यूटर पर सेटिंग्स और फिर “उन्नत” खोलें। संस्करण 0.3 में इसकी जगह “स्ट्रीम” खोलें। वहाँ दिख रहा पता यहाँ लिखें।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "コンピューターで「設定」、「詳細」の順に開き、表示されたアドレスを入力してください。"
+            "value" : "コンピューターで「設定」、「詳細」の順に開き、表示されたアドレスを入力してください。バージョン 0.3 では、代わりに「ストリーム」を開いてください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "컴퓨터에서 설정을 열고 고급을 여세요. 거기에 표시된 주소를 입력하세요."
+            "value" : "컴퓨터에서 설정을 열고 고급을 여세요. 버전 0.3에서는 대신 스트림을 여세요. 거기에 표시된 주소를 입력하세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No computador, abra Configurações e depois Avançado. Copie o endereço que aparece ali."
+            "value" : "No computador, abra Configurações e depois Avançado. Na versão 0.3, abra Transmissão. Copie o endereço que aparece ali."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "На компьютере откройте «Настройки», затем «Дополнительно». Введите адрес, который там показан."
+            "value" : "На компьютере откройте «Настройки», затем «Дополнительно». В версии 0.3 вместо этого откройте «Трансляция». Введите адрес, который там показан."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在电脑上打开“设置”，再打开“高级”。照着输入那里显示的地址。"
+            "value" : "在电脑上打开“设置”，再打开“高级”。在 0.3 版本中，请改为打开“串流”。照着输入那里显示的地址。"
           }
         }
       }
@@ -26296,73 +26296,73 @@
         }
       }
     },
-    "To change the mode or the text size, use EternalMonitor on your PC." : {
+    "To change the mode, use EternalMonitor on your PC." : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "لتغيير الوضع أو حجم النص، استخدم EternalMonitor على الكمبيوتر."
+            "value" : "لتغيير الوضع، استخدم EternalMonitor على الكمبيوتر."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Modus und Textgröße änderst du in EternalMonitor am PC."
+            "value" : "Den Modus änderst du in EternalMonitor am PC."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "To change the mode or the text size, use EternalMonitor on your PC."
+            "value" : "To change the mode, use EternalMonitor on your PC."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Para cambiar el modo o el tamaño del texto, usa EternalMonitor en tu PC."
+            "value" : "Para cambiar el modo, usa EternalMonitor en tu PC."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pour changer le mode ou la taille du texte, utilisez EternalMonitor sur votre PC."
+            "value" : "Pour changer le mode, utilisez EternalMonitor sur votre PC."
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "मोड या टेक्स्ट का आकार बदलने के लिए अपने PC पर EternalMonitor इस्तेमाल करें।"
+            "value" : "मोड बदलने के लिए अपने PC पर EternalMonitor इस्तेमाल करें।"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "モードや文字サイズを変えるには、PC の EternalMonitor を使ってください。"
+            "value" : "モードを変えるには、PC の EternalMonitor を使ってください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "모드나 텍스트 크기를 바꾸려면 PC의 EternalMonitor를 사용하세요."
+            "value" : "모드를 바꾸려면 PC의 EternalMonitor를 사용하세요."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Para mudar o modo ou o tamanho do texto, use o EternalMonitor no seu PC."
+            "value" : "Para mudar o modo, use o EternalMonitor no seu PC."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Чтобы сменить режим или размер текста, откройте EternalMonitor на ПК."
+            "value" : "Чтобы сменить режим, откройте EternalMonitor на ПК."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "如需更改模式或文字大小，请使用电脑上的 EternalMonitor。"
+            "value" : "如需更改模式，请使用电脑上的 EternalMonitor。"
           }
         }
       }
