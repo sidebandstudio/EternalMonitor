@@ -179,7 +179,7 @@ final class ConnectScreenTests: UITestCase {
     }
 
     func testCableBreakShowsOnlyTheWaitAndStopOverThePicture() {
-        let app = launch("reconnecting-picture")
+        let app = launch("reconnecting-picture", given: "Main Mac")
         XCTAssertTrue(app.staticTexts["display.reconnecting"].waitForExistence(timeout: 12))
         XCTAssertFalse(app.controlsHandle.exists)
         XCTAssertFalse(app.buttons["display.useAnother"].exists)
