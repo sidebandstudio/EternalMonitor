@@ -59,6 +59,61 @@ final class StreamRecoveryTests: XCTestCase {
         XCTAssertEqual(manager.state, .connected)
     }
 
+    func testRestartNoticeCanEndJustBeforeTheFiveSecondTimer() async throws {
+        let host = FakeUDPHost()
+        let manager = try await streaming(host)
+        let units = try twoGOPs()
+        host.sendFrame(units[1], seq: 2, isKeyframe: false)
+        host.sendFrame(units[3], seq: 4, isKeyframe: false)
+        try await until("the decoder is waiting") {
+            manager.debugState.decodedFrames == 2 && manager.videoDecoder?.keyframeWaitUs != nil
+        }
+        host.sendHeartbeat(notice: Heartbeat.noticeRestarting)
+        try await until("restart") { manager.pcRestarting }
+        host.sendHeartbeat(notice: Heartbeat.noticeRestarting)
+        try await until("approaching the decoder deadline") { (manager.videoDecoder?.keyframeWaitUs ?? 0) > 4_000_000 }
+        host.sendHeartbeat()
+        try await until("PC finished restarting") { !manager.pcRestarting }
+        _ = await Task.detached { host.keyframeRequests(within: 0.4) }.value
+        try await until("past the five-second timer") {
+            (manager.videoDecoder?.keyframeWaitUs ?? 0) > 5_500_000 || manager.state != .connected
+        }
+        guard manager.state == .connected else { return XCTFail("the restarted PC was still answering") }
+        let requests = await Task.detached { host.keyframeRequests(within: 1, count: 1) }.value
+        XCTAssertEqual(requests, [.resume])
+        host.sendFrame(units[4], seq: 5, isKeyframe: true)
+        try await until("the next keyframe") { manager.videoDecoder?.keyframeWaitUs == nil }
+        XCTAssertEqual(manager.state, .connected)
+    }
+
+    func testRestartWaitEndsEvenIfThePCNeverFinishesOrGoesSilent() async throws {
+        for silent in [true, false] {
+            let host = FakeUDPHost()
+            let manager = try await streaming(host)
+            defer { manager.cancel() }
+            let units = try twoGOPs()
+            host.sendFrame(units[1], seq: 2, isKeyframe: false)
+            host.sendFrame(units[3], seq: 4, isKeyframe: false)
+            try await until("the last good frame and then a gap") {
+                manager.debugState.decodedFrames == 2 && manager.videoDecoder?.keyframeWaitUs != nil
+            }
+            let start = Date()
+            host.sendHeartbeat(notice: Heartbeat.noticeRestarting)
+            let pulses = Task.detached {
+                while !silent && !Task.isCancelled {
+                    host.sendHeartbeat(notice: Heartbeat.noticeRestarting)
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+            defer { pulses.cancel() }
+            try await until("restart", seconds: 4) { manager.pcRestarting }
+            try await until("the session ended", seconds: 11) { manager.state != .connected }
+            let elapsed = Date().timeIntervalSince(start)
+            XCTAssertTrue((silent ? 7.8...9.5 : 9.8...11.5).contains(elapsed), "silent=\(silent), waited \(elapsed)")
+            XCTAssertEqual(manager.diagnostics.contains { $0.message.contains("heartbeats stopped") }, silent)
+        }
+    }
+
     func testFrozenPictureAsksThePCToRestartTheStream() async throws {
         // A frame is lost and nothing more arrives: after 2 s of frozen
         // picture the iPad sends Resume, which the PC answers with a keyframe
