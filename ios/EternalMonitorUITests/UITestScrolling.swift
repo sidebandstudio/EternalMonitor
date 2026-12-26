@@ -11,8 +11,9 @@ extension XCUIApplication {
     /// brought back down.
     /// Returns once the list has stopped moving: a tap while it still
     /// decelerates only stops the scroll, and the element is never pressed.
+    /// `cover` lies over the list's lower end, as the camera's bar does.
     @discardableResult
-    func swipeUp(toReveal element: XCUIElement, maxSwipes: Int = 12) -> Bool {
+    func swipeUp(toReveal element: XCUIElement, above cover: XCUIElement? = nil, maxSwipes: Int = 12) -> Bool {
         for _ in 0..<maxSwipes {
             let list = collectionViews.allElementsBoundByIndex.last(where: { $0.isHittable })
                 ?? scrollViews.allElementsBoundByIndex.last(where: { $0.isHittable }) ?? self
@@ -29,7 +30,8 @@ extension XCUIApplication {
             // hittable, and a tap there closes the sheet or presses Done. The
             // panel's lower edge takes no taps.
             let edge: CGFloat = controlPanel.exists ? 32 : 22
-            if let row, row.midY - 22 >= top, row.midY + edge <= frame.maxY, Self.settled(element, timeout: 3) { return true }
+            let end = min(frame.maxY, cover.flatMap(Self.frame(of:))?.minY ?? frame.maxY)
+            if let row, row.midY - 22 >= top, row.midY + edge <= end, Self.settled(element, timeout: 3) { return true }
             // Not in what scrolls: it stays below the panel's list.
             if let row, row.minY >= frame.maxY, controlPanel.exists, element.isHittable, Self.settled(element, timeout: 3) { return true }
             // It can also go while the row was given its time.

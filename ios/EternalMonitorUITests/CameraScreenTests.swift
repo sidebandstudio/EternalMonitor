@@ -195,7 +195,7 @@ final class CameraScreenTests: UITestCase {
         XCTAssertTrue(stop.waitForExistence(timeout: 30))
         app.tapControl("display.settings", until: app.buttons["settings.done"])
         let camera = app.switches["settings.camera"]
-        XCTAssertTrue(app.swipeUp(toReveal: camera))
+        XCTAssertTrue(app.swipeUp(toReveal: camera, above: stop))
         capture("camera-switch")
         camera.switches.firstMatch.tap()
         XCTAssertTrue(stop.waitForNonExistence(timeout: 30))
