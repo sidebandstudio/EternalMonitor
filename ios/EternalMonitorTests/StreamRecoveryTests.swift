@@ -383,6 +383,59 @@ final class StreamRecoveryTests: XCTestCase {
         XCTAssertEqual(after, [])
     }
 
+    func testIncompleteFirstKeyframesThenOneWholePicture() async throws {
+        let host = FakeUDPHost()
+        let manager = ConnectionManager()
+        defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let accepted = await Task.detached { host.acceptSession() }.value
+        XCTAssertTrue(accepted)
+        let keyframe = try FakeUDPHost.keyframe()
+        for seq in UInt32(1)...6 {
+            host.sendKeyframeMissingLastPiece(keyframe, seq: seq)
+            try await Task.sleep(for: .milliseconds(110))
+        }
+        XCTAssertGreaterThan(manager.debugState.datagramsReceived, 0)
+        XCTAssertEqual(manager.debugState.assembledFrames, 0)
+        XCTAssertEqual(manager.debugState.decodedFrames, 0)
+        host.sendFrame(keyframe, seq: 7, isKeyframe: true)
+        try await until("the first complete frame") { manager.state == .connected }
+        let timing = try XCTUnwrap(manager.diagnostics.first { $0.message.hasPrefix("First frame decoded successfully") })
+        for step in ["first_datagram_ms=", "first_assembly_ms=", "first_decode_ms="] {
+            XCTAssertTrue(timing.message.contains(step), timing.message)
+        }
+    }
+
+    func testARestartCanDelayTheFirstFrameOnlyOnce() async throws {
+        for recovers in [true, false] {
+            let host = FakeUDPHost()
+            let manager = ConnectionManager(timing: .init(connectTimeoutSeconds: 1.5))
+            defer { manager.cancel() }
+            manager.connect(host: "127.0.0.1", port: host.port)
+            let accepted = await Task.detached { host.acceptSession() }.value
+            XCTAssertTrue(accepted)
+            try await until("the handshake") { manager.hostInfo != nil }
+            let notices = Task.detached {
+                while !Task.isCancelled {
+                    host.sendHeartbeat(notice: Heartbeat.noticeRestarting)
+                    try? await Task.sleep(for: .milliseconds(200))
+                }
+            }
+            defer { notices.cancel() }
+            try await Task.sleep(for: .seconds(2))
+            XCTAssertEqual(manager.state, .connecting)
+            if recovers {
+                notices.cancel()
+                host.sendHeartbeat()
+                host.sendKeyframe(try FakeUDPHost.keyframe())
+                try await until("a picture after restart", seconds: 2) { manager.state == .connected }
+            } else {
+                try await until("the restart has a limit", seconds: 2) { manager.state == .disconnected }
+                XCTAssertNotNil(manager.problem)
+            }
+        }
+    }
+
     /// Video arrives but no frame ever completes, as when every full-size
     /// datagram is lost: 2 s on, the iPad logs the missing fragments and
     /// asks for a fresh keyframe with reason Startup, which the PC logs,

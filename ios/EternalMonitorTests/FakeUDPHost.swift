@@ -340,6 +340,10 @@ final class FakeUDPHost: @unchecked Sendable {
         }
     }
 
+    func sendKeyframeMissingLastPiece(_ frame: Data, seq: UInt32) {
+        Self.datagrams(of: frame, seq: seq, isKeyframe: true, size: 600).dropLast().forEach(send)
+    }
+
     /// Frame `seq` as the first of two fragments, whose second never comes:
     /// a frame the reassembler gives up on.
     func sendFirstFragment(_ frame: Data, seq: UInt32) {

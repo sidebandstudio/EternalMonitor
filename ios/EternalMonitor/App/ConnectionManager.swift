@@ -358,11 +358,12 @@ final class ConnectionManager: ObservableObject {
     /// Hot-path counters written on the link queue and drained at 4 Hz — the
     /// old per-datagram MainActor Task (~2 per datagram, ~2,800 hops/s at
     /// 1080p60) throttled the whole receive path.
-    private let streamCounters = StreamCounters()
+    private var streamCounters = StreamCounters()
     private(set) var debugState = ConnectionDebugState()
     // Whether we've already granted the one-time timeout extension that fires when datagrams
     // start arriving (so a slow/jittery network gets a fresh window to finish reassembly+decode).
     private var didExtendTimeout = false
+    private var waitedForFirstRestart = false
     /// No-picture timeouts in a row at one PC; at the limit, attempts that
     /// start by themselves stop.
     private var noPictureStreak = NoPictureStreak()
@@ -1971,6 +1972,8 @@ final class ConnectionManager: ObservableObject {
         prevCounters = FrameAssembler.Counters()
         diagnostics.removeAll()
         didExtendTimeout = false
+        waitedForFirstRestart = false
+        streamCounters = StreamCounters()
         waitingForStream = false
         attemptStartedAt = ProcessInfo.processInfo.systemUptime
         sessionAcceptedAt = nil
@@ -2127,11 +2130,11 @@ final class ConnectionManager: ObservableObject {
             }
         }
 
-        assembler.onFrameAssembled = { [weak self, weak decoder, weak assembler, weak controlChannelBox] data, seq, captureTsUs, isKeyframe in
+        assembler.onFrameAssembled = { [weak self, weak decoder, weak assembler, weak controlChannelBox, streamCounters] data, seq, captureTsUs, isKeyframe in
             guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
             if isKeyframe { controlChannelBox?.value?.noteKeyframeAssembled() }
-            self.streamCounters.recordAssembled(bytes: data.count)
-            self.streamCounters.recordParsed()
+            streamCounters.recordAssembled(bytes: data.count)
+            streamCounters.recordParsed()
             decoder?.decode(packet: FramePacket(
                 seq: seq,
                 timestampUs: captureTsUs,
@@ -4106,6 +4109,10 @@ final class ConnectionManager: ObservableObject {
         if let session = hostInfo?.sessionId { text += " session_id=\(session)" }
         text += " ms_since_start=\(Int((now - attemptStartedAt) * 1000))"
         if let accepted = sessionAcceptedAt { text += " ms_since_accept=\(Int((now - accepted) * 1000))" }
+        let first = streamCounters.first
+        for (step, at) in [("datagram", first.datagram), ("assembly", first.assembly), ("decode", firstFrameAt)] {
+            if let at { text += " first_\(step)_ms=\(Int((at - attemptStartedAt) * 1000))" }
+        }
         return text
     }
 
@@ -4116,6 +4123,19 @@ final class ConnectionManager: ObservableObject {
         timeoutTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(seconds))
             if !Task.isCancelled && self.state == .connecting {
+                // Only a live, accepted session that reports a restart
+                // earns one extra window before its first picture.
+                if self.saysItRestarts, !self.waitedForFirstRestart, self.hostInfo != nil,
+                   self.graphicsCardFreeAt == nil, self.pcGraphicsCard == nil,
+                   let channel = self.controlChannel,
+                   ControlChannel.clientNowUs() &- channel.lastHeartbeatAtUs.withLock({ $0 }) < self.livenessTimeoutUs {
+                    self.waitedForFirstRestart = true
+                    self.didExtendTimeout = true
+                    self.record(.info, "ctrl", "Waiting for the first picture after the PC restarts" + self.attemptTimings)
+                    channel.sendKeyframeRequest(streamEpoch: 0, lastCompleteSeq: 0, reason: .startup)
+                    self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds)
+                    return
+                }
                 let debug = self.debugState
                 let handshakeDone = self.hostInfo != nil
                 let isUSB = self.transportMode == "USB"
@@ -4658,7 +4678,15 @@ final class ControlChannelBox: @unchecked Sendable {
 /// MainActor flush loop. The unfair lock costs nanoseconds where a per-event
 /// `Task { @MainActor }` cost a scheduler hop.
 final class StreamCounters: @unchecked Sendable {
+    struct First {
+        var datagram: TimeInterval?
+        var assembly: TimeInterval?
+    }
+
+    var first: First { lock.withLock { $0.first } }
+
     struct Snapshot {
+        var first = First()
         var datagrams = 0
         var datagramBytes = 0
         var assembled = 0
@@ -4670,6 +4698,7 @@ final class StreamCounters: @unchecked Sendable {
 
     func recordDatagram(bytes: Int) {
         lock.withLock {
+            if $0.first.datagram == nil { $0.first.datagram = ProcessInfo.processInfo.systemUptime }
             $0.datagrams += 1
             $0.datagramBytes += bytes
         }
@@ -4677,6 +4706,7 @@ final class StreamCounters: @unchecked Sendable {
 
     func recordAssembled(bytes: Int) {
         lock.withLock {
+            if $0.first.assembly == nil { $0.first.assembly = ProcessInfo.processInfo.systemUptime }
             $0.assembled += 1
             $0.assembledBytes += bytes
         }
@@ -4689,7 +4719,7 @@ final class StreamCounters: @unchecked Sendable {
     func drain() -> Snapshot {
         lock.withLock { current in
             let snapshot = current
-            current = Snapshot()
+            current = Snapshot(first: snapshot.first)
             return snapshot
         }
     }
