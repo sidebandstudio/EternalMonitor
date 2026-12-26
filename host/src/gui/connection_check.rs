@@ -386,27 +386,40 @@ fn firewall_row(report: Option<&firewall::Report>, waiting: bool, link: Link) ->
     }
     match report {
         Some(r) if r.streamed() => row(Good, tr("It lets your iPad through.")),
-        Some(r) if r.received() => row(Unknown, tr("Couldn't check the firewall for this network.")),
-        Some(r) if firewall_fix_offered(Some(r)) => row(
-            Attention,
-            tr("It's blocking EternalMonitor. Click Fix it, and Windows asks for permission."),
-        )
-        .action(Action::Firewall(r.port))
-        .issue("firewall"),
-        Some(r) if r.certain_block().is_some() => row(
-            Attention,
-            tr("Windows blocks all incoming connections. Allow them in Windows Security, or use a cable."),
-        )
-        .action(Action::Security)
-        .issue("firewall"),
+        Some(r) if r.received() => {
+            row(Unknown, tr("Couldn't check the firewall for this network."))
+        }
+        Some(r) if r.certain_block().is_some() => {
+            let fix = firewall_fix_offered(Some(r));
+            let detail = if r.has_alternative() {
+                tr("It may be blocking your iPad")
+            } else if fix {
+                tr("It's blocking EternalMonitor. Click Fix it, and Windows asks for permission.")
+            } else {
+                tr("Windows blocks all incoming connections. Allow them in Windows Security, or use a cable.")
+            };
+            row(Attention, detail)
+                .action(if fix {
+                    Action::Firewall(r.port)
+                } else {
+                    Action::Security
+                })
+                .issue("firewall")
+        }
         Some(r) if r.missing_permission() => {
             // A repair preserves a user's scoped permission. Only Windows
             // Security can change which interfaces it covers.
-            let scoped = r.profiles.iter().any(|&(bit, verdict)| verdict == firewall::Verdict::NoRule && r.has_scoped_allow(bit));
+            let scoped = r.profiles.iter().any(|&(bit, verdict)| {
+                verdict == firewall::Verdict::NoRule && r.has_scoped_allow(bit)
+            });
             row(Attention, tr("It may be blocking your iPad"))
-                .action(if scoped {Action::Security} else {Action::Firewall(r.port)})
+                .action(if scoped {
+                    Action::Security
+                } else {
+                    Action::Firewall(r.port)
+                })
                 .issue("firewall")
-        },
+        }
         Some(r) if matches!(r.verdict(), "blocked" | "partly_blocked") => row(
             Attention,
             tr("Look under Firewall & network protection whether EternalMonitor is allowed."),
@@ -422,10 +435,7 @@ fn firewall_row(report: Option<&firewall::Report>, waiting: bool, link: Link) ->
             Good,
             tr("It isn't blocking EternalMonitor. Other security apps aren't checked."),
         ),
-        _ => row(
-            Unknown,
-            tr("Couldn't check the firewall for this network."),
-        ),
+        _ => row(Unknown, tr("Couldn't check the firewall for this network.")),
     }
 }
 
@@ -566,8 +576,7 @@ pub(super) struct InTheWay {
     pub title: String,
     pub body: String,
     pub action: Action,
-    /// An iPad can connect meanwhile: only the cable waits for this, or, on
-    /// a Mac, touch and the keyboard.
+    /// The code can still work, for example over another network.
     pub still_connects: bool,
 }
 
@@ -955,7 +964,7 @@ impl AnalyzerApp {
         }
         // Only offer a repair after the firewall reader has refreshed.
         let report = if check.firewall_ready() {
-            firewall::latest()
+            firewall::latest().map(|r| r.for_listener(&shared.listen_on.lock()))
         } else {
             None
         };
@@ -1311,6 +1320,39 @@ mod tests {
                 // No completed frame has been reported yet.
                 assert_eq!(row(Link::None), expected);
             }
+        }
+    }
+
+    #[test]
+    fn only_the_blocked_address_gets_a_warning_when_another_can_answer() {
+        use firewall::{judge, Profile, Rule, Verdict, PUBLIC};
+        for block_all_inbound in [true, false] {
+            let profile = Profile {
+                bit: PUBLIC,
+                on: true,
+                block_all_inbound,
+            };
+            let mut report = judge(
+                &[profile],
+                &[Rule::unscoped("Host.exe", false, PUBLIC)],
+                std::path::Path::new("Host.exe"),
+                44510,
+                true,
+                |_| None,
+            );
+            let home = |r: &firewall::Report| {
+                in_the_way(StreamState::Ready, true, None, Some(r), cables(false, 0, 0)).unwrap()
+            };
+            let sole = home(&report);
+            assert!(!sole.still_connects);
+            assert_eq!(sole.title, tr("Your iPad can't reach this PC"));
+            report
+                .routes
+                .push(([100, 64, 1, 2].into(), Verdict::Allowed));
+            let mixed = home(&report);
+            assert_eq!(mixed.action, sole.action);
+            assert!(mixed.still_connects);
+            assert_eq!(mixed.body, tr("It may be blocking your iPad"));
         }
     }
 

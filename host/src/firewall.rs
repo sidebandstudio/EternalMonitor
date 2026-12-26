@@ -8,15 +8,17 @@
 //! thread reads the firewall policy at startup and every [`RECHECK`] and logs
 //! the result when it changes.
 //!
-//! The home page calls a block certain only for the network an
-//! iPad would use, and only for what Setup or one switch removes: this
-//! exe's own unscoped Block rule, or "Blocks all incoming connections", on
-//! every profile in use, with a home network address and no iPad connected.
-//! A missing permission is offered as a possible repair. Other cases
-//! include a Block rule for every program or one
-//! scoped to some addresses, interfaces, a service, a package, users or
-//! machines, a block on one of two networks, and any block an Allow rule
-//! asking for IPsec might let traffic past.
+//! Automatic can change the code's first address. A manual choice wins.
+//!
+//! | Evidence on the displayed network | Window | Pairing code |
+//! | --- | --- | --- |
+//! | Allowed or fresh decoded video | Ready | Keep the address |
+//! | New frames assembled, decode unknown | No repair | Keep the address |
+//! | Missing permission, including a possible profile mismatch | May be blocked | Keep home first |
+//! | Only a narrower rule | May be blocked, open Windows Security | Keep home first |
+//! | Definite block, another address could work | Warn about the affected address | Prefer an allowed address, then an unconfirmed one |
+//! | This program or all incoming traffic blocked on every route | Can't reach this PC | Hide until the block clears |
+//! | Network changed or read failed | No stale advice | Keep the address |
 //!
 //! The log line names profiles and counts rules. It holds no path, rule name
 //! or address.
@@ -513,12 +515,11 @@ pub struct Report {
     wireless: u32,
     ethernet: u32,
     // In pairing order, with the verdict for each address's own profile.
-    routes: Vec<(Ipv4Addr, Verdict)>,
+    pub(crate) routes: Vec<(Ipv4Addr, Verdict)>,
 }
 
-/// What the home page may say: a block certain on every network in use,
-/// and one Setup or a single switch removes. A rule for every program is
-/// only logged.
+/// A block on the displayed network that Setup or a single switch removes.
+/// Only `Report::blocks_pairing` also considers other listening addresses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CertainBlock {
     /// Block rules for this exe, and on `all_blocked` networks "Blocks all
@@ -683,8 +684,12 @@ impl Report {
         self
     }
 
+    pub(crate) fn has_alternative(&self) -> bool {
+        self.routes.iter().any(|(_, verdict)| !verdict.blocks())
+    }
+
     pub(crate) fn blocks_pairing(&self) -> bool {
-        self.certain_block().is_some() && self.routes.iter().all(|(_, verdict)| verdict.blocks())
+        self.certain_block().is_some() && !self.has_alternative()
     }
 
     /// The log line: profile names, verdicts and counts only.
@@ -1059,7 +1064,7 @@ pub fn set_test_report(report: Option<Report>) {
 }
 
 /// Takes one read's result: stores and logs a report when it changes, and
-/// clears it when the read failed, so an old block never stays on screen.
+/// hides it when the read failed, so an old block never stays on screen.
 /// The first failure in a row is a warning.
 #[cfg(any(windows, test))]
 fn observe(started: Instant, read: Result<Report, String>) {
