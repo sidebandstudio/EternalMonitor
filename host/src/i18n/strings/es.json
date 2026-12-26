@@ -1365,5 +1365,16 @@
   "{number} devices were paired": "Se vincularon {number} dispositivos",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. ¿No son todos tuyos? Muéstralos y quita el que no lo sea.",
   "Play on the PC too": "Reproducir también en el PC",
-  "Play on the Mac too": "Reproducir también en la Mac"
+  "Play on the Mac too": "Reproducir también en la Mac",
+  "Use a browser as a screen": "Usar un navegador como pantalla",
+  "Connect one device at a time.": "Conecta un dispositivo a la vez.",
+  "Disconnect the other device first.": "Desconecta primero el otro dispositivo.",
+  "Browser connections are unavailable.": "Las conexiones desde el navegador no están disponibles.",
+  "Turn on pairing to connect a browser.": "Activa el enlace para conectar un navegador.",
+  "Add a browser": "Añadir un navegador",
+  "Scan the QR code or open this address and enter the six digits.": "Escanea el código QR o abre esta dirección e introduce las seis cifras.",
+  "Expires in {time}": "Caduca en {time}",
+  "This code has expired.": "Este código ha caducado.",
+  "Get a new code": "Obtener otro código",
+  "Browser": "Navegador"
 }

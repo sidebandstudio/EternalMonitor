@@ -1365,5 +1365,16 @@
   "{number} devices were paired": "Сопряжено устройств: {number}",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Не все ваши? Посмотрите и уберите чужое.",
   "Play on the PC too": "Воспроизводить и на ПК",
-  "Play on the Mac too": "Воспроизводить и на Mac"
+  "Play on the Mac too": "Воспроизводить и на Mac",
+  "Use a browser as a screen": "Использовать браузер как экран",
+  "Connect one device at a time.": "Можно подключить только одно устройство.",
+  "Disconnect the other device first.": "Сначала отключите другое устройство.",
+  "Browser connections are unavailable.": "Подключение через браузер недоступно.",
+  "Turn on pairing to connect a browser.": "Чтобы подключить браузер, включите сопряжение.",
+  "Add a browser": "Добавить браузер",
+  "Scan the QR code or open this address and enter the six digits.": "Отсканируйте QR-код или откройте этот адрес и введите шесть цифр.",
+  "Expires in {time}": "Истекает через {time}",
+  "This code has expired.": "Срок действия кода истёк.",
+  "Get a new code": "Получить новый код",
+  "Browser": "Браузер"
 }

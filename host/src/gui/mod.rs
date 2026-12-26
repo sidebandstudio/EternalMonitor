@@ -47,6 +47,8 @@
 //! only says which side is older. What's new is the same.
 
 mod agent_asks;
+#[cfg(feature = "browser-viewer")]
+mod browser_card;
 mod cable_window;
 mod camera_card;
 mod connection_check;
@@ -322,8 +324,15 @@ impl ClientSnapshot {
             .is_some_and(|p| matches!(p.link, LinkId::Usb { .. }))
     }
 
+    fn on_browser(&self) -> bool {
+        self.peer
+            .is_some_and(|peer| matches!(peer.link, LinkId::Browser { .. }))
+    }
+
     fn link_name(&self) -> &'static str {
-        if self.on_usb() {
+        if self.on_browser() {
+            tr("Browser")
+        } else if self.on_usb() {
             "USB"
         } else {
             "Wi-Fi"
@@ -507,6 +516,9 @@ pub struct AnalyzerApp {
     escape_is_taken: bool,
     settings_beta_updates: bool,
     settings_try_beta: bool,
+    settings_browser_viewer: bool,
+    #[cfg(feature = "browser-viewer")]
+    browser_card: browser_card::Card,
     /// The code for the app's Beta, while Settings shows it.
     beta_code: (bool, store_code::StoreCode),
     updates: crate::updates::Updater,
@@ -798,6 +810,9 @@ impl AnalyzerApp {
             settings_check_updates: persisted.check_for_updates,
             settings_beta_updates: persisted.beta_updates,
             settings_try_beta: persisted.try_beta,
+            settings_browser_viewer: persisted.browser_viewer,
+            #[cfg(feature = "browser-viewer")]
+            browser_card: Default::default(),
             goes_with_iphones: platform == Platform::Mac || build.has_iphone(build),
             build,
             escape_is_taken: false,
@@ -992,6 +1007,7 @@ impl AnalyzerApp {
             check_for_updates: self.settings_check_updates,
             beta_updates: self.settings_beta_updates,
             try_beta: self.settings_try_beta,
+            browser_viewer: self.settings_browser_viewer,
             capture_display: if self.settings_capture_display.is_empty() {
                 None
             } else {
@@ -1989,6 +2005,10 @@ impl eframe::App for AnalyzerApp {
         self.screen_asks(&client);
         self.follow_device(&client);
         let seen = ctx.input(|input| input.viewport().visible() != Some(false));
+        #[cfg(feature = "browser-viewer")]
+        if self.page != Page::Settings || !seen || client.info.is_some() {
+            self.close_browser_invitation();
+        }
         let buttons = matches!(self.page, Page::Buttons | Page::Obs);
         self.control.shared.deck.shown_in_window(seen && buttons);
         self.control.shared.deck.obs.set_up(self.page == Page::Obs);

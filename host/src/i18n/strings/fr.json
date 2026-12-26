@@ -1365,5 +1365,16 @@
   "{number} devices were paired": "{number} appareils ont été jumelés",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Ils ne sont pas tous à vous ? Affichez-les et retirez celui qui ne l’est pas.",
   "Play on the PC too": "Écouter aussi sur le PC",
-  "Play on the Mac too": "Écouter aussi sur le Mac"
+  "Play on the Mac too": "Écouter aussi sur le Mac",
+  "Use a browser as a screen": "Utiliser un navigateur comme écran",
+  "Connect one device at a time.": "Connectez un seul appareil à la fois.",
+  "Disconnect the other device first.": "Déconnectez d’abord l’autre appareil.",
+  "Browser connections are unavailable.": "La connexion par navigateur est indisponible.",
+  "Turn on pairing to connect a browser.": "Activez le jumelage pour connecter un navigateur.",
+  "Add a browser": "Ajouter un navigateur",
+  "Scan the QR code or open this address and enter the six digits.": "Scannez le code QR ou ouvrez cette adresse et saisissez les six chiffres.",
+  "Expires in {time}": "Expire dans {time}",
+  "This code has expired.": "Ce code a expiré.",
+  "Get a new code": "Obtenir un nouveau code",
+  "Browser": "Navigateur"
 }

@@ -439,8 +439,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mdns = eternal_host::local_network::announce(gui_control.shared.clone(), listen_port);
 
     #[cfg(feature = "browser-viewer")]
-    let browser_viewer =
-        eternal_host::browser::BrowserViewer::start_for_app(gui_control.shared.clone());
+    let browser_viewer = {
+        let shared = &gui_control.shared;
+        if let Some(controls) = shared.browsers.controls.get() {
+            controls(eternal_host::transport::browser::BrowserAction::Enable(
+                persisted.browser_viewer,
+            ));
+        }
+        // The local page is only for explicit headless viewer tests.
+        let test = headless && std::env::var_os("ETERNAL_BROWSER_PORT").is_some();
+        (test || shared.browsers.controls.get().is_some())
+            .then(|| eternal_host::browser::BrowserViewer::start_for_app(shared.clone()))
+            .flatten()
+    };
 
     // The quit path, once: after the window closes (or the headless loop
     // ends), or from the first-paint watcher when the user quits while the

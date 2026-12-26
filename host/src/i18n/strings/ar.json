@@ -1365,5 +1365,16 @@
   "{number} devices were paired": "عدد الأجهزة التي تم الاقتران معها: {number}",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. ليست كلها لك؟ أظهِرها وأزِل ما ليس لك.",
   "Play on the PC too": "تشغيل الصوت على الكمبيوتر أيضًا",
-  "Play on the Mac too": "تشغيل الصوت على الـ Mac أيضًا"
+  "Play on the Mac too": "تشغيل الصوت على الـ Mac أيضًا",
+  "Use a browser as a screen": "استخدام متصفح كشاشة",
+  "Connect one device at a time.": "يمكن توصيل جهاز واحد في كل مرة.",
+  "Disconnect the other device first.": "افصل الجهاز الآخر أولًا.",
+  "Browser connections are unavailable.": "الاتصال بالمتصفحات غير متاح.",
+  "Turn on pairing to connect a browser.": "فعّل الاقتران لتوصيل متصفح.",
+  "Add a browser": "إضافة متصفح",
+  "Scan the QR code or open this address and enter the six digits.": "امسح رمز QR أو افتح هذا العنوان وأدخل الأرقام الستة.",
+  "Expires in {time}": "تنتهي الصلاحية خلال {time}",
+  "This code has expired.": "انتهت صلاحية الرمز.",
+  "Get a new code": "الحصول على رمز جديد",
+  "Browser": "متصفح"
 }

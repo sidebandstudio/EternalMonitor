@@ -462,7 +462,7 @@ impl AnalyzerApp {
             asking.as_deref(),
             now,
         );
-        if let Some(info) = &client.info {
+        if let Some(info) = client.info.as_ref().filter(|_| !client.on_browser()) {
             self.remember_ipad(info);
         }
         stage

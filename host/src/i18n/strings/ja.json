@@ -1365,5 +1365,16 @@
   "{number} devices were paired": "{number}台のデバイスとペアリングしました",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}。自分のものでないデバイスがあれば、表示して外してください。",
   "Play on the PC too": "PCでも鳴らす",
-  "Play on the Mac too": "Macでも鳴らす"
+  "Play on the Mac too": "Macでも鳴らす",
+  "Use a browser as a screen": "ブラウザを画面として使用",
+  "Connect one device at a time.": "一度に接続できるデバイスは1台です。",
+  "Disconnect the other device first.": "先にほかのデバイスの接続を解除してください。",
+  "Browser connections are unavailable.": "ブラウザからの接続は利用できません。",
+  "Turn on pairing to connect a browser.": "ブラウザを接続するにはペアリングをオンにしてください。",
+  "Add a browser": "ブラウザを追加",
+  "Scan the QR code or open this address and enter the six digits.": "QRコードをスキャンするか、このアドレスを開いて6桁の数字を入力してください。",
+  "Expires in {time}": "有効期限まで {time}",
+  "This code has expired.": "このコードの有効期限が切れました。",
+  "Get a new code": "新しいコードを取得",
+  "Browser": "ブラウザ"
 }
