@@ -188,3 +188,14 @@ test('stopping detaches input even if a release cannot be sent', async t => {
   fire(video, 'keydown', {code: 'KeyA'});
   assert.equal(events.length, 1);
 });
+
+test('the viewer only loads its own resources and sends no referrer', async () => {
+  const html = await readFile(new URL('../host/src/browser/page/index.html', import.meta.url), 'utf8');
+  const policy = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)?.[1];
+  assert.ok(policy);
+  const rules = policy.split(';').map(rule => rule.trim());
+  for (const name of ['default-src', 'base-uri', 'form-action']) assert.ok(rules.includes(name + " 'none'"));
+  for (const name of ['connect-src', 'font-src', 'img-src', 'style-src', 'manifest-src']) assert.ok(rules.includes(name + " 'self'"));
+  assert.ok(rules.includes("script-src 'self' 'wasm-unsafe-eval'"));
+  assert.match(html, /name="referrer" content="no-referrer"/);
+});

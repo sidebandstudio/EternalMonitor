@@ -1,6 +1,6 @@
 // Prepare a local, static site directory. This does not publish it.
-import {copyFileSync, mkdirSync, readFileSync} from 'node:fs';
-import {join, resolve} from 'node:path';
+import {copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync} from 'node:fs';
+import {dirname, join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
 
@@ -28,3 +28,51 @@ copy(join(here, 'door.js'), 'door.js');
 copy(join(assets, 'icon.png'), 'icon.png');
 copy(join(assets, 'fonts/Geist-Regular.woff2'), 'regular.woff2');
 copy(join(assets, 'fonts/Geist-SemiBold.woff2'), 'semibold.woff2');
+copy(join(assets, 'fonts/OFL.txt'), 'OFL.txt');
+
+const html = readFileSync(join(output, 'index.html'), 'utf8');
+const policy = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)?.[1];
+if (!policy) throw new Error('Missing viewer content policy');
+writeFileSync(join(output, '_headers'), `/*
+  Content-Security-Policy: ${policy}; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Strict-Transport-Security: max-age=31536000
+/pairing_bg.wasm
+  Content-Type: application/wasm
+`);
+
+// Follow normal dependencies for this target, omitting build tools and
+// procedural macros. Share the text when several packages use the same one.
+const metadata = JSON.parse(execFileSync('cargo', ['metadata', '--locked', '--format-version', '1',
+  '--filter-platform', 'wasm32-unknown-unknown'], {cwd:here, maxBuffer:16 * 1024 * 1024}));
+const packages = new Map(metadata.packages.map(pkg => [pkg.id, pkg]));
+const nodes = new Map(metadata.resolve.nodes.map(node => [node.id, node]));
+const linked = new Set([metadata.resolve.root]);
+for (const id of linked) {
+  for (const dep of nodes.get(id).deps) {
+    if (dep.dep_kinds.some(k => k.kind === null) &&
+        !packages.get(dep.pkg).targets.some(t => t.kind.includes('proc-macro'))) linked.add(dep.pkg);
+  }
+}
+const texts = new Map(), names = ['Rust standard library (MIT OR Apache-2.0)'];
+for (const id of [...linked].sort()) {
+  const pkg = packages.get(id);
+  if (!pkg.source) continue;
+  const name = pkg.name + ' ' + pkg.version;
+  names.push(name + ' (' + (pkg.license || 'see below') + ')');
+  const dir = dirname(pkg.manifest_path);
+  const files = new Set(readdirSync(dir, {recursive:true, withFileTypes:true})
+    .filter(file => file.isFile() && /^(licen[cs]e|copying|copyright|notice)\b/i.test(file.name))
+    .map(file => join(file.parentPath, file.name)));
+  if (pkg.license_file) files.add(resolve(dir, pkg.license_file));
+  for (const file of [...files].sort()) {
+    const text = readFileSync(file, 'utf8').trim();
+    if (!texts.has(text)) texts.set(text, new Set());
+    texts.get(text).add(name);
+  }
+}
+const sections = ['EternalMonitor viewer', readFileSync(join(here, '../../../../LICENSE'), 'utf8').trim(),
+  'Geist is distributed under the SIL Open Font License. See OFL.txt.', names.join('\n')];
+for (const [text, users] of texts) sections.push([...users].join(', ') + '\n\n' + text);
+writeFileSync(join(output, 'ThirdPartyNotices.txt'), sections.join('\n\n') + '\n');
