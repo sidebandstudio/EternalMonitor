@@ -341,7 +341,7 @@ impl AnalyzerApp {
             ui.set_opacity(shown);
             ui.spacing_mut().item_spacing.y = 0.0;
             // What the bar, the strip and the page's own edges leave.
-            let height = (window.y - super::window_bar::HEIGHT - STRIP - 32.0).max(380.0);
+            let height = (window.y - super::window_bar::height(ui.ctx()) - STRIP - 32.0).max(380.0);
             match page {
                 Now::Move => self.move_page(ui, height, shown),
                 Now::Allow(permission) => {

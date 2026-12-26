@@ -12,12 +12,24 @@ pub(super) mod mac;
 #[cfg(windows)]
 mod native;
 
-/// How high the header is.
-pub(super) const HEIGHT: f32 = 44.0;
+/// How high the header is, whatever the page's zoom.
+const HEIGHT: f32 = 44.0;
 /// One of the three buttons at its end, as wide as Windows' own.
 const BUTTON: f32 = 46.0;
 /// The red Windows has under the pointer at Close.
 const CLOSE: Color32 = Color32::from_rgb(196, 43, 28);
+
+/// One of the window's own points in the page's, which the page's zoom makes
+/// larger or smaller. The bar is as large as the system would have it.
+pub(super) fn point(ctx: &egui::Context) -> f32 {
+    ctx.native_pixels_per_point()
+        .map_or(1.0, |native| native / ctx.pixels_per_point())
+}
+
+/// How high the header is, in the page's points.
+pub(super) fn height(ctx: &egui::Context) -> f32 {
+    HEIGHT * point(ctx)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Caption {
@@ -77,7 +89,7 @@ impl Bar {
 
     /// The header's own part of `bar`: beside the window's buttons, which
     /// have a margin of their own, as the header's last button has.
-    pub(super) fn inside(self, bar: Rect) -> Rect {
+    pub(super) fn inside(self, bar: Rect, point: f32) -> Rect {
         let [start, end] = match self {
             _ if self.has_buttons() => [0.0, 3.0 * BUTTON + 8.0],
             #[cfg(target_os = "macos")]
@@ -86,40 +98,72 @@ impl Bar {
             _ => [0.0; 2],
         };
         let or = |taken: f32, margin: f32| if taken > 0.0 { taken } else { margin };
-        let left = bar.left() + or(start, 28.0);
-        let right = bar.right() - or(end, 18.0);
+        let left = bar.left() + or(start, 28.0) * point;
+        let right = bar.right() - or(end, 18.0) * point;
         Rect::from_min_max(pos2(left, bar.top()), pos2(right, bar.bottom()))
     }
 
     /// On a Mac the header moves the window. The page has the mouse up there,
     /// so it says so itself. Before everything else in the header.
     pub(super) fn moves_the_window(self, ui: &Ui) {
-        #[cfg(target_os = "macos")]
-        if self == Self::Mac {
-            // Nothing for Tab to stop at.
-            let sense = Sense::CLICK | Sense::DRAG;
-            let bar = ui.interact(ui.max_rect(), ui.id().with("window"), sense);
-            if bar.double_clicked() {
-                mac::double_click();
-            } else if bar.drag_started_by(egui::PointerButton::Primary) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
-                // The system has the mouse from here on.
-                ui.ctx().stop_dragging();
-            }
+        if self.is_moved_by_the_page() {
+            grip(ui, ui.max_rect());
         }
         if self == Self::PicturedMac(false) {
+            let point = point(ui.ctx());
             let colors = [(255, 95, 87), (254, 188, 46), (40, 200, 64)];
             for (n, (r, g, b)) in colors.into_iter().enumerate() {
-                let at = ui.max_rect().left_center() + vec2(27.0 + 23.0 * n as f32, 0.0);
+                let at = vec2(27.0 + 23.0 * n as f32, 0.0) * point;
+                let at = ui.max_rect().left_center() + at;
                 let color = Color32::from_rgb(r, g, b);
-                ui.painter().circle_filled(at, 7.0, color);
+                ui.painter().circle_filled(at, 7.0 * point, color);
             }
+        }
+    }
+
+    /// The same while a question is open, which has the mouse everywhere but
+    /// here: what it leaves of the header is above it. After the question.
+    pub(super) fn moves_beside_a_question(self, ctx: &egui::Context) {
+        if !self.is_moved_by_the_page() {
+            return;
+        }
+        let question = ctx.memory(|memory| {
+            let layer = memory.top_modal_layer()?;
+            memory.area_rect(layer.id)
+        });
+        let Some(question) = question else {
+            return;
+        };
+        let window = ctx.content_rect();
+        let bar = window.with_max_y(window.top() + height(ctx));
+        for (n, free) in beside(bar, question).into_iter().enumerate() {
+            if !free.is_positive() {
+                continue;
+            }
+            egui::Area::new(egui::Id::new(("window", n)))
+                .order(egui::Order::Tooltip)
+                .fixed_pos(free.min)
+                .constrain(false)
+                .movable(false)
+                .fade_in(false)
+                .show(ctx, |ui| {
+                    grip(ui, free);
+                    ui.advance_cursor_after_rect(free);
+                });
+        }
+    }
+
+    fn is_moved_by_the_page(self) -> bool {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::Mac => true,
+            Self::PicturedMac(_) => true,
+            _ => false,
         }
     }
 
     fn has_buttons(self) -> bool {
         match self {
-            // Not with high contrast.
             #[cfg(windows)]
             Self::Windows => native::is_ours(),
             Self::Pictured(_) => true,
@@ -152,9 +196,11 @@ impl Bar {
             return;
         }
         let window = ctx.content_rect();
+        let point = point(ctx);
+        let size = vec2(BUTTON, HEIGHT) * point;
         let place = Rect::from_min_max(
-            pos2(window.right() - 3.0 * BUTTON, window.top()),
-            pos2(window.right(), window.top() + HEIGHT),
+            pos2(window.right() - 3.0 * size.x, window.top()),
+            pos2(window.right(), window.top() + size.y),
         );
         let maximized = self.is_maximized();
         egui::Area::new(egui::Id::new("window-buttons"))
@@ -168,8 +214,8 @@ impl Bar {
                     .into_iter()
                     .enumerate()
                 {
-                    let at = place.min + vec2(n as f32 * BUTTON, 0.0);
-                    let rect = Rect::from_min_size(at, vec2(BUTTON, HEIGHT));
+                    let at = place.min + vec2(n as f32 * size.x, 0.0);
+                    let rect = Rect::from_min_size(at, size);
                     if draw(ui, rect, button, maximized) {
                         self.click(button);
                     }
@@ -185,11 +231,39 @@ impl Bar {
             });
         #[cfg(windows)]
         if self == Self::Windows {
-            let maximize = Rect::from_min_size(place.min + vec2(BUTTON, 0.0), vec2(BUTTON, HEIGHT));
-            let map = native::Map::new(HEIGHT, ctx.pixels_per_point(), &taken(ctx), maximize);
+            let maximize = Rect::from_min_size(place.min + vec2(size.x, 0.0), size);
+            let map = native::Map::new(size.y, ctx.pixels_per_point(), &taken(ctx), maximize);
             native::publish(map);
         }
     }
+}
+
+/// Moves the window by `rect`, and does what a double click on a bar does.
+fn grip(ui: &Ui, rect: Rect) {
+    // Nothing for Tab to stop at.
+    let sense = Sense::CLICK | Sense::DRAG;
+    let bar = ui.interact(rect, ui.id().with("window"), sense);
+    if bar.double_clicked() {
+        #[cfg(target_os = "macos")]
+        mac::double_click();
+    } else if bar.drag_started_by(egui::PointerButton::Primary) {
+        ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        // The system has the mouse from here on.
+        ui.ctx().stop_dragging();
+    }
+}
+
+/// What `question` leaves of the bar: at its left, at its right and above it.
+fn beside(bar: Rect, question: Rect) -> [Rect; 3] {
+    if !question.intersects(bar) {
+        return [bar, Rect::NOTHING, Rect::NOTHING];
+    }
+    let above = Rect::from_x_y_ranges(question.x_range(), bar.top()..=question.top());
+    [
+        bar.with_max_x(question.left()),
+        bar.with_min_x(question.right()),
+        above.intersect(bar),
+    ]
 }
 
 /// What takes the mouse in the header, whatever it belongs to: a drag that
@@ -197,7 +271,7 @@ impl Bar {
 #[cfg_attr(not(windows), allow(dead_code))]
 fn taken(ctx: &egui::Context) -> Vec<Rect> {
     let window = ctx.content_rect();
-    let bar = window.with_max_y(window.top() + HEIGHT);
+    let bar = window.with_max_y(window.top() + height(ctx));
     ctx.viewport(|viewport| {
         let widgets = &viewport.this_pass.widgets;
         let all = widgets.layers().flat_map(|(_, widgets)| widgets.iter());
@@ -238,7 +312,8 @@ fn draw(ui: &mut Ui, rect: Rect, button: Caption, maximized: bool) -> bool {
         (false, false) => TEXT_FAINT,
     };
     paint(ui.painter(), rect, button, maximized, color);
-    widgets::focus_ring(ui, &response, rect.shrink(3.0), 6.0);
+    let point = point(ui.ctx());
+    widgets::focus_ring(ui, &response, rect.shrink(3.0 * point), 6.0 * point);
     response.clicked()
 }
 
@@ -253,16 +328,19 @@ fn name_of(button: Caption) -> &'static str {
 /// The signs Windows has, ten points large and a pixel thin.
 fn paint(painter: &egui::Painter, rect: Rect, button: Caption, maximized: bool, color: Color32) {
     let pixel = 1.0 / painter.pixels_per_point();
-    let thick = pixel.max(1.0);
+    let point = point(painter.ctx());
+    let vec2 = |x: f32, y: f32| egui::vec2(x, y) * point;
+    let thick = pixel.max(point);
     let stroke = Stroke::new(thick, color);
     let snap = |at: egui::Pos2| pos2((at.x / pixel).round(), (at.y / pixel).round()) * pixel;
     let sign = Rect::from_min_size(snap(rect.center() - vec2(5.0, 5.0)), vec2(10.0, 10.0));
     let square = |rect: Rect| {
-        painter.rect_stroke(rect, 1.5, stroke, StrokeKind::Inside);
+        painter.rect_stroke(rect, 1.5 * point, stroke, StrokeKind::Inside);
     };
     match button {
         Caption::Minimize => {
-            let line = Rect::from_min_size(snap(sign.left_center()), vec2(sign.width(), thick));
+            let line = egui::vec2(sign.width(), thick);
+            let line = Rect::from_min_size(snap(sign.left_center()), line);
             painter.rect_filled(line, 0.0, color);
         }
         Caption::Maximize if maximized => {
@@ -281,7 +359,7 @@ fn paint(painter: &egui::Painter, rect: Rect, button: Caption, maximized: bool, 
         }
         Caption::Maximize => square(sign),
         Caption::Close => {
-            let sign = sign.shrink(0.5);
+            let sign = sign.shrink(0.5 * point);
             painter.line_segment([sign.left_top(), sign.right_bottom()], stroke);
             painter.line_segment([sign.right_top(), sign.left_bottom()], stroke);
         }

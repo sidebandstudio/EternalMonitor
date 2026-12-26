@@ -1995,6 +1995,7 @@ impl eframe::App for AnalyzerApp {
         self.quit_question(&ctx);
         self.star_question(&ctx, &snap, &client);
         self.escape_goes_back(&ctx);
+        self.window_bar.moves_beside_a_question(&ctx);
         self.window_bar.buttons(&ctx, self.windows_10());
         self.finish_sign_in_pass(&ctx);
     }
@@ -2204,17 +2205,18 @@ impl AnalyzerApp {
     fn draw_bar(&mut self, ui: &mut egui::Ui, snap: &StatsSnapshot) {
         let (mut open, mut back) = (None, false);
         egui::Panel::top("bar")
-            .exact_size(window_bar::HEIGHT)
+            .exact_size(window_bar::height(ui.ctx()))
             .show_separator_line(false)
             .frame(Frame::new().fill(CANVAS))
             .show(ui, |ui| {
                 self.window_bar.moves_the_window(ui);
-                let bar = self.window_bar.inside(ui.max_rect());
+                let point = window_bar::point(ui.ctx());
+                let bar = self.window_bar.inside(ui.max_rect(), point);
                 let bar = egui::UiBuilder::new().max_rect(bar);
                 ui.scope_builder(
                     bar.layout(egui::Layout::left_to_right(egui::Align::Center)),
                     |ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
+                        ui.spacing_mut().item_spacing.x = 4.0 * point;
                         match self.page {
                             // There is nowhere to go back to.
                             Page::WhatsNew if self.whats_new_came_by_itself() => {
@@ -2244,7 +2246,7 @@ impl AnalyzerApp {
                             }
                             _ => {
                                 // The arrow lines up with the page under it.
-                                ui.add_space(-12.0);
+                                ui.add_space(-12.0 * point);
                                 back = widgets::tool_button(ui, Icon::Back, tr("Back")).clicked();
                             }
                         }
@@ -2332,15 +2334,15 @@ impl AnalyzerApp {
     }
 
     fn draw_brand(&mut self, ui: &mut egui::Ui) {
-        const LOGO: f32 = 20.0;
+        let point = window_bar::point(ui.ctx());
         self.load_logo(ui.ctx());
-        ui.spacing_mut().item_spacing.x = 9.0;
-        let (rect, _) = ui.allocate_exact_size(vec2(LOGO, LOGO), Sense::hover());
+        ui.spacing_mut().item_spacing.x = 9.0 * point;
+        let (rect, _) = ui.allocate_exact_size(vec2(20.0, 20.0) * point, Sense::hover());
         self.paint_logo(ui.painter(), rect);
         ui.label(
             egui::RichText::new("EternalMonitor")
                 .family(medium())
-                .size(BODY)
+                .size(BODY * point)
                 .color(TEXT_MUTED),
         );
     }

@@ -2116,35 +2116,41 @@ pub fn star_link(ui: &mut Ui, filled: bool, label: &str) -> Response {
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// An icon with its name, for the bar at the top of the window.
+/// An icon with its name, for the bar at the top of the window, which keeps
+/// its size whatever the page's zoom.
 pub fn tool_button(ui: &mut Ui, icon: Icon, label: &str) -> Response {
+    let point = super::window_bar::point(ui.ctx());
     let galley = ui.painter().layout_no_wrap(
         label.to_owned(),
-        FontId::new(13.0, medium()),
+        FontId::new(13.0 * point, medium()),
         Color32::PLACEHOLDER,
     );
-    let size = vec2(galley.size().x + 42.0, 30.0);
+    let size = vec2(galley.size().x + 42.0 * point, 30.0 * point);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
     automation_id(&response, label);
     let hover =
         ui.ctx()
             .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
-    ui.painter()
-        .rect_filled(rect, 7.0, CANVAS.lerp_to_gamma(SURFACE_RAISED, hover));
+    let color = CANVAS.lerp_to_gamma(SURFACE_RAISED, hover);
+    ui.painter().rect_filled(rect, 7.0 * point, color);
     let color = TEXT_MUTED.lerp_to_gamma(TEXT, hover);
+    let sign = pos2(rect.left() + 18.0 * point, rect.center().y);
     icons::paint(
         ui.painter(),
-        Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(16.0, 16.0)),
+        Rect::from_center_size(sign, vec2(16.0, 16.0) * point),
         icon,
         color,
     );
     ui.painter().galley(
-        pos2(rect.left() + 32.0, rect.center().y - galley.size().y / 2.0),
+        pos2(
+            rect.left() + 32.0 * point,
+            rect.center().y - galley.size().y / 2.0,
+        ),
         galley,
         color,
     );
-    focus_ring(ui, &response, rect, 7.0);
+    focus_ring(ui, &response, rect, 7.0 * point);
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 

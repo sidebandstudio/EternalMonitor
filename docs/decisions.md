@@ -942,10 +942,15 @@ the shadow and the edges stay Windows' own. The three buttons are drawn by the
 app and send the same commands as Windows' would. With high contrast, or if
 the strip can't be taken, Windows' bar is there.
 
+The header, its buttons and what moves the window keep their size whatever the
+page's zoom is.
+
 On a Mac the page reaches under a transparent title bar, and the system's own
 three buttons are moved to the middle of the header. AppKit puts them back
 with every new size, so they are placed again on each one and before each
-picture. In full screen they are the system's.
+picture. In full screen they are the system's. The header moves
+the window with a question open too: what the question leaves of it lies above
+the question's backdrop.
 
 Rejected: a window without a frame, which would have to build the shadow,
 Snap and the edges again. An empty toolbar on a Mac, which places the buttons

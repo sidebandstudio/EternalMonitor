@@ -450,8 +450,9 @@ impl AnalyzerApp {
             return;
         }
         let button = widgets::tool_button(ui, Icon::Spark, tr("What's new"));
-        let dot = button.rect.left_top() + vec2(26.0, 8.0);
-        ui.painter().circle_filled(dot, 3.0, ACCENT);
+        let point = super::window_bar::point(ui.ctx());
+        let dot = button.rect.left_top() + vec2(26.0, 8.0) * point;
+        ui.painter().circle_filled(dot, 3.0 * point, ACCENT);
         if button.clicked() {
             self.open_whats_new();
         }
