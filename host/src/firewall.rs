@@ -377,9 +377,15 @@ impl Report {
     }
 
     /// A missing permission isn't proof of a block. Keep pairing available
-    /// and let the user decide whether to add the rule.
+    /// and let the user decide whether to add the rule. One network in use
+    /// that allows it is enough to say nothing: Windows' own question often
+    /// allows the home network only, and a VPN's network has no rule then.
     pub(crate) fn missing_permission(&self) -> bool {
-        self.lan && self.verdict() == "no_rule" && self.bypass_rules == 0
+        let allowed = |(_, verdict): &(u32, Verdict)| *verdict == Verdict::Allowed;
+        self.lan
+            && self.verdict() == "no_rule"
+            && self.bypass_rules == 0
+            && !self.profiles.iter().any(allowed)
     }
 
     /// A block certain for the network an iPad would use, and one Setup or
@@ -1141,6 +1147,17 @@ mod tests {
             .iter()
             .map(|(_, v)| *v)
             .collect()
+    }
+
+    #[test]
+    fn a_vpn_without_a_rule_is_no_missing_permission_at_home() {
+        let exe = Path::new(r"C:\Current\Host.exe");
+        let home = Rule::unscoped(&exe.to_string_lossy(), true, PRIVATE);
+        let read = |profiles: &[Profile]| judge(profiles, &[home.clone()], exe, 2345, true, env);
+        let both = read(&[on(PRIVATE), on(PUBLIC)]);
+        assert_eq!(both.verdict(), "no_rule");
+        assert!(!both.missing_permission());
+        assert!(read(&[on(PUBLIC)]).missing_permission());
     }
 
     #[test]
