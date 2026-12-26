@@ -3,13 +3,13 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use eternal_wire::v2::control::ReceiverReport;
 use eternal_wire::v2::media::{MEDIA_FLAG_KEYFRAME, MEDIA_FLAG_RETRANSMIT};
 
 const FRAME_LIMIT: usize = 96;
 const BYTE_LIMIT: usize = 12 * 1024 * 1024;
-// The iPad retries after a round trip plus 5 ms. Keep the initial
-// interval shorter so a lost resend can be replaced.
+// The iPad requests each fragment once, retries once after its RTT plus 5 ms,
+// and once more after a WiFi stall. A longer interval would swallow the retry
+// that replaces a lost resend.
 const RESEND_INTERVAL: Duration = Duration::from_millis(5);
 // The most fragments one request names.
 const REQUEST_LIMIT: usize = 64;
@@ -21,8 +21,6 @@ const LONG_END: usize = 16;
 const ARRIVES_WITHIN: Duration = Duration::from_millis(50);
 // How long after a loss the network counts as one that loses fragments.
 const LOSES_FOR: Duration = Duration::from_secs(1);
-// Discard evidence of early requests after two missed reports.
-const RECENT: Duration = Duration::from_millis(2 * super::session::REPORT_INTERVAL_MS as u64);
 // The iPad's second request comes a round trip and 5 ms after the first. From
 // this round trip on the answer to it is too late for the picture.
 const SECOND_IN_TIME: Duration = Duration::from_millis(8);
@@ -46,9 +44,6 @@ struct StoredFrame {
     datagrams: Vec<Vec<u8>>,
     /// When each fragment was sent again last, and how long that one counts.
     last_resend: Vec<Option<(Instant, Duration)>>,
-    /// Only the first gap is sure of a retry. A later gap in the same
-    /// picture can be reported after the receiver has used it.
-    asked: bool,
     asked_end: Option<AskedEnd>,
     bytes: usize,
 }
@@ -112,10 +107,6 @@ pub struct RetransmitRing {
     sending: Option<(u32, u32, usize)>,
     /// When a request last named fragments that later ones had overtaken.
     lost_at: Option<Instant>,
-    /// The receiver counts repairs used in completed pictures separately
-    /// from fragments still missing when a picture is dropped.
-    last_report: Option<(ReceiverReport, Instant)>,
-    early_requests: bool,
     /// The round trip the iPad measured.
     rtt: Duration,
     /// How long pictures wait on their way (see [`super::on_the_way`]).
@@ -131,8 +122,6 @@ impl Default for RetransmitRing {
             frames: VecDeque::new(),
             sending: None,
             lost_at: None,
-            last_report: None,
-            early_requests: false,
             rtt: Duration::ZERO,
             waiting: Duration::ZERO,
             bytes: 0,
@@ -145,11 +134,6 @@ impl Default for RetransmitRing {
 impl RetransmitRing {
     pub fn clear(&mut self) {
         self.frames.clear();
-        self.sending = None;
-        self.lost_at = None;
-        self.last_report = None;
-        self.early_requests = false;
-        self.rtt = Duration::ZERO;
         self.bytes = 0;
         self.waiting = Duration::ZERO;
     }
@@ -179,7 +163,6 @@ impl RetransmitRing {
             seq,
             stored_at: Instant::now(),
             last_resend: vec![None; datagrams.len()],
-            asked: false,
             asked_end: None,
             datagrams,
             bytes,
@@ -191,31 +174,6 @@ impl RetransmitRing {
     pub fn on_its_way(&mut self, rtt: Duration, waiting: Duration) {
         self.rtt = rtt;
         self.waiting = waiting;
-    }
-
-    /// Several requests, with pictures completing without using any
-    /// repairs, suggest the original packets are winning the race. Lost
-    /// fragments alone can't tell us this: a successful repair hides a loss.
-    pub fn reported(
-        &mut self,
-        report: &ReceiverReport,
-        rtt: Duration,
-        waiting: Duration,
-        now: Instant,
-    ) {
-        self.on_its_way(rtt, waiting);
-        self.early_requests = self
-            .last_report
-            .replace((*report, now))
-            .is_some_and(|(last, at)| {
-                now.saturating_duration_since(at) < RECENT
-                    && report.stream_epoch == last.stream_epoch
-                    && report.frames_complete.saturating_sub(last.frames_complete) >= 2
-                    && report.nacks_sent.saturating_sub(last.nacks_sent) >= 2
-                    && report.frags_repaired == last.frags_repaired
-                    && report.frags_lost == last.frags_lost
-                    && report.frames_dropped == last.frames_dropped
-            });
     }
 
     /// Fragment `next` of this frame is the next to go out. A request for it
@@ -256,8 +214,7 @@ impl RetransmitRing {
         if frame.datagrams.len() != usize::from(frag_count) {
             return Vec::new();
         }
-        let hole = frame.has_hole(missing);
-        let keeps_waiting = frame.is_keyframe() && hole;
+        let keeps_waiting = frame.is_keyframe() && frame.has_hole(missing);
         if self.waiting >= TOO_LATE && !keeps_waiting {
             return Vec::new();
         }
@@ -269,32 +226,7 @@ impl RetransmitRing {
             }
             _ => frame.datagrams.len(),
         };
-        // A short burst can turn up just after the request, even out of
-        // order. Give it until the receiver's retry only on a fast link
-        // with recent evidence of this. Repair a single loss or a second
-        // request at once, including one for a different gap.
-        let first = !std::mem::replace(&mut frame.asked, true);
-        if first
-            && self.early_requests
-            && self.last_report.as_ref().is_some_and(|(report, at)| {
-                report.stream_epoch == epoch && now.saturating_duration_since(*at) < RECENT
-            })
-            && !self.rtt.is_zero()
-            && self.rtt <= SECOND_IN_TIME
-            && now.saturating_duration_since(frame.stored_at) < ARRIVES_WITHIN
-            && (2..=LONG_END).contains(&missing.len())
-            && missing
-                .windows(2)
-                .all(|pair| pair[0].checked_add(1) == Some(pair[1]))
-        {
-            return Vec::new();
-        }
-        if !first || hole {
-            // A repeat or a hole outside that pattern can mean a real
-            // loss. Wait for fresh evidence before easing off again.
-            self.early_requests = false;
-        }
-        if hole {
+        if frame.has_hole(missing) {
             self.lost_at = Some(now);
         }
         let loses = self
@@ -312,14 +244,7 @@ impl RetransmitRing {
                 continue;
             };
             let wait = match frame.last_resend[index] {
-                // Don't send a second copy while the first one can still
-                // be on its way back. Leave room for the scheduled retry.
-                Some((last, wait))
-                    if now.saturating_duration_since(last)
-                        < wait.max(self.rtt.min(SECOND_IN_TIME)) =>
-                {
-                    continue
-                }
+                Some((last, wait)) if now.saturating_duration_since(last) < wait => continue,
                 // The last one may still be queued as well.
                 Some((_, wait)) => wait * 2,
                 None => RESEND_INTERVAL,
@@ -572,191 +497,6 @@ mod tests {
         ring.insert(1, 8, frame(1, 8, 200));
         ring.frames.back_mut().unwrap().stored_at = later;
         assert!(ring.resend(1, 8, 200, &end, later).is_empty());
-    }
-
-    #[test]
-    fn a_repeat_on_the_return_trip_does_not_send_the_same_repair_again() {
-        let mut ring = RetransmitRing::default();
-        let ms = Duration::from_millis;
-        ring.on_its_way(ms(8), Duration::ZERO);
-        ring.insert(1, 7, frame(1, 7, 3));
-        let now = Instant::now();
-        assert_eq!(ring.resend(1, 7, 3, &[0], now).len(), 1);
-        assert_eq!(ring.resend(1, 7, 3, &[0, 1], now + ms(6)).len(), 1);
-        assert_eq!(ring.resend(1, 7, 3, &[0], now + ms(13)).len(), 1);
-    }
-
-    /// Two reports with several early requests and no repairs used.
-    fn after_early_requests(now: Instant, rtt: Duration) -> RetransmitRing {
-        let mut ring = RetransmitRing::default();
-        let mut report = ReceiverReport {
-            stream_epoch: 1,
-            ..Default::default()
-        };
-        ring.reported(&report, rtt, Duration::ZERO, now);
-        report.frames_complete = 8;
-        report.nacks_sent = 4;
-        ring.reported(&report, rtt, Duration::ZERO, now);
-        ring
-    }
-
-    #[test]
-    fn the_first_real_loss_after_early_requests_is_repaired_before_the_deadline() {
-        let ms = Duration::from_millis;
-        let now = Instant::now();
-        let rtt = ms(8);
-        let mut ring = after_early_requests(now, rtt);
-        let mut device = Reassembler::new();
-        device.configure_repair(true, ms(16), rtt);
-        let mut packets = frame(1, 1, 8);
-        for packet in &mut packets {
-            packet[4] &= !MEDIA_FLAG_KEYFRAME;
-        }
-        ring.insert(1, 1, packets.clone());
-        for (index, packet) in packets.iter().enumerate() {
-            if (2..6).contains(&index) {
-                continue;
-            }
-            let (header, bytes) = MediaHeader::decode(packet).unwrap();
-            device.add_media(header, bytes, now);
-        }
-        let first = device.take_nacks().pop().unwrap();
-        assert!(ring
-            .resend(1, 1, 8, &first.missing, now + rtt / 2)
-            .is_empty());
-        let retry = now + rtt + ms(5);
-        device.tick(retry);
-        let again = device.take_nacks().pop().unwrap();
-        // A complete dependent picture is already waiting. The receiver
-        // will drop the first one at the deadline rather than extend it.
-        let mut next = frame(1, 2, 1).pop().unwrap();
-        next[4] &= !MEDIA_FLAG_KEYFRAME;
-        let (header, bytes) = MediaHeader::decode(&next).unwrap();
-        device.add_media(header, bytes, now + ms(16));
-        assert!(device.take_ready().is_empty());
-        for repair in ring.resend(1, 1, 8, &again.missing, retry + rtt / 2) {
-            let (header, bytes) = MediaHeader::decode(&repair).unwrap();
-            device.add_media(header, bytes, retry + rtt);
-        }
-        let ready = device.take_ready();
-        assert_eq!(ready.iter().map(|f| f.seq).collect::<Vec<_>>(), [1, 2]);
-        assert_eq!(device.counters().frags_repaired, 4);
-        assert_eq!(device.counters().frames_dropped, 0);
-        ring.insert(1, 2, frame(1, 2, 8));
-        assert_eq!(ring.resend(1, 2, 8, &first.missing, retry + rtt).len(), 4);
-    }
-
-    #[test]
-    fn early_requests_need_a_fast_link_and_fresh_evidence_in_this_session() {
-        let ms = Duration::from_millis;
-        let now = Instant::now();
-        let mut fast = after_early_requests(now, ms(5));
-        let ask = |ring: &mut RetransmitRing, at, missing: &[u16]| {
-            ring.insert(1, 1, frame(1, 1, 8));
-            ring.frames.back_mut().unwrap().stored_at = at;
-            ring.resend(1, 1, 8, missing, at).len()
-        };
-        let end = &[5, 6, 7];
-        assert_eq!(ask(&mut fast, now, end), 0);
-        assert_eq!(ask(&mut fast, now, &[7]), 1);
-        assert_eq!(ask(&mut fast, now, &[2, 6, 7]), 3);
-        assert_eq!(ask(&mut fast, now, end), 3);
-        assert_eq!(ask(&mut after_early_requests(now, ms(9)), now, end), 3);
-        assert_eq!(ask(&mut after_early_requests(now, ms(0)), now, end), 3);
-        assert_eq!(
-            ask(&mut after_early_requests(now, ms(4)), now + ms(1500), end),
-            3
-        );
-        let mut previous = after_early_requests(now, ms(4));
-        previous.insert(2, 1, frame(2, 1, 8));
-        assert_eq!(previous.resend(2, 1, 8, end, now).len(), 3);
-        let mut fresh = after_early_requests(now, ms(4));
-        fresh.clear();
-        fresh.on_its_way(ms(4), Duration::ZERO);
-        assert_eq!(ask(&mut fresh, now, end), 3);
-        let mut used = after_early_requests(now, ms(4));
-        used.reported(
-            &ReceiverReport {
-                stream_epoch: 1,
-                frames_complete: 16,
-                nacks_sent: 8,
-                frags_repaired: 1,
-                ..Default::default()
-            },
-            ms(4),
-            Duration::ZERO,
-            now,
-        );
-        assert_eq!(ask(&mut used, now, end), 3);
-    }
-
-    /// The originals all arrive, either as two bursts a frame period
-    /// apart or with the last fragment overtaking part of its burst.
-    /// Deliver the replies too, and count the ones the receiver discards.
-    #[test]
-    fn requests_that_keep_losing_the_race_to_the_originals_ease_off() {
-        use eternal_wire::reassembly::{AddOutcome, DropReason};
-        const PERIOD: Duration = Duration::from_millis(20);
-        const RTT: Duration = Duration::from_millis(6);
-        for reordered in [false, true] {
-            let mut ring = RetransmitRing::default();
-            let mut device = Reassembler::new();
-            device.configure_repair(true, PERIOD, RTT);
-            let start = Instant::now();
-            let mut duplicates = 0;
-            let mut first = 0;
-            for seq in 1..=80 {
-                let now = start + Duration::from_millis(32) * seq;
-                if (seq - 1) % 16 == 0 {
-                    let c = device.counters();
-                    let report = ReceiverReport {
-                        stream_epoch: 1,
-                        frames_complete: c.frames_complete as u32,
-                        nacks_sent: c.nacks_sent as u32,
-                        frags_repaired: c.frags_repaired as u32,
-                        frags_lost: c.frags_lost as u32,
-                        frames_dropped: c.frames_dropped as u32,
-                        rtt_ms_x10: 60,
-                        ..Default::default()
-                    };
-                    ring.reported(&report, RTT, Duration::ZERO, now);
-                }
-                let mut packets = frame(1, seq, 32);
-                ring.insert(1, seq, packets.clone());
-                ring.frames.back_mut().unwrap().stored_at = now;
-                if reordered {
-                    packets[17..].rotate_right(1);
-                }
-                let late = if reordered { now } else { now + PERIOD };
-                for (index, packet) in packets.iter().enumerate() {
-                    let (header, bytes) = MediaHeader::decode(packet).unwrap();
-                    device.add_media(header, bytes, if index < 18 { now } else { late });
-                }
-                assert_eq!(device.take_ready().len(), 1);
-                for request in device.take_nacks() {
-                    for repair in ring.resend(1, seq, 32, &request.missing, late + RTT / 2) {
-                        let (header, bytes) = MediaHeader::decode(&repair).unwrap();
-                        assert_eq!(
-                            device.add_media(header, bytes, late + RTT),
-                            AddOutcome::Dropped(DropReason::DuplicateCompleted)
-                        );
-                        duplicates += 1;
-                    }
-                }
-                if seq == 16 {
-                    first = duplicates;
-                }
-            }
-            let c = device.counters();
-            assert_eq!(
-                (c.frames_complete, c.frames_dropped, c.frags_repaired),
-                (80, 0, 0)
-            );
-            assert_eq!(c.nacks_sent, 80);
-            assert_eq!(c.frags_received, 80 * 32);
-            assert_eq!(first, 16 * 14);
-            assert_eq!(duplicates, first, "reordered={reordered}");
-        }
     }
 
     /// Sends one keyframe over Wi-Fi that takes `per_ms` fragments a
