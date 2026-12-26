@@ -25,7 +25,7 @@ async function send(room, data, saved, signal) {
     body: JSON.stringify({room, data: btoa(String.fromCharCode(...data))}),
   });
   if (response.status === 404) fail(saved ? 'offline' : 'code_expired');
-  if (response.status === 503) fail('crowded');
+  if (response.status === 429 || response.status === 503) fail('crowded');
   if (!response.ok) fail('unavailable');
   const result = await response.json();
   if (typeof result.data !== 'string' || result.data.length > 44000) fail('bad_request');
@@ -67,7 +67,7 @@ export async function exchange(sdp, {room, code, saved, pass, ...login}, signal)
       catch (error) {
         if (signal?.aborted || performance.now() >= until ||
             !['code_expired', 'offline'].includes(error.code)) throw error;
-        await new Promise(resolve => setTimeout(resolve, 250));
+        await new Promise(resolve => setTimeout(resolve, 750));
       }
     }
     const point = await step(proof.share(nonce));
