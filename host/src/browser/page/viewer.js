@@ -232,13 +232,14 @@ function connect() {
       const time = performance.now();
       if (video.tablet || time - lastCheck < STATS_EVERY) return;
       lastCheck = time;
-      const presented = shown ?? stats?.framesRendered ??
+      // Safari may keep decoding while its video element is paused.
+      const presented = video.paused ? 0 : shown ?? stats?.framesRendered ??
         (stats?.framesDecoded === undefined ? video.getVideoPlaybackQuality?.().totalVideoFrames : undefined);
       const now = {...stats, shown: presented};
       showStats(now, lastStats);
       lastStats = now;
       const measurable = presented !== undefined || stats?.framesDecoded !== undefined || !video.videoWidth;
-      const visible = measurable && !pausedByHost && !interrupted && !document.hidden && $('play').hidden;
+      const visible = measurable && !pausedByHost && !interrupted && !document.hidden;
       const state = playback.observe(time, visible, now);
       if (state.reduceRate) light = true;
       if (state.stalled !== stalled) {
@@ -251,7 +252,9 @@ function connect() {
           autoHide();
         }
       }
-      if (state.reconnect && saved && !retriedPicture) {
+      $('again').hidden = !state.reconnect;
+      if (state.reconnect && $('viewer').hidden) showViewer();
+      if (state.reconnect && saved && !retriedPicture && $('play').hidden) {
         retriedPicture = true;
         started.end('reconnect');
       }
@@ -291,7 +294,7 @@ function over(reason) {
   clearTimeout(hideTimer);
   if (shownCallback !== undefined) video.cancelVideoFrameCallback(shownCallback);
   shownCallback = shown = video.tablet = undefined;
-  $('mode').hidden = $('pad').hidden = $('play').hidden = true;
+  $('mode').hidden = $('pad').hidden = $('play').hidden = $('again').hidden = true;
   video.classList.remove('controlling');
   video.srcObject = player.srcObject = null;
   offerTouch(false);
@@ -365,6 +368,20 @@ async function play() {
   catch { if (connection === current) $('play').hidden = false; }
 }
 $('play').onclick = play;
+video.onpause = () => {
+  if (video.srcObject && video.paused && !$('viewer').hidden) $('play').hidden = false;
+};
+video.onplaying = () => { $('play').hidden = true; };
+$('again').onclick = () => {
+  if (!connection) return;
+  if (!saved) {
+    // One-time visits need a fresh invitation from the PC.
+    connection.close();
+    return;
+  }
+  connection.end('reconnect');
+  retry();
+};
 
 $('mute').onclick = async () => {
   const current = connection;
