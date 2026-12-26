@@ -837,6 +837,41 @@ fn update_and_close_closes_in_any_case() {
     assert!(!s.close && !s.then_close);
 }
 
+/// Another release took its place: the app closes without either, once.
+#[test]
+fn update_and_close_is_over_when_the_release_was_replaced() {
+    let replaced = |downloaded: bool| {
+        let mut s = state(Saved::default());
+        s.finish_check(1000, false, Ok(release("0.3.2")));
+        let Some(Command::Download(chosen)) = s.update_and_close() else {
+            panic!("no download");
+        };
+        if downloaded {
+            s.download_finished(Ok(PathBuf::from("setup.exe")));
+        }
+        s.finish_check(1001, false, Ok(release("0.3.3")));
+        if downloaded {
+            assert_eq!(taken(&mut s, false), None);
+        } else {
+            assert!(!s.download_starts(&chosen));
+        }
+        s
+    };
+    for downloaded in [false, true] {
+        let mut s = replaced(downloaded);
+        assert!(std::mem::take(&mut s.close), "it closes");
+        assert_eq!((&s.phase, &s.saved.pending), (&Phase::Idle, &None));
+        // Should it still be there, an ordinary update opens it again.
+        assert!(s.update_now().is_some());
+        s.download_finished(Ok(PathBuf::from("setup.exe")));
+        let Some(Command::Install(_, _, words)) = s.take_ready(false) else {
+            panic!("no install");
+        };
+        assert!(!words.stays_closed);
+        assert!(!s.close);
+    }
+}
+
 /// The manifest's `windows.rollout` with the example's start,
 /// 2026-11-02T00:00:00Z, over a week.
 const ROLLOUT_START: u64 = 1_793_577_600;

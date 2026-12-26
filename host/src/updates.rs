@@ -1837,6 +1837,8 @@ impl State {
             );
             self.chosen = None;
             self.phase = Phase::Idle;
+            // Update and close closes also when the update came to nothing.
+            self.close = std::mem::take(&mut self.then_close);
         }
         offered
     }
