@@ -1202,6 +1202,8 @@ async fn supervise_devices(
                     // Our own way counts like the service: it reaches them.
                     let reachable = available || !own.is_empty();
                     stats.usb_service_reachable = reachable;
+                    // Include a live cable missed by a successful list.
+                    // A failed poll keeping workers skips this whole update.
                     stats.usb_devices = ids.len();
                     let listed = devices.iter().filter(|device| {
                         device.is_ipad() || iphones.get(&cable_key(device)) == Some(&true)
@@ -2095,6 +2097,44 @@ mod tests {
             assert_eq!(cables.quiet(after), hears);
             poller.supervisor.abort();
         }
+    }
+
+    #[tokio::test]
+    async fn a_held_tunnel_is_counted_once_and_a_failed_poll_keeps_the_last_view() {
+        let mut bench = cable::tests::Bench::new("00008112fake0123");
+        let mut service = FlakyService::start().await;
+        let stats: &'static Mutex<PipelineStats> = Box::leak(Box::default());
+        let (mut poller, mut opened) =
+            Poller::start(&service, Some(bench.cable()), stats, Arc::default()).await;
+        poller.poll(0).await;
+        let _ipad = service.tunnel().await;
+        let tunnel = opened.recv().await.unwrap();
+        bench.passes(2);
+        poller.poll(2).await;
+        stats.lock().usb_link_state = LINK_USED.into();
+        let check = || {
+            let view = stats.lock();
+            assert!(view.usb_service_reachable);
+            assert_eq!(view.usb_link_state, LINK_USED);
+            assert_eq!((view.usb_devices, view.usb_cabled_devices), (1, 0));
+            assert_eq!((view.usb_ipads, view.usb_ipads_missed), (1, 0));
+            assert!(!tunnel.link.is_closed());
+            view.usb_looks
+        };
+        let listed = check();
+
+        // Apple answers without this device, then doesn't answer at all.
+        service.unplugged.store(true, Ordering::SeqCst);
+        poller.poll(4).await;
+        assert_eq!(check(), listed + 1);
+        service.failing.store(true, Ordering::SeqCst);
+        poller.poll(6).await;
+        assert_eq!(check(), listed + 1);
+        service.failing.store(false, Ordering::SeqCst);
+        service.unplugged.store(false, Ordering::SeqCst);
+        poller.poll(8).await;
+        assert_eq!(check(), listed + 2);
+        poller.supervisor.abort();
     }
 
     #[tokio::test]
