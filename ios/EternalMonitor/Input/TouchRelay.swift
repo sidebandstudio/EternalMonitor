@@ -115,7 +115,8 @@ struct TouchRelayMachine {
         case pending(start: Point, isPencil: Bool)
         case leftDown(isPencil: Bool)
         case rightDown
-        case scrolling(lastCentroid: Point)
+        /// No centroid while the fingers' mean isn't on the picture.
+        case scrolling(lastCentroid: Point?)
         /// Three-plus fingers or a mid-gesture wipe: ignore until all lift.
         case suppressed
     }
@@ -257,6 +258,10 @@ struct TouchRelayMachine {
             return move(kind: Kind.touch, buttons: 0b10, at: point, timeUs: timeUs)
         case .scrolling(let last):
             guard let centroid else { return [] }
+            guard let last else {
+                mode = .scrolling(lastCentroid: centroid)
+                return []
+            }
             // Norm delta → video pixels. Fingers moving down = positive dy =
             // wheel up on the host: the content follows the fingers,
             // direct-manipulation style.
@@ -276,6 +281,12 @@ struct TouchRelayMachine {
         case .idle, .suppressed:
             return []
         }
+    }
+
+    /// A finger joined or lifted, and `centroid` is the mean of those down
+    /// now. A scroll is measured from there; what isn't sent yet stays.
+    mutating func fingersChanged(centroid: Point?) {
+        if case .scrolling = mode { mode = .scrolling(lastCentroid: centroid) }
     }
 
     mutating func touchEnded(at point: Point?, cancelled: Bool, timeUs: UInt64) -> [Output] {

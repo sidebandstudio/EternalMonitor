@@ -95,6 +95,8 @@ final class RelayTouchUIView: UIView {
     /// The touches that came down as a touchscreen's, to their end.
     private var fingerTouches = Set<UITouch>()
     private var fingerTimer: Timer?
+    /// The fingers whose mean the scroll follows.
+    private var scrollTouches = Set<UITouch>()
     private var inputBounds = CGSize.zero
     private var keyboard = KeyboardRelayMachine()
     private var pointer = PointerRelayMachine()
@@ -167,11 +169,25 @@ final class RelayTouchUIView: UIView {
         }
     }
 
-    private func centroid(of event: UIEvent?) -> TouchRelayMachine.Point? {
-        guard let touches = event?.allTouches?.filter({
+    private func fingersDown(in event: UIEvent?) -> Set<UITouch> {
+        event?.allTouches?.filter {
             $0.type == .direct && !ignoredTouches.contains($0) && !fingerTouches.contains($0)
                 && ($0.phase == .began || $0.phase == .moved || $0.phase == .stationary)
-        }), !touches.isEmpty else { return nil }
+        } ?? []
+    }
+
+    /// A finger that joins or lifts moves the mean of them all, and nothing
+    /// on the screen: a scroll goes on from the new mean.
+    private func noteFingers(in event: UIEvent?) {
+        let touches = fingersDown(in: event)
+        guard touches != scrollTouches else { return }
+        scrollTouches = touches
+        machine.fingersChanged(centroid: centroid(of: event))
+    }
+
+    private func centroid(of event: UIEvent?) -> TouchRelayMachine.Point? {
+        let touches = fingersDown(in: event)
+        guard !touches.isEmpty else { return nil }
         var sum = CGPoint.zero
         for touch in touches {
             let p = touch.location(in: self)
@@ -488,6 +504,7 @@ final class RelayTouchUIView: UIView {
             ))
         }
 
+        noteFingers(in: event)
         if newFinger { sayFingers(edge: true) }
 
         let activeCount = event?.allTouches?.filter {
@@ -537,6 +554,7 @@ final class RelayTouchUIView: UIView {
             if let reading = pencilReading(touch, clamp: true) { pressure.moved(reading) }
             if pressure.isSteady { force = CGFloat(PencilPressure.steadyPressure) / 1000 }
         }
+        noteFingers(in: event)
         run(machine.touchMoved(
             to: norm(touch),
             centroid: centroid(of: event),
@@ -581,6 +599,7 @@ final class RelayTouchUIView: UIView {
             if touch.type == .pencil { pressure.ended(completed: !cancelled) }
             run(machine.touchEnded(at: norm(touch), cancelled: cancelled, timeUs: now))
         }
+        noteFingers(in: event)
         if lifted { sayFingers(edge: true) }
         let remaining = event?.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? 0
         if remaining == 0 {
