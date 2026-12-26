@@ -99,7 +99,13 @@ impl MacSource {
                 self.lost(failure)?;
                 Ok(None)
             }
-            None => Ok(None),
+            None => {
+                // No sound has to come first for the Mac to play again.
+                if !(self.moves)() {
+                    live.quiet = None;
+                }
+                Ok(None)
+            }
         }
     }
 
@@ -208,6 +214,42 @@ mod tests {
             assert!(!until_sound(&mut source).discontinuity);
             assert_eq!(silent.get(), silenced);
         }
+    }
+
+    /// Between two sounds, or while the player is paused.
+    #[test]
+    fn the_mac_plays_too_at_once_when_the_user_wants_both() {
+        let both = Rc::new(Cell::new(false));
+        let wanted = Rc::clone(&both);
+        let arrives = Rc::new(RefCell::new(VecDeque::from([block()])));
+        let silent = Rc::new(Cell::new(0));
+        let (stream, count) = (Rc::clone(&arrives), Rc::clone(&silent));
+        let mut source = MacSource::with(
+            move || {
+                let stream = Rc::clone(&stream);
+                Ok(Box::new(move |_| stream.borrow_mut().pop_front()))
+            },
+            move || {
+                count.set(count.get() + 1);
+                Box::new(Silent(Rc::clone(&count)))
+            },
+            Box::new(move || !wanted.get()),
+        );
+        until_sound(&mut source);
+        for _ in 0..200 {
+            assert!(source.read().unwrap().is_none());
+            assert_eq!(silent.get(), 1, "a pause alone changes nothing");
+        }
+        both.set(true);
+        assert!(source.read().unwrap().is_none());
+        assert_eq!(silent.get(), 0, "at once");
+        // Only a sound that arrives there silences the Mac again.
+        both.set(false);
+        assert!(source.read().unwrap().is_none());
+        assert_eq!(silent.get(), 0);
+        arrives.borrow_mut().push_back(block());
+        until_sound(&mut source);
+        assert_eq!(silent.get(), 1);
     }
 
     #[test]
