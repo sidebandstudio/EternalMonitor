@@ -2893,7 +2893,6 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
     let selected = || {
         let session = shared.session.lock().session_id();
         session == Some(late.session)
-            && shared.client_heard()
             && shared.second_screen_chosen()
             && !quitting(shared)
             && !ending_queued(shared)
@@ -2909,7 +2908,8 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
     let available = || {
         let secure = *shared.capture_block.lock()
             == Some(crate::capture::recovery::CaptureBlock::SecureDesktop);
-        !secure && !shared.second_screen.lock().desktop_away()
+        // A brief hold pauses adoption without losing the original deadline.
+        shared.client_heard() && !secure && !shared.second_screen.lock().desktop_away()
     };
     // The task and the monitor can arrive in either order. Remember the
     // gate's one confirmation while waiting for DXGI to see the monitor.
@@ -2947,7 +2947,10 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
     driver.note_late_start();
     // During the fallback the viewer may have changed the PC layout or rates.
     let chosen = size_attached(shared, driver, output);
-    if selected() && note_attached_if_selected(shared, chosen.device_name.clone()) {
+    if selected()
+        && shared.client_heard()
+        && note_attached_if_selected(shared, chosen.device_name.clone())
+    {
         live_since(shared, &chosen);
     } else if !quitting(shared) {
         // Losing this viewer during sizing must not start a new Enable.
@@ -4998,6 +5001,43 @@ mod tests {
         assert!(!shared.second_screen.lock().kept_met);
     }
 
+    struct HoldConfig;
+
+    impl crate::transport::session::ConfigSource for HoldConfig {
+        fn stream_config(&self) -> eternal_wire::v2::control::StreamConfig {
+            eternal_wire::v2::control::StreamConfig {
+                stream_epoch: 1,
+                width: 640,
+                height: 360,
+                fps: 60,
+                codec: 0,
+                flags: 0,
+                bitrate_bps: 15_000_000,
+            }
+        }
+        fn host_name(&self) -> String {
+            "TEST".into()
+        }
+    }
+
+    fn viewer_reports(shared: &SharedControl) -> impl Fn(Instant) + '_ {
+        use eternal_wire::v2::control::{ControlMessage, ReceiverReport};
+        let (id, peer) = {
+            let session = shared.session.lock();
+            (session.session_id().unwrap(), session.peer().unwrap())
+        };
+        move |at| {
+            let report = ControlMessage::ReceiverReport(ReceiverReport {
+                frames_complete: 30,
+                ..ReceiverReport::default()
+            });
+            shared
+                .session
+                .lock()
+                .handle_control(peer, id, report, &HoldConfig, at);
+        }
+    }
+
     /// An iPad that had a picture and goes silent keeps its session, on
     /// hold, for longer than the liveness timeout, but the display it
     /// watched still goes one grace period after the hold starts: 13 s
@@ -5005,44 +5045,13 @@ mod tests {
     /// packet during the hold starts the count again.
     #[test]
     fn a_held_session_releases_the_display_13_s_after_its_last_packet() {
-        use crate::transport::session::{ConfigSource, LIVENESS_TIMEOUT};
-        use eternal_wire::v2::control::{ControlMessage, ReceiverReport, StreamConfig};
-        struct Config;
-        impl ConfigSource for Config {
-            fn stream_config(&self) -> StreamConfig {
-                StreamConfig {
-                    stream_epoch: 1,
-                    width: 640,
-                    height: 360,
-                    fps: 60,
-                    codec: 0,
-                    flags: 0,
-                    bitrate_bps: 15_000_000,
-                }
-            }
-            fn host_name(&self) -> String {
-                "TEST".into()
-            }
-        }
-        let report = ControlMessage::ReceiverReport(ReceiverReport {
-            frames_complete: 30,
-            ..ReceiverReport::default()
-        });
+        use crate::transport::session::LIVENESS_TIMEOUT;
         for heard_at in [None, Some(secs(7.0))] {
             let shared = second_screen_selected();
             *shared.vdd_status.lock() = VddStatus::Active;
             connect_viewer(&shared);
-            let (id, peer) = {
-                let session = shared.session.lock();
-                (session.session_id().unwrap(), session.peer().unwrap())
-            };
             let start = Instant::now();
-            let hear = |at| {
-                shared
-                    .session
-                    .lock()
-                    .handle_control(peer, id, report.clone(), &Config, at);
-            };
+            let hear = viewer_reports(&shared);
             hear(start);
             let mut released = Vec::new();
             let mut elapsed = Duration::ZERO;
@@ -5051,7 +5060,7 @@ mod tests {
                 if heard_at == Some(elapsed) {
                     hear(now);
                 }
-                shared.session.lock().tick(&Config, false, now);
+                shared.session.lock().tick(&HoldConfig, false, now);
                 if next_step(&shared, now) == Step::Release {
                     released.push(elapsed);
                 }
@@ -9692,6 +9701,57 @@ mod tests {
             cancel_after(6.0),
             [Call::Prepare, Call::Enable, Call::Disable]
         );
+    }
+
+    #[test]
+    fn a_late_enable_survives_a_gap_in_the_same_session() {
+        use crate::transport::session::LIVENESS_TIMEOUT;
+        // The monitor may appear while the iPad is silent or after it returns.
+        for during_gap in [true, false] {
+            let arrives = if during_gap { secs(18.0) } else { secs(23.0) };
+            let shared = second_screen_selected();
+            let screens = |at| {
+                if at >= arrives {
+                    extended(at)
+                } else {
+                    vec![output("panel", true)]
+                }
+            };
+            let driver = FakeDriver {
+                screens: Some(&screens),
+                paths: Some(&|at| Some(paths(&screens(at)))),
+                enable_fails: Some(Err("display task timed out")),
+                ..FakeDriver::new(secs(16.0), None, &|_| {})
+            };
+            connect_and_attach(&shared, &driver);
+            let id = shared.session.lock().session_id().unwrap();
+            let hear = viewer_reports(&shared);
+            hear(driver.now());
+            driver.sleep(LIVENESS_TIMEOUT);
+            shared.session.lock().tick(&HoldConfig, false, driver.now());
+            assert!(shared.session.lock().on_hold());
+            tick(&shared, &driver);
+            assert!(shared.vdd_output.lock().is_none());
+            driver.sleep(secs(2.6));
+            hear(driver.now());
+            assert!(shared.client_heard());
+            assert_eq!(shared.session.lock().session_id(), Some(id));
+            tick(&shared, &driver);
+            assert_eq!(shared.vdd_output.lock().is_some(), during_gap);
+            if !during_gap {
+                driver.sleep(secs(1.4));
+                tick(&shared, &driver);
+            }
+            assert_streams(&shared, &driver, "virtual");
+            assert_eq!(
+                driver
+                    .calls()
+                    .iter()
+                    .filter(|&&c| c == Call::Enable)
+                    .count(),
+                1
+            );
+        }
     }
 
     #[test]
