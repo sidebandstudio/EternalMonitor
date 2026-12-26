@@ -34,6 +34,15 @@ pub(super) struct Draft {
     message: String,
     exclude_details: bool,
     note: Option<Note>,
+    /// The user wrote some of the message.
+    typed: bool,
+}
+
+impl Draft {
+    /// Whether there is something to lose when the dialog closes.
+    fn is_worth_keeping(&self) -> bool {
+        self.typed && !self.message.trim().is_empty()
+    }
 }
 
 /// What the dialog says after a button.
@@ -100,12 +109,18 @@ impl AnalyzerApp {
         self.open_check_feedback(String::new());
     }
 
-    /// Visible and editable before the user chooses to share anything.
+    /// Visible and editable before the user chooses to share anything. What
+    /// was typed before and not sent is still there, above `message`.
     pub(super) fn open_check_feedback(&mut self, message: String) {
-        self.feedback = Some(Draft {
-            message,
-            ..Draft::default()
-        });
+        let kept = self.feedback.take().or(self.kept_feedback.take());
+        let mut draft = kept.unwrap_or_default();
+        if !draft.is_worth_keeping() {
+            draft.message = message;
+        } else if !draft.message.contains(&message) {
+            draft.message = format!("{}\n\n{message}", draft.message.trim_end());
+        }
+        draft.note = None;
+        self.feedback = Some(draft);
     }
 
     /// Feedback was sent or the ask answered: the ask never shows again.
@@ -240,7 +255,9 @@ impl AnalyzerApp {
                             ],
                         );
                         ui.add_space(4.0);
-                        if message_box(ui, &mut draft) || draft.kind != before {
+                        let typed = message_box(ui, &mut draft);
+                        draft.typed |= typed;
+                        if typed || draft.kind != before {
                             draft.note = None;
                         }
                         widgets::wrapped(ui, kind_reply(draft.kind), faint);
@@ -400,11 +417,15 @@ impl AnalyzerApp {
             Some(Action::CopyAddress) => {
                 self.copy(ctx, Copied::Email, EMAIL.to_string());
             }
-            Some(Action::Close) => return,
-            None => {}
+            // After it was handed over, Close is the end of it.
+            Some(Action::Close) if draft.note.is_some() => return,
+            Some(Action::Close) | None => {}
         }
-        if !modal.should_close() {
+        if !matches!(action, Some(Action::Close)) && !modal.should_close() {
             self.feedback = Some(draft);
+        } else if draft.is_worth_keeping() {
+            // A click beside the dialog throws nothing away.
+            self.kept_feedback = Some(draft);
         }
     }
 }
