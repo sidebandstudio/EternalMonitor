@@ -7,6 +7,8 @@
 //! The home page is drawn at the window's smallest size, where it must fit
 //! in every language.
 
+use std::sync::atomic::Ordering;
+
 use eframe::egui;
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::{AccessKitNode, By, NodeT, Queryable};
@@ -280,6 +282,12 @@ fn home_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         save_language(Some(code));
         let mut h = harness(shared, SMALLEST);
         state("waiting", &mut h, "Scan the code");
+        shared.tablet_requested.store(true, Ordering::SeqCst);
+        h.run_steps(6);
+        assert!(h.query(id("Use Mirror")).is_some(), "{code}");
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, waiting as a tablet"));
+        shared.tablet_requested.store(false, Ordering::SeqCst);
+        h.run_steps(6);
         ask_without_the_code(shared, n);
         state("pairing", &mut h, "That's not my iPad");
 

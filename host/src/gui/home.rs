@@ -930,6 +930,28 @@ impl AnalyzerApp {
                 self.ipad_settings_below(ui);
             }
         }
+        // A device that may not control this PC can't connect in this mode, and
+        // the choice of the mode only comes with a device.
+        if platform == Platform::Windows && self.tablet_mode() && !blocked {
+            let mut mirror = false;
+            ui.add_space(8.0);
+            raised_card(ui, "waits-as-tablet", |ui| {
+                let label = tr("Use Mirror");
+                split(
+                    ui,
+                    widgets::button_width(ui, None, label),
+                    |ui| {
+                        widgets::wrapped(ui, tr("Graphics tablet"), strong);
+                        widgets::wrapped(ui, tr("Draw here, watch your PC"), muted);
+                    },
+                    |ui| mirror = widgets::button(ui, Tone::Secondary, None, label).clicked(),
+                );
+            });
+            ui.add_space(12.0);
+            if mirror {
+                self.set_screen_mode(ScreenMode::Mirror, snap.pipeline_running);
+            }
+        }
         // The page has no code for an iPad that has been here: it comes back
         // by itself, or with a click when it was disconnected here.
         if self.welcome.is_some() && !disconnected && self.expected_ipad().is_none() {

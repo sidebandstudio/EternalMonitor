@@ -34,11 +34,11 @@ use eternal_host::vdd_settings::Orientation;
 use eternal_wire::camera::wire::{self, Doing, State, Wanted};
 use eternal_wire::v2::control::{
     ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES, FEATURE_DECK,
-    FEATURE_ONLY_DECK, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FIT_FILL, FIT_WHOLE_PICTURE,
-    MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE, SCREEN_SIDE,
-    SCREEN_SOUND, SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_BETWEEN, SOUND_HERE,
-    SOUND_NOT_HERE, SOUND_ONLY_HERE, SOUND_ON_BOTH, TEXT_BIGGER, TOUR_BROKEN_OFF, TOUR_DONE,
-    TOUR_ON, TURN_SIDEWAYS, TURN_UPRIGHT,
+    FEATURE_ONLY_DECK, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, FEATURE_WANTS_INPUT, FIT_FILL,
+    FIT_WHOLE_PICTURE, MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_FIT, SCREEN_MODE,
+    SCREEN_SIDE, SCREEN_SOUND, SCREEN_TEXT, SCREEN_TOUR, SCREEN_TURN, SIDE_ABOVE, SIDE_BETWEEN,
+    SOUND_HERE, SOUND_NOT_HERE, SOUND_ONLY_HERE, SOUND_ON_BOTH, TEXT_BIGGER, TOUR_BROKEN_OFF,
+    TOUR_DONE, TOUR_ON, TURN_SIDEWAYS, TURN_UPRIGHT,
 };
 
 #[path = "support/tapper.rs"]
@@ -319,6 +319,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     each_mode_says_what_it_does(&pc, &mut results);
     a_click_on_a_monitor_draws_on_it(&pc, &mut results);
     an_ipad_that_cannot_be_a_tablet_ends_that_mode(&pc);
+    mirror_is_there_while_the_window_waits_as_a_tablet(&pc);
     the_button_turns_the_screen_and_says_how_it_stands(&pc, &mut results);
     the_ipad_changes_what_this_page_shows(&pc, &mut results);
     quick_taps_on_the_ipad_restart_the_stream_once(&pc);
@@ -994,6 +995,86 @@ fn a_click_on_a_monitor_draws_on_it(pc: &Pc, results: &mut SnapshotResults) {
     home.get_by_role_and_label(Role::RadioButton, "Built-in screen");
     snapshot(&mut home, "home-tablet-three-monitors");
     results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// A device that may only look can't connect in that mode, and nothing else on
+/// the page would leave it.
+fn mirror_is_there_while_the_window_waits_as_a_tablet(pc: &Pc) {
+    struct Chosen<'a>(&'a SharedControl);
+    impl ConfigSource for Chosen<'_> {
+        fn host_name(&self) -> String {
+            Fixture(self.0).host_name()
+        }
+        fn stream_config(&self) -> StreamConfig {
+            Fixture(self.0).stream_config()
+        }
+        fn pairing(&self) -> Option<&parking_lot::Mutex<Pairing>> {
+            Some(&self.0.pairing)
+        }
+        fn tablet_mode(&self) -> bool {
+            self.0.tablet_requested.load(Ordering::SeqCst)
+        }
+    }
+    let comes = |shared: &SharedControl, nonce: u32| {
+        let ControlMessage::Hello2(hello) = hello_with(nonce, TOKEN, FEATURE_TABLET) else {
+            unreachable!()
+        };
+        let looks = ControlMessage::Hello2(Hello2 {
+            feature_caps: hello.feature_caps & !FEATURE_WANTS_INPUT,
+            ..hello
+        });
+        let mut session = shared.session.lock();
+        let actions = session.handle_control(wifi(), 0, looks, &Chosen(shared), Instant::now());
+        actions.new_target == Some(wifi())
+    };
+    let tablet = SettingsFile {
+        tablet_mode: true,
+        ..mirror()
+    };
+    let new = SettingsFile {
+        welcome: Welcome::Connect,
+        ..tablet.clone()
+    };
+    for (n, (settings, size)) in [
+        (known_ipad(tablet.clone()), OPENS),
+        (tablet.clone(), SMALLEST),
+        (new, SMALLEST),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        pc.save(settings);
+        let shared = shared();
+        shared.tablet_requested.store(true, Ordering::SeqCst);
+        let (mut home, commands) = window(&shared, size, 1.0);
+        home.run_steps(4);
+        assert!(!comes(&shared, 40), "it can't draw");
+        assert!(shows(&home, "Graphics tablet"));
+        pictured(&mut home, &format!("home-waits-as-tablet-{n}"));
+        press(&mut home, "Use Mirror");
+        assert!(!shows(&home, "Graphics tablet") && !shows(&home, "Use Mirror"));
+        assert!(!pc.saved().tablet_mode, "it stays that way");
+        assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+        assert!(comes(&shared, 41));
+        picture(&shared, wifi());
+        home.run_steps(4);
+        let now = ["Test iPad shows this screen", "You're connected"][usize::from(n == 2)];
+        assert!(shows(&home, now));
+    }
+
+    // Not where nothing connects anyway, or in another mode.
+    pc.save(tablet);
+    let shared = shared();
+    shared.tablet_requested.store(true, Ordering::SeqCst);
+    PIPELINE_STATS.lock().pipeline_running = false;
+    let (home, _commands) = window(&shared, OPENS, 1.0);
+    assert!(shows(&home, "Start streaming") && !shows(&home, "Use Mirror"));
+    drop(home);
+    pc.save(mirror());
+    PIPELINE_STATS.lock().pipeline_running = true;
+    let (home, _commands) = window(&self::shared(), OPENS, 1.0);
+    assert!(!shows(&home, "Use Mirror"));
     pc.afresh();
 }
 
