@@ -25,6 +25,7 @@ use input::{select_input, EncoderInput};
 mod keeping_up;
 use keeping_up::{SleepingCard, WideScreen};
 mod nvenc;
+mod recovery;
 #[cfg(target_os = "macos")]
 pub mod videotoolbox;
 #[cfg(target_os = "macos")]
@@ -246,6 +247,7 @@ fn run_encode_loop(
     let mut sleeping_card = SleepingCard::new();
     let mut wide_screen = WideScreen::new();
     let mut stall_recovery = StallRecovery::default();
+    let mut card = recovery::CardRecovery::default();
     // An open in the lane going on in the background while libx264 streams.
     let mut background: Option<Behind> = None;
     // When a picture is due while no session is open: FIRST_PICTURE_WAIT
@@ -465,15 +467,25 @@ fn run_encode_loop(
         }
         // An HEVC open going on in the background is of no use once this
         // frame wants H.264: the stream goes on, and reopens from there.
-        if drop_obsolete_background(&mut background, &preferred) {
+        if !card.waiting() && drop_obsolete_background(&mut background, &preferred) {
             stall_recovery.trying = false;
         }
         // No open given up on, or going on in the background, still holds
         // FFmpeg's lock. Until then, an open in that lane would only be
         // refused.
         let lane_clear = crate::stall::abandoned(crate::stall::Call::EncoderOpen) == 0;
-        let desired_encoder =
-            stall_recovery.encoder_for_frame(&preferred, Instant::now(), lane_clear);
+        let now = Instant::now();
+        let desired_encoder = if card.due(
+            now,
+            &preferred,
+            encoder_state.is_some(),
+            &mut background,
+            lane_clear,
+        ) {
+            stall_recovery.encoder_for_frame(&preferred, now, lane_clear)
+        } else {
+            "libx264".into()
+        };
         // While an encoder opens in the background, libx264 streams on.
         let desired_encoder = match (&background, &encoder_state) {
             (Some(_), Some(state)) => state.opened_encoder.clone(),
@@ -537,6 +549,7 @@ fn run_encode_loop(
                 )
             });
 
+        let mut ready_packet = false;
         if encoder_state.is_none() {
             let picture_by =
                 *first_picture_by.get_or_insert_with(|| Instant::now() + FIRST_PICTURE_WAIT);
@@ -555,7 +568,7 @@ fn run_encode_loop(
                     first_picture_by = None;
                     bitrate_pacer.opened(Instant::now());
                     stall_recovery.opened(&desired_encoder, &preferred);
-                    if !note_opened(&desired_encoder, target_fps, too_large) {
+                    if !note_opened(&desired_encoder, target_fps, too_large && !card.waiting()) {
                         return Ok(());
                     }
                 }
@@ -681,7 +694,9 @@ fn run_encode_loop(
                 })
             }) {
                 let behind = background.take().expect("it was just polled");
-                if let Err(error) = &result {
+                // A failed trial is local to this pipeline. Remembering it
+                // for the whole launch would prevent the next attempt.
+                if let (Err(error), false) = (&result, card.waiting()) {
                     note_open_failure(
                         publisher,
                         (&LAUNCH_FAILURES, resets),
@@ -731,6 +746,7 @@ fn run_encode_loop(
                     })
                     .unwrap_or_default();
                 stall_recovery.starting(&desired_encoder);
+                card.starting(&desired_encoder);
                 let how = if opens_behind(&current_encoder, &desired_encoder) {
                     Opening::Behind
                 } else {
@@ -779,6 +795,13 @@ fn run_encode_loop(
             } else {
                 None
             };
+            let reopened = if card.waiting() {
+                let checked = card.picture(reopened, &raw_frame, Instant::now());
+                ready_packet = !card.waiting();
+                checked
+            } else {
+                reopened
+            };
             match reopened {
                 None => {}
                 Some((Ok(state), reopen)) => {
@@ -797,7 +820,7 @@ fn run_encode_loop(
                     encoder_state = Some(state);
                     bitrate_pacer.opened(Instant::now());
                     failed_reopen = None;
-                    pending_keyframe = true;
+                    pending_keyframe = !ready_packet;
                     stall_recovery.opened(&reopen.encoder, &preferred);
                     if !note_opened(&reopen.encoder, opened_fps, too_large) {
                         return Ok(());
@@ -881,7 +904,9 @@ fn run_encode_loop(
         let follows = follows_fewer_pictures(&encoder.opened_encoder, refused_this_launch);
 
         let convert_start = Instant::now();
-        encoder.convert(&raw_frame.data, (raw_frame.width * 4) as usize)?;
+        if !ready_packet {
+            encoder.convert(&raw_frame.data, (raw_frame.width * 4) as usize)?;
+        }
         // The picture is kept only while a session's first keyframe may stay
         // inside the encoder, to be given to it again.
         let picture = (holds_last_frame(&encoder.opened_encoder)
@@ -903,21 +928,28 @@ fn run_encode_loop(
             info!("Encoder loop stopping (stop requested or generation superseded)");
             break;
         }
-        let pts = encoder.next_pts(raw_frame.timestamp, raw_frame.frame_number);
-        encoder.frame.set_pts(Some(pts));
-        let force_idr = take_keyframe_request(
-            &mut pending_keyframe,
-            &encoder.opened_encoder,
-            encoder.frames_submitted,
-        ) || test_idr_period
-            .is_some_and(|period| raw_frame.frame_number.is_multiple_of(period));
-        let _forced_intra = prepare_frame_for_encode(
-            &mut encoder.frame,
-            raw_frame.frame_number,
-            &encoder.opened_encoder,
-            &mut frames_since_last_idr,
-            force_idr,
-        );
+        let pts = if ready_packet {
+            // The trial already submitted this capture and got its first IDR.
+            frames_since_last_idr = 0;
+            encoder.last_pts
+        } else {
+            let pts = encoder.next_pts(raw_frame.timestamp, raw_frame.frame_number);
+            encoder.frame.set_pts(Some(pts));
+            let force_idr = take_keyframe_request(
+                &mut pending_keyframe,
+                &encoder.opened_encoder,
+                encoder.frames_submitted,
+            ) || test_idr_period
+                .is_some_and(|period| raw_frame.frame_number.is_multiple_of(period));
+            prepare_frame_for_encode(
+                &mut encoder.frame,
+                raw_frame.frame_number,
+                &encoder.opened_encoder,
+                &mut frames_since_last_idr,
+                force_idr,
+            );
+            pts
+        };
 
         let encode_start = Instant::now();
         // A bitrate Quick Sync took in place applies with this frame: an
@@ -937,7 +969,9 @@ fn run_encode_loop(
         let on_direct3d =
             encoder.opened_encoder.ends_with("_nvenc") && nvenc::on_direct3d(&encoder.encoder);
         let calling = || on_direct3d.then(|| nvenc::DIRECT3D.enter());
-        let sent = if on_direct3d && direct3d_fault == Some(encoder.frames_submitted) {
+        let sent = if ready_packet {
+            Ok(())
+        } else if on_direct3d && direct3d_fault == Some(encoder.frames_submitted) {
             Err(ffmpeg_next::Error::External)
         } else {
             let _inside = calling();
@@ -953,7 +987,9 @@ fn run_encode_loop(
         let mut keyframe_out = false;
         let mut encoded = None;
         while session_error.is_none() {
-            let received = {
+            let received = if std::mem::take(&mut ready_packet) {
+                Ok(())
+            } else {
                 let _inside = calling();
                 encoder.encoder.receive_packet(&mut encoder.packet)
             };
@@ -1112,8 +1148,7 @@ fn run_encode_loop(
                     encoder = %encoder.opened_encoder,
                     "The graphics encoder stopped working, continuing on libx264"
                 );
-                encoder_name = "libx264".into();
-                hevc_open_failed = true;
+                card.failed(Instant::now());
                 background = None;
                 stall_recovery = StallRecovery::default();
                 failed_reopen = None;
@@ -3942,6 +3977,7 @@ fn find_ffmpeg_exe() -> Option<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    mod card_return;
     use super::*;
     use crate::stats::PIPELINE_STATS;
 
