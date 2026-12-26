@@ -398,6 +398,8 @@ final class ConnectionManager: ObservableObject {
     private var graphicsCardFreeAt: TimeInterval?
     /// The PC's last heartbeat said that it is restarting its stream.
     private var saysItRestarts = false
+    private var deferredStall = false
+    private var askedAfterStall = false
     private var degradedSinceUs: UInt64?
     private var reconnectTask: Task<Void, Never>?
     /// The automatic reconnect cycle allowed to write state. A cycle checks
@@ -1953,6 +1955,8 @@ final class ConnectionManager: ObservableObject {
         pcGraphicsCard = nil
         graphicsCardFreeAt = nil
         saysItRestarts = false
+        deferredStall = false
+        askedAfterStall = false
         pcSentVideo = false
         clearRestartNotice()
         secondScreenNeedsWindows11 = false
@@ -2085,6 +2089,15 @@ final class ConnectionManager: ObservableObject {
         decoder.onStalled = { [weak self] in
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }), self.state == .connected else { return }
+                // A frame can arrive between the decoder's timer and this
+                // callback. A network gap has its own liveness deadline.
+                guard let held = self.videoDecoder?.keyframeWaitUs, held >= VideoDecoder.reconnectAfterUs else { return }
+                let last = self.controlChannel?.lastHeartbeatAtUs.withLock { $0 } ?? 0
+                if self.saysItRestarts || self.signalLost || (last > 0 && ControlChannel.clientNowUs() &- last > self.livenessTimeoutUs) {
+                    self.deferredStall = true
+                    self.askedAfterStall = false
+                    return
+                }
                 self.record(.warning, "decode", "Picture held 5 s without a keyframe — reconnecting")
                 self.beginReconnect(.pcStoppedResponding, end: .pictureStalled)
             }
@@ -3042,6 +3055,21 @@ final class ConnectionManager: ObservableObject {
             signalLost = false
             degradedSinceUs = nil
             record(.info, "ctrl", "Signal recovered")
+        }
+
+        // Give a restart or a short gap the rest of a ten-second hold.
+        // The missing-heartbeat deadline above always takes precedence.
+        if deferredStall, state == .connected, sinceUs <= livenessTimeoutUs {
+            guard let held = videoDecoder?.keyframeWaitUs, held >= VideoDecoder.reconnectAfterUs else {
+                deferredStall = false
+                return
+            }
+            if held >= 10_000_000 {
+                beginReconnect(.pcStoppedResponding, end: .pictureStalled)
+            } else if !saysItRestarts && !askedAfterStall {
+                askedAfterStall = true
+                channel.sendKeyframeRequest(streamEpoch: 0, lastCompleteSeq: 0, reason: .resume)
+            }
         }
     }
 

@@ -57,6 +57,38 @@ final class StreamRecoveryTests: XCTestCase {
         XCTAssertTrue(reasons[..<firstResume].allSatisfy { $0 == .decodeError }, "\(reasons)")
     }
 
+    func testAKeyframeAfterAHeartbeatGapOrRestartKeepsTheSession() async throws {
+        for restart in [false, true] {
+            let host = FakeUDPHost()
+            let manager = try await streaming(host)
+            let units = try twoGOPs()
+            let session = manager.hostInfo?.sessionId
+            host.sendHeartbeat(notice: restart ? Heartbeat.noticeRestarting : 0)
+            host.sendFrame(units[1], seq: 2, isKeyframe: false)
+            host.sendFrame(units[3], seq: 4, isKeyframe: false)
+            let notices = Task.detached {
+                while restart && !Task.isCancelled {
+                    host.sendHeartbeat(notice: Heartbeat.noticeRestarting)
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+            defer { notices.cancel(); manager.cancel() }
+            try await until("waiting for a keyframe", seconds: 4) { manager.pictureRestoring || manager.pcRestarting }
+            try await until("past the decoder timeout", seconds: 8) {
+                (manager.videoDecoder?.keyframeWaitUs ?? 0) >= 5_600_000 || manager.state != .connected
+            }
+            guard manager.state == .connected else { return XCTFail("lost the session, restart = \(restart)") }
+            XCTAssertEqual(manager.signalLost, !restart)
+            notices.cancel()
+            host.sendHeartbeat()
+            host.sendFrame(units[4], seq: 5, isKeyframe: true)
+            try await until("picture returned", seconds: 3) {
+                manager.videoDecoder?.keyframeWaitUs == nil && !manager.signalLost && !manager.pcRestarting
+            }
+            XCTAssertEqual(manager.hostInfo?.sessionId, session)
+        }
+    }
+
     func testAHeldPictureReconnectsAtFiveSecondsThoughHeartbeatsArrive() async throws {
         // The PC keeps answering but no keyframe decodes. Resume asks the PC
         // for a keyframe like any other reason, so nothing is gained by
