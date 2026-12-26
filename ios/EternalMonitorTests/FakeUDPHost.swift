@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Network
 @testable import EternalMonitor
 
 /// A fake PC on a loopback UDP socket: accepts the HELLO2, then collects
@@ -25,10 +26,24 @@ final class FakeUDPHost: @unchecked Sendable {
     private(set) var lastHelloArrival: Date?
     /// When the datagram read last arrived, by the kernel's receive time.
     private var arrival: Date?
-    /// A HELLO2 came before the identify request was answered.
+    /// A HELLO2 came before the identify request was answered. A late copy
+    /// of one already answered doesn't count.
     private(set) var helloBeforeIdentify = false
 
+    /// The first network connection of a process can take over 6 s in an
+    /// older iOS simulator on a slow computer, every later one far less than
+    /// 1 s. So it is opened before the time of a test runs.
+    private static let firstConnection: Void = {
+        let ready = DispatchSemaphore(value: 0)
+        let connection = NWConnection(host: "127.0.0.1", port: 9, using: .udp)
+        connection.stateUpdateHandler = { if case .ready = $0 { ready.signal() } }
+        connection.start(queue: DispatchQueue(label: "first connection"))
+        _ = ready.wait(timeout: .now() + 60)
+        connection.cancel()
+    }()
+
     init() {
+        _ = Self.firstConnection
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
@@ -140,7 +155,11 @@ final class FakeUDPHost: @unchecked Sendable {
     }
 
     private func send(_ datagram: Data) {
-        guard var (to, length) = client else { return }
+        if let client { send(datagram, to: client) }
+    }
+
+    private func send(_ datagram: Data, to client: (address: sockaddr_storage, length: socklen_t)) {
+        var (to, length) = client
         _ = datagram.withUnsafeBytes { bytes in
             withUnsafePointer(to: &to) { pointer in
                 pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
@@ -157,17 +176,35 @@ final class FakeUDPHost: @unchecked Sendable {
 
     /// Answers the next identify request as the PC holding `token` would,
     /// receiving at this fake's port on `addresses` (loopback unless given),
-    /// or with `proof` instead. False after thirty quiet seconds.
+    /// or with `proof` instead. False after thirty quiet seconds. The question
+    /// has a socket of its own, so a session goes on as it was.
     func answerIdentify(token: Data, proof: Data? = nil, addresses: [Data] = [Data([127, 0, 0, 1])]) -> Bool {
         for _ in 0..<100 {
             guard let (data, from, length) = receive() else { continue }
             let message = Wire.parseControl(data)?.message
-            if case .hello2? = message { helloBeforeIdentify = true }
+            if case .hello2(let hello)? = message, !answered.contains(hello.clientNonce) { helloBeforeIdentify = true }
             guard case .identify(let request)? = message else { continue }
-            client = (from, length)
             send(Wire.encodeControl(sessionId: 0, msgSeq: 1, message: .identity(WireIdentity(
                 nonce: request.nonce, port: port, addresses: addresses,
-                proof: proof ?? MovedPC.proof(token: token, nonce: request.nonce, port: port, addresses: addresses)))))
+                proof: proof ?? MovedPC.proof(token: token, nonce: request.nonce, port: port, addresses: addresses)))),
+                to: (from, length))
+            return true
+        }
+        return false
+    }
+
+    /// Answers the next question who the PC is, as one with private
+    /// connections would. False after thirty quiet seconds.
+    func answerWho() -> Bool {
+        for _ in 0..<100 {
+            guard let (data, from, length) = receive() else { continue }
+            guard data.count >= 33, data[3] == 0x43 else { continue }
+            var body: [UInt8] = [1]
+            body += data[17..<33]
+            body += [UInt8](repeating: 0xB0, count: 16) + [UInt8](repeating: 0xC0, count: 16)
+            body += [5] + Array("0.4.0".utf8)
+            let header: [UInt8] = [0x45, 0x4D, 2, 0x44, 0, 0, UInt8(body.count), 0] + [UInt8](repeating: 0, count: 8)
+            send(Data(header + body), to: (from, length))
             return true
         }
         return false
@@ -184,7 +221,7 @@ final class FakeUDPHost: @unchecked Sendable {
         for _ in 0..<100 {
             guard let (data, from, length) = receive() else { continue }
             let message = Wire.parseControl(data)?.message
-            if case .hello2? = message { helloBeforeIdentify = true }
+            if case .hello2(let hello)? = message, !answered.contains(hello.clientNonce) { helloBeforeIdentify = true }
             if case .identity? = message, client != nil {
                 send(data)
                 return true
@@ -224,10 +261,41 @@ final class FakeUDPHost: @unchecked Sendable {
 
     /// A session 41 heartbeat, as the PC sends one each second, counting
     /// `framesSent` video frames when it is given.
-    func sendHeartbeat(notice: UInt8 = Heartbeat.noticeNone, framesSent: UInt32? = nil,
+    func sendHeartbeat(notice: UInt8 = Heartbeat.noticeNone, framesSent: UInt32? = nil, hostCaps: UInt16? = nil, more: UInt32 = 0,
                        config: StreamConfig = .init()) {
         send(Wire.encodeControl(sessionId: 41, msgSeq: 3, message: .heartbeat(
-            Heartbeat(hostTimeUs: 0, streamConfig: config, notice: notice, framesSent: framesSent))))
+            Heartbeat(hostTimeUs: 0, streamConfig: config, notice: notice, framesSent: framesSent, hostCaps: hostCaps, more: more))))
+    }
+
+    /// How this PC says its screen is, as message `seq` of the session.
+    func sendScreen(_ state: ScreenState, seq: UInt32) {
+        send(Wire.encodeControl(sessionId: 41, msgSeq: seq, message: .screenState(state)))
+    }
+
+    /// The wishes in the next message that carries any, or none after
+    /// `seconds`.
+    func wishes(within seconds: Double = 5) -> [Wish] {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            guard let (data, _, _) = receive() else { continue }
+            if case .screenAsk(let ask)? = Wire.parseControl(data)?.message { return ask.wishes }
+        }
+        return []
+    }
+
+    /// Asks to change this device's settings, as message `seq`.
+    func sendDeviceAsk(_ wishes: [DeviceWish], seq: UInt32) {
+        send(Wire.encodeControl(sessionId: 41, msgSeq: seq, message: .deviceAsk(DeviceAsk(wishes: wishes))))
+    }
+
+    /// The first word about the device's settings that `is` true of, or none.
+    func deviceState(within seconds: Double = 5, where is: (DeviceState) -> Bool = { _ in true }) -> DeviceState? {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            guard let (data, _, _) = receive() else { continue }
+            if case .deviceState(let state)? = Wire.parseControl(data)?.message, `is`(state) { return state }
+        }
+        return nil
     }
 
     /// The 64x64 H.264 keyframe fixture.
@@ -242,15 +310,31 @@ final class FakeUDPHost: @unchecked Sendable {
         sendFrame(frame, seq: 1, isKeyframe: true)
     }
 
+    /// Streams `frame` as the session's first keyframe, and once more each
+    /// time the iPad asks for one, as a PC does: a slow computer can lose the
+    /// first. Until `done`; what the iPad says meanwhile is read.
+    func sendKeyframe(_ frame: Data, until done: () -> Bool) {
+        var seq: UInt32 = 1
+        sendFrame(frame, seq: seq, isKeyframe: true)
+        while !done() {
+            guard let (data, _, _) = receive(), case .keyframeRequest? = Wire.parseControl(data)?.message else { continue }
+            seq += 1
+            sendFrame(frame, seq: seq, isKeyframe: true)
+        }
+    }
+
     /// Streams one access unit as frame `seq` of epoch 1.
     func sendFrame(_ frame: Data, seq: UInt32, isKeyframe: Bool) {
-        let size = MediaHeader.maxPayload
+        Self.datagrams(of: frame, seq: seq, isKeyframe: isKeyframe).forEach(send)
+    }
+
+    static func datagrams(of frame: Data, seq: UInt32, isKeyframe: Bool, size: Int = MediaHeader.maxPayload) -> [Data] {
         let count = (frame.count + size - 1) / size
-        for index in 0..<count {
+        return (0..<count).map { index in
             let payload = Data(frame[(frame.startIndex + index * size)..<min(frame.endIndex, frame.startIndex + (index + 1) * size)])
-            send(MediaHeader(sessionId: 41, streamEpoch: 1, frameSeq: seq, fragIndex: UInt16(index),
+            return MediaHeader(sessionId: 41, streamEpoch: 1, frameSeq: seq, fragIndex: UInt16(index),
                 fragCount: UInt16(count), isKeyframe: isKeyframe, captureTimestampUs: UInt64(seq) * 16_667,
-                payloadLen: UInt16(payload.count)).encode(payload: payload))
+                payloadLen: UInt16(payload.count)).encode(payload: payload)
         }
     }
 

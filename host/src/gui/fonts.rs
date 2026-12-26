@@ -22,6 +22,34 @@ pub fn needs_system_font(lang: Lang) -> bool {
     )
 }
 
+/// The languages whose fonts draw the letters of `names` that Geist lacks:
+/// an iPad's or this PC's own name can be in any script. Han goes with the
+/// language of the window, or is drawn as Chinese.
+pub fn scripts(names: &[&str], window: Lang) -> Vec<Lang> {
+    let mut found: Vec<Lang> = names
+        .iter()
+        .flat_map(|name| name.chars())
+        .filter_map(|c| match c {
+            '\u{3040}'..='\u{30FF}' => Some(Lang::Ja),
+            '\u{1100}'..='\u{11FF}' | '\u{3130}'..='\u{318F}' | '\u{AC00}'..='\u{D7A3}' => {
+                Some(Lang::Ko)
+            }
+            '\u{0900}'..='\u{097F}' => Some(Lang::Hi),
+            '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' => match window {
+                Lang::Ja | Lang::ZhHans => Some(window),
+                _ => Some(Lang::ZhHans),
+            },
+            '\u{200C}' | '\u{200D}' => None,
+            c if crate::i18n::bidi::is_arabic(c) => Some(Lang::Ar),
+            _ => None,
+        })
+        .filter(|lang| *lang != window)
+        .collect();
+    found.sort_by_key(|lang| lang.code());
+    found.dedup();
+    found
+}
+
 /// The font files for `lang` in [`fonts_dir`], best first, each with the
 /// family of the face to use (a `.ttc` holds several).
 pub fn candidates(lang: Lang) -> &'static [(&'static str, &'static str)] {
@@ -185,8 +213,16 @@ pub fn name_family(lang: Lang) -> FontFamily {
 mod tests {
     use super::*;
 
+    /// What a language's fonts have to draw. The ⌘ of an iPad's keyboard comes
+    /// from the symbols egui brings along, behind every other font.
     fn strings(lang: Lang) -> String {
-        crate::i18n::tests_support::values(lang).join("\n")
+        let symbols = eframe::egui::FontDefinitions::default().font_data;
+        assert!(symbols
+            .values()
+            .any(|font| missing_glyphs(&font.font, font.index, "⌘").is_empty()));
+        crate::i18n::tests_support::values(lang)
+            .join("\n")
+            .replace('⌘', "")
     }
 
     const GEIST: &[u8] = include_bytes!("../../assets/fonts/Geist-Regular.ttf");
@@ -251,6 +287,25 @@ mod tests {
                 lang.code()
             );
         }
+    }
+
+    /// The signs on the keys come from the code, not from the string files.
+    /// Geist has no ⌘; egui's icon font draws it.
+    #[test]
+    fn the_window_draws_every_key_of_a_shortcut() {
+        use eframe::egui::{Context, FontId};
+        let ctx = Context::default();
+        super::super::theme::set_language(&ctx, Lang::En);
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            for name in crate::deck::written_keys() {
+                for family in [super::super::theme::medium(), FontFamily::Proportional] {
+                    let font = FontId::new(12.0, family);
+                    let drawn = ui.ctx().fonts_mut(|fonts| fonts.has_glyphs(&font, &name));
+                    assert!(drawn, "{name}");
+                }
+            }
+        });
+        output.textures_delta.clear();
     }
 
     /// Glyphs of `shown` as egui lays them out with the Arabic font, left

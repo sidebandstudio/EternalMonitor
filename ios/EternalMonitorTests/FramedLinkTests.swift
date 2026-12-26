@@ -60,6 +60,22 @@ final class FramedLinkTests: XCTestCase {
         XCTAssertEqual(actual, expected, "Stop must deliver all queued controls before the final BYE")
     }
 
+    /// The camera's pictures on a cable that stands still for a moment: the
+    /// connection goes on, and the rest still gets through.
+    func testWhatMayGetLostNeverFillsTheLink() {
+        let link = FramedLink(connection: NWConnection(host: "127.0.0.1", port: 9, using: .tcp))
+        var isClosed = false
+        link.onClosed = { isClosed = true }
+        link.controlQueue.sync {
+            for _ in 0..<1000 where link.hasRoom { link.send(Data(count: 1200)) }
+            XCTAssertFalse(link.hasRoom)
+            for _ in 0..<20 { link.send(Data(count: 20)) }
+            XCTAssertFalse(isClosed)
+        }
+        link.onClosed = nil
+        link.stop()
+    }
+
     /// A failed connection is one support-log line: the link's own while it
     /// waits for its preamble, or none once a connection took the link and
     /// logs it with its state.

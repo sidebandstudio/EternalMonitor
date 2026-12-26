@@ -58,6 +58,7 @@ async function startHost() {
       ...process.env,
       APPDATA: dir,
       ETERNAL_HEADLESS: '1',
+      ETERNAL_TRANSPORT_V3: '0',
       ETERNAL_CAPTURE: 'synthetic',
       ETERNAL_SYNTH_SIZE: '1280x720',
       ETERNAL_AUDIO: 'synthetic',

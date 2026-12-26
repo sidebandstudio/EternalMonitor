@@ -458,6 +458,38 @@ fn an_unreadable_saved_config_is_the_defaults() {
 }
 
 #[test]
+fn only_true_sends_the_cable_through_apple_devices() {
+    for (value, own) in [
+        (json!({ "schema": 1 }), true),
+        (
+            json!({ "schema": 1, "cable_uses_apple_devices": false }),
+            true,
+        ),
+        (
+            json!({ "schema": 1, "cable_uses_apple_devices": "true" }),
+            true,
+        ),
+        (
+            json!({ "schema": 1, "cable_uses_apple_devices": true }),
+            false,
+        ),
+        // A newer kind of config is the defaults.
+        (
+            json!({ "schema": 2, "cable_uses_apple_devices": true }),
+            true,
+        ),
+    ] {
+        let applied = Applied {
+            rollout: None,
+            config: parse_config(Some(&value)),
+        };
+        assert_eq!(applied.cable_without_apple_devices(), own, "{value}");
+        let told = applied.summary(None).ends_with(" cable=apple_devices");
+        assert_eq!(told, !own, "{value}");
+    }
+}
+
+#[test]
 fn a_config_without_values_logs_its_defaults() {
     let applied = Applied {
         rollout: None,

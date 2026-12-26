@@ -56,6 +56,6 @@ body:
       description: |
         Add device models, OS versions, screenshots or logs. Remove pairing codes, QR codes and private details before posting.
 
-        - Log in Stable: **Performance** > **Copy logs** (PC) and **Settings** > **Support** > **Diagnostics** (iPad).
-        - Log in the Beta: **Settings** > **Advanced** > **Performance** > **Copy logs** (PC) and **Settings** > **Diagnostics** (iPad or iPhone).
+        - Log in 0.3.9: **Performance** > **Copy logs** (PC) and **Settings** > **Support** > **Diagnostics** (iPad).
+        - Log in 0.4: **Settings** > **Advanced** > **Performance** > **Copy logs** (PC) and **Settings** > **Diagnostics** (iPad or iPhone).
       placeholder: Windows 11, NVIDIA graphics, iPad Pro.

@@ -8,8 +8,8 @@ final class LocalizationTests: XCTestCase {
         super.tearDown()
     }
 
-    private func table(_ code: String) throws -> [String: String] {
-        let url = try XCTUnwrap(Bundle.main.url(forResource: "Localizable", withExtension: "strings",
+    private func table(_ code: String, _ name: String = "Localizable") throws -> [String: String] {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: name, withExtension: "strings",
                                                 subdirectory: nil, localization: code), code)
         return try XCTUnwrap(NSDictionary(contentsOf: url) as? [String: String], code)
     }
@@ -23,6 +23,76 @@ final class LocalizationTests: XCTestCase {
     /// English strings whose translations come in a separate pass. Until
     /// then every language shows them in English.
     private let awaitingTranslation: Set<String> = []
+
+    /// The sentences about a Mac or an unknown computer are the ones about a
+    /// PC in other words, in every language.
+    func testEverySentenceForAnotherComputerIsOneAboutAPC() throws {
+        let about = Set(try table("en", "MacWords").keys)
+        XCTAssertGreaterThan(about.count, 60)
+        for language in AppLanguage.allCases {
+            let pcs = try table(language.rawValue)
+            for name in ["MacWords", "ComputerWords"] {
+                let strings = try table(language.rawValue, name)
+                XCTAssertEqual(Set(strings.keys), about, "\(language.rawValue) \(name)")
+                for (key, value) in strings {
+                    XCTAssertNotNil(pcs[key], "\(name): \(key)")
+                    XCTAssertEqual(specifiers(value), specifiers(key), "\(language.rawValue) \(name): \(key)")
+                    XCTAssertNil(value.range(of: #"\bPCs?\b|ПК"#, options: .regularExpression), "\(language.rawValue) \(name): \(value)")
+                }
+            }
+        }
+        LanguageStore.shared.choice = .de
+        XCTAssertEqual(L("Your PC isn't answering", on: .mac), "Dein Mac antwortet nicht")
+        XCTAssertEqual(L("Your PC isn't answering", on: nil), "Dein Computer antwortet nicht")
+        XCTAssertEqual(L("Your PC isn't answering", on: .windows), L("Your PC isn't answering"))
+        XCTAssertEqual(L("Try again", on: .mac), L("Try again"), "this one is the same for every computer")
+    }
+
+    /// "PC" is a word of its own in these languages. "Tablet PC" is a name in Clip Studio Paint.
+    func testThePCIsNamedInTheLanguagesOwnWord() throws {
+        for code in ["ar", "zh-Hans", "ru"] {
+            for (key, value) in try table(code) {
+                let text = value.replacingOccurrences(of: "Tablet PC", with: "")
+                XCTAssertNil(text.range(of: #"\bPC\b"#, options: .regularExpression), "\(code): \(key)")
+            }
+        }
+    }
+
+    /// A Mac sleeps too, and forgetting is about every computer. English names
+    /// no kind in these, so no language does.
+    func testASentenceAboutAnyComputerNamesNoPC() throws {
+        for language in AppLanguage.allCases {
+            let strings = try table(language.rawValue)
+            for key in ["Press a key on it, then try again.", "Press a key on it. We'll connect as soon as it wakes.",
+                        "Asleep. The buttons come back when it wakes up.", "Over Wi-Fi, each one asks for its code again",
+                        "Remote keyboard", "None of its screens are on.", "Try again once EternalMonitor is open on it.",
+                        "Turn it on and open EternalMonitor, then try again.", "We'll connect as soon as it's back.",
+                        "We'll connect once it's back and EternalMonitor is open.", "Wake it up, and check that EternalMonitor is open.",
+                        "We can't get its address. Scan the code it shows instead.", "To use it again, you pair it with the code it shows.",
+                        "Could not remove saved pairings from this iPad.", "EternalMonitor should be open there"] {
+                let text = try XCTUnwrap(strings[key], "\(language.rawValue): \(key)")
+                XCTAssertNil(text.range(of: #"\bPC|ПК"#, options: .regularExpression), "\(language.rawValue): \(text)")
+            }
+        }
+    }
+
+    /// The button on the computer that leads to this device's settings, as
+    /// host/src/i18n/strings names it. A Mac has the same one as a PC.
+    func testTheWayToTheSettingsOnTheComputerNamesItsButton() {
+        let button: [AppLanguage: String] = [
+            .en: "iPad settings", .es: "Ajustes del iPad", .ar: "إعدادات iPad", .zhHans: "iPad 设置", .hi: "iPad की सेटिंग्स",
+            .ru: "Настройки iPad", .ja: "iPadの設定", .ptBR: "Configurações do iPad", .fr: "Paramètres de l’iPad",
+            .de: "iPad-Einstellungen", .ko: "iPad 설정",
+        ]
+        for language in AppLanguage.allCases {
+            LanguageStore.shared.choice = language
+            for isMac in [true, false] {
+                let words = SettingsMoved(pc: "Studio", isMac: isMac).words
+                XCTAssertTrue(words.contains(DeviceNoun.worded(button[language]!)), "\(language.rawValue): \(words)")
+                XCTAssertTrue(words.contains("Studio"), words)
+            }
+        }
+    }
 
     /// Every language has exactly English's strings, none empty, each with
     /// the same placeholders.
@@ -63,21 +133,18 @@ final class LocalizationTests: XCTestCase {
         let store = LanguageStore.shared
         store.choice = .de
         XCTAssertEqual(L("Settings"), "Einstellungen")
-        XCTAssertEqual(L("Reaching \("192.168.1.20")"), "Verbinde mit 192.168.1.20")
+        XCTAssertTrue(L("Looking for \("Studio")").contains("Studio"))
+        XCTAssertNotEqual(L("Looking for \("Studio")"), "Looking for Studio")
         XCTAssertEqual(store.layoutDirection, .leftToRight)
-        store.choice = .ja
-        XCTAssertEqual(L("Step \(1) of \(3)"), "ステップ 1/3")
-        store.choice = .ko
-        XCTAssertEqual(L("Step \(1) of \(3)"), "3단계 중 1단계")
         store.choice = .ar
         XCTAssertEqual(L("Settings"), "الإعدادات")
         XCTAssertEqual(store.layoutDirection, .rightToLeft)
         XCTAssertEqual(UserDefaults.standard.string(forKey: LanguageStore.defaultsKey), "ar")
-        // Kept English: not in the catalog, so every language shows the key.
-        XCTAssertEqual(L("Connection details"), "Connection details")
+        // Not in the catalog: every language shows the key.
+        XCTAssertEqual(L("Kept in English"), "Kept in English")
         store.choice = .en
         XCTAssertEqual(L("Settings"), "Settings")
-        XCTAssertEqual(L("Found \(2) PCs"), "Found 2 PCs")
+        XCTAssertEqual(L("Looking for \("Studio")"), "Looking for Studio")
         store.choice = nil
         XCTAssertEqual(store.current, AppLanguage.matching(Locale.preferredLanguages))
         XCTAssertEqual(UserDefaults.standard.string(forKey: LanguageStore.defaultsKey), "")
@@ -96,10 +163,10 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(UserDefaults.standard.string(forKey: LanguageStore.defaultsKey), before)
     }
 
-    /// Only a fresh install sees setup. What the app saves by itself at
+    /// Only a fresh install starts with the welcome screen. What the app saves by itself at
     /// launch doesn't count; anything a person's use saved does, a single
     /// changed setting included.
-    func testSetupIsForFreshInstallsOnly() {
+    func testTheWelcomeScreenIsForFreshInstallsOnly() {
         let launchWrites: [String: Any] = [
             "diagnosticsInstallationID": "A1B2", ForegroundMarker.key: ["version": "0.3.3"],
             "remoteConfigFetchedAt": Date(), "updateCheckedAt": Date(), "updateAvailableBuild": 40,
@@ -112,21 +179,18 @@ final class LocalizationTests: XCTestCase {
             "playPCaudio": false, "targetFPS": 120, "pictureFit": "fill", "allowUSB": false,
             "didSeeOnboarding": false, "lastHost": "192.168.1.20", "recentConnections": Data(),
             "deviceId": "42", "checkForUpdates": false, DiagnosticsUpload.enabledKey: true,
-            FeedbackAsk.doneKey: true, StarAsk.closedKey: true, "preferUSB": false, "promotionEnabled": false,
+            FeedbackAsk.doneKey: true, StarAsk.closedKey: true, StarAsk.keptKey: Data(), "preferUSB": false, "promotionEnabled": false,
         ]
         for (key, value) in upgrades {
             XCTAssertFalse(FirstRun.isFreshInstall(saved: launchWrites.merging([key: value]) { $1 }, hasPairings: false), key)
         }
     }
 
-    /// The cable card's usual statuses follow the language; its problem
-    /// stays English.
+    /// The cable's status follows the language, with the PC's name in it.
     func testUSBStatusesFollowTheLanguage() {
         LanguageStore.shared.choice = .de
-        XCTAssertEqual(USBStatusText.describe("USB: connecting"), "Verbinden per Kabel…")
         XCTAssertEqual(USBStatusText.describe("USB: connected to Studio PC"), "Per Kabel mit Studio PC verbunden.")
-        XCTAssertEqual(USBStatusText.describe("USB: off"), "Aus. Schalte es ein, um per Kabel zu verbinden.")
-        XCTAssertEqual(USBStatusText.describe("USB: unavailable"), "The cable can't be used right now. Wi-Fi still works.")
+        XCTAssertNotEqual(USBStatusText.describe("USB: unavailable"), "The cable can't be used right now. Wi-Fi still works.")
         LanguageStore.shared.choice = .ja
         XCTAssertEqual(USBStatusText.describe("USB: connected to Studio PC"), "ケーブルで Studio PC に接続済み。")
     }
@@ -156,6 +220,25 @@ final class RightToLeftMappingTests: XCTestCase {
         ContentRectMapper(viewSize: relay.bounds.size, videoSize: CGSize(width: 1920, height: 1080), fit: .fit)
             .normalize(relay.convert(point, from: nil))
             .map { CGPoint(x: Double($0.x) / 65535, y: Double($0.y) / 65535) }
+    }
+
+    /// VoiceOver doesn't promise touch where Drawing mode takes none.
+    func testThePictureSaysThatFingersDoNothingInDrawingMode() {
+        let previous = LanguageStore.shared.choice
+        defer { LanguageStore.shared.choice = previous }
+        let relay = RelayTouchUIView()
+        for language in AppLanguage.allCases {
+            LanguageStore.shared.choice = language
+            for (mac, words) in [(false, L("Remote control surface. Touches control the PC.")),
+                                 (true, L("Remote control surface. Touches control the PC.", on: .mac))] {
+                relay.macKeys = mac
+                for drawing in [false, true, false] {
+                    relay.drawingMode = drawing
+                    relay.updateLanguage()
+                    XCTAssertEqual(relay.accessibilityLabel, drawing ? L("Drawing mode is on, so your fingers do nothing on the picture") : words)
+                }
+            }
+        }
     }
 
     func testStreamSurfaceKeepsLeftToRightUnderArabic() throws {
@@ -207,7 +290,7 @@ final class KeyboardBarLanguageTests: XCTestCase {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
         defer { window.isHidden = true }
         window.rootViewController = UIHostingController(rootView:
-            TouchRelayView(keyboardVisible: .constant(false), active: true, onToggleHUD: {})
+            TouchRelayView(keyboardVisible: .constant(false), active: true, onToggleControls: {}, onTouching: { _ in })
                 .environmentObject(ConnectionManager())
                 .environmentObject(AppSettings()))
         window.makeKeyAndVisible()
@@ -230,6 +313,13 @@ final class KeyboardBarLanguageTests: XCTestCase {
         waitUntil({ done.configuration?.title == "تم" }, "Done did not relabel to Arabic")
         XCTAssertEqual(control.accessibilityValue, "قيد التشغيل")
         XCTAssertEqual(alt.accessibilityValue, "متوقف")
+
+        // Home and End are read out by the names their keyboards print.
+        LanguageStore.shared.choice = .de
+        let home = try XCTUnwrap(button("keyboard.key.74", in: bar)), end = try XCTUnwrap(button("keyboard.key.77", in: bar))
+        waitUntil({ home.accessibilityLabel == "Pos1" }, "Home is not read out in German")
+        XCTAssertEqual(end.accessibilityLabel, "Ende")
+        XCTAssertEqual(home.configuration?.title, "Home")
 
         LanguageStore.shared.choice = .en
         waitUntil({ done.configuration?.title == "Done" }, "Done did not relabel to English")

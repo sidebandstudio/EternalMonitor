@@ -40,6 +40,7 @@ fn a_held_stream_port_is_waited_for_and_the_stream_starts_once_free() {
         .arg(port.to_string())
         .env("APPDATA", &dir)
         .env("ETERNAL_HEADLESS", "1")
+        .env("ETERNAL_TRANSPORT_V3", "0")
         .env("ETERNAL_CAPTURE", "synthetic")
         .env("ETERNAL_SYNTH_SIZE", "320x180")
         .env("ETERNAL_ENCODER", "libx264")

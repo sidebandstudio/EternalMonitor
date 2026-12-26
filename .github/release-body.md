@@ -1,10 +1,10 @@
-**Recommended for Windows users.**
+**EternalMonitor for Windows, Mac, iPad and iPhone**
 
 On Windows, download **EternalMonitor-Setup.exe** below and run it. It installs over your current version and keeps your settings.
 
-On iPad, get [EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098). If you joined the beta, check TestFlight for updates.
+On a Mac with an Apple chip and macOS 14 or later, open the [Mac disk image](https://eternalmonitor.dev/download.html#mac) and drag EternalMonitor to Applications.
 
-You can also download the installer from the [download page](https://eternalmonitor.dev/download.html).
+On iPad or iPhone, get [EternalMonitor on the App Store](https://apps.apple.com/app/id6774838098). If you joined the beta, check TestFlight for updates.
 
 **EternalMonitor-Setup.exe SHA-256:**
 ```

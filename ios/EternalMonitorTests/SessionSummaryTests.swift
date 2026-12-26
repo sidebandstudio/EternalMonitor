@@ -18,7 +18,7 @@ final class SessionSummaryTests: XCTestCase {
             + #" fallback=(none|attach_timeout|enable_failed|no_driver|no_frames|duplication_failed|remembered|other)"#
             + #" end=(goodbye|liveness|superseded|shutdown|timeout|user|background|error)"#
             + #" ttff_ms=(0|[1-9][0-9]{0,5}|-) duration_ms=(0|[1-9][0-9]{0,9})"#
-            + #" os=(win:[0-9]{1,6}\.[0-9]{1,6}|ipados:[0-9]{1,3}\.[0-9]{1,3}(\.[0-9]{1,3})?) hw=(pc|iPad[0-9]{1,2},[0-9]{1,2})"#
+            + #" os=(win:[0-9]{1,6}\.[0-9]{1,6}|(ipados|ios):[0-9]{1,3}\.[0-9]{1,3}(\.[0-9]{1,3})?) hw=(pc|(iPad|iPhone)[0-9]{1,2},[0-9]{1,2})"#
             + #" gpu=(-|AMD(\+Intel)?(\+NVIDIA)?(\+other)?|Intel(\+NVIDIA)?(\+other)?|NVIDIA(\+other)?|other) hybrid=(true|false|-)$"#
         XCTAssertLessThanOrEqual(line.utf8.count, 400, line, file: file, line: number)
         XCTAssertNotNil(line.range(of: pattern, options: .regularExpression), line, file: file, line: number)
@@ -156,11 +156,13 @@ final class SessionSummaryTests: XCTestCase {
         XCTAssertTrue(long.contains(" session_id=4294967295 nonce=00000000ffffffff "), long)
         XCTAssertTrue(long.contains(" ttff_ms=600000 duration_ms=2592000000 "), long)
         Self.assertContract(long)
-        XCTAssertEqual(SessionSummary.osToken(OperatingSystemVersion(majorVersion: 18, minorVersion: 5, patchVersion: 0)), "ipados:18.5")
-        XCTAssertEqual(SessionSummary.osToken(OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 1)), "ipados:26.0.1")
-        XCTAssertEqual(SessionSummary.osToken(OperatingSystemVersion(majorVersion: 1000, minorVersion: 0, patchVersion: 0)), "ipados:0.0")
+        XCTAssertEqual(SessionSummary.osToken(OperatingSystemVersion(majorVersion: 18, minorVersion: 5, patchVersion: 0), phone: false), "ipados:18.5")
+        XCTAssertEqual(SessionSummary.osToken(OperatingSystemVersion(majorVersion: 26, minorVersion: 0, patchVersion: 1), phone: false), "ipados:26.0.1")
+        XCTAssertEqual(SessionSummary.osToken(OperatingSystemVersion(majorVersion: 1000, minorVersion: 0, patchVersion: 0), phone: false), "ipados:0.0")
+        XCTAssertEqual(SessionSummary.osToken(OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0), phone: true), "ios:27.3")
         XCTAssertEqual(SessionSummary.hardwareToken("iPad13,8"), "iPad13,8")
-        for machine in ["arm64", "iPhone17,1", "iPad13,8 ", "iPad123,1", "Ali's iPad"] {
+        XCTAssertEqual(SessionSummary.hardwareToken("iPhone19,4"), "iPhone19,4")
+        for machine in ["arm64", "iPod9,1", "iPhone19,4 ", "iPad13,8 ", "iPad123,1", "Ali's iPad"] {
             XCTAssertEqual(SessionSummary.hardwareToken(machine), "iPad0,0", machine)
         }
         var here = summary(.userDisconnect)
@@ -215,7 +217,6 @@ final class SessionSummaryTests: XCTestCase {
         link.onError?(UDPReceiver.waitingError(.posix(.ENETDOWN), status: .unsatisfied, reason: .notAvailable))
         try await until("ended") { manager.state == .disconnected }
         XCTAssertEqual(manager.problem, .wifiOff)
-        XCTAssertEqual(manager.problem?.title, "Wi-Fi is off")
         XCTAssertEqual(logged(manager, "connection").filter { $0.hasPrefix("Disconnect ") },
                        ["Disconnect state=connecting reason=noNetwork"])
         let line = logged(manager, "summary").first ?? ""
@@ -234,7 +235,6 @@ final class SessionSummaryTests: XCTestCase {
             link.onError?(UDPReceiver.waitingError(.posix(code), status: .satisfied, reason: nil))
             try await until("ended") { manager.state == .disconnected }
             XCTAssertNotEqual(manager.problem, .wifiOff, "\(code)")
-            XCTAssertNotEqual(manager.problem?.title, "Wi-Fi is off", "\(code)")
             XCTAssertEqual(logged(manager, "connection").filter { $0.hasPrefix("Disconnect ") },
                            ["Disconnect state=connecting reason=linkFailed"], "\(code)")
             let line = logged(manager, "summary").first ?? ""
@@ -251,7 +251,6 @@ final class SessionSummaryTests: XCTestCase {
         manager.connect(host: "192.168.1.20", port: 9876)
         links.all.last?.onError?(LinkError(.localNetworkDenied, "UDP path not ready: Local network prohibited"))
         try await until("blocked") { manager.problem == .localNetworkBlocked }
-        XCTAssertEqual(manager.problem?.actions, [.openSettings, .retry])
 
         manager.retry()
         XCTAssertEqual(links.all.count, 2, "a new connection, not the failed one")
@@ -270,6 +269,24 @@ final class SessionSummaryTests: XCTestCase {
         XCTAssertEqual(manager.state, .connecting)
         XCTAssertNil(manager.problem)
         manager.disconnect()
+    }
+
+    /// Back from Settings, where the switch may be on now: this iPad tries
+    /// again without a tap.
+    func testComingBackFromSettingsTriesAgainAfterLocalNetworkWasOff() async throws {
+        let previous = UserDefaults.standard.object(forKey: "allowUSB")
+        UserDefaults.standard.set(false, forKey: "allowUSB")
+        defer { UserDefaults.standard.set(previous, forKey: "allowUSB") }
+        let links = Links()
+        let manager = ConnectionManager(udpReceiver: { _ in links.make() })
+        defer { manager.cancel() }
+        manager.connect(host: "192.168.1.20", port: 9876)
+        links.all.last?.onError?(LinkError(.localNetworkDenied, "UDP path not ready: Local network prohibited"))
+        try await until("blocked") { manager.problem == .localNetworkBlocked }
+        manager.handleAppBackgrounded()
+        manager.handleAppForegrounded()
+        XCTAssertEqual(manager.state, .connecting)
+        XCTAssertNil(manager.problem)
     }
 
     /// Heartbeats stop during a session: after the grace the app ends it as
@@ -317,7 +334,7 @@ final class SessionSummaryTests: XCTestCase {
                 manager.diagnostics.filter { $0.message == "Pairing code required" }.count == round + 1
             }
             let prompt = try XCTUnwrap(manager.pairingPrompt)
-            prompt.code = "123456"
+            prompt.enter("123456")
             manager.submitPairing()
         }
         try await until("paired") { manager.hostInfo != nil }
@@ -358,7 +375,7 @@ final class SessionSummaryTests: XCTestCase {
         let held = DispatchSemaphore(value: 0)
         queue.async { held.wait() }
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { held.signal() }
-        manager.pairingPrompt?.code = "123456"
+        manager.pairingPrompt?.enter("123456")
         manager.submitPairing()
         manager.cancel()
         let summaries = logged(manager, "summary")

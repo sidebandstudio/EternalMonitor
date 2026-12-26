@@ -5,8 +5,13 @@
 //! `C:\VirtualDisplayDriver\vdd_settings.xml` at enable time; options absent
 //! from the file fall back to driver defaults, so this writes a minimal
 //! document: one monitor, a global refresh rate, and a resolution list led by
-//! the client's native landscape mode. NEEDS_WINDOWS_VERIFY: the driver's
-//! acceptance of these exact modes is a hardware-runbook item.
+//! the client's native mode, with every size both ways up. NEEDS_WINDOWS_VERIFY:
+//! the driver's acceptance of these exact modes is a hardware-runbook item.
+//!
+//! The driver reads the resolution list once, when it is turned on (25.5.2
+//! and 26.12.3: `loadSettings`, called only as the device is added), and
+//! answers Windows from memory after that. The host writes the file only just
+//! before it turns the driver on, and replaces it whole.
 //!
 //! It also names the graphics card the driver renders on: the one driving the
 //! main screen. Left unnamed, the driver picks the card with the most video
@@ -19,12 +24,36 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+/// The Duo's inner screen, landscape.
+pub const DUO_INNER: (u32, u32) = (2670, 1878);
+/// The Duo's outer screen, portrait-native as the client reports it.
+pub const DUO_OUTER: (u32, u32) = (1398, 2034);
+
+/// Whether a reported screen is either of the Duo's, in either orientation.
+pub fn is_duo_screen((w, h): (u32, u32)) -> bool {
+    [DUO_INNER, DUO_OUTER]
+        .iter()
+        .any(|&(a, b)| (w, h) == (a, b) || (w, h) == (b, a))
+}
+
+/// [`DUO_OUTER`], in either orientation.
+pub fn is_duo_outer((w, h): (u32, u32)) -> bool {
+    [(w, h), (h, w)].contains(&DUO_OUTER)
+}
+
 /// A display mode for the virtual display's mode list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VddMode {
     pub width: u32,
     pub height: u32,
     pub refresh_hz: u32,
+}
+
+impl VddMode {
+    /// Taller than wide.
+    pub fn upright(&self) -> bool {
+        self.height > self.width
+    }
 }
 
 impl std::fmt::Display for VddMode {
@@ -90,6 +119,16 @@ pub fn turned(modes: Vec<VddMode>, orientation: Orientation) -> Vec<VddMode> {
             })
             .collect(),
     }
+}
+
+/// `modes` and then the same sizes the other way up: what the driver is
+/// given. It reads its list only when it starts, so with both in it turning
+/// the second screen is a change of size like any other. The first is still
+/// the one it prefers.
+pub fn both_ways(modes: Vec<VddMode>) -> Vec<VddMode> {
+    // Turned for Portrait, a portrait mode is landscape.
+    let other = turned(modes.clone(), Orientation::Portrait);
+    [modes, other].concat()
 }
 
 /// Smaller sizes at the panel's own shape, as fractions of it. At 100%
@@ -209,21 +248,46 @@ pub fn sizes(modes: &[VddMode]) -> Vec<(u32, u32)> {
     sizes
 }
 
+/// The three text sizes among the `offered` second screen sizes: the
+/// iPad's own, with the most room, then Normal and Bigger text, about three
+/// quarters and half as wide in the same shape. None when it offers fewer.
+pub fn text_sizes(offered: &[(u32, u32)]) -> Option<[(u32, u32); 3]> {
+    let own = *offered.first()?;
+    let shape = |(w, h): (u32, u32)| f64::from(w) / f64::from(h);
+    let nearest = |part: f64| {
+        let off = |size: (u32, u32)| (f64::from(size.0) / f64::from(own.0) - part).abs();
+        offered
+            .iter()
+            .copied()
+            .filter(|size| (shape(*size) / shape(own) - 1.0).abs() < 0.01)
+            .min_by(|a, b| off(*a).total_cmp(&off(*b)))
+    };
+    let sizes = [own, nearest(0.75)?, nearest(0.5)?];
+    (sizes[0] != sizes[1] && sizes[1] != sizes[2] && sizes[0] != sizes[2]).then_some(sizes)
+}
+
 /// The mode to ask the second screen for among a client's `modes`: the
-/// size chosen for that iPad while the list still offers it, at the
-/// panel's refresh rate; otherwise the panel's own mode.
+/// size chosen for that iPad while the list still offers it, either way up,
+/// at the panel's refresh rate; otherwise the panel's own mode.
 pub fn requested_mode(modes: &[VddMode], chosen: Option<(u32, u32)>) -> Option<VddMode> {
     chosen
-        .and_then(|size| modes.iter().find(|m| (m.width, m.height) == size))
+        .and_then(|(width, height)| {
+            let find = |size| modes.iter().find(|m| (m.width, m.height) == size);
+            find((width, height)).or_else(|| find((height, width)))
+        })
         .or(modes.first())
         .copied()
 }
 
 /// The modes to try in turn when `requested` is to be set on a display
-/// given `modes`: it, then the panel's own when the driver doesn't take it.
+/// given `modes` ([`both_ways`]): it, then the panel's own standing the same
+/// way when the driver doesn't take it.
 pub fn modes_to_try(requested: VddMode, modes: &[VddMode]) -> Vec<VddMode> {
     let mut tries = vec![requested];
-    if let Some(&native) = modes.first() {
+    if let Some(&native) = modes
+        .iter()
+        .find(|mode| mode.upright() == requested.upright())
+    {
         if (native.width, native.height) != (requested.width, requested.height) {
             tries.push(native);
         }
@@ -252,10 +316,55 @@ fn usable_size((width, height): (u32, u32)) -> bool {
 /// In the app data folder: the second screen's size chosen for each iPad.
 pub const RESOLUTION_RECORD: &str = "vdd-resolutions.json";
 
+/// The three choices of the second screen's text size, in the order of
+/// [`text_sizes`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TextSize {
+    MoreRoom,
+    Normal,
+    Bigger,
+}
+
+impl TextSize {
+    pub const ALL: [Self; 3] = [Self::MoreRoom, Self::Normal, Self::Bigger];
+}
+
+/// What was chosen with a saved [`Size`], where a PC can draw the text sizes
+/// at the iPad's own pixels (`crate::sharp_text`). An entry without one is
+/// from an earlier version, or from a PC that can't.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum How {
+    /// A text size. The size saved with it is the one earlier versions set
+    /// for it.
+    Text(TextSize),
+    /// Those pixels, whatever size they make the text.
+    Exact,
+    /// The iPad's own pixels, at this scale chosen in Windows' display
+    /// settings, in percent.
+    Scale(u32),
+}
+
+/// What an iPad's second screen gets ([`ResolutionMemory::pick`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    Text(TextSize),
+    /// Bigger text, chosen for the Duo's outer screen in an earlier version.
+    /// It was twice as large as the screen's own pixels there, more than
+    /// Bigger text is now, and stays so.
+    DuoBigger,
+    /// Windows' scale stays as it is.
+    Exact((u32, u32)),
+    Scale(u32),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Size {
-    pub width: u32,
-    pub height: u32,
+    width: u32,
+    height: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    how: Option<How>,
 }
 
 /// An entry as earlier builds of this change may have saved it: one marked
@@ -267,12 +376,14 @@ struct SavedSize {
     height: u32,
     #[serde(default)]
     windows: bool,
+    #[serde(default)]
+    how: Option<How>,
 }
 
 /// The second screen's size chosen in the app for each iPad, by the id it
-/// sends when it connects, where that isn't the iPad's own size. Always one
-/// of the sizes offered for that iPad when it was chosen; one its list no
-/// longer offers falls back to the iPad's own ([`requested_mode`]).
+/// sends when it connects, where that isn't the size it starts at. Always
+/// one of the sizes offered for that iPad when it was chosen; one its list
+/// no longer offers falls back to the iPad's own ([`requested_mode`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ResolutionChoices(std::collections::BTreeMap<u64, Size>);
@@ -292,8 +403,8 @@ impl ResolutionChoices {
                 .into_iter()
                 .filter(|(_, size)| !size.windows && usable_size((size.width, size.height)))
                 .map(|(device, size)| {
-                    let (width, height) = (size.width, size.height);
-                    (device, Size { width, height })
+                    let (width, height, how) = (size.width, size.height, size.how);
+                    (device, Size { width, height, how })
                 })
                 .collect(),
         )
@@ -302,22 +413,6 @@ impl ResolutionChoices {
     pub fn chosen(&self, device: u64) -> Option<(u32, u32)> {
         self.0.get(&device).map(|size| (size.width, size.height))
     }
-
-    /// Chosen in the app for the iPad `device` among its `modes`. Its own
-    /// size forgets the choice; a size not listed, the size already chosen,
-    /// or an iPad that sent no id changes nothing. Whether anything changed.
-    pub fn choose(&mut self, device: u64, modes: &[VddMode], size: (u32, u32)) -> bool {
-        let offered = sizes(modes);
-        if device == 0 || !offered.contains(&size) || self.chosen(device) == Some(size) {
-            return false;
-        }
-        if offered.first() == Some(&size) {
-            return self.0.remove(&device).is_some();
-        }
-        let (width, height) = size;
-        self.0.insert(device, Size { width, height });
-        true
-    }
 }
 
 /// [`ResolutionChoices`], the file they are kept in, if any, and the
@@ -325,6 +420,12 @@ impl ResolutionChoices {
 #[derive(Debug, Default)]
 pub struct ResolutionMemory {
     pub choices: ResolutionChoices,
+    /// An iPad with no choice starts at Normal text ([`text_sizes`]), not at
+    /// its own size (`settings::SettingsFile::new_ipads_normal_text`).
+    pub normal_text: bool,
+    /// A Duo with no choice starts at Bigger text: at Normal the menu bar and
+    /// the pointer of a Mac are hard to see on a screen that small.
+    pub duo_bigger_text: bool,
     pub path: Option<std::path::PathBuf>,
     pub saver: std::sync::Arc<RecordSaver>,
 }
@@ -334,8 +435,159 @@ impl ResolutionMemory {
         Self {
             choices: ResolutionChoices::load(&path),
             path: Some(path),
-            saver: Default::default(),
+            ..Default::default()
         }
+    }
+
+    /// The size for the iPad `device` among its `modes`: the one chosen, or
+    /// the one it starts at. None for its own.
+    pub fn size_for(&self, device: u64, modes: &[VddMode]) -> Option<(u32, u32)> {
+        let chosen = self.choices.chosen(device);
+        chosen.or_else(|| self.starts_at(device, modes))
+    }
+
+    /// An iPad that sent no id can't have a choice kept, so it always gets
+    /// its own size.
+    fn starts_at(&self, device: u64, modes: &[VddMode]) -> Option<(u32, u32)> {
+        if !self.normal_text || device == 0 {
+            return None;
+        }
+        text_sizes(&sizes(modes)).map(|sizes| sizes[self.first_text(sizes[0]) as usize])
+    }
+
+    /// The text size an iPad with this panel starts at on a new install.
+    fn first_text(&self, own: (u32, u32)) -> TextSize {
+        if self.duo_bigger_text && is_duo_screen(own) {
+            TextSize::Bigger
+        } else {
+            TextSize::Normal
+        }
+    }
+
+    /// What the iPad `device` gets among its `modes`, on a PC that can draw
+    /// the text sizes at the iPad's own pixels. An earlier version's entry
+    /// at the size it set for Normal or Bigger is that text size. One at the
+    /// iPad's own pixels stays as it is, whatever scale Windows has there.
+    pub fn pick(&self, device: u64, modes: &[VddMode]) -> Option<Pick> {
+        let texts = text_sizes(&sizes(modes));
+        let Some(saved) = self.choices.0.get(&device) else {
+            self.starts_at(device, modes)?;
+            return Some(Pick::Text(self.first_text(texts?[0])));
+        };
+        let size = (saved.width, saved.height);
+        let earlier = |sizes: [(u32, u32); 3]| {
+            let is = |at: usize| sizes[at] == size || sizes[at] == (size.1, size.0);
+            [TextSize::Normal, TextSize::Bigger]
+                .into_iter()
+                .find(|text| is(*text as usize))
+        };
+        let text = match saved.how {
+            Some(How::Scale(percent)) => return Some(Pick::Scale(percent)),
+            Some(How::Text(text)) => texts.and(Some(text)),
+            Some(How::Exact) => None,
+            None => texts.and_then(earlier),
+        };
+        if saved.how.is_none() && text == Some(TextSize::Bigger) && is_duo_outer(texts?[0]) {
+            return Some(Pick::DuoBigger);
+        }
+        Some(text.map_or(Pick::Exact(size), Pick::Text))
+    }
+
+    fn put(&mut self, device: u64, (width, height): (u32, u32), how: How) -> bool {
+        let how = Some(how);
+        let size = Size { width, height, how };
+        self.choices.0.insert(device, size) != Some(size)
+    }
+
+    /// A text size chosen for the iPad `device`. Whether anything changed.
+    pub fn choose_text(&mut self, device: u64, modes: &[VddMode], text: TextSize) -> bool {
+        let Some(sizes) = text_sizes(&sizes(modes)).filter(|_| device != 0) else {
+            return false;
+        };
+        if self.normal_text && self.first_text(sizes[0]) == text {
+            return self.choices.0.remove(&device).is_some();
+        }
+        if text == TextSize::Bigger && self.pick(device, modes) == Some(Pick::DuoBigger) {
+            return false;
+        }
+        self.put(device, sizes[text as usize], How::Text(text))
+    }
+
+    /// Those pixels chosen for the iPad `device`, not a text size, on a PC
+    /// that can draw these at the iPad's own. Whether anything changed.
+    pub fn choose_exact(&mut self, device: u64, modes: &[VddMode], size: (u32, u32)) -> bool {
+        let offered = sizes(modes);
+        if device == 0 || !offered.contains(&size) {
+            return false;
+        }
+        if !self.normal_text && offered.first() == Some(&size) {
+            return self.choices.0.remove(&device).is_some();
+        }
+        self.put(device, size, How::Exact)
+    }
+
+    /// The scale the second screen of the iPad `device` was given in
+    /// Windows' display settings, at the iPad's own pixels. `three`: the
+    /// text sizes' scales there. Whether anything changed.
+    pub fn keep_scale(
+        &mut self,
+        device: u64,
+        modes: &[VddMode],
+        percent: u32,
+        three: Option<[u32; 3]>,
+    ) -> bool {
+        let is = three.and_then(|three| three.iter().position(|scale| *scale == percent));
+        if let Some(at) = is {
+            return self.choose_text(device, modes, TextSize::ALL[at]);
+        }
+        match sizes(modes).first() {
+            Some(&own) if device != 0 => self.put(device, own, How::Scale(percent)),
+            _ => false,
+        }
+    }
+
+    /// What is saved for the iPad `device`, to put it back later.
+    pub fn saved(&self, device: u64) -> Option<Size> {
+        self.choices.0.get(&device).copied()
+    }
+
+    pub fn put_back(&mut self, device: u64, saved: Option<Size>) {
+        match saved {
+            Some(saved) => self.choices.0.insert(device, saved),
+            None => self.choices.0.remove(&device),
+        };
+    }
+
+    /// Chosen in the app for the iPad `device` among its `modes`. The size
+    /// it starts at forgets the choice; a size not listed, the size already
+    /// chosen, or an iPad that sent no id changes nothing. Whether anything
+    /// changed.
+    pub fn choose(&mut self, device: u64, modes: &[VddMode], size: (u32, u32)) -> bool {
+        let offered = sizes(modes);
+        let choices = &mut self.choices;
+        if device == 0 || !offered.contains(&size) || choices.chosen(device) == Some(size) {
+            return false;
+        }
+        if self.starts_at(device, modes).or(offered.first().copied()) == Some(size) {
+            return self.choices.0.remove(&device).is_some();
+        }
+        let (width, height) = size;
+        let how = None;
+        self.choices.0.insert(device, Size { width, height, how });
+        true
+    }
+
+    /// Chosen for the device `device` in macOS' display settings, which can
+    /// list sizes of its own. Whether anything changed.
+    #[cfg(target_os = "macos")]
+    pub fn keep(&mut self, device: u64, modes: &[VddMode], size: (u32, u32)) -> bool {
+        if device == 0 || !usable_size(size) || self.size_for(device, modes) == Some(size) {
+            return false;
+        }
+        let (width, height) = size;
+        let how = None;
+        self.choices.0.insert(device, Size { width, height, how });
+        true
     }
 
     /// Hand the choices to the writer: no disk access here, so the window's
@@ -348,10 +600,11 @@ impl ResolutionMemory {
     }
 }
 
-/// Writes the resolution record on a thread of its own, as the second screen
-/// record is written (#137). The newest content is kept until it is on disk:
-/// a write that fails is tried again after [`RECORD_RETRY`], and at quit.
-/// Newer content replaces older content not written yet.
+/// Writes a small record on a thread of its own, as the second screen
+/// record is written (#137): resolutions, sides, the driver's last start. The
+/// newest content is kept until it is on disk: a write that fails is tried
+/// again after [`RECORD_RETRY`], and at quit. Newer content replaces older
+/// content not written yet.
 pub struct RecordSaver {
     state: parking_lot::Mutex<RecordSaving>,
     /// Wakes the writer: content to write.
@@ -361,7 +614,7 @@ pub struct RecordSaver {
     write: fn(&Path, &str) -> io::Result<()>,
 }
 
-/// The pause before a failed write of the resolution record is tried again.
+/// The pause before a failed write of a record is tried again.
 pub const RECORD_RETRY: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[derive(Default)]
@@ -389,7 +642,7 @@ impl Default for RecordSaver {
     }
 }
 
-fn write_record(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn write_record(path: &Path, text: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -419,11 +672,11 @@ impl RecordSaver {
         if start {
             let saver = std::sync::Arc::clone(self);
             let spawned = std::thread::Builder::new()
-                .name("resolution-save".into())
+                .name("record-save".into())
                 .spawn(move || saver.run());
             if let Err(error) = spawned {
                 self.state.lock().running = false;
-                tracing::warn!(%error, "Could not start saving the second screen resolution");
+                tracing::warn!(%error, "Could not start saving a second screen setting");
             }
         }
     }
@@ -451,7 +704,7 @@ impl RecordSaver {
                     if !state.failed {
                         tracing::warn!(
                             %error,
-                            "Could not save the second screen resolution — trying again"
+                            "Could not save a second screen setting — trying again"
                         );
                     }
                     state.failed = true;
@@ -522,8 +775,28 @@ pub fn sizes_text(sizes: &[(u32, u32)]) -> String {
 /// restores the mode it last saved for these displays: 800x600 when the
 /// driver's own settings were in place the first time, which is how the
 /// vendor installer leaves them.
-pub fn mode_to_set(requested: Option<VddMode>, attached: (u32, u32)) -> Option<VddMode> {
-    requested.filter(|mode| (mode.width, mode.height) != attached)
+///
+/// It remembers the refresh rate with it: 60 Hz for a 120 Hz iPad, if one of
+/// that size ran at 60 Hz before. A screen at the right size but slower than
+/// asked (`hz`, `None` when Windows doesn't say) is set too, except to the
+/// mode `refused` for its rate before. A faster one stays: the stream takes
+/// every second picture of it, and a change would only make it blink.
+pub fn mode_to_set(
+    requested: Option<VddMode>,
+    attached: (u32, u32),
+    hz: Option<u32>,
+    refused: Option<VddMode>,
+) -> Option<VddMode> {
+    requested.filter(|mode| {
+        (mode.width, mode.height) != attached || (slower(hz, *mode) && refused != Some(*mode))
+    })
+}
+
+/// Whether a screen running at `hz` shows fewer pictures than `mode` asks
+/// for. Windows gives 119.88 Hz as 119 and 59.94 Hz as 59, and 0 or 1 for a
+/// rate it doesn't name.
+pub fn slower(hz: Option<u32>, mode: VddMode) -> bool {
+    hz.is_some_and(|hz| hz > 1 && hz + 1 < mode.refresh_hz)
 }
 
 /// When the requested mode cannot be set (the driver offers only its own
@@ -806,11 +1079,39 @@ pub fn load_record(path: &Path) -> Option<CursorRecord> {
     serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
 }
 
-pub fn save_record(path: &Path, record: &CursorRecord) -> io::Result<()> {
-    replace(
-        path,
-        &serde_json::to_string(record).map_err(io::Error::other)?,
-    )
+/// The record of the driver's last start: at once for this host, and in its
+/// file, if any, for a relaunched one.
+#[derive(Debug, Default)]
+pub struct CursorMemory {
+    latest: Option<CursorRecord>,
+    path: Option<std::path::PathBuf>,
+    pub saver: std::sync::Arc<RecordSaver>,
+}
+
+impl CursorMemory {
+    pub fn open(path: std::path::PathBuf) -> Self {
+        Self {
+            path: Some(path),
+            ..Default::default()
+        }
+    }
+
+    /// The driver started. The record goes to the writer: the second screen,
+    /// which is coming up, never waits for the disk. A crash before it is
+    /// written leaves the record of an earlier start, which says nothing
+    /// about this one ([`running_cursor`]).
+    pub fn note(&mut self, record: CursorRecord) {
+        if let (Some(path), Ok(text)) = (&self.path, serde_json::to_string(&record)) {
+            self.saver.queue(path.clone(), text);
+        }
+        self.latest = Some(record);
+    }
+
+    /// The last start this host noted, or the one in the file.
+    pub fn record(&self) -> Option<CursorRecord> {
+        let kept = || load_record(self.path.as_deref()?);
+        self.latest.clone().or_else(kept)
+    }
 }
 
 /// Whether the installed driver reads `<cursor>` at all: releases from
@@ -1134,10 +1435,8 @@ fn gpu_slot(xml: &str) -> Result<GpuSlot, &'static str> {
                 let known = if reference.is_char_ref() {
                     matches!(reference.resolve_char_ref(), Ok(Some(c)) if xml_char(c))
                 } else {
-                    matches!(
-                        reference.as_ref(),
-                        b"lt" | b"gt" | b"amp" | b"apos" | b"quot"
-                    )
+                    let name: &[u8] = reference.as_ref();
+                    matches!(name, b"lt" | b"gt" | b"amp" | b"apos" | b"quot")
                 };
                 if !known {
                     return Err("the file uses an entity XML does not define");
@@ -1986,17 +2285,15 @@ mod tests {
             Some(mini[0])
         );
 
-        assert!(memory.choices.choose(7, &mini, (914, 600)));
-        assert!(
-            !memory.choices.choose(7, &mini, (914, 600)),
-            "already chosen"
-        );
-        assert!(memory.choices.choose(9, &pro, (1920, 1080)));
+        assert!(memory.choose(7, &mini, (914, 600)));
+        assert!(!memory.choose(7, &mini, (914, 600)), "already chosen");
+        assert!(memory.choose(9, &pro, (1920, 1080)));
         memory.save();
         assert!(memory.saver.flush(std::time::Duration::from_secs(10)));
 
         // The next start of the app, and the next connection of each iPad.
-        let loaded = ResolutionMemory::open(path.clone()).choices;
+        let mut reopened = ResolutionMemory::open(path.clone());
+        let loaded = reopened.choices.clone();
         assert_eq!(loaded, memory.choices);
         let at = |width, height| VddMode {
             width,
@@ -2012,20 +2309,29 @@ mod tests {
         );
         // The attached display is in the chosen mode: nothing to set.
         assert_eq!(
-            mode_to_set(requested_mode(&mini, loaded.chosen(7)), (914, 600)),
+            mode_to_set(
+                requested_mode(&mini, loaded.chosen(7)),
+                (914, 600),
+                Some(120),
+                None
+            ),
             None
         );
         // Windows brought back 800x600: the chosen mode is set.
         assert_eq!(
-            mode_to_set(requested_mode(&mini, loaded.chosen(7)), (800, 600)),
+            mode_to_set(
+                requested_mode(&mini, loaded.chosen(7)),
+                (800, 600),
+                Some(60),
+                None
+            ),
             Some(at(914, 600))
         );
 
         // Native forgets the choice.
-        let mut choices = loaded;
-        assert!(choices.choose(7, &mini, (2266, 1488)));
-        assert_eq!(choices.chosen(7), None);
-        assert!(!choices.choose(7, &mini, (2266, 1488)));
+        assert!(reopened.choose(7, &mini, (2266, 1488)));
+        assert_eq!(reopened.choices.chosen(7), None);
+        assert!(!reopened.choose(7, &mini, (2266, 1488)));
 
         // Unreadable: none chosen. No file: nothing saved.
         std::fs::write(&path, "not json").unwrap();
@@ -2036,13 +2342,164 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// On a new install an iPad starts at Normal text, whichever way it
+    /// stands, and keeps the size with the most room once that is picked.
+    /// After an update every iPad stays at its own size.
+    #[test]
+    fn an_ipad_starts_at_normal_text_only_on_a_new_install() {
+        let mini = modes_for_client(1488, 2266, 60);
+        let own = (mini[0].width, mini[0].height);
+        let [_, normal, bigger] = text_sizes(&sizes(&mini)).unwrap();
+
+        let updated = ResolutionMemory::default();
+        assert_eq!(updated.size_for(7, &mini), None);
+
+        let mut memory = ResolutionMemory {
+            normal_text: true,
+            ..Default::default()
+        };
+        assert_eq!(memory.size_for(7, &mini), Some(normal));
+        let upright = turned(mini.clone(), Orientation::Portrait);
+        assert_eq!(memory.size_for(7, &upright), Some((normal.1, normal.0)));
+        // No id: a choice could not be kept, so none is made for it.
+        assert_eq!(memory.size_for(0, &mini), None);
+
+        for (picked, saved) in [(own, Some(own)), (bigger, Some(bigger)), (normal, None)] {
+            assert!(memory.choose(7, &mini, picked));
+            assert_eq!(memory.size_for(7, &mini), Some(picked));
+            assert_eq!(memory.choices.chosen(7), saved);
+        }
+        assert_eq!(memory.size_for(8, &mini), Some(normal), "another iPad");
+    }
+
+    /// What each saved entry gives the iPad on a PC that can draw the text
+    /// sizes at the iPad's own pixels, and what an earlier version reads.
+    #[test]
+    fn text_sizes_pixels_and_scales_are_told_apart() {
+        let mini = modes_for_client(1488, 2266, 60);
+        let [own, normal, bigger] = text_sizes(&sizes(&mini)).unwrap();
+        let path = temp_dir("vdd-text-sizes-test").join(RESOLUTION_RECORD);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let entry = |(width, height)| format!(r#"{{"width":{width},"height":{height}}}"#);
+        let upright = (normal.1, normal.0);
+        let earlier = [own, normal, bigger, (1920, 1080), upright];
+        let earlier: Vec<_> = (1..)
+            .zip(earlier)
+            .map(|(device, size)| format!(r#""{device}":{}"#, entry(size)))
+            .collect();
+        std::fs::write(&path, format!("{{{}}}", earlier.join(","))).unwrap();
+        let mut memory = ResolutionMemory::open(path.clone());
+        for (device, pick) in [
+            (0, None),
+            (1, Some(Pick::Exact(own))),
+            (2, Some(Pick::Text(TextSize::Normal))),
+            (3, Some(Pick::Text(TextSize::Bigger))),
+            (4, Some(Pick::Exact((1920, 1080)))),
+            (5, Some(Pick::Text(TextSize::Normal))),
+            (6, None),
+        ] {
+            assert_eq!(memory.pick(device, &mini), pick, "iPad {device}");
+        }
+        memory.normal_text = true;
+        assert_eq!(memory.pick(0, &mini), None);
+        let starts = Some(Pick::Text(TextSize::Normal));
+        assert_eq!(memory.pick(6, &mini), starts);
+
+        assert!(memory.choose_text(1, &mini, TextSize::MoreRoom));
+        assert!(!memory.choose_text(1, &mini, TextSize::MoreRoom));
+        assert!(memory.choose_text(2, &mini, TextSize::Bigger));
+        assert!(memory.choose_text(3, &mini, TextSize::Normal));
+        assert_eq!(memory.saved(3), None, "as it starts");
+        assert!(memory.choose_exact(4, &mini, normal));
+        assert!(!memory.choose_exact(4, &mini, (1, 1)));
+        assert!(!memory.choose_text(0, &mini, TextSize::Bigger));
+        let three = Some([100, 150, 200]);
+        assert!(memory.keep_scale(5, &mini, 175, three));
+        assert!(memory.keep_scale(6, &mini, 200, three));
+        assert!(!memory.keep_scale(0, &mini, 175, three));
+        memory.save();
+        assert!(memory.saver.flush(std::time::Duration::from_secs(10)));
+        let mut again = ResolutionMemory::open(path.clone());
+        assert_eq!(again.choices, memory.choices);
+        again.normal_text = true;
+        for (device, pick, size) in [
+            (1, Pick::Text(TextSize::MoreRoom), Some(own)),
+            (2, Pick::Text(TextSize::Bigger), Some(bigger)),
+            (3, Pick::Text(TextSize::Normal), None),
+            (4, Pick::Exact(normal), Some(normal)),
+            (5, Pick::Scale(175), Some(own)),
+            (6, Pick::Text(TextSize::Bigger), Some(bigger)),
+        ] {
+            assert_eq!(again.pick(device, &mini), Some(pick), "iPad {device}");
+            assert_eq!(again.choices.chosen(device), size, "an earlier version");
+        }
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn earlier_bigger_text_is_its_own_choice_on_the_duo_s_outer_screen_only() {
+        for (size, pick) in [
+            ((2034, 1398), Pick::DuoBigger),
+            ((2670, 1878), Pick::Text(TextSize::Bigger)),
+        ] {
+            let modes = modes_for_client(size.0, size.1, 60);
+            let [_, normal, bigger] = text_sizes(&sizes(&modes)).unwrap();
+            let mut memory = ResolutionMemory::default();
+            assert!(memory.choose(1, &modes, bigger));
+            assert_eq!(memory.pick(1, &modes), Some(pick));
+            memory.choose_text(1, &modes, TextSize::Bigger);
+            assert_eq!(memory.pick(1, &modes), Some(pick), "chosen already");
+            assert_eq!(memory.choices.chosen(1), Some(bigger));
+            assert!(memory.choose(1, &modes, normal));
+            assert_eq!(memory.pick(1, &modes), Some(Pick::Text(TextSize::Normal)));
+        }
+    }
+
+    #[test]
+    fn a_duo_starts_at_bigger_text_on_a_mac_and_keeps_what_was_chosen() {
+        let duo = modes_for_client(2670, 1878, 60);
+        let [own, normal, bigger] = text_sizes(&sizes(&duo)).unwrap();
+        let mut memory = ResolutionMemory {
+            normal_text: true,
+            ..Default::default()
+        };
+        assert_eq!(memory.size_for(7, &duo), Some(normal), "on a PC");
+        assert!(memory.choose(7, &duo, own));
+        memory.duo_bigger_text = true;
+        assert_eq!(memory.size_for(7, &duo), Some(own), "chosen before");
+        assert_eq!(memory.size_for(8, &duo), Some(bigger));
+        assert!(memory.choose(8, &duo, normal));
+        assert_eq!(memory.size_for(8, &duo), Some(normal));
+        let ipad = modes_for_client(2420, 1668, 60);
+        let [_, normal, _] = text_sizes(&sizes(&ipad)).unwrap();
+        assert_eq!(memory.size_for(9, &ipad), Some(normal), "an iPad");
+    }
+
+    #[test]
+    fn text_sizes_are_the_ipad_s_own_shape_from_most_room_to_biggest_text() {
+        for (w, h) in [(2420, 1668), (2752, 2064), (2360, 1640), (2266, 1488)] {
+            let offered = client_sizes(w, h);
+            let [own, normal, bigger] = text_sizes(&offered).unwrap();
+            assert_eq!(own, offered[0]);
+            assert!(own.0 > normal.0 && normal.0 > bigger.0, "{w}x{h}");
+            for size in [normal, bigger] {
+                let same =
+                    f64::from(size.0) * f64::from(own.1) / (f64::from(size.1) * f64::from(own.0));
+                assert!((same - 1.0).abs() < 0.01, "{size:?} of {own:?}");
+            }
+        }
+        assert_eq!(text_sizes(&[(1024, 768)]), None);
+        assert_eq!(text_sizes(&[]), None);
+    }
+
     /// A size chosen in the app that the list no longer offers gives way to
     /// the panel's own; so does a saved size the driver won't take.
     #[test]
     fn a_saved_resolution_no_longer_offered_falls_back_to_native() {
         let mini = modes_for_client(1488, 2266, 60);
-        let mut choices = ResolutionChoices::default();
-        assert!(choices.choose(7, &mini, (1700, 1116)));
+        let mut memory = ResolutionMemory::default();
+        assert!(memory.choose(7, &mini, (1700, 1116)));
+        let choices = memory.choices;
         // The same iPad id now reports another panel (a restored backup on
         // another model): its list has no 1700x1116.
         let pro = modes_for_client(1668, 2388, 60);
@@ -2058,6 +2515,15 @@ mod tests {
         assert_eq!(modes_to_try(saved, &mini), [saved, mini[0]]);
         assert_eq!(modes_to_try(mini[0], &mini), [mini[0]]);
         assert_eq!(modes_to_try(saved, &[]), [saved]);
+        // Turned, the panel's own the same way up; never the other one.
+        let upright = turned(vec![saved, mini[0]], Orientation::Portrait);
+        for list in [
+            both_ways(mini.clone()),
+            both_ways(turned(mini.clone(), Orientation::Portrait)),
+        ] {
+            assert_eq!(modes_to_try(upright[0], &list), upright);
+            assert_eq!(modes_to_try(saved, &list), [saved, mini[0]]);
+        }
     }
 
     static GATE: (std::sync::Mutex<bool>, std::sync::Condvar) =
@@ -2242,13 +2708,41 @@ mod tests {
     }
 
     #[test]
+    fn a_second_screen_slower_than_its_ipad_is_set_to_the_ipads_rate() {
+        let fast = modes_for_client(1668, 2420, 120)[0];
+        let usual = modes_for_client(1668, 2420, 60)[0];
+        let size = (2420, 1668);
+        let set = |mode, hz, refused| mode_to_set(Some(mode), size, hz, refused);
+        assert_eq!(set(fast, Some(60), None), Some(fast));
+        assert_eq!(set(fast, Some(59), None), Some(fast));
+        // Right as it is: 119.88 Hz and 59.94 Hz, as Windows gives them.
+        for (mode, hz) in [(fast, 120), (fast, 119), (usual, 60), (usual, 59)] {
+            assert_eq!(set(mode, Some(hz), None), None, "{hz}");
+        }
+        // Faster than the iPad needs.
+        assert_eq!(set(usual, Some(120), None), None);
+        // Windows doesn't say, or names no rate.
+        for hz in [None, Some(0), Some(1)] {
+            assert_eq!(set(fast, hz, None), None, "{hz:?}");
+        }
+        // Refused before: not at every start. Another size is tried.
+        assert_eq!(set(fast, Some(60), Some(fast)), None);
+        assert_eq!(
+            mode_to_set(Some(fast), (800, 600), Some(60), Some(fast)),
+            Some(fast)
+        );
+        assert_eq!(set(fast, Some(60), Some(usual)), Some(fast));
+    }
+
+    #[test]
     fn a_second_screen_at_another_size_is_set_to_the_requested_mode() {
         let ipad = modes_for_client(1668, 2420, 120)[0];
         // Windows restored the 800x600 it saved the first time.
-        assert_eq!(mode_to_set(Some(ipad), (800, 600)), Some(ipad));
-        assert_eq!(mode_to_set(Some(ipad), (2420, 1668)), None);
+        let set = |requested, attached| mode_to_set(requested, attached, Some(120), None);
+        assert_eq!(set(Some(ipad), (800, 600)), Some(ipad));
+        assert_eq!(set(Some(ipad), (2420, 1668)), None);
         // Matching is off: the size is the user's.
-        assert_eq!(mode_to_set(None, (800, 600)), None);
+        assert_eq!(set(None, (800, 600)), None);
         assert_eq!(
             default_modes(),
             [VddMode {
@@ -2324,6 +2818,28 @@ mod tests {
         );
     }
 
+    /// The driver gets every size both ways up, the way picked first: it
+    /// offers Windows the first one as the one it prefers.
+    #[test]
+    fn the_driver_is_given_every_size_both_ways_up() {
+        for (w, h, hz) in [(1668, 2420, 120), (1488, 2266, 60), (0, 0, 0)] {
+            let landscape = modes_for_client(w, h, hz);
+            let portrait = turned(landscape.clone(), Orientation::Portrait);
+            let list = both_ways(landscape.clone());
+            assert_eq!(list, [landscape.clone(), portrait.clone()].concat());
+            assert_eq!(both_ways(portrait.clone()), [portrait, landscape].concat());
+            let xml = render(&list, None);
+            for mode in &list {
+                let size = format!(
+                    "<width>{}</width>\n            <height>{}</height>\n            \
+                     <refresh_rate>{}</refresh_rate>",
+                    mode.width, mode.height, mode.refresh_hz
+                );
+                assert_eq!(xml.matches(&size).count(), 1, "{mode}");
+            }
+        }
+    }
+
     /// Landscape is the default and leaves the mode list exactly as it was.
     #[test]
     fn landscape_is_the_default_and_changes_nothing() {
@@ -2341,21 +2857,22 @@ mod tests {
     }
 
     /// A portrait choice is saved and asked for like a landscape one, and
-    /// one saved in the other orientation gives way to the iPad's own size.
+    /// turning the iPad keeps the size chosen for it, turned with it.
     #[test]
-    fn a_portrait_choice_is_kept_and_a_landscape_one_gives_way() {
+    fn a_chosen_size_is_kept_when_the_ipad_is_turned() {
         let portrait = turned(modes_for_client(1488, 2266, 60), Orientation::Portrait);
         let smaller = (portrait[2].width, portrait[2].height);
-        let mut choices = ResolutionChoices::default();
-        assert!(choices.choose(7, &portrait, smaller));
+        let mut memory = ResolutionMemory::default();
+        assert!(memory.choose(7, &portrait, smaller));
+        let choices = memory.choices;
         assert_eq!(
             requested_mode(&portrait, choices.chosen(7)).map(|m| (m.width, m.height)),
             Some(smaller)
         );
         let landscape = modes_for_client(1488, 2266, 60);
         assert_eq!(
-            requested_mode(&landscape, choices.chosen(7)),
-            Some(landscape[0])
+            requested_mode(&landscape, choices.chosen(7)).map(|m| (m.width, m.height)),
+            Some((smaller.1, smaller.0))
         );
         let dir = temp_dir("vdd-resolutions-portrait-test");
         std::fs::create_dir_all(&dir).unwrap();
@@ -2635,6 +3152,11 @@ mod tests {
             arrival,
         };
         let run = |arrival| DriverRun::Running(start(arrival));
+        let save = |path: &Path, record: &CursorRecord| {
+            let mut memory = CursorMemory::open(path.to_path_buf());
+            memory.note(record.clone());
+            assert!(memory.saver.flush(std::time::Duration::from_secs(10)));
+        };
         let ours = render(&modes_for_client(1668, 2420, 60), None);
         let cursor = starting_cursor(Some(&ours), true, false);
 
@@ -2642,7 +3164,7 @@ mod tests {
         let record = record_after_enable(DriverRun::Off, run(10), Some(&ours), cursor).unwrap();
         assert_eq!(record.cursor, hardware(128, 128));
         assert_eq!(record.settings_sha256.len(), 64);
-        save_record(&path, &record).unwrap();
+        save(&path, &record);
         assert_eq!(
             running_cursor(load_record(&path).as_ref(), run(10)),
             hardware(128, 128)
@@ -2697,7 +3219,7 @@ mod tests {
             let cursor = starting_cursor(Some(&users), true, false);
             let record =
                 record_after_enable(DriverRun::Off, run(arrival), Some(&users), cursor).unwrap();
-            save_record(&path, &record).unwrap();
+            save(&path, &record);
             let running = running_cursor(load_record(&path).as_ref(), run(arrival));
             assert_eq!(running, hardware(max, max));
             let DriverCursor::Hardware(caps) = running else {
@@ -2721,6 +3243,51 @@ mod tests {
         std::fs::write(&path, "{").unwrap();
         assert_eq!(load_record(&path), None);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The second screen comes up while the disk stands still: the start is
+    /// known at once, and on disk by the time the app has quit. A host
+    /// relaunched after a crash before that finds an earlier start's record,
+    /// and takes the pointer for unknown.
+    #[test]
+    fn a_driver_start_is_known_before_it_is_on_disk() {
+        static DISK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+        fn waits(path: &Path, text: &str) -> io::Result<()> {
+            let _disk = DISK.lock();
+            write_record(path, text)
+        }
+        let dir = temp_dir("vdd-cursor-background-test");
+        let path = dir.join(CURSOR_RECORD);
+        let started = |arrival| CursorRecord {
+            instance: DriverInstance {
+                boot_id: 205,
+                arrival,
+            },
+            settings_sha256: String::new(),
+            cursor: hardware(128, 128),
+        };
+        let pointer = |memory: &CursorMemory, arrival| {
+            let running = DriverRun::Running(started(arrival).instance);
+            running_cursor(memory.record().as_ref(), running)
+        };
+        let mut memory = CursorMemory {
+            saver: std::sync::Arc::new(RecordSaver::with_writer(waits)),
+            ..CursorMemory::open(path.clone())
+        };
+        memory.note(started(10));
+        assert!(memory.saver.flush(std::time::Duration::from_secs(10)));
+
+        let disk = DISK.lock();
+        memory.note(started(11));
+        assert_eq!(pointer(&memory, 11), hardware(128, 128));
+        assert_eq!(load_record(&path), Some(started(10)), "not written yet");
+        let relaunched = CursorMemory::open(path.clone());
+        assert_eq!(pointer(&relaunched, 11), DriverCursor::Unknown);
+
+        drop(disk);
+        assert!(memory.saver.flush(std::time::Duration::from_secs(10)));
+        assert_eq!(pointer(&relaunched, 11), hardware(128, 128));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Review r5: only a driver seen off before the Enable started in it.
@@ -4120,5 +4687,33 @@ mod tests {
         );
         assert_eq!(driver_folder(&RegValue::Present(" ".into())), None);
         assert_eq!(driver_folder(&RegValue::Failed), None);
+    }
+
+    /// iPhone Duo reports its panels portrait-native, like an iPad: inner
+    /// 1878x2670 and outer 1398x2034, both at 120 Hz.
+    #[test]
+    fn iphone_duo_panels_get_even_landscape_modes_at_120_hz() {
+        for (w, h) in [(1878, 2670), (1398, 2034)] {
+            let modes = modes_for_client(w, h, 120);
+            let native = VddMode {
+                width: u32::from(h),
+                height: u32::from(w),
+                refresh_hz: 120,
+            };
+            assert_eq!(modes[0], native, "{w}x{h}");
+            assert_eq!(
+                modes[1],
+                VddMode {
+                    refresh_hz: 60,
+                    ..native
+                },
+                "{w}x{h}"
+            );
+            for mode in &modes {
+                assert!(mode.width >= mode.height, "{w}x{h}: {mode:?}");
+                assert_eq!(mode.width % 2, 0, "{w}x{h}: {mode:?}");
+                assert_eq!(mode.height % 2, 0, "{w}x{h}: {mode:?}");
+            }
+        }
     }
 }

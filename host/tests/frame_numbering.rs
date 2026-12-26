@@ -8,7 +8,6 @@ use std::net::UdpSocket;
 use std::sync::mpsc as std_mpsc;
 use std::time::{Duration, Instant};
 
-use eternal_host::control::SharedControl;
 use eternal_host::encoder::NALUnit;
 use eternal_wire::v2::control::{
     encode_control, parse_control, ControlMessage, Hello2, Nack, CAP_DECODE_H264,
@@ -16,17 +15,13 @@ use eternal_wire::v2::control::{
 };
 use eternal_wire::v2::media::MediaHeader;
 
-fn free_udp_port() -> u16 {
-    UdpSocket::bind("127.0.0.1:0")
-        .and_then(|s| s.local_addr())
-        .map(|a| a.port())
-        .unwrap()
-}
+#[path = "support/free_port.rs"]
+mod free_port;
+use free_port::on_a_free_port;
 
 #[test]
 fn skipped_capture_frames_leave_no_gap_on_the_wire() {
-    let port = free_udp_port();
-    let shared = SharedControl::new(port, 15_000_000);
+    let (port, shared) = on_a_free_port(15_000_000);
     shared.pairing.lock().required = false;
     // The supervisor normally marks the pipeline running.
     shared
@@ -102,6 +97,7 @@ fn skipped_capture_frames_leave_no_gap_on_the_wire() {
                 timestamp: Instant::now(),
                 encode_duration_us: 0,
                 is_keyframe: n == 0,
+                large_hevc: None,
             })
             .unwrap();
     }

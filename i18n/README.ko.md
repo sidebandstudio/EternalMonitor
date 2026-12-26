@@ -29,9 +29,8 @@ iPad나 iPhone을 Windows와 Mac의 보조 모니터로 쓰세요.<br>
 | 컴퓨터에서 | iPad나 iPhone에서 |
 | --- | --- |
 | **Windows 10 또는 11**<br>[Windows용 다운로드](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe) | **iPad**<br>[App Store에서 다운로드](https://apps.apple.com/app/id6774838098) |
-| **Apple 칩이 탑재된 Mac**<br>[Mac용 다운로드](https://eternalmonitor.dev/ko/download.html#mac) | **iPhone 및 iPhone Duo**<br>[TestFlight에서 받기](https://eternalmonitor.dev/ko/download.html#iphone) |
+| **Apple 칩이 탑재된 Mac**<br>[Mac용 다운로드](https://eternalmonitor.dev/ko/download.html#mac) | **iPhone 및 iPhone Duo**<br>[App Store에서 다운로드](https://apps.apple.com/app/id6774838098) |
 
-Mac이나 iPhone에서 쓰려면 두 기기 모두에 [0.4 Beta](https://eternalmonitor.dev/ko/download.html?channel=beta)를 설치하세요. 웹캠과 Deck도 들어 있습니다.
 Windows 설치 프로그램은 서명되어 있으며, SHA-256은 각 [릴리스 페이지](https://github.com/sidebandstudio/EternalMonitor/releases/latest)에서 확인할 수 있습니다.
 
 ## 할 수 있는 일

@@ -12,6 +12,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
+use super::apple_usb::IPAD_PRODUCT;
+
 pub const HEADER_SIZE: usize = 16;
 pub const MAX_MESSAGE_SIZE: usize = 1024 * 1024;
 pub const APP_PORT: u16 = 9877;
@@ -113,6 +115,8 @@ pub struct DeviceProperties {
     pub connection_type: String,
     #[serde(default)]
     pub serial_number: String,
+    #[serde(rename = "ProductID")]
+    pub product_id: Option<u64>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -121,6 +125,13 @@ pub struct Device {
     #[serde(rename = "DeviceID")]
     pub device_id: u32,
     pub properties: DeviceProperties,
+}
+
+impl Device {
+    /// Certainly an iPad; an iPhone or an unknown device isn't.
+    pub fn is_ipad(&self) -> bool {
+        self.properties.product_id == Some(IPAD_PRODUCT.into())
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

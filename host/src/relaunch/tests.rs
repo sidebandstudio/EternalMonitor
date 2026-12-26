@@ -93,14 +93,15 @@ impl NamedMutex for Mutex {
     }
 }
 
-/// A launch from the Start menu: the ordinary check, which never waits.
+/// A launch from the Start menu, at its first look: a running host's window
+/// is there to show.
 fn manual_launch(pc: &Shared) -> bool {
     let started = pc.borrow().now;
     let mut mutex = Mutex {
         pc: pc.clone(),
         process: "manual",
     };
-    let won = matches!(claim(&mut mutex, None), Claim::Owned(()));
+    let won = matches!(claim(&mut mutex, Duration::ZERO), Claim::Owned(()));
     assert_eq!(pc.borrow().now, started, "a manual launch waited");
     won
 }
@@ -198,7 +199,7 @@ impl Takeover for NewCopy {
 
     fn wait_for_lock(&mut self, timeout: Duration) -> Option<()> {
         assert!(!self.crashes_while_waiting, "simulated crash in the copy");
-        match claim(&mut self.mutex, Some(timeout)) {
+        match claim(&mut self.mutex, timeout) {
             Claim::Owned(()) | Claim::Unchecked(..) => Some(()),
             Claim::Running => None,
         }
@@ -509,4 +510,93 @@ fn a_copy_finds_its_request_and_keeps_the_users_arguments() {
     assert!(!crate::autostart::started_at_sign_in(&copy));
     let os: Vec<std::ffi::OsString> = vec![crate::autostart::SIGN_IN_ARG.into()];
     assert!(own_args(os).is_empty());
+}
+
+/// A Mac's app opens again once the old one has ended, and not before.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_app_opens_again_after_it_has_ended() {
+    use super::mac_impl::{bundle, open_after};
+    use std::path::Path;
+
+    let app = Path::new("/Applications/EternalMonitor.app");
+    assert_eq!(
+        bundle(&app.join("Contents/MacOS/EternalMonitor")),
+        Some(app)
+    );
+    assert_eq!(bundle(Path::new("/src/target/debug/eternal-host")), None);
+
+    let opened = std::env::temp_dir().join(format!("em-reopen {}", std::process::id()));
+    let mut old = std::process::Command::new("/bin/cat")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut shell = open_after(old.id(), Path::new("/usr/bin/touch"), &opened).unwrap();
+    std::thread::sleep(secs(0.6));
+    assert!(!opened.exists(), "the old one still runs");
+    drop(old.stdin.take());
+    old.wait().unwrap();
+    assert!(shell.wait().unwrap().success());
+    assert!(opened.exists());
+    std::fs::remove_file(&opened).unwrap();
+
+    // The first try fails, as the folder isn't there yet.
+    let folder = std::env::temp_dir().join(format!("em-reopen late {}", std::process::id()));
+    let opened = folder.join("app");
+    let mut shell = open_after(old.id(), Path::new("/usr/bin/touch"), &opened).unwrap();
+    std::thread::sleep(secs(0.8));
+    std::fs::create_dir(&folder).unwrap();
+    assert!(shell.wait().unwrap().success());
+    assert!(opened.exists());
+    std::fs::remove_file(&opened).unwrap();
+    std::fs::remove_dir(&folder).unwrap();
+}
+
+/// Only a copy that would be gone after a tidy-up is offered another place.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_app_knows_that_it_runs_from_its_download() {
+    use super::mac_impl::is_a_download;
+    use std::path::Path;
+
+    let home = Some(Path::new("/Users/me"));
+    for (app, download) in [
+        ("/Volumes/EternalMonitor/EternalMonitor.app", true),
+        ("/Users/me/Downloads/EternalMonitor.app", true),
+        (
+            "/private/var/folders/x/AppTranslocation/1/d/EternalMonitor.app",
+            true,
+        ),
+        ("/Applications/EternalMonitor.app", false),
+        ("/Users/me/Applications/EternalMonitor.app", false),
+        ("/Volumes/Work/Applications/EternalMonitor.app", false),
+        ("/Users/me/Desktop/EternalMonitor.app", false),
+    ] {
+        assert_eq!(is_a_download(Path::new(app), home), download, "{app}");
+    }
+}
+
+/// The copy takes the place of an older one, and a failed one changes nothing.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_app_moves_as_a_whole() {
+    use super::mac_impl::put;
+
+    let dir = std::env::temp_dir().join(format!("em-move {}", std::process::id()));
+    let (from, folder) = (dir.join("from"), dir.join("Applications"));
+    let app = from.join("EternalMonitor.app");
+    let there = folder.join("EternalMonitor.app");
+    let file = "Contents/MacOS/EternalMonitor";
+    std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+    for version in ["one", "two"] {
+        std::fs::write(app.join(file), version).unwrap();
+        assert_eq!(put(&app, &folder).unwrap(), there);
+        assert_eq!(std::fs::read_to_string(there.join(file)).unwrap(), version);
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    }
+    let gone = from.join("other/EternalMonitor.app");
+    assert!(put(&gone, &folder).is_err());
+    assert_eq!(std::fs::read_to_string(there.join(file)).unwrap(), "two");
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -1,10 +1,10 @@
 # Roadmap
 
-Here is what the 0.4 Beta can do today and what is still to come. Each item ships when it is ready, so there are no dates. See [RELEASE_NOTES.md](RELEASE_NOTES.md) for what has already shipped.
+Here is what EternalMonitor 0.4 can do today and what is still to come. Each item ships when it is ready, so there are no dates. See [RELEASE_NOTES.md](RELEASE_NOTES.md) for what has already shipped.
 
-## Working today in the 0.4 Beta
+## Working today in 0.4
 
-Get it from the [Beta download page](https://eternalmonitor.dev/download.html?channel=beta).
+Get it from the [download page](https://eternalmonitor.dev/download.html).
 
 - **Mac.** Use your iPad, iPhone or iPhone Duo as a second screen for a Mac with an Apple chip and macOS 14 or later.
 - **iPhone and iPhone Duo.** Use an iPhone or iPhone Duo as a second screen over Wi-Fi or a USB cable.
@@ -19,7 +19,6 @@ Get it from the [Beta download page](https://eternalmonitor.dev/download.html?ch
 
 ## Still to come
 
-- **0.4 for everyone.** What is in the Beta becomes the Stable version when it is ready.
 - **Community compatibility list.** Measured results from the computers, iPads and iPhones people run EternalMonitor on, published on the [compatibility page](https://eternalmonitor.dev/compatibility.html). Share yours with the [compatibility report](https://github.com/sidebandstudio/EternalMonitor/issues/new?template=compatibility.yml).
 
 ## Help build it

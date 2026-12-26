@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('Stream','Settings','QR')][string]$View = 'Stream',
+    [ValidateSet('Home','Performance','Settings')][string]$View = 'Home',
     [Parameter(Mandatory=$true)][string]$Path,
     [switch]$Connected,
     [switch]$TestAutostart
@@ -50,7 +50,7 @@ function Find-HostElement([string]$Name, $ControlType) {
     }
     return $null
 }
-# Navigation and the QR code are buttons; a label with the same text must not match.
+# Navigation is buttons; a label with the same text must not match.
 function Invoke-HostControl([string]$Name) {
     $deadline = (Get-Date).AddSeconds(5)
     do {
@@ -64,32 +64,52 @@ function Invoke-HostControl([string]$Name) {
     elseif ($control.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$pattern)) { $pattern.Select() }
     else { throw "Host control cannot be invoked through UI Automation: $Name" }
 }
-Invoke-HostControl $(if ($View -eq 'Settings') { 'Settings' } else { 'Stream' })
-if ($View -eq 'QR') { Invoke-HostControl 'QR code' }
+# Advanced keeps open or shut while the app runs, so only open it when shut.
+function Open-HostAdvanced {
+    Start-Sleep -Milliseconds 300
+    $advanced = Find-HostElement 'Advanced' ([System.Windows.Automation.ControlType]::Button)
+    if (!$advanced) { throw 'Host control is absent: Advanced' }
+    $toggle = $advanced.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { $toggle.Toggle() }
+}
+# From whichever page is open: Back leads home, and Settings, Advanced to Performance.
+while (Find-HostElement 'Back' ([System.Windows.Automation.ControlType]::Button)) {
+    Invoke-HostControl 'Back'
+    Start-Sleep -Milliseconds 300
+}
+if ($View -ne 'Home') {
+    Invoke-HostControl 'Settings'
+    Open-HostAdvanced
+}
+if ($View -eq 'Performance') { Invoke-HostControl 'Performance' }
 Start-Sleep -Milliseconds 300
 $nodes = $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
 $names = @($nodes | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
 $ids = @($nodes | ForEach-Object { $_.Current.AutomationId } | Where-Object { $_ })
 # English names, whatever the window's language: ids, then names.
 $english = @($ids + $names)
-if ($View -eq 'Stream') {
-    foreach ($label in @('Pairing','USB connection','PC audio')) {
-        if (!($english -contains $label)) { throw "Host Stream card absent: $label" }
-    }
+if ($View -eq 'Home') {
     if ($Connected) {
-        foreach ($label in @('Connected iPad','Decode rate','Repaired fragments')) {
-            if (!($english -contains $label)) { throw "Connected client evidence absent: $label" }
+        foreach ($label in @('Second screen','Mirror','Graphics tablet','Disconnect')) {
+            if (!($english -contains $label)) { throw "Connected home control absent: $label" }
         }
-        if ($english -contains 'Waiting for an iPad') { throw 'Host GUI has no connected client' }
+    } elseif ($english -contains 'Disconnect') { throw 'Host GUI shows a connected client' }
+}
+if ($View -eq 'Performance' -and $Connected) {
+    foreach ($label in @('Connected iPad','Decode rate','Repaired fragments')) {
+        if (!($english -contains $label)) { throw "Connected client evidence absent: $label" }
     }
 }
-if ($View -eq 'Settings' -and !($english -contains 'Encoder input')) { throw 'Settings content did not appear' }
-if ($View -eq 'QR' -and !($english -contains 'Scan to connect')) { throw 'QR modal did not appear' }
+if ($View -eq 'Settings') {
+    foreach ($label in @('Sharper','Forget all iPads','Address','Pairing code','USB connection','PC audio')) {
+        if (!($english -contains $label)) { throw "Settings content absent: $label" }
+    }
+}
 $autostart = $null
 if ($TestAutostart) {
     if ($View -ne 'Settings') { throw 'Autostart must be tested from Settings' }
     # The switch's AutomationId is its row's English title; the row's label shares it.
-    $checkbox = Find-HostElement 'Start with Windows' ([System.Windows.Automation.ControlType]::CheckBox)
+    $checkbox = Find-HostElement 'Open when Windows starts' ([System.Windows.Automation.ControlType]::CheckBox)
     $toggle = $null
     if (!$checkbox -or !$checkbox.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$toggle)) {
         throw 'Startup checkbox has no UI Automation toggle'

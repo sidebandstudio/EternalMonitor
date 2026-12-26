@@ -27,6 +27,10 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
     private let captureSession = AVCaptureSession()
     private let overlay = ScannerOverlayView()
     private var previewLayer: AVCaptureVideoPreviewLayer?
+    /// Keeps the preview upright as the interface rotates; without it the
+    /// picture is sideways in landscape.
+    private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+    private var rotationObservation: NSKeyValueObservation?
     private var didFinish = false
 
     override func viewDidLoad() {
@@ -62,7 +66,7 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
         ])
 
         let hint = UILabel()
-        hint.text = L("Point at the QR code in EternalMonitor on your PC")
+        hint.text = L("Point at the QR code in EternalMonitor on your computer")
         hint.font = UIFont(name: "Geist-Medium", size: 17) ?? .systemFont(ofSize: 17, weight: .medium)
         hint.textColor = .white
         hint.textAlignment = .center
@@ -137,18 +141,30 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
         preview.frame = view.bounds
         view.layer.insertSublayer(preview, at: 0)
         previewLayer = preview
+        let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: preview)
+        rotatePreview(to: coordinator.videoRotationAngleForHorizonLevelPreview)
+        rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: .new) { [weak self] _, change in
+            guard let angle = change.newValue else { return }
+            Task { @MainActor in self?.rotatePreview(to: angle) }
+        }
+        rotationCoordinator = coordinator
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             self?.captureSession.startRunning()
         }
     }
 
+    private func rotatePreview(to angle: CGFloat) {
+        guard let connection = previewLayer?.connection, connection.isVideoRotationAngleSupported(angle) else { return }
+        connection.videoRotationAngle = angle
+    }
+
     private func showCameraDeniedAlert() {
         let alert = UIAlertController(
-            title: "Camera unavailable",
-            message: "Enable camera access in Settings to scan QR codes.",
+            title: L("Camera unavailable"),
+            message: L("Enable camera access in Settings to scan QR codes."),
             preferredStyle: .alert
         )
-        alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self] _ in
+        alert.addAction(UIAlertAction(title: L("OK"), style: .default) { [weak self] _ in
             self?.handleCancel()
         })
         present(alert, animated: true)
@@ -171,6 +187,7 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
               let value = metadata.stringValue else { return }
         didFinish = true
         captureSession.stopRunning()
+        Haptics.play(.scanned)
         onScan?(value)
     }
 }
@@ -205,6 +222,10 @@ final class ScannerOverlayView: UIView {
             windowLayoutGuide.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor, multiplier: 0.7),
             side,
         ])
+        if DeviceNoun.isPhone {
+            // Room for the hint above and Cancel below in landscape.
+            windowLayoutGuide.heightAnchor.constraint(lessThanOrEqualTo: heightAnchor, constant: -240).isActive = true
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }

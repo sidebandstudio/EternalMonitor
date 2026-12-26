@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use eternal_updater::{reason, sha256_hex, HelperArgs, UpdateResult, READY, RESULT_FILE};
+use eternal_updater::{
+    reason, sha256_hex, HelperArgs, UpdateResult, WindowWords, READY, RESULT_FILE,
+};
 
 struct Case {
     dir: PathBuf,
@@ -35,7 +37,10 @@ fn case(name: &str, installer: &str) -> Case {
     let app = dir.join("app.sh");
     script(
         &app,
-        &format!("echo relaunched > '{}'", dir.join("relaunched").display()),
+        &format!(
+            "[ -n \"$EM_WAITS\" ] && read -r _\necho relaunched > '{}'",
+            dir.join("relaunched").display()
+        ),
     );
     let sha256 = sha256_hex(&mut std::fs::File::open(&setup).unwrap()).unwrap();
     let host = open_host();
@@ -142,6 +147,23 @@ fn verified_setup_runs_silently_then_the_app_starts() {
     );
 }
 
+/// Update and close: Setup runs as always, and the app stays closed.
+#[test]
+fn the_app_stays_closed_when_it_was_being_closed() {
+    let mut c = case("close", "exit 0");
+    let words = WindowWords {
+        stays_closed: true,
+        ..WindowWords::default()
+    };
+    words.write(&c.dir).unwrap();
+    assert_eq!(run(&mut c), (READY.to_string(), 0));
+    assert!(matches!(
+        UpdateResult::read(&c.dir.join(RESULT_FILE)),
+        Some(UpdateResult::Setup { exit: 0, .. })
+    ));
+    assert!(!appears(&c.dir.join("relaunched"), Duration::from_secs(2)));
+}
+
 #[test]
 fn a_changed_installer_is_refused_before_ready() {
     let mut c = case("swapped", "touch \"$(dirname \"$0\")/ran\"");
@@ -220,4 +242,30 @@ fn a_setup_stopped_by_a_file_in_use_says_so() {
             files_in_use: true
         })
     );
+}
+
+/// Else an update would wait for as long as Claude, say, is open, and then not
+/// be installed.
+#[test]
+fn an_agents_helper_is_ended_for_the_update() {
+    let mut c = case("agent", "exit 0");
+    let mut helper = Command::new("/bin/sh")
+        .arg(&c.args.app)
+        .args(["--agent", "place"])
+        .env("EM_WAITS", "1")
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let started = Instant::now();
+    assert_eq!(run(&mut c), (READY.to_string(), 0));
+    assert!(started.elapsed() < Duration::from_secs(30));
+    assert!(!helper.wait().unwrap().success(), "it was ended");
+    assert_eq!(
+        UpdateResult::read(&c.dir.join(RESULT_FILE)),
+        Some(UpdateResult::Setup {
+            exit: 0,
+            files_in_use: false
+        })
+    );
+    assert!(appears(&c.dir.join("relaunched"), Duration::from_secs(60)));
 }

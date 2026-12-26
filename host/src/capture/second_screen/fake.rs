@@ -26,6 +26,7 @@ use crate::capture::OutputInfo;
 use crate::control::{CaptureTarget, SharedControl};
 use crate::gpu_preference::{Adapter, AdapterId, GpuFacts};
 use crate::supervisor::Publisher;
+use crate::vdd_settings::VddMode;
 
 /// A display that attaches a set time after it is turned on, or never. Its
 /// clock is the real one, plus whatever the test moved it on with
@@ -40,6 +41,10 @@ pub const APP_GPU: &str = "Fake GPU";
 /// The LUIDs of [`APP_GPU`] and of the PC's other card.
 const APP_CARD: AdapterId = (0, 1);
 const OTHER_CARD: AdapterId = (0, 2);
+
+/// Given the size asked for: the size Windows leaves the display at, and
+/// whether the change was undone.
+type Settle = Box<dyn FnMut((u32, u32)) -> ((u32, u32), bool) + Send>;
 
 struct Inner {
     /// See [`FakeDisplay::set_attach_after`].
@@ -60,6 +65,9 @@ struct Inner {
     virtual_on_other_card: AtomicBool,
     /// See [`FakeDisplay::while_listing`].
     while_listing: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    size: Mutex<(u32, u32)>,
+    /// See [`FakeDisplay::on_settle`].
+    settle: Mutex<Option<Settle>>,
 }
 
 impl FakeDisplay {
@@ -79,6 +87,8 @@ impl FakeDisplay {
             facts: Arc::new(Mutex::new(Some(screen_on(None)))),
             virtual_on_other_card: AtomicBool::new(false),
             while_listing: Mutex::new(None),
+            size: Mutex::new((1920, 1080)),
+            settle: Mutex::new(None),
         }))
     }
 
@@ -152,6 +162,21 @@ impl FakeDisplay {
         *self.0.while_listing.lock() = Some(Box::new(run));
     }
 
+    /// It is `shared`'s second screen, on at `size`, for a test that doesn't
+    /// start it.
+    pub fn stands_at(&self, shared: &SharedControl, size: (u32, u32)) {
+        *self.0.size.lock() = size;
+        *self.0.on_since.lock() = Some(self.now());
+        *shared.vdd_output.lock() = Some("virtual".into());
+        shared.vdd_live.lock().size = Some(size);
+    }
+
+    /// Have `settle` say what comes of each change of size, on the worker's
+    /// thread. Without it the display stays at its size.
+    pub fn on_settle(&self, settle: impl FnMut((u32, u32)) -> ((u32, u32), bool) + Send + 'static) {
+        *self.0.settle.lock() = Some(Box::new(settle));
+    }
+
     /// Each time it was turned on (true) or off, on its clock, since it was
     /// made.
     pub fn toggles(&self) -> Vec<(Duration, bool)> {
@@ -190,7 +215,12 @@ impl Driver for FakeDisplay {
         };
         let mut outputs = vec![output("primary", true)];
         if attached {
-            outputs.push(output("virtual", false));
+            let (width, height) = *self.0.size.lock();
+            outputs.push(OutputInfo {
+                width,
+                height,
+                ..output("virtual", false)
+            });
         }
         outputs
     }
@@ -205,6 +235,17 @@ impl Driver for FakeDisplay {
             .lock()
             .push((now.duration_since(self.0.created), enabled));
         true
+    }
+
+    fn settle(&self, mut display: OutputInfo, wanted: Option<VddMode>) -> (OutputInfo, bool, bool) {
+        let mut undone = false;
+        if let Some((settle, mode)) = self.0.settle.lock().as_mut().zip(wanted) {
+            let size;
+            (size, undone) = settle((mode.width, mode.height));
+            *self.0.size.lock() = size;
+            (display.width, display.height) = size;
+        }
+        (display, undone, false)
     }
 
     fn now(&self) -> Instant {

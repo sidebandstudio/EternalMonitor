@@ -19,7 +19,7 @@ final class RightToLeftInputTests: UITestCase {
 
     private func checkArabic(_ language: [String], shot name: String) throws {
         continueAfterFailure = false
-        XCUIDevice.shared.orientation = .portrait
+        rotate(.portrait)
         let environment = ProcessInfo.processInfo.environment
         let path = try XCTUnwrap(environment["EM_INPUT_HOST_LOG"])
         let before = (try? Data(contentsOf: URL(fileURLWithPath: path)).count) ?? 0
@@ -31,24 +31,17 @@ final class RightToLeftInputTests: UITestCase {
         app.launchEnvironment["EM_AUTOCONNECT"] = environment["EM_INPUT_HOST"] ?? "127.0.0.1:19875"
         launchCleanly(app)
 
-        // The controls are Arabic and mirrored: Disconnect, last in the bar,
-        // sits at its left end.
-        let keyboard = app.buttons["display.keyboard"]
-        // The HUD can come and go while a starved runner waits for the app
-        // to idle; the probe still shows that it appeared.
-        app.waitForDisplayAndHUD()
-        let controls = app.hudControls(["display.disconnect", "display.keyboard"], reveal: .threeFingersTogether)
-        let disconnect = try XCTUnwrap(controls["display.disconnect"])
+        // The panel is Arabic and mirrored: Disconnect, last in it, sits at
+        // its left end.
+        app.openControls()
+        let disconnect = app.buttons["display.disconnect"]
         XCTAssertEqual(disconnect.label, "قطع الاتصال")
-        XCTAssertLessThan(disconnect.frame.midX, try XCTUnwrap(controls["display.keyboard"]).frame.midX,
-                          "the controls did not mirror")
+        XCTAssertLessThan(disconnect.frame.midX, app.buttons["display.settings"].frame.midX, "the panel did not mirror")
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = name
         shot.lifetime = .keepAlways
         add(shot)
-        // Taps go to the picture once the controls hide.
-        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: keyboard)
-        waitForExpectations(timeout: 8)
+        app.closeControls()
 
         let relay = app.otherElements["display.relay"]
         XCTAssertTrue(relay.waitForExistence(timeout: 5))
@@ -82,12 +75,14 @@ final class RightToLeftInputTests: UITestCase {
         // The keyboard bar keeps a PC keyboard's order, Done at its right
         // end, with Done and the toggles' values in Arabic.
         let done = app.buttons["keyboard.done"]
-        app.tapHUDControl("display.keyboard", until: done, reveal: .threeFingersTogether)
+        app.tapControl("display.keyboard", until: done)
         let arrows = [0x50, 0x52, 0x51, 0x4f].map { app.buttons["keyboard.key.\($0)"].frame.midX }
         XCTAssertTrue(zip(arrows, arrows.dropFirst()).allSatisfy { $0 < $1 },
                       "the arrow keys are not ← ↑ ↓ → from the left: \(arrows)")
         XCTAssertLessThan(app.buttons["keyboard.key.41"].frame.midX, arrows[0], "Esc is not left of the arrows")
-        XCTAssertGreaterThan(done.frame.midX, app.buttons["keyboard.key.76"].frame.maxX, "Done is not at the right end")
+        // On an iPhone the keys scroll, so the last one can lie past Done.
+        let keys = app.scrollViews.containing(.button, identifier: "keyboard.key.41").firstMatch
+        XCTAssertGreaterThanOrEqual(done.frame.minX, keys.frame.maxX, "Done is not at the right end")
         XCTAssertEqual(done.label, "تم")
         // One tap turns Ctrl on, the next turns it off.
         let control = app.buttons["keyboard.key.224"]

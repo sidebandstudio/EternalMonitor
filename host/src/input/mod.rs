@@ -1,27 +1,42 @@
 //! Input relay: turns the client's INPUT_EVENT messages (normalized
 //! coordinates over the displayed video) into Windows input injection.
 //!
-//! Coordinate mapping, stroke state, deduplication and wheel scaling are
-//! portable and unit-tested. Native pen and `SendInput`
-//! calls live in `windows_inject.rs`; other platforms record events for the
-//! end-to-end tests instead.
+//! [`neutral`] reads each wire event into platform-neutral intents; this
+//! module converts them to Windows units ([`resolve`]). Coordinate mapping,
+//! stroke state, deduplication and wheel scaling are portable and
+//! unit-tested. Native pen and `SendInput` calls live in `windows_inject.rs`;
+//! other platforms record events for the end-to-end tests instead. The
+//! macOS conversion to CGEvents is [`mac`].
 
-use eternal_wire::v2::control::InputEvent;
+use eternal_wire::v2::control::{Fingers, InputEvent};
 mod hid;
 pub use hid::hid_to_scancode;
+#[cfg(any(target_os = "macos", test))]
+pub mod mac;
+pub mod neutral;
+use neutral::{Button, InputIntent, NormPoint};
 
 mod injector;
 #[cfg(test)]
-pub(crate) use injector::Sink;
-pub use injector::{Injector, InputThread};
+pub(crate) use injector::{tests::Taps, Sink};
+pub use injector::{Injector, InputThread, Touch};
+
+mod touch;
+pub use touch::{TouchContact, TouchPhase};
 
 #[cfg(windows)]
 pub mod windows_inject;
+#[cfg(windows)]
+mod windows_mark;
+#[cfg(windows)]
+mod windows_touch;
 
 #[cfg(any(windows, test))]
 mod pen_contact;
 #[cfg(any(windows, test))]
 mod pen_device;
+mod pen_mark;
+mod pen_taps;
 #[cfg(any(windows, test))]
 mod probe_guard;
 
@@ -45,6 +60,16 @@ pub struct VirtualScreen {
     pub height: u32,
 }
 
+/// Why input can't be posted right now. Only a Mac says so; Windows has no
+/// permission to give, and its secure desktop takes no input by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputBlocked {
+    /// Accessibility isn't allowed, or was taken away.
+    NoPermission,
+    /// The Mac is locked: input must never reach the lock screen.
+    ScreenLocked,
+}
+
 /// Input kinds on the wire (`InputEvent.kind`).
 pub const KIND_TOUCH: u8 = 0;
 pub const KIND_PENCIL: u8 = 1;
@@ -66,6 +91,11 @@ pub const PHASE_CANCELLED: u8 = 3;
 pub enum Injection {
     /// Native pen coordinates are desktop pixels, not SendInput's 0..65535 space.
     Pen(PenSample),
+    /// One finger of a touchscreen's frame, in desktop pixels too.
+    Touch(TouchContact),
+    /// The touchscreen went, and what was down on it is cancelled.
+    #[cfg(not(windows))]
+    TouchGone,
     KeyDown {
         scan: u16,
         extended: bool,
@@ -120,6 +150,9 @@ pub enum PenPhase {
     Move,
     Up,
     Cancel,
+    /// Ends the contact so that it leaves nothing behind: Windows takes
+    /// `Cancel` for a lift.
+    Forget,
     Hover,
     Leave,
 }
@@ -253,116 +286,90 @@ impl EventDeduper {
     }
 }
 
-/// Resolve one wire event into zero or more injections.
+/// Resolve one wire event into zero or more Windows injections: the neutral
+/// intents (`neutral::resolve_intents`) converted to `SendInput`'s absolute
+/// space, scan codes and wheel units, and the pen's desktop pixels.
 pub fn resolve(
     event: &InputEvent,
     output: CaptureGeometry,
     screen: VirtualScreen,
 ) -> Vec<Injection> {
-    if event.input_ver != 1 && !(event.input_ver == 2 && event.kind == KIND_PENCIL) {
-        return Vec::new();
-    }
-    let (px, py) = norm_to_output_pixel(event.x_norm, event.y_norm, output);
-    let (ax, ay) = desktop_pixel_to_abs(px, py, screen);
+    neutral::resolve_intents(event)
+        .into_iter()
+        .flat_map(|intent| windows_injections(intent, output, screen))
+        .collect()
+}
 
-    match event.kind {
-        KIND_PENCIL => {
-            let contact = event.input_ver == 1 || event.buttons & 1 != 0;
-            let phase = match (event.phase, contact) {
-                (PHASE_BEGAN, true) => PenPhase::Down,
-                (PHASE_MOVED, true) => PenPhase::Move,
-                (PHASE_ENDED, true) => PenPhase::Up,
-                (PHASE_CANCELLED, true) => PenPhase::Cancel,
-                (PHASE_MOVED, false) => PenPhase::Hover,
-                (PHASE_ENDED | PHASE_CANCELLED, false) => PenPhase::Leave,
-                _ => return Vec::new(),
-            };
+/// One neutral intent in Windows units.
+fn windows_injections(
+    intent: InputIntent,
+    output: CaptureGeometry,
+    screen: VirtualScreen,
+) -> Vec<Injection> {
+    let abs = |at: NormPoint| {
+        let (px, py) = norm_to_output_pixel(at.x, at.y, output);
+        desktop_pixel_to_abs(px, py, screen)
+    };
+    match intent {
+        InputIntent::Pen(pen) => {
+            let (x, y) = norm_to_output_pixel(pen.at.x, pen.at.y, output);
             vec![Injection::Pen(PenSample {
-                phase,
-                x: px,
-                y: py,
-                x_norm: event.x_norm,
-                y_norm: event.y_norm,
-                pressure: if matches!(phase, PenPhase::Down | PenPhase::Move) {
-                    (u32::from(event.pressure_x1000.min(1000)) * 1024 + 500) / 1000
-                } else {
-                    0
-                },
-                tilt_x: i32::from(event.tilt_x.clamp(-90, 90)),
-                tilt_y: i32::from(event.tilt_y.clamp(-90, 90)),
+                phase: pen.phase,
+                x,
+                y,
+                x_norm: pen.at.x,
+                y_norm: pen.at.y,
+                pressure: (u32::from(pen.pressure_x1000) * 1024 + 500) / 1000,
+                tilt_x: i32::from(pen.tilt_x),
+                tilt_y: i32::from(pen.tilt_y),
             })]
         }
-        KIND_TOUCH | KIND_MOUSE_ABS => {
-            let right_button = event.buttons & 0b10 != 0;
-            let middle_button = event.buttons & 0b100 != 0;
-            match event.phase {
-                PHASE_BEGAN => {
-                    if middle_button {
-                        vec![
-                            Injection::MoveAbs { x: ax, y: ay },
-                            Injection::MiddleDown { x: ax, y: ay },
-                        ]
-                    } else if right_button {
-                        vec![
-                            Injection::MoveAbs { x: ax, y: ay },
-                            Injection::RightDown { x: ax, y: ay },
-                        ]
-                    } else {
-                        vec![
-                            Injection::MoveAbs { x: ax, y: ay },
-                            Injection::LeftDown { x: ax, y: ay },
-                        ]
-                    }
-                }
-                PHASE_MOVED => vec![Injection::MoveAbs { x: ax, y: ay }],
-                PHASE_ENDED | PHASE_CANCELLED => {
-                    if middle_button {
-                        vec![
-                            Injection::MoveAbs { x: ax, y: ay },
-                            Injection::MiddleUp { x: ax, y: ay },
-                        ]
-                    } else if right_button {
-                        vec![
-                            Injection::MoveAbs { x: ax, y: ay },
-                            Injection::RightUp { x: ax, y: ay },
-                        ]
-                    } else {
-                        vec![
-                            Injection::MoveAbs { x: ax, y: ay },
-                            Injection::LeftUp { x: ax, y: ay },
-                        ]
-                    }
-                }
-                _ => Vec::new(),
-            }
+        InputIntent::PointerMove { at } => {
+            let (x, y) = abs(at);
+            vec![Injection::MoveAbs { x, y }]
         }
-        KIND_HOVER if event.phase == PHASE_MOVED => vec![Injection::MoveAbs { x: ax, y: ay }],
-        KIND_KEY => {
-            let Some((scan, extended)) = hid_to_scancode(event.keycode) else {
+        InputIntent::ButtonDown { button, at } => {
+            let (x, y) = abs(at);
+            vec![match button {
+                Button::Left => Injection::LeftDown { x, y },
+                Button::Right => Injection::RightDown { x, y },
+                Button::Middle => Injection::MiddleDown { x, y },
+            }]
+        }
+        InputIntent::ButtonUp { button, at } => {
+            let (x, y) = abs(at);
+            vec![match button {
+                Button::Left => Injection::LeftUp { x, y },
+                Button::Right => Injection::RightUp { x, y },
+                Button::Middle => Injection::MiddleUp { x, y },
+            }]
+        }
+        InputIntent::Key { usage, down, .. } => {
+            let Some((scan, extended)) = hid_to_scancode(usage) else {
                 return Vec::new();
             };
-            match event.phase {
-                PHASE_BEGAN => vec![Injection::KeyDown { scan, extended }],
-                PHASE_ENDED | PHASE_CANCELLED => vec![Injection::KeyUp { scan, extended }],
-                _ => Vec::new(),
-            }
+            vec![if down {
+                Injection::KeyDown { scan, extended }
+            } else {
+                Injection::KeyUp { scan, extended }
+            }]
         }
-        KIND_TEXT if event.phase == PHASE_BEGAN => vec![Injection::Unicode(event.keycode)],
-        KIND_SCROLL => {
-            let mut injections = vec![Injection::MoveAbs { x: ax, y: ay }];
-            if event.scroll_dy != 0 {
+        InputIntent::Text(unit) => vec![Injection::Unicode(unit)],
+        InputIntent::Scroll { at, dx, dy } => {
+            let (x, y) = abs(at);
+            let mut injections = vec![Injection::MoveAbs { x, y }];
+            if dy != 0 {
                 injections.push(Injection::Wheel {
-                    delta: scroll_to_wheel(event.scroll_dy),
+                    delta: scroll_to_wheel(dy),
                 });
             }
-            if event.scroll_dx != 0 {
+            if dx != 0 {
                 injections.push(Injection::HWheel {
-                    delta: scroll_to_wheel(event.scroll_dx),
+                    delta: scroll_to_wheel(dx),
                 });
             }
             injections
         }
-        _ => Vec::new(),
     }
 }
 
@@ -584,12 +591,43 @@ pub struct InputRelay {
     held: HeldInputs,
     dropped: DroppedPresses,
     pen_sequence: Option<u32>,
+    /// Whether a tap of the Pencil stays where it began: nobody draws.
+    clean_taps: bool,
+    pen_taps: pen_taps::PenTaps,
     last_pen_input: Option<std::time::Instant>,
     /// The capture rect the last batch was mapped onto.
     output: Option<CaptureGeometry>,
     logged_mapping: Option<InputMapping>,
+    mark: pen_mark::PenMark,
     #[cfg(windows)]
     pen_device: windows_inject::PenDevice,
+    #[cfg(windows)]
+    touch: touch::TouchDevice<windows_touch::Win32Touch>,
+    #[cfg(not(windows))]
+    touch: touch::TouchDevice<RecordedTouch>,
+}
+
+/// Off Windows, a touchscreen that takes every frame and records it.
+#[cfg(not(windows))]
+#[derive(Debug, Default)]
+struct RecordedTouch;
+
+#[cfg(not(windows))]
+impl touch::TouchApi for RecordedTouch {
+    type Handle = ();
+    type Error = std::convert::Infallible;
+    fn create(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn destroy(&mut self, (): ()) {
+        recorder::record(&[Injection::TouchGone]);
+    }
+    fn inject(&mut self, (): (), frame: &[TouchContact]) -> touch::Taken {
+        let frame: Vec<_> = frame.iter().copied().map(Injection::Touch).collect();
+        recorder::record(&frame);
+        log_injections(&frame);
+        touch::Taken::Yes
+    }
 }
 
 #[derive(Debug, Default)]
@@ -688,7 +726,7 @@ impl HeldInputs {
                         }
                         !late
                     }
-                    PenPhase::Up | PenPhase::Cancel | PenPhase::Leave => {
+                    PenPhase::Up | PenPhase::Cancel | PenPhase::Forget | PenPhase::Leave => {
                         let stroke_dropped = std::mem::take(&mut dropped.pen);
                         match self.pen {
                             Some(held) if late => {
@@ -712,7 +750,7 @@ impl HeldInputs {
                 Injection::Pen(sample) => {
                     self.pen = if matches!(
                         sample.phase,
-                        PenPhase::Up | PenPhase::Leave | PenPhase::Cancel
+                        PenPhase::Up | PenPhase::Leave | PenPhase::Cancel | PenPhase::Forget
                     ) {
                         None
                     } else {
@@ -778,9 +816,50 @@ impl InputRelay {
         }
     }
 
+    /// Whether Windows gave no touch device when a finger needed one.
+    pub fn touch_refused(&self) -> bool {
+        self.touch.refused()
+    }
+
+    /// The fingers on the picture, for a touchscreen's; see
+    /// [`touch::TouchDevice::fingers`].
+    pub fn fingers(
+        &mut self,
+        session_id: u32,
+        fingers: &Fingers,
+        output: CaptureGeometry,
+        late: bool,
+    ) {
+        if !self
+            .session
+            .as_ref()
+            .is_some_and(|(id, _)| *id == session_id)
+        {
+            self.reset();
+            self.session = Some((session_id, EventDeduper::default()));
+        }
+        self.log_mapping(session_id, output, current_virtual_screen(output));
+        self.touch
+            .fingers(session_id, fingers, output, late, std::time::Instant::now());
+    }
+
+    /// Names resting fingers to Windows again, and ends them if the iPad
+    /// went silent.
+    pub fn keep_fingers_alive(&mut self, output: Option<CaptureGeometry>) {
+        self.touch.tick(output, std::time::Instant::now());
+    }
+
+    pub fn fingers_tick_needed(&self) -> bool {
+        self.touch.tick_needed()
+    }
+
     /// Whether the transport's refresh tick has pen work: a native device to
-    /// keep alive, or mouse fallback input Windows refused.
+    /// keep alive, mouse fallback input Windows refused, or moves that wait
+    /// for the end of a tap.
     pub fn pen_tick_needed(&self) -> bool {
+        if self.pen_taps.wait() {
+            return true;
+        }
         #[cfg(windows)]
         {
             self.pen_device.available() || self.pen_device.mouse_waiting()
@@ -835,10 +914,28 @@ impl InputRelay {
             recorder::record(injections);
             log_injections(injections);
         }
+        // Once Windows has the sample: the ring never comes before the pen.
+        for injection in injections {
+            if let Injection::Pen(sample) = injection {
+                self.mark.follow(*sample);
+            }
+        }
+    }
+
+    /// Whether the PC shows a ring where the Pencil is, from here on.
+    pub fn mark_pen(&mut self, on: bool) {
+        self.mark.turn(on);
     }
 
     /// Release keys/buttons when a session ends, expires, or is superseded.
     pub fn reset(&mut self) {
+        if !self.forget_tap() {
+            if let Some(output) = self.output {
+                for event in self.pen_taps.let_go() {
+                    self.land(&event, output, false);
+                }
+            }
+        }
         let releases = self.held.release();
         // The pen device ends only the pointer Windows holds, natively or on
         // the mouse fallback, and drops samples Windows never received,
@@ -852,6 +949,8 @@ impl InputRelay {
                 .collect()
         };
         self.inject(&releases);
+        self.mark.leave();
+        self.touch.reset();
         self.dropped = DroppedPresses::default();
         self.session = None;
         self.pen_sequence = None;
@@ -908,6 +1007,9 @@ impl InputRelay {
         let Some(output) = output else {
             return;
         };
+        for event in self.pen_taps.due(std::time::Instant::now()) {
+            self.land(&event, output, false);
+        }
         if let Some(refresh) = self.pen_refresh(std::time::Instant::now(), output) {
             let screen = current_virtual_screen(output);
             if let Some((session_id, _)) = self.session {
@@ -984,8 +1086,51 @@ impl InputRelay {
         if !deduper.accept(event) {
             return;
         }
+        if event.kind != KIND_PENCIL {
+            return self.land(event, output, late);
+        }
+        if event.phase == PHASE_CANCELLED && event.buttons & 1 != 0 && self.forget_tap() {
+            return;
+        }
+        let moves = if self.clean_taps && !late {
+            self.pen_taps
+                .take(*event, output, std::time::Instant::now())
+        } else {
+            let mut moves = self.pen_taps.let_go();
+            moves.push(*event);
+            moves
+        };
+        for moved in moves {
+            self.land(&moved, output, late && moved.event_id == event.event_id);
+        }
+    }
+
+    /// The Pencil's contact ends without a lift. If the tip is still where it
+    /// came down, and nobody draws, it leaves nothing behind: no click, and no
+    /// menu for a tip that rested. Otherwise false, and it ends where it is.
+    fn forget_tap(&mut self) -> bool {
+        if !self.clean_taps || !self.pen_taps.forget() {
+            return false;
+        }
+        if let Some(mut sample) = self
+            .held
+            .pen
+            .filter(|pen| matches!(pen.phase, PenPhase::Down | PenPhase::Move))
+        {
+            (sample.phase, sample.pressure) = (PenPhase::Forget, 0);
+            let injections = [Injection::Pen(sample)];
+            self.held.record(&injections);
+            self.inject(&injections);
+        }
+        true
+    }
+
+    /// Map and inject one event.
+    fn land(&mut self, event: &InputEvent, output: CaptureGeometry, late: bool) {
         let screen = current_virtual_screen(output);
-        self.log_mapping(session_id, output, screen);
+        if let Some((session_id, _)) = self.session {
+            self.log_mapping(session_id, output, screen);
+        }
         self.output = Some(output);
         let mut injections = resolve(event, output, screen);
         let resolved = injections.len();
@@ -2038,6 +2183,263 @@ mod tests {
         assert_eq!(phases, [(PenPhase::Up, -1920, 0)]);
     }
 
+    /// A tap that drifts by some pixels, sample by sample.
+    #[cfg(not(windows))]
+    fn drifting_tap(clean_taps: bool, late: bool) -> (InputRelay, Vec<(PenPhase, i32)>) {
+        recorder::take();
+        let mut relay = InputRelay::default();
+        relay.clean_taps = clean_taps;
+        let mut landed = Vec::new();
+        for (id, phase) in [PHASE_BEGAN, PHASE_MOVED, PHASE_MOVED, PHASE_ENDED]
+            .into_iter()
+            .enumerate()
+        {
+            let mut e = event(KIND_PENCIL, phase, 30_000 + 40 * id as u16, 100);
+            e.input_ver = 2;
+            e.event_id = id as u32 + 1;
+            relay.relay_event(1, &e, rect(0, 0, 2420, 1668), late && phase == PHASE_ENDED);
+            // The copy sent against loss.
+            relay.relay_event(1, &e, rect(0, 0, 2420, 1668), false);
+            landed.extend(recorder::take().into_iter().map(|landed| match landed {
+                Injection::Pen(pen) => (pen.phase, pen.x),
+                other => panic!("unexpected {other:?}"),
+            }));
+        }
+        (relay, landed)
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_tap_stays_where_it_began_only_while_nobody_draws() {
+        use PenPhase::{Down, Move, Up};
+        let stays = [(Down, 1107), (Move, 1107), (Move, 1107), (Up, 1107)];
+        assert_eq!(drifting_tap(true, false).1, stays);
+        let drifts = [(Down, 1107), (Move, 1108), (Move, 1110), (Move, 1111)];
+        let mut drifts = drifts.to_vec();
+        drifts.push((Up, 1111));
+        assert_eq!(drifting_tap(false, false).1, drifts);
+    }
+
+    /// A lift that comes late only ends what the PC holds, after the moves
+    /// that waited.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_late_lift_ends_a_tap_whose_moves_waited() {
+        use PenPhase::{Down, Move, Up};
+        let landed = [(Down, 1107), (Move, 1108), (Move, 1110), (Up, 1110)];
+        assert_eq!(drifting_tap(true, true).1, landed);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn moves_that_wait_land_before_the_session_ends_and_when_their_time_is_over() {
+        recorder::take();
+        let output = rect(0, 0, 2420, 1668);
+        let begin = || {
+            let mut relay = InputRelay::default();
+            relay.clean_taps = true;
+            for (id, phase) in [(1, PHASE_BEGAN), (2, PHASE_MOVED)] {
+                let mut e = event(KIND_PENCIL, phase, 30_000 + 40 * id, 100);
+                e.input_ver = 2;
+                e.event_id = u32::from(id);
+                relay.relay(1, &e, output);
+            }
+            assert_eq!(recorder::take().len(), 1);
+            assert!(relay.pen_tick_needed());
+            relay
+        };
+        let phases = || -> Vec<PenPhase> {
+            let landed = recorder::take().into_iter();
+            landed
+                .map(|landed| match landed {
+                    Injection::Pen(pen) => pen.phase,
+                    other => panic!("unexpected {other:?}"),
+                })
+                .collect()
+        };
+        // Somebody draws by then: nothing is left out.
+        let mut relay = begin();
+        relay.clean_taps = false;
+        relay.reset();
+        assert_eq!(phases(), [PenPhase::Move, PenPhase::Cancel]);
+        let mut relay = begin();
+        std::thread::sleep(std::time::Duration::from_millis(155));
+        relay.keep_pen_alive(Some(output));
+        assert_eq!(phases()[0], PenPhase::Move);
+        assert!(!relay.pen_tick_needed());
+    }
+
+    /// Everything is released in the middle of a touch: the finger ends at
+    /// once. What was said before that still counts for nothing after it, and
+    /// the next touch counts.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_release_of_everything_ends_the_fingers_at_once_and_old_words_stay_old() {
+        use eternal_wire::v2::control::{Finger, FingerPhase};
+        let output = rect(0, 0, 1920, 1080);
+        recorder::take();
+        let mut relay = InputRelay::default();
+        let say = |relay: &mut InputRelay, number, contact| {
+            let finger = Finger {
+                contact,
+                phase: FingerPhase::Down,
+                x_norm: 100,
+                y_norm: 100,
+                radius: 0,
+            };
+            let fingers = Fingers {
+                number,
+                client_time_us: 1,
+                fingers: vec![finger],
+            };
+            relay.fingers(1, &fingers, output, false);
+            recorder::take()
+                .into_iter()
+                .map(|landed| match landed {
+                    Injection::Touch(contact) => Some(contact.phase),
+                    Injection::TouchGone => None,
+                    other => panic!("unexpected {other:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(say(&mut relay, 7, 1), [Some(TouchPhase::Down)]);
+        relay.reset();
+        assert_eq!(recorder::take(), [Injection::TouchGone]);
+        assert_eq!(say(&mut relay, 6, 2), []);
+        assert_eq!(say(&mut relay, 8, 1), [], "held through it");
+        assert_eq!(say(&mut relay, 9, 2), [Some(TouchPhase::Down)]);
+    }
+
+    /// The Pencil comes down beside a resting finger. Whenever the word that
+    /// ends the finger comes, the finger ends without a tap, and the Pencil's
+    /// tap waits for its end all the same.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_pencil_tap_stays_where_it_began_while_fingers_end() {
+        use eternal_wire::v2::control::{Finger, FingerPhase};
+        use PenPhase::{Down, Move, Up};
+        let output = rect(0, 0, 2420, 1668);
+        let fingers = |number, contact, phase| Fingers {
+            number,
+            client_time_us: 1,
+            fingers: vec![Finger {
+                contact,
+                phase,
+                x_norm: 20_000,
+                y_norm: 100,
+                radius: 0,
+            }],
+        };
+        for ends_before in 0..=4 {
+            recorder::take();
+            let mut relay = InputRelay::default();
+            relay.clean_taps = true;
+            relay.fingers(1, &fingers(1, 1, FingerPhase::Down), output, false);
+            let phases = [PHASE_BEGAN, PHASE_MOVED, PHASE_MOVED, PHASE_ENDED];
+            for id in 0..=phases.len() {
+                if id == ends_before {
+                    // Named again, as the iPad does it.
+                    relay.fingers(1, &fingers(2, 1, FingerPhase::Cancelled), output, false);
+                    relay.fingers(1, &fingers(3, 1, FingerPhase::Cancelled), output, false);
+                }
+                if let Some(&phase) = phases.get(id) {
+                    let mut e = event(KIND_PENCIL, phase, 30_000 + 40 * id as u16, 100);
+                    e.input_ver = 2;
+                    e.event_id = id as u32 + 1;
+                    relay.relay(1, &e, output);
+                }
+                relay.keep_fingers_alive(Some(output));
+            }
+            relay.fingers(1, &fingers(4, 2, FingerPhase::Down), output, false);
+
+            let (mut pen, mut touch) = (Vec::new(), Vec::new());
+            for landed in recorder::take() {
+                match landed {
+                    Injection::Pen(sample) => pen.push((sample.phase, sample.x)),
+                    // Resting fingers are named again, by the clock.
+                    Injection::Touch(contact) if contact.phase == TouchPhase::Move => {}
+                    Injection::Touch(contact) => touch.push(Some(contact.phase)),
+                    Injection::TouchGone => touch.push(None),
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+            let stays = [(Down, 1107), (Move, 1107), (Move, 1107), (Up, 1107)];
+            assert_eq!(pen, stays, "ended before {ends_before}");
+            let ends = [Some(TouchPhase::Down), None, Some(TouchPhase::Down)];
+            assert_eq!(touch, ends, "ended before {ends_before}");
+        }
+    }
+
+    /// What lands of a contact that ends without a lift, after `rests` with a
+    /// tip that ends up `away` from where it came down, and then a tap.
+    #[cfg(not(windows))]
+    fn unlifted(clean_taps: bool, rests: u64, away: u16, end: Option<u8>) -> Vec<(PenPhase, i32)> {
+        recorder::take();
+        let output = rect(0, 0, 2420, 1668);
+        let mut relay = InputRelay::default();
+        relay.clean_taps = clean_taps;
+        let mut number = 0;
+        let mut send = |relay: &mut InputRelay, phase, x, at_ms: u64| {
+            number += 1;
+            let mut e = event(KIND_PENCIL, phase, x, 100);
+            (e.input_ver, e.event_id, e.client_time_us) = (2, number, at_ms * 1000);
+            relay.relay(1, &e, output);
+        };
+        send(&mut relay, PHASE_BEGAN, 30_000, 1000);
+        send(&mut relay, PHASE_MOVED, 30_000 + away, 1010);
+        if rests > 0 {
+            send(&mut relay, PHASE_MOVED, 30_000 + away, 1010 + rests);
+        }
+        match end {
+            Some(phase) => send(&mut relay, phase, 30_000 + away, 1020 + rests),
+            // The connection is gone.
+            None => relay.reset(),
+        }
+        // Nothing of it comes later.
+        std::thread::sleep(std::time::Duration::from_millis(155));
+        relay.keep_pen_alive(Some(output));
+        send(&mut relay, PHASE_BEGAN, 40_000, 9000);
+        send(&mut relay, PHASE_ENDED, 40_000, 9050);
+        let landed = recorder::take().into_iter();
+        landed
+            .map(|landed| match landed {
+                Injection::Pen(pen) => (pen.phase, pen.x),
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect()
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_tip_that_ends_where_it_came_down_without_a_lift_leaves_nothing() {
+        use PenPhase::{Cancel, Down, Forget, Move, Up};
+        let next = [(Down, 1476), (Up, 1476)];
+        let landed = |clean, rests, away, end, first: &[(PenPhase, i32)]| {
+            let what = format!("clean {clean}, rests {rests} ms, {away} away, ends {end:?}");
+            let expected = [first, &next].concat();
+            assert_eq!(unlifted(clean, rests, away, end), expected, "{what}");
+        };
+        for end in [None, Some(PHASE_CANCELLED)] {
+            // A tap. Its move still waited, and goes with it.
+            landed(true, 0, 60, end, &[(Down, 1107), (Forget, 1107)]);
+            // A tip that rested, which would open a menu.
+            let rested = [(Down, 1107), (Move, 1109), (Move, 1109), (Forget, 1109)];
+            landed(true, 2000, 60, end, &rested);
+            // It has left: a stroke, which ends where it is.
+            let stroke = [(Down, 1107), (Move, 1144), (Cancel, 1144)];
+            landed(true, 0, 1000, end, &stroke);
+            // Somebody draws.
+            let dot = [(Down, 1107), (Move, 1109), (Cancel, 1109)];
+            landed(false, 0, 60, end, &dot);
+        }
+        // The lift was lost, but it was one.
+        let lost = [(Down, 1107), (Move, 1109), (Cancel, 1109)];
+        // The second one is refreshed while it rests, and its lift is lost too.
+        let second = [(Down, 1109), (Move, 1109), (Cancel, 1109)];
+        let lost = [lost, second].concat();
+        landed(true, 0, 60, Some(PHASE_BEGAN), &lost);
+    }
+
     #[cfg(not(windows))]
     #[test]
     fn mapping_is_logged_per_session_and_on_geometry_change() {
@@ -2105,6 +2507,11 @@ mod tests {
 
         fn recreate(&mut self) {
             self.recreated += 1;
+        }
+
+        fn replace(&mut self) -> bool {
+            self.recreated += 1;
+            true
         }
 
         fn give_up(&mut self) {
@@ -2269,5 +2676,170 @@ mod tests {
                 "replayed after session reset: {replayed:?}"
             );
         }
+    }
+
+    /// `resolve` as it was before the neutral split, verbatim.
+    fn legacy_resolve(
+        event: &InputEvent,
+        output: CaptureGeometry,
+        screen: VirtualScreen,
+    ) -> Vec<Injection> {
+        if event.input_ver != 1 && !(event.input_ver == 2 && event.kind == KIND_PENCIL) {
+            return Vec::new();
+        }
+        let (px, py) = norm_to_output_pixel(event.x_norm, event.y_norm, output);
+        let (ax, ay) = desktop_pixel_to_abs(px, py, screen);
+
+        match event.kind {
+            KIND_PENCIL => {
+                let contact = event.input_ver == 1 || event.buttons & 1 != 0;
+                let phase = match (event.phase, contact) {
+                    (PHASE_BEGAN, true) => PenPhase::Down,
+                    (PHASE_MOVED, true) => PenPhase::Move,
+                    (PHASE_ENDED, true) => PenPhase::Up,
+                    (PHASE_CANCELLED, true) => PenPhase::Cancel,
+                    (PHASE_MOVED, false) => PenPhase::Hover,
+                    (PHASE_ENDED | PHASE_CANCELLED, false) => PenPhase::Leave,
+                    _ => return Vec::new(),
+                };
+                vec![Injection::Pen(PenSample {
+                    phase,
+                    x: px,
+                    y: py,
+                    x_norm: event.x_norm,
+                    y_norm: event.y_norm,
+                    pressure: if matches!(phase, PenPhase::Down | PenPhase::Move) {
+                        (u32::from(event.pressure_x1000.min(1000)) * 1024 + 500) / 1000
+                    } else {
+                        0
+                    },
+                    tilt_x: i32::from(event.tilt_x.clamp(-90, 90)),
+                    tilt_y: i32::from(event.tilt_y.clamp(-90, 90)),
+                })]
+            }
+            KIND_TOUCH | KIND_MOUSE_ABS => {
+                let right_button = event.buttons & 0b10 != 0;
+                let middle_button = event.buttons & 0b100 != 0;
+                match event.phase {
+                    PHASE_BEGAN => {
+                        if middle_button {
+                            vec![
+                                Injection::MoveAbs { x: ax, y: ay },
+                                Injection::MiddleDown { x: ax, y: ay },
+                            ]
+                        } else if right_button {
+                            vec![
+                                Injection::MoveAbs { x: ax, y: ay },
+                                Injection::RightDown { x: ax, y: ay },
+                            ]
+                        } else {
+                            vec![
+                                Injection::MoveAbs { x: ax, y: ay },
+                                Injection::LeftDown { x: ax, y: ay },
+                            ]
+                        }
+                    }
+                    PHASE_MOVED => vec![Injection::MoveAbs { x: ax, y: ay }],
+                    PHASE_ENDED | PHASE_CANCELLED => {
+                        if middle_button {
+                            vec![
+                                Injection::MoveAbs { x: ax, y: ay },
+                                Injection::MiddleUp { x: ax, y: ay },
+                            ]
+                        } else if right_button {
+                            vec![
+                                Injection::MoveAbs { x: ax, y: ay },
+                                Injection::RightUp { x: ax, y: ay },
+                            ]
+                        } else {
+                            vec![
+                                Injection::MoveAbs { x: ax, y: ay },
+                                Injection::LeftUp { x: ax, y: ay },
+                            ]
+                        }
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            KIND_HOVER if event.phase == PHASE_MOVED => vec![Injection::MoveAbs { x: ax, y: ay }],
+            KIND_KEY => {
+                let Some((scan, extended)) = hid_to_scancode(event.keycode) else {
+                    return Vec::new();
+                };
+                match event.phase {
+                    PHASE_BEGAN => vec![Injection::KeyDown { scan, extended }],
+                    PHASE_ENDED | PHASE_CANCELLED => vec![Injection::KeyUp { scan, extended }],
+                    _ => Vec::new(),
+                }
+            }
+            KIND_TEXT if event.phase == PHASE_BEGAN => vec![Injection::Unicode(event.keycode)],
+            KIND_SCROLL => {
+                let mut injections = vec![Injection::MoveAbs { x: ax, y: ay }];
+                if event.scroll_dy != 0 {
+                    injections.push(Injection::Wheel {
+                        delta: scroll_to_wheel(event.scroll_dy),
+                    });
+                }
+                if event.scroll_dx != 0 {
+                    injections.push(Injection::HWheel {
+                        delta: scroll_to_wheel(event.scroll_dx),
+                    });
+                }
+                injections
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn windows_output_is_unchanged_by_the_neutral_split() {
+        // Every kind, phase, button mask and version, over each layout, with
+        // edge and odd wire values, keys across the whole usage range, and
+        // out-of-range pressure, tilt and scroll.
+        let mut checked = 0u32;
+        for (_, output, monitors) in layouts() {
+            let screen = bounding(&monitors);
+            for kind in 0..=7u8 {
+                for phase in 0..=4u8 {
+                    for buttons in [0u8, 1, 2, 3, 4, 6, 7] {
+                        for input_ver in [0u8, 1, 2, 3] {
+                            for (i, (x, y)) in
+                                [(0, 0), (65_535, 65_535), (32_768, 1), (12_345, 54_321)]
+                                    .into_iter()
+                                    .enumerate()
+                            {
+                                let mut e = event(kind, phase, x, y);
+                                e.buttons = buttons;
+                                e.input_ver = input_ver;
+                                e.keycode = [0x04, 0x4f, 0xe7, 0x66, 0xffff, 0xd83d]
+                                    [(i + usize::from(kind)) % 6];
+                                e.pressure_x1000 =
+                                    [0, 1, 999, 1000, 1001, u16::MAX][(i + usize::from(phase)) % 6];
+                                e.tilt_x = [i16::MIN, -91, -90, 0, 37, i16::MAX]
+                                    [(i + usize::from(buttons)) % 6];
+                                e.tilt_y = [i16::MAX, 90, 91, -1][i % 4];
+                                e.scroll_dx = [0, 1, -40, i16::MIN][i % 4];
+                                e.scroll_dy = [i16::MAX, 0, 7, -1][(i + 1) % 4];
+                                assert_eq!(
+                                    resolve(&e, output, screen),
+                                    legacy_resolve(&e, output, screen),
+                                    "{e:?}"
+                                );
+                                checked += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for usage in 0..=u16::MAX {
+            let mut e = event(KIND_KEY, PHASE_BEGAN, 0, 0);
+            e.keycode = usage;
+            assert_eq!(
+                resolve(&e, OUTPUT, SINGLE_SCREEN),
+                legacy_resolve(&e, OUTPUT, SINGLE_SCREEN)
+            );
+        }
+        assert!(checked > 30_000, "{checked}");
     }
 }

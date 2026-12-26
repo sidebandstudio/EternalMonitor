@@ -1,0 +1,27 @@
+{
+  "checked_at": 1766000000,
+  "latest": {
+    "version": "0.9.0",
+    "installer": "https://example.com/Sample-Setup.exe",
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "recommended": false,
+    "note": "Sample note",
+    "rollout": null
+  },
+  "later": [
+    "0.9.0",
+    1766000100
+  ],
+  "notified": "0.9.0",
+  "popup": [
+    "0.9.0",
+    1766000200
+  ],
+  "pending": [
+    "0.8.0",
+    "0.9.0"
+  ],
+  "pending_result": "update-result.txt",
+  "rollout_id": "00112233445566778899aabbccddeeff",
+  "rollout_reached": "0.9.0"
+}

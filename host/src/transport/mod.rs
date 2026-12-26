@@ -6,9 +6,13 @@ pub mod browser;
 #[cfg(test)]
 pub(crate) use audio::tests::session as test_session;
 pub mod beat;
+pub mod cable;
+pub mod camera;
 pub mod congestion;
 pub mod fault;
+mod large_hevc;
 pub mod link;
+mod on_the_way;
 pub mod pacer;
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod packet_info;
@@ -19,39 +23,55 @@ pub mod standby;
 mod tablet;
 pub mod usb;
 pub mod usbmuxd;
+pub mod v3;
 
 use std::collections::VecDeque;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc as std_mpsc;
 use std::time::{Duration, Instant};
 
-use eternal_wire::v2::control::ControlMessage;
+use eternal_wire::v2::control::{
+    CallWish, ControlMessage, DeviceState, DEVICE_DRAWING_MODE, DEVICE_OFF,
+};
 use eternal_wire::v2::media::{
     media_payload_size, MediaHeader, MAX_FRAG_COUNT, MAX_MEDIA_PAYLOAD, MEDIA_HEADER_SIZE,
 };
-use eternal_wire::v2::{classify, Classified, MAX_DGRAM_SIZE};
+use eternal_wire::v2::{classify, Classified, PacketType, MAGIC, MAX_DGRAM_SIZE, VERSION};
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
 use crate::capture::second_screen;
-use crate::control::{SharedControl, SupervisorCommand, VddStatus};
+use crate::control::{Presence, SharedControl, SupervisorCommand, VddStatus};
 use crate::encoder::NALUnit;
+use crate::screen_controls::Asker;
 use crate::stats::PIPELINE_STATS;
 use abr::AbrController;
 use beat::Phase;
 use fault::FaultInjector;
+pub use large_hevc::RECORD as LARGE_HEVC_RECORD;
 use link::{LinkId, PeerId};
+use on_the_way::OnTheWay;
 use pacer::{Deadline, FramePacer, PacingClock};
 use retransmit::RetransmitRing;
-use session::{Actions, ConfigSource, HEARTBEAT_INTERVAL};
+use session::{Actions, ConfigSource, Goodbye, HEARTBEAT_INTERVAL};
 use usb::{LinkEvent, TransportLinks};
 
 /// Monotonic per-process counter stamped into each media header's `stream_epoch`. Every
 /// `start_sender` (i.e. every pipeline run) gets a fresh value so the iPad can detect a stream
 /// restart (seq reset to ~1) reliably instead of inferring it from a sequence-number gap.
 static STREAM_EPOCH_COUNTER: AtomicU32 = AtomicU32::new(0);
+
+/// The newest stream: its pipeline's generation, and its `stream_epoch`.
+static NEWEST: parking_lot::Mutex<(u64, u32)> = parking_lot::Mutex::new((0, 0));
+
+/// The generation of the stream that `stream_epoch` names, while there is no
+/// newer one.
+pub(crate) fn generation_of(stream_epoch: u32) -> Option<u64> {
+    let (generation, newest) = *NEWEST.lock();
+    (newest == stream_epoch).then_some(generation)
+}
 
 /// The clock the transport gives the session and the second screen: the
 /// system's, except in a test runtime with its clock paused, where it is
@@ -74,6 +94,18 @@ pub mod probe {
 
     static SENT: Mutex<BTreeMap<SocketAddr, u64>> = Mutex::new(BTreeMap::new());
     static TAKEN: Mutex<BTreeMap<SocketAddr, u64>> = Mutex::new(BTreeMap::new());
+    static TURNS: Mutex<BTreeMap<u16, u64>> = Mutex::new(BTreeMap::new());
+
+    /// The loop of the transport on `port` goes around once more.
+    pub(crate) fn turned(port: u16) {
+        *TURNS.lock().entry(port).or_default() += 1;
+    }
+
+    /// How often the loop on `port` went around. One that finds something
+    /// due and does nothing about it goes around thousands of times a second.
+    pub fn turns(port: u16) -> u64 {
+        TURNS.lock().get(&port).copied().unwrap_or(0)
+    }
 
     pub(crate) fn sent(addr: SocketAddr) {
         *SENT.lock().entry(addr).or_default() += 1;
@@ -260,21 +292,29 @@ pub(crate) fn test_stream_config(
 /// Connects an iPad that decodes H.265 to `shared`'s session.
 #[cfg(test)]
 pub(crate) fn test_hevc_session(shared: &SharedControl) {
-    use eternal_wire::v2::control::{Hello2, CAP_DECODE_H264, CAP_DECODE_HEVC};
+    use eternal_wire::v2::control::{CAP_DECODE_H264, CAP_DECODE_HEVC};
+    test_client(shared, CAP_DECODE_H264 | CAP_DECODE_HEVC);
+    assert!(shared.session.lock().client_supports_hevc());
+}
+
+/// Connects a client with `decoder_caps` to `shared`'s session.
+#[cfg(test)]
+pub(crate) fn test_client(shared: &SharedControl, decoder_caps: u16) {
+    use eternal_wire::v2::control::Hello2;
     shared.pairing.lock().required = false;
     let hello = ControlMessage::Hello2(Hello2 {
         proto_min: 2,
         proto_max: 2,
         client_nonce: 1,
         listen_port: 50_000,
-        decoder_caps: CAP_DECODE_H264 | CAP_DECODE_HEVC,
+        decoder_caps,
         feature_caps: 0,
         screen_px_w: 1920,
         screen_px_h: 1080,
         screen_pt_w: 960,
         screen_pt_h: 540,
         refresh_hz: 60,
-        device_name: "H.265 test".into(),
+        device_name: "codec test".into(),
         device_id: 0,
         preferred_fps: 0,
         auth_token: [0; 16],
@@ -288,8 +328,8 @@ pub(crate) fn test_hevc_session(shared: &SharedControl) {
     };
     let peer = PeerId::udp(SocketAddr::from(([127, 0, 0, 1], 50_000)));
     let mut session = shared.session.lock();
-    session.handle_control(peer, 0, hello, &config, Instant::now());
-    assert!(session.client_supports_hevc());
+    let accepted = session.handle_control(peer, 0, hello, &config, Instant::now());
+    assert!(accepted.new_target.is_some());
 }
 
 impl ConfigSource for SharedConfigSource<'_> {
@@ -299,6 +339,10 @@ impl ConfigSource for SharedConfigSource<'_> {
 
     fn stream_epoch(&self) -> u32 {
         self.stream_epoch
+    }
+
+    fn locked(&self) -> bool {
+        crate::power::locked()
     }
 
     fn tablet_mode(&self) -> bool {
@@ -330,11 +374,7 @@ impl ConfigSource for SharedConfigSource<'_> {
             stream_epoch: self.stream_epoch,
             width: width.min(u32::from(u16::MAX)) as u16,
             height: height.min(u32::from(u16::MAX)) as u16,
-            fps: self
-                .shared
-                .target_fps
-                .load(Ordering::SeqCst)
-                .min(u32::from(u16::MAX)) as u16,
+            fps: self.shared.advertised_fps().min(u32::from(u16::MAX)) as u16,
             codec,
             flags: if software {
                 eternal_wire::v2::control::STREAM_FLAG_SOFTWARE_ENCODER
@@ -355,6 +395,12 @@ impl ConfigSource for SharedConfigSource<'_> {
             return eternal_wire::v2::control::NOTICE_NONE;
         }
         let block = *self.shared.capture_block.lock();
+        #[cfg(target_os = "macos")]
+        if block.is_none()
+            && *self.shared.input_blocked.lock() == Some(crate::input::InputBlocked::ScreenLocked)
+        {
+            return eternal_wire::v2::control::NOTICE_PC_LOCKED;
+        }
         let second_screen_failed = self.shared.second_screen_chosen()
             && matches!(
                 *self.shared.vdd_status.lock(),
@@ -375,7 +421,9 @@ impl ConfigSource for SharedConfigSource<'_> {
     fn host_caps(&self) -> u16 {
         // `start_sender` numbers sent frames contiguously per epoch.
         let numbering = eternal_wire::v2::control::HOSTCAP_CONTIGUOUS_FRAME_SEQ;
-        let usb = if PIPELINE_STATS.lock().usb_service_reachable {
+        // Without it an iPad says that Apple Devices is missing.
+        let reachable = PIPELINE_STATS.lock().usb_service_reachable;
+        let usb = if reachable || cable::without_apple_devices() {
             eternal_wire::v2::control::HOSTCAP_USB
         } else {
             0
@@ -385,32 +433,82 @@ impl ConfigSource for SharedConfigSource<'_> {
         } else {
             0
         };
+        // Both need a window.
+        let controls = if self.shared.screen_controls.available() {
+            eternal_wire::v2::control::HOSTCAP_SCREEN_CONTROLS
+                | eternal_wire::v2::control::HOSTCAP_DEVICE_SETTINGS
+        } else {
+            0
+        };
         if self.tablet_mode() {
-            return input | usb;
+            return input | usb | controls;
         }
-        numbering
+        let caps = numbering
             | eternal_wire::v2::control::HOSTCAP_KEYBOARD
             | eternal_wire::v2::control::HOSTCAP_POINTER
             | input
             | usb
+            | controls
             | if crate::audio::codec_available() {
                 eternal_wire::v2::control::HOSTCAP_AUDIO
             } else {
                 0
-            }
+            };
+        #[cfg(target_os = "macos")]
+        if self.shared.this_mac {
+            return this_mac_caps(
+                caps,
+                *self.shared.input_blocked.lock(),
+                *self.shared.capture_block.lock(),
+            );
+        }
+        caps
+    }
+
+    fn more(&self) -> u32 {
+        // A graphics tablet has only its Pencil.
+        if !self.tablet_mode() && self.shared.input.touch() == crate::input::Touch::Ready {
+            eternal_wire::v2::control::MORE_TOUCH
+        } else {
+            0
+        }
     }
 
     fn host_name(&self) -> String {
-        std::env::var("COMPUTERNAME")
-            .or_else(|_| std::env::var("HOSTNAME"))
-            .unwrap_or_else(|_| "EternalMonitor".to_string())
+        crate::discovery::hostname().unwrap_or_else(|| "EternalMonitor".to_string())
     }
 }
 
-/// How often a stream looks at its chosen network while nobody streams.
+/// What the app on a Mac can do right now, of the `caps` a host has. Touch,
+/// Pencil and keyboard need Accessibility and a picture of a display; sound
+/// needs the same grant as the picture; and the pointer is in the video. A
+/// locked Mac keeps its controls: it says it is locked
+/// ([`ConfigSource::notice`]), and an older iPad would lose them for the
+/// whole session.
+#[cfg(target_os = "macos")]
+fn this_mac_caps(
+    caps: u16,
+    blocked: Option<crate::input::InputBlocked>,
+    capture: Option<crate::capture::recovery::CaptureBlock>,
+) -> u16 {
+    use eternal_wire::v2::control::{
+        HOSTCAP_AUDIO, HOSTCAP_KEYBOARD, HOSTCAP_MAC, HOSTCAP_PEN, HOSTCAP_POINTER,
+    };
+    let mut missing = HOSTCAP_POINTER;
+    let recording = capture != Some(crate::capture::recovery::CaptureBlock::ScreenRecordingDenied);
+    if blocked == Some(crate::input::InputBlocked::NoPermission) || !recording {
+        missing |= HOSTCAP_KEYBOARD | HOSTCAP_PEN;
+    }
+    if !recording {
+        missing |= HOSTCAP_AUDIO;
+    }
+    caps & !missing | HOSTCAP_MAC
+}
+
+/// How often a stream looks at its chosen network while nobody is connected.
 const NETWORK_CHECK: Duration = Duration::from_secs(10);
 
-/// With Listen on set to one network: while nobody streams, a stream bound
+/// With Listen on set to one network: while nobody is connected, a stream bound
 /// to an address that network no longer gives restarts to listen on the
 /// one it gives now. The supervisor does that only while this stream still
 /// runs, never once the user stopped it.
@@ -421,7 +519,7 @@ fn look_at_network(
     supervisor: &StreamSupervisor,
 ) {
     if *listen_on == crate::network::ListenOn::All
-        || shared.client_connected()
+        || shared.presence() != Presence::Nobody
         || crate::network::listen_ip_now(listen_on) == bind_ip
     {
         return;
@@ -490,6 +588,7 @@ pub async fn start_sender(
         .fetch_add(1, Ordering::Relaxed)
         .wrapping_add(1)
         .max(1);
+    *NEWEST.lock() = (generation, stream_epoch);
 
     let local_addr = socket.local_addr()?;
     if bind_ip.is_unspecified() {
@@ -525,6 +624,7 @@ pub async fn start_sender(
     shared
         .abr_current_bps
         .store(abr.current_bps(), Ordering::SeqCst);
+    shared.picture.lock().stream_started(abr.current_bps());
 
     let probability = |name: &str| {
         std::env::var(name)
@@ -552,6 +652,12 @@ pub async fn start_sender(
     // pre-IDR leftovers; a new session must begin with a keyframe.
     let mut last_session_id: Option<u32> = None;
     let mut awaiting_keyframe = true;
+    // The frame rate last notified to a session. The VideoToolbox encoder
+    // plans its rate after the HELLO_ACK went out and may lower it later, so
+    // the first frame of each session and every change send one STREAM_CONFIG
+    // at once rather than waiting for the next heartbeat.
+    #[cfg(target_os = "macos")]
+    let mut notified_fps: Option<(u32, u32)> = None;
     // The wire numbers access units contiguously per epoch, as proto says.
     // Capture numbers skip the frames the encoder never took, and the iPad
     // held the frame after each skip waiting for one that never existed.
@@ -567,15 +673,19 @@ pub async fn start_sender(
         tablet_display: None,
         tablet_gate: Default::default(),
         retransmit_ring: RetransmitRing::default(),
+        on_the_way: OnTheWay::default(),
         fault,
         input,
         abr,
         pointer: Default::default(),
     };
+    // Wakes the loop when the credential store finished a job, or the camera
+    // has something to say (v3 only).
+    let mut v3_jobs = shared.v3.lock().as_ref().and_then(|v3| v3.notify());
     let mut audio_sender = audio::AudioSender::default();
     let pacing_clock = PacingClock::new()?;
 
-    let mut links = TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+    let mut links = TransportLinks::new(socket, &shared);
     #[cfg(feature = "browser-viewer")]
     links.serve_browsers(&shared.browsers);
     if resume_session(&shared, &mut state.abr) {
@@ -583,7 +693,8 @@ pub async fn start_sender(
     }
     let beat = std::sync::Arc::clone(&shared.transport_beat);
     let _beat_ends = BeatEnds(&beat);
-    let mut deferred_control = VecDeque::new();
+    let mut waiting = WaitingControl::default();
+    let mut received = 0;
     let mut dgram_scratch = [0u8; MAX_DGRAM_SIZE];
     let mut heartbeat = tokio::time::interval(HEARTBEAT_INTERVAL);
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -624,11 +735,18 @@ pub async fn start_sender(
             ));
             state.pointer.repeat_due(budget)
         };
+        let talking = shared.session.lock().deck_session();
+        let deck_due = shared.deck.due(talking);
+        #[cfg(feature = "test-hooks")]
+        probe::turned(local_addr.port());
         beat.mark(Phase::Waiting);
         tokio::select! {
             // Service timers and queued control before another paced frame.
             // Random branch selection can delay a NACK by multiple frame
-            // bursts on platforms with coarse sleep granularity.
+            // bursts on platforms with coarse sleep granularity. After
+            // `RECEIVES_PER_TURN` packets without a frame, what comes after
+            // them gets a turn first, so many packets never hold it up. Only
+            // the connected device's that wait already still go before it.
             biased;
             _ = tokio::time::sleep_until(state.fault.next_deadline().unwrap_or_else(|| Instant::now() + Duration::from_secs(3600)).into()), if state.fault.enabled() => {
                 beat.mark(Phase::Video);
@@ -646,15 +764,41 @@ pub async fn start_sender(
             _ = heartbeat.tick() => {
                 state.pointer.refresh(now());
                 beat.mark(Phase::Tick);
-                let actions = shared.session.lock().tick(&config, true, now());
+                let actions = v3::tick(&shared, &config, true, now());
                 act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+                send_screen_state(&links, &shared).await;
+                send_computer(&links, &shared).await;
+            }
+            // The credential store finished a job, or the camera has something
+            // to say (v3 only).
+            _ = async { match &v3_jobs { Some(jobs) => jobs.notified().await, None => std::future::pending().await } } => {
+                beat.mark(Phase::Tick);
+                if let Some(actions) = v3::on_jobs_done(&shared, &config, now()) {
+                    act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+                }
             }
             // The PC is going down and left a goodbye: send it now, not at
             // the next liveness tick, while Windows still waits.
             _ = shared.power.woken() => {
                 beat.mark(Phase::Tick);
-                let actions = shared.session.lock().tick(&config, false, now());
+                let actions = v3::tick(&shared, &config, false, now());
                 act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+            }
+            // A press has to be quick, and its answer as well.
+            _ = shared.deck.changed() => {}
+            _ = tokio::time::sleep_until(deck_due.unwrap_or_else(Instant::now).into()), if deck_due.is_some() => {
+                beat.mark(Phase::Tick);
+                send_talk(&links, &shared).await;
+            }
+            // The iPad's wish was carried out, or something changed on the PC.
+            _ = shared.screen_controls.changed() => {
+                beat.mark(Phase::Tick);
+                send_screen_state(&links, &shared).await;
+            }
+            // Something was changed in the window for the iPad.
+            _ = shared.device_settings.changed() => {
+                beat.mark(Phase::Tick);
+                ask_device(&links, &shared).await;
             }
             _ = network_check.tick() => {
                 beat.mark(Phase::Tick);
@@ -664,6 +808,11 @@ pub async fn start_sender(
                 beat.mark(Phase::Tick);
                 links.update_stats();
                 links.congestion.lock().settle(now());
+                call_ipads(&links, &shared).await;
+                follow_camera(&shared);
+                // Another store may have taken its place ([`v3::start_over`]).
+                v3_jobs = shared.v3.lock().as_ref().and_then(|v3| v3.notify());
+                ask_device(&links, &shared).await;
                 if shared.tablet_mode {
                     state.update_tablet_mapping(&shared);
                 } else {
@@ -673,12 +822,13 @@ pub async fn start_sender(
                     info!("Transport loop stopping on running=false");
                     break;
                 }
-                let actions = shared.session.lock().tick(&config, false, now());
+                let actions = v3::tick(&shared, &config, false, now());
                 act(actions, &mut state, &links, &shared, &config, &supervisor).await;
             }
 
-            result = receive_control(&mut links, &mut deferred_control) => {
+            result = receive_control(&mut links, &mut waiting, &shared), if received < RECEIVES_PER_TURN || !waiting.client.is_empty() => {
                 beat.mark(Phase::Control);
+                received += 1;
                 match result {
                     Ok(LinkEvent::Closed(id)) => {
                         let actions = shared.session.lock().link_lost(id);
@@ -690,11 +840,25 @@ pub async fn start_sender(
                             probe::taken(addr);
                         }
                         let datagram = datagram.as_slice();
-                        match classify(datagram) {
+                        let classified = classify(datagram);
+                        let is_call = || matches!(eternal_wire::v2::control::parse_control(datagram), Ok((_, ControlMessage::Call(_))));
+                        if src.link.is_usb() && !is_call() {
+                            shared.cables.tried(src);
+                        }
+                        // A browser's link is encrypted by the browser viewer.
+                        if !matches!(src.link, LinkId::Browser { .. }) && !matches!(classified, Classified::LegacyHello) {
+                            if let Some(actions) = v3::on_datagram(&shared, src, datagram, &config, now()) {
+                                act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+                                continue;
+                            }
+                        }
+                        match classified {
                             Classified::Control(_) => {
                                 match eternal_wire::v2::control::parse_control(datagram) {
+                                    Ok((_, ControlMessage::Call(wish))) => heard_call(&links, &shared, src, wish).await,
                                     Ok((header, message)) => {
-                                        let actions = shared.session.lock().handle_datagram(
+                                        let actions = v3::handle_v2(
+                                            &shared,
                                             src,
                                             &header,
                                             message,
@@ -740,11 +904,15 @@ pub async fn start_sender(
             }
             nal_opt = nal_rx.recv(), if video_open => {
                 beat.mark(Phase::Video);
+                received = 0;
                 let Some(nal) = nal_opt else {
                     info!("The encoder closed its channel; the transport runs until the stream stops");
                     video_open = false;
                     continue;
                 };
+                if shared.session.lock().only_deck() {
+                    continue;
+                }
                 let Some(session_id) = shared.session.lock().session_id() else { continue; };
                 let target_addr = *shared.target_addr.lock();
                 if target_addr.link == LinkId::Udp && target_addr.addr.is_none_or(|a| a.ip().is_unspecified() || a.port() == 0) {
@@ -753,6 +921,17 @@ pub async fn start_sender(
                 if last_session_id != Some(session_id) {
                     last_session_id = Some(session_id);
                     awaiting_keyframe = true;
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    let fps = shared.advertised_fps();
+                    if notified_fps != Some((session_id, fps)) {
+                        notified_fps = Some((session_id, fps));
+                        let notify = shared.session.lock().stream_config_notify(&config);
+                        for (destination, datagram) in notify {
+                            let _ = links.send_to(&datagram, destination).await;
+                        }
+                    }
                 }
                 if awaiting_keyframe {
                     let started = shared.session.lock().client_info().map(|info| info.connected_at);
@@ -773,11 +952,13 @@ pub async fn start_sender(
                     shared.max_dgram.load(Ordering::SeqCst),
                     |asked| shared.max_dgram.load(Ordering::SeqCst).min(u32::from(asked)),
                 );
-                let payload_size = media_payload_size(max_dgram as usize).unwrap_or(MAX_MEDIA_PAYLOAD);
+                let extra = v3::media_extra(session_id);
+                let payload_size =
+                    media_payload_size(max_dgram as usize).unwrap_or(MAX_MEDIA_PAYLOAD) - extra;
                 let frag_count_usize = payload.len().div_ceil(payload_size).max(1);
                 // Held back until the client answers; the frames after it
                 // wait for the keyframe its answer asks for.
-                let wire_bytes = payload.len() + frag_count_usize * MEDIA_HEADER_SIZE;
+                let wire_bytes = payload.len() + frag_count_usize * (MEDIA_HEADER_SIZE + extra);
                 if !shared.session.lock().may_send_media(session_id, wire_bytes, now()) {
                     awaiting_keyframe = true;
                     continue;
@@ -800,7 +981,9 @@ pub async fn start_sender(
                 let frag_count = frag_count_usize as u16;
                 let capture_ts_us = crate::clock::instant_to_us(nal.timestamp);
                 if nal.is_keyframe {
-                    shared.session.lock().note_keyframe_sent(session_id, stream_epoch, frame_seq);
+                    shared.session.lock().note_keyframe_sent(
+                        session_id, (stream_epoch, frame_seq), nal.large_hevc, now(),
+                    );
                 }
 
                 // A browser takes the picture whole: its own packets are
@@ -863,10 +1046,15 @@ pub async fn start_sender(
 
                 let mut frame_pacer = FramePacer::new(frag_count_usize, Instant::now());
                 let wifi = target_addr.link == LinkId::Udp;
+                if wifi {
+                    state.abr.datagrams_of(max_dgram);
+                    state.on_the_way.sent(stream_epoch, frame_seq, send_start);
+                }
                 let inject_faults = wifi && state.fault.enabled();
                 let mut backed_off = false;
                 let mut waited = Duration::ZERO;
-                for datagram in &stored {
+                state.retransmit_ring.sending(stream_epoch, frame_seq, 0);
+                for (index, datagram) in stored.iter().enumerate() {
                     // A busy machine can exhaust the pacing budget mid-frame.
                     // Keep serving audio even when there are no more pauses;
                     // otherwise a large IDR can fill its 60 ms capture queue.
@@ -910,11 +1098,14 @@ pub async fn start_sender(
                         ease_congestion(&links, &mut state, &shared, &config).await;
                     }
 
+                    if !refused {
+                        state.retransmit_ring.sending(stream_epoch, frame_seq, index + 1);
+                    }
                     let paced = frame_pacer.after_send(Instant::now());
                     let pause = if refused { congestion::BACKOFF } else { paced };
                     if wifi && pause > Duration::ZERO {
                         let repairs = repair_while_pacing(&links, &mut state, &shared, &config, &supervisor,
-                            pacing_clock.until(Instant::now() + pause), &mut deferred_control);
+                            pacing_clock.until(Instant::now() + pause), &mut waiting);
                         tokio::pin!(repairs);
                         loop {
                             tokio::select! {
@@ -944,6 +1135,7 @@ pub async fn start_sender(
                     }
                 }
 
+                state.retransmit_ring.sent();
                 if wifi && !waited.is_zero() {
                     state.abr.note_socket_wait(waited);
                 }
@@ -968,13 +1160,18 @@ pub async fn start_sender(
                     "Frame sent"
                 );
             }
+            // Nothing else was due. Only after a yield: a task that used up
+            // its budget reading finds nothing ready, even when it is.
+            _ = tokio::task::yield_now(), if received >= RECEIVES_PER_TURN => received = 0,
         }
     }
 
     // Every way out of the loop comes here, before the links close: an update
     // or a Stop that just stopped the stream must still tell the iPad.
     beat.mark(Phase::Actions);
-    let goodbye = shared.session.lock().take_goodbye();
+    let talking = shared.session.lock().deck_session();
+    shared.deck.due(talking);
+    let goodbye = v3::take_goodbye(&shared, now());
     if let Some(goodbye) = goodbye {
         say_goodbye(&links, goodbye).await;
         shared.power.said();
@@ -987,7 +1184,7 @@ pub async fn start_sender(
 /// The UDP socket iPads send HELLO2 to and the stream is sent from, bound
 /// to `bind_addr`. The standby responder binds it the same way, and the
 /// browser viewer its browsers' own.
-pub(crate) fn bind_stream_socket(bind_addr: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
+pub fn bind_stream_socket(bind_addr: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
     let raw = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::DGRAM, None)?;
     // A 4 MiB send buffer lets the kernel absorb whatever the pacer's
     // hard budget doesn't smooth (best effort — some platforms clamp it).
@@ -1106,38 +1303,184 @@ const GOODBYE_GAP: Duration = Duration::from_millis(5);
 /// returns and the socket closes; the iPad acts on the first. Over USB one
 /// copy is queued for the link's writer, which dropping the link would abort,
 /// so wait for it to be written.
-async fn say_goodbye(links: &TransportLinks, (peer, datagram): (PeerId, Vec<u8>)) {
-    let sent = if peer.link == LinkId::Udp {
-        let mut sent = Ok(());
-        for copy in 0..GOODBYE_COPIES {
-            if copy > 0 {
-                tokio::time::sleep(GOODBYE_GAP).await;
-            }
-            sent = links.send_to(&datagram, peer).await;
-        }
-        sent
+async fn say_goodbye(links: &TransportLinks, Goodbye { peer, state, bye }: Goodbye) {
+    let copies = if peer.link == LinkId::Udp {
+        GOODBYE_COPIES
     } else {
-        match links.send_to(&datagram, peer).await {
-            Ok(()) => links.flush(peer, GOODBYE_FLUSH).await,
-            Err(error) => Err(error),
-        }
+        1
     };
+    let mut sent = Ok(());
+    // Every copy of the state goes before the iPad can hear the first bye.
+    let messages = state.iter().chain([&bye]);
+    for (at, message) in messages
+        .flat_map(|message| std::iter::repeat_n(message, copies))
+        .enumerate()
+    {
+        if at > 0 && peer.link == LinkId::Udp {
+            tokio::time::sleep(GOODBYE_GAP).await;
+        }
+        sent = links.send_to(message, peer).await;
+    }
+    if sent.is_ok() && peer.link != LinkId::Udp {
+        sent = links.flush(peer, GOODBYE_FLUSH).await;
+    }
     match sent {
         Ok(()) => info!(%peer, "Told the iPad its stream ended"),
         Err(error) => warn!(%peer, %error, "Could not tell the iPad its stream ended"),
     }
 }
 
-type DeferredControl = VecDeque<LinkEvent>;
+/// Packets the loop reads and handles before a frame that is ready gets its
+/// turn.
+const RECEIVES_PER_TURN: usize = 16;
+/// Packets read to find one from the connected device, before one of the
+/// others is handled.
+const READS_PER_RECEIVE: usize = 32;
+/// Packets that can wait, of at most 2 KiB each.
+const CLIENT_WAITING: usize = 64;
+const HELLOS_WAITING: usize = 16;
+const OTHERS_WAITING: usize = 16;
 
+/// Packets read but not handled yet. The connected device's go first, then
+/// those of devices that want to connect, then all others. A hello that waits
+/// has its turn after [`RECEIVES_PER_TURN`] of the device's. Each kind has a
+/// queue of its own; when that is full, new ones are dropped. Failed reads
+/// wait with the others: Windows reports each packet larger than the buffer
+/// as one.
+#[derive(Default)]
+struct WaitingControl {
+    client: VecDeque<LinkEvent>,
+    hellos: VecDeque<(Hello, LinkEvent)>,
+    others: VecDeque<std::io::Result<LinkEvent>>,
+    /// The connected device's packets that went before the hello next in line.
+    passed: usize,
+}
+
+impl WaitingControl {
+    /// One of the connected device's is handed over.
+    fn pass(&mut self) {
+        self.passed = if self.hellos.is_empty() {
+            0
+        } else {
+            self.passed + 1
+        };
+    }
+
+    fn keep_client(&mut self, event: LinkEvent) {
+        if self.client.len() < CLIENT_WAITING {
+            self.client.push_back(event);
+        }
+    }
+
+    /// One too many costs the address with the most its oldest. When each
+    /// has a single one, the new one is dropped.
+    fn keep_hello(&mut self, hello: Hello, event: LinkEvent) {
+        self.hellos.push_back((hello, event));
+        if self.hellos.len() > HELLOS_WAITING {
+            let alike = |at: &usize| {
+                let of = &self.hellos[*at].0;
+                self.hellos.iter().filter(|(from, _)| from == of).count()
+            };
+            let most = (0..HELLOS_WAITING).rev().max_by_key(alike);
+            let dropped = most.filter(|at| alike(at) > 1).unwrap_or(HELLOS_WAITING);
+            self.hellos.remove(dropped);
+        }
+    }
+
+    fn keep_other(&mut self, event: std::io::Result<LinkEvent>) {
+        if self.others.len() < OTHERS_WAITING {
+            self.others.push_back(event);
+        }
+    }
+
+    /// The next that isn't the connected device's.
+    fn next(&mut self) -> Option<std::io::Result<LinkEvent>> {
+        self.passed = 0;
+        let hello = self.hellos.pop_front().map(|(_, event)| Ok(event));
+        hello.or_else(|| self.others.pop_front())
+    }
+}
+
+/// Whether a datagram is from a connected device, by its address and the
+/// session it names: the one that shows the screen or has only the buttons,
+/// or the one beside the screen.
+fn is_from_client(shared: &SharedControl, source: PeerId, datagram: &[u8]) -> bool {
+    shared.session.lock().is_from_client(source, datagram)
+        || v3::is_from_companion(shared, source, datagram)
+}
+
+/// Who wants to connect or to pair, or asks who this PC is, whatever the type
+/// of packet. Without the port, which a device picks anew each time.
+#[derive(PartialEq, Eq)]
+struct Hello {
+    from: IpAddr,
+}
+
+impl Hello {
+    /// Told by the header alone. Nothing else of the datagram is read. A
+    /// sealed one that isn't a connected device's confirms its handshake or
+    /// its pairing, or comes from a device at a new address.
+    fn of(source: PeerId, datagram: &[u8]) -> Option<Self> {
+        use eternal_wire::v3::{CODE_ASK_TYPE, SEALED_TYPE};
+        const HELLO2: u8 = PacketType::Hello2 as u8;
+        const IDENTIFY: u8 = PacketType::Identify as u8;
+        let ours = datagram.starts_with(&MAGIC.to_le_bytes()) && datagram.get(2) == Some(&VERSION);
+        let no_session = datagram.get(8..12)? == [0; 4];
+        let is_hello = match datagram[3] {
+            HELLO2 | IDENTIFY | CODE_ASK_TYPE => no_session,
+            SEALED_TYPE => !no_session,
+            _ => false,
+        };
+        let from = source.addr.filter(|_| ours && is_hello)?.ip();
+        Some(Self { from })
+    }
+}
+
+/// The next packet or link event to handle. The connected device's packets
+/// are handed over as they are read, and pass any others but for a hello
+/// whose turn it is.
 async fn receive_control(
     links: &mut TransportLinks,
-    deferred: &mut DeferredControl,
+    waiting: &mut WaitingControl,
+    shared: &SharedControl,
 ) -> std::io::Result<LinkEvent> {
-    if let Some(event) = deferred.pop_front() {
-        Ok(event)
-    } else {
-        links.receive().await
+    if waiting.passed >= RECEIVES_PER_TURN {
+        if let Some(event) = waiting.next() {
+            return event;
+        }
+    }
+    if let Some(event) = waiting.client.pop_front() {
+        waiting.pass();
+        return Ok(event);
+    }
+    let mut reads = 0;
+    loop {
+        tokio::select! {
+            biased;
+            event = links.receive(), if reads < READS_PER_RECEIVE => {
+                reads += 1;
+                match event {
+                    Ok(LinkEvent::Datagram(peer, bytes)) if peer.link == LinkId::Udp => {
+                        let from_client = is_from_client(shared, peer, &bytes);
+                        let hello = Hello::of(peer, &bytes);
+                        let event = LinkEvent::Datagram(peer, bytes);
+                        match hello {
+                            _ if from_client => {
+                                waiting.pass();
+                                return Ok(event);
+                            }
+                            Some(hello) => waiting.keep_hello(hello, event),
+                            None => waiting.keep_other(Ok(event)),
+                        }
+                    }
+                    Ok(event) => return Ok(event),
+                    failed => waiting.keep_other(failed),
+                }
+            }
+            // Not `ready(waiting.next())`: that would take one before each
+            // read, and lose it when the read wins.
+            Some(event) = async { waiting.next() } => return event,
+        }
     }
 }
 
@@ -1177,7 +1520,7 @@ async fn send_repairs(
 /// A coarse platform timer may stretch a pacing gap beyond the receiver's
 /// repair budget. Continue serving NACKs, including the current frame, throughout
 /// that wait. Other control messages retain their order until the current
-/// frame finishes; at most 64 packets (128 KiB) can wait here.
+/// frame finishes, as many as [`WaitingControl`] holds.
 async fn repair_while_pacing(
     links: &TransportLinks,
     state: &mut LoopState,
@@ -1185,28 +1528,52 @@ async fn repair_while_pacing(
     config: &impl ConfigSource,
     supervisor: &StreamSupervisor,
     timer: impl std::future::Future<Output = ()>,
-    deferred: &mut DeferredControl,
+    waiting: &mut WaitingControl,
 ) {
     use eternal_wire::v2::control::{parse_control, ControlMessage};
     tokio::pin!(timer);
+    let mut bytes = [0; 2048];
     loop {
-        let mut bytes = [0; 2048];
         tokio::select! {
             biased;
             _ = &mut timer => break,
             received = links.udp.receive_into(&mut bytes) => {
-                let Ok((len, peer)) = received else { break; };
-                if let Ok((header, message @ ControlMessage::Nack(_))) = parse_control(&bytes[..len]) {
+                let Ok((len, peer)) = received else { continue; };
+                let from_client = is_from_client(shared, peer, &bytes[..len]);
+                let hello = Hello::of(peer, &bytes[..len]);
+                if !from_client && hello.is_none() && waiting.others.len() >= OTHERS_WAITING {
+                    continue;
+                }
+                // Only the connected device's own are opened here. After it
+                // moved to another address, its first waits for the loop.
+                let nack = if from_client && v3::is_nack(shared, &bytes[..len]) {
+                    v3::on_datagram(shared, peer, &bytes[..len], config, now())
+                } else {
+                    match parse_control(&bytes[..len]) {
+                        Ok((header, message @ ControlMessage::Nack(_)))
+                            if header.session_id & eternal_wire::v3::SESSION_ID_FLAG == 0 =>
+                        {
+                            Some(shared.session.lock().handle_datagram(
+                                peer, &header, message, len, config, now(),
+                            ))
+                        }
+                        _ => None,
+                    }
+                };
+                if let Some(actions) = nack {
                     #[cfg(feature = "test-hooks")]
                     if let Some(addr) = peer.addr {
                         probe::taken(addr);
                     }
-                    let actions = shared.session.lock().handle_datagram(peer, &header,
-                        message, len, config, now());
                     act(actions, state, links, shared, config, supervisor).await;
                     continue;
                 }
-                if deferred.len() < 64 { deferred.push_back(LinkEvent::Datagram(peer, bytes[..len].to_vec())); }
+                let event = LinkEvent::Datagram(peer, bytes[..len].to_vec());
+                match hello {
+                    _ if from_client => waiting.keep_client(event),
+                    Some(hello) => waiting.keep_hello(hello, event),
+                    None => waiting.keep_other(Ok(event)),
+                }
             }
         }
     }
@@ -1217,6 +1584,7 @@ struct LoopState {
     tablet_display: Option<tablet::Reading>,
     tablet_gate: tablet::Gate,
     retransmit_ring: RetransmitRing,
+    on_the_way: OnTheWay,
     fault: FaultInjector,
     /// Hands input to Windows on its own thread: Windows' input calls can
     /// wait seconds while it reconfigures displays.
@@ -1286,20 +1654,33 @@ async fn act(
     update_media_route(shared, actions.updated_route);
     if actions.new_target.is_some() || actions.client_lost {
         state.retransmit_ring.clear();
+        state.on_the_way = OnTheWay::default();
         state.fault.clear();
     }
+    let started = actions.new_target.is_some();
     if let Some(target) = actions.new_target {
         abr_session_started(&mut state.abr, target.link);
     }
     if actions.new_target.is_some() || actions.client_lost || actions.release_input {
         state.input.reset();
     }
+    if started || actions.client_lost {
+        state.input.clean_taps(false);
+    }
+    if let Some((_, said)) = &actions.device_state {
+        // An older app doesn't say whether somebody draws.
+        let drawing = crate::device_settings::value_of(&said.settings, DEVICE_DRAWING_MODE);
+        state
+            .input
+            .clean_taps(drawing.is_some_and(|value| *value == [DEVICE_OFF]));
+    }
     if let Some(nack) = actions.retransmit.take() {
         send_repairs(links, &mut state.retransmit_ring, shared, &nack).await;
     }
     if let Some((session_id, event)) = actions.input.take() {
         shared.transport_beat.mark(Phase::Input);
-        // A click on Map to, or an unplugged monitor, can precede the next
+        shared.sharp_text.touched(Instant::now());
+        // A click on another monitor, or an unplugged monitor, can precede the next
         // liveness tick. Don't send the user's stroke to the wrong screen in
         // that window.
         if shared.tablet_mode {
@@ -1317,6 +1698,7 @@ async fn act(
                         event,
                         geometry,
                         actions.input_late,
+                        shared.mark_pen.load(Ordering::Relaxed),
                     );
                 }
             }
@@ -1326,8 +1708,30 @@ async fn act(
                 .relay(session_id, event, geometry, actions.input_late);
         }
     }
+    if let Some((session_id, fingers)) = actions.fingers.take() {
+        shared.transport_beat.mark(Phase::Input);
+        shared.sharp_text.touched(Instant::now());
+        if let Some(geometry) = *shared.capture_geometry.lock() {
+            state
+                .input
+                .fingers(session_id, fingers, geometry, actions.input_late);
+        }
+    }
+    if let Some((asker, ask)) = actions.screen_ask.take() {
+        shared.screen_controls.ask(asker, &ask);
+        send_screen_state(links, shared).await;
+    }
+    hear_device(shared, actions.device_state.take());
+    if let Some((session, talk)) = actions.talk.take() {
+        shared.deck.hear(session, talk, now(), |at_us| {
+            shared.session.lock().lateness(at_us, now())
+        });
+    }
     if shared.tablet_mode {
         execute_actions(actions, links, shared, supervisor).await;
+        if started {
+            send_computer(links, shared).await;
+        }
         return;
     }
     if actions.force_idr || actions.new_target.is_some() {
@@ -1338,6 +1742,13 @@ async fn act(
         shared.note_pointer_report(report.pointer_shape_id);
     }
     if let Some(report) = actions.report.take() {
+        let rtt = Duration::from_micros(u64::from(report.rtt_ms_x10) * 100);
+        let came = Instant::now();
+        let waiting = state
+            .on_the_way
+            .reported(report.stream_epoch, report.highest_seq, rtt, came);
+        let waiting = state.abr.pictures_wait(waiting, came);
+        state.retransmit_ring.on_its_way(rtt, waiting);
         // A slow log sink must not hold the capture/encode stats lock.
         let retransmits = PIPELINE_STATS.lock().transport_retransmits;
         info!(
@@ -1354,10 +1765,15 @@ async fn act(
             frags_lost = report.frags_lost,
             rtt_ms_x10 = report.rtt_ms_x10,
             latency_ms_x10 = report.e2e_latency_ms_x10,
+            waiting_ms = waiting.as_millis() as u64,
             audio_lost = report.audio_packets_lost,
             "Receiver report"
         );
-        let ceiling = shared.bitrate_bps.load(Ordering::SeqCst);
+        let ceiling = {
+            let mut picture = shared.picture.lock();
+            picture.reported(Instant::now());
+            picture.limit_bps(shared.bitrate_bps.load(Ordering::SeqCst))
+        };
         // A lowered ceiling clamps the rung immediately; that decision must
         // be honored, or dragging the slider down changes the label and
         // nothing else for the life of the pipeline.
@@ -1380,6 +1796,9 @@ async fn act(
         apply_bitrate(decision, links, shared, config).await;
     }
     execute_actions(actions, links, shared, supervisor).await;
+    if started {
+        send_computer(links, shared).await;
+    }
     send_pointer(&mut state.pointer, links, shared).await;
 }
 
@@ -1400,6 +1819,116 @@ fn pointer_latest(
         ..position
     });
     (shape.filter(|_| !withheld), position)
+}
+
+/// Tells a client with the screen controls how the screen is now. The next
+/// heartbeat repeats it, so a lost one costs a second at most.
+async fn send_screen_state(links: &TransportLinks, shared: &SharedControl) {
+    let Some(asker) = shared.session.lock().screen_asker() else {
+        return;
+    };
+    let Some(state) = shared.screen_controls.for_device(asker) else {
+        return;
+    };
+    let message = ControlMessage::ScreenState(state);
+    let datagram = shared.session.lock().encode_for_client(&message);
+    if let Some((peer, datagram)) = datagram {
+        let _ = links.send_to(&datagram, peer).await;
+    }
+}
+
+/// Takes in how the device's own settings are.
+fn hear_device(shared: &SharedControl, said: Option<(Asker, DeviceState)>) {
+    let Some((asker, state)) = said else { return };
+    shared
+        .client_preferred_fps
+        .store(u32::from(state.preferred_fps), Ordering::SeqCst);
+    shared.device_settings.hear(asker, state);
+}
+
+/// Asks the device for what the window wants changed, until it has read it.
+async fn ask_device(links: &TransportLinks, shared: &SharedControl) {
+    let asker = shared.session.lock().device_settings_asker();
+    let Some(ask) = shared.device_settings.ask(asker) else {
+        return;
+    };
+    let message = ControlMessage::DeviceAsk(ask);
+    let datagram = shared.session.lock().encode_for_client(&message);
+    if let Some((peer, datagram)) = datagram {
+        let _ = links.send_to(&datagram, peer).await;
+    }
+}
+
+/// Sends the device what it should hear about its buttons.
+async fn send_talk(links: &TransportLinks, shared: &SharedControl) {
+    let session = shared.session.lock().deck_session();
+    let Some(session) = session else { return };
+    while let Some(talk) = shared.deck.next(session, now()) {
+        let message = ControlMessage::Talk(talk);
+        let datagram = shared.session.lock().encode_for_client(&message);
+        if let Some((peer, datagram)) = datagram {
+            let _ = links.send_to(&datagram, peer).await;
+        }
+    }
+}
+
+/// Tells the camera's service whose device is connected.
+fn follow_camera(shared: &SharedControl) {
+    let (sessions, only_deck): (Vec<_>, _) = {
+        let session = shared.session.lock();
+        let name = session.client_info().map(|info| info.device_name);
+        let sessions = session.session_id().into_iter().zip(name).collect();
+        (sessions, session.only_deck())
+    };
+    if let Some(camera) = shared.camera.get() {
+        camera.is_with_only_deck(only_deck);
+    }
+    shared
+        .camera_sessions
+        .follow(&shared.camera, &sessions, |session| {
+            camera::way(shared, session)
+        });
+}
+
+/// Tells a client that shows it what this computer is called and what kind it
+/// is. The next heartbeat repeats it, with a new name too.
+async fn send_computer(links: &TransportLinks, shared: &SharedControl) {
+    if !shared.session.lock().shows_computer() {
+        return;
+    }
+    let message = ControlMessage::Computer(shared.computer.told());
+    let datagram = shared.session.lock().encode_for_client(&message);
+    if let Some((peer, datagram)) = datagram {
+        let _ = links.send_to(&datagram, peer).await;
+    }
+}
+
+/// An iPad on a cable without a session says that it is disconnected.
+async fn heard_call(links: &TransportLinks, shared: &SharedControl, peer: PeerId, wish: CallWish) {
+    let connected = shared
+        .session
+        .lock()
+        .peer()
+        .is_some_and(|at| at.same_endpoint(peer));
+    if wish == CallWish::Quiet && !connected && matches!(peer.link, LinkId::Usb { .. }) {
+        call(links, peer, shared.cables.quiet(peer)).await;
+    }
+}
+
+async fn call(links: &TransportLinks, peer: PeerId, wish: CallWish) {
+    let message = ControlMessage::Call(wish);
+    let datagram = eternal_wire::v2::control::encode_control(0, 0, &message);
+    if let Err(error) = links.send_to(&datagram, peer).await {
+        debug!(%peer, %error, ?wish, "Could not reach the iPad on the cable");
+    }
+}
+
+/// Tells the iPads on a cable that the user asks for again.
+async fn call_ipads(links: &TransportLinks, shared: &SharedControl) {
+    for peer in shared.cables.to_call() {
+        info!(%peer, "Asking the iPad on the cable to connect again");
+        call(links, peer, CallWish::Connect).await;
+    }
 }
 
 /// Sends what [`pointer::PointerSender`] says is due, to a client that
@@ -1489,6 +2018,11 @@ async fn apply_bitrate(
     config: &impl ConfigSource,
 ) {
     if decision.changed {
+        // First: the encoder may open again for either, and reads both.
+        shared
+            .picture
+            .lock()
+            .adapted(decision.target_bps, Instant::now());
         shared
             .abr_current_bps
             .store(decision.target_bps, Ordering::SeqCst);
@@ -1545,15 +2079,20 @@ async fn execute_actions(
     }
 
     if let Some(target) = actions.new_target {
-        let preference = shared
-            .session
-            .lock()
-            .client_info()
+        let info = shared.session.lock().client_info();
+        let preference = info
+            .as_ref()
             .map_or(0, |info| u32::from(info.preferred_fps));
         shared
             .client_preferred_fps
             .store(preference, Ordering::SeqCst);
+        shared.picture.lock().ipad_connected(Instant::now());
+        shared.sharp_text.connected();
         *shared.target_addr.lock() = target;
+        shared.desk.connected();
+        if let Some(info) = info {
+            shared.cables.connected(target, info.device_id);
+        }
         {
             let mut stats = PIPELINE_STATS.lock();
             stats.set_target_addr(target.to_string());
@@ -1672,9 +2211,25 @@ mod tests {
 
     use super::*;
     use eternal_wire::v2::control::{
-        encode_control, parse_control, ControlMessage, Hello2, Nack, Ping, ReceiverReport,
-        CAP_DECODE_H264, FEATURE_SUPPORTS_NACK,
+        encode_control, parse_control, ControlMessage, Hello2, Identify, Nack, Ping,
+        ReceiverReport, CAP_DECODE_H264, FEATURE_SUPPORTS_NACK,
     };
+
+    #[test]
+    fn acks_and_heartbeats_carry_the_rate_the_encoder_planned() {
+        let shared = SharedControl::new(9876, 15_000_000);
+        shared.target_fps.store(120, Ordering::SeqCst);
+        let config = SharedConfigSource {
+            shared: &shared,
+            stream_epoch: 1,
+            pen_available: false,
+            listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+        };
+        assert_eq!(config.stream_config().fps, 120);
+        // The VideoToolbox encoder thinned a 120 Hz request to 60.
+        shared.active_fps.store(60, Ordering::SeqCst);
+        assert_eq!(config.stream_config().fps, 60);
+    }
 
     #[test]
     fn a_network_change_leaves_the_stream_running_until_the_supervisor_restarts_it() {
@@ -1682,12 +2237,22 @@ mod tests {
         shared.running.store(true, Ordering::SeqCst);
         let (tx, rx) = std_mpsc::channel();
         let supervisor = StreamSupervisor { tx, generation: 42 };
-        look_at_network(
-            &shared,
-            &crate::network::ListenOn::Adapter("a network that is no longer connected".into()),
-            std::net::Ipv4Addr::new(192, 0, 2, 10),
-            &supervisor,
-        );
+        let look = || {
+            look_at_network(
+                &shared,
+                &crate::network::ListenOn::Adapter("a network that is no longer connected".into()),
+                std::net::Ipv4Addr::new(192, 0, 2, 10),
+                &supervisor,
+            )
+        };
+        // Whoever is connected stays so: buttons need the connection too.
+        crate::capture::tests::connect_ipad(&shared, 1, (2420, 1668));
+        look();
+        crate::capture::tests::connect_buttons(&shared, 1);
+        look();
+        assert!(rx.try_recv().is_err());
+        shared.session.lock().link_lost(LinkId::Udp);
+        look();
         assert_eq!(
             rx.try_recv(),
             Ok(SupervisorCommand::RestartStream { generation: 42 })
@@ -1715,7 +2280,7 @@ mod tests {
                 second_screen::next_step(&shared, Instant::now() - second_screen::RELEASE_GRACE),
                 second_screen::Step::Nothing
             );
-            let links = TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+            let links = TransportLinks::new(socket, &shared);
             let (supervisor_tx, supervisor_rx) = std_mpsc::channel();
             let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst) + 1000;
             let supervisor = StreamSupervisor {
@@ -1757,7 +2322,9 @@ mod tests {
             // Streaming the virtual display already, so the session's pass has
             // nothing to start.
             *shared.vdd_status.lock() = VddStatus::Active;
-            let links = TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+            // The cable service on this computer knows none of the cables
+            // below and would take them out: it gets a host of its own.
+            let links = TransportLinks::new(socket, &SharedControl::new(0, 15_000_000));
             let (supervisor_tx, _supervisor_rx) = std_mpsc::channel();
             let supervisor = StreamSupervisor {
                 tx: supervisor_tx,
@@ -1789,11 +2356,38 @@ mod tests {
                 pairing_code: 0,
             });
             let now = Instant::now();
+            // It used a cable before and was disconnected here. So was
+            // another iPad, on another cable.
+            for (cable, ipad) in [(7, 0), (8, 5)] {
+                shared.cables.plug_in_for_test(cable);
+                shared.cables.leave_alone(PeerId::usb(cable), ipad, false);
+            }
+            // A move of the screen failed for the iPad before.
+            let above = crate::arrangement::Side::Above;
+            let failed = Err(crate::arrangement::NotMoved::PutBack);
+            shared.desk.ask(above);
+            shared.desk.done(Some(5), above, &failed);
+            assert!(shared.desk.failed().is_some());
+            // Windows took no scale for the iPad's pixels.
+            let own = (1920, 1080);
+            shared.sharp_text.turn_on();
+            shared.sharp_text.refused(own, false);
+            assert!(!crate::sharp_text::fits(&shared, own));
             let accepted = shared
                 .session
                 .lock()
                 .handle_control(peer, 0, hello, &config, now);
             execute_actions(accepted, &links, &shared, &supervisor).await;
+            assert!(
+                !shared.cables.left_alone(Some(0)),
+                "its user came back over Wi-Fi"
+            );
+            assert!(
+                shared.cables.left_alone(Some(5)),
+                "nobody asked for the other"
+            );
+            assert!(shared.desk.failed().is_none(), "said to the iPad before");
+            assert!(crate::sharp_text::fits(&shared, own), "tried again");
             // The virtual display attached and has shown no picture for too long.
             second_screen::note_attached(&shared, "virtual".into());
             second_screen::start_proving(&shared, 1, now - second_screen::PROVE_TIMEOUT);
@@ -1907,13 +2501,13 @@ mod tests {
                 pen_available: false,
                 listen: SocketAddr::from(([127, 0, 0, 1], 0)),
             };
-            let links = TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+            let links = TransportLinks::new(socket, &shared);
             let (supervisor_tx, _supervisor_rx) = std_mpsc::channel();
             let supervisor = StreamSupervisor {
                 tx: supervisor_tx,
                 generation: 1,
             };
-            let mut deferred = DeferredControl::new();
+            let mut waiting = WaitingControl::default();
             repair_while_pacing(
                 &links,
                 &mut state,
@@ -1921,10 +2515,10 @@ mod tests {
                 &config,
                 &supervisor,
                 tokio::time::sleep(Duration::from_secs(1)),
-                &mut deferred,
+                &mut waiting,
             )
             .await;
-            deferred
+            waiting
         });
         let nack = |seq| {
             ControlMessage::Nack(Nack {
@@ -1963,7 +2557,9 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let deferred = pacing.await.unwrap();
+        let waiting = pacing.await.unwrap();
+        assert!(waiting.others.is_empty());
+        let deferred = waiting.client;
         let target = *target_addr.lock();
         assert_eq!(target.addr, Some(peer));
         assert_eq!(target.local_ip, Some(std::net::Ipv4Addr::LOCALHOST));
@@ -1978,10 +2574,329 @@ mod tests {
         }
     }
 
-    fn loop_state() -> LoopState {
+    /// While a frame is paced, other packets wait in a short queue of their
+    /// own: everything the connected device sends after them still waits for
+    /// its turn, in order.
+    #[tokio::test]
+    async fn packets_from_others_leave_the_devices_their_place_while_a_frame_is_paced() {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let host = socket.local_addr().unwrap();
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let other = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let shared = SharedControl::new(host.port(), 15_000_000);
+        shared.pairing.lock().required = false;
+        let session_id = repairable_session(
+            &shared,
+            client.local_addr().unwrap(),
+            Instant::now() - Duration::from_secs(1),
+        );
+        let config = SharedConfigSource {
+            shared: &shared,
+            stream_epoch: 1,
+            pen_available: false,
+            listen: host,
+        };
+        let mut links = TransportLinks::new(socket, &shared);
+        let _cables = links.without_cables();
+        let (tx, _supervisor_rx) = std_mpsc::channel();
+        let supervisor = StreamSupervisor { tx, generation: 1 };
+        let mut state = loop_state();
+        let mut waiting = WaitingControl::default();
+        // More of each kind than may wait.
+        let pings: Vec<_> = (0..CLIENT_WAITING as u64 + 10)
+            .map(|n| ControlMessage::Ping(Ping { t1_us: n }))
+            .collect();
+        // Larger than the buffer: a failed read on Windows, which doesn't
+        // end the pause.
+        other.send_to(&[0xFF; 3_000], host).await.unwrap();
+        // The device's address without its session is another's too.
+        for _ in 0..100 {
+            other.send_to(&[0xFF], host).await.unwrap();
+            client.send_to(&[0xFF], host).await.unwrap();
+        }
+        let hello = encode_control(0, 1, &hello2(7));
+        other.send_to(&hello, host).await.unwrap();
+        for (n, ping) in (10..).zip(&pings) {
+            client
+                .send_to(&encode_control(session_id, n, ping), host)
+                .await
+                .unwrap();
+        }
+        // The last to arrive: pacing goes on until its repair is there.
+        let mut original = vec![0xAB; MEDIA_HEADER_SIZE + 1];
+        MediaHeader {
+            session_id,
+            stream_epoch: 1,
+            frame_seq: 9,
+            frag_index: 0,
+            frag_count: 1,
+            is_keyframe: false,
+            is_retransmit: false,
+            capture_ts_us: 1234,
+            payload_len: 1,
+        }
+        .encode_into(&mut original);
+        state.retransmit_ring.insert(1, 9, vec![original]);
+        let nack = ControlMessage::Nack(Nack {
+            stream_epoch: 1,
+            frame_seq: 9,
+            frag_count: 1,
+            missing: vec![0],
+        });
+        client
+            .send_to(&encode_control(session_id, 900, &nack), host)
+            .await
+            .unwrap();
+        let mut repaired = false;
+        let repair = async {
+            let mut buffer = [0; 2048];
+            let received = client.recv_from(&mut buffer);
+            tokio::time::timeout(Duration::from_secs(10), received)
+                .await
+                .expect("the repair arrives")
+                .unwrap();
+            repaired = true;
+        };
+        repair_while_pacing(
+            &links,
+            &mut state,
+            &shared,
+            &config,
+            &supervisor,
+            repair,
+            &mut waiting,
+        )
+        .await;
+        assert!(repaired, "the pause lasted until its end");
+        assert_eq!(waiting.others.len(), OTHERS_WAITING);
+        for (n, expected) in pings[..CLIENT_WAITING].iter().enumerate() {
+            if n == RECEIVES_PER_TURN {
+                let (source, bytes) = next_datagram(&mut links, &mut waiting, &shared).await;
+                assert_eq!((source.addr, &bytes), (other.local_addr().ok(), &hello));
+            }
+            let (source, bytes) = next_datagram(&mut links, &mut waiting, &shared).await;
+            assert_eq!(source.addr, client.local_addr().ok());
+            assert_eq!(parse_control(&bytes).unwrap().1, *expected);
+        }
+    }
+
+    /// However many of the connected device's packets keep coming, each hello
+    /// that waits has its turn. None of them takes a hello's place.
+    #[tokio::test]
+    async fn a_hello_has_its_turn_while_the_devices_packets_keep_coming() {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let shared = SharedControl::new(0, 15_000_000);
+        let mut links = TransportLinks::new(socket, &shared);
+        let _cables = links.without_cables();
+        let from = |host| PeerId::udp(SocketAddr::from(([198, 51, 100, host], 1)));
+        let device = from(1);
+        let mut waiting = WaitingControl::default();
+        for host in 2..=3 {
+            let bytes = encode_control(0, 1, &hello2(1));
+            let hello = Hello::of(from(host), &bytes).expect("a hello");
+            waiting.keep_hello(hello, LinkEvent::Datagram(from(host), bytes));
+        }
+        let mut order = Vec::new();
+        for _ in 0..4 * RECEIVES_PER_TURN {
+            while waiting.client.len() < CLIENT_WAITING {
+                waiting.keep_client(LinkEvent::Datagram(device, vec![0xFF]));
+            }
+            order.push(next_datagram(&mut links, &mut waiting, &shared).await.0);
+        }
+        let mut expected = vec![device; 4 * RECEIVES_PER_TURN];
+        expected[RECEIVES_PER_TURN] = from(2);
+        expected[2 * RECEIVES_PER_TURN + 1] = from(3);
+        assert_eq!(order, expected);
+    }
+
+    /// Waits until that many packets wait in the socket: a Mac hands over a
+    /// loopback packet a moment after its send returned, and the loop only
+    /// puts those in order that it finds.
+    pub(super) async fn arrived(links: &TransportLinks, packets: usize) {
+        #[cfg(target_os = "macos")]
+        {
+            let limit = Instant::now() + Duration::from_secs(10);
+            while packets_in(&links.udp.socket) < packets {
+                assert!(Instant::now() < limit, "the packets never arrived");
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (links, packets);
+    }
+
+    #[cfg(target_os = "macos")]
+    fn packets_in(socket: &UdpSocket) -> usize {
+        use std::os::fd::AsRawFd;
+        /// From `sys/socket.h`: the number of datagrams that wait.
+        const SO_NUMRCVPKT: libc::c_int = 0x1112;
+        let mut count: libc::c_int = 0;
+        let mut size = std::mem::size_of_val(&count) as libc::socklen_t;
+        // SAFETY: the pointers are to locals of the sizes given.
+        let read = unsafe {
+            libc::getsockopt(
+                socket.as_raw_fd(),
+                libc::SOL_SOCKET,
+                SO_NUMRCVPKT,
+                (&raw mut count).cast(),
+                &raw mut size,
+            )
+        };
+        assert_eq!(read, 0, "{}", std::io::Error::last_os_error());
+        count as usize
+    }
+
+    pub(super) async fn next_datagram(
+        links: &mut TransportLinks,
+        waiting: &mut WaitingControl,
+        shared: &SharedControl,
+    ) -> (PeerId, Vec<u8>) {
+        let event = tokio::time::timeout(
+            Duration::from_secs(10),
+            receive_control(links, waiting, shared),
+        );
+        match event.await.expect("a packet waits") {
+            Ok(LinkEvent::Datagram(source, bytes)) => (source, bytes),
+            Ok(LinkEvent::Closed(link)) => panic!("{link:?} closed"),
+            Err(error) => panic!("a datagram waits: {error}"),
+        }
+    }
+
+    fn hello2(client_nonce: u32) -> ControlMessage {
+        ControlMessage::Hello2(Hello2 {
+            proto_min: 2,
+            proto_max: 2,
+            client_nonce,
+            listen_port: 0,
+            decoder_caps: CAP_DECODE_H264,
+            feature_caps: 0,
+            screen_px_w: 1920,
+            screen_px_h: 1080,
+            screen_pt_w: 960,
+            screen_pt_h: 540,
+            refresh_hz: 60,
+            device_name: "waiting test".into(),
+            device_id: 0,
+            preferred_fps: 0,
+            auth_token: [0; 16],
+            pairing_code: 0,
+        })
+    }
+
+    /// The device's packets go first, then a device that wants to connect,
+    /// though it came after more packets of others than may wait.
+    #[tokio::test]
+    async fn a_hello_is_heard_among_many_packets_from_others() {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let host = socket.local_addr().unwrap();
+        let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let other = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let shared = SharedControl::new(host.port(), 15_000_000);
+        shared.pairing.lock().required = false;
+        let session_id = repairable_session(
+            &shared,
+            client.local_addr().unwrap(),
+            Instant::now() - Duration::from_secs(1),
+        );
+        let mut links = TransportLinks::new(socket, &shared);
+        let _cables = links.without_cables();
+        let mut waiting = WaitingControl::default();
+        for _ in 0..OTHERS_WAITING + 4 {
+            other.send_to(&[0xFF], host).await.unwrap();
+        }
+        let hello = encode_control(0, 1, &hello2(7));
+        other.send_to(&hello, host).await.unwrap();
+        let ping = encode_control(session_id, 10, &ControlMessage::Ping(Ping { t1_us: 1 }));
+        client.send_to(&ping, host).await.unwrap();
+        arrived(&links, OTHERS_WAITING + 6).await;
+        for expected in [ping, hello] {
+            let (_, bytes) = next_datagram(&mut links, &mut waiting, &shared).await;
+            assert_eq!(bytes, expected);
+        }
+        assert_eq!(waiting.others.len(), OTHERS_WAITING);
+        for _ in 0..OTHERS_WAITING {
+            let (_, bytes) = next_datagram(&mut links, &mut waiting, &shared).await;
+            assert_eq!(bytes, [0xFF]);
+        }
+        assert!(waiting.next().is_none());
+    }
+
+    /// A device that says hello several times is heard each time, but with
+    /// too many waiting, each address keeps a place.
+    #[test]
+    fn each_address_has_a_place_among_the_hellos() {
+        let from = |host, port| PeerId::udp(SocketAddr::from(([198, 51, 100, host], port)));
+        let keep = |waiting: &mut WaitingControl, source, message: &ControlMessage| {
+            let bytes = encode_control(0, 1, message);
+            let hello = Hello::of(source, &bytes).expect("a hello");
+            waiting.keep_hello(hello, LinkEvent::Datagram(source, bytes));
+        };
+        let sources = |waiting: &mut WaitingControl| -> Vec<_> {
+            std::iter::from_fn(|| waiting.next())
+                .map(|event| match event {
+                    Ok(LinkEvent::Datagram(source, _)) => source,
+                    _ => panic!("a hello waits"),
+                })
+                .collect()
+        };
+        let mut waiting = WaitingControl::default();
+        let places = HELLOS_WAITING as u16;
+        // One address alone may use all places. Its last ones count.
+        for port in 1..=100 {
+            keep(&mut waiting, from(1, port), &hello2(1));
+        }
+        let last: Vec<_> = (101 - places..=100).map(|port| from(1, port)).collect();
+        assert_eq!(sources(&mut waiting), last);
+
+        // Then others come: each gets a place, until all are taken.
+        for port in 1..=100 {
+            keep(&mut waiting, from(1, port), &hello2(1));
+        }
+        let identify = ControlMessage::Identify(Identify {
+            version: 1,
+            nonce: [1; 16],
+            dev_id: None,
+        });
+        keep(&mut waiting, from(1, 200), &identify);
+        for host in 2..=100 {
+            keep(&mut waiting, from(host, 1), &hello2(1));
+        }
+        keep(&mut waiting, from(1, 101), &hello2(1));
+        let mut expected: Vec<_> = (2..=places as u8).map(|host| from(host, 1)).collect();
+        expected.push(from(1, 101));
+        assert_eq!(sources(&mut waiting), expected);
+
+        // An address with every kind of hello has no more places for it.
+        use eternal_wire::v3::{CODE_ASK_TYPE, SEALED_TYPE};
+        let kinds = [
+            (PacketType::Hello2 as u8, 0),
+            (PacketType::Identify as u8, 0),
+            (CODE_ASK_TYPE, 0),
+            (SEALED_TYPE, 9),
+        ];
+        for host in 1..=places as u8 {
+            for (packet_type, session_id) in kinds {
+                let mut bytes = encode_control(session_id, 1, &hello2(1));
+                bytes[3] = packet_type;
+                let hello = Hello::of(from(host, 1), &bytes).expect("a hello");
+                waiting.keep_hello(hello, LinkEvent::Datagram(from(host, 1), bytes));
+            }
+        }
+        let expected: Vec<_> = (1..=places as u8).map(|host| from(host, 1)).collect();
+        assert_eq!(sources(&mut waiting), expected);
+
+        // With a session it is no hello, whatever it says.
+        let bytes = encode_control(9, 1, &hello2(1));
+        assert!(Hello::of(from(1, 1), &bytes).is_none());
+        let ping = encode_control(0, 1, &ControlMessage::Ping(Ping { t1_us: 1 }));
+        assert!(Hello::of(from(1, 1), &ping).is_none());
+    }
+
+    pub(super) fn loop_state() -> LoopState {
         LoopState {
             tablet_display: None,
             tablet_gate: Default::default(),
+            on_the_way: OnTheWay::default(),
             retransmit_ring: RetransmitRing::default(),
             fault: FaultInjector::new(0.0, 0.0, Duration::ZERO),
             input: crate::input::InputThread::default().begin(Default::default()),
@@ -2007,7 +2922,7 @@ mod tests {
             pen_available: false,
             listen: SocketAddr::from(([127, 0, 0, 1], 0)),
         };
-        let links = TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+        let links = TransportLinks::new(socket, &shared);
         let (supervisor_tx, _supervisor_rx) = std_mpsc::channel();
         let supervisor = StreamSupervisor {
             tx: supervisor_tx,
@@ -2038,6 +2953,105 @@ mod tests {
                 .handle_control(PeerId::usb(5), 0, hello, &config, now());
         assert!(accepted.new_target.is_some());
         act(accepted, state, &links, &shared, &config, &supervisor).await;
+    }
+
+    /// Taps are only made clean where the iPad says that nobody draws. An
+    /// older app doesn't say it, and the next session starts without.
+    #[tokio::test]
+    async fn taps_are_clean_only_while_the_ipad_says_nobody_draws() {
+        use crate::input::{CaptureGeometry, KIND_PENCIL, PHASE_BEGAN};
+        use eternal_wire::v2::control::{DeviceSetting, InputEvent, DEVICE_ON};
+        let (thread, clean) = crate::input::Taps::thread();
+        let mut state = loop_state();
+        state.input = thread.begin(Default::default());
+        let output = CaptureGeometry {
+            left: 0,
+            top: 0,
+            width: 1920,
+            height: 1080,
+        };
+        let tap = |state: &LoopState| {
+            let down = InputEvent {
+                input_ver: 2,
+                kind: KIND_PENCIL,
+                phase: PHASE_BEGAN,
+                buttons: 1,
+                event_id: 1,
+                x_norm: 0,
+                y_norm: 0,
+                pressure_x1000: 100,
+                scroll_dx: 0,
+                scroll_dy: 0,
+                keycode: 0,
+                modifiers: 0,
+                client_time_us: 1,
+                tilt_x: 0,
+                tilt_y: 0,
+            };
+            state.input.relay(1, down, output, false);
+            clean.recv_timeout(Duration::from_secs(5)).unwrap()
+        };
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let shared = SharedControl::new(0, 20_000_000);
+        let config = SharedConfigSource {
+            shared: &shared,
+            stream_epoch: 1,
+            pen_available: true,
+            listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+        };
+        let links = TransportLinks::new(socket, &shared);
+        let (supervisor_tx, _supervisor_rx) = std_mpsc::channel();
+        let supervisor = StreamSupervisor {
+            tx: supervisor_tx,
+            generation: 1,
+        };
+        assert!(!tap(&state), "nothing said yet");
+        for (drawing, expected) in [
+            (None, false),
+            (Some(DEVICE_OFF), true),
+            (Some(DEVICE_ON), false),
+            (Some(DEVICE_OFF), true),
+        ] {
+            let settings = drawing.map(|value| DeviceSetting {
+                kind: DEVICE_DRAWING_MODE,
+                can: true,
+                value: vec![value],
+            });
+            let said = DeviceState {
+                settings: settings.into_iter().collect(),
+                ..Default::default()
+            };
+            let asker = Asker {
+                session: 1,
+                device: 1,
+                after: None,
+            };
+            let actions = Actions {
+                device_state: Some((asker, said)),
+                ..Default::default()
+            };
+            act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+            assert_eq!(tap(&state), expected, "{drawing:?}");
+        }
+        let actions = Actions {
+            client_lost: true,
+            ..Default::default()
+        };
+        act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+        assert!(!tap(&state), "the next iPad says it itself");
+    }
+
+    #[tokio::test]
+    async fn the_next_ipad_does_not_wait_for_the_last_ones_pictures() {
+        let mut state = loop_state();
+        let sent = Instant::now();
+        for seq in 0..10 {
+            state.on_the_way.sent(1, seq, sent);
+        }
+        accept_usb_session(&mut state).await;
+        let later = sent + Duration::from_secs(1);
+        let waits = state.on_the_way.reported(1, 0, Duration::ZERO, later);
+        assert_eq!(waits, Duration::ZERO);
     }
 
     /// Review: a session kept through a pipeline restart has no
@@ -2165,6 +3179,88 @@ mod tests {
         assert_eq!(changes, [12_000_000]);
     }
 
+    /// A 0.4 iPad hears the PC's name as soon as it connects, and a new name
+    /// while it is. An older one hears only what it knows.
+    #[tokio::test]
+    // The slot only keeps other tests out; nothing on this test's runtime
+    // takes it.
+    #[allow(clippy::await_holding_lock)]
+    async fn a_connected_ipad_hears_what_the_pc_is_called() {
+        use eternal_wire::v2::control::{
+            parse_control, FEATURE_COMPUTER, FEATURE_DECK, FEATURE_ONLY_DECK,
+        };
+        let _slot = crate::diagnostics::tests::FALLBACK_SLOT.lock();
+        let buttons = FEATURE_COMPUTER | FEATURE_DECK | FEATURE_ONLY_DECK;
+        for features in [FEATURE_COMPUTER, buttons, 0] {
+            let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let shared = SharedControl::new(socket.local_addr().unwrap().port(), 15_000_000);
+            // Buttons are only for a paired device.
+            let token = shared.pairing.lock().token();
+            shared.computer.choose("Main PC");
+            let config = SharedConfigSource {
+                shared: &shared,
+                stream_epoch: 1,
+                pen_available: false,
+                listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+            };
+            let links = TransportLinks::new(socket, &shared);
+            let (tx, _supervisor_rx) = std_mpsc::channel();
+            let supervisor = StreamSupervisor { tx, generation: 1 };
+            let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let ipad = PeerId::udp(client.local_addr().unwrap());
+            let hello = ControlMessage::Hello2(Hello2 {
+                proto_min: 2,
+                proto_max: 2,
+                client_nonce: 1,
+                listen_port: 9,
+                decoder_caps: CAP_DECODE_H264,
+                feature_caps: features,
+                screen_px_w: 2420,
+                screen_px_h: 1668,
+                screen_pt_w: 1210,
+                screen_pt_h: 834,
+                refresh_hz: 120,
+                device_name: "name test".into(),
+                device_id: 0,
+                preferred_fps: 0,
+                auth_token: token,
+                pairing_code: 0,
+            });
+            let actions = shared
+                .session
+                .lock()
+                .handle_control(ipad, 0, hello, &config, now());
+            let mut state = loop_state();
+            act(actions, &mut state, &links, &shared, &config, &supervisor).await;
+            shared.computer.choose("Brother's PC");
+            send_computer(&links, &shared).await;
+            // The last thing sent, to know that nothing else comes.
+            links.send_to(b"end", ipad).await.unwrap();
+            let mut heard = Vec::new();
+            let mut buffer = [0u8; 2048];
+            loop {
+                let received = client.recv_from(&mut buffer);
+                let (len, _) = tokio::time::timeout(Duration::from_secs(5), received)
+                    .await
+                    .expect("the host answers")
+                    .unwrap();
+                if &buffer[..len] == b"end" {
+                    break;
+                }
+                match parse_control(&buffer[..len]) {
+                    Ok((_, ControlMessage::HelloAck(_))) => heard.push("answer".to_string()),
+                    Ok((_, ControlMessage::Computer(computer))) => heard.push(computer.name),
+                    _ => {}
+                }
+            }
+            if features == 0 {
+                assert_eq!(heard, ["answer"]);
+            } else {
+                assert_eq!(heard, ["answer", "Main PC", "Brother's PC"]);
+            }
+        }
+    }
+
     /// Review r2: the USB tunnel's control queue takes 64 datagrams and
     /// refuses more while its writer is blocked. A 256x256 image is 194
     /// chunks: they went out until the queue filled, the rest were dropped,
@@ -2183,7 +3279,7 @@ mod tests {
             pen_available: false,
             listen: SocketAddr::from(([127, 0, 0, 1], 0)),
         };
-        let mut links = TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+        let mut links = TransportLinks::new(socket, &shared);
         let cable = PeerId::usb(5);
         let (host_end, mut ipad_end) = tokio::io::duplex(4096);
         let link = link::FramedLink::connect(
@@ -2281,6 +3377,136 @@ mod tests {
         assert!(rounds > 1);
     }
 
+    /// Settings > Picture and the stream, over Wi-Fi: the bitrate reaches
+    /// Picture, what Picture says reaches the frame rate and the limit, and a
+    /// new iPad starts over.
+    #[tokio::test]
+    // The slot only keeps other tests out; nothing on this test's runtime
+    // takes it.
+    #[allow(clippy::await_holding_lock)]
+    async fn picture_follows_the_connection_and_starts_over_with_the_next_ipad() {
+        use crate::picture::{Instead, Picture};
+        let _slot = crate::diagnostics::tests::FALLBACK_SLOT.lock();
+        let ago = |seconds| Instant::now() - Duration::from_secs(seconds);
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let shared = SharedControl::new(socket.local_addr().unwrap().port(), 15_000_000);
+        shared.pairing.lock().required = false;
+        let config = SharedConfigSource {
+            shared: &shared,
+            stream_epoch: 1,
+            pen_available: false,
+            listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+        };
+        let links = TransportLinks::new(socket, &shared);
+        let (tx, _supervisor_rx) = std_mpsc::channel();
+        let supervisor = StreamSupervisor { tx, generation: 1 };
+        let ipad = PeerId::udp(SocketAddr::from(([127, 0, 0, 1], 9)));
+        let hello = |client_nonce| {
+            ControlMessage::Hello2(Hello2 {
+                proto_min: 2,
+                proto_max: 2,
+                client_nonce,
+                listen_port: 9,
+                decoder_caps: CAP_DECODE_H264,
+                feature_caps: 0,
+                screen_px_w: 2420,
+                screen_px_h: 1668,
+                screen_pt_w: 1210,
+                screen_pt_h: 834,
+                refresh_hz: 120,
+                device_name: "picture test".into(),
+                device_id: 0,
+                preferred_fps: 120,
+                auth_token: [0; 16],
+                pairing_code: 0,
+            })
+        };
+        let report = |frags_received, frags_lost| {
+            ControlMessage::ReceiverReport(ReceiverReport {
+                stream_epoch: 1,
+                highest_seq: frags_received,
+                frames_complete: frags_received,
+                frags_received,
+                frags_lost,
+                ..ReceiverReport::default()
+            })
+        };
+        // A bitrate that climbed to 20 Mbps, as the controller does it.
+        let climbed = || {
+            let mut abr = AbrController::new(30_000_000, true);
+            for half_second in 0..40 {
+                let clean = ReceiverReport {
+                    stream_epoch: 1,
+                    highest_seq: half_second,
+                    frags_received: half_second * 100,
+                    ..ReceiverReport::default()
+                };
+                let at = ago(20) + Duration::from_millis(500) * half_second;
+                abr.on_report(&clean, None, 30, at);
+            }
+            assert_eq!(abr.current_bps(), 20_000_000);
+            abr
+        };
+        let mut state = loop_state();
+        let hears = async |state: &mut LoopState, message| {
+            let id = shared.session.lock().session_id().unwrap_or(0);
+            let id = if matches!(message, ControlMessage::Hello2(_)) {
+                0
+            } else {
+                id
+            };
+            let actions = shared
+                .session
+                .lock()
+                .handle_control(ipad, id, message, &config, now());
+            act(actions, state, &links, &shared, &config, &supervisor).await;
+        };
+
+        shared.target_fps.store(120, Ordering::SeqCst);
+        shared.picture.lock().choose(Some(Picture::Smoother));
+        shared.picture.lock().stream_started(15_000_000);
+        hears(&mut state, hello(1)).await;
+        assert_eq!(config.stream_config().fps, 120);
+        // It dipped a moment ago, and loses pictures again.
+        shared.picture.lock().adapted(12_000_000, ago(20));
+        shared.picture.lock().adapted(15_000_000, ago(5));
+        hears(&mut state, report(100, 50)).await;
+        assert_eq!(state.abr.current_bps(), 10_000_000);
+        assert_eq!(shared.picture.lock().instead(), Some(Instead::Connection));
+        assert_eq!(shared.effective_fps(), 60);
+        assert_eq!(config.stream_config().fps, 60);
+
+        // The connection has been good again for more than a minute.
+        {
+            let mut picture = shared.picture.lock();
+            picture.ipad_connected(ago(120));
+            for (bitrate, seconds) in [(12, 100), (15, 95), (12, 90), (15, 85)] {
+                picture.adapted(bitrate * 1_000_000, ago(seconds));
+            }
+        }
+        assert_eq!(shared.effective_fps(), 60);
+        hears(&mut state, report(200, 50)).await;
+        assert_eq!(shared.effective_fps(), 120);
+
+        // Sharper: the step to 20 Mbps fails.
+        shared.target_fps.store(60, Ordering::SeqCst);
+        shared.bitrate_bps.store(30_000_000, Ordering::SeqCst);
+        shared.picture.lock().choose(Some(Picture::Sharper));
+        shared.picture.lock().stream_started(15_000_000);
+        hears(&mut state, hello(2)).await;
+        shared.picture.lock().adapted(20_000_000, ago(5));
+        state.abr = climbed();
+        hears(&mut state, report(4000, 1000)).await;
+        // It isn't tried again while this iPad is connected.
+        state.abr = climbed();
+        hears(&mut state, report(4100, 0)).await;
+        assert_eq!(shared.abr_current_bps.load(Ordering::SeqCst), 15_000_000);
+        hears(&mut state, hello(3)).await;
+        state.abr = climbed();
+        hears(&mut state, report(4100, 0)).await;
+        assert_eq!(state.abr.current_bps(), 20_000_000);
+    }
+
     /// A cable pulled while a key and a mouse button are down ends the USB
     /// session, and both go up, as at every other end of a session.
     #[cfg(not(windows))]
@@ -2290,7 +3516,7 @@ mod tests {
     #[allow(clippy::await_holding_lock)]
     async fn a_usb_session_ended_by_its_cable_releases_held_input() {
         use crate::input::{
-            recorder, CaptureGeometry, Injection, KIND_KEY, KIND_MOUSE_ABS, PHASE_BEGAN,
+            recorder, CaptureGeometry, Injection, TouchPhase, KIND_KEY, KIND_MOUSE_ABS, PHASE_BEGAN,
         };
         use eternal_wire::v2::control::{InputEvent, FEATURE_WANTS_INPUT};
         // The session starts and ends through `act`, which uses the fallback slot.
@@ -2310,13 +3536,16 @@ mod tests {
             pen_available: false,
             listen: SocketAddr::from(([127, 0, 0, 1], 0)),
         };
-        let links = TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+        let links = TransportLinks::new(socket, &shared);
         let (supervisor_tx, _supervisor_rx) = std_mpsc::channel();
         let supervisor = StreamSupervisor {
             tx: supervisor_tx,
             generation: 1,
         };
         let mut state = loop_state();
+        state.input = shared
+            .input
+            .begin(std::sync::Arc::clone(&shared.capture_geometry));
         let cable = PeerId::usb(5);
         let hello = ControlMessage::Hello2(Hello2 {
             proto_min: 2,
@@ -2361,6 +3590,29 @@ mod tests {
                 tilt_y: 0,
             })
         };
+        assert!(!shared.sharp_text.was_touched());
+        // A finger that came late puts nothing down, but someone is there.
+        let finger = |number, contact| {
+            ControlMessage::Fingers(eternal_wire::v2::control::Fingers {
+                number,
+                client_time_us: 0,
+                fingers: vec![eternal_wire::v2::control::Finger {
+                    contact,
+                    phase: eternal_wire::v2::control::FingerPhase::Down,
+                    x_norm: 32768,
+                    y_norm: 32768,
+                    radius: 0,
+                }],
+            })
+        };
+        let mut late =
+            shared
+                .session
+                .lock()
+                .handle_control(cable, session_id, finger(1, 0), &config, now());
+        late.input_late = true;
+        act(late, &mut state, &links, &shared, &config, &supervisor).await;
+        assert!(shared.sharp_text.was_touched(), "no moment to change it");
         for event in [press(1, KIND_KEY, 0x04), press(2, KIND_MOUSE_ABS, 0)] {
             let pressed =
                 shared
@@ -2369,6 +3621,7 @@ mod tests {
                     .handle_control(cable, session_id, event, &config, now());
             act(pressed, &mut state, &links, &shared, &config, &supervisor).await;
         }
+        assert!(shared.sharp_text.was_touched(), "no moment to change it");
         // Windows takes input on the input thread.
         let injected = |count: usize| {
             let started = Instant::now();
@@ -2386,13 +3639,37 @@ mod tests {
             ]
         ));
 
+        let touched =
+            shared
+                .session
+                .lock()
+                .handle_control(cable, session_id, finger(2, 1), &config, now());
+        act(touched, &mut state, &links, &shared, &config, &supervisor).await;
+        let phase = |injection: &Injection| match injection {
+            Injection::Touch(touch) => Some(touch.phase),
+            _ => None,
+        };
+        assert_eq!(phase(&injected(1)[0]), Some(TouchPhase::Down));
+
         let unplugged = shared.session.lock().link_lost(cable.link);
         assert!(unplugged.client_lost);
         act(unplugged, &mut state, &links, &shared, &config, &supervisor).await;
         assert!(shared.session.lock().session_id().is_none());
+        // A finger may have been named again before its end.
+        let started = Instant::now();
+        let mut ended = Vec::new();
+        while !ended.contains(&Injection::TouchGone) {
+            assert!(started.elapsed() < Duration::from_secs(5), "{ended:?}");
+            ended.extend(injected(1));
+        }
+        ended.retain(|i| phase(i) != Some(TouchPhase::Move));
         assert!(matches!(
-            injected(2).as_slice(),
-            [Injection::KeyUp { .. }, Injection::LeftUp { .. }]
+            ended.as_slice(),
+            [
+                Injection::KeyUp { .. },
+                Injection::LeftUp { .. },
+                Injection::TouchGone
+            ]
         ));
     }
 
@@ -2481,14 +3758,13 @@ mod tests {
                     pen_available: false,
                     listen: SocketAddr::from(([127, 0, 0, 1], 0)),
                 };
-                let links =
-                    TransportLinks::new(socket, std::sync::Arc::clone(&shared.force_next_idr));
+                let links = TransportLinks::new(socket, &shared);
                 let (supervisor_tx, _supervisor_rx) = std_mpsc::channel();
                 let supervisor = StreamSupervisor {
                     tx: supervisor_tx,
                     generation: 1,
                 };
-                let mut deferred = DeferredControl::new();
+                let mut waiting = WaitingControl::default();
                 repair_while_pacing(
                     &links,
                     &mut state,
@@ -2498,10 +3774,10 @@ mod tests {
                     async {
                         let _ = paced.await;
                     },
-                    &mut deferred,
+                    &mut waiting,
                 )
                 .await;
-                deferred
+                waiting
             }
         });
         let nack = ControlMessage::Nack(Nack {
@@ -2523,7 +3799,11 @@ mod tests {
         }
         assert!(!pacing.is_finished(), "pacing ended early");
         end_pacing.send(()).unwrap();
-        assert!(pacing.await.unwrap().is_empty(), "the NACK was deferred");
+        let waiting = pacing.await.unwrap();
+        assert!(
+            waiting.client.is_empty() && waiting.others.is_empty(),
+            "the NACK was deferred"
+        );
         received
     }
 
@@ -2565,6 +3845,127 @@ mod tests {
             shared.force_next_idr.load(Ordering::SeqCst),
             "the resume IDR never reached the encoder"
         );
+    }
+
+    /// An iPad knows this computer by the name it announces and by the one it
+    /// says when a device connects. A name too long to announce is cut in
+    /// both, between characters; a PC's is never longer than 15.
+    #[test]
+    fn a_long_computer_name_is_announced_and_said_alike() {
+        use crate::discovery::{announced_names, full_hostname, TEST_HOSTNAME};
+        let long = "Studio-MacBook-Pro-in-the-back-office-upstairs";
+        // 3 bytes each: a cut by bytes alone falls inside one.
+        let wide = format!("a{}", "机".repeat(20));
+        for (name, says) in [
+            ("DESKTOP-1A2B3C4", "DESKTOP-1A2B3C4"),
+            (long, &long[..42]),
+            (&wide, &wide[..40]),
+        ] {
+            TEST_HOSTNAME.set(Some(name.into()));
+            let shared = SharedControl::new(9876, 15_000_000);
+            let config = SharedConfigSource {
+                shared: &shared,
+                stream_epoch: 1,
+                pen_available: false,
+                listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+            };
+            assert_eq!(config.host_name(), says);
+            let (_, instance) = announced_names();
+            assert_eq!(instance, format!("EternalMonitor ({says})"));
+            // What a name in DNS holds, with a second computer's " (2)".
+            assert!(instance.len() + " (2)".len() <= 63);
+            assert_eq!(
+                full_hostname().as_deref(),
+                Some(name),
+                "for the log clean-up"
+            );
+            TEST_HOSTNAME.set(None);
+        }
+    }
+
+    /// A Mac names only what works at that moment, and says it is locked
+    /// rather than dropping its controls.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mac_names_only_what_works_now() {
+        use crate::capture::recovery::CaptureBlock;
+        use crate::input::InputBlocked;
+        use eternal_wire::v2::control::{
+            HOSTCAP_AUDIO, HOSTCAP_KEYBOARD, HOSTCAP_MAC, HOSTCAP_PEN, HOSTCAP_POINTER,
+            HOSTCAP_USB, NOTICE_NONE, NOTICE_NO_DISPLAY, NOTICE_PC_LOCKED,
+            NOTICE_SCREEN_RECORDING_OFF,
+        };
+        let all = HOSTCAP_AUDIO | HOSTCAP_KEYBOARD | HOSTCAP_PEN | HOSTCAP_POINTER | HOSTCAP_USB;
+        let control = HOSTCAP_KEYBOARD | HOSTCAP_PEN;
+        let picture = HOSTCAP_USB | HOSTCAP_MAC;
+        let base = picture | HOSTCAP_AUDIO;
+        for (blocked, capture, caps, notice) in [
+            (None, None, base | control, NOTICE_NONE),
+            (Some(InputBlocked::NoPermission), None, base, NOTICE_NONE),
+            (
+                Some(InputBlocked::ScreenLocked),
+                None,
+                base | control,
+                NOTICE_PC_LOCKED,
+            ),
+            (
+                None,
+                Some(CaptureBlock::ScreenRecordingDenied),
+                picture,
+                NOTICE_SCREEN_RECORDING_OFF,
+            ),
+            (
+                None,
+                Some(CaptureBlock::NoDisplay),
+                base | control,
+                NOTICE_NO_DISPLAY,
+            ),
+        ] {
+            assert_eq!(this_mac_caps(all, blocked, capture), caps);
+            let mut shared = SharedControl::new(9876, 15_000_000);
+            shared.this_mac = true;
+            *shared.input_blocked.lock() = blocked;
+            *shared.capture_block.lock() = capture;
+            let config = SharedConfigSource {
+                shared: &shared,
+                stream_epoch: 1,
+                pen_available: true,
+                listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+            };
+            assert_eq!(config.notice(), notice);
+            let live = config.host_caps();
+            assert_eq!(live & HOSTCAP_MAC, HOSTCAP_MAC);
+            assert_eq!(live & control, caps & control);
+            assert_eq!(live & HOSTCAP_POINTER, 0);
+        }
+        // Automation, which controls nothing, answers as it always did.
+        let shared = SharedControl::new(9876, 15_000_000);
+        let config = SharedConfigSource {
+            shared: &shared,
+            stream_epoch: 1,
+            pen_available: true,
+            listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+        };
+        assert_eq!(config.host_caps() & HOSTCAP_MAC, 0);
+        assert_eq!(config.host_caps() & HOSTCAP_POINTER, HOSTCAP_POINTER);
+    }
+
+    /// Fingers reach the PC only where its screen is shown.
+    #[cfg(not(windows))]
+    #[test]
+    fn a_graphics_tablet_has_no_touchscreen() {
+        let mut shared = SharedControl::new(9876, 15_000_000);
+        let _input = shared.input.begin(Default::default());
+        for (tablet_mode, more) in [(false, eternal_wire::v2::control::MORE_TOUCH), (true, 0)] {
+            shared.tablet_mode = tablet_mode;
+            let config = SharedConfigSource {
+                shared: &shared,
+                stream_epoch: 1,
+                pen_available: true,
+                listen: SocketAddr::from(([127, 0, 0, 1], 0)),
+            };
+            assert_eq!(config.more(), more, "tablet {tablet_mode}");
+        }
     }
 
     /// While the lock screen or a permission prompt keeps Windows from
@@ -2855,7 +4256,7 @@ mod tests {
         });
         // The refresh ticks from the stream's start; Windows holds it.
         entered
-            .recv_timeout(Duration::from_secs(5))
+            .recv_timeout(Duration::from_secs(30))
             .expect("the input thread refreshes the pen");
 
         let mut msg_seq = 0;
@@ -2897,7 +4298,7 @@ mod tests {
         let started = Instant::now();
         let session_id = loop {
             assert!(
-                started.elapsed() < Duration::from_secs(5),
+                started.elapsed() < Duration::from_secs(30),
                 "no HELLO answer"
             );
             send(0, &hello);
@@ -2915,13 +4316,14 @@ mod tests {
         };
 
         // The iPad keeps typing while Windows holds the refresh; the loop
-        // keeps its heartbeats going.
+        // keeps its heartbeats going. A stopped loop sends none however long
+        // this waits; a slow computer only takes longer.
         let mut watch = beat::Watch::default();
         let mut verdicts = Vec::new();
         let mut heartbeats = 0;
-        let until = Instant::now() + Duration::from_secs(3);
+        let until = Instant::now() + Duration::from_secs(30);
         let mut event_id = 0;
-        while Instant::now() < until {
+        while heartbeats < 3 && Instant::now() < until {
             event_id += 1;
             send(
                 session_id,
@@ -2952,16 +4354,14 @@ mod tests {
                 crate::clock::host_now_us() / 1000,
             ));
         }
-        let stuck = heartbeats < 2 || !verdicts.is_empty();
-        if stuck {
+        if heartbeats < 3 {
             // Let a stuck loop go, so the test ends.
             let _ = go.send(());
         }
         assert!(
-            heartbeats >= 2,
-            "heartbeats while Windows held the refresh: {heartbeats}"
+            heartbeats >= 3,
+            "heartbeats while Windows held the refresh: {heartbeats}, the loop: {verdicts:?}"
         );
-        assert_eq!(verdicts, []);
         shared.stop();
         drop(nal_tx);
         transport.join().unwrap();

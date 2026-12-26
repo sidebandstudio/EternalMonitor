@@ -1,0 +1,140 @@
+name: Rust caches
+
+# Fills the Rust caches that ci.yml reads. A pull request can read the caches of
+# its base branch and of main, never another pull request's. When every pull
+# request saved its own, up to 1.1 GB per job, they pushed each other out of the
+# repository's 10 GB within the hour and most jobs compiled everything again.
+#
+# The caches hold only dependencies, so this runs when those change. It compiles
+# and tests nothing: a pull request's own run does.
+on:
+  push:
+    branches: [main, "release/*-candidate"]
+    paths:
+      - .github/workflows/rust-cache.yml
+      - .github/actions/ffmpeg/**
+      - scripts/ci_ffmpeg.sh
+      - "**/Cargo.toml"
+      - Cargo.lock
+      - rust-toolchain.toml
+      - vendor/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+# The keys contain these. scripts/test_rust_cache.py keeps them as in ci.yml.
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux
+      - run: cargo test -p eternal-wire -p eternal-credstore --locked --no-run
+
+  windows:
+    name: Windows
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache FFmpeg 7.1.1 shared SDK
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: C:\ffmpeg
+          key: ffmpeg-7.1.1-full_build-shared
+      - name: Download FFmpeg 7.1.1 shared SDK
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $url = "https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-full_build-shared.7z"
+          Invoke-WebRequest -Uri $url -OutFile ffmpeg.7z
+          7z x ffmpeg.7z -oC:\ffmpeg-extract | Out-Null
+          Move-Item C:\ffmpeg-extract\ffmpeg-7.1.1-full_build-shared C:\ffmpeg
+      - name: Configure FFmpeg environment
+        shell: pwsh
+        run: |
+          "FFMPEG_DIR=C:\ffmpeg" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "C:\ffmpeg\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev
+      # What rust-windows and browser-viewer compile, in one cache for both.
+      - run: cargo clippy --workspace --all-targets --locked
+      - run: cargo test --workspace --locked --no-run
+      - run: cargo clippy -p eternal-host --all-targets --features browser-viewer --locked
+      - run: cargo test -p eternal-host --features browser-viewer --locked --no-run --lib --test browser_viewer
+
+  macos:
+    name: macOS
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/ffmpeg
+        with:
+          save: true
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: dev
+      # What rust-macos and browser-viewer compile, in one cache for both.
+      - run: cargo clippy --workspace --all-targets --locked
+      - run: cargo test --workspace --locked --no-run
+      - run: cargo clippy -p eternal-host --all-targets --features browser-viewer --locked
+      - run: cargo test -p eternal-host --features browser-viewer --locked --no-run --lib --test browser_viewer
+
+  macos-release:
+    name: macOS (the PC program the simulators stream from)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/ffmpeg
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: stream-host
+      - run: cargo build --release -p eternal-host --features usb-direct,test-hooks --locked
+      # The one the iPhone Duo tests of ci.yml meet. It never changes.
+      - uses: actions/cache/restore@v4
+        id: older
+        with:
+          path: build/pc-0.3.9
+          key: pc-0.3.9-091f8fe2-1
+          lookup-only: true
+      - name: Build the PC program 0.3.9
+        if: steps.older.outputs.cache-hit != 'true'
+        run: |
+          EM_HOST_COMMIT=091f8fe2a1dc319be3aad9dc93e9dd6e0f84cfdd scripts/build_test_host.sh
+          mkdir -p build/pc-0.3.9
+          cp target/release/eternal-host build/pc-0.3.9/
+      - if: steps.older.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: build/pc-0.3.9
+          key: pc-0.3.9-091f8fe2-1
+
+  # iPhone Duo's simulator needs this newer macOS, which has its own packages.
+  ffmpeg-newer:
+    name: FFmpeg for the iPhone Duo tests
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/ffmpeg
+        with:
+          save: true

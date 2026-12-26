@@ -39,6 +39,14 @@ struct ContentRectMapper {
         }
     }
 
+    /// Whether more than a sliver of the view is left over around the whole
+    /// video. PCs round their sizes.
+    var hasBars: Bool {
+        let whole = ContentRectMapper(viewSize: viewSize, videoSize: videoSize).contentRect
+        guard whole.width > 0, whole.height > 0 else { return false }
+        return min(whole.width / viewSize.width, whole.height / viewSize.height) < 0.98
+    }
+
     /// The part of the video that is on screen. Fit: all of it. Fill: the
     /// whole view; the trimmed edges can't be reached.
     var visibleRect: CGRect {
@@ -107,7 +115,8 @@ struct TouchRelayMachine {
         case pending(start: Point, isPencil: Bool)
         case leftDown(isPencil: Bool)
         case rightDown
-        case scrolling(lastCentroid: Point)
+        /// No centroid while the fingers' mean isn't on the picture.
+        case scrolling(lastCentroid: Point?)
         /// Three-plus fingers or a mid-gesture wipe: ignore until all lift.
         case suppressed
     }
@@ -165,11 +174,20 @@ struct TouchRelayMachine {
         ))]
     }
 
+    /// What a finger feels of what it just did: held long enough for a right
+    /// click, or dragging something from now on. A tap is felt by itself.
+    static func feel(of events: [WireInputEvent]) -> Haptics.Moment? {
+        guard let first = events.first, first.kind == Kind.touch, first.phase == Phase.began else { return nil }
+        if first.buttons == 0b10 { return .hold }
+        return events.contains { $0.phase == Phase.moved } ? .lift : nil
+    }
+
     // MARK: - Inputs
 
     mutating func touchBegan(
-        at point: Point?, isPencil: Bool, timeUs: UInt64
+        at point: Point?, isPencil: Bool, pressure: UInt16 = 0, timeUs: UInt64
     ) -> [Output] {
+        let dragged = lastInsidePoint
         if let point { lastInsidePoint = point }
         touchCount += 1
         switch (mode, touchCount) {
@@ -180,7 +198,8 @@ struct TouchRelayMachine {
             }
             if isPencil {
                 mode = .leftDown(isPencil: true)
-                return edge(Phase.began, kind: Kind.pencil, buttons: 1, at: point, timeUs: timeUs)
+                return edge(Phase.began, kind: Kind.pencil, buttons: 1, at: point, timeUs: timeUs,
+                            pressure: pressure)
             }
             mode = .pending(start: point, isPencil: false)
             pendingSinceUs = timeUs
@@ -191,9 +210,10 @@ struct TouchRelayMachine {
             scrollRemainder = .zero
             return []
         case (.leftDown(let isPencil), 2) where !isPencil:
-            // Finger drag joined by a second finger: release, then scroll.
+            // Finger drag joined by a second finger: release where the first
+            // one has it, then scroll.
             let release = edge(Phase.ended, kind: Kind.touch, buttons: 1,
-                               at: point ?? lastInsidePoint ?? Point(x: 32767, y: 32767), timeUs: timeUs)
+                               at: dragged ?? Point(x: 32767, y: 32767), timeUs: timeUs)
             mode = .scrolling(lastCentroid: point ?? lastInsidePoint ?? Point(x: 32767, y: 32767))
             scrollRemainder = .zero
             return release
@@ -240,6 +260,10 @@ struct TouchRelayMachine {
             return move(kind: Kind.touch, buttons: 0b10, at: point, timeUs: timeUs)
         case .scrolling(let last):
             guard let centroid else { return [] }
+            guard let last else {
+                mode = .scrolling(lastCentroid: centroid)
+                return []
+            }
             // Norm delta → video pixels. Fingers moving down = positive dy =
             // wheel up on the host: the content follows the fingers,
             // direct-manipulation style.
@@ -259,6 +283,12 @@ struct TouchRelayMachine {
         case .idle, .suppressed:
             return []
         }
+    }
+
+    /// A finger joined or lifted, and `centroid` is the mean of those down
+    /// now. A scroll is measured from there; what isn't sent yet stays.
+    mutating func fingersChanged(centroid: Point?) {
+        if case .scrolling = mode { mode = .scrolling(lastCentroid: centroid) }
     }
 
     mutating func touchEnded(at point: Point?, cancelled: Bool, timeUs: UInt64) -> [Output] {

@@ -162,18 +162,20 @@ struct SessionSummary: Equatable {
         return String(repeating: "0", count: 16 - hex.count) + hex
     }
 
-    /// `ipados:<major>.<minor>[.<patch>]`; `ipados:0.0` if a part is out of range.
-    static func osToken(_ version: OperatingSystemVersion) -> String {
+    /// `ipados:<major>.<minor>[.<patch>]`, or `ios:` on an iPhone; `0.0` if a
+    /// part is out of range.
+    static func osToken(_ version: OperatingSystemVersion, phone: Bool = DeviceNoun.isPhone) -> String {
+        let system = phone ? "ios:" : "ipados:"
         let parts = [version.majorVersion, version.minorVersion, version.patchVersion]
-        guard parts.allSatisfy({ (0...999).contains($0) }) else { return "ipados:0.0" }
+        guard parts.allSatisfy({ (0...999).contains($0) }) else { return system + "0.0" }
         let shown = version.patchVersion == 0 ? parts.prefix(2) : parts.prefix(3)
-        return "ipados:" + shown.map(String.init).joined(separator: ".")
+        return system + shown.map(String.init).joined(separator: ".")
     }
 
-    /// An iPad model id such as `iPad16,3`. Anything else is `iPad0,0`: the
-    /// summary has no other value for an unknown model.
+    /// A model id such as `iPad16,3` or `iPhone19,4`. Anything else is
+    /// `iPad0,0`: the summary has no other value for an unknown model.
     static func hardwareToken(_ machine: String) -> String {
-        machine.range(of: #"^iPad[0-9]{1,2},[0-9]{1,2}$"#, options: .regularExpression) != nil ? machine : "iPad0,0"
+        machine.range(of: #"^(iPad|iPhone)[0-9]{1,2},[0-9]{1,2}$"#, options: .regularExpression) != nil ? machine : "iPad0,0"
     }
 
     static let currentOS = osToken(ProcessInfo.processInfo.operatingSystemVersion)

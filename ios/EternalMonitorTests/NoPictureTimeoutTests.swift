@@ -77,7 +77,8 @@ final class NoPictureTimeoutTests: XCTestCase {
     /// Windows won't let it capture from its graphics card. The iPad showed
     /// "Connecting…" for 10 s, then "no picture". Now it says why while it
     /// waits, its card says what to do on the PC when the wait runs out, and
-    /// its summary names a capture failure, as the PC's does.
+    /// its summary names a capture failure, as the PC's does, however the
+    /// session ends after that.
     func testAPCThatCantCaptureFromItsGraphicsCardSaysWhyInsteadOfNoPicture() async throws {
         let host = FakeUDPHost()
         var timing = fast
@@ -90,9 +91,8 @@ final class NoPictureTimeoutTests: XCTestCase {
         host.sendHeartbeat(notice: Heartbeat.noticeUnsupportedGPU)
         try await until("the PC says why") { manager.pcGraphicsCard == .screen }
         XCTAssertEqual(manager.state, .connecting, "still waiting for a picture")
-        try await until("timed out", seconds: 15) { manager.state == .disconnected }
-        XCTAssertEqual(manager.problem, .pcGraphicsCard(.screen))
-        XCTAssertEqual(manager.problem?.actions, [.retry])
+        try await until("the wait ran out", seconds: 15) { manager.problem == .pcGraphicsCard(.screen) }
+        manager.cancel()
         let summary = logged(manager, "session_summary v=1 role=ipad") ?? ""
         XCTAssertTrue(summary.contains(" stage=accepted outcome=no_picture failure=capture_failed "), summary)
         XCTAssertNil(manager.pcGraphicsCard, "the next attempt starts without it")
@@ -113,8 +113,8 @@ final class NoPictureTimeoutTests: XCTestCase {
         host.sendHeartbeat(framesSent: 5)
         host.sendHeartbeat(notice: Heartbeat.noticeUnsupportedGPU, framesSent: 5)
         try await until("the PC says why") { manager.pcGraphicsCard == .screen }
-        try await until("timed out", seconds: 15) { manager.state == .disconnected }
-        XCTAssertEqual(manager.problem, .pcGraphicsCard(.screen))
+        try await until("the wait ran out", seconds: 15) { manager.problem == .pcGraphicsCard(.screen) }
+        manager.cancel()
         let summary = logged(manager, "session_summary v=1 role=ipad") ?? ""
         XCTAssertTrue(summary.contains(" outcome=no_picture failure=no_video "), summary)
     }
@@ -131,8 +131,163 @@ final class NoPictureTimeoutTests: XCTestCase {
         XCTAssertTrue(accepted, "the iPad never sent HELLO2")
         host.sendHeartbeat(notice: Heartbeat.noticeSecondScreenUnsupportedGPU)
         try await until("the PC says why") { manager.pcGraphicsCard == .secondScreen }
-        try await until("timed out", seconds: 15) { manager.state == .disconnected }
-        XCTAssertEqual(manager.problem, .pcGraphicsCard(.secondScreen))
+        try await until("the wait ran out", seconds: 15) { manager.problem == .pcGraphicsCard(.secondScreen) }
+    }
+
+    /// Accepted by a PC whose graphics card is in the way, until the wait for
+    /// a picture ran out and the iPad says so.
+    private func waitingForTheCard(_ host: FakeUDPHost, _ manager: ConnectionManager) async throws {
+        let accepted = await Task.detached { host.acceptSession() }.value
+        XCTAssertTrue(accepted, "the iPad never sent HELLO2")
+        host.sendHeartbeat(notice: Heartbeat.noticeUnsupportedGPU)
+        try await until("the iPad says why", seconds: 15) { manager.problem == .pcGraphicsCard(.screen) }
+    }
+
+    /// The PC goes back to a card that works: its picture comes by itself, on
+    /// the session it has. Nobody taps Try again, and a PC that isn't ready
+    /// isn't asked again and again, which would start its screen anew.
+    func testAPCWhoseGraphicsCardWorksAgainStreamsByItself() async throws {
+        let host = FakeUDPHost()
+        let manager = ConnectionManager(timing: fast)
+        defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: host.port)
+        try await waitingForTheCard(host, manager)
+        XCTAssertEqual(manager.state, .connecting)
+        XCTAssertEqual(ConnectFacts(manager).screen, .trouble)
+        XCTAssertTrue(manager.comesBack(after: .pcGraphicsCard(.screen)))
+        // Past several more connect timeouts, with the PC still there.
+        for _ in 0..<4 {
+            let asked = await Task.detached { host.helloAttempts(within: 0.5) }.value
+            XCTAssertEqual(asked, 0)
+            host.sendHeartbeat(notice: Heartbeat.noticeUnsupportedGPU)
+        }
+        // A PC that is locked meanwhile says only that.
+        host.sendHeartbeat(notice: Heartbeat.noticePCLocked)
+        try await until("locked") { manager.pcLocked }
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(manager.state, .connecting)
+        XCTAssertEqual(manager.problem, .pcGraphicsCard(.screen))
+        manager.timing.connectTimeoutSeconds = Self.streamingTimeoutSeconds
+        host.sendHeartbeat()
+        try await until("the card is no longer in the way", seconds: 15) { manager.problem == nil }
+        host.sendKeyframe(try FakeUDPHost.keyframe())
+        try await until("streaming", seconds: Self.streamingTimeoutSeconds) { manager.state == .connected }
+        XCTAssertNil(manager.problem)
+    }
+
+    /// The first picture can be here before the PC's next word.
+    func testAPictureEndsTheWaitForTheGraphicsCard() async throws {
+        let host = FakeUDPHost()
+        let manager = ConnectionManager(timing: fast)
+        defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: host.port)
+        try await waitingForTheCard(host, manager)
+        host.sendKeyframe(try FakeUDPHost.keyframe())
+        try await until("streaming", seconds: 15) { manager.state == .connected }
+        XCTAssertNil(manager.problem)
+    }
+
+    /// The PC starts again to use another card, with a goodbye or without
+    /// one, each time after the iPad had said why there is no picture: this
+    /// iPad goes along, and however often that happens it doesn't give up.
+    func testAPCThatRestartsForAnotherGraphicsCardIsFollowed() async throws {
+        let host = FakeUDPHost()
+        let manager = ConnectionManager(timing: fast)
+        defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: host.port)
+        for goodbye in [true, true, false] {
+            try await waitingForTheCard(host, manager)
+            if goodbye { host.sendBye(.error) }
+            try await until("looking for it, goodbye \(goodbye)", seconds: 20) { manager.reconnectAttempt > 0 }
+        }
+        manager.timing.connectTimeoutSeconds = Self.streamingTimeoutSeconds
+        let accepted = await Task.detached { host.acceptSession() }.value
+        XCTAssertTrue(accepted, "the iPad never came back")
+        try await until("handshake", seconds: Self.streamingTimeoutSeconds) { manager.hostInfo != nil }
+        host.sendKeyframe(try FakeUDPHost.keyframe())
+        try await until("streaming", seconds: Self.streamingTimeoutSeconds) { manager.state == .connected }
+        XCTAssertNil(manager.problem)
+    }
+
+    /// The card is no longer in the way, and the PC says that it restarts its
+    /// stream. That can take longer than an attempt has: the session stays.
+    func testAPCThatRestartsItsStreamAfterTheGraphicsCardIsWaitedFor() async throws {
+        let host = FakeUDPHost()
+        let manager = ConnectionManager(timing: fast)
+        defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: host.port)
+        try await waitingForTheCard(host, manager)
+        for _ in 0..<8 {
+            host.sendHeartbeat(notice: Heartbeat.noticeRestarting)
+            try await Task.sleep(for: .seconds(0.25))
+        }
+        XCTAssertEqual(manager.state, .connecting)
+        XCTAssertNil(manager.problem)
+        host.sendKeyframe(try FakeUDPHost.keyframe())
+        try await until("streaming", seconds: 15) { manager.state == .connected }
+    }
+
+    /// The same, but it never gets done, or it says nothing about a restart
+    /// and no picture comes: the iPad tries again by itself, as often as
+    /// after any picture that stopped. Then Try again is up.
+    func testNoPictureAfterTheGraphicsCardStartsTheOrdinaryAttempts() async throws {
+        for notice in [Heartbeat.noticeNone, Heartbeat.noticeRestarting] {
+            let host = FakeUDPHost()
+            var timing = fast
+            timing.restartAfterCardSeconds = 1
+            let manager = ConnectionManager(timing: timing)
+            defer { manager.cancel() }
+            var attempts: [Int] = []
+            let cycle = manager.$reconnectAttempt.sink { attempts.append($0) }
+            defer { cycle.cancel() }
+            manager.connect(host: "127.0.0.1", port: host.port)
+            try await waitingForTheCard(host, manager)
+            for _ in 0..<40 where !attempts.contains(1) {
+                host.sendHeartbeat(notice: notice)
+                try await Task.sleep(for: .seconds(0.1))
+            }
+            XCTAssertTrue(attempts.contains(1), "the iPad never tried again, notice \(notice)")
+            let answered = await Task.detached { (0..<NoPictureStreak.limit).filter { _ in host.acceptSession() }.count }.value
+            XCTAssertEqual(answered, NoPictureStreak.limit)
+            try await until("stopped, notice \(notice)") { manager.reconnectAttempt == 0 && manager.state == .disconnected }
+            XCTAssertEqual(manager.problem, .noPicture)
+            let more = await Task.detached { host.helloAttempts(within: 1) }.value
+            XCTAssertEqual(more, 0)
+        }
+    }
+
+    /// A passing error of the network ends the wait no more than it ends a
+    /// picture. A PC that is really gone goes silent.
+    func testAPassingNetworkErrorDoesNotEndTheWaitForTheGraphicsCard() async throws {
+        let host = FakeUDPHost()
+        var links: [UDPReceiver] = []
+        let manager = ConnectionManager(timing: fast, udpReceiver: { port in
+            links.append(UDPReceiver(port: port))
+            return links.last!
+        })
+        defer { manager.cancel() }
+        manager.connect(host: "127.0.0.1", port: host.port)
+        try await waitingForTheCard(host, manager)
+        let link = try XCTUnwrap(links.last)
+        link.onError?(LinkError(.receive, "UDP receive error: No route to host", underlying: POSIXError(.EHOSTUNREACH)))
+        try await Task.sleep(for: .seconds(0.3))
+        XCTAssertEqual(manager.state, .connecting)
+        XCTAssertEqual(manager.problem, .pcGraphicsCard(.screen))
+        host.sendKeyframe(try FakeUDPHost.keyframe())
+        try await until("streaming", seconds: 15) { manager.state == .connected }
+    }
+
+    /// Cancel on that screen ends the wait.
+    func testCancelEndsTheWaitForTheGraphicsCard() async throws {
+        let host = FakeUDPHost()
+        let manager = ConnectionManager(timing: fast)
+        manager.connect(host: "127.0.0.1", port: host.port)
+        try await waitingForTheCard(host, manager)
+        manager.cancel()
+        XCTAssertNil(manager.problem)
+        XCTAssertEqual(manager.state, .disconnected)
+        let asked = await Task.detached { host.helloAttempts(within: 1) }.value
+        XCTAssertEqual(asked, 0)
     }
 
     func testTheFirstFrameLineNamesTheSessionAndTheWait() async throws {
@@ -163,7 +318,6 @@ final class NoPictureTimeoutTests: XCTestCase {
         XCTAssertEqual(answered, NoPictureStreak.limit)
         try await until("stopped") { manager.reconnectAttempt == 0 && manager.state == .disconnected }
         XCTAssertEqual(manager.problem, .noPicture)
-        XCTAssertEqual(manager.problem?.actions, [.retry])
         XCTAssertNotNil(logged(manager, "Stopped reconnecting after 2 no-picture timeouts in a row"))
         let more = await Task.detached { host.helloAttempts(within: 1.5) }.value
         XCTAssertEqual(more, 0, "no attempt after the limit")

@@ -125,7 +125,8 @@ class WorkflowArtifactsTest(unittest.TestCase):
         condition = re.search(r"(?m)^    if: >-\n((?:^      .*\n)+)", review)
         self.assertTrue(condition, "the review job needs a job-level if")
         condition = " ".join(condition[1].split())
-        self.assertEqual(condition, "github.event_name == 'workflow_dispatch' || "
+        # A manual run can upload for internal testers only.
+        self.assertEqual(condition, "(github.event_name == 'workflow_dispatch' && !inputs.internal) || "
                                     "(github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))")
         self.assertIn("    needs: archive\n", review)
 

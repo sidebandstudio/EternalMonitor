@@ -32,9 +32,9 @@ when it cannot fit behind them.
 
 DXGI captures the selected desktop rectangle and composites the cursor. Synthetic
 capture supplies a deterministic moving pattern and an encoded frame counter on
-macOS and in tests. On fresh settings NVIDIA's encoders take BGRA and convert
-it on the graphics card, and every other encoder takes YUV420P (NV12 on Quick
-Sync); settings from earlier versions keep the input they saved.
+macOS and in tests. Unless someone picked another input, NVIDIA's encoders take
+BGRA and convert it on the graphics card, and every other encoder takes YUV420P
+(NV12 on Quick Sync).
 BGRA and Auto check the selected codec's advertised formats; software x264
 stays YUV. Windows converts with swscale, which reads the capture buffer
 directly (capture pads it by FFmpeg's 64 bytes); the macOS development path uses a tested Accelerate conversion with a
@@ -76,6 +76,7 @@ Rust and Swift share golden vectors and stable packet-type registry tests.
 | PING / PONG | Min-RTT clock estimate for end-to-end latency |
 | INPUT_EVENT | Normalized mouse/touch events, HID keys and UTF-16 text |
 | POINTER_SHAPE / POINTER_STATE | The Mirror's pointer image (chunked premultiplied BGRA and an invert mask) and its position, at most once a frame budget, for an iPad that draws the pointer itself (feature bit 5, host capability bit 6); the video then leaves the pointer out. The Second screen does the same when the running virtual display driver started with a hardware cursor (as the host's settings file sets it), which the host knows from its record of that start (boot and device arrival); a pointer image larger than that cursor's caps stays in the video. When the host can't tell, it does as 0.3.4: no pointer messages, and the pointer in the video. |
+| DEVICE_STATE / DEVICE_ASK | The device's own settings as kind and value pairs, sent after each change and with every heartbeat, and the changes the PC's user asked for, repeated until the device has read them (feature bit 11, host capability bit 12). The device decides and answers with what it has; a PC that isn't paired hears no settings and can change none. Unknown kinds are skipped, so a new setting needs no new message |
 | Audio | Sequenced Opus packets with discontinuity and capture timing |
 | BYE | User, background or shutdown teardown; the host ending a silent session |
 
@@ -95,7 +96,8 @@ both feed the same datagram classifier and assembler. Local burst measurements
 did not show a reason to change the default before physical iPad testing.
 
 For USB, the host's `transport/usbmuxd.rs` client connects to Apple's service at
-127.0.0.1:27015 on Windows (the development Mac uses its Unix socket). It discovers
+127.0.0.1:27015 on Windows (the development Mac uses its Unix socket). When no such
+service answers on Windows, `transport/cable/` reaches the iPad by itself. Either way the host discovers
 a device and requests a tunnel to iPad port 9877. The app listener binds only to
 loopback. EMLINK v1 starts with an eight-byte preamble, then a little-endian
 16-bit length and each existing datagram; invalid lengths over 1400 bytes fail
@@ -149,6 +151,81 @@ libraries' own log lines are never kept.
 `scripts/browser_viewer_check.js` runs the page in Chrome, WebKit or Firefox, by
 hand. Neither covers real Wi-Fi or a real display driver.
 
+## Camera
+
+An iPad's camera for the programs on a Windows 11 PC. Its pictures and messages
+are the bodies of a private connection's records, so there is no camera without
+one. On a Mac and on Windows 10 there is no such camera, and the app doesn't
+mention one.
+
+```
+iPad camera → CameraEncoder → CameraSender ─ private connection ─▶ camera/receiver
+camera/receiver → camera/fit → shared memory → camera DLL → Windows' camera service → programs
+```
+
+- `camera/` is the DLL that Windows' camera service loads. It hands programs the
+  host's newest picture in 1920x1080, 1280x720 or 640x480, or a still one while
+  there is none. It makes no connection and starts nothing.
+- `proto/src/camera/` has what the sides say to each other (`wire.rs`), the spare
+  pieces (`spare.rs`) and the still picture (`still.rs`).
+- `proto/src/camera/feed.rs` lays out the memory they share: three places for
+  each size, so that a program never waits for the host nor sees half a picture.
+  The other section tells the host which size a program takes.
+- `host/src/camera/pc_camera.rs` makes the camera for this user with
+  `MFCreateVirtualCamera`. It stays in the programs' lists while the app is
+  closed, and shows the still picture then. With Camera for video calls off in
+  Settings it is in no list. On an ARM PC Windows' service can't load the DLL:
+  there is no camera then, and Settings says so.
+- `host/src/camera/wishes.rs` decides whom to ask. A program has taken pictures
+  for a second without a break: every device that may is told its name, and asks.
+  The first yes wins, and holds for that program. No message starts a camera: the
+  PC says what is wanted, and a tap on the device does the rest. A program that
+  opens the camera again within three seconds keeps it, and another one asks.
+- `host/src/camera/words.rs` writes under the still picture what the person can
+  do, while no device is there and while one asks. Others in the call may see it.
+- `ios/EternalMonitor/Camera/` asks, takes, encodes in hardware and sends. It
+  stops when the app leaves the screen, when the program lets go, and three
+  seconds after the PC falls silent. The question, the red edge and Stop are in
+  a window of their own over everything else, from the yes on. With its own switch
+  off the device tells the PC so and asks nobody.
+
+Only programs of the user whose app runs get the picture, or make the question
+appear. Windows tells the DLL which program opened the camera, and the DLL
+passes its process on. The app asks Windows whose that is, and names in the
+shared memory the one program that may see. Windows' list of who uses the camera
+shows a program that joins later: with another user's in it, or one that Windows
+says nothing about, everybody gets the still picture. Programs that have the
+camera at the same time all get the same picture: Windows doesn't tell them apart.
+When the one with the yes ends, the next is asked about.
+
+Stop is behind nothing. On the device no byte leaves after the tap, while the
+camera itself may still be closing. On the PC it goes past the pictures that wait,
+and is told three times within 60 ms because one may get lost. A picture that is
+100 ms late isn't shown, and with 250 ms of them waiting the PC starts over. A
+camera that gives no picture for five seconds is off, and both sides say why.
+While one is on, the tray icon has a red dot and its window has Stop.
+
+Every eight pieces of a picture have a spare one, from which the PC makes any one
+of them that is lost. A piece that is still missing after 5 ms counts as lost, not
+as out of order, and is asked for again. The PC waits for it for 80 ms, and up to
+200 ms where the measured way there and back is long: a call is better in time
+than complete. A picture that builds on a lost one is never shown, and after a gap
+comes one that stands alone. The PC asks only so often of a device that sends
+nothing but broken pictures. Its report counts what was missing at the first try.
+Up to 2 % the picture may get better, over 10 % it gets less, and so it does when
+asking again wasn't enough: first fewer bits, then 720 lines instead of 1080, as
+also when the device gets warm. Never more than 8 pieces go at once, so that the
+second screen goes first.
+
+Setup registers the DLL, on Windows 11 with an Intel or AMD processor. It gives
+it a name from its contents, because Windows' service holds a used one for up to
+a minute: an update puts the new one beside it and changes where the class
+points. Uninstalling takes the camera, the class and the DLL away, also when an
+older Setup's uninstaller does it or a first install fails.
+
+`cargo run -p eternal-host --example test_camera -- start` shows a moving picture
+without a device, where the DLL is registered.
+
 ## Loss repair and adaptive bitrate
 
 The host retains exact first-transmission datagrams in a per-session history,
@@ -183,6 +260,16 @@ FFmpeg resamples to 48 kHz stereo and encodes 20 ms Opus packets at 128 kbps. Au
 is sent only when the host setting and client WANTS_AUDIO capability both allow
 it. UDP audio is unpaced; USB uses the existing frame wrapper.
 
+On a Mac, ScreenCaptureKit gives everything the Mac plays except EternalMonitor's
+own sound, with the Screen Recording permission the picture needs anyway. The sound
+stays on the Mac until the user chooses the device.
+
+While the device has the sound, the computer is silent, or plays too if the user
+wants both. A Mac is silent unless told otherwise. A PC is silent only for a device
+that says that it plays the sound (`SCREEN_SOUND`, or `sound` in a browser's word),
+so with an older app it plays as before. New installs move the sound; settings from
+before the choice keep both. [Why another process does it](docs/decisions.md).
+
 The iPad builds libopus from the pinned Swift package and uses one decoder path
 on simulator and device. A bounded jitter buffer starts at 60 ms, grows to 120 ms
 after repeated underruns and shrinks after sustained clean playback. Missing
@@ -202,9 +289,10 @@ failed attempts per source IP in a minute trigger the cooldown; the tracking map
 is bounded. Ten wrong codes from all addresses in ten minutes pause code pairing
 and change the code. Only a new pairing's ACK carries the token. QR links include
 the token. The iPad stores learned credentials in Keychain, clears rejected stale
-tokens, and offers Forget paired hosts. USB trusts physical access. This is
-access control over an unencrypted local connection; video, audio, input and
-pairing credentials are not confidential on the network.
+tokens, and offers Forget paired hosts. USB trusts physical access. Between
+versions 0.4 and newer the connection is encrypted with a key of the device's
+own; with an older version on either side, video, audio, input and pairing
+credentials are not confidential on the network.
 
 Touch coordinates are normalized within the displayed video, excluding letterbox
 bars. The host maps them through the captured output rectangle onto the Windows
@@ -230,6 +318,13 @@ Pointer buttons and hover share the same session gate. Edge duplicates carry
 one event ID, and disconnect releases held keys/buttons. The on-screen keyboard
 has sticky modifiers and navigation keys. Command maps to Ctrl by default, with
 an opt-in Win mapping; iPadOS retains its reserved shortcuts.
+
+## The deck
+
+Buttons on the phone or tablet that act on the computer. The computer owns the
+pages, asks its sources what each button is and does, and tells the device what
+to draw; the device sends which one was pressed. Only a paired device has them.
+[docs/deck.md](docs/deck.md) has the file, the messages and how to add a source.
 
 ## Host integration and verification
 

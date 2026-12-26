@@ -27,6 +27,10 @@ on:
         description: Build and scan, but publish nothing
         type: boolean
         default: false
+      branch:
+        description: With dry_run, build this branch instead
+        type: string
+        default: ""
   pull_request:
     paths:
       - .github/workflows/nightly.yml
@@ -67,7 +71,7 @@ jobs:
       - name: Choose the branch, commit and version
         id: plan
         env:
-          NIGHTLY_BRANCH: ${{ vars.NIGHTLY_BRANCH }}
+          NIGHTLY_BRANCH: ${{ inputs.dry_run && inputs.branch || vars.NIGHTLY_BRANCH }}
           DRY_RUN: ${{ inputs.dry_run }}
           # Reads the beta release's completion marker.
           GH_TOKEN: ${{ github.token }}

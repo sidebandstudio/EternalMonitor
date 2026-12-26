@@ -15,6 +15,27 @@ final class RelayKeyboardInputView: UIView, UIKeyInput {
     override var canBecomeFirstResponder: Bool { true }
     override var inputAccessoryView: UIView? { accessory }
     private var modifierButtons: [UInt16: UIButton] = [:]
+    /// Every key with its name in English.
+    private var keyNames: [(button: UIButton, name: String)] = []
+    /// Names Alt and Windows as a Mac's keyboard does. Same keys either way.
+    var macKeys = false {
+        didSet {
+            for (usage, button) in modifierButtons {
+                let name = Self.modifierName(usage, mac: macKeys)
+                button.configuration?.title = name.title
+                button.accessibilityLabel = L(.init(name.label))
+                if let key = keyNames.firstIndex(where: { $0.button === button }) { keyNames[key].name = name.label }
+            }
+        }
+    }
+
+    static func modifierName(_ usage: UInt16, mac: Bool) -> (title: String, label: String) {
+        switch usage {
+        case 0xe2: mac ? ("Option", "Option") : ("Alt", "Alt")
+        case 0xe3: mac ? ("Cmd", "Command") : ("Win", "Windows")
+        default: ("Ctrl", "Control")
+        }
+    }
     private weak var doneButton: UIButton?
 
     override func resignFirstResponder() -> Bool {
@@ -46,10 +67,11 @@ final class RelayKeyboardInputView: UIView, UIKeyInput {
         }
     }
 
-    /// Done and the key toggles' On and Off in the app's language, after a
-    /// switch in Settings.
+    /// Done, the keys' names and the toggles' On and Off in the app's
+    /// language, after a switch in Settings.
     func updateLanguage() {
         doneButton?.configuration?.title = L("Done")
+        for key in keyNames { key.button.accessibilityLabel = L(.init(key.name)) }
         for button in modifierButtons.values {
             button.accessibilityValue = button.isSelected ? L("On") : L("Off")
         }
@@ -61,6 +83,21 @@ final class RelayKeyboardInputView: UIView, UIKeyInput {
     private lazy var accessory: UIInputView = {
         let view = UIInputView(frame: CGRect(x: 0, y: 0, width: 700, height: 52), inputViewStyle: .keyboard)
         view.semanticContentAttribute = .forceLeftToRight
+        // iPadOS 27 draws nothing behind this bar: over a white window its
+        // white keys and yellow Done could hardly be seen.
+        // The ground reaches under the keyboard's rounded corners.
+        let ground = UIView()
+        ground.backgroundColor = UIColor(Theme.surface)
+        ground.isUserInteractionEnabled = false
+        ground.accessibilityIdentifier = "keyboard.ground"
+        ground.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(ground)
+        NSLayoutConstraint.activate([
+            ground.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            ground.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            ground.topAnchor.constraint(equalTo: view.topAnchor),
+            ground.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: 12)
+        ])
         let scroll = UIScrollView()
         scroll.semanticContentAttribute = .forceLeftToRight
         scroll.translatesAutoresizingMaskIntoConstraints = false
@@ -101,9 +138,13 @@ final class RelayKeyboardInputView: UIView, UIKeyInput {
             stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -4),
             stack.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor, constant: -8)
         ])
+        let modifiers = [0xe0, 0xe2, 0xe3].map { (usage: UInt16) -> (String, String, UInt16) in
+            let name = Self.modifierName(usage, mac: macKeys)
+            return (name.title, name.label, usage)
+        }
         let keys: [(String, String, UInt16)] = [
-            ("Esc", "Escape", 0x29), ("Tab", "Tab", 0x2b),
-            ("Ctrl", "Control", 0xe0), ("Alt", "Alt", 0xe2), ("Win", "Windows", 0xe3),
+            ("Esc", "Escape", 0x29), ("Tab", "Tab", 0x2b)
+        ] + modifiers + [
             ("←", "Left arrow", 0x50), ("↑", "Up arrow", 0x52),
             ("↓", "Down arrow", 0x51), ("→", "Right arrow", 0x4f),
             ("Home", "Home", 0x4a), ("End", "End", 0x4d), ("Del", "Delete", 0x4c)
@@ -115,7 +156,8 @@ final class RelayKeyboardInputView: UIView, UIKeyInput {
             configuration.baseForegroundColor = .label
             configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6)
             button.configuration = configuration
-            button.accessibilityLabel = label
+            button.accessibilityLabel = L(.init(label))
+            keyNames.append((button, label))
             button.accessibilityIdentifier = "keyboard.key.\(usage)"
             button.semanticContentAttribute = .forceLeftToRight
             button.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true

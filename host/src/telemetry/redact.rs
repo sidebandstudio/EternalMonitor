@@ -78,6 +78,7 @@ const COMMON_WORDS: &[&str] = &[
     "apple",
     "qualcomm",
     "realtek",
+    "eternalmonitor",
 ];
 
 /// Fields whose values are tokens, numbers or hardware descriptions. Outside
@@ -127,6 +128,8 @@ const DIAGNOSTIC_KEYS: &[&str] = &[
     "capture_size",
     "encoded_size",
     "usb_state",
+    "usb_way",
+    "usb_trouble",
     "wire_stream",
     "running",
     "version",
@@ -222,6 +225,8 @@ const DIAGNOSTIC_KEYS: &[&str] = &[
     "stream_input",
     "stream_resolution",
     "stream_usb_state",
+    "stream_usb_way",
+    "stream_usb_trouble",
     "stream_running",
     "stream_hevc",
     "stream_cpu_fallback",
@@ -474,9 +479,27 @@ impl Names {
         self.hardware.push(description);
     }
 
-    /// This PC's names, from its environment.
+    /// This PC's names, from its environment. A Mac app's has no computer
+    /// name; the system says it.
     fn current() -> Self {
         let var = |name| std::env::var(name).ok();
+        #[cfg(target_os = "macos")]
+        {
+            let mut names = Self::new(
+                var("HOME").as_deref(),
+                var("USER").as_deref(),
+                crate::discovery::full_hostname().as_deref(),
+            );
+            // Its host name is another one, made from the first.
+            let host = crate::discovery::system_hostname();
+            let host = Self::new(None, None, host.as_deref()).words;
+            names.words.extend(host);
+            names
+                .words
+                .sort_by_key(|word| std::cmp::Reverse(word.name.len()));
+            names
+        }
+        #[cfg(not(target_os = "macos"))]
         Self::new(
             var("USERPROFILE").as_deref(),
             var("USERNAME").as_deref(),
@@ -522,10 +545,23 @@ pub(crate) fn note_client_device(name: &str) {
     NAMES.write().note_device(name, DEVICE_NAME);
 }
 
+/// Uploads leave out what the user calls this computer.
+pub(crate) fn note_computer_name(name: &str) {
+    NAMES.write().note_device(name, COMPUTERNAME);
+}
+
 /// No device name inside `description`, a graphics card's, is replaced.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn note_hardware(description: &str) {
     NAMES.write().note_hardware(description);
+}
+
+/// `text` without the names uploads leave out, for a report whose sender
+/// leaves them out too.
+pub(crate) fn leave_out_names(text: &str) -> String {
+    let names = NAMES.read();
+    let lines: Vec<String> = text.lines().map(|line| redact(line, &names)).collect();
+    lines.join("\n")
 }
 
 /// `line` without the names in `names`. A log line's time and level stay.
@@ -1139,6 +1175,22 @@ mod tests {
             Some("maria"),
             Some("MARIA-DESKTOP"),
         )
+    }
+
+    /// A Mac's home folder, user and computer name go as a PC's do.
+    #[test]
+    fn a_macs_own_names_are_removed() {
+        let names = Names::new(
+            Some("/Users/maria"),
+            Some("maria"),
+            Some("Marias-MacBook-Pro"),
+        );
+        let line = redact(
+            &format!("{STAMP}  INFO Saved /Users/maria/Library/Logs/a.log on Marias-MacBook-Pro.local for maria"),
+            &names,
+        );
+        assert!(!line.to_lowercase().contains("maria"), "{line}");
+        assert!(line.contains("Library/Logs/a.log"), "{line}");
     }
 
     #[test]
@@ -1862,6 +1914,19 @@ mod tests {
                 r"dir=C:\Users\%USERNAME%\AppData"
             );
         }
+    }
+
+    /// What the user calls this computer stays out, unless it is this
+    /// program's own name.
+    #[test]
+    fn the_name_given_to_the_computer_is_left_out() {
+        let mut names = Names::new(None, None, None);
+        names.note_device("Main PC", COMPUTERNAME);
+        names.note_device("EternalMonitor", COMPUTERNAME);
+        assert_eq!(
+            redact("EternalMonitor shows Main PC now", &names),
+            "EternalMonitor shows %COMPUTERNAME% now"
+        );
     }
 
     /// Diagnostic fields keep their tokens, so the daily check still reads

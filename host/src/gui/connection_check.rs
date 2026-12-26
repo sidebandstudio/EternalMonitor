@@ -1,20 +1,32 @@
-//! The Stream page's manual connection check. The status of a cable,
-//! driver or firewall never stands in for a picture on the other device.
+//! What stands between an iPad and this PC: the home page names the first
+//! thing in the way, and Help > Check connection lists them all. The status
+//! of a cable, driver or firewall never stands in for a picture on the other
+//! device.
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, Frame, Margin, Stroke};
 
+use super::cable_window;
 use super::icons::Icon;
-use super::page_stream::{
-    apple_devices_action, firewall_fix_action, firewall_fix_offered, INSTALLER_URL,
-};
+use super::mac_permission::Permission;
+use super::notices::{firewall_fix_action, firewall_fix_offered, firewall_notice, INSTALLER_URL};
+use super::port_notice::{mac_port_notice_text, port_notice_text};
 use super::theme::*;
 use super::widgets::{self, Tone};
-use super::{AnalyzerApp, ClientSnapshot, StatsSnapshot, StreamState};
-use crate::control::VddStatus;
+use super::{
+    open_system_settings, open_windows_page, AnalyzerApp, ClientSnapshot, Platform, StatsSnapshot,
+    StreamState,
+};
+use crate::control::{SupervisorCommand, VddStatus};
 use crate::firewall;
+use crate::fix::Problem;
+use crate::i18n::{tr, trf};
 use crate::network::ListenOn;
+use crate::relaunch::Reason;
+use crate::transport::cable::way::{Order, Say};
+use crate::transport::session::Connections;
+use crate::transport::v3::NoList;
 use crate::updates::{self, OlderSide};
 use crate::vdd::VddTaskHealth;
 use crate::vdd_device::DeviceState;
@@ -164,6 +176,37 @@ fn replacement(
     Some(detect(port)).filter(|next| next != previous)
 }
 
+/// Work the shown address out again on a thread of its own: the network may
+/// come up, or be another one, after the stream started.
+pub(super) fn refresh_address(shared: &crate::control::SharedControl) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static READING: AtomicBool = AtomicBool::new(false);
+    // The transport follows a chosen network by itself.
+    if *shared.listen_on.lock() != ListenOn::All || READING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let shared = shared.clone();
+    let spawned = std::thread::Builder::new()
+        .name("address-read".into())
+        .spawn(move || {
+            let previous = super::PIPELINE_STATS.lock().listen_addr.clone();
+            let updated = crate::network::listed()
+                .and_then(|adapters| replacement(&adapters, &previous, super::detect_local_ip));
+            if let Some(address) = updated {
+                let mut readings = Readings {
+                    address_update: Some((previous, address)),
+                    ..Default::default()
+                };
+                let choice = shared.listen_on.lock().clone();
+                readings.apply_address(&choice, &mut super::PIPELINE_STATS.lock().listen_addr);
+            }
+            READING.store(false, Ordering::SeqCst);
+        });
+    if spawned.is_err() {
+        READING.store(false, Ordering::SeqCst);
+    }
+}
+
 /// How the connected iPad reaches this PC.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Link {
@@ -193,18 +236,53 @@ impl State {
     }
 }
 
+/// The label [`AnalyzerApp::action_button`] gives `action`, in English.
+pub(super) fn action_label(action: Action) -> Option<&'static str> {
+    Some(match action {
+        Action::None => return None,
+        Action::Firewall(_) => "Fix it",
+        Action::Security => "Open Windows Security",
+        Action::Cable { fix: true } => "Fix it",
+        Action::Cable { fix: false } => "Use Wi-Fi",
+        Action::Installer => "Download installer",
+        Action::Start => "Start streaming",
+        Action::Retry => "Try again",
+        Action::Network => "Open network settings",
+        Action::Permission(_) => "Open System Settings",
+        Action::Reopen => "Reopen EternalMonitor",
+        Action::StartOver => "Start over",
+    })
+}
+
+/// The one button that helps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Action {
+pub(super) enum Action {
     None,
     Firewall(u16),
-    Apple(bool),
+    /// Windows Security, where the user turns off a block only they can.
+    Security,
+    /// The repair of the cable, or going on over Wi-Fi.
+    Cable {
+        fix: bool,
+    },
     Installer,
     Start,
+    /// Look at the port again now.
+    Retry,
+    /// The network settings.
+    Network,
+    /// Open the app again.
+    Reopen,
+    /// macOS' page for this permission.
+    Permission(Permission),
+    /// Begin the list of paired devices again.
+    StartOver,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct Row {
     icon: Icon,
+    /// In English, as in [`summary`].
     title: &'static str,
     state: State,
     detail: &'static str,
@@ -245,35 +323,34 @@ fn network(
     match stream {
         StreamState::Off => row(
             Attention,
-            "Streaming is off. Start it so your iPad can connect.",
+            tr("Streaming is off. Start it so your iPad can connect."),
         )
         .action(Action::Start),
         StreamState::WaitingForPort => row(
             Attention,
-            "Windows couldn't open the stream port. Click Done to see details on Stream.",
-        ),
+            tr("Something uses the connection your iPad needs. Click Done to see what."),
+        )
+        .action(Action::Retry),
         StreamState::Starting | StreamState::Recovering | StreamState::ShuttingDown => row(
             Waiting,
-            "The stream is changing. Check again once it settles.",
+            tr("The stream is changing. Check again in a moment."),
         ),
-        _ if active_wifi => row(Good, "Your iPad connected over the network."),
-        _ if checking => row(Checking, "Looking for the PC address on an active adapter…"),
+        _ if active_wifi => row(Good, tr("Your iPad is connected over the network.")),
+        _ if checking => row(Checking, tr("Looking for your network…")),
         _ if present == Some(false) => row(
             Attention,
-            "The PC address is unavailable. Reconnect the PC to your network, then check again.",
-        ),
+            tr("This PC isn't on a network. Connect it to Wi-Fi or Ethernet, then check again."),
+        )
+        .action(Action::Network),
         _ if present.is_none() => row(
             Unknown,
-            "Could not confirm a local address. Check the PC's network connection.",
+            tr("Couldn't check the network. Make sure this PC is connected."),
         ),
         _ if !listed => row(
             Attention,
-            "Discovery is unavailable. Scan the QR code on Stream instead.",
+            tr("Your iPad may not find this PC by itself. Scan the QR code instead."),
         ),
-        _ => row(
-            Good,
-            "This PC has a local address and is advertising on the network.",
-        ),
+        _ => row(Good, tr("This PC is on a network and ready for your iPad.")),
     }
 }
 
@@ -282,66 +359,60 @@ fn firewall_row(report: Option<&firewall::Report>, waiting: bool, link: Link) ->
     let row = |status, detail| Row::new(Icon::Lock, "Windows Firewall", status, detail);
     match link {
         // Whatever the rules say, this iPad got through. No repair needed.
-        Link::Wifi => return row(Good, "Your iPad is connected through it."),
+        Link::Wifi => return row(Good, tr("It lets your iPad through.")),
         Link::Usb => {
             return row(
                 Unknown,
-                "Not needed over USB. Unplug the cable to check Wi-Fi.",
+                tr("A cable doesn't need it. Unplug the cable to check Wi-Fi."),
             )
         }
         Link::None => {}
     }
     if waiting {
-        return row(Checking, "Reading the active Windows Firewall rules…");
+        return row(Checking, tr("Checking the firewall…"));
     }
     match report {
         Some(r) if firewall_fix_offered(Some(r)) => row(
             Attention,
-            "A rule blocks EternalMonitor. Fix it asks Windows for permission.",
+            tr("It's blocking EternalMonitor. Click Fix it, and Windows asks for permission."),
         )
         .action(Action::Firewall(r.port))
         .issue("firewall"),
         Some(r) if r.certain_block().is_some() => row(
             Attention,
-            "Windows blocks incoming connections. Check your network policy or use USB.",
+            tr("Windows blocks all incoming connections. Allow them in Windows Security, or use a cable."),
         )
+        .action(Action::Security)
         .issue("firewall"),
         Some(r) if matches!(r.verdict(), "allowed" | "off") && !r.profiles.is_empty() => row(
             Good,
-            "No Windows Firewall block detected. Other security apps aren't checked.",
+            tr("It isn't blocking EternalMonitor. Other security apps aren't checked."),
         ),
         _ => row(
             Unknown,
-            "Could not confirm the firewall rules for this network.",
+            tr("Couldn't check the firewall for this network."),
         ),
     }
 }
 
-fn cable(on_usb: bool, on_wifi: bool, plugged: bool, reachable: bool, installed: bool) -> Row {
+fn cable(on_usb: bool, on_wifi: bool, cables: Cables) -> Row {
     use State::*;
     let row = |status, detail| Row::new(Icon::Plug, "USB cable", status, detail);
     if on_usb {
-        row(Good, "Your iPad connected over USB.")
-    } else if !plugged {
-        row(Waiting, "No cable detected. USB is optional on Wi-Fi.")
-    } else if !reachable {
-        row(
-            Attention,
-            if on_wifi {
-                "Cable detected, still using Wi-Fi. Keep Apple Devices open on this PC."
-            } else {
-                "Keep Apple Devices open on the PC and unlock your iPad."
-            },
-        )
-        .action(Action::Apple(installed))
-        .issue("usb_service")
+        row(Good, tr("Your iPad is connected with the cable."))
+    } else if cables.devices == 0 {
+        row(Waiting, tr("No cable found. You don't need one on Wi-Fi."))
+    } else if let Some((title, _, fix)) = cable_window::card(cables.say, cables.iphone) {
+        row(Attention, title)
+            .action(Action::Cable { fix })
+            .issue("usb_service")
     } else {
         row(
             Waiting,
             if on_wifi {
-                "Cable detected, still using Wi-Fi. Check Trust on the iPad and tap Connect USB if paused."
+                tr("The cable is in, but your iPad still uses Wi-Fi. On the iPad, tap Trust if it asks.")
             } else {
-                "Unlock your iPad and open EternalMonitor. Tap Connect USB if paused."
+                tr("Unlock your iPad and open EternalMonitor on it.")
             },
         )
     }
@@ -358,51 +429,54 @@ fn display(
     use VddStatus::*;
     let row = |status, detail| Row::new(Icon::Display, "Second screen", status, detail);
     if status == Active {
-        return row(Good, "Windows is using the virtual display.");
+        return row(Good, tr("Windows is using it."));
     }
     if unsupported {
-        return row(Waiting, "Use Mirror my screen on this version of Windows.");
+        return row(
+            Waiting,
+            tr("It works on some Windows 10 PCs, but not on this one. Use Mirror."),
+        );
     }
     if status == Attaching {
-        return row(Checking, "Windows is starting the display…");
+        return row(Checking, tr("Windows is starting it…"));
     }
     if tasks == VddTaskHealth::NotResponding {
         return row(
             Attention,
-            "A driver task is not responding. Restart the PC before trying again.",
+            tr("Windows' display driver stopped responding. Restart the PC."),
         );
     }
     if tasks == VddTaskHealth::TasksMissing {
         return row(
             Attention,
-            "Windows could not find the display tasks. Run Setup again to repair them.",
+            tr("Part of it is missing. Run Setup again to add it."),
         )
         .action(Action::Installer)
         .issue("second_screen_tasks");
     }
     if checking {
-        return row(Checking, "Checking for the virtual display driver…");
+        return row(Checking, tr("Checking the display driver…"));
     }
     match device {
         Some(DeviceState::Missing | DeviceState::NoDriver | DeviceState::Problem(1 | 18 | 28)) => {
             row(
                 Attention,
-                "Windows could not find the display driver. Run Setup to install it.",
+                tr("Its display driver isn't installed. Run Setup to add it."),
             )
             .action(Action::Installer)
         }
         Some(DeviceState::Problem(52)) => row(
             Attention,
-            "Windows blocked the driver's signature. Use Mirror my screen for now.",
+            tr("Windows blocked its display driver. Use Mirror for now."),
         ),
         _ if status == TaskFailed => row(
             Attention,
-            "A display task failed. Click Done to see the repair steps on Stream.",
+            tr("It didn't start. Click Done to see what to do."),
         )
         .issue("second_screen_tasks"),
         _ if status == Failed => row(
             Attention,
-            "The display didn't start. Click Done to see the warning on Stream.",
+            tr("It didn't start. Click Done to see what to do."),
         )
         .issue("second_screen"),
         // The driver is deliberately disabled while there is no receiver.
@@ -413,37 +487,241 @@ fn display(
             | DeviceState::Ready,
         ) => row(
             Waiting,
-            "Driver installed. Connect an iPad and select Second screen to test it.",
+            tr("It's installed. Connect your iPad and choose Second screen to use it."),
         ),
         Some(DeviceState::Problem(_)) => row(
             Attention,
-            "Windows reported a display driver problem. Check Device Manager.",
+            tr("Windows reports a problem with its display driver. Restart the PC."),
         ),
         None => row(
             Unknown,
-            "Couldn't verify the display driver. Mirroring doesn't require it.",
+            tr("Couldn't check its display driver. Mirror works without it."),
         ),
     }
 }
 
 fn versions(connected: bool, mismatch: Option<OlderSide>) -> Row {
     use State::*;
-    let row = |status, detail| Row::new(Icon::Tablet, "App compatibility", status, detail);
+    let row = |status, detail| Row::new(Icon::Tablet, "App versions", status, detail);
     if connected {
-        return row(Good, "The PC and iPad apps connected successfully.");
+        return row(Good, tr("The apps on your PC and iPad work together."));
     }
     match mismatch {
-        Some(OlderSide::Pc) => {
-            row(Attention, "Update the Windows app, then reconnect.").issue("version")
-        }
+        Some(OlderSide::Pc) => row(
+            Attention,
+            tr("Update EternalMonitor on this PC, then connect again."),
+        )
+        .issue("version"),
         Some(_) => row(
             Attention,
-            "Update EternalMonitor on your iPad, then reconnect.",
+            tr("Update EternalMonitor on your iPad, then connect again."),
         )
         .issue("version"),
         None => row(
             Waiting,
-            "Try connecting to check whether the two apps work together.",
+            tr("Connect your iPad to check that both apps work together."),
+        ),
+    }
+}
+
+/// The first thing on this PC that keeps an iPad from connecting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct InTheWay {
+    /// A few words for the picture of the desk.
+    pub status: &'static str,
+    pub title: String,
+    pub body: String,
+    pub action: Action,
+    /// An iPad can connect meanwhile: only the cable waits for this, or, on
+    /// a Mac, touch and the keyboard.
+    pub still_connects: bool,
+}
+
+/// What is on the cables: see [`crate::stats::PipelineStats::usb_devices`].
+#[derive(Clone, Copy)]
+struct Cables {
+    reachable: bool,
+    /// iPhones and iPads, whether Windows can reach them or not.
+    devices: usize,
+    ipads: usize,
+    say: Say,
+    iphone: bool,
+}
+
+impl Cables {
+    fn of(snap: &StatsSnapshot) -> Self {
+        Self {
+            reachable: snap.usb_service_reachable,
+            devices: snap.usb_devices + snap.usb_cabled_devices,
+            ipads: snap.usb_ipads,
+            say: snap.cable.say,
+            iphone: snap.cable.iphone,
+        }
+    }
+}
+
+/// `online`: this PC has an address on a network. `port` is what to say
+/// about the stream's port while something holds it. None while an iPad is
+/// connected, and for anything that isn't certain.
+fn in_the_way(
+    stream: StreamState,
+    online: bool,
+    port: Option<(String, String)>,
+    report: Option<&firewall::Report>,
+    cables: Cables,
+) -> Option<InTheWay> {
+    let network = network(stream, true, Some(online), false, false);
+    let firewall = firewall_row(report, false, Link::None);
+    let cable = cable(false, false, cables);
+    let wrong = |row: &Row| row.state == State::Attention;
+    // Without the stream nothing works. Then the cable, when the user has
+    // plugged an iPad in. What may be a phone that charges comes last.
+    let row = if matches!(network.action, Action::Start | Action::Retry) {
+        network
+    } else if cables.ipads > 0 {
+        [cable, network, firewall].into_iter().find(wrong)?
+    } else {
+        [network, firewall, cable].into_iter().find(wrong)?
+    };
+    let way = |status, (title, body): (&str, &str)| InTheWay {
+        status,
+        title: title.into(),
+        body: body.into(),
+        action: row.action,
+        still_connects: false,
+    };
+    Some(match row.action {
+        Action::Start => way(
+            tr("Streaming is off"),
+            (
+                tr("Streaming is off"),
+                tr("Click Start streaming so your iPad can connect."),
+            ),
+        ),
+        // This copy's own last stream lets go of the port by itself.
+        Action::Retry => {
+            let (title, body) = port?;
+            way(tr("Something is in the way"), (&title, &body))
+        }
+        Action::Network => way(
+            tr("No network"),
+            (
+                tr("This PC isn't on a network"),
+                // An iPad's cable that didn't work came first.
+                if cables.ipads > 0 {
+                    tr("Your cable works without one: open EternalMonitor on your iPad.")
+                } else {
+                    tr("Connect it to Wi-Fi or Ethernet, or plug your iPad in with a cable.")
+                },
+            ),
+        ),
+        Action::Firewall(_) | Action::Security => way(
+            tr("Can't reach your iPad"),
+            firewall_notice(report, cables.reachable)?,
+        ),
+        Action::Cable { .. } => {
+            let (title, body, _) = cable_window::card(cables.say, cables.iphone)?;
+            InTheWay {
+                still_connects: !wrong(&network) && !wrong(&firewall),
+                ..way(tr("The cable isn't ready"), (title, body))
+            }
+        }
+        Action::None
+        | Action::Installer
+        | Action::Reopen
+        | Action::Permission(_)
+        | Action::StartOver => return None,
+    })
+}
+
+/// [`in_the_way`] on a Mac: no firewall, driver or app of Apple's stands
+/// between, but macOS may still want a permission. `sharing_stopped`: the
+/// user stopped it in macOS' own menu. `cabled`: an iPhone or iPad is on a
+/// cable, which works without a network.
+fn mac_in_the_way(
+    stream: StreamState,
+    sharing_stopped: bool,
+    online: bool,
+    port: Option<(String, String)>,
+    permission: Option<Permission>,
+    sent: bool,
+    cabled: bool,
+) -> Option<InTheWay> {
+    let way = |status, title: &str, body: &str, action| {
+        Some(InTheWay {
+            status,
+            title: title.into(),
+            body: body.into(),
+            action,
+            still_connects: false,
+        })
+    };
+    match stream {
+        StreamState::Off if sharing_stopped => {
+            return way(
+                tr("Streaming is off"),
+                tr("You stopped sharing this Mac's screen"),
+                tr("That was in the macOS menu bar. Click Start streaming to share it again."),
+                Action::Start,
+            )
+        }
+        StreamState::Off => {
+            return way(
+                tr("Streaming is off"),
+                tr("Streaming is off"),
+                tr("Click Start streaming so your iPhone or iPad can connect."),
+                Action::Start,
+            )
+        }
+        StreamState::WaitingForPort => {
+            let (title, body) = port?;
+            return way(tr("Something is in the way"), &title, &body, Action::Retry);
+        }
+        StreamState::Starting | StreamState::Recovering | StreamState::ShuttingDown => return None,
+        StreamState::Ready | StreamState::Streaming | StreamState::Paused => {}
+    }
+    if permission != Some(Permission::ScreenRecording) && !online {
+        return way(
+            tr("No network"),
+            tr("This Mac isn't on a network"),
+            if cabled {
+                tr("Your cable works without one: open EternalMonitor on your iPhone or iPad.")
+            } else {
+                tr("Connect it to Wi-Fi or Ethernet, or plug your iPhone or iPad in with a cable.")
+            },
+            Action::Network,
+        );
+    }
+    permission.map(|permission| permission.in_the_way(sent))
+}
+
+/// Without the list of paired devices only older apps connect, if those may.
+fn no_list(platform: Platform, why: NoList, older: bool) -> InTheWay {
+    let (title, body) = no_list_text(platform, why);
+    InTheWay {
+        status: tr("Nothing can connect"),
+        title: title.into(),
+        body: body.into(),
+        action: match why {
+            NoList::Unreadable => Action::StartOver,
+            NoList::Unsigned => Action::None,
+        },
+        still_connects: older,
+    }
+}
+
+pub(super) fn no_list_text(platform: Platform, why: NoList) -> (&'static str, &'static str) {
+    match why {
+        NoList::Unreadable => (
+            platform.says(
+                tr("This PC can't read its list of iPads"),
+                tr("This Mac can't read its list of devices"),
+            ),
+            tr("Start over, then pair each iPad again. Your settings stay as they are."),
+        ),
+        NoList::Unsigned => (
+            tr("This copy can't make a private connection"),
+            tr("This is a test copy, and macOS doesn't let a test copy keep the keys. Use the finished EternalMonitor instead."),
         ),
     }
 }
@@ -460,6 +738,131 @@ fn summary(rows: &[Row]) -> String {
 }
 
 impl AnalyzerApp {
+    /// What the home page puts where the iPad goes when this PC keeps it
+    /// from connecting.
+    pub(super) fn in_the_way(
+        &self,
+        snap: &StatsSnapshot,
+        client: &ClientSnapshot,
+    ) -> Option<InTheWay> {
+        if client.peer.is_some() {
+            return None;
+        }
+        let stream = StreamState::of(snap, client);
+        let shared = &self.control.shared;
+        if !matches!(stream, StreamState::Off | StreamState::WaitingForPort) {
+            if let Some(Err(why)) = crate::transport::v3::paired(shared) {
+                let older = shared.session.lock().connections() == Connections::Both;
+                return Some(no_list(self.platform, why, older));
+            }
+        }
+        let held = crate::startup::port::held();
+        let way = match self.platform {
+            Platform::Windows => in_the_way(
+                stream,
+                snap.online(),
+                held.as_ref().and_then(port_notice_text),
+                firewall::latest().as_ref(),
+                Cables::of(snap),
+            ),
+            Platform::Mac => mac_in_the_way(
+                stream,
+                #[cfg(target_os = "macos")]
+                self.control
+                    .shared
+                    .sharing_stopped
+                    .load(std::sync::atomic::Ordering::SeqCst),
+                #[cfg(not(target_os = "macos"))]
+                false,
+                snap.online(),
+                held.as_ref().and_then(mac_port_notice_text),
+                client.permission,
+                self.sent_for_screen_recording,
+                snap.usb_ipads > 0,
+            ),
+        };
+        // One click brings a disconnected iPad back over its cable.
+        way.filter(|way| {
+            matches!(way.action, Action::Start | Action::Retry) || !self.disconnected(snap)
+        })
+    }
+
+    pub(super) fn check_connection(&mut self, snap: &StatsSnapshot) {
+        self.connection_check = Some(Check::start(snap, &self.control.shared.listen_on.lock()));
+    }
+
+    /// The button for `action`.
+    pub(super) fn action_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        action: Action,
+        snap: &StatsSnapshot,
+    ) {
+        let button =
+            |ui: &mut egui::Ui, label| widgets::button(ui, Tone::Primary, None, label).clicked();
+        match action {
+            Action::None => {}
+            Action::Firewall(port) => {
+                firewall_fix_action(ui, crate::firewall_fix::progress(), port)
+            }
+            Action::Cable { fix: true } => {
+                if button(ui, tr("Fix it")) {
+                    self.connection_check = None;
+                    self.fix_a_problem(Some(Problem::Cable));
+                }
+            }
+            Action::Cable { fix: false } => {
+                if button(ui, tr("Use Wi-Fi")) {
+                    crate::transport::cable::order(Order::UseWifi);
+                }
+            }
+            Action::Installer => {
+                widgets::link(ui, tr("Download installer"), INSTALLER_URL);
+            }
+            Action::Start => {
+                if button(ui, tr("Start streaming")) {
+                    self.run_header_command(SupervisorCommand::Start, snap.stream_start_attempt);
+                }
+            }
+            Action::Retry => {
+                if button(ui, tr("Try again")) {
+                    self.run_header_command(SupervisorCommand::Restart, snap.stream_start_attempt);
+                }
+            }
+            Action::Security => {
+                if button(ui, tr("Open Windows Security")) {
+                    open_windows_page("windowsdefender://network");
+                }
+            }
+            Action::Network => {
+                if button(ui, tr("Open network settings")) {
+                    match self.platform {
+                        Platform::Windows => open_windows_page("ms-settings:network"),
+                        Platform::Mac => {
+                            open_system_settings("com.apple.Network-Settings.extension")
+                        }
+                    }
+                }
+            }
+            Action::Permission(permission) => {
+                if button(ui, tr("Open System Settings")) {
+                    self.sent_for_screen_recording |= permission == Permission::ScreenRecording;
+                    permission.open_settings();
+                }
+            }
+            Action::StartOver => {
+                if button(ui, tr("Start over")) {
+                    self.start_pairing_over();
+                }
+            }
+            Action::Reopen => {
+                if button(ui, tr("Reopen EternalMonitor")) {
+                    self.restart_now(Reason::Plain);
+                }
+            }
+        }
+    }
+
     pub(super) fn draw_connection_check(
         &mut self,
         ctx: &egui::Context,
@@ -504,13 +907,7 @@ impl AnalyzerApp {
                 reading,
             ),
             firewall_row(report.as_ref(), waiting, link),
-            cable(
-                client.on_usb(),
-                wifi,
-                snap.usb_cabled_devices > 0 || snap.usb_devices > 0,
-                snap.usb_service_reachable,
-                snap.apple_devices_installed,
-            ),
+            cable(client.on_usb(), wifi, Cables::of(snap)),
             display(
                 status,
                 crate::vdd::task_health(),
@@ -523,7 +920,6 @@ impl AnalyzerApp {
         let mut done = false;
         let mut recheck = false;
         let mut feedback = false;
-        let mut start = false;
         let modal = egui::Modal::new(egui::Id::new("connection-check"))
             .backdrop_color(Color32::from_black_alpha(175))
             .frame(
@@ -534,94 +930,67 @@ impl AnalyzerApp {
                     .inner_margin(Margin::same(22)),
             )
             .show(ctx, |ui| {
+                widgets::dialog(ui, tr("Check connection"));
                 ui.set_width((ctx.content_rect().width() - 80.0).clamp(300.0, 570.0));
-                widgets::card_header(ui, "Connection check", |ui| {
-                    done = widgets::button(ui, Tone::Secondary, None, "Done").clicked();
+                widgets::card_header(ui, tr("Check connection"), |ui| {
+                    done = widgets::button(ui, Tone::Secondary, None, tr("Done")).clicked();
                 });
                 ui.add_space(6.0);
-                egui::ScrollArea::vertical()
-                    .id_salt("connection-results")
-                    .max_height((ctx.content_rect().height() - 188.0).max(120.0))
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        for row in &rows {
-                            widgets::divider(ui);
-                            let (icon, color) = match row.state {
-                                State::Attention => (Icon::Warning, WARNING),
-                                State::Good => (Icon::Check, ACCENT),
-                                State::Checking => (Icon::Activity, TEXT_MUTED),
-                                _ => (row.icon, TEXT_MUTED),
-                            };
-                            let width = match row.action {
-                                Action::Apple(_) => 174.0,
-                                Action::Start | Action::Installer => 148.0,
-                                _ => 114.0,
-                            };
-                            widgets::icon_row(
-                                ui,
-                                icon,
-                                color,
-                                row.title,
-                                row.detail,
-                                width,
-                                |ui| match row.action {
-                                    Action::Firewall(port) => firewall_fix_action(
-                                        ui,
-                                        crate::firewall_fix::progress(),
-                                        port,
-                                    ),
-                                    Action::Apple(installed) => apple_devices_action(ui, installed),
-                                    Action::Start => {
-                                        start = widgets::button(
-                                            ui,
-                                            Tone::Secondary,
-                                            None,
-                                            "Start streaming",
-                                        )
-                                        .clicked()
-                                    }
-                                    Action::Installer => {
-                                        widgets::link(ui, "Download installer", INSTALLER_URL);
-                                    }
-                                    Action::None => {
-                                        widgets::badge(ui, row.state.label(), color);
-                                    }
-                                },
-                            );
-                        }
-                        if let Some(issue) =
-                            rows.iter().rev().filter_map(|row| row.issue).find(|issue| {
-                                matches!(
-                                    *issue,
-                                    "second_screen_tasks" | "second_screen" | "usb_service"
-                                )
-                            })
-                        {
-                            widgets::divider(ui);
-                            check.beta_row(ui, issue, &self.updates);
-                        }
-                    });
+                let height = (ctx.content_rect().height() - 188.0).max(120.0);
+                results(ui, height, |ui| {
+                    for row in &rows {
+                        widgets::divider(ui);
+                        let (icon, color) = match row.state {
+                            State::Attention => (Icon::Warning, WARNING),
+                            State::Good => (Icon::Check, ACCENT),
+                            State::Checking => (Icon::Activity, TEXT_MUTED),
+                            _ => (row.icon, TEXT_MUTED),
+                        };
+                        // A badge's text is smaller than a button's.
+                        let label = action_label(row.action).unwrap_or(row.state.label());
+                        let width = widgets::button_width(ui, None, tr(label));
+                        widgets::icon_row(
+                            ui,
+                            icon,
+                            color,
+                            tr(row.title),
+                            row.detail,
+                            width,
+                            |ui| match row.action {
+                                Action::None => {
+                                    widgets::badge(ui, tr(row.state.label()), color);
+                                }
+                                action => self.action_button(ui, action, snap),
+                            },
+                        );
+                    }
+                    if let Some(issue) =
+                        rows.iter().rev().filter_map(|row| row.issue).find(|issue| {
+                            matches!(
+                                *issue,
+                                "second_screen_tasks" | "second_screen" | "usb_service"
+                            )
+                        })
+                    {
+                        widgets::divider(ui);
+                        check.beta_row(ui, issue, &self.updates);
+                    }
+                });
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
                     recheck = widgets::button_ex(
                         ui,
                         Tone::Secondary,
                         Some(Icon::Refresh),
-                        "Check again",
+                        tr("Check again"),
                         !(waiting || reading),
                         0.0,
                     )
                     .clicked();
-                    feedback =
-                        widgets::button(ui, Tone::Ghost, Some(Icon::Mail), "Get help").clicked();
+                    feedback = widgets::button(ui, Tone::Ghost, Some(Icon::Mail), tr("Get help"))
+                        .clicked();
                 });
             });
-        if start {
-            self.run_header_command(
-                crate::control::SupervisorCommand::Start,
-                snap.stream_start_attempt,
-            );
-        }
         if feedback {
             self.open_check_feedback(summary(&rows));
         } else if !done && !modal.should_close() {
@@ -636,6 +1005,27 @@ impl AnalyzerApp {
     }
 }
 
+/// The rows, which scroll where the window is too low for them, and then keep
+/// clear of the scroll bar.
+fn results(ui: &mut egui::Ui, height: f32, rows: impl FnOnce(&mut egui::Ui)) {
+    let scrolls = ui.id().with("results-scroll");
+    let bar = match ui.data(|data| data.get_temp(scrolls)) {
+        Some(true) => 14.0,
+        _ => 0.0,
+    };
+    let part = egui::ScrollArea::vertical()
+        .id_salt("connection-results")
+        .max_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.set_max_width(ui.available_width() - bar);
+            rows(ui);
+            widgets::follow_focus(ui);
+        });
+    let now = part.content_size.y > part.inner_rect.height() + 0.5;
+    ui.data_mut(|data| data.insert_temp(scrolls, now));
+}
+
 impl Check {
     fn beta_row(&mut self, ui: &mut egui::Ui, issue: &'static str, seen: &updates::Updater) {
         if self.beta.as_ref().is_some_and(|(key, _)| *key != issue) {
@@ -643,38 +1033,39 @@ impl Check {
         }
         let status = self.beta.as_ref().map(|(_, status)| status);
         let mut lookup = false;
+        let beta_fixes = tr("Beta fixes");
         match status {
-            None => widgets::setting_row(
-                ui,
-                "Beta fixes",
-                "Check for a test build for this problem. Nothing installs automatically.",
-                138.0,
-                |ui| {
-                    lookup =
-                        widgets::button(ui, Tone::Secondary, None, "Check for a fix").clicked();
-                },
-            ),
             Some(Beta::Looking { .. }) => {
-                ui.label(muted("Checking for a matching Beta…"));
+                widgets::wrapped(ui, tr("Looking for a Beta fix…"), muted);
             }
             Some(Beta::NoMatch) => {
-                ui.label(muted("No matching Beta fix is listed for this version."));
-            }
-            Some(Beta::Failed) => {
-                widgets::setting_row(
-                    ui,
-                    "Beta fixes",
-                    "Couldn't check for a Beta fix. Check your internet connection.",
-                    112.0,
-                    |ui| {
-                        lookup = widgets::button(ui, Tone::Secondary, None, "Try again").clicked();
-                    },
-                );
+                widgets::wrapped(ui, tr("No Beta fix for this version yet."), muted);
             }
             Some(Beta::Available(version)) => {
-                let message = format!("Beta {version} may help. Check the version before installing. Beta builds can have bugs.");
-                widgets::setting_row(ui, "Optional Beta", &message, 110.0, |ui| {
-                    widgets::link(ui, "View Beta", BETA_PAGE);
+                let text = trf(
+                    "Beta {version} may help. Betas can have bugs.",
+                    &[("version", version)],
+                );
+                let view = tr("View Beta");
+                let width = widgets::button_width(ui, None, view);
+                widgets::setting_row(ui, beta_fixes, &text, width, |ui| {
+                    widgets::link(ui, view, BETA_PAGE);
+                });
+            }
+            None | Some(Beta::Failed) => {
+                let (text, label) = match status {
+                    None => (
+                        tr("Check for a test version that fixes this. Nothing installs by itself."),
+                        tr("Check for a fix"),
+                    ),
+                    _ => (
+                        tr("Couldn't check for a Beta fix. Is this PC online?"),
+                        tr("Try again"),
+                    ),
+                };
+                let width = widgets::button_width(ui, None, label);
+                widgets::setting_row(ui, beta_fixes, text, width, |ui| {
+                    lookup = widgets::button(ui, Tone::Secondary, None, label).clicked();
                 });
             }
         }
@@ -851,6 +1242,126 @@ mod tests {
         );
     }
 
+    /// `devices` on the cable, of which `ipads` are certainly iPads.
+    fn cables(reachable: bool, devices: usize, ipads: usize) -> Cables {
+        let failed = !reachable && devices > 0;
+        Cables {
+            reachable,
+            devices,
+            ipads,
+            say: if failed { Say::Failed } else { Say::Nothing },
+            iphone: false,
+        }
+    }
+
+    const FIX: Action = Action::Cable { fix: true };
+
+    #[test]
+    fn home_names_only_what_certainly_keeps_an_ipad_out() {
+        let fine = cables(true, 0, 0);
+        let ready = |online, cable| in_the_way(StreamState::Ready, online, None, None, cable);
+        assert_eq!(ready(true, fine), None);
+        for busy in [StreamState::Starting, StreamState::Recovering] {
+            assert_eq!(in_the_way(busy, true, None, None, fine), None);
+        }
+        let off = in_the_way(StreamState::Off, true, None, None, fine).unwrap();
+        assert_eq!((off.action, off.still_connects), (Action::Start, false));
+        assert_eq!(ready(false, fine).unwrap().action, Action::Network);
+        // The cable didn't connect: Wi-Fi works.
+        for ipads in [0, 1] {
+            let cable = ready(true, cables(false, 1, ipads)).unwrap();
+            assert_eq!((cable.action, cable.still_connects), (FIX, true));
+        }
+        assert_eq!(ready(true, cables(false, 0, 0)), None, "nothing plugged in");
+        // One thing at a time: the cable the user has plugged in first, and
+        // then nothing says that Wi-Fi works meanwhile.
+        let cable = ready(false, cables(false, 1, 1)).unwrap();
+        assert_eq!((cable.action, cable.still_connects), (FIX, false));
+        let off = in_the_way(StreamState::Off, true, None, None, cables(false, 1, 1)).unwrap();
+        assert_eq!(off.action, Action::Start);
+        // It may be a phone that charges: that hides nothing.
+        let phone = ready(false, cables(false, 1, 0)).unwrap();
+        assert_eq!(phone, ready(false, fine).unwrap());
+        assert_eq!(phone, ready(false, cables(true, 1, 0)).unwrap());
+        // Nobody is told to plug in a cable that is in and works.
+        let plugged = ready(false, cables(true, 1, 1)).unwrap();
+        assert_eq!(plugged.action, Action::Network);
+        assert_ne!(plugged.body, phone.body);
+        // The port is named once something certainly holds it.
+        let waiting = |port| in_the_way(StreamState::WaitingForPort, true, port, None, fine);
+        assert_eq!(waiting(None), None);
+        let held = waiting(Some(("Title".into(), "Body".into()))).unwrap();
+        assert_eq!((held.title.as_str(), held.action), ("Title", Action::Retry));
+    }
+
+    /// The stream first, then the picture, the network, and touch last: the
+    /// code stays while only that is missing.
+    #[test]
+    fn a_mac_names_one_thing_at_a_time() {
+        use Permission::{Accessibility, LocalNetwork, ScreenRecording};
+        let way = |stream, online, permission| {
+            mac_in_the_way(stream, false, online, None, permission, false, false)
+                .map(|way| (way.action, way.still_connects))
+        };
+        let ready = StreamState::Ready;
+        assert_eq!(way(ready, true, None), None);
+        assert_eq!(way(StreamState::Starting, false, None), None);
+        assert_eq!(
+            way(StreamState::Off, false, Some(ScreenRecording)),
+            Some((Action::Start, false))
+        );
+        assert_eq!(
+            way(ready, false, Some(ScreenRecording)),
+            Some((Action::Permission(ScreenRecording), false))
+        );
+        assert_eq!(
+            way(ready, false, Some(Accessibility)),
+            Some((Action::Network, false))
+        );
+        assert_eq!(
+            way(ready, true, Some(Accessibility)),
+            Some((Action::Permission(Accessibility), true))
+        );
+        assert_eq!(
+            way(ready, true, Some(LocalNetwork)),
+            Some((Action::Permission(LocalNetwork), false)),
+            "a code would lead nowhere"
+        );
+        // After System Settings the app opens again, which only the picture
+        // needs.
+        let back = |permission| {
+            mac_in_the_way(ready, false, true, None, Some(permission), true, false)
+                .unwrap()
+                .action
+        };
+        assert_eq!(back(ScreenRecording), Action::Reopen);
+        assert_eq!(back(Accessibility), Action::Permission(Accessibility));
+        // Nobody is told to plug in a cable that is in and works.
+        let offline =
+            |cabled| mac_in_the_way(ready, false, false, None, None, false, cabled).unwrap();
+        assert_ne!(offline(true).body, offline(false).body);
+        let held = Some(("Title".into(), "Body".into()));
+        let port = |port| {
+            mac_in_the_way(
+                StreamState::WaitingForPort,
+                false,
+                true,
+                port,
+                None,
+                false,
+                false,
+            )
+        };
+        // Off because of macOS' own menu is said, with the same way back.
+        let off =
+            |stopped| mac_in_the_way(StreamState::Off, stopped, true, None, None, false, false);
+        let (stopped, off) = (off(true).unwrap(), off(false).unwrap());
+        assert_eq!((stopped.action, off.action), (Action::Start, Action::Start));
+        assert_ne!(stopped.title, off.title);
+        assert_eq!(port(None), None);
+        assert_eq!(port(held).unwrap().action, Action::Retry);
+    }
+
     #[test]
     fn an_address_the_pc_still_has_is_kept() {
         let adapter = |up, ip: &str| crate::network::Adapter {
@@ -880,28 +1391,25 @@ mod tests {
         let text = summary(&[
             firewall_row(None, false, Link::None),
             versions(false, Some(OlderSide::Pc)),
-            cable(false, false, true, false, false),
+            cable(false, false, cables(false, 1, 1)),
         ]);
         assert_eq!(
             text,
-            "Connection check\nWindows Firewall: Not checked\nApp compatibility: Needs attention [version]\nUSB cable: Needs attention [usb_service]"
+            "Connection check\nWindows Firewall: Not checked\nApp versions: Needs attention [version]\nUSB cable: Needs attention [usb_service]"
         );
     }
 
     #[test]
     fn cable_presence_is_not_evidence_of_a_usb_session() {
-        let row = cable(false, true, true, true, true);
-        assert!(row.detail.contains("still using Wi-Fi"));
+        let row = cable(false, true, cables(true, 1, 1));
+        assert!(row.detail.contains("still uses Wi-Fi"));
         assert_eq!(row.state, State::Waiting);
         assert_eq!(
-            cable(false, false, false, false, false).action,
+            cable(false, false, cables(false, 0, 0)).action,
             Action::None
         );
-        assert_eq!(
-            cable(false, true, true, false, true).action,
-            Action::Apple(true)
-        );
-        assert_eq!(cable(true, false, true, false, false).state, State::Good);
+        assert_eq!(cable(false, true, cables(false, 1, 1)).action, FIX);
+        assert_eq!(cable(true, false, cables(false, 1, 1)).state, State::Good);
     }
 
     #[test]

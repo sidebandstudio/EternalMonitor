@@ -1,51 +1,34 @@
-# EternalMonitor 0.3.9: What to Test
+# EternalMonitor 0.4.0: What to Test
 
-This is an update for the PC. It works with the free iPad app on the App
-Store, so your iPad needs nothing new. One feature is different: **Graphics
-tablet** needs the iPad app from TestFlight for now.
+**EternalMonitor now works on Mac and iPhone.** Update both apps to get all
+the new features. Your pairings, settings and buttons stay in place.
 
-### Setup and the app are signed
+### Put your screen where you want it
 
-- Windows now shows who made EternalMonitor: the publisher is **Ali Younes**,
-  the developer behind Sideband Studio.
-- **Windows protected your PC** can still appear for a while, until Windows
-  knows the new signature. If you downloaded Setup from eternalmonitor.dev,
-  click **More info**, then **Run anyway**.
-- Setup closes a running EternalMonitor by itself. The app also starts on
-  PCs that don't have Microsoft's C runtime.
+- Use an iPad or iPhone as a second display for a Windows PC or a Mac with
+  an Apple chip and macOS 14 or later. Drag the device in the picture of
+  your desk to choose which edge your windows move across.
+- On Windows, choose **Graphics tablet** to draw with Apple Pencil while
+  looking at your PC monitor. Choose **Touchscreen** for finger gestures.
+- Tap the handle at the top of the picture to change the mode, position,
+  text size or sound.
 
-### Better help when a connection stops
+### Buttons and camera
 
-- Open **Stream** and choose **Check connection** to check the network,
-  firewall, USB connection, Second screen and app compatibility. You can
-  review a short summary before you send it with **Get help**.
-- Choose **Update after streaming** to install an update once you stop, so it
-  doesn't interrupt your session.
+- Put shortcuts, volume, microphone controls and OBS buttons on the Deck.
+  Hold a button to move it, or fill the device with buttons.
+- On Windows 11, choose **EternalMonitor** as the camera in a video call.
+  Your iPhone or iPad asks before it turns on either camera.
+- To let a local AI agent arrange your screen or edit buttons, turn on
+  **Settings > Use with your AI agent**.
 
-### Faster and lighter
+### Connecting and updating
 
-- EternalMonitor uses less memory while it waits for an iPad.
-- Mirroring a monitor that is turned in Windows is much faster, above all
-  at 4K.
-- A stream that was stopped or restarted can no longer show a wrong notice
-  or skip the graphics card in the next one.
-- After a network change, the PC tries an address again that Windows refused
-  before.
-
-### New for the TestFlight app: Graphics tablet
-
-Draw or point on the iPad while you watch your PC's own monitor. The PC
-sends no picture or sound.
-
-- This needs the [iPad app from TestFlight](https://eternalmonitor.dev/download.html#ipad)
-  for now. If you connect an iPad with the App Store app, the PC goes back
-  to Mirror or Second screen by itself.
-- On Windows, open **Stream** and choose **Graphics tablet** under **Use the
-  iPad as**. **Map to** picks the monitor.
-- On the iPad, turn on **Control PC** in Settings and connect. **Active area**
-  sets which part of the iPad you draw on, and whether you use Apple Pencil
-  or a finger.
-- **Move without clicking** aims with the pointer and leaves clicking to your
-  keyboard or mouse, as in osu!.
-
-Thanks to Mankirat Singh for the lower memory use (#320).
+- With 0.4 on both devices, video, audio and input are encrypted. If you
+  still use an older app, connect on a trusted network.
+- Most Windows PCs can now connect by USB without Apple Devices. Unlock
+  the iPad or iPhone after plugging it in. If you need help, choose
+  **Fix it** on the PC.
+- **Reconnect automatically** has its own switch again. If an older
+  iPad app can't connect, choose **Let it connect** on the PC.
+- If you previously chose **YUV420** to correct colors, select it again.

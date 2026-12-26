@@ -4,6 +4,8 @@ use std::time::Instant;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
 
+use crate::transport::apple_usb::AppleUsbState;
+
 /// Global pipeline statistics shared between pipeline threads and the GUI.
 pub static PIPELINE_STATS: Lazy<Mutex<PipelineStats>> =
     Lazy::new(|| Mutex::new(PipelineStats::new()));
@@ -72,12 +74,23 @@ pub struct PipelineStats {
     /// Pointer positions and images sent to an iPad that draws the pointer.
     pub pointer_states_sent: u64,
     pub pointer_shapes_sent: u64,
+    /// Apple's service answers, or an iPad is reached without it.
     pub usb_service_reachable: bool,
+    /// What is on the cables. `usb_devices` counts the iPhones and iPads the
+    /// PC reaches, and `usb_cabled_devices` those Windows sees and it can't
+    /// reach. `usb_ipads` counts the ones of either that are iPads, or
+    /// iPhones our app has run on: the others may only charge.
     pub usb_devices: usize,
-    pub usb_link_state: String,
-    /// iPads on the cable while Apple's device service is unreachable.
     pub usb_cabled_devices: usize,
-    pub apple_devices_installed: bool,
+    pub usb_ipads: usize,
+    /// Of `usb_ipads`, those Windows sees and the PC doesn't reach.
+    pub usb_ipads_missed: usize,
+    /// How often the cables were looked at, in this app run.
+    pub usb_looks: u64,
+    pub usb_link_state: String,
+
+    /// What there is to say about an iPad on the cable.
+    pub cable: crate::transport::cable::View,
     pub usb_frames_dropped: u64,
     pub target_addr: String,
     pub latency_ms: f64,
@@ -109,6 +122,31 @@ impl Default for PipelineStats {
 }
 
 impl PipelineStats {
+    /// What is on the cables: as Windows has it when Apple's service is away,
+    /// our `own`, those the service `listed`, and those it `missed`.
+    pub fn count_cables(
+        &mut self,
+        windows: AppleUsbState,
+        own: AppleUsbState,
+        listed: usize,
+        missed: usize,
+    ) {
+        self.usb_cabled_devices =
+            windows.cabled_devices.saturating_sub(own.cabled_devices) + missed;
+        self.usb_ipads = windows.ipads.max(own.ipads) + listed + missed;
+        // An iPhone that charges beside them is none of these.
+        self.usb_ipads_missed = windows.ipads.saturating_sub(own.ipads) + missed;
+    }
+
+    /// The iPads on a cable that the PC reaches.
+    pub fn reached_ipads(&self) -> usize {
+        if self.usb_service_reachable {
+            self.usb_ipads.saturating_sub(self.usb_ipads_missed)
+        } else {
+            0
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             listen_addr: String::new(),
@@ -149,7 +187,10 @@ impl PipelineStats {
             usb_devices: 0,
             usb_link_state: "Checking Apple device service".into(),
             usb_cabled_devices: 0,
-            apple_devices_installed: false,
+            usb_ipads: 0,
+            usb_ipads_missed: 0,
+            usb_looks: 0,
+            cable: Default::default(),
             usb_frames_dropped: 0,
             target_addr: String::new(),
             latency_ms: 0.0,
@@ -185,6 +226,11 @@ impl PipelineStats {
         self.gpu_detection_stalled = previous.gpu_detection_stalled;
         self.driver_update_vendors = previous.driver_update_vendors;
         self.mdns_active = previous.mdns_active;
+        self.usb_looks = previous.usb_looks;
+        self.cable = previous.cable;
+        // Until the new stream looks: an iPad that connects first would hear
+        // that the cable can't work here.
+        self.usb_service_reachable = previous.usb_service_reachable;
         self.stream_status = previous.stream_status;
         self.stream_start_attempt = previous.stream_start_attempt;
         previous.audio
@@ -223,6 +269,7 @@ impl PipelineStats {
     pub fn mark_pipeline_stopped(&mut self) {
         self.pipeline_running = false;
         self.active_encoder.clear();
+        self.using_software_fallback = false;
     }
 
     /// Records an encoder open and returns whether the pipeline still runs.
@@ -350,7 +397,39 @@ impl PipelineStats {
 
 #[cfg(test)]
 mod tests {
-    use super::PipelineStats;
+    use super::{AppleUsbState, PipelineStats};
+
+    /// Windows sees an iPad and an iPhone. The iPad is ours, so it is
+    /// reached, and nobody waits for the iPhone.
+    #[test]
+    fn an_iphone_beside_the_ipad_takes_nothing_away() {
+        let windows = |cabled_devices, ipads| AppleUsbState {
+            cabled_devices,
+            ipads,
+        };
+        let all_ipads = |own| windows(own, own);
+        let count = |windows, own, listed, missed| {
+            let mut stats = PipelineStats {
+                usb_service_reachable: own > 0 || listed > 0,
+                ..PipelineStats::default()
+            };
+            stats.count_cables(windows, all_ipads(own), listed, missed);
+            (stats.usb_ipads, stats.reached_ipads())
+        };
+        assert_eq!(count(windows(2, 1), 1, 0, 0), (1, 1));
+        assert_eq!(count(windows(3, 2), 1, 0, 0), (2, 1));
+        assert_eq!(count(windows(2, 1), 0, 0, 0), (1, 0));
+        // Our way is tried on the iPhone, and the iPad isn't reached.
+        let mut stats = PipelineStats {
+            usb_service_reachable: true,
+            ..PipelineStats::default()
+        };
+        stats.count_cables(windows(2, 1), windows(1, 0), 0, 0);
+        assert_eq!((stats.usb_ipads, stats.reached_ipads()), (1, 0));
+        // Through Apple's service, which doesn't see one of them.
+        assert_eq!(count(windows(0, 0), 0, 1, 1), (2, 1));
+        assert_eq!(count(windows(0, 0), 1, 1, 0), (2, 2));
+    }
 
     #[test]
     fn a_new_viewer_starts_counting_pictures_given_again_from_zero() {
@@ -372,6 +451,7 @@ mod tests {
         stats.codec_name = "H.264".to_string();
         stats.using_software_fallback = true;
         stats.mdns_active = true;
+        stats.usb_service_reachable = true;
         stats.capture_frame_count = 10;
         stats.encode_frame_count = 8;
         stats.transport_packets_sent = 5;
@@ -386,6 +466,7 @@ mod tests {
         assert_eq!(stats.codec_name, "H.264");
         assert!(stats.using_software_fallback);
         assert!(stats.mdns_active);
+        assert!(stats.usb_service_reachable);
         assert_eq!(stats.capture_frame_count, 0);
         assert_eq!(stats.encode_frame_count, 0);
         assert_eq!(stats.transport_packets_sent, 0);
@@ -405,6 +486,19 @@ mod tests {
         stats.active_encoder = "h264_qsv".into();
         stats.reset_for_restart();
         assert_eq!(stats.active_encoder, "");
+    }
+
+    /// The notice that the processor stands in goes with the stream.
+    #[test]
+    fn nothing_stands_in_for_the_graphics_card_after_stop() {
+        let mut stats = PipelineStats::default();
+        stats.mark_pipeline_started();
+        stats.note_encoder_opened("libx264");
+        stats.set_software_fallback(true);
+        stats.mark_pipeline_stopped();
+        assert!(!stats.using_software_fallback);
+        stats.reset_for_restart();
+        assert!(!stats.using_software_fallback);
     }
 
     /// Stop leaves an encoder thread opening Quick Sync in the background:

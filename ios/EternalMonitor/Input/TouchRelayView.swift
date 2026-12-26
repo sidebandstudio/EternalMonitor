@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// Full-screen touch layer that relays gestures to the host PC. Present only
-/// when input relay is negotiated; SwiftUI controls above it (HUD, disconnect)
+/// when input relay is negotiated; SwiftUI controls above it (the handle, the panel)
 /// still hit-test first.
 struct TouchRelayView: UIViewRepresentable {
     @EnvironmentObject var connectionManager: ConnectionManager
@@ -10,26 +10,36 @@ struct TouchRelayView: UIViewRepresentable {
     @ObservedObject private var language = LanguageStore.shared
     @Binding var keyboardVisible: Bool
     var active: Bool
-    var onToggleHUD: () -> Void
+    var onToggleControls: () -> Void
+    /// Whether anything is held on the picture.
+    var onTouching: (Bool) -> Void
 
     func makeUIView(context: Context) -> RelayTouchUIView {
         let view = RelayTouchUIView()
+        view.fingers = connectionManager.fingers
         view.onEvents = { [weak connectionManager] events in
             connectionManager?.sendInputs(events)
         }
+        view.onFingers = { [weak connectionManager] fingers, again in
+            connectionManager?.sendFingers(fingers, again: again)
+        }
         view.onKeyboardDismiss = { keyboardVisible = false }
-        view.onToggleHUD = onToggleHUD
+        view.onToggleControls = onToggleControls
+        view.onTouching = onTouching
         return view
     }
 
     func updateUIView(_ view: RelayTouchUIView, context: Context) {
         view.videoSize = connectionManager.videoSize
         view.pictureFit = settings.pictureFit
-        view.onToggleHUD = onToggleHUD
-        view.commandAsControl = settings.commandAsControl
+        view.onToggleControls = onToggleControls
+        // On a Mac, Command is Command.
+        view.commandAsControl = settings.commandAsControl && !connectionManager.sessionHostIsMac
+        view.macKeys = connectionManager.sessionHostIsMac
         view.keyboardSupported = connectionManager.sessionHasKeyboard
         view.nativePenSupported = connectionManager.sessionHasPen
         view.drawingMode = connectionManager.sessionDrawingMode
+        view.fingersAreTouch = settings.fingersAreTouch && connectionManager.sessionHasTouchscreen
         view.active = active
         view.keyboardVisible = keyboardVisible
         view.updateKeyboardPresentation()
@@ -39,15 +49,31 @@ struct TouchRelayView: UIViewRepresentable {
 
 final class RelayTouchUIView: UIView {
     var onEvents: (([WireInputEvent]) -> Void)?
+    /// How the fingers are, and whether one just came down or lifted.
+    var onFingers: ((Fingers, Bool) -> Void)?
     var onKeyboardDismiss: (() -> Void)?
     var commandAsControl = true
+    /// The bar over the keyboard names a Mac's keys.
+    var macKeys = false {
+        didSet {
+            guard oldValue != macKeys else { return }
+            keyboardInput.macKeys = macKeys
+            keyboard.marksTypedKeys = macKeys
+        }
+    }
     var keyboardSupported = false
     var nativePenSupported = false
     var drawingMode = false
+    /// Fingers are a Windows touchscreen's, not the mouse. What is held when
+    /// that changes ends, and counts again after it lifts.
+    var fingersAreTouch = false {
+        didSet { if oldValue != fingersAreTouch { pictureMoved() } }
+    }
     var keyboardVisible = false
     var active = true { didSet { if !active && oldValue { cancelInput(); resignFirstResponder(); keyboardInput.resignFirstResponder() } } }
     override var canBecomeFirstResponder: Bool { active }
-    var onToggleHUD: (() -> Void)?
+    var onToggleControls: (() -> Void)?
+    var onTouching: ((Bool) -> Void)?
     var videoSize: CGSize = .zero {
         didSet {
             // A new PC resolution moves the picture or changes what it maps to.
@@ -61,9 +87,16 @@ final class RelayTouchUIView: UIView {
     }
 
     private var machine = TouchRelayMachine()
+    var pressure = PencilPressure.shared { didSet { pencil.pressure = pressure } }
     private var pencil = PencilRelayMachine()
     private var pencilTouch: UITouch?
     private var ignoredTouches = Set<UITouch>()
+    var fingers = FingerRelayMachine()
+    /// The touches that came down as a touchscreen's, to their end.
+    private var fingerTouches = Set<UITouch>()
+    private var fingerTimer: Timer?
+    /// The fingers whose mean the scroll follows.
+    private var scrollTouches = Set<UITouch>()
     private var inputBounds = CGSize.zero
     private var keyboard = KeyboardRelayMachine()
     private var pointer = PointerRelayMachine()
@@ -72,7 +105,7 @@ final class RelayTouchUIView: UIView {
         view.relay = self
         view.onDismiss = { [weak self] in self?.onKeyboardDismiss?() }
         view.isAccessibilityElement = false
-        view.accessibilityLabel = "Remote keyboard"
+        view.accessibilityLabel = L("Remote keyboard")
         view.accessibilityIdentifier = "keyboard.input"
         view.accessibilityTraits = .allowsDirectInteraction
         addSubview(view)
@@ -136,11 +169,25 @@ final class RelayTouchUIView: UIView {
         }
     }
 
-    private func centroid(of event: UIEvent?) -> TouchRelayMachine.Point? {
-        guard let touches = event?.allTouches?.filter({
-            $0.type == .direct && !ignoredTouches.contains($0)
+    private func fingersDown(in event: UIEvent?) -> Set<UITouch> {
+        event?.allTouches?.filter {
+            $0.type == .direct && !ignoredTouches.contains($0) && !fingerTouches.contains($0)
                 && ($0.phase == .began || $0.phase == .moved || $0.phase == .stationary)
-        }), !touches.isEmpty else { return nil }
+        } ?? []
+    }
+
+    /// A finger that joins or lifts moves the mean of them all, and nothing
+    /// on the screen: a scroll goes on from the new mean.
+    private func noteFingers(in event: UIEvent?) {
+        let touches = fingersDown(in: event)
+        guard touches != scrollTouches else { return }
+        scrollTouches = touches
+        machine.fingersChanged(centroid: centroid(of: event))
+    }
+
+    private func centroid(of event: UIEvent?) -> TouchRelayMachine.Point? {
+        let touches = fingersDown(in: event)
+        guard !touches.isEmpty else { return nil }
         var sum = CGPoint.zero
         for touch in touches {
             let p = touch.location(in: self)
@@ -159,10 +206,47 @@ final class RelayTouchUIView: UIView {
             case .send(let event):
                 // The connection now owns edge duplication and the shared ID sequence.
                 if lastID != event.eventId { events.append(event); lastID = event.eventId }
-            case .toggleHUD: onToggleHUD?()
+            case .toggleHUD: onToggleControls?()
             }
         }
         onEvents?(events)
+        // Once the computer has it, and never in the way of the next touch.
+        if let moment = TouchRelayMachine.feel(of: events) {
+            DispatchQueue.main.async { Haptics.play(moment) }
+        }
+    }
+
+    /// Tells the PC how the fingers are, and goes on until it needn't know.
+    private func sayFingers(edge: Bool) {
+        onFingers?(fingers.message(timeUs: ControlChannel.clientNowUs()), edge)
+        fingerTimer?.invalidate()
+        fingerTimer = nil
+        guard fingers.needsRepeat else { return }
+        let timer = Timer(timeInterval: FingerRelayMachine.repeatSeconds, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                // In a new session there is nothing to repeat.
+                guard let self, self.fingers.needsRepeat else { return }
+                self.sayFingers(edge: false)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        fingerTimer = timer
+    }
+
+    /// This view's fingers still down send nothing more until they lift.
+    private func cancelFingers() {
+        let touches = Set(fingerTouches.map { ObjectIdentifier($0) })
+        if fingers.cancel(touches, timeUs: ControlChannel.clientNowUs()) { sayFingers(edge: true) }
+    }
+
+    /// On the picture's edge when the finger went past it.
+    private func fingerPoint(_ touch: UITouch) -> TouchRelayMachine.Point? {
+        clamped(touch.location(in: self)).flatMap(point)
+    }
+
+    private func fingerRadius(_ touch: UITouch) -> UInt16 {
+        let width = mapper.contentRect.width
+        return width > 0 ? UInt16(min(65535, max(0, touch.majorRadius / width * 65535))) : 0
     }
 
     override func didMoveToWindow() {
@@ -200,7 +284,8 @@ final class RelayTouchUIView: UIView {
     @objc private func resumeInput() { updateKeyboardPresentation() }
 
     func updateLanguage() {
-        accessibilityLabel = L("Remote control surface. Touches control the PC.")
+        accessibilityLabel = drawingMode ? L("Drawing mode is on, so your fingers do nothing on the picture")
+            : L("Remote control surface. Touches control the PC.", on: macKeys ? .mac : .windows)
         keyboardInput.updateLanguage()
     }
 
@@ -247,17 +332,21 @@ final class RelayTouchUIView: UIView {
         softwareKeyboardPresented = false
         onEvents?(keyboard.cancel())
         keyboardInput.updateSticky(keyboard.sticky)
+        // The panel is open: the keyboard comes back when it closes.
+        guard active else { return }
         // UIKit's Hide Keyboard key also dismisses the responder. Keep the
         // SwiftUI toggle in sync without changing it during updateUIView.
         DispatchQueue.main.async { [weak self] in self?.onKeyboardDismiss?() }
     }
 
     @objc private func cancelInput() {
+        onTouching?(false)
         holdTimer?.cancel()
         holdTimer = nil
         onEvents?(keyboard.cancel() + pointer.ended(at: nil) + pencil.cancel())
         pencilTouch = nil
         ignoredTouches.removeAll()
+        cancelFingers()
         // Cancel active touch edges without toggling the HUD.
         run(machine.threeFingerTap(timeUs: ControlChannel.clientNowUs()).filter {
             if case .toggleHUD = $0 { return false }; return true
@@ -279,6 +368,7 @@ final class RelayTouchUIView: UIView {
         // Keep tracking a cancelled tip until it lifts: its samples send
         // nothing more, and palms that land meanwhile are still rejected.
         onEvents?(pointer.ended(at: nil) + pencil.cancel())
+        cancelFingers()
         run(machine.threeFingerTap(timeUs: ControlChannel.clientNowUs()).filter {
             if case .toggleHUD = $0 { return false }; return true
         })
@@ -308,6 +398,13 @@ final class RelayTouchUIView: UIView {
         guard active, keyboardSupported else { return super.pressesBegan(presses, with: event) }
         for press in presses {
             guard let key = press.key else { continue }
+            if key.keyCode == .keyboardDownArrow, key.modifierFlags.isSuperset(of: [.control, .alternate, .command]) {
+                // The one key that is this app's, for the panel.
+                onEvents?(keyboard.cancel())
+                keyboardInput.updateSticky(keyboard.sticky)
+                onToggleControls?()
+                return
+            }
             onEvents?(keyboard.hardware(usage: UInt16(key.keyCode.rawValue), down: true,
                 modifiers: modifierBits(key.modifierFlags), commandAsControl: commandAsControl))
         }
@@ -363,11 +460,13 @@ final class RelayTouchUIView: UIView {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard active else { return }
+        onTouching?(true)
         let now = ControlChannel.clientNowUs()
         // Process Pencil first even when UIKit delivers palm and tip together.
         if nativePenSupported, let touch = touches.first(where: { $0.type == .pencil }) {
             if let reading = pencilReading(touch) {
                 holdTimer?.cancel()
+                cancelFingers()
                 run(machine.threeFingerTap(timeUs: now).filter {
                     if case .toggleHUD = $0 { return false }; return true
                 })
@@ -378,6 +477,7 @@ final class RelayTouchUIView: UIView {
                 pencilTouch = touch
             }
         }
+        var newFinger = false
         for touch in touches {
             if touch.type == .pencil && (nativePenSupported || drawingMode) { continue }
             if touch.type != .indirectPointer && (drawingMode || pencilTouch != nil || ignoredTouches.contains(touch)) {
@@ -389,15 +489,27 @@ final class RelayTouchUIView: UIView {
                 if keyboardSupported { onEvents?(pointer.began(at: norm(touch), mask: UInt8(truncatingIfNeeded: event?.buttonMask.rawValue ?? 1))) }
                 continue
             }
+            if fingersAreTouch, touch.type == .direct {
+                fingerTouches.insert(touch)
+                if fingers.began(ObjectIdentifier(touch), at: norm(touch), radius: fingerRadius(touch)) { newFinger = true }
+                continue
+            }
+            let isPencil = touch.type == .pencil
+            if isPencil, let reading = pencilReading(touch, clamp: true) { pressure.began(reading) }
             run(machine.touchBegan(
                 at: norm(touch),
-                isPencil: touch.type == .pencil,
+                isPencil: isPencil,
+                // Known only when it isn't measured; a measured one follows with the first move.
+                pressure: isPencil && pressure.isSteady ? PencilPressure.steadyPressure : 0,
                 timeUs: now
             ))
         }
 
+        noteFingers(in: event)
+        if newFinger { sayFingers(edge: true) }
+
         let activeCount = event?.allTouches?.filter {
-            $0.type == .direct && !ignoredTouches.contains($0) && $0.phase != .ended && $0.phase != .cancelled
+            $0.type == .direct && !ignoredTouches.contains($0) && !fingerTouches.contains($0) && $0.phase != .ended && $0.phase != .cancelled
         }.count ?? 0
         if activeCount >= 3 && !hudTapFired {
             hudTapFired = true
@@ -425,15 +537,25 @@ final class RelayTouchUIView: UIView {
             onEvents?(events)
             return
         }
+        var moved = false
+        for touch in touches where fingerTouches.contains(touch) {
+            if fingers.moved(ObjectIdentifier(touch), to: fingerPoint(touch), radius: fingerRadius(touch)) { moved = true }
+        }
+        if moved { sayFingers(edge: false) }
         guard !pencil.isDown, let touch = touches.first(where: {
-            !ignoredTouches.contains($0) && (!drawingMode || $0.type == .indirectPointer)
+            !ignoredTouches.contains($0) && !fingerTouches.contains($0) && (!drawingMode || $0.type == .indirectPointer)
                 && (!nativePenSupported || $0.type != .pencil)
         }) else { return }
         if touch.type == .indirectPointer {
             if keyboardSupported { onEvents?(pointer.moved(to: norm(touch))) }
             return
         }
-        let force = touch.maximumPossibleForce > 0 ? touch.force / touch.maximumPossibleForce : 0
+        var force = touch.maximumPossibleForce > 0 ? touch.force / touch.maximumPossibleForce : 0
+        if touch.type == .pencil {
+            if let reading = pencilReading(touch, clamp: true) { pressure.moved(reading) }
+            if pressure.isSteady { force = CGFloat(PencilPressure.steadyPressure) / 1000 }
+        }
+        noteFingers(in: event)
         run(machine.touchMoved(
             to: norm(touch),
             centroid: centroid(of: event),
@@ -461,7 +583,13 @@ final class RelayTouchUIView: UIView {
             onEvents?(pencil.ended(pencilReading(pencilTouch, clamp: true), cancelled: cancelled))
             self.pencilTouch = nil
         }
+        var lifted = false
         for touch in touches {
+            if fingerTouches.remove(touch) != nil {
+                ignoredTouches.remove(touch)
+                if fingers.ended(ObjectIdentifier(touch), at: fingerPoint(touch), cancelled: cancelled, timeUs: now) { lifted = true }
+                continue
+            }
             if ignoredTouches.remove(touch) != nil { continue }
             if touch.type == .pencil && (nativePenSupported || drawingMode) { continue }
             if pencil.isDown || (drawingMode && touch.type != .indirectPointer) { continue }
@@ -469,28 +597,37 @@ final class RelayTouchUIView: UIView {
                 if keyboardSupported { onEvents?(pointer.ended(at: norm(touch), remainingMask: UInt8(truncatingIfNeeded: event?.buttonMask.rawValue ?? 0))) }
                 continue
             }
+            if touch.type == .pencil { pressure.ended(completed: !cancelled) }
             run(machine.touchEnded(at: norm(touch), cancelled: cancelled, timeUs: now))
         }
+        noteFingers(in: event)
+        if lifted { sayFingers(edge: true) }
         let remaining = event?.allTouches?.filter { $0.phase != .ended && $0.phase != .cancelled }.count ?? 0
         if remaining == 0 {
             holdTimer?.cancel()
             holdTimer = nil
             hudTapFired = false
+            onTouching?(false)
         }
+    }
+
+    private func clamped(_ location: CGPoint) -> CGPoint? {
+        let rect = mapper.visibleRect
+        guard rect.width > 0, rect.height > 0 else { return nil }
+        return CGPoint(x: min(rect.maxX, max(rect.minX, location.x)), y: min(rect.maxY, max(rect.minY, location.y)))
     }
 
     private func pencilReading(_ touch: UITouch, clamp: Bool = false) -> PencilReading? {
         var location = touch.preciseLocation(in: self)
         if clamp {
-            let rect = mapper.visibleRect
-            guard rect.width > 0, rect.height > 0 else { return nil }
-            location.x = min(rect.maxX, max(rect.minX, location.x))
-            location.y = min(rect.maxY, max(rect.minY, location.y))
+            guard let inside = clamped(location) else { return nil }
+            location = inside
         }
         guard let point = point(location) else { return nil }
         return PencilReading(point: point, force: touch.force, maximumForce: touch.maximumPossibleForce,
             altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: self),
-            timeUs: UInt64(max(0, touch.timestamp) * 1_000_000))
+            timeUs: UInt64(max(0, touch.timestamp) * 1_000_000),
+            expectsForce: touch.estimatedPropertiesExpectingUpdates.contains(.force))
     }
 
     @objc private func pencilHovered(_ gesture: UIHoverGestureRecognizer) {

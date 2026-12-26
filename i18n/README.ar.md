@@ -31,9 +31,8 @@
 | على الكمبيوتر | على iPad أو iPhone |
 | --- | --- |
 | **نظام Windows 10 أو 11**<br>[تنزيل لـ Windows](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe) | **iPad**<br>[تنزيل من App Store](https://apps.apple.com/app/id6774838098) |
-| **جهاز Mac بشريحة Apple**<br>[تنزيل لـ Mac](https://eternalmonitor.dev/ar/download.html#mac) | **هاتف iPhone أو iPhone Duo**<br>[احصل عليه من TestFlight](https://eternalmonitor.dev/ar/download.html#iphone) |
+| **جهاز Mac بشريحة Apple**<br>[تنزيل لـ Mac](https://eternalmonitor.dev/ar/download.html#mac) | **هاتف iPhone أو iPhone Duo**<br>[تنزيل من App Store](https://apps.apple.com/app/id6774838098) |
 
-إذا كنت تستخدم Mac أو iPhone، فثبّت نسخة [0.4 Beta](https://eternalmonitor.dev/ar/download.html?channel=beta) على الجهازين. وفيها أيضًا كاميرا الويب وDeck.
 مثبّت Windows موقّع رقميًا، وتجد قيمة SHA-256 الخاصة به في كل [صفحة إصدار](https://github.com/sidebandstudio/EternalMonitor/releases/latest).
 
 ## ماذا يفعل

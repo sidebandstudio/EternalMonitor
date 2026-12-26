@@ -7,15 +7,22 @@ use eframe::egui;
 use eframe::egui::accesskit::Role;
 use egui_kittest::{kittest, kittest::Queryable, Harness, SnapshotResults};
 use eternal_host::capture::recovery::CaptureBlock;
-use eternal_host::control::{GuiControl, SharedControl, SupervisorCommand, TabletLeft, VddStatus};
-use eternal_host::gui::AnalyzerApp;
+use eternal_host::control::{GuiControl, SharedControl, SupervisorCommand, VddStatus};
+use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::settings::SettingsFile;
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
+use eternal_host::transport::cable::way::Say;
 use eternal_host::transport::link::PeerId;
 use eternal_host::transport::session::ConfigSource;
 use eternal_wire::v2::control::{
     ByeReason, ControlMessage, Hello2, ReceiverReport, StreamConfig, FEATURE_CHECKS_UPDATES,
 };
+
+/// The window as it first opens, and the smallest it gets.
+const OPENS: egui::Vec2 = egui::vec2(820.0, 640.0);
+const SMALLEST: egui::Vec2 = egui::vec2(760.0, 560.0);
+/// The pairing key. The one in the QR code is another.
+const TOKEN: [u8; 16] = [0x22; 16];
 
 struct Fixture;
 impl ConfigSource for Fixture {
@@ -35,84 +42,6 @@ impl ConfigSource for Fixture {
     }
 }
 
-const POPUP_QUIET_MS: u64 = 3000;
-/// How far the popup's clock moves between frames.
-const FRAME_MS: u64 = 100;
-
-/// The popup's quiet period runs on a clock only these tests move, so how
-/// long a frame takes never decides whether the popup waited.
-static POPUP_CLOCK: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
-
-fn start_popup_clock() {
-    let now = Instant::now();
-    *POPUP_CLOCK.lock().unwrap() = Some(now);
-    eternal_host::gui::set_popup_clock(Some(now));
-}
-
-fn popup_clock() -> Instant {
-    POPUP_CLOCK
-        .lock()
-        .unwrap()
-        .expect("the fixture starts the popup clock")
-}
-
-fn advance_popup_clock(millis: u64) {
-    let mut clock = POPUP_CLOCK.lock().unwrap();
-    let now = clock.expect("the fixture starts the popup clock") + Duration::from_millis(millis);
-    *clock = Some(now);
-    eternal_host::gui::set_popup_clock(Some(now));
-}
-
-fn popup_shown(harness: &Harness<'_, AnalyzerApp>) -> bool {
-    harness
-        .query_by_role_and_label(Role::Dialog, "Update ready")
-        .is_some()
-}
-
-/// The popup opens once no iPad has been connected for the quiet period.
-fn wait_for_popup(harness: &mut Harness<'_, AnalyzerApp>) {
-    let deadline = popup_clock() + Duration::from_millis(POPUP_QUIET_MS + 7000);
-    while !popup_shown(harness) {
-        assert!(popup_clock() < deadline, "the popup never opened");
-        advance_popup_clock(FRAME_MS);
-        harness.run_steps(1);
-    }
-    harness.run_steps(4);
-}
-
-/// Draws a frame every [`FRAME_MS`] of the popup's clock for `millis` and
-/// checks the popup stays closed in each one within the quiet period after
-/// `seen`, when the app last saw an iPad (or launched). With `ipad`
-/// connected, every frame is checked, and each one moves `seen` on.
-/// Returns it.
-fn no_popup_for(
-    harness: &mut Harness<'_, AnalyzerApp>,
-    mut seen: Instant,
-    ipad: bool,
-    millis: u64,
-    why: &str,
-) -> Instant {
-    let quiet = Duration::from_millis(POPUP_QUIET_MS);
-    let end = popup_clock() + Duration::from_millis(millis);
-    let mut checked = 0;
-    loop {
-        if ipad {
-            seen = popup_clock();
-        }
-        harness.run_steps(1);
-        if ipad || popup_clock() < seen + quiet {
-            assert!(!popup_shown(harness), "{why}");
-            checked += 1;
-        }
-        if popup_clock() >= end {
-            break;
-        }
-        advance_popup_clock(FRAME_MS);
-    }
-    assert!(checked > 0, "no frame fell within the quiet period: {why}");
-    seen
-}
-
 fn snapshot(harness: &mut Harness<'_, AnalyzerApp>, shared: &SharedControl, name: &str) {
     harness.run_steps(4);
     mask_pairing_code(harness, shared);
@@ -129,9 +58,79 @@ fn mask_pairing_code(harness: &mut Harness<'_, AnalyzerApp>, shared: &SharedCont
     }
 }
 
-fn nav(harness: &mut Harness<'_, AnalyzerApp>, page: &str) {
-    harness.get_by_role_and_label(Role::Button, page).click();
+fn press(harness: &mut Harness<'_, AnalyzerApp>, button: &str) {
+    harness.get_by_role_and_label(Role::Button, button).click();
     harness.run_steps(4);
+}
+
+/// Picks `item` in the Help menu.
+fn help(harness: &mut Harness<'_, AnalyzerApp>, item: &str) {
+    press(harness, "Help");
+    press(harness, item);
+}
+
+/// Settings from the home page, with Advanced open.
+fn advanced(harness: &mut Harness<'_, AnalyzerApp>) {
+    press(harness, "Settings");
+    // It stays as it was left.
+    if harness.query(menu("Encoder input")).is_none() {
+        fold(harness);
+    }
+}
+
+/// Opens or closes Advanced and waits until it has.
+fn fold(harness: &mut Harness<'_, AnalyzerApp>) {
+    harness
+        .get_by_role_and_label(Role::Button, "Advanced")
+        .scroll_to_me();
+    harness.run_steps(4);
+    press(harness, "Advanced");
+    harness.run_steps(20);
+}
+
+/// Scrolls the page to `label`.
+fn show(harness: &mut Harness<'_, AnalyzerApp>, label: &str) {
+    // A row's control may have its title's name.
+    let row = harness.get_all_by_label(label).next().unwrap();
+    row.scroll_to_me();
+    harness.run_steps(4);
+}
+
+/// The menu of a row, by the row's name.
+fn menu(row: &str) -> kittest::By<'_> {
+    kittest::by().role(Role::ComboBox).label(row)
+}
+
+/// Picks `option` in the menu of `row`.
+fn pick(harness: &mut Harness<'_, AnalyzerApp>, row: &str, option: &str) {
+    harness.get(menu(row)).scroll_to_me();
+    harness.run_steps(4);
+    harness.get(menu(row)).click();
+    harness.run_steps(4);
+    harness.get_by_label(option).click();
+    harness.run_steps(4);
+}
+
+/// What only Settings and Performance show, from the home page.
+fn numbers(harness: &mut Harness<'_, AnalyzerApp>) {
+    advanced(harness);
+    show(harness, "Performance");
+    press(harness, "Performance");
+}
+
+/// Back to the home page from Performance.
+fn home(harness: &mut Harness<'_, AnalyzerApp>) {
+    press(harness, "Back");
+    press(harness, "Back");
+}
+
+/// What a new install on a PC starts with. On a Mac, where this runs too,
+/// HEVC is on.
+fn a_pcs_settings() -> SettingsFile {
+    SettingsFile {
+        hevc_enabled: false,
+        ..Default::default()
+    }
 }
 
 /// Isolated settings, a cached update notice and one connected USB iPad.
@@ -140,12 +139,11 @@ fn fixture() -> (std::path::PathBuf, SharedControl) {
     std::fs::create_dir_all(dir.join("EternalMonitor")).unwrap();
     // This integration test never touches the user's real settings.
     std::env::set_var("APPDATA", &dir);
-    // The popup's quiet period after an iPad leaves, shortened from 20 s.
-    std::env::set_var("ETERNAL_UPDATE_POPUP_QUIET_MS", POPUP_QUIET_MS.to_string());
-    start_popup_clock();
+    // No name of its own: the pictures say "This PC".
+    std::env::set_var("COMPUTERNAME", "");
     SettingsFile {
         check_for_updates: false,
-        ..Default::default()
+        ..a_pcs_settings()
     }
     .save()
     .unwrap();
@@ -170,7 +168,9 @@ fn fixture() -> (std::path::PathBuf, SharedControl) {
     .unwrap();
 
     let shared = SharedControl::new(9876, 15_000_000);
-    shared.pairing.lock().configure(true, [0x11; 16]);
+    shared.pairing.lock().configure(true, TOKEN);
+    // The same QR code in every picture.
+    shared.pairing.lock().set_test_qr_key([0x11; 16]);
     *PIPELINE_STATS.lock() = pipeline_stats();
     (dir, shared)
 }
@@ -237,7 +237,7 @@ fn connect_app_at(
             device_name: device_name.into(),
             device_id: 7,
             preferred_fps: 60,
-            auth_token: [0x11; 16],
+            auth_token: TOKEN,
             pairing_code: 0,
         }),
         &Fixture,
@@ -326,6 +326,7 @@ fn pipeline_stats() -> PipelineStats {
     stats.bandwidth_mbps = 14.8;
     stats.usb_service_reachable = true;
     stats.usb_devices = 1;
+    stats.usb_ipads = 1;
     stats.usb_link_state = "Connected".into();
     stats.audio = eternal_host::audio::AudioStats::started("PC headphones");
     stats.audio.kbps = 128.0;
@@ -362,7 +363,7 @@ fn harness_with(
         .with_pixels_per_point(pixels_per_point)
         .with_theme(egui::Theme::Dark)
         .wgpu()
-        .build_eframe(|cc| AnalyzerApp::new(cc, control));
+        .build_eframe(|cc| AnalyzerApp::for_platform(cc, control, Platform::Windows));
     harness.run_steps(4);
     harness
 }
@@ -373,12 +374,37 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     a_sign_in_start_goes_to_the_taskbar(&shared, &dir);
     minimised_work_goes_on(&shared, &dir);
     connect_ipad(&shared);
-    let mut harness = harness(&shared, egui::vec2(1040.0, 1180.0), 1.0);
+    // One set of snapshot results for every window this test opened.
+    let mut results = SnapshotResults::new();
+    let mut harness = harness(&shared, OPENS, 1.0);
+    harness.get_by_label("Test iPad Pro shows this screen");
+    harness.get_by_label("Connected by cable");
 
-    // The names below are also what scripts/win/Inspect-Host.ps1 reads
-    // through UI Automation on the reference PC.
+    help(&mut harness, "Check connection");
     for label in [
-        "Streaming to Test iPad Pro",
+        "Check again",
+        "Windows Firewall",
+        "App versions",
+        "Check again",
+        "Get help",
+    ] {
+        harness.get_by_label(label);
+    }
+    snapshot(&mut harness, &shared, "connection-check");
+    press(&mut harness, "Get help");
+    harness.get_by_label("Open in my email app");
+    harness.get_by_label("Close").click();
+    harness.run_steps(4);
+    assert!(harness.query_by_label("Check again").is_none());
+    results.extend_harness(&mut harness);
+
+    // The figures, away from the home page. The names below are also what
+    // scripts/win/Inspect-Host.ps1 reads through UI Automation on the
+    // reference PC.
+    let mut harness = self::harness(&shared, egui::vec2(820.0, 1180.0), 1.0);
+    assert!(harness.query_by_label("Round trip").is_none());
+    numbers(&mut harness);
+    for label in [
         "Connected iPad",
         "Test iPad Pro",
         "3.2 ms",
@@ -389,121 +415,82 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
         "60 ms",
         "Decode rate",
         "Repaired fragments",
-        "Pairing",
+        "Uptime",
+        "Encode time",
+        "Connection",
+        // 1% of fragments lost in the fixture.
+        "Good",
+    ] {
+        harness.get_by_label(label);
+    }
+    snapshot(&mut harness, &shared, "performance");
+
+    // The address, the code and the cable, for whoever needs them: Advanced
+    // is still open.
+    press(&mut harness, "Back");
+    for label in [
+        "192.0.2.10:9876",
+        "Pairing code",
         "USB connection",
         "PC audio",
-        "Require pairing",
         "Stream PC audio",
-        "192.0.2.10:9876",
+        "Your iPad is connected.",
     ] {
         harness.get_by_label(label);
     }
-    assert!(harness.query_by_label("Waiting for an iPad").is_none());
-    // Mirror or second screen is chosen at the top of Stream, by the same
-    // names the iPad uses.
-    harness.get_by_label("Use the iPad as");
-    harness.get_by_label("Mirror my screen");
-    harness.get_by_label("Connection");
-    // 1% of fragments lost in the fixture.
-    harness.get_by_label("Good");
-    harness.get_by_label_contains("Streaming PC headphones");
-    snapshot(&mut harness, &shared, "stream-connected");
-
-    harness.get_by_label("Check connection").click();
-    harness.run_steps(5);
-    for label in [
-        "Connection check",
-        "Windows Firewall",
-        "App compatibility",
-        "Check again",
-        "Get help",
-    ] {
-        harness.get_by_label(label);
-    }
-    snapshot(&mut harness, &shared, "connection-check");
-    harness.get_by_label("Get help").click();
-    harness.run_steps(5);
-    harness.get_by_label("Open in my email app");
-    harness.get_by_label("Close").click();
-    harness.run_steps(4);
-    assert!(harness.query_by_label("Connection check").is_none());
-
+    harness.get_by_label_contains("PC headphones");
     let old_code = shared.pairing.lock().code();
-    harness.get_by_label("New code").click();
-    harness.run_steps(4);
+    show(&mut harness, "Pairing code");
+    press(&mut harness, "New code");
     assert_ne!(shared.pairing.lock().code(), old_code);
+    press(&mut harness, "Back");
 
     harness.get_by_label("Graphics tablet").click();
     harness.run_steps(4);
     assert!(shared.tablet_requested.load(Ordering::SeqCst));
     assert!(SettingsFile::load().tablet_mode);
-    harness.get_by_label("Map to");
-    harness.get(kittest::by().role(Role::ComboBox).value("Main display"));
+    advanced(&mut harness);
+    assert!(harness.query(menu("Mirror this monitor")).is_none());
+    show(&mut harness, "Performance");
+    press(&mut harness, "Performance");
     harness.get_by_label("Round-trip time");
-    assert!(harness.query_by_label("Frame rate").is_none());
     assert!(harness.query_by_label("Decode rate").is_none());
-    assert!(harness.query_by_label("Stream PC audio").is_none());
-    snapshot(&mut harness, &shared, "graphics-tablet");
-    harness.get_by_label("Mirror my screen").click();
+    snapshot(&mut harness, &shared, "performance-tablet");
+    home(&mut harness);
+    harness.get_by_label("Mirror").click();
     harness.run_steps(4);
     assert!(!shared.tablet_requested.load(Ordering::SeqCst));
     assert!(!SettingsFile::load().tablet_mode);
-    harness.get_by_label("Decode rate");
 
-    harness
-        .get_by_role_and_label(Role::Button, "QR code")
-        .click();
-    harness.run_steps(4);
-    // Opening the dialog refreshes the LAN address. Restore the fixed
-    // fixture after exercising that action, before the deterministic image.
-    PIPELINE_STATS.lock().listen_addr = "192.0.2.10:9876".into();
-    harness.run_steps(4);
-    harness.get_by_label("Scan to connect");
-    harness.get_by_label("QR CODE");
-    snapshot(&mut harness, &shared, "pairing-qr");
-    harness.get_by_label("Done").click();
-    harness.run_steps(4);
-    assert!(harness.query_by_label("Scan to connect").is_none());
-
-    nav(&mut harness, "Performance");
-    harness.get_by_label("Uptime");
-    harness.get_by_label("Encode time");
-    snapshot(&mut harness, &shared, "performance");
-
-    nav(&mut harness, "Settings");
-    harness.get_by_label("TROUBLESHOOTING");
-    harness.get_by_label("120").click();
-    harness.run_steps(4);
+    press(&mut harness, "Settings");
+    fold(&mut harness);
+    assert!(harness.query(menu("Encoder input")).is_none());
+    show(&mut harness, "Settings");
+    snapshot(&mut harness, &shared, "settings");
+    fold(&mut harness);
+    pick(&mut harness, "Frame rate limit", "120 fps");
     assert_eq!(shared.target_fps.load(Ordering::SeqCst), 120);
-    // Encoder input sits under Troubleshooting, closed until clicked.
-    assert!(harness.query_by_label("Encoder input").is_none());
-    harness.get_by_label("Show options").scroll_to_me();
-    harness.run_steps(4);
-    harness.get_by_label("Show options").click();
-    harness.run_steps(4);
-    harness.get_by_label("Encoder input");
-    harness.get_by_label("BGRA").scroll_to_me();
-    harness.run_steps(4);
-    harness.get_by_label("BGRA").click();
-    harness.run_steps(4);
+    pick(&mut harness, "Encoder input", "BGRA");
     assert_eq!(
         *shared.encoder_input.lock(),
         eternal_host::encoder::input::EncoderInput::Bgra
     );
     // Encoder input applies on restart, so the page asks for one.
+    harness.get_by_label("Restart the stream to use your changes");
     harness
-        .get_by_label("Restart the stream to apply your changes")
+        .get_by_role_and_label(Role::Button, "Advanced")
         .scroll_to_me();
     harness.run_steps(4);
-    snapshot(&mut harness, &shared, "settings");
+    snapshot(&mut harness, &shared, "settings-advanced");
 
     // The second screen's size, remembered for this iPad, then its own again.
-    let resolution = |value: &'static str| kittest::by().role(Role::ComboBox).value(value);
+    let own = "Match the iPad (2420 × 1668)";
+    let resolution = |value: &'static str| menu("Second screen size").value(value);
     let record = dir.join("EternalMonitor").join("vdd-resolutions.json");
     shared.vdd_resolutions.lock().path = Some(record.clone());
     for (open, pick, chosen) in [
-        ("2420 × 1668 (native)", "1814 × 1250", Some((1814, 1250))),
-        ("1814 × 1250", "2420 × 1668 (native)", None),
+        (own, "1814 × 1250", Some((1814, 1250))),
+        ("1814 × 1250", own, None),
     ] {
         harness.get(resolution(open)).click();
         harness.run_steps(4);
@@ -519,14 +506,14 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
         assert_eq!(saved.chosen(7), chosen);
     }
     // The open list: the iPad's nine sizes, 1814 × 1250 chosen.
-    harness.get(resolution("2420 × 1668 (native)")).click();
+    harness.get(resolution(own)).click();
     harness.run_steps(4);
     harness.get_by_label("1814 × 1250").click();
     harness.run_steps(4);
     harness.get(resolution("1814 × 1250")).click();
     harness.run_steps(4);
     for size in [
-        "2420 × 1668 (native)",
+        own,
         "1614 × 1112",
         "1210 × 834",
         "970 × 668",
@@ -538,107 +525,44 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
         harness.get_by_label(size);
     }
     snapshot(&mut harness, &shared, "settings-resolution-open");
-    harness.get_by_label("2420 × 1668 (native)").click();
+    harness.get_by_label(own).click();
     harness.run_steps(4);
-    harness.get(resolution("2420 × 1668 (native)"));
+    harness.get(resolution(own));
     assert_eq!(shared.vdd_resolutions.lock().choices.chosen(7), None);
 
-    // General sits below the fold of the Settings page.
-    harness
-        .get_by_label("Automatic update checks")
-        .scroll_to_me();
-    harness.run_steps(4);
+    show(&mut harness, "Check for updates automatically");
     assert!(harness.query_by_label("Update now").is_none());
-    harness.get_by_label("Automatic update checks").click();
-    harness.run_steps(4);
-    // The banner sits above every page, Settings included.
-    harness.get_by_label("EternalMonitor 99.0.0 for Windows is available");
-    harness.get_by_label("Windows 99.0.0 is available.");
-    // The popup waits for the Stream page, and while the iPad streams, since
-    // this window may be on the screen the iPad shows.
-    assert!(harness
-        .query_by_role_and_label(Role::Dialog, "Update ready")
-        .is_none());
-    nav(&mut harness, "Stream");
-    assert!(harness
-        .query_by_role_and_label(Role::Dialog, "Update ready")
-        .is_none());
-    // Nor over another dialog: the stream ends while Send feedback is open.
     harness
-        .get_all_by_role_and_label(Role::Button, "Send feedback")
-        .next()
-        .expect("the sidebar button")
+        .get_by_role_and_label(Role::CheckBox, "Check for updates automatically")
         .click();
     harness.run_steps(4);
-    harness.get_by_label("Tell us how it's going");
-    disconnect_ipad(&shared);
-    harness.run_steps(4);
+    // The offer is on the home page. Settings has its own row for it.
     assert!(harness
-        .query_by_role_and_label(Role::Dialog, "Update ready")
+        .query_by_label("EternalMonitor 99.0 is ready")
         .is_none());
-    harness.get_by_label("Close").click();
-    wait_for_popup(&mut harness);
-    {
-        let popup = harness.get_by_role_and_label(Role::Dialog, "Update ready");
-        popup.get_by_label("EternalMonitor 99.0.0 is ready");
-        popup.get_by_label("Updating is highly recommended.");
-        popup.get_by_label("Update now opens the download page.");
-        popup.get_by_role_and_label(Role::Button, "Update now");
-    }
-    snapshot(&mut harness, &shared, "update-popup");
-    // A stream that starts puts it away for now; it isn't a Later.
-    connect_ipad(&shared);
-    harness.run_steps(4);
-    assert!(harness
-        .query_by_role_and_label(Role::Dialog, "Update ready")
-        .is_none());
-    harness.get_by_label("EternalMonitor 99.0.0 for Windows is available");
-    disconnect_ipad(&shared);
-    wait_for_popup(&mut harness);
-    harness
-        .get_by_role_and_label(Role::Dialog, "Update ready")
-        .get_by_label("Later")
-        .click();
-    harness.run_steps(4);
-    assert!(harness
-        .query_by_role_and_label(Role::Dialog, "Update ready")
-        .is_none());
-    connect_ipad(&shared);
-    harness.run_steps(4);
-    // Later hides the popup for three days, not the banner.
-    nav(&mut harness, "Settings");
-    nav(&mut harness, "Stream");
-    assert!(harness
-        .query_by_role_and_label(Role::Dialog, "Update ready")
-        .is_none());
-    harness.get_by_label("EternalMonitor 99.0.0 for Windows is available");
+    harness.get_by_label("Version 99.0.0 is ready.");
+    press(&mut harness, "Back");
+    harness.get_by_label("EternalMonitor 99.0 is ready");
     // Setup did not install this test binary, so Update now only opens the
     // download page.
     harness.get_by_label_contains("Update now opens the download page.");
-    assert!(harness
-        .query_by_label_contains("EternalMonitor restarts")
-        .is_none());
     harness.get_by_role_and_label(Role::Button, "Update now");
-    snapshot(&mut harness, &shared, "update-banner");
     harness.get_by_label("Later").click();
-    harness.run_steps(4);
-    assert!(harness.query_by_label("Later").is_none());
+    harness.run_steps(40);
+    assert!(harness.query_by_label("Update now").is_none());
 
     harness.get_by_label("Restart now").click();
     harness.run_steps(4);
     assert!(harness
-        .query_by_label("Restart the stream to apply your changes")
+        .query_by_label("Restart the stream to use your changes")
         .is_none());
 
     PIPELINE_STATS.lock().using_software_fallback = true;
-    *shared.vdd_status.lock() = VddStatus::TaskFailed;
     harness.run_steps(4);
     harness.get_by_label("Video is using the processor instead of the graphics card");
-    harness.get_by_label("The second screen couldn't start, so your main screen is mirrored");
-    harness.get_by_label("Download installer");
     // Encoder input is still BGRA from above, so the notice offers to undo it.
     harness.get_by_label("Use recommended settings");
-    snapshot(&mut harness, &shared, "software-and-display-task-failure");
+    snapshot(&mut harness, &shared, "software-encoder");
     harness.get_by_label("Use recommended settings").click();
     harness.run_steps(4);
     assert_eq!(
@@ -669,10 +593,10 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
         eternal_host::control::CaptureTarget::VirtualExtended
     );
     assert!(harness
-        .query_by_label("Restart the stream to apply your changes")
+        .query_by_label("Restart the stream to use your changes")
         .is_none());
-    harness.get_by_label_contains("as soon as it connects");
 
+    numbers(&mut harness);
     // The Connection rating follows the latest interval. After a million
     // clean fragments, 8,000 received and 2,000 lost is a bad interval even
     // though the session total is 0.2% loss.
@@ -682,12 +606,12 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     report(&shared, 1_008_000, 2_010);
     harness.run_steps(4);
     harness.get_by_label("Poor");
+    home(&mut harness);
 
-    // One set of snapshot results for every window this test opened.
-    let mut results = SnapshotResults::new();
     results.extend_harness(&mut harness);
     feedback_and_star(&shared, &dir, &mut results);
     long_feedback_keeps_its_buttons_on_screen(&shared, &mut results);
+    a_click_beside_the_feedback_keeps_what_was_typed(&shared);
 
     // This iPad app works but can't tell its user about updates. A 0.3.2 or
     // later app, as above, gets no such notice.
@@ -697,26 +621,23 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     connect_app(&shared, "Test iPad Pro", 10, 20, 3);
     harness.run_steps(4);
     harness.get_by_label("Your iPad app is out of date");
-    harness.get_by_label("Update it in TestFlight. It's highly recommended.");
+    harness.get_by_label("Update it on your iPad, and you get everything new.");
     harness.get_by_label("OK").click();
     harness.run_steps(4);
     assert!(harness
         .query_by_label("Your iPad app is out of date")
         .is_none());
-    popup_waits_while_the_ipad_has_a_session(&shared, &dir, &mut results);
     disconnect_ipad(&shared);
-    popup_waits_after_launch(&shared, &dir, &mut results);
-    update_arrives_while_feedback_is_open(&shared, &dir, &mut results);
-    troubleshooting_and_hybrid_notice(&shared, &dir, &mut results);
+    advanced_and_hybrid_notice(&shared, &dir, &mut results);
     reset_keeps_environment_overrides(&shared, &dir, &mut results);
-    waiting_for_the_port_can_be_stopped(&shared, &mut results);
+    waiting_for_the_port_can_be_stopped(&shared);
+    a_mode_chosen_during_a_restart_is_applied(&shared);
     mapping_the_tablet_leaves_the_mirrored_screen_alone(&shared);
-    an_ipad_that_cannot_be_a_tablet_ends_that_mode(&shared);
     code_pairing_pause_says_why_and_resumes(&shared, &mut results);
-    setup_shows_the_code_pairing_pause(&shared, &mut results);
     listen_on_is_chosen_and_reset(&shared, &dir, &mut results);
     pairing_off_is_warned(&shared, &dir, &mut results);
     a_vpn_address_gets_a_home_network_hint(&shared);
+    a_private_connection_always_has_its_code(&shared);
     std::fs::remove_dir_all(dir).unwrap();
     results.unwrap();
 }
@@ -767,11 +688,11 @@ fn window(
         supervisor_tx: std::sync::mpsc::channel().0,
     };
     let mut window = Harness::builder()
-        .with_size(egui::vec2(1040.0, 900.0))
+        .with_size(egui::vec2(820.0, 900.0))
         .with_theme(egui::Theme::Dark)
         .wgpu()
         .build_eframe(move |cc| {
-            let app = AnalyzerApp::new(cc, control);
+            let app = AnalyzerApp::for_platform(cc, control, Platform::Windows);
             Window {
                 app: match sign_in {
                     Some(show_requests) => app.started_at_sign_in(show_requests),
@@ -872,7 +793,7 @@ fn a_sign_in_start_goes_to_the_taskbar(shared: &SharedControl, dir: &std::path::
     restored.step();
     let mut quiet = window(shared, Some(Box::new(|| false)), false);
     let mut by_hand = window(shared, None, false);
-    quiet.get_by_label("Pairing");
+    quiet.get_by_role_and_label(Role::Image, "QR code");
     let mut windows = [
         &mut quiet,
         &mut started_again,
@@ -900,12 +821,14 @@ fn a_sign_in_start_goes_to_the_taskbar(shared: &SharedControl, dir: &std::path::
         let holder = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
         let held = holder.local_addr().unwrap().port();
         assert!(!port::check(held));
+        PIPELINE_STATS.lock().pipeline_running = false;
         let mut with_warning = window(shared, Some(Box::new(|| false)), false);
         run_together(&mut [&mut with_warning], 1000, |_, _| {});
         assert_eq!(with_warning.state().minimise_asks, 0);
-        with_warning.get_by_label("Another program is using EternalMonitor's network port");
+        with_warning.get_by_label("Another program is in the way");
         drop(holder);
         assert!(port::check(held));
+        PIPELINE_STATS.lock().pipeline_running = true;
     }
 
     // The feedback ask is on screen: it is no reason to stay.
@@ -927,7 +850,7 @@ fn feedback_ask_due(due: bool) {
     SettingsFile {
         check_for_updates: false,
         feedback_sessions: if due { 3 } else { 0 },
-        ..Default::default()
+        ..a_pcs_settings()
     }
     .save()
     .unwrap();
@@ -971,14 +894,50 @@ fn a_warning_in_the_grace_brings_the_window_back(shared: &SharedControl) {
     let holder = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
     let held = holder.local_addr().unwrap().port();
     assert!(!port::check(held));
+    PIPELINE_STATS.lock().pipeline_running = false;
     run_together(&mut [&mut minimised, &mut taken], 1000, |_, _| {});
     assert_eq!(minimised.state().restore_asks, 1);
     assert!(!minimised.state().minimised);
-    minimised.get_by_label("Another program is using EternalMonitor's network port");
-    assert_eq!(taken.state().restore_asks, 0);
-    assert!(taken.state().minimised);
+    minimised.get_by_label("Another program is in the way");
+
+    // What only the home page says counts too, but not a network that may
+    // still be coming up.
     drop(holder);
     assert!(port::check(held));
+    let address = {
+        let mut stats = PIPELINE_STATS.lock();
+        stats.pipeline_running = true;
+        std::mem::replace(&mut stats.listen_addr, "unknown:9876".into())
+    };
+    let mut cabled = window(shared, Some(Box::new(|| false)), false);
+    assert_eq!(cabled.state().minimise_asks, 1);
+    follow(&mut cabled);
+    run_together(&mut [&mut cabled], 500, |_, _| {});
+    assert_eq!(cabled.state().restore_asks, 0);
+    let before = {
+        let mut stats = PIPELINE_STATS.lock();
+        let before = (stats.usb_devices, stats.usb_ipads);
+        stats.usb_service_reachable = false;
+        (stats.usb_devices, stats.usb_cabled_devices, stats.usb_ipads) = (0, 1, 1);
+        stats.cable.say = Say::Unlock;
+        before
+    };
+    // An iPad that is only locked can wait.
+    run_together(&mut [&mut cabled], 500, |_, _| {});
+    assert_eq!(cabled.state().restore_asks, 0);
+    PIPELINE_STATS.lock().cable.say = Say::Sorry;
+    run_together(&mut [&mut cabled], 500, |_, _| {});
+    assert_eq!(cabled.state().restore_asks, 1);
+    {
+        let mut stats = PIPELINE_STATS.lock();
+        stats.usb_service_reachable = true;
+        stats.usb_cabled_devices = 0;
+        stats.cable = Default::default();
+        (stats.usb_devices, stats.usb_ipads) = before;
+        stats.listen_addr = address;
+    }
+    assert_eq!(taken.state().restore_asks, 0);
+    assert!(taken.state().minimised);
 }
 
 /// Minimised, the window runs no UI pass, but what must go on does.
@@ -1041,64 +1000,30 @@ fn minimised_work_goes_on(shared: &SharedControl, dir: &std::path::Path) {
     // The fixture's settings, for the tests after this one.
     SettingsFile {
         check_for_updates: false,
-        ..Default::default()
+        ..a_pcs_settings()
     }
     .save()
     .unwrap();
 }
 
-/// Too many wrong codes pause code pairing. The Stream page says why and
-/// what still works, and Resume code pairing gives a new code at once.
+/// Too many wrong codes pause code pairing. Settings says for how long and
+/// what still works, and a new code can be had at once.
 fn code_pairing_pause_says_why_and_resumes(shared: &SharedControl, results: &mut SnapshotResults) {
     pause_code_pairing(shared);
     let paused_code = shared.pairing.lock().code();
-    let mut window = harness(shared, egui::vec2(1040.0, 900.0), 1.0);
-    window.get_by_label(CODE_PAIRING_PAUSED);
-    assert!(window.query_by_label("New code").is_none());
-    window.snapshot("stream-code-pairing-paused");
-    results.extend_harness(&mut window);
-
-    window.get_by_label("Resume code pairing").click();
-    window.run_steps(4);
-    assert!(shared
-        .pairing
-        .lock()
-        .code_pairing_paused(Instant::now())
-        .is_none());
-    assert_ne!(shared.pairing.lock().code(), paused_code);
-    assert!(window.query_by_label("Resume code pairing").is_none());
-    window.get_by_label("New code");
-}
-
-/// Setup's Pair step says the same in place of the code, beside the QR
-/// code, and Resume code pairing shows a new code there.
-fn setup_shows_the_code_pairing_pause(shared: &SharedControl, results: &mut SnapshotResults) {
-    pause_code_pairing(shared);
-    let paused_code = shared.pairing.lock().code();
-    let mut window = harness(shared, egui::vec2(820.0, 560.0), 1.0);
-    nav(&mut window, "Settings");
-    window.get_by_label("Run setup again").scroll_to_me();
-    window.run_steps(4);
-    nav(&mut window, "Run setup again");
-    for _ in 0..4 {
-        nav(&mut window, "Next");
-    }
-    // The Pair step looks up the LAN address, like the QR dialog. Put the
-    // fixed fixture back for a deterministic image.
-    PIPELINE_STATS.lock().listen_addr = "192.0.2.10:9876".into();
-    window.run_steps(4);
-    window.get_by_label("Connect your iPad");
-    window.get_by_label(CODE_PAIRING_PAUSED);
     let shown = |code: u32| {
         let code = format!("{code:06}");
         format!("{} {}", &code[..3], &code[3..])
     };
+    let mut window = harness(shared, OPENS, 1.0);
+    advanced(&mut window);
+    show(&mut window, CODE_PAIRING_PAUSED);
+    assert!(window.query_by_label("New code").is_none());
     assert!(window.query_by_label(&shown(paused_code)).is_none());
-    window.snapshot("setup-pair-code-pairing-paused");
+    window.snapshot("settings-code-pairing-paused");
     results.extend_harness(&mut window);
 
-    window.get_by_label("Resume code pairing").click();
-    window.run_steps(4);
+    press(&mut window, "Show a new code");
     assert!(shared
         .pairing
         .lock()
@@ -1106,12 +1031,12 @@ fn setup_shows_the_code_pairing_pause(shared: &SharedControl, results: &mut Snap
         .is_none());
     let code = shared.pairing.lock().code();
     assert_ne!(code, paused_code);
-    assert!(window.query_by_label("Resume code pairing").is_none());
     window.get_by_label(&shown(code));
-    nav(&mut window, "Done");
+    window.get_by_label("New code");
 }
 
-const CODE_PAIRING_PAUSED: &str = "Too many wrong codes were typed, so code pairing is paused for 10 more minutes. The QR code and USB still work. Resuming gives a new code.";
+const CODE_PAIRING_PAUSED: &str =
+    "No code works for the next 10 min. The QR code and a cable still do.";
 
 /// Too many wrong codes, as from iPads on the network, pause code pairing.
 fn pause_code_pairing(shared: &SharedControl) {
@@ -1153,10 +1078,14 @@ fn pairing_off_is_warned(
     dir: &std::path::Path,
     results: &mut SnapshotResults,
 ) {
-    let warning = "Pairing is off, so any iPad on your network can connect, and use this PC's mouse and keyboard, without a code. Turn it on unless every device on this network is yours.";
-    let mut window = harness(shared, egui::vec2(1040.0, 900.0), 1.0);
-    nav(&mut window, "Settings");
-    let switch = || kittest::by().role(Role::CheckBox).label("Require pairing");
+    let warning = "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.";
+    let mut window = harness(shared, egui::vec2(820.0, 900.0), 1.0);
+    press(&mut window, "Settings");
+    let switch = || {
+        kittest::by()
+            .role(Role::CheckBox)
+            .label("Ask new devices for a code")
+    };
     window.get(switch()).scroll_to_me();
     window.run_steps(4);
     assert!(window.query_by_label(warning).is_none());
@@ -1172,6 +1101,21 @@ fn pairing_off_is_warned(
     window.run_steps(4);
     assert!(shared.pairing.lock().required);
     assert!(window.query_by_label(warning).is_none());
+}
+
+/// Once the PC has private connections, Settings shows the code that starts
+/// one, also while other new iPads need none.
+fn a_private_connection_always_has_its_code(shared: &SharedControl) {
+    shared.pairing.lock().required = false;
+    let off = "Not needed. Ask new devices for a code is off.";
+    let mut window = harness(shared, OPENS, 1.0);
+    advanced(&mut window);
+    window.get_by_label(off);
+    assert!(window.query_by_label("New code").is_none());
+    shared.pairing.lock().turn_private();
+    window.run_steps(4);
+    assert!(window.query_by_label(off).is_none());
+    window.get_by_label("New code");
 }
 
 /// Listen on offers each network with its address, and Tailscale. A choice
@@ -1195,45 +1139,33 @@ fn listen_on_is_chosen_and_reset(
         wifi.clone(),
         adapter("Tailscale", Kind::Vpn, [100, 80, 1, 2]),
     ]));
-    let mut window = harness(shared, egui::vec2(1040.0, 900.0), 1.0);
-    nav(&mut window, "Settings");
-    let toggle = |window: &mut Harness<'_, AnalyzerApp>, label: &str| {
-        window.get_by_label(label).scroll_to_me();
-        window.run_steps(4);
-        window.get_by_label(label).click();
-        window.run_steps(4);
-    };
-    toggle(&mut window, "Show options");
-    let listen = |value: &'static str| kittest::by().role(Role::ComboBox).value(value);
-    window
-        .get(listen("All networks (Automatic)"))
-        .scroll_to_me();
+    let mut window = harness(shared, egui::vec2(820.0, 900.0), 1.0);
+    advanced(&mut window);
+    let listen = |value: &'static str| menu("Listen on").value(value);
+    window.get(listen("Automatic")).scroll_to_me();
     window.run_steps(4);
-    window.get(listen("All networks (Automatic)")).click();
+    window.get(listen("Automatic")).click();
     window.run_steps(4);
     window.get_by_label("Wi-Fi (192.168.1.20)");
-    window.get_by_label("Tailscale only (100.80.1.2)").click();
+    window.get_by_label("Tailscale (100.80.1.2)").click();
     window.run_steps(4);
     assert_eq!(*shared.listen_on.lock(), ListenOn::Tailscale);
     assert_eq!(settings_file(dir).listen_on, ListenOn::Tailscale);
     assert_eq!(PIPELINE_STATS.lock().listen_addr, "100.80.1.2:9876");
-    window.get_by_label("Restart the stream to apply your changes");
+    window.get_by_label("Restart the stream to use your changes");
     assert!(window
-        .query_by_label_contains("isn't connected now")
+        .query_by_label_contains("network isn't connected")
         .is_none());
 
     // Tailscale goes away: the row says what still works.
     set_test_adapters(Some(vec![wifi]));
-    toggle(&mut window, "Hide options");
-    toggle(&mut window, "Show options");
-    window.get(listen("Tailscale only (not connected)"));
-    window.get_by_label(
-        "That network isn't connected now. Until it is, iPads can connect over USB only.",
+    fold(&mut window);
+    fold(&mut window);
+    window.get(listen("Tailscale (not connected)"));
+    show(
+        &mut window,
+        "That network isn't connected. Until it is, use a cable.",
     );
-    window
-        .get_by_label("Reset troubleshooting settings")
-        .scroll_to_me();
-    window.run_steps(4);
     snapshot(&mut window, shared, "settings-listen-on");
     results.extend_harness(&mut window);
 
@@ -1247,13 +1179,13 @@ fn listen_on_is_chosen_and_reset(
     PIPELINE_STATS.lock().listen_addr = "192.0.2.10:9876".into();
 }
 
-/// Tailscale owns the default route. The Address row, its Copy and the QR
-/// code keep the address they always had; one line adds the Wi-Fi's IP,
+/// Tailscale owns the default route. The Address row and its Copy keep the
+/// address they always had; one line adds the Wi-Fi's IP,
 /// without the port, for the iPad's PC address field.
 fn a_vpn_address_gets_a_home_network_hint(shared: &SharedControl) {
     use eternal_host::network::{set_test_adapters, Adapter, Kind};
     let vpn = "100.80.1.2:9876";
-    let hint = "If that doesn't connect and your iPad is on the same network as this PC, use 192.168.1.20 as the PC address.";
+    let hint = "If it doesn't connect and both are on the same network, use 192.168.1.20.";
     PIPELINE_STATS.lock().listen_addr = vpn.into();
     let adapter = |kind, ip: [u8; 4]| Adapter {
         name: format!("{kind:?}"),
@@ -1266,7 +1198,8 @@ fn a_vpn_address_gets_a_home_network_hint(shared: &SharedControl) {
         adapter(Kind::Vpn, [100, 80, 1, 2]),
         adapter(Kind::Wifi, [192, 168, 1, 20]),
     ]));
-    let mut window = harness(shared, egui::vec2(1040.0, 900.0), 1.0);
+    let mut window = harness(shared, egui::vec2(820.0, 900.0), 1.0);
+    advanced(&mut window);
     // The adapters are listed off the window's thread.
     let deadline = Instant::now() + Duration::from_secs(10);
     while window.query_by_label(hint).is_none() {
@@ -1277,32 +1210,17 @@ fn a_vpn_address_gets_a_home_network_hint(shared: &SharedControl) {
     // The iPad has a Port field of its own: the hint gives the IP alone.
     assert!(window.query_by_label_contains("192.168.1.20:").is_none());
     window.get_by_label(vpn);
+    window.get_by_label("Copy address").scroll_to_me();
+    window.run_steps(4);
     window.get_by_label("Copy address").click();
     window.step();
     assert_eq!(copied_text(&window).as_deref(), Some(vpn));
-
-    // Opening the QR code resolves the address as it always has.
-    window
-        .get_by_role_and_label(Role::Button, "QR code")
-        .click();
-    window.run_steps(4);
-    assert_eq!(
-        PIPELINE_STATS.lock().listen_addr,
-        eternal_host::gui::detect_local_ip(9876)
-    );
-    // The code encodes the address under it, the shown one.
-    PIPELINE_STATS.lock().listen_addr = vpn.into();
-    window.run_steps(4);
-    window.get_by_label("Scan to connect");
-    assert_eq!(window.get_all_by_label(vpn).count(), 2);
-    window.get_by_label("Done").click();
-    window.run_steps(4);
 
     // Shown on the Wi-Fi itself: nothing more.
     PIPELINE_STATS.lock().listen_addr = "192.168.1.20:9876".into();
     let deadline = Instant::now() + Duration::from_secs(10);
     while window
-        .query_by_label_contains("as the PC address")
+        .query_by_label_contains("both are on the same network")
         .is_some()
     {
         assert!(Instant::now() < deadline, "the hint stayed");
@@ -1313,10 +1231,10 @@ fn a_vpn_address_gets_a_home_network_hint(shared: &SharedControl) {
     PIPELINE_STATS.lock().listen_addr = "192.0.2.10:9876".into();
 }
 
-/// Another program holds the stream port: the Stream page says so and
-/// offers Stop, which cancels the start that would follow. Start streaming
-/// comes back once the port is free.
-fn waiting_for_the_port_can_be_stopped(shared: &SharedControl, results: &mut SnapshotResults) {
+/// Another program holds the stream port: Settings offers Stop, which
+/// cancels the start that would follow. Start streaming comes back once the
+/// port is free.
+fn waiting_for_the_port_can_be_stopped(shared: &SharedControl) {
     use eternal_host::startup::port;
     let holder = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
     let held = holder.local_addr().unwrap().port();
@@ -1324,43 +1242,24 @@ fn waiting_for_the_port_can_be_stopped(shared: &SharedControl, results: &mut Sna
     // As the supervisor checks before a start.
     assert!(!port::check(held));
     let (supervisor_tx, supervisor_rx) = std::sync::mpsc::channel();
-    let mut window = harness_with(shared, egui::vec2(1040.0, 900.0), 1.0, supervisor_tx);
-    window.get_by_label("Another program is using EternalMonitor's network port");
-    window.get_by_label("Waiting for the stream port…");
-    assert!(window
-        .query_by_role_and_label(Role::Button, "Start streaming")
-        .is_none());
-    assert!(window
-        .query_by_role_and_label(Role::Button, "Restart")
-        .is_none());
-    // The port is random; its text is masked after it is checked, out to
-    // the banner's edge whatever its width.
-    window.run_steps(4);
-    mask_pairing_code(&mut window, shared);
-    let body = format!("uses port {held}.");
-    let body = window.get_by_label_contains(&body).rect();
-    window.mask(body.with_max_x(990.0));
-    window.snapshot("stream-waiting-for-port");
-    results.extend_harness(&mut window);
+    let mut window = harness_with(shared, egui::vec2(820.0, 900.0), 1.0, supervisor_tx);
+    window.get_by_label("Another program is in the way");
 
-    // pipeline_running is false here, just as when the previous workers
-    // are stopping. A mode change still needs to reach the supervisor.
-    for label in ["Graphics tablet", "Mirror my screen"] {
-        window.get_by_label(label).click();
-        window.run_steps(4);
-        assert_eq!(supervisor_rx.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+    advanced(&mut window);
+    window.get_by_label("Starts by itself once nothing is in the way.");
+    for button in ["Start streaming", "Restart"] {
+        assert!(window
+            .query_by_role_and_label(Role::Button, button)
+            .is_none());
     }
-
-    window.get_by_role_and_label(Role::Button, "Stop").click();
+    window.get_by_label("Stop").scroll_to_me();
     window.run_steps(4);
+    press(&mut window, "Stop");
     assert_eq!(supervisor_rx.try_recv(), Ok(SupervisorCommand::Stop));
 
     drop(holder);
     assert!(port::check(held));
     window.run_steps(4);
-    assert!(window
-        .query_by_label("Another program is using EternalMonitor's network port")
-        .is_none());
     assert!(window
         .query_by_role_and_label(Role::Button, "Stop")
         .is_none());
@@ -1368,15 +1267,48 @@ fn waiting_for_the_port_can_be_stopped(shared: &SharedControl, results: &mut Sna
     PIPELINE_STATS.lock().pipeline_running = true;
 }
 
+/// `pipeline_running` is false while the previous workers are stopping. A mode
+/// chosen then still needs to reach the supervisor.
+fn a_mode_chosen_during_a_restart_is_applied(shared: &SharedControl) {
+    connect_ipad(shared);
+    PIPELINE_STATS.lock().pipeline_running = false;
+    let (supervisor_tx, supervisor_rx) = std::sync::mpsc::channel();
+    let mut window = harness_with(shared, OPENS, 1.0, supervisor_tx);
+    for mode in ["Graphics tablet", "Mirror"] {
+        window.get_by_label(mode).click();
+        window.run_steps(4);
+        assert_eq!(supervisor_rx.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+    }
+    PIPELINE_STATS.lock().pipeline_running = true;
+    disconnect_ipad(shared);
+}
+
 /// Where the tablet draws and which screen Mirror shares are two choices.
 fn mapping_the_tablet_leaves_the_mirrored_screen_alone(shared: &SharedControl) {
+    use eternal_host::arrangement::{MonitorName, Screen};
     use eternal_host::control::CaptureTarget;
     let before = SettingsFile::load();
     let mut saved = before.clone();
     saved.capture_display = Some(r"\\.\DISPLAY2".into());
     saved.tablet_display = Some(r"\\.\DISPLAY3".into());
     saved.save().unwrap();
-    let mut window = harness(shared, egui::vec2(1040.0, 900.0), 1.0);
+    connect_ipad(shared);
+    let main = Screen {
+        id: (1, 1),
+        ipad: false,
+        left: 0,
+        top: 0,
+        width: 1920,
+        height: 1080,
+    };
+    shared.desk.seen(0, vec![main], None);
+    shared.desk.named(vec![MonitorName {
+        id: main.id,
+        device: r"\\.\DISPLAY1".into(),
+        name: "U2720Q".into(),
+        built_in: false,
+    }]);
+    let mut window = harness(shared, egui::vec2(820.0, 900.0), 1.0);
     let shares = || shared.capture_target.lock().clone();
     let maps_to = || shared.tablet_target.lock().clone();
     let mirrored = CaptureTarget::Output(r"\\.\DISPLAY2".into());
@@ -1385,57 +1317,18 @@ fn mapping_the_tablet_leaves_the_mirrored_screen_alone(shared: &SharedControl) {
     window.run_steps(4);
     assert_eq!(shares(), mirrored);
     assert_eq!(maps_to(), CaptureTarget::Output(r"\\.\DISPLAY3".into()));
-    let picker = kittest::by().role(Role::ComboBox);
-    window.get(picker.value("DISPLAY3 (not connected)")).click();
-    window.run_steps(4);
-    window.get_by_label("Main display").click();
-    window.run_steps(4);
+    // It isn't connected: said on the home page, with a way on.
+    press(&mut window, "Use the main monitor");
     assert_eq!(shares(), mirrored);
     assert_eq!(maps_to(), CaptureTarget::PrimaryAuto);
     assert_eq!(SettingsFile::load().tablet_display, None);
-    window.get_by_label("Mirror my screen").click();
+    window.get_by_label("Mirror").click();
     window.run_steps(4);
     assert_eq!(shares(), mirrored);
     assert_eq!(SettingsFile::load().capture_display, saved.capture_display);
-    before.save().unwrap();
-    *shared.capture_target.lock() = CaptureTarget::from_setting(before.capture_display.as_deref());
-}
-
-/// The transport leaves the tablet mode for it, whether or not the window is
-/// there yet. The Stream page says why, for that connection, and the PC stays
-/// out of that mode.
-fn an_ipad_that_cannot_be_a_tablet_ends_that_mode(shared: &SharedControl) {
-    let before = SettingsFile::load();
-    let why = "The app on this iPad can't be a graphics tablet yet.";
-    for before_the_window in [true, false] {
-        let mut saved = before.clone();
-        saved.tablet_mode = true;
-        saved.save().unwrap();
-        shared.tablet_requested.store(true, Ordering::SeqCst);
-        let left = TabletLeft { ipad: Some(7) };
-        if before_the_window {
-            shared.leave_tablet(left);
-        }
-        let mut window = harness(shared, egui::vec2(1040.0, 900.0), 1.0);
-        if !before_the_window {
-            window.run_steps(2);
-            assert!(SettingsFile::load().tablet_mode);
-            shared.leave_tablet(left);
-        }
-        connect_app(shared, "Test iPad Pro", 10, 20, 3);
-        window.run_steps(4);
-        assert!(!SettingsFile::load().tablet_mode, "it stays that way");
-        assert!(!shared.tablet_requested.load(Ordering::SeqCst));
-        window.get_by_label(why);
-
-        // The next connection has nothing to explain.
-        connect_ipad(shared);
-        window.run_steps(4);
-        assert!(window.query_by_label(why).is_none());
-        assert!(!SettingsFile::load().tablet_mode);
-    }
     disconnect_ipad(shared);
     before.save().unwrap();
+    *shared.capture_target.lock() = CaptureTarget::from_setting(before.capture_display.as_deref());
 }
 
 /// A hybrid laptop: the panel on the Radeon iGPU, EternalMonitor on the
@@ -1462,56 +1355,43 @@ fn hybrid_laptop() -> eternal_host::gpu_preference::GpuFacts {
     }
 }
 
-/// Settings > Troubleshooting on a hybrid laptop, and the Stream page
+/// Settings > Advanced on a hybrid laptop, and the home page
 /// notice that moves EternalMonitor onto the card its screen is wired to.
 /// Nothing here writes Windows settings: off Windows the graphics card
 /// setting can't be saved and a restart can't start, which the test checks.
-fn troubleshooting_and_hybrid_notice(
+fn advanced_and_hybrid_notice(
     shared: &SharedControl,
     dir: &std::path::Path,
     results: &mut SnapshotResults,
 ) {
     use eternal_host::gpu_preference::{Diagnosis, Preference, SwitchRecord};
     *shared.gpu_facts.lock() = Some(hybrid_laptop());
-    let mut window = harness(shared, egui::vec2(1040.0, 900.0), 1.0);
-    nav(&mut window, "Settings");
-    window.get_by_label("Show options").scroll_to_me();
-    window.run_steps(4);
-    window.get_by_label("Show options").click();
-    window.run_steps(4);
+    let mut window = harness(shared, egui::vec2(820.0, 900.0), 1.0);
+    advanced(&mut window);
     for label in [
-        "Graphics card for EternalMonitor",
+        "Graphics card",
         "Window drawing",
         "Video encoder",
-        "Sharper video format (HEVC)",
-        "Smaller network packets",
-        "Reset troubleshooting settings",
+        "Video format",
+        "Packet size",
+        "Set everything to Automatic",
         "EternalMonitor runs on the NVIDIA GeForce RTX 5060 Laptop GPU now.",
         "DISPLAY1 is connected to the AMD Radeon(TM) 780M Graphics.",
     ] {
-        window.get_by_label(label);
+        // A menu has its row's name too.
+        assert_ne!(window.query_all_by_label(label).count(), 0, "{label}");
     }
     // Every choice starts at Automatic.
-    let graphics_card = || {
-        kittest::by()
-            .role(Role::ComboBox)
-            .value("Automatic (Windows decides)")
-    };
-    window.get(graphics_card());
-    window
-        .get_by_label("Graphics card for EternalMonitor")
-        .scroll_to_me();
-    window.run_steps(4);
-    snapshot(&mut window, shared, "settings-troubleshooting");
+    window.get(menu("Graphics card").value("Automatic"));
+    show(&mut window, "Graphics card");
+    snapshot(&mut window, shared, "settings-hybrid");
 
     // Picking a card waits for a restart, which Windows needs.
-    window.get(graphics_card()).click();
-    window.run_steps(4);
-    window
-        .get_by_label("Power saving (AMD Radeon 780M)")
-        .click();
-    window.run_steps(4);
-    window.get_by_label("Windows applies this when EternalMonitor starts again.");
+    pick(
+        &mut window,
+        "Graphics card",
+        "Power saving (AMD Radeon 780M)",
+    );
     window.get_by_label("Restart EternalMonitor").click();
     window.run_steps(4);
     // Saved before any restart; refused here, so nothing restarts.
@@ -1520,14 +1400,10 @@ fn troubleshooting_and_hybrid_notice(
         .query_by_label("EternalMonitor couldn't restart by itself")
         .is_none());
     // Smaller packets is the VPN size; Reset puts it back.
-    window
-        .get_by_label("Use smaller network packets")
-        .scroll_to_me();
-    window.run_steps(4);
-    window.get_by_label("Use smaller network packets").click();
-    window.run_steps(4);
+    pick(&mut window, "Packet size", "Smaller");
     assert_eq!(shared.max_dgram.load(Ordering::SeqCst), 1200);
     assert_eq!(settings_file(dir).max_dgram, 1200);
+    show(&mut window, "Reset");
     window.get_by_label("Reset").click();
     window.run_steps(4);
     assert_eq!(shared.max_dgram.load(Ordering::SeqCst), 1400);
@@ -1545,11 +1421,11 @@ fn troubleshooting_and_hybrid_notice(
         app_gpu: "NVIDIA GeForce RTX 5060 Laptop GPU".into(),
         preference: Some(Preference::PowerSaving),
     });
-    let mut window = harness(shared, egui::vec2(1040.0, 720.0), 1.0);
+    let mut window = harness(shared, OPENS, 1.0);
     window
         .get_by_label("Windows won't share this screen from the graphics card EternalMonitor uses");
     window.get_by_label_contains("Your screen is connected to the AMD Radeon(TM) 780M Graphics");
-    snapshot(&mut window, shared, "stream-hybrid-switch");
+    snapshot(&mut window, shared, "home-hybrid-switch");
     window
         .get_by_role_and_label(Role::Button, "Use the AMD Radeon 780M")
         .click();
@@ -1573,7 +1449,7 @@ fn troubleshooting_and_hybrid_notice(
     );
     record.checking = false;
     record.failed = true;
-    let mut window = harness(shared, egui::vec2(1040.0, 720.0), 1.0);
+    let mut window = harness(shared, OPENS, 1.0);
     // Capture records the outcome while the window is open.
     *shared.gpu_switch.lock() = Some(record);
     window.run_steps(4);
@@ -1583,7 +1459,7 @@ fn troubleshooting_and_hybrid_notice(
     assert!(window
         .query_by_role_and_label(Role::Button, "Use the AMD Radeon 780M")
         .is_none());
-    snapshot(&mut window, shared, "stream-hybrid-overridden");
+    snapshot(&mut window, shared, "home-hybrid-overridden");
     // The window saved the record capture changed.
     assert!(settings_file(dir)
         .gpu_switch
@@ -1598,7 +1474,7 @@ fn troubleshooting_and_hybrid_notice(
     for button in ["Restart EternalMonitor", "Undo the change"] {
         window.get_by_role_and_label(Role::Button, button).click();
         window.run_steps(4);
-        window.get_by_label("An update is installing; try again in a minute.");
+        window.get_by_label("An update is installing. Try again in a minute.");
         assert!(window.query_by_label("Restarting EternalMonitor").is_none());
         assert!(window
             .query_by_label_contains("Couldn't save the graphics card setting")
@@ -1611,7 +1487,7 @@ fn troubleshooting_and_hybrid_notice(
         .release(eternal_host::handoff::Handoff::Update);
     window.run_steps(4);
     assert!(window
-        .query_by_label("An update is installing; try again in a minute.")
+        .query_by_label("An update is installing. Try again in a minute.")
         .is_none());
     // The user changed the card in the NVIDIA app and restarts. Off Windows
     // no copy starts: the window stays and says how to restart by hand.
@@ -1631,7 +1507,7 @@ fn troubleshooting_and_hybrid_notice(
     window.get_by_label("EternalMonitor couldn't restart by itself");
     window.get_by_label("Quit EternalMonitor and open it again.");
     window.get_by_role_and_label(Role::Button, "Quit EternalMonitor");
-    snapshot(&mut window, shared, "stream-restart-failed");
+    snapshot(&mut window, shared, "home-restart-failed");
     results.extend_harness(&mut window);
 
     *shared.gpu_switch.lock() = None;
@@ -1640,7 +1516,7 @@ fn troubleshooting_and_hybrid_notice(
     *shared.gpu_facts.lock() = None;
 }
 
-/// Reset clears the saved Troubleshooting choices only: a value an
+/// Reset clears the saved choices under Advanced only: a value an
 /// environment variable sets stays in effect, and its row still says so.
 fn reset_keeps_environment_overrides(
     shared: &SharedControl,
@@ -1671,12 +1547,8 @@ fn reset_keeps_environment_overrides(
     }
     // As main applies them before the window opens.
     shared.max_dgram.store(1000, Ordering::SeqCst);
-    let mut window = harness(shared, egui::vec2(1040.0, 900.0), 1.0);
-    nav(&mut window, "Settings");
-    window.get_by_label("Show options").scroll_to_me();
-    window.run_steps(4);
-    window.get_by_label("Show options").click();
-    window.run_steps(4);
+    let mut window = harness(shared, egui::vec2(820.0, 900.0), 1.0);
+    advanced(&mut window);
     window.get_by_label("Reset").scroll_to_me();
     window.run_steps(4);
     window.get_by_label("Reset").click();
@@ -1695,9 +1567,12 @@ fn reset_keeps_environment_overrides(
     assert!(shared.hevc_enabled.load(Ordering::SeqCst));
     window.get_by_label_contains("Set by ETERNAL_MAX_DGRAM on this PC");
     // Nothing the variables fix asks for a stream restart.
-    nav(&mut window, "Stream");
     assert!(window
-        .query_by_label("Restart the stream to apply your changes")
+        .query_by_label("Restart the stream to use your changes")
+        .is_none());
+    press(&mut window, "Back");
+    assert!(window
+        .query_by_label("Restart the stream to use your changes")
         .is_none());
     results.extend_harness(&mut window);
 
@@ -1709,229 +1584,6 @@ fn reset_keeps_environment_overrides(
     *shared.encoder_override.lock() = None;
     *shared.encoder_input.lock() = EncoderInput::default();
     shared.hevc_enabled.store(false, Ordering::SeqCst);
-}
-
-/// The session, not the pipeline, says whether an iPad is there: a capture
-/// or encoder restart, a display change or the second screen attaching stops
-/// the pipeline briefly while the iPad stays connected. A USB link that drops
-/// and comes back, again and again, never flashes the popup either.
-fn popup_waits_while_the_ipad_has_a_session(
-    shared: &SharedControl,
-    dir: &std::path::Path,
-    results: &mut SnapshotResults,
-) {
-    let checked_at = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    std::fs::write(
-        dir.join("EternalMonitor/update-state.json"),
-        serde_json::json!({
-            "checked_at": checked_at,
-            "latest": {
-                "version": "99.0.0",
-                "installer": "https://github.com/sidebandstudio/EternalMonitor/releases/download/v99.0.0/EternalMonitor-Setup.exe",
-                "sha256": "0".repeat(64),
-            },
-            "notified": "99.0.0",
-        })
-        .to_string(),
-    )
-    .unwrap();
-    SettingsFile {
-        check_for_updates: true,
-        feedback_ask_done: true,
-        star_clicked: true,
-        ..Default::default()
-    }
-    .save()
-    .unwrap();
-    connect_ipad(shared);
-    let launched = popup_clock();
-    let mut window = harness(shared, egui::vec2(1040.0, 720.0), 1.0);
-    window.get_by_label("EternalMonitor 99.0.0 for Windows is available");
-    #[cfg(debug_assertions)]
-    {
-        window.state_mut().preview_setup_copy();
-        window.run_steps(4);
-        window.get_by_label("Update after streaming").click();
-        window.run_steps(4);
-        window.get_by_label("EternalMonitor update queued on this PC");
-        window.get_by_label("When the stream ends, Windows will ask for permission to install. Stop and update ends the stream now.");
-        window.get_by_label("Stop and update");
-        window.get_by_label("Cancel").click();
-        window.run_steps(4);
-        window.get_by_label("Update after streaming");
-    }
-    let mut seen = no_popup_for(&mut window, launched, true, 200, "the iPad is streaming");
-
-    // The pipeline restarts; the session stays. Longer than the quiet period.
-    PIPELINE_STATS.lock().pipeline_running = false;
-    seen = no_popup_for(
-        &mut window,
-        seen,
-        true,
-        POPUP_QUIET_MS + 1000,
-        "the iPad is still connected while the stream restarts",
-    );
-    #[cfg(debug_assertions)]
-    window.get_by_label("Update after streaming");
-    PIPELINE_STATS.lock().pipeline_running = true;
-    seen = no_popup_for(&mut window, seen, true, 200, "the stream is back");
-
-    // Three USB drops, each followed by the iPad reconnecting.
-    for _ in 0..3 {
-        shared.session.lock().link_lost(PeerId::usb(7).link);
-        no_popup_for(&mut window, seen, false, 300, "the iPad is reconnecting");
-        connect_ipad(shared);
-        seen = no_popup_for(&mut window, seen, true, 100, "the iPad reconnected");
-    }
-    // It stays away this time: the popup opens after the quiet period.
-    shared.session.lock().link_lost(PeerId::usb(7).link);
-    no_popup_for(
-        &mut window,
-        seen,
-        false,
-        500,
-        "too soon after the iPad left",
-    );
-    wait_for_popup(&mut window);
-    window
-        .get_by_role_and_label(Role::Dialog, "Update ready")
-        .get_by_label("Later")
-        .click();
-    window.run_steps(4);
-    connect_ipad(shared);
-    results.extend_harness(&mut window);
-}
-
-/// An update known at launch waits the quiet period too: after a login
-/// start, a USB iPad connects within seconds and may mirror this window.
-fn popup_waits_after_launch(
-    shared: &SharedControl,
-    dir: &std::path::Path,
-    results: &mut SnapshotResults,
-) {
-    let state = dir.join("EternalMonitor/update-state.json");
-    let mut cached: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
-    cached["popup"] = serde_json::Value::Null;
-    cached["later"] = serde_json::Value::Null;
-    std::fs::write(&state, cached.to_string()).unwrap();
-    let launched = popup_clock();
-    let mut window = harness(shared, egui::vec2(1040.0, 720.0), 1.0);
-    window.get_by_label("EternalMonitor 99.0.0 for Windows is available");
-    no_popup_for(
-        &mut window,
-        launched,
-        false,
-        POPUP_QUIET_MS - 1000,
-        "too soon after launch",
-    );
-    wait_for_popup(&mut window);
-    window
-        .get_by_role_and_label(Role::Dialog, "Update ready")
-        .get_by_label("Later")
-        .click();
-    window.run_steps(4);
-    results.extend_harness(&mut window);
-}
-
-/// A check that finds an update while Send feedback is open on Stream, with
-/// no iPad connected: the popup waits for the panel to close, so there is
-/// never more than one dialog.
-fn update_arrives_while_feedback_is_open(
-    shared: &SharedControl,
-    dir: &std::path::Path,
-    results: &mut SnapshotResults,
-) {
-    use std::io::{BufRead, BufReader, Write};
-    // A site that answers the check at once.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
-    let manifest = serde_json::json!({
-        "schema": 1,
-        "windows": {
-            "version": "99.1.0",
-            "installer": format!("{base}/releases/download/v99.1.0/EternalMonitor-Setup.exe"),
-            "sha256": "0".repeat(64),
-        },
-    })
-    .to_string();
-    std::thread::spawn(move || {
-        let (mut stream, _) = listener.accept().unwrap();
-        let mut reader = BufReader::new(stream.try_clone().unwrap());
-        let mut line = String::new();
-        while reader.read_line(&mut line).unwrap_or(0) > 2 {
-            line.clear();
-        }
-        let _ = write!(
-            stream,
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{manifest}",
-            manifest.len()
-        );
-    });
-    // Never checked, so the window checks as it opens; already announced,
-    // so no notification. The check waits until Send feedback is open:
-    // its request times out after 10 s, which drawing the panel on a
-    // loaded machine can take.
-    eternal_host::updates::hold_checks(true);
-    std::fs::write(
-        dir.join("EternalMonitor/update-state.json"),
-        serde_json::json!({ "notified": "99.1.0" }).to_string(),
-    )
-    .unwrap();
-    SettingsFile {
-        check_for_updates: true,
-        feedback_ask_done: true,
-        star_clicked: true,
-        ..Default::default()
-    }
-    .save()
-    .unwrap();
-    std::env::set_var("ETERNAL_UPDATE_BASE", &base);
-    let mut window = harness(shared, egui::vec2(1040.0, 720.0), 1.0);
-    std::env::remove_var("ETERNAL_UPDATE_BASE");
-    window
-        .get_all_by_role_and_label(Role::Button, "Send feedback")
-        .next()
-        .expect("the sidebar button")
-        .click();
-    window.run_steps(4);
-    window.get_by_label("Tell us how it's going");
-    eternal_host::updates::hold_checks(false);
-    // Only a backstop for a check that never finishes.
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while window
-        .query_by_label("EternalMonitor 99.1.0 for Windows is available")
-        .is_none()
-    {
-        assert!(Instant::now() < deadline, "the check never finished");
-        std::thread::sleep(Duration::from_millis(50));
-        window.run_steps(1);
-    }
-    window.run_steps(4);
-    // Past the quiet period, so only the open panel keeps the popup away.
-    for frame in 0..(POPUP_QUIET_MS / FRAME_MS + 5) {
-        advance_popup_clock(FRAME_MS);
-        window.run_steps(1);
-        assert!(
-            window.query_by_label("Tell us how it's going").is_some(),
-            "Send feedback closed by itself after {frame} frames"
-        );
-        assert!(
-            window
-                .query_by_role_and_label(Role::Dialog, "Update ready")
-                .is_none(),
-            "the popup must not open over Send feedback (frame {frame})"
-        );
-    }
-    window.get_by_label("Close").click();
-    wait_for_popup(&mut window);
-    window
-        .get_by_role_and_label(Role::Dialog, "Update ready")
-        .get_by_label("EternalMonitor 99.1.0 is ready");
-    results.extend_harness(&mut window);
 }
 
 /// The text the last frame copied, if any.
@@ -1976,17 +1628,11 @@ fn long_feedback_keeps_its_buttons_on_screen(
         .collect::<Vec<_>>()
         .join("\n");
     for (name, size) in [
-        ("feedback-panel-long-minimum", egui::vec2(820.0, 560.0)),
-        ("feedback-panel-long", egui::vec2(1040.0, 720.0)),
+        ("feedback-panel-long-minimum", SMALLEST),
+        ("feedback-panel-long", OPENS),
     ] {
         let mut window = harness(shared, size, 1.0);
-        nav(&mut window, "Settings");
-        window
-            .get_all_by_role_and_label(Role::Button, "Send feedback")
-            .next()
-            .expect("the sidebar button")
-            .click();
-        window.run_steps(4);
+        help(&mut window, "Send feedback");
         window.get_by_role(Role::MultilineTextInput).click();
         window.run_steps(2);
         window
@@ -2022,54 +1668,103 @@ fn long_feedback_keeps_its_buttons_on_screen(
     }
 }
 
-/// Send feedback, the one-time ask after three long sessions, and the GitHub
-/// star card in the sidebar.
-fn feedback_and_star(shared: &SharedControl, dir: &std::path::Path, results: &mut SnapshotResults) {
-    let size = egui::vec2(1040.0, 720.0);
-    let mut window = harness(shared, size, 1.0);
-    let star = window.get_by_role_and_label(Role::Button, "Enjoying EternalMonitor?");
-    // In the sidebar footer, above Send feedback.
-    let feedback = window.get_by_role_and_label(Role::Button, "Send feedback");
-    assert!(star.rect().right() <= 224.0 && star.rect().bottom() <= feedback.rect().top());
-    snapshot(&mut window, shared, "sidebar-star");
+fn a_click_beside_the_feedback_keeps_what_was_typed(shared: &SharedControl) {
+    let mut window = harness(shared, OPENS, 1.0);
+    let typed = |window: &Harness<'_, AnalyzerApp>| {
+        let field = window.query_by_role(Role::MultilineTextInput)?;
+        Some(field.value().unwrap_or_default())
+    };
+    let beside = |window: &mut Harness<'_, AnalyzerApp>| {
+        for pressed in [true, false] {
+            let pos = egui::pos2(12.0, OPENS.y - 12.0);
+            window.event(egui::Event::PointerMoved(pos));
+            window.event(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+            window.run_steps(2);
+        }
+    };
+    let escape = |window: &mut Harness<'_, AnalyzerApp>| {
+        window.key_press(egui::Key::Escape);
+        window.run_steps(4);
+    };
+    const WRITTEN: &str = "The picture stutters.";
+    help(&mut window, "Send feedback");
+    window.get_by_role(Role::MultilineTextInput).click();
+    window.run_steps(2);
     window
-        .get_by_role_and_label(Role::Button, "Enjoying EternalMonitor?")
-        .hover();
-    window.run_steps(20);
-    snapshot(&mut window, shared, "sidebar-star-hover");
+        .get_by_role(Role::MultilineTextInput)
+        .type_text(WRITTEN);
+    window.run_steps(4);
+    for closes in [&beside as &dyn Fn(&mut Harness<'_, AnalyzerApp>), &escape] {
+        closes(&mut window);
+        assert_eq!(typed(&window), None, "it is closed");
+        help(&mut window, "Send feedback");
+        assert_eq!(typed(&window).as_deref(), Some(WRITTEN));
+    }
+    // Handed over, and closed with its button: the next one starts empty.
+    window.get_by_label("Copy message").click();
+    window.run_steps(4);
+    window.get_by_label("Close").click();
+    window.run_steps(4);
+    help(&mut window, "Send feedback");
+    assert_eq!(typed(&window).as_deref(), Some(""));
+    window.get_by_label("Close").click();
+    window.run_steps(4);
+}
 
-    // Settings has Send feedback next to Source code. The panel opens over
-    // Settings, where no random pairing code shows through.
-    nav(&mut window, "Settings");
-    let links: Vec<_> = window
-        .get_all_by_role_and_label(Role::Button, "Send feedback")
-        .collect();
-    assert_eq!(links.len(), 2);
-    window.get_by_label("Source code").scroll_to_me();
+/// Send feedback, the one-time ask after three long sessions, and the GitHub
+/// star card in Settings.
+fn feedback_and_star(shared: &SharedControl, dir: &std::path::Path, results: &mut SnapshotResults) {
+    let size = OPENS;
+    let mut window = harness(shared, size, 1.0);
+
+    // At the end of Advanced, who makes the app and the star.
+    advanced(&mut window);
+    let star = || {
+        kittest::by()
+            .role(Role::Button)
+            .label("Enjoying EternalMonitor?")
+    };
+    window.get(star()).scroll_to_me();
     window.run_steps(4);
     snapshot(&mut window, shared, "settings-about");
+    window.get(star()).hover();
+    window.run_steps(20);
+    snapshot(&mut window, shared, "settings-star-hover");
 
-    // The diagnostics line is in words, without field names or ids. Uploads
-    // are not configured in tests.
-    window
-        .get_by_role_and_label(Role::CheckBox, "Automatically share diagnostics")
-        .scroll_to_me();
-    window.run_steps(4);
+    // What is shared is in words, without field names or ids. Uploads are
+    // not configured in tests.
+    show(&mut window, "See what is shared");
+    press(&mut window, "See what is shared");
+    window.run_steps(20);
     window.get_by_label("Sharing diagnostics isn't available in this build.");
     assert!(window.query_by_label_contains("queue_dropped").is_none());
-    snapshot(&mut window, shared, "settings-diagnostics");
-    window.get_by_label("Source code").scroll_to_me();
-    window.run_steps(4);
+    show(&mut window, "Hide the list");
+    snapshot(&mut window, shared, "settings-shared-details");
+    press(&mut window, "Hide the list");
+    window.run_steps(20);
 
     // The panel: kind, message, details and the ways to send.
-    window
-        .get_all_by_role_and_label(Role::Button, "Send feedback")
-        .find(|node| node.rect().left() > 224.0)
-        .expect("the Settings link")
-        .click();
+    // Under Help. The Beta's row above has the same button.
+    let write = |window: &Harness<'_, AnalyzerApp>, scroll| {
+        let mut all = window.get_all_by_role_and_label(Role::Button, "Write to us");
+        let write = all.nth(1).unwrap();
+        if scroll {
+            write.scroll_to_me();
+        } else {
+            write.click();
+        }
+    };
+    write(&window, true);
+    window.run_steps(4);
+    write(&window, false);
     window.run_steps(4);
     window.get_by_label("Tell us how it's going");
-    window.get_by_label("SEND FEEDBACK");
+    window.get_by_role_and_label(Role::Dialog, "Send feedback");
     window.get_by_label("Problem");
     window.get_by_label("Idea");
     window.get_by_label("No email app? Write to");
@@ -2145,12 +1840,10 @@ fn feedback_and_star(shared: &SharedControl, dir: &std::path::Path, results: &mu
     window.run_steps(4);
     assert!(window.query_by_label("Tell us how it's going").is_none());
 
-    nav(&mut window, "Stream");
-
     // One click opens the repository and thanks you, for good.
-    window
-        .get_by_role_and_label(Role::Button, "Enjoying EternalMonitor?")
-        .click();
+    window.get(star()).scroll_to_me();
+    window.run_steps(4);
+    window.get(star()).click();
     window.step();
     assert_eq!(
         opened_url(&window).as_deref(),
@@ -2160,22 +1853,23 @@ fn feedback_and_star(shared: &SharedControl, dir: &std::path::Path, results: &mu
     window.get_by_role_and_label(Role::Button, "Thank you!");
     assert!(settings_file(dir).star_clicked);
     // Move the pointer away so the image shows the card at rest.
-    window.get_by_label("Connected iPad").hover();
+    window.get_by_label("Source code").hover();
     window.run_steps(20);
-    snapshot(&mut window, shared, "sidebar-star-thanks");
+    snapshot(&mut window, shared, "settings-star-thanks");
     results.extend_harness(&mut window);
-    let reopened = harness(shared, size, 1.0);
+    let mut reopened = harness(shared, size, 1.0);
+    advanced(&mut reopened);
     reopened.get_by_role_and_label(Role::Button, "Thank you!");
     assert!(reopened
         .query_by_role_and_label(Role::Button, "Enjoying EternalMonitor?")
         .is_none());
 
-    // The one-time ask: after three sessions of five minutes, on Stream, only
+    // The one-time ask: after three sessions of five minutes, at home, only
     // while no iPad is connected.
     SettingsFile {
         check_for_updates: false,
         feedback_sessions: 3,
-        ..Default::default()
+        ..a_pcs_settings()
     }
     .save()
     .unwrap();
@@ -2184,7 +1878,9 @@ fn feedback_and_star(shared: &SharedControl, dir: &std::path::Path, results: &mu
         .query_by_label("How's EternalMonitor working for you? :)")
         .is_none());
     let idle = SharedControl::new(9876, 15_000_000);
-    idle.pairing.lock().configure(true, [0x11; 16]);
+    idle.pairing.lock().configure(true, TOKEN);
+    // The same QR code in every picture.
+    idle.pairing.lock().set_test_qr_key([0x11; 16]);
     let mut ask = harness(&idle, size, 1.0);
     ask.get_by_label("How's EternalMonitor working for you? :)");
     snapshot(&mut ask, &idle, "feedback-ask");
@@ -2201,7 +1897,8 @@ fn feedback_and_star(shared: &SharedControl, dir: &std::path::Path, results: &mu
         .is_none());
 }
 
-/// Renders every screen at the real window size for design review.
+/// Renders the pages and problems at the real window size for design review;
+/// `gui_home.rs` does the same for the home page.
 /// `EM_UI_REVIEW_DIR=/tmp/review cargo test -p eternal-host --test gui_snapshots -- --ignored`
 #[test]
 #[ignore = "writes review images; run explicitly"]
@@ -2217,78 +1914,30 @@ fn review_screens() {
         image.save(out.join(format!("{name}.png"))).unwrap();
     };
 
-    // Waiting for an iPad, at the default window size and on a tall page.
-    {
-        let mut stats = PIPELINE_STATS.lock();
-        stats.usb_link_state.clear();
-        stats.usb_devices = 0;
-        stats.target_addr.clear();
-    }
-    for (name, size) in [
-        ("ready", egui::vec2(1040.0, 720.0)),
-        ("ready-full", egui::vec2(1040.0, 1100.0)),
-    ] {
-        let mut h = harness(&shared, size, 2.0);
-        save(&mut h, name);
-    }
-    // No network, and pairing turned off.
-    PIPELINE_STATS.lock().listen_addr = "unknown:9876".into();
-    shared.pairing.lock().required = false;
-    let mut h = harness(&shared, egui::vec2(1040.0, 720.0), 2.0);
-    save(&mut h, "offline-pairing-off");
-    PIPELINE_STATS.lock().listen_addr = "192.0.2.10:9876".into();
-    shared.pairing.lock().required = true;
-
-    // Streaming stopped.
-    PIPELINE_STATS.lock().pipeline_running = false;
-    let mut h = harness(&shared, egui::vec2(1040.0, 720.0), 2.0);
-    save(&mut h, "stopped");
-    PIPELINE_STATS.lock().pipeline_running = true;
-
-    // An iPad on the cable while Apple Devices is missing, then closed.
-    for (name, installed) in [
-        ("usb-apple-devices-missing", false),
-        ("usb-apple-devices-closed", true),
-    ] {
-        {
-            let mut stats = PIPELINE_STATS.lock();
-            stats.usb_service_reachable = false;
-            stats.usb_cabled_devices = 1;
-            stats.apple_devices_installed = installed;
-        }
-        let mut h = harness(&shared, egui::vec2(1040.0, 720.0), 2.0);
-        save(&mut h, name);
-    }
-    {
-        let mut stats = PIPELINE_STATS.lock();
-        stats.usb_service_reachable = true;
-        stats.usb_cabled_devices = 0;
-    }
-
     // Second screen chosen, before any iPad connects.
     SettingsFile {
         check_for_updates: false,
         capture_display: Some(eternal_host::control::CAPTURE_VIRTUAL_SENTINEL.into()),
-        ..Default::default()
+        ..a_pcs_settings()
     }
     .save()
     .unwrap();
     *shared.vdd_status.lock() = VddStatus::WaitingForClient;
-    let mut h = harness(&shared, egui::vec2(1040.0, 720.0), 2.0);
-    save(&mut h, "extend-waiting");
-    h.get_by_label("Check connection").click();
+    let mut h = harness(&shared, OPENS, 2.0);
+    help(&mut h, "Check connection");
     save(&mut h, "check-connection");
+    connect_ipad(&shared);
     // The display task failed, and the encoder fell back to the CPU.
     *shared.vdd_status.lock() = VddStatus::TaskFailed;
     PIPELINE_STATS.lock().using_software_fallback = true;
-    let mut h = harness(&shared, egui::vec2(1040.0, 900.0), 2.0);
+    let mut h = harness(&shared, egui::vec2(820.0, 900.0), 2.0);
     save(&mut h, "problems-display-task-and-encoder");
-    h.get_by_label("Check connection").click();
+    help(&mut h, "Check connection");
     save(&mut h, "check-display");
-    h.get_by_label("Get help").click();
+    press(&mut h, "Get help");
     save(&mut h, "check-feedback");
     PIPELINE_STATS.lock().nvidia_driver_outdated = true;
-    let mut h = harness(&shared, egui::vec2(1040.0, 900.0), 2.0);
+    let mut h = harness(&shared, egui::vec2(820.0, 900.0), 2.0);
     save(&mut h, "problem-nvidia-driver-outdated");
     // Another graphics card encodes instead of the NVIDIA card.
     {
@@ -2296,25 +1945,25 @@ fn review_screens() {
         stats.using_software_fallback = false;
         stats.active_encoder = "h264_qsv".into();
     }
-    let mut h = harness(&shared, egui::vec2(1040.0, 900.0), 2.0);
+    let mut h = harness(&shared, egui::vec2(820.0, 900.0), 2.0);
     save(&mut h, "problem-nvidia-driver-outdated-other-card");
     PIPELINE_STATS.lock().active_encoder.clear();
     PIPELINE_STATS.lock().nvidia_driver_outdated = false;
     *shared.vdd_status.lock() = VddStatus::Failed;
     PIPELINE_STATS.lock().using_software_fallback = false;
-    let mut h = harness(&shared, egui::vec2(1040.0, 720.0), 2.0);
+    let mut h = harness(&shared, OPENS, 2.0);
     save(&mut h, "problem-display-timeout");
     // Why the second screen failed, as the driver tasks report it.
     for name in ["driver-not-responding", "driver-tasks-missing"] {
         std::env::set_var("ETERNAL_SIMULATE_PROBLEM", name);
-        let mut h = harness(&shared, egui::vec2(1040.0, 720.0), 2.0);
+        let mut h = harness(&shared, OPENS, 2.0);
         save(&mut h, &format!("problem-{name}"));
     }
     std::env::remove_var("ETERNAL_SIMULATE_PROBLEM");
     *shared.vdd_status.lock() = VddStatus::Inactive;
     SettingsFile {
         check_for_updates: false,
-        ..Default::default()
+        ..a_pcs_settings()
     }
     .save()
     .unwrap();
@@ -2329,7 +1978,7 @@ fn review_screens() {
         ("session-disconnected", CaptureBlock::SessionDisconnected),
     ] {
         *shared.capture_block.lock() = Some(block);
-        let mut h = harness(&shared, egui::vec2(1040.0, 720.0), 2.0);
+        let mut h = harness(&shared, OPENS, 2.0);
         save(&mut h, &format!("problem-{name}"));
     }
     *shared.gpu_diagnosis.lock() = Some(eternal_host::gpu_preference::Diagnosis {
@@ -2338,98 +1987,21 @@ fn review_screens() {
         preference: Some(eternal_host::gpu_preference::Preference::PowerSaving),
     });
     *shared.capture_block.lock() = Some(CaptureBlock::UnsupportedOnThisGpu);
-    let mut h = harness(&shared, egui::vec2(1040.0, 720.0), 2.0);
+    let mut h = harness(&shared, OPENS, 2.0);
     save(&mut h, "problem-unsupported-gpu-switch");
     *shared.gpu_diagnosis.lock() = None;
     *shared.capture_block.lock() = None;
 
     *PIPELINE_STATS.lock() = pipeline_stats();
-    connect_ipad(&shared);
-    let mut h = harness(&shared, egui::vec2(1040.0, 720.0), 2.0);
-    save(&mut h, "streaming");
-    h.get_by_role_and_label(Role::Button, "QR code").click();
-    h.run_steps(4);
-    PIPELINE_STATS.lock().listen_addr = "192.0.2.10:9876".into();
-    save(&mut h, "qr");
-    h.get_by_label("Done").click();
-    nav(&mut h, "Performance");
+    let mut h = harness(&shared, OPENS, 2.0);
+    numbers(&mut h);
     save(&mut h, "performance");
-    let mut tall = harness(&shared, egui::vec2(1040.0, 1720.0), 2.0);
-    nav(&mut tall, "Settings");
-    save(&mut tall, "settings-full");
-    *shared.gpu_facts.lock() = Some(hybrid_laptop());
-    let mut tall = harness(&shared, egui::vec2(1040.0, 2300.0), 2.0);
-    nav(&mut tall, "Settings");
-    tall.get_by_label("Show options").click();
-    save(&mut tall, "settings-troubleshooting-full");
-    *shared.gpu_facts.lock() = None;
-    let mut small = harness(&shared, egui::vec2(820.0, 560.0), 1.5);
-    save(&mut small, "minimum-size");
 
-    // The update popup with a note from latest.json, with no iPad
-    // connected; then an iPad app older than 0.3.2 connects.
-    let state = dir.join("EternalMonitor/update-state.json");
-    let mut cached: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
-    cached["latest"]["note"] = "Fixes the second screen on laptops with two graphics cards.".into();
-    cached["popup"] = serde_json::Value::Null;
-    std::fs::write(&state, cached.to_string()).unwrap();
-    SettingsFile {
-        check_for_updates: true,
-        ..Default::default()
-    }
-    .save()
-    .unwrap();
-    disconnect_ipad(&shared);
-    let mut h = harness(&shared, egui::vec2(1040.0, 720.0), 2.0);
-    wait_for_popup(&mut h);
-    save(&mut h, "update-popup-note");
-    h.get_by_role_and_label(Role::Dialog, "Update ready")
-        .get_by_label("Later")
-        .click();
+    // An iPad app older than 0.3.2 connects.
     connect_app(&shared, "Test iPad Pro", 10, 20, 3);
+    let mut h = harness(&shared, OPENS, 2.0);
     save(&mut h, "ipad-out-of-date");
-    #[cfg(debug_assertions)]
-    {
-        disconnect_ipad(&shared);
-        connect_ipad(&shared);
-        h.state_mut().preview_setup_copy();
-        save(&mut h, "update-after-streaming");
-        h.get_by_label("Update after streaming").click();
-        save(&mut h, "update-queued");
-    }
     std::fs::remove_dir_all(dir).unwrap();
-
-    // Reopen on the installed version. Only a receiver report from the
-    // iPad can change the confirmation from installation to video.
-    {
-        let (dir, shared) = fixture();
-        let saved = serde_json::json!({ "pending": ["0.3.6", env!("CARGO_PKG_VERSION")] });
-        std::fs::write(
-            dir.join("EternalMonitor/update-state.json"),
-            saved.to_string(),
-        )
-        .unwrap();
-        let mut h = harness(&shared, egui::vec2(1040.0, 720.0), 2.0);
-        save(&mut h, "update-installed");
-        connect_ipad(&shared);
-        save(&mut h, "update-confirmed");
-        h.get_by_label("Your iPad received video after the update.");
-
-        // Swap iPads between GUI frames. The next session's latest report
-        // has no complete frames, so it cannot inherit the first one's result.
-        disconnect_ipad(&shared);
-        connect_app(&shared, "Second iPad", 0, 0, FEATURE_CHECKS_UPDATES);
-        report(&shared, 0, 0);
-        h.run_steps(4);
-        h.get_by_label("Your iPad connected. Waiting for it to confirm video.");
-        disconnect_ipad(&shared);
-        h.run_steps(4);
-        h.get_by_label(
-            "Connect your iPad to check the picture. Only update the iPad app if it asks.",
-        );
-        std::fs::remove_dir_all(dir).unwrap();
-    }
 
     // Website product shot: realistic names and a healthy link, default window size.
     let (dir, shared) = fixture();

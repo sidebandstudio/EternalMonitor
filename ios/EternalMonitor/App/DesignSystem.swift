@@ -121,6 +121,8 @@ enum Theme {
     static let textFaint = Color(hex: 0x71717A)
 
     static let accent = Color(hex: 0xE8FF47)
+    /// "Better" next to a "New" in `accent`.
+    static let accentMuted = Color(hex: 0xC3CF78)
     static let onAccent = Color(hex: 0x0C0D04)
     static let warning = Color(hex: 0xFBBF24)
     static let danger = Color(hex: 0xF87171)
@@ -137,23 +139,6 @@ enum Theme {
 }
 
 // MARK: - Surfaces
-
-/// The app background: canvas with a faint glow of the logo's lime.
-struct AppBackground: View {
-    var body: some View {
-        ZStack {
-            Theme.canvas
-            RadialGradient(
-                colors: [Theme.accent.opacity(0.07), .clear],
-                center: .init(x: 0.5, y: -0.05),
-                startRadius: 0,
-                endRadius: 520
-            )
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-    }
-}
 
 struct CardModifier: ViewModifier {
     var padding: CGFloat = 20
@@ -178,27 +163,21 @@ extension View {
     func card(padding: CGFloat = 20, tint: Color? = nil) -> some View {
         modifier(CardModifier(padding: padding, tint: tint))
     }
-}
 
-/// Small uppercase label above a group.
-struct SectionHeader: View {
-    let title: String
-    var trailing: String? = nil
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title.uppercased())
-                .font(.app(11.5, .medium, relativeTo: .caption))
-                .tracking(1.1)
-                .foregroundStyle(Theme.textFaint)
-            Spacer(minLength: 8)
-            if let trailing {
-                Text(trailing)
-                    .font(.app(12, relativeTo: .caption))
-                    .foregroundStyle(Theme.textFaint)
-            }
+    /// With the iOS 27 SDK a navigation bar minimizes while its content
+    /// scrolls, and takes Done, Cancel, Pair or the Settings button with it.
+    /// Keep every bar as it is on earlier iOS. Older SDKs lack the modifier.
+    @ViewBuilder
+    func keepsNavigationBar() -> some View {
+        #if compiler(>=6.4)
+        if #available(iOS 27.0, *) {
+            toolbarMinimizationBehavior(.never, for: .navigationBar)
+        } else {
+            self
         }
-        .accessibilityAddTraits(.isHeader)
+        #else
+        self
+        #endif
     }
 }
 
@@ -260,6 +239,7 @@ struct PrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.app(16, .semibold, relativeTo: .headline))
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 52)
             .foregroundStyle(isEnabled ? Theme.onAccent : Theme.textFaint)
             .background(
@@ -284,6 +264,7 @@ struct SecondaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.app(15, .medium, relativeTo: .subheadline))
+            .padding(.vertical, 8)
             .frame(maxWidth: .infinity, minHeight: 48)
             .foregroundStyle(foreground)
             .background(
@@ -306,10 +287,11 @@ struct PillButtonStyle: ButtonStyle {
     var fill: Color = Color.white.opacity(0.08)
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
+        ButtonText { configuration.label }
             .font(.app(14, .medium, relativeTo: .subheadline))
             .foregroundStyle(foreground)
             .padding(.horizontal, 14)
+            .padding(.vertical, 6)
             .frame(minHeight: 40)
             .background(Capsule().fill(fill))
             .opacity(configuration.isPressed ? 0.7 : 1)
@@ -336,31 +318,21 @@ struct RowButtonStyle: ButtonStyle {
 enum Motion {
     /// Button presses and other small state changes.
     static let press = Animation.spring(response: 0.28, dampingFraction: 0.7)
+    /// A key of the deck under the finger, and let go.
+    static let keyDown = Animation.easeOut(duration: 0.06)
+    static let keyUp = Animation.spring(response: 0.3, dampingFraction: 0.52)
     /// Cards and sections entering or leaving.
     static let gentle = Animation.spring(response: 0.5, dampingFraction: 0.86)
+    /// The keys of the deck making room, and one going to its place.
+    @MainActor static var slide: Animation {
+        UIAccessibility.isReduceMotionEnabled ? fade : .spring(response: 0.3, dampingFraction: 0.8)
+    }
     /// Colour and opacity changes.
     static let fade = Animation.easeInOut(duration: 0.22)
-}
-
-/// Rises and fades in once `shown` turns true, `delay` seconds later. Used
-/// to stagger the connect screen on launch.
-struct Entrance: ViewModifier {
-    var shown: Bool
-    var delay: Double = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(shown ? 1 : 0)
-            .offset(y: shown || reduceMotion ? 0 : 14)
-            .animation(reduceMotion ? nil : Motion.gentle.delay(delay), value: shown)
-    }
-}
-
-extension View {
-    func entrance(_ shown: Bool, delay: Double = 0) -> some View {
-        modifier(Entrance(shown: shown, delay: delay))
-    }
+    /// One connect screen giving way to the next.
+    static let screen = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.24)
+    /// The panel leaving, faster than it came.
+    static let leave = Animation.easeIn(duration: 0.18)
 }
 
 /// Rings that expand and fade from a dot while the app waits for the PC.

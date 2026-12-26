@@ -1,7 +1,13 @@
-//! PC audio capture, resampling, and low-delay Opus encoding.
+//! Capture of what the PC or Mac plays, resampling, and low-delay Opus encoding.
 
 pub mod encoder;
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(any(windows, test))]
+mod moving;
 pub mod pcm;
+#[cfg(any(windows, target_os = "macos"))]
+pub mod quiet;
 pub mod resample;
 mod stage;
 pub mod synthetic;
