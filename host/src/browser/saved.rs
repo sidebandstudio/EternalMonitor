@@ -57,11 +57,13 @@ impl Record {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Book {
     records: Vec<Record>,
     storage: Option<Arc<Mutex<Storage>>>,
     failed: bool,
+    #[cfg(test)]
+    pub before_write: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 struct Storage {
@@ -143,7 +145,7 @@ impl Book {
         Self {
             records: read().unwrap_or_default(),
             storage: Some(Arc::new(Mutex::new(Storage { disk, keys }))),
-            failed: false,
+            ..Self::default()
         }
     }
 
@@ -179,12 +181,15 @@ impl Book {
         self.write(next, token)
     }
 
-    pub fn remove(&mut self, id: Option<[u8; 16]>, token: &[u8; 16]) -> Option<()> {
+    pub fn mark_removed(&mut self, id: Option<[u8; 16]>) {
         for row in &mut self.records {
             if id.is_none_or(|id| id == row.info.id) {
                 row.removing = true;
             }
         }
+    }
+
+    pub fn write_removals(&mut self, token: &[u8; 16]) -> Option<()> {
         let next = self
             .records
             .iter()
@@ -195,6 +200,10 @@ impl Book {
     }
 
     fn write(&mut self, next: Vec<Record>, token: &[u8; 16]) -> Option<()> {
+        #[cfg(test)]
+        if let Some(before) = &self.before_write {
+            before();
+        }
         if self.failed {
             return None;
         }
@@ -288,11 +297,13 @@ mod tests {
         book.put(other.clone(), &token).unwrap();
         assert_eq!(open(token).valid(100 + MONTH).count(), 1);
         assert_eq!(open(token).valid(101 + MONTH).count(), 0);
-        book.remove(Some(first.info.id), &token).unwrap();
+        book.mark_removed(Some(first.info.id));
+        book.write_removals(&token).unwrap();
         let mut book = open(token);
         assert!(book.find(&first.info.id, 110).is_none());
         assert_eq!(book.find(&other.info.id, 110).unwrap().key, other.key);
-        book.remove(None, &token).unwrap();
+        book.mark_removed(None);
+        book.write_removals(&token).unwrap();
         assert_eq!(open(token).valid(110).count(), 0);
         std::fs::remove_file(dir.join(FILE)).unwrap();
         std::fs::remove_dir(dir).unwrap();

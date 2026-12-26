@@ -90,11 +90,16 @@ impl State {
 }
 
 #[derive(Clone, Default)]
-pub struct Door(Arc<Mutex<State>>);
+pub struct Door {
+    state: Arc<Mutex<State>>,
+    // Take this before copying the list, through publishing the written copy.
+    // Reading the card or ending a view never has to wait for a file.
+    writer: Arc<Mutex<()>>,
+}
 
 impl Door {
     pub(crate) fn pairing(&self, book_token: [u8; 16], required: bool) {
-        let mut state = self.0.lock();
+        let mut state = self.state.lock();
         let token = if required { book_token } else { [0; 16] };
         if state.token != token || state.book_token != book_token {
             let reason = if book_token == state.book_token {
@@ -113,19 +118,24 @@ impl Door {
     }
 
     pub(super) fn open_book(&self) {
-        let token = self.0.lock().book_token;
+        let _writer = self.writer.lock();
+        let token = self.state.lock().book_token;
         if token == [0; 16] {
             return;
         }
         let book = Book::load(crate::settings::app_data_dir(), &token);
-        let mut state = self.0.lock();
+        self.publish(book, token);
+    }
+
+    fn publish(&self, book: Book, token: [u8; 16]) {
+        let mut state = self.state.lock();
         if token == state.book_token {
             state.book = book;
         }
     }
 
     pub fn saved(&self) -> Vec<SavedBrowser> {
-        self.0
+        self.state
             .lock()
             .book
             .listed(now_s())
@@ -134,7 +144,8 @@ impl Door {
     }
 
     pub fn remove(&self, id: Option<[u8; 16]>) -> bool {
-        let mut state = self.0.lock();
+        let _writer = self.writer.lock();
+        let mut state = self.state.lock();
         let token = state.book_token;
         state.withdraw();
         if state
@@ -146,15 +157,22 @@ impl Door {
         } else {
             state.generation = state.generation.wrapping_add(1);
         }
-        state.book.remove(id, &token).is_some()
+        state.book.mark_removed(id);
+        let mut book = state.book.clone();
+        drop(state);
+        if book.write_removals(&token).is_none() {
+            return false;
+        }
+        self.publish(book, token);
+        true
     }
 
     pub(super) fn configure(&self, origin: String) {
-        self.0.lock().origin = Some(origin);
+        self.state.lock().origin = Some(origin);
     }
 
     pub fn set_enabled(&self, enabled: bool) {
-        let mut state = self.0.lock();
+        let mut state = self.state.lock();
         state.enabled = enabled;
         if !enabled {
             state.withdraw();
@@ -163,12 +181,12 @@ impl Door {
     }
 
     pub(super) fn reachable(&self, returning: bool, available: bool) {
-        self.0.lock().retry[usize::from(returning)] =
+        self.state.lock().retry[usize::from(returning)] =
             (!available).then(|| now() + Duration::from_secs(6));
     }
 
     pub fn status(&self) -> &'static str {
-        let state = self.0.lock();
+        let state = self.state.lock();
         let status = state.status();
         let listener = usize::from(state.card.is_none());
         if status == "ready" && state.retry[listener].is_some_and(|until| now() < until) {
@@ -180,7 +198,7 @@ impl Door {
 
     pub fn begin(&self) -> Result<Invitation, &'static str> {
         let at = now();
-        let mut state = self.0.lock();
+        let mut state = self.state.lock();
         if state.status() != "ready" {
             return Err(state.status());
         }
@@ -201,7 +219,7 @@ impl Door {
 
     pub fn invitation(&self) -> Option<Invitation> {
         let at = now();
-        let mut state = self.0.lock();
+        let mut state = self.state.lock();
         let origin = state.origin.clone()?;
         let card = state.card(at)?;
         let address = format!("{origin}/#{}", card.room);
@@ -216,27 +234,27 @@ impl Door {
 
     /// A new card only lets a browser watch until the PC says otherwise.
     pub fn allow_control(&self, control: bool) {
-        if let Some(card) = self.0.lock().card(now()) {
+        if let Some(card) = self.state.lock().card(now()) {
             card.control = control;
         }
     }
 
     /// The window closes the card automatically when the screen is in use.
     pub fn cancel(&self) {
-        self.0.lock().card = None;
+        self.state.lock().card = None;
     }
 
     /// The person at the PC chose Cancel while the card was open.
     pub fn withdraw(&self) {
-        self.0.lock().withdraw();
+        self.state.lock().withdraw();
     }
 
     pub fn disconnect(&self) {
-        self.0.lock().disconnect("disconnected");
+        self.state.lock().disconnect("disconnected");
     }
 
     pub fn connected(&self) -> Option<String> {
-        let state = self.0.lock();
+        let state = self.state.lock();
         state
             .view
             .as_ref()
@@ -245,7 +263,7 @@ impl Door {
     }
 
     pub(super) fn rooms(&self, returning: bool) -> Vec<String> {
-        let mut state = self.0.lock();
+        let mut state = self.state.lock();
         if state.status() != "ready" {
             return vec![];
         }
@@ -264,7 +282,7 @@ impl Door {
 
     pub(super) fn proof(&self, room: &str) -> Result<Proof, u8> {
         let at = now();
-        let mut state = self.0.lock();
+        let mut state = self.state.lock();
         let generation = state.generation;
         let token = state.token;
         if state.status() != "ready" {
@@ -316,7 +334,7 @@ pub(super) struct Proof {
 
 impl Proof {
     pub fn failed(&self) {
-        let mut state = self.door.0.lock();
+        let mut state = self.door.state.lock();
         if state
             .card(now())
             .is_some_and(|card| card.room == self.room && card.tries >= TRIES)
@@ -326,7 +344,7 @@ impl Proof {
     }
 
     pub fn accept(self) -> Option<(Access, watch::Receiver<End>)> {
-        let mut state = self.door.0.lock();
+        let mut state = self.door.state.lock();
         if state.generation != self.generation {
             return None;
         }
@@ -369,7 +387,7 @@ pub(super) struct Access {
 impl Access {
     pub fn identity(&self, login: &Login, token: &[u8; 16]) -> Result<[u8; 16], Refusal> {
         let proof = &self.proof;
-        let generation = proof.door.0.lock().generation;
+        let generation = proof.door.state.lock().generation;
         if proof.token != *token || generation != proof.generation || self.end.borrow().is_some() {
             return Err(Refusal::SavedExpired);
         }
@@ -390,19 +408,30 @@ impl Access {
                 return false;
             }
         }
-        true
+        self.end.borrow().is_none()
     }
 
     fn finish(&self) -> Result<serde_json::Value, &'static str> {
         let (name, remember) = self.details.lock().take().ok_or("bad_request")?;
         let proof = &self.proof;
-        let mut state = proof.door.0.lock();
+        let _writer = proof.door.writer.lock();
+        let mut state = proof.door.state.lock();
         if state.generation != proof.generation || self.end.borrow().is_some() {
             return Err("pairing_changed");
         }
-        if !proof.returning {
+        let at = now_s();
+        let returning = if proof.returning {
+            Some(
+                state
+                    .book
+                    .find(&proof.id, at)
+                    .ok_or("saved_expired")?
+                    .clone(),
+            )
+        } else {
             state.connecting = None;
-        }
+            None
+        };
         if let Some(previous) = state.view.replace(View {
             id: proof.id,
             name: name.clone(),
@@ -410,14 +439,10 @@ impl Access {
         }) {
             previous.end.send_replace(Some("replaced"));
         }
-        let at = now_s();
         if proof.returning || remember {
-            let record = if proof.returning {
-                let mut record = state
-                    .book
-                    .find(&proof.id, at)
-                    .ok_or("saved_expired")?
-                    .clone();
+            let mut book = state.book.clone();
+            drop(state);
+            let record = if let Some(mut record) = returning {
                 record.info.last_used = at;
                 record
             } else {
@@ -426,10 +451,8 @@ impl Access {
                 record
             };
             let saved = serde_json::json!({"pass":token_hex(&proof.id), "credential":record.key});
-            state
-                .book
-                .put(record, &proof.token)
-                .ok_or("saving_failed")?;
+            book.put(record, &proof.token).ok_or("saving_failed")?;
+            proof.door.publish(book, proof.token);
             Ok(saved)
         } else {
             Ok(serde_json::Value::Null)
@@ -552,7 +575,7 @@ mod tests {
     #[test]
     fn the_page_hears_when_the_pc_could_not_remember_it() {
         let door = enabled();
-        door.0.lock().book = Book::load(None, &[1; 16]);
+        door.state.lock().book = Book::load(None, &[1; 16]);
         door.begin().unwrap();
         let room = &door.rooms(false)[0];
         let (access, end) = door.proof(room).unwrap().accept().unwrap();
@@ -574,7 +597,7 @@ mod tests {
     fn pausing_pairing_keeps_the_saved_list_but_resetting_clears_it() {
         let door = enabled();
         let record = Record::new([3; 16], "Chrome".into(), now_s()).unwrap();
-        door.0.lock().book.put(record, &[1; 16]).unwrap();
+        door.state.lock().book.put(record, &[1; 16]).unwrap();
         door.pairing([1; 16], false);
         assert_eq!(door.saved().len(), 1);
         assert!(door.rooms(true).is_empty());
@@ -627,6 +650,54 @@ mod tests {
     }
 
     #[test]
+    fn writing_the_list_leaves_the_card_free_and_serializes_writers() {
+        let door = enabled();
+        let state = Arc::downgrade(&door.state);
+        let writer = Arc::downgrade(&door.writer);
+        let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls = writes.clone();
+        door.state.lock().book.before_write = Some(Arc::new(move || {
+            assert!(state.upgrade().unwrap().try_lock().is_some());
+            assert!(writer.upgrade().unwrap().try_lock().is_none());
+            calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }));
+        door.begin().unwrap();
+        let (access, _end) = door.proof(&door.rooms(false)[0]).unwrap().accept().unwrap();
+        let login = Login {
+            remember: true,
+            ..Default::default()
+        };
+        let id = access.identity(&login, &[1; 16]).unwrap();
+        access.finish().unwrap();
+        assert!(door.remove(Some(id)));
+        assert_eq!(writes.load(std::sync::atomic::Ordering::Relaxed), 2);
+        assert!(door.saved().is_empty());
+    }
+
+    #[test]
+    fn a_reset_while_saving_starts_with_an_empty_list() {
+        let door = enabled();
+        let state = Arc::downgrade(&door.state);
+        let writer = Arc::downgrade(&door.writer);
+        door.state.lock().book.before_write = Some(Arc::new(move || {
+            let door = Door {
+                state: state.upgrade().unwrap(),
+                writer: writer.upgrade().unwrap(),
+            };
+            door.pairing([2; 16], true);
+        }));
+        door.begin().unwrap();
+        let (access, _end) = door.proof(&door.rooms(false)[0]).unwrap().accept().unwrap();
+        let login = Login {
+            remember: true,
+            ..Default::default()
+        };
+        access.identity(&login, &[1; 16]).unwrap();
+        assert!(!access.ready(&mut serde_json::json!({})));
+        assert!(door.saved().is_empty());
+    }
+
+    #[test]
     fn removal_takes_effect_even_when_the_file_is_busy() {
         let door = enabled();
         door.begin().unwrap();
@@ -638,7 +709,7 @@ mod tests {
         };
         let id = access.identity(&login, &[1; 16]).unwrap();
         access.finish().unwrap();
-        door.0.lock().book.fail_writes();
+        door.state.lock().book.fail_writes();
         assert!(!door.remove(Some(id)));
         assert_eq!(door.saved().len(), 1);
         assert_eq!(*end.borrow(), Some("pairing_changed"));
