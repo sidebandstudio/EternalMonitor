@@ -120,7 +120,7 @@ const open = page => page.evaluate(() => !document.querySelector('#viewer').hidd
 const viewing = page => until('showed the picture', () => open(page));
 const rate = page => page.textContent('#bitrate');
 
-/* What the form says once an offer nobody answers is given up. It takes ten
+/* What the form says once an offer nobody answers is given up. It takes thirty
    seconds, so it runs beside the rest. */
 async function offerUnanswered(browser, host) {
   const context = await browser.newContext();
@@ -129,8 +129,7 @@ async function offerUnanswered(browser, host) {
     await page.route('**/offer', () => {});
     await page.goto(host.url);
     await page.fill('#code', '123456');
-    await page.click('#start');
-    await until('gave up', () => page.isEnabled('#start'), 25000);
+    await until('gave up', () => page.isEnabled('#start'), 40000);
     return await status(page);
   } catch (error) {
     return String(error);
@@ -159,14 +158,12 @@ async function run() {
     await page.goto(host.url);
     await shot('form');
     await page.fill('#code', '000001');
-    await page.click('#start');
     await until('turned away', async () => (await status(page)).includes('code is not right'));
     check(true, 'a wrong code is explained');
 
-    await page.fill('#code', host.code());
     for (const box of ['#remember', '#control', '#sound']) await page.check(box);
     const clicked = Date.now();
-    await page.click('#start');
+    await page.fill('#code', host.code());
     await viewing(page);
     await page.waitForFunction(() => document.querySelector('video').videoWidth > 0);
     check(true, 'connected, with a picture', { ms: Date.now() - clicked });
@@ -181,6 +178,7 @@ async function run() {
     await page.mouse.down();
     await page.mouse.up();
     await page.mouse.wheel(0, 120);
+    if (await page.isHidden('#keyboard')) await page.click('#toggle');
     await page.click('#keyboard');
     await page.keyboard.type('hé');
     await page.keyboard.press('Enter');
@@ -189,6 +187,9 @@ async function run() {
       return ['LeftDown', 'LeftUp', 'Wheel', 'Unicode(104)', 'Unicode(233)', 'KeyDown'].every(part => log.includes(part)) && log;
     }).catch(() => false);
     check(input, 'clicks, scrolls and types on the PC', input ? undefined : recorded().slice(-600));
+    if (await page.isHidden('#mute')) await page.click('#toggle');
+    await page.click('#mute');
+    await page.waitForFunction(() => document.querySelector('audio').currentTime > 0);
     const audio = await page.evaluate(async () => {
       const player = document.querySelector('audio');
       return { paused: player.paused, muted: player.muted, time: player.currentTime };
@@ -217,7 +218,10 @@ async function run() {
     // Somewhere else each time: the log folds lines that say the same.
     let across = 500;
     for (const [how, act] of Object.entries(endings)) {
-      if (await open(page)) await page.click('#disconnect');
+      if (await open(page)) {
+        if (await page.isHidden('#disconnect')) await page.click('#toggle');
+        await page.click('#disconnect');
+      }
       await page.check('#control');
       await page.click('#start');
       await viewing(page);
@@ -282,11 +286,8 @@ async function run() {
     check(true, 'a dead connection is noticed', await page.isVisible('#notice') ? await page.textContent('#notice') : await status(page));
     await until('gave up', async () => !(await open(page)), 30000);
     await page.unroute('**/offer');
+    await until('reconnected automatically', () => open(page), 45000);
 
-    await until('let go of the lost view', () => !/Second client/.test(host.log().slice(-200)));
-    await sleep(500);
-    await page.click('#start');
-    await viewing(page);
     await host.quit();
     await until('heard the goodbye', async () => (await status(page)).includes('stopped on the PC'), 10000);
     check(true, 'quitting the host is explained');
@@ -313,5 +314,5 @@ async function run() {
 }
 
 // A browser that stops answering must not leave a host behind.
-setTimeout(() => { check(false, 'done in time'); running?.kill(); process.exit(1); }, 100000).unref();
+setTimeout(() => { check(false, 'done in time'); running?.kill(); process.exit(1); }, 145000).unref();
 run();

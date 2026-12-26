@@ -1,7 +1,19 @@
 // One WebRTC connection to the PC, from the offer to the goodbye. It knows
 // nothing of the page: what happens arrives through the callbacks it is given.
 
-const OFFER_LIMIT = 10000;
+// For the viewer served by the local test host.
+export function invitation() { return {room: '', code: ''}; }
+
+async function exchange(sdp, {pass, room, ...login}, signal) {
+  const response = await fetch('/offer', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({sdp, pass}), signal,
+  });
+  if (!response.ok) throw {code: response.status === 503 ? 'crowded' : 'bad_request'};
+  return {answer: await response.json(), login};
+}
+
+const OFFER_LIMIT = 30000;
 const LOGIN_LIMIT = 20000;
 // A connection that drops for a moment can come back by itself.
 const INTERRUPTED_LIMIT = 6000;
@@ -32,7 +44,6 @@ export class Connection {
     try {
       const peer = this.peer = new RTCPeerConnection({iceServers: []});
       this.session = this.channel('session');
-      this.session.onopen = this.guard(() => this.session.send(JSON.stringify(login)));
       this.session.onmessage = this.guard(event => this.heard(JSON.parse(event.data)));
       if (login.input) {
         this.input = this.channel('input');
@@ -51,22 +62,15 @@ export class Connection {
       // The offer goes without this browser's addresses, which can take
       // seconds to list: the PC learns the one it needs from the first packet.
       const late = this.after(OFFER_LIMIT, () => this.end('timeout'));
-      const response = await fetch('/offer', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({sdp: peer.localDescription.sdp, pass}),
-        signal: this.offer.signal,
-      });
-      if (!response.ok) return this.end(response.status === 503 ? 'crowded' : 'bad_request');
-      const answer = await response.json();
+      const {answer, login: greeting} = await exchange(peer.localDescription.sdp, {...login, pass}, this.offer.signal);
+      this.session.onopen = this.guard(() => this.session.send(JSON.stringify(greeting)));
       clearTimeout(late);
       if (this.over) return;
       this.loginTimer = this.after(LOGIN_LIMIT, () => this.end('timeout'));
       await peer.setRemoteDescription(answer);
     } catch (error) {
       if (this.over) return;
-      console.error(error);
-      this.end('offline');
+      this.end(typeof error?.code === 'string' ? error.code : 'offline');
     }
   }
 
@@ -142,7 +146,7 @@ export class Connection {
 
   // What goes wrong in a callback ends the connection, not just the callback.
   guard(act) {
-    return event => { try { act(event); } catch (error) { console.error(error); this.end('page_error'); } };
+    return event => { try { act(event); } catch { this.end('page_error'); } };
   }
 
   after(delay, act) {
@@ -156,7 +160,7 @@ export class Connection {
     this.over = true;
     this.timers.forEach(clearTimeout);
     this.offer.abort();
-    try { this.events.leaving(); } catch (error) { console.error(error); }
+    try { this.events.leaving(); } catch { /* Still close the peer. */ }
     this.peer?.close();
     this.events.ended(reason);
   }

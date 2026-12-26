@@ -123,3 +123,21 @@ test('a hold is a right button until lift and a cancelled tap is silent', async 
   pointer('up', 2, 100, 100);
   assert.deepEqual(events[1].slice(0, 3), [0, 2, 2]);
 });
+
+test('every translation covers the controls, statuses and accessible names', async () => {
+  const base = new URL('../host/src/browser/page/', import.meta.url);
+  const html = await readFile(new URL('index.html', base), 'utf8');
+  const source = await readFile(new URL('words.js', base), 'utf8');
+  const languages = ['en', 'de', 'es', 'fr', 'pt-BR', 'ru', 'zh-Hans', 'ar', 'ja', 'ko', 'hi'];
+  const labels = Array.from(html.matchAll(/data-(?:word|label)="(\w+)"/g), match => match[1]);
+  let keys;
+  for (const lang of languages) {
+    const globals = `const navigator = {languages:['${lang}']}; export const document = {documentElement:{}};`;
+    const {words, document} = await import('data:text/javascript;base64,' + Buffer.from(globals + source).toString('base64'));
+    keys ??= Object.keys(words).sort();
+    assert.equal(document.documentElement.lang, lang);
+    assert.equal(document.documentElement.dir, lang === 'ar' ? 'rtl' : 'ltr');
+    assert.deepEqual(Object.keys(words).sort(), keys);
+    for (const key of [...keys, ...labels]) assert.ok(words[key]?.trim(), lang + ' ' + key);
+  }
+});

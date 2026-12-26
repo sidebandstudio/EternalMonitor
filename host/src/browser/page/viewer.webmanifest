@@ -1,0 +1,9 @@
+{
+  "name": "EternalMonitor",
+  "short_name": "EternalMonitor",
+  "start_url": "./",
+  "display": "fullscreen",
+  "background_color": "#0a0a0b",
+  "theme_color": "#0a0a0b",
+  "icons": [{"src": "/icon.png", "sizes": "256x256", "type": "image/png"}]
+}
