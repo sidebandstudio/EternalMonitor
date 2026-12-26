@@ -248,3 +248,64 @@ fn a_forced_hevc_encoder_that_refuses_a_resize_gives_way_to_h264() {
     );
     assert_eq!(tried, expected);
 }
+
+#[test]
+fn a_refused_picture_is_sent_again_or_requested_from_capture() {
+    let _alone = crate::supervisor::ENCODE_LOOP_TEST.lock();
+    let _audio = crate::audio::STATS_TEST_LOCK.lock();
+    ffmpeg_next::init().unwrap();
+    for card in ["h264_amf", "h264_qsv"] {
+        let shared = SharedControl::new(0, 8_000_000);
+        shared.running.store(true, Ordering::SeqCst);
+        let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
+        let previous = PIPELINE_STATS.lock().clone();
+        PIPELINE_STATS.lock().mark_pipeline_started();
+        let (producer, consumer) = crate::capture::frame_slot();
+        let (tx, mut rx) = mpsc::channel(NAL_CHANNEL_CAPACITY);
+        let gpu = GpuInfo {
+            encoder_name: "mpeg4".into(),
+            ..GpuInfo::software_fallback()
+        };
+        producer.publish(capture());
+        producer.close();
+        let mut tried = Vec::new();
+        let result = run_encode_loop(
+            consumer,
+            tx,
+            shared.clone(),
+            gpu,
+            generation,
+            |name, w, h, b, f, _, how, progress| {
+                tried.push(name.to_owned());
+                if name == "mpeg4" {
+                    let mut failed = failed_session();
+                    failed.opened_encoder = card.into();
+                    return Ok(failed);
+                }
+                EncoderState::new(
+                    a_publisher(),
+                    name,
+                    w,
+                    h,
+                    b,
+                    f,
+                    &mut EncoderInput::Yuv420,
+                    how,
+                    progress,
+                )
+            },
+        );
+        *PIPELINE_STATS.lock() = previous;
+        result.unwrap();
+        if card == "h264_amf" {
+            assert_eq!(tried, ["mpeg4", "libx264"]);
+            let frame = rx.blocking_recv().unwrap();
+            assert!(frame.is_keyframe);
+            assert_eq!(frame.sequence, 1);
+        } else {
+            // Quick Sync has already returned the buffer to capture.
+            assert!(shared.force_next_idr.load(Ordering::SeqCst));
+        }
+        assert!(rx.blocking_recv().is_none());
+    }
+}
