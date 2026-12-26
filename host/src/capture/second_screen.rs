@@ -2495,6 +2495,15 @@ fn identified_output(
 }
 
 #[cfg(any(windows, test, debug_assertions))]
+fn needs_extension(paths: &[crate::vdd_snapshot::ActivePath]) -> bool {
+    paths.len() == 2
+        && paths.iter().any(|p| !p.virtual_display)
+        && paths
+            .iter()
+            .any(|p| p.virtual_display && p.position == (0, 0))
+}
+
+#[cfg(any(windows, test, debug_assertions))]
 fn late_output(
     shared: &SharedControl,
     driver: &impl Driver,
@@ -2504,11 +2513,7 @@ fn late_output(
     if paths.len() < 2 || !paths.iter().any(|path| path.virtual_display) {
         return None;
     }
-    if paths.len() == 2
-        && paths
-            .iter()
-            .any(|p| p.virtual_display && p.position == (0, 0))
-    {
+    if needs_extension(&paths) {
         misplaced();
         return None;
     }
@@ -2799,6 +2804,9 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     };
     // On already, it has changed them.
     let monitors = (!was_on).then(|| driver.monitors()).flatten();
+    // An earlier Enable can still finish during a user-requested retry.
+    // An unresolved Disable is different: its monitor may disappear.
+    let earlier_enable = shared.second_screen.lock().pending_enable;
     let Some(enabled) = enable(shared, driver) else {
         info!("Quitting before the virtual display was turned on — leaving it off");
         return;
@@ -2812,7 +2820,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     let waiting_since = driver.now();
     let watch = enabled.is_err_and(crate::vdd::enable_may_finish)
         && !was_on
-        && !pending
+        && (!pending || earlier_enable)
         && driver.turned_on() == TurnedOn::Beside;
     let mut original = match monitors.as_deref() {
         Some([monitor]) if !monitor.ipad => Some(monitor),
@@ -2914,6 +2922,10 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
                     // may be primary or a copy of the only screen.
                     if state == Some(DeviceState::Ready)
                         && driver.now().duration_since(waiting_since) >= DEVICE_READ_EVERY
+                        && original.is_some()
+                        && driver
+                            .active_paths()
+                            .is_some_and(|paths| needs_extension(&paths))
                     {
                         if let Some(monitor) = original
                             .take()
@@ -8728,6 +8740,41 @@ mod tests {
     }
 
     #[test]
+    fn two_timed_out_starts_still_accept_the_display_without_a_third_enable() {
+        let shared = second_screen_selected();
+        let screens = |t| {
+            if t >= secs(99.0) {
+                extended(t)
+            } else {
+                vec![output("panel", true)]
+            }
+        };
+        let read = |t| Some(paths(&screens(t)));
+        let driver = FakeDriver {
+            screens: Some(&screens),
+            paths: Some(&read),
+            enable_fails: Some(Err("display task timed out")),
+            ..FakeDriver::new(secs(1.0), None, &|_| {})
+        };
+        connect_and_attach(&shared, &driver);
+        driver.elapsed.set(secs(61.0));
+        retry(&shared);
+        assert_eq!(tick(&shared, &driver), Step::Attach);
+        assert_eq!(driver.elapsed.get(), secs(92.0));
+        driver.elapsed.set(secs(99.0));
+        assert_eq!(tick(&shared, &driver), Step::Nothing);
+        assert_streams(&shared, &driver, "virtual");
+        assert_eq!(
+            driver
+                .calls()
+                .iter()
+                .filter(|c| **c == Call::Enable)
+                .count(),
+            2
+        );
+    }
+
+    #[test]
     fn a_timed_out_task_expires_without_interrupting_the_mirror() {
         let shared = second_screen_selected();
         set_task_health(&shared, crate::vdd::VddTaskHealth::NotResponding);
@@ -8768,6 +8815,7 @@ mod tests {
             attempts: Cell<usize>,
             can_extend: bool,
             arrives: Option<Duration>,
+            timeout: bool,
             on: Cell<bool>,
         }
         impl Driver for Copied {
@@ -8781,11 +8829,17 @@ mod tests {
                 }
             }
             fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
-                self.arrives.map(|_| paths(&self.outputs()))
+                let mut active = paths(&self.outputs());
+                if self.on.get() && self.arrives.is_none() && active.len() == 1 {
+                    let mut copy = active[0].clone();
+                    copy.virtual_display = true;
+                    active.push(copy);
+                }
+                Some(active)
             }
             fn enable(&self) -> Result<(), EnableReport> {
                 self.set_enabled(true);
-                if self.arrives.is_some() {
+                if self.timeout {
                     Err(Err("display task timed out"))
                 } else {
                     Ok(())
@@ -8812,6 +8866,9 @@ mod tests {
             }
             fn extend_beside(&self, monitor: &Monitor) {
                 assert_eq!(monitor.id, "panel");
+                if let Some(arrives) = self.arrives {
+                    assert!(self.now.get() >= arrives, "device ready without a target");
+                }
                 self.attempts.set(self.attempts.get() + 1);
             }
             fn sleep(&self, d: Duration) {
@@ -8828,6 +8885,7 @@ mod tests {
                 attempts: Cell::default(),
                 can_extend,
                 arrives: None,
+                timeout: false,
                 on: Cell::default(),
             };
             let shared = second_screen_selected();
@@ -8847,13 +8905,14 @@ mod tests {
         }
         // Correct a new layout only during the original attach. During
         // the passive watch it could be a choice made since the fallback.
-        for arrives in [secs(2.0), secs(38.0)] {
+        for (arrives, timeout) in [(secs(3.0), false), (secs(2.0), true), (secs(38.0), true)] {
             let driver = Copied {
                 now: Cell::default(),
                 start: Instant::now(),
                 attempts: Cell::default(),
                 can_extend: true,
                 arrives: Some(arrives),
+                timeout,
                 on: Cell::default(),
             };
             let shared = second_screen_selected();
