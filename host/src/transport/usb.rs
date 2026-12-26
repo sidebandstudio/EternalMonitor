@@ -795,7 +795,7 @@ const DIRECT: &str = "direct";
 #[derive(Clone)]
 enum Source {
     Direct(String, Arc<Cables>),
-    Device(Arc<Client>, u32),
+    Device(Arc<Client>, u32, watch::Receiver<bool>),
     /// Without Apple's service.
     Own(Arc<OwnCable>, u32),
 }
@@ -804,13 +804,13 @@ impl Source {
     fn peer(&self) -> PeerId {
         PeerId::usb(match self {
             Self::Direct(..) => 0,
-            Self::Device(_, id) | Self::Own(_, id) => *id,
+            Self::Device(_, id, _) | Self::Own(_, id) => *id,
         })
     }
 
     async fn connect(&self) -> Result<BoxedTunnel, usbmuxd::Error> {
         match self {
-            Self::Device(client, id) => client.connect_device(*id, usbmuxd::APP_PORT).await,
+            Self::Device(client, id, _) => client.connect_device(*id, usbmuxd::APP_PORT).await,
             Self::Own(cable, id) => cable.connect(*id).await,
             Self::Direct(address, cables) => {
                 let socket =
@@ -839,7 +839,7 @@ impl Source {
 }
 
 async fn device_worker(
-    source: Source,
+    mut source: Source,
     key: Option<String>,
     events: mpsc::Sender<UsbEvent>,
     force_idr: Arc<AtomicBool>,
@@ -850,6 +850,13 @@ async fn device_worker(
     let mut opened = Opened::default();
     let mut waiting_since = tokio::time::Instant::now();
     loop {
+        // An existing tunnel can outlive a gap in the list. Don't use the
+        // old number to open another tunnel until the device is listed again.
+        if let Source::Device(_, _, listed) = &mut source {
+            if listed.wait_for(|listed| *listed).await.is_err() {
+                return;
+            }
+        }
         if *alone.borrow() {
             info!(%peer, "Leaving the iPad on the cable alone until someone asks for it");
             if alone.wait_for(|alone| !alone).await.is_err() {
@@ -857,6 +864,7 @@ async fn device_worker(
             }
             opened = Opened::default();
             waiting_since = tokio::time::Instant::now();
+            continue;
         }
         let started = tokio::time::Instant::now();
         match source.connect().await {
@@ -1060,6 +1068,50 @@ impl ListFailures {
     }
 }
 
+struct DeviceWorker {
+    key: String,
+    task: AbortHandle,
+    /// Only workers through Apple's service depend on its list.
+    listed: Option<watch::Sender<bool>>,
+}
+
+impl DeviceWorker {
+    /// One successful poll can miss a device even as Windows sees the
+    /// same plug. Keep its tunnel until the next answer from the service.
+    fn keep_tunnel(
+        &self,
+        id: u32,
+        ids: &HashMap<u32, String>,
+        here: &HashMap<String, u64>,
+        cables: &Cables,
+    ) -> bool {
+        let Some(listed) = &self.listed else {
+            return false;
+        };
+        if ids.get(&id) == Some(&self.key) {
+            if !*listed.borrow() {
+                listed.send_replace(true);
+            }
+            return false;
+        }
+        if !*listed.borrow()
+            || ids.contains_key(&id)
+            || ids.values().any(|key| key == &self.key)
+            || self.task.is_finished()
+        {
+            return false;
+        }
+        let Some(&plug) = here.get(&self.key) else {
+            return false;
+        };
+        if cables.0.lock().get(&self.key).and_then(|c| c.plug) != Some(plug) {
+            return false;
+        }
+        listed.send_replace(false);
+        true
+    }
+}
+
 /// Polls Apple's device list and runs a worker for each listed device, and
 /// for each that goes our own way. What a poll finds goes to `stats`, which
 /// the PC window reads.
@@ -1074,8 +1126,7 @@ async fn supervise_devices(
 ) {
     let mut workers = JoinSet::new();
     // By the number from Apple's service, with what its cable is kept by.
-    // And whether it goes our own way.
-    let mut handles: HashMap<u32, (String, AbortHandle, bool)> = HashMap::new();
+    let mut handles: HashMap<u32, DeviceWorker> = HashMap::new();
     let mut failures = ListFailures::default();
     let mut last_poll: Option<tokio::time::Instant> = None;
     let mut settled: Option<tokio::time::Instant> = None;
@@ -1088,14 +1139,28 @@ async fn supervise_devices(
                 let devices = devices.unwrap_or_default();
                 let mut ids: HashMap<u32, String> =
                     devices.iter().map(|device| (device.device_id, cable_key(device))).collect();
-                if let Some(cable) = own_cable {
-                    cable.service(available.then(|| ids.values().cloned().collect()));
-                }
                 let (own, here) = own_cable
                     .map(|cable| (cable.own(), cable.here()))
                     .unwrap_or_default();
+                let iphones = own_cable.map(|cable| cable.iphones()).unwrap_or_default();
+                // An iPhone our app has never run on may only charge.
+                let ours = |key: &String| iphones.get(key).copied().unwrap_or(true);
+                let mut held = 0;
+                if let Some(cable) = own_cable {
+                    if available {
+                        for (&id, worker) in &handles {
+                            if !own.values().any(|key| key == &worker.key)
+                                && worker.keep_tunnel(id, &ids, &here, cables)
+                            {
+                                ids.insert(id, worker.key.clone());
+                                held += usize::from(ours(&worker.key));
+                            }
+                        }
+                    }
+                    cable.service(available.then(|| ids.values().cloned().collect()));
+                }
                 // The list only speaks for the workers that came from it.
-                let through_apple = handles.values().filter(|(_, _, own)| !own).count();
+                let through_apple = handles.values().filter(|w| w.listed.is_some()).count();
                 // Our own way takes an iPad once Apple's service is gone for
                 // that long.
                 let outage = match own_cable {
@@ -1104,8 +1169,8 @@ async fn supervise_devices(
                 };
                 let kept = failures.keep_workers(available, through_apple, now, outage);
                 if kept {
-                    let kept = handles.iter().filter(|(_, (_, _, own))| !own);
-                    ids.extend(kept.map(|(id, (key, _, _))| (*id, key.clone())));
+                    let kept = handles.iter().filter(|(_, w)| w.listed.is_some());
+                    ids.extend(kept.map(|(id, w)| (*id, w.key.clone())));
                 }
                 ids.extend(own.iter().map(|(id, key)| (*id, key.clone())));
                 // The PC slept, or the service is away.
@@ -1118,9 +1183,6 @@ async fn supervise_devices(
                 // Without the service the cable is invisible to us; ask
                 // Windows whether an iPad is attached so the GUI can say why.
                 // A poll that keeps the tunnels shows nothing new: they work.
-                let iphones = own_cable.map(|cable| cable.iphones()).unwrap_or_default();
-                // An iPhone our app has never run on may only charge.
-                let ours = |key: &String| iphones.get(key).copied().unwrap_or(true);
                 let mut cabled = if available || kept {
                     AppleUsbState::default()
                 } else {
@@ -1134,7 +1196,7 @@ async fn supervise_devices(
                     // Our own way counts like the service: it reaches them.
                     let reachable = available || !own.is_empty();
                     stats.usb_service_reachable = reachable;
-                    stats.usb_devices = devices.len() + own.len();
+                    stats.usb_devices = ids.len();
                     let listed = devices.iter().filter(|device| {
                         device.is_ipad() || iphones.get(&cable_key(device)) == Some(&true)
                     });
@@ -1146,7 +1208,7 @@ async fn supervise_devices(
                     let missed = here.keys().filter(|key| ours(key));
                     let missed = missed.filter(|key| !ids.values().any(|id| id == *key));
                     let missed = if available { missed.count() } else { 0 };
-                    stats.count_cables(cabled, own, listed.count(), missed);
+                    stats.count_cables(cabled, own, listed.count() + held, missed);
                     stats.usb_looks += 1;
                     if !reachable { stats.usb_link_state = "Apple device service unavailable".into(); }
                     else if stats.usb_devices == 0 { stats.usb_link_state = "Waiting for an iPad".into(); }
@@ -1154,9 +1216,9 @@ async fn supervise_devices(
                         stats.usb_link_state = LINK_WAITS.into();
                     }
                 }
-                handles.retain(|id, (_, task, _)| {
-                    if ids.contains_key(id) {
-                        return !task.is_finished();
+                handles.retain(|id, worker| {
+                    if ids.get(id) == Some(&worker.key) {
+                        return !worker.task.is_finished();
                     }
                     // Stopping the worker closes its tunnel, if it has one.
                     info!(
@@ -1164,12 +1226,12 @@ async fn supervise_devices(
                         error = list_error.as_deref().unwrap_or("none"),
                         "USB device worker stopped"
                     );
-                    task.abort();
+                    worker.task.abort();
                     false
                 });
                 if let Some(cable) = own_cable {
-                    let through_apple = handles.values().filter(|(_, _, own)| !own);
-                    cable.tunnels(through_apple.map(|(key, _, _)| key.clone()).collect());
+                    let through_apple = handles.values().filter(|w| w.listed.is_some());
+                    cable.tunnels(through_apple.map(|w| w.key.clone()).collect());
                 }
                 let sees = available || own_cable.is_some() && !kept;
                 if sees && settled.is_none_or(|settled| now >= settled) {
@@ -1178,11 +1240,13 @@ async fn supervise_devices(
                 for (id, key) in ids {
                     handles.entry(id).or_insert_with(|| {
                         let alone = cables.plugged_in(&key, id);
-                        let source = own_cable.filter(|_| own.contains_key(&id)).map_or_else(
-                            || Source::Device(Arc::clone(&client), id),
-                            |cable| Source::Own(Arc::clone(cable), id),
-                        );
-                        let own = matches!(source, Source::Own(..));
+                        let (source, listed) = match own_cable.filter(|_| own.contains_key(&id)) {
+                            Some(cable) => (Source::Own(Arc::clone(cable), id), None),
+                            None => {
+                                let (tx, rx) = watch::channel(true);
+                                (Source::Device(Arc::clone(&client), id, rx), Some(tx))
+                            }
+                        };
                         let about = Some(key.clone());
                         let worker = device_worker(
                             source,
@@ -1191,7 +1255,7 @@ async fn supervise_devices(
                             Arc::clone(&force_idr),
                             alone,
                         );
-                        (key, workers.spawn(worker), own)
+                        DeviceWorker { key, task: workers.spawn(worker), listed }
                     });
                 }
             }
@@ -1366,7 +1430,7 @@ mod tests {
         };
         let (events, mut opened) = mpsc::channel(4);
         let worker = tokio::spawn(device_worker(
-            Source::Device(client, 3),
+            Source::Device(client, 3, watch::channel(true).1),
             None,
             events,
             Arc::new(AtomicBool::new(false)),
@@ -1891,6 +1955,54 @@ mod tests {
             assert_eq!(cables.quiet(after), hears);
             poller.supervisor.abort();
         }
+    }
+
+    #[tokio::test]
+    async fn one_incomplete_list_does_not_break_a_tunnel_windows_still_sees() {
+        let mut bench = cable::tests::Bench::new("00008112fake0123");
+        let own = bench.cable();
+        let mut service = FlakyService::start().await;
+        let stats: &'static Mutex<PipelineStats> = Box::leak(Box::default());
+        let (mut poller, mut opened) =
+            Poller::start(&service, Some(own), stats, Arc::default()).await;
+        poller.poll(0).await;
+        let mut ipad = service.tunnel().await;
+        let mut first = opened.recv().await.unwrap();
+        bench.passes(2);
+        poller.poll(2).await;
+        assert!(own.here().contains_key(&cable::key(SERIAL)));
+
+        service.unplugged.store(true, Ordering::SeqCst);
+        poller.poll(4).await;
+        assert!(bench.has_tunnels_through_apple());
+        assert_eq!(stats.lock().reached_ipads(), 1);
+        service.unplugged.store(false, Ordering::SeqCst);
+        poller.poll(6).await;
+        super::super::link::write_datagram(&mut ipad, &[1, 2, 3])
+            .await
+            .unwrap();
+        let (_, bytes) = tokio::time::timeout(Duration::from_secs(5), first.link.receive())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(bytes, [1, 2, 3]);
+        assert!(opened.try_recv().is_err());
+
+        service.unplugged.store(true, Ordering::SeqCst);
+        poller.poll(8).await;
+        poller.poll(10).await;
+        assert!(!bench.has_tunnels_through_apple(), "let the other way try");
+
+        service.unplugged.store(false, Ordering::SeqCst);
+        poller.poll(12).await;
+        let _ipad = service.tunnel().await;
+        let _second = opened.recv().await.unwrap();
+        bench.shows(None);
+        bench.passes(2);
+        service.unplugged.store(true, Ordering::SeqCst);
+        poller.poll(14).await;
+        assert!(!bench.has_tunnels_through_apple(), "Windows saw the unplug");
+        poller.supervisor.abort();
     }
 
     /// Our own way waits until Apple's tunnels are closed. They are once its
