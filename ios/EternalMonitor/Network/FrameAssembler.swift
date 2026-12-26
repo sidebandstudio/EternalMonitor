@@ -92,6 +92,33 @@ final class FrameAssembler {
     /// first is logged; the stream summary gives the count. `reset()` keeps it.
     let mismatchedCountFragments = OSAllocatedUnfairLock<Int>(initialState: 0)
 
+    /// Local support log only, cumulative across this session's epochs.
+    struct ExtraRepairs {
+        var alreadyPresent: UInt64 = 0
+        var afterDelivery: UInt64 = 0
+        var originalAfterRepair: UInt64 = 0
+    }
+    let extraRepairs = OSAllocatedUnfairLock(initialState: ExtraRepairs())
+
+    /// Only deliveries count. A sequence below the high water mark may
+    /// have been abandoned. Keep indices, never the image bytes.
+    private struct Delivery {
+        let seq: UInt32
+        let count: UInt16
+        let repairs: Set<UInt16>
+    }
+    private var delivered = [Delivery?](repeating: nil, count: Int(streamRestartGap) + 1)
+
+    private func latePiece(_ seq: UInt32, index: UInt16, count: UInt16, repair: Bool) {
+        guard let frame = delivered[Int(seq) % delivered.count], frame.seq == seq,
+              frame.count == count, index < count else { return }
+        if repair {
+            extraRepairs.withLock { $0.afterDelivery += 1 }
+        } else if frame.repairs.contains(index) {
+            extraRepairs.withLock { $0.originalAfterRepair += 1 }
+        }
+    }
+
     private var pending: [UInt32: PendingFrame] = [:]
     private var pendingBytes = 0
     private var latestCompletedSeq: UInt32 = 0
@@ -146,7 +173,7 @@ final class FrameAssembler {
         var lastFragmentAt: UInt64 = 0
         var contiguous: UInt16 = 0
         var highestIndex: UInt16 = 0
-        var repaired: UInt64 = 0
+        var repairs = Set<UInt16>()
         var gapAt: UInt64?
         var deadline: UInt64?
         var retryAt: UInt64?
@@ -225,7 +252,7 @@ final class FrameAssembler {
         let latestRetired = max(latestCompletedSeq, retiredSeq)
         if latestRetired > 0 {
             if seq == latestRetired {
-                // Duplicate fragment for the frame we just completed — ignore.
+                latePiece(seq, index: index, count: count, repair: isRetransmit)
                 return
             }
             if seq < latestRetired {
@@ -237,7 +264,7 @@ final class FrameAssembler {
                     reset()
                     currentEpoch = epoch
                 } else {
-                    // Genuinely stale/late fragment from the current stream.
+                    latePiece(seq, index: index, count: count, repair: isRetransmit)
                     return
                 }
             }
@@ -257,7 +284,10 @@ final class FrameAssembler {
         }
 
         tick(at: now)
-        if repairEnabled && retiredSeq > 0 && seq <= retiredSeq { return }
+        if repairEnabled && retiredSeq > 0 && seq <= retiredSeq {
+            latePiece(seq, index: index, count: count, repair: isRetransmit)
+            return
+        }
         if let existing = pending[seq], existing.fragmentCount != count {
             let ignored = mismatchedCountFragments.withLock { $0 += 1; return $0 }
             if ignored == 1 {
@@ -266,7 +296,14 @@ final class FrameAssembler {
             }
             return
         }
-        if pending[seq]?.fragments[index] != nil { return }
+        if let frame = pending[seq], frame.fragments[index] != nil {
+            if isRetransmit {
+                extraRepairs.withLock { $0.alreadyPresent += 1 }
+            } else if frame.repairs.contains(index) {
+                extraRepairs.withLock { $0.originalAfterRepair += 1 }
+            }
+            return
+        }
         guard payload.count <= Self.maxPendingBytes else { return }
         while (pending[seq] == nil && pending.count >= Self.maxPendingFrames)
             || pendingBytes + payload.count > Self.maxPendingBytes {
@@ -303,7 +340,7 @@ final class FrameAssembler {
         }
         pendingBytes += payload.count
         if isRetransmit {
-            frame.repaired += 1
+            frame.repairs.insert(index)
         } else {
             // RFC 3550 A.8, using microseconds in both clock domains. A fixed
             // clock offset cancels when successive transit times are diffed.
@@ -360,6 +397,7 @@ final class FrameAssembler {
 
     func reset() {
         pending.removeAll()
+        delivered = [Delivery?](repeating: nil, count: delivered.count)
         pendingBytes = 0
         latestCompletedSeq = 0
         retiredSeq = 0
@@ -620,13 +658,16 @@ final class FrameAssembler {
             guard let bytes = frame.fragments[index] else { return }
             assembled.append(bytes)
         }
+        if repairEnabled {
+            delivered[Int(seq) % delivered.count] = Delivery(seq: seq, count: frame.fragmentCount, repairs: frame.repairs)
+        }
         latestCompletedSeq = seq
         retiredSeq = max(retiredSeq, seq)
         deliveredAny = true
         droppedBeforeFirstFrame = []
         counters.withLock {
             $0.framesComplete += 1
-            $0.fragsRepaired += frame.repaired
+            $0.fragsRepaired += UInt64(frame.repairs.count)
         }
         onFrameAssembled?(assembled, seq, frame.captureTimestampUs, frame.isKeyframe)
     }

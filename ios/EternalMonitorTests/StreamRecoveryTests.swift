@@ -114,6 +114,21 @@ final class StreamRecoveryTests: XCTestCase {
         }
     }
 
+    func testLateRepairAppearsInTheLocalStreamLog() async throws {
+        let host = FakeUDPHost()
+        let manager = try await streaming(host, hostCaps: HelloAck.hostCapNack)
+        let frame = try twoGOPs()[0]
+        let count = FakeUDPHost.datagrams(of: frame, seq: 1, isKeyframe: true).count
+        host.sendLateRepair(of: frame, seq: 1)
+        try await until("the duplicate arrived") { manager.debugState.datagramsReceived > count }
+        manager.cancel()
+        let report = await SupportDiagnostics.shared.report()
+        let stream = try XCTUnwrap(report.split(separator: "\n").last { $0.contains("[stream] reason=disconnect=") })
+        XCTAssertTrue(stream.contains("repair_after_delivery=1"))
+        XCTAssertTrue(stream.contains("repair_already_present=0"))
+        XCTAssertTrue(stream.contains("original_after_repair=0"))
+    }
+
     func testFrozenPictureAsksThePCToRestartTheStream() async throws {
         // A frame is lost and nothing more arrives: after 2 s of frozen
         // picture the iPad sends Resume, which the PC answers with a keyframe

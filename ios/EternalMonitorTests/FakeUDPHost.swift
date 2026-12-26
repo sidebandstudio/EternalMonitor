@@ -326,6 +326,12 @@ final class FakeUDPHost: @unchecked Sendable {
     }
 
     /// Streams one access unit as frame `seq` of epoch 1.
+    func sendLateRepair(of frame: Data, seq: UInt32) {
+        var datagram = Self.datagrams(of: frame, seq: seq, isKeyframe: true)[0]
+        datagram[4] |= MediaHeader.retransmitFlag
+        send(datagram)
+    }
+
     func sendFrame(_ frame: Data, seq: UInt32, isKeyframe: Bool) {
         Self.datagrams(of: frame, seq: seq, isKeyframe: isKeyframe).forEach(send)
     }
