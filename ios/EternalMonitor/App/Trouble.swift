@@ -71,7 +71,8 @@ struct Trouble: Equatable {
     /// on the cable. `again`: it sent no picture before either. `isPrivate`:
     /// whether only a private connection will do.
     init(_ problem: ConnectionProblem, help: ConnectionHelp? = nil, pc: Computer? = nil, known: Bool = true,
-         firstTry: Bool = false, wake: ConnectionManager.WakeState? = nil, onlyDeck: Bool = false, comesBack: Bool = false, tryAgain: Bool = false, cable: Bool = false, again: Bool = false, isPrivate: Bool = false) {
+         firstTry: Bool = false, wake: ConnectionManager.WakeState? = nil, onlyDeck: Bool = false, comesBack: Bool = false,
+         tryAgain: Bool = false, cable: Bool = false, again: Bool = false, isPrivate: Bool = false) {
         let waiting: String.LocalizationValue? = !comesBack ? nil : pc.map { "Waiting for \($0.inText)" } ?? "Waiting for your PC"
         let retry: Action? = comesBack && !tryAgain ? nil : .retry
         switch problem {
@@ -88,8 +89,10 @@ struct Trouble: Equatable {
             self.init("antenna.radiowaves.left.and.right", "You're using mobile data",
                       "Join the Wi-Fi your PC is on. Then come back here.", action: .openSettings)
         case .noNetwork:
-            self.init("wifi.slash", "We can't reach that address", "Check the address shown in EternalMonitor on your computer.",
+            self.init("wifi.slash", "We can't reach that address", "Join the Wi-Fi your PC is on. Then come back here.",
                       waiting: waiting, action: .openSettings)
+            stepSymbol = "wifi"
+            nextStep = Phrase("Check the address shown in EternalMonitor on your computer.")
         case .wifiOff:
             self.init("wifi.slash", "This iPad isn't on Wi-Fi", "Join the Wi-Fi your PC is on. Then come back here.",
                       waiting: waiting, action: .openSettings)
@@ -256,6 +259,9 @@ struct Trouble: Equatable {
         if let wake {
             switch wake {
             case .ready:
+                if problem == .pcAsleep {
+                    detail = Phrase("If it doesn't wake, press a key on your computer.")
+                }
                 action = .wake
                 otherwise = .retry
             case .waiting:
@@ -273,7 +279,10 @@ struct Trouble: Equatable {
         case .lost, .reconnecting: return
         default: guard isPrivate, symbol == Self.noAnswer else { return }
         }
-        if stepSymbol != nil { return }
+        if stepSymbol != nil {
+            otherwise = .forgetPC
+            return
+        }
         hint = Phrase("If it was set up again or went back to an older version, forget this PC here, then pair it again. If it's another PC with the same name, rename one of them or update the one with the older version.")
         hint?.kind = kind
         (action, otherwise) = (.retry, .forgetPC)

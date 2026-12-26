@@ -4061,13 +4061,14 @@ final class ConnectionManager: ObservableObject {
     #if DEBUG
     func previewTimeout(_ help: ConnectionHelp) {
         problem = .noReply(usb: false)
+        firstContact = false
         connectionHelp = help
     }
 
     /// A state of the connect screens. Nothing is sent.
     func preview(_ state: ConnectionState = .disconnected, pc: String? = "STUDIO-PC", seen: Bool = false, answered: Bool = false,
                  slow: Bool = false, returning: Bool = false, lost: LostPC? = nil, problem: ConnectionProblem? = nil,
-                 wake: WakeState? = nil, watching: Bool = false, cable: Bool = false, cableIsIn: Bool = false, cableWait: CableWait? = nil,
+                 wake: WakeState? = nil, deckOnly: Bool = false, watching: Bool = false, cable: Bool = false, cableIsIn: Bool = false, cableWait: CableWait? = nil,
                  noPictures: Int = 0, signalLost: Bool = false, isPrivate: Bool = false) {
         attemptPrivatePCs = isPrivate ? [Id16(Array(repeating: 1, count: 16))!] : []
         self.signalLost = signalLost
@@ -4083,6 +4084,7 @@ final class ConnectionManager: ObservableObject {
         }
         self.state = state
         self.problem = problem
+        if deckOnly { sessionWantsOnlyDeck = true }
         wakeState = wake
         firstContact = pc == nil && problem == .noReply(usb: false)
         lostPC = lost

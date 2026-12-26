@@ -6,7 +6,7 @@ final class TroubleTests: XCTestCase {
     static let problems: [ConnectionProblem] = [
         .noReply(usb: false), .noReply(usb: true), .noReplyAtNewAddress("192.0.2.31"), .noPicture, .receiverNotReady,
         .badAddress("studio"), .pairingCodeAsAddress, .routerAddress, .noNetwork, .wifiOff, .localNetworkBlocked,
-        .otherNetwork, .couldNotConnect, .usbFailed, .lost(.pcStoppedResponding), .lost(.cableUnplugged),
+        .otherNetwork, .tabletNeedsInput, .couldNotConnect, .usbFailed, .lost(.pcStoppedResponding), .lost(.cableUnplugged),
         .lost(.usbTurnedOff), .reconnecting(attempt: 2, of: 6), .reconnectFailed, .pcEndedSession,
         .pcEndedSessionOnError, .pcAsleep, .pcPoweringOff, .pcBusy, .pcUpdating(.reconnecting), .pcUpdating(.manual),
         .pcUpdating(.notBack), .pcNotStreaming(.stopped), .pcNotStreaming(.restarting), .pcNotStreaming(.failed("")),
@@ -135,6 +135,15 @@ final class TroubleTests: XCTestCase {
     }
 
     /// Each problem's button does the thing its sentence asks for.
+    func testListedAndMissingComputersKeepThePrivatePairingOption() {
+        for help in [ConnectionHelp.unlisted, .visible] {
+            let card = Trouble(.noReply(usb: false), help: help, isPrivate: true)
+            XCTAssertEqual(card.action, .retry)
+            XCTAssertEqual(card.otherwise, .forgetPC)
+            XCTAssertNotNil(card.nextStep)
+        }
+    }
+
     func testTheButtonIsTheInstruction() {
         for problem: ConnectionProblem in [.localNetworkBlocked, .wifiOff, .noNetwork, .otherNetwork] {
             XCTAssertEqual(Trouble(problem).action, .openSettings, "\(problem)")

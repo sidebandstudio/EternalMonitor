@@ -43,6 +43,28 @@ final class ConnectScreenTests: UITestCase {
         return host
     }
 
+    func testWakeAndTheWaitAreSeparateActions() {
+        for (mode, wake, retry) in [("error-wake", true, true), ("error-waking", false, false),
+                                    ("error-wake-timeout", false, true), ("error-wake-failed", false, true)] {
+            let app = launch(mode, ["-playPCaudio", "NO"])
+            XCTAssertTrue(app.staticTexts["connect.detail"].waitForExistence(timeout: 10), mode)
+            XCTAssertEqual(app.buttons["connect.wake"].exists, wake, mode)
+            XCTAssertEqual(app.buttons["connect.retry"].exists, retry, mode)
+            if wake { XCTAssertTrue(app.buttons["connect.wake"].label.contains("STUDIO-PC")) }
+        }
+    }
+
+    func testConnectionStepsAreReadable() throws {
+        for mode in ["error", "error-visible", "error-tablet", "error-wake"] {
+            let app = launch(mode, ["-playPCaudio", "NO"])
+            XCTAssertTrue(app.staticTexts["connect.detail"].waitForExistence(timeout: 10), mode)
+            XCTAssertFalse(app.staticTexts["connect.detail"].label.isEmpty)
+            if #available(iOS 17, *) {
+                try app.performAccessibilityAudit(for: [.sufficientElementDescription, .textClipped])
+            }
+        }
+    }
+
     func testTabletRefusalOffersInputWithoutOpeningSettings() {
         let app = launch("error-tablet", ["-playPCaudio", "NO", "-controlPC", "NO"])
         let consent = app.buttons["connect.enableInput"]
