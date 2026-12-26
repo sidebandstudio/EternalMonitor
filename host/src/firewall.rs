@@ -1153,7 +1153,9 @@ mod tests {
     fn a_vpn_without_a_rule_is_no_missing_permission_at_home() {
         let exe = Path::new(r"C:\Current\Host.exe");
         let home = Rule::unscoped(&exe.to_string_lossy(), true, PRIVATE);
-        let read = |profiles: &[Profile]| judge(profiles, &[home.clone()], exe, 2345, true, env);
+        let read = |profiles: &[Profile]| {
+            judge(profiles, std::slice::from_ref(&home), exe, 2345, true, env)
+        };
         let both = read(&[on(PRIVATE), on(PUBLIC)]);
         assert_eq!(both.verdict(), "no_rule");
         assert!(!both.missing_permission());

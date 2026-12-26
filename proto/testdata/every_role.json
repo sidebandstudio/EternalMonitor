@@ -26,6 +26,6 @@
     {"computer": "tablet", "device": "drawing", "connected": true, "picture": false, "buttons": true, "extra_monitor": false, "hears": ["HOSTCAP_DECK", "HOSTCAP_TABLET"]},
     {"computer": "tablet", "device": "deck", "connected": true, "picture": false, "buttons": true, "extra_monitor": false, "hears": ["HOSTCAP_DECK", "HOSTCAP_CONTIGUOUS_FRAME_SEQ"]}
   ],
-  "not_a_role": ["FEATURE_WANTS_AUDIO", "FEATURE_SUPPORTS_NACK", "FEATURE_STANDBY_STATUS", "FEATURE_CHECKS_UPDATES", "FEATURE_DRAWS_POINTER", "FEATURE_MEDIA_SIZE", "FEATURE_POWER_BYE", "FEATURE_LIVE_HOST_CAPS", "FEATURE_SCREEN_CONTROLS", "FEATURE_DEVICE_SETTINGS", "FEATURE_DECK", "FEATURE_COMPUTER"],
+  "not_a_role": ["FEATURE_WANTS_AUDIO", "FEATURE_SUPPORTS_NACK", "FEATURE_STANDBY_STATUS", "FEATURE_CHECKS_UPDATES", "FEATURE_DRAWS_POINTER", "FEATURE_MEDIA_SIZE", "FEATURE_POWER_BYE", "FEATURE_LIVE_HOST_CAPS", "FEATURE_SCREEN_CONTROLS", "FEATURE_DEVICE_SETTINGS", "FEATURE_DECK", "FEATURE_COMPUTER", "FEATURE_WAKE"],
   "sealed_roles": {"ROLE_SCREEN": "every device here", "ROLE_COMPANION": "no app asks for it yet"}
 }
