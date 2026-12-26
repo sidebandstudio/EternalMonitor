@@ -46389,7 +46389,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EternalMonitor busca automáticamente tu computadora en la red Wi-Fi. Si iPadOS te pide permiso, toca “Permitir”."
+            "value" : "La app encuentra tu computadora en tu Wi-Fi. Si iPadOS pide permiso, toca “Permitir”."
           }
         },
         "fr" : {
@@ -46425,7 +46425,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "EternalMonitor сам найдёт компьютер в вашей сети Wi-Fi. Если iPadOS запросит разрешение, нажмите «Разрешить»."
+            "value" : "Компьютер в вашей сети Wi-Fi найдётся сам. Если iPadOS спросит, нажмите «Разрешить»."
           }
         },
         "zh-Hans" : {
