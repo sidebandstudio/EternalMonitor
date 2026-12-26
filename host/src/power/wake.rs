@@ -1,23 +1,29 @@
 //! Read-only wake information for a paired device. A query can take
 //! seconds. Run one at a time, away from the session and the renderer.
 use std::net::Ipv4Addr;
+use std::time::{Duration, Instant};
+
+#[cfg(windows)]
+mod native;
 
 use crate::transport::{link::PeerId, session::Session};
 use eternal_wire::v2::control::{ControlMessage, Wake};
 
 /// Check and encode under the same session lock. The normal send path
 /// seals control datagrams with this session id or drops them if it ended.
-pub(crate) fn packet(session: &mut Session, cards: &[Wake]) -> Option<(PeerId, Vec<u8>)> {
+pub(crate) fn packet(session: &mut Session, facts: Wake) -> Option<(PeerId, Vec<u8>)> {
     if !session.requested_wake() {
         return None;
     }
-    let peer = session.peer()?;
+    session.encode_for_client(&ControlMessage::Wake(facts))
+}
+
+fn facts_for(peer: PeerId, cards: &[Wake]) -> Wake {
     let remote = peer.addr.and_then(|address| match address.ip() {
         std::net::IpAddr::V4(ip) => Some(ip),
         _ => None,
     });
-    let facts = best(cards, peer.local_ip, remote);
-    session.encode_for_client(&ControlMessage::Wake(facts))
+    best(cards, peer.local_ip, remote)
 }
 
 fn best(cards: &[Wake], local: Option<Ipv4Addr>, remote: Option<Ipv4Addr>) -> Wake {
@@ -33,43 +39,79 @@ fn best(cards: &[Wake], local: Option<Ipv4Addr>, remote: Option<Ipv4Addr>) -> Wa
         .unwrap_or_default()
 }
 
-fn card(line: &str, s3: bool) -> Option<Wake> {
-    let mut fields = line.split_ascii_whitespace();
-    let ip: Ipv4Addr = fields.next()?.parse().ok()?;
-    let prefix: u8 = fields.next()?.parse().ok()?;
-    let mac: [u8; 6] = fields
-        .next()?
-        .split('-')
-        .map(|b| u8::from_str_radix(b, 16).ok())
-        .collect::<Option<Vec<_>>>()?
-        .try_into()
-        .ok()?;
-    if !ip.is_private() || !(1..=30).contains(&prefix) || mac == [0; 6] || mac[0] & 1 != 0 {
+fn card(ipv4: [u8; 4], prefix: u8, mac: [u8; 6], armed: bool, sleep: bool) -> Option<Wake> {
+    if !Ipv4Addr::from(ipv4).is_private()
+        || !(1..=30).contains(&prefix)
+        || mac == [0; 6]
+        || mac[0] & 1 != 0
+    {
         return None;
     }
-    let armed = fields.next()? == "1";
-    let supported = fields.next()? == "1";
     Some(Wake {
         armed,
-        sleep: s3 && supported,
+        sleep,
         prefix,
-        ipv4: ip.octets(),
+        ipv4,
         mac,
     })
 }
 
-#[cfg(windows)]
 #[derive(Default)]
 struct Cache {
-    read: Option<(std::time::Instant, Vec<Wake>)>,
+    read: Option<(Instant, Vec<Wake>)>,
+    changed: Option<Instant>,
     busy: bool,
-    generation: u64,
+    sent: Option<(Instant, u32, PeerId, Wake)>,
 }
 
-/// Reading starts PowerShell, which a slow PC feels while it streams.
-/// A network change or a wake reads again sooner ([`invalidate`]).
-#[cfg(windows)]
-const READ_AGAIN: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+impl Cache {
+    fn invalidate(&mut self, now: Instant) {
+        self.changed = Some(now);
+        self.read = None;
+    }
+
+    /// A single switch between networks can add and remove several
+    /// addresses. Wait for the last change before starting a query.
+    fn start(&mut self, now: Instant) -> bool {
+        if self.busy
+            || self
+                .changed
+                .is_some_and(|at| now.duration_since(at) < Duration::from_secs(3))
+            || self
+                .read
+                .as_ref()
+                .is_some_and(|(at, _)| now.duration_since(*at) < Duration::from_secs(30 * 60))
+        {
+            return false;
+        }
+        self.changed = None;
+        self.busy = true;
+        true
+    }
+
+    fn finish(&mut self, now: Instant, cards: Vec<Wake>) {
+        if self.changed.is_none() {
+            self.read = Some((now, cards));
+        }
+        self.busy = false;
+    }
+
+    /// One copy for a new session or changed facts. Repeat occasionally
+    /// because a datagram can get lost.
+    fn outgoing(&mut self, now: Instant, id: u32, peer: PeerId) -> Option<Wake> {
+        let facts = facts_for(peer, &self.read.as_ref()?.1);
+        if self.sent.is_some_and(|(at, last_id, last_peer, last)| {
+            id == last_id
+                && peer == last_peer
+                && facts == last
+                && now.duration_since(at) < Duration::from_secs(30)
+        }) {
+            return None;
+        }
+        self.sent = Some((now, id, peer, facts));
+        Some(facts)
+    }
+}
 
 #[cfg(windows)]
 static CACHE: std::sync::LazyLock<parking_lot::Mutex<Cache>> =
@@ -77,103 +119,40 @@ static CACHE: std::sync::LazyLock<parking_lot::Mutex<Cache>> =
 
 #[cfg(windows)]
 pub(crate) fn invalidate() {
-    let mut cache = CACHE.lock();
-    cache.generation = cache.generation.wrapping_add(1);
-    cache.read = None;
+    CACHE.lock().invalidate(Instant::now());
 }
 
 #[cfg(windows)]
 pub(crate) fn current(shared: &crate::control::SharedControl) -> Option<(PeerId, Vec<u8>)> {
-    use std::time::Instant;
-    if !shared.session.lock().requested_wake() {
-        return None;
-    }
-    let (refresh, cards) = {
-        let mut cache = CACHE.lock();
-        let refresh = !cache.busy
-            && cache
-                .read
-                .as_ref()
-                .is_none_or(|(at, _)| at.elapsed() >= READ_AGAIN);
-        cache.busy |= refresh;
-        (
-            refresh.then_some(cache.generation),
-            cache.read.as_ref().map(|(_, cards)| cards.clone()),
-        )
+    let (id, peer) = {
+        let session = shared.session.lock();
+        if !session.requested_wake() {
+            return None;
+        }
+        (session.v3_session_id()?, session.peer()?)
     };
-    if let Some(generation) = refresh {
+    let now = Instant::now();
+    let (refresh, facts) = {
+        let mut cache = CACHE.lock();
+        (cache.start(now), cache.outgoing(now, id, peer))
+    };
+    if refresh {
         let started = std::thread::Builder::new()
             .name("wake-information".into())
             .spawn(move || {
-                let cards = read().unwrap_or_default();
-                let mut cache = CACHE.lock();
-                if cache.generation == generation {
-                    cache.read = Some((Instant::now(), cards));
-                }
-                cache.busy = false;
+                let cards = native::read().unwrap_or_default();
+                CACHE.lock().finish(Instant::now(), cards);
             });
         if started.is_err() {
             CACHE.lock().busy = false;
         }
     }
-    let cards = cards?;
-    packet(&mut shared.session.lock(), &cards)
-}
-
-#[cfg(windows)]
-fn read() -> Option<Vec<Wake>> {
-    use std::os::windows::{ffi::OsStringExt, process::CommandExt};
-    use std::process::{Command, Stdio};
-    use windows::Win32::System::Power::{GetPwrCapabilities, SYSTEM_POWER_CAPABILITIES};
-    use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
-    let mut capabilities = SYSTEM_POWER_CAPABILITIES::default();
-    let s3 = unsafe { GetPwrCapabilities(&mut capabilities) }.as_bool()
-        && capabilities.SystemS3.as_bool()
-        && !capabilities.AoAc.as_bool();
-    let mut path = [0u16; 260];
-    let n = unsafe { GetSystemDirectoryW(Some(&mut path)) } as usize;
-    if n == 0 || n >= path.len() {
+    let facts = facts?;
+    let mut session = shared.session.lock();
+    if session.v3_session_id()? != id || session.peer()? != peer {
         return None;
     }
-    let system = std::path::PathBuf::from(std::ffi::OsString::from_wide(&path[..n]));
-    let mut child = Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"))
-        // No window, and below normal priority: the stream goes first.
-        .creation_flags(0x0800_0000 | 0x4000)
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-Command",
-            include_str!("wake.ps1"),
-        ])
-        .stdin(Stdio::null())
-        .stderr(Stdio::null())
-        .stdout(Stdio::piped())
-        .spawn()
-        .ok()?;
-    let started = std::time::Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed().as_secs() < 10 => {
-                std::thread::sleep(std::time::Duration::from_millis(50))
-            }
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return None;
-            }
-        }
-    }
-    let output = child.wait_with_output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    Some(
-        String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .filter_map(|line| card(line, s3))
-            .collect(),
-    )
+    packet(&mut session, facts)
 }
 
 #[cfg(test)]
@@ -182,29 +161,51 @@ mod tests {
 
     #[test]
     fn wake_matches_the_devices_network_and_requires_both_permissions() {
-        let line = "192.168.1.2 24 02-11-22-33-44-55 1 1";
-        let yes = card(line, true).unwrap();
+        let mac = [2, 17, 34, 51, 68, 85];
+        let ip = [192, 168, 1, 2];
+        let yes = card(ip, 24, mac, true, true).unwrap();
         assert!(yes.armed && yes.sleep);
-        assert!(!card(line, false).unwrap().sleep);
-        let no = card("10.0.0.1 24 02-11-22-33-44-66 0 1", true).unwrap();
+        assert!(!card(ip, 24, mac, true, false).unwrap().sleep);
+        let no = card([10, 0, 0, 1], 24, mac, false, true).unwrap();
         assert!(!no.armed);
         assert_eq!(best(&[yes, no], None, Some(Ipv4Addr::new(10, 0, 0, 4))), no);
         assert_eq!(best(&[], None, None), Wake::default());
-        for invalid in [
-            "192.168.1.2 40 02-11-22-33-44-55 1 1",
-            "192.168.1.2 24 FF-FF-FF-FF-FF-FF 1 1",
-            "192.168.1.2 24 00-00-00-00-00-00 1 1",
-            "127.0.0.1 24 02-11-22-33-44-55 1 1",
+        for (addr, prefix, mac) in [
+            (ip, 40, mac),
+            (ip, 24, [255; 6]),
+            (ip, 24, [0; 6]),
+            ([127, 0, 0, 1], 24, mac),
         ] {
-            assert!(card(invalid, true).is_none());
+            assert!(card(addr, prefix, mac, true, true).is_none());
         }
+    }
+
+    #[test]
+    fn a_late_read_is_discarded_and_unchanged_facts_are_repeated_sparingly() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let peer = PeerId::udp("192.168.1.2:44510".parse().unwrap());
+        let mut cache = Cache::default();
+        assert!(cache.start(start));
+        cache.invalidate(at(1));
+        cache.finish(at(2), vec![]);
+        assert_eq!(cache.outgoing(at(2), 1, peer), None);
+        assert!(!cache.start(at(3)));
+        assert!(cache.start(at(4)));
+        cache.finish(at(5), vec![]);
+        assert_eq!(cache.outgoing(at(5), 1, peer), Some(Wake::default()));
+        assert_eq!(cache.outgoing(at(6), 1, peer), None);
+        assert_eq!(cache.outgoing(at(35), 1, peer), Some(Wake::default()));
+        assert_eq!(cache.outgoing(at(36), 2, peer), Some(Wake::default()));
+        assert!(!cache.start(at(1804)));
+        assert!(cache.start(at(1805)));
     }
 
     #[cfg(windows)]
     #[test]
     #[ignore = "reads the PC's physical adapters and power capabilities"]
     fn native_wake_reading() {
-        let cards = read().expect("adapter query");
+        let cards = native::read().expect("adapter query");
         println!(
             "Physical addresses read: {}, armed: {}, sleep supported: {}",
             cards.len(),

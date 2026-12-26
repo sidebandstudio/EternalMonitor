@@ -3400,7 +3400,7 @@ mod tests {
             Instant::now(),
         );
         assert!(session.is_active());
-        assert!(crate::power::wake::packet(&mut session, &[]).is_none());
+        assert!(crate::power::wake::packet(&mut session, Default::default()).is_none());
     }
 
     fn addr(ip: [u8; 4], port: u16) -> PeerId {

@@ -2596,7 +2596,10 @@ fn wake_information_only_reaches_a_device_that_asked_inside_its_private_session(
         let mut pad = Pad::with_features(50_000, features);
         connect_shared(&shared, &mut pad, start);
         for cards in [&[facts][..], &[]] {
-            let queued = packet(&mut shared.session.lock(), cards);
+            let queued = packet(
+                &mut shared.session.lock(),
+                cards.first().copied().unwrap_or_default(),
+            );
             if features == 0 {
                 assert!(queued.is_none());
                 continue;
