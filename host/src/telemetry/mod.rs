@@ -469,9 +469,24 @@ fn automatically_uploaded(line: &str) -> bool {
             matches!(
                 rest.trim_start(),
                 "INFO EternalMonitor shutting down" | "INFO post_update result=ipad_received_video"
-            )
+            ) || display_switch(rest.trim_start())
         })
 }
+// Only a duration and a closed result set. No task or device names.
+fn display_switch(line: &str) -> bool {
+    let Some(fields) = line
+        .strip_prefix("INFO display_switch enable_ms=")
+        .or_else(|| line.strip_prefix("INFO display_switch disable_ms="))
+    else {
+        return false;
+    };
+    fields.split_once(" result=").is_some_and(|(ms, result)| {
+        !ms.is_empty()
+            && ms.bytes().all(|c| c.is_ascii_digit())
+            && matches!(result, "done" | "queued" | "timeout" | "failed")
+    })
+}
+
 /// `line` as the queue keeps it: redacted with the device names known now,
 /// so a name the registry lets go later stays out of it. A session summary
 /// stays as written. The upload redacts it again, which changes nothing.
@@ -846,6 +861,22 @@ mod tests {
     fn routine_logs_stay_local_and_support_reports_upload() {
         for (line, upload) in [
             ("2026-10-21T03:04:31Z  INFO Receiver report fps=60", false),
+            (
+                "2026-10-21T03:04:31Z  INFO display_switch enable_ms=7 result=done",
+                true,
+            ),
+            (
+                "2026-10-21T03:04:31Z  INFO display_switch disable_ms=9 result=timeout",
+                true,
+            ),
+            (
+                "2026-10-21T03:04:31Z  INFO display_switch disable_ms=9 result=done extra",
+                false,
+            ),
+            (
+                "2026-10-21T03:04:31Z  INFO display_switch enable_ms=x result=done",
+                false,
+            ),
             (
                 "2026-10-21T03:04:31Z  INFO post_update result=ipad_received_video",
                 true,

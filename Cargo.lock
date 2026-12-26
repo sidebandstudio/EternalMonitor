@@ -1679,6 +1679,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eternal-vdd"
+version = "0.1.0"
+dependencies = [
+ "windows 0.58.0",
+]
+
+[[package]]
 name = "eternal-wire"
 version = "0.4.0"
 dependencies = [
