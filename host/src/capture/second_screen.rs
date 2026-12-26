@@ -2687,35 +2687,47 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         _ => None,
     };
     let mut preserve_layout = false;
-    let result = if turned_on == TurnedOn::PanelLost
-        || (turned_on == TurnedOn::Alone && candidate.is_none())
-    {
+    // The guard has already tried Extend and the saved layout. A second
+    // synchronous change can outlast the pause before Disable.
+    let result = if turned_on != TurnedOn::Beside {
         AttachResult::TimedOut
     } else if let Some(result) = confirm() {
         result
     } else {
         let mut watch = NoMonitorWatch::default();
         let deadline = driver.now() + timeout;
-        let mut poll = |until: Instant| {
-            wait_for_virtual_output(
+        let mut poll = |until: Instant, checking: bool| {
+            let result = wait_for_virtual_output(
                 &before,
                 until.min(deadline).saturating_duration_since(driver.now()),
-                || selected().then(|| listed(shared, driver)),
+                || {
+                    let outputs = selected().then(|| listed(shared, driver))?;
+                    // A dock can arrive during a layout query. With more
+                    // than one extra output, a new name cannot identify it.
+                    if checking
+                        && outputs.len() > 2
+                        && super::pick_new_virtual_output(&before, &outputs).is_some()
+                    {
+                        return Some(identify(&outputs).into_iter().collect());
+                    }
+                    Some(outputs)
+                },
                 || driver.now(),
                 |duration| driver.sleep(duration),
                 || watch.gave_up(driver.now(), || driver.device()),
-            )
+            );
+            // A slow read can exhaust every short poll before it checks the device.
+            if matches!(result, AttachResult::TimedOut)
+                && driver.now() < deadline
+                && watch.gave_up(driver.now(), || driver.device())
+            {
+                AttachResult::NoMonitor
+            } else {
+                result
+            }
         };
-        // The PC's own screen is dark while the virtual one is alone, and
-        // the guard has already tried to bring it back. Check right away,
-        // and turn the display off if that doesn't help.
-        let alone = turned_on == TurnedOn::Alone;
-        let check_at = match candidate {
-            Some(_) if alone => driver.now(),
-            Some(_) => waiting_since + EXTEND_AFTER,
-            None => deadline,
-        };
-        let mut result = poll(check_at);
+        let check_at = candidate.map_or(deadline, |_| waiting_since + EXTEND_AFTER);
+        let mut result = poll(check_at, false);
         if let Some((id, pc)) = candidate
             .filter(|_| matches!(result, AttachResult::TimedOut) && driver.now() < deadline)
         {
@@ -2727,19 +2739,18 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
                 if let Some(wait) = next.checked_duration_since(driver.now()) {
                     driver.sleep(wait);
                 }
-                result = poll(next + 2 * super::VDD_POLL_INTERVAL);
+                result = poll(next + 2 * super::VDD_POLL_INTERVAL, true);
                 last_poll = driver.now();
                 matches!(result, AttachResult::TimedOut) && driver.now() < deadline
             };
             if let Some(extended) = extend_if_stuck(shared, driver, id, pc, still_waiting) {
                 preserve_layout = true;
                 result = AttachResult::Attached(extended);
-            } else if !alone && matches!(result, AttachResult::TimedOut) && driver.now() < deadline
-            {
+            } else if matches!(result, AttachResult::TimedOut) && driver.now() < deadline {
                 // The layout may have changed during the check, or Windows
                 // declined Extend. Keep waiting on the original deadline.
                 preserve_layout = true;
-                result = poll(deadline);
+                result = poll(deadline, true);
             }
         }
         result
@@ -9835,7 +9846,11 @@ mod tests {
             {
                 return vec![output("panel", true), output("old", false)];
             }
-            if self.fixed() {
+            if self.layout == "dock wakes" && self.fixed() {
+                let mut dock = output("dock", false);
+                dock.left = 5000;
+                vec![output("panel", true), dock, output("virtual", false)]
+            } else if self.fixed() {
                 extended(self.clock.elapsed.get())
             } else {
                 vec![output("panel", true)]
@@ -9922,6 +9937,7 @@ mod tests {
             "slow rename",
             "wakes near timeout",
             "restored during check",
+            "dock wakes",
             "renaming",
             "changed during check",
             "third",
@@ -9954,7 +9970,7 @@ mod tests {
                 resolves: match layout {
                     "brief" => Some(secs(4.4)),
                     "slow rename" => Some(secs(6.0)),
-                    "restored during check" => Some(secs(12.0)),
+                    "restored during check" | "dock wakes" => Some(secs(12.0)),
                     "wakes near timeout" => Some(ATTACH_TIMEOUT),
                     _ => None,
                 },
@@ -9976,6 +9992,7 @@ mod tests {
                     | "slow rename"
                     | "wakes near timeout"
                     | "restored during check"
+                    | "dock wakes"
                     | "renaming"
             ) {
                 assert_eq!(next_step(&s, d.now()), Step::Switch, "{layout}");
@@ -10002,7 +10019,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_virtual_primary_or_sole_screen_gets_one_chance_to_bring_the_pc_back() {
+    fn only_a_virtual_primary_beside_the_pc_gets_another_extend() {
         for layout in ["primary", "alone", "alone declined", "panel lost"] {
             let s = second_screen_selected();
             let d = Startup {
@@ -10017,22 +10034,18 @@ mod tests {
             if layout == "panel lost" {
                 assert!(d.writes.borrow().is_empty());
                 assert!(!d.clock.calls().contains(&Call::Disable));
-            } else {
-                // A dark screen doesn't wait the first ten seconds.
-                let from = secs(if layout == "primary" { 13.0 } else { 3.0 });
+            } else if layout == "primary" {
                 assert_eq!(d.writes.borrow().len(), 1, "{layout}");
-                assert!((from..from + secs(1.0))
+                assert!((secs(13.0)..secs(14.0))
                     .contains(&(d.writes.borrow()[0] - d.clock.enable_takes)));
-                if layout == "alone declined" {
-                    // Off as soon as the pause after a turn on allows.
-                    let toggles = d.clock.toggles.borrow();
-                    let [(on_at, true), (off_at, false)] = toggles[..] else {
-                        panic!("{toggles:?}");
-                    };
-                    assert!(off_at - on_at < MIN_TOGGLE_GAP + secs(1.0), "{toggles:?}");
-                } else {
-                    assert_eq!(next_step(&s, d.now()), Step::Switch, "{layout}");
-                }
+                assert_eq!(next_step(&s, d.now()), Step::Switch, "{layout}");
+            } else {
+                assert!(d.writes.borrow().is_empty());
+                let toggles = d.clock.toggles.borrow();
+                let [(on_at, true), (off_at, false)] = toggles[..] else {
+                    panic!("{toggles:?}");
+                };
+                assert_eq!(off_at - on_at, MIN_TOGGLE_GAP);
             }
         }
     }
