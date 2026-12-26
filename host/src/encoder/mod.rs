@@ -279,8 +279,8 @@ fn run_encode_loop(
     let mut owed_keyframe: Option<OwedKeyframe> = None;
     let mut cadence = CaptureCadence::default();
     let mut idle_since: Option<Instant> = None;
-    // A frame whose encoder failed to open goes to the next one: on a still
-    // desktop another could be most of a second away.
+    // Hand a retained frame to the next encoder if opening or submission
+    // fails. On a still desktop another could be most of a second away.
     let mut kept_frame: Option<RawFrame> = None;
     loop {
         let (raw_frame, given_again) = match owed_keyframe.as_mut() {
@@ -987,6 +987,7 @@ fn run_encode_loop(
             let _inside = calling();
             encoder.send_frame(pts, raw_frame.timestamp, raw_frame.frame_number)
         };
+        let rejected = sent.is_err();
         if let Err(error) = sent {
             if !by_card {
                 return Err(error.into());
@@ -1149,7 +1150,6 @@ fn run_encode_loop(
                 // Give the same card its usual settings and the first
                 // picture again before treating this as a card failure.
                 wait.disable();
-                kept_frame = picture;
                 warn!(%error, "Retrying AMF without waiting for output");
             } else if on_direct3d {
                 nvenc::DIRECT3D.session_failed(&encoder.opened_encoder, &error);
@@ -1175,10 +1175,17 @@ fn run_encode_loop(
                 stall_recovery = StallRecovery::default();
                 failed_reopen = None;
             }
+            // On an idle desktop this may have been the only changed
+            // picture. Reuse it if the card refused it and we still have
+            // the buffer. Otherwise ask capture to redraw from its cache.
+            if rejected || encoder.amf_wait.is_some() {
+                kept_frame = picture;
+            }
+            if kept_frame.is_none() {
+                shared.force_next_idr.store(true, Ordering::SeqCst);
+            }
             encoder_state = None;
             pending_keyframe = true;
-            // A kept picture belonged to that session; the new one starts
-            // with an IDR.
             owed_keyframe = None;
             continue;
         }
