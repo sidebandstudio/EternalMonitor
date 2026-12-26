@@ -12,6 +12,7 @@ test('a screen reports its pixels and preserves its shape at lower resolution', 
   const {screenSize} = await page('connection');
   assert.deepEqual(screenSize({width: 1024, height: 768}, 2, false), {width: 2048, height: 1536});
   assert.deepEqual(screenSize({width: 1080, height: 1920}, 2, true), {width: 1080, height: 1920});
+  assert.deepEqual(screenSize({width: 768, height: 1024}, 2, true), {width: 1080, height: 1440});
   assert.deepEqual(screenSize({width: 768, height: 1024}, 2, false), {width: 1536, height: 2048});
 });
 
@@ -140,4 +141,48 @@ test('every translation covers the controls, statuses and accessible names', asy
     assert.deepEqual(Object.keys(words).sort(), keys);
     for (const key of [...keys, ...labels]) assert.ok(words[key]?.trim(), lang + ' ' + key);
   }
+});
+
+test('a touchscreen repeats resting contacts and cancels every finger on blur', async t => {
+  const {events, controls, pointer} = await control(t);
+  t.mock.timers.enable({apis: ['setTimeout']});
+  controls.useTouchscreen(true);
+  pointer('down', 900, 400, 300, {width: 16});
+  pointer('down', 909, 100, 200);
+  const contacts = events.at(-1)[0];
+  assert.deepEqual(contacts[0], [0, 0, 32768, 32768, 655]);
+  assert.equal(contacts[1][0], 1);
+  t.mock.timers.tick(100);
+  assert.equal(events.length, 3);
+  assert.deepEqual(events.at(-1)[0], contacts);
+  pointer('up', 900, 450, 300);
+  assert.deepEqual(events.at(-1)[0].map(f => f[1]), [1, 0]);
+  fire(window, 'blur');
+  assert.deepEqual(events.at(-1)[0].map(f => f.slice(0, 2)), [[1, 2]]);
+  t.mock.timers.tick(600);
+  assert.equal(events.length, 5);
+  controls.useTouchscreen(false);
+  pointer('down', 911, 100, 150);
+  pointer('up', 911, 100, 150);
+  assert.deepEqual(events.slice(-2).map(e => e.slice(0, 3)), [[0, 0, 1], [0, 2, 1]]);
+});
+
+test('side buttons can be held during a drag without losing its moves', async t => {
+  const {events, pointer} = await control(t);
+  pointer('down', 3, 200, 200, {pointerType: 'mouse', buttons: 1});
+  pointer('move', 3, 250, 210, {pointerType: 'mouse', buttons: 9});
+  pointer('up', 3, 251, 211, {pointerType: 'mouse', buttons: 0});
+  assert.deepEqual(events.filter(e => e[0] === 2).map(e => [e[1], e[2]]), [[0,1], [1,1], [2,1]]);
+  assert.deepEqual(events.filter(e => e[0] === 4).map(e => e[8]), [226, 80, 80, 226]);
+});
+
+test('stopping detaches input even if a release cannot be sent', async t => {
+  const {video, controls, events} = await control(t);
+  fire(video, 'keydown', {code: 'AltLeft'});
+  const send = controls.connection.send;
+  controls.connection.send = () => { throw new Error('closed'); };
+  try { controls.stop(); } catch { /* A closed channel takes no releases. */ }
+  controls.connection.send = send;
+  fire(video, 'keydown', {code: 'KeyA'});
+  assert.equal(events.length, 1);
 });

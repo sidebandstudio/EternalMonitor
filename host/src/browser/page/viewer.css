@@ -77,3 +77,5 @@ main button { width: 100%; margin-top: .5rem }
 .option input:checked { background: var(--accent); border-color: #9fae36 }
 .option input:checked::before { margin-inline-start: auto; background: #14160c }
 @media (forced-colors: active) { .option input { appearance: auto } }
+
+#touch[aria-pressed=true] { background: var(--accent); color: #111114 }

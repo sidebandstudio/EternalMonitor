@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 
 use eternal_wire::v2::control::{
     encode_control, parse_control, ByeReason, ControlMessage, HelloAck, HelloStatus, Ping,
-    ScreenAsk, ScreenState, Wish, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, HOSTCAP_SCREEN_CONTROLS,
-    HOSTCAP_TABLET, MODE_SECOND_SCREEN, MODE_TABLET, SCREEN_MODE, SCREEN_TURN, TURN_SIDEWAYS,
+    ScreenAsk, ScreenState, Wish, FEATURE_DEVICE_SETTINGS, FEATURE_LIVE_HOST_CAPS,
+    FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET,
+    MODE_SECOND_SCREEN, MODE_TABLET, MORE_TOUCH, SCREEN_MODE, SCREEN_TURN, TURN_SIDEWAYS,
     TURN_UPRIGHT,
 };
 use serde::Deserialize;
@@ -206,8 +207,11 @@ async fn enter(
     let mut attempt = login.attempt(&token, shared.effective_fps())?;
     if controls {
         attempt.hello.feature_caps |= FEATURE_SCREEN_CONTROLS;
-        if login.input && shared.screen_controls.available() {
-            attempt.hello.feature_caps |= FEATURE_TABLET;
+        if login.input {
+            attempt.hello.feature_caps |= FEATURE_DEVICE_SETTINGS | FEATURE_LIVE_HOST_CAPS;
+            if shared.screen_controls.available() {
+                attempt.hello.feature_caps |= FEATURE_TABLET;
+            }
         }
     }
     let mut link = shared.browsers.open();
@@ -233,13 +237,16 @@ async fn enter(
     };
     let saved = login.remember.then(|| attempt.keepsake(&granted));
     let mut ready = json!({ "ready": true, "saved": saved });
+    let touch = controls && login.input && ack.more & MORE_TOUCH != 0;
     if controls {
+        ready["touch"] = json!(touch);
         ready["tablet"] = json!(ack.host_caps & HOSTCAP_TABLET != 0);
         ready["width"] = json!(ack.stream_config.width);
         ready["height"] = json!(ack.stream_config.height);
     }
     peer.tell(&ready);
     let mut viewer = Viewer::new(ack.session_id, link, shared.clone());
+    viewer.touch = touch;
     viewer.controls = controls && ack.host_caps & HOSTCAP_SCREEN_CONTROLS != 0;
     // The browser is there: it just logged in.
     viewer.send(ControlMessage::Ping(Ping { t1_us: 0 })).await;
@@ -307,6 +314,7 @@ struct Viewer {
     /// that, and has until the next one to arrive.
     seen_over: bool,
     controls: bool,
+    touch: bool,
     screen: Option<ScreenState>,
 }
 
@@ -328,6 +336,7 @@ impl Viewer {
             host_heard: now(),
             seen_over: false,
             controls: false,
+            touch: false,
             screen: None,
         }
     }
@@ -417,9 +426,12 @@ impl Viewer {
                 }}));
                 return None;
             }
-            ControlMessage::Heartbeat(beat) if self.controls => {
+            ControlMessage::Heartbeat(beat) if self.controls || self.touch => {
+                if beat.host_caps.is_some() && beat.more & MORE_TOUCH == 0 {
+                    self.touch = false;
+                }
                 peer.tell(
-                    &json!({"notice": beat.notice, "width": beat.stream_config.width,
+                    &json!({"notice": beat.notice, "touch": self.touch, "width": beat.stream_config.width,
                                   "height": beat.stream_config.height}),
                 );
                 return None;
@@ -464,7 +476,12 @@ impl Viewer {
 
     async fn relay(&mut self, message: &[u8]) {
         // The number only has to differ from the last events'.
-        if let Some(event) = input::parse(message, self.sequence.wrapping_add(1)) {
+        let next = self.sequence.wrapping_add(1);
+        if self.touch && message.starts_with(b"[[") {
+            if let Some(frame) = input::fingers(message, next) {
+                self.send(ControlMessage::Fingers(frame)).await;
+            }
+        } else if let Some(event) = input::parse(message, next) {
             self.send(ControlMessage::InputEvent(event)).await;
         }
     }
@@ -532,6 +549,56 @@ mod tests {
         );
         state.mode = eternal_wire::v2::control::MODE_MIRROR;
         assert_eq!(ask(json!({"number": 8, "turn": 2}), state), None);
+    }
+
+    #[tokio::test]
+    async fn a_view_relays_a_turn_and_only_negotiated_touch_contacts() {
+        use crate::transport::usb::LinkEvent;
+        let (shared, session_id) = crate::transport::test_session(0);
+        let links = Arc::new(BrowserLinks::default());
+        let mut port = links.serve();
+        let mut viewer = Viewer::new(session_id, links.open(), shared);
+        viewer.screen = Some(ScreenState {
+            mode: MODE_SECOND_SCREEN,
+            can: 1 << SCREEN_TURN,
+            ..Default::default()
+        });
+        let contact = b"[[[7,0,32768,32768,700]],125]";
+        viewer.relay(contact).await;
+        viewer
+            .hear_page(br#"{"time":111,"screen":{"number":6,"turn":2}}"#)
+            .await;
+        viewer.touch = true;
+        viewer.relay(contact).await;
+        let mut messages = vec![];
+        for _ in 0..3 {
+            let LinkEvent::Datagram(_, bytes) = timeout(Duration::from_secs(1), port.receive())
+                .await
+                .unwrap()
+            else {
+                panic!("expected a control message");
+            };
+            let (header, message) = parse_control(&bytes).unwrap();
+            assert_eq!(header.session_id, session_id);
+            messages.push(message);
+        }
+        let ControlMessage::ScreenAsk(ask) = &messages[0] else {
+            panic!("expected a turn");
+        };
+        assert_eq!(
+            ask.wishes,
+            [Wish {
+                number: 6,
+                kind: SCREEN_TURN,
+                value: TURN_UPRIGHT
+            }]
+        );
+        assert!(matches!(messages[1], ControlMessage::Ping(_)));
+        let ControlMessage::Fingers(frame) = &messages[2] else {
+            panic!("expected touch");
+        };
+        assert_eq!(frame.fingers[0].contact, 7);
+        assert_eq!(frame.fingers[0].x_norm, 32768);
     }
 
     /// A view of a session that is on, whose browser gets more pictures and

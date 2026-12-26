@@ -197,7 +197,8 @@ function showAtOnce(receiver) {
 // The panel in physical pixels. Keep its shape for the optional 1080p limit.
 export function screenSize(panel, ratio, fast) {
   const longest = Math.max(panel.width, panel.height);
-  const scale = Math.min(ratio, (fast ? 1920 : 8192) / longest);
+  const shortest = Math.min(panel.width, panel.height);
+  const scale = fast ? Math.min(ratio, 1920 / longest, 1080 / shortest) : Math.min(ratio, 8192 / longest);
   const pixels = side => Math.max(320, 2 * Math.round(side * scale / 2));
   return {width: pixels(panel.width), height: pixels(panel.height)};
 }

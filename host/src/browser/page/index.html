@@ -47,6 +47,7 @@
         <option value="3" data-word="tablet"></option>
       </select>
       <button id="fullscreen" type="button"></button>
+      <button id="touch" type="button" aria-pressed="false" hidden data-word="touch"></button>
       <button id="keyboard" type="button" hidden data-word="keyboard"></button>
       <button id="mute" type="button" hidden></button>
       <details id="stats">
@@ -66,7 +67,7 @@
   </div>
   <button id="play" type="button" hidden data-word="play"></button>
   <p id="notice" role="status" hidden></p>
-  <input id="typing" data-label="typing" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" hidden>
+  <input id="typing" tabindex="-1" data-label="typing" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" hidden>
 </section>
 </body>
 </html>

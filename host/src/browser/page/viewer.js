@@ -99,6 +99,7 @@ function connect() {
       cancelRetry();
       returning = !!saved;
       $('status').textContent = w.waiting;
+      offerTouch(message.touch);
       if (message.tablet) {
         tablet(message);
         showViewer();
@@ -106,12 +107,14 @@ function connect() {
     },
     screen: showScreen,
     notice: message => {
+      if (message.touch !== undefined) offerTouch(message.touch);
       if (video.tablet) tablet(message);
       notice([null, w.locked, w.noDisplay, w.graphics, w.graphics, w.restarting, w.windows, w.recording][message.notice]);
     },
     picture: track => {
       if (video.tablet) return;
       video.srcObject = new MediaStream([track]);
+      notice();
       showViewer();
       play();
       countShown();
@@ -125,6 +128,7 @@ function connect() {
     },
     input: () => {
       controls = new Controls(started, video, $('typing'));
+      controls.useTouchscreen($('touch').getAttribute('aria-pressed') === 'true');
       video.classList.add('controlling');
       if (!$('viewer').hidden) video.focus({preventScroll: true});
       $('keyboard').hidden = $('typing').hidden = false;
@@ -151,6 +155,7 @@ function over(reason) {
   $('mode').hidden = $('pad').hidden = $('play').hidden = true;
   video.classList.remove('controlling');
   video.srcObject = player.srcObject = null;
+  offerTouch(false);
   $('typing').blur();
   $('keyboard').hidden = $('typing').hidden = $('mute').hidden = true;
   $('stats').open = false;
@@ -188,7 +193,15 @@ function tablet(message) {
   $('pad').hidden = false;
 }
 
+// A track can arrive well before its first picture. Keep the explanation
+// and the way out visible until the browser can actually show a frame.
+const waiting = () => video.srcObject && video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA;
+video.onloadeddata = () => {
+  if ($('notice').textContent === w.waiting) notice();
+  autoHide();
+};
 function notice(text) {
+  if (!text && waiting()) text = w.waiting;
   $('notice').textContent = text || '';
   $('notice').hidden = !text;
 }
@@ -209,6 +222,19 @@ $('mute').onclick = async () => {
     if (!player.muted) current.playsSound = true;
   }
   $('mute').textContent = player.muted ? w.sound : w.mute;
+};
+function offerTouch(available) {
+  $('touch').hidden = !available;
+  if (!available && $('touch').getAttribute('aria-pressed') === 'true') {
+    controls?.useTouchscreen(false);
+    $('touch').setAttribute('aria-pressed', 'false');
+  }
+}
+$('touch').onclick = () => {
+  const on = $('touch').getAttribute('aria-pressed') !== 'true';
+  controls?.useTouchscreen(on);
+  $('touch').setAttribute('aria-pressed', String(on));
+  video.focus({preventScroll: true});
 };
 $('keyboard').onclick = () => controls?.showKeyboard();
 $('disconnect').onclick = () => connection?.close();
@@ -236,9 +262,10 @@ document.addEventListener('visibilitychange', () => {
 
 function autoHide() {
   clearTimeout(hideTimer);
-  if ($('tools').hidden || $('viewer').hidden) return;
+  if ($('tools').hidden || $('viewer').hidden || waiting()) return;
   hideTimer = setTimeout(() => {
-    if (!$('stats').open && !toolbar.matches(':hover') && !toolbar.querySelector(':focus-visible')) compact(true);
+    const hovering = matchMedia('(hover: hover)').matches && toolbar.matches(':hover');
+    if (!$('stats').open && !hovering && !toolbar.querySelector(':focus-visible')) compact(true);
   }, 3600);
 }
 function compact(hide) {

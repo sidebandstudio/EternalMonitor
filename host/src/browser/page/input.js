@@ -37,6 +37,7 @@ export class Controls {
     this.typing = typing;
     this.keys = new Set();
     this.fingers = new Map();
+    this.contact = 0;
     this.listeners = new AbortController();
     const on = (target, types, handler, options) => types.split(' ').forEach(type =>
       target.addEventListener(type, handler, {signal: this.listeners.signal, ...options}));
@@ -52,10 +53,16 @@ export class Controls {
   }
 
   stop() {
-    this.release();
-    clearTimeout(this.moveTimer);
     this.listeners.abort();
-    this.unlockKeyboard();
+    try {
+      this.release();
+    } finally {
+      clearTimeout(this.moveTimer);
+      clearTimeout(this.holdTimer);
+      clearTimeout(this.restTimer);
+      this.keys.clear();
+      this.unlockKeyboard();
+    }
   }
 
   showKeyboard() {
@@ -120,6 +127,7 @@ export class Controls {
     const at = this.position(event, held?.id === id || this.fingers.has(id));
     if (event.pointerType === 'touch') {
       if (held && held.kind !== TOUCH) return;
+      if (this.touchscreen) return this.contactEvent(event, at, end);
       return this.touch(event, at, end);
     }
     if (held && held.id !== id || this.fingers.size) return;
@@ -149,7 +157,7 @@ export class Controls {
       held.at = at;
       // Pointer events report intermediate button changes as moves.
       if (kind === MOUSE) this.buttons(event.buttons, at);
-      this.move(kind, {...details, buttons: held.buttons});
+      this.move(kind, {...details, buttons: held.buttons & 7});
     } else {
       if (kind === PENCIL) this.hover = at;
       this.move(kind === MOUSE ? HOVER : kind, details);
@@ -177,6 +185,53 @@ export class Controls {
       }
     }
     this.held.buttons = next;
+  }
+
+  useTouchscreen(on) {
+    if (this.touchscreen === on) return;
+    this.release();
+    this.touchscreen = on;
+  }
+
+  // One snapshot of every contact. The input channel is reliable and
+  // ordered, so a lift only needs to travel once. Windows also needs to
+  // hear from a resting finger at least every half second.
+  sendContacts() {
+    clearTimeout(this.restTimer);
+    this.connection.send([[...this.fingers.values()]]);
+    if (this.fingers.size) this.restTimer = setTimeout(() => this.sendContacts(), 100);
+  }
+
+  contactEvent(event, at, end) {
+    const id = event.pointerId;
+    const finger = this.fingers.get(id);
+    if (end) {
+      this.flushMove();
+      finger[1] = event.type === 'pointerup' ? 1 : 2;
+      if (at && finger[1] === 1) [finger[2], finger[3]] = at;
+      this.sendContacts();
+      this.fingers.delete(id);
+      if (!this.fingers.size) clearTimeout(this.restTimer);
+      return;
+    }
+    if (!at || !finger && event.type !== 'pointerdown') return;
+    event.preventDefault();
+    const box = this.video.getBoundingClientRect();
+    const width = Math.min(box.width, box.height * this.video.videoWidth / this.video.videoHeight);
+    const radius = event.width > 1 ? Math.min(FULL, Math.round(event.width / width * FULL / 2)) : 0;
+    if (!finger) {
+      if (this.fingers.size >= 10) return;
+      this.flushMove();
+      this.capture(event);
+      const contacts = [...this.fingers.values()].map(f => f[0]);
+      while (contacts.includes(this.contact & 255)) this.contact++;
+      this.fingers.set(id, [this.contact++ & 255, 0, ...at, radius]);
+      this.sendContacts();
+    } else {
+      this.fingers.set(id, [finger[0], 0, ...at, radius]);
+      this.pendingMove = () => this.sendContacts();
+      if (!this.moveTimer) this.pace();
+    }
   }
 
   touch(event, at, end) {
@@ -265,6 +320,12 @@ export class Controls {
   release() {
     clearTimeout(this.holdTimer);
     this.tapStart = undefined;
+    if (this.touchscreen && this.fingers.size) {
+      this.pendingMove = undefined;
+      for (const finger of this.fingers.values()) finger[1] = 2;
+      this.sendContacts();
+      clearTimeout(this.restTimer);
+    }
     this.fingers.clear();
     this.releasePointer(CANCELLED);
     this.leavePen();
@@ -314,6 +375,11 @@ export class Controls {
   }
 
   key(event) {
+    if (event.key === 'Tab') return;
+    if (event.key === 'Escape') {
+      this.video.focus({preventScroll: true});
+      return;
+    }
     const key = KEYS[event.key];
     if (!Number.isInteger(key) || key > 82 || event.isComposing) return;
     event.preventDefault();
