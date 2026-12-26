@@ -1143,6 +1143,71 @@ fn a_release_found_mid_update_stops_it_and_is_offered() {
     assert_eq!(s.notice(1001), None);
 }
 
+/// "When I'm done" and "Do it now" start what was chosen, or nothing.
+#[test]
+fn a_queued_update_never_becomes_another_one() {
+    let chosen = release("0.3.2");
+    let news = Release {
+        news: BTreeMap::from([("en".into(), Default::default())]),
+        ..chosen.clone()
+    };
+    let another_file = Release {
+        installer: production_installer("0.3.3"),
+        ..chosen.clone()
+    };
+    let another_hash = Release {
+        sha256: "1".repeat(64),
+        ..chosen.clone()
+    };
+    let download = |command| match command? {
+        Command::Download(release) => Some(release),
+        _ => panic!("no download"),
+    };
+    let starts = |s: &mut State, at_once: bool| {
+        if at_once {
+            return s.force_now();
+        }
+        let start = Instant::now();
+        assert!(s.tick(false, start).is_none());
+        s.tick(false, start + Duration::from_secs(4))
+    };
+    for at_once in [false, true] {
+        for (found, same) in [
+            (chosen.clone(), true),
+            (news.clone(), true),
+            (release("0.3.3"), false),
+            (another_file.clone(), false),
+            (another_hash.clone(), false),
+        ] {
+            let mut s = state(Saved::default());
+            s.finish_check(1000, false, Ok(chosen.clone()));
+            s.when_done();
+            s.finish_check(1001, false, Ok(found.clone()));
+            let downloads = download(starts(&mut s, at_once));
+            if same {
+                assert_eq!(downloads, Some(chosen.clone()));
+                assert_eq!(s.notice(1001), Some(Notice::Downloading(None)));
+            } else {
+                assert_eq!(downloads, None, "{found:?}");
+                assert_eq!((&s.phase, &s.chosen), (&Phase::Idle, &None));
+                let offers = Some(Notice::Available(found.version.clone()));
+                assert_eq!(s.notice(1001), offers, "it is asked about");
+            }
+        }
+
+        // A finished version was chosen, and a Beta comes, asked for since.
+        let mut s = State::new("0.3.4", true, Saved::default());
+        s.finish_check(1000, false, Ok(release("0.3.5")));
+        s.when_done();
+        s.beta_updates = true;
+        let next = "0.3.6-beta.20261201.40";
+        s.finish_beta(Ok(beta(next)));
+        s.finish_check(1001, true, Ok(release("0.3.5")));
+        assert_eq!(download(starts(&mut s, at_once)), None);
+        assert_eq!(s.notice(1001), Some(Notice::Available(next.into())));
+    }
+}
+
 /// After a failed update the window offers Try again while the launch check
 /// of the saved release runs. Until it answers, Try again starts nothing; a
 /// download already asked for checks the release again before it starts.

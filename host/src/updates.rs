@@ -1808,6 +1808,19 @@ impl State {
         self.chosen.clone().map(Command::Download)
     }
 
+    /// Downloads the release that was queued, if it is still offered.
+    fn download_chosen(&mut self) -> Option<Command> {
+        let release = self.chosen.clone()?;
+        if !self.still_offered(&release) {
+            return None;
+        }
+        self.phase = Phase::Downloading {
+            received: 0,
+            total: 0,
+        };
+        Some(Command::Download(release))
+    }
+
     /// Whether `release` is still the one offered. A check may have replaced
     /// it since the user chose it: then the update stops, and the window
     /// offers the new answer, if it names a newer version.
@@ -1843,7 +1856,7 @@ impl State {
                 self.phase = Phase::Ready(path);
                 None
             }
-            Phase::Queued(None) => self.download_offered(),
+            Phase::Queued(None) => self.download_chosen(),
             other => {
                 self.phase = other;
                 None
@@ -1877,7 +1890,7 @@ impl State {
                 self.phase = Phase::Ready(path);
                 None
             }
-            _ => self.download_offered(),
+            _ => self.download_chosen(),
         }
     }
 
