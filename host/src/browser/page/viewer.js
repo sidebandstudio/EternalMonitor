@@ -2,13 +2,12 @@
 // It finds everything by id and shows or hides it with `hidden`, so the layout
 // is the stylesheet's alone.
 
-import {Connection} from './connection.js';
+import {Connection, screenSize} from './connection.js';
 import {Controls} from './input.js';
 
 const SAVED_KEY = 'eternal-monitor.browser.v2';
 const STATS_EVERY = 1000;
-// The longest side asked for as a second screen with "less lag" on.
-const FAST_SIDE = 1440;
+
 
 const WORDS = {
   bad_request: 'The PC could not use this connection. Reload the page and try again.',
@@ -17,6 +16,7 @@ const WORDS = {
   pairing_off: 'Turn on pairing in EternalMonitor on the PC. A browser needs it.',
   rate_limited: 'Too many wrong codes. Wait a little, then try again.',
   busy: 'Another device is viewing this PC. Disconnect it first.',
+  disconnected: 'The PC disconnected this browser.',
   stopped: 'Streaming is stopped on the PC. Start it there, then connect again.',
   restarting: 'The PC is restarting its stream. Try again in a moment.',
   failed: 'The PC could not start its stream. Check EternalMonitor there.',
@@ -74,12 +74,20 @@ $('connect').onsubmit = event => {
   // Allowed only while the click counts, which is over once the PC answers.
   if (audio) player.play().catch(() => {});
   const started = connection = new Connection({
-    ready: ({saved: pairing}) => {
+    ready: ({saved: pairing, tablet, width, height}) => {
+      if (tablet) showTablet(width, height);
       $('code').value = '';
       if (pairing) save(pairing);
       $('status').textContent = 'Connected. Waiting for the picture…';
     },
-    picture: track => showPicture(started, track),
+    screen: showScreen,
+    notice: message => {
+      if (video.tablet) showTablet(message.width, message.height);
+      notice([null, 'Unlock the PC to continue.', 'Connect a display to the PC.',
+        'Check the graphics card on the PC.', 'Check the graphics card on the PC.',
+        'Restarting the stream…', 'Second screen needs Windows 11.', 'Allow screen recording on the Mac.'][message.notice]);
+    },
+    picture: track => { if (!video.tablet) showPicture(started, track); },
     sound: showSound,
     input: () => {
       controls = new Controls(started, video, $('typing'));
@@ -90,13 +98,15 @@ $('connect').onsubmit = event => {
     leaving: () => controls?.stop(),
     ended: over,
   });
+  orient();
   started.open({
+    controls: true,
     code: saved ? '' : $('code').value,
     saved: saved?.credential || '',
     remember: !!saved || $('remember').checked,
     input: $('control').checked,
     audio,
-    ...screenSize(),
+    ...screenSize(screen, devicePixelRatio, $('fast').checked),
   }, saved?.pass || '');
 };
 
@@ -111,6 +121,8 @@ function over(reason) {
   clearTimeout(statsTimer);
   if (shownCallback) video.cancelVideoFrameCallback(shownCallback);
   shownCallback = shown = undefined;
+  video.tablet = undefined;
+  $('mode').hidden = true;
   video.classList.remove('controlling');
   video.srcObject = player.srcObject = null;
   $('typing').blur();
@@ -180,13 +192,33 @@ $('fullscreen').onclick = async () => {
 };
 for (const type of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(type, showFullscreen);
 
-// The screen the PC would add for this device, in even pixels.
-function screenSize() {
-  const longest = Math.max(screen.width, screen.height);
-  const scale = Math.min(devicePixelRatio, ($('fast').checked ? FAST_SIDE : 8192) / longest);
-  const pixels = side => Math.max(320, 2 * Math.round(side * scale / 2));
-  return {width: pixels(screen.width), height: pixels(screen.height)};
+function orient() {
+  const upright = screen.orientation?.type?.startsWith('portrait')
+    ?? (window.orientation === undefined ? screen.height > screen.width : Math.abs(window.orientation) !== 90);
+  connection?.screen.orient(upright);
 }
+screen.orientation?.addEventListener?.('change', orient);
+window.addEventListener('orientationchange', orient);
+window.addEventListener('resize', orient);
+
+function showTablet(width, height) {
+  video.tablet = {width, height};
+  $('viewer').hidden = false;
+  $('setup').hidden = true;
+  showFullscreen();
+}
+
+function showScreen(state) {
+  const mode = $('mode');
+  mode.hidden = !(state.can & 2);
+  for (const option of mode.options) option.hidden = !(state.modes & (1 << option.value));
+  mode.value = String(state.mode);
+  mode.disabled = !!(state.busy & 2 || connection.screen.pending);
+}
+$('mode').onchange = () => {
+  connection.screen.choose(Number($('mode').value));
+  showScreen(connection.screen.state);
+};
 
 // Counts pictures as they reach the screen, where the browser says so.
 function countShown() {

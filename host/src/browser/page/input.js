@@ -76,7 +76,9 @@ export class Controls {
   // Where the event is on the PC's screen. Outside it, nowhere, unless a
   // press that began inside is dragged out.
   position(event, held) {
-    const {videoWidth, videoHeight} = this.video;
+    const videoWidth = this.video.tablet?.width ?? this.video.videoWidth;
+    const videoHeight = this.video.tablet?.height ?? this.video.videoHeight;
+    if (!videoWidth || !videoHeight) return;
     const box = this.video.getBoundingClientRect();
     const scale = Math.min(box.width / videoWidth, box.height / videoHeight);
     if (!(scale > 0) || !Number.isFinite(scale)) return;

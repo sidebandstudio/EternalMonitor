@@ -21,7 +21,7 @@
     <button id="forget" type="button" hidden>Forget saved pairing</button>
     <label class="option"><input id="control" type="checkbox"> Control the PC with touch, mouse, pen and keyboard</label>
     <label class="option"><input id="sound" type="checkbox"> Play the PC's audio</label>
-    <label class="option"><input id="fast" type="checkbox" checked> Lower second screen resolution for less lag</label>
+    <label class="option"><input id="fast" type="checkbox"> Limit the second screen to 1080p</label>
     <button id="start">Connect</button>
   </form>
   <p id="status" role="status">Use this on a network you trust.</p>
@@ -31,6 +31,11 @@
   <video id="display" playsinline autoplay muted></video>
   <audio id="player"></audio>
   <div id="toolbar" role="toolbar" aria-label="Viewer">
+    <select id="mode" aria-label="Screen mode" hidden>
+      <option value="1">Second screen</option>
+      <option value="2">Mirror</option>
+      <option value="3">Graphics tablet</option>
+    </select>
     <button id="fullscreen" type="button">Fullscreen</button>
     <button id="keyboard" type="button" hidden>Keyboard</button>
     <button id="mute" type="button" hidden>Play audio</button>

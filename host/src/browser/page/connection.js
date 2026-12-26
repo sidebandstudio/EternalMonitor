@@ -16,6 +16,7 @@ export class Connection {
   // comes after it.
   constructor(events) {
     this.events = events;
+    this.screen = new Screen();
     this.over = false;
     this.ready = false;
     // The page has played the PC's sound, which may then fall silent there.
@@ -98,10 +99,15 @@ export class Connection {
   heard(message) {
     if (this.over) return;
     if (message.error || message.ended) return this.end(message.error || message.ended);
+    if (this.ready && message.screen) {
+      this.screen.update(message.screen);
+      this.events.screen(message.screen);
+    }
+    if (this.ready && message.notice !== undefined) this.events.notice(message);
     if (!message.ready || this.ready) return;
     this.ready = true;
     clearTimeout(this.loginTimer);
-    this.events.ready({saved: message.saved});
+    this.events.ready(message);
     this.showTracks();
     this.showInput();
     this.sayWord();
@@ -122,7 +128,7 @@ export class Connection {
     let video;
     try { video = counts(await this.stats()); } catch { /* Without statistics it still counts as a word. */ }
     if (this.over) return;
-    if (this.session.readyState === 'open') this.session.send(JSON.stringify({time: clock(), video, sound: this.playsSound}));
+    if (this.session.readyState === 'open') this.session.send(JSON.stringify({time: clock(), video, sound: this.playsSound, screen: this.screen.pending}));
     this.after(WORD_EVERY, () => this.sayWord());
   }
 
@@ -182,4 +188,46 @@ function showAtOnce(receiver) {
     if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0;
     else if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0;
   } catch { /* The browser keeps its own buffer. */ }
+}
+
+// The panel in physical pixels. Keep its shape for the optional 1080p limit.
+export function screenSize(panel, ratio, fast) {
+  const longest = Math.max(panel.width, panel.height);
+  const scale = Math.min(ratio, (fast ? 1920 : 8192) / longest);
+  const pixels = side => Math.max(320, 2 * Math.round(side * scale / 2));
+  return {width: pixels(panel.width), height: pixels(panel.height)};
+}
+
+// ScreenState and Wish use the same numbers as the native controls. Only
+// follow a turn on entering Second screen or when the device itself turns.
+// A later change on the PC stays until the next turn.
+export class Screen {
+  number = 0;
+
+  choose(mode) {
+    if (this.pending || !(this.state?.can & 2) || !(this.state.modes & (1 << mode))) return;
+    this.pending = {number: ++this.number, mode};
+  }
+
+  orient(upright) {
+    const turn = upright ? 2 : 1;
+    if (this.turn === turn) return;
+    this.turn = turn;
+    this.changed = true;
+    this.follow();
+  }
+
+  update(state) {
+    if (this.pending && state.handled >= this.pending.number) this.pending = undefined;
+    if (this.state?.mode !== state.mode || !(this.state?.can & 8)) this.changed = true;
+    this.state = state;
+    this.follow();
+  }
+
+  follow() {
+    const state = this.state;
+    if (!this.changed || this.pending || !this.turn || state?.mode !== 1 || !(state.can & 8) || state.busy & 10) return;
+    this.changed = false;
+    if (this.turn !== state.turn) this.pending = {number: ++this.number, turn: this.turn};
+  }
 }
