@@ -230,7 +230,12 @@ impl AnalyzerApp {
 
     /// The one question after the first picture waits for it.
     pub(super) fn tour_comes_first(&self) -> bool {
-        self.tour_due || !matches!(self.tour.now, Now::Off) || self.tour.said.is_some()
+        self.tour_due || self.tour_is_on()
+    }
+
+    /// On, offered, or saying its last word.
+    pub(super) fn tour_is_on(&self) -> bool {
+        !matches!(self.tour.now, Now::Off) || self.tour.said.is_some()
     }
 
     fn start_tour(&mut self, offered: bool) {

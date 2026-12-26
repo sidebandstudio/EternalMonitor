@@ -338,6 +338,7 @@ fn home_from_the_code_to_the_picture_and_back() {
     what_is_in_the_way_has_one_button(&pc, &mut results);
     the_window_of_a_cable_that_did_not_connect(&pc, &mut results);
     a_device_becomes_a_deck_and_a_screen_again(&pc, &mut results);
+    a_deck_brings_the_question_about_the_next_start_too(&pc);
     a_second_screen_that_failed_mirrors_and_says_so(&pc, &mut results);
     the_open_window_asks_for_the_cable(&pc);
     a_cable_goes_unused(&pc, &mut results);
@@ -2164,6 +2165,80 @@ fn a_device_becomes_a_deck_and_a_screen_again(pc: &Pc, results: &mut SnapshotRes
     assert_eq!(tray(&home), Some(ScreenMode::Second));
     assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
     results.extend_harness(&mut home);
+    pc.afresh();
+}
+
+/// Whoever goes straight to the buttons is asked as well, once. The tour is
+/// still to come, and waits for a screen.
+fn a_deck_brings_the_question_about_the_next_start_too(pc: &Pc) {
+    let installed = || {
+        let shared = new_install(pc);
+        shared.disconnect_ipad();
+        shared
+    };
+    let buttons = |shared: &SharedControl| {
+        let buttons = hello_with(
+            13,
+            TOKEN,
+            FEATURE_CHECKS_UPDATES | FEATURE_DECK | FEATURE_ONLY_DECK,
+        );
+        connect_with(shared, wifi(), Duration::ZERO, buttons);
+    };
+    let change = |home: &Harness<'_, AnalyzerApp>| {
+        home.get_by_role_and_label(Role::Button, "Change the buttons")
+            .rect()
+    };
+    for size in [OPENS, SMALLEST] {
+        let shared = installed();
+        let (mut home, _commands) = window(&shared, size, 1.0);
+        buttons(&shared);
+        home.run_steps(2);
+        assert!(shows(&home, "Test iPad has your buttons"));
+        assert!(!shows(&home, START_QUESTION), "not at once");
+        seconds(&mut home, 4);
+        assert!(shows(&home, START_QUESTION));
+        assert!(!shows(&home, TOUR_SIDE) && pc.saved().tour_due);
+        home.get_by_role_and_label(Role::Button, "Disconnect");
+        pictured(&mut home, &format!("home-deck-question-{}", size.x));
+        // Windows refuses (always, outside Windows): it stays, and says so.
+        press(&mut home, "Yes");
+        home.get_by_label_contains("Windows didn't allow it.");
+        assert!(pc.saved().ask_start_on_boot && !pc.saved().start_on_boot);
+        // Nothing moves under the pointer that has just clicked it away.
+        let before = change(&home);
+        home.get_by_role_and_label(Role::Button, "Not now").click();
+        home.run_steps(3);
+        assert!(!shows(&home, START_QUESTION));
+        assert_eq!(change(&home), before);
+        assert!(!pc.saved().ask_start_on_boot && !pc.saved().start_on_boot);
+
+        // Never again, as a screen neither. The tour comes there.
+        let (mut home, _commands) = window(&shared, size, 1.0);
+        seconds(&mut home, 4);
+        assert!(!shows(&home, START_QUESTION));
+        shared.disconnect_ipad();
+        seconds(&mut home, 1);
+        live(&shared, wifi());
+        seconds(&mut home, 6);
+        assert!(!shows(&home, START_QUESTION) && shows(&home, TOUR_SIDE));
+    }
+
+    // A Mac can't do that yet.
+    let shared = installed();
+    buttons(&shared);
+    let (supervisor_tx, _commands) = std::sync::mpsc::channel();
+    let control = GuiControl {
+        shared,
+        supervisor_tx,
+    };
+    let mut home = Harness::builder()
+        .with_size(OPENS)
+        .with_step_dt(1.0 / 4.0)
+        .wgpu()
+        .build_eframe(|cc| AnalyzerApp::for_platform(cc, control, Platform::Mac));
+    seconds(&mut home, 5);
+    assert!(shows(&home, "Test iPad has your buttons"));
+    assert!(!shows(&home, START_QUESTION));
     pc.afresh();
 }
 

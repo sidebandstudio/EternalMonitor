@@ -1180,7 +1180,7 @@ impl AnalyzerApp {
         now: f64,
     ) -> f32 {
         if info.only_deck() {
-            return self.live_deck(ui, info, snap.pipeline_running);
+            return self.live_deck(ui, info, snap.pipeline_running, now);
         }
         let mode = self.screen_mode();
         let arrives = self
@@ -1307,24 +1307,11 @@ impl AnalyzerApp {
             return ui.cursor().top();
         }
 
-        if self.ask_start_on_boot && self.settings_start_on_boot {
-            // Already on: nothing to ask.
-            self.answer_start_on_boot(false);
-        }
         let top = ui.cursor().top();
         let mut answered = self.tour_offer(ui, client, now);
-        // The Mac host can't open by itself yet.
-        let ask = self.ask_start_on_boot && self.platform == Platform::Windows;
-        let wait = ASK_AFTER - self.home.live_for(now);
-        if self.tour_comes_first() {
-            // One thing at a time.
-        } else if ask && wait <= 0.0 {
-            answered |= self.start_on_boot_question(ui);
-            ui.add_space(12.0);
-        } else if ask {
-            ui.ctx()
-                .request_repaint_after(Duration::from_secs_f64(wait.max(0.05)));
-        }
+        // One thing at a time.
+        let later = self.tour_comes_first();
+        answered |= self.ask_about_start(ui, later, now);
         let card = ui.cursor().top() - top;
         self.home.keep_room(ui, card, answered, now);
         let silent = silence(snap, self.stream_audio(mode)).is_some();
@@ -1335,7 +1322,7 @@ impl AnalyzerApp {
     }
 
     /// The device shows its buttons and no picture.
-    fn live_deck(&mut self, ui: &mut Ui, info: &ClientInfo, running: bool) -> f32 {
+    fn live_deck(&mut self, ui: &mut Ui, info: &ClientInfo, running: bool, now: f64) -> f32 {
         self.headline(
             ui,
             &about(
@@ -1349,6 +1336,12 @@ impl AnalyzerApp {
             self.mode_cards(ui, self.screen_mode(), running);
             ui.add_space(12.0);
         }
+        // The tour that is still to come needs a screen, and waits for one.
+        let later = self.welcome.is_some() || self.tour_is_on();
+        let top = ui.cursor().top();
+        let answered = self.ask_about_start(ui, later, now);
+        let card = ui.cursor().top() - top;
+        self.home.keep_room(ui, card, answered, now);
         self.beside_disconnect(ui, |app, ui| {
             let change = tr("Change the buttons");
             if widgets::button(ui, Tone::Primary, Some(Icon::Grid), change).clicked() {
@@ -1682,6 +1675,28 @@ impl AnalyzerApp {
             // Only the star, which is in Help as well: nobody scrolls for it.
             self.foot(ui, |_, _| {});
         }
+    }
+
+    /// Once, a moment after the device is there, unless something else comes
+    /// first. Whether it was answered in this pass.
+    fn ask_about_start(&mut self, ui: &mut Ui, later: bool, now: f64) -> bool {
+        if self.ask_start_on_boot && self.settings_start_on_boot {
+            // Already on: nothing to ask.
+            self.answer_start_on_boot(false);
+        }
+        // The Mac host can't open by itself yet.
+        if later || !self.ask_start_on_boot || self.platform != Platform::Windows {
+            return false;
+        }
+        let wait = ASK_AFTER - self.home.live_for(now);
+        if wait > 0.0 {
+            ui.ctx()
+                .request_repaint_after(Duration::from_secs_f64(wait.max(0.05)));
+            return false;
+        }
+        let answered = self.start_on_boot_question(ui);
+        ui.add_space(12.0);
+        answered
     }
 
     /// Whether it was answered in this pass.
