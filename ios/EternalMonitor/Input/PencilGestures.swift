@@ -16,12 +16,14 @@ struct PencilGestures: UIViewRepresentable {
 final class PencilGestureView: UIView, UIPencilInteractionDelegate {
     let menu: QuickMenuModel
     var active = true { didSet { if !active { menu.close() } } }
+    private let system: (PencilGesture) -> UIPencilPreferredAction
     private var touch: UITouch?
     /// The side of a hand is wider.
     private static let widestFinger: CGFloat = 45
 
-    init(menu: QuickMenuModel) {
+    init(menu: QuickMenuModel, system: @escaping (PencilGesture) -> UIPencilPreferredAction = { $0.system }) {
         self.menu = menu
+        self.system = system
         super.init(frame: .zero)
         isMultipleTouchEnabled = true
         backgroundColor = .clear
@@ -61,21 +63,32 @@ final class PencilGestureView: UIView, UIPencilInteractionDelegate {
 
     // MARK: The Pencil's own gestures
 
+    /// "Off" in the iPad's settings is off here too.
+    func hears(_ gesture: PencilGesture) -> Bool { active && system(gesture) != .ignore }
+
     @available(iOS 17.5, *)
-    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
-        // "Off" in the iPad's settings is off here too.
-        guard active, UIPencilInteraction.preferredSqueezeAction != .ignore else { return }
-        let tip = squeeze.hoverPose.map { convert($0.location, to: nil) }
-        switch squeeze.phase {
-        case .began: self.squeeze(.began, at: tip)
-        case .changed: self.squeeze(.changed, at: tip)
-        case .ended: self.squeeze(.ended, at: tip)
-        case .cancelled: self.squeeze(.cancelled, at: tip)
-        @unknown default: self.squeeze(.cancelled, at: tip)
-        }
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveTap tap: UIPencilInteraction.Tap) {
+        if hears(.doubleTap) { menu.doubleTap(at: tap.hoverPose.map { convert($0.location, to: nil) }) }
     }
 
-    func squeeze(_ phase: QuickMenuModel.Squeeze, at tip: CGPoint?) { menu.squeeze(phase, at: tip) }
+    func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
+        // Later versions call the one above.
+        if #available(iOS 17.5, *) { return }
+        if hears(.doubleTap) { menu.doubleTap(at: nil) }
+    }
+
+    @available(iOS 17.5, *)
+    func pencilInteraction(_ interaction: UIPencilInteraction, didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze) {
+        guard hears(.squeeze) else { return }
+        let tip = squeeze.hoverPose.map { convert($0.location, to: nil) }
+        switch squeeze.phase {
+        case .began: menu.squeeze(.began, at: tip)
+        case .changed: menu.squeeze(.changed, at: tip)
+        case .ended: menu.squeeze(.ended, at: tip)
+        case .cancelled: menu.squeeze(.cancelled, at: tip)
+        @unknown default: menu.squeeze(.cancelled, at: tip)
+        }
+    }
 
     // MARK: Touches, while it is open
 

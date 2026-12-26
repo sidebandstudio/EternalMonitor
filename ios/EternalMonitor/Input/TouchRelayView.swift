@@ -17,6 +17,8 @@ struct TouchRelayView: UIViewRepresentable {
     func makeUIView(context: Context) -> RelayTouchUIView {
         let view = RelayTouchUIView()
         view.fingers = connectionManager.fingers
+        view.menu = connectionManager.quickMenu
+        connectionManager.quickMenu.pad = view
         view.onEvents = { [weak connectionManager] events in
             connectionManager?.sendInputs(events)
         }
@@ -26,6 +28,9 @@ struct TouchRelayView: UIViewRepresentable {
         view.onKeyboardDismiss = { keyboardVisible = false }
         view.onToggleControls = onToggleControls
         view.onTouching = onTouching
+        #if DEBUG
+        PencilPlayer.play(on: view)
+        #endif
         return view
     }
 
@@ -90,6 +95,11 @@ final class RelayTouchUIView: UIView {
     var pressure = PencilPressure.shared { didSet { pencil.pressure = pressure } }
     private var pencil = PencilRelayMachine()
     private var pencilTouch: UITouch?
+    weak var menu: QuickMenuModel?
+    /// Where the Pencil's tip was last, over the picture or on it.
+    private var tip: CGPoint?
+    /// It is on the glass, as a pen or as the mouse.
+    private var tipIsDown = false
     private var ignoredTouches = Set<UITouch>()
     var fingers = FingerRelayMachine()
     /// The touches that came down as a touchscreen's, to their end.
@@ -323,6 +333,8 @@ final class RelayTouchUIView: UIView {
     }
 
     @objc private func cancelInput() {
+        menu?.close()
+        tipIsDown = false
         onTouching?(false)
         holdTimer?.cancel()
         holdTimer = nil
@@ -346,6 +358,8 @@ final class RelayTouchUIView: UIView {
     /// ignored until they all lift.
     /// Keys stay held; they don't depend on the picture.
     private func pictureMoved() {
+        menu?.close()
+        tip = nil
         holdTimer?.cancel()
         holdTimer = nil
         // Keep tracking a cancelled tip until it lifts: its samples send
@@ -444,6 +458,7 @@ final class RelayTouchUIView: UIView {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard active else { return }
         onTouching?(true)
+        if touches.contains(where: { $0.type == .pencil }) { tipIsDown = true }
         let now = ControlChannel.clientNowUs()
         // Process Pencil first even when UIKit delivers palm and tip together.
         if nativePenSupported, let touch = touches.first(where: { $0.type == .pencil }) {
@@ -556,6 +571,10 @@ final class RelayTouchUIView: UIView {
 
     private func finish(_ touches: Set<UITouch>, with event: UIEvent?, cancelled: Bool) {
         let now = ControlChannel.clientNowUs()
+        if let touch = touches.first(where: { $0.type == .pencil }) {
+            tip = touch.location(in: self)
+            tipIsDown = false
+        }
         if let pencilTouch, touches.contains(pencilTouch) {
             if !cancelled {
                 let samples = event?.coalescedTouches(for: pencilTouch) ?? []
@@ -611,13 +630,51 @@ final class RelayTouchUIView: UIView {
     }
 
     @objc private func pencilHovered(_ gesture: UIHoverGestureRecognizer) {
-        guard active, nativePenSupported, !pencil.isDown else { return }
-        if (gesture.state == .began || gesture.state == .changed), let point = point(gesture.location(in: self)) {
-            onEvents?(pencil.hover(PencilReading(point: point, force: 0, maximumForce: 1,
-                altitude: gesture.altitudeAngle, azimuth: gesture.azimuthAngle(in: self),
-                timeUs: ControlChannel.clientNowUs())))
+        let isOver = gesture.state == .began || gesture.state == .changed
+        hover(isOver ? gesture.location(in: self) : nil, altitude: gesture.altitudeAngle, azimuth: gesture.azimuthAngle(in: self))
+    }
+
+    /// The tip is over the picture, or no longer.
+    private func hover(_ location: CGPoint?, altitude: CGFloat, azimuth: CGFloat) {
+        guard active else { return }
+        if let menu, menu.isOpen {
+            if let location { menu.hover(at: convert(location, to: nil)) }
+            return
+        }
+        if let location { tip = location }
+        guard nativePenSupported, !pencil.isDown else { return }
+        if let point = location.flatMap(point) {
+            onEvents?(pencil.hover(PencilReading(point: point, force: 0, maximumForce: 1, altitude: altitude, azimuth: azimuth,
+                                                 timeUs: ControlChannel.clientNowUs())))
         } else {
             onEvents?(pencil.hover(nil))
         }
     }
 }
+
+extension RelayTouchUIView: PencilPad {
+    var place: CGRect { convert(bounds, to: nil) }
+    var lastTip: CGPoint? { tip.map { convert($0, to: nil) } }
+    var isDrawing: Bool { tipIsDown || pencil.isDown }
+    func leaveComputer() { onEvents?(pencil.cancel()) }
+    func tip(at point: CGPoint) -> DeckTip? {
+        clamped(convert(point, from: nil)).flatMap(self.point).map { DeckTip(x: $0.x, y: $0.y) }
+    }
+}
+
+#if DEBUG
+extension RelayTouchUIView: PencilPlayed {
+    func play(_ step: PencilStep, on location: CGPoint) {
+        guard step != .over else { return hover(location, altitude: 1, azimuth: 0) }
+        guard let point = clamped(location).flatMap(point) else { return }
+        let sample = PencilReading(point: point, force: 0.5, maximumForce: 1, altitude: 1, azimuth: 0, timeUs: ControlChannel.clientNowUs())
+        switch step {
+        case .down: onEvents?(pencil.began(sample))
+        case .drawn: onEvents?(pencil.moved(sample))
+        case .over, .up:
+            tip = location
+            onEvents?(pencil.ended(sample, cancelled: false))
+        }
+    }
+}
+#endif

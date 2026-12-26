@@ -85,7 +85,8 @@ final class SettingsTests: UITestCase {
             let moved = app.descendants(matching: .any)["settings.moved"].firstMatch
             XCTAssertTrue(moved.waitForExistence(timeout: 15))
             capture("settings-moved-touch-\(touch)", app)
-            for id in ["settings.advanced", "settings.targetFPS", "settings.commandMapping", "settings.pencil"] {
+            // On an iPad with a Pencil that can be squeezed or tapped, that is here.
+            for id in ["settings.advanced", "settings.targetFPS", "settings.commandMapping"] {
                 XCTAssertFalse(app.buttons[id].exists, id)
             }
             for id in ["settings.keepScreenAwake", "settings.showHUD"] { XCTAssertFalse(app.switches[id].exists, id) }

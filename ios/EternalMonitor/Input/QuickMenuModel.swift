@@ -11,6 +11,8 @@ protocol PencilPad: AnyObject {
     var isDrawing: Bool { get }
     /// The computer hears nothing more of the Pencil until it moves again.
     func leaveComputer()
+    /// What the computer calls this place in the window.
+    func tip(at point: CGPoint) -> DeckTip?
 }
 
 /// The quick menu on the screen: what is in it, where it is, and what comes of
@@ -21,6 +23,8 @@ final class QuickMenuModel: ObservableObject {
         let id: UInt32
         var name: String
         var symbol: String
+        /// A program's own icon.
+        var image: UIImage?
     }
 
     /// The menu as it is drawn. It stays while the menu leaves.
@@ -37,10 +41,22 @@ final class QuickMenuModel: ObservableObject {
         var ran: Int?
     }
 
+    /// Why nothing came of a choice, where it was made.
+    struct Note: Equatable {
+        var text: String
+        var at: CGPoint
+    }
+
     @Published private(set) var ring: Ring?
-    var places: [Place] = []
+    @Published private(set) var note: Note?
+    /// None without a computer that has them: then there is no menu.
+    var places: [Place] = [] { didSet { if places.isEmpty { close() } } }
     /// Runs an action. `at` is where the tip was when the menu opened.
     var run: (_ place: Place, _ at: CGPoint) -> Void = { _, _ in }
+    /// Runs the one action a gesture was set to.
+    var perform: (_ action: DrawingAction, _ at: CGPoint) -> Void = { _, _ in }
+    /// It opens or closes.
+    var onOpen: (Bool) -> Void = { _ in }
     weak var pad: PencilPad?
     /// Where the menu can be when the pad is smaller than it is.
     var screen = CGRect.zero
@@ -49,12 +65,18 @@ final class QuickMenuModel: ObservableObject {
 
     private var menu = QuickMenu()
     private var leaving: Task<Void, Never>?
+    private var noting: Task<Void, Never>?
+    /// Where the last choice was made.
+    private var last: CGPoint?
     /// Longer than it takes to leave.
     private static let secondsToLeave = 0.5
     private let clock: () -> TimeInterval
+    private let does: (PencilGesture) -> PencilDoes
 
-    init(clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+    init(clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         does: @escaping (PencilGesture) -> PencilDoes = { $0.does }) {
         self.clock = clock
+        self.does = does
     }
 
     /// While it is, the computer gets nothing from the Pencil.
@@ -64,8 +86,7 @@ final class QuickMenuModel: ObservableObject {
 
     func squeeze(_ phase: Squeeze, at tip: CGPoint?) {
         switch phase {
-        case .began:
-            if menu.isOpen { close() } else { open(at: tip, held: true) }
+        case .began: begin(.squeeze, at: tip, held: true)
         case .changed:
             if let tip { hover(at: tip) }
         case .ended:
@@ -77,9 +98,27 @@ final class QuickMenuModel: ObservableObject {
         }
     }
 
-    /// Opens it for a tap, or closes it.
-    func toggle(at tip: CGPoint?) {
-        if menu.isOpen { close() } else { open(at: tip, held: false) }
+    func doubleTap(at tip: CGPoint?) { begin(.doubleTap, at: tip, held: false) }
+
+    /// While the menu is open, either gesture only closes it.
+    private func begin(_ gesture: PencilGesture, at tip: CGPoint?, held: Bool) {
+        if menu.isOpen { return close() }
+        switch does(gesture) {
+        case .menu: open(at: tip, held: held)
+        case .nothing: break
+        case .action(let action):
+            // Without places the computer has none of this.
+            guard let pad, !pad.isDrawing, !places.isEmpty else { return }
+            let at = whereItIs(tip, on: pad)
+            note = nil
+            last = at
+            Haptics.play(.key, at: at)
+            perform(action, at)
+        }
+    }
+
+    private func whereItIs(_ tip: CGPoint?, on pad: PencilPad) -> CGPoint {
+        tip ?? pad.lastTip ?? CGPoint(x: pad.place.midX, y: pad.place.midY)
     }
 
     private func open(at tip: CGPoint?, held: Bool) {
@@ -89,12 +128,14 @@ final class QuickMenuModel: ObservableObject {
         let inside = room.insetBy(dx: Self.margin, dy: Self.margin)
         // Big text makes it bigger, as far as there is room.
         shape.scale = min(scale, max(1, min(inside.width / shape.bounds.width, inside.height / shape.bounds.height)))
-        let start = tip ?? pad.lastTip ?? CGPoint(x: pad.place.midX, y: pad.place.midY)
+        let start = whereItIs(tip, on: pad)
         leaving?.cancel()
+        note = nil
         pad.leaveComputer()
         menu.open(shape, at: start, in: inside, held: held, time: clock())
         ring = Ring(places: Array(places.prefix(shape.count)), shape: shape, middle: menu.middle, start: start, showsWayOut: !held)
         Haptics.prepare(.choice)
+        onOpen(true)
     }
 
     private static let margin: CGFloat = 8
@@ -129,7 +170,20 @@ final class QuickMenuModel: ObservableObject {
         guard let place, let ring, place < ring.places.count else { return }
         self.ring?.ran = place
         Haptics.play(.key, at: ring.start)
+        last = ring.start
         run(ring.places[place], ring.start)
+    }
+
+    /// Says for a moment why nothing came of the last choice.
+    func tell(_ why: String) {
+        guard let pad else { return }
+        note = Note(text: why, at: last ?? CGPoint(x: pad.place.midX, y: pad.place.midY))
+        AccessibilityNotification.Announcement(why).post()
+        noting?.cancel()
+        noting = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(DeckModel.secondsToTell))
+            if !Task.isCancelled { self?.note = nil }
+        }
     }
 
     /// Takes it off the screen once it has left, unless it is open again.
@@ -147,6 +201,7 @@ final class QuickMenuModel: ObservableObject {
         let result = change(&menu)
         guard var next = ring else { return result }
         let before = next.over
+        if next.isOpen, !menu.isOpen { onOpen(false) }
         next.isOpen = menu.isOpen
         if menu.isOpen {
             next.over = menu.over

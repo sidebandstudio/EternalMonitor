@@ -6,12 +6,13 @@ import SwiftUI
 /// same code as a real one's. Places are fractions of the pad.
 ///
 /// `over 0.5,0.5` the tip is there, `go 0.6,0.4,200` it moves there in 200 ms,
-/// `squeeze`, `let-go` and `cancel` are the squeeze, `tap 0.5,0.5` touches the
+/// `squeeze`, `let-go` and `cancel` are the squeeze, `double` the double-tap, `tap 0.5,0.5` touches the
 /// glass and `line 0.5,0.5,0.7,0.6,300` draws on it, `wait 500` waits. Steps
 /// are separated by `;`, and `again` starts over.
 @MainActor
 enum PencilPlayer {
     private static let script = ProcessInfo.processInfo.environment["EM_UI_PENCIL"]
+    static var isThere: Bool { script != nil }
     private static var player: Task<Void, Never>?
 
     final class Shown: ObservableObject {
@@ -21,19 +22,9 @@ enum PencilPlayer {
     }
     static let shown = Shown()
 
-    static func prepare(_ menu: QuickMenuModel) {
-        let number = ProcessInfo.processInfo.environment["EM_UI_PENCIL_PLACES"].flatMap(Int.init) ?? 6
-        let own: [(String, String)] = switch LanguageStore.shared.current {
-        case .de: [("Pinsel", "brush"), ("Wiederholen", "redo"), ("Größerer Pinsel", "bigger"), ("Radiergummi", "eraser"),
-                   ("Kleinerer Pinsel", "smaller"), ("Rückgängig", "undo"), ("Rechtsklick", "right_click"), ("Speichern", "save")]
-        case .ar: [("الفرشاة", "brush"), ("إعادة", "redo"), ("فرشاة أكبر", "bigger"), ("الممحاة", "eraser"),
-                   ("فرشاة أصغر", "smaller"), ("تراجع", "undo"), ("نقرة يمنى", "right_click"), ("حفظ", "save")]
-        default: [("Brush", "brush"), ("Redo", "redo"), ("Bigger brush", "bigger"), ("Eraser", "eraser"),
-                  ("Smaller brush", "smaller"), ("Undo", "undo"), ("Right-click", "right_click"), ("Save", "save")]
-        }
-        menu.places = own.prefix(number).enumerated().map { .init(id: UInt32($0.offset), name: $0.element.0, symbol: $0.element.1) }
-        menu.run = { place, _ in UITestProbe.shared.ran(place.symbol) }
-    }
+    /// What `EM_UI_PENCIL_PLACES` says: a number of actions, or none for a
+    /// computer from before the menu.
+    static let computer = PencilsComputer(places: ProcessInfo.processInfo.environment["EM_UI_PENCIL_PLACES"].flatMap(Int.init) ?? 6)
 
     static func play(on pad: any PencilPlayed) {
         guard let script, player == nil else { return }
@@ -52,6 +43,7 @@ enum PencilPlayer {
                     case "squeeze": shown.isSqueezed = true; pad.menu?.squeeze(.began, at: inWindow(at, pad))
                     case "let-go": shown.isSqueezed = false; pad.menu?.squeeze(.ended, at: inWindow(at, pad))
                     case "cancel": shown.isSqueezed = false; pad.menu?.squeeze(.cancelled, at: nil)
+                    case "double": pad.menu?.doubleTap(at: inWindow(at, pad))
                     case "tap", "line":
                         at = point(0)
                         shown.isDown = true
@@ -101,6 +93,83 @@ enum PencilPlayer {
             }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+        }
+    }
+}
+
+/// The other side of the talk, as `host/src/deck` answers it: the quick menu,
+/// what can be in it, and what was pressed.
+@MainActor
+final class PencilsComputer {
+    private typealias Button = [String: Any]
+    private var places: [Button]?
+    private var last = 0
+    private var actions: [(id: String, name: String, symbol: String)] {
+        DrawingAction.allCases.map { ($0.rawValue, $0.name, $0.rawValue) }
+            + [("copy", L("Copy"), "copy"), ("paste", L("Paste"), "paste"), ("save", L("Save"), "save"), ("search", L("Search"), "search")]
+    }
+    private static let first = ["brush", "redo", "bigger", "eraser", "smaller", "undo", "right_click", "save"]
+
+    init(places: Int) {
+        if places > 0 { self.places = Self.first.prefix(places).map { button($0) } }
+    }
+
+    private func button(_ id: String) -> Button {
+        last += 1
+        let action = actions.first { $0.id == id }
+        return ["id": last, "form": "button", "name": action?.name ?? id, "symbol": action?.symbol ?? "keys", "does": action?.name ?? id]
+    }
+
+    func talk(to deck: DeckModel) {
+        deck.start(with: "STUDIO-PC", hasPencil: true) { [weak self, weak deck] message in
+            guard let self, let object = try? JSONSerialization.jsonObject(with: message) as? [String: [String: Any]] else { return }
+            let answers = object.flatMap { self.answers($0, $1) }
+            Task { @MainActor in
+                for answer in answers { deck?.hear((try? JSONSerialization.data(withJSONObject: answer)) ?? Data()) }
+            }
+        }
+    }
+
+    private var pages: [String: Any] {
+        var said: [String: Any] = ["computer": "STUDIO-PC", "pages": [Any](), "undo": false]
+        if let places { said["pencil"] = ["places": places] }
+        return ["pages": said]
+    }
+
+    private func answers(_ name: String, _ said: [String: Any]) -> [[String: Any]] {
+        func done(_ says: String? = nil) -> [String: Any] {
+            ["done": ["n": said["n"] ?? 0, "ok": says == nil, "says": says as Any? ?? NSNull()]]
+        }
+        switch name {
+        case "hello": return [pages, ["pc": ["ready": true]]]
+        case "press":
+            guard let place = places?.first(where: { $0["id"] as? Int == said["button"] as? Int }) else { return [done("Gone")] }
+            UITestProbe.shared.ran(place["symbol"] as? String ?? "")
+            return [done()]
+        case "draw":
+            UITestProbe.shared.ran("one:\(said["what"] ?? "")")
+            return [done()]
+        case "find":
+            func group(_ id: String, _ name: String, _ of: some Sequence<(id: String, name: String, symbol: String)>) -> [String: Any] {
+                ["id": id, "name": name, "searching": false, "offers": of.map { ["id": $0.id, "name": $0.name, "symbol": $0.symbol] }]
+            }
+            return [["offers": ["n": said["n"] ?? 0, "groups": [group("drawing", "Drawing tools", actions.prefix(7)),
+                                                                group("shortcuts", "Shortcuts", actions.dropFirst(7))]]]]
+        case "change":
+            guard let wish = (said["do"] as? [String: Any])?["pencil"], var places else { return [done("Unknown")] }
+            let (what, how) = (wish as? [String: [String: Any]])?.first ?? ("reset", [:])
+            let at = places.firstIndex { $0["id"] as? Int == how["place"] as? Int }
+            let new = how["offer"] as? String ?? (how["keys"] as? [String: Any])?["key"] as? String ?? ""
+            switch what {
+            case "add": places.insert(button(new), at: min(how["at"] as? Int ?? 0, places.count))
+            case "set": if let at { places[at] = button(new) }
+            case "remove": if let at { places.remove(at: at) }
+            case "move": if let at { let moved = places.remove(at: at); places.insert(moved, at: min(how["at"] as? Int ?? 0, places.count)) }
+            default: places = Self.first.prefix(6).map { button($0) }
+            }
+            self.places = places
+            return [pages, done()]
+        default: return []
         }
     }
 }

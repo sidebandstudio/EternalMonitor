@@ -571,6 +571,33 @@ final class ConnectionManager: ObservableObject {
         self.makeUDPLink = udpReceiver
         self.pairingStore = pairingStore ?? .shared
         self.computers = computers ?? .shared
+        connectQuickMenu()
+    }
+
+    private var quickMenuPlaces: AnyCancellable?
+
+    /// The menu has what the computer says is in it, and nothing without it.
+    private func connectQuickMenu() {
+        quickMenuPlaces = deck.$deck.map(\.pencil).combineLatest(deck.$isConnected, deck.$pictures) { buttons, isConnected, pictures in
+            isConnected ? QuickMenuNames.places(buttons ?? [], pictures) : []
+        }
+            .removeDuplicates()
+            .sink { [weak self] places in MainActor.assumeIsolated { self?.quickMenu.places = places } }
+        quickMenu.run = { [weak self] place, at in self?.draw(.place(place.id), at: at) }
+        quickMenu.perform = { [weak self] action, at in self?.draw(.action(action.rawValue), at: at) }
+        quickMenu.onOpen = { [weak self] open in self?.deck.look(open, for: .menu) }
+        deck.onPencilFailure = { [weak self] in self?.quickMenu.tell($0) }
+    }
+
+    /// This computer's program is from before the quick menu.
+    var pcIsBeforeQuickMenu: Bool {
+        guard state == .connected, !sessionOnlyDeck, notPrivate == nil else { return false }
+        return deck.deck.pencil == nil && (!sessionHasDeck || deck.deck.pages != nil)
+    }
+
+    /// `at`: where the tip was, in the window.
+    private func draw(_ drawing: DeckModel.Drawing, at point: CGPoint) {
+        deck.draw(drawing, tip: quickMenu.pad?.tip(at: point))
     }
 
     /// What's new is on screen: the picture comes after it.
@@ -854,8 +881,8 @@ final class ConnectionManager: ObservableObject {
         hostStreamConfig = display
         sessionWantsInput = true
         transportMode = "USB"
-        PencilPlayer.prepare(quickMenu)
         state = .connected
+        PencilPlayer.computer.talk(to: deck)
     }
 
     /// A PC that shows its screen in `mode` and does what the panel asks a
@@ -900,6 +927,7 @@ final class ConnectionManager: ObservableObject {
             sessionDrawingMode = true
         }
         if hasSettings { startDeviceSettings(trusted: true) }
+        if PencilPlayer.isThere { PencilPlayer.computer.talk(to: deck) }
         // Until someone has seen it.
         timing.noteOnSeconds = 60
         settleDrawingMode()
@@ -2780,7 +2808,8 @@ final class ConnectionManager: ObservableObject {
             guard let self, full != self.sessionOnlyDeck || self.isSwitchingDeck else { return }
             self.beOnlyDeck(full)
         }
-        deck.start(with: computer, isMac: sessionHostIsMac, isFull: sessionOnlyDeck) { [weak channel] in channel?.sendDeck($0) }
+        deck.start(with: computer, isMac: sessionHostIsMac, isFull: sessionOnlyDeck,
+                   hasPencil: !PencilGesture.here.isEmpty && !sessionOnlyDeck) { [weak channel] in channel?.sendDeck($0) }
     }
 
     /// Nothing goes on with this PC by itself: the person decides, on a screen

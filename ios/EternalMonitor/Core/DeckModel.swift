@@ -42,10 +42,18 @@ final class DeckModel: ObservableObject {
     /// It has a Mac's keys.
     private(set) var isMac = false
     private var isFull = false
+    private var hasPencil = false
     /// The computer wants to see nothing but the buttons here, or the screen
     /// again.
     var onShow: ((_ full: Bool) -> Void)?
-    private var isSeen = false
+    /// Who shows the buttons, or needs to know how they are.
+    enum Looker { case deck, menu }
+    private var lookers: Set<Looker> = []
+    private var isSeen: Bool { !lookers.isEmpty }
+    /// What the Pencil asked for that has no answer yet.
+    private var drawn: Set<UInt32> = []
+    /// Why that didn't work.
+    var onPencilFailure: ((String) -> Void)?
     private var number: UInt32 = 0
     /// The button of each press that waits for its answer, and of those that
     /// waited too long. Their answer may still come.
@@ -56,8 +64,11 @@ final class DeckModel: ObservableObject {
     /// Those that show here already, and that the computer hasn't saved yet.
     private var ahead: Set<UInt32> = []
     private var asked: Set<String> = []
-    /// The pages as the computer said them last, for a change it refuses.
-    private var told: [Deck.Page]?
+    /// The pages and the quick menu as the computer said them last, for a
+    /// change it refuses.
+    private var told: (pages: [Deck.Page]?, pencil: [Deck.Button]?)
+    /// Its list is for the quick menu, and the number it was asked for with.
+    private var found: (forPencil: Bool, n: UInt32) = (false, 0)
     private var clearing: [UInt32: Task<Void, Never>] = [:]
     private var failureTask: Task<Void, Never>?
     private var undoTask: Task<Void, Never>?
@@ -78,16 +89,19 @@ final class DeckModel: ObservableObject {
     // MARK: - The connection
 
     /// The session with a computer that has buttons for this device.
-    /// `isFull`: the buttons are all this device shows.
-    func start(with computer: String, isMac: Bool = false, isFull: Bool = false, language: AppLanguage = LanguageStore.shared.current,
+    /// `isFull`: the buttons are all this device shows. `hasPencil`: it has a
+    /// quick menu for a Pencil.
+    func start(with computer: String, isMac: Bool = false, isFull: Bool = false, hasPencil: Bool = false,
+               language: AppLanguage = LanguageStore.shared.current,
                send: @escaping (Data) -> Void) {
         if computer != self.computer { forget() }
         self.computer = computer
         self.isMac = isMac
         self.isFull = isFull
+        self.hasPencil = hasPencil
         self.send = send
         isConnected = true
-        say(.hello(language: language.rawValue, full: isFull))
+        say(.hello(language: language.rawValue, full: isFull, pencil: hasPencil))
     }
 
     /// The session is over. The buttons stay as they were, to see and not to
@@ -100,6 +114,8 @@ final class DeckModel: ObservableObject {
         for button in Set(sent.values) { fail(button, L("No answer")) }
         sent = [:]
         late = [:]
+        if !drawn.isEmpty { onPencilFailure?(L("No answer")) }
+        drawn = []
         changes = [:]
         if !ahead.isEmpty { takeBack(L("No answer")) }
         asked = asked.filter { pictures[$0] != nil }
@@ -116,28 +132,28 @@ final class DeckModel: ObservableObject {
 
     /// Someone sees the buttons, or no longer: only then does the computer
     /// say what changes.
-    func look(_ on: Bool) {
-        guard on != isSeen else { return }
-        isSeen = on
-        say(.look(on))
+    func look(_ on: Bool, for looker: Looker = .deck) {
+        let before = isSeen
+        if on { lookers.insert(looker) } else { lookers.remove(looker) }
+        if isSeen != before { say(.look(isSeen)) }
     }
 
     func changeLanguage(_ language: AppLanguage) {
-        if isConnected { say(.hello(language: language.rawValue, full: isFull)) }
+        if isConnected { say(.hello(language: language.rawValue, full: isFull, pencil: hasPencil)) }
     }
 
     private func say(_ said: DeckSaid) { send?(said.data) }
 
     func hear(_ message: Data) {
         switch DeckHeard(message) {
-        case .pages(let computer, let pages, let canUndo):
+        case .pages(let computer, let pages, let canUndo, let pencil):
             var new = deck
-            (new.computer, new.pages, new.canUndo) = (computer, pages, canUndo)
-            let there = Set(pages.flatMap(\.buttons).map(\.id))
+            (new.computer, new.pages, new.canUndo, new.pencil) = (computer, pages, canUndo, pencil)
+            let there = Set((pages.flatMap(\.buttons) + (pencil ?? [])).map(\.id))
             new.now = new.now.filter { there.contains($0.key) }
             deck = new
-            told = pages
-            fetch(pages.flatMap(\.buttons).compactMap(\.picture))
+            told = (pages, pencil)
+            fetch((pages.flatMap(\.buttons) + (pencil ?? [])).compactMap(\.picture))
             // They are here for when someone opens them.
             if !isSeen { say(.look(false)) }
         case .state(let states):
@@ -145,7 +161,9 @@ final class DeckModel: ObservableObject {
             fetch(states.values.compactMap(\.picture))
         case .computer(let notReady): deck.notReady = notReady
         case .done(let n, let says, let ok): done(n, ok ? nil : says ?? L("That didn't work."))
-        case .offers(_, let groups):
+        case .offers(let n, let groups):
+            // Not one that was asked for something else.
+            guard n >= found.n else { return }
             deck.groups = groups
             isFinding = false
         case .unsaved(let says): tell(says)
@@ -179,7 +197,37 @@ final class DeckModel: ObservableObject {
         }
     }
 
+    /// What the Pencil can ask for: something in its menu, or a drawing
+    /// action by its name.
+    enum Drawing: Equatable {
+        case place(UInt32)
+        case action(String)
+    }
+
+    /// Goes out once, like a press. Nothing shows while it waits: the menu is
+    /// gone by then, and what it does is there to see.
+    func draw(_ drawing: Drawing, tip: DeckTip?) {
+        used += 1
+        guard isConnected else { onPencilFailure?(L("Not sent")); return }
+        number &+= 1
+        let n = number
+        drawn.insert(n)
+        switch drawing {
+        case .place(let id): say(.press(n: n, button: id, part: .middle, atUs: clock(), saw: nil, tip: tip))
+        case .action(let what): say(.draw(n: n, what: what, atUs: clock(), tip: tip))
+        }
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.secondsToAnswer))
+            guard let self, self.drawn.remove(n) != nil else { return }
+            self.onPencilFailure?(L("No answer"))
+        }
+    }
+
     private func done(_ n: UInt32, _ failure: String?) {
+        if drawn.remove(n) != nil {
+            if let failure { onPencilFailure?(failure) }
+            return
+        }
         if let button = sent.removeValue(forKey: n) ?? late.removeValue(forKey: n) {
             // A newer press of it speaks for itself.
             guard !sent.values.contains(button) else { return }
@@ -223,7 +271,7 @@ final class DeckModel: ObservableObject {
         // What was added is taken away like any other button.
         undoTask?.cancel()
         switch change {
-        case .add, .addPage, .undo: offersUndo = false
+        case .add, .addPage, .undo, .pencil: offersUndo = false
         case .move, .remove, .name, .picture, .removePage:
             offersUndo = true
             undoTask = Task { [weak self, secondsToUndo] in
@@ -235,14 +283,20 @@ final class DeckModel: ObservableObject {
 
     private func show(_ change: DeckSaid.Change, _ n: UInt32) {
         guard var pages = deck.pages else { return }
+        var pencil = deck.pencil
         switch change {
+        case .pencil(.move(let id, let at)):
+            guard let from = pencil?.firstIndex(where: { $0.id == id }), let moved = pencil?.remove(at: from) else { return }
+            let left = pencil?.count ?? 0
+            pencil?.insert(moved, at: min(at, left))
+        case .pencil(.remove(let id)): pencil?.removeAll { $0.id == id }
         case .remove(let id): for page in pages.indices { pages[page].buttons.removeAll { $0.id == id } }
         case .move(let id, let page, let at): pages = pages.moving(id, to: DeckPlace(page: page, at: at))
         default: return
         }
         // Before the pages: a computer that answers at once is done by then.
         guard changes[n] != nil else { return }
-        deck.pages = pages
+        (deck.pages, deck.pencil) = (pages, pencil)
         ahead.insert(n)
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(Self.secondsToAnswer))
@@ -255,7 +309,7 @@ final class DeckModel: ObservableObject {
     /// It must not look saved when it isn't.
     private func takeBack(_ why: String) {
         ahead = []
-        withAnimation(Motion.slide) { deck.pages = told }
+        withAnimation(Motion.slide) { (deck.pages, deck.pencil) = told }
         // That would take back the change before it.
         undoTask?.cancel()
         offersUndo = false
@@ -272,13 +326,15 @@ final class DeckModel: ObservableObject {
         }
     }
 
-    /// Asks the computer what can go on a button.
-    func find() {
+    /// Asks the computer what can go on a button, or into the quick menu.
+    func find(forPencil: Bool = false) {
         added = []
         guard isConnected else { return }
         number &+= 1
+        if forPencil != found.forPencil { deck.groups = [] }
+        found = (forPencil, number)
         isFinding = deck.groups.isEmpty
-        say(.find(n: number))
+        say(.find(n: number, pencil: forPencil))
     }
 
     /// Asks once for each picture that isn't here.
@@ -346,13 +402,13 @@ final class DeckModel: ObservableObject {
             }
         }
         isConnected = connected
-        told = deck.pages
+        told = (deck.pages, nil)
         // It does whatever it is told.
         send = { [weak self] _ in
             guard let self, answers else { return }
             let n = self.number
             Task { @MainActor in
-                self.told = self.deck.pages
+                self.told = (self.deck.pages, nil)
                 self.done(n, nil)
             }
         }

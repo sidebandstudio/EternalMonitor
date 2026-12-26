@@ -51,18 +51,15 @@ struct SettingsView: View {
                     if connectionManager.pcHasSettings {
                         SettingsMoved(pc: connectionManager.sessionComputer?.fullInText, isMac: connectionManager.sessionHostIsMac)
                         connecting
+                        if !PencilGesture.here.isEmpty {
+                            pencil(L("Squeeze, double-tap and the quick menu"))
+                        }
                         help
                         SettingsCard { rest }
                     } else {
                         everyday
                         if DeviceNoun.takesPencil {
-                            SettingsCard {
-                                NavigationLink { PencilSettings(done: { dismiss() }) } label: {
-                                    SettingsAction(title: "Apple Pencil", detail: DeviceNoun.isPhone ? L("Draw with tilt") : L("Draw with pressure and tilt"))
-                                }
-                                .buttonStyle(RowButtonStyle())
-                                .accessibilityIdentifier("settings.pencil")
-                            }
+                            pencil(DeviceNoun.isPhone ? L("Draw with tilt") : L("Draw with pressure and tilt"))
                         }
                         help
                         advanced
@@ -95,6 +92,14 @@ struct SettingsView: View {
         .presentationCornerRadius(28)
         .onChange(of: connectionManager.hostInfo == nil, initial: true) { _, alone in if alone { offersTouch = true } }
         .onChange(of: settings.drawingMode, initial: true) { _, on in if on { offersDrawingMode = true } }
+    }
+
+    private func pencil(_ detail: String) -> some View {
+        SettingsCard {
+            NavigationLink { PencilSettings(done: { dismiss() }) } label: { SettingsAction(title: "Apple Pencil", detail: detail) }
+                .buttonStyle(RowButtonStyle())
+                .accessibilityIdentifier("settings.pencil")
+        }
     }
 
     /// What stays on this device when a PC has the other settings.
@@ -409,7 +414,8 @@ private final class SheetEnd { var y: CGFloat = 0 }
 
 // MARK: - Apple Pencil
 
-/// Drawing mode, and whether this session has it.
+/// Drawing mode and whether this session has it, unless the PC has that. Then
+/// what the Pencil's own gestures do.
 struct PencilSettings: View {
     let done: () -> Void
     @EnvironmentObject private var settings: AppSettings
@@ -418,37 +424,42 @@ struct PencilSettings: View {
 
     var body: some View {
         SettingsPage(title: "Apple Pencil", done: done) {
-            SettingsCard {
-                SettingsSwitch(title: L("Drawing mode"),
-                               // An iPhone takes only the USB-C Pencil, which has no pressure.
-                               detail: DeviceNoun.isPhone ? L("Draw in Windows apps, with tilt")
-                                   : L("Draw in Windows apps, with pressure and tilt"),
-                               isOn: $settings.drawingMode, id: "settings.drawingMode")
-                    .onChange(of: settings.drawingMode) { _, enabled in
-                        if enabled { settings.allowUSB = true }
-                    }
-                if connectionManager.state == .connected {
+            if !connectionManager.pcHasSettings { drawing }
+            if !PencilGesture.here.isEmpty { PencilGestureSettings(done: done, deck: connectionManager.deck) }
+        }
+    }
+
+    @ViewBuilder private var drawing: some View {
+        SettingsCard {
+            SettingsSwitch(title: L("Drawing mode"),
+                           // An iPhone takes only the USB-C Pencil, which has no pressure.
+                           detail: DeviceNoun.isPhone ? L("Draw in Windows apps, with tilt")
+                               : L("Draw in Windows apps, with pressure and tilt"),
+                           isOn: $settings.drawingMode, id: "settings.drawingMode")
+                .onChange(of: settings.drawingMode) { _, enabled in
+                    if enabled { settings.allowUSB = true }
+                }
+            if connectionManager.state == .connected {
+                SettingsLine()
+                SettingsValue(title: "Apple Pencil",
+                              value: connectionManager.sessionHasPen ? L("Ready to draw") : L("Not available from this PC", on: connectionManager.sessionKind),
+                              id: "settings.pencilNow")
+                SettingsLine()
+                SettingsValue(title: L("Drawing mode now"), value: connectionManager.sessionDrawingMode ? L("On") : L("Off"),
+                              id: "settings.drawingNow")
+                if settings.drawingMode != connectionManager.sessionDrawingMode {
                     SettingsLine()
-                    SettingsValue(title: "Apple Pencil",
-                                  value: connectionManager.sessionHasPen ? L("Ready to draw") : L("Not available from this PC", on: connectionManager.sessionKind),
-                                  id: "settings.pencilNow")
-                    SettingsLine()
-                    SettingsValue(title: L("Drawing mode now"), value: connectionManager.sessionDrawingMode ? L("On") : L("Off"),
-                                  id: "settings.drawingNow")
-                    if settings.drawingMode != connectionManager.sessionDrawingMode {
-                        SettingsLine()
-                        Button { connectionManager.reconnectToApply() } label: {
-                            SettingsAction(title: L("Reconnect now to apply"), symbol: "arrow.triangle.2.circlepath")
-                        }
-                        .buttonStyle(RowButtonStyle())
-                        .accessibilityIdentifier("settings.reconnectToApply")
+                    Button { connectionManager.reconnectToApply() } label: {
+                        SettingsAction(title: L("Reconnect now to apply"), symbol: "arrow.triangle.2.circlepath")
                     }
+                    .buttonStyle(RowButtonStyle())
+                    .accessibilityIdentifier("settings.reconnectToApply")
                 }
             }
-            SettingsNote(text: L("While it's on, your fingers do nothing on the picture and the PC's sound is off.",
-                                 on: connectionManager.sessionKind))
-            SettingsNote(text: L("In Clip Studio Paint, choose Preferences > Tablet > Tablet PC."))
         }
+        SettingsNote(text: L("While it's on, your fingers do nothing on the picture and the PC's sound is off.",
+                             on: connectionManager.sessionKind))
+        SettingsNote(text: L("In Clip Studio Paint, choose Preferences > Tablet > Tablet PC."))
     }
 }
 

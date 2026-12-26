@@ -276,6 +276,9 @@ extension TabletPad: PencilPad {
     var lastTip: CGPoint? { tip.map { convert($0, to: nil) } }
     var isDrawing: Bool { relay.isDown }
     func leaveComputer() { cancel() }
+    func tip(at point: CGPoint) -> DeckTip? {
+        TabletLayout.point(convert(point, from: nil), in: bounds, clamp: true).map { DeckTip(x: $0.x, y: $0.y, map: mapping) }
+    }
 }
 
 #if DEBUG

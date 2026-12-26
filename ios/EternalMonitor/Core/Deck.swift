@@ -66,6 +66,9 @@ struct Deck: Equatable {
     var computer = ""
     /// Nil until the computer said them for the first time.
     var pages: [Page]?
+    /// The Pencil's quick menu, clockwise from the top. Nil for a computer
+    /// that has none.
+    var pencil: [Button]?
     var now: [UInt32: Now] = [:]
     /// Why the computer takes no presses, in its own words.
     var notReady: String?
@@ -73,9 +76,17 @@ struct Deck: Equatable {
     var groups: [Group] = []
 }
 
+/// Where the Pencil was, as in its input: `x` and `y` across the picture or
+/// the pad, and for a graphics tablet which display that stood for.
+struct DeckTip: Equatable {
+    var x: UInt16
+    var y: UInt16
+    var map: UInt16 = 0
+}
+
 /// A message from the computer.
 enum DeckHeard: Equatable {
-    case pages(computer: String, pages: [Deck.Page], canUndo: Bool)
+    case pages(computer: String, pages: [Deck.Page], canUndo: Bool, pencil: [Deck.Button]? = nil)
     case state([UInt32: Deck.Now])
     case computer(notReady: String?)
     case done(n: UInt32, says: String?, ok: Bool)
@@ -101,7 +112,8 @@ enum DeckHeard: Equatable {
         case "pages":
             guard let pages = said["pages"] as? [[String: Any]] else { return nil }
             self = .pages(computer: said["computer"] as? String ?? "", pages: pages.compactMap(Deck.Page.init),
-                          canUndo: said["undo"] as? Bool ?? false)
+                          canUndo: said["undo"] as? Bool ?? false,
+                          pencil: ((said["pencil"] as? [String: Any])?["places"] as? [[String: Any]])?.compactMap(Deck.Button.init))
         case "state":
             guard let of = said["of"] as? [String: [String: Any]] else { return nil }
             self = .state(Dictionary(uniqueKeysWithValues: of.compactMap { key, now in UInt32(key).map { ($0, Deck.Now(now)) } }))
@@ -188,24 +200,42 @@ enum DeckSaid {
         case name(UInt32, String?)
         case picture(UInt32, String?)
         case addPage, removePage(UInt32), undo
+        case pencil(Menu)
     }
 
-    /// `full`: the buttons are all this device shows.
-    case hello(language: String, full: Bool)
+    /// A change to the Pencil's quick menu.
+    enum Menu {
+        case add(New, at: Int)
+        /// Something else in this place.
+        case set(UInt32, New)
+        case move(UInt32, at: Int)
+        case remove(UInt32)
+        case reset
+    }
+
+    /// `full`: the buttons are all this device shows. `pencil`: it has a quick
+    /// menu for them.
+    case hello(language: String, full: Bool, pencil: Bool = false)
     case look(Bool)
-    case press(n: UInt32, button: UInt32, part: Deck.Part, atUs: UInt64, saw: String?)
+    case press(n: UInt32, button: UInt32, part: Deck.Part, atUs: UInt64, saw: String?, tip: DeckTip? = nil)
+    /// One of the drawing actions by its name, without the menu.
+    case draw(n: UInt32, what: String, atUs: UInt64, tip: DeckTip?)
     case want([String])
-    case find(n: UInt32)
+    /// `pencil`: what can be in the quick menu.
+    case find(n: UInt32, pencil: Bool = false)
     case change(n: UInt32, Change)
 
     var data: Data {
         let object: [String: Any] = switch self {
-        case .hello(let language, let full): ["hello": ["v": Deck.version, "lang": language, "full": full] as [String: Any]]
+        case .hello(let language, let full, let pencil):
+            ["hello": (["v": Deck.version, "lang": language, "full": full, "pencil": pencil ? true : nil] as [String: Any?]).compactMapValues { $0 }]
         case .look(let on): ["look": ["on": on]]
-        case .press(let n, let button, let part, let at, let saw):
-            ["press": (["n": n, "button": button, "part": part.rawValue, "at": at, "saw": saw] as [String: Any?]).compactMapValues { $0 }]
+        case .press(let n, let button, let part, let at, let saw, let tip):
+            ["press": (["n": n, "button": button, "part": part.rawValue, "at": at, "saw": saw, "tip": tip?.object] as [String: Any?]).compactMapValues { $0 }]
+        case .draw(let n, let what, let at, let tip):
+            ["draw": (["n": n, "what": what, "at": at, "tip": tip?.object] as [String: Any?]).compactMapValues { $0 }]
         case .want(let pictures): ["want": ["pictures": pictures]]
-        case .find(let n): ["find": ["n": n]]
+        case .find(let n, let pencil): ["find": (["n": n, "pencil": pencil ? true : nil] as [String: Any?]).compactMapValues { $0 }]
         case .change(let n, let change): ["change": ["n": n, "do": change.object]]
         }
         // Numbers and text only: it can't fail.
@@ -213,17 +243,39 @@ enum DeckSaid {
     }
 }
 
+private extension DeckTip {
+    var object: [String: Any] { ["x": x, "y": y, "map": map] }
+}
+
+private extension DeckSaid.New {
+    func object(with rest: [String: Any]) -> [String: Any] {
+        var all = rest
+        switch self {
+        case .offer(let id): all["offer"] = id
+        case .keys(let mods, let key): all["keys"] = ["mods": mods, "key": key] as [String: Any]
+        case .web(let address): all["web"] = address
+        }
+        return all
+    }
+}
+
+private extension DeckSaid.Menu {
+    var object: Any {
+        switch self {
+        case .add(let new, let at): return ["add": new.object(with: ["at": at])]
+        case .set(let place, let new): return ["set": new.object(with: ["place": place])]
+        case .move(let place, let at): return ["move": ["place": place, "at": UInt32(clamping: at)]]
+        case .remove(let place): return ["remove": ["place": place]]
+        case .reset: return "reset"
+        }
+    }
+}
+
 private extension DeckSaid.Change {
     var object: Any {
         switch self {
-        case .add(let new, let page, let at):
-            var add: [String: Any] = ["page": page, "at": at]
-            switch new {
-            case .offer(let id): add["offer"] = id
-            case .keys(let mods, let key): add["keys"] = ["mods": mods, "key": key] as [String: Any]
-            case .web(let address): add["web"] = address
-            }
-            return ["add": add]
+        case .pencil(let change): return ["pencil": change.object]
+        case .add(let new, let page, let at): return ["add": new.object(with: ["page": page, "at": at])]
         case .move(let button, let page, let at): return ["move": ["button": button, "page": page, "at": UInt32(clamping: at)]]
         case .remove(let button): return ["remove": ["button": button]]
         case .name(let button, let name): return ["name": ["button": button, "name": name ?? NSNull()] as [String: Any]]

@@ -106,6 +106,84 @@ final class DeckTests: XCTestCase {
         ])
     }
 
+    /// The same lines as in `the_pencils_menu_is_understood` of
+    /// `host/src/deck/messages.rs`.
+    func testThePencilsMenuIsUnderstoodAndUnderstands() {
+        let model = DeckModel(clock: { 99 })
+        model.start(with: "PC", hasPencil: true, language: .de) { [unowned self] in said.append(String(decoding: $0, as: UTF8.self)) }
+        model.hear(Data(#"""
+        {"pages":{"v":1,"computer":"PC","undo":false,"pages":[],"pencil":{"places":[
+          {"id":7,"form":"button","name":"Pinsel","does":"","symbol":"brush"}]}}}
+        """#.utf8))
+        XCTAssertEqual(model.deck.pencil, [.init(id: 7, name: "Pinsel", symbol: "brush")])
+        model.draw(.place(3), tip: DeckTip(x: 7, y: 65535, map: 2))
+        model.draw(.action("undo"), tip: DeckTip(x: 7, y: 9))
+        model.change(.pencil(.set(12, .keys(mods: [], key: "B"))))
+        model.change(.pencil(.add(.offer("ab12"), at: 6)))
+        model.change(.pencil(.move(12, at: 0)))
+        model.change(.pencil(.remove(12)))
+        model.change(.pencil(.reset))
+        XCTAssertEqual(said, [
+            #"{"hello":{"full":false,"lang":"de","pencil":true,"v":1}}"#,
+            #"{"look":{"on":false}}"#,
+            #"{"press":{"at":99,"button":3,"n":1,"part":"middle","tip":{"map":2,"x":7,"y":65535}}}"#,
+            #"{"draw":{"at":99,"n":2,"tip":{"map":0,"x":7,"y":9},"what":"undo"}}"#,
+            #"{"change":{"do":{"pencil":{"set":{"keys":{"key":"B","mods":[]},"place":12}}},"n":3}}"#,
+            #"{"change":{"do":{"pencil":{"add":{"at":6,"offer":"ab12"}}},"n":4}}"#,
+            #"{"change":{"do":{"pencil":{"move":{"at":0,"place":12}}},"n":5}}"#,
+            #"{"change":{"do":{"pencil":{"remove":{"place":12}}},"n":6}}"#,
+            #"{"change":{"do":{"pencil":"reset"},"n":7}}"#,
+        ])
+        XCTAssertFalse(model.offersUndo)
+    }
+
+    /// A computer of an earlier version says nothing about it.
+    /// Its own list, and a move that shows at once and comes back when the
+    /// computer won't.
+    func testThePencilsMenuIsChangedHere() {
+        let model = model()
+        model.hear(Data(#"{"pages":{"computer":"PC","pages":[],"undo":false,"pencil":{"places":[{"id":7,"name":"A"},{"id":8,"name":"B"},{"id":9,"name":"C"}]}}}"#.utf8))
+        said = []
+        model.find()
+        model.find(forPencil: true)
+        XCTAssertEqual(said, [#"{"find":{"n":1}}"#, #"{"find":{"n":2,"pencil":true}}"#])
+        model.hear(Data(#"{"offers":{"n":1,"groups":[{"id":"web","name":"Web","offers":[]}]}}"#.utf8))
+        XCTAssertEqual(model.deck.groups, [], "That was for a page")
+        model.hear(Data(#"{"offers":{"n":2,"groups":[{"id":"drawing","name":"Drawing tools","offers":[]}]}}"#.utf8))
+        XCTAssertEqual(model.deck.groups.map(\.id), ["drawing"])
+        model.change(.pencil(.move(7, at: 2)))
+        XCTAssertEqual(model.deck.pencil?.map(\.id), [8, 9, 7])
+        model.change(.pencil(.remove(9)))
+        XCTAssertEqual(model.deck.pencil?.map(\.id), [8, 7])
+        XCTAssertFalse(model.offersUndo, "Undo is for the pages")
+        model.hear(Data(#"{"done":{"n":4,"ok":false,"says":"The menu keeps at least four."}}"#.utf8))
+        XCTAssertEqual(model.deck.pencil?.map(\.id), [7, 8, 9])
+        XCTAssertEqual(model.changeFailure, "The menu keeps at least four.")
+    }
+
+    func testAnOlderComputerHasNoPencilsMenu() { XCTAssertNil(model().deck.pencil) }
+
+    func testWhatThePencilAskedForFailsInTheComputersWordsOrOurs() async {
+        let model = DeckModel(clock: { 99 })
+        var failures: [String] = []
+        model.onPencilFailure = { failures.append($0) }
+        model.draw(.place(3), tip: nil)
+        XCTAssertEqual(failures, [L("Not sent")])
+        model.start(with: "PC", hasPencil: true, language: .en) { _ in }
+        model.draw(.place(3), tip: nil)
+        model.hear(Data(#"{"done":{"n":1,"ok":true}}"#.utf8))
+        model.draw(.place(3), tip: nil)
+        model.hear(Data(#"{"done":{"n":2,"ok":false,"says":"Locked."}}"#.utf8))
+        model.draw(.place(3), tip: nil)
+        model.stop()
+        XCTAssertEqual(failures, [L("Not sent"), "Locked.", L("No answer")])
+        // Nothing of it is asked for again with the next connection.
+        model.start(with: "PC", hasPencil: true, language: .en) { XCTAssertFalse(String(decoding: $0, as: UTF8.self).contains("press")) }
+        model.draw(.action("undo"), tip: nil)
+        try? await Task.sleep(for: .seconds(DeckModel.secondsToAnswer + 0.5))
+        XCTAssertEqual(failures.count, 4)
+    }
+
     /// The computer can make the buttons all this device shows, and bring the
     /// screen back.
     func testTheComputerFillsTheScreenWithButtons() {

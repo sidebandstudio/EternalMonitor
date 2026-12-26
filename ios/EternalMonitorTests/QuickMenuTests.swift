@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import EternalMonitor
 
@@ -193,14 +194,16 @@ final class QuickMenuModelTests: XCTestCase {
         var isDrawing = false
         var left = 0
         func leaveComputer() { left += 1 }
+        func tip(at point: CGPoint) -> DeckTip? { DeckTip(x: UInt16(point.x), y: UInt16(point.y), map: 3) }
     }
 
     private var now = 100.0
     private let pad = Pad()
     private var ran: [(place: UInt32, at: CGPoint)] = []
+    private var does: [PencilGesture: PencilDoes] = [.squeeze: .menu, .doubleTap: .menu]
 
     private func model() -> QuickMenuModel {
-        let model = QuickMenuModel(clock: { [unowned self] in now })
+        let model = QuickMenuModel(clock: { [unowned self] in now }, does: { [unowned self] in does[$0]! })
         model.places = (1...6).map { .init(id: $0, name: "\($0)", symbol: "undo") }
         model.pad = pad
         model.screen = pad.place
@@ -295,14 +298,190 @@ final class QuickMenuModelTests: XCTestCase {
         XCTAssertTrue(ring.shape.fits(in: CGSize(width: 1000, height: 360)))
     }
 
+    /// In a corner the menu lies beside the tip, with an action under it. A
+    /// hand that only trembles has chosen nothing, however long it squeezes.
+    func testASqueezeThatDoesNotMoveChoosesNothingInACorner() {
+        for tip in [CGPoint(x: 0, y: 0), CGPoint(x: 1000, y: 0), CGPoint(x: 0, y: 700), CGPoint(x: 1000, y: 700), CGPoint(x: 500, y: 0)] {
+            for held in [0.1, 0.39, 0.41, 3] {
+                let menu = model()
+                menu.squeeze(.began, at: tip)
+                XCTAssertNotEqual(menu.ring?.middle, tip)
+                for step in 1...20 {
+                    now += held / 20
+                    let away = CGFloat(step % 3) * 9
+                    menu.squeeze(.changed, at: CGPoint(x: tip.x + away, y: tip.y - away))
+                    XCTAssertNil(menu.ring?.over)
+                }
+                menu.squeeze(.ended, at: tip)
+                XCTAssertTrue(ran.isEmpty, "\(tip) after \(held) s")
+                XCTAssertTrue(menu.isOpen, "It waits for a tap")
+            }
+        }
+    }
+
+    func testAMenuWithoutItsComputerCloses() {
+        let menu = model()
+        var opened: [Bool] = []
+        menu.onOpen = { opened.append($0) }
+        menu.squeeze(.began, at: CGPoint(x: 300, y: 300))
+        menu.places = []
+        menu.squeeze(.ended, at: CGPoint(x: 300, y: 200))
+        XCTAssertFalse(menu.isOpen)
+        XCTAssertTrue(ran.isEmpty)
+        XCTAssertEqual(opened, [true, false])
+    }
+
+    func testAFailureIsSaidWhereTheChoiceWasMadeUntilTheNextOne() {
+        let menu = model()
+        menu.doubleTap(at: CGPoint(x: 300, y: 200))
+        menu.choose(0)
+        menu.tell("Not sent")
+        XCTAssertEqual(menu.note, .init(text: "Not sent", at: CGPoint(x: 300, y: 200)))
+        menu.doubleTap(at: nil)
+        XCTAssertNil(menu.note)
+    }
+
     func testVoiceOverChoosesByName() {
         let menu = model()
-        menu.toggle(at: CGPoint(x: 300, y: 300))
+        menu.doubleTap(at: CGPoint(x: 300, y: 300))
         menu.choose(3)
         XCTAssertEqual(ran.map(\.place), [4])
         XCTAssertFalse(menu.isOpen)
-        menu.toggle(at: nil)
-        menu.toggle(at: nil)
+        menu.doubleTap(at: nil)
+        menu.doubleTap(at: nil)
         XCTAssertFalse(menu.isOpen)
+    }
+
+    // MARK: Over the computer's picture
+
+    func testOverThePictureTheComputerGetsNothingWhileItIsOpen() throws {
+        let menu = model(), picture = RelayTouchUIView(frame: CGRect(x: 0, y: 0, width: 1000, height: 700))
+        let window = UIWindow(frame: picture.frame)
+        window.addSubview(picture)
+        var sent: [WireInputEvent] = []
+        picture.onEvents = { sent += $0 }
+        picture.nativePenSupported = true
+        // With a bar of 100 above and below it.
+        picture.videoSize = CGSize(width: 2000, height: 1000)
+        picture.menu = menu
+        menu.pad = picture
+        picture.play(.over, on: CGPoint(x: 500, y: 350))
+        XCTAssertEqual(sent.map(\.phase), [1])
+        menu.squeeze(.began, at: nil)
+        XCTAssertEqual(menu.ring?.start, CGPoint(x: 500, y: 350), "Where it was seen last")
+        XCTAssertEqual(sent.map(\.phase), [1, 2], "The Pencil leaves")
+        picture.play(.over, on: CGPoint(x: 500, y: 250))
+        XCTAssertEqual(menu.ring?.over, 0)
+        XCTAssertEqual(sent.count, 2)
+        XCTAssertEqual(picture.tip(at: CGPoint(x: 0, y: 0)), DeckTip(x: 0, y: 0), "The nearest place of the picture")
+        let middle = try XCTUnwrap(picture.tip(at: CGPoint(x: 500, y: 350)))
+        XCTAssertEqual(Double(middle.x), 32767, accuracy: 2)
+        XCTAssertEqual(Double(middle.y), 32767, accuracy: 2)
+        // Another resolution: nothing is where it was.
+        picture.videoSize = CGSize(width: 1000, height: 1000)
+        XCTAssertFalse(menu.isOpen)
+        menu.squeeze(.ended, at: CGPoint(x: 500, y: 250))
+        XCTAssertTrue(ran.isEmpty)
+    }
+
+    // MARK: One action instead of the menu
+
+    func testAGestureCanRunOneActionOnce() {
+        let menu = model(), tip = CGPoint(x: 300, y: 300)
+        var performed: [DrawingAction] = [], places: [CGPoint] = []
+        menu.perform = { performed.append($0); places.append($1) }
+        does = [.squeeze: .action(.undo), .doubleTap: .action(.rightClick)]
+        menu.squeeze(.began, at: tip)
+        menu.squeeze(.changed, at: CGPoint(x: 300, y: 200))
+        menu.squeeze(.ended, at: CGPoint(x: 300, y: 200))
+        XCTAssertEqual(performed, [.undo])
+        menu.doubleTap(at: nil)
+        XCTAssertEqual(performed, [.undo, .rightClick])
+        XCTAssertEqual(places, [tip, CGPoint(x: 500, y: 350)])
+        XCTAssertNil(menu.ring)
+        XCTAssertEqual(pad.left, 0, "The Pencil stays the computer's")
+        // Not during a stroke, and not for a computer that knows none of it.
+        pad.isDrawing = true
+        menu.doubleTap(at: tip)
+        pad.isDrawing = false
+        menu.places = []
+        menu.squeeze(.began, at: tip)
+        XCTAssertEqual(performed.count, 2)
+        XCTAssertTrue(ran.isEmpty)
+    }
+
+    func testAnOpenMenuIsOnlyClosedByEitherGesture() {
+        let menu = model()
+        menu.perform = { _, _ in XCTFail("It should only close") }
+        does = [.squeeze: .action(.undo), .doubleTap: .menu]
+        menu.doubleTap(at: nil)
+        menu.squeeze(.began, at: CGPoint(x: 300, y: 300))
+        menu.squeeze(.ended, at: CGPoint(x: 300, y: 300))
+        XCTAssertFalse(menu.isOpen)
+        does = [.squeeze: .menu, .doubleTap: .nothing]
+        menu.doubleTap(at: nil)
+        XCTAssertFalse(menu.isOpen)
+        menu.squeeze(.began, at: nil)
+        menu.doubleTap(at: nil)
+        XCTAssertFalse(menu.isOpen)
+    }
+
+    func testOffInTheSystemIsOffHere() {
+        for says in [UIPencilPreferredAction.ignore, .switchEraser, .showColorPalette] {
+            let view = PencilGestureView(menu: model(), system: { _ in says })
+            for gesture in PencilGesture.allCases { XCTAssertEqual(view.hears(gesture), says != .ignore) }
+            view.active = false
+            XCTAssertFalse(view.hears(.squeeze), "Something covers the pad")
+        }
+    }
+
+    // MARK: Which iPads
+
+    func testWhichIPadHasWhichGesture() {
+        let both: Set<PencilGesture> = [.squeeze, .doubleTap]
+        for (model, has) in [
+            ("iPad7,5", []), ("iPad11,6", []), ("iPad12,1", []), ("iPad13,18", []), ("iPad15,7", []), ("iPhone19,4", []), ("iPhone15,2", []), ("", []),
+            ("iPad8,1", [.doubleTap]), ("iPad13,1", [.doubleTap]), ("iPad13,16", [.doubleTap]), ("iPad14,1", [.doubleTap]), ("iPad14,6", [.doubleTap]),
+            ("iPad14,8", both), ("iPad15,3", both), ("iPad16,1", both), ("iPad16,3", both), ("iPad17,4", both), ("iPad19,1", both),
+        ] as [(String, Set<PencilGesture>)] {
+            XCTAssertEqual(PencilGesture.fitting(model: model), has, model)
+        }
+    }
+
+    func testWhatAGestureDoesIsKeptByName() {
+        for does in [PencilDoes.menu, .nothing] + DrawingAction.allCases.map(PencilDoes.action) {
+            XCTAssertEqual(PencilDoes(rawValue: does.rawValue), does)
+        }
+        XCTAssertNil(PencilDoes(rawValue: "from later"))
+        XCTAssertEqual(PencilGesture.squeeze.atFirst, .menu)
+        XCTAssertEqual(PencilGesture.doubleTap.atFirst, .nothing)
+    }
+
+    // MARK: Names
+
+    /// "Smaller brush" on two lines beside "Bigger brush" on one is no pair.
+    func testAPairOfNamesHasOneHeightInEveryLanguage() {
+        func height(_ name: String) -> CGFloat {
+            let room = CGSize(width: QuickMenuShape(count: 1).key.width - 2 * QuickMenuNames.margin, height: 200)
+            return UIHostingController(rootView: QuickMenuNames.text(name)).sizeThatFits(in: room).height
+        }
+        let one = height("Undo")
+        XCTAssertEqual(height("Undo\n"), height("Smaller\nbrush"))
+        XCTAssertGreaterThan(height("Undo\n"), one * 1.5)
+        let store = LanguageStore.shared, before = store.choice
+        defer { store.choice = before }
+        for language in AppLanguage.allCases {
+            store.choice = language
+            let actions = DrawingAction.allCases
+            let names = QuickMenuNames.even(actions.map { ($0.name, $0.rawValue) })
+            for (a, b) in [(DrawingAction.smaller, DrawingAction.bigger), (.undo, .redo)] {
+                let pair = [a, b].map { names[actions.firstIndex(of: $0)!] }
+                XCTAssertEqual(height(pair[0]), height(pair[1]), accuracy: 1, "\(language): \(pair)")
+            }
+            // Only the breaks are new.
+            XCTAssertEqual(names.map(QuickMenuNames.spoken), actions.map(\.name))
+        }
+        // As a computer says them: one word can't be broken.
+        XCTAssertEqual(QuickMenuNames.even([("Rétablir", "redo"), ("Annuler la modification", "undo")]), ["Rétablir\n", "Annuler la\nmodification"])
     }
 }

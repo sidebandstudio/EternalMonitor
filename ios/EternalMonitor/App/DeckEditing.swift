@@ -87,57 +87,19 @@ private struct DeckAdd: View {
     let change: (DeckSaid.Change) -> Void
 
     @Environment(\.dismiss) private var dismiss
-    @State private var search = ""
     @State private var own: Own?
 
     private enum Own: Identifiable { case keys, web; var id: Self { self } }
 
-    private var groups: [Deck.Group] {
-        guard !search.isEmpty else { return model.deck.groups }
-        return model.deck.groups.map { group in
-            var found = group
-            found.offers = group.offers.filter { $0.name.localizedStandardContains(search) }
-            return found
-        }.filter { !$0.offers.isEmpty }
-    }
-
     var body: some View {
         NavigationStack {
-            List {
-                if model.isFinding { ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear) }
-                if search.isEmpty {
-                    Section {
-                        row(L("Web page"), "globe", "deck.own.web") { own = .web }
-                        row(L("Shortcut of your own"), "keyboard", "deck.own.keys") { own = .keys }
-                    }
-                }
-                ForEach(groups) { group in
-                    Section {
-                        ForEach(group.offers) { offer in OfferRow(model: model, offer: offer, added: model.added.contains(offer.id)) { put(.offer(offer.id)) } }
-                    } header: {
-                        HStack {
-                            Text(group.name)
-                            if group.searching { ProgressView().controlSize(.mini) }
-                        }
-                    } footer: {
-                        if let note = group.note { Text(note) }
-                    }
-                }
+            DeckOffers(model: model, title: L("Add a button"), adds: true, isThere: { model.added.contains($0.id) }, take: put) {
+                DeckOwnRow(L("Web page"), "globe", "deck.own.web") { own = .web }
+                DeckOwnRow(L("Shortcut of your own"), "keyboard", "deck.own.keys") { own = .keys }
             }
-            .scrollContentBackground(.hidden)
-            .background(Theme.canvas)
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(L("Search")))
-            .navigationTitle(L("Add a button"))
-            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(L("Done")) { dismiss() }.accessibilityIdentifier("deck.add.done")
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                if let failure = model.changeFailure {
-                    Text(failure).font(.app(15, .medium)).foregroundStyle(Theme.warning).padding(12)
-                        .frame(maxWidth: .infinity).background(Theme.surface)
                 }
             }
             .navigationDestination(item: $own) { own in
@@ -151,31 +113,99 @@ private struct DeckAdd: View {
         .onAppear { model.find() }
     }
 
-    private func row(_ title: String, _ symbol: String, _ id: String, _ action: @escaping () -> Void) -> some View {
+    /// At the end of the page. The list stays open for the next one.
+    private func put(_ new: DeckSaid.New) { change(.add(new, page: page, at: 1_000)) }
+}
+
+/// The computer's list, to look through and choose from. `own` is above it.
+struct DeckOffers<Own: View>: View {
+    @ObservedObject var model: DeckModel
+    let title: String
+    /// Each is one more. Otherwise one of them is chosen.
+    let adds: Bool
+    let isThere: (Deck.Offer) -> Bool
+    let take: (DeckSaid.New) -> Void
+    @ViewBuilder let own: Own
+    @State private var search = ""
+
+    private var groups: [Deck.Group] {
+        guard !search.isEmpty else { return model.deck.groups }
+        return model.deck.groups.map { group in
+            var found = group
+            found.offers = group.offers.filter { $0.name.localizedStandardContains(search) }
+            return found
+        }.filter { !$0.offers.isEmpty }
+    }
+
+    var body: some View {
+        List {
+            if model.isFinding { ProgressView().frame(maxWidth: .infinity).listRowBackground(Color.clear) }
+            if search.isEmpty { Section { own } }
+            ForEach(groups) { group in
+                Section {
+                    ForEach(group.offers) { offer in OfferRow(model: model, offer: offer, adds: adds, isThere: isThere(offer)) { take(.offer(offer.id)) } }
+                } header: {
+                    HStack {
+                        Text(group.name)
+                        if group.searching { ProgressView().controlSize(.mini) }
+                    }
+                } footer: {
+                    if let note = group.note { Text(note) }
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Theme.canvas)
+        .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .always), prompt: Text(L("Search")))
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+        .safeAreaInset(edge: .bottom) {
+            if let failure = model.changeFailure {
+                Text(failure).font(.app(15, .medium)).foregroundStyle(Theme.warning).padding(12)
+                    .frame(maxWidth: .infinity).background(Theme.surface)
+            }
+        }
+    }
+}
+
+/// A row above the computer's list.
+struct DeckOwnRow: View {
+    let title: String
+    let symbol: String
+    var removes = false
+    let id: String
+    let action: () -> Void
+
+    init(_ title: String, _ symbol: String, removes: Bool = false, _ id: String, _ action: @escaping () -> Void) {
+        (self.title, self.symbol, self.removes, self.id, self.action) = (title, symbol, removes, id, action)
+    }
+
+    var body: some View {
         Button(action: action) {
             HStack(spacing: 14) {
-                Image(systemName: symbol).font(.system(size: 19)).foregroundStyle(Theme.text).frame(width: 34)
-                Text(title).font(.app(16, relativeTo: .body)).foregroundStyle(Theme.text)
+                Image(systemName: symbol).font(.system(size: 19)).frame(width: 34)
+                Text(title).font(.app(16, relativeTo: .body))
                 Spacer()
-                Image(systemName: "chevron.forward").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                if !removes {
+                    Image(systemName: "chevron.forward").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.textFaint)
+                }
             }
+            .foregroundStyle(removes ? Theme.danger : Theme.text)
         }
         .listRowBackground(Theme.surface)
         .accessibilityIdentifier(id)
     }
-
-    /// At the end of the page. The list stays open for the next one.
-    private func put(_ new: DeckSaid.New) { change(.add(new, page: page, at: 1_000)) }
 }
 
 private struct OfferRow: View {
     @ObservedObject var model: DeckModel
     let offer: Deck.Offer
-    let added: Bool
-    let add: () -> Void
+    let adds: Bool
+    let isThere: Bool
+    let take: () -> Void
 
     var body: some View {
-        Button(action: add) {
+        Button(action: take) {
             HStack(spacing: 14) {
                 DeckPicture(model: model, picture: offer.picture, symbol: offer.symbol, size: 19).frame(width: 34)
                 VStack(alignment: .leading, spacing: 1) {
@@ -185,14 +215,17 @@ private struct OfferRow: View {
                     }
                 }
                 Spacer()
-                Image(systemName: added ? "checkmark" : "plus")
-                    .foregroundStyle(added ? Theme.accent : Theme.textMuted)
+                if adds || isThere {
+                    Image(systemName: isThere ? "checkmark" : "plus")
+                        .foregroundStyle(isThere ? Theme.accent : Theme.textMuted)
+                }
             }
         }
         .listRowBackground(Theme.surface)
         .accessibilityLabel(offer.name)
         .accessibilityHint(offer.does)
-        .accessibilityValue(added ? L("Added") : "")
+        .accessibilityValue(adds && isThere ? L("Added") : "")
+        .accessibilityAddTraits(!adds && isThere ? .isSelected : [])
         .accessibilityIdentifier("deck.offer.\(offer.id)")
         // Only the pictures someone sees are fetched.
         .onAppear { model.fetch([offer.picture].compactMap { $0 }) }
@@ -235,17 +268,21 @@ private struct OwnPage: View {
 
 struct OwnKeys: View {
     let mac: Bool
+    /// Otherwise `add` closes it, with the page before it.
+    let closes: Bool
     let add: ([String], String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var mods: Set<String>
     @State private var character = ""
     @State private var named = ""
 
-    init(mac: Bool, add: @escaping ([String], String) -> Void) {
+    /// `alone`: a key can do without the others, as drawing programs have it.
+    init(mac: Bool, alone: Bool = false, closes: Bool = true, add: @escaping ([String], String) -> Void) {
         self.mac = mac
+        self.closes = closes
         self.add = add
         // Most shortcuts begin with it.
-        mods = [mac ? "cmd" : "ctrl"]
+        mods = alone ? [] : [mac ? "cmd" : "ctrl"]
     }
 
     /// In the computer's spelling, and as they are written on its keys where
@@ -300,7 +337,7 @@ struct OwnKeys: View {
             ToolbarItem(placement: .confirmationAction) {
                 Button(L("Add")) {
                     add(Self.holds(mac: mac).map(\.id).filter(mods.contains), key)
-                    dismiss()
+                    if closes { dismiss() }
                 }
                 .disabled(key.isEmpty)
             }
