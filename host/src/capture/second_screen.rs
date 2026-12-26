@@ -2397,20 +2397,19 @@ fn identified_output(
 #[cfg(any(windows, test, debug_assertions))]
 pub(crate) type Extension<'a> = Box<dyn FnOnce(&dyn Fn() -> bool) -> bool + 'a>;
 
-// Only the timeout gets another chance. During a normal start, even a
-// single display configuration query can delay a screen that's waking up.
+// Even a single layout query can delay a screen that's waking up. Give
+// Windows the first ten seconds, and keep polling throughout the check.
 #[cfg(any(windows, test, debug_assertions))]
-fn extend_after_timeout(
+const EXTEND_AFTER: Duration = Duration::from_secs(10);
+
+#[cfg(any(windows, test, debug_assertions))]
+fn extend_if_stuck(
     shared: &SharedControl,
     driver: &impl Driver,
-    first: Option<u32>,
-    before: Option<&[Monitor]>,
-) -> Option<OutputInfo> {
-    let session = first?;
-    let [pc] = before? else { return None };
-    if pc.ipad || pc.id.is_empty() || pc.place != (0, 0) {
-        return None;
-    }
+    session: u32,
+    pc: &Monitor,
+    mut still_waiting: impl FnMut() -> bool,
+) -> Option<AttachResult> {
     let selected = || {
         let viewer = shared.session.lock().session_id();
         let secure = *shared.capture_block.lock()
@@ -2423,10 +2422,19 @@ fn extend_after_timeout(
             && !secure
             && !shared.second_screen.lock().desktop_away()
     };
-    if !selected() {
-        return None;
-    }
-    let current = driver.monitors()?;
+    let current = loop {
+        if !selected() {
+            return None;
+        }
+        let current = driver.monitors()?;
+        if current.as_slice() != std::slice::from_ref(pc) {
+            break current;
+        }
+        // The monitor itself can arrive late.
+        if !still_waiting() {
+            return None;
+        }
+    };
     let alone = matches!(current.as_slice(), [m] if m.ipad && m.place == (0, 0));
     let pair = current.len() == 2
         && current.iter().any(|m| m.ipad && m.place == (0, 0))
@@ -2441,8 +2449,7 @@ fn extend_after_timeout(
     // this check ends the attempt, even if the copy comes back.
     let stable = driver.now() + Duration::from_secs(3);
     while driver.now() < stable {
-        driver.sleep(Duration::from_millis(300));
-        if !selected() || driver.monitors()? != current {
+        if !still_waiting() || !selected() || driver.monitors()? != current {
             return None;
         }
     }
@@ -2457,14 +2464,17 @@ fn extend_after_timeout(
             .active_paths()
             .and_then(|paths| identified_output(&driver.outputs(), &paths))
         {
-            return selected().then_some(output);
+            if selected() {
+                return Some(AttachResult::Attached(output));
+            }
+            break;
         }
         if driver.now() >= until {
             break;
         }
         driver.sleep(super::VDD_POLL_INTERVAL);
     }
-    None
+    Some(AttachResult::TimedOut)
 }
 
 /// Turn the display on, wait for it to attach, and record the result. A
@@ -2677,30 +2687,55 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             output.map(AttachResult::Attached)
         }
     };
-    let result = if turned_on != TurnedOn::Beside {
+    let candidate = match (first, monitors.as_deref()) {
+        (Some(id), Some([pc])) if !pc.ipad && !pc.id.is_empty() && pc.place == (0, 0) => {
+            Some((id, pc))
+        }
+        _ => None,
+    };
+    let mut preserve_layout = false;
+    let result = if turned_on == TurnedOn::PanelLost
+        || (turned_on == TurnedOn::Alone && candidate.is_none())
+    {
         AttachResult::TimedOut
     } else if let Some(result) = confirm() {
         result
     } else {
         let mut watch = NoMonitorWatch::default();
-        wait_for_virtual_output(
-            &before,
-            timeout,
-            || selected().then(|| listed(shared, driver)),
-            || driver.now(),
-            |duration| driver.sleep(duration),
-            || watch.gave_up(driver.now(), || driver.device()),
-        )
-    };
-    let on_time = matches!(result, AttachResult::Attached(_));
-    // Alone is already a timeout in the ordinary path. A lost panel
-    // must keep the fallback that leaves the only usable screen on.
-    let result = match result {
-        AttachResult::TimedOut if turned_on != TurnedOn::PanelLost => {
-            extend_after_timeout(shared, driver, first, monitors.as_deref())
-                .map_or(AttachResult::TimedOut, AttachResult::Attached)
+        let deadline = driver.now() + timeout;
+        let mut poll = |until: Instant| {
+            wait_for_virtual_output(
+                &before,
+                until.min(deadline).saturating_duration_since(driver.now()),
+                || selected().then(|| listed(shared, driver)),
+                || driver.now(),
+                |duration| driver.sleep(duration),
+                || watch.gave_up(driver.now(), || driver.device()),
+            )
+        };
+        let check_at = candidate.map_or(deadline, |_| waiting_since + EXTEND_AFTER);
+        let mut result = poll(check_at);
+        if let Some((id, pc)) = candidate
+            .filter(|_| matches!(result, AttachResult::TimedOut) && driver.now() < deadline)
+        {
+            // Keep the 120 ms poll between layout checks. If Windows
+            // supplies an output first, that ordinary result wins.
+            let still_waiting = || {
+                driver.sleep(super::VDD_POLL_INTERVAL);
+                result = poll(driver.now() + 2 * super::VDD_POLL_INTERVAL);
+                matches!(result, AttachResult::TimedOut) && driver.now() < deadline
+            };
+            if let Some(extended) = extend_if_stuck(shared, driver, id, pc, still_waiting) {
+                preserve_layout = true;
+                result = extended;
+            } else if matches!(result, AttachResult::TimedOut) && driver.now() < deadline {
+                // The layout may have changed during the check, or Windows
+                // declined Extend. Keep waiting on the original deadline.
+                preserve_layout = true;
+                result = poll(deadline);
+            }
         }
-        result => result,
+        result
     };
     #[cfg(windows)]
     let result = match result {
@@ -2735,8 +2770,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         }
         AttachResult::Attached(chosen) => {
             let chosen = size_attached(shared, driver, chosen);
-            // After a timeout the PC's layout and rates may have changed.
-            if on_time {
+            if !preserve_layout {
                 stand_as_before(shared, driver);
                 if let Some(monitors) = monitors.filter(|_| selected()) {
                     driver.keep_refresh_rates(&monitors);
@@ -9816,9 +9850,9 @@ mod tests {
                 saved: None,
             };
             let t = self.clock.elapsed.get();
-            if self.layout != "alone" && t != Duration::ZERO {
+            if t != Duration::ZERO {
                 assert!(
-                    t >= self.clock.enable_takes + ATTACH_TIMEOUT,
+                    t >= self.clock.enable_takes + secs(10.0),
                     "layout read at {t:?}"
                 );
             }
@@ -9840,7 +9874,7 @@ mod tests {
                     all.remove(0);
                 }
                 "third" => all.push(pc),
-                "changed during check" if t >= secs(32.0) => all[0].hz = 60,
+                "changed during check" if t >= secs(12.0) => all[0].hz = 60,
                 "moved" if t >= secs(4.0) => all[1].place = (1920, 0),
                 "different" => all[0].id = "dock".into(),
                 "rate" => all[0].hz = 60,
@@ -9868,6 +9902,7 @@ mod tests {
             "brief",
             "slow rename",
             "wakes near timeout",
+            "restored during check",
             "changed during check",
             "third",
             "moved",
@@ -9899,6 +9934,7 @@ mod tests {
                 resolves: match layout {
                     "brief" => Some(secs(4.4)),
                     "slow rename" => Some(secs(6.0)),
+                    "restored during check" => Some(secs(12.0)),
                     "wakes near timeout" => Some(ATTACH_TIMEOUT),
                     _ => None,
                 },
@@ -9914,17 +9950,27 @@ mod tests {
             attach(&s, &d, ATTACH_TIMEOUT);
             if matches!(
                 layout,
-                "one source" | "two sources" | "brief" | "slow rename" | "wakes near timeout"
+                "one source"
+                    | "two sources"
+                    | "brief"
+                    | "slow rename"
+                    | "wakes near timeout"
+                    | "restored during check"
             ) {
                 assert_eq!(next_step(&s, d.now()), Step::Switch, "{layout}");
             }
-            if matches!(layout, "one source" | "two sources" | "declined") {
+            if matches!(
+                layout,
+                "one source" | "two sources" | "declined" | "wakes near timeout"
+            ) {
                 assert_eq!(d.writes.borrow().len(), 1, "{layout}");
-                assert!(d.writes.borrow()[0] >= d.clock.enable_takes + ATTACH_TIMEOUT + secs(3.0));
+                assert!((secs(13.0)..secs(14.0))
+                    .contains(&(d.writes.borrow()[0] - d.clock.enable_takes)));
             } else {
                 assert!(d.writes.borrow().is_empty(), "{layout}");
             }
             if layout == "declined" {
+                assert!(d.clock.elapsed.get() >= d.clock.enable_takes + ATTACH_TIMEOUT);
                 retry(&s);
                 assert_eq!(next_step(&s, d.now()), Step::Attach);
                 attach(&s, &d, ATTACH_TIMEOUT);
@@ -9951,12 +9997,8 @@ mod tests {
                 assert!(!d.clock.calls().contains(&Call::Disable));
             } else {
                 assert_eq!(d.writes.borrow().len(), 1, "{layout}");
-                let wait = if layout == "alone" {
-                    Duration::ZERO
-                } else {
-                    ATTACH_TIMEOUT
-                };
-                assert!(d.writes.borrow()[0] >= d.clock.enable_takes + wait + secs(3.0));
+                assert!((secs(13.0)..secs(14.0))
+                    .contains(&(d.writes.borrow()[0] - d.clock.enable_takes)));
                 assert_eq!(next_step(&s, d.now()), Step::Switch, "{layout}");
             }
         }
