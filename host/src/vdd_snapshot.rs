@@ -30,6 +30,25 @@ pub(crate) struct ActivePath {
 #[cfg(windows)]
 pub(crate) use windows_impl::active_paths;
 
+/// A GDI name can be reused for a physical screen during a mode change.
+/// Without path data the existing name-based lookup is all Windows offers.
+#[cfg(any(windows, test, debug_assertions))]
+pub(crate) fn virtual_source(paths: Option<&[ActivePath]>, name: &str) -> bool {
+    let Some(paths) = paths else { return true };
+    let mut virtuals = paths.iter().filter(|p| p.virtual_display);
+    let Some(target) = virtuals.next() else {
+        return false;
+    };
+    virtuals.next().is_none()
+        && target.source.eq_ignore_ascii_case(name)
+        && target.position != (0, 0)
+        && paths.iter().any(|p| !p.virtual_display)
+        && paths
+            .iter()
+            .filter(|p| !p.virtual_display)
+            .all(|p| p.position != target.position && !p.source.eq_ignore_ascii_case(name))
+}
+
 /// A DXGI adapter.
 #[derive(Debug, Clone)]
 pub struct Adapter {

@@ -1892,11 +1892,25 @@ pub(super) fn needs_release(shared: &SharedControl) -> bool {
 /// clean up, but cannot safely be captured without a fresh Enable.
 #[cfg(any(windows, test, debug_assertions))]
 pub(super) fn reusable_output(shared: &SharedControl) -> Option<String> {
-    let owned = shared.vdd_output.lock();
+    let name = shared.vdd_output.lock().clone()?;
     if shared.vdd_worker.queue.lock().cleanup.is_some() {
         return None;
     }
-    owned.clone()
+    // A capture restart may come after Windows has reused the name.
+    #[cfg(all(windows, not(test)))]
+    {
+        #[cfg(debug_assertions)]
+        if fake::installed(shared).is_some() {
+            return Some(name);
+        }
+        if !crate::vdd_snapshot::virtual_source(
+            crate::vdd_snapshot::active_paths().as_deref(),
+            &name,
+        ) {
+            return None;
+        }
+    }
+    Some(name)
 }
 
 /// A mode change or Stop can race an Enable before it reports a timeout
@@ -2403,6 +2417,26 @@ impl Drop for AttachExit<'_> {
     }
 }
 
+#[cfg(any(windows, test, debug_assertions))]
+fn current_output(driver: &impl Driver, outputs: &[OutputInfo], name: &str) -> Option<OutputInfo> {
+    match driver.active_paths() {
+        Some(paths) => identified_output(outputs, &paths).filter(|o| o.device_name == name),
+        None => outputs
+            .iter()
+            .find(|o| !o.is_primary && o.device_name == name)
+            .cloned(),
+    }
+}
+
+#[cfg(any(windows, test, debug_assertions))]
+fn still_virtual(driver: &impl Driver, output: &OutputInfo) -> bool {
+    !output.is_primary
+        && crate::vdd_snapshot::virtual_source(
+            driver.active_paths().as_deref(),
+            &output.device_name,
+        )
+}
+
 /// Require a one-to-one map of active desktop paths to DXGI outputs. A clone
 /// can share a source name or use distinct sources at the same position.
 #[cfg(any(windows, test, debug_assertions))]
@@ -2551,6 +2585,15 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
 }
 
 #[cfg(any(windows, test, debug_assertions))]
+fn changed_target(shared: &SharedControl, driver: &impl Driver) {
+    warn!("Windows changed the second screen while setting its mode");
+    if claim_start(shared, |state| state.failure = Some("attach_timeout")) {
+        *shared.vdd_status.lock() = VddStatus::Failed;
+    }
+    disable(shared, driver);
+}
+
+#[cfg(any(windows, test, debug_assertions))]
 fn finish_attach(
     shared: &SharedControl,
     driver: &impl Driver,
@@ -2563,7 +2606,10 @@ fn finish_attach(
     // up counts too.
     // This settle reads the saved choice: a pick before it is in.
     shared.second_screen.lock().settle_asked = false;
-    let settled = settle_display(shared, driver, chosen);
+    let Some(settled) = settle_display(shared, driver, chosen) else {
+        changed_target(shared, driver);
+        return;
+    };
     note_settled(shared, driver, &settled);
     let chosen = settled.output;
     stand_as_before(shared, driver);
@@ -2572,7 +2618,9 @@ fn finish_attach(
     }
     let (device, width, height) = (chosen.device_name.clone(), chosen.width, chosen.height);
     live_since(shared, &chosen);
-    if note_attached_if_selected(shared, chosen.device_name.clone()) {
+    if !still_virtual(driver, &chosen) {
+        changed_target(shared, driver);
+    } else if note_attached_if_selected(shared, chosen.device_name.clone()) {
         info!(
             %device,
             width, height, "Virtual display attached — capturing it"
@@ -2601,10 +2649,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     let cleanup = shared.vdd_worker.queue.lock().cleanup;
     let owned = shared.vdd_output.lock().clone();
     let retained = owned.and_then(|name| match cleanup {
-        None => outputs
-            .iter()
-            .find(|output| !output.is_primary && output.device_name == name)
-            .cloned(),
+        None => current_output(driver, &outputs, &name),
         // A finished task cannot remove the monitor later, but Windows may
         // have reassigned the old name since Stop. Verify it on this Start.
         Some(TaskFailure::Rejected) => identified_output(&outputs, &driver.active_paths()?)
@@ -2631,7 +2676,11 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
                 info!(device = %output.device_name, "Virtual display still attached — capturing it");
                 stand_for_another(shared, driver);
                 live_since(shared, &output);
-                note_attached(shared, output.device_name);
+                if still_virtual(driver, &output) {
+                    note_attached_if_selected(shared, output.device_name);
+                } else {
+                    changed_target(shared, driver);
+                }
                 return;
             }
             Reuse::Settle => {
@@ -2639,19 +2688,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
                     device = %output.device_name,
                     "Virtual display still attached — setting this iPad's mode and capturing it"
                 );
-                // This settle reads the saved choice: a pick before it is in.
-                shared.second_screen.lock().settle_asked = false;
-                let settled = settle_display(shared, driver, output);
-                note_settled(shared, driver, &settled);
-                let output = settled.output;
-                stand_as_before(shared, driver);
-                live_since(shared, &output);
-                if !note_attached_if_selected(shared, output.device_name.clone())
-                    && !quitting(shared)
-                {
-                    // Another mode was chosen while the mode was set.
-                    disable(shared, driver);
-                }
+                finish_attach(shared, driver, output, None, selected);
                 return;
             }
             Reuse::Restart => {
@@ -2726,7 +2763,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     if !selected() {
         return;
     }
-    let before: Vec<String> = outputs
+    let mut before: Vec<String> = outputs
         .into_iter()
         .map(|output| output.device_name)
         .collect();
@@ -2810,34 +2847,38 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     }
     // No wait for a display that can't attach.
     let turned_on = driver.turned_on();
-    let confirm = || {
-        if !was_on {
-            return None;
-        }
-        // Windows can reassign a GDI name during Enable. Only this fresh
-        // pairing of its target with a capture output can supply the name.
-        let output = selected()
-            .then(|| listed(shared, driver))
-            .filter(|_| selected())
-            .and_then(|outputs| identify(&outputs));
-        if !selected() || !claim_start(shared, |_| {}) {
-            Some(AttachResult::Cancelled)
-        } else {
-            output.map(AttachResult::Attached)
-        }
-    };
     let result = if let Some(result) = late {
         result
     } else if turned_on != TurnedOn::Beside {
         AttachResult::TimedOut
-    } else if let Some(result) = confirm() {
-        result
     } else {
         let mut watch = NoMonitorWatch::default();
         wait_for_virtual_output(
-            &before,
+            &[],
             timeout,
-            || selected().then(|| listed(shared, driver)),
+            || {
+                if !selected() {
+                    return None;
+                }
+                let mut outputs = listed(shared, driver);
+                if let Some(paths) = driver.active_paths() {
+                    let identified = identified_output(&outputs, &paths);
+                    // Do not take a hotplugged dock if the next path query fails.
+                    for path in paths.iter().filter(|p| !p.virtual_display) {
+                        if !before.iter().any(|n| n.eq_ignore_ascii_case(&path.source)) {
+                            before.push(path.source.clone());
+                        }
+                    }
+                    outputs = identified.into_iter().collect();
+                } else {
+                    outputs.retain(|o| {
+                        !before
+                            .iter()
+                            .any(|n| n.eq_ignore_ascii_case(&o.device_name))
+                    });
+                }
+                selected().then_some(outputs)
+            },
             || driver.now(),
             |duration| driver.sleep(duration),
             || {
@@ -3163,11 +3204,9 @@ fn settle_attached(shared: &SharedControl, driver: &impl Driver, attach_timeout:
         return;
     }
     let owned = shared.vdd_output.lock().clone();
-    let Some(output) = owned.and_then(|name| {
-        listed(shared, driver)
-            .into_iter()
-            .find(|output| !output.is_primary && output.device_name == name)
-    }) else {
+    let Some(output) =
+        owned.and_then(|name| current_output(driver, &listed(shared, driver), &name))
+    else {
         return;
     };
     // Modes left to the driver: nothing to set, the request waits.
@@ -3191,10 +3230,12 @@ fn settle_attached(shared: &SharedControl, driver: &impl Driver, attach_timeout:
     };
     let before = (output.width, output.height);
     let sets = before != (mode.width, mode.height) || again;
-    let settled = if sets {
+    let Some(settled) = (if sets {
         settle_display(shared, driver, output)
     } else {
         scale_display(shared, driver, output)
+    }) else {
+        return;
     };
     let now = (settled.output.width, settled.output.height);
     if sets || now != before {
@@ -3224,13 +3265,23 @@ struct Settled {
 /// at the desktop, because a PC can be unlocked while Windows sets the mode,
 /// then Windows' scale. Where that can't be had, the smaller size without it.
 #[cfg(any(windows, test, debug_assertions))]
-fn settle_display(shared: &SharedControl, driver: &impl Driver, output: OutputInfo) -> Settled {
+fn settle_display(
+    shared: &SharedControl,
+    driver: &impl Driver,
+    output: OutputInfo,
+) -> Option<Settled> {
     let away = || shared.second_screen.lock().desktop_away();
     let set = |output| {
         let wanted = super::wanted_with_scale(shared);
         let mode = wanted.map(|wanted| wanted.mode);
         let before = away();
+        if !still_virtual(driver, &output) {
+            return None;
+        }
         let (output, undone, slow) = driver.settle(output, mode);
+        if !still_virtual(driver, &output) {
+            return None;
+        }
         let scaled = scale::apply(shared, driver, &output, wanted, before);
         let settled = Settled {
             output,
@@ -3239,30 +3290,37 @@ fn settle_display(shared: &SharedControl, driver: &impl Driver, output: OutputIn
             slow,
             away: before || away(),
         };
-        (settled, scaled)
+        Some((settled, scaled))
     };
-    let (settled, scaled) = set(output);
+    let (settled, scaled) = set(output)?;
     if scaled {
-        return settled;
+        return Some(settled);
     }
-    set(settled.output).0
+    Some(set(settled.output)?.0)
 }
 
 /// [`settle_display`] for a display that has the size wanted already.
 #[cfg(any(windows, test, debug_assertions))]
-fn scale_display(shared: &SharedControl, driver: &impl Driver, output: OutputInfo) -> Settled {
+fn scale_display(
+    shared: &SharedControl,
+    driver: &impl Driver,
+    output: OutputInfo,
+) -> Option<Settled> {
     let wanted = super::wanted_with_scale(shared);
     let away = shared.second_screen.lock().desktop_away();
+    if !still_virtual(driver, &output) {
+        return None;
+    }
     if !scale::apply(shared, driver, &output, wanted, away) {
         return settle_display(shared, driver, output);
     }
-    Settled {
+    Some(Settled {
         output,
         wanted: wanted.map(|wanted| wanted.mode),
         undone: false,
         slow: false,
         away: false,
-    }
+    })
 }
 
 /// The display was brought to a mode and stands as `settled`. Where Windows
@@ -3315,11 +3373,9 @@ fn check_kept(shared: &SharedControl, driver: &impl Driver, attach_timeout: Dura
         return;
     }
     let owned = shared.vdd_output.lock().clone();
-    let Some(output) = owned.and_then(|name| {
-        listed(shared, driver)
-            .into_iter()
-            .find(|output| !output.is_primary && output.device_name == name)
-    }) else {
+    let Some(output) =
+        owned.and_then(|name| current_output(driver, &listed(shared, driver), &name))
+    else {
         return;
     };
     match reuse(shared, driver, &output) {
@@ -3347,10 +3403,12 @@ fn check_kept(shared: &SharedControl, driver: &impl Driver, attach_timeout: Dura
             );
             let at = (output.width, output.height);
             let sets = wanted.is_some_and(|mode| (mode.width, mode.height) != at || again);
-            let settled = if sets {
+            let Some(settled) = (if sets {
                 settle_display(shared, driver, output)
             } else {
                 scale_display(shared, driver, output)
+            }) else {
+                return;
             };
             let now = (settled.output.width, settled.output.height);
             if sets || now != at {
@@ -3792,6 +3850,9 @@ impl Driver for WindowsDriver<'_> {
     }
 
     fn set_scale(&self, display: &str, step: i32) -> bool {
+        if !crate::vdd_snapshot::virtual_source(self.active_paths().as_deref(), display) {
+            return false;
+        }
         let set = crate::display_scale::set_step(display, step);
         if let Err(code) = set {
             warn!(step, code, "Windows didn't take the second screen's scale");
@@ -8779,6 +8840,64 @@ mod tests {
     }
 
     #[test]
+    fn a_dock_that_arrives_during_enable_is_never_settled_or_captured() {
+        for path_outage in [false, true] {
+            let shared = second_screen_selected();
+            let screens = |elapsed: Duration| {
+                let mut out = vec![output("panel", true)];
+                if elapsed >= secs(0.5) {
+                    let mut dock = output("dock", false);
+                    dock.left = 1920;
+                    out.push(dock);
+                }
+                if elapsed >= secs(2.0) {
+                    out.push(output("virtual", false));
+                }
+                out
+            };
+            let read = |t| (!path_outage || t <= secs(1.0)).then(|| paths(&screens(t)));
+            let driver = FakeDriver {
+                screens: Some(&screens),
+                paths: Some(&read),
+                ..FakeDriver::new(secs(1.0), None, &|_| {})
+            };
+            connect_and_attach(&shared, &driver);
+            assert!(driver.elapsed.get() >= secs(2.0));
+            assert_streams(&shared, &driver, "virtual");
+            assert_eq!(driver.calls(), [Call::Prepare, Call::Enable, Call::Settle]);
+        }
+    }
+
+    #[test]
+    fn a_name_reassigned_during_settle_cannot_be_published() {
+        let shared = second_screen_selected();
+        let screens = |t| {
+            if t < secs(1.0) {
+                vec![output("panel", true)]
+            } else {
+                extended(t)
+            }
+        };
+        let read = |t| {
+            let mut active = paths(&screens(t));
+            if t >= secs(2.0) {
+                active[1].virtual_display = false;
+            }
+            Some(active)
+        };
+        let driver = FakeDriver {
+            screens: Some(&screens),
+            paths: Some(&read),
+            settle_takes: secs(1.0),
+            ..FakeDriver::new(secs(1.0), None, &|_| {})
+        };
+        connect_and_attach(&shared, &driver);
+        assert!(driver.calls().contains(&Call::Settle));
+        assert_eq!(reusable_output(&shared), None);
+        assert_eq!(tick(&shared, &driver), Step::Nothing);
+    }
+
+    #[test]
     fn recognized_display_already_extended_after_enable() {
         for cached in [false, true] {
             let shared = second_screen_selected();
@@ -8800,7 +8919,8 @@ mod tests {
             assert_streams(&shared, &driver, "virtual");
             let finished = if cached { Duration::ZERO } else { secs(1.0) };
             assert_eq!(driver.elapsed.get(), finished);
-            assert_eq!(*reads.borrow(), [Duration::ZERO, finished]);
+            assert_eq!(reads.borrow()[0], Duration::ZERO);
+            assert!(reads.borrow()[1..].iter().all(|&at| at == finished));
             if cached {
                 assert_eq!(driver.calls(), [Call::Prepare, Call::Settle]);
             } else {
@@ -8841,7 +8961,7 @@ mod tests {
     }
 
     #[test]
-    fn recognized_display_clean_start_uses_only_the_original_name_wait() {
+    fn a_new_name_only_suffices_when_windows_cannot_list_paths() {
         for inventory in [
             None,
             Some(Vec::new()),
@@ -8866,13 +8986,18 @@ mod tests {
                 ..FakeDriver::new(secs(1.0), None, &|_| {})
             };
             connect_and_attach(&shared, &driver);
-            assert_streams(&shared, &driver, "virtual");
-            assert_eq!(*reads.borrow(), [Duration::ZERO]);
+            if inventory.is_none() {
+                assert_streams(&shared, &driver, "virtual");
+            } else {
+                assert!(reusable_output(&shared).is_none());
+                assert!(!driver.calls().contains(&Call::Settle));
+            }
+            assert!(reads.borrow().len() > 1);
         }
     }
 
     #[test]
-    fn recognized_display_failed_confirmation_returns_to_the_new_name_wait() {
+    fn a_new_real_name_cannot_replace_an_unconfirmed_virtual_target() {
         let mut cloned = output("virtual", false);
         cloned.left = 0;
         for after in [
@@ -8907,8 +9032,9 @@ mod tests {
             };
             let shared = second_screen_selected();
             connect_and_attach(&shared, &driver);
-            assert_streams(&shared, &driver, "new-name");
-            assert_eq!(*reads.borrow(), [Duration::ZERO, secs(1.0)]);
+            assert_eq!(reusable_output(&shared), None);
+            assert!(!driver.calls().contains(&Call::Settle));
+            assert!(reads.borrow().len() > 2);
             assert!(driver.elapsed.get() >= secs(2.0));
         }
     }
