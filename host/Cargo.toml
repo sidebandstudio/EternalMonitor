@@ -64,7 +64,7 @@ str0m = { version = "0.26", default-features = false, features = ["aws-lc-rs"], 
 [features]
 # View and control this PC from a browser on the network (src/browser).
 # Shipped builds leave it out.
-browser-viewer = ["dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:str0m"]
+browser-viewer = ["eternal-wire/browser-viewer", "dep:http-body-util", "dep:hyper", "dep:hyper-util", "dep:str0m"]
 # Lets a release build obey ETERNAL_SIMULATE_STARTUP_FAILURE, for native
 # failure-path checks. Debug builds always do; shipped builds never do.
 fault-injection = ["windows/Win32_Graphics_Direct3D12"]

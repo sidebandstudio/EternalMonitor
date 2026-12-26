@@ -63,7 +63,7 @@ fn identity_proof(token: &[u8; 16], message: &[u8]) -> [u8; 32] {
         .expect("SHA-256 is 32 bytes")
 }
 
-fn random_code(previous: u32) -> Result<u32, getrandom::Error> {
+pub(crate) fn random_code(previous: u32) -> Result<u32, getrandom::Error> {
     // Rejection sampling avoids modulo bias. Exclude 000000 (wire sentinel)
     // and the preceding code so a rotation always changes what the user sees.
     loop {
@@ -100,6 +100,8 @@ impl QrKey {
 }
 
 pub struct Pairing {
+    #[cfg(feature = "browser-viewer")]
+    browser_door: crate::browser::Door,
     pub required: bool,
     token: [u8; 16],
     code: u32,
@@ -158,9 +160,17 @@ pub struct Grant {
 }
 
 impl Pairing {
+    #[cfg(feature = "browser-viewer")]
+    pub fn browser_door(&self) -> crate::browser::Door {
+        self.browser_door.pairing(self.token, self.required);
+        self.browser_door.clone()
+    }
+
     pub fn new(required: bool, token: [u8; 16]) -> Result<Self, getrandom::Error> {
         assert_ne!(token, [0; 16]);
         Ok(Self {
+            #[cfg(feature = "browser-viewer")]
+            browser_door: Default::default(),
             required,
             token,
             code: random_code(0)?,
@@ -186,6 +196,8 @@ impl Pairing {
         assert_ne!(token, [0; 16]);
         self.required = required;
         self.token = token;
+        #[cfg(feature = "browser-viewer")]
+        self.browser_door.pairing(self.token, self.required);
     }
 
     /// What a paired device holds, whether or not pairing is on.
@@ -414,6 +426,8 @@ impl Pairing {
     /// Another token: iPads that connect with it pair again.
     pub fn renew_token(&mut self) -> Result<(), getrandom::Error> {
         self.token = new_token()?;
+        #[cfg(feature = "browser-viewer")]
+        self.browser_door.pairing(self.token, self.required);
         self.ipads.new_token();
         self.unsaved = true;
         self.news.retain(|new| new.slot.is_some());
@@ -1078,7 +1092,7 @@ mod tests {
     }
 
     #[test]
-    fn wrong_codes_from_browsers_count_together() {
+    fn the_browser_test_page_can_try_again_after_a_pause() {
         let token = [7; 16];
         let mut pairing = Pairing::new(true, token).unwrap();
         let now = Instant::now();
@@ -1106,7 +1120,7 @@ mod tests {
     }
 
     #[test]
-    fn wrong_codes_from_browsers_never_pause_or_change_the_ipads_code() {
+    fn a_browser_and_an_ipad_can_pair_independently() {
         let mut pairing = Pairing::new(true, [7; 16]).unwrap();
         let start = Instant::now();
         let code = pairing.code();

@@ -1,7 +1,10 @@
 // One WebRTC connection to the PC, from the offer to the goodbye. It knows
 // nothing of the page: what happens arrives through the callbacks it is given.
 
-const OFFER_LIMIT = 10000;
+import {exchange, invitation} from './door.js';
+export {invitation};
+
+const OFFER_LIMIT = 30000;
 const LOGIN_LIMIT = 20000;
 // A connection that drops for a moment can come back by itself.
 const INTERRUPTED_LIMIT = 6000;
@@ -9,13 +12,14 @@ const INTERRUPTED_LIMIT = 6000;
 const WORD_EVERY = 500;
 
 export class Connection {
-  // `events`: ready({saved}), picture(track), sound(track), input(),
+  // `events`: ready({saved, input}), picture(track), sound(track), input(),
   // interrupted(true or false), leaving(), the last moment to send input, and
   // ended(reason). A reason is one of the PC's codes, or "lost", "timeout",
   // "unsupported", "crowded", "offline", "page_error" or "left". Nothing
   // comes after it.
   constructor(events) {
     this.events = events;
+    this.screen = new Screen();
     this.over = false;
     this.ready = false;
     // The page has played the PC's sound, which may then fall silent there.
@@ -27,11 +31,10 @@ export class Connection {
   // `login`: {code, saved, remember, input, audio, width, height}. `pass` is
   // from an earlier login, or empty.
   async open(login, pass) {
-    if (!window.RTCPeerConnection) return this.end('unsupported');
+    if (!window.RTCPeerConnection) return this.end('web_rtc');
     try {
       const peer = this.peer = new RTCPeerConnection({iceServers: []});
       this.session = this.channel('session');
-      this.session.onopen = this.guard(() => this.session.send(JSON.stringify(login)));
       this.session.onmessage = this.guard(event => this.heard(JSON.parse(event.data)));
       if (login.input) {
         this.input = this.channel('input');
@@ -50,22 +53,17 @@ export class Connection {
       // The offer goes without this browser's addresses, which can take
       // seconds to list: the PC learns the one it needs from the first packet.
       const late = this.after(OFFER_LIMIT, () => this.end('timeout'));
-      const response = await fetch('/offer', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({sdp: peer.localDescription.sdp, pass}),
-        signal: this.offer.signal,
-      });
-      if (!response.ok) return this.end(response.status === 503 ? 'crowded' : 'bad_request');
-      const answer = await response.json();
+      const {answer, login: greeting} = await exchange(peer.localDescription.sdp, {...login, pass}, this.offer.signal);
+      this.session.onopen = this.guard(() => this.session.send(JSON.stringify(greeting)));
       clearTimeout(late);
       if (this.over) return;
+      this.answered = true;
+      this.events.answered?.();
       this.loginTimer = this.after(LOGIN_LIMIT, () => this.end('timeout'));
       await peer.setRemoteDescription(answer);
     } catch (error) {
       if (this.over) return;
-      console.error(error);
-      this.end('offline');
+      this.end(typeof error?.code === 'string' ? error.code : 'offline');
     }
   }
 
@@ -98,13 +96,21 @@ export class Connection {
   heard(message) {
     if (this.over) return;
     if (message.error || message.ended) return this.end(message.error || message.ended);
+    if (this.ready && message.screen) {
+      this.screen.update(message.screen);
+      this.events.screen(message.screen);
+    }
+    if (this.ready && message.notice !== undefined) this.events.notice(message);
     if (!message.ready || this.ready) return;
     this.ready = true;
+    if (message.input === false) this.input = undefined;
+    this.recovery = message.recovery === true;
+    this.restoreRate = message.restoreRate === true;
     clearTimeout(this.loginTimer);
-    this.events.ready({saved: message.saved});
+    this.events.ready(message);
     this.showTracks();
     this.showInput();
-    this.sayWord();
+    this.sayWord().catch(() => this.end('page_error'));
   }
 
   showTracks() {
@@ -119,11 +125,17 @@ export class Connection {
   }
 
   async sayWord() {
-    let video;
-    try { video = counts(await this.stats()); } catch { /* Without statistics it still counts as a word. */ }
+    let stats;
+    try { stats = await this.stats(); } catch { /* Without statistics it still counts as a word. */ }
     if (this.over) return;
-    if (this.session.readyState === 'open') this.session.send(JSON.stringify({time: clock(), video, sound: this.playsSound}));
-    this.after(WORD_EVERY, () => this.sayWord());
+    const advice = this.events.progress?.(stats);
+    if (this.over) return;
+    const word = {time: clock(), video: counts(stats), sound: this.playsSound, screen: this.screen.pending};
+    if (this.recovery && advice?.refresh) word.refresh = true;
+    if (this.recovery && advice?.reduceRate) word.reduceRate = true;
+    if (this.restoreRate && advice?.restoreRate) word.restoreRate = true;
+    if (this.session.readyState === 'open') this.session.send(JSON.stringify(word));
+    this.after(WORD_EVERY, () => this.sayWord().catch(() => this.end('page_error')));
   }
 
   changed(state) {
@@ -136,7 +148,7 @@ export class Connection {
 
   // What goes wrong in a callback ends the connection, not just the callback.
   guard(act) {
-    return event => { try { act(event); } catch (error) { console.error(error); this.end('page_error'); } };
+    return event => { try { act(event); } catch { this.end('page_error'); } };
   }
 
   after(delay, act) {
@@ -150,7 +162,7 @@ export class Connection {
     this.over = true;
     this.timers.forEach(clearTimeout);
     this.offer.abort();
-    try { this.events.leaving(); } catch (error) { console.error(error); }
+    try { this.events.leaving(); } catch { /* Still close the peer. */ }
     this.peer?.close();
     this.events.ended(reason);
   }
@@ -182,4 +194,92 @@ function showAtOnce(receiver) {
     if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0;
     else if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0;
   } catch { /* The browser keeps its own buffer. */ }
+}
+
+// Observe presented pictures, not currentTime (it can advance on a frozen track).
+export class Playback {
+  constructor(rate = {light: false, wait: 45000}) {
+    this.rate = rate;
+  }
+
+  observe(time, visible, stats) {
+    const before = this.before;
+    const frames = stats.shown ?? stats.framesDecoded;
+    const advanced = frames > this.frames;
+    if (!visible || !before || frames !== this.frames) {
+      this.changed = time;
+      this.requested = false;
+    }
+    this.before = visible ? stats : undefined;
+    this.frames = frames;
+    const stalled = visible && time - this.changed >= 3000;
+    const refresh = stalled && !this.requested;
+    this.requested = stalled;
+
+    const delta = key => stats[key] - before?.[key];
+    const decoded = delta('framesDecoded');
+    const slow = decoded >= 10 && (delta('totalDecodeTime') > decoded * .020 ||
+      (delta('framesDropped') > decoded / 4 && !delta('packetsLost')));
+    this.slow = visible && slow ? (this.slow || 0) + 1 : 0;
+    const rate = this.rate;
+    const reduceRate = !rate.light && (refresh || this.slow === 3);
+    // A hidden tab, a gap between samples or a stationary picture cannot
+    // tell us that the browser could keep up with the original rate.
+    if (!visible || !before || !advanced || slow || delta('packetsLost') > 0 ||
+        time - this.sample > 2500) this.steady = undefined;
+    else this.steady ??= time;
+    this.sample = time;
+    const restoreRate = rate.light && time - this.steady >= rate.wait;
+    if (reduceRate) rate.light = true;
+    if (restoreRate) {
+      rate.light = false;
+      rate.wait = Math.min(rate.wait * 2, 300000);
+    }
+    return {stalled, refresh, reduceRate, restoreRate,
+      reconnect: stalled && time - this.changed >= 8000};
+  }
+}
+
+// The panel in physical pixels. Keep its shape at either limit.
+export function screenSize(panel, ratio, fast, light = false) {
+  const longest = Math.max(panel.width, panel.height);
+  const shortest = Math.min(panel.width, panel.height);
+  const limit = light ? 720 : fast ? 1080 : 0;
+  const scale = limit ? Math.min(ratio, limit * 16 / 9 / longest, limit / shortest) : Math.min(ratio, 8192 / longest);
+  const pixels = side => Math.max(320, 2 * Math.round(side * scale / 2));
+  return {width: pixels(panel.width), height: pixels(panel.height)};
+}
+
+// ScreenState and Wish use the same numbers as the native controls. Only
+// follow a turn on entering Second screen or when the device itself turns.
+// A later change on the PC stays until the next turn.
+export class Screen {
+  number = 0;
+
+  choose(mode) {
+    if (this.pending || !(this.state?.can & 2) || !(this.state.modes & (1 << mode))) return;
+    this.pending = {number: ++this.number, mode};
+  }
+
+  orient(upright) {
+    const turn = upright ? 2 : 1;
+    if (this.turn === turn) return;
+    this.turn = turn;
+    this.changed = true;
+    this.follow();
+  }
+
+  update(state) {
+    if (this.pending && state.handled >= this.pending.number) this.pending = undefined;
+    if (this.state?.mode !== state.mode || !(this.state?.can & 8)) this.changed = true;
+    this.state = state;
+    this.follow();
+  }
+
+  follow() {
+    const state = this.state;
+    if (!this.changed || this.pending || !this.turn || state?.mode !== 1 || !(state.can & 8) || state.busy & 10) return;
+    this.changed = false;
+    if (this.turn !== state.turn) this.pending = {number: ++this.number, turn: this.turn};
+  }
 }

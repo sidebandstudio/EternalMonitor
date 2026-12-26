@@ -877,7 +877,7 @@ impl AnalyzerApp {
         if waiting || reading || matches!(check.beta, Some((_, Beta::Looking { .. }))) {
             ctx.request_repaint_after(Duration::from_millis(150));
         }
-        let connected = client.info.is_some();
+        let connected = client.info.is_some() && !client.on_browser();
         let link = match connected {
             true if client.on_usb() => Link::Usb,
             true => Link::Wifi,

@@ -364,14 +364,20 @@ impl AnalyzerApp {
         let top = ui.cursor().top();
         if !first {
             self.notices(ui, snap);
-            self.ipad_update_notice(ui, client);
-            self.feedback_ask_card(ui, client);
+            if !client.on_browser() {
+                self.ipad_update_notice(ui, client);
+                self.feedback_ask_card(ui, client);
+            }
             self.camera_card(ui);
         }
         // Without it a first start can stand still here.
         self.older_ipad_card(ui, &stage);
         if !first {
-            self.another_card(ui, &stage);
+            if client.on_browser() {
+                i18n::about_device(Device::Either, || self.another_card(ui, &stage));
+            } else {
+                self.another_card(ui, &stage);
+            }
         }
         let cards = ui.cursor().top() - top;
         self.star.notice |= cards > 0.0;
@@ -402,7 +408,9 @@ impl AnalyzerApp {
                 }
                 Stage::Starting(pace, late) => {
                     self.starting(ui, *pace, *late);
-                    self.ipad_settings_foot(ui);
+                    if !client.on_browser() {
+                        self.ipad_settings_foot(ui);
+                    }
                 }
                 Stage::Live => {
                     if let Some(info) = &client.info {
@@ -462,7 +470,7 @@ impl AnalyzerApp {
             asking.as_deref(),
             now,
         );
-        if let Some(info) = &client.info {
+        if let Some(info) = client.info.as_ref().filter(|_| !client.on_browser()) {
             self.remember_ipad(info);
         }
         stage
@@ -602,7 +610,7 @@ impl AnalyzerApp {
     /// Whether the device in use is an iPhone, or the one waited for. `None`
     /// while it can't be known.
     pub(super) fn awaits_iphone(&self, client: &ClientSnapshot) -> Option<bool> {
-        if let Some(info) = &client.info {
+        if let Some(info) = client.info.as_ref().filter(|_| !client.on_browser()) {
             return Some(info.is_iphone());
         }
         let session = self.control.shared.session.lock();
@@ -764,6 +772,7 @@ impl AnalyzerApp {
             Stage::Live if monitor_gone => (tr("Monitor not connected"), WARNING, Dot::Idle),
             Stage::Live if state == StreamState::Paused => (tr("Paused"), WARNING, Dot::Idle),
             Stage::Live if freezing => (tr("Picture keeps freezing"), WARNING, Dot::Idle),
+            Stage::Live if client.on_browser() => (tr("Connected"), ACCENT, Dot::Live),
             Stage::Live if client.on_usb() => (tr("Connected by cable"), ACCENT, Dot::Live),
             Stage::Live if arriving => (tr("Moving to the cable"), ACCENT, Dot::Live),
             Stage::Live => (tr("Connected over Wi-Fi"), ACCENT, Dot::Live),
@@ -838,7 +847,7 @@ impl AnalyzerApp {
 
     /// A cable went in moments ago, and the iPad still uses Wi-Fi.
     fn cable_arriving(&mut self, snap: &StatsSnapshot, client: &ClientSnapshot, now: f64) -> bool {
-        if client.on_usb() || snap.usb_ipads == 0 {
+        if client.on_browser() || client.on_usb() || snap.usb_ipads == 0 {
             self.home.cable_since = None;
             return false;
         }
@@ -1245,7 +1254,9 @@ impl AnalyzerApp {
             ui.add_space(8.0);
         } else if mode == ScreenMode::Second && self.second_screen_problem().is_some() {
             self.second_screen_card(ui);
-            self.ipad_settings_below(ui);
+            if !client.on_browser() {
+                self.ipad_settings_below(ui);
+            }
         } else if mode == ScreenMode::Tablet && self.tablet_monitors().gone {
             ui.add_space(8.0);
             let mut main = false;
@@ -1262,7 +1273,9 @@ impl AnalyzerApp {
             if main {
                 self.set_tablet_display(String::new());
             }
-            self.ipad_settings_below(ui);
+            if !client.on_browser() {
+                self.ipad_settings_below(ui);
+            }
         } else {
             if let Some(stops) = self
                 .fix
@@ -1305,12 +1318,19 @@ impl AnalyzerApp {
                         |device| trf("{device} shows this screen", device),
                         || tr("Your iPad shows this screen"),
                     ),
-                    mirror_text(
-                        self.platform,
-                        snap.capture_resolution,
-                        info.screen_px,
-                        self.fills(info.device_id) == Some(true),
-                    ),
+                    if client.on_browser() {
+                        self.platform.says(
+                            tr("Same picture as your PC"),
+                            tr("Same picture as your Mac"),
+                        )
+                    } else {
+                        mirror_text(
+                            self.platform,
+                            snap.capture_resolution,
+                            info.screen_px,
+                            self.fills(info.device_id) == Some(true),
+                        )
+                    },
                 ),
                 ScreenMode::Tablet => (
                     about(
@@ -1318,7 +1338,11 @@ impl AnalyzerApp {
                         |device| trf("{device} is your drawing tablet", device),
                         || tr("Your iPad is your drawing tablet"),
                     ),
-                    tr("Draw on the iPad and watch this screen."),
+                    if client.on_browser() {
+                        tr("Graphics tablet")
+                    } else {
+                        tr("Draw on the iPad and watch this screen.")
+                    },
                 ),
             };
             let monitors = self.tablet_monitors();
@@ -1348,13 +1372,20 @@ impl AnalyzerApp {
             }
             ui.add_space(12.0);
             // Without a picture it stands where the headline would.
-            if permission == Permission::ScreenRecording {
+            if permission == Permission::ScreenRecording && !client.on_browser() {
                 self.ipad_settings_below(ui);
             }
         }
         self.mode_cards(ui, mode, snap.pipeline_running);
         ui.add_space(12.0);
         if arrives {
+            return ui.cursor().top();
+        }
+
+        if client.on_browser() {
+            self.beside_disconnect(ui, |_, ui| {
+                widgets::wrapped(ui, tr("Browser"), muted);
+            });
             return ui.cursor().top();
         }
 

@@ -23,6 +23,8 @@ RULES = [
     ('docs/latest.json', 'rust'),
     ('docs/beta-fixes.json', 'rust'),
     ('docs/assets/favicon.png', 'rust'),
+    ('docs/assets/icon.png', 'rust'),
+    ('docs/assets/fonts/*', 'rust'),
     ('RELEASE_NOTES.md', 'rust'),
     ('i18n/glossary.md', 'rust'),
     ('.github/release-body.md', 'rust'),

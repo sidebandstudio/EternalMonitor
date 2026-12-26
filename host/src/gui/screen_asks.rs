@@ -36,6 +36,8 @@ const READ_DESK_EVERY: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub(super) struct ScreenAsks {
+    #[cfg(feature = "browser-viewer")]
+    pub(super) browser: super::browser_screen::BrowserScreen,
     /// The stream that a change of mode replaces, and since when.
     replacing: Option<(u64, Instant)>,
     resizing: Option<Instant>,
@@ -67,6 +69,8 @@ impl ScreenAsks {
 impl AnalyzerApp {
     /// At every pass, also while the window is minimised or in the tray.
     pub(super) fn screen_asks(&mut self, client: &ClientSnapshot) {
+        #[cfg(feature = "browser-viewer")]
+        self.finish_browser_screen(client);
         let Some(info) = client
             .info
             .as_ref()
@@ -78,6 +82,9 @@ impl AnalyzerApp {
         let Some(asker) = shared.session.lock().screen_asker() else {
             return;
         };
+        if client.session_id != Some(asker.session) {
+            return;
+        }
         let mut applied = Vec::new();
         for wish in shared.screen_controls.waiting(asker) {
             // One restart at a time: of the taps made meanwhile only the
@@ -88,6 +95,8 @@ impl AnalyzerApp {
                 continue;
             }
             match wish.kind {
+                #[cfg(feature = "browser-viewer")]
+                _ if client.on_browser() => self.browser_wish(asker.session, wish, info),
                 SCREEN_TOUR => self.tour_on_ipad(wish.value, asker.session),
                 SCREEN_SOUND => {
                     let plays = wish.value != SOUND_NOT_HERE;

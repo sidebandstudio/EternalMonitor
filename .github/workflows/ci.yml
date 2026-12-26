@@ -55,6 +55,8 @@ jobs:
         run: python3 scripts/check_whats_new.py
       - name: Test system measurement parser
         run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Test the browser page and its relay
+        run: node --test scripts/browser_page.test.mjs host/src/browser/relay/server.test.mjs
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: linux
