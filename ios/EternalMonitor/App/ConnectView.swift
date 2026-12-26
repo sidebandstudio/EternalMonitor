@@ -24,6 +24,8 @@ struct ConnectView: View {
     @AppStorage("didSeeOnboarding") private var didSeeOnboarding = false
     /// The user opened the screen for an address.
     @State private var typesAddress = false
+    /// Keep a new listing through this wait only, even if the next try uses the same address.
+    @State private var appearedDuringAttempt: UUID?
     /// The user has no app on the computer yet.
     @State private var getsApp = false
     /// The PCs shown when "It isn't here" was tapped. A new one brings
@@ -159,18 +161,27 @@ struct ConnectView: View {
         }
         .onChange(of: didSeeOnboarding) { _, _ in search(); offerOldPC() }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { search() } else if phase == .background { scanner.stopScan() }
+            if phase == .active { search() } else if phase == .background {
+                appearedDuringAttempt = nil
+                scanner.stopScan()
+            }
         }
         .onChange(of: scanner.hosts) { before, hosts in
             offerOldPC()
             // A newly opened app at the exact address the person entered.
             // A different PC always needs a tap, even when it is the only one.
-            let manager = connectionManager
-            guard scenePhase == .active, !showSettings, !showQRScanner, help == nil, feedback == nil,
-                  manager.state == .disconnected, manager.problem == .noReply(usb: false),
-                  manager.firstContact, settings.autoReconnect, !typesAddress,
-                  Self.justAppeared(manager.debugState, before: before, now: hosts) else { return }
-            manager.retry()
+            guard Self.justAppeared(connectionManager.debugState, before: before, now: hosts) else { return }
+            if connectionManager.state == .connecting {
+                appearedDuringAttempt = connectionManager.debugState.attemptID
+            } else {
+                retryNewListing()
+            }
+        }
+        .onChange(of: connectionManager.problem) { _, problem in
+            guard let attempt = appearedDuringAttempt, problem == .noReply(usb: false) else { return }
+            appearedDuringAttempt = nil
+            guard attempt == connectionManager.debugState.attemptID else { return }
+            retryNewListing()
         }
         .task(id: scanner.searchProblem) {
             // Bonjour stops when it fails. Local Network off waits for a
@@ -188,6 +199,15 @@ struct ConnectView: View {
             didSeeOnboarding = true
         }
         .onChange(of: connectionManager.hostInfo == nil) { _, waiting in if !waiting { typesAddress = false } }
+    }
+
+    private func retryNewListing() {
+        let manager = connectionManager
+        guard scenePhase == .active, !showSettings, !showQRScanner, help == nil, feedback == nil,
+              manager.state == .disconnected, manager.problem == .noReply(usb: false),
+              manager.firstContact, settings.autoReconnect, !typesAddress, manager.cableWait == nil,
+              Self.justAppeared(manager.debugState, before: [], now: scanner.hosts) else { return }
+        manager.retry()
     }
 
     static func justAppeared(_ tried: ConnectionDebugState, before: [DiscoveredHost], now: [DiscoveredHost]) -> Bool {

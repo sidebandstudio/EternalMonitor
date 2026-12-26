@@ -33,6 +33,7 @@ struct DiagnosticEntry: Identifiable {
 }
 
 struct ConnectionDebugState {
+    var attemptID: UUID?
     var host = ""
     var port: UInt16 = 0
     var listenerReadyPort: UInt16?
@@ -1990,7 +1991,7 @@ final class ConnectionManager: ObservableObject {
         let wantsAudio = !onlyDeck && !drawing.enabled && (audioPreference ?? UserDefaults.standard.flag(forKey: "playPCaudio"))
         sessionWantsAudio = wantsAudio
         audioStats = AudioStats()
-        debugState = ConnectionDebugState(host: normalizedHost, port: port)
+        debugState = ConnectionDebugState(attemptID: connectionID, host: normalizedHost, port: port)
         // Watched for from the start: a PC listed by the time the card goes
         // up is asked then.
         if !isUSB, attemptMove == nil, attemptRedirect == nil, reconnectCycleID == nil {
