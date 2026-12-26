@@ -1948,6 +1948,7 @@ fn spawn_worker(shared: &SharedControl) -> std::io::Result<()> {
                         &WindowsDriver {
                             shared: &worker,
                             request: Default::default(),
+                            previous: Default::default(),
                             windows_10: Default::default(),
                         },
                         super::vdd_attach_timeout(),
@@ -2443,16 +2444,13 @@ impl<'a> StartLayout<'a> {
             return false;
         }
         let pc = self.before;
+        let alone = matches!(current.as_slice(), [m] if m.ipad && m.place == (0, 0));
         let pair = current.len() == 2
             && current.iter().any(|m| m.ipad && m.place == (0, 0))
             && current.iter().any(|m| {
-                !m.ipad
-                    && m.place == (0, 0)
-                    && m.id.eq_ignore_ascii_case(&pc.id)
-                    && m.size == pc.size
-                    && m.hz == pc.hz
+                !m.ipad && m.id.eq_ignore_ascii_case(&pc.id) && m.size == pc.size && m.hz == pc.hz
             });
-        if pair {
+        if pair || alone {
             if let Some(plan) = driver.extension(pc, &current) {
                 self.plan = Some((driver.now(), current, plan));
             }
@@ -2656,7 +2654,24 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     }
     let waiting_since = driver.now();
     // No wait for a display that can't attach.
-    let turned_on = driver.turned_on();
+    let mut turned_on = driver.turned_on();
+    let mut layout = StartLayout::new(first, monitors.as_deref(), waiting_since);
+    // The display guard already tried to recover the desktop. Only wait
+    // here if Windows can still put the original monitor back exactly.
+    if turned_on == TurnedOn::Alone {
+        if let Some(mut pending) = layout.take() {
+            loop {
+                if pending.poll(shared, driver) {
+                    turned_on = TurnedOn::Beside;
+                    break;
+                }
+                if pending.plan.is_none() || driver.now() >= pending.until || !selected() {
+                    break;
+                }
+                driver.sleep(super::VDD_POLL_INTERVAL);
+            }
+        }
+    }
     let confirm = || {
         if !was_on {
             return None;
@@ -2679,7 +2694,6 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         result
     } else {
         let mut watch = NoMonitorWatch::default();
-        let mut layout = StartLayout::new(first, monitors.as_deref(), waiting_since);
         wait_for_virtual_output(
             &before,
             timeout,
@@ -2697,6 +2711,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             },
         )
     };
+    drop(layout);
     #[cfg(windows)]
     let result = match result {
         AttachResult::Attached(_) if super::simulated_attach_timeout() => AttachResult::TimedOut,
@@ -3590,6 +3605,9 @@ fn wait_for_toggle_gap(
 #[cfg(windows)]
 struct WindowsDriver<'a> {
     shared: &'a SharedControl,
+    // Keep the modes from the identification read before Enable in case
+    // Windows takes the PC screen off the desktop.
+    previous: std::cell::RefCell<Option<crate::vdd::extend::Config>>,
     /// What the last `prepare` asked of the driver, for the snapshots.
     request: std::cell::RefCell<Option<super::VddRequest>>,
     /// Windows 10: the mark sent before the Enable, or why nothing will be
@@ -3705,7 +3723,7 @@ impl Driver for WindowsDriver<'_> {
     }
 
     fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
-        crate::vdd_snapshot::active_paths()
+        crate::vdd_snapshot::active_paths(&mut self.previous.borrow_mut())
     }
 
     fn extension(&self, pc: &Monitor, current: &[Monitor]) -> Option<Extension<'_>> {
@@ -3716,7 +3734,7 @@ impl Driver for WindowsDriver<'_> {
         ) {
             return None;
         }
-        crate::vdd::extend::plan(pc, current)
+        crate::vdd::extend::plan(pc, current, self.previous.borrow().as_ref())
     }
 
     fn enabled_late(&self) {
@@ -9690,6 +9708,13 @@ mod tests {
                 vec![output("panel", true)]
             }
         }
+        fn turned_on(&self) -> TurnedOn {
+            match self.layout {
+                "alone" => TurnedOn::Alone,
+                "panel lost" => TurnedOn::PanelLost,
+                _ => TurnedOn::Beside,
+            }
+        }
         fn prepare(&self, _: &[OutputInfo]) {}
         fn set_enabled(&self, on: bool) -> bool {
             self.clock.set_enabled(on)
@@ -9724,6 +9749,10 @@ mod tests {
             }
             let mut all = vec![pc.clone(), vdd];
             match self.layout {
+                "primary" => all[0].place = (1920, 0),
+                "alone" | "panel lost" => {
+                    all.remove(0);
+                }
                 "third" => all.push(pc),
                 "moved" if t >= secs(4.0) => all[1].place = (1920, 0),
                 "different" => all[0].id = "dock".into(),
@@ -9802,6 +9831,30 @@ mod tests {
                 assert_eq!(next_step(&s, d.now()), Step::Attach);
                 attach(&s, &d, ATTACH_TIMEOUT);
                 assert_eq!(d.writes.borrow().len(), 1);
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_virtual_primary_or_sole_screen_gets_one_chance_to_bring_the_pc_back() {
+        for layout in ["primary", "alone", "panel lost"] {
+            let s = second_screen_selected();
+            let d = Startup {
+                clock: FakeDriver::new(secs(3.0), None, &|_| {}),
+                layout,
+                resolves: None,
+                writes: RefCell::default(),
+            };
+            connect_viewer(&s);
+            assert_eq!(next_step(&s, d.now()), Step::Attach);
+            attach(&s, &d, ATTACH_TIMEOUT);
+            if layout == "panel lost" {
+                assert!(d.writes.borrow().is_empty());
+                assert!(!d.clock.calls().contains(&Call::Disable));
+            } else {
+                assert_eq!(d.writes.borrow().len(), 1, "{layout}");
+                assert!(d.writes.borrow()[0] >= secs(4.5));
+                assert_eq!(next_step(&s, d.now()), Step::Switch, "{layout}");
             }
         }
     }
