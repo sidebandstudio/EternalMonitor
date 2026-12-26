@@ -136,6 +136,13 @@ impl Cables {
     /// The cable is in. Whether to leave it alone, now and from now on.
     fn plugged_in(&self, serial: &str, number: u32) -> watch::Receiver<bool> {
         let mut cables = self.0.lock();
+        // A restarted service can give a number to a different device.
+        // The first device's Disconnect choice stays with its own cable.
+        for (key, prior) in cables.iter_mut() {
+            if key != serial && prior.number == Some(number) {
+                prior.number = None;
+            }
+        }
         let cable = cables.entry(serial.into()).or_insert_with(|| Cable {
             history: end::History::default(),
             number: None,
@@ -1075,6 +1082,8 @@ impl ListFailures {
 
 struct DeviceWorker {
     key: String,
+    /// Once seen by Windows, this worker is for this plug alone.
+    plug: Option<u64>,
     stopped: Arc<OnceLock<&'static str>>,
     task: AbortHandle,
     /// Only workers through Apple's service depend on its list.
@@ -1082,6 +1091,22 @@ struct DeviceWorker {
 }
 
 impl DeviceWorker {
+    fn same_plug(&mut self, here: &HashMap<String, u64>) -> bool {
+        let Some(&plug) = here.get(&self.key) else {
+            return true;
+        };
+        if *self.plug.get_or_insert(plug) == plug {
+            return true;
+        }
+        self.stop("new_plug");
+        false
+    }
+
+    fn stop(&self, why: &'static str) {
+        let _ = self.stopped.set(why);
+        self.task.abort();
+    }
+
     /// One successful poll can miss a device even as Windows sees the
     /// same plug. Keep its tunnel until the next answer from the service.
     fn keep_tunnel(
@@ -1089,7 +1114,6 @@ impl DeviceWorker {
         id: u32,
         ids: &HashMap<u32, String>,
         here: &HashMap<String, u64>,
-        cables: &Cables,
     ) -> bool {
         let Some(listed) = &self.listed else {
             return false;
@@ -1110,7 +1134,7 @@ impl DeviceWorker {
         let Some(&plug) = here.get(&self.key) else {
             return false;
         };
-        if cables.0.lock().get(&self.key).and_then(|c| c.plug) != Some(plug) {
+        if self.plug != Some(plug) {
             return false;
         }
         listed.send_replace(false);
@@ -1154,9 +1178,15 @@ async fn supervise_devices(
                 let mut held = 0;
                 if let Some(cable) = own_cable {
                     if available {
+                        // A quick replug can reuse the service number.
+                        // Retire its old worker before waking a held one.
+                        handles.retain(|id, worker| {
+                            worker.listed.is_none() || ids.get(id) != Some(&worker.key)
+                                || worker.same_plug(&here)
+                        });
                         for (&id, worker) in &handles {
                             if !own.values().any(|key| key == &worker.key)
-                                && worker.keep_tunnel(id, &ids, &here, cables)
+                                && worker.keep_tunnel(id, &ids, &here)
                             {
                                 ids.insert(id, worker.key.clone());
                                 held += usize::from(ours(&worker.key));
@@ -1246,8 +1276,7 @@ async fn supervise_devices(
                     } else {
                         "service_away"
                     };
-                    let _ = worker.stopped.set(why);
-                    worker.task.abort();
+                    worker.stop(why);
                     false
                 });
                 if let Some(cable) = own_cable {
@@ -1285,7 +1314,8 @@ async fn supervise_devices(
                             Arc::clone(&force_idr),
                             alone,
                         );
-                        DeviceWorker { key, stopped, task: workers.spawn(worker), listed }
+                        let plug = here.get(&key).copied();
+                        DeviceWorker { key, plug, stopped, task: workers.spawn(worker), listed }
                     });
                 }
             }
@@ -1618,7 +1648,15 @@ mod tests {
                     let (failing, unplugged, number, failed) = state.clone();
                     let tunnel_tx = tunnel_tx.clone();
                     tokio::spawn(async move {
-                        let (tag, request) = usbmuxd::read_message(&mut stream).await.unwrap();
+                        let (tag, request) = match usbmuxd::read_message(&mut stream).await {
+                            Ok(message) => message,
+                            Err(usbmuxd::Error::Io(error))
+                                if error.kind() == io::ErrorKind::UnexpectedEof =>
+                            {
+                                return
+                            }
+                            Err(error) => panic!("reading a test request: {error}"),
+                        };
                         let kind = request.as_dictionary().unwrap()["MessageType"]
                             .as_string()
                             .unwrap()
@@ -1756,17 +1794,9 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn only_a_tunnel_that_sent_a_picture_reports_its_end_and_return_once() {
+    async fn send_picture(event: &UsbEvent, ipad: &mut TcpStream, number: u32) {
         use super::super::link::read_datagram;
         use eternal_wire::v2::media::{MediaHeader, MEDIA_HEADER_SIZE};
-        let (lines, _capture) = capture_lines();
-        let mut service = FlakyService::start().await;
-        let stats = Box::leak(Box::default());
-        let (mut poller, mut opened) = Poller::start(&service, None, stats, Arc::default()).await;
-        poller.poll(0).await;
-        let mut ipad = service.tunnel().await;
-        let mut event = opened.recv().await.unwrap();
         let mut picture = [0; MEDIA_HEADER_SIZE + 1];
         MediaHeader {
             session_id: 1,
@@ -1780,16 +1810,28 @@ mod tests {
             payload_len: 1,
         }
         .encode_into(&mut picture);
+        event
+            .link
+            .send(PeerId::usb(number), &picture)
+            .await
+            .unwrap();
+        assert_eq!(read_datagram(ipad).await.unwrap(), picture);
+    }
+
+    #[tokio::test]
+    async fn only_a_tunnel_that_sent_a_picture_reports_its_end_and_return_once() {
+        let (lines, _capture) = capture_lines();
+        let mut service = FlakyService::start().await;
+        let stats = Box::leak(Box::default());
+        let (mut poller, mut opened) = Poller::start(&service, None, stats, Arc::default()).await;
+        poller.poll(0).await;
+        let mut ipad = service.tunnel().await;
+        let mut event = opened.recv().await.unwrap();
         // Two removals, a service outage and an EOF. The second tunnel
         // carries only the preamble. The list can give it a new number.
         for (step, number) in (3..7).enumerate() {
             if step != 1 {
-                event
-                    .link
-                    .send(PeerId::usb(number), &picture)
-                    .await
-                    .unwrap();
-                assert_eq!(read_datagram(&mut ipad).await.unwrap(), picture);
+                send_picture(&event, &mut ipad, number).await;
             }
             let mut closed = event.link.closed_signal();
             let at = step as u64 * 16 + 2;
@@ -2097,6 +2139,83 @@ mod tests {
             assert_eq!(cables.quiet(after), hears);
             poller.supervisor.abort();
         }
+    }
+
+    #[tokio::test]
+    async fn a_new_plug_replaces_a_held_tunnel_even_with_the_same_service_number() {
+        for number in [4u64, 3] {
+            let (lines, _capture) = capture_lines();
+            let device = "00008112fake0123";
+            let mut bench = cable::tests::Bench::new(device);
+            let own = bench.cable();
+            let mut service = FlakyService::start().await;
+            let stats: &'static Mutex<PipelineStats> = Box::leak(Box::default());
+            let cables: Arc<Cables> = Arc::default();
+            let (mut poller, mut opened) =
+                Poller::start(&service, Some(own), stats, Arc::clone(&cables)).await;
+            poller.poll(0).await;
+            let mut stale = service.tunnel().await;
+            let first = opened.recv().await.unwrap();
+            send_picture(&first, &mut stale, 3).await;
+            bench.passes(2);
+            poller.poll(2).await;
+            let old = own.here()[device];
+            cables.connected(PeerId::usb(3), 7);
+            service.unplugged.store(true, Ordering::SeqCst);
+            poller.poll(4).await;
+            // The service has not yet delivered EOF for the previous tunnel.
+            bench.shows(None);
+            bench.passes(1);
+            bench.shows(Some(device));
+            bench.passes(1);
+            let new = own.here()[device];
+            assert_ne!(old, new);
+            service.unplugged.store(false, Ordering::SeqCst);
+            service.number.store(number, Ordering::SeqCst);
+            poller.poll(6).await;
+            let entry = cables.0.lock().get(device).unwrap().number;
+            assert_eq!(entry, Some(number as u32));
+            let _next = service.tunnel().await;
+            let next = opened.recv().await.unwrap();
+            let mut closed = first.link.closed_signal();
+            tokio::time::timeout(Duration::from_secs(10), closed.wait_for(|closed| *closed))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(next.generation > first.generation);
+            assert!(opened.try_recv().is_err());
+            assert_eq!(cables.quiet(PeerId::usb(number as u32)), CallWish::Connect);
+            let text = String::from_utf8(lines.0.lock().clone()).unwrap();
+            assert_eq!(
+                text.matches("USB picture tunnel ended").count(),
+                1,
+                "{text}"
+            );
+            assert!(text.contains("plug=gone"), "{text}");
+            assert_eq!(text.matches("USB tunnel returned").count(), 1, "{text}");
+            poller.supervisor.abort();
+        }
+    }
+
+    #[test]
+    fn another_ipad_can_get_the_number_without_taking_the_disconnect_choice() {
+        let cables = Cables::default();
+        let plugs = HashMap::from([("a".into(), 1), ("b".into(), 2)]);
+        let before = HashMap::from([(3, "a".into()), (4, "b".into())]);
+        cables.plugged_in("a", 3);
+        cables.plugged_in("b", 4);
+        cables.keep(&before, &plugs);
+        cables.connected(PeerId::usb(3), 7);
+        cables.leave_alone(PeerId::usb(3), 7, false);
+        // The service is back with only B, at A's old number. Neither plug moved.
+        cables.keep(&HashMap::from([(3, "b".into())]), &plugs);
+        cables.plugged_in("b", 3);
+        cables.connected(PeerId::usb(3), 8);
+        let state = cables.0.lock();
+        assert_eq!(state["a"].number, None);
+        assert_eq!(state["b"].ipad, Some(8));
+        assert_eq!(state["a"].ipad, Some(7));
+        assert!(*state["a"].alone.borrow());
     }
 
     #[tokio::test]
