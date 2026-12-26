@@ -763,9 +763,10 @@ fn each_permission_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     snapshot(&mut home, "mac-screen-recording-off");
 
     // Back from System Settings, macOS wants the app opened again.
+    // Whether it is on by now, the app can't tell before that.
     home.state_mut().sent_for_screen_recording();
     home.run_steps(4);
-    assert_eq!(buttons(&home, open), 0);
+    assert_eq!(buttons(&home, open), 1);
     assert_eq!(buttons(&home, "Reopen EternalMonitor"), 1);
     snapshot(&mut home, "mac-reopen");
     results.extend_harness(&mut home);
@@ -780,6 +781,10 @@ fn each_permission_has_one_button(mac: &Mac, results: &mut SnapshotResults) {
     assert_eq!(buttons(&home, open), 1);
     assert_eq!(buttons(&home, "iPhone settings"), 1);
     snapshot(&mut home, "mac-screen-recording-off-connected");
+    home.state_mut().sent_for_screen_recording();
+    home.run_steps(4);
+    assert_eq!(buttons(&home, open), 1);
+    assert_eq!(buttons(&home, "Reopen EternalMonitor"), 1);
 
     *shared.capture_block.lock() = None;
     picture(&shared, wifi());
@@ -1410,6 +1415,12 @@ fn home_fits_in_every_language(mac: &Mac, results: &mut SnapshotResults) {
         home.run_steps(4);
         nothing_is_covered(&home, SMALLEST.x, &format!("{code}, no local network"));
         shared.local_network_refused.store(false, Ordering::SeqCst);
+        *shared.capture_block.lock() = Some(CaptureBlock::ScreenRecordingDenied);
+        let mut sent = window(&shared, SMALLEST);
+        sent.state_mut().sent_for_screen_recording();
+        sent.run_steps(4);
+        nothing_is_covered(&sent, SMALLEST.x, &format!("{code}, open it again"));
+        *shared.capture_block.lock() = None;
         v3::enable_in(&shared, &mac.dir.join("credentials"), NoKeychain);
         home.run_steps(4);
         nothing_is_covered(&home, SMALLEST.x, &format!("{code}, no private connection"));

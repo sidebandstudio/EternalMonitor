@@ -899,15 +899,19 @@ impl AnalyzerApp {
         if let Some(way) = way {
             ui.add_space(8.0);
             let mut fix = None;
-            problem_card(ui, &way.title, &way.body, |ui| {
-                let label = match way.action {
-                    Action::Firewall(_) | Action::Cable { fix: true } => tr("Fix it"),
-                    _ => return self.action_button(ui, way.action, snap),
-                };
-                if widgets::button(ui, Tone::Primary, None, label).clicked() {
-                    fix = Some(way.action);
-                }
-            });
+            if way.action == Action::Reopen {
+                self.reopen_card(ui, way, snap);
+            } else {
+                problem_card(ui, &way.title, &way.body, |ui| {
+                    let label = match way.action {
+                        Action::Firewall(_) | Action::Cable { fix: true } => tr("Fix it"),
+                        _ => return self.action_button(ui, way.action, snap),
+                    };
+                    if widgets::button(ui, Tone::Primary, None, label).clicked() {
+                        fix = Some(way.action);
+                    }
+                });
+            }
             // What comes up is said before the click.
             let comes = match way.action {
                 Action::Firewall(_) => Some(tr(
@@ -1045,6 +1049,27 @@ impl AnalyzerApp {
             {
                 app.home.another = true;
             }
+        });
+    }
+
+    /// The user was in System Settings. Whether they switched it on there
+    /// can't be read before the next start, so the way back stays.
+    fn reopen_card(&mut self, ui: &mut Ui, way: &InTheWay, snap: &StatsSnapshot) {
+        problem_frame(ui, |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                widgets::wrapped(ui, &way.title, strong);
+                widgets::wrapped(ui, &way.body, muted);
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    self.action_button(ui, way.action, snap);
+                    let settings = tr("Open System Settings");
+                    if widgets::button(ui, Tone::Ghost, None, settings).clicked() {
+                        Permission::ScreenRecording.open_settings();
+                    }
+                });
+            });
         });
     }
 
@@ -1314,9 +1339,13 @@ impl AnalyzerApp {
         }
         if let Some(permission) = client.permission.filter(|_| !arrives) {
             let way = permission.in_the_way(self.sent_for_screen_recording);
-            problem_card(ui, &way.title, &way.body, |ui| {
-                self.action_button(ui, way.action, snap)
-            });
+            if way.action == Action::Reopen {
+                self.reopen_card(ui, &way, snap);
+            } else {
+                problem_card(ui, &way.title, &way.body, |ui| {
+                    self.action_button(ui, way.action, snap)
+                });
+            }
             ui.add_space(12.0);
             // Without a picture it stands where the headline would.
             if permission == Permission::ScreenRecording {
@@ -2143,6 +2172,21 @@ pub(super) fn raised_card(ui: &mut Ui, id: &str, add: impl FnOnce(&mut Ui)) {
 
 /// What is wrong, what it means and the one button, in amber.
 pub(super) fn problem_card(ui: &mut Ui, title: &str, body: &str, action: impl FnOnce(&mut Ui)) {
+    problem_frame(ui, |ui| {
+        split(
+            ui,
+            210.0,
+            |ui| {
+                widgets::wrapped(ui, title, strong);
+                widgets::wrapped(ui, body, muted);
+            },
+            action,
+        );
+    });
+}
+
+/// Amber, with the warning in front of what is in it.
+fn problem_frame(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
     Frame::new()
         .fill(mix(SURFACE, WARNING, 7))
         .stroke(Stroke::new(1.0, mix(SURFACE, WARNING, 28)))
@@ -2154,15 +2198,7 @@ pub(super) fn problem_card(ui: &mut Ui, title: &str, body: &str, action: impl Fn
                 ui.spacing_mut().item_spacing.x = 12.0;
                 let (icon, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
                 icons::paint(ui.painter(), icon, Icon::Warning, WARNING);
-                split(
-                    ui,
-                    210.0,
-                    |ui| {
-                        widgets::wrapped(ui, title, strong);
-                        widgets::wrapped(ui, body, muted);
-                    },
-                    action,
-                );
+                add(ui);
             });
         });
 }
