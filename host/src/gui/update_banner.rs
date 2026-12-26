@@ -250,6 +250,22 @@ fn progress(ui: &Ui, frame: Rect, part: f32) {
     ui.painter().rect_filled(filled, radius, ACCENT);
 }
 
+/// Settings and Try the Beta give the same answer. A saved offer is still
+/// usable when the latest check couldn't get through.
+pub(super) fn check_description(status: CheckStatus, available: Option<&str>) -> Option<String> {
+    if status == CheckStatus::Checking {
+        return Some(tr("Checking").to_string());
+    }
+    let ready =
+        available.map(|version| trf("Version {version} is ready.", &[("version", version)]));
+    match (status, ready) {
+        (CheckStatus::Failed(reason), Some(offer)) => Some(join(&[&offer, reason.advice()])),
+        (CheckStatus::Failed(reason), None) => Some(reason.advice().to_string()),
+        (CheckStatus::UpToDate, None) => Some(tr("You have the latest version.").to_string()),
+        (_, offer) => offer,
+    }
+}
+
 impl AnalyzerApp {
     /// Exercise the installed-copy controls in the offline GUI harness.
     #[cfg(debug_assertions)]
@@ -763,10 +779,15 @@ impl AnalyzerApp {
                 } else {
                     tr("Check for updates")
                 };
+                let body = match self.updates.check_status() {
+                    CheckStatus::Failed(reason) if !available => reason.advice(),
+                    _ => body,
+                };
                 let website = tr("Download from the website");
                 let width = widgets::buttons_width(ui, &[website, label]);
                 widgets::banner(ui, WARNING, Icon::Warning, title, body, width, |ui| {
                     widgets::link(ui, website, WEBSITE_DOWNLOAD);
+                    ui.add_space(8.0);
                     update = widgets::button(ui, Tone::Primary, None, label).clicked();
                 });
             }
@@ -818,15 +839,7 @@ impl AnalyzerApp {
         let status = self.updates.check_status();
         let available = self.updates.available_version();
         let waits = self.updates.would_interrupt() && available.is_some();
-        let description = match (status, &available) {
-            (CheckStatus::Checking, _) => tr("Checking").to_string(),
-            (_, Some(version)) => trf("Version {version} is ready.", &[("version", version)]),
-            (CheckStatus::UpToDate, None) => tr("You have the latest version.").to_string(),
-            (CheckStatus::Failed, None) => {
-                tr("Can't check for updates. Is this PC online?").to_string()
-            }
-            _ => String::new(),
-        };
+        let description = check_description(status, available.as_deref()).unwrap_or_default();
         let label = if waits {
             tr("When I'm done")
         } else if available.is_some() {
@@ -961,6 +974,20 @@ mod tests {
     use super::{did_not_finish, short_version, UpdateVideo};
     use crate::gui::ReceiverReport;
     use crate::updates::Failure;
+
+    #[test]
+    fn a_failed_check_explains_itself_even_with_a_saved_offer() {
+        use crate::updates::{CheckProblem, CheckStatus};
+        let problem = CheckProblem::Certificate;
+        let failed = CheckStatus::Failed(problem);
+        assert_eq!(
+            super::check_description(failed, None).as_deref(),
+            Some(problem.advice())
+        );
+        let with_offer = super::check_description(failed, Some("1.2.3")).unwrap();
+        assert!(with_offer.contains(problem.advice()));
+        assert!(with_offer.contains("1.2.3"));
+    }
 
     /// Setup replaces the app's files in place. Once it has begun, nobody is
     /// told that nothing was changed.

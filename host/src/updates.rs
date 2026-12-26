@@ -13,6 +13,9 @@
 //! manifest signed with a pinned Ed25519 key that GitHub does not hold
 //! (scripts/sign_beta_manifest.py): the release body and the installer's
 //! digest are both written by whoever can publish releases.
+mod check;
+pub use check::CheckProblem;
+
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -488,6 +491,9 @@ pub fn check_beta_manifest(
     let manifest = BetaManifest::parse(manifest)
         .ok_or_else(|| UpdateError::BadManifest("malformed Beta manifest".into()))?;
     let release = &listing.release;
+    if newer(&release.version, &manifest.version) {
+        return Err(UpdateError::NotOffered);
+    }
     if (&manifest.version, &manifest.sha256, manifest.size)
         != (&release.version, &release.sha256, listing.size)
     {
@@ -521,11 +527,15 @@ fn is_sha256(value: &str) -> bool {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdateError {
-    /// No answer, an HTTP error or a broken connection.
+    /// A request for update information failed before it could be checked.
+    Request(CheckProblem),
     Network(String),
     BadManifest(String),
     /// A hash, size or host check failed. Nothing is installed.
     UnsafeDownload(String),
+    /// The signed manifest is a good one for the Beta before: the build on
+    /// GitHub is published first and signed later, or never.
+    NotOffered,
     Launch(String),
     /// The user said Cancel.
     Cancelled,
@@ -534,9 +544,11 @@ pub enum UpdateError {
 impl std::fmt::Display for UpdateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::Request(reason) => write!(f, "request: {reason:?}"),
             Self::Network(why) => write!(f, "network: {why}"),
             Self::BadManifest(why) => write!(f, "manifest: {why}"),
             Self::UnsafeDownload(why) => write!(f, "unsafe download: {why}"),
+            Self::NotOffered => write!(f, "this Beta isn't offered yet"),
             Self::Launch(why) => write!(f, "launch: {why}"),
             Self::Cancelled => write!(f, "cancelled"),
         }
@@ -596,7 +608,7 @@ fn get_json_within(url: &str, accept: &str, timeout: Duration) -> Result<Vec<u8>
                 .limit(MAX_JSON_BYTES)
                 .read_to_vec()
         })
-        .map_err(|error| UpdateError::Network(error.to_string()))
+        .map_err(CheckProblem::request)
 }
 
 pub fn fetch_manifest(endpoints: &Endpoints) -> Result<Release, UpdateError> {
@@ -694,7 +706,7 @@ fn get_asset(url: &str, endpoints: &Endpoints) -> Result<Vec<u8>, UpdateError> {
     let network = |error: ureq::Error| match error {
         ureq::Error::StatusCode(status) => bad(format!("Beta file: HTTP {status}")),
         ureq::Error::BodyExceedsLimit(_) => bad("Beta file too large".into()),
-        error => UpdateError::Network(error.to_string()),
+        error => CheckProblem::request(error),
     };
     let unsafe_download = |why: String| UpdateError::UnsafeDownload(why);
     let agent = agent(Duration::from_secs(10));
@@ -1275,10 +1287,11 @@ pub enum Failure {
 impl From<&UpdateError> for Failure {
     fn from(error: &UpdateError) -> Self {
         match error {
-            UpdateError::Network(_) | UpdateError::BadManifest(_) | UpdateError::Cancelled => {
-                Self::Download
-            }
-            UpdateError::UnsafeDownload(_) => Self::Damaged,
+            UpdateError::Request(_)
+            | UpdateError::Network(_)
+            | UpdateError::BadManifest(_)
+            | UpdateError::Cancelled => Self::Download,
+            UpdateError::UnsafeDownload(_) | UpdateError::NotOffered => Self::Damaged,
             UpdateError::Launch(_) => Self::Start,
         }
     }
@@ -1307,7 +1320,7 @@ pub enum CheckStatus {
     Checking,
     UpToDate,
     Available,
-    Failed,
+    Failed(CheckProblem),
 }
 
 /// What the line about updates says.
@@ -1338,8 +1351,8 @@ pub struct State {
     /// Betas are offered too: on a Beta build unless the user turned it off,
     /// on a finished version only when they turned it on (Settings).
     beta_updates: bool,
-    /// The last look for a Beta got no answer.
-    beta_unknown: bool,
+    /// The last look for a Beta failed or returned an unusable answer.
+    beta_problem: Option<CheckProblem>,
     manual_check: bool,
     saved: Saved,
     /// The release being downloaded, waited for or installed. The helper
@@ -1501,7 +1514,7 @@ impl State {
             current: current.into(),
             auto,
             beta_updates: is_beta(current),
-            beta_unknown: false,
+            beta_problem: None,
             manual_check: false,
             saved,
             chosen: None,
@@ -1575,11 +1588,11 @@ impl State {
     /// checks, or is older than one verified before, is not offered, and
     /// neither is the one saved before it.
     fn finish_beta(&mut self, result: Result<Release, UpdateError>) {
-        self.beta_unknown = matches!(result, Err(UpdateError::Network(_)));
+        self.beta_problem = None;
         match result {
             Ok(release) => match &self.saved.beta_highest {
                 Some(highest) if newer(highest, &release.version) => {
-                    tracing::warn!(version = %release.version, %highest, "Older Beta refused");
+                    self.beta_problem = Some(CheckProblem::Verification);
                     self.saved.beta = None;
                 }
                 _ => {
@@ -1587,13 +1600,26 @@ impl State {
                     self.saved.beta = Some(release);
                 }
             },
-            Err(error @ UpdateError::Network(_)) => {
-                tracing::info!(%error, "Beta check unavailable");
-            }
-            Err(error) => {
-                tracing::warn!(%error, "Beta release refused");
+            // Nothing is wrong on this PC and there is nothing to try.
+            Err(UpdateError::NotOffered) => {
+                tracing::info!("The newest Beta isn't offered yet");
                 self.saved.beta = None;
             }
+            Err(error) => {
+                self.beta_problem = Some(CheckProblem::of(&error));
+                if !matches!(error, UpdateError::Request(_) | UpdateError::Network(_)) {
+                    self.saved.beta = None;
+                }
+            }
+        }
+    }
+
+    /// A separate look at the Beta alone, just before an install. In a
+    /// combined check, finish_check reports both answers in the same line.
+    fn recheck_beta(&mut self, result: Result<Release, UpdateError>) {
+        self.finish_beta(result);
+        if let Some(reason) = self.beta_problem.take() {
+            tracing::warn!(?reason, "Beta check failed");
         }
     }
 
@@ -1649,23 +1675,29 @@ impl State {
         self.saved.checked_at = Some(now);
         // Offline, the saved release is offered as before.
         self.recheck = false;
+        let beta = self.beta_problem.take().filter(|_| self.beta_updates);
         match result {
             Ok(release) => {
                 self.saved.latest = Some(release);
-                self.check = if let Some(release) = self.available() {
+                self.check = if let Some(reason) = beta {
+                    tracing::warn!(?reason, "Beta check failed");
+                    CheckStatus::Failed(reason)
+                } else if let Some(release) = self.available() {
                     tracing::info!(version = %release.version, manual, "Update available");
                     CheckStatus::Available
-                } else if self.beta_updates && self.beta_unknown {
-                    tracing::info!(manual, "Update check couldn't ask for a Beta");
-                    CheckStatus::Failed
                 } else {
                     tracing::info!(manual, "Update check found no newer version");
                     CheckStatus::UpToDate
                 };
             }
             Err(error) => {
-                tracing::info!(%error, "Update check unavailable");
-                self.check = CheckStatus::Failed;
+                let reason = CheckProblem::of(&error);
+                if let Some(beta) = beta {
+                    tracing::warn!(?reason, ?beta, "Update check failed");
+                } else {
+                    tracing::warn!(?reason, "Update check failed");
+                }
+                self.check = CheckStatus::Failed(reason);
             }
         }
         if manual {
@@ -2545,7 +2577,7 @@ impl Worker {
                     // here, rather than failing the download's hash check.
                     if release.is_beta() {
                         let latest = fetch_beta(&self.endpoints);
-                        self.update(|state| state.finish_beta(latest));
+                        self.update(|state| state.recheck_beta(latest));
                     }
                     if !self.update(|state| state.download_starts(&release)) {
                         (self.wake)();

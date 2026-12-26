@@ -187,10 +187,13 @@ again. On Wi-Fi, tap **Try again** or your PC on the iPad. On a cable, click
 **Connect again** on the PC, or plug the cable in again. If you clicked **Stop**
 on the PC, click **Start streaming** there first.
 
-To mirror one particular monitor, open **Settings**, click **Advanced** and
-choose it under **Mirror this monitor**.
+You can also switch between **Second screen** and **Mirror** on the iPad,
+in the controls over the picture.
 
-You can also choose on the iPad, in the controls over the picture.
+With **Mirror** selected on Windows, click the monitor you want in the picture
+at the top of the PC window. You can also press **Tab** to reach the monitor
+and **Space** to choose it. The choice appears when you have more than one
+monitor or when the one you chose is missing.
 
 ## Draw with Apple Pencil (optional)
 
@@ -336,6 +339,8 @@ It's in **Settings** too, and on the PC under **Help**.
 
 In the PC window's **Settings**, **Check for updates automatically** turns the
 daily check on or off. **Check now**, under **Advanced**, checks right away.
+If that check fails, the same row explains what happened. You can still
+install a version the PC found earlier if it remains on offer.
 
 **On the iPad:** open [EternalMonitor in the App Store](https://apps.apple.com/app/id6774838098)
 and tap **Update** if an update is available.
@@ -442,6 +447,7 @@ while it doesn't know which one you have. If your problem isn't here, see [Known
 | **Sorry, the cable didn't connect** | The PC couldn't reach the iPad over the cable by itself. | Click **Install**, or **Use Apple Devices** if you have it. **Use Wi-Fi** goes on without the cable. |
 | **Windows is still getting ready for your iPad** | Windows sets up a new iPad and gets what it needs from the internet. | Connect the PC to the internet and wait a few minutes. Wi-Fi works meanwhile. |
 | **Video is using the processor instead of the graphics card** | The graphics card couldn't encode the video, so the picture may lag and the PC may run hot. | If the message has **Use recommended settings**, click it. Otherwise update the graphics driver from NVIDIA, AMD or Intel, then click **Restart** if the message has it, or quit EternalMonitor and open it again. Some graphics cards can't encode video at all. |
+| **The monitor you chose isn't connected** | Mirror uses the main monitor while the one you chose is away. | Reconnect it, choose another monitor in the picture above, or click **Use the main monitor** to follow the Windows main display. |
 | **The second screen didn't start** | The iPad couldn't become a second screen, so it shows your main screen instead. **What happened** says why. | **Windows' display driver stopped responding. Restart the PC to use the second screen.** Restart Windows; this message has no button. **The second screen isn't installed…** or **Part of the EternalMonitor install is missing or blocked…** Click **Download installer** and run EternalMonitor-Setup.exe. It closes EternalMonitor and puts back what is missing. Connect the iPad again, and click **Fix it** only if the message comes back. **Windows didn't add the second screen in time…** Click **Fix it**. If it keeps happening, run EternalMonitor-Setup.exe again. When the line ends with **EternalMonitor also tries again by itself later.**, EternalMonitor remembers the failure on this PC, even after it closes, so iPads that connect get your main screen right away. It tries the second screen again by itself when an iPad connects after a wait of an hour at first, growing to a week if it keeps failing. After a graphics driver, Windows or EternalMonitor update, it tries again the next time it opens. Click **Fix it** to try now. |
 | **The picture keeps freezing** | The picture stopped several times within a minute. | Click **Fix it**. EternalMonitor tries what usually helps, one thing at a time, and tells you what it changed. |
 | **Paused** | Your iPad is connected, but Windows stopped sharing the screen. The message at the top of the window says why. The iPad keeps the last picture. | Follow that message. The picture comes back by itself once Windows allows it. |
@@ -455,6 +461,13 @@ while it doesn't know which one you have. If your problem isn't here, see [Known
 | **Update this PC to connect your iPad** | EternalMonitor on the PC is older than the iPad app. | Click **Update now**. If the button says **Check for updates** instead, the PC doesn't know about the new version yet: click it, then click **Update now** when it appears. If it still finds nothing, click **Download from the website** and run the installer. |
 | **Your iPad app is out of date** | The connected iPad has an app older than 0.3.2. It still works. | Update EternalMonitor on the iPad in the App Store or, for beta builds, in TestFlight. |
 | **… is ready**, with EternalMonitor and the version, or **A new Beta is ready** | There is an update for the PC. **What's new** shows what it brings. | Click **Update now**, or **When I'm done** to finish your session first. |
+| **Connect this PC to the internet to check for updates.** or **This PC couldn't reach the update site, so check your internet connection.** | The PC couldn't get online or reach the site. | Check that a website opens on this PC, then click **Check now**. |
+| **This PC can't find the update site by name, so try another network.** | The PC couldn't find the site's address. | Try another network, then click **Check now**. |
+| **The update connection was refused, so try another network.** or **The update connection was interrupted, so try again or switch networks.** | The connection was refused or cut short. | Try again on another network. |
+| **Check this PC's date and time because the update site's certificate couldn't be verified.** | This PC couldn't confirm the site's identity. | In Windows, check **Settings → Time & language → Date & time**, then try again. |
+| **A secure connection to the update site failed, so try another network.** | The PC couldn't set up a secure connection. | Try another network. |
+| **The update site took too long to respond, so try again later.** or **The update site returned an error, so try again later.** | The check timed out or the site reported an error. | Click **Check now** again later. |
+| **The update information couldn't be verified, so try again later.** | The reply didn't contain the expected update information or it didn't pass the checks. | If the network asks you to sign in, do that first. Try the check again later. |
 | **It updates when you disconnect** | The update waits until your iPad disconnects. | Go on as long as you like. **Do it now** ends the session and updates at once, **Cancel** drops it. |
 | **Not updated. Windows needs a Yes** | Windows asked for permission and didn't get it. Nothing was changed. | Click **Try again**, then **Yes** when Windows asks. |
 | **The download didn't come through** or **The update couldn't start** | Nothing was changed. | Check the internet, then click **Try again**. If it fails again, click **Download from the website** and run the installer. |
