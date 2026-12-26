@@ -323,3 +323,15 @@ test('a missing WebRTC connection is distinct from a missing video codec', async
   await connection.open({}, '');
   assert.deepEqual(reasons, ['web_rtc']);
 });
+
+test('a code keeps its digits however they are written', async () => {
+  const source = await readFile(new URL('../host/src/browser/page/words.js', import.meta.url), 'utf8');
+  const globals = "const navigator = {languages:['en']}, document = {documentElement:{}};";
+  const {codeDigits} = await import('data:text/javascript;base64,' + Buffer.from(globals + source).toString('base64'));
+  for (const text of ['012 345', '012-345', '٠١٢٣٤٥', '۰۱۲۳۴۵', '０１２３４５', '०१२३४५', 'Code: 012345.', '0123456']) {
+    assert.equal(codeDigits(text), '012345');
+  }
+  assert.equal(codeDigits('٦٧٨٩ ۶۷۸۹'), '678967');
+  assert.equal(codeDigits('６７８９ ६७८९'), '678967');
+  assert.equal(codeDigits('no code'), '');
+});

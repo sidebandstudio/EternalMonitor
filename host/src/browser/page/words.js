@@ -1,5 +1,5 @@
 const en = {
-  web_rtc: "Open this link in a browser with WebRTC enabled.",
+  web_rtc: "This browser can't show your PC. Try Chrome, Edge, Firefox or Safari.",
   address: "Type the full address shown on your PC, including # and everything after it.",
   invite: "On your PC, choose Add a browser and scan the QR code or open the full address.",
   here: "Show it here",
@@ -44,7 +44,7 @@ const en = {
 
 const tables = {en,
   de: {
-    web_rtc: "Öffne diesen Link in einem Browser mit aktiviertem WebRTC.",
+    web_rtc: "Dieser Browser kann deinen PC nicht anzeigen. Versuche es mit Chrome, Edge, Firefox oder Safari.",
     address: "Gib die ganze Adresse vom PC ein, einschließlich # und allem danach.",
     invite: "Wähle am PC „Browser hinzufügen“ und scanne den QR-Code oder öffne die vollständige Adresse.",
     here: "Hier anzeigen",
@@ -131,7 +131,7 @@ const tables = {en,
     saving_failed: "Versuche es erneut, ohne diesen Browser zu speichern.",
   },
   ar: {
-    web_rtc: "افتح هذا الرابط في متصفح يدعم WebRTC ويفعّله.",
+    web_rtc: "لا يستطيع هذا المتصفح عرض الكمبيوتر. جرّب Chrome أو Edge أو Firefox أو Safari.",
     address: "اكتب العنوان الكامل الظاهر على الكمبيوتر، بما في ذلك # وكل ما يليه.",
     invite: "على الكمبيوتر، اختر «إضافة متصفح» ثم امسح رمز QR أو افتح العنوان الكامل.",
     here: "عرضها هنا",
@@ -218,7 +218,7 @@ const tables = {en,
     saving_failed: "حاول مجددًا دون تذكّر هذا المتصفح.",
   },
   es: {
-    web_rtc: "Abre el enlace en un navegador con WebRTC activado.",
+    web_rtc: "Este navegador no puede mostrar tu PC. Prueba con Chrome, Edge, Firefox o Safari.",
     address: "Escribe la dirección completa del PC, incluido # y todo lo que le sigue.",
     invite: "En el PC, elige «Añadir un navegador» y escanea el código QR o abre la dirección completa.",
     here: "Mostrar aquí",
@@ -305,7 +305,7 @@ const tables = {en,
     saving_failed: "Inténtalo de nuevo sin recordar este navegador.",
   },
   fr: {
-    web_rtc: "Ouvrez ce lien dans un navigateur où WebRTC est activé.",
+    web_rtc: "Ce navigateur ne peut pas afficher votre PC. Essayez Chrome, Edge, Firefox ou Safari.",
     address: "Saisissez l’adresse complète affichée sur le PC, y compris le # et tout ce qui suit.",
     invite: "Sur le PC, choisissez « Ajouter un navigateur », puis scannez le code QR ou ouvrez l’adresse complète.",
     here: "Afficher ici",
@@ -392,7 +392,7 @@ const tables = {en,
     saving_failed: "Réessayez sans mémoriser ce navigateur.",
   },
   pt: {
-    web_rtc: "Abra o link em um navegador com WebRTC ativado.",
+    web_rtc: "Este navegador não consegue mostrar seu PC. Tente o Chrome, Edge, Firefox ou Safari.",
     address: "Digite o endereço completo que aparece no PC, incluindo # e tudo o que vem depois.",
     invite: "No PC, escolha “Adicionar navegador” e leia o código QR ou abra o endereço completo.",
     here: "Mostrar aqui",
@@ -479,7 +479,7 @@ const tables = {en,
     saving_failed: "Tente de novo sem lembrar deste navegador.",
   },
   ja: {
-    web_rtc: "WebRTC が有効なブラウザでこのリンクを開いてください。",
+    web_rtc: "このブラウザでは PC を表示できません。Chrome、Edge、Firefox、Safari をお試しください。",
     address: "# とその後の文字も含め、PC に表示されたアドレスをすべて入力してください。",
     invite: "PC で「ブラウザを追加」を選び、QR コードを読み取るか、アドレス全体を開いてください。",
     here: "ここに表示",
@@ -566,7 +566,7 @@ const tables = {en,
     saving_failed: "このブラウザを記憶せずにやり直してください。",
   },
   ko: {
-    web_rtc: "WebRTC가 켜진 브라우저에서 이 링크를 여세요.",
+    web_rtc: "이 브라우저에서는 PC를 표시할 수 없습니다. Chrome, Edge, Firefox 또는 Safari를 사용해 보세요.",
     address: "#과 그 뒤의 문자까지 PC에 표시된 전체 주소를 입력하세요.",
     invite: "PC에서 ‘브라우저 추가’를 선택한 다음 QR 코드를 스캔하거나 전체 주소를 여세요.",
     here: "여기에 표시",
@@ -653,7 +653,7 @@ const tables = {en,
     saving_failed: "이 브라우저를 기억하지 않고 다시 시도하세요.",
   },
   zh: {
-    web_rtc: "请使用已启用 WebRTC 的浏览器打开此链接。",
+    web_rtc: "此浏览器无法显示电脑画面。请试试 Chrome、Edge、Firefox 或 Safari。",
     address: "输入电脑上显示的完整地址，包括 # 及其后的所有字符。",
     invite: "在电脑上选择“添加浏览器”，然后扫描二维码或打开完整地址。",
     here: "在此显示",
@@ -740,7 +740,7 @@ const tables = {en,
     saving_failed: "请取消记住此浏览器后重试。",
   },
   ru: {
-    web_rtc: "Откройте ссылку в браузере с включённым WebRTC.",
+    web_rtc: "Этот браузер не может показать экран ПК. Попробуйте Chrome, Edge, Firefox или Safari.",
     address: "Введите весь адрес с ПК, включая # и всё после него.",
     invite: "На ПК выберите «Добавить браузер» и отсканируйте QR-код или откройте полный адрес.",
     here: "Показать здесь",
@@ -827,7 +827,7 @@ const tables = {en,
     saving_failed: "Попробуйте снова без сохранения браузера.",
   },
   hi: {
-    web_rtc: "इस लिंक को ऐसे ब्राउज़र में खोलें जिसमें WebRTC चालू हो।",
+    web_rtc: "यह ब्राउज़र पीसी नहीं दिखा सकता। Chrome, Edge, Firefox या Safari आज़माएँ।",
     address: "पीसी पर दिख रहा पूरा पता लिखें, जिसमें # और उसके बाद का सब कुछ शामिल हो।",
     invite: "पीसी पर “ब्राउज़र जोड़ें” चुनें और QR कोड स्कैन करें या पूरा पता खोलें।",
     here: "यहाँ दिखाएँ",
@@ -921,3 +921,11 @@ const language = (navigator.languages || [navigator.language])
 document.documentElement.lang = ({zh: 'zh-Hans', pt: 'pt-BR'})[language] || language;
 document.documentElement.dir = language === 'ar' ? 'rtl' : 'ltr';
 export const words = tables[language];
+
+// The six digits of a code, however they were written: with spaces or a
+// dash, or with Arabic, Persian, Hindi or full-width digits.
+export function codeDigits(text) {
+  return text.replace(/[٠-٩۰-۹０-９]/g, d => d.charCodeAt(0) & 15)
+    .replace(/[०-९]/g, d => d.charCodeAt(0) - 0x966)
+    .replace(/[^0-9]/g, '').slice(0, 6);
+}

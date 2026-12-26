@@ -2,7 +2,7 @@
 // pairing can be tried again without another action from the user.
 import {Connection, invitation, Playback, screenSize} from './connection.js';
 import {Controls} from './input.js';
-import {words as w} from './words.js';
+import {words as w, codeDigits} from './words.js';
 
 const $ = id => document.getElementById(id);
 const video = $('display'), player = $('player'), toolbar = $('toolbar');
@@ -77,13 +77,15 @@ function digits() {
 function enter(value) {
   if (connection || saved || code.disabled) return;
   code.removeAttribute('aria-invalid');
-  // A pasted code may have spaces, a dash, or Arabic or Persian digits.
-  const clean = value.replace(/[٠-٩۰-۹]/g, d => d.charCodeAt(0) & 15).replace(/[^0-9]/g, '').slice(0, 6);
+  const clean = codeDigits(value);
   if (clean !== code.value) code.value = clean;
   digits();
   if (clean.length === 6) $('connect').requestSubmit();
 }
-code.oninput = () => enter(code.value);
+// A Japanese or Chinese keyboard composes its digits. Changing the field
+// before it is done would throw them away.
+code.oninput = event => event.isComposing ? digits() : enter(code.value);
+code.oncompositionend = () => enter(code.value);
 code.onpaste = event => {
   if (!event.clipboardData) return;
   event.preventDefault();
