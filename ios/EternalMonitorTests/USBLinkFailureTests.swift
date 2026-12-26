@@ -1056,7 +1056,7 @@ final class USBLinkFailureTests: XCTestCase {
         let attic = Data(33...48), none = Data(count: 16)
         // What the PC on the cable sends, and the name of the one on Wi-Fi.
         for (sent, last, falls) in [(none, "Attic PC", false), (Data(17...32), "Attic PC", false),
-                                    (none, "Test PC", true), (attic, "Attic PC", true)] {
+                                    (none, "Test PC", false), (attic, "Attic PC", true)] {
             let what = "sent \(sent.first ?? 0), last \(last)"
             let wifi = FakeUDPHost()
             enableWiFiFallback(to: wifi)
@@ -1072,6 +1072,48 @@ final class USBLinkFailureTests: XCTestCase {
             if !falls { XCTAssertEqual(manager.problem, .lost(.cableUnplugged), what) }
             let attempts = await Task.detached { wifi.helloAttempts(within: falls ? 3 : 1) }.value
             XCTAssertEqual(attempts > 0, falls, what)
+        }
+    }
+
+    func testSameNameAloneCannotMoveTheCablePictureToWiFi() async throws {
+        for token in [Data(17...32), Data(count: 16)] {
+            let wifi = FakeUDPHost()
+            enableWiFiFallback(to: wifi)
+            let pairings = PairingStore(storage: MemoryPairingStorage())
+            let (manager, cable) = try await streamOverCable(timing: fast, token: token, pairings: pairings)
+            defer { manager.cancel(); cable.stop() }
+            unplug()
+            try await until("cable ended") { manager.state == .disconnected }
+            XCTAssertEqual(manager.problem, .lost(.cableUnplugged))
+            let attempts = await Task.detached { wifi.helloAttempts(within: 0.6) }.value
+            XCTAssertEqual(attempts, 0)
+            XCTAssertEqual(manager.holdsPicture, PairingStore.valid(token))
+        }
+    }
+
+    func testPairedWiFiReturnWaitsForVideoAndRejectsAnotherPairing() async throws {
+        for same in [true, false] {
+            let wifi = FakeUDPHost()
+            enableWiFiFallback(to: wifi)
+            let pairings = PairingStore(storage: MemoryPairingStorage())
+            let token = Data(17...32)
+            try pairings.save(token: token, hostName: "Test PC", address: PairingStore.address(host: "127.0.0.1", port: wifi.port))
+            let (manager, link) = try await streamOverCable(timing: answering, token: token, pairings: pairings)
+            defer { link.stop(); manager.cancel() }
+            unplug()
+            let accepted = await Task.detached { wifi.acceptSession(authToken: same ? token : Data(33...48)) }.value
+            XCTAssertTrue(accepted)
+            try await until("the PC answered") { manager.hostInfo != nil || !manager.holdsPicture }
+            if same {
+                XCTAssertTrue(manager.holdsPicture)
+                wifi.sendKeyframe(try FakeUDPHost.keyframe())
+                try await until("picture on Wi-Fi") { manager.state == .connected }
+            } else {
+                XCTAssertNil(manager.hostInfo)
+                XCTAssertEqual(manager.state, .disconnected)
+                XCTAssertEqual(try pairings.token(address: PairingStore.address(host: "127.0.0.1", port: wifi.port)), token)
+            }
+            XCTAssertFalse(manager.holdsPicture)
         }
     }
 
@@ -1238,7 +1280,9 @@ final class USBLinkFailureTests: XCTestCase {
     func testTheCableCameOutStaysWithWiFiOff() async throws {
         let wifi = FakeUDPHost()
         enableWiFiFallback(to: wifi)
-        let (manager, link) = try await streamOverCable(timing: fast, wifi: { _ in OfflineLink() })
+        let pairings = PairingStore(storage: MemoryPairingStorage())
+        try pairings.save(token: Data(17...32), hostName: "Test PC", address: PairingStore.address(host: "127.0.0.1", port: wifi.port))
+        let (manager, link) = try await streamOverCable(timing: fast, pairings: pairings, wifi: { _ in OfflineLink() })
         defer { link.stop(); manager.cancel() }
         unplug()
         try await until("looking on Wi-Fi") { manager.lostPC?.onNetwork == false }
