@@ -24,10 +24,11 @@ pub(crate) fn try_extend(before: &Monitor, selected: impl Fn() -> bool) {
     {
         return;
     }
-    let Some((paths, mut modes)) = display_config(QDC_ALL_PATHS) else {
+    let Some(initial) = display_config(QDC_ALL_PATHS) else {
         return;
     };
-    let Some(pair) = split(before, &paths, &mut modes, monitor_path) else {
+    let mut modes = initial.1.clone();
+    let Some(pair) = split(before, &initial.0, &mut modes, monitor_path) else {
         return;
     };
     let set = |action| unsafe {
@@ -53,11 +54,115 @@ pub(crate) fn try_extend(before: &Monitor, selected: impl Fn() -> bool) {
     if now != current || !selected() {
         return;
     }
+    let Some(latest) = display_config(QDC_ALL_PATHS) else {
+        return;
+    };
+    if !unchanged(&initial, &latest) || !selected() {
+        return;
+    }
     let code = set(SDC_APPLY);
+    let matched =
+        display_config(QDC_ALL_PATHS).is_some_and(|actual| applied(&pair, &modes, &actual));
     tracing::info!(
         code,
-        "Asked Windows to extend the desktop onto the virtual display"
+        matched,
+        "Checked the desktop after asking Windows for a separate second screen"
     );
+}
+
+// QDC_ALL_PATHS is queried without virtual mode awareness. Compare the
+// selected union members, never padding or the unused bytes of a mode.
+fn same_path(a: &DISPLAYCONFIG_PATH_INFO, b: &DISPLAYCONFIG_PATH_INFO) -> bool {
+    let (x, y) = (a.sourceInfo, b.sourceInfo);
+    let (p, q) = (a.targetInfo, b.targetInfo);
+    a.flags == b.flags
+        && x.adapterId == y.adapterId
+        && x.id == y.id
+        && x.statusFlags == y.statusFlags
+        && p.adapterId == q.adapterId
+        && p.id == q.id
+        && p.outputTechnology == q.outputTechnology
+        && p.rotation == q.rotation
+        && p.scaling == q.scaling
+        && p.refreshRate == q.refreshRate
+        && p.scanLineOrdering == q.scanLineOrdering
+        && p.targetAvailable == q.targetAvailable
+        && p.statusFlags == q.statusFlags
+}
+
+fn same_mode(a: &DISPLAYCONFIG_MODE_INFO, b: &DISPLAYCONFIG_MODE_INFO) -> bool {
+    use windows::Win32::Devices::Display::{
+        DISPLAYCONFIG_MODE_INFO_TYPE_DESKTOP_IMAGE, DISPLAYCONFIG_MODE_INFO_TYPE_TARGET,
+    };
+    if a.infoType != b.infoType || a.id != b.id || a.adapterId != b.adapterId {
+        return false;
+    }
+    unsafe {
+        match a.infoType {
+            DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE => a.Anonymous.sourceMode == b.Anonymous.sourceMode,
+            DISPLAYCONFIG_MODE_INFO_TYPE_DESKTOP_IMAGE => {
+                a.Anonymous.desktopImageInfo == b.Anonymous.desktopImageInfo
+            }
+            DISPLAYCONFIG_MODE_INFO_TYPE_TARGET => {
+                let x = a.Anonymous.targetMode.targetVideoSignalInfo;
+                let y = b.Anonymous.targetMode.targetVideoSignalInfo;
+                x.pixelRate == y.pixelRate
+                    && x.hSyncFreq == y.hSyncFreq
+                    && x.vSyncFreq == y.vSyncFreq
+                    && x.activeSize == y.activeSize
+                    && x.totalSize == y.totalSize
+                    && x.Anonymous.videoStandard == y.Anonymous.videoStandard
+                    && x.scanLineOrdering == y.scanLineOrdering
+            }
+            _ => false,
+        }
+    }
+}
+
+type Config = (Vec<DISPLAYCONFIG_PATH_INFO>, Vec<DISPLAYCONFIG_MODE_INFO>);
+
+fn indices(path: &DISPLAYCONFIG_PATH_INFO) -> [u32; 2] {
+    unsafe {
+        [
+            path.sourceInfo.Anonymous.modeInfoIdx,
+            path.targetInfo.Anonymous.modeInfoIdx,
+        ]
+    }
+}
+
+fn unchanged((paths, modes): &Config, (now, current): &Config) -> bool {
+    paths.len() == now.len()
+        && modes.len() == current.len()
+        && paths
+            .iter()
+            .zip(now)
+            .all(|(a, b)| same_path(a, b) && indices(a) == indices(b))
+        && modes.iter().zip(current).all(|(a, b)| same_mode(a, b))
+}
+
+// Applying a layout can reorder both arrays. Match the two active paths
+// by their endpoints, then compare the actual modes at their new indices.
+fn applied(
+    pair: &[DISPLAYCONFIG_PATH_INFO; 2],
+    modes: &[DISPLAYCONFIG_MODE_INFO],
+    (paths, current): &Config,
+) -> bool {
+    let active = paths.iter().filter(|p| p.flags & ACTIVE != 0);
+    active.clone().count() == 2
+        && pair.iter().all(|wanted| {
+            active.clone().any(|actual| {
+                same_path(wanted, actual)
+                    && indices(wanted)
+                        .into_iter()
+                        .zip(indices(actual))
+                        .all(
+                            |(i, j)| match (modes.get(i as usize), current.get(j as usize)) {
+                                (Some(a), Some(b)) => same_mode(a, b),
+                                _ => i == u32::MAX && j == u32::MAX,
+                            },
+                        )
+            })
+        })
 }
 
 fn split(
@@ -158,6 +263,64 @@ mod tests {
             2 => "DISPLAY#MTT1337".into(),
             _ => "dock".into(),
         }
+    }
+
+    #[test]
+    fn validation_expires_even_when_the_monitor_names_and_dimensions_are_unchanged() {
+        use windows::Win32::Devices::Display::{
+            DISPLAYCONFIG_MODE_INFO_TYPE_TARGET, DISPLAYCONFIG_ROTATION_ROTATE180,
+        };
+        let mut source = DISPLAYCONFIG_MODE_INFO {
+            infoType: DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE,
+            ..Default::default()
+        };
+        source.Anonymous.sourceMode = DISPLAYCONFIG_SOURCE_MODE {
+            width: 3840,
+            height: 2160,
+            ..Default::default()
+        };
+        let target = DISPLAYCONFIG_MODE_INFO {
+            infoType: DISPLAYCONFIG_MODE_INFO_TYPE_TARGET,
+            ..Default::default()
+        };
+        let mut panel = path(1, 0, true);
+        panel.targetInfo.Anonymous.modeInfoIdx = 2;
+        let mut tablet = path(2, 1, true);
+        tablet.sourceInfo.Anonymous.modeInfoIdx = 1;
+        tablet.targetInfo.Anonymous.modeInfoIdx = 3;
+        let other = DISPLAYCONFIG_MODE_INFO { id: 1, ..source };
+        let config = (vec![panel, tablet], vec![source, other, target, target]);
+        let pair = [panel, tablet];
+        assert!(unchanged(&config, &config));
+        assert!(applied(&pair, &config.1, &config));
+        for change in 0..8 {
+            let mut new = config.clone();
+            match change {
+                0 => new.0[0].targetInfo.rotation = DISPLAYCONFIG_ROTATION_ROTATE180,
+                1 => new.0[1].targetInfo.refreshRate.Numerator = 60,
+                2 => new.0[1].sourceInfo.id = 3,
+                3 => new.1[0].Anonymous.sourceMode.position.x = 100,
+                4 => new.1[1].Anonymous.sourceMode.width = 1080,
+                5 => {
+                    new.1[2]
+                        .Anonymous
+                        .targetMode
+                        .targetVideoSignalInfo
+                        .pixelRate = 42
+                }
+                6 => new.0.push(path(3, 3, true)),
+                _ => new.0[0].sourceInfo.Anonymous.modeInfoIdx = 1,
+            }
+            assert!(!unchanged(&config, &new));
+            assert!(!applied(&pair, &config.1, &new));
+        }
+        let mut reordered = config.clone();
+        reordered.0.reverse();
+        reordered.1.swap(0, 1);
+        reordered.0[0].sourceInfo.Anonymous.modeInfoIdx = 0;
+        reordered.0[1].sourceInfo.Anonymous.modeInfoIdx = 1;
+        assert!(!unchanged(&config, &reordered));
+        assert!(applied(&pair, &config.1, &reordered));
     }
 
     #[test]
