@@ -253,6 +253,24 @@ impl Rest {
     }
 }
 
+/// EternalMonitor patch: wgpu reports a failed configure through the device
+/// callback. Check it again before asking that surface for its first frame.
+/// A zero-sized window hasn't been configured at all yet.
+#[doc(hidden)]
+pub fn acquire_frame<T>(
+    lost: &AtomicBool,
+    width: u32,
+    height: u32,
+    configure: impl FnOnce(),
+    acquire: impl FnOnce() -> T,
+) -> Option<T> {
+    if width == 0 || height == 0 || lost.load(Ordering::SeqCst) {
+        return None;
+    }
+    configure();
+    (!lost.load(Ordering::SeqCst)).then(acquire)
+}
+
 struct SurfaceState {
     surface: wgpu::Surface<'static>,
     alpha_mode: wgpu::CompositeAlphaMode,
@@ -1214,24 +1232,36 @@ impl Painter {
             return vsync_sec;
         }
 
-        if surface_state.needs_reconfigure {
-            Self::configure_surface(
-                surface_state,
-                render_state,
-                &self.config.surface,
-                &self.device_lost,
-            );
-            surface_state.needs_reconfigure = false;
-        }
-
-        let output_frame = {
-            profiling::scope!("get_current_texture");
-            // This is what vsync-waiting happens on my Mac.
-            let start = web_time::Instant::now();
-            let output_frame = surface_state.surface.get_current_texture();
-            vsync_sec += start.elapsed().as_secs_f32();
-            output_frame
+        let output_frame = acquire_frame(
+            &self.device_lost,
+            surface_state.width,
+            surface_state.height,
+            || {
+                if surface_state.needs_reconfigure {
+                    Self::configure_surface(
+                        surface_state,
+                        render_state,
+                        &self.config.surface,
+                        &self.device_lost,
+                    );
+                }
+            },
+            || {
+                profiling::scope!("get_current_texture");
+                let start = web_time::Instant::now();
+                let frame = surface_state.surface.get_current_texture();
+                vsync_sec += start.elapsed().as_secs_f32();
+                frame
+            },
+        );
+        let Some(output_frame) = output_frame else {
+            SKIPPED_FRAMES.fetch_add(1, Ordering::SeqCst);
+            if self.device_lost.load(Ordering::SeqCst) {
+                self.context.request_repaint_of(viewport_id);
+            }
+            return vsync_sec;
         };
+        surface_state.needs_reconfigure = false;
 
         let output_frame = match output_frame {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
