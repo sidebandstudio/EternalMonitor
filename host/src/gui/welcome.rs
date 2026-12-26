@@ -421,7 +421,7 @@ impl AnalyzerApp {
                 false => tr("Turn your iPad into a second screen"),
             })
         };
-        let iphones = welcome.app.store.has_iphone();
+        let iphones = welcome.app.store.has_iphone(self.build);
         let titles = (title(iphones), title(!iphones));
         let (mut has_it, mut here_too) = (false, false);
         // Whoever wants the Beta on their iPad finds this PC's here too.

@@ -12,9 +12,6 @@ use super::theme::*;
 use super::{desk, widgets};
 use crate::i18n::tr;
 
-/// Whether the finished app runs on an iPhone. Until then only its Beta does.
-const IPHONE_IN_STORE: bool = false;
-
 const IPAD: Vec2 = vec2(232.0, 308.0);
 const TILE: f32 = 180.0;
 /// Between the iPad and the choice, and between that and the words.
@@ -38,6 +35,19 @@ impl Store {
         }
     }
 
+    /// The website's page with newer builds like this one.
+    pub(super) fn website(self) -> &'static str {
+        match self {
+            Self::AppStore => crate::updates::WEBSITE_DOWNLOAD,
+            Self::Beta => crate::updates::WEBSITE_BETA,
+        }
+    }
+
+    /// Where the app is.
+    pub(super) fn link(self) -> &'static str {
+        self.page().1
+    }
+
     /// Its app and its page. Neither is a secret.
     fn page(self) -> (&'static str, &'static str) {
         match self {
@@ -46,8 +56,10 @@ impl Store {
         }
     }
 
-    pub(super) fn has_iphone(self) -> bool {
-        IPHONE_IN_STORE || self == Self::Beta
+    /// Whether its app runs on an iPhone. The finished one does since the
+    /// finished version for the PC is out, which a Beta comes before.
+    pub(super) fn has_iphone(self, build: Self) -> bool {
+        self == Self::Beta || build == Self::AppStore
     }
 
     /// The logo hides some of it, so it says everything more than once.
@@ -218,7 +230,21 @@ mod tests {
     fn a_beta_starts_with_the_beta_of_the_app() {
         assert_eq!(Store::of("0.4.0"), Store::AppStore);
         assert_eq!(Store::of("0.4.0-beta.20261224.1"), Store::Beta);
-        assert!(Store::Beta.has_iphone());
+    }
+
+    #[test]
+    fn a_finished_version_goes_with_the_finished_app() {
+        let (finished, beta) = (Store::of("0.4.0"), Store::of("0.4.0-beta.20261224.1"));
+        assert!(finished.has_iphone(finished) && beta.has_iphone(beta));
+        assert!(!finished.has_iphone(beta), "it isn't in the App Store yet");
+        assert_eq!(
+            [finished.website(), beta.website()],
+            [
+                "https://eternalmonitor.dev/download.html",
+                "https://eternalmonitor.dev/download.html?channel=beta"
+            ]
+        );
+        assert_eq!(finished.link(), "https://apps.apple.com/app/id6774838098");
     }
 
     /// The smaller it is, the easier a camera reads it from a small window.
