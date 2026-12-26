@@ -49,6 +49,8 @@
 mod agent_asks;
 #[cfg(feature = "browser-viewer")]
 mod browser_card;
+#[cfg(feature = "browser-viewer")]
+mod browser_screen;
 mod cable_window;
 mod camera_card;
 mod connection_check;
@@ -995,6 +997,20 @@ impl AnalyzerApp {
             .shared
             .computer_plays_too
             .load(Ordering::SeqCst);
+        let (display, tablet, orientation) = (
+            &self.settings_capture_display,
+            self.tablet_mode(),
+            self.settings_vdd_orientation,
+        );
+        #[cfg(feature = "browser-viewer")]
+        let (display, tablet, orientation) = {
+            let screen = &self.asks.browser;
+            let (display, tablet) = screen
+                .display
+                .as_ref()
+                .map_or((display, tablet), |(name, tablet)| (name, *tablet));
+            (display, tablet, screen.orientation.unwrap_or(orientation))
+        };
         SettingsFile {
             new_ipads_normal_text,
             bitrate_mbps: self.settings_bitrate_mbps,
@@ -1012,13 +1028,9 @@ impl AnalyzerApp {
             beta_updates: self.settings_beta_updates,
             try_beta: self.settings_try_beta,
             browser_viewer: self.settings_browser_viewer,
-            capture_display: if self.settings_capture_display.is_empty() {
-                None
-            } else {
-                Some(self.settings_capture_display.clone())
-            },
+            capture_display: (!display.is_empty()).then(|| display.clone()),
             mirror_display: (!self.mirror_display.is_empty()).then(|| self.mirror_display.clone()),
-            tablet_mode: self.control.shared.tablet_requested.load(Ordering::SeqCst),
+            tablet_mode: tablet,
             tablet_display: (!self.settings_tablet_display.is_empty())
                 .then(|| self.settings_tablet_display.clone()),
             tablet_ring: self.control.shared.mark_pen.load(Ordering::SeqCst),
@@ -1040,7 +1052,7 @@ impl AnalyzerApp {
                 on_disk.mac_plays_too
             },
             vdd_match_resolution: self.settings_vdd_match,
-            vdd_orientation: self.settings_vdd_orientation,
+            vdd_orientation: orientation,
             start_on_boot: self.settings_start_on_boot,
             ask_start_on_boot: self.ask_start_on_boot,
             tour_due: self.tour_due,
@@ -1178,6 +1190,10 @@ impl AnalyzerApp {
     }
 
     fn set_capture_display(&mut self, display: String) {
+        #[cfg(feature = "browser-viewer")]
+        if !self.asks.browser.applying {
+            self.asks.browser.display = None;
+        }
         if self.settings_capture_display == display {
             return;
         }
@@ -1251,6 +1267,10 @@ impl AnalyzerApp {
     }
 
     fn set_screen_mode(&mut self, mode: ScreenMode, running: bool) {
+        #[cfg(feature = "browser-viewer")]
+        if !self.asks.browser.applying {
+            self.asks.browser.display = None;
+        }
         #[cfg(target_os = "macos")]
         if self.platform == Platform::Mac {
             self.set_mac_second_screen(mode == ScreenMode::Second, running);
@@ -1365,6 +1385,10 @@ impl AnalyzerApp {
     /// modes written for its iPad, changes its size at once and the stream
     /// goes on; otherwise the next start uses it.
     fn set_vdd_orientation(&mut self, orientation: crate::vdd_settings::Orientation) {
+        #[cfg(feature = "browser-viewer")]
+        if !self.asks.browser.applying {
+            self.asks.browser.orientation = None;
+        }
         self.settings_vdd_orientation = orientation;
         *self.control.shared.vdd_orientation.lock() = orientation;
         let live = self.second_screen_turns();

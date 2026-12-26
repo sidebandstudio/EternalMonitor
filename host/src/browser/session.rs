@@ -215,6 +215,14 @@ async fn enter(
     login.audio &= peer.takes_audio();
     let token = shared.pairing.lock().ack_token();
     let mut attempt = login.attempt(&token, shared.effective_fps())?;
+    // A read-only browser watches at the host's size. Zero denotes no
+    // requested panel size and leaves the driver's default modes in use.
+    if !login.input {
+        attempt.hello.screen_px_w = 0;
+        attempt.hello.screen_px_h = 0;
+        attempt.hello.screen_pt_w = 0;
+        attempt.hello.screen_pt_h = 0;
+    }
     if recovery {
         attempt.hello.feature_caps |= FEATURE_DEVICE_SETTINGS;
         if light {
@@ -271,6 +279,8 @@ async fn enter(
     }
     viewer.touch = touch;
     viewer.controls = controls && ack.host_caps & HOSTCAP_SCREEN_CONTROLS != 0;
+    viewer.input = login.input;
+    viewer.change_display = viewer.controls && login.input && !cfg!(target_os = "macos");
     // The browser is there: it just logged in.
     viewer.send(ControlMessage::Ping(Ping { t1_us: 0 })).await;
     Ok(Some(viewer))
@@ -337,6 +347,8 @@ struct Viewer {
     /// that, and has until the next one to arrive.
     seen_over: bool,
     controls: bool,
+    change_display: bool,
+    input: bool,
     touch: bool,
     recovery: bool,
     /// The original input choice, until the first request to slow down.
@@ -362,6 +374,8 @@ impl Viewer {
             host_heard: now(),
             seen_over: false,
             controls: false,
+            change_display: false,
+            input: false,
             touch: false,
             recovery: false,
             rate_flags: None,
@@ -446,7 +460,7 @@ impl Viewer {
         self.host_heard = now();
         let reason = match message {
             ControlMessage::Bye(reason) => reason,
-            ControlMessage::ScreenState(state) if self.controls => {
+            ControlMessage::ScreenState(state) if self.change_display => {
                 self.screen = Some(state);
                 peer.tell(&json!({"screen": {
                     "mode": state.mode, "modes": state.modes, "turn": state.turn,
@@ -499,11 +513,15 @@ impl Viewer {
                 .await;
             }
         }
-        if let Some(wish) = word.screen.and_then(|change| change.wish(self.screen?)) {
+        if let Some(wish) = word
+            .screen
+            .filter(|_| self.change_display)
+            .and_then(|change| change.wish(self.screen?))
+        {
             self.send(ControlMessage::ScreenAsk(ScreenAsk { wishes: vec![wish] }))
                 .await;
         }
-        if word.sound {
+        if word.sound && self.input {
             *self.shared.device_plays.lock() = Some((self.session_id, true));
         }
         let t1_us = input::page_time_us(word.time);
@@ -517,6 +535,9 @@ impl Viewer {
     }
 
     async fn relay(&mut self, message: &[u8]) {
+        if !self.input {
+            return;
+        }
         // The number only has to differ from the last events'.
         let next = self.sequence.wrapping_add(1);
         if self.touch && message.starts_with(b"[[") {
@@ -594,12 +615,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_view_only_browser_sends_only_its_heartbeat() {
+        use crate::transport::usb::LinkEvent;
+        let (shared, session_id) = crate::transport::test_session(0);
+        let links = Arc::new(BrowserLinks::default());
+        let mut port = links.serve();
+        let mut viewer = Viewer::new(session_id, links.open(), shared);
+        viewer.controls = true;
+        viewer.screen = Some(ScreenState {
+            mode: MODE_SECOND_SCREEN,
+            can: 1 << SCREEN_TURN,
+            ..Default::default()
+        });
+        viewer
+            .relay(b"[1,0,1,32768,65535,725,0,0,0,-12,30,1500]")
+            .await;
+        viewer
+            .hear_page(br#"{"time":111,"sound":true,"screen":{"number":6,"turn":2}}"#)
+            .await;
+        let LinkEvent::Datagram(_, bytes) = timeout(Duration::from_secs(1), port.receive())
+            .await
+            .unwrap()
+        else {
+            panic!("expected a heartbeat")
+        };
+        assert!(matches!(
+            parse_control(&bytes).unwrap().1,
+            ControlMessage::Ping(_)
+        ));
+        assert!(viewer.shared.device_plays.lock().is_none());
+    }
+
+    #[tokio::test]
     async fn a_view_relays_a_turn_and_only_negotiated_touch_contacts() {
         use crate::transport::usb::LinkEvent;
         let (shared, session_id) = crate::transport::test_session(0);
         let links = Arc::new(BrowserLinks::default());
         let mut port = links.serve();
         let mut viewer = Viewer::new(session_id, links.open(), shared);
+        viewer.input = true;
+        viewer.change_display = true;
         viewer.screen = Some(ScreenState {
             mode: MODE_SECOND_SCREEN,
             can: 1 << SCREEN_TURN,
