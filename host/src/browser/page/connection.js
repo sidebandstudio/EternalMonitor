@@ -103,6 +103,7 @@ export class Connection {
     if (!message.ready || this.ready) return;
     this.ready = true;
     this.recovery = message.recovery === true;
+    this.restoreRate = message.restoreRate === true;
     clearTimeout(this.loginTimer);
     this.events.ready(message);
     this.showTracks();
@@ -130,6 +131,7 @@ export class Connection {
     const word = {time: clock(), video: counts(stats), sound: this.playsSound, screen: this.screen.pending};
     if (this.recovery && advice?.refresh) word.refresh = true;
     if (this.recovery && advice?.reduceRate) word.reduceRate = true;
+    if (this.restoreRate && advice?.restoreRate) word.restoreRate = true;
     if (this.session.readyState === 'open') this.session.send(JSON.stringify(word));
     this.after(WORD_EVERY, () => this.sayWord().catch(() => this.end('page_error')));
   }
@@ -194,9 +196,14 @@ function showAtOnce(receiver) {
 
 // Observe presented pictures, not currentTime (it can advance on a frozen track).
 export class Playback {
+  constructor(rate = {light: false, wait: 45000}) {
+    this.rate = rate;
+  }
+
   observe(time, visible, stats) {
     const before = this.before;
     const frames = stats.shown ?? stats.framesDecoded;
+    const advanced = frames > this.frames;
     if (!visible || !before || frames !== this.frames) {
       this.changed = time;
       this.requested = false;
@@ -212,7 +219,21 @@ export class Playback {
     const slow = decoded >= 10 && (delta('totalDecodeTime') > decoded * .020 ||
       (delta('framesDropped') > decoded / 4 && !delta('packetsLost')));
     this.slow = visible && slow ? (this.slow || 0) + 1 : 0;
-    return {stalled, refresh, reduceRate: refresh || this.slow === 3,
+    const rate = this.rate;
+    const reduceRate = !rate.light && (refresh || this.slow === 3);
+    // A hidden tab, a gap between samples or a stationary picture cannot
+    // tell us that the browser could keep up with the original rate.
+    if (!visible || !before || !advanced || slow || delta('packetsLost') > 0 ||
+        time - this.sample > 2500) this.steady = undefined;
+    else this.steady ??= time;
+    this.sample = time;
+    const restoreRate = rate.light && time - this.steady >= rate.wait;
+    if (reduceRate) rate.light = true;
+    if (restoreRate) {
+      rate.light = false;
+      rate.wait = Math.min(rate.wait * 2, 300000);
+    }
+    return {stalled, refresh, reduceRate, restoreRate,
       reconnect: stalled && time - this.changed >= 8000};
   }
 }

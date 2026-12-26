@@ -295,3 +295,22 @@ test('Enter reaches the PC once for each keyboard action', async t => {
   fire(typing, 'beforeinput', {inputType: 'insertParagraph'});
   assert.deepEqual(events.map(e => [e[1], e[8]]), [[0, 40], [2, 40], [0, 40], [2, 40], [0, 40], [2, 40]]);
 });
+
+test('a steady picture earns the original rate with a longer wait on the next try', async () => {
+  const {Playback} = await page('connection');
+  const playback = new Playback();
+  let seconds = 0, shown = 0;
+  const watch = (moves, visible = true) =>
+    playback.observe(1000 * seconds++, visible, {shown: moves ? ++shown : shown});
+  watch(true);
+  for (const wait of [45, 90, 180, 300, 300]) {
+    watch(false);
+    watch(false);
+    assert.equal(watch(false).reduceRate, true);
+    for (let i = 0; i < 10; i++) watch(true);
+    watch(false, false);
+    watch(true);
+    for (let i = 0; i < wait; i++) assert.equal(watch(true).restoreRate, false);
+    assert.equal(watch(true).restoreRate, true);
+  }
+});

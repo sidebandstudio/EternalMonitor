@@ -12,8 +12,8 @@ const STATS_EVERY = 1000;
 const TEMPORARY = new Set(['lost', 'offline', 'sleeping', 'powering_off', 'no_answer',
   'timeout', 'reconnect', 'restarting', 'unavailable', 'network_changed']);
 let connection, controls, shown, shownCallback, hideTimer, wake, stalled;
-let light = navigator.maxTouchPoints > 0 && (navigator.deviceMemory <= 3 || navigator.hardwareConcurrency <= 2);
-let retriedPicture = false;
+const defaultLight = navigator.maxTouchPoints > 0 && (navigator.deviceMemory <= 3 || navigator.hardwareConcurrency <= 2);
+let rate, retriedPicture = false;
 let saved, retryTimer, attempts = 0, returning = false;
 let scan = invitation();
 function remembered() {
@@ -176,6 +176,7 @@ $('connect').onsubmit = event => {
   if (connection || claiming || $('start').hidden) return;
   cancelRetry();
   retriedPicture = false;
+  rate = {light: defaultLight, wait: 45000};
   if (saved && !release) claim(connect);
   else connect();
 };
@@ -186,10 +187,11 @@ function connect() {
   $('cancel').hidden = false;
   for (const option of document.querySelectorAll('.option input')) option.disabled = true;
   $('status').textContent = w.connecting;
-  const playback = new Playback();
+  const playback = new Playback(rate);
+  const {light} = rate;
   let lastStats, lastCheck = -Infinity, pausedByHost = false, interrupted = false;
   const login = {
-    named: true, controls: true, recovery: true, light, code: saved ? '' : code.value, room: scan.room,
+    named: true, controls: true, recovery: true, restoreRate: true, light, code: saved ? '' : code.value, room: scan.room,
     saved: saved?.credential || '', remember: !!saved || $('remember').checked,
     input: $('control').checked, audio: $('sound').checked,
     ...screenSize(screen, devicePixelRatio, $('fast').checked, light),
@@ -241,7 +243,6 @@ function connect() {
       const measurable = presented !== undefined || stats?.framesDecoded !== undefined || !video.videoWidth;
       const visible = measurable && !pausedByHost && !interrupted && !document.hidden;
       const state = playback.observe(time, visible, now);
-      if (state.reduceRate) light = true;
       if (state.stalled !== stalled) {
         stalled = state.stalled;
         if (stalled) {
@@ -379,6 +380,8 @@ $('again').onclick = () => {
     connection.close();
     return;
   }
+  rate = {light: defaultLight, wait: 45000};
+  retriedPicture = false;
   connection.end('reconnect');
   retry();
 };

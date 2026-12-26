@@ -91,6 +91,8 @@ struct Word {
     refresh: bool,
     #[serde(default, rename = "reduceRate")]
     reduce_rate: bool,
+    #[serde(default, rename = "restoreRate")]
+    restore_rate: bool,
 }
 
 /// The page repeats one wish until the window has read it.
@@ -132,6 +134,8 @@ struct Greeting {
     controls: bool,
     #[serde(default)]
     recovery: bool,
+    #[serde(default, rename = "restoreRate")]
+    restore_rate: bool,
     #[serde(default)]
     light: bool,
     #[serde(flatten)]
@@ -209,6 +213,7 @@ async fn enter(
         named,
         controls,
         recovery,
+        restore_rate,
         light,
         mut login,
     } = serde_json::from_slice(login).map_err(|_| Refusal::BadRequest)?;
@@ -277,10 +282,16 @@ async fn enter(
     if recovery {
         ready["recovery"] = json!(true);
     }
+    let adjustable = recovery && ack.host_caps & HOSTCAP_DEVICE_SETTINGS != 0;
+    if adjustable && restore_rate {
+        ready["restoreRate"] = json!(true);
+    }
     peer.tell(&ready);
     let mut viewer = Viewer::new(ack.session_id, link, shared.clone());
     viewer.recovery = recovery;
-    if recovery && !light && ack.host_caps & HOSTCAP_DEVICE_SETTINGS != 0 {
+    viewer.restore_rate = adjustable && restore_rate;
+    viewer.light = light;
+    if adjustable {
         viewer.rate_flags = Some(if login.input { DEVICE_SENDS_INPUT } else { 0 });
     }
     viewer.touch = touch;
@@ -357,7 +368,9 @@ struct Viewer {
     input: bool,
     touch: bool,
     recovery: bool,
-    /// The original input choice, until the first request to slow down.
+    restore_rate: bool,
+    light: bool,
+    /// Keep the input choice on every change of rate.
     rate_flags: Option<u8>,
     screen: Option<ScreenState>,
 }
@@ -384,6 +397,8 @@ impl Viewer {
             input: false,
             touch: false,
             recovery: false,
+            restore_rate: false,
+            light: false,
             rate_flags: None,
             screen: None,
         }
@@ -508,12 +523,15 @@ impl Viewer {
         if self.recovery && word.refresh {
             self.feed.browser_needs_keyframe(now());
         }
-        if word.reduce_rate {
-            if let Some(flags) = self.rate_flags.take() {
+        if (word.reduce_rate && !self.light)
+            || (self.restore_rate && word.restore_rate && self.light && !word.reduce_rate)
+        {
+            if let Some(flags) = self.rate_flags {
+                self.light = word.reduce_rate;
                 self.send(ControlMessage::DeviceState(DeviceState {
                     version: DEVICE_SETTINGS_VERSION,
                     flags,
-                    preferred_fps: 30,
+                    preferred_fps: if self.light { 30 } else { 0 },
                     ..Default::default()
                 }))
                 .await;
@@ -714,13 +732,17 @@ mod tests {
             let mut port = links.serve();
             let mut viewer = Viewer::new(session_id, links.open(), shared);
             viewer.recovery = true;
+            viewer.restore_rate = true;
             viewer.rate_flags = Some(flags);
             for _ in 0..2 {
                 viewer
                     .hear_page(br#"{"time":1,"refresh":true,"reduceRate":true}"#)
                     .await;
             }
-            for i in 0..3 {
+            for _ in 0..2 {
+                viewer.hear_page(br#"{"time":2,"restoreRate":true}"#).await;
+            }
+            for i in 0..6 {
                 let LinkEvent::Datagram(_, bytes) = timeout(Duration::from_secs(1), port.receive())
                     .await
                     .unwrap()
@@ -728,11 +750,11 @@ mod tests {
                     panic!("expected a control message");
                 };
                 let (_, message) = parse_control(&bytes).unwrap();
-                if i == 0 {
+                if i == 0 || i == 3 {
                     let ControlMessage::DeviceState(state) = message else {
                         panic!("expected a rate change")
                     };
-                    assert_eq!(state.preferred_fps, 30);
+                    assert_eq!(state.preferred_fps, if i == 0 { 30 } else { 0 });
                     assert_eq!(state.flags, flags);
                 } else {
                     assert!(matches!(message, ControlMessage::Ping(_)));
