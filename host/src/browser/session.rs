@@ -291,6 +291,12 @@ async fn enter(
     if adjustable && restore_rate {
         ready["restoreRate"] = json!(true);
     }
+    if super::door::ACCESS
+        .try_with(|access| access.ready(&mut ready))
+        .is_ok_and(|ok| !ok)
+    {
+        return Ok(None);
+    }
     peer.tell(&ready);
     let mut viewer = Viewer::new(ack.session_id, link, shared.clone());
     viewer.recovery = recovery;

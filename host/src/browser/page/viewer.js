@@ -13,7 +13,7 @@ const TEMPORARY = new Set(['lost', 'offline', 'sleeping', 'powering_off', 'no_an
   'timeout', 'reconnect', 'restarting', 'unavailable', 'network_changed']);
 let connection, controls, shown, shownCallback, hideTimer, wake, stalled;
 const defaultLight = navigator.maxTouchPoints > 0 && (navigator.deviceMemory <= 3 || navigator.hardwareConcurrency <= 2);
-let rate, retriedPicture = false, watchOnly, noteTimer;
+let rate, retriedPicture = false, connectionNote, noteTimer;
 let saved, retryTimer, attempts = 0, returning = false;
 let scan = invitation();
 function remembered() {
@@ -217,7 +217,8 @@ function connect() {
       }
       cancelRetry();
       returning = !!saved;
-      watchOnly = login.input && message.input === false && !rate.explained;
+      const readOnly = login.input && message.input === false && !rate.explained;
+      connectionNote = [readOnly && w.watchOnly, message.savingFailed && w.saving_failed].filter(Boolean).join(' ');
       $('status').textContent = w.waiting;
       offerTouch(message.touch);
       if (message.tablet) {
@@ -304,7 +305,7 @@ function over(reason) {
   stalled = false;
   clearTimeout(hideTimer);
   clearTimeout(noteTimer);
-  watchOnly = false;
+  connectionNote = undefined;
   if (shownCallback !== undefined) video.cancelVideoFrameCallback(shownCallback);
   shownCallback = shown = video.tablet = undefined;
   $('mode').hidden = $('pad').hidden = $('play').hidden = $('again').hidden = true;
@@ -371,12 +372,12 @@ video.onloadeddata = () => {
 function notice(text) {
   if (!text && stalled) text = w.stalled;
   if (!text && waiting()) text = w.waiting;
-  if (!text && watchOnly && !$('viewer').hidden) {
+  if (!text && connectionNote && !$('viewer').hidden) {
     rate.explained = true;
-    watchOnly = false;
-    text = w.watchOnly;
+    text = connectionNote;
+    connectionNote = undefined;
     noteTimer = setTimeout(() => {
-      if ($('notice').textContent === w.watchOnly) notice();
+      if ($('notice').textContent === text) notice();
     }, 10000);
   }
   $('notice').textContent = text || '';

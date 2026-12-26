@@ -381,14 +381,16 @@ impl Access {
         self.control
     }
 
-    pub fn ready(&self) -> Option<serde_json::Value> {
+    pub fn ready(&self, greeting: &mut serde_json::Value) -> bool {
         match self.finish() {
-            Ok(saved) => Some(saved),
+            Ok(saved) => greeting["saved"] = saved,
+            Err("saving_failed") => greeting["savingFailed"] = true.into(),
             Err(reason) => {
                 self.end.send_replace(Some(reason));
-                None
+                return false;
             }
         }
+        true
     }
 
     fn finish(&self) -> Result<serde_json::Value, &'static str> {
@@ -398,8 +400,18 @@ impl Access {
         if state.generation != proof.generation || self.end.borrow().is_some() {
             return Err("pairing_changed");
         }
+        if !proof.returning {
+            state.connecting = None;
+        }
+        if let Some(previous) = state.view.replace(View {
+            id: proof.id,
+            name: name.clone(),
+            end: self.end.clone(),
+        }) {
+            previous.end.send_replace(Some("replaced"));
+        }
         let at = now_s();
-        let saved = if proof.returning || remember {
+        if proof.returning || remember {
             let record = if proof.returning {
                 let mut record = state
                     .book
@@ -409,7 +421,7 @@ impl Access {
                 record.info.last_used = at;
                 record
             } else {
-                let mut record = Record::new(proof.id, name.clone(), at).ok_or("saving_failed")?;
+                let mut record = Record::new(proof.id, name, at).ok_or("saving_failed")?;
                 record.info.control = self.control;
                 record
             };
@@ -418,21 +430,10 @@ impl Access {
                 .book
                 .put(record, &proof.token)
                 .ok_or("saving_failed")?;
-            saved
+            Ok(saved)
         } else {
-            serde_json::Value::Null
-        };
-        if !proof.returning {
-            state.connecting = None;
+            Ok(serde_json::Value::Null)
         }
-        if let Some(previous) = state.view.replace(View {
-            id: proof.id,
-            name,
-            end: self.end.clone(),
-        }) {
-            previous.end.send_replace(Some("replaced"));
-        }
-        Ok(saved)
     }
 }
 
@@ -560,10 +561,13 @@ mod tests {
             ..Default::default()
         };
         access.identity(&login, &[1; 16]).unwrap();
-        assert!(access.ready().is_none());
-        assert_eq!(*end.borrow(), Some("saving_failed"));
+        let mut greeting = serde_json::json!({"ready": true, "saved": null});
+        assert!(access.ready(&mut greeting));
+        assert_eq!(greeting["savingFailed"], true);
+        assert!(greeting["saved"].is_null());
+        assert!(end.borrow().is_none());
         assert!(door.saved().is_empty());
-        assert!(door.connected().is_none());
+        assert!(door.connected().is_some());
     }
 
     #[test]

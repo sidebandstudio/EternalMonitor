@@ -242,19 +242,7 @@ impl Peer {
         let Some(mut channel) = self.session.and_then(|id| self.rtc.channel(id)) else {
             return;
         };
-        let ready = (message.get("ready") == Some(&serde_json::Value::Bool(true)))
-            .then(|| super::door::ACCESS.try_with(|access| access.ready()).ok())
-            .flatten();
-        let greeting = match ready {
-            Some(Some(saved)) => {
-                let mut greeting = message.clone();
-                greeting["saved"] = saved;
-                greeting
-            }
-            Some(None) => return,
-            None => message.clone(),
-        };
-        let sent = channel.write(false, greeting.to_string().as_bytes());
+        let sent = channel.write(false, message.to_string().as_bytes());
         if let Err(error) = sent.and_then(|_| self.drain()) {
             debug!(%error, "Could not answer a browser");
         }

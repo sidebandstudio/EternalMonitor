@@ -1,17 +1,18 @@
 //! Remembered browsers live beside the settings. Updating the list replaces
 //! the complete file, using the credential store's synced disk operations.
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use eternal_credstore::{Disk, StdDisk};
+use eternal_credstore::{Disk, Keyring, StdDisk};
 use eternal_wire::v3::Zeroizing;
-use ring::{aead, hkdf};
+use parking_lot::Mutex;
+use ring::aead;
 use serde::{Deserialize, Serialize};
 
 use crate::pairing::{new_token, token_hex};
 
 const FILE: &str = "browser-pairings";
 const TEMP: &str = "browser-pairings.new";
-const LABEL: &[u8] = b"EternalMonitor saved browsers v1";
 const MAX: usize = 32;
 const MONTH: u64 = 30 * 86400;
 
@@ -59,16 +60,52 @@ impl Record {
 #[derive(Default)]
 pub(super) struct Book {
     records: Vec<Record>,
-    disk: Option<StdDisk>,
+    storage: Option<Arc<Mutex<Storage>>>,
     failed: bool,
 }
 
-fn wrapping_key(token: &[u8; 16]) -> aead::LessSafeKey {
-    let prk = hkdf::Salt::new(hkdf::HKDF_SHA256, LABEL).extract(token);
-    let key = prk
-        .expand(&[b"storage"], &aead::AES_256_GCM)
-        .expect("AES key length");
-    aead::LessSafeKey::new(key.into())
+struct Storage {
+    disk: StdDisk,
+    keys: Box<dyn Keyring + Send>,
+}
+
+fn keyring() -> Option<Box<dyn Keyring + Send>> {
+    #[cfg(feature = "test-hooks")]
+    if std::env::var_os("ETERNAL_KEYRING_IN_MEMORY").is_some() {
+        return Some(Box::new(eternal_credstore::keyring::MemKeyring::flushing()));
+    }
+    #[cfg(windows)]
+    let keys = eternal_credstore::keyring::DpapiRegistry::new(
+        crate::transport::v3::KEYRING_SUBKEY,
+        "browser-pairings",
+    );
+    #[cfg(target_os = "macos")]
+    let keys = eternal_credstore::keyring::MacKeychain::new(
+        "com.sidebandstudio.eternalmonitor.machost.browser",
+        "browser-pairings",
+    );
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        Some(Box::new(keys))
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    None
+}
+
+// Only the first save creates an item in the protected store.
+fn wrapping_key(keys: &mut dyn Keyring, create: bool) -> Option<aead::LessSafeKey> {
+    let bytes = match keys.load().ok()? {
+        Some(bytes) => bytes,
+        None if create => {
+            let mut bytes = Zeroizing::new(vec![0; aead::AES_256_GCM.key_len()]);
+            getrandom::fill(&mut bytes).ok()?;
+            keys.store(&bytes).ok()?;
+            bytes
+        }
+        None => return None,
+    };
+    let key = aead::UnboundKey::new(&aead::AES_256_GCM, &bytes).ok()?;
+    Some(aead::LessSafeKey::new(key))
 }
 
 impl Book {
@@ -81,19 +118,23 @@ impl Book {
         self.records.clear();
     }
     pub fn load(dir: Option<PathBuf>, token: &[u8; 16]) -> Self {
-        let Some(disk) = dir.and_then(|d| StdDisk::new(d).ok()) else {
+        Self::open(dir, token, keyring())
+    }
+
+    fn open(dir: Option<PathBuf>, token: &[u8; 16], keys: Option<Box<dyn Keyring + Send>>) -> Self {
+        let Some((disk, mut keys)) = dir.and_then(|d| StdDisk::new(d).ok()).zip(keys) else {
             return Self {
                 failed: true,
                 ..Self::default()
             };
         };
-        let read = || {
+        let mut read = || {
             let Some(mut bytes) = disk.read(FILE).ok()? else {
                 return Some(Vec::new());
             };
             let nonce = aead::Nonce::try_assume_unique_for_key(bytes.get(..12)?).ok()?;
-            let plain = wrapping_key(token)
-                .open_in_place(nonce, aead::Aad::from(LABEL), &mut bytes[12..])
+            let plain = wrapping_key(&mut *keys, false)?
+                .open_in_place(nonce, aead::Aad::from(token), &mut bytes[12..])
                 .ok()?;
             let records: Vec<Record> = serde_json::from_slice(plain).ok()?;
             (records.len() <= MAX).then_some(records)
@@ -101,7 +142,7 @@ impl Book {
         // A reset token starts with an empty list.
         Self {
             records: read().unwrap_or_default(),
-            disk: Some(disk),
+            storage: Some(Arc::new(Mutex::new(Storage { disk, keys }))),
             failed: false,
         }
     }
@@ -157,22 +198,23 @@ impl Book {
         if self.failed {
             return None;
         }
-        if let Some(disk) = &mut self.disk {
+        if let Some(storage) = &self.storage {
+            let mut storage = storage.lock();
             let mut nonce = [0u8; 12];
             getrandom::fill(&mut nonce).ok()?;
             let mut body = Zeroizing::new(serde_json::to_vec(&next).ok()?);
-            wrapping_key(token)
+            wrapping_key(&mut *storage.keys, true)?
                 .seal_in_place_append_tag(
                     aead::Nonce::assume_unique_for_key(nonce),
-                    aead::Aad::from(LABEL),
+                    aead::Aad::from(token),
                     &mut *body,
                 )
                 .ok()?;
             let mut file = nonce.to_vec();
             file.extend_from_slice(&body);
-            disk.write_synced(TEMP, &file).ok()?;
-            disk.rename(TEMP, FILE).ok()?;
-            disk.sync_dir().ok()?;
+            storage.disk.write_synced(TEMP, &file).ok()?;
+            storage.disk.rename(TEMP, FILE).ok()?;
+            storage.disk.sync_dir().ok()?;
         }
         self.records = next;
         Some(())
@@ -182,6 +224,21 @@ impl Book {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_first_save_creates_a_key_and_the_next_reuses_it() {
+        let mut keys = eternal_credstore::keyring::MemKeyring::flushing();
+        assert!(wrapping_key(&mut keys, false).is_none());
+        assert!(keys.load().unwrap().is_none());
+        wrapping_key(&mut keys, true).unwrap();
+        let first = keys.load().unwrap().unwrap();
+        assert_eq!(first.len(), 32);
+        wrapping_key(&mut keys, true).unwrap();
+        assert_eq!(keys.load().unwrap().unwrap(), first);
+        let mut other = eternal_credstore::keyring::MemKeyring::flushing();
+        wrapping_key(&mut other, true).unwrap();
+        assert_ne!(other.load().unwrap().unwrap(), first);
+    }
 
     #[test]
     fn a_full_list_keeps_the_browsers_used_most_recently() {
@@ -206,7 +263,12 @@ mod tests {
     #[test]
     fn a_browser_keeps_its_own_key_until_removed_or_idle_for_a_month() {
         let dir = std::env::temp_dir().join(token_hex(&new_token().unwrap()));
-        let open = |token| Book::load(Some(dir.clone()), &token);
+        let open_with = |token, key| {
+            let mut keys = eternal_credstore::keyring::MemKeyring::flushing();
+            keys.store(&[key; 32]).unwrap();
+            Book::open(Some(dir.clone()), &token, Some(Box::new(keys)))
+        };
+        let open = |token| open_with(token, 7);
         let token = [1; 16];
         let mut book = open(token);
         let first = Record::new([3; 16], "Firefox".into(), 100).unwrap();
@@ -219,6 +281,7 @@ mod tests {
             .windows(first.key.len())
             .any(|w| w == first.key.as_bytes()));
         assert_eq!(open([2; 16]).valid(100).count(), 0);
+        assert_eq!(open_with(token, 8).valid(100).count(), 0);
         let mut book = open(token);
         assert_eq!(book.valid(100 + MONTH - 1).count(), 2);
         other.info.last_used += 1;
