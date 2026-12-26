@@ -190,7 +190,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("  Listen:  {}:{}", listen_ip, listen_port);
     info!("══════════════════════════════════");
     eternal_host::network::log_addresses();
-    eternal_host::firewall::watch(listen_port);
 
     let auth_token = persisted
         .ensure_auth_token()
@@ -358,6 +357,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         stats.set_codec_name(gpu_info.codec_display_name.clone());
     }
 
+    eternal_host::firewall::watch(listen_port);
     let (supervisor_tx, supervisor_rx) = mpsc::channel();
     let _diagnostics = eternal_host::diagnostics::Monitor::start(shared.clone());
     let gui_control = GuiControl {

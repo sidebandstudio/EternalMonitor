@@ -377,9 +377,8 @@ impl Report {
     }
 
     /// A missing permission isn't proof of a block. Keep pairing available
-    /// and let the user decide whether to add the rule. One network in use
-    /// that allows it is enough to say nothing: Windows' own question often
-    /// allows the home network only, and a VPN's network has no rule then.
+    /// and let the user decide whether to add the rule. When we cannot
+    /// identify the network, any active permission silences the warning.
     pub(crate) fn missing_permission(&self) -> bool {
         let allowed = |(_, verdict): &(u32, Verdict)| *verdict == Verdict::Allowed;
         self.lan
@@ -805,12 +804,12 @@ pub fn watch(port: u16) {
                 let mut failed = false;
                 loop {
                     begin_read();
-                    let lan = crate::network::adapters().is_some_and(|adapters| {
-                        crate::network::rank(&adapters)
-                            .iter()
-                            .any(|address| address.reach == crate::network::Reach::Lan)
-                    });
-                    let read = windows_policy::read(&exe, port, lan).map_err(|e| e.to_string());
+                    let address = crate::stats::PIPELINE_STATS.lock().listen_addr.clone();
+                    let shown = address
+                        .parse::<std::net::SocketAddrV4>()
+                        .ok()
+                        .map(|a| *a.ip());
+                    let read = windows_policy::read(&exe, port, shown).map_err(|e| e.to_string());
                     observe(read, &mut failed);
                     wait_for_recheck(RECHECK);
                 }
@@ -818,6 +817,32 @@ pub fn watch(port: u16) {
     }
     #[cfg(not(windows))]
     let _ = port;
+}
+
+/// A network and its adapter are separate identities. A Wi-Fi card
+/// can join another network without Windows changing its adapter id.
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Network {
+    adapter: u128,
+    network: u128,
+    profile: u32,
+}
+
+#[cfg(any(windows, test))]
+fn select_network(
+    profiles: &mut Vec<Profile>,
+    adapters: &[Option<u128>],
+    connections: &[Network],
+) -> Option<Network> {
+    let [Some(id)] = adapters else { return None };
+    let mut matches = connections.iter().filter(|n| n.adapter == *id);
+    let selected = *matches.next()?;
+    if matches.next().is_some() || !profiles.iter().any(|p| p.bit == selected.profile) {
+        return None;
+    }
+    profiles.retain(|p| p.bit == selected.profile);
+    Some(selected)
 }
 
 #[cfg(windows)]
@@ -858,11 +883,75 @@ pub(crate) mod windows_policy {
         }
     }
 
-    pub fn read(exe: &Path, port: u16, lan: bool) -> windows::core::Result<Report> {
+    fn connections() -> windows::core::Result<Vec<super::Network>> {
+        use windows::Win32::Networking::NetworkListManager::{
+            INetworkListManager, NetworkListManager, NLM_NETWORK_CATEGORY_DOMAIN_AUTHENTICATED,
+            NLM_NETWORK_CATEGORY_PRIVATE, NLM_NETWORK_CATEGORY_PUBLIC,
+        };
+        let manager: INetworkListManager = unsafe {
+            CoCreateInstance(
+                &NetworkListManager,
+                None,
+                windows::Win32::System::Com::CLSCTX_ALL,
+            )?
+        };
+        let links = unsafe { manager.GetNetworkConnections()? };
+        let mut result = Vec::new();
+        loop {
+            let mut item = [None];
+            let mut count = 0;
+            unsafe { links.Next(&mut item, Some(&mut count))? };
+            let [Some(link)] = item else { break };
+            let network = unsafe { link.GetNetwork()? };
+            let profile = match unsafe { network.GetCategory()? } {
+                NLM_NETWORK_CATEGORY_PRIVATE => PRIVATE,
+                NLM_NETWORK_CATEGORY_PUBLIC => PUBLIC,
+                NLM_NETWORK_CATEGORY_DOMAIN_AUTHENTICATED => DOMAIN,
+                _ => return Err(E_FAIL.into()),
+            };
+            result.push(super::Network {
+                adapter: unsafe { link.GetAdapterId()? }.to_u128(),
+                network: unsafe { network.GetNetworkId()? }.to_u128(),
+                profile,
+            });
+        }
+        Ok(result)
+    }
+
+    fn network_for_address(
+        profiles: &mut Vec<Profile>,
+        shown: Option<std::net::Ipv4Addr>,
+    ) -> (bool, Option<super::Network>) {
+        use windows::Win32::NetworkManagement::IpHelper::ConvertInterfaceLuidToGuid;
+        let mut ids = Vec::new();
+        let cards = crate::network::native_adapters(|card, native| {
+            if card.up && shown.is_some_and(|ip| card.ipv4.contains(&ip)) {
+                let mut id = windows::core::GUID::zeroed();
+                let ok = unsafe { ConvertInterfaceLuidToGuid(&native.Luid, &mut id) }.is_ok();
+                ids.push(ok.then(|| id.to_u128()));
+            }
+            card
+        })
+        .unwrap_or_default();
+        let lan = crate::network::rank(&cards)
+            .iter()
+            .any(|a| a.reach == crate::network::Reach::Lan);
+        let selected = connections()
+            .ok()
+            .and_then(|links| super::select_network(profiles, &ids, &links));
+        (lan, selected)
+    }
+
+    pub fn read(
+        exe: &Path,
+        port: u16,
+        shown: Option<std::net::Ipv4Addr>,
+    ) -> windows::core::Result<Report> {
         let _apartment = Apartment::new()?;
         let policy: INetFwPolicy2 =
             unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER)? };
-        let profiles = current_profiles(&policy)?;
+        let mut profiles = current_profiles(&policy)?;
+        let (lan, _) = network_for_address(&mut profiles, shown);
         let rules = inbound_rules(&policy)?;
         super::DISCOVERY_BLOCKED.store(
             super::discovery_blocked(&profiles, &rules, exe),
@@ -881,6 +970,25 @@ pub(crate) mod windows_policy {
             }
         }
         Ok(report)
+    }
+
+    #[test]
+    #[ignore = "reads this PC's network profiles"]
+    fn native_displayed_profile() {
+        let _apartment = Apartment::new().unwrap();
+        let policy: INetFwPolicy2 =
+            unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER).unwrap() };
+        let mut profiles = current_profiles(&policy).unwrap();
+        let address = crate::gui::detect_local_ip(44510)
+            .parse::<std::net::SocketAddrV4>()
+            .unwrap();
+        let (_, selected) = network_for_address(&mut profiles, Some(*address.ip()));
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].bit, selected.unwrap().profile);
+        println!(
+            "Displayed profile: {}",
+            super::profile_name(profiles[0].bit)
+        );
     }
 
     /// One machine value as stored, for [`super::resolve`].
@@ -1160,6 +1268,49 @@ mod tests {
         assert_eq!(both.verdict(), "no_rule");
         assert!(!both.missing_permission());
         assert!(read(&[on(PUBLIC)]).missing_permission());
+    }
+
+    #[test]
+    fn only_an_unambiguous_network_selects_a_profile() {
+        let home = Network {
+            adapter: 1,
+            network: 10,
+            profile: PUBLIC,
+        };
+        let vpn = Network {
+            adapter: 2,
+            network: 20,
+            profile: PRIVATE,
+        };
+        for (ids, links, expected) in [
+            (vec![Some(1)], vec![home, vpn], Some(home)),
+            (vec![Some(2)], vec![home, vpn], Some(vpn)),
+            (vec![Some(1), Some(2)], vec![home, vpn], None),
+            (vec![Some(1)], vec![vpn], None),
+            (
+                vec![Some(1)],
+                vec![home, Network { adapter: 1, ..vpn }],
+                None,
+            ),
+            (vec![None], vec![home], None),
+            (
+                vec![Some(1)],
+                vec![Network {
+                    profile: DOMAIN,
+                    ..home
+                }],
+                None,
+            ),
+        ] {
+            let mut profiles = vec![on(PRIVATE), on(PUBLIC)];
+            assert_eq!(select_network(&mut profiles, &ids, &links), expected);
+            let permission = Rule::unscoped(EXE, true, PRIVATE);
+            let result = report(&profiles, &[permission]);
+            assert_eq!(result.missing_permission(), expected == Some(home));
+            if expected.is_none() {
+                assert_eq!(profiles.len(), 2);
+            }
+        }
     }
 
     #[test]

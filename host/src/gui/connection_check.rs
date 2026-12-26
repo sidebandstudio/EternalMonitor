@@ -48,6 +48,8 @@ impl Readings {
         if let Some((before, after)) = self.address_update.take() {
             if *choice == ListenOn::All && *displayed == before {
                 *displayed = after;
+                #[cfg(all(windows, not(test)))]
+                firewall::recheck_now();
             }
         }
     }

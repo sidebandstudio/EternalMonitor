@@ -745,6 +745,17 @@ fn fill(
 /// when Windows can't list them.
 #[cfg(windows)]
 pub fn adapters() -> Option<Vec<Adapter>> {
+    native_adapters(|card, _| card)
+}
+
+/// Project extra IP Helper fields while the enumeration buffer is alive.
+#[cfg(windows)]
+pub(crate) fn native_adapters<T>(
+    mut project: impl FnMut(
+        Adapter,
+        &windows::Win32::NetworkManagement::IpHelper::IP_ADAPTER_ADDRESSES_LH,
+    ) -> T,
+) -> Option<Vec<T>> {
     use windows::Win32::NetworkManagement::IpHelper::{
         GetAdaptersAddresses, GAA_FLAG_INCLUDE_GATEWAYS, GAA_FLAG_SKIP_ANYCAST,
         GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH,
@@ -790,17 +801,20 @@ pub fn adapters() -> Option<Vec<Adapter>> {
             }
             unicast = address.Next;
         }
-        out.push(Adapter {
-            name: text(adapter.FriendlyName),
-            kind: classify(
-                adapter.IfType,
-                &text(adapter.Description),
-                &text(adapter.FriendlyName),
-            ),
-            up: adapter.OperStatus == IfOperStatusUp,
-            gateway: !adapter.FirstGatewayAddress.is_null(),
-            ipv4,
-        });
+        out.push(project(
+            Adapter {
+                name: text(adapter.FriendlyName),
+                kind: classify(
+                    adapter.IfType,
+                    &text(adapter.Description),
+                    &text(adapter.FriendlyName),
+                ),
+                up: adapter.OperStatus == IfOperStatusUp,
+                gateway: !adapter.FirstGatewayAddress.is_null(),
+                ipv4,
+            },
+            adapter,
+        ));
         next = adapter.Next;
     }
     Some(out)
