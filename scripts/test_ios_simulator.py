@@ -17,11 +17,23 @@ class SimulatorSelectionTests(unittest.TestCase):
             script.write_bytes(Path(__file__).with_name("test_ios.sh").read_bytes())
             (root / "ios").mkdir()
             (root / "python3").symlink_to(sys.executable)
-            devices = {"devices": {"iOS": [
-                {"name": "iPhone 16 Pro", "udid": "pro"},
-                {"name": "iPad Pro 11-inch (M4)", "udid": "default"},
-                {"name": "iPhone 16", "udid": "phone"},
-            ]}}
+            devices = {"devices": {
+                "com.apple.CoreSimulator.SimRuntime.tvOS-18-0": [
+                    {"name": "Custom", "udid": "tv"},
+                ],
+                "com.apple.CoreSimulator.SimRuntime.iOS-16-4": [
+                    {"name": "Custom", "udid": "old"},
+                    {"name": "Legacy", "udid": "legacy"},
+                ],
+                "com.apple.CoreSimulator.SimRuntime.iOS-17-0": [
+                    {"name": "Custom", "udid": "compatible"},
+                ],
+                "com.apple.CoreSimulator.SimRuntime.iOS-18-0": [
+                    {"name": "iPhone 16 Pro", "udid": "pro"},
+                    {"name": "iPad Pro 11-inch (M4)", "udid": "default"},
+                    {"name": "iPhone 16", "udid": "phone"},
+                ],
+            }}
             for file, body in [
                 (scripts / "pixels.sh", "exit 0"),
                 (root / "xcodegen", "exit 0"),
@@ -45,6 +57,16 @@ class SimulatorSelectionTests(unittest.TestCase):
                 result = self.select(**settings)
                 self.assertEqual(result.returncode, 42, result.stderr)
                 self.assertIn(f"simctl bootstatus {expected} -b", result.stdout)
+
+    def test_custom_name_skips_incompatible_runtimes(self):
+        result = self.select(EM_SIM_NAME="Custom")
+        self.assertEqual(result.returncode, 42, result.stderr)
+        self.assertIn("simctl bootstatus compatible -b", result.stdout)
+
+    def test_only_older_runtime_available(self):
+        result = self.select(EM_SIM_NAME="Legacy")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Legacy", result.stderr)
 
     def test_missing_simulator(self):
         result = self.select(EM_SIM_NAME="missing")
