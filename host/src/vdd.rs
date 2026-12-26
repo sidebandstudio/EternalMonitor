@@ -8,8 +8,8 @@
 //! already-elevated, pre-authorized task does not raise a UAC prompt, so the non-elevated
 //! host can flip the virtual display on and off seamlessly.
 
-#[cfg(windows)]
-use std::process::{Command, Stdio};
+#[cfg(any(windows, test))]
+mod scheduler;
 use std::time::{Duration, Instant};
 #[cfg(windows)]
 use tracing::{info, warn};
@@ -86,31 +86,6 @@ impl TaskOutcome {
             Self::Done => Err("display task finished"),
         }
     }
-
-    fn from_failure(task: &str, code: Option<i32>, stderr: &str) -> Self {
-        match (task, code) {
-            // vdd_task.ps1 found the task disabled or idle after a failure.
-            // On Enable keep the device-specific failure from stderr.
-            (TASK_DISABLE, Some(2)) => Self::Rejected,
-            // A missing result *after* Run can have the same HRESULT.
-            (_, Some(3)) => Self::MissingBeforeRun,
-            _ => Self::from_stderr(stderr),
-        }
-    }
-
-    fn from_stderr(stderr: &str) -> Self {
-        if stderr.contains("timed out") {
-            if stderr.trim_end().ends_with(" (queued)") {
-                Self::Queued
-            } else {
-                Self::TimedOut
-            }
-        } else if stderr.contains("0x80070002") {
-            Self::Missing
-        } else {
-            Self::Failed(crate::vdd_device::from_task_stderr(stderr))
-        }
-    }
 }
 
 /// Remembers what the driver tasks last did. Every idle pipeline start used to
@@ -179,7 +154,7 @@ impl TaskGate {
         if enabled
             && !matches!(
                 outcome,
-                TaskOutcome::Missing | TaskOutcome::MissingBeforeRun
+                TaskOutcome::Rejected | TaskOutcome::Missing | TaskOutcome::MissingBeforeRun
             )
         {
             self.enable_ran = true;
@@ -363,127 +338,43 @@ impl DriverTasks {
 pub const TASK_ENABLE: &str = "EternalMonitor VDD Enable";
 pub const TASK_DISABLE: &str = "EternalMonitor VDD Disable";
 
-// Windows PowerShell can be installed and usable even when its directory is
-// missing from PATH. Use the same system copy as Setup and the scheduled tasks.
+/// Run one of the two installer-owned actions on a fresh COM thread. A
+/// scheduler RPC can hang just like a call to the graphics driver.
 #[cfg(windows)]
-fn task_command(script: &str) -> std::io::Result<Command> {
-    use std::ffi::OsString;
-    use std::os::windows::{ffi::OsStringExt, process::CommandExt};
-    use std::path::PathBuf;
-    use windows::Win32::Foundation::MAX_PATH;
-    use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+fn run_task(task: &'static str, progress: &mut dyn FnMut()) -> TaskOutcome {
+    use crate::stall::{self, Call, Stall};
+    use std::sync::Arc;
 
-    let mut system = [0; MAX_PATH as usize];
-    let len = unsafe { GetSystemDirectoryW(Some(&mut system)) } as usize;
-    if len == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    if len >= system.len() {
-        return Err(std::io::Error::other(
-            "Windows system directory path is too long",
-        ));
-    }
-    let system = PathBuf::from(OsString::from_wide(&system[..len]));
-    let mut command = Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"));
-    command
-        .args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            script,
-        ])
-        .creation_flags(0x0800_0000)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    Ok(command)
-}
-
-/// Trigger a pre-registered scheduled task by name. Returns true on success. Missing tasks
-/// (e.g. a build installed without the VDD feature) just log a warning and return false —
-/// the caller falls back to the primary display.
-#[cfg(windows)]
-fn run_task(task: &str, progress: &mut dyn FnMut()) -> TaskOutcome {
     #[cfg(debug_assertions)]
     if let Some(outcome) = simulated_enable_failure(task) {
         warn!(task, ?outcome, "Simulating a failed VDD task");
         return outcome;
     }
     let started = Instant::now();
-    // An Enable that timed out here can still be running in Task Scheduler;
-    // each direction waits for the other first, so the last request wins.
-    let other = if task == TASK_ENABLE {
-        TASK_DISABLE
-    } else {
-        TASK_ENABLE
-    };
-    let script = format!(
-        "& {{ {} }} -Task '{}' -After '{}'",
-        include_str!("vdd_task.ps1"),
-        task,
-        other
-    );
-    let mut child = match task_command(&script).and_then(|mut command| command.spawn()) {
-        Ok(child) => child,
-        Err(error) => {
-            warn!(task, %error, "Failed to start Windows PowerShell for the VDD task");
-            return TaskOutcome::Rejected;
-        }
-    };
     let call = if task == TASK_ENABLE {
-        crate::stall::Call::VddEnable
+        Call::VddEnable
     } else {
-        crate::stall::Call::VddDisable
+        Call::VddDisable
     };
-    let deadline = Instant::now() + call.limits().limit;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < deadline => {
-                progress();
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            result => {
-                if let Err(error) = result {
-                    warn!(task, %error, "VDD task runner failed");
-                } else {
-                    crate::stall::log_timed_out(call, call.limits(), started.elapsed());
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-                return TaskOutcome::TimedOut;
-            }
-        }
+    let submission = Arc::new(scheduler::Submission::default());
+    let worker = Arc::clone(&submission);
+    let result = stall::run(
+        call,
+        move || scheduler::run(task, started, &worker),
+        progress,
+    );
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        Err(Stall::Refused { .. }) => TaskOutcome::Rejected,
+        Err(Stall::TimedOut { .. }) => submission.expire(),
+    };
+    let took_ms = started.elapsed().as_millis() as u64;
+    if outcome == TaskOutcome::Done {
+        info!(task, took_ms, "Completed VDD scheduled task");
+    } else {
+        warn!(task, ?outcome, took_ms, "VDD scheduled task failed");
     }
-    crate::stall::note_finished(call, call.limits(), started.elapsed());
-
-    match child.wait_with_output() {
-        Ok(out) if out.status.success() => {
-            info!(
-                task,
-                took_ms = started.elapsed().as_millis() as u64,
-                "Completed VDD scheduled task"
-            );
-            TaskOutcome::Done
-        }
-        Ok(out) => {
-            let stderr = String::from_utf8_lossy(&out.stderr);
-            warn!(
-                task,
-                code = ?out.status.code(),
-                took_ms = started.elapsed().as_millis() as u64,
-                stderr = %stderr.trim_end(),
-                stdout = %String::from_utf8_lossy(&out.stdout).trim_end(),
-                "VDD scheduled task failed"
-            );
-            TaskOutcome::from_failure(task, out.status.code(), &stderr)
-        }
-        Err(error) => {
-            warn!(task, error = %error, "Failed to read the VDD task result");
-            TaskOutcome::Failed(None)
-        }
-    }
+    outcome
 }
 
 /// Debug builds only, to check the failure paths on a PC whose tasks work:
@@ -552,7 +443,7 @@ pub(crate) fn enable_may_finish(report: EnableReport) -> bool {
 /// Why an Enable failed, for its log line's `reason=`: `task_missing` (the
 /// installer's tasks are gone), `task_failed` (the task ran and failed; the
 /// device state it found, when it said, is in the report), `task_queued` (the
-/// wrapper timed out with an instance still queued), `timeout` (any other
+/// scheduler timed out with an instance still queued), `timeout` (any other
 /// timeout or cooldown), or `other`.
 #[cfg_attr(not(windows), allow(dead_code))] // Only Windows capture asks.
 pub(crate) fn enable_failure_reason(report: EnableReport) -> &'static str {
@@ -729,7 +620,7 @@ fn off_within(
         Some(Ok(Some(device))) => {
             let off = reports_disabled(device);
             if off {
-                tracing::info!("Virtual display already off — not running the Disable task");
+                tracing::info!("Virtual display already off");
             }
             off
         }
@@ -737,7 +628,7 @@ fn off_within(
         _ => {
             tracing::warn!(
                 limit_ms = limit.as_millis() as u64,
-                "Could not read the virtual display's state in time — running the Disable task"
+                "Could not read the virtual display's state in time"
             );
             false
         }
@@ -795,16 +686,6 @@ fn log_screens(warn: bool, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[cfg(windows)]
-    #[test]
-    fn task_runner_uses_system_powershell_without_path() {
-        let mut command = task_command("exit 0").unwrap();
-        let program = std::path::Path::new(command.get_program());
-        assert!(program.is_absolute());
-        assert!(program.ends_with(r"WindowsPowerShell\v1.0\powershell.exe"));
-        assert!(command.env_remove("PATH").status().unwrap().success());
-    }
 
     #[test]
     fn a_device_already_off_is_not_disabled_again() {
@@ -1169,8 +1050,7 @@ mod tests {
             Purpose::Attempt,
             || {},
             |enabled, _| {
-                // Every Disable runs vdd_task.ps1 with -After Enable, which
-                // waits for the Enable task to end.
+                // Every Disable waits for the Enable task to end.
                 if !enabled {
                     enable_ends();
                 }
@@ -1258,15 +1138,14 @@ mod tests {
 
     #[test]
     fn a_missing_disable_registration_and_a_missing_result_have_different_outcomes() {
-        let missing = "Exception from HRESULT: 0x80070002";
-        for (code, expected) in [(3, TaskFailure::Rejected), (1, TaskFailure::Unknown)] {
+        for (before, expected) in [(true, TaskFailure::Rejected), (false, TaskFailure::Unknown)] {
             let tasks = DriverTasks::new();
             let result = tasks.set_enabled_on_turn(
                 false,
                 Purpose::Attempt,
                 || {},
                 || {},
-                |_, _| TaskOutcome::from_failure(TASK_DISABLE, Some(code), missing),
+                |_, _| scheduler::missing(before),
             );
             assert_eq!(result, Err(expected));
             assert_eq!(tasks.health(), VddTaskHealth::TasksMissing);
@@ -1288,7 +1167,7 @@ mod tests {
             assert_eq!(retry(), Err(TaskFailure::Unknown));
         }
         assert_eq!(
-            TaskOutcome::from_failure(TASK_ENABLE, Some(3), missing).report(),
+            scheduler::missing(true).report(),
             Err("display tasks missing")
         );
     }
@@ -1317,7 +1196,7 @@ mod tests {
         let missing = |_: bool, _: &mut dyn FnMut()| TaskOutcome::Missing;
         assert!(!tasks.set_enabled(true, Purpose::Attempt, || {}, missing));
         assert_eq!(tasks.health(), VddTaskHealth::TasksMissing);
-        // Restarts on their own still do not run PowerShell for nothing.
+        // Restarts on their own still do not ask Task Scheduler again.
         assert!(!tasks.set_enabled(
             true,
             Purpose::Attempt,
@@ -1596,35 +1475,15 @@ mod tests {
     }
 
     #[test]
-    fn task_errors_are_classified_from_the_script_output() {
-        for stderr in [
-            "VDD task timed out: EternalMonitor VDD Enable (queued)\r\n",
-            "Previous VDD task timed out: EternalMonitor VDD Disable (queued)",
-        ] {
-            assert_eq!(TaskOutcome::from_stderr(stderr), TaskOutcome::Queued);
-        }
-        assert_eq!(
-            TaskOutcome::from_stderr("VDD task timed out: EternalMonitor VDD Enable (in progress)"),
-            TaskOutcome::TimedOut
-        );
-        assert_eq!(
-            TaskOutcome::from_stderr("Previous VDD task timed out: EternalMonitor VDD Disable"),
-            TaskOutcome::TimedOut
-        );
-        assert_eq!(
-            TaskOutcome::from_stderr(
-                "Das System kann die angegebene Datei nicht finden. (Ausnahme von HRESULT: 0x80070002)"
-            ),
-            TaskOutcome::Missing
-        );
-        assert_eq!(
-            TaskOutcome::from_stderr("VDD task failed: x, result=1"),
-            TaskOutcome::Failed(None)
-        );
-        // The Enable task says what it found wrong with the device.
-        assert_eq!(
-            TaskOutcome::from_stderr("VDD task failed: EternalMonitor VDD Enable, result=5"),
-            TaskOutcome::Failed(Some(crate::vdd_device::DeviceState::NoMonitor))
-        );
+    fn an_earlier_task_timing_out_is_not_a_submitted_enable() {
+        let refused = TaskOutcome::Rejected;
+        assert!(!enable_may_finish(refused.report()));
+        let mut gate = TaskGate::new();
+        let now = Instant::now();
+        gate.after(true, refused, now);
+        assert!(!gate.enable_ran);
+        gate.after(true, TaskOutcome::TimedOut, now);
+        gate.after(true, refused, now);
+        assert!(gate.enable_ran, "the earlier Enable still needs cleanup");
     }
 }
