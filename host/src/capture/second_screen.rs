@@ -1827,7 +1827,6 @@ struct LateEnable {
     session: u32,
     next: Instant,
     until: Instant,
-    monitors: Option<Vec<Monitor>>,
 }
 
 pub(super) fn needs_release(shared: &SharedControl) -> bool {
@@ -2643,7 +2642,6 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
                 session,
                 next: now + DEVICE_READ_EVERY,
                 until: now + Duration::from_secs(120),
-                monitors,
             });
         }
         return;
@@ -2682,6 +2680,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             || watch.gave_up(driver.now(), || driver.device()),
         )
     };
+    let on_time = matches!(result, AttachResult::Attached(_));
     // Alone is already a timeout in the ordinary path. A lost panel
     // must keep the fallback that leaves the only usable screen on.
     let result = match result {
@@ -2723,7 +2722,14 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             disable(shared, driver);
         }
         AttachResult::Attached(chosen) => {
-            let chosen = size_attached(shared, driver, chosen, monitors, selected);
+            let chosen = size_attached(shared, driver, chosen);
+            // After a timeout the PC's layout and rates may have changed.
+            if on_time {
+                stand_as_before(shared, driver);
+                if let Some(monitors) = monitors.filter(|_| selected()) {
+                    driver.keep_refresh_rates(&monitors);
+                }
+            }
             let (device, width, height) = (chosen.device_name.clone(), chosen.width, chosen.height);
             live_since(shared, &chosen);
             if note_attached_if_selected(shared, chosen.device_name.clone()) {
@@ -2872,7 +2878,8 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
     *shared.vdd_output.lock() = None;
     shared.vdd_worker.queue.lock().clear_cleanup();
     driver.enabled_late();
-    let chosen = size_attached(shared, driver, output, late.monitors, selected);
+    // During the fallback the viewer may have changed the PC layout or rates.
+    let chosen = size_attached(shared, driver, output);
     if selected() && note_attached_if_selected(shared, chosen.device_name.clone()) {
         live_since(shared, &chosen);
     } else if !quitting(shared) {
@@ -2889,23 +2896,12 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
 }
 
 #[cfg(any(windows, test, debug_assertions))]
-fn size_attached(
-    shared: &SharedControl,
-    driver: &impl Driver,
-    chosen: OutputInfo,
-    monitors: Option<Vec<Monitor>>,
-    selected: impl Fn() -> bool,
-) -> OutputInfo {
+fn size_attached(shared: &SharedControl, driver: &impl Driver, chosen: OutputInfo) -> OutputInfo {
     // This settle reads the saved choice, including a pick while the display came up.
     shared.second_screen.lock().settle_asked = false;
     let settled = settle_display(shared, driver, chosen);
     note_settled(shared, driver, &settled);
-    let chosen = settled.output;
-    stand_as_before(shared, driver);
-    if let Some(monitors) = monitors.filter(|_| selected()) {
-        driver.keep_refresh_rates(&monitors);
-    }
-    chosen
+    settled.output
 }
 
 /// A second screen start on Windows 10 is done, its result out as on
@@ -9614,7 +9610,11 @@ mod tests {
                     enable_fails: Some(report),
                     ..FakeDriver::new(secs(16.0), None, &|_| {})
                 };
-                connect_and_attach(&shared, &driver);
+                connect_ipad(&shared, 88, (2420, 1668));
+                shared.desk.ask(Side::Above);
+                shared.desk.done(Some(88), Side::Above, &Ok(Vec::new()));
+                note_connected(&shared, driver.now());
+                assert_eq!(tick(&shared, &driver), Step::Attach);
                 assert_eq!(*shared.vdd_status.lock(), VddStatus::TaskFailed);
                 driver.sleep(secs(45.0));
                 tick(&shared, &driver);
@@ -9645,6 +9645,8 @@ mod tests {
                         1
                     );
                     assert!(!driver.calls().contains(&Call::Disable));
+                    assert!(!driver.calls().contains(&Call::MoveTo(Side::Above)));
+                    assert!(driver.rates_kept.borrow().is_empty());
                 } else {
                     assert!(!driver.calls().contains(&Call::Settle), "{end}");
                     assert!(shared.vdd_output.lock().is_none(), "{end}");
