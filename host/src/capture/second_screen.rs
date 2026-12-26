@@ -293,6 +293,8 @@ pub(crate) struct State {
     switch_pending: bool,
     /// When the attached display was last seen without a viewer.
     viewer_left_at: Option<Instant>,
+    /// An Enable can still finish after we stop looking for its output.
+    pending_enable: bool,
     /// The grace period ended; the next capture generation turns it off.
     release_requested: bool,
     /// When the host last turned the display on or off.
@@ -837,10 +839,20 @@ pub(crate) fn next_step(shared: &SharedControl, now: Instant) -> Step {
         *shared.capture_block.lock() == Some(crate::capture::recovery::CaptureBlock::SecureDesktop);
     let step = {
         let mut status = shared.vdd_status.lock();
-        shared
-            .second_screen
-            .lock()
-            .step(selected, &mut status, connected, now, blocked, secure)
+        let mut state = shared.second_screen.lock();
+        let step = state.step(selected, &mut status, connected, now, blocked, secure);
+        if state.pending_enable && selected && !state.attaching {
+            if connected {
+                state.viewer_left_at = None;
+            } else if now.duration_since(*state.viewer_left_at.get_or_insert(now)) >= RELEASE_GRACE
+            {
+                state.pending_enable = false;
+                state.viewer_left_at = None;
+                drop((state, status));
+                send(shared, Command::Release);
+            }
+        }
+        step
     };
     // The same iPad with nothing to change: nothing, as before resolutions
     // could be chosen. The worker decides again when it runs.
@@ -1808,11 +1820,14 @@ struct Queue {
     late: Option<LateEnable>,
     #[cfg(any(windows, test, debug_assertions))]
     started_session: Option<u32>,
+    // Next check, pause and deadline. Stop can leave us without transport ticks.
+    #[cfg(any(windows, test, debug_assertions))]
+    retry: Option<(Instant, Duration, Instant)>,
 }
 
 #[cfg(any(windows, test, debug_assertions))]
 struct LateEnable {
-    session: Option<u32>,
+    session: u32,
     next: Instant,
     until: Instant,
     monitors: Option<Vec<Monitor>>,
@@ -2063,8 +2078,13 @@ pub(crate) fn run(
         let start_saving = start_saving(shared, driver.now());
         let look = shared.sharp_text.is_on() && shared.vdd_output.lock().is_some();
         let look = look.then(|| driver.now() + scale::LOOK_EVERY);
-        let late = shared.vdd_worker.queue.lock().late.as_ref().map(|l| l.next);
-        let next = start_saving.into_iter().chain(look).chain(late).min();
+        let (late, retry) = {
+            let queue = shared.vdd_worker.queue.lock();
+            let late = queue.late.as_ref().map(|l| l.next);
+            (late, queue.retry.map(|r| r.0))
+        };
+        let timer = late.into_iter().chain(retry).min();
+        let next = start_saving.into_iter().chain(look).chain(timer).min();
         let command = {
             let mut queue = shared.vdd_worker.queue.lock();
             loop {
@@ -2076,7 +2096,7 @@ pub(crate) fn run(
                 if let Some(command) = queue.commands.pop_front() {
                     break Some(command);
                 }
-                if late.is_some_and(|at| driver.now() >= at) {
+                if timer.is_some_and(|at| driver.now() >= at) {
                     break None;
                 }
                 if !wait {
@@ -2100,6 +2120,8 @@ pub(crate) fn run(
         let Some(command) = command else {
             if late.is_some_and(|at| driver.now() >= at) {
                 check_late(shared, driver);
+            } else if retry.is_some_and(|at| driver.now() >= at) {
+                retry_disable(shared, driver);
             } else {
                 scale::watch(shared, driver);
             }
@@ -2181,6 +2203,9 @@ pub(crate) trait Driver {
     }
     fn extension(&self, _pc: &Monitor, _current: &[Monitor]) -> Option<Extension<'_>> {
         None
+    }
+    fn retry_disable(&self) -> bool {
+        self.disable().is_ok()
     }
     fn enabled_late(&self) {}
     fn set_enabled(&self, enabled: bool) -> bool;
@@ -2426,13 +2451,15 @@ impl<'a> StartLayout<'a> {
             return false;
         }
         let Some(current) = driver.monitors() else {
-            self.plan = None;
+            self.until = now;
             return false;
         };
         if let Some((since, seen, apply)) = self.plan.take() {
+            // The first layout can last several seconds before Windows
+            // renames the source. A switch then has to wait out the toggle gap.
             if seen != current {
                 self.until = now;
-            } else if now.duration_since(since) >= Duration::from_millis(1500) {
+            } else if now.duration_since(since) >= Duration::from_secs(3) {
                 self.until = now;
                 return apply(&selected);
             } else {
@@ -2500,7 +2527,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         }) {
             return;
         }
-        shared.vdd_worker.queue.lock().cleanup = None;
+        shared.vdd_worker.queue.lock().clear_cleanup();
         match reuse {
             Reuse::Keep => {
                 info!(device = %output.device_name, "Virtual display still attached — capturing it");
@@ -2644,7 +2671,7 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         }
         if let Some(session) = session.filter(|_| crate::vdd::enable_may_finish(report)) {
             shared.vdd_worker.queue.lock().late = Some(LateEnable {
-                session: Some(session),
+                session,
                 next: now + DEVICE_READ_EVERY,
                 until: now + Duration::from_secs(120),
                 monitors,
@@ -2841,21 +2868,9 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
     let Some(mut late) = shared.vdd_worker.queue.lock().late.take() else {
         return;
     };
-    if !shared.client_heard() {
-        // Once the viewer leaves, only cleanup can follow. Give a new
-        // start the usual grace period in which to take the display.
-        if late.session.take().is_some() {
-            late.next = driver.now() + RELEASE_GRACE;
-            shared.vdd_worker.queue.lock().late = Some(late);
-        } else {
-            release(shared, driver);
-        }
-        return;
-    }
     let selected = || {
         let session = shared.session.lock().session_id();
-        session.is_some()
-            && session == late.session
+        session == Some(late.session)
             && shared.client_heard()
             && shared.second_screen_chosen()
             && !quitting(shared)
@@ -2898,11 +2913,12 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
         if matches!(state.windows, Windows::Failed(_)) {
             state.windows = Windows::Tried;
         }
+        state.pending_enable = false;
         state.note_toggle(driver.now());
     }
     let _exit = AttachExit(shared);
     *shared.vdd_output.lock() = None;
-    shared.vdd_worker.queue.lock().cleanup = None;
+    shared.vdd_worker.queue.lock().clear_cleanup();
     driver.enabled_late();
     let chosen = size_attached(shared, driver, output, late.monitors, selected);
     if selected() && note_attached_if_selected(shared, chosen.device_name.clone()) {
@@ -2928,10 +2944,7 @@ fn size_attached(
     monitors: Option<Vec<Monitor>>,
     selected: impl Fn() -> bool,
 ) -> OutputInfo {
-    // Setting the mode can take seconds, and the user may choose
-    // another mode meanwhile. A size picked while the display came
-    // up counts too.
-    // This settle reads the saved choice: a pick before it is in.
+    // This settle reads the saved choice, including a pick while the display came up.
     shared.second_screen.lock().settle_asked = false;
     let settled = settle_display(shared, driver, chosen);
     note_settled(shared, driver, &settled);
@@ -3484,16 +3497,16 @@ fn enable(shared: &SharedControl, driver: &impl Driver) -> Option<Result<(), Ena
     shared.second_screen.lock().note_toggle(driver.now());
     match enabled {
         Err(report) if crate::vdd::enable_may_finish(report) => {
+            shared.second_screen.lock().pending_enable = true;
             shared.vdd_worker.queue.lock().cleanup = Some(TaskFailure::Unknown);
         }
         // The current attach now owns the outcome, including the case
         // where the virtual display must stay on as the only screen.
         Ok(()) => {
+            shared.second_screen.lock().pending_enable = false;
             // An old output name may now refer to another Windows display.
             *shared.vdd_output.lock() = None;
-            let mut queue = shared.vdd_worker.queue.lock();
-            queue.late = None;
-            queue.cleanup = None;
+            shared.vdd_worker.queue.lock().clear_cleanup();
         }
         Err(_) => {}
     }
@@ -3510,19 +3523,67 @@ fn try_disable(shared: &SharedControl, driver: &impl Driver) -> bool {
         queue.late = None;
         queue.cleanup.replace(TaskFailure::Unknown)
     };
+    shared.second_screen.lock().pending_enable = false;
     let result = driver.disable();
     shared.second_screen.lock().note_toggle(driver.now());
     if let Err(failure) = result {
         // A refused retry says nothing about an earlier timeout or overlap.
+        let mut queue = shared.vdd_worker.queue.lock();
         if previous != Some(TaskFailure::Unknown) {
-            shared.vdd_worker.queue.lock().cleanup = Some(failure);
+            queue.cleanup = Some(failure);
         }
+        if queue.cleanup == Some(TaskFailure::Unknown) {
+            let now = driver.now();
+            let pause = crate::vdd::STUCK_COOLDOWN;
+            queue.retry = Some((now + pause, pause, now + Duration::from_secs(1800)));
+        }
+        drop(queue);
         warn!(?failure, "Virtual display turn off was not confirmed");
         return false;
     }
     *shared.vdd_output.lock() = None;
-    shared.vdd_worker.queue.lock().cleanup = None;
+    shared.vdd_worker.queue.lock().clear_cleanup();
     true
+}
+
+#[cfg(any(windows, test, debug_assertions))]
+impl Queue {
+    fn clear_cleanup(&mut self) {
+        self.cleanup = None;
+        self.late = None;
+        self.retry = None;
+    }
+}
+
+// Separate from an explicit Stop or Quit. Commands in the queue take
+// priority, and a new start can still reclaim the display.
+#[cfg(any(windows, test, debug_assertions))]
+fn retry_disable(shared: &SharedControl, driver: &impl Driver) {
+    let now = driver.now();
+    {
+        let mut queue = shared.vdd_worker.queue.lock();
+        let Some((_, pause, until)) = queue.retry.take() else {
+            return;
+        };
+        if now >= until {
+            return;
+        }
+        let pause = (pause * 2).min(Duration::from_secs(300));
+        queue.retry = Some(((now + pause).min(until), pause, until));
+        if queue.quitting || !queue.commands.is_empty() || queue.late.is_some() {
+            return;
+        }
+    }
+    let starting = shared.second_screen.lock().attaching;
+    if starting || !driver.retry_disable() {
+        return;
+    }
+    *shared.vdd_output.lock() = None;
+    shared.vdd_worker.queue.lock().clear_cleanup();
+    shared.sharp_text.forget();
+    let mut state = shared.second_screen.lock();
+    state.pending_enable = false;
+    state.note_toggle(driver.now());
 }
 
 /// Turn the display off after the gap. Quitting skips it: the quit turns it
@@ -3720,6 +3781,10 @@ impl Driver for WindowsDriver<'_> {
 
     fn disable(&self) -> Result<(), TaskFailure> {
         crate::vdd::disable_for_stream()
+    }
+
+    fn retry_disable(&self) -> bool {
+        crate::vdd::retry_disable()
     }
 
     fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
@@ -9674,7 +9739,12 @@ mod tests {
                 } else {
                     assert!(!driver.calls().contains(&Call::Settle), "{end}");
                     assert!(shared.vdd_output.lock().is_none(), "{end}");
-                    if end == "disconnect" {
+                    if end == "expire" || end == "replace" {
+                        retry(&shared);
+                        disconnect(&shared);
+                        tick(&shared, &driver);
+                    }
+                    if matches!(end, "disconnect" | "expire" | "replace") {
                         driver.sleep(RELEASE_GRACE);
                         tick(&shared, &driver);
                         assert!(!needs_release(&shared));
@@ -9779,6 +9849,7 @@ mod tests {
             "two sources",
             "declined",
             "brief",
+            "slow rename",
             "third",
             "moved",
             "different",
@@ -9806,7 +9877,11 @@ mod tests {
             let d = Startup {
                 clock: FakeDriver::new(secs(1.0), None, &on_sleep),
                 layout,
-                resolves: (layout == "brief").then_some(secs(4.4)),
+                resolves: match layout {
+                    "brief" => Some(secs(4.4)),
+                    "slow rename" => Some(secs(5.7)),
+                    _ => None,
+                },
                 writes: RefCell::default(),
             };
             connect_viewer(&s);
@@ -9817,7 +9892,10 @@ mod tests {
             }
             assert_eq!(next_step(&s, d.now()), Step::Attach);
             attach(&s, &d, ATTACH_TIMEOUT);
-            if matches!(layout, "one source" | "two sources" | "brief") {
+            if matches!(
+                layout,
+                "one source" | "two sources" | "brief" | "slow rename"
+            ) {
                 assert_eq!(next_step(&s, d.now()), Step::Switch, "{layout}");
             }
             if matches!(layout, "one source" | "two sources" | "declined") {
@@ -9855,6 +9933,58 @@ mod tests {
                 assert_eq!(d.writes.borrow().len(), 1, "{layout}");
                 assert!(d.writes.borrow()[0] >= secs(4.5));
                 assert_eq!(next_step(&s, d.now()), Step::Switch, "{layout}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_timeout_after_stop_is_retried_without_a_transport() {
+        for action in ["idle", "reclaimed", "quit", "unavailable"] {
+            let s = second_screen_selected();
+            let mut d = FakeDriver::new(Duration::ZERO, Some(Duration::ZERO), &|_| {});
+            d.paths = Some(&|_| Some(paths(&[output("primary", true), output("virtual", false)])));
+            d.on_since.set(Some(Duration::ZERO));
+            note_attached(&s, "virtual".into());
+            d.disable_failures.set(2);
+            stream_stopped(&s);
+            run(&s, &d, ATTACH_TIMEOUT, false);
+            assert_eq!(d.calls(), [Call::Disable, Call::Disable]);
+            assert!(needs_release(&s));
+            d.sleep(crate::vdd::STUCK_COOLDOWN);
+            match action {
+                "quit" => shut_down(&s),
+                "reclaimed" => {
+                    connect_and_attach(&s, &d);
+                    assert_streams(&s, &d, "virtual");
+                }
+                "unavailable" => d.disable_failures.set(99),
+                _ => {}
+            }
+            for _ in 0..65 {
+                run(&s, &d, ATTACH_TIMEOUT, false);
+                d.sleep(secs(60.0));
+            }
+            let count = d.calls().iter().filter(|&&c| c == Call::Disable).count();
+            match action {
+                "idle" => {
+                    assert_eq!(count, 3);
+                    assert_eq!(
+                        s.second_screen.lock().last_toggle,
+                        Some(d.start + d.toggles.borrow().last().unwrap().0)
+                    );
+                    assert!(!needs_release(&s));
+                    assert!(d.on_since.get().is_none());
+                }
+                "unavailable" => {
+                    assert!((4..=12).contains(&count));
+                    assert!(needs_release(&s));
+                    assert!(d.toggles.borrow().last().unwrap().0 < secs(1811.0));
+                    d.disable_failures.set(0);
+                    stream_stopped(&s);
+                    run(&s, &d, ATTACH_TIMEOUT, false);
+                    assert!(!needs_release(&s));
+                }
+                _ => assert_eq!(count, 2),
             }
         }
     }
