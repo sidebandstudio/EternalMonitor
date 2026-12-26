@@ -199,3 +199,38 @@ test('the viewer only loads its own resources and sends no referrer', async () =
   assert.ok(rules.includes("script-src 'self' 'wasm-unsafe-eval'"));
   assert.match(html, /name="referrer" content="no-referrer"/);
 });
+
+test('a stalled picture requests a fresh frame once and clears when it moves again', async () => {
+  const {Playback} = await page('connection');
+  const playback = new Playback();
+  const sample = (ms, shown, visible=true) => playback.observe(ms, visible, {shown});
+  sample(0, 181);
+  assert.equal(sample(2000, 181).stalled, false);
+  assert.equal(sample(3200, 181).refresh, true);
+  assert.equal(sample(4200, 181).refresh, false);
+  assert.equal(sample(8200, 181).stalled, true);
+  assert.equal(sample(9200, 182).stalled, false);
+  sample(10000, 182, false);
+  assert.equal(sample(32000, 182).stalled, false);
+  assert.equal(sample(36500, 182).refresh, true);
+});
+
+test('playback adapts to sustained decoder pressure without treating packet loss as slow decoding', async () => {
+  const {Playback} = await page('connection');
+  function run(lost, decode, drops) {
+    const playback = new Playback();
+    return [0,1,2,3].map(i=>playback.observe(i*1000, true, {
+      framesDecoded: i*40, shown:i*35, totalDecodeTime: i*decode, framesDropped:i*drops, packetsLost:i*lost,
+    }).reduceRate);
+  }
+  assert.deepEqual(run(0, .10, 1), [false,false,false,false]);
+  assert.deepEqual(run(0, .90, 1), [false,false,false,true]);
+  assert.deepEqual(run(0, .10, 20), [false,false,false,true]);
+  assert.deepEqual(run(1, .10, 20), [false,false,false,false]);
+});
+
+test('a lighter stream fits a 720p panel in either orientation', async () => {
+  const {screenSize} = await page('connection');
+  assert.deepEqual(screenSize({width: 768, height: 1024}, 2, false, true), {width: 720, height: 960});
+  assert.deepEqual(screenSize({width: 1920, height: 1080}, 1, true, true), {width: 1280, height: 720});
+});

@@ -6,11 +6,11 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant};
 
 use eternal_wire::v2::control::{
-    encode_control, parse_control, ByeReason, ControlMessage, HelloAck, HelloStatus, Ping,
-    ScreenAsk, ScreenState, Wish, FEATURE_DEVICE_SETTINGS, FEATURE_LIVE_HOST_CAPS,
-    FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET,
-    MODE_SECOND_SCREEN, MODE_TABLET, MORE_TOUCH, SCREEN_MODE, SCREEN_TURN, TURN_SIDEWAYS,
-    TURN_UPRIGHT,
+    encode_control, parse_control, ByeReason, ControlMessage, DeviceState, HelloAck, HelloStatus,
+    Ping, ScreenAsk, ScreenState, Wish, DEVICE_SENDS_INPUT, DEVICE_SETTINGS_VERSION,
+    FEATURE_DEVICE_SETTINGS, FEATURE_LIVE_HOST_CAPS, FEATURE_SCREEN_CONTROLS, FEATURE_TABLET,
+    HOSTCAP_DEVICE_SETTINGS, HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET, MODE_SECOND_SCREEN,
+    MODE_TABLET, MORE_TOUCH, SCREEN_MODE, SCREEN_TURN, TURN_SIDEWAYS, TURN_UPRIGHT,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -87,6 +87,10 @@ struct Word {
     #[serde(default)]
     sound: bool,
     screen: Option<Change>,
+    #[serde(default)]
+    refresh: bool,
+    #[serde(default, rename = "reduceRate")]
+    reduce_rate: bool,
 }
 
 /// The page repeats one wish until the window has read it.
@@ -124,6 +128,10 @@ impl Change {
 struct Greeting {
     #[serde(default)]
     controls: bool,
+    #[serde(default)]
+    recovery: bool,
+    #[serde(default)]
+    light: bool,
     #[serde(flatten)]
     login: Login,
 }
@@ -197,6 +205,8 @@ async fn enter(
 ) -> Result<Option<Viewer>, Refusal> {
     let Greeting {
         controls,
+        recovery,
+        light,
         mut login,
     } = serde_json::from_slice(login).map_err(|_| Refusal::BadRequest)?;
     if !peer.takes_video() {
@@ -205,6 +215,12 @@ async fn enter(
     login.audio &= peer.takes_audio();
     let token = shared.pairing.lock().ack_token();
     let mut attempt = login.attempt(&token, shared.effective_fps())?;
+    if recovery {
+        attempt.hello.feature_caps |= FEATURE_DEVICE_SETTINGS;
+        if light {
+            attempt.hello.preferred_fps = 30;
+        }
+    }
     if controls {
         attempt.hello.feature_caps |= FEATURE_SCREEN_CONTROLS;
         if login.input {
@@ -244,8 +260,15 @@ async fn enter(
         ready["width"] = json!(ack.stream_config.width);
         ready["height"] = json!(ack.stream_config.height);
     }
+    if recovery {
+        ready["recovery"] = json!(true);
+    }
     peer.tell(&ready);
     let mut viewer = Viewer::new(ack.session_id, link, shared.clone());
+    viewer.recovery = recovery;
+    if recovery && !light && ack.host_caps & HOSTCAP_DEVICE_SETTINGS != 0 {
+        viewer.rate_flags = Some(if login.input { DEVICE_SENDS_INPUT } else { 0 });
+    }
     viewer.touch = touch;
     viewer.controls = controls && ack.host_caps & HOSTCAP_SCREEN_CONTROLS != 0;
     // The browser is there: it just logged in.
@@ -315,6 +338,9 @@ struct Viewer {
     seen_over: bool,
     controls: bool,
     touch: bool,
+    recovery: bool,
+    /// The original input choice, until the first request to slow down.
+    rate_flags: Option<u8>,
     screen: Option<ScreenState>,
 }
 
@@ -337,6 +363,8 @@ impl Viewer {
             seen_over: false,
             controls: false,
             touch: false,
+            recovery: false,
+            rate_flags: None,
             screen: None,
         }
     }
@@ -457,6 +485,20 @@ impl Viewer {
         let Ok(word) = serde_json::from_slice::<Word>(message) else {
             return;
         };
+        if self.recovery && word.refresh {
+            self.feed.browser_needs_keyframe(now());
+        }
+        if word.reduce_rate {
+            if let Some(flags) = self.rate_flags.take() {
+                self.send(ControlMessage::DeviceState(DeviceState {
+                    version: DEVICE_SETTINGS_VERSION,
+                    flags,
+                    preferred_fps: 30,
+                    ..Default::default()
+                }))
+                .await;
+            }
+        }
         if let Some(wish) = word.screen.and_then(|change| change.wish(self.screen?)) {
             self.send(ControlMessage::ScreenAsk(ScreenAsk { wishes: vec![wish] }))
                 .await;
@@ -599,6 +641,43 @@ mod tests {
         };
         assert_eq!(frame.fingers[0].contact, 7);
         assert_eq!(frame.fingers[0].x_norm, 32768);
+    }
+
+    #[tokio::test]
+    async fn a_lighter_stream_keeps_the_original_input_choice() {
+        use crate::transport::usb::LinkEvent;
+        use eternal_wire::v2::control::DEVICE_SENDS_INPUT;
+        for flags in [0, DEVICE_SENDS_INPUT] {
+            let (shared, session_id) = crate::transport::test_session(0);
+            let links = Arc::new(BrowserLinks::default());
+            let mut port = links.serve();
+            let mut viewer = Viewer::new(session_id, links.open(), shared);
+            viewer.recovery = true;
+            viewer.rate_flags = Some(flags);
+            for _ in 0..2 {
+                viewer
+                    .hear_page(br#"{"time":1,"refresh":true,"reduceRate":true}"#)
+                    .await;
+            }
+            for i in 0..3 {
+                let LinkEvent::Datagram(_, bytes) = timeout(Duration::from_secs(1), port.receive())
+                    .await
+                    .unwrap()
+                else {
+                    panic!("expected a control message");
+                };
+                let (_, message) = parse_control(&bytes).unwrap();
+                if i == 0 {
+                    let ControlMessage::DeviceState(state) = message else {
+                        panic!("expected a rate change")
+                    };
+                    assert_eq!(state.preferred_fps, 30);
+                    assert_eq!(state.flags, flags);
+                } else {
+                    assert!(matches!(message, ControlMessage::Ping(_)));
+                }
+            }
+        }
     }
 
     /// A view of a session that is on, whose browser gets more pictures and

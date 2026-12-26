@@ -101,11 +101,12 @@ export class Connection {
     if (this.ready && message.notice !== undefined) this.events.notice(message);
     if (!message.ready || this.ready) return;
     this.ready = true;
+    this.recovery = message.recovery === true;
     clearTimeout(this.loginTimer);
     this.events.ready(message);
     this.showTracks();
     this.showInput();
-    this.sayWord();
+    this.sayWord().catch(() => this.end('page_error'));
   }
 
   showTracks() {
@@ -120,11 +121,16 @@ export class Connection {
   }
 
   async sayWord() {
-    let video;
-    try { video = counts(await this.stats()); } catch { /* Without statistics it still counts as a word. */ }
+    let stats;
+    try { stats = await this.stats(); } catch { /* Without statistics it still counts as a word. */ }
     if (this.over) return;
-    if (this.session.readyState === 'open') this.session.send(JSON.stringify({time: clock(), video, sound: this.playsSound, screen: this.screen.pending}));
-    this.after(WORD_EVERY, () => this.sayWord());
+    const advice = this.events.progress?.(stats);
+    if (this.over) return;
+    const word = {time: clock(), video: counts(stats), sound: this.playsSound, screen: this.screen.pending};
+    if (this.recovery && advice?.refresh) word.refresh = true;
+    if (this.recovery && advice?.reduceRate) word.reduceRate = true;
+    if (this.session.readyState === 'open') this.session.send(JSON.stringify(word));
+    this.after(WORD_EVERY, () => this.sayWord().catch(() => this.end('page_error')));
   }
 
   changed(state) {
@@ -185,11 +191,37 @@ function showAtOnce(receiver) {
   } catch { /* The browser keeps its own buffer. */ }
 }
 
-// The panel in physical pixels. Keep its shape for the optional 1080p limit.
-export function screenSize(panel, ratio, fast) {
+// Observe presented pictures, not currentTime (it can advance on a frozen track).
+export class Playback {
+  observe(time, visible, stats) {
+    const before = this.before;
+    const frames = stats.shown ?? stats.framesDecoded;
+    if (!visible || !before || frames !== this.frames) {
+      this.changed = time;
+      this.requested = false;
+    }
+    this.before = visible ? stats : undefined;
+    this.frames = frames;
+    const stalled = visible && time - this.changed >= 3000;
+    const refresh = stalled && !this.requested;
+    this.requested = stalled;
+
+    const delta = key => stats[key] - before?.[key];
+    const decoded = delta('framesDecoded');
+    const slow = decoded >= 10 && (delta('totalDecodeTime') > decoded * .020 ||
+      (delta('framesDropped') > decoded / 4 && !delta('packetsLost')));
+    this.slow = visible && slow ? (this.slow || 0) + 1 : 0;
+    return {stalled, refresh, reduceRate: refresh || this.slow === 3,
+      reconnect: stalled && time - this.changed >= 8000};
+  }
+}
+
+// The panel in physical pixels. Keep its shape at either limit.
+export function screenSize(panel, ratio, fast, light = false) {
   const longest = Math.max(panel.width, panel.height);
   const shortest = Math.min(panel.width, panel.height);
-  const scale = fast ? Math.min(ratio, 1920 / longest, 1080 / shortest) : Math.min(ratio, 8192 / longest);
+  const limit = light ? 720 : fast ? 1080 : 0;
+  const scale = limit ? Math.min(ratio, limit * 16 / 9 / longest, limit / shortest) : Math.min(ratio, 8192 / longest);
   const pixels = side => Math.max(320, 2 * Math.round(side * scale / 2));
   return {width: pixels(panel.width), height: pixels(panel.height)};
 }
