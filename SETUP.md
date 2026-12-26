@@ -458,7 +458,10 @@ while it doesn't know which one you have. If your problem isn't here, see [Known
 | **It updates when you disconnect** | The update waits until your iPad disconnects. | Go on as long as you like. **Do it now** ends the session and updates at once, **Cancel** drops it. |
 | **Not updated. Windows needs a Yes** | Windows asked for permission and didn't get it. Nothing was changed. | Click **Try again**, then **Yes** when Windows asks. |
 | **The download didn't come through** or **The update couldn't start** | Nothing was changed. | Check the internet, then click **Try again**. If it fails again, click **Download from the website** and run the installer. |
-| **The update was stopped halfway** or **Setup couldn't finish** | Some parts may be new and some old. | Click **Update again**. If that doesn't help, click **Download from the website** and run the installer. |
+| **Another program was using EternalMonitor's files** | Windows couldn't replace a file. | Restart the PC, then click **Update again**. If the message names your AI agent, close it before trying again. If the file is still in use, click **Download from the website** and run Setup. |
+| **The update was stopped halfway** | You stopped Setup while it was installing the update. | Click **Update again** to finish installing. |
+| **The update was interrupted** | Your previous version is still running. The app couldn't tell how the update ended. | Click **Update again**. If that doesn't help, click **Download from the website** and run Setup. |
+| **Setup couldn't finish** | Setup stopped with an error. | Click **Update again**. If that doesn't help, click **Download from the website** and run Setup. |
 | **Updated, but the second screen needs a repair** | The new version runs, but Setup couldn't repair the display driver. | Click **Fix it**. |
 | **EternalMonitor could not start** or **EternalMonitor stopped unexpectedly** | The app hit an error. The message names it and the log file. | Open EternalMonitor again; after a failed start it tries another way to draw its window. Update the graphics driver. If it happens again, send the log file it names, from `%APPDATA%\EternalMonitor\logs`, through the feedback form. |
 | **The sound stopped working.** | The PC's sound couldn't be captured. The picture keeps working. | Click **Try again** beside the message. |
