@@ -152,8 +152,8 @@ final class DeckScreenTests: UITestCase {
         rotate(.portrait)
     }
 
-    private func waitUntil(_ condition: @escaping () -> Bool) -> Bool {
-        XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)], timeout: 10) == .completed
+    private func waitUntil(_ seconds: TimeInterval = 10, _ condition: @escaping () -> Bool) -> Bool {
+        XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)], timeout: seconds) == .completed
     }
 
     /// Undo, and why something failed, stand above the camera's bar.
@@ -190,6 +190,53 @@ final class DeckScreenTests: UITestCase {
             }
         }
         rotate(.portrait)
+    }
+
+    /// Whoever types while the computer goes away keeps what they typed, and
+    /// adds it once it is back.
+    func testWhatIsTypedStaysWhileTheComputerIsAway() {
+        let app = launch("deck", "leaves-and-returns")
+        XCTAssertTrue(app.buttons["deck.5"].waitForExistence(timeout: 15))
+        app.buttons["deck.change"].tap()
+        app.buttons["deck.add"].firstMatch.tap()
+        let offer = app.buttons["deck.offer.b"], away = app.staticTexts["deck.away"]
+        XCTAssertTrue(offer.waitForExistence(timeout: 5))
+        XCTAssertFalse(away.exists)
+        // The PC leaves a second after this.
+        offer.tap()
+        app.buttons["deck.own.web"].tap()
+        let address = app.textFields["deck.web.address"], add = app.navigationBars.buttons["Add"]
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        address.tap()
+        address.typeText("example.org")
+        XCTAssertTrue(away.waitForExistence(timeout: 10))
+        XCTAssertEqual(away.label, "No connection. Trying again by itself.")
+        XCTAssertFalse(add.isEnabled)
+        address.typeText("\n")
+        capture("deck-draft-while-away")
+        XCTAssertTrue(address.exists, "Return keeps it too")
+        XCTAssertEqual(address.value as? String, "example.org")
+        XCTAssertTrue(waitUntil(40) { add.isEnabled })
+        XCTAssertFalse(away.exists)
+        XCTAssertEqual(address.value as? String, "example.org")
+        add.tap()
+        XCTAssertTrue(address.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["deck.add.done"].exists)
+    }
+
+    /// Without the computer nothing can be added, and that shows.
+    func testNothingIsAddedWhileTheComputerIsAway() {
+        let app = launch("deck", "leaves")
+        XCTAssertTrue(app.buttons["deck.5"].waitForExistence(timeout: 15))
+        app.buttons["deck.change"].tap()
+        let add = app.buttons["deck.add"].firstMatch, notes = app.buttons["deck.edit.5"]
+        XCTAssertTrue(add.waitForExistence(timeout: 5))
+        XCTAssertTrue(add.isEnabled)
+        notes.tap()
+        app.buttons["Remove"].tap()
+        XCTAssertTrue(app.staticTexts["deck.trouble"].waitForExistence(timeout: 8))
+        XCTAssertTrue(waitUntil { !add.isEnabled })
+        capture("deck-changing-while-away")
     }
 
     /// The keyboard is on the microphone when somebody turns the page. Space

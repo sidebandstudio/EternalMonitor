@@ -248,6 +248,48 @@ final class DeckTests: XCTestCase {
         XCTAssertFalse(model.offersUndo)
     }
 
+    /// None of these shows here before the computer did it, so what doesn't
+    /// get there has to be said.
+    private static let unseen: [DeckSaid.Change] = [.add(.web("example.com"), page: 1, at: 9), .add(.offer("a"), page: 1, at: 9), .name(4, "Mine"),
+                                                    .picture(4, "web"), .addPage, .removePage(1), .undo]
+
+    func testAChangeWhileTheComputerIsAwayIsNotSentAndSaysSo() {
+        for change in Self.unseen + [.move(4, page: 1, at: 0), .remove(4)] {
+            let model = model()
+            model.stop()
+            XCTAssertNil(model.changeFailure, "\(change)")
+            said = []
+            model.change(change)
+            XCTAssertEqual(model.changeFailure, L("Not sent"), "\(change)")
+            XCTAssertEqual(model.deck.pages?[0].buttons.map(\.id), [2, 3, 4], "\(change)")
+            XCTAssertFalse(model.offersUndo, "\(change)")
+            // Back again, only what somebody does then is sent, and once.
+            model.start(with: "PC", language: .de) { [unowned self] in self.said.append(String(decoding: $0, as: UTF8.self)) }
+            XCTAssertFalse(said.contains { $0.contains("change") }, "\(said)")
+            model.change(change)
+            XCTAssertEqual(said.filter { $0.contains("change") }.count, 1, "\(change)")
+        }
+    }
+
+    func testAChangeOnItsWayWhenTheComputerLeavesSaysNoAnswer() {
+        for change in Self.unseen {
+            let model = model()
+            model.change(change)
+            XCTAssertNil(model.changeFailure, "\(change)")
+            model.stop()
+            XCTAssertEqual(model.changeFailure, L("No answer"), "\(change)")
+            said = []
+            model.start(with: "PC", language: .de) { [unowned self] in self.said.append(String(decoding: $0, as: UTF8.self)) }
+            XCTAssertFalse(said.contains { $0.contains("change") }, "\(said)")
+        }
+        // Done before that, there is nothing to say.
+        let model = model()
+        model.change(.addPage)
+        model.hear(Data(#"{"done":{"n":1,"ok":true}}"#.utf8))
+        model.stop()
+        XCTAssertNil(model.changeFailure)
+    }
+
     /// A button that was moved doesn't look saved when nobody saved it.
     func testAMoveNobodyAnsweredIsTakenBack() async throws {
         for leaves in [true, false] {

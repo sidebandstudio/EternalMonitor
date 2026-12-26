@@ -941,13 +941,17 @@ final class ConnectionManager: ObservableObject {
                 deck.previewPages(notReady: nil, connected: true, mac: mac, answers: false)
             }
         }
-        guard trouble == "leaves" else { return }
+        guard trouble == "leaves" || trouble == "leaves-and-returns" else { return }
         // A second after somebody did something.
         Task { @MainActor in
             while deck.used == 0 { try? await Task.sleep(for: .milliseconds(50)) }
             try? await Task.sleep(for: .seconds(1))
             deck.stop()
             (state, reconnectAttempt, problem) = (.disconnected, 1, .reconnecting(attempt: 1, of: 6))
+            guard trouble == "leaves-and-returns" else { return }
+            try? await Task.sleep(for: .seconds(25))
+            (state, reconnectAttempt, problem) = (.connected, 0, nil)
+            deck.previewPages(notReady: nil, connected: true, mac: mac, answers: true)
         }
     }
 

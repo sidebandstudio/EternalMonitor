@@ -100,8 +100,8 @@ final class DeckModel: ObservableObject {
         for button in Set(sent.values) { fail(button, L("No answer")) }
         sent = [:]
         late = [:]
+        if !ahead.isEmpty { takeBack(L("No answer")) } else if !changes.isEmpty { tell(L("No answer")) }
         changes = [:]
-        if !ahead.isEmpty { takeBack(L("No answer")) }
         asked = asked.filter { pictures[$0] != nil }
     }
 
@@ -215,7 +215,7 @@ final class DeckModel: ObservableObject {
     /// says what is so right after.
     func change(_ change: DeckSaid.Change, showsAtOnce: Bool = true) {
         used += 1
-        guard isConnected else { return }
+        guard isConnected else { return tell(L("Not sent")) }
         number &+= 1
         if case .add(.offer(let id), _, _) = change { changes[number] = .some(id) } else { changes[number] = .some(nil) }
         say(.change(n: number, change))
