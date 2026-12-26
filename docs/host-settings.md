@@ -2,7 +2,9 @@
 
 Settings is one page with two tabs: the iPad, by its name, and This app. Settings at the top of the window always opens This app, and iPad settings on the home page always opens the iPad's.
 
-This app has five parts. Everyday, Your iPads, Try the Beta and Help are what most people need. Advanced is shut until it is clicked, stays open until the app closes, and holds the rest: live numbers and the Performance page, Video format, Video encoder, Encoder input, Graphics card, Packet size, Listen on, the address and the pairing code, USB connection, Stop and Restart, PC audio, Window drawing, the version, and Reset.
+This app has five parts. Everyday, Your iPads, Try the Beta and Help are what most people need. Advanced is shut until it is clicked, stays open until the app closes, and holds the rest: live numbers and the Performance page, Video format, Video encoder, Encoder input, Graphics card, Packet size, Listen on, the address and the pairing code, USB connection, Stop and Restart, PC audio, Window drawing, Use the normal window bar, the version, and Reset.
+
+The app's header is the window's bar. **Use the normal window bar** gives the window the bar of Windows or macOS instead, at once and at every start. It can be turned on without seeing the window: start EternalMonitor with `--normal-title-bar` (on Windows also while it runs; on a Mac quit it first), or close it and set `"normal_title_bar": true` in `settings.json`. The app does it by itself while the window can't be painted, and for one start after a start that ended before the window showed anything.
 
 Once an iPad has connected, the home page has a Streaming switch in the corner of the picture. It does what Stop and Start streaming do under Advanced and in the tray, and shows how the stream stands. It can't be used while the stream starts or the app closes.
 

@@ -105,6 +105,9 @@ mod window_bar;
 #[doc(hidden)]
 pub use page_fix::set_fix_pc;
 pub use sign_in::ShowRequests;
+#[cfg(windows)]
+pub(crate) use window_bar::ask_for_the_normal_bar;
+pub use window_bar::{asked_for as normal_title_bar_asked_for, NORMAL_ARG as NORMAL_TITLE_BAR_ARG};
 
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
@@ -439,9 +442,16 @@ pub fn window_buttons_in_the_header(
     window: Option<objc2::rc::Retained<objc2::runtime::AnyObject>>,
 ) -> [f32; 2] {
     if let Some(window) = window {
-        window_bar::mac::keep(window);
+        window_bar::mac::keep(window, true);
     }
     window_bar::mac::place()
+}
+
+/// The usual title bar or the header, for a test.
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub fn header_is_the_bar(ours: bool) {
+    window_bar::mac::allow(ours);
 }
 
 /// What a wide window leaves on each side of a page.
@@ -535,6 +545,10 @@ pub struct AnalyzerApp {
     /// As the last pass ended, Escape was for something open on the page.
     escape_is_taken: bool,
     window_bar: window_bar::Bar,
+    painting: window_bar::Painting,
+    /// Until a page is painted.
+    bar_start: Option<window_bar::Start>,
+    settings_normal_title_bar: bool,
     settings_beta_updates: bool,
     settings_try_beta: bool,
     /// The code for the app's Beta, while Settings shows it.
@@ -832,6 +846,10 @@ impl AnalyzerApp {
         let restart = crate::relaunch::Restart::new(control.shared.handoff.clone());
         let mut app = Self {
             window_bar: Default::default(),
+            painting: Default::default(),
+            bar_start: None,
+            settings_normal_title_bar: persisted.normal_title_bar
+                || window_bar::asked_for(std::env::args()),
             settings_encoder_input: persisted.encoder_input,
             settings_check_updates: persisted.check_for_updates,
             settings_beta_updates: persisted.beta_updates,
@@ -1080,6 +1098,7 @@ impl AnalyzerApp {
             star_clicked: self.star_clicked,
             star_ask: self.star.kept.clone(),
             window_drawing: self.settings_window_drawing,
+            normal_title_bar: self.settings_normal_title_bar,
             gpu_switch: self.control.shared.gpu_switch.lock().clone(),
             fix_resume: self.fix.resume(),
             language: self.settings_language.clone(),
@@ -1801,6 +1820,13 @@ impl AnalyzerApp {
         }
     }
 
+    fn set_normal_title_bar(&mut self, normal: bool) {
+        self.settings_normal_title_bar = normal;
+        info!(normal, "The system's window bar");
+        self.window_bar.allow(!normal);
+        self.persist_settings();
+    }
+
     fn set_window_drawing(&mut self, drawing: WindowDrawing) {
         if self.settings_window_drawing == drawing {
             return;
@@ -1886,6 +1912,7 @@ impl eframe::App for AnalyzerApp {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         renderer::frame_started(ui.ctx());
+        self.bar_follows_the_painting();
         renderer::release_render_state(frame);
         crate::startup::simulate_window_failure();
         let ctx = ui.ctx().clone();
@@ -2011,6 +2038,9 @@ impl eframe::App for AnalyzerApp {
 
         #[cfg(windows)]
         {
+            if window_bar::normal_bar_was_asked_for() {
+                self.set_normal_title_bar(true);
+            }
             self.tray.retry_icon();
             self.record_tray_icon_use();
         }
@@ -2201,6 +2231,18 @@ impl AnalyzerApp {
 // ── The bar at the top ──────────────────────────────────────────────────────
 
 impl AnalyzerApp {
+    /// The header is the window's bar while the page is painted, and a start
+    /// that painted one is a good one.
+    fn bar_follows_the_painting(&mut self) {
+        self.painting.pass(Instant::now(), renderer::counts());
+        if self.painting.works() {
+            if let Some(mut start) = self.bar_start.take() {
+                start.painted();
+            }
+        }
+        self.window_bar.follow(&self.painting);
+    }
+
     /// The app's name with Help and Settings, or the way back from a page.
     fn draw_bar(&mut self, ui: &mut egui::Ui, snap: &StatsSnapshot) {
         let (mut open, mut back) = (None, false);
@@ -2766,8 +2808,10 @@ pub fn run_gui(
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon_256.png"))
         .expect("embedded icon PNG is valid");
 
+    let bar_start = window_bar::Start::read();
+    let ours = bar_start.ours;
     let mut options = eframe::NativeOptions {
-        viewport: window_bar::Bar::before(egui::ViewportBuilder::default())
+        viewport: window_bar::Bar::before(egui::ViewportBuilder::default(), ours)
             .with_title("EternalMonitor")
             .with_inner_size(WINDOW_SIZE)
             // The pages are laid out for 560. Lower they scroll, for a screen
@@ -2829,7 +2873,8 @@ pub fn run_gui(
             #[cfg(unix)]
             close_when_requested(cc.egui_ctx.clone(), quit.clone());
             let mut app = AnalyzerApp::new(cc, control).telling_whats_new();
-            app.window_bar = window_bar::Bar::set_up(cc);
+            app.window_bar = window_bar::Bar::set_up(cc, ours);
+            app.bar_start = Some(bar_start);
             #[cfg(target_os = "macos")]
             app.quits_through_the_window(&cc.egui_ctx);
             #[cfg(target_os = "macos")]

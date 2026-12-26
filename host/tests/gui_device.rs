@@ -1138,6 +1138,7 @@ fn every_row_there_was_is_still_there(pc: &Pc) {
                 "Get Beta updates",
                 "Share technical details",
                 "PC audio",
+                "Use the normal window bar",
             ],
         ),
         (

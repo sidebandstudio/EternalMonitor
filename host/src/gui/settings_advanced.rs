@@ -89,6 +89,8 @@ impl AnalyzerApp {
                             self.window_drawing_row(ui);
                             widgets::rule(ui);
                         }
+                        self.normal_title_bar_row(ui);
+                        widgets::rule(ui);
                         self.update_rows(ui);
                         widgets::rule(ui);
                         self.reset_row(ui);
@@ -805,6 +807,23 @@ impl AnalyzerApp {
         }
         if self.restart_refused == Some(crate::relaunch::Reason::Settings) {
             self.handoff_line(ui, crate::handoff::Handoff::Update);
+        }
+    }
+
+    fn normal_title_bar_row(&mut self, ui: &mut Ui) {
+        let title = tr("Use the normal window bar");
+        let mut normal = self.settings_normal_title_bar;
+        widgets::setting_row(
+            ui,
+            title,
+            tr("The window's name and its buttons get a bar of their own at the top."),
+            64.0,
+            |ui| {
+                widgets::toggle(ui, &mut normal, "Use the normal window bar");
+            },
+        );
+        if normal != self.settings_normal_title_bar {
+            self.set_normal_title_bar(normal);
         }
     }
 

@@ -1380,5 +1380,7 @@
   "Maximize": "最大化",
   "Restore": "元のサイズに戻す",
   "Play on the PC too": "PCでも鳴らす",
-  "Play on the Mac too": "Macでも鳴らす"
+  "Play on the Mac too": "Macでも鳴らす",
+  "Use the normal window bar": "通常のウインドウバーを使う",
+  "The window's name and its buttons get a bar of their own at the top.": "ウインドウの名前とボタンが、上の専用のバーに表示されます。"
 }

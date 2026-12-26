@@ -162,6 +162,29 @@ fn a_mac_moves_with_a_dialog_open() {
     }
 }
 
+/// The switch in Settings is there on both systems, off at first, and what it
+/// says is saved beside everything else.
+fn settings_have_the_normal_bar() {
+    for platform in [Platform::Windows, Platform::Mac] {
+        // So high that every row shows without scrolling.
+        let mut window = window(platform, vec2(820.0, 2600.0));
+        press(&mut window, "Settings");
+        press(&mut window, "Advanced");
+        window.run_steps(14);
+        for on in [true, false] {
+            let before = SettingsFile::load();
+            assert_eq!(before.normal_title_bar, !on);
+            window
+                .get_by_role_and_label(Role::CheckBox, "Use the normal window bar")
+                .click_accesskit();
+            window.run_steps(20);
+            let now = SettingsFile::load();
+            assert_eq!(now.normal_title_bar, on);
+            assert!(now.feedback_ask_done && !now.check_for_updates);
+        }
+    }
+}
+
 #[test]
 fn the_header_is_the_windows_bar() {
     let dir = std::env::temp_dir().join(format!("eternal-gui-bar-{}", std::process::id()));
@@ -171,5 +194,6 @@ fn the_header_is_the_windows_bar() {
     std::env::set_var("HOME", &dir);
     the_bar_keeps_its_size_whatever_the_zoom();
     a_mac_moves_with_a_dialog_open();
+    settings_have_the_normal_bar();
     let _ = std::fs::remove_dir_all(&dir);
 }

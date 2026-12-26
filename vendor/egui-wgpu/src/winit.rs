@@ -24,6 +24,12 @@ pub static SKIPPED_FRAMES: AtomicU64 = AtomicU64::new(0);
 /// not a replacement was ever made.
 pub static DEVICES_LOST: AtomicU64 = AtomicU64::new(0);
 
+/// EternalMonitor patch: tries to replace a lost device that failed.
+pub static FAILED_REPLACEMENTS: AtomicU64 = AtomicU64::new(0);
+
+/// EternalMonitor patch: frames of the main window that were presented.
+pub static PRESENTED_FRAMES: AtomicU64 = AtomicU64::new(0);
+
 /// EternalMonitor patch: how long a replacement device may take before the try counts as
 /// failed. A driver call can stall for much longer, so the window never waits on it.
 pub const REPLACEMENT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -798,6 +804,7 @@ impl Painter {
 
     /// EternalMonitor patch: a try at a new device failed at `now`.
     fn replacement_failed(&mut self, now: Instant, why: &dyn core::fmt::Display) {
+        FAILED_REPLACEMENTS.fetch_add(1, Ordering::SeqCst);
         if self.replacement.failed(now) {
             Self::log_gave_up(why);
             // A stuck thread may still answer; nothing waits for it.
@@ -1407,6 +1414,9 @@ impl Painter {
         }
         // EternalMonitor patch: a device that keeps drawing starts the replacement count again.
         self.replacement.drew(Instant::now());
+        if viewport_id == ViewportId::ROOT {
+            PRESENTED_FRAMES.fetch_add(1, Ordering::SeqCst);
+        }
 
         vsync_sec
     }

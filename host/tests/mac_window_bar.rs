@@ -4,7 +4,7 @@
 
 #[cfg(target_os = "macos")]
 fn main() {
-    use eternal_host::gui::window_buttons_in_the_header as place;
+    use eternal_host::gui::{header_is_the_bar, window_buttons_in_the_header as place};
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject};
     use objc2::{class, msg_send};
@@ -13,7 +13,8 @@ fn main() {
     const HEADER: f64 = 44.0;
     // Titled, closable, miniaturizable, resizable, and the page under the
     // title.
-    const STYLE: usize = 1 | 2 | 4 | 8 | 1 << 15;
+    const UNDER_THE_TITLE: usize = 1 << 15;
+    const STYLE: usize = 1 | 2 | 4 | 8 | UNDER_THE_TITLE;
 
     let frame = |width, height| NSRect::new(NSPoint::new(100.0, 100.0), NSSize::new(width, height));
     // SAFETY: plain AppKit calls on the main thread, with the arguments they
@@ -107,8 +108,53 @@ fn main() {
         let () = msg_send![&*window, setAppearance: look.as_deref()];
         assert_eq!(place(None), taken);
         is_right("in another look");
+
+        // The usual title bar and back: the page keeps its size, the window
+        // its upper edge, and the buttons are where any window has them.
+        let usual: Retained<AnyObject> = {
+            let new: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSWindow), alloc];
+            let store: usize = 2;
+            msg_send![new, initWithContentRect: frame(760.0, 480.0),
+                styleMask: STYLE & !UNDER_THE_TITLE, backing: store, defer: true]
+        };
+        let () = msg_send![&*usual, setReleasedWhenClosed: false];
+        let () = msg_send![&*usual, layoutIfNeeded];
+        let button_frames = |window: &AnyObject| -> Vec<NSRect> {
+            let () = msg_send![window, layoutIfNeeded];
+            let button = |which: usize| {
+                let button: Retained<AnyObject> = msg_send![window, standardWindowButton: which];
+                let bounds: NSRect = msg_send![&*button, bounds];
+                let none = std::ptr::null::<AnyObject>();
+                msg_send![&*button, convertRect: bounds, toView: none]
+            };
+            (0..3).map(button).collect()
+        };
+        let sizes = || {
+            let outer: NSRect = msg_send![&*window, frame];
+            let inner: NSRect = msg_send![&*page, frame];
+            (outer.origin.y + outer.size.height, inner.size)
+        };
+        let before = sizes();
+        for turn in 0..3 {
+            header_is_the_bar(false);
+            assert_eq!(place(None), [0.0; 2], "the header has no buttons in it");
+            assert_eq!(sizes(), before, "{turn}: usual");
+            let style: usize = msg_send![&*window, styleMask];
+            assert_eq!(style & UNDER_THE_TITLE, 0);
+            let title: isize = msg_send![&*window, titleVisibility];
+            assert_eq!(title, 0, "it has its name");
+            let outer: NSRect = msg_send![&*window, frame];
+            let one: NSRect = msg_send![&*usual, frame];
+            assert_eq!(outer.size, one.size, "{turn}: as high as any window");
+            assert_eq!(button_frames(&window), button_frames(&usual), "{turn}");
+
+            header_is_the_bar(true);
+            assert_eq!(sizes(), before, "{turn}: ours");
+            assert_eq!(place(None), taken);
+            is_right("taken again");
+        }
     }
-    println!("the window's buttons stand in the header");
+    println!("the window's buttons stand in the header, and in the usual bar without it");
 }
 
 #[cfg(not(target_os = "macos"))]

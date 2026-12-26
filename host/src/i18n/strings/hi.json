@@ -1380,5 +1380,7 @@
   "Maximize": "बड़ा करें",
   "Restore": "पुनर्स्थापित करें",
   "Play on the PC too": "PC पर भी चलाएँ",
-  "Play on the Mac too": "Mac पर भी चलाएँ"
+  "Play on the Mac too": "Mac पर भी चलाएँ",
+  "Use the normal window bar": "सामान्य विंडो बार इस्तेमाल करें",
+  "The window's name and its buttons get a bar of their own at the top.": "विंडो का नाम और उसके बटन ऊपर अपनी अलग पट्टी में दिखते हैं।"
 }

@@ -1380,5 +1380,7 @@
   "Maximize": "最大化",
   "Restore": "还原",
   "Play on the PC too": "电脑也播放",
-  "Play on the Mac too": "Mac 也播放"
+  "Play on the Mac too": "Mac 也播放",
+  "Use the normal window bar": "使用普通窗口栏",
+  "The window's name and its buttons get a bar of their own at the top.": "窗口名称和按钮显示在顶部单独的一栏中。"
 }

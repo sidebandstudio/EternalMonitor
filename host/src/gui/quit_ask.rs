@@ -5,9 +5,9 @@
 //! Asked once for each new version too, when nothing would be cut short:
 //! "Update before it closes?".
 //!
-//! Neither is asked when the computer shuts down, an update installs, or the app
-//! restarts or is told to end: then it stays off, and says so at the next
-//! start.
+//! Neither is asked when the computer shuts down, an update installs, the app
+//! restarts or is told to end, or the page can't be painted: then it stays off,
+//! and says so at the next start.
 //!
 //! Automation names: the dialogs are "Your microphone is still off.", with
 //! "Leave it off" and "Turn it on", and "Update before it closes?", with "Just
@@ -57,7 +57,9 @@ impl AnalyzerApp {
     /// The window may be about to close. Closed again while the question is
     /// open, the microphone stays off.
     pub(super) fn ask_before_quitting(&mut self, ctx: &egui::Context) {
-        let closes = ctx.input(|input| input.viewport().close_requested());
+        // A question nobody can see would only keep the window open.
+        let closes = ctx.input(|input| input.viewport().close_requested())
+            && self.window_bar.page_is_seen(&self.painting);
         match &mut self.quit_ask {
             QuitAsk::Open { opening, .. } if *opening => {
                 *opening = closes;

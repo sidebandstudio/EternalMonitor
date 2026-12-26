@@ -726,6 +726,15 @@ pub(super) fn frame_started(ctx: &egui::Context) {
     }
 }
 
+/// What the painter counts, for whose the window's bar may be.
+pub(super) fn counts() -> super::window_bar::Counts {
+    use eframe::egui_wgpu::winit::{DEVICES_LOST, FAILED_REPLACEMENTS, PRESENTED_FRAMES};
+    super::window_bar::Counts {
+        presented: PRESENTED_FRAMES.load(Ordering::SeqCst),
+        lost: DEVICES_LOST.load(Ordering::SeqCst) + FAILED_REPLACEMENTS.load(Ordering::SeqCst),
+    }
+}
+
 /// Whether the window is confirmed drawing ([`PresentTracker`]).
 pub(super) fn drawing() -> bool {
     PRESENT.lock().is_ok_and(|tracker| tracker.confirmed)

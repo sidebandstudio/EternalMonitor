@@ -510,6 +510,9 @@ fn a_copy_finds_its_request_and_keeps_the_users_arguments() {
     assert!(!crate::autostart::started_at_sign_in(&copy));
     let os: Vec<std::ffi::OsString> = vec![crate::autostart::SIGN_IN_ARG.into()];
     assert!(own_args(os).is_empty());
+    // The window bar is as Settings has it by then.
+    let normal = args(&["19876", crate::gui::NORMAL_TITLE_BAR_ARG]);
+    assert_eq!(own_args(normal), args(&["19876"]));
 }
 
 /// A Mac's app opens again once the old one has ended, and not before.

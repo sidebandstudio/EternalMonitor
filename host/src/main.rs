@@ -177,6 +177,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(dir) = eternal_host::settings::app_data_dir() {
         persisted.leave_old_input(&dir);
     }
+    // Asked for once, it stays: the next start may not say it.
+    if gui::normal_title_bar_asked_for(std::env::args()) && !persisted.normal_title_bar {
+        persisted.normal_title_bar = true;
+        if let Err(error) = persisted.save() {
+            tracing::warn!(%error, "Could not save the choice of the normal window bar");
+        }
+    }
     // The address the stream binds (transport::start_sender), with the
     // Listen on choice applied.
     let listen_ip = eternal_host::network::listen_ip_now(&persisted.listen_on);

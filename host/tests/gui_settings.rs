@@ -463,6 +463,7 @@ fn the_plain_choices_come_first_and_the_numbers_stay_folded() {
         "Stop",
         "PC audio",
         "Window drawing",
+        "Use the normal window bar",
         "Check now",
         "Set everything to Automatic",
         "Performance",

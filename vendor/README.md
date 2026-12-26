@@ -77,7 +77,9 @@ The patch:
   let the app see skipped frames and dropped devices. The host counts them, so
   a backend that only skips frames is never recorded as one that drew, and a
   device lost before the window worked is recorded as its backend's failure
-  even if no replacement is ever made.
+  even if no replacement is ever made. `winit::FAILED_REPLACEMENTS` and
+  `winit::PRESENTED_FRAMES` say with them whether the window's page is painted:
+  only then is the app's header the window's bar.
 - A D3D12 device is only replaced once nothing holds the lost one, so the host
   drops the copy eframe keeps in `Frame` (`release_render_state`).
 

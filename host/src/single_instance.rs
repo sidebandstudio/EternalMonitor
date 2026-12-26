@@ -434,6 +434,7 @@ fn running_window(show: bool, answers: bool) -> bool {
         exe: String,
         show: bool,
         answers: bool,
+        normal_bar: bool,
         found: bool,
     }
 
@@ -477,6 +478,9 @@ fn running_window(show: bool, answers: bool) -> bool {
             return true.into();
         }
         search.found = true;
+        if search.normal_bar {
+            crate::gui::ask_for_the_normal_bar(hwnd);
+        }
         if !search.show {
             let _ = CloseHandle(process);
             return false.into();
@@ -528,6 +532,7 @@ fn running_window(show: bool, answers: bool) -> bool {
         exe: canonical(&exe).display().to_string().to_lowercase(),
         show,
         answers,
+        normal_bar: crate::gui::normal_title_bar_asked_for(std::env::args()),
         found: false,
     };
     unsafe {

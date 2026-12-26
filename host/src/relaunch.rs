@@ -129,14 +129,16 @@ pub fn event_name(nonce: &str) -> String {
 
 /// The user's own arguments (a custom port is the first one), without the
 /// ones a restart adds. Without the sign-in one too: a copy the user asked
-/// for (a restart or an update) opens its window.
+/// for (a restart or an update) opens its window. And without the one for the
+/// normal window bar, which is saved, and may be changed since.
 pub fn own_args<T: PartialEq<str>>(args: impl IntoIterator<Item = T>) -> Vec<T> {
     let mut kept = Vec::new();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         if arg == *WAIT_ARG || arg == *REASON_ARG {
             args.next();
-        } else if arg != *crate::autostart::SIGN_IN_ARG {
+        } else if arg != *crate::autostart::SIGN_IN_ARG && arg != *crate::gui::NORMAL_TITLE_BAR_ARG
+        {
             kept.push(arg);
         }
     }

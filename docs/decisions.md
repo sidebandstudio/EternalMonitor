@@ -942,13 +942,24 @@ the shadow and the edges stay Windows' own. The three buttons are drawn by the
 app and send the same commands as Windows' would. With high contrast, or if
 the strip can't be taken, Windows' bar is there.
 
+Those buttons are part of the page, so the header is the bar only while the
+page is painted (`gui/window_bar/choice.rs`). The window is made with Windows'
+bar and gets ours with its first picture, before it shows. When a graphics
+device is lost, a replacement fails, or nothing is painted for three seconds,
+Windows' bar is back at once, and stays until pictures have come for three
+seconds again. A start that ended before a page was painted is followed by one
+with the system's bar. `--normal-title-bar`, `normal_title_bar` in
+settings.json and a switch under Advanced ask for the system's bar for good.
+
 The header, its buttons and what moves the window keep their size whatever the
 page's zoom is.
 
 On a Mac the page reaches under a transparent title bar, and the system's own
 three buttons are moved to the middle of the header. AppKit puts them back
 with every new size, so they are placed again on each one and before each
-picture. In full screen they are the system's. The header moves
+picture. In full screen they are the system's. They work whether or not the
+page is painted, so the Mac's window starts with the header as its bar. The
+usual title bar comes back for the same reasons as on Windows. The header moves
 the window with a question open too: what the question leaves of it lies above
 the question's backdrop.
 

@@ -1380,5 +1380,7 @@
   "Maximize": "Развернуть",
   "Restore": "Восстановить",
   "Play on the PC too": "Воспроизводить и на ПК",
-  "Play on the Mac too": "Воспроизводить и на Mac"
+  "Play on the Mac too": "Воспроизводить и на Mac",
+  "Use the normal window bar": "Обычная строка окна",
+  "The window's name and its buttons get a bar of their own at the top.": "Название окна и его кнопки будут в отдельной строке сверху."
 }

@@ -1,13 +1,15 @@
 //! The window's bar on Windows. The app's own header is the bar: Windows
 //! keeps the frame with its edges, shadow, menus and Snap, only the strip on
-//! top is the app's to draw. With high contrast, or when that can't be set
-//! up, Windows' own bar is there, on Windows 11 in the app's colours.
+//! top is the app's to draw. Before a page is painted and when that ends, with
+//! high contrast, or when it can't be set up, Windows' own bar is there, on
+//! Windows 11 in the app's colours.
 
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use eframe::egui::{self, Color32};
 use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
 use parking_lot::Mutex;
+use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_COLOR_DEFAULT,
@@ -32,6 +34,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use super::Caption;
+use crate::gui::renderer;
 use crate::gui::theme::{BORDER_STRONG, CANVAS, TEXT, TEXT_MUTED};
 use crate::gui::tray::high_contrast;
 
@@ -41,9 +44,22 @@ const LEFT_IS_DOWN: usize = 1;
 const SPACE: usize = 0x20;
 /// What a taskbar that hides itself needs of the screen's edge to come out.
 const TASKBAR_EDGE: i32 = 2;
+/// The header may be the bar now, or may not any more.
+const SETTLE: u32 = WM_APP + 5;
+/// A later launch asks for Windows' own bar ([`super::NORMAL_ARG`]).
+const NORMAL_BAR: PCWSTR = w!("EternalMonitorNormalTitleBar");
 
 /// The header is the window's bar.
 static OURS: AtomicBool = AtomicBool::new(false);
+/// Nobody asked for Windows' own.
+static ALLOWED: AtomicBool = AtomicBool::new(false);
+/// The page is painted.
+static PAINTED: AtomicBool = AtomicBool::new(false);
+/// The window waits for its first page, with the header as its bar in it. It
+/// comes on the screen with that page.
+static STARTS: AtomicBool = AtomicBool::new(false);
+/// A later launch asked for Windows' own bar.
+static ASKED: AtomicBool = AtomicBool::new(false);
 /// The pointer is over our maximize button, which Windows takes for its own
 /// and offers Snap at.
 static OVER_MAXIMIZE: AtomicBool = AtomicBool::new(false);
@@ -107,8 +123,64 @@ impl Map {
     }
 }
 
-pub(super) fn is_ours() -> bool {
+fn is_ours() -> bool {
     OURS.load(Ordering::Relaxed)
+}
+
+/// Whether the page has the three buttons: also in the first one, which the
+/// window waits for before it shows.
+pub(super) fn has_buttons() -> bool {
+    is_ours() || STARTS.load(Ordering::Relaxed)
+}
+
+/// `painted`: whether the pages before this one were.
+pub(super) fn follow(painted: bool) {
+    static FIRST: AtomicBool = AtomicBool::new(true);
+    if !FIRST.swap(false, Ordering::Relaxed) {
+        STARTS.store(false, Ordering::Relaxed);
+    }
+    if PAINTED.swap(painted, Ordering::Relaxed) != painted {
+        settle_soon();
+    }
+}
+
+pub(super) fn allow(ours: bool) {
+    ALLOWED.store(ours, Ordering::Relaxed);
+    settle_soon();
+}
+
+/// Once for each later launch that asked for Windows' own bar.
+pub(in crate::gui) fn normal_bar_was_asked_for() -> bool {
+    ASKED.swap(false, Ordering::Relaxed)
+}
+
+/// From another launch, for the window of the one that runs.
+pub(crate) fn ask_for_the_normal_bar(hwnd: HWND) {
+    // SAFETY: a message to a window; one that is gone is an error.
+    unsafe {
+        let _ = PostMessageW(hwnd, normal_bar(), WPARAM(0), LPARAM(0));
+    }
+}
+
+fn normal_bar() -> u32 {
+    static MESSAGE: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    // SAFETY: only names a message.
+    *MESSAGE.get_or_init(|| unsafe { RegisterWindowMessageW(NORMAL_BAR) })
+}
+
+/// Not in the middle of a page: the window's frame changes.
+fn settle_soon() {
+    let hwnd = HWND(WINDOW.load(Ordering::Relaxed) as _);
+    if !hwnd.is_invalid() {
+        // SAFETY: a message to a window; one that is gone is an error.
+        let _ = unsafe { PostMessageW(hwnd, SETTLE, WPARAM(0), LPARAM(0)) };
+    }
+}
+
+/// The header is the bar if it may be and can be.
+unsafe fn settle(hwnd: HWND) {
+    let may = ALLOWED.load(Ordering::Relaxed) && PAINTED.load(Ordering::Relaxed);
+    take(hwnd, may && !high_contrast());
 }
 
 pub(super) fn publish(map: Map) {
@@ -122,7 +194,7 @@ fn window(cc: &eframe::CreationContext<'_>) -> Option<HWND> {
     }
 }
 
-pub(super) fn set_up(cc: &eframe::CreationContext<'_>) {
+pub(super) fn set_up(cc: &eframe::CreationContext<'_>, ours: bool) {
     let Some(hwnd) = window(cc) else {
         return;
     };
@@ -132,7 +204,8 @@ pub(super) fn set_up(cc: &eframe::CreationContext<'_>) {
     unsafe {
         if SetWindowSubclass(hwnd, Some(window_proc), SUBCLASS_ID, 0).as_bool() {
             paint(hwnd, GetActiveWindow() == hwnd);
-            take(hwnd, !high_contrast());
+            ALLOWED.store(ours, Ordering::Relaxed);
+            STARTS.store(ours && !high_contrast(), Ordering::Relaxed);
         } else {
             tracing::warn!("The window keeps the bar Windows draws");
         }
@@ -184,6 +257,7 @@ unsafe fn take(hwnd: HWND, ours: bool) {
     if ours && known && !IsIconic(hwnd).as_bool() && strip_above(hwnd) > edge(hwnd) {
         // Never two bars, and never none.
         tracing::warn!("The window keeps the bar Windows draws");
+        ALLOWED.store(false, Ordering::Relaxed);
         take(hwnd, false);
     }
 }
@@ -402,7 +476,24 @@ unsafe extern "system" fn window_proc(
         // High contrast may have come or gone.
         WM_SETTINGCHANGE | WM_THEMECHANGED => {
             paint(hwnd, GetActiveWindow() == hwnd);
-            take(hwnd, !high_contrast());
+            settle(hwnd);
+        }
+        SETTLE => {
+            settle(hwnd);
+            return LRESULT(0);
+        }
+        _ if message == normal_bar() => {
+            ASKED.store(true, Ordering::Relaxed);
+            ALLOWED.store(false, Ordering::Relaxed);
+            settle(hwnd);
+            return LRESULT(0);
+        }
+        // It shows once the first page is painted: the bar changes before
+        // anybody sees it.
+        WM_SHOWWINDOW if wparam.0 != 0 && STARTS.swap(false, Ordering::Relaxed) => {
+            let counts = renderer::counts();
+            PAINTED.store(counts.presented > 0 && counts.lost == 0, Ordering::Relaxed);
+            settle(hwnd);
         }
         WM_NCDESTROY => {
             let _ = RemoveWindowSubclass(hwnd, Some(window_proc), id);
@@ -545,9 +636,12 @@ mod tests {
         assert_eq!(at(800, 60), HTCLIENT);
     }
 
+    /// What the window has stands in statics, so one test at a time.
+    static ONE_WINDOW: Mutex<()> = Mutex::new(());
+
     /// A window that never comes on the screen, as Windows makes any other.
     unsafe fn a_window() -> HWND {
-        let class = windows::core::w!("EternalMonitor window bar test");
+        let class = w!("EternalMonitor window bar test");
         RegisterClassW(&WNDCLASSW {
             lpfnWndProc: Some(plain),
             lpszClassName: class,
@@ -556,7 +650,7 @@ mod tests {
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE(0),
             class,
-            windows::core::w!("bar"),
+            w!("bar"),
             WS_OVERLAPPEDWINDOW,
             100,
             100,
@@ -591,6 +685,7 @@ mod tests {
     /// page keeps its size both times.
     #[test]
     fn the_strip_on_top_is_the_headers_until_windows_gets_it_back() {
+        let _one = ONE_WINDOW.lock();
         unsafe {
             let hwnd = a_window();
             let size = page(hwnd);
@@ -643,6 +738,59 @@ mod tests {
             assert!(!is_ours());
             assert_eq!(strip_above(hwnd), bar);
             assert_eq!(page(hwnd), size);
+            DestroyWindow(hwnd).unwrap();
+        }
+    }
+
+    /// Windows' own bar is there until the first page, comes back when no
+    /// page is painted any more, whatever else changes meanwhile, and stays
+    /// once it was asked for.
+    #[test]
+    fn the_header_is_the_bar_only_while_a_page_is_painted() {
+        use eframe::egui_wgpu::winit::PRESENTED_FRAMES;
+        let _one = ONE_WINDOW.lock();
+        let send = |hwnd, message, on: usize| unsafe {
+            SendMessageW(hwnd, message, WPARAM(on), LPARAM(0));
+        };
+        unsafe {
+            let hwnd = a_window();
+            let size = page(hwnd);
+            let bar = strip_above(hwnd);
+            let is_ours = |ours: bool, when: &str| {
+                assert_eq!(is_ours(), ours, "{when}");
+                assert_eq!(strip_above(hwnd), if ours { 0 } else { bar }, "{when}");
+                assert_eq!(page(hwnd), size, "{when}");
+            };
+            ALLOWED.store(true, Ordering::Relaxed);
+            STARTS.store(true, Ordering::Relaxed);
+            assert!(has_buttons(), "in the page the window waits for");
+            is_ours(false, "before a page");
+            send(hwnd, WM_SHOWWINDOW, 1);
+            is_ours(false, "shown without a page");
+            assert!(!has_buttons());
+
+            PRESENTED_FRAMES.fetch_add(1, Ordering::SeqCst);
+            STARTS.store(true, Ordering::Relaxed);
+            send(hwnd, WM_SHOWWINDOW, 1);
+            is_ours(true, "shown with its page");
+
+            PAINTED.store(false, Ordering::Relaxed);
+            send(hwnd, SETTLE, 0);
+            is_ours(false, "nothing is painted any more");
+            for change in [WM_THEMECHANGED, WM_SETTINGCHANGE] {
+                send(hwnd, change, 0);
+                is_ours(false, "another theme");
+            }
+            PAINTED.store(true, Ordering::Relaxed);
+            send(hwnd, SETTLE, 0);
+            is_ours(true, "painted again");
+
+            assert!(!normal_bar_was_asked_for());
+            send(hwnd, normal_bar(), 0);
+            is_ours(false, "asked for by a later launch");
+            assert!(normal_bar_was_asked_for() && !normal_bar_was_asked_for());
+            send(hwnd, SETTLE, 0);
+            is_ours(false, "and it stays");
             DestroyWindow(hwnd).unwrap();
         }
     }

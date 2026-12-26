@@ -1380,5 +1380,7 @@
   "Maximize": "Maximize",
   "Restore": "Restore",
   "Play on the PC too": "Play on the PC too",
-  "Play on the Mac too": "Play on the Mac too"
+  "Play on the Mac too": "Play on the Mac too",
+  "Use the normal window bar": "Use the normal window bar",
+  "The window's name and its buttons get a bar of their own at the top.": "The window's name and its buttons get a bar of their own at the top."
 }

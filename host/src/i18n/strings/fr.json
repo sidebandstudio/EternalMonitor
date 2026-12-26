@@ -1380,5 +1380,7 @@
   "Maximize": "Agrandir",
   "Restore": "Restaurer",
   "Play on the PC too": "Écouter aussi sur le PC",
-  "Play on the Mac too": "Écouter aussi sur le Mac"
+  "Play on the Mac too": "Écouter aussi sur le Mac",
+  "Use the normal window bar": "Utiliser la barre de fenêtre normale",
+  "The window's name and its buttons get a bar of their own at the top.": "Le nom de la fenêtre et ses boutons ont leur propre barre en haut."
 }

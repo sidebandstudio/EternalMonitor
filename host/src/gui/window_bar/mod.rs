@@ -7,10 +7,18 @@ use super::theme::{BORDER_STRONG, CANVAS, SURFACE_HOVER, TEXT, TEXT_FAINT, TEXT_
 use super::widgets;
 use crate::i18n::tr;
 
+mod choice;
 #[cfg(target_os = "macos")]
 pub(super) mod mac;
 #[cfg(windows)]
 mod native;
+
+pub use choice::{asked_for, NORMAL_ARG};
+pub(super) use choice::{Counts, Painting, Start};
+#[cfg(windows)]
+pub(crate) use native::ask_for_the_normal_bar;
+#[cfg(windows)]
+pub(super) use native::normal_bar_was_asked_for;
 
 /// How high the header is, whatever the page's zoom.
 const HEIGHT: f32 = 44.0;
@@ -57,33 +65,73 @@ pub(super) enum Bar {
 }
 
 impl Bar {
-    pub(super) fn set_up(cc: &eframe::CreationContext<'_>) -> Self {
+    /// `ours`: the header may be the bar.
+    pub(super) fn set_up(cc: &eframe::CreationContext<'_>, ours: bool) -> Self {
         #[cfg(windows)]
         {
-            native::set_up(cc);
+            native::set_up(cc, ours);
             Self::Windows
         }
         #[cfg(target_os = "macos")]
         {
-            mac::set_up(cc);
+            mac::set_up(cc, ours);
             Self::Mac
         }
         #[cfg(not(any(windows, target_os = "macos")))]
         {
-            let _ = cc;
+            let _ = (cc, ours);
             Self::System
         }
     }
 
     /// What the window is to be made with.
-    pub(super) fn before(window: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    pub(super) fn before(window: egui::ViewportBuilder, ours: bool) -> egui::ViewportBuilder {
         #[cfg(target_os = "macos")]
-        {
-            mac::under_the_title(window)
+        if ours {
+            return mac::under_the_title(window);
         }
-        #[cfg(not(target_os = "macos"))]
-        {
-            window
+        let _ = ours;
+        window
+    }
+
+    /// The header is the bar only while the page is painted.
+    pub(super) fn follow(self, painting: &Painting) {
+        match self {
+            #[cfg(windows)]
+            Self::Windows => native::follow(painting.works()),
+            // Its buttons are the system's, whatever the page does.
+            #[cfg(target_os = "macos")]
+            Self::Mac => mac::follow(painting.is_broken()),
+            _ => {
+                let _ = painting;
+            }
+        }
+    }
+
+    /// Whether a question in the page would be seen. A picture is.
+    pub(super) fn page_is_seen(self, painting: &Painting) -> bool {
+        match self {
+            #[cfg(windows)]
+            Self::Windows => !painting.is_broken(),
+            #[cfg(target_os = "macos")]
+            Self::Mac => !painting.is_broken(),
+            _ => {
+                let _ = painting;
+                true
+            }
+        }
+    }
+
+    /// Whether the header may be the bar, as Settings has it from now on.
+    pub(super) fn allow(self, ours: bool) {
+        match self {
+            #[cfg(windows)]
+            Self::Windows => native::allow(ours),
+            #[cfg(target_os = "macos")]
+            Self::Mac => mac::allow(ours),
+            _ => {
+                let _ = ours;
+            }
         }
     }
 
@@ -156,7 +204,7 @@ impl Bar {
     fn is_moved_by_the_page(self) -> bool {
         match self {
             #[cfg(target_os = "macos")]
-            Self::Mac => true,
+            Self::Mac => mac::is_ours(),
             Self::PicturedMac(_) => true,
             _ => false,
         }
@@ -165,7 +213,7 @@ impl Bar {
     fn has_buttons(self) -> bool {
         match self {
             #[cfg(windows)]
-            Self::Windows => native::is_ours(),
+            Self::Windows => native::has_buttons(),
             Self::Pictured(_) => true,
             _ => false,
         }

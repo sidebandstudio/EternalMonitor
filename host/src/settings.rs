@@ -201,6 +201,9 @@ pub struct SettingsFile {
     /// Troubleshooting: how the window is drawn, from the next start.
     #[serde(default, deserialize_with = "read_window_drawing")]
     pub window_drawing: crate::troubleshooting::WindowDrawing,
+    /// The window has the system's bar on top, not the app's header.
+    #[serde(default, deserialize_with = "read_normal_title_bar")]
+    pub normal_title_bar: bool,
     /// A graphics card switch made from the home page, for its outcome
     /// after the relaunch and for Undo.
     #[serde(default, deserialize_with = "read_gpu_switch")]
@@ -330,6 +333,10 @@ fn read_window_drawing<'de, D: Deserializer<'de>>(
     d: D,
 ) -> Result<crate::troubleshooting::WindowDrawing, D::Error> {
     enum_or_default(d, "window_drawing")
+}
+
+fn read_normal_title_bar<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    enum_or_default(d, "normal_title_bar")
 }
 
 fn read_fix_resume<'de, D: Deserializer<'de>>(
@@ -490,6 +497,7 @@ impl Default for SettingsFile {
             mac_second_screen: cfg!(target_os = "macos"),
             mac_second_screen_grace_secs: default_second_screen_grace_secs(),
             window_drawing: Default::default(),
+            normal_title_bar: false,
             gpu_switch: None,
             fix_resume: None,
             language: None,
@@ -979,6 +987,7 @@ mod tests {
             picture: Some(crate::picture::Picture::Sharper),
             listen_on: ListenOn::Adapter("Ethernet".into()),
             window_drawing: WindowDrawing::Vulkan,
+            normal_title_bar: true,
             vdd_orientation: Orientation::Portrait,
             encoder_input: EncoderInput::Bgra,
             gpu_switch: Some(SwitchRecord::new(
@@ -1033,6 +1042,7 @@ mod tests {
         check("/window_drawing", |s| {
             s.window_drawing = WindowDrawing::Automatic
         });
+        check("/normal_title_bar", |s| s.normal_title_bar = false);
         check("/vdd_orientation", |s| {
             s.vdd_orientation = Orientation::Landscape
         });
