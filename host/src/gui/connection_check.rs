@@ -399,9 +399,14 @@ fn firewall_row(report: Option<&firewall::Report>, waiting: bool, link: Link) ->
         )
         .action(Action::Security)
         .issue("firewall"),
-        Some(r) if r.missing_permission() => row(Attention, tr("It may be blocking your iPad"))
-            .action(Action::Firewall(r.port))
-            .issue("firewall"),
+        Some(r) if r.missing_permission() => {
+            // A repair preserves a user's scoped permission. Only Windows
+            // Security can change which interfaces it covers.
+            let scoped = r.profiles.iter().any(|&(bit, verdict)| verdict == firewall::Verdict::NoRule && r.has_scoped_allow(bit));
+            row(Attention, tr("It may be blocking your iPad"))
+                .action(if scoped {Action::Security} else {Action::Firewall(r.port)})
+                .issue("firewall")
+        },
         Some(r) if matches!(r.verdict(), "blocked" | "partly_blocked") => row(
             Attention,
             tr("Look under Firewall & network protection whether EternalMonitor is allowed."),
@@ -1279,8 +1284,8 @@ mod tests {
         let unclear = (State::Unknown, Action::None);
         let repair = (State::Attention, Action::Firewall(44510));
         for (rules, home, unknown) in [
-            (vec![allow(PRIVATE)], ready, unclear),
-            (vec![allow(PUBLIC)], repair, unclear),
+            (vec![allow(PRIVATE)], ready, repair),
+            (vec![allow(PUBLIC)], repair, repair),
             (
                 vec![Rule::unscoped(r"C:\Other\Host.exe", true, PRIVATE)],
                 repair,
@@ -1301,6 +1306,36 @@ mod tests {
                 assert_eq!(row(Link::None), expected);
             }
         }
+    }
+
+    #[test]
+    fn a_partial_permission_offers_settings_without_hiding_the_code() {
+        use firewall::{judge, Profile, Rule, PUBLIC};
+        let mut allow = Rule::unscoped("Host.exe", true, PUBLIC);
+        allow.interface_types = Some("Wireless".into());
+        let profile = Profile {
+            bit: PUBLIC,
+            on: true,
+            block_all_inbound: false,
+        };
+        let report = judge(
+            &[profile],
+            &[allow],
+            std::path::Path::new("Host.exe"),
+            44510,
+            true,
+            |_| None,
+        );
+        let way = in_the_way(
+            StreamState::Ready,
+            true,
+            None,
+            Some(&report),
+            cables(false, 0, 0),
+        )
+        .unwrap();
+        assert_eq!(way.action, Action::Security);
+        assert!(way.still_connects);
     }
 
     #[test]

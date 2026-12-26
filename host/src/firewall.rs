@@ -224,13 +224,31 @@ pub fn reach(rule: &Rule, port: u16) -> Reach {
     {
         return Reach::None;
     }
+    if applies_on(rule, None) && rule.secure_flags == Some(0) {
+        Reach::All
+    } else {
+        Reach::Some
+    }
+}
+
+/// Once protocol and port match, check the addresses and interface.
+/// The separate IPsec override check still applies across interfaces.
+fn applies_on(rule: &Rule, interface: Option<&str>) -> bool {
     let all_types = rule
         .interface_types
         .as_deref()
         .map(str::trim)
-        .is_some_and(|types| types.is_empty() || types.eq_ignore_ascii_case("all"));
+        .is_some_and(|types| {
+            types.is_empty()
+                || types.eq_ignore_ascii_case("all")
+                || interface.is_some_and(|kind| {
+                    types
+                        .split(',')
+                        .any(|t| t.trim().eq_ignore_ascii_case(kind))
+                })
+        });
     // Ports that cover the stream's are no limit; ports never read are.
-    let unscoped = rule.local_ports.is_some()
+    rule.local_ports.is_some()
         && any(&rule.remote_ports)
         && any(&rule.local_addresses)
         && any(&rule.remote_addresses)
@@ -246,12 +264,6 @@ pub fn reach(rule: &Rule, port: u16) -> Reach {
         ]
         .iter()
         .all(|value| value.as_deref().is_some_and(|v| v.trim().is_empty()))
-        && rule.secure_flags == Some(0);
-    if unscoped {
-        Reach::All
-    } else {
-        Reach::Some
-    }
 }
 
 /// Whose traffic a rule is for.
@@ -461,6 +473,10 @@ pub struct Report {
     // Never persisted or included in the policy summary.
     proof: Option<StreamProof>,
     discovery_blocked: bool,
+    // Profile masks. A user's narrow permission must not be widened by a repair.
+    scoped_allow: u32,
+    wireless: u32,
+    ethernet: u32,
     // In pairing order, with the verdict for each address's own profile.
     routes: Vec<(Ipv4Addr, Verdict)>,
 }
@@ -534,17 +550,39 @@ impl Report {
         shown
     }
 
+    pub(crate) fn has_scoped_allow(&self, bit: u32) -> bool {
+        self.scoped_allow & bit != 0
+    }
+
     #[cfg(any(windows, test))]
-    fn map_routes(&mut self, routes: &[(Ipv4Addr, Option<Network>)]) {
-        self.routes = routes
-            .iter()
-            .map(|&(ip, network)| {
-                let verdict = network
-                    .and_then(|net| self.profiles.iter().find(|(bit, _)| *bit == net.profile))
-                    .map_or(Verdict::Uncertain, |(_, v)| *v);
-                (ip, verdict)
-            })
-            .collect();
+    fn map_routes(&mut self, networks: &Networks) {
+        use crate::network::Kind;
+        for &(ip, network, kind) in &networks.routes {
+            let matched =
+                network.and_then(|net| self.profiles.iter().find(|(bit, _)| *bit == net.profile));
+            let allowed = match kind {
+                Kind::Wifi => self.wireless,
+                Kind::Ethernet => self.ethernet,
+                _ => 0,
+            };
+            let verdict = match matched {
+                Some((bit, Verdict::NoRule)) if allowed & bit != 0 => Verdict::Allowed,
+                Some((_, v)) => *v,
+                None => Verdict::Uncertain,
+            };
+            self.routes.push((ip, verdict));
+        }
+        if let Some(net) = networks.shown {
+            self.profiles.retain(|(bit, _)| *bit == net.profile);
+            if let Some(shown) = self.shown_address() {
+                if let (Some((_, v)), Some((_, verdict))) = (
+                    self.routes.iter().find(|(ip, _)| *ip == shown),
+                    self.profiles.first_mut(),
+                ) {
+                    *verdict = *v;
+                }
+            }
+        }
     }
 
     /// The whole picture in one word for the log.
@@ -567,15 +605,10 @@ impl Report {
     }
 
     /// A missing permission isn't proof of a block. Keep pairing available
-    /// and let the user decide whether to add the rule. When we cannot
-    /// identify the network, any active permission silences the warning.
+    /// and let the user decide whether to add the rule. Permission for
+    /// another active profile says nothing about an unidentified adapter.
     pub(crate) fn missing_permission(&self) -> bool {
-        let allowed = |(_, verdict): &(u32, Verdict)| *verdict == Verdict::Allowed;
-        !self.received()
-            && self.lan
-            && self.verdict() == "no_rule"
-            && self.bypass_rules == 0
-            && !self.profiles.iter().any(allowed)
+        !self.received() && self.lan && self.verdict() == "no_rule" && self.bypass_rules == 0
     }
 
     /// A block certain for the network an iPad would use, and one Setup or
@@ -812,8 +845,25 @@ pub fn judge(
     // Windows has many Allow rules for every program, each limited to a
     // service or some addresses: only an unscoped one lets any app in.
     let allows = |r: &Rule, whose, reach| {
-        r.allow && (whose == Whose::Ours || (whose == Whose::AllPrograms && reach == Reach::All))
+        r.allow
+            && ((whose == Whose::Ours && applies_on(r, None))
+                || (whose == Whose::AllPrograms && reach == Reach::All))
     };
+    let mut scoped_allow = 0;
+    let mut wireless = 0;
+    let mut ethernet = 0;
+    for &(rule, whose, scope) in &relevant {
+        if !rule.allow || whose != Whose::Ours || scope != Reach::Some {
+            continue;
+        }
+        scoped_allow |= rule.profiles;
+        if applies_on(rule, Some("Wireless")) {
+            wireless |= rule.profiles;
+        }
+        if applies_on(rule, Some("Lan")) {
+            ethernet |= rule.profiles;
+        }
+    }
     let ours = |r: &Rule, whose, reach| !r.allow && whose == Whose::Ours && reach == Reach::All;
     let everyone =
         |r: &Rule, whose, reach| !r.allow && whose == Whose::AllPrograms && reach == Reach::All;
@@ -870,6 +920,9 @@ pub fn judge(
         lan,
         proof: None,
         discovery_blocked: false,
+        scoped_allow,
+        wireless,
+        ethernet,
         routes: Vec::new(),
     }
 }
@@ -1049,7 +1102,7 @@ fn select_network(
 struct Networks {
     lan: bool,
     shown: Option<Network>,
-    routes: Vec<(Ipv4Addr, Option<Network>)>,
+    routes: Vec<(Ipv4Addr, Option<Network>, crate::network::Kind)>,
 }
 
 #[cfg(any(windows, test))]
@@ -1091,7 +1144,16 @@ fn networks(
     Networks {
         lan: rank(cards).iter().any(|a| a.reach == Reach::Lan),
         shown: shown.and_then(identify),
-        routes: addresses.into_iter().map(|ip| (ip, identify(ip))).collect(),
+        routes: addresses
+            .into_iter()
+            .map(|ip| {
+                let kind = cards
+                    .iter()
+                    .find(|card| card.up && card.ipv4.contains(&ip))
+                    .map_or(Kind::Other, |card| card.kind);
+                (ip, identify(ip), kind)
+            })
+            .collect(),
     }
 }
 
@@ -1228,10 +1290,7 @@ pub(crate) mod windows_policy {
             }
         }
         report.discovery_blocked = super::discovery_blocked(&active, &rules, exe);
-        report.map_routes(&networks.routes);
-        if let Some(net) = selected {
-            report.profiles.retain(|(bit, _)| *bit == net.profile);
-        }
+        report.map_routes(&networks);
         Ok(report)
     }
 
@@ -1520,7 +1579,36 @@ mod tests {
     }
 
     #[test]
-    fn a_vpn_without_a_rule_is_no_missing_permission_at_home() {
+    fn a_wireless_permission_does_not_cover_ethernet_on_the_same_profile() {
+        use crate::network::Kind;
+        let wifi = Ipv4Addr::new(192, 168, 1, 3);
+        let wired = Ipv4Addr::new(10, 0, 0, 2);
+        let net = Network {
+            adapter: 1,
+            network: 2,
+            profile: PUBLIC,
+        };
+        let mut rule = Rule::unscoped(EXE, true, PUBLIC);
+        rule.interface_types = Some("Wireless".into());
+        let mut r = report(&[on(PUBLIC)], &[rule]);
+        assert!(r.missing_permission());
+        r.map_routes(&Networks {
+            lan: true,
+            shown: Some(net),
+            routes: vec![
+                (wired, Some(net), Kind::Ethernet),
+                (wifi, Some(Network { adapter: 2, ..net }), Kind::Wifi),
+            ],
+        });
+        assert_eq!(
+            r.routes,
+            [(wired, Verdict::NoRule), (wifi, Verdict::Allowed)]
+        );
+        assert!(r.has_scoped_allow(PUBLIC));
+    }
+
+    #[test]
+    fn a_permission_on_an_unidentified_network_may_still_be_missing_at_home() {
         let exe = Path::new(r"C:\Current\Host.exe");
         let home = Rule::unscoped(&exe.to_string_lossy(), true, PRIVATE);
         let read = |profiles: &[Profile]| {
@@ -1528,7 +1616,8 @@ mod tests {
         };
         let both = read(&[on(PRIVATE), on(PUBLIC)]);
         assert_eq!(both.verdict(), "no_rule");
-        assert!(!both.missing_permission());
+        assert!(both.missing_permission());
+        assert!(!read(&[on(PRIVATE)]).missing_permission());
         assert!(read(&[on(PUBLIC)]).missing_permission());
     }
 
@@ -1711,7 +1800,6 @@ mod tests {
             let rules = [Rule::unscoped(EXE, true, PRIVATE), prompt_block(PUBLIC)];
             for (n, first) in [(1, home), (2, expected)] {
                 let mut reading = report(&profiles, &rules[..n]);
-                reading.map_routes(&map.routes);
                 reading.proof = Some(StreamProof::new(
                     home,
                     map.shown.unwrap(),
@@ -1720,6 +1808,7 @@ mod tests {
                     &profiles,
                     &rules[..n],
                 ));
+                reading.map_routes(&map);
                 let mut extras = crate::network::home_addresses_of(&cards[..count]);
                 assert_eq!(
                     reading.pairing_address(shown, &mut extras),
@@ -1771,7 +1860,7 @@ mod tests {
             }
             let permission = Rule::unscoped(EXE, true, PRIVATE);
             let result = report(&profiles, &[permission]);
-            assert_eq!(result.missing_permission(), expected == Some(home));
+            assert_eq!(result.missing_permission(), expected != Some(vpn));
             if expected.is_none() {
                 assert_eq!(profiles.len(), 2);
             }
