@@ -216,10 +216,12 @@ fn split(
     if source(&a) != source(&b) {
         // The physical screen used to be primary. Translate both screens
         // together, preserving which side the virtual display is on.
-        if (real.position.x, real.position.y) == (0, 0) {
-            return None;
-        }
-        desktop.position.x = real.position.x.checked_neg()?;
+        desktop.position.x = if (real.position.x, real.position.y) == (0, 0) {
+            // A copy with its own source can move directly beside the PC.
+            real.width.try_into().ok()?
+        } else {
+            real.position.x.checked_neg()?
+        };
         desktop.position.y = real.position.y.checked_neg()?;
         modes[virtual_mode] = mode;
         real.position = Default::default();
@@ -327,7 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_virtual_primary_keeps_its_side_and_gives_the_pc_back_the_origin() {
+    fn a_new_virtual_primary_or_copy_gives_the_pc_back_the_origin() {
         let screen = Monitor {
             id: "panel".into(),
             device: "main".into(),
@@ -337,7 +339,7 @@ mod tests {
             hz: 60,
             saved: None,
         };
-        for (x, y) in [(1600, 0), (-1920, 0), (0, 900), (0, -1080)] {
+        for (x, y) in [(1600, 0), (-1920, 0), (0, 900), (0, -1080), (0, 0)] {
             let mut pc = DISPLAYCONFIG_MODE_INFO {
                 infoType: DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE,
                 ..Default::default()
@@ -366,7 +368,11 @@ mod tests {
                 assert_eq!((real.position.x, real.position.y), (0, 0));
                 assert_eq!(
                     (virtual_screen.position.x, virtual_screen.position.y),
-                    (-x, -y)
+                    if (x, y) == (0, 0) {
+                        (1920, 0)
+                    } else {
+                        (-x, -y)
+                    }
                 );
                 assert_eq!((real.width, real.height), (1920, 1080));
                 assert_eq!((virtual_screen.width, virtual_screen.height), (1600, 900));

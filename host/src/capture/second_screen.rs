@@ -928,7 +928,7 @@ pub(crate) fn next_step(shared: &SharedControl, now: Instant) -> Step {
     let secure =
         *shared.capture_block.lock() == Some(crate::capture::recovery::CaptureBlock::SecureDesktop);
     // A restart or Try again can leave a display on behind the mirror.
-    let kept = selected && !connected && shared.vdd_output.lock().is_some();
+    let kept = selected && shared.vdd_output.lock().is_some();
     let kept = kept && shared.vdd_worker.queue.lock().cleanup.is_none();
     let (step, command) = {
         let mut status = shared.vdd_status.lock();
@@ -2535,17 +2535,20 @@ impl Drop for AttachExit<'_> {
 }
 
 #[cfg(any(windows, test, debug_assertions))]
-fn current_output(driver: &impl Driver, outputs: &[OutputInfo], name: &str) -> Option<OutputInfo> {
-    let paths = driver.active_paths();
+fn current_output(
+    paths: Option<&[ActivePath]>,
+    outputs: &[OutputInfo],
+    name: &str,
+) -> Option<OutputInfo> {
     outputs
         .iter()
         .find(|o| {
             !o.is_primary
                 && o.device_name.eq_ignore_ascii_case(name)
-                && source_owner(paths.as_deref(), name) != Owner::Other
+                && source_owner(paths, name) != Owner::Other
         })
         .cloned()
-        .or_else(|| identified_output(outputs, paths.as_deref()?))
+        .or_else(|| identified_output(outputs, paths?))
 }
 
 #[cfg(any(windows, test, debug_assertions))]
@@ -2594,21 +2597,6 @@ fn needs_extension(paths: &[ActivePath]) -> bool {
 }
 
 #[cfg(any(windows, test, debug_assertions))]
-fn late_output(
-    shared: &SharedControl,
-    driver: &impl Driver,
-    before: &mut Vec<String>,
-    misplaced: impl FnOnce(),
-) -> Option<OutputInfo> {
-    let paths = driver.active_paths();
-    if paths.as_deref().is_some_and(needs_extension) {
-        misplaced();
-        return None;
-    }
-    choose_output(listed(shared, driver), before, paths.as_deref())
-}
-
-#[cfg(any(windows, test, debug_assertions))]
 fn take_late(shared: &SharedControl, driver: &impl Driver) {
     driver.enabled_late();
     // The task stopped answering before Windows added the display.
@@ -2651,16 +2639,8 @@ fn wait_for_late_enable(
             driver.sleep(super::VDD_POLL_INTERVAL);
             continue;
         }
-        if let Some(output) = late_output(shared, driver, before, || {
-            if driver.now().duration_since(start) >= DEVICE_READ_EVERY
-                && selected()
-                && shared.client_connected()
-            {
-                if let Some(monitor) = original.take() {
-                    driver.extend_beside(monitor);
-                }
-            }
-        }) {
+        let paths = driver.active_paths();
+        if let Some(output) = choose_output(listed(shared, driver), before, paths.as_deref()) {
             if !selected() || !claim_start(shared, |_| {}) {
                 return AttachResult::Cancelled;
             }
@@ -2673,6 +2653,15 @@ fn wait_for_late_enable(
             );
             take_late(shared, driver);
             return AttachResult::Attached(output);
+        }
+        if driver.now().duration_since(start) >= DEVICE_READ_EVERY
+            && paths.as_deref().is_some_and(needs_extension)
+            && selected()
+            && shared.client_connected()
+        {
+            if let Some(monitor) = original.take() {
+                driver.extend_beside(monitor);
+            }
         }
         if driver.now().duration_since(start) >= timeout {
             return AttachResult::TimedOut;
@@ -2699,34 +2688,28 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
         return;
     }
     // Passive after fallback. A layout chosen since Enable belongs to the user.
-    let mut before = {
-        let mut state = shared.second_screen.lock();
-        let Some(late) = state.check_late.as_mut() else {
-            return;
-        };
-        std::mem::take(&mut late.before)
-    };
-    let Some(output) = late_output(shared, driver, &mut before, || {}) else {
-        if let Some(late) = shared.second_screen.lock().check_late.as_mut() {
-            late.before = before;
-        }
-        return;
-    };
+    let paths = driver.active_paths();
+    let outputs = listed(shared, driver);
     if !selected() || !shared.client_connected() || !desktop_available(shared) {
         return;
     }
-    let monitors = {
+    let (output, monitors) = {
         let status = shared.vdd_status.lock();
         let mut state = shared.second_screen.lock();
         if *status != VddStatus::Attaching || state.desktop_locked() {
             return;
         }
-        let Some(late) = state.check_late.take() else {
+        let Some(late) = state.check_late.as_mut() else {
             return;
         };
+        let Some(output) = choose_output(outputs, &mut late.before, paths.as_deref()) else {
+            return;
+        };
+        let monitors = late.monitors.take();
+        state.check_late = None;
         state.failure = None;
         state.attaching = true;
-        late.monitors
+        (output, monitors)
     };
     let _exit = AttachExit(shared);
     info!("Second screen appeared after fallback");
@@ -2805,13 +2788,13 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
     }
     let outputs = listed(shared, driver);
     let cleanup = shared.vdd_worker.queue.lock().cleanup;
-    let owned = shared.vdd_output.lock().clone();
+    let mut owned = shared.vdd_output.lock().clone();
+    let paths = owned.as_ref().and_then(|_| driver.active_paths());
     let duplicate = std::mem::take(&mut shared.second_screen.lock().duplicate);
-    if owned.is_some()
-        && cleanup.is_none()
-        && driver.active_paths().is_some_and(|paths| {
+    if cleanup.is_none()
+        && paths.as_deref().is_some_and(|paths| {
             paths.iter().any(|p| {
-                p.owner == Owner::Driver && source_owner(Some(&paths), &p.source) == Owner::Other
+                p.owner == Owner::Driver && source_owner(Some(paths), &p.source) == Owner::Other
             })
         })
     {
@@ -2822,12 +2805,13 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             return;
         }
         disable(shared, driver);
+        owned = None;
     }
     let retained = owned.and_then(|name| match cleanup {
-        None => current_output(driver, &outputs, &name),
+        None => current_output(paths.as_deref(), &outputs, &name),
         // A finished task cannot remove the monitor later, but Windows may
         // have reassigned the old name since Stop. Verify it on this Start.
-        Some(TaskFailure::Rejected) => identified_output(&outputs, &driver.active_paths()?),
+        Some(TaskFailure::Rejected) => identified_output(&outputs, paths.as_deref()?),
         Some(TaskFailure::Unknown) => None,
     });
     if let Some(output) = retained {
@@ -3399,9 +3383,13 @@ fn settle_attached(shared: &SharedControl, driver: &impl Driver, attach_timeout:
         return;
     }
     let owned = shared.vdd_output.lock().clone();
-    let Some(output) =
-        owned.and_then(|name| current_output(driver, &listed(shared, driver), &name))
-    else {
+    let Some(output) = owned.and_then(|name| {
+        current_output(
+            driver.active_paths().as_deref(),
+            &listed(shared, driver),
+            &name,
+        )
+    }) else {
         return;
     };
     // Modes left to the driver: nothing to set, the request waits.
@@ -3507,7 +3495,11 @@ fn settle_display(
                 .as_ref()
                 .is_some_and(|p| p.iter().any(|p| p.owner == Owner::Driver))
         {
-            output = current_output(driver, &listed(shared, driver), &output.device_name)?;
+            output = current_output(
+                paths.as_deref(),
+                &listed(shared, driver),
+                &output.device_name,
+            )?;
         }
         // Windows can lock during the call. Record its answer but make
         // no further change until the desktop is back.
@@ -3606,9 +3598,13 @@ fn check_kept(shared: &SharedControl, driver: &impl Driver, attach_timeout: Dura
         return;
     }
     let owned = shared.vdd_output.lock().clone();
-    let Some(output) =
-        owned.and_then(|name| current_output(driver, &listed(shared, driver), &name))
-    else {
+    let Some(output) = owned.and_then(|name| {
+        current_output(
+            driver.active_paths().as_deref(),
+            &listed(shared, driver),
+            &name,
+        )
+    }) else {
         return;
     };
     match reuse(shared, driver, &output) {
@@ -9788,7 +9784,11 @@ mod tests {
             connect_and_attach(&shared, &driver);
             assert_streams(&shared, &driver, "virtual");
             // A display kept for the next iPad is recognised as well.
-            let kept = current_output(&driver, &driver.outputs(), "virtual");
+            let kept = current_output(
+                driver.active_paths().as_deref(),
+                &driver.outputs(),
+                "virtual",
+            );
             assert_eq!(kept.map(|o| o.device_name).as_deref(), Some("virtual"));
         }
     }
@@ -9825,9 +9825,13 @@ mod tests {
             assert_streams(&shared, &driver, "virtual");
             assert_eq!(driver.elapsed.get(), secs(1.0));
             assert_eq!(
-                current_output(&driver, &driver.outputs(), "VIRTUAL")
-                    .unwrap()
-                    .device_name,
+                current_output(
+                    driver.active_paths().as_deref(),
+                    &driver.outputs(),
+                    "VIRTUAL"
+                )
+                .unwrap()
+                .device_name,
                 "virtual"
             );
         }

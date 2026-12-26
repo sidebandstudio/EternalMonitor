@@ -474,12 +474,12 @@ mod windows_impl {
         Some(describe_paths(&config))
     }
 
-    /// Verify the virtual source from the same snapshot whose modes and
-    /// paths we compare while waiting for a stable desktop.
+    /// Reopening capture changes no settings. Check the same snapshot for
+    /// a known different screen and for changes while waiting.
     pub(crate) fn virtual_layout(name: &str) -> Option<crate::vdd::extend::Config> {
         let config = display_config(windows::Win32::Devices::Display::QDC_ONLY_ACTIVE_PATHS)?;
         let paths = describe_paths(&config);
-        super::virtual_source(Some(&paths), name).then_some(config)
+        (super::source_owner(Some(&paths), name) != super::Owner::Other).then_some(config)
     }
 
     fn describe_paths((paths, modes): &crate::vdd::extend::Config) -> Vec<super::ActivePath> {

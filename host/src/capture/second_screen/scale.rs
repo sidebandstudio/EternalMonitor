@@ -140,7 +140,9 @@ fn is_ours(scales: &Scales, own: Own) -> bool {
 #[cfg(any(windows, test, debug_assertions))]
 fn recognise(shared: &SharedControl, name: &str, scales: &Scales) {
     let own = shared.vdd_live.lock().held.own.clone();
-    let Some((_, own)) = own.filter(|(on, _)| on.as_deref() != Some(name)) else {
+    let Some((_, own)) =
+        own.filter(|(on, _)| !on.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(name)))
+    else {
         return;
     };
     let ours = is_ours(scales, own);
