@@ -10,7 +10,9 @@
 //! installer open until Setup has finished and starts Setup suspended, letting
 //! it run only if Windows mapped that very file. After [`READY`] the host
 //! closes; from then on every path, failures included, ends with the
-//! installed app running again once that host has exited.
+//! installed app running again once that host has exited, unless somebody
+//! chose "Update and close". A small window ([`window`]) says what goes on in
+//! between.
 //!
 //! Threat model (SECURITY.md): network attackers are fully covered by HTTPS,
 //! the host allowlist and pinned hashes. Against malware already running as
@@ -28,7 +30,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub mod sha256;
 #[cfg(windows)]
 pub mod win;
+#[cfg(windows)]
+pub mod window;
+mod words;
 
+pub use words::WindowWords;
+
+/// How much of the bar the download fills in the app. The helper's window goes
+/// on from there.
+pub const DOWNLOADED: f32 = 0.4;
 /// The line the helper prints once the installer is locked and verified.
 pub const READY: &str = "ready";
 /// Inno Setup flags for an in-place upgrade: a progress window and the UAC
@@ -48,6 +58,11 @@ const HOST_EXIT_WAIT: Duration = Duration::from_secs(60);
 /// Next to the installer, the helper says how the update ended, for the app
 /// it starts again: Setup's exit code, or why Setup did not run.
 pub const RESULT_FILE: &str = "update-result.txt";
+
+/// The first word on the command line of the app's helper for an AI agent
+/// (`agents::bridge` in the host). It runs as long as the agent does and holds
+/// nothing that could get lost.
+pub const AGENT_HELPER: &str = "--agent";
 
 /// Why the helper did not run Setup, as written in [`RESULT_FILE`].
 pub mod reason {
@@ -272,6 +287,13 @@ fn run_with(args: HelperArgs, out: &mut dyn Write, host_exit_wait: Duration) -> 
         }
     };
     log.note("installer locked and verified");
+    // There before the app goes.
+    let words = args.log.parent().map(WindowWords::read).unwrap_or_default();
+    let stays_closed = words.stays_closed;
+    let window = Shown::open(words, args.host_pid);
+    if !window.is_open() {
+        log.note("going on without a window");
+    }
     if writeln!(out, "{READY}").and_then(|()| out.flush()).is_err() {
         log.note("host is gone before the update started; not installing");
         skipped(reason::HOST_GONE);
@@ -295,7 +317,19 @@ fn run_with(args: HelperArgs, out: &mut dyn Write, host_exit_wait: Duration) -> 
         // and can outlive the host while it turns the virtual display off.
         // Setup's /CLOSEAPPLICATIONS does not close such a process and would
         // then fail on the locked executable. Wait for every copy, within
-        // the same budget; one still running means not installing.
+        // the same budget; one still running means not installing. An AI
+        // agent's helper would stay as long as the agent: it is ended first.
+        match end_agent_helpers(&args.app) {
+            Ok(helpers) => {
+                for ended in helpers {
+                    log.note(&match ended {
+                        Ok(()) => "ended the helper of an AI agent".to_string(),
+                        Err(error) => format!("cannot end the helper of an AI agent: {error}"),
+                    });
+                }
+            }
+            Err(error) => log.note(&format!("cannot end the helpers of AI agents: {error}")),
+        }
         match others_closed(&args.app, deadline) {
             Ok(()) => {}
             Err(OthersRunning::Unknown(error)) => log.note(&format!(
@@ -308,6 +342,7 @@ fn run_with(args: HelperArgs, out: &mut dyn Write, host_exit_wait: Duration) -> 
                 ))
             }
         }
+        window.installs();
         run_setup(&args, &installer.file).map_err(|error| (reason::SETUP_NOT_STARTED, error))
     }));
     let result = match installed {
@@ -348,16 +383,95 @@ fn run_with(args: HelperArgs, out: &mut dyn Write, host_exit_wait: Duration) -> 
         log.note("cannot wait for EternalMonitor to close; not starting it again");
         return 6;
     }
+    if stays_closed {
+        // The next start says how it went.
+        log.note("EternalMonitor stays closed, as asked");
+        return 0;
+    }
+    window.opens();
     match relaunch(&args.app, &args.app_args) {
-        Ok(()) => {
+        Ok(app) => {
             log.note("EternalMonitor started");
+            window.until_it_is_back(&app);
             0
         }
         Err(error) => {
             log.note(&format!("could not start EternalMonitor: {error}"));
+            window.by_hand();
             5
         }
     }
+}
+
+/// The helper's window, where there is one. The update never depends on it.
+struct Shown {
+    #[cfg(windows)]
+    window: Option<window::Window>,
+}
+
+#[cfg(windows)]
+impl Shown {
+    /// How long the app may take to show its window again.
+    const BACK_WITHIN: Duration = Duration::from_secs(15);
+    /// Long enough to read one line.
+    const READ: Duration = Duration::from_secs(8);
+
+    fn open(words: WindowWords, host_pid: u32) -> Self {
+        let window = window::Window::open(words, host_pid);
+        Self { window }
+    }
+
+    fn is_open(&self) -> bool {
+        self.window.is_some()
+    }
+
+    fn says(&self, now: window::Now) {
+        if let Some(window) = &self.window {
+            window.now(now);
+        }
+    }
+
+    fn installs(&self) {
+        self.says(window::Now::Installs);
+    }
+
+    fn opens(&self) {
+        self.says(window::Now::Opens);
+    }
+
+    /// Gives way to the app's own window.
+    fn until_it_is_back(&self, app: &std::os::windows::io::OwnedHandle) {
+        if self.is_open() {
+            let ended = || win::wait(app, Some(Duration::ZERO)).is_some();
+            window::shows_a_window(win::pid(app), Self::BACK_WITHIN, ended);
+        }
+    }
+
+    fn by_hand(&self) {
+        if self.is_open() {
+            self.says(window::Now::ByHand);
+            std::thread::sleep(Self::READ);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+impl Shown {
+    fn open(_: WindowWords, _: u32) -> Self {
+        Self {}
+    }
+
+    fn is_open(&self) -> bool {
+        false
+    }
+
+    fn installs(&self) {}
+
+    fn opens(&self) {}
+
+    fn until_it_is_back(&self, (): &()) {}
+
+    fn by_hand(&self) {}
 }
 
 /// The verified installer, kept open with the pinned folder that holds it.
@@ -441,6 +555,43 @@ impl Host {
     }
 }
 
+/// Ends the processes running the installed `app` as an AI agent's helper, and
+/// no other. One it can't end, because it has just left, say, holds up none of
+/// the others.
+#[cfg(windows)]
+pub fn end_agent_helpers(app: &Path) -> io::Result<Vec<io::Result<()>>> {
+    let mut helpers = win::processes_running(app)?;
+    // One that ended by itself meanwhile has no command line any more.
+    helpers.retain(|process| win::command_line(process).is_ok_and(|line| is_agent_helper(&line)));
+    Ok(helpers.iter().map(win::end).collect())
+}
+
+#[cfg(not(windows))]
+pub fn end_agent_helpers(app: &Path) -> Result<Vec<io::Result<()>>, String> {
+    let mut helpers = unix_processes_running(app)?;
+    helpers.retain(|(_, first)| first == AGENT_HELPER);
+    let end = |(pid, _): &(u32, String)| match unsafe {
+        libc::kill(*pid as libc::pid_t, libc::SIGTERM)
+    } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    };
+    Ok(helpers.iter().map(end).collect())
+}
+
+/// Whether this Windows command line has [`AGENT_HELPER`] right after the
+/// program.
+#[cfg(any(windows, test))]
+fn is_agent_helper(line: &str) -> bool {
+    let line = line.trim_start();
+    let after = match line.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"').map(|(_, after)| after),
+        None => line.split_once([' ', '\t']).map(|(_, after)| after),
+    };
+    let first = after.and_then(|after| after.split_whitespace().next());
+    first.is_some_and(|word| word.trim_matches('"') == AGENT_HELPER)
+}
+
 /// Why [`others_closed`] could not report that every copy closed.
 #[derive(Debug)]
 enum OthersRunning {
@@ -481,9 +632,10 @@ fn others_closed(app: &Path, deadline: Instant) -> Result<(), OthersRunning> {
 }
 
 /// Processes whose command line runs `app`, for the Unix test builds: as the
-/// program, or as the script an interpreter runs.
+/// program, or as the script an interpreter runs. With each, its first
+/// argument.
 #[cfg(not(windows))]
-fn unix_processes_running(app: &Path) -> Result<Vec<u32>, String> {
+fn unix_processes_running(app: &Path) -> Result<Vec<(u32, String)>, String> {
     let listing = Command::new("ps")
         .args(["-axo", "pid=,stat=,args="])
         .output()
@@ -496,9 +648,10 @@ fn unix_processes_running(app: &Path) -> Result<Vec<u32>, String> {
             let mut fields = line.split_whitespace();
             let pid: u32 = fields.next()?.parse().ok()?;
             let stat = fields.next()?;
-            let args: Vec<&str> = fields.take(2).collect();
-            let runs = args.first() == Some(&app.as_str()) || args.get(1) == Some(&app.as_str());
-            (runs && pid != me && !stat.starts_with('Z')).then_some(pid)
+            let args: Vec<&str> = fields.take(3).collect();
+            let at = args.iter().take(2).position(|arg| *arg == app)?;
+            let first = args.get(at + 1).copied().unwrap_or_default();
+            (pid != me && !stat.starts_with('Z')).then(|| (pid, first.to_owned()))
         })
         .collect())
 }
@@ -580,7 +733,7 @@ pub fn quote_arg(arg: &str) -> String {
 /// Starts the installed app again with the host's arguments, passing on none
 /// of this helper's handles.
 #[cfg(windows)]
-pub fn relaunch(app: &Path, args: &[OsString]) -> io::Result<()> {
+pub fn relaunch(app: &Path, args: &[OsString]) -> io::Result<std::os::windows::io::OwnedHandle> {
     win::start(app, &app_command_line(app, args))
 }
 
@@ -630,6 +783,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn only_the_first_word_after_the_program_makes_an_agents_helper() {
+        for line in [
+            r#""C:\Program Files\EternalMonitor\EternalMonitor-host.exe" --agent ab12"#,
+            r"C:\Apps\EternalMonitor-host.exe --agent ab12",
+            r#""C:\Apps\EternalMonitor-host.exe"  "--agent" ab12"#,
+        ] {
+            assert!(is_agent_helper(line), "{line}");
+        }
+        for line in [
+            r#""C:\Program Files\EternalMonitor\EternalMonitor-host.exe""#,
+            r#""C:\Program Files\--agent x\EternalMonitor-host.exe" 9876"#,
+            r"C:\Apps\EternalMonitor-host.exe --failure-reporter --agent",
+            r"C:\Apps\EternalMonitor-host.exe --agents",
+            "",
+        ] {
+            assert!(!is_agent_helper(line), "{line}");
+        }
     }
 
     const HELLO_SHA: &str = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";

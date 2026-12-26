@@ -50,6 +50,8 @@ final class PairingCodeTests: XCTestCase {
     func testRejectsWrongScheme() {
         expectFailure("https://10.0.0.5:9876", .wrongScheme)
         expectFailure("not a url at all", .wrongScheme)
+        expectFailure("https://apps.apple.com/app/id6774838098", .thisApp)
+        expectFailure("https://testflight.apple.com/join/ppc9QfXc", .thisApp)
     }
 
     func testRejectsMissingPort() {

@@ -16,7 +16,7 @@
 
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tracing::info;
 
@@ -121,6 +121,12 @@ pub fn run_capture_loop(
     let mut still: Option<Arc<Vec<u8>>> = None;
     let mut last_send = Instant::now();
     let still_mode = still_desktop();
+    // `ETERNAL_SYNTH_HZ=60`: a source with no more pictures than that, such
+    // as a film, whatever the stream asks for.
+    let source_budget = std::env::var("ETERNAL_SYNTH_HZ")
+        .ok()
+        .and_then(|hz| hz.trim().parse().ok())
+        .map_or(Duration::ZERO, frame_budget_for);
 
     loop {
         if !shared.running.load(Ordering::SeqCst)
@@ -131,7 +137,7 @@ pub fn run_capture_loop(
         }
 
         let frame_start = Instant::now();
-        let frame_budget = frame_budget_for(shared.effective_fps());
+        let frame_budget = frame_budget_for(shared.effective_fps()).max(source_budget);
 
         heartbeat(&shared.hb_capture_loop_ms);
 
@@ -179,6 +185,8 @@ pub fn run_capture_loop(
                 width,
                 height,
                 cached,
+                #[cfg(target_os = "macos")]
+                surface: None,
             });
             if !std::mem::replace(&mut resumed, true) {
                 super::recovery::note_capture_resumed(publisher);

@@ -61,7 +61,7 @@ pub(crate) struct Win32Pen {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Win32Handle(HSYNTHETICPOINTERDEVICE);
+pub(crate) struct Win32Handle(pub(super) HSYNTHETICPOINTERDEVICE);
 
 // This is a process-owned User32 handle, not a pointer we dereference. Tokio
 // may move the relay between threads; &mut self serializes every API call.
@@ -396,6 +396,7 @@ pub(crate) fn inject(
 pub(super) fn push_input(inputs: &mut Vec<INPUT>, injection: Injection) {
     let input = match injection {
         Injection::Pen(_) => unreachable!("pen samples go through PenDevice::deliver"),
+        Injection::Touch(_) => unreachable!("fingers go through TouchDevice::fingers"),
         Injection::KeyDown { scan, extended } | Injection::KeyUp { scan, extended } => {
             let mut flags = KEYEVENTF_SCANCODE;
             if extended {
@@ -464,7 +465,7 @@ pub(super) fn push_input(inputs: &mut Vec<INPUT>, injection: Injection) {
     inputs.push(input);
 }
 
-fn probe_guard_allows(injections: &[Injection]) -> bool {
+pub(super) fn probe_guard_allows(injections: &[Injection]) -> bool {
     // An absent variable leaves the normal product input path unchanged. A
     // malformed value fails closed, as does focus moving away from the probe.
     let Ok(value) = std::env::var("ETERNAL_INPUT_WINDOW_PID") else {

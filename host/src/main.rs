@@ -6,21 +6,30 @@
 use std::sync::mpsc;
 
 use eternal_host::control::{GuiControl, SharedControl};
+#[cfg(not(target_os = "macos"))]
+use eternal_host::discovery;
 use eternal_host::pipeline::DEFAULT_BITRATE_BPS;
-use eternal_host::{capture, clock, discovery, gpu, gui, logging, stats, vdd};
+use eternal_host::{capture, clock, gpu, gui, logging, stats, vdd};
 use tracing::{error, info};
 use tracing_subscriber::fmt::writer::MakeWriterExt;
 use tracing_subscriber::prelude::*;
 use tracing_subscriber::EnvFilter;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // The Stream page's "Fix it" for a Windows Firewall block starts this
+    // The home page's "Fix it" for a Windows Firewall block starts this
     // exe as administrator to change the firewall rules for this exe, and
     // nothing else: no settings, log, window or single-instance check.
     eternal_host::firewall_fix::run_if_requested();
+    // The uninstaller asks for this before it removes the program.
+    #[cfg(windows)]
+    eternal_host::clean_up::run_if_requested();
+    // The helper an AI agent starts, with no window, settings or log either.
+    eternal_host::agents::bridge::run_if_requested();
+    #[cfg(any(windows, target_os = "macos"))]
+    eternal_host::audio::quiet::run_if_requested();
     // Before anything below creates the settings folder or a file in it: a
-    // folder that held nothing means a fresh install, which opens first-run
-    // setup. Upgrades never see it.
+    // folder that held nothing means a fresh install, which starts with its
+    // own defaults. Upgrades keep what they have.
     eternal_host::settings::note_launch();
     // Helper modes are dispatched first, before logging and before the
     // single-instance check below: a `--failure-reporter` copy outlives the
@@ -53,12 +62,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(Some(instance)) => instance,
         Some(None) => return Ok(()),
         None => {
-            let Some(instance) = eternal_host::single_instance::acquire() else {
-                // Only a launch the user started brings the window up.
-                if !at_sign_in {
-                    eprintln!("EternalMonitor is already running; showing its window");
-                    eternal_host::single_instance::show_existing();
-                }
+            // Only a launch the user started brings the window up.
+            let Some(instance) = eternal_host::single_instance::acquire(!at_sign_in) else {
+                eprintln!("EternalMonitor is already running");
                 return Ok(());
             };
             instance
@@ -110,6 +116,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
+    #[cfg(windows)]
+    eternal_host::audio::quiet::bring_back();
+
+    // The other graphics card's driver may be what ends the app, so this comes
+    // before anything asks for one.
+    if eternal_host::fix::before_any_graphics() {
+        return Ok(());
+    }
+
     // Never leave a virtual display attached across runs. If a previous run crashed or was
     // force-killed while streaming the virtual extended display, the VDD device is still enabled
     // and shows up as a phantom monitor. Disabling it at startup, unless Windows already reports it
@@ -155,6 +170,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // runs never did.) The GUI re-applies the same values at startup, which
     // is idempotent.
     let mut persisted = eternal_host::settings::SettingsFile::load();
+    if eternal_host::settings::fresh_install() {
+        // Saved with the pairing token below.
+        persisted.start_new_install(capture::second_screen::on_windows_11());
+    }
+    if let Some(dir) = eternal_host::settings::app_data_dir() {
+        persisted.leave_old_input(&dir);
+    }
     // The address the stream binds (transport::start_sender), with the
     // Listen on choice applied.
     let listen_ip = eternal_host::network::listen_ip_now(&persisted.listen_on);
@@ -179,12 +201,41 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         DEFAULT_BITRATE_BPS
     };
 
-    let shared = SharedControl::new(listen_port, initial_bitrate);
+    let this_mac = eternal_host::capture::shares_this_mac();
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut shared = SharedControl::new(listen_port, initial_bitrate);
+    #[cfg(target_os = "macos")]
+    if this_mac {
+        shared.use_this_mac();
+    }
     {
         let mut pairing = shared.pairing.lock();
         pairing.configure(persisted.require_pairing, auth_token);
         pairing.log_code();
         pairing.log_if_off();
+    }
+    shared.computer.restore(persisted.computer_name.as_deref());
+    shared
+        .computer
+        .suggest(eternal_host::i18n::resolve(persisted.language.as_deref()));
+    // The tests that start this app with today's connection say 0.
+    let transport_v3 = match std::env::var("ETERNAL_TRANSPORT_V3") {
+        Ok(value) if value.trim() == "0" => false,
+        _ => persisted.transport_v3,
+    };
+    if transport_v3 {
+        if let Some(dir) = eternal_host::settings::app_data_dir() {
+            shared.pairing.lock().ipads = eternal_host::ipads::Ipads::open(
+                dir.join(eternal_host::ipads::RECORD),
+                eternal_host::settings::fresh_install(),
+                eternal_host::ipads::BUILT,
+                eternal_host::ipads::now_s(),
+            );
+        }
+        eternal_host::transport::v3::enable(&shared);
+        if !std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1") {
+            shared.pairing.lock().has_window();
+        }
     }
     // Each Troubleshooting knob: an environment variable (developers, CI)
     // wins, then the saved setting, then Automatic.
@@ -223,32 +274,76 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         *shared.vdd_resolutions.lock() = eternal_host::vdd_settings::ResolutionMemory::open(
             dir.join(eternal_host::vdd_settings::RESOLUTION_RECORD),
         );
+        // Every Mac app has started devices at a size that is easy to read.
+        {
+            let mut sizes = shared.vdd_resolutions.lock();
+            sizes.normal_text = persisted.new_ipads_normal_text || this_mac;
+            sizes.duo_bigger_text = this_mac;
+        }
+        *shared.vdd_cursor.lock() = eternal_host::vdd_settings::CursorMemory::open(
+            dir.join(eternal_host::vdd_settings::CURSOR_RECORD),
+        );
+        shared.desk.open(&dir);
+        shared.deck.open(&dir);
+        shared.refresh_rates.open(&dir);
+        if let Some(place) = eternal_host::agents::channel::place() {
+            shared.agents.open(&dir, place);
+            // A folder can be on a network that is gone.
+            let agents = std::sync::Arc::clone(&shared.agents);
+            std::thread::spawn(move || {
+                let folders = eternal_host::agents::connect::Folders::of_this_user();
+                if let (Some(folders), Ok(program)) = (folders, std::env::current_exe()) {
+                    agents.mend(&folders, &program);
+                }
+            });
+        }
+        shared
+            .session
+            .lock()
+            .keep_large_hevc_refusals(dir.join(eternal_host::transport::LARGE_HEVC_RECORD));
     }
     *shared.capture_target.lock() =
         eternal_host::control::CaptureTarget::from_setting(persisted.capture_display.as_deref());
     *shared.tablet_target.lock() =
         eternal_host::control::CaptureTarget::from_setting(persisted.tablet_display.as_deref());
     shared
-        .tablet_requested
-        .store(persisted.tablet_mode, std::sync::atomic::Ordering::SeqCst);
+        .mark_pen
+        .store(persisted.tablet_ring, std::sync::atomic::Ordering::SeqCst);
+    // The Mac host has no tablet mode yet.
+    shared.tablet_requested.store(
+        persisted.tablet_mode && !this_mac,
+        std::sync::atomic::Ordering::SeqCst,
+    );
     eternal_host::remote_config::load();
     #[cfg(windows)]
     eternal_host::capture::second_screen::load_memory(&shared);
     #[cfg(windows)]
     eternal_host::capture::second_screen::check_windows(&shared);
     eternal_host::remote_config::log_launch();
+    #[cfg(windows)]
+    if eternal_host::camera::IS_OFFERED && transport_v3 {
+        match eternal_host::camera::Camera::on_this_pc(&persisted) {
+            Ok(camera) => drop(shared.camera.set(camera)),
+            Err(error) => tracing::warn!(%error, "The camera could not be started"),
+        }
+    }
     shared
         .hevc_enabled
         .store(overrides.hevc.value, std::sync::atomic::Ordering::SeqCst);
-    shared
-        .audio_enabled
-        .store(persisted.stream_audio, std::sync::atomic::Ordering::SeqCst);
+    shared.audio_enabled.store(
+        persisted.sound_on_device(this_mac),
+        std::sync::atomic::Ordering::SeqCst,
+    );
+    shared.computer_plays_too.store(
+        persisted.computer_plays_too(this_mac),
+        std::sync::atomic::Ordering::SeqCst,
+    );
     *shared.vdd_orientation.lock() = persisted.vdd_orientation;
 
     if persisted.listen_on != eternal_host::network::ListenOn::All {
         info!(
             listen_on = persisted.listen_on.label(),
-            "Stream listens on one network (Settings > Troubleshooting)"
+            "Stream listens on one network (Settings > Advanced)"
         );
     }
     *shared.listen_on.lock() = persisted.listen_on.clone();
@@ -274,8 +369,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::sync::atomic::AtomicBool::new(false);
     #[cfg(unix)]
     extern "C" fn on_terminate_signal(_signal: libc::c_int) {
-        // Async-signal-safe: only a flag store — the polling loop does the work.
+        // Async-signal-safe: only flag stores — the polling loop, or the
+        // window, does the work.
         SHUTDOWN_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
+        gui::CLOSE_REQUESTED.store(true, std::sync::atomic::Ordering::SeqCst);
     }
     #[cfg(windows)]
     unsafe extern "system" fn on_console_control(event: u32) -> windows::Win32::Foundation::BOOL {
@@ -290,9 +387,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // An iPad looking for PCs starts waking the encoder's graphics card, which
     // a laptop powers off when idle (see `gpu_wake`).
+    #[cfg(not(target_os = "macos"))]
     let wake_shared = shared.clone();
+    #[cfg(not(target_os = "macos"))]
     let mut wake_gate = eternal_host::gpu_wake::WakeGate::default();
+    #[cfg(not(target_os = "macos"))]
     let on_browse = move || {
+        wake_shared
+            .ipad_looks
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         // The card of the encoder that streams, as its last open published.
         let Some(adapter_index) = *wake_shared.wake_adapter.lock() else {
             return;
@@ -316,11 +419,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     *shared.wake_adapter.lock() =
         eternal_host::gpu_wake::wake_adapter_for(&gpu_info.encoder_name, &gpu_info);
 
+    #[cfg(not(target_os = "macos"))]
+    let computer = shared.computer.clone();
+    let headless = std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1");
+    if !headless {
+        shared.screen_controls.expect_window();
+    }
+    #[cfg(all(debug_assertions, feature = "test-hooks"))]
+    let mut test_window = headless
+        .then(|| gui::test_window::TestWindow::from_the_environment(&gui_control))
+        .flatten();
     let supervisor_thread = std::thread::spawn(move || {
         eternal_host::supervisor::run(listen_port, shared, gpu_info, supervisor_tx, supervisor_rx);
     });
 
-    let mdns = discovery::advertise_service(listen_port, on_browse);
+    #[cfg(not(target_os = "macos"))]
+    let mdns = discovery::advertise_service(listen_port, computer, on_browse);
+    #[cfg(target_os = "macos")]
+    let mdns = eternal_host::local_network::announce(gui_control.shared.clone(), listen_port);
 
     #[cfg(feature = "browser-viewer")]
     let browser_viewer =
@@ -343,6 +459,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // reporter turns it off after this process exits.
                 eternal_host::capture::second_screen::shut_down(&quit_control.shared);
                 eternal_host::startup::display_off_at_quit(vdd::disable);
+                #[cfg(target_os = "macos")]
+                eternal_host::capture::release_second_screen_at_quit();
             };
             // A window error is saved first and shown after the cleanup, as a panic is.
             match window_error {
@@ -365,6 +483,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Say goodbye on mDNS while the supervisor winds down, so iPads drop the
             // host from their scan list promptly (process::exit skips destructors —
             // without this no goodbye is ever sent).
+            #[cfg(target_os = "macos")]
+            drop(mdns.lock().take());
+            #[cfg(not(target_os = "macos"))]
             if let Some(mdns) = mdns {
                 discovery::say_goodbye(mdns);
             }
@@ -418,19 +539,26 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
     });
 
+    let mut window_error = None;
+    // SIGTERM/SIGINT/SIGHUP end a headless run, or close the window, through the
+    // same teardown as a quit from the window.
+    #[cfg(unix)]
+    unsafe {
+        let handler = on_terminate_signal as extern "C" fn(libc::c_int);
+        libc::signal(libc::SIGTERM, handler as libc::sighandler_t);
+        libc::signal(libc::SIGINT, handler as libc::sighandler_t);
+        // The terminal it was started from closes, unless it was told to
+        // outlive that (nohup).
+        if libc::signal(libc::SIGHUP, handler as libc::sighandler_t) == libc::SIG_IGN {
+            libc::signal(libc::SIGHUP, libc::SIG_IGN);
+        }
+    }
     // Headless mode for automation (the iOS E2E harness runs the host without
     // a window): stream until SIGTERM/SIGINT, then fall through to the same
     // clean teardown as a GUI quit — mDNS goodbye, VDD disable, bounded
     // supervisor join. (Previously a kill skipped all of that.)
-    let mut window_error = None;
-    if std::env::var("ETERNAL_HEADLESS").is_ok_and(|v| v.trim() == "1") {
+    if headless {
         info!("ETERNAL_HEADLESS=1 — running without GUI until terminated");
-        #[cfg(unix)]
-        unsafe {
-            let handler = on_terminate_signal as extern "C" fn(libc::c_int);
-            libc::signal(libc::SIGTERM, handler as libc::sighandler_t);
-            libc::signal(libc::SIGINT, handler as libc::sighandler_t);
-        }
         #[cfg(windows)]
         unsafe {
             eternal_host::console::ensure_console();
@@ -443,9 +571,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let log_e2e = std::env::var("ETERNAL_E2E_LOG").is_ok_and(|v| v == "1");
         let mut last_sample = std::time::Instant::now();
+        let mut last_link = None;
         while !SHUTDOWN_REQUESTED.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(250));
+            #[cfg(all(debug_assertions, feature = "test-hooks"))]
+            if let Some(window) = &mut test_window {
+                window.pass();
+                continue;
+            }
             eternal_host::capture::second_screen::retry_saving(&gui_control.shared);
+            // Whoever starts it like that wants its cable.
+            eternal_host::transport::cable::wish(eternal_host::transport::cable::Wish::Person {
+                iphone: Some(true),
+            });
             if log_e2e && last_sample.elapsed() >= std::time::Duration::from_secs(1) {
                 last_sample = std::time::Instant::now();
                 let sample = stats::PIPELINE_STATS.lock().clone();
@@ -460,20 +598,46 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     retransmits = sample.transport_retransmits,
                     "E2E_HOST_STATS"
                 );
+                // The QR code the window would show, on stdout alone: it
+                // pairs an iPad, so no log keeps it.
+                let link = eternal_host::transport::v3::qr_link(
+                    &gui_control.shared,
+                    &sample.listen_addr,
+                    None,
+                );
+                if link != last_link {
+                    if let Some(link) = &link {
+                        println!("E2E_QR {}", link.as_str());
+                    }
+                    last_link = link;
+                }
             }
         }
         info!("Termination signal received — shutting down cleanly");
     } else if let Err(e) = gui::run_gui(gui_control.clone(), sign_in, {
         let quit_once = std::sync::Arc::clone(&quit_once);
-        Box::new(move || {
+        std::sync::Arc::new(move || {
             let quit = quit_once.lock().take();
             if let Some(quit) = quit {
                 quit(None);
+            }
+            // Another thread is quitting. macOS ends the process as soon as
+            // its window's thread goes on.
+            #[cfg(target_os = "macos")]
+            loop {
+                std::thread::park();
             }
         })
     }) {
         error!(error = %e, "GUI exited with error");
         window_error = Some(format!("Window error: {e}"));
+    }
+
+    // A launch from now on waits until this host is gone, however long that
+    // takes. For an update it must not: the host started then would keep Setup
+    // from installing.
+    if gui_control.shared.handoff.holder() != Some(eternal_host::handoff::Handoff::Update) {
+        eternal_host::single_instance::note_closing();
     }
 
     // The quit path ends the process. Without it, the first-paint watcher

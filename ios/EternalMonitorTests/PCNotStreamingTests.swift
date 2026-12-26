@@ -30,9 +30,6 @@ final class PCNotStreamingTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(host.lastHelloSize, Hello2.standbyLength, "padded so any answer fits")
         let firstNonce = host.lastNonce
         try await until("told the PC isn't streaming") { manager.problem == .pcNotStreaming(.stopped) }
-        XCTAssertEqual(manager.problem?.title, "Your PC isn't streaming")
-        XCTAssertEqual(manager.problem?.detail,
-            "Click Start streaming in EternalMonitor on the PC. This iPad connects as soon as it starts.")
         XCTAssertEqual(manager.state, .connecting)
 
         // It keeps asking, every two seconds rather than four times a
@@ -64,22 +61,72 @@ final class PCNotStreamingTests: XCTestCase {
         XCTAssertNil(manager.problem)
     }
 
-    func testAFailedPCSaysWhyInWords() async throws {
-        for (token, detail) in [
-            ("display_changing", "Windows is changing the display. Click Start streaming in EternalMonitor on the PC "
-                + "to try again. This iPad connects as soon as it starts."),
-            ("a_reason_from_a_newer_pc", "Click Start streaming in EternalMonitor on the PC to try again. "
-                + "This iPad connects as soon as it starts.")
-        ] {
+    /// The PC says that before it lets this iPad in: what to do there shows
+    /// instead of the code being checked, and the same code connects later.
+    func testAPCThatIsNotStreamingSaysSoAfterTheCode() async throws {
+        for (status, wait) in [(HelloStatus.stopped, ConnectionProblem.StreamWait.stopped),
+                               (.restarting, .restarting), (.failed, .failed("display_changing"))] {
+            let host = FakeUDPHost()
+            let manager = ConnectionManager(timing: timing)
+            defer { manager.cancel() }
+            try await typeTheCode(for: host, in: manager)
+            let told = await Task.detached { host.acceptSession(status: status, reason: status == .failed ? "display_changing" : "") }.value
+            XCTAssertTrue(told)
+            XCTAssertEqual(host.lastHello?.pairingCode, 123456)
+            try await until("told why: \(status)") { manager.problem == .pcNotStreaming(wait) }
+            XCTAssertNil(manager.pairingPrompt, "\(status)")
+            XCTAssertEqual(ConnectFacts(manager).screen, .trouble, "\(status)")
+
+            let accepted = await Task.detached { host.acceptSession() }.value
+            XCTAssertTrue(accepted)
+            XCTAssertEqual(host.lastHello?.pairingCode, 123456, "nothing to type again")
+            try await until("handshake: \(status)") { manager.hostInfo != nil }
+            XCTAssertNil(manager.problem)
+            XCTAssertNil(manager.pairingPrompt)
+        }
+    }
+
+    /// A PC that looks at the code only once it streams may turn it down then.
+    func testACodeTurnedDownAfterTheWaitCanBeTypedAgain() async throws {
+        let host = FakeUDPHost()
+        let manager = ConnectionManager(timing: timing)
+        defer { manager.cancel() }
+        try await typeTheCode(for: host, in: manager)
+        let told = await Task.detached { host.acceptSession(status: .stopped) }.value
+        XCTAssertTrue(told)
+        try await until("told why") { manager.problem == .pcNotStreaming(.stopped) }
+        let refused = await Task.detached { host.acceptSession(status: .unauthorized) }.value
+        XCTAssertTrue(refused)
+        try await until("asked again") { manager.pairingPrompt != nil }
+        XCTAssertEqual(manager.pairingPrompt?.submitting, false)
+        XCTAssertEqual(ConnectFacts(manager).screen, .pairing)
+        manager.pairingPrompt?.enter("654321")
+        manager.submitPairing()
+        let accepted = await Task.detached { host.acceptSession() }.value
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(host.lastHello?.pairingCode, 654321)
+        try await until("handshake") { manager.hostInfo != nil }
+        XCTAssertNil(manager.problem)
+    }
+
+    private func typeTheCode(for host: FakeUDPHost, in manager: ConnectionManager) async throws {
+        manager.connect(host: "127.0.0.1", port: host.port)
+        let asked = await Task.detached { host.acceptSession(status: .unauthorized) }.value
+        XCTAssertTrue(asked, "the iPad never sent HELLO2")
+        try await until("the keypad") { manager.pairingPrompt != nil }
+        manager.pairingPrompt?.enter("123456")
+        manager.submitPairing()
+        XCTAssertEqual(manager.pairingPrompt?.submitting, true)
+    }
+
+    func testAFailedPCKeepsItsReason() async throws {
+        for token in ["display_changing", "a_reason_from_a_newer_pc"] {
             let host = FakeUDPHost()
             let manager = ConnectionManager(timing: timing)
             manager.connect(host: "127.0.0.1", port: host.port)
             let answered = await Task.detached { host.acceptSession(status: .failed, reason: token) }.value
             XCTAssertTrue(answered)
             try await until("told why") { manager.problem == .pcNotStreaming(.failed(token)) }
-            XCTAssertEqual(manager.problem?.title, "Your PC stopped streaming after repeated errors")
-            XCTAssertEqual(manager.problem?.detail, detail)
-            XCTAssertEqual(manager.problem?.actions, [])
             XCTAssertEqual(manager.state, .connecting)
             manager.cancel()
         }
@@ -126,7 +173,6 @@ final class PCNotStreamingTests: XCTestCase {
             XCTAssertGreaterThan(later.timeIntervalSince(earlier), 0.7, "asking too often")
         }
         XCTAssertEqual(manager.problem, .pcNotStreaming(.restarting))
-        XCTAssertEqual(manager.problem?.title, "Your PC is restarting the stream…")
         XCTAssertEqual(manager.reconnectAttempt, 1, "waiting must not spend attempts")
 
         let accepted = await Task.detached { host.acceptSession() }.value

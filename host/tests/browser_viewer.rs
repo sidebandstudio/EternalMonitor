@@ -29,6 +29,10 @@ use str0m::net::{Protocol, Receive};
 use str0m::rtp::Extension;
 use str0m::{Candidate, Event, Input, Output, Rtc, RtcConfig};
 
+#[path = "support/free_port.rs"]
+mod free_port;
+use free_port::on_a_free_port;
+
 const SIZE: (u32, u32) = (640, 360);
 /// Backstops, not expectations: a loaded machine starts an encoder slowly.
 const SOON: Duration = Duration::from_secs(20);
@@ -87,11 +91,7 @@ impl Host {
         std::env::set_var("ETERNAL_CAPTURE", "synthetic");
         std::env::set_var("ETERNAL_AUDIO", "synthetic");
         std::env::set_var("ETERNAL_SYNTH_SIZE", format!("{}x{}", SIZE.0, SIZE.1));
-        let port = UdpSocket::bind("0.0.0.0:0")
-            .and_then(|socket| socket.local_addr())
-            .unwrap()
-            .port();
-        let mut shared = SharedControl::new(port, DEFAULT_BITRATE_BPS);
+        let (port, mut shared) = on_a_free_port(DEFAULT_BITRATE_BPS);
         *shared.encoder_override.lock() = Some("libx264".into());
         configure(&mut shared);
         let log_start = LOG.lock().unwrap().len();
@@ -210,6 +210,8 @@ struct Browser {
     keyframes: u32,
     /// Loses one in this many video packets on the way in.
     lose_one_in: Option<u32>,
+    /// Loses the next RTP packet, whatever it is.
+    lose_next: bool,
     video_packets: u32,
     /// What arrived, by payload type, and which are the video's: first sent
     /// and sent again.
@@ -217,6 +219,8 @@ struct Browser {
     video_types: Option<(u8, u8)>,
     started: Instant,
     last_word: Instant,
+    /// What it says about the PC's sound in every word.
+    plays_sound: bool,
     closed: bool,
 }
 
@@ -279,6 +283,9 @@ impl Browser {
     fn connect_with(page: SocketAddr, pass: &Value, config: RtcConfig) -> Self {
         let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
         let _ = socket2::SockRef::from(&socket).set_recv_buffer_size(4 * 1024 * 1024);
+        // Not a read timeout: on Windows a read that times out can lose the
+        // packet that arrives at that moment.
+        socket.set_nonblocking(true).unwrap();
         let (mut rtc, offer, pending, [session, input]) = offer(&socket, config);
         let (status, _, answer) = post_offer(page, &offer.to_sdp_string(), pass);
         assert_eq!(status, 200, "{answer}");
@@ -306,11 +313,13 @@ impl Browser {
             last_asked: now,
             keyframes: 0,
             lose_one_in: None,
+            lose_next: false,
             video_packets: 0,
             streams: HashMap::new(),
             video_types: None,
             started: now,
             last_word: now,
+            plays_sound: false,
             closed: false,
         }
     }
@@ -387,13 +396,12 @@ impl Browser {
 
     /// One turn: what the peer has to say, then one packet or a short wait.
     fn step(&mut self) {
-        let timeout = self.drain();
-        let wait = timeout
-            .saturating_duration_since(Instant::now())
-            .clamp(Duration::from_millis(1), Duration::from_millis(5));
-        self.socket.set_read_timeout(Some(wait)).unwrap();
+        self.drain();
         let mut bytes = [0; 2000];
         let received = self.socket.recv_from(&mut bytes);
+        if received.is_err() {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let now = Instant::now();
         let input = match &received {
             Ok((len, source)) => {
@@ -427,7 +435,7 @@ impl Browser {
         if ready && now.duration_since(self.last_word) >= Duration::from_millis(500) {
             self.last_word = now;
             let time = now.duration_since(self.started).as_millis() as u64;
-            self.say(&json!({ "time": time, "video": self.counts() }));
+            self.say(&json!({ "time": time, "video": self.counts(), "sound": self.plays_sound }));
         }
     }
 
@@ -467,7 +475,10 @@ impl Browser {
     /// packets, before it would ask again. scripts/browser_viewer_check.js
     /// loses those too.
     fn loses(&mut self, packet: &[u8]) -> bool {
-        let rtp = packet.len() > 1 && packet[0] >> 6 == 2;
+        let rtp = packet.len() > 1 && packet[0] >> 6 == 2 && !(192..224).contains(&packet[1]);
+        if rtp && std::mem::take(&mut self.lose_next) {
+            return true;
+        }
         let video = rtp
             && self
                 .video_types
@@ -479,16 +490,16 @@ impl Browser {
         self.video_packets.is_multiple_of(one_in)
     }
 
-    fn drain(&mut self) -> Instant {
+    fn drain(&mut self) {
         loop {
             // An error when the PC closes before the channels are up.
             let Ok(output) = self.rtc.poll_output() else {
                 self.closed = true;
                 self.rtc.disconnect();
-                return Instant::now();
+                return;
             };
             match output {
-                Output::Timeout(at) => return at,
+                Output::Timeout(_) => return,
                 Output::Transmit(datagram) => {
                     let _ = self
                         .socket
@@ -517,7 +528,12 @@ impl Browser {
                     .ext_vals
                     .play_delay_min
                     .zip(media.ext_vals.play_delay_max);
-                let keyframe = eternal_wire::h264::contains_nal_type(&media.data, 5);
+                // A whole one starts with its parameter sets. Without its
+                // first packet it still counts as contiguous when it is the
+                // first picture, and no decoder can start from it.
+                let keyframe = [7, 5]
+                    .iter()
+                    .all(|&kind| eternal_wire::h264::contains_nal_type(&media.data, kind));
                 self.keyframes += u32::from(keyframe);
                 if !media.contiguous && !keyframe {
                     self.broken = true;
@@ -810,6 +826,10 @@ fn a_paired_browser_controls_the_pc_and_hears_it() {
     );
 
     viewer.until("heard the PC", |browser| browser.audio.len() >= 50);
+    // The PC plays too until the page says that it plays the sound.
+    assert!(!host.shared.sound_can_move(false));
+    viewer.plays_sound = true;
+    viewer.until("said so", |_| host.shared.sound_can_move(false));
     let steps: Vec<_> = viewer
         .audio
         .windows(2)
@@ -1170,6 +1190,18 @@ fn quitting_tells_the_browser() {
     assert!(TcpStream::connect(host.page).is_err(), "the port is closed");
 }
 
+/// Its first packet holds what the decoder needs to start, and a browser can't
+/// know that it is missing: the picture starts with the next keyframe.
+#[test]
+fn a_browser_that_misses_the_first_packet_gets_another_keyframe() {
+    let host = Host::start();
+    let mut browser = host.paired(json!({}));
+    browser.lose_next = true;
+    browser.ready();
+    browser.pictures(5);
+    assert!(!browser.lose_next);
+}
+
 /// Ten in a hundred packets lost: repairs keep the picture going, and the
 /// bitrate comes down.
 #[test]
@@ -1372,6 +1404,7 @@ impl App {
             .env("APPDATA", &dir)
             .env("RUST_LOG", log)
             .env("ETERNAL_HEADLESS", "1")
+            .env("ETERNAL_TRANSPORT_V3", "0")
             .env("ETERNAL_USB_DIRECT", "127.0.0.1:0")
             .env("ETERNAL_CAPTURE", "synthetic")
             .env("ETERNAL_SYNTH_SIZE", "640x360")
@@ -1485,16 +1518,21 @@ fn a_log_never_quotes_a_browser() {
         format!("{code}\""),
         kept[..16].into(),
         kept[48..].into(),
-        "54321".into(),
         "ice-ufrag".into(),
         "fingerprint".into(),
         address,
     ] {
         assert!(!log.contains(&said), "{said:?} is in the log");
     }
+    // Alone: a time of day can have these digits in it.
+    assert!(
+        !log.split(|c: char| !c.is_ascii_digit())
+            .any(|number| number == "54321"),
+        "what it typed is in the log"
+    );
 }
 
-/// Settings > Troubleshooting > Listen on, moved to another network while a
+/// Settings > Advanced > Listen on, moved to another network while a
 /// browser watches on this one.
 #[cfg(debug_assertions)]
 #[test]
@@ -1548,11 +1586,7 @@ async fn browse_a_link() {
     use eternal_host::encoder::NALUnit;
     use eternal_host::transport::{browser::Media, session, start_sender};
     use tokio::sync::mpsc as channel;
-    let port = UdpSocket::bind("127.0.0.1:0")
-        .and_then(|socket| socket.local_addr())
-        .unwrap()
-        .port();
-    let shared = SharedControl::new(port, DEFAULT_BITRATE_BPS);
+    let (port, shared) = on_a_free_port(DEFAULT_BITRATE_BPS);
     let token = shared.pairing.lock().token();
     shared.running.store(true, Ordering::SeqCst);
     let (nal_tx, nal_rx) = channel::channel(4);
@@ -1597,7 +1631,13 @@ async fn browse_a_link() {
         };
         assert_eq!(ack.status, HelloStatus::Ok);
         assert_eq!(shared.session.lock().peer(), Some(link.peer()));
-        assert_eq!(shared.target_addr.lock().to_string(), "browser 1");
+        // The PC answers first, then sends its pictures here.
+        let answered = Instant::now();
+        while shared.target_addr.lock().to_string() != "browser 1" {
+            let there = answered.elapsed() < Duration::from_secs(5);
+            assert!(there, "its pictures go to {}", shared.target_addr.lock());
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
 
         // Larger than a datagram, and larger than an address not heard from
         // may be sent: its connection was checked already.
@@ -1610,6 +1650,7 @@ async fn browse_a_link() {
             sequence: 40,
             encode_duration_us: 0,
             is_keyframe: true,
+            large_hevc: None,
         };
         nal_tx.send(nal).await.unwrap();
         let picture = loop {

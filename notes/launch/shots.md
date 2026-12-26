@@ -39,7 +39,7 @@ recording, least of all in the art post.
 ## Shot 3. Plugging in USB takes over
 
 - Start on Wi-Fi with the stream running and something moving on screen (a
-  video or a scrolling page). Apple Devices open on the PC.
+  video or a scrolling page).
 - Plug the cable into the iPad on camera. Hold on the iPad while the stream
   switches over and says **USB**.
 - Optional. Unplug it and show the stream carry on over Wi-Fi.

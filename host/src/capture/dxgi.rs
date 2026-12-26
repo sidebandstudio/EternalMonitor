@@ -21,8 +21,8 @@ use super::{
     acquired, client_connected, composite_pointer, frame_budget_for, frame_buffer, heartbeat,
     idle_heartbeat, keepalive_allowed, keepalive_due, nap_unless, pointer_apart, pointer_place,
     read_back_image, reconcile_virtual_display, recovery_poll, redraw_cached, resolve_target,
-    Acquired, FrameSlot, FrameUse, IdleGate, OutputInfo, Picture, PointerPlace, RawFrame, Redraw,
-    StartPicture, ACQUIRE_TIMEOUT_MS, FPS_WINDOW, FRAME_PADDING, PICTURE_HOLD,
+    Acquired, FrameSlot, FrameUse, IdleGate, OutputInfo, Pace, Picture, PointerPlace, RawFrame,
+    Redraw, StartPicture, ACQUIRE_TIMEOUT_MS, FPS_WINDOW, FRAME_PADDING, PICTURE_HOLD,
 };
 use crate::control::{CaptureTarget, SharedControl};
 use crate::gpu_preference::Outcome;
@@ -39,8 +39,8 @@ use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SA
 use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1, IDXGIOutput, IDXGIOutput1,
     IDXGIOutputDuplication, IDXGIResource, DXGI_ADAPTER_DESC1, DXGI_ERROR_ACCESS_LOST,
-    DXGI_ERROR_NOT_FOUND, DXGI_ERROR_UNSUPPORTED, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
-    DXGI_OUTDUPL_POINTER_SHAPE_INFO,
+    DXGI_ERROR_NOT_FOUND, DXGI_ERROR_UNSUPPORTED, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_DESC,
+    DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_POINTER_SHAPE_INFO,
 };
 
 /// Parse a null-terminated UTF-16 fixed array (DXGI `DeviceName` / `Description`) to a String.
@@ -341,6 +341,7 @@ fn run_active_capture_loop(
         width = frame_width,
         height = frame_height,
         ?rotation,
+        refresh_hz = note_screen_rate(publisher, &dupl_desc),
         "Desktop duplication dimensions"
     );
     if second_screen {
@@ -359,6 +360,7 @@ fn run_active_capture_loop(
     // (not ModeDesc) is authoritative — under DPI virtualization the two can
     // differ, and injected coordinates live in desktop space. On a turned
     // screen both are the upright desktop's size (measured on an RTX 5080).
+    let mut desk_changes = crate::arrangement::changes();
     publish_capture_geometry(&output1, publisher);
 
     // --- Create staging texture for CPU readback (reused every frame) ---
@@ -386,6 +388,7 @@ fn run_active_capture_loop(
     let mut dirty_rect_buf: Vec<RECT> = Vec::with_capacity(64);
     // Time of the last frame handed downstream — drives the idle keepalive (T1d).
     let mut last_send = Instant::now();
+    let mut last_look: Option<Instant> = None;
 
     // Desktop Duplication never bakes the mouse cursor into the desktop image — it sends
     // the position every frame and the shape only when it changes. Cache the shape and
@@ -400,6 +403,7 @@ fn run_active_capture_loop(
     let mut idle_since: Option<Instant> = None;
     let mut picture = Picture::default();
     let mut start_picture = StartPicture::new(Instant::now());
+    let mut pace = Pace::default();
     // ACCESS_LOST from a call after the acquire (ReleaseFrame, the staging
     // Map). It is handled as if the next acquire had returned it: before,
     // it ended the capture loop and restarted the pipeline.
@@ -412,7 +416,7 @@ fn run_active_capture_loop(
     // image too large for it, and then nothing else draws one. Where the
     // running driver can't be told, as 0.3.4: no pointer messages.
     let driver = if second_screen {
-        super::running_driver_cursor()
+        super::running_driver_cursor(&shared)
     } else {
         crate::vdd_settings::DriverCursor::Unknown
     };
@@ -442,6 +446,12 @@ fn run_active_capture_loop(
             break;
         }
         heartbeat(&shared.hb_capture_loop_ms);
+        // Windows doesn't interrupt capture for every move of a screen.
+        let changes = crate::arrangement::changes();
+        if changes != desk_changes {
+            desk_changes = changes;
+            publish_capture_geometry(&output1, publisher);
+        }
         if picture.held_too_long(Instant::now(), second_screen) {
             info!(
                 device = %chosen.device_name,
@@ -595,6 +605,8 @@ fn run_active_capture_loop(
             },
         };
         let acquire_us = acquire_start.elapsed().as_micros();
+        let looked = Instant::now();
+        let since_last_look = looked.duration_since(last_look.replace(looked).unwrap_or(looked));
         if hr.is_ok()
             || hr
                 .as_ref()
@@ -607,6 +619,9 @@ fn run_active_capture_loop(
                     took_ms = took.as_millis() as u64,
                     "Desktop duplication recovered"
                 );
+                if second_screen {
+                    shared.sharp_text.begin();
+                }
                 resumed = false;
             }
             if !resumed {
@@ -689,6 +704,14 @@ fn run_active_capture_loop(
                     fps = format!("{rolling_fps:.1}"),
                     "Frame acquired"
                 );
+
+                if second_screen && frame_info.LastPresentTime != 0 {
+                    shared.sharp_text.shown(
+                        frame_info.AccumulatedFrames,
+                        since_last_look,
+                        frame_budget,
+                    );
+                }
 
                 // --- Copy desktop texture to staging and read pixels into a
                 // recycled buffer (the readback is the ONLY full-frame copy) ---
@@ -1084,6 +1107,7 @@ fn run_active_capture_loop(
                 // otherwise CopyResource silently no-ops on a size mismatch and the iPad freezes.
                 let new_desc = unsafe { duplication.as_ref().expect("re-created above").GetDesc() };
                 let (new_w, new_h) = (new_desc.ModeDesc.Width, new_desc.ModeDesc.Height);
+                note_screen_rate(publisher, &new_desc);
                 // Turning the screen in Windows' settings may keep the mode's
                 // size and change only the rotation; the frames change shape.
                 let new_rotation = Rotation::from_dxgi(new_desc.Rotation.0);
@@ -1133,15 +1157,18 @@ fn run_active_capture_loop(
             }
         }
 
-        // Frame pacing — sleep remainder of budget
-        let frame_elapsed = frame_start.elapsed();
-        if frame_elapsed < frame_budget {
-            std::thread::sleep(frame_budget - frame_elapsed);
-        } else {
+        // Frame pacing — sleep the remainder of the budget
+        let wait = pace.wait(frame_start, Instant::now(), frame_budget);
+        if wait.is_zero() {
             debug!(
-                over_budget_us = (frame_elapsed - frame_budget).as_micros(),
+                over_budget_us = frame_start
+                    .elapsed()
+                    .saturating_sub(frame_budget)
+                    .as_micros(),
                 "Frame over budget"
             );
+        } else {
+            std::thread::sleep(wait);
         }
     }
 
@@ -1393,13 +1420,42 @@ fn unavailable_or_error(
     }
 }
 
+/// A refresh rate as Windows gives it, such as 59940/1000, to the nearest
+/// whole number; 0 for none.
+fn whole_hz(numerator: u32, denominator: u32) -> u32 {
+    let half = u64::from(denominator) / 2;
+    (u64::from(numerator) + half)
+        .checked_div(denominator.into())
+        .map_or(0, |hz| hz.min(1000) as u32)
+}
+
+/// How many pictures a second the captured screen shows, 0 if Windows doesn't
+/// say. Smoother doesn't plan for more.
+fn note_screen_rate(publisher: Publisher, duplication: &DXGI_OUTDUPL_DESC) -> u32 {
+    let rate = duplication.ModeDesc.RefreshRate;
+    let hz = whole_hz(rate.Numerator, rate.Denominator);
+    publisher.publish(|_| publisher.shared.picture.lock().screen_shows(hz));
+    hz
+}
+
 /// Build the BGRA staging-texture descriptor for CPU readback at the given dimensions. Factored
 /// out so the capture loop can recreate it after a mid-stream resolution change.
 /// Push the captured output's desktop-space rect into shared state so the
 /// input relay maps the client's normalized touches onto the right monitor.
 fn publish_capture_geometry(output: &IDXGIOutput1, publisher: Publisher) {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
     if let Ok(desc) = unsafe { output.GetDesc() } {
-        let r = desc.DesktopCoordinates;
+        // The output keeps the place it had when DXGI listed it. Windows
+        // knows where the monitor stands now.
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let r = if unsafe { GetMonitorInfoW(desc.Monitor, &mut info) }.as_bool() {
+            info.rcMonitor
+        } else {
+            desc.DesktopCoordinates
+        };
         let geometry = crate::input::CaptureGeometry {
             left: r.left,
             top: r.top,
@@ -1789,6 +1845,29 @@ fn draw_monochrome_cursor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn smoother_learns_how_many_pictures_the_captured_screen_shows() {
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_RATIONAL;
+        let shared = SharedControl::new(0, 15_000_000);
+        shared.target_fps.store(120, Ordering::SeqCst);
+        let smoother = crate::picture::Picture::Smoother;
+        shared.picture.lock().choose(Some(smoother));
+        for (numerator, denominator, hz, fps) in [
+            (59_940, 1000, 60, 60),
+            (144_000, 1001, 144, 120),
+            (75, 1, 75, 75),
+            (0, 0, 0, 120),
+        ] {
+            let mut duplication = DXGI_OUTDUPL_DESC::default();
+            duplication.ModeDesc.RefreshRate = DXGI_RATIONAL {
+                Numerator: numerator,
+                Denominator: denominator,
+            };
+            let noted = note_screen_rate(Publisher::live(&shared), &duplication);
+            assert_eq!((noted, shared.host_fps()), (hz, fps));
+        }
+    }
 
     /// Native: GDI reads the primary display at its own size, as opaque BGRA
     /// in a capture buffer, and nothing at another size or turned on its

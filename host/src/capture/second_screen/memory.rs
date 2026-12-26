@@ -1212,7 +1212,7 @@ mod tests {
         remove_folder(&path);
     }
 
-    /// The Stream page asks for a restart only while the panel is off: in
+    /// The home page asks for a restart only while the panel is off: in
     /// the app run that lost it, and in a later one before the PC restarts.
     /// After the restart the panel is back, and the notice only says that
     /// Second screen waits to be chosen again.
@@ -2585,7 +2585,7 @@ mod tests {
         note_windows(&shared, Some(19045), false, false);
         assert!(
             windows_unsupported(&shared),
-            "Settings and the Stream page say so"
+            "Settings and the home page say so"
         );
         connect_viewer(&shared);
         let (fallback, log, step) = summary_fallback(&shared, || {
@@ -3013,7 +3013,7 @@ mod tests {
 
     /// Review r2 of #260: Choosing another mode after a failed start on
     /// Windows 10 ends the hold with the rest of the state: Settings and the
-    /// Stream page no longer say Second screen needs Windows 11, and choosing
+    /// home page no longer say Second screen needs Windows 11, and choosing
     /// Second screen again tries it at once, as in 0.3.4.
     #[test]
     fn on_windows_10_choosing_second_screen_again_tries_a_failed_start_at_once() {

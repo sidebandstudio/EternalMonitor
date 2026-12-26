@@ -1,5 +1,5 @@
 //! Windows putting the PC to sleep, shutting it down or signing the user
-//! out while an iPad streams.
+//! out while an iPad streams, and a Mac going to sleep.
 //!
 //! The host said goodbye only when its window closed. A PC that slept or
 //! shut down mid-stream went silent instead: the iPad showed a lost signal,
@@ -56,6 +56,11 @@ pub struct Signal {
 }
 
 impl Signal {
+    /// A goodbye waits: the transport sends it now, not at its next tick.
+    pub(crate) fn wake(&self) {
+        self.wake.notify_one();
+    }
+
     /// The transport sent a goodbye.
     pub(crate) fn said(&self) {
         self.said.fetch_add(1, Ordering::SeqCst);
@@ -129,7 +134,7 @@ pub fn handle(shared: &SharedControl, message: Message) -> isize {
             1
         }
         Message::Resume => {
-            back_up(shared, "The PC woke");
+            back_up(shared, "The computer woke");
             1
         }
         Message::QueryEndSession => 1,
@@ -181,14 +186,14 @@ fn going_down(shared: &SharedControl, event: PowerEvent, wait: Duration) {
         PowerDown::Repeat => {
             debug!(
                 power = event.name(),
-                "Windows repeated that the PC is going down"
+                "Told again that the computer is going down"
             );
             return;
         }
         PowerDown::NoSession => {
             info!(
                 power = event.name(),
-                "Windows is taking the PC down; no iPad was streaming"
+                "The computer is going down; no iPad was streaming"
             );
             return;
         }
@@ -196,7 +201,7 @@ fn going_down(shared: &SharedControl, event: PowerEvent, wait: Duration) {
     };
     info!(
         power = event.name(),
-        told, "Windows is taking the PC down — ended the iPad's session"
+        told, "The computer is going down — ended the iPad's session"
     );
     // A PC that sleeps comes back with this process and its log writers;
     // one that shuts down or signs out may end it any moment now.
@@ -270,7 +275,7 @@ fn finish(
     // Only a running transport can send it.
     let sending = told && shared.transport_beat.read().is_some();
     if sending {
-        shared.power.wake.notify_one();
+        shared.power.wake();
     }
     let written = match write {
         Write::Log => {
@@ -297,7 +302,7 @@ fn finish(
             power = why,
             sent = shared.power.count() != before,
             waited_ms = started.elapsed().as_millis() as u64,
-            "Goodbye before the PC goes down"
+            "Goodbye before the computer goes down"
         );
     }
     if let Some(written) = written {
@@ -325,11 +330,297 @@ pub fn watch(shared: SharedControl, quit: Box<dyn FnOnce() + Send>) {
     windows_impl::watch(shared, quit);
 }
 
+/// Starts listening for this Mac's sleep and wake. A sign-out and a shutdown
+/// end the app as Cmd+Q does (`gui::AnalyzerApp::quitting_with`). Later calls
+/// do nothing.
+#[cfg(target_os = "macos")]
+pub fn watch_this_mac(shared: SharedControl) {
+    mac::watch(shared);
+}
+
+/// Keeps macOS from slowing the app down while a device is connected, as it
+/// does with one whose window is hidden (App Nap). The screen and the Mac
+/// still go to sleep as the user set them, as on Windows.
+#[cfg(target_os = "macos")]
+pub(crate) struct FullSpeed<Activity> {
+    begin: fn() -> Activity,
+    /// Ends when it is dropped.
+    activity: Option<Activity>,
+}
+
+#[cfg(target_os = "macos")]
+impl FullSpeed<mac::Activity> {
+    pub fn new() -> Self {
+        Self::with(mac::Activity::begin)
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl<Activity> FullSpeed<Activity> {
+    fn with(begin: fn() -> Activity) -> Self {
+        Self {
+            begin,
+            activity: None,
+        }
+    }
+
+    /// `connected`: a device is, now.
+    pub fn follow(&mut self, connected: bool) {
+        match (connected, &self.activity) {
+            (true, None) => self.activity = Some((self.begin)()),
+            (false, Some(_)) => self.activity = None,
+            _ => {}
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[cfg(feature = "test-hooks")]
+pub use mac::AT_FULL_SPEED;
+
+/// Whether another user of this PC is in front while this one's programs run
+/// on. False when Windows doesn't say.
+#[cfg(windows)]
+pub fn switched_away() -> bool {
+    windows_impl::switched_away()
+}
+
+/// Whether this PC or Mac is locked: nobody it belongs to is at it.
+#[cfg(windows)]
+pub fn locked() -> bool {
+    windows_impl::locked()
+}
+
+#[cfg(target_os = "macos")]
+pub fn locked() -> bool {
+    crate::input::mac::cg::screen_locked()
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn locked() -> bool {
+    false
+}
+
 /// The hidden window's handle, once it exists, for tests that send it
 /// messages as Windows would.
 #[cfg(windows)]
 pub fn window() -> Option<isize> {
     windows_impl::window()
+}
+
+/// macOS asks every app registered with IOKit before it sleeps, and waits up
+/// to 30 seconds for each: the session ends and held input is released well
+/// inside that, and the answer is always yes.
+#[cfg(target_os = "macos")]
+mod mac {
+    use objc2::rc::Retained;
+    use objc2::runtime::{NSObjectProtocol, ProtocolObject};
+    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+    use std::ffi::c_void;
+    use std::sync::OnceLock;
+
+    use core_foundation::base::TCFType;
+    use core_foundation::runloop::CFRunLoopSourceRef;
+    use core_foundation::runloop::{kCFRunLoopDefaultMode, CFRunLoop, CFRunLoopSource};
+    use tracing::warn;
+
+    use super::{handle, Message, SLEEP_WAIT};
+    use crate::control::SharedControl;
+
+    /// Work macOS must not slow down, until it is dropped.
+    pub(crate) struct Activity(Retained<ProtocolObject<dyn NSObjectProtocol>>);
+
+    /// Whether one is going on.
+    #[cfg(feature = "test-hooks")]
+    pub static AT_FULL_SPEED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+
+    impl Activity {
+        pub fn begin() -> Self {
+            #[cfg(feature = "test-hooks")]
+            AT_FULL_SPEED.store(true, std::sync::atomic::Ordering::SeqCst);
+            let options = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep
+                | NSActivityOptions::LatencyCritical;
+            Self(
+                NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+                    options,
+                    &NSString::from_str("A device shows this Mac's screen"),
+                ),
+            )
+        }
+    }
+
+    impl Drop for Activity {
+        fn drop(&mut self) {
+            #[cfg(feature = "test-hooks")]
+            AT_FULL_SPEED.store(false, std::sync::atomic::Ordering::SeqCst);
+            // SAFETY: what `begin` got, ended once.
+            unsafe { NSProcessInfo::processInfo().endActivity(&self.0) };
+        }
+    }
+
+    /// `IOKit/IOMessage.h`.
+    const CAN_SYSTEM_SLEEP: u32 = 0xe000_0270;
+    const SYSTEM_WILL_SLEEP: u32 = 0xe000_0280;
+    const SYSTEM_HAS_POWERED_ON: u32 = 0xe000_0300;
+
+    type Notify = extern "C" fn(*mut c_void, u32, u32, *mut c_void);
+
+    #[link(name = "IOKit", kind = "framework")]
+    extern "C" {
+        fn IORegisterForSystemPower(
+            refcon: *mut c_void,
+            port: *mut *mut c_void,
+            callback: Notify,
+            notifier: *mut u32,
+        ) -> u32;
+        fn IONotificationPortGetRunLoopSource(port: *mut c_void) -> CFRunLoopSourceRef;
+        fn IOAllowPowerChange(root: u32, id: isize) -> i32;
+    }
+
+    static SHARED: OnceLock<SharedControl> = OnceLock::new();
+    static ROOT: OnceLock<u32> = OnceLock::new();
+
+    pub(super) fn watch(shared: SharedControl) {
+        if SHARED.set(shared).is_err() {
+            return;
+        }
+        let started = std::thread::Builder::new()
+            .name("power-watch".into())
+            .spawn(run);
+        if let Err(error) = started {
+            warn!(%error, "Could not start watching for sleep");
+        }
+    }
+
+    fn run() {
+        let (mut port, mut notifier) = (std::ptr::null_mut(), 0);
+        // SAFETY: both out-pointers are valid, and `notify` uses no refcon.
+        let root = unsafe {
+            IORegisterForSystemPower(std::ptr::null_mut(), &mut port, notify, &mut notifier)
+        };
+        if root == 0 || port.is_null() {
+            warn!("Could not watch for sleep; the device isn't told when the Mac sleeps");
+            return;
+        }
+        let _ = ROOT.set(root);
+        // SAFETY: the port was just made; its source belongs to it, and
+        // neither is ever released.
+        unsafe {
+            let source =
+                CFRunLoopSource::wrap_under_get_rule(IONotificationPortGetRunLoopSource(port));
+            CFRunLoop::get_current().add_source(&source, kCFRunLoopDefaultMode);
+        }
+        CFRunLoop::run_current();
+    }
+
+    extern "C" fn notify(_: *mut c_void, _: u32, message: u32, id: *mut c_void) {
+        let Some(shared) = SHARED.get() else { return };
+        // A sleep that waits for no answer would come 30 seconds late.
+        if told(shared, message) {
+            if let Some(&root) = ROOT.get() {
+                // SAFETY: the id of the message being answered.
+                unsafe { IOAllowPowerChange(root, id as isize) };
+            }
+        }
+    }
+
+    /// Acts on one message; whether macOS waits for an answer to it.
+    fn told(shared: &SharedControl, message: u32) -> bool {
+        match message {
+            SYSTEM_WILL_SLEEP => {
+                shared.input.release_for_sleep(SLEEP_WAIT);
+                handle(shared, Message::Suspend);
+                true
+            }
+            CAN_SYSTEM_SLEEP => true,
+            SYSTEM_HAS_POWERED_ON => {
+                handle(shared, Message::Resume);
+                false
+            }
+            _ => false,
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::input::{CaptureGeometry, InputThread, Sink};
+        use eternal_wire::v2::control::InputEvent;
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::Arc;
+        use std::time::Instant;
+
+        /// Counts how often everything held was released.
+        struct Releases(Arc<AtomicU32>);
+
+        impl Sink for Releases {
+            fn relay(&mut self, _: u32, _: &InputEvent, _: CaptureGeometry, _: bool) {}
+            fn reset(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+            fn keep_alive(&mut self, _: Option<CaptureGeometry>) {}
+            fn pen_available(&self) -> bool {
+                false
+            }
+            fn spaced_until(&self) -> Option<Instant> {
+                None
+            }
+            fn tick_needed(&self) -> bool {
+                false
+            }
+        }
+
+        #[test]
+        fn a_mac_runs_at_full_speed_only_while_a_device_is_connected() {
+            static RUNNING: AtomicU32 = AtomicU32::new(0);
+            struct Counted;
+            impl Drop for Counted {
+                fn drop(&mut self) {
+                    RUNNING.fetch_sub(1, Ordering::SeqCst);
+                }
+            }
+            let mut speed = super::super::FullSpeed::with(|| {
+                RUNNING.fetch_add(1, Ordering::SeqCst);
+                Counted
+            });
+            for connected in [false, true, true, false, false, true] {
+                speed.follow(connected);
+                let running = RUNNING.load(Ordering::SeqCst);
+                assert_eq!(running, u32::from(connected));
+            }
+            // The display and the Mac may go to sleep all the same.
+            let begun = NSActivityOptions::UserInitiatedAllowingIdleSystemSleep;
+            assert!(!begun.intersects(
+                NSActivityOptions::IdleDisplaySleepDisabled
+                    | NSActivityOptions::IdleSystemSleepDisabled
+            ));
+        }
+
+        #[test]
+        fn a_mac_that_sleeps_ends_the_session_and_takes_clients_after_it_woke() {
+            let released = Arc::new(AtomicU32::new(0));
+            let sink = Releases(Arc::clone(&released));
+            let mut shared = SharedControl::new(0, 1_000_000);
+            shared.input = Arc::new(InputThread::with_fake(move || sink));
+            let connect = |shared: &SharedControl| {
+                crate::capture::mac_screen::tests::connect(shared, 1, (640, 480));
+            };
+            connect(&shared);
+
+            // The idle check alone changes nothing.
+            assert!(told(&shared, CAN_SYSTEM_SLEEP));
+            assert!(shared.client_connected());
+            assert_eq!(released.load(Ordering::SeqCst), 0);
+
+            assert!(told(&shared, SYSTEM_WILL_SLEEP));
+            assert!(!shared.client_connected());
+            assert_eq!(released.load(Ordering::SeqCst), 1);
+
+            assert!(!told(&shared, SYSTEM_HAS_POWERED_ON));
+            connect(&shared);
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -342,7 +633,10 @@ mod windows_impl {
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::Power::RegisterSuspendResumeNotification;
     use windows::Win32::System::RemoteDesktop::{
-        WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
+        WTSActive, WTSDisconnected, WTSFreeMemory, WTSQuerySessionInformationW,
+        WTSRegisterSessionNotification, WTSSessionInfoEx, NOTIFY_FOR_THIS_SESSION, WTSINFOEXW,
+        WTS_CONNECTSTATE_CLASS, WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION,
+        WTS_SESSIONSTATE_UNLOCK,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
@@ -379,6 +673,53 @@ mod windows_impl {
         if let Err(error) = started {
             tracing::warn!(%error, "Could not start watching for sleep and shutdown");
         }
+    }
+
+    /// Also while another user of this PC is in front, and whenever Windows
+    /// doesn't say.
+    pub(super) fn locked() -> bool {
+        session().is_none_or(|(state, flags)| nobody_there(state, flags))
+    }
+
+    /// Whether this user's session is in front, and is locked.
+    fn session() -> Option<(WTS_CONNECTSTATE_CLASS, i32)> {
+        let mut info = windows::core::PWSTR::null();
+        let mut len = 0;
+        // SAFETY: Windows allocates `info`, at least as long as the structure
+        // for this class when `len` says so, and it's freed once.
+        unsafe {
+            let asked = WTSQuerySessionInformationW(
+                WTS_CURRENT_SERVER_HANDLE,
+                WTS_CURRENT_SESSION,
+                WTSSessionInfoEx,
+                &mut info,
+                &mut len,
+            );
+            if asked.is_err() || info.is_null() {
+                return None;
+            }
+            let ex = info.0.cast::<WTSINFOEXW>();
+            let level_1 = len as usize >= size_of::<WTSINFOEXW>() && (*ex).Level == 1;
+            let session = level_1.then(|| {
+                let session = (*ex).Data.WTSInfoExLevel1;
+                (session.SessionState, session.SessionFlags)
+            });
+            WTSFreeMemory(info.0.cast());
+            session
+        }
+    }
+
+    /// Another user of this PC is in front, and this one's programs go on.
+    pub(super) fn switched_away() -> bool {
+        session().is_some_and(|(state, _)| elsewhere(state))
+    }
+
+    fn elsewhere(state: WTS_CONNECTSTATE_CLASS) -> bool {
+        state == WTSDisconnected
+    }
+
+    fn nobody_there(state: WTS_CONNECTSTATE_CLASS, flags: i32) -> bool {
+        state != WTSActive || flags != WTS_SESSIONSTATE_UNLOCK as i32
     }
 
     pub(super) fn window() -> Option<isize> {
@@ -487,7 +828,24 @@ mod windows_impl {
     #[cfg(test)]
     mod tests {
         use super::*;
+        use windows::Win32::System::RemoteDesktop::{WTSConnected, WTS_SESSIONSTATE_LOCK};
         use windows::Win32::UI::WindowsAndMessaging::ENDSESSION_CRITICAL;
+
+        #[test]
+        fn only_another_user_in_front_is_somebody_elsewhere() {
+            assert!(elsewhere(WTSDisconnected));
+            assert!(!elsewhere(WTSActive), "locked or not");
+            assert!(!elsewhere(WTSConnected), "nobody signed in yet");
+        }
+
+        #[test]
+        fn somebody_is_there_only_in_front_of_an_unlocked_session() {
+            let unlocked = WTS_SESSIONSTATE_UNLOCK as i32;
+            assert!(!nobody_there(WTSActive, unlocked));
+            assert!(nobody_there(WTSActive, WTS_SESSIONSTATE_LOCK as i32));
+            assert!(nobody_there(WTSActive, -1), "Windows doesn't say");
+            assert!(nobody_there(WTSDisconnected, unlocked), "another user is");
+        }
 
         #[test]
         fn window_messages_map_to_what_windows_means() {

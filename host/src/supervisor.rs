@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use eternal_wire::v2::control::{MODE_MIRROR, MODE_SECOND_SCREEN, MODE_TABLET};
 use tracing::{error, info, warn};
 
 use crate::control::{SharedControl, SupervisorCommand};
@@ -127,6 +128,8 @@ pub enum StageOutcome {
     /// The transport could not bind the stream port: another program holds
     /// it. Taken after the supervisor's own check found it free.
     PortInUse,
+    /// The user stopped sharing the screen in macOS' own menu.
+    StoppedByUser,
 }
 
 #[derive(Debug)]
@@ -144,6 +147,9 @@ const BACKOFF_BASE: Duration = Duration::from_millis(500);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
 const STORM_WINDOW: Duration = Duration::from_secs(60);
 const STORM_LIMIT: usize = 6;
+/// The pause between tries on a Mac once the storm brake gave up on a stream
+/// a device was watching.
+const SLOW_RETRY: Duration = Duration::from_secs(60);
 
 /// The supervisor looks at the stage heartbeats every 250 ms. A longer gap
 /// between two looks means this process did not run in between: the PC
@@ -202,7 +208,7 @@ pub enum SupervisorState {
     ShutDown,
 }
 
-/// The supervisor's status for the Stream page.
+/// The supervisor's status for the home page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StreamStatus {
     Running,
@@ -248,6 +254,12 @@ pub struct Machine {
     watched_ms: Option<u64>,
     /// When the watchdog last found such a gap, during [`WAKE_GRACE_MS`].
     woke_ms: Option<u64>,
+    /// On a Mac: a device was there since the stream last ran well. A video
+    /// encoder that is stuck for a minute comes back by itself there, so the
+    /// storm brake then slows the tries down instead of ending them.
+    device_waits: bool,
+    /// The storm brake has slowed them down.
+    slow: bool,
 }
 
 impl Machine {
@@ -260,7 +272,21 @@ impl Machine {
             attempt: 0,
             watched_ms: None,
             woke_ms: None,
+            device_waits: false,
+            slow: false,
         }
+    }
+
+    /// A device is connected to this Mac.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn a_device_waits(&mut self) {
+        self.device_waits = true;
+    }
+
+    /// Between two of the slow tries.
+    #[cfg(any(target_os = "macos", test))]
+    pub fn waits_a_minute(&self) -> bool {
+        self.slow && matches!(self.state, SupervisorState::BackingOff { .. })
     }
 
     pub fn on_command(&mut self, command: &SupervisorCommand) -> Effect {
@@ -276,8 +302,7 @@ impl Machine {
                 SupervisorState::Running { .. }
                 | SupervisorState::BackingOff { .. }
                 | SupervisorState::WaitingForPort { .. } => {
-                    self.attempt = 0;
-                    self.restarts.clear();
+                    self.reset_restart_budget();
                     Effect::Restart
                 }
                 _ => Effect::None,
@@ -359,6 +384,8 @@ impl Machine {
     fn reset_restart_budget(&mut self) {
         self.attempt = 0;
         self.restarts.clear();
+        self.device_waits = false;
+        self.slow = false;
     }
 
     /// A stage from the LIVE generation ended.
@@ -392,6 +419,8 @@ impl Machine {
             StageOutcome::Failed(reason) => self.auto_restart(stage, reason, now),
             // Taken between the check and the bind: check again now.
             StageOutcome::PortInUse => self.wait_for_port(now),
+            // As with Stop in the window: only Start brings it back.
+            StageOutcome::StoppedByUser => self.on_command(&SupervisorCommand::Stop),
         }
     }
 
@@ -414,6 +443,18 @@ impl Machine {
     fn auto_restart(&mut self, stage: Stage, reason: &str, now: Instant) -> Effect {
         self.restarts
             .retain(|at| now.duration_since(*at) < STORM_WINDOW);
+        self.slow |= self.device_waits && self.restarts.len() >= STORM_LIMIT;
+        if self.slow {
+            warn!(
+                ?stage,
+                reason, "Still failing with a device connected; trying again in a minute"
+            );
+            self.state = SupervisorState::BackingOff {
+                until: now + SLOW_RETRY,
+                attempt: self.attempt,
+            };
+            return Effect::StopPipeline;
+        }
         if self.restarts.len() >= STORM_LIMIT {
             let message = format!(
                 "{stage:?} failed repeatedly ({} restarts in {}s): {reason}",
@@ -470,6 +511,8 @@ impl Machine {
     /// A successful stretch of running clears the failure budget.
     pub fn note_healthy(&mut self) {
         self.attempt = 0;
+        self.device_waits = false;
+        self.slow = false;
     }
 }
 
@@ -525,7 +568,9 @@ pub fn run(
     let mut generation = advance_generation(&PIPELINE_STATS, &CURRENT_GENERATION);
     let mut machine = Machine::new(generation);
     let mut pipeline = None;
-    if crate::startup::port::check(listen_port) {
+    // A socket already bound to the port is this host's own.
+    let ours = shared.stream_socket.lock().is_some();
+    if ours || crate::startup::port::check(listen_port) {
         pipeline = Some(spawn_generation(
             generation,
             listen_port,
@@ -541,6 +586,8 @@ pub fn run(
     settle(&machine, &shared, &mut standby, listen_port);
     let mut healthy_since = Instant::now();
     let mut transport_watch = crate::transport::beat::Watch::default();
+    #[cfg(target_os = "macos")]
+    let mut speed = crate::power::FullSpeed::new();
 
     loop {
         let message = sup_rx.recv_timeout(Duration::from_millis(250));
@@ -548,6 +595,15 @@ pub fn run(
         // A stuck transport stays in its generation's thread, which no join
         // can end: this line says where it is stuck.
         transport_watch.check_and_log(&shared.transport_beat, crate::clock::host_now_us() / 1000);
+
+        #[cfg(target_os = "macos")]
+        {
+            let connected = shared.presence() != crate::control::Presence::Nobody;
+            speed.follow(connected);
+            if shared.this_mac && connected {
+                machine.a_device_waits();
+            }
+        }
 
         // A minute of health clears the storm budget.
         if matches!(machine.state, SupervisorState::Running { .. })
@@ -558,11 +614,12 @@ pub fn run(
         }
 
         let effect = match message {
-            Ok(SupMsg::Command(command)) => machine.on_queued_command(
-                command,
-                &PIPELINE_STATS,
-                crate::encoder::forget_launch_failures,
-            ),
+            Ok(SupMsg::Command(command)) => {
+                machine.on_queued_command(command, &PIPELINE_STATS, || {
+                    crate::encoder::forget_launch_failures();
+                    shared.sharp_text.restarted();
+                })
+            }
             Ok(SupMsg::Health {
                 generation: g,
                 stage,
@@ -697,6 +754,10 @@ fn settle(
     if !matches!(machine.state, SupervisorState::Running { .. }) {
         PIPELINE_STATS.lock().stream_status = Some(StreamStatus::from(&machine.state));
     }
+    #[cfg(target_os = "macos")]
+    shared
+        .waits_a_minute
+        .store(machine.waits_a_minute(), Ordering::SeqCst);
     if !standby_answers(&machine.state) {
         if let Some(standby) = standby.take() {
             standby.stop();
@@ -753,7 +814,16 @@ fn not_streaming(state: &SupervisorState, shared: &SharedControl) -> Option<NotS
 fn apply_session_mode(shared: &mut SharedControl) {
     let tablet = shared.tablet_requested.load(Ordering::SeqCst);
     if shared.tablet_mode != tablet {
-        crate::diagnostics::stop_session(shared, StreamStop::Handoff);
+        let mode = if tablet {
+            MODE_TABLET
+        } else if shared.second_screen_chosen() {
+            MODE_SECOND_SCREEN
+        } else {
+            MODE_MIRROR
+        };
+        let asker = shared.session.lock().screen_asker();
+        let state = asker.and_then(|asker| shared.screen_controls.changing_to(asker, mode));
+        crate::diagnostics::stop_session(shared, StreamStop::ModeChange(state));
         shared.tablet_mode = tablet;
         // An old capture thread may still be returning from the driver.
         shared.capture_geometry = Default::default();
@@ -820,6 +890,8 @@ pub(crate) fn finish_pipeline_effect(
     if end.is_some() {
         // No transport remains to expire the second screen's reconnect grace.
         crate::capture::second_screen::stream_stopped(shared);
+        #[cfg(target_os = "macos")]
+        crate::capture::stream_stopped();
     }
 }
 
@@ -829,7 +901,7 @@ pub(crate) fn finish_pipeline_effect(
 /// unanswered. Stop says the PC ended the session; giving up says connect
 /// again, and names the stage in the summary. A backoff or a held port
 /// restarts the stream by itself, and its session goes on.
-fn stop_when_stopped(state: &SupervisorState) -> Option<StreamStop> {
+pub(crate) fn stop_when_stopped(state: &SupervisorState) -> Option<StreamStop> {
     match state {
         SupervisorState::Stopped => Some(StreamStop::User),
         SupervisorState::Failed { stage, .. } => Some(StreamStop::GaveUp(match stage {
@@ -1086,8 +1158,9 @@ mod tests {
             &old_geometry,
             &shared.capture_geometry
         ));
-        let (_, goodbye) = shared.session.lock().take_goodbye().unwrap();
-        let (header, message) = parse_control(&goodbye).unwrap();
+        let goodbye = shared.session.lock().take_goodbye().unwrap();
+        assert_eq!(goodbye.state, None, "it has no screen controls");
+        let (header, message) = parse_control(&goodbye.bye).unwrap();
         assert_eq!(header.session_id, id);
         assert_eq!(message, ControlMessage::Bye(ByeReason::Error));
         let mut machine = Machine::new(1);
@@ -1097,6 +1170,52 @@ mod tests {
         apply_session_mode(&mut shared);
         assert!(!shared.tablet_mode);
         assert!(wedge_reason_at(&shared, &mut machine, 10_001).is_some());
+    }
+
+    /// The window tells the iPad about a new mode at its next pass, which can
+    /// come after the session has ended for it. So the goodbye says it too:
+    /// without it the iPad takes the end for a lost PC.
+    #[test]
+    fn a_session_that_ends_for_another_mode_says_which_one_first() {
+        use crate::control::CaptureTarget;
+        use eternal_wire::v2::control::{
+            parse_control, ByeReason, ControlMessage, ScreenState, FEATURE_SCREEN_CONTROLS,
+            SCREEN_MODE,
+        };
+        let ends = |shared: &mut SharedControl, was: u8| {
+            shared.screen_controls.attach(|| {});
+            let before = ScreenState {
+                mode: was,
+                side: 2,
+                ..Default::default()
+            };
+            shared.screen_controls.tell(before, &[]);
+            apply_session_mode(shared);
+            let goodbye = shared.session.lock().take_goodbye().unwrap();
+            let (first, message) = parse_control(&goodbye.state.expect("the mode")).unwrap();
+            let ControlMessage::ScreenState(state) = message else {
+                panic!("not the screen's state: {message:?}");
+            };
+            let (last, bye) = parse_control(&goodbye.bye).unwrap();
+            assert_eq!(bye, ControlMessage::Bye(ByeReason::Error));
+            assert_eq!(first.session_id, last.session_id);
+            assert!(first.msg_seq < last.msg_seq);
+            assert_eq!((state.busy, state.side), (1 << SCREEN_MODE, 2));
+            state.mode
+        };
+        let (mut shared, _) = crate::transport::test_session(FEATURE_SCREEN_CONTROLS);
+        shared.tablet_requested.store(true, Ordering::SeqCst);
+        assert_eq!(ends(&mut shared, MODE_MIRROR), MODE_TABLET);
+
+        for (target, mode) in [
+            (CaptureTarget::VirtualExtended, MODE_SECOND_SCREEN),
+            (CaptureTarget::PrimaryAuto, MODE_MIRROR),
+        ] {
+            let (mut shared, _) = crate::transport::test_session(FEATURE_SCREEN_CONTROLS);
+            shared.tablet_mode = true;
+            *shared.capture_target.lock() = target;
+            assert_eq!(ends(&mut shared, MODE_TABLET), mode);
+        }
     }
 
     #[test]
@@ -1224,7 +1343,13 @@ mod tests {
             shared.wake_adapter.lock(),
             || {
                 let gpu = GpuInfo::software_fallback();
-                crate::encoder::note_encoder_opened(live, "libx264", &gpu, true)
+                crate::encoder::note_encoder_opened(
+                    live,
+                    "libx264",
+                    60,
+                    &gpu,
+                    Some(crate::encoder::OnProcessor::StandsIn),
+                )
             },
             free("the card to wake"),
         );
@@ -1272,8 +1397,9 @@ mod tests {
                 note_encoder_opened(
                     Publisher::new(&shared, generation),
                     "hevc_nvenc",
+                    60,
                     &gpu,
-                    false,
+                    None,
                 );
                 let expected_status = match stop {
                     Some(SupervisorCommand::Stop) => StreamStatus::Stopped,
@@ -1487,10 +1613,10 @@ mod tests {
             assert!(!shared.running.load(Ordering::SeqCst));
             let goodbye = shared.session.lock().take_goodbye();
             let ended = !shared.client_connected();
-            goodbye.map(|(to, bytes)| {
-                assert_eq!(to, peer);
+            goodbye.map(|goodbye| {
+                assert_eq!(goodbye.peer, peer);
                 assert!(ended, "a goodbye ends the session");
-                match parse_control(&bytes) {
+                match parse_control(&goodbye.bye) {
                     Ok((_, ControlMessage::Bye(reason))) => reason,
                     other => panic!("not a goodbye: {other:?}"),
                 }
@@ -1951,6 +2077,102 @@ mod tests {
 
         machine.wait_for_port(t0 + Duration::from_secs(60));
         assert_eq!(machine.on_command(&SupervisorCommand::Start), Effect::Start);
+    }
+
+    /// Stop Sharing in macOS' own menu is a wish: nothing starts the stream
+    /// again but Start, and it doesn't count as a failure.
+    #[test]
+    fn a_stream_the_user_stopped_in_macos_stays_stopped() {
+        let mut machine = Machine::new(1);
+        let t0 = Instant::now();
+        for generation in 1..=STORM_LIMIT as u64 + 1 {
+            assert_eq!(
+                machine.on_stage_exit(generation, Stage::Capture, &StageOutcome::StoppedByUser, t0),
+                Effect::StopPipeline
+            );
+            assert_eq!(machine.state, SupervisorState::Stopped);
+            assert_eq!(machine.on_tick(t0 + Duration::from_secs(60)), Effect::None);
+            assert_eq!(
+                machine.on_command(&SupervisorCommand::RestartIfOn),
+                Effect::None
+            );
+            assert_eq!(machine.on_command(&SupervisorCommand::Start), Effect::Start);
+            machine.note_started(generation + 1);
+        }
+    }
+
+    /// An encoder that is silent for the first `stuck` seconds, with a
+    /// watchdog that notices after 3.25 s: when each try began.
+    fn tries_with_a_stuck_encoder(machine: &mut Machine, stuck: f64, until: f64) -> Vec<f64> {
+        let t0 = Instant::now();
+        let (mut at, mut generation, mut tries) = (0.0, 1, Vec::new());
+        while at < until && at < stuck {
+            at += 3.25;
+            machine.on_wedged("encoder silent", t0 + Duration::from_secs_f64(at));
+            let SupervisorState::BackingOff { until, .. } = machine.state else {
+                break;
+            };
+            assert_eq!(
+                machine.on_tick(until - Duration::from_millis(1)),
+                Effect::None
+            );
+            assert_eq!(machine.on_tick(until), Effect::Start);
+            at = (until - t0).as_secs_f64();
+            tries.push(at);
+            generation += 1;
+            machine.note_started(generation);
+        }
+        tries
+    }
+
+    /// A Mac's encoder can be stuck for longer than the storm brake waits.
+    #[test]
+    fn a_mac_with_a_device_connected_tries_again_every_minute() {
+        let mut machine = Machine::new(1);
+        machine.a_device_waits();
+        let tries = tries_with_a_stuck_encoder(&mut machine, 600.0, 600.0);
+        let pauses: Vec<_> = tries.windows(2).map(|w| (w[1] - w[0]).round()).collect();
+        let (quick, slow) = pauses.split_at(STORM_LIMIT - 1);
+        assert!(quick.iter().all(|pause| *pause < 35.0), "{pauses:?}");
+        assert!(
+            slow.len() > 6 && slow.iter().all(|p| *p == 63.0),
+            "{pauses:?}"
+        );
+
+        // The next failure is as slow, until it ran well for a minute.
+        machine.on_wedged("encoder silent", Instant::now());
+        assert!(machine.waits_a_minute());
+        machine.note_started(90);
+        assert!(!machine.waits_a_minute(), "it is trying");
+        machine.note_healthy();
+        machine.on_wedged("encoder silent", Instant::now());
+        assert!(!machine.waits_a_minute());
+
+        // Try again in the window starts over, and Stop ends it.
+        let mut machine = Machine::new(1);
+        machine.a_device_waits();
+        tries_with_a_stuck_encoder(&mut machine, 200.0, 200.0);
+        machine.on_wedged("encoder silent", Instant::now());
+        assert!(machine.waits_a_minute());
+        assert_eq!(
+            machine.on_command(&SupervisorCommand::Restart),
+            Effect::Restart
+        );
+        machine.note_started(91);
+        machine.on_wedged("encoder silent", Instant::now());
+        assert!(!machine.waits_a_minute());
+        machine.on_command(&SupervisorCommand::Stop);
+        assert_eq!(machine.state, SupervisorState::Stopped);
+    }
+
+    /// A PC, and a Mac nobody is connected to, give up as before.
+    #[test]
+    fn without_a_waiting_device_the_storm_brake_gives_up() {
+        let mut machine = Machine::new(1);
+        let tries = tries_with_a_stuck_encoder(&mut machine, 600.0, 600.0);
+        assert_eq!(tries.len(), STORM_LIMIT);
+        assert!(matches!(machine.state, SupervisorState::Failed { .. }));
+        assert!(!machine.waits_a_minute());
     }
 
     #[test]

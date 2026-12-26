@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use eternal_wire::v2::audio::AudioHeader;
 use eternal_wire::v2::control::*;
 use eternal_wire::v2::media::{MediaHeader, MEDIA_HEADER_SIZE};
+use eternal_wire::v2::talk::{Talk, TalkPiece};
 use eternal_wire::v2::{classify, Classified, PacketType};
 
 fn vectors_path() -> PathBuf {
@@ -116,6 +117,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                     auth_token: [0; 16],
                     host_caps: 0,
                     reason: String::new(),
+                    more: 0,
                 }),
             ),
         ));
@@ -224,6 +226,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 auth_token: [0; 16],
                 host_caps: 0,
                 reason: String::new(),
+                more: 0,
             }),
         ),
         (
@@ -243,6 +246,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 auth_token: [0; 16],
                 host_caps: 0,
                 reason: String::new(),
+                more: 0,
             }),
         ),
         (
@@ -254,6 +258,8 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 stream_config: stream_config(),
                 notice: NOTICE_NONE,
                 frames_sent: None,
+                host_caps: None,
+                more: 0,
             }),
         ),
         (
@@ -265,6 +271,8 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 stream_config: stream_config(),
                 notice: NOTICE_PC_LOCKED,
                 frames_sent: None,
+                host_caps: None,
+                more: 0,
             }),
         ),
         (
@@ -316,6 +324,8 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 stream_config: stream_config(),
                 notice: NOTICE_NONE,
                 frames_sent: Some(1234),
+                host_caps: None,
+                more: 0,
             }),
         ),
         (
@@ -327,6 +337,21 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 stream_config: stream_config(),
                 notice: NOTICE_NO_DISPLAY,
                 frames_sent: Some(77),
+                host_caps: None,
+                more: 0,
+            }),
+        ),
+        (
+            "heartbeat_live_host_caps",
+            0x1234_5678,
+            57,
+            ControlMessage::Heartbeat(Heartbeat {
+                host_time_us: 987_654_321,
+                stream_config: stream_config(),
+                notice: NOTICE_NONE,
+                frames_sent: Some(1234),
+                host_caps: Some(HOSTCAP_MAC | HOSTCAP_KEYBOARD),
+                more: 0,
             }),
         ),
         (
@@ -509,6 +534,19 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
             &ControlMessage::Identify(Identify {
                 version: IDENTIFY_VERSION,
                 nonce,
+                dev_id: None,
+            }),
+        ),
+    ));
+    vectors.push((
+        "identify_v3",
+        encode_control(
+            0,
+            1,
+            &ControlMessage::Identify(Identify {
+                version: IDENTIFY_VERSION,
+                nonce,
+                dev_id: Some(std::array::from_fn(|index| 0xB0 + index as u8)),
             }),
         ),
     ));
@@ -558,6 +596,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                     auth_token: [0; 16],
                     host_caps: HOSTCAP_NACK,
                     reason: reason.into(),
+                    more: 0,
                 }),
             ),
         ));
@@ -582,6 +621,7 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
                 auth_token: [0; 16],
                 host_caps: 0,
                 reason: String::new(),
+                more: 0,
             }),
         ),
     ));
@@ -689,6 +729,243 @@ fn canonical_vectors() -> Vec<(&'static str, Vec<u8>)> {
     vectors.push((
         "hello_ack_pointer",
         encode_control(0, 7, &ControlMessage::HelloAck(ack)),
+    ));
+    vectors.push((
+        "screen_ask",
+        encode_control(
+            0x1234_5678,
+            55,
+            &ControlMessage::ScreenAsk(ScreenAsk {
+                wishes: vec![
+                    Wish {
+                        number: 0x0102_0304,
+                        kind: SCREEN_MODE,
+                        value: MODE_MIRROR,
+                    },
+                    Wish {
+                        number: 0x0102_0305,
+                        kind: SCREEN_SIDE,
+                        value: SIDE_BELOW,
+                    },
+                    Wish {
+                        number: 0x0102_0306,
+                        kind: SCREEN_TURN,
+                        value: TURN_UPRIGHT,
+                    },
+                    Wish {
+                        number: 0x0102_0307,
+                        kind: SCREEN_TEXT,
+                        value: TEXT_BIGGER,
+                    },
+                    Wish {
+                        number: 0x0102_0308,
+                        kind: SCREEN_FIT,
+                        value: FIT_FILL,
+                    },
+                ],
+            }),
+        ),
+    ));
+    vectors.push((
+        "screen_state",
+        encode_control(
+            0x1234_5678,
+            56,
+            &ControlMessage::ScreenState(ScreenState {
+                handled: 0x0102_0308,
+                can: 1 << SCREEN_MODE | 1 << SCREEN_SIDE | 1 << SCREEN_TURN | 1 << SCREEN_TEXT,
+                busy: 1 << SCREEN_SIDE,
+                modes: 1 << MODE_SECOND_SCREEN | 1 << MODE_MIRROR | 1 << MODE_TABLET,
+                mode: MODE_SECOND_SCREEN,
+                side: SIDE_BELOW,
+                turn: TURN_UPRIGHT,
+                text: TEXT_BIGGER,
+                fit: FIT_WHOLE_PICTURE,
+                sound: SOUND_ONLY_HERE,
+            }),
+        ),
+    ));
+    for (name, piece) in [
+        ("talk_got", None),
+        ("talk_piece", Some((0x0B0C_0D0E, false, b"ab"))),
+        ("talk_last_piece", Some((0x0B0C_0D0F, true, b"cd"))),
+    ] {
+        let talk = Talk {
+            got: 0x0102_0304,
+            piece: piece.map(|(number, last, data)| TalkPiece {
+                number,
+                last,
+                data: data.to_vec(),
+            }),
+        };
+        vectors.push((
+            name,
+            encode_control(0x1234_5678, 59, &ControlMessage::Talk(talk)),
+        ));
+    }
+    vectors.push((
+        "bye_host_disconnected",
+        encode_control(
+            0x1234_5678,
+            58,
+            &ControlMessage::Bye(ByeReason::HostDisconnected),
+        ),
+    ));
+    let values: [(u8, &[u8]); 10] = [
+        (DEVICE_TOUCH, &[DEVICE_ON]),
+        (DEVICE_SCREEN_ON, &[DEVICE_OFF]),
+        (DEVICE_DRAW_WITH, &[DRAW_FINGER]),
+        (DEVICE_DRAWING_AREA, &[70]),
+        (DEVICE_FRAME_RATE, &[60]),
+        (DEVICE_LIVE_NUMBERS, &[DEVICE_ON]),
+        (DEVICE_COMMAND_KEY, &[COMMAND_WINDOWS]),
+        (DEVICE_DRAWING_MODE, &[DEVICE_OFF]),
+        (DEVICE_NAME, "Küche 🎨".as_bytes()),
+        (DEVICE_FINGERS, &[FINGERS_TOUCHSCREEN]),
+    ];
+    vectors.push((
+        "device_ask",
+        encode_control(
+            0x1234_5678,
+            59,
+            &ControlMessage::DeviceAsk(DeviceAsk {
+                version: DEVICE_SETTINGS_VERSION,
+                wishes: (0x0102_0304..)
+                    .zip(values)
+                    .map(|(number, (kind, value))| DeviceWish {
+                        number,
+                        revision: 0x0A0B_0C0D,
+                        kind,
+                        value: value.to_vec(),
+                    })
+                    .collect(),
+            }),
+        ),
+    ));
+    vectors.push((
+        "device_state",
+        encode_control(
+            0x1234_5678,
+            60,
+            &ControlMessage::DeviceState(DeviceState {
+                version: DEVICE_SETTINGS_VERSION,
+                flags: DEVICE_ALLOWS | DEVICE_SENDS_INPUT,
+                preferred_fps: 60,
+                handled: 0x0102_030C,
+                revision: 0x0A0B_0C0E,
+                settings: values
+                    .map(|(kind, value)| DeviceSetting {
+                        kind,
+                        can: kind != DEVICE_TOUCH,
+                        value: value.to_vec(),
+                    })
+                    .to_vec(),
+            }),
+        ),
+    ));
+    for (name, wish) in [
+        ("call_quiet", CallWish::Quiet),
+        ("call_connect", CallWish::Connect),
+        ("call_waiting", CallWish::Waiting),
+    ] {
+        vectors.push((name, encode_control(0, 57, &ControlMessage::Call(wish))));
+    }
+    vectors.push((
+        "offer",
+        encode_control(
+            0,
+            1,
+            &ControlMessage::Offer(Offer {
+                with_token: true,
+                client_nonce: 0xA1B2_C3D4,
+                host_id: std::array::from_fn(|i| 0x30 + i as u8),
+                nonce_r: std::array::from_fn(|i| 0x50 + i as u8),
+                secret: std::array::from_fn(|i| 0x80 + i as u8),
+                host_version: "0.4.0".into(),
+            }),
+        ),
+    ));
+    // 0.4: what the PC can do beyond its host caps, after what an answer and
+    // a heartbeat had before.
+    for (name, more) in [("hello_ack_caps", 0), ("hello_ack_more", 0x0102_0304)] {
+        vectors.push((
+            name,
+            encode_control(
+                0,
+                6,
+                &ControlMessage::HelloAck(HelloAck {
+                    status: HelloStatus::Ok,
+                    accepted_version: 2,
+                    client_nonce: 0xDEAD_BEEF,
+                    session_id: 0x1234_5678,
+                    heartbeat_interval_ms: 1000,
+                    report_interval_ms: 500,
+                    liveness_timeout_ms: 3000,
+                    stream_config: stream_config(),
+                    host_name: "ALI-PC".into(),
+                    auth_token: std::array::from_fn(|i| 0x90 + i as u8),
+                    host_caps: HOSTCAP_NACK | HOSTCAP_DEVICE_SETTINGS,
+                    reason: String::new(),
+                    more,
+                }),
+            ),
+        ));
+    }
+    vectors.push((
+        "heartbeat_more",
+        encode_control(
+            0x1234_5678,
+            62,
+            &ControlMessage::Heartbeat(Heartbeat {
+                host_time_us: 987_654_321,
+                stream_config: stream_config(),
+                notice: NOTICE_NONE,
+                frames_sent: Some(1234),
+                host_caps: Some(HOSTCAP_KEYBOARD | HOSTCAP_DEVICE_SETTINGS),
+                more: 0x0102_0304,
+            }),
+        ),
+    ));
+    for (name, fingers) in [
+        (
+            "fingers",
+            vec![
+                (0xFE, FingerPhase::Down, 0x0123, 0x4567, 0x0089),
+                (0xFF, FingerPhase::Lifted, 0xFFFF, 0, 0x00AB),
+                (0x00, FingerPhase::Cancelled, 0, 0xFFFF, 0),
+            ],
+        ),
+        ("fingers_none", vec![]),
+    ] {
+        let fingers = Fingers {
+            number: 0x0102_0304,
+            client_time_us: 0x1122_3344_5566_7788,
+            fingers: fingers
+                .into_iter()
+                .map(|(contact, phase, x_norm, y_norm, radius)| Finger {
+                    contact,
+                    phase,
+                    x_norm,
+                    y_norm,
+                    radius,
+                })
+                .collect(),
+        };
+        vectors.push((
+            name,
+            encode_control(0x1234_5678, 61, &ControlMessage::Fingers(fingers)),
+        ));
+    }
+    vectors.push((
+        "computer",
+        encode_control(
+            0x1234_5678,
+            59,
+            &ControlMessage::Computer(Computer {
+                kind: COMPUTER_WINDOWS,
+                name: "Main PC \u{1F5A5}\u{FE0F}".to_string(),
+            }),
+        ),
     ));
     vectors
 }
@@ -831,6 +1108,14 @@ fn packet_type_registry_is_stable() {
     assert_eq!(PacketType::Nack as u8, 0x19);
     assert_eq!(PacketType::PointerShape as u8, 0x1C);
     assert_eq!(PacketType::PointerState as u8, 0x1D);
+    assert_eq!(PacketType::ScreenAsk as u8, 0x1E);
+    assert_eq!(PacketType::ScreenState as u8, 0x1F);
+    assert_eq!(PacketType::Call as u8, 0x21);
+    assert_eq!(PacketType::Offer as u8, 0x26);
+    assert_eq!(PacketType::DeviceAsk as u8, 0x22);
+    assert_eq!(PacketType::DeviceState as u8, 0x23);
+    assert_eq!(PacketType::Talk as u8, 0x24);
+    assert_eq!(PacketType::Computer as u8, 0x25);
     assert_eq!(PacketType::InputEvent as u8, 0x20);
     assert_eq!(PacketType::Identify as u8, 0x1A);
     assert_eq!(PacketType::Identity as u8, 0x1B);
@@ -867,6 +1152,45 @@ fn identify_request_is_as_long_as_its_answer() {
     assert_ne!(
         identity_message(&[0xA0; 16], 9876, &IDENTITY_ADDRESSES),
         identity_message(&[0xA0; 16], 9876, &IDENTITY_ADDRESSES[..1])
+    );
+}
+
+#[test]
+fn deck_numbers_are_stable() {
+    assert_eq!([FEATURE_DECK, FEATURE_ONLY_DECK], [0x1000, 0x2000]);
+    assert_eq!(HOSTCAP_DECK, 0x4000);
+    assert_eq!(eternal_wire::v2::talk::TALK_PIECE_MAX, 1354);
+}
+
+/// The screen controls' bits and numbers: the device sends and shows them.
+#[test]
+fn screen_control_numbers_are_stable() {
+    assert_eq!(FEATURE_SCREEN_CONTROLS, 0x0400);
+    assert_eq!(HOSTCAP_SCREEN_CONTROLS, 0x0800);
+    assert_eq!(
+        [
+            SCREEN_MODE,
+            SCREEN_SIDE,
+            SCREEN_TURN,
+            SCREEN_TEXT,
+            SCREEN_FIT,
+            SCREEN_TOUR,
+            SCREEN_SOUND
+        ],
+        [1, 2, 3, 4, 5, 6, 7]
+    );
+    assert_eq!([MODE_SECOND_SCREEN, MODE_MIRROR, MODE_TABLET], [1, 2, 3]);
+    assert_eq!(
+        [SIDE_LEFT, SIDE_RIGHT, SIDE_ABOVE, SIDE_BELOW, SIDE_BETWEEN],
+        [1, 2, 3, 4, 5]
+    );
+    assert_eq!([TURN_SIDEWAYS, TURN_UPRIGHT], [1, 2]);
+    assert_eq!([TEXT_MORE_ROOM, TEXT_NORMAL, TEXT_BIGGER], [1, 2, 3]);
+    assert_eq!([FIT_WHOLE_PICTURE, FIT_FILL], [1, 2]);
+    assert_eq!([TOUR_ON, TOUR_DONE, TOUR_BROKEN_OFF], [1, 2, 3]);
+    assert_eq!(
+        [SOUND_NOT_HERE, SOUND_HERE, SOUND_ONLY_HERE, SOUND_ON_BOTH],
+        [1, 2, 3, 4]
     );
 }
 

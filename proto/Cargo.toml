@@ -1,7 +1,38 @@
 [package]
 name = "eternal-wire"
-version = "0.3.9"
+version = "0.4.0"
 edition = "2021"
+
+[features]
+# Deterministic ephemeral keys and randomness for golden transcripts and fuzz
+# targets. Never enabled by the host or any shipped build.
+test-hooks = []
 
 [dependencies]
 tracing = "0.1"
+# v3 handshake (Noise_NNpsk0_25519_ChaChaPoly_SHA256), with only that suite's
+# primitives. The raw split hands the two transport keys to the record layer,
+# which seals with ring.
+snow = { version = "0.10", default-features = false, features = [
+    "std",
+    "default-resolver",
+    "use-chacha20poly1305",
+    "use-sha2",
+    "use-curve25519",
+    "use-getrandom",
+    "risky-raw-split",
+] }
+# X25519 on CPace's own base point, which ring can't do (in the tree via snow).
+curve25519-dalek = { version = "4.1", default-features = false }
+ring = "0.17"
+# Constant-time comparison of the cookie MAC (already in the tree via snow).
+subtle = "2.6"
+zeroize = "1"
+
+[[example]]
+name = "v3_record_bench"
+required-features = ["test-hooks"]
+
+[[example]]
+name = "v3_interop_host"
+required-features = ["test-hooks"]

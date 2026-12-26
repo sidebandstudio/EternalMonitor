@@ -24,12 +24,24 @@ function Get-Failures([string]$Text) {
         $failures += 'IsWindows11 does not compare the Windows build with the first Windows 11 build'
     }
 
-    # Only a failed driver step depends on the Windows version: nothing is skipped on Windows 10.
+    # Only a failed driver step and the camera depend on the Windows version: nothing else is
+    # skipped on Windows 10, which has no such cameras.
     $fail = Get-Routine $Text 'procedure FailVddStep(const Message: String);'
     $rest = $Text
+    $camera = @(
+        'Source: "{#CameraSource}"; DestDir: "{app}"; DestName: "{#CameraDll}"; Flags: onlyifdoesntexist sign; Check: IsWindows11 and not IsArm64'
+        'Root: HKLM64; Subkey: "{#StringChange(CameraClass, "{", "{{")}"; Flags: uninsdeletekey; Check: IsWindows11 and not IsArm64'
+        'Root: HKLM64; Subkey: "{#StringChange(CameraClass, "{", "{{")}\InprocServer32"; ValueType: string; ValueName: ""; ValueData: "{app}\{#CameraDll}"; Check: IsWindows11 and not IsArm64'
+        'Root: HKLM64; Subkey: "{#StringChange(CameraClass, "{", "{{")}\InprocServer32"; ValueType: string; ValueName: "ThreadingModel"; ValueData: "Both"; Check: IsWindows11 and not IsArm64')
+    foreach ($line in $camera) {
+        if (@($Text -split "\r?\n" | Where-Object { $_ -ceq $line }).Count -ne 1) {
+            $failures += "The camera is not for Windows 11 only: $line"
+        }
+        $rest = $rest.Replace($line, '')
+    }
     foreach ($routine in @($isWindows11, $fail) | Where-Object { $_ }) { $rest = $rest.Replace($routine, '') }
     if (!$fail -or $rest -match '\bIsWindows11\b|GetWindowsVersion|WindowsRunsVdd') {
-        $failures += 'Setup reads the Windows version outside FailVddStep'
+        $failures += 'Setup reads the Windows version outside FailVddStep and the camera'
     }
 
     # A fresh install installs the driver on every Windows; a registered one is kept.
@@ -84,8 +96,8 @@ function Get-Failures([string]$Text) {
     }
 
     # A failed step fails Setup on Windows 11 only (build 22000 and later): it sets the failure
-    # exit code and raises. On Windows 10 it is logged and Setup goes on.
-    if ($fail -notmatch '(?s)\nbegin\s*if not IsWindows11 then begin\s*Log\([^;]*\);\s*exit;\s*end;\s*VddInstallFailed := True;\s*RaiseException\(Message\);\s*end;$') {
+    # exit code, and Setup's last page says Message. On Windows 10 it is logged and Setup goes on.
+    if ($fail -notmatch '(?s)\nbegin\s*if not IsWindows11 then begin\s*Log\([^;]*\);\s*exit;\s*end;\s*VddInstallFailed := True;\s*Problem := Message;\s*Log\([^\n]*\);\s*end;$') {
         $failures += 'FailVddStep does not fail Setup on Windows 11 only'
     }
 
@@ -115,6 +127,10 @@ $broken = [ordered]@{
     'Windows 10 build' = $iss.Replace('FirstWindows11Build = 22000;', 'FirstWindows11Build = 19041;')
     'build not read' = $iss.Replace('Result := Windows.Build >= FirstWindows11Build;', 'Result := True;')
     'fresh install skipped on Windows 10' = $iss.Replace('Result := not ReadVddRegistration(Directory, Version);', 'Result := IsWindows11 and not ReadVddRegistration(Directory, Version);')
+    'app on Windows 11 only' = $iss.Replace('DestDir: "{app}"; Flags: ignoreversion sign', 'DestDir: "{app}"; Flags: ignoreversion sign; Check: IsWindows11')
+    'camera file on Windows 10' = $iss.Replace('onlyifdoesntexist sign; Check: IsWindows11 and not IsArm64', 'onlyifdoesntexist sign')
+    'camera registered on Windows 10' = $iss.Replace('ValueData: "{app}\{#CameraDll}"; Check: IsWindows11 and not IsArm64', 'ValueData: "{app}\{#CameraDll}"')
+    'camera stays registered' = $iss.Replace('Flags: uninsdeletekey; ', '')
     'vendor setup unchecked' = $iss.Replace('Check: NeedsVddInstall;', 'Check: VddInstallSucceeded;')
     'PowerShell depends on PATH' = $iss.Replace('Filename: "{#WindowsPowerShell}"', 'Filename: "powershell.exe"')
     'incorrect PowerShell directory' = $iss.Replace('{sys}\WindowsPowerShell', '{app}\WindowsPowerShell')
@@ -130,10 +146,10 @@ $broken = [ordered]@{
     'verify skipped on Windows 10' = Add-AfterBegin $iss 'procedure VerifyVddDriver;' '  if not IsWindows11 then exit;'
     'repair skipped' = Add-AfterBegin $iss 'procedure RepairVddDriver;' '  exit;'
     'failure fails Windows 10' = $iss.Replace('  if not IsWindows11 then begin', '  if False then begin')
-    'failure passes Windows 11' = [regex]::Replace($iss, '\r?\n  RaiseException\(Message\);', '')
-    'verify fails by itself' = $iss.Replace('FailVddStep(VddNotBoundMessage);', 'RaiseException(VddNotBoundMessage);')
+    'failure not said' = [regex]::Replace($iss, '\r?\n  Problem := Message;', '')
+    'verify fails by itself' = $iss.Replace('FailVddStep(VddNotBoundMessage);', 'Log(VddNotBoundMessage);')
     'unbound package gets the repair message' = $iss.Replace('    13: Message := VddNotBoundMessage;', '')
-    'repair fails by itself' = $iss.Replace('  FailVddStep(Message);', '  VddInstallFailed := True; RaiseException(Message);')
+    'repair fails by itself' = $iss.Replace('  FailVddStep(Message);', '  VddInstallFailed := True; Log(Message);')
     'cutoff off by one' = $iss.Replace('Result := Windows.Build >= FirstWindows11Build;', 'Result := Windows.Build > FirstWindows11Build;')
     'failure only logged on Windows 11' = $iss.Replace('  if not IsWindows11 then begin', '  if True then begin')
     'failure logged on Windows 11 and fails Windows 10' = $iss.Replace('  if not IsWindows11 then begin', '  if IsWindows11 then begin')

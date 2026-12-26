@@ -29,9 +29,8 @@ iPad や iPhone を、Windows と Mac のサブモニターに。<br>
 | パソコンに | iPad や iPhone に |
 | --- | --- |
 | **Windows 10 または 11**<br>[Windows 版をダウンロード](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe) | **iPad**<br>[App Store からダウンロード](https://apps.apple.com/app/id6774838098) |
-| **Apple チップ搭載の Mac**<br>[Mac 版をダウンロード](https://eternalmonitor.dev/ja/download.html#mac) | **iPhone と iPhone Duo**<br>[TestFlight で入手](https://eternalmonitor.dev/ja/download.html#iphone) |
+| **Apple チップ搭載の Mac**<br>[Mac 版をダウンロード](https://eternalmonitor.dev/ja/download.html#mac) | **iPhone と iPhone Duo**<br>[App Store からダウンロード](https://apps.apple.com/app/id6774838098) |
 
-Mac や iPhone で使うときは、両方の機器に [0.4 Beta](https://eternalmonitor.dev/ja/download.html?channel=beta) を入れてください。Web カメラと Deck も使えます。
 Windows 版のインストーラーは署名済みです。SHA-256 は各[リリースページ](https://github.com/sidebandstudio/EternalMonitor/releases/latest)に載っています。
 
 ## できること

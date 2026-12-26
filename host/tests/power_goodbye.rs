@@ -17,6 +17,10 @@ use eternal_wire::v2::control::{
 };
 use tokio::sync::mpsc;
 
+#[path = "support/free_port.rs"]
+mod free_port;
+use free_port::on_a_free_port;
+
 /// The tests share the environment and the session log; one at a time.
 static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -31,14 +35,6 @@ fn private_app_data() -> std::path::PathBuf {
         dir
     })
     .clone()
-}
-
-fn free_udp_port() -> u16 {
-    // The transport binds every address.
-    std::net::UdpSocket::bind("0.0.0.0:0")
-        .and_then(|s| s.local_addr())
-        .map(|a| a.port())
-        .unwrap()
 }
 
 fn hello(nonce: u32, listen_port: u16, feature_caps: u16) -> Vec<u8> {
@@ -82,8 +78,7 @@ impl Rig {
         private_app_data();
         // Never reach a real iPad over USB.
         std::env::set_var("ETERNAL_USB_DIRECT", "127.0.0.1:0");
-        let port = free_udp_port();
-        let shared = SharedControl::new(port, 10_000_000);
+        let (port, shared) = on_a_free_port(10_000_000);
         shared.pairing.lock().required = false;
         shared.running.store(true, Ordering::SeqCst);
         let (nal_tx, nal_rx) = mpsc::channel(4);

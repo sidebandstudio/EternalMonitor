@@ -31,9 +31,20 @@ enum Wire {
         case nack = 0x19
         case pointerShape = 0x1C
         case pointerState = 0x1D
+        case screenAsk = 0x1E
+        case screenState = 0x1F
+        case deviceAsk = 0x22
+        case deviceState = 0x23
         case inputEvent = 0x20
+        case fingers = 0x27
+        case call = 0x21
+        case offer = 0x26
+        case talk = 0x24
+        case computer = 0x25
         case identify = 0x1A
         case identity = 0x1B
+        /// Read by `EternalTransportV3`.
+        case codeAnswer = 0x44
         case error = 0x7F
     }
 
@@ -278,6 +289,23 @@ struct Hello2: Equatable {
     static let featurePowerBye: UInt16 = 1 << 7
     /// Understands input-only sessions. Input still requires featureWantsInput.
     static let featureTablet: UInt16 = 1 << 8
+    /// This app follows `Heartbeat.hostCaps`, so its controls come and go
+    /// with what the computer can do at that moment.
+    static let featureLiveHostCaps: UInt16 = 1 << 9
+    /// This app can ask a PC with `HelloAck.hostCapScreenControls` to change
+    /// the screen (`ScreenAsk`), and answers for itself on a cable
+    /// (`CallWish`).
+    static let featureScreenControls: UInt16 = 1 << 10
+    /// This device says how its own settings are (`DeviceState`), and
+    /// changes them for a PC with `HelloAck.hostCapDeviceSettings`.
+    static let featureDeviceSettings: UInt16 = 1 << 11
+    /// This app can show buttons that act on the computer (`Talk`).
+    static let featureDeck: UInt16 = 1 << 12
+    /// Only the buttons in this session, no picture.
+    static let featureOnlyDeck: UInt16 = 1 << 13
+    /// This app shows the name its owner gave the computer, and whether it
+    /// is a Windows PC or a Mac (`WireComputer`).
+    static let featureComputer: UInt16 = 1 << 14
     static let maxNameLength = 64
 
     var protoMin: UInt8 = 2
@@ -340,6 +368,17 @@ struct HelloAck: Equatable {
     static let hostCapKeyframePerLoss: UInt16 = 1 << 8
     /// Input only. The stream dimensions describe the mapped monitor.
     static let hostCapTablet: UInt16 = 1 << 9
+    /// The computer is a Mac. It names Pencil and keyboard only while it
+    /// can be controlled at all, by touch too.
+    static let hostCapMac: UInt16 = 1 << 10
+    /// The PC takes `ScreenAsk` and says how the screen is (`ScreenState`).
+    static let hostCapScreenControls: UInt16 = 1 << 11
+    /// The PC knows v3 (`PrivateConnection`).
+    static let hostCapV3: UInt16 = 1 << 13
+    /// The PC shows this device's settings and asks to change them (`DeviceAsk`).
+    static let hostCapDeviceSettings: UInt16 = 1 << 12
+    /// The computer has buttons for this device, which is paired with it.
+    static let hostCapDeck: UInt16 = 1 << 14
     var status: HelloStatus
     var acceptedVersion: UInt8
     var clientNonce: UInt32
@@ -355,6 +394,11 @@ struct HelloAck: Equatable {
     /// "display_changing". Empty otherwise.
     var reason = ""
     static let maxReasonLength = 32
+    /// What the PC can do beside its `hostCaps`, which have no room left.
+    /// Appended after `reason`; 0 from a PC that says nothing.
+    var more: UInt32 = 0
+    /// The PC takes `Fingers`, as a touchscreen's.
+    static let moreTouch: UInt32 = 1 << 0
 }
 
 struct Heartbeat: Equatable {
@@ -382,10 +426,19 @@ struct Heartbeat: Equatable {
     /// Second screen needs Windows 11, so the PC shows its main screen
     /// instead. Sent for a few seconds, over a picture that works.
     static let noticeSecondScreenNeedsWindows11: UInt8 = 6
+    /// The Mac may not see its screen yet. The picture it sends says what to
+    /// do; this is for who can't see it.
+    static let noticeScreenRecordingOff: UInt8 = 7
     /// The video frames the PC sent this session, from a PC that offered
-    /// `HelloAck.hostCapMediaSize`; nil from others. Appended after
-    /// `notice`, which is then always written.
+    /// `HelloAck.hostCapMediaSize` or sends `hostCaps`; nil from others.
+    /// Appended after `notice`, which is then always written.
     var framesSent: UInt32?
+    /// What works right now, as `HelloAck.hostCaps` said at the start. Only
+    /// to an iPad that sets `Hello2.featureLiveHostCaps`. Appended after
+    /// `framesSent`, and written only with it.
+    var hostCaps: UInt16?
+    /// As `HelloAck.more`. Appended after `hostCaps`, and written only with it.
+    var more: UInt32 = 0
 }
 
 enum ByeReason: UInt8 {
@@ -399,6 +452,101 @@ enum ByeReason: UInt8 {
     /// The PC is shutting down, restarting or signing out. Only to an iPad
     /// that sets `featurePowerBye`.
     case hostPoweringOff = 6
+    /// The user disconnected this iPad on the PC. Only to an iPad that sets
+    /// `featureScreenControls`; others hear `userDisconnect`, which a PC that
+    /// stops its stream says too.
+    case hostDisconnected = 7
+}
+
+/// One thing the user chose on the iPad. Numbers count up through a session,
+/// so the last choice wins however the messages arrive.
+struct Wish: Equatable {
+    var number: UInt32
+    /// `ScreenControls.Kind`, and its value.
+    var kind: UInt8
+    var value: UInt8
+}
+
+/// iPad → PC: every choice the PC hasn't answered yet.
+struct ScreenAsk: Equatable {
+    static let maxWishes = 8
+    var wishes: [Wish]
+}
+
+/// PC → iPad: how the screen is now. A value of 0 is unknown or doesn't
+/// apply. In `can` and `busy` a kind's bit is `1 << kind`, in `modes` a
+/// mode's is `1 << mode`.
+struct ScreenState: Equatable {
+    /// The newest wish the PC has read in this session.
+    var handled: UInt32 = 0
+    /// What can be changed now, and what is on its way.
+    var can: UInt8 = 0
+    var busy: UInt8 = 0
+    var modes: UInt8 = 0
+    var mode: UInt8 = 0
+    var side: UInt8 = 0
+    var turn: UInt8 = 0
+    var text: UInt8 = 0
+    var fit: UInt8 = 0
+    /// Not from a PC before 0.4's second Beta.
+    var sound: UInt8 = 0
+}
+
+/// One change someone made on the PC to this device's settings.
+struct DeviceWish: Equatable {
+    var number: UInt32
+    /// The `DeviceState.revision` it was made from.
+    var revision: UInt32
+    /// `DeviceSettings.Kind`, and its value.
+    var kind: UInt8
+    var value: Data
+}
+
+/// PC → device: every change this device hasn't answered yet.
+struct DeviceAsk: Equatable {
+    static let maxCount = 32
+    static let maxValue = Hello2.maxNameLength
+    var version: UInt8 = DeviceState.version
+    var wishes: [DeviceWish]
+}
+
+/// One of this device's settings, as the PC hears it.
+struct DeviceSetting: Equatable {
+    var kind: UInt8
+    var can = true
+    var value: Data
+}
+
+/// Device → PC: how its own settings are. They are kept here, so this is
+/// what is true.
+struct DeviceState: Equatable {
+    /// Later versions add kinds. Each side skips what it doesn't know.
+    static let version: UInt8 = 1
+    /// This PC is paired and may change them.
+    static let allows: UInt8 = 1 << 0
+    /// This device sends input in this session, whatever its HELLO2 said.
+    static let sendsInput: UInt8 = 1 << 1
+
+    var version = Self.version
+    var flags: UInt8 = 0
+    /// As `Hello2.preferredFPS`, and it replaces that.
+    var preferredFPS: UInt8 = 0
+    /// The newest wish read in this session.
+    var handled: UInt32 = 0
+    /// Goes up with each change made on this device.
+    var revision: UInt32 = 0
+    var settings: [DeviceSetting] = []
+}
+
+/// Said on a cable outside a session, where only the PC can open the line.
+enum CallWish: UInt8 {
+    /// iPad → PC: this iPad is disconnected and holds the line. A HELLO2 on
+    /// it takes this back.
+    case quiet = 0
+    /// PC → iPad: someone asks for this iPad on the PC.
+    case connect = 1
+    /// PC → iPad: the answer to `quiet`. An older PC says nothing.
+    case waiting = 2
 }
 
 enum KeyframeReason: UInt8 {
@@ -516,6 +664,9 @@ struct WireIdentify: Equatable {
     static let bodySize = 1 + 16 + 2 + 1 + 4 * maxAddresses + 32
     var version = WireIdentify.version
     var nonce: Data
+    /// The v3 key to prove instead of the pairing token (16 bytes). A PC
+    /// that doesn't hold it proves the token.
+    var devId: Data?
 }
 
 /// PC → iPad, session 0: the port the PC receives the stream on, its home
@@ -538,7 +689,22 @@ struct WireIdentity: Equatable {
     }
 }
 
+/// PC → iPad: the computer as its owner knows it. The name is only for
+/// showing; `HelloAck.hostName` stays the one to find and pair it by.
+struct WireComputer: Equatable {
+    static let windows: UInt8 = 1
+    static let mac: UInt8 = 2
+    static let maxNameLength = 160
+
+    var kind: UInt8
+    var name: String
+}
+
 struct WireInputEvent: Equatable {
+    /// In a key event's `modifiers`: the key comes from the software keyboard
+    /// and stands for its character, not for its position.
+    static let keyTyped: UInt8 = 1 << 4
+
     var inputVer: UInt8 = 1
     var kind: UInt8
     var phase: UInt8
@@ -556,6 +722,53 @@ struct WireInputEvent: Equatable {
     var tiltY: Int16 = 0
 }
 
+enum FingerPhase: UInt8 {
+    case down = 0
+    /// It lifted, as a tap ends.
+    case lifted = 1
+    /// It doesn't count any more: the system took it, or the app did.
+    case cancelled = 2
+}
+
+/// One finger on the picture.
+struct Finger: Equatable {
+    /// Which touch it is: another one each time a finger comes down. Wraps.
+    var contact: UInt8
+    var phase: FingerPhase
+    var xNorm: UInt16
+    var yNorm: UInt16
+    /// Half of what the finger covers, where the picture's width is 65535.
+    var radius: UInt16
+}
+
+/// iPad → PC: how all fingers are, to a PC with `HelloAck.moreTouch`. A
+/// finger it doesn't name is cancelled, so nothing has to arrive twice.
+struct Fingers: Equatable {
+    static let version: UInt8 = 1
+    static let maxCount = 20
+    /// Goes up with each message, but not for its second copy.
+    var number: UInt32
+    var clientTimeUs: UInt64
+    var fingers: [Finger]
+}
+
+/// Host → client, session_id 0: what a PC with sealed connections answers a
+/// HELLO2 whose `protoMax` is 3, over the cable or for an iPad it is paired
+/// with. The iPad connects with the key it has for that PC, or pairs with
+/// this first.
+struct WireOffer: Equatable {
+    /// The pairing takes this iPad's pairing token too.
+    var withToken: Bool
+    /// The HELLO2's this answers.
+    var clientNonce: UInt32
+    /// 16 bytes each.
+    var hostId: Data
+    var nonce: Data
+    /// 32 bytes, for one pairing.
+    var secret: Data
+    var hostVersion: String
+}
+
 enum ControlMessage: Equatable {
     case hello2(Hello2)
     case helloAck(HelloAck)
@@ -568,10 +781,19 @@ enum ControlMessage: Equatable {
     case pong(WirePong)
     case streamConfig(StreamConfig)
     case inputEvent(WireInputEvent)
+    case fingers(Fingers)
     case pointerShape(PointerShapeChunk)
     case pointerState(PointerState)
     case identify(WireIdentify)
     case identity(WireIdentity)
+    case screenAsk(ScreenAsk)
+    case screenState(ScreenState)
+    case call(CallWish)
+    case offer(WireOffer)
+    case deviceAsk(DeviceAsk)
+    case deviceState(DeviceState)
+    case talk(Talk)
+    case computer(WireComputer)
 
     var packetType: Wire.PacketType {
         switch self {
@@ -586,10 +808,19 @@ enum ControlMessage: Equatable {
         case .pong: return .pong
         case .streamConfig: return .streamConfig
         case .inputEvent: return .inputEvent
+        case .fingers: return .fingers
         case .pointerShape: return .pointerShape
         case .pointerState: return .pointerState
         case .identify: return .identify
         case .identity: return .identity
+        case .screenAsk: return .screenAsk
+        case .screenState: return .screenState
+        case .call: return .call
+        case .offer: return .offer
+        case .deviceAsk: return .deviceAsk
+        case .deviceState: return .deviceState
+        case .talk: return .talk
+        case .computer: return .computer
         }
     }
 }
@@ -639,19 +870,28 @@ extension Wire {
             body.append(name)
             precondition(a.authToken.count == 16)
             let reason = Data(a.reason.utf8).prefixOnCharBoundary(a.reason, max: HelloAck.maxReasonLength)
-            if a.hostCaps != 0 || a.authToken.contains(where: { $0 != 0 }) || !reason.isEmpty {
+            if a.hostCaps != 0 || a.authToken.contains(where: { $0 != 0 }) || !reason.isEmpty || a.more != 0 {
                 body.append(a.authToken)
                 body.appendLE(a.hostCaps)
             }
             if !reason.isEmpty {
                 body.append(UInt8(reason.count))
                 body.append(reason)
+            } else if a.more != 0 {
+                body.append(0)
+                body.appendLE(a.more)
             }
         case .heartbeat(let hb):
             body.appendLE(hb.hostTimeUs)
             hb.streamConfig.encode(into: &body)
             if hb.notice != Heartbeat.noticeNone || hb.framesSent != nil { body.append(hb.notice) }
-            if let frames = hb.framesSent { body.appendLE(frames) }
+            if let frames = hb.framesSent {
+                body.appendLE(frames)
+                if let caps = hb.hostCaps {
+                    body.appendLE(caps)
+                    if hb.more != 0 { body.appendLE(hb.more) }
+                }
+            }
         case .bye(let reason):
             body.append(reason.rawValue)
         case .keyframeRequest(let k):
@@ -698,10 +938,11 @@ extension Wire {
         case .streamConfig(let cfg):
             cfg.encode(into: &body)
         case .identify(let i):
-            precondition(i.nonce.count == 16)
+            precondition(i.nonce.count == 16 && i.devId?.count ?? 16 == 16)
             body.append(i.version)
             body.append(i.nonce)
-            body.append(Data(repeating: 0, count: WireIdentify.bodySize - 17))
+            body.append(i.devId ?? Data(count: 16))
+            body.append(Data(repeating: 0, count: WireIdentify.bodySize - 33))
         case .identity(let i):
             precondition(i.nonce.count == 16 && i.proof.count == 32 && i.addresses.count <= WireIdentify.maxAddresses
                          && i.addresses.allSatisfy { $0.count == 4 })
@@ -713,6 +954,67 @@ extension Wire {
                 body.append(slot < i.addresses.count ? i.addresses[slot] : Data(count: 4))
             }
             body.append(i.proof)
+        case .screenAsk(let ask):
+            precondition((1...ScreenAsk.maxWishes).contains(ask.wishes.count))
+            body.append(UInt8(ask.wishes.count))
+            for wish in ask.wishes {
+                body.appendLE(wish.number)
+                body.append(wish.kind)
+                body.append(wish.value)
+            }
+        case .screenState(let s):
+            body.appendLE(s.handled)
+            body.append(contentsOf: [s.can, s.busy, s.modes, s.mode, s.side, s.turn, s.text, s.fit, s.sound])
+        case .call(let wish):
+            body.append(wish.rawValue)
+        case .offer(let o):
+            body.append(o.withToken ? 1 : 0)
+            body.appendLE(o.clientNonce)
+            for part in [o.hostId, o.nonce, o.secret] { body.append(part) }
+            body.append(UInt8(o.hostVersion.utf8.count))
+            body.append(contentsOf: o.hostVersion.utf8)
+        case .deviceAsk(let ask):
+            precondition((1...DeviceAsk.maxCount).contains(ask.wishes.count))
+            body.append(contentsOf: [ask.version, UInt8(ask.wishes.count)])
+            for wish in ask.wishes {
+                body.appendLE(wish.number)
+                body.appendLE(wish.revision)
+                body.append(wish.kind)
+                body.appendValue(wish.value)
+            }
+        case .deviceState(let s):
+            precondition(s.settings.count <= DeviceAsk.maxCount)
+            body.append(contentsOf: [s.version, s.flags, s.preferredFPS])
+            body.appendLE(s.handled)
+            body.appendLE(s.revision)
+            body.append(UInt8(s.settings.count))
+            for setting in s.settings {
+                body.append(contentsOf: [setting.kind, setting.can ? 1 : 0])
+                body.appendValue(setting.value)
+            }
+        case .talk(let talk):
+            body.appendLE(talk.got)
+            body.append(talk.piece.map { $0.last ? 3 : 1 } ?? 0)
+            if let piece = talk.piece {
+                body.appendLE(piece.number)
+                body.append(piece.data)
+            }
+        case .computer(let computer):
+            let name = Data(computer.name.utf8).prefixOnCharBoundary(computer.name, max: WireComputer.maxNameLength)
+            body.append(computer.kind)
+            body.append(UInt8(name.count))
+            body.append(name)
+        case .fingers(let f):
+            precondition(f.fingers.count <= Fingers.maxCount)
+            body.append(contentsOf: [Fingers.version, UInt8(f.fingers.count)])
+            body.appendLE(f.number)
+            body.appendLE(f.clientTimeUs)
+            for finger in f.fingers {
+                body.append(contentsOf: [finger.contact, finger.phase.rawValue])
+                body.appendLE(finger.xNorm)
+                body.appendLE(finger.yNorm)
+                body.appendLE(finger.radius)
+            }
         case .inputEvent(let e):
             body.append(e.inputVer)
             body.append(e.kind)
@@ -800,7 +1102,9 @@ extension Wire {
                   let cfg = StreamConfig.decode(&r) else { return nil }
             message = .heartbeat(Heartbeat(hostTimeUs: hostTimeUs, streamConfig: cfg,
                                            notice: r.readU8() ?? Heartbeat.noticeNone,
-                                           framesSent: r.remaining >= 4 ? r.readU32() : nil))
+                                           framesSent: r.remaining >= 4 ? r.readU32() : nil,
+                                           hostCaps: r.remaining >= 2 ? r.readU16() : nil,
+                                           more: r.remaining >= 4 ? r.readU32() ?? 0 : 0))
         case .bye:
             guard let raw = r.readU8(), let reason = ByeReason(rawValue: raw) else { return nil }
             message = .bye(reason)
@@ -834,6 +1138,16 @@ extension Wire {
         case .streamConfig:
             guard let cfg = StreamConfig.decode(&r) else { return nil }
             message = .streamConfig(cfg)
+        case .fingers:
+            guard r.readU8() == Fingers.version, let count = r.readU8(), Int(count) <= Fingers.maxCount,
+                  let number = r.readU32(), let timeUs = r.readU64() else { return nil }
+            var fingers: [Finger] = []
+            for _ in 0..<count {
+                guard let contact = r.readU8(), let phase = r.readU8().flatMap(FingerPhase.init), let x = r.readU16(),
+                      let y = r.readU16(), let radius = r.readU16(), !fingers.contains(where: { $0.contact == contact }) else { return nil }
+                fingers.append(Finger(contact: contact, phase: phase, xNorm: x, yNorm: y, radius: radius))
+            }
+            message = .fingers(Fingers(number: number, clientTimeUs: timeUs, fingers: fingers))
         case .inputEvent:
             message = parseInputEvent(&r)
         case .pointerShape:
@@ -847,8 +1161,9 @@ extension Wire {
                 flags: flags, shapeId: shapeId, x: Int32(bitPattern: x), y: Int32(bitPattern: y),
                 hostTimeUs: time))
         case .identify:
-            guard let version = r.readU8(), let nonce = r.take(16), r.take(WireIdentify.bodySize - 17) != nil else { return nil }
-            message = .identify(WireIdentify(version: version, nonce: Data(nonce)))
+            guard let version = r.readU8(), let nonce = r.take(16), let devId = r.take(16),
+                  r.take(WireIdentify.bodySize - 33) != nil else { return nil }
+            message = .identify(WireIdentify(version: version, nonce: Data(nonce), devId: devId.contains { $0 != 0 } ? Data(devId) : nil))
         case .identity:
             guard let version = r.readU8(), let nonce = r.take(16), let port = r.readU16(), let count = r.readU8(),
                   Int(count) <= WireIdentify.maxAddresses, let slots = r.take(4 * WireIdentify.maxAddresses),
@@ -856,7 +1171,57 @@ extension Wire {
             let addresses = (0..<Int(count)).map { Data(slots.dropFirst($0 * 4).prefix(4)) }
             message = .identity(WireIdentity(version: version, nonce: Data(nonce), port: port, addresses: addresses,
                                              proof: Data(proof)))
-        case .media, .mediaFec, .audio, .error:
+        case .screenAsk:
+            guard let count = r.readU8(), (1...ScreenAsk.maxWishes).contains(Int(count)) else { return nil }
+            var wishes: [Wish] = []
+            for _ in 0..<count {
+                guard let number = r.readU32(), let kind = r.readU8(), let value = r.readU8() else { return nil }
+                wishes.append(Wish(number: number, kind: kind, value: value))
+            }
+            message = .screenAsk(ScreenAsk(wishes: wishes))
+        case .screenState:
+            guard let handled = r.readU32(), let b = r.take(8).map(Array.init) else { return nil }
+            message = .screenState(ScreenState(handled: handled, can: b[0], busy: b[1], modes: b[2], mode: b[3],
+                                               side: b[4], turn: b[5], text: b[6], fit: b[7], sound: r.readU8() ?? 0))
+        case .call:
+            guard let raw = r.readU8(), let wish = CallWish(rawValue: raw) else { return nil }
+            message = .call(wish)
+        case .offer:
+            guard let flags = r.readU8(), let clientNonce = r.readU32(), let hostId = r.take(16), let nonce = r.take(16), let secret = r.take(32),
+                  let version = r.readName() else { return nil }
+            message = .offer(WireOffer(withToken: flags & 1 != 0, clientNonce: clientNonce, hostId: Data(hostId), nonce: Data(nonce),
+                                       secret: Data(secret), hostVersion: version))
+        case .deviceAsk:
+            guard let version = r.readU8(), let count = r.readU8(), (1...DeviceAsk.maxCount).contains(Int(count)) else { return nil }
+            var wishes: [DeviceWish] = []
+            for _ in 0..<count {
+                guard let number = r.readU32(), let revision = r.readU32(), let kind = r.readU8(),
+                      let value = r.readValue() else { return nil }
+                wishes.append(DeviceWish(number: number, revision: revision, kind: kind, value: value))
+            }
+            message = .deviceAsk(DeviceAsk(version: version, wishes: wishes))
+        case .deviceState:
+            guard let version = r.readU8(), let flags = r.readU8(), let fps = r.readU8(), let handled = r.readU32(),
+                  let revision = r.readU32(), let count = r.readU8(), Int(count) <= DeviceAsk.maxCount else { return nil }
+            var settings: [DeviceSetting] = []
+            for _ in 0..<count {
+                guard let kind = r.readU8(), let can = r.readU8(), let value = r.readValue() else { return nil }
+                settings.append(DeviceSetting(kind: kind, can: can & 1 != 0, value: value))
+            }
+            message = .deviceState(DeviceState(version: version, flags: flags, preferredFPS: fps, handled: handled,
+                                               revision: revision, settings: settings))
+        case .talk:
+            guard let got = r.readU32(), let flags = r.readU8() else { return nil }
+            var talk = Talk(got: got)
+            if flags & 1 != 0 {
+                guard let number = r.readU32(), let data = r.take(r.remaining) else { return nil }
+                talk.piece = .init(number: number, last: flags & 2 != 0, data: Data(data))
+            }
+            message = .talk(talk)
+        case .computer:
+            guard let kind = r.readU8(), let name = r.readName(max: WireComputer.maxNameLength) else { return nil }
+            message = .computer(WireComputer(kind: kind, name: name))
+        case .media, .mediaFec, .audio, .error, .codeAnswer:
             return nil
         }
         guard let message else { return nil }
@@ -919,6 +1284,7 @@ extension Wire {
             guard let length = r.readU8(), Int(length) <= HelloAck.maxReasonLength, let bytes = r.take(Int(length)),
                   let reason = String(bytes: bytes, encoding: .utf8) else { return nil }
             ack.reason = reason
+            if r.remaining >= 4 { ack.more = r.readU32() ?? 0 }
         }
         return .helloAck(ack)
     }
@@ -1046,9 +1412,15 @@ private struct WireReader {
         return UInt64(low) | (UInt64(high) << 32)
     }
 
-    /// Length-prefixed UTF-8 string, max 64 bytes.
-    mutating func readName() -> String? {
-        guard let len = readU8(), Int(len) <= Hello2.maxNameLength,
+    /// A device setting's length-prefixed value.
+    mutating func readValue() -> Data? {
+        guard let len = readU8(), Int(len) <= DeviceAsk.maxValue else { return nil }
+        return take(Int(len)).map { Data($0) }
+    }
+
+    /// Length-prefixed UTF-8 string of at most `max` bytes.
+    mutating func readName(max: Int = Hello2.maxNameLength) -> String? {
+        guard let len = readU8(), Int(len) <= max,
               let slice = take(Int(len))
         else { return nil }
         return String(bytes: slice, encoding: .utf8)
@@ -1071,6 +1443,12 @@ private extension Data {
     mutating func appendLE(_ value: UInt64) {
         appendLE(UInt32(value & 0xFFFF_FFFF))
         appendLE(UInt32(value >> 32))
+    }
+
+    mutating func appendValue(_ value: Data) {
+        precondition(value.count <= DeviceAsk.maxValue)
+        append(UInt8(value.count))
+        append(value)
     }
 
     /// UTF-8 prefix of `source` that fits `max` bytes without splitting a

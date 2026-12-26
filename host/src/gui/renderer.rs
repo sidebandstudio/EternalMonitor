@@ -29,7 +29,7 @@
 //! marker for that stage too, and the next launch narrows the instance to
 //! DX12, then to WARP.
 //!
-//! Settings > Troubleshooting > Window drawing picks DX12, Vulkan or WARP for
+//! Settings > Advanced > Window drawing picks DX12, Vulkan or WARP for
 //! the next start, in place of the WGPU_BACKEND variable (which still wins).
 //! A chosen backend leaves the same markers; one that dies is set aside and
 //! the automatic choice draws the window, so a bad choice can't lock a user
@@ -148,7 +148,7 @@ static SELECTIONS: AtomicU64 = AtomicU64::new(0);
 /// The painter's count of devices dropped as lost, when last looked at.
 static LOSSES_SEEN: AtomicU64 = AtomicU64::new(0);
 
-/// How this launch draws its window, for Settings > Troubleshooting.
+/// How this launch draws its window, for Settings > Advanced.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
     /// The saved Window drawing choice.
@@ -380,12 +380,23 @@ pub(super) fn configure(
         setup.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
             select(adapters, surface, &history, plan, &rules, overruled)
         }));
+        let descriptor = setup.device_descriptor.clone();
+        setup.device_descriptor = Arc::new(move |adapter| save_memory(descriptor(adapter)));
     }
     let default = config.on_surface_status.clone();
     config.on_surface_status = Arc::new(move |status| {
         FAILED_ACQUIRES.fetch_add(1, Ordering::SeqCst);
         default(status)
     });
+}
+
+/// wgpu reserves graphics memory in blocks made for games, 128 MB for a first
+/// texture and 64 MB for each kind of buffer. The window needs a few MB.
+fn save_memory(descriptor: wgpu::DeviceDescriptor<'_>) -> wgpu::DeviceDescriptor<'_> {
+    wgpu::DeviceDescriptor {
+        memory_hints: wgpu::MemoryHints::MemoryUsage,
+        ..descriptor
+    }
 }
 
 /// The instance the window's renderer will create, for [`adapter_probe`].
@@ -1089,7 +1100,7 @@ fn select(
             "remote rule"
         },
         avoided = ?history.iter().filter(|f| gpus.contains(&f.gpu) && avoided(history, &f.gpu, &f.backend)).map(|f| (&f.gpu, &f.backend, &f.fault)).collect::<Vec<_>>(),
-        replacing_lost_device = replacing,
+        replacing_device = replacing,
         "Window renderer selected"
     );
     let drawing = match info.backend {
@@ -2157,6 +2168,29 @@ mod tests {
         assert_eq!(sweep(&directory, elsewhere), history);
         assert_eq!(read_history(&directory), history);
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Drivers that failed in an earlier version (`tests/fixtures/old`) are
+    /// still avoided.
+    #[test]
+    fn the_history_of_every_version_is_read() {
+        let old = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/old");
+        let mut versions = 0;
+        for version in fs::read_dir(old).unwrap() {
+            let version = version.unwrap().path();
+            let directory = version.join("changed/renderer");
+            if !directory.exists() {
+                continue; // Before there was one.
+            }
+            let history = read_history(&directory);
+            assert_eq!(history.len(), 1, "{}", version.display());
+            let failure = &history[0];
+            assert_eq!(failure.gpu, "Sample Graphics 100 1.2.3");
+            assert_eq!(failure.backend, "vulkan");
+            assert_eq!((failure.failures, failure.clean_launches), (2, 1));
+            versions += 1;
+        }
+        assert!(versions >= 8, "{versions}");
     }
 
     #[test]

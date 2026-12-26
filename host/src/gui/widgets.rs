@@ -4,15 +4,13 @@
 //! carries its English text as its AutomationId ([`automation_id`]), the
 //! same in every language.
 
-use std::ops::RangeInclusive;
-
 use eframe::egui::{
     self, pos2, text::LayoutJob, vec2, Align, Color32, CursorIcon, FontFamily, FontId,
-    FontSelection, Frame, Key, Label, Layout, Margin, Mesh, Pos2, Rect, Response, RichText, Sense,
+    FontSelection, Frame, Label, Layout, Margin, Mesh, Pos2, Rect, Response, RichText, Sense,
     Shape, Stroke, StrokeKind, TextFormat, TextWrapMode, Ui, WidgetInfo, WidgetText, WidgetType,
 };
 
-use crate::i18n;
+use crate::i18n::{self, tr};
 
 use super::icons::{self, Icon};
 use super::theme::*;
@@ -27,6 +25,7 @@ const BUTTON_HEIGHT: f32 = 34.0;
 /// it. Nothing repaints once it reaches 1.
 pub fn appear(ui: &Ui, id: egui::Id, seconds: f32) -> f32 {
     let ctx = ui.ctx();
+    let seconds = moving(ctx, seconds);
     let frame = ctx.cumulative_frame_nr();
     let last_shown = ctx.data_mut(|d| d.get_temp::<u64>(id));
     ctx.data_mut(|d| d.insert_temp(id, frame));
@@ -35,6 +34,49 @@ pub fn appear(ui: &Ui, id: egui::Id, seconds: f32) -> f32 {
         ctx.animate_bool_with_time(id, false, 0.0);
     }
     ctx.animate_bool_with_time_and_easing(id, true, seconds, egui::emath::easing::cubic_out)
+}
+
+fn still_id() -> egui::Id {
+    egui::Id::new("reduced-motion")
+}
+
+/// Windows' "Animation effects" is off: things go where they go at once.
+pub fn set_reduced_motion(ctx: &egui::Context, reduced: bool) {
+    ctx.data_mut(|data| data.insert_temp(still_id(), reduced));
+}
+
+fn reduced_motion(ctx: &egui::Context) -> bool {
+    ctx.data(|data| data.get_temp(still_id())).unwrap_or(false)
+}
+
+/// How long a movement of `seconds` takes: no time with reduced motion.
+pub fn moving(ctx: &egui::Context, seconds: f32) -> f32 {
+    if reduced_motion(ctx) {
+        0.0
+    } else {
+        seconds
+    }
+}
+
+/// A turning ring: something is on its way. With reduced motion it stands.
+pub fn spinner(ui: &mut Ui, size: f32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    let radius = size / 2.0 - 1.0;
+    let painter = ui.painter();
+    painter.circle_stroke(rect.center(), radius, Stroke::new(2.0, BORDER_STRONG));
+    let turn = if reduced_motion(ui.ctx()) {
+        0.0
+    } else {
+        ui.ctx().request_repaint();
+        (ui.input(|input| input.time) / 0.8).fract() as f32
+    };
+    let points = (0..=16)
+        .map(|step| {
+            let angle = (turn + step as f32 / 16.0 * 0.27) * std::f32::consts::TAU;
+            rect.center() + vec2(angle.cos(), angle.sin()) * radius
+        })
+        .collect();
+    painter.add(Shape::line(points, Stroke::new(2.0, ACCENT)));
 }
 
 // ── Containers ──────────────────────────────────────────────────────────────
@@ -47,13 +89,203 @@ pub fn card() -> Frame {
         .inner_margin(Margin::same(20))
 }
 
-/// Card whose rows run edge to edge and carry their own vertical padding.
+/// How far a list card's rows are from its edges.
+pub const ROW_INSET: i8 = 16;
+
+/// Card of rows that carry their own vertical padding, with [`rule`]s
+/// between them.
 pub fn list_card() -> Frame {
     Frame::new()
         .fill(SURFACE)
         .stroke(Stroke::new(1.0, BORDER))
         .corner_radius(12.0)
-        .inner_margin(Margin::symmetric(20, 2))
+        .inner_margin(Margin::symmetric(ROW_INSET, 0))
+}
+
+/// A heading and the [`list_card`] under it.
+pub fn group(ui: &mut Ui, title: &str, rows: impl FnOnce(&mut Ui)) {
+    ui.add_space(8.0);
+    let heading = ui.label(
+        RichText::new(title)
+            .family(semibold())
+            .size(14.0)
+            .color(TEXT),
+    );
+    automation_id(&heading, title);
+    ui.add_space(-3.0);
+    list_card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 0.0;
+        rows(ui);
+    });
+}
+
+/// The line between two rows of a [`list_card`], from edge to edge.
+pub fn rule(ui: &mut Ui) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
+    ui.painter().hline(
+        rect.x_range().expand(f32::from(ROW_INSET)),
+        rect.center().y,
+        Stroke::new(1.0, BORDER),
+    );
+}
+
+/// A line of a row that needs saying in `color`, under its text.
+pub fn row_note(ui: &mut Ui, text: &str, color: Color32) {
+    wrapped(ui, text, |text| {
+        RichText::new(text).size(SMALL).color(color)
+    });
+    ui.add_space(11.0);
+}
+
+/// The row that shows and hides the [`fold`] under it. A screen reader says
+/// which it is.
+pub fn fold_row(ui: &mut Ui, title: &str, description: &str, open: bool) -> Response {
+    let top = ui.cursor().top();
+    let chevron = ui
+        .scope(|ui| {
+            let mut chevron = Rect::NOTHING;
+            setting_row(ui, title, description, 16.0, |ui| {
+                chevron = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover()).0;
+            });
+            chevron
+        })
+        .inner;
+    let rect = Rect::from_x_y_ranges(
+        ui.max_rect().x_range().expand(f32::from(ROW_INSET)),
+        top..=ui.cursor().top(),
+    );
+    let response = ui.interact(rect, ui.id().with(("fold", title)), Sense::click());
+    let color = fold_state(ui, &response, title, open);
+    fold_arrow(ui, &response, chevron.center(), color, open);
+    focus_ring(ui, &response, rect.shrink(4.0), 9.0);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// A [`fold_row`] in the middle of other text: the words, and the arrow right
+/// behind them.
+pub fn fold_line(ui: &mut Ui, title: &str, family: FontFamily, open: bool) -> Response {
+    let galley = ui
+        .painter()
+        .layout_no_wrap(title.to_owned(), FontId::new(BODY, family), TEXT);
+    let size = galley.size() + vec2(20.0, 0.0);
+    let (line, _) = ui.allocate_exact_size(size, Sense::hover());
+    // As high as the gaps around it allow.
+    let rect = line.expand2(vec2(4.0, 4.0));
+    let response = ui.interact(rect, ui.id().with(("fold", title)), Sense::click());
+    let color = fold_state(ui, &response, title, open);
+    ui.painter().galley(line.min, galley, TEXT);
+    let arrow = pos2(line.right() - 7.0, line.center().y + 0.5);
+    fold_arrow(ui, &response, arrow, color, open);
+    focus_ring(ui, &response, rect.shrink2(vec2(0.0, 2.0)), 5.0);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// Tells a screen reader what opens there and whether it is open. Returns the
+/// arrow's colour, brighter under the mouse.
+fn fold_state(ui: &Ui, response: &Response, title: &str, open: bool) -> Color32 {
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::CollapsingHeader, true, title));
+    automation_id(response, title);
+    // Not `set_expanded`: accesskit has no expand and collapse for Windows, and
+    // takes the click away from a control that has it. Narrator could read
+    // the row but not open it.
+    ui.ctx()
+        .accesskit_node_builder(response.id, |node| node.set_toggled(open.into()));
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    TEXT_MUTED.lerp_to_gamma(TEXT, hover)
+}
+
+fn fold_arrow(ui: &Ui, response: &Response, center: Pos2, color: Color32, open: bool) {
+    let turn =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("chevron"), open, moving(ui.ctx(), 0.14));
+    let (sin, cos) = (turn * std::f32::consts::PI).sin_cos();
+    let points = [(-4.0, -2.0), (0.0, 2.0), (4.0, -2.0)]
+        .map(|(x, y)| center + vec2(x * cos - y * sin, x * sin + y * cos));
+    ui.painter()
+        .add(Shape::line(points.to_vec(), Stroke::new(1.45, color)));
+}
+
+/// What opens downwards under a [`fold_row`] and closes again. Only what is
+/// under it moves, and a click while it moves turns it around from where it
+/// is.
+pub fn fold(ui: &mut Ui, id: &str, open: bool, content: impl FnOnce(&mut Ui)) {
+    let id = ui.id().with(id);
+    let shown = glide(ui, id.with("shown"), open, 0.18);
+    if shown == 0.0 && !open {
+        return;
+    }
+    // Its height as last drawn. The first time, one frame to measure it.
+    let full = ui.data(|data| data.get_temp::<f32>(id));
+    let height = match full {
+        Some(full) => full * shown,
+        None if shown < 1.0 => {
+            ui.ctx().request_repaint();
+            0.0
+        }
+        None => f32::INFINITY,
+    };
+    let top = ui.available_rect_before_wrap();
+    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(top).layout(*ui.layout()));
+    if shown < 1.0 {
+        let mut clip = ui.clip_rect();
+        clip.max.y = clip.max.y.min(top.top() + height);
+        inner.set_clip_rect(clip);
+        inner.set_opacity(shown);
+    }
+    content(&mut inner);
+    let drawn = inner.min_rect().height();
+    ui.data_mut(|data| data.insert_temp(id, drawn));
+    ui.advance_cursor_after_rect(Rect::from_min_size(
+        top.min,
+        vec2(inner.min_rect().width(), drawn.min(height)),
+    ));
+}
+
+/// 1 for `on` and 0 for off, and in between for `seconds` after it changes:
+/// quick at first, and from wherever it is when it changes on the way.
+fn glide(ui: &Ui, id: egui::Id, on: bool, seconds: f32) -> f32 {
+    #[derive(Clone, Copy)]
+    struct Way {
+        on: bool,
+        from: f32,
+        since: f64,
+    }
+    let now = ui.input(|input| input.time);
+    let there = f32::from(u8::from(on));
+    let seconds = moving(ui.ctx(), seconds);
+    let at = |way: Way| {
+        let part = (now - way.since) as f32 / seconds;
+        if seconds == 0.0 || part >= 1.0 {
+            f32::from(u8::from(way.on))
+        } else {
+            egui::lerp(
+                way.from..=f32::from(u8::from(way.on)),
+                egui::emath::easing::cubic_out(part),
+            )
+        }
+    };
+    let mut way = ui.data(|data| data.get_temp(id)).unwrap_or(Way {
+        on,
+        from: there,
+        since: now,
+    });
+    if way.on != on {
+        way = Way {
+            on,
+            from: at(way),
+            since: now,
+        };
+    }
+    ui.data_mut(|data| data.insert_temp(id, way));
+    let value = at(way);
+    if value != there {
+        ui.ctx().request_repaint();
+    }
+    value
 }
 
 /// Title on the left, optional controls on the right, on one 34-point row.
@@ -75,25 +307,6 @@ pub fn divider(ui: &mut Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
     ui.painter()
         .hline(rect.x_range(), rect.center().y, Stroke::new(1.0, BORDER));
-}
-
-pub fn section_label(ui: &mut Ui, text: &str) {
-    ui.add_space(4.0);
-    overline_label(ui, text);
-    ui.add_space(2.0);
-}
-
-/// An [`overline`], in capitals as it reads, its English id too.
-pub fn overline_label(ui: &mut Ui, text: &str) -> Response {
-    let response = ui.add(Label::new(overline(text)));
-    if let Some(names) = i18n::automation(text) {
-        set_automation(
-            &response,
-            &names.id.to_uppercase(),
-            &names.name.to_uppercase(),
-        );
-    }
-    response
 }
 
 /// Wrapped text that fills the available width.
@@ -130,13 +343,61 @@ fn set_automation(response: &Response, id: &str, name: &str) {
 /// lines in reading order before each line is reordered for drawing (see
 /// `i18n::bidi`); egui would otherwise wrap the reordered text.
 pub fn wrapped(ui: &mut Ui, shown: &str, style: impl Fn(String) -> RichText) -> Response {
-    let Some(logical) = i18n::logical(shown) else {
-        let response = ui.add(Label::new(style(shown.to_string())).wrap());
-        automation_id(&response, shown);
-        return response;
+    let label = match right_to_left_lines(ui, shown, ui.available_width(), &style) {
+        Some(lines) => Label::new(style(lines)).extend(),
+        None => Label::new(style(shown.to_string())).wrap(),
     };
-    let width = ui.available_width() - 1.0;
-    let lines = i18n::bidi::wrap(logical, width, |line| {
+    let response = ui.add(label);
+    automation_id(&response, shown);
+    response
+}
+
+/// Tells a screen reader that `ui`, inside a modal, is the dialog `title`.
+pub fn dialog(ui: &Ui, title: &str) {
+    // Screen readers put right-to-left text in order themselves.
+    let title = i18n::logical(title).unwrap_or(title);
+    ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
+        node.set_role(egui::accesskit::Role::Dialog);
+        node.set_label(title);
+    });
+}
+
+/// How wide `shown` is on one line.
+pub fn text_width(ui: &Ui, shown: &str, style: impl Fn(String) -> RichText) -> f32 {
+    WidgetText::from(style(shown.to_string()))
+        .into_galley(
+            ui,
+            Some(TextWrapMode::Extend),
+            f32::INFINITY,
+            FontSelection::Default,
+        )
+        .size()
+        .x
+}
+
+/// [`wrapped`] text laid out `width` wide, to paint.
+pub fn wrapped_galley(
+    ui: &Ui,
+    shown: &str,
+    width: f32,
+    style: impl Fn(String) -> RichText,
+) -> std::sync::Arc<egui::Galley> {
+    let (text, wrap) = match right_to_left_lines(ui, shown, width, &style) {
+        Some(lines) => (lines, TextWrapMode::Extend),
+        None => (shown.to_string(), TextWrapMode::Wrap),
+    };
+    WidgetText::from(style(text)).into_galley(ui, Some(wrap), width, FontSelection::Default)
+}
+
+/// `shown` broken into lines for `width` when it is drawn reordered.
+fn right_to_left_lines(
+    ui: &Ui,
+    shown: &str,
+    width: f32,
+    style: &impl Fn(String) -> RichText,
+) -> Option<String> {
+    let logical = i18n::reading_order(shown)?;
+    Some(i18n::bidi::wrap(&logical, width - 1.0, |line| {
         WidgetText::from(style(line.to_string()))
             .into_galley(
                 ui,
@@ -146,10 +407,7 @@ pub fn wrapped(ui: &mut Ui, shown: &str, style: impl Fn(String) -> RichText) -> 
             )
             .size()
             .x
-    });
-    let response = ui.add(Label::new(style(lines)).extend());
-    automation_id(&response, shown);
-    response
+    }))
 }
 
 /// `shown` in `style` on one line, cut short with "…" where it does not fit.
@@ -160,6 +418,11 @@ pub fn truncated(ui: &mut Ui, shown: &str, style: impl Fn(String) -> RichText) -
     let response = ui.add(Label::new(style(text)).truncate());
     automation_id(&response, shown);
     response
+}
+
+/// Whether the person has this window in front. A test's window doesn't say.
+pub fn in_front(ui: &Ui) -> bool {
+    ui.input(|input| input.viewport().focused != Some(false))
 }
 
 /// `shown` cut to `width` at the end of its sentence where it holds
@@ -225,6 +488,22 @@ pub fn button(ui: &mut Ui, tone: Tone, icon: Option<Icon>, label: &str) -> Respo
 pub fn button_width(ui: &Ui, icon: Option<Icon>, label: &str) -> f32 {
     let (galley, icon_width) = button_content(ui, icon, label);
     icon_width + galley.size().x + 28.0
+}
+
+/// Room for these buttons side by side in a banner or a row.
+pub fn buttons_width(ui: &Ui, labels: &[&str]) -> f32 {
+    let widths = labels
+        .iter()
+        .map(|label| button_width(ui, None, label) + 8.0);
+    widths.sum()
+}
+
+/// The answers to the question before Remove, from the right.
+pub fn remove_or_cancel(ui: &mut Ui) -> Option<bool> {
+    let remove = button(ui, Tone::Danger, None, i18n::tr("Remove")).clicked();
+    ui.add_space(8.0);
+    let cancel = button(ui, Tone::Secondary, None, i18n::tr("Cancel")).clicked();
+    (remove || cancel).then_some(remove)
 }
 
 /// A button's label laid out, and the room its icon takes.
@@ -377,12 +656,6 @@ pub fn link(ui: &mut Ui, label: &str, url: &str) -> Response {
     response.on_hover_text(url)
 }
 
-/// Looks like [`link`] with `icon` after the text, but only reports the
-/// click, for actions that open something inside the window.
-pub fn link_button(ui: &mut Ui, label: &str, icon: Icon) -> Response {
-    link_like(ui, label, icon, WidgetType::Button)
-}
-
 fn link_like(ui: &mut Ui, label: &str, icon: Icon, role: WidgetType) -> Response {
     let galley = ui.painter().layout_no_wrap(
         label.to_owned(),
@@ -415,7 +688,43 @@ fn link_like(ui: &mut Ui, label: &str, icon: Icon, role: WidgetType) -> Response
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32) {
+/// Brings something new into view where the window is too low for all of it.
+pub fn scroll_to(ui: &Ui, rect: Rect) {
+    let still = moving(ui.ctx(), 1.0) == 0.0;
+    let animation = if still {
+        egui::style::ScrollAnimation::none()
+    } else {
+        ui.style().scroll_animation
+    };
+    ui.scroll_to_rect_animation(rect, None, animation);
+}
+
+/// Brings the control the keyboard has just come to into view, which egui
+/// leaves to its user. Call it at the end of what a scroll area holds.
+pub fn follow_focus(ui: &Ui) {
+    let focused = ui.memory(|memory| memory.focused());
+    let last = ui.id().with("followed");
+    let before = ui.data_mut(|data| {
+        std::mem::replace(
+            data.get_temp_mut_or_default::<Option<egui::Id>>(last),
+            focused,
+        )
+    });
+    let Some(id) = focused.filter(|_| focused != before) else {
+        return;
+    };
+    // `read_response` would take the focus back from what a click has just
+    // given it to.
+    let control = ui
+        .ctx()
+        .viewport(|viewport| viewport.this_pass.widgets.get(id).copied());
+    if let Some(control) = control.filter(|control| control.layer_id == ui.layer_id()) {
+        // With its ring.
+        scroll_to(ui, control.rect.expand(8.0));
+    }
+}
+
+pub fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32) {
     if response.has_focus() {
         ui.painter().rect_stroke(
             rect.expand(2.5),
@@ -428,26 +737,40 @@ fn focus_ring(ui: &Ui, response: &Response, rect: Rect, radius: f32) {
 
 // ── Inputs ──────────────────────────────────────────────────────────────────
 
+pub const SWITCH: egui::Vec2 = vec2(40.0, 22.0);
+
 /// On/off switch. `label` is its accessible name in English. In a row
 /// whose title is translated it is named by that title as a screen reader
 /// reads it, so a switch reads in the same language as its row. Its
 /// AutomationId is its row's title in English, or `label` outside a row.
 pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
-    let (rect, mut response) = ui.allocate_exact_size(vec2(40.0, 22.0), Sense::click());
+    let (rect, mut response) = ui.allocate_exact_size(SWITCH, Sense::click());
     if response.clicked() {
         *on = !*on;
         response.mark_changed();
     }
-    let value = *on;
+    draw_switch(ui, rect, &response, *on, label);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// As [`toggle`], for what a click only asks for: it shows `on` until that
+/// has changed.
+pub fn switch(ui: &mut Ui, on: bool, label: &str) -> Response {
+    let (rect, response) = ui.allocate_exact_size(SWITCH, Sense::click());
+    draw_switch(ui, rect, &response, on, label);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+fn draw_switch(ui: &Ui, rect: Rect, response: &Response, value: bool, label: &str) {
     let enabled = ui.is_enabled();
     response.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, enabled, value, label));
     let title = row_title(ui);
     match title.as_deref().and_then(i18n::automation) {
         Some(names) if i18n::active() != i18n::Lang::En => {
-            set_automation(&response, &names.id, &names.name)
+            set_automation(response, &names.id, &names.name)
         }
-        Some(names) => set_automation(&response, &names.id, label),
-        None => set_automation(&response, title.as_deref().unwrap_or(label), label),
+        Some(names) => set_automation(response, &names.id, label),
+        None => set_automation(response, title.as_deref().unwrap_or(label), label),
     }
     if ui.is_rect_visible(rect) {
         let t = ui.ctx().animate_bool_with_time(response.id, value, 0.12);
@@ -470,8 +793,121 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
         let knob_x = egui::lerp((rect.left() + 11.0)..=(rect.right() - 11.0), t);
         let knob = TEXT_MUTED.lerp_to_gamma(ON_ACCENT, t);
         painter.circle_filled(pos2(knob_x, rect.center().y), 8.0, knob);
-        focus_ring(ui, &response, rect, 11.0);
+        focus_ring(ui, response, rect, 11.0);
     }
+}
+
+/// A name while it is typed in a [`name_field`].
+pub struct Typing {
+    pub name: String,
+    /// It has had the keyboard since it opened.
+    began: bool,
+}
+
+impl Typing {
+    pub fn new(name: String) -> Self {
+        Self { name, began: false }
+    }
+}
+
+/// What a screen reader calls a [`name_field`].
+pub enum Named<'a> {
+    /// This text, which is on the screen.
+    By(egui::Id),
+    As(&'a str),
+}
+
+/// A name to type, with Cancel and Save. `true` once it is to be saved, by
+/// Enter too, and `false` once it isn't. It has the keyboard when it opens,
+/// with everything selected: the first key replaces the name. What opened it
+/// gets the keyboard back from the caller.
+pub fn name_field(ui: &mut Ui, typing: &mut Typing, named: Named<'_>) -> Option<bool> {
+    let mut done = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let (cancel, save) = (tr("Cancel"), tr("Save"));
+        let buttons = button_width(ui, None, cancel) + button_width(ui, None, save);
+        let width = (ui.available_width() - buttons - 36.0).clamp(120.0, 260.0);
+        let id = ui.id().with("field");
+        let edge = if !typing.began || ui.memory(|memory| memory.has_focus(id)) {
+            ACCENT
+        } else {
+            BORDER_STRONG
+        };
+        let field = Frame::new()
+            .fill(CANVAS)
+            .stroke(Stroke::new(1.0, edge))
+            .corner_radius(8.0)
+            .inner_margin(Margin::symmetric(10, 7))
+            .show(ui, |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut typing.name)
+                        .id(id)
+                        .frame(Frame::NONE)
+                        .char_limit(eternal_wire::name::MAX_CHARS)
+                        .font(FontId::new(BODY, medium()))
+                        .desired_width(width),
+                )
+            })
+            .inner;
+        let field = match named {
+            Named::By(text) => field.labelled_by(text),
+            Named::As(name) => {
+                ui.ctx()
+                    .accesskit_node_builder(field.id, |node| node.set_label(name));
+                field
+            }
+        };
+        if !std::mem::replace(&mut typing.began, true) {
+            field.request_focus();
+            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
+            let [start, end] = [0, typing.name.chars().count()].map(egui::text::CCursor::new);
+            let all = egui::text::CCursorRange::two(start, end);
+            state.cursor.set_char_range(Some(all));
+            state.store(ui.ctx(), id);
+        }
+        let entered = field.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
+        if button(ui, Tone::Ghost, None, cancel).clicked() {
+            done = Some(false);
+        }
+        if button(ui, Tone::Primary, None, save).clicked() || entered {
+            done = Some(true);
+        }
+        if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+            done = Some(false);
+        }
+    });
+    done
+}
+
+/// One of several choices that wrap to as many rows as they need.
+pub fn chip(ui: &mut Ui, chosen: bool, label: &str) -> Response {
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        FontId::new(13.0, medium()),
+        Color32::PLACEHOLDER,
+    );
+    let size = vec2(galley.size().x + 28.0, BUTTON_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, chosen, label));
+    automation_id(&response, label);
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    let (fill, edge, text) = if chosen {
+        (mix(SURFACE, ACCENT, 9), ACCENT, TEXT)
+    } else {
+        (
+            SURFACE_RAISED.lerp_to_gamma(SURFACE_HOVER, hover),
+            BORDER_STRONG,
+            TEXT,
+        )
+    };
+    ui.painter()
+        .rect(rect, 9.0, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
+    focus_ring(ui, &response, rect, 9.0);
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, text);
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -482,6 +918,18 @@ pub fn segmented<T: PartialEq + Copy>(
     id: impl std::hash::Hash + std::fmt::Debug,
     value: &mut T,
     options: &[(T, &str)],
+) -> bool {
+    segmented_of(ui, id, value, options, None)
+}
+
+/// [`segmented`], where a screen reader also says what the choice is for, as
+/// for one of several that look the same.
+pub fn segmented_of<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    id: impl std::hash::Hash + std::fmt::Debug,
+    value: &mut T,
+    options: &[(T, &str)],
+    of: Option<&str>,
 ) -> bool {
     let font = FontId::new(13.0, medium());
     let galleys: Vec<_> = options
@@ -534,7 +982,11 @@ pub fn segmented<T: PartialEq + Copy>(
     if let Some(selected) = options.iter().position(|(option, _)| *value == *option) {
         let sliding_index = ui
             .ctx()
-            .animate_value_with_time(base_id.with("pill"), selected as f32, 0.16)
+            .animate_value_with_time(
+                base_id.with("pill"),
+                selected as f32,
+                moving(ui.ctx(), 0.16),
+            )
             .clamp(0.0, (options.len() - 1) as f32);
         let pill = Rect::from_min_size(
             pos2(
@@ -559,7 +1011,24 @@ pub fn segmented<T: PartialEq + Copy>(
         response.widget_info(|| {
             WidgetInfo::selected(WidgetType::SelectableLabel, enabled, selected, label)
         });
-        automation_id(&response, label);
+        if let Some(of) = of {
+            // A name such as "App Store" is the same in every language.
+            let names = |text: &str| {
+                i18n::automation(text).map_or_else(
+                    || (text.into(), text.into()),
+                    |names| (names.id, names.name),
+                )
+            };
+            let ((of_id, of), (id, name)): ((String, String), (String, String)) =
+                (names(of), names(label));
+            set_automation(
+                &response,
+                &format!("{of_id}: {id}"),
+                &format!("{of}: {name}"),
+            );
+        } else {
+            automation_id(&response, label);
+        }
         let hover = ui.ctx().animate_bool_with_time(
             response.id.with("hover"),
             response.hovered() && !selected,
@@ -585,95 +1054,17 @@ pub fn segmented<T: PartialEq + Copy>(
     changed
 }
 
-/// Horizontal slider snapping to `step`. Left and right arrows adjust it
-/// when focused.
-pub fn slider(
-    ui: &mut Ui,
-    value: &mut f32,
-    range: RangeInclusive<f32>,
-    step: f32,
-    width: f32,
-    label: &str,
-) -> Response {
-    let (rect, mut response) = ui.allocate_exact_size(vec2(width, 24.0), Sense::click_and_drag());
-    let (lo, hi) = (*range.start(), *range.end());
-    let rail = Rect::from_center_size(rect.center(), vec2(width - 18.0, 4.0));
-    let snap = |v: f32| ((v / step).round() * step).clamp(lo, hi);
-
-    if let Some(pointer) = response.interact_pointer_pos() {
-        if response.is_pointer_button_down_on() || response.clicked() {
-            let t = ((pointer.x - rail.left()) / rail.width()).clamp(0.0, 1.0);
-            let next = snap(lo + t * (hi - lo));
-            if next != *value {
-                *value = next;
-                response.mark_changed();
-            }
-        }
-    }
-    if response.has_focus() {
-        // Left and right adjust the value instead of moving focus.
-        ui.memory_mut(|m| {
-            m.set_focus_lock_filter(
-                response.id,
-                egui::EventFilter {
-                    horizontal_arrows: true,
-                    ..Default::default()
-                },
-            )
-        });
-        let delta = ui.input(|i| {
-            let mut d = 0.0;
-            if i.key_pressed(Key::ArrowRight) {
-                d += step;
-            }
-            if i.key_pressed(Key::ArrowLeft) {
-                d -= step;
-            }
-            d
-        });
-        if delta != 0.0 {
-            let next = snap(*value + delta);
-            if next != *value {
-                *value = next;
-                response.mark_changed();
-            }
-        }
-    }
-    let current = *value;
-    let enabled = ui.is_enabled();
-    response.widget_info(|| WidgetInfo::slider(enabled, f64::from(current), label));
-
-    if ui.is_rect_visible(rect) {
-        let t = ((current - lo) / (hi - lo)).clamp(0.0, 1.0);
-        let knob_x = rail.left() + t * rail.width();
-        let painter = ui.painter();
-        painter.rect_filled(rail, 2.0, SURFACE_HOVER);
-        painter.rect_filled(
-            Rect::from_min_max(rail.min, pos2(knob_x, rail.max.y)),
-            2.0,
-            ACCENT,
-        );
-        let active = response.hovered() || response.dragged();
-        // The knob grows a little while it is being handled.
-        let radius = 7.5
-            + ui.ctx()
-                .animate_bool_with_time(response.id.with("knob"), active, 0.1);
-        let center = pos2(knob_x, rail.center().y);
-        painter.circle_filled(
-            center + vec2(0.0, 1.0),
-            radius + 1.0,
-            Color32::from_black_alpha(90),
-        );
-        painter.circle_filled(center, radius, TEXT);
-        if response.has_focus() {
-            painter.circle_stroke(
-                center,
-                radius + 3.0,
-                Stroke::new(1.5, mix(CANVAS, ACCENT, 70)),
-            );
-        }
-    }
-    response.on_hover_cursor(CursorIcon::PointingHand)
+/// How wide [`segmented`] is with these labels.
+pub fn segmented_width(ui: &Ui, labels: &[&str]) -> f32 {
+    let widest = labels
+        .iter()
+        .map(|label| {
+            text_width(ui, label, |text| {
+                RichText::new(text).family(medium()).size(13.0)
+            }) + 24.0
+        })
+        .fold(44.0, f32::max);
+    widest * labels.len() as f32 + 6.0
 }
 
 // ── Rows ────────────────────────────────────────────────────────────────────
@@ -722,7 +1113,7 @@ fn row_with_leading(
     let leading_width = if leading.is_some() { 32.0 + 14.0 } else { 0.0 };
     let gap = 20.0;
     let text_width = (width - leading_width - control_width - gap).max(140.0);
-    ui.add_space(14.0);
+    ui.add_space(11.0);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         if leading.is_some() {
@@ -732,6 +1123,11 @@ fn row_with_leading(
             .allocate_ui_with_layout(vec2(text_width, 0.0), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(text_width);
                 ui.spacing_mut().item_spacing.y = 3.0;
+                if description.is_empty() {
+                    // A title alone is level with its control.
+                    let title = wrapped_galley(ui, title, text_width, strong);
+                    ui.add_space(((32.0 - title.size().y) / 2.0).max(0.0));
+                }
                 wrapped(ui, title, strong);
                 if !description.is_empty() {
                     wrapped(ui, description, muted);
@@ -762,16 +1158,21 @@ fn row_with_leading(
             );
         }
         ui.add_space(gap);
-        // The control's [`toggle`] is named by the title.
-        ui.data_mut(|d| d.insert_temp(row_title_id(), title.to_string()));
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), height),
             Layout::right_to_left(Align::Center),
-            control,
+            |ui| named_by(ui, title, control),
         );
-        ui.data_mut(|d| d.remove::<String>(row_title_id()));
     });
-    ui.add_space(14.0);
+    ui.add_space(11.0);
+}
+
+/// Draws `control`, whose [`toggle`] or combo box is named by `title`.
+pub fn named_by<R>(ui: &mut Ui, title: &str, control: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.data_mut(|d| d.insert_temp(row_title_id(), title.to_string()));
+    let result = control(ui);
+    ui.data_mut(|d| d.remove::<String>(row_title_id()));
+    result
 }
 
 /// Where a row keeps its title while its control draws.
@@ -794,7 +1195,7 @@ pub fn stat_line(ui: &mut Ui, label: &str, value: &str) {
             let response = ui.label(RichText::new(label).size(SMALL).color(TEXT_MUTED));
             automation_id(&response, label);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add(
+                let response = ui.add(
                     Label::new(
                         RichText::new(value)
                             .family(medium())
@@ -803,6 +1204,7 @@ pub fn stat_line(ui: &mut Ui, label: &str, value: &str) {
                     )
                     .truncate(),
                 );
+                automation_id(&response, value);
             });
         },
     );
@@ -916,17 +1318,41 @@ pub fn banner(
     if color == WARNING || color == DANGER {
         note_warning(ui.ctx());
     }
-    let shown = appear(ui, ui.id().with(("banner", title)), 0.28);
+    settle_in(ui, title, |ui| {
+        banner_frame(ui, color, icon, title, body, actions_width, actions, |_| {});
+    });
+}
+
+/// A [`banner`] about several things, with `rows` for them below. It comes in
+/// once, however many they are by now.
+#[allow(clippy::too_many_arguments)]
+pub fn banner_of(
+    ui: &mut Ui,
+    id: &str,
+    icon: Icon,
+    title: &str,
+    body: &str,
+    actions_width: f32,
+    actions: impl FnOnce(&mut Ui),
+    rows: impl FnOnce(&mut Ui),
+) {
+    settle_in(ui, id, |ui| {
+        banner_frame(ui, ACCENT, icon, title, body, actions_width, actions, rows);
+    });
+}
+
+fn settle_in(ui: &mut Ui, id: &str, content: impl FnOnce(&mut Ui)) {
+    let shown = appear(ui, ui.id().with(("banner", id)), 0.28);
     ui.add_space((1.0 - shown) * 6.0);
     ui.scope(|ui| {
         ui.set_opacity(shown);
-        banner_frame(ui, color, icon, title, body, actions_width, actions);
+        content(ui);
     });
 }
 
 /// A warning or error banner (WARNING or DANGER): something stops the app
 /// working or staying current. Remember that this pass drew one.
-fn note_warning(ctx: &egui::Context) {
+pub(super) fn note_warning(ctx: &egui::Context) {
     let pass = ctx.cumulative_pass_nr();
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("warning-shown"), pass));
 }
@@ -938,6 +1364,7 @@ pub fn warning_shown(ctx: &egui::Context) -> bool {
     pass == Some(ctx.cumulative_pass_nr())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn banner_frame(
     ui: &mut Ui,
     color: Color32,
@@ -946,6 +1373,7 @@ fn banner_frame(
     body: &str,
     actions_width: f32,
     actions: impl FnOnce(&mut Ui),
+    below: impl FnOnce(&mut Ui),
 ) {
     Frame::new()
         .fill(mix(SURFACE, color, 7))
@@ -972,17 +1400,14 @@ fn banner_frame(
                         |ui| {
                             ui.set_width(text_width);
                             ui.spacing_mut().item_spacing.y = 3.0;
-                            ui.add(
-                                Label::new(
-                                    RichText::new(title)
-                                        .family(medium())
-                                        .size(BODY)
-                                        .color(mix(color, TEXT, 35)),
-                                )
-                                .wrap(),
-                            );
+                            wrapped(ui, title, |title| {
+                                RichText::new(title)
+                                    .family(medium())
+                                    .size(BODY)
+                                    .color(mix(color, TEXT, 35))
+                            });
                             if !body.is_empty() {
-                                ui.add(Label::new(muted(body)).wrap());
+                                wrapped(ui, body, muted);
                             }
                         },
                     )
@@ -994,6 +1419,7 @@ fn banner_frame(
                     actions,
                 );
             });
+            below(ui);
         });
 }
 
@@ -1067,7 +1493,7 @@ pub fn area_chart(
         painter.text(
             plot.center(),
             egui::Align2::CENTER_CENTER,
-            "Waiting for frames",
+            i18n::tr("Waiting for frames"),
             FontId::new(SMALL, FontFamily::Proportional),
             TEXT_FAINT,
         );
@@ -1181,11 +1607,19 @@ pub fn combo_rich(
         })
 }
 
+/// One line of a menu or of an opened [`combo`].
+pub fn menu_item(ui: &mut Ui, item: egui::Button<'_>) -> Response {
+    let response = ui.add(item);
+    focus_ring(ui, &response, response.rect.shrink(4.0), 4.0);
+    response
+}
+
 /// Names a [`combo`] in a row by the row's title as a screen reader reads
 /// it, in English too, with the title's English as its AutomationId, and
 /// gives it the choice it shows, in reading order, as its value. Call it
 /// after `show_ui`, which describes the combo box.
 pub fn name_combo(ui: &Ui, response: &Response, shown: &str) {
+    focus_ring(ui, response, response.rect, 8.0);
     let value = i18n::automation(shown).map_or_else(|| shown.to_string(), |names| names.name);
     let title = row_title(ui).as_deref().and_then(i18n::automation);
     response.ctx.accesskit_node_builder(response.id, |node| {
@@ -1238,115 +1672,265 @@ pub fn card_pair(
     b.end(right_ui);
 }
 
-// ── Choices ─────────────────────────────────────────────────────────────────
+// ── Cards in a row ──────────────────────────────────────────────────────────
 
-/// One of a few options, as a card: a radio mark, a title and a line under
-/// it. Setup's choices.
-pub fn choice_card(
+/// What a [`Card`] is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CardKind {
+    /// Something to read; `true` for the one to look at first.
+    Note(bool),
+    /// One of a few options, chosen or not.
+    Choice(bool),
+}
+
+pub struct Card<'a> {
+    pub kind: CardKind,
+    pub title: &'a str,
+    pub body: &'a str,
+}
+
+/// `cards` side by side, as wide as `shares` say and as tall as the tallest.
+/// `picture` paints card `n`'s picture, `picture_height` tall, from the
+/// corner and in the colour it is given.
+pub fn card_row<const N: usize>(
     ui: &mut Ui,
-    selected: bool,
-    title: &str,
-    description: &str,
-    size: egui::Vec2,
-) -> Response {
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, selected, title));
-    automation_id(&response, title);
-    if ui.is_rect_visible(rect) {
-        let hover =
+    shares: [f32; N],
+    picture_height: f32,
+    cards: [Card<'_>; N],
+    picture: impl Fn(&egui::Painter, usize, Pos2, Color32),
+) -> [Response; N] {
+    const GAP: f32 = 9.0;
+    let pad = vec2(15.0, 13.0);
+    let whole = ui.available_width() - GAP * (N as f32 - 1.0);
+    let sum: f32 = shares.iter().sum();
+    let widths = shares.map(|share| whole * share / sum);
+    let texts: [_; N] = std::array::from_fn(|n| {
+        let width = widths[n] - 2.0 * pad.x;
+        let bold = |text: String| {
+            RichText::new(text)
+                .family(semibold())
+                .size(14.0)
+                .color(TEXT)
+        };
+        (
+            wrapped_galley(ui, cards[n].title, width, bold),
+            wrapped_galley(ui, cards[n].body, width, muted),
+        )
+    });
+    let tallest = texts
+        .iter()
+        .map(|(title, body)| title.size().y + 2.0 + body.size().y)
+        .fold(0.0, f32::max);
+    let height = picture_height + 8.0 + tallest + 2.0 * pad.y;
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let base = ui.id().with("cards");
+    let mut left = row.left();
+    std::array::from_fn(|n| {
+        let rect = Rect::from_min_size(pos2(left, row.top()), vec2(widths[n], height));
+        left = rect.right() + GAP;
+        let card = &cards[n];
+        let sense = match card.kind {
+            CardKind::Note(_) => Sense::hover(),
+            CardKind::Choice(_) => Sense::click(),
+        };
+        let response = ui.interact(rect, base.with(n), sense);
+        let animate = |name: &str, on| {
             ui.ctx()
-                .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
-        let chosen = ui
-            .ctx()
-            .animate_bool_with_time(response.id.with("selected"), selected, 0.14);
+                .animate_bool_with_time(response.id.with(name), on, 0.14)
+        };
+        let (fill, border, art) = match card.kind {
+            CardKind::Note(true) => (mix(SURFACE, ACCENT, 3), mix(SURFACE, ACCENT, 35), ACCENT),
+            CardKind::Note(false) => (SURFACE, BORDER, TEXT_MUTED),
+            CardKind::Choice(chosen) => {
+                let hover = animate("hover", response.hovered());
+                let chosen = animate("chosen", chosen);
+                (
+                    SURFACE
+                        .lerp_to_gamma(SURFACE_RAISED, hover)
+                        .lerp_to_gamma(mix(SURFACE, ACCENT, 6), chosen),
+                    BORDER.lerp_to_gamma(ACCENT, chosen),
+                    TEXT_FAINT.lerp_to_gamma(ACCENT, chosen),
+                )
+            }
+        };
         ui.painter().rect(
             rect,
-            10.0,
-            SURFACE
-                .lerp_to_gamma(SURFACE_RAISED, hover)
-                .lerp_to_gamma(mix(SURFACE, ACCENT, 7), chosen),
-            Stroke::new(1.0, BORDER_STRONG.lerp_to_gamma(ACCENT, chosen)),
+            12.0,
+            fill,
+            Stroke::new(1.0, border),
             StrokeKind::Inside,
         );
-        focus_ring(ui, &response, rect, 10.0);
-        // The radio mark.
-        let mark = pos2(rect.left() + 22.0, rect.top() + 22.0);
-        ui.painter().circle_stroke(
-            mark,
-            7.0,
-            Stroke::new(1.5, TEXT_FAINT.lerp_to_gamma(ACCENT, chosen)),
+        focus_ring(ui, &response, rect, 12.0);
+        let corner = rect.min + pad;
+        picture(ui.painter(), n, corner, art);
+        let (title, body) = &texts[n];
+        let title_at = corner + vec2(0.0, picture_height + 8.0);
+        ui.painter().galley(title_at, title.clone(), TEXT);
+        ui.painter().galley(
+            title_at + vec2(0.0, title.size().y + 2.0),
+            body.clone(),
+            TEXT_MUTED,
         );
-        if chosen > 0.0 {
-            ui.painter()
-                .circle_filled(mark, 3.5 * chosen, ACCENT.gamma_multiply(chosen));
+        // What it says under its title goes with it for a screen reader.
+        let spoken = |text: &str| i18n::reading_order(text).unwrap_or_else(|| text.to_string());
+        let described = spoken(card.body);
+        match card.kind {
+            CardKind::Note(_) => {
+                response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, card.title))
+            }
+            CardKind::Choice(chosen) => response.widget_info(|| {
+                WidgetInfo::selected(WidgetType::RadioButton, ui.is_enabled(), chosen, card.title)
+            }),
         }
-        let text_rect = Rect::from_min_max(
-            pos2(rect.left() + 42.0, rect.top() + 13.0),
-            pos2(rect.right() - 14.0, rect.bottom() - 10.0),
-        );
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(text_rect)
-                .layout(Layout::top_down(Align::Min)),
-        );
-        child.spacing_mut().item_spacing.y = 2.0;
-        wrapped(&mut child, title, strong);
-        if !description.is_empty() {
-            wrapped(&mut child, description, muted);
+        automation_id(&response, card.title);
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            node.set_description(described);
+        });
+        match card.kind {
+            CardKind::Note(_) => response,
+            CardKind::Choice(_) => response.on_hover_cursor(CursorIcon::PointingHand),
         }
-    }
+    })
+}
+
+/// A quiet, underlined action among small text.
+pub fn quiet_link(ui: &mut Ui, label: &str) -> Response {
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        FontId::new(SMALL, FontFamily::Proportional),
+        Color32::PLACEHOLDER,
+    );
+    let size = vec2(galley.size().x, galley.size().y.max(22.0));
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    automation_id(&response, label);
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    let color = TEXT_MUTED.lerp_to_gamma(TEXT, hover);
+    let text = Rect::from_center_size(rect.center(), galley.size());
+    ui.painter().hline(
+        text.x_range(),
+        text.bottom() + 1.0,
+        Stroke::new(1.0, color.gamma_multiply(0.35)),
+    );
+    ui.painter().galley(text.min, galley, color);
+    focus_ring(ui, &response, rect.expand2(vec2(3.0, 0.0)), 5.0);
     response.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-/// A compact option showing `text` in its own font: a language in setup.
-/// `id` is its AutomationId, its name in English.
-pub fn choice_tile(
-    ui: &mut Ui,
-    selected: bool,
-    text: RichText,
-    id: &str,
-    size: egui::Vec2,
-) -> Response {
+/// The GitHub star among small text, filled once it was clicked.
+pub fn star_link(ui: &mut Ui, filled: bool, label: &str) -> Response {
+    const STAR: f32 = 14.0;
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        FontId::new(SMALL, FontFamily::Proportional),
+        Color32::PLACEHOLDER,
+    );
+    let size = vec2(STAR + 6.0 + galley.size().x, galley.size().y.max(22.0));
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    response
-        .widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, true, selected, text.text()));
-    automation_id_as(&response, id, text.text());
-    if ui.is_rect_visible(rect) {
-        let hover =
-            ui.ctx()
-                .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
-        let chosen = ui
-            .ctx()
-            .animate_bool_with_time(response.id.with("selected"), selected, 0.14);
-        ui.painter().rect(
-            rect,
-            9.0,
-            SURFACE
-                .lerp_to_gamma(SURFACE_RAISED, hover)
-                .lerp_to_gamma(mix(SURFACE, ACCENT, 7), chosen),
-            Stroke::new(1.0, BORDER_STRONG.lerp_to_gamma(ACCENT, chosen)),
-            StrokeKind::Inside,
-        );
-        focus_ring(ui, &response, rect, 9.0);
-        let galley = WidgetText::from(text.size(13.5).color(TEXT)).into_galley(
-            ui,
-            Some(TextWrapMode::Truncate),
-            rect.width() - 44.0,
-            FontSelection::Default,
-        );
-        let pos = pos2(rect.left() + 14.0, rect.center().y - galley.size().y / 2.0);
-        ui.painter().galley(pos, galley, TEXT);
-        if chosen > 0.0 {
-            icons::paint(
-                ui.painter(),
-                Rect::from_center_size(
-                    pos2(rect.right() - 18.0, rect.center().y),
-                    vec2(14.0, 14.0),
-                ),
-                Icon::Check,
-                ACCENT.gamma_multiply(chosen),
-            );
-        }
-    }
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    automation_id(&response, label);
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    let color = TEXT_MUTED.lerp_to_gamma(TEXT, hover);
+    let star = pos2(rect.left() + STAR / 2.0, rect.center().y);
+    let tone = if filled { ACCENT } else { color };
+    icons::paint_star(ui.painter(), star, 6.0, 0.0, tone, filled);
+    let text = pos2(
+        rect.left() + STAR + 6.0,
+        rect.center().y - galley.size().y / 2.0,
+    );
+    ui.painter().galley(text, galley, color);
+    focus_ring(ui, &response, rect.expand2(vec2(3.0, 0.0)), 5.0);
     response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// An icon with its name, for the bar at the top of the window.
+pub fn tool_button(ui: &mut Ui, icon: Icon, label: &str) -> Response {
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        FontId::new(13.0, medium()),
+        Color32::PLACEHOLDER,
+    );
+    let size = vec2(galley.size().x + 42.0, 30.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+    automation_id(&response, label);
+    let hover =
+        ui.ctx()
+            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
+    ui.painter()
+        .rect_filled(rect, 7.0, CANVAS.lerp_to_gamma(SURFACE_RAISED, hover));
+    let color = TEXT_MUTED.lerp_to_gamma(TEXT, hover);
+    icons::paint(
+        ui.painter(),
+        Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(16.0, 16.0)),
+        icon,
+        color,
+    );
+    ui.painter().galley(
+        pos2(rect.left() + 32.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
+    focus_ring(ui, &response, rect, 7.0);
+    response.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+/// How wide [`letter_sizes`] is.
+pub const LETTER_SIZES: f32 = 114.0;
+
+/// Three letters, small to big: how large text is on the iPad. `names` say
+/// what each does. The one the user clicked, also the chosen one.
+pub fn letter_sizes(ui: &mut Ui, chosen: Option<usize>, names: [&str; 3]) -> Option<usize> {
+    const WIDTH: f32 = (LETTER_SIZES - 6.0) / 3.0;
+    let (outer, _) = ui.allocate_exact_size(vec2(LETTER_SIZES, BUTTON_HEIGHT), Sense::hover());
+    ui.painter().rect(
+        outer,
+        10.0,
+        CANVAS,
+        Stroke::new(1.0, BORDER),
+        StrokeKind::Inside,
+    );
+    let id = ui.id().with("letter-sizes");
+    let mut picked = None;
+    for (n, name) in names.into_iter().enumerate() {
+        let rect = Rect::from_min_size(
+            outer.min + vec2(3.0 + n as f32 * WIDTH, 3.0),
+            vec2(WIDTH, BUTTON_HEIGHT - 6.0),
+        );
+        let selected = chosen == Some(n);
+        let response = ui.interact(rect, id.with(n), Sense::click());
+        response.widget_info(|| {
+            WidgetInfo::selected(WidgetType::RadioButton, ui.is_enabled(), selected, name)
+        });
+        automation_id(&response, name);
+        if response.clicked() {
+            picked = Some(n);
+        }
+        let on = ui
+            .ctx()
+            .animate_bool_with_time(response.id.with("on"), selected, 0.14);
+        ui.painter()
+            .rect_filled(rect, 7.0, CANVAS.lerp_to_gamma(SURFACE_HOVER, on));
+        let color = if response.hovered() {
+            TEXT
+        } else {
+            TEXT_MUTED.lerp_to_gamma(TEXT, on)
+        };
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "A",
+            FontId::new([12.0, 15.5, 19.0][n], medium()),
+            color,
+        );
+        focus_ring(ui, &response, rect, 7.0);
+        response
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(name);
+    }
+    picked
 }

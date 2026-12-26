@@ -338,7 +338,7 @@ final class TabletConnectionTests: XCTestCase {
             let accepted = await Task.detached { host.acceptSession(status: status, hostCaps: HelloAck.hostCapTablet) }.value
             XCTAssertTrue(accepted)
             try await until { manager.state == .disconnected }
-            XCTAssertTrue(manager.connectionError?.contains("Control PC") == true)
+            XCTAssertTrue(manager.connectionError?.contains("Touch controls the computer") == true)
             XCTAssertFalse(manager.sessionTabletMode)
             XCTAssertFalse(manager.sessionWantsInput)
         }

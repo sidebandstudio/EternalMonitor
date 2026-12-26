@@ -1,3 +1,4 @@
+import EternalTransportV3
 import Foundation
 
 /// Parses the `eternaldisplay://host:port` pairing links the host renders as
@@ -6,6 +7,8 @@ import Foundation
 enum PairingCode {
     enum ParseError: Error, Equatable {
         case wrongScheme
+        /// It leads to this app, for those who don't have it yet.
+        case thisApp
         case missingHost
         case missingOrInvalidPort
         case invalidToken
@@ -13,12 +16,21 @@ enum PairingCode {
 
     static let scheme = "eternaldisplay"
 
-    static func parse(_ value: String) -> Result<(host: String, port: UInt16, token: Data?), ParseError> {
+    /// The computer shows this code before the one that connects.
+    private static func isThisApp(_ value: String) -> Bool {
+        [Distribution.appStoreURL, UpdateChecker.joinURL].contains { value.hasPrefix($0.absoluteString) }
+    }
+
+    /// Where the PC is and what to pair with: the code's key, or for a PC
+    /// that seals its connection `scan`, with `token` naming the PC
+    /// (`PairingStore.reference`).
+    static func parse(_ value: String, privately: Bool = PrivateConnection.isOn)
+        -> Result<(host: String, port: UInt16, token: Data?, scan: Invitation?), ParseError> {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let components = URLComponents(string: trimmed),
               components.scheme?.lowercased() == scheme
         else {
-            return .failure(.wrongScheme)
+            return .failure(isThisApp(trimmed) ? .thisApp : .wrongScheme)
         }
         // URLComponents keeps the brackets on IPv6 literals ("[fe80::1]");
         // NWConnection wants the bare address.
@@ -43,6 +55,7 @@ enum PairingCode {
             token = Data(stride(from: 0, to: 32, by: 2).compactMap { UInt8(String(characters[$0...$0 + 1]), radix: 16) })
             guard let token, token.contains(where: { $0 != 0 }) else { return .failure(.invalidToken) }
         }
-        return .success((host, UInt16(rawPort), token))
+        let scan = privately ? Invitation(qr: trimmed) : nil
+        return .success((host, UInt16(rawPort), scan.map { PairingStore.reference($0.hostId) } ?? token, scan))
     }
 }

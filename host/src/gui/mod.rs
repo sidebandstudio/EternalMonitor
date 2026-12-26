@@ -1,79 +1,178 @@
-//! The host window: connection status, pairing, diagnostics and settings.
+//! The host window: the desk with this PC and the iPad, Settings and live
+//! numbers.
 //!
 //! Automation contract, shared with `scripts/win/Inspect-Host.ps1` and
 //! `tests/gui_snapshots.rs`. Keep these names when changing copy:
-//! - navigation buttons "Stream", "Performance" and "Settings";
-//! - the "QR code" button, which opens a dialog labelled "QR code";
-//! - on Stream, the "Pairing", "USB connection" and "PC audio" rows, and a
-//!   "Connected iPad" card that lists "Decode rate" and "Repaired fragments"
-//!   (or "Waiting for an iPad" when nobody is connected);
-//! - on Settings, the "Encoder input" row, under "Troubleshooting", which
-//!   opens when clicked;
-//! - at the top of Stream, the "Mirror my screen" and "Second screen" choice.
-//! - in the sidebar, "Send feedback" and the GitHub star card (see
-//!   `feedback_panel.rs`);
-//! - in first-run setup, "Next", "Back", "Skip setup" and "Done".
+//! - in the bar at the top, "Help" and "Settings", or "Back" on a page
+//!   opened from them; Help offers "Fix a problem", "Check connection", "Send
+//!   feedback" and "What's new"; "Update" is there once Later was said three
+//!   times, and "What's new" while it waits;
+//! - in the line at the bottom, "Later" and "Update now" when there is an
+//!   update, "When I'm done" too while an iPad is connected, then "Cancel";
+//! - on "What's new in EternalMonitor", see [`whats_new`];
+//! - on a new install, until the first picture, "Skip" at the bottom ends
+//!   the first start ([`welcome`]). It begins with the image "Code for the
+//!   app" and "I have it already", which leads to the image "QR code"; there
+//!   the button for help is "It can't find this PC". In Help, "Show the first
+//!   start again" brings it back. An update is offered, and What's new comes,
+//!   only when it is over;
+//! - on the home page while no iPad is connected, the image "QR code", or
+//!   "Connect another iPad" to get it, and "My iPad can't find this PC";
+//! - on "Fix it", its title, "Stop" while it looks, "Done" once it works,
+//!   and "Send report", "See the report" and "Don't send" when it doesn't;
+//! - on the home page while one is, the "Second screen", "Mirror" and
+//!   "Graphics tablet" choice and "Disconnect";
+//! - there too, once an iPad was connected, "iPad settings" for its own
+//!   settings and the "Picture", and the switch "Streaming";
+//! - on Settings, "Advanced", which opens when clicked, with the
+//!   "Streaming", "Address", "USB connection", "PC audio" and "Encoder input"
+//!   rows and the "Performance" button;
+//! - on Performance, a "Connected iPad" card that lists "Decode rate" and
+//!   "Repaired fragments" (or "Waiting for an iPad" when nobody is
+//!   connected).
 //!
 //! In another language these widgets show and are named by the translation,
 //! and keep their English name as their UI Automation AutomationId (AccessKit
 //! `author_id`, see `widgets::automation_id`): scripts and tests find them by
 //! that id first, then by name, so the same name works in every language.
+//!
+//! The Mac host's window ([`Platform::Mac`]) names this Mac and the iPhone
+//! or iPad where the Windows window says PC and iPad ([`Platform::says`]).
+//! The home page is the same, without Graphics tablet and turning, and what
+//! is in the way there may be a permission ([`mac_permission`]). It leaves
+//! out what only works on Windows: which screen to show, the second screen's
+//! size and direction, the graphics card, encoder and window drawing rows,
+//! the connection check, starting with Windows and the tray. It has no updates
+//! (`Updater::off`): no checks and no line about them, and a version mismatch
+//! only says which side is older. What's new is the same.
 
+mod agent_asks;
+mod cable_window;
+mod camera_card;
 mod connection_check;
+mod desk;
 mod driver_wait;
 mod feedback_panel;
+mod first_look;
 mod fonts;
+mod home;
 mod icons;
+mod mac_permission;
+#[cfg(target_os = "macos")]
+mod mac_quit;
+mod name_box;
+mod notices;
+mod page_agents;
+mod page_buttons;
+mod page_device;
+mod page_fix;
+mod page_obs;
 mod page_performance;
 mod page_settings;
-mod page_stream;
-mod page_troubleshooting;
 mod port_notice;
+mod quit_ask;
 pub(crate) mod renderer;
-mod setup;
+mod screen_asks;
+mod settings_advanced;
 mod sign_in;
+mod star_ask;
+mod store_code;
+mod streaming;
+mod tablet_monitor;
+#[cfg(all(debug_assertions, feature = "test-hooks"))]
+pub mod test_window;
 mod theme;
+mod tour;
 #[cfg(any(windows, test))]
 mod tray;
+#[cfg(windows)]
+pub(crate) use tray::ClosingSign;
+mod scenes;
+#[cfg(windows)]
+mod tray_icon;
+mod try_beta;
 mod update_banner;
-mod update_toast;
+mod welcome;
+mod whats_new;
 mod widgets;
+#[cfg(windows)]
+mod window_bar;
 
+#[cfg(debug_assertions)]
+#[doc(hidden)]
+pub use page_fix::set_fix_pc;
 pub use sign_in::ShowRequests;
 
 use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, pos2, vec2, Color32, Frame, Margin, Rect, Sense, Stroke, StrokeKind};
-use qrcode::{Color as QrModuleColor, QrCode};
+use eframe::egui::{self, pos2, vec2, Color32, Frame, Rect, Sense};
 use tracing::{info, warn};
 
 use crate::autostart::{first_lan_ipv4, read_startup_registry, set_startup_registry};
 use crate::capture::recovery::CaptureBlock;
 use crate::capture::{listing, OutputInfo};
-use crate::control::{CaptureTarget, GuiControl};
+use crate::control::{CaptureTarget, GuiControl, Presence};
 use crate::gpu_preference::{Change, Preference, SwitchRecord};
 use crate::handoff::Handoff;
-use crate::i18n::{self, tr, trf, Lang};
+use crate::i18n::{self, join, tr, trf, Lang};
+use crate::pairing::NewPairing;
+use crate::picture::Picture;
 use crate::relaunch::Reason;
 use crate::settings::SettingsFile;
 use crate::stats::PIPELINE_STATS;
 use crate::supervisor::StreamStatus;
+use crate::transport::cable::{self, Wish};
 use crate::transport::link::{LinkId, PeerId};
 use crate::transport::session::ClientInfo;
 use crate::troubleshooting::{Overrides, WindowDrawing};
 use eternal_wire::v2::control::ReceiverReport;
 
 use icons::Icon;
+use mac_permission::Permission;
 use theme::*;
-use widgets::Tone;
+
+/// Which host the window is for. Chosen at run time rather than by `cfg`,
+/// because the snapshot tests render the Windows window on macOS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    Windows,
+    Mac,
+}
+
+impl Platform {
+    /// The window's words on this host: `windows` exactly as the Windows
+    /// window has always said it, or the Mac window's, which names this Mac
+    /// and the iPhone or iPad.
+    pub(crate) fn says(self, windows: &'static str, mac: &'static str) -> &'static str {
+        match self {
+            Self::Windows => windows,
+            Self::Mac => mac,
+        }
+    }
+
+    pub fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Mac
+        } else {
+            Self::Windows
+        }
+    }
+}
 
 #[derive(PartialEq, Eq, Clone, Copy, Hash, Debug)]
 enum Page {
-    Stream,
+    Home,
     Performance,
     Settings,
+    Agents,
+    Fix,
+    Device,
+    Buttons,
+    Obs,
+    WhatsNew,
+    Changes,
 }
 
 struct StatsSnapshot {
@@ -104,10 +203,10 @@ struct StatsSnapshot {
     usb_devices: usize,
     usb_link_state: String,
     usb_cabled_devices: usize,
-    apple_devices_installed: bool,
+    usb_ipads: usize,
+    cable: crate::transport::cable::View,
     usb_frames_dropped: u64,
     target_addr: String,
-    latency_ms: f64,
     bandwidth_mbps: f64,
     encode_time_history: Vec<f64>,
     pipeline_running: bool,
@@ -148,10 +247,10 @@ impl StatsSnapshot {
             usb_devices: s.usb_devices,
             usb_link_state: s.usb_link_state.clone(),
             usb_cabled_devices: s.usb_cabled_devices,
-            apple_devices_installed: s.apple_devices_installed,
+            usb_ipads: s.usb_ipads,
+            cable: s.cable,
             usb_frames_dropped: s.usb_frames_dropped,
             target_addr: s.target_addr.clone(),
-            latency_ms: s.latency_ms,
             bandwidth_mbps: s.bandwidth_mbps,
             encode_time_history: s.encode_time_history.iter().copied().collect(),
             pipeline_running: s.pipeline_running,
@@ -163,6 +262,18 @@ impl StatsSnapshot {
     }
 }
 
+impl StatsSnapshot {
+    fn online(&self) -> bool {
+        has_address(&self.listen_addr)
+    }
+}
+
+/// This PC has an address iPads can reach: `detect_local_ip` says
+/// "unknown:<port>" when no network adapter is up.
+pub(crate) fn has_address(listen_addr: &str) -> bool {
+    !listen_addr.is_empty() && !listen_addr.starts_with("unknown")
+}
+
 /// The connected iPad, if any, read once per frame.
 struct ClientSnapshot {
     info: Option<ClientInfo>,
@@ -171,18 +282,38 @@ struct ClientSnapshot {
     report: Option<ReceiverReport>,
     /// Why Windows is withholding the screen from it, if it is.
     capture_block: Option<CaptureBlock>,
+    /// What macOS still wants from the user first, if anything.
+    permission: Option<Permission>,
 }
 
 impl ClientSnapshot {
     fn take(control: &GuiControl) -> Self {
+        let capture_block = *control.shared.capture_block.lock();
+        #[cfg(target_os = "macos")]
+        let input_blocked = *control.shared.input_blocked.lock();
         let session = control.shared.session.lock();
+        #[cfg(target_os = "macos")]
+        let permission = {
+            let refused = control.shared.local_network_refused.load(Ordering::SeqCst);
+            let unreachable = refused && session.peer().is_none();
+            Permission::missing(capture_block, unreachable, input_blocked)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let permission = None;
         Self {
             info: session.client_info(),
             peer: session.peer(),
             session_id: session.session_id(),
             report: session.last_report(),
-            capture_block: *control.shared.capture_block.lock(),
+            capture_block,
+            permission,
         }
+    }
+
+    /// The device that shows a picture or draws: not one with only its
+    /// buttons.
+    fn viewer(&self) -> Option<&ClientInfo> {
+        self.info.as_ref().filter(|info| !info.only_deck())
     }
 
     /// Whether an iPad is streaming over the USB cable right now.
@@ -200,7 +331,7 @@ impl ClientSnapshot {
     }
 }
 
-/// What the header says about the stream as a whole.
+/// The stream as a whole.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StreamState {
     Off,
@@ -219,13 +350,17 @@ impl StreamState {
     fn of(snap: &StatsSnapshot, client: &ClientSnapshot) -> Self {
         let status = snap.stream_status.unwrap_or(if snap.pipeline_running {
             StreamStatus::Running
+        } else if crate::startup::port::held().is_some() {
+            // The port check may find a holder before the supervisor
+            // publishes a status.
+            StreamStatus::WaitingForPort
         } else {
             StreamStatus::Stopped
         });
         Self::from_status(
             status,
             client.info.is_some(),
-            client.capture_block.is_some(),
+            client.capture_block.is_some() && client.viewer().is_some(),
         )
     }
 
@@ -241,35 +376,10 @@ impl StreamState {
             StreamStatus::Running => Self::Streaming,
         }
     }
-
-    fn color(self) -> Color32 {
-        match self {
-            Self::Off | Self::WaitingForPort | Self::ShuttingDown => TEXT_FAINT,
-            StreamState::Ready | StreamState::Streaming => ACCENT,
-            Self::Paused | Self::Recovering | Self::Starting => WARNING,
-        }
-    }
-
-    fn dot(self) -> widgets::Dot {
-        match self {
-            Self::Off
-            | Self::Paused
-            | Self::Starting
-            | Self::Recovering
-            | Self::WaitingForPort
-            | Self::ShuttingDown => widgets::Dot::Idle,
-            StreamState::Ready => widgets::Dot::Ready,
-            StreamState::Streaming => widgets::Dot::Live,
-        }
-    }
 }
 
-// The same two names appear on the iPad, in SETUP.md and on the website.
-const CAPTURE_AUTO_LABEL: &str = "Mirror my screen";
-const CAPTURE_VIRTUAL_LABEL: &str = "Second screen";
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ScreenMode {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenMode {
     Mirror,
     Second,
     Tablet,
@@ -301,6 +411,30 @@ struct History {
     send_fps: VecDeque<f32>,
     bandwidth_mbps: VecDeque<f32>,
     last_sample: Option<Instant>,
+}
+
+/// This PC's address is worked out again this often while no iPad is
+/// connected, in the window's own seconds.
+const READ_ADDRESS_EVERY: f64 = 3.0;
+
+/// The window as it first opens.
+const WINDOW_SIZE: egui::Vec2 = vec2(820.0, 640.0);
+/// Pages grow with the window up to this.
+const PAGE_WIDTH: f32 = 880.0;
+
+/// What a wide window leaves on each side of a page.
+fn page_side(window: f32) -> f32 {
+    ((window - PAGE_WIDTH) / 2.0).max(28.0)
+}
+
+/// Where a bar has its text and buttons, in line with the page. The buttons
+/// at its end have a margin of their own.
+fn over_the_page(ui: &egui::Ui) -> Rect {
+    let mut bar = ui.max_rect();
+    let side = page_side(bar.width());
+    bar.min.x += side;
+    bar.max.x -= side - 10.0;
+    bar
 }
 
 const HISTORY_SAMPLES: usize = 240; // one minute at 4 Hz
@@ -344,38 +478,82 @@ enum Copied {
     Address,
     Logs,
     Email,
+    AgentLine(crate::agents::Agent),
 }
 
 pub struct AnalyzerApp {
     control: GuiControl,
+    platform: Platform,
+    /// `SettingsFile::mac_second_screen`, as the home page shows it.
+    #[cfg(target_os = "macos")]
+    settings_mac_second_screen: bool,
+    /// The user was sent to System Settings for Screen Recording.
+    sent_for_screen_recording: bool,
+    /// The app's quit path: see [`Self::quitting_with`].
+    #[cfg(target_os = "macos")]
+    quit: Option<Box<dyn FnOnce() + Send>>,
     page: Page,
     settings_bitrate_mbps: f32,
     settings_fps_target: u32,
+    /// Sharper or Smoother, once picked and until a number is set by hand.
+    settings_picture: Option<Picture>,
     settings_encoder_input: crate::encoder::input::EncoderInput,
     settings_check_updates: bool,
+    /// iPhones connect as well as iPads.
+    goes_with_iphones: bool,
+    /// The app that goes with this build: the finished one or the Beta.
+    build: store_code::Store,
+    /// As the last pass ended, Escape was for something open on the page.
+    escape_is_taken: bool,
     settings_beta_updates: bool,
+    settings_try_beta: bool,
+    /// The code for the app's Beta, while Settings shows it.
+    beta_code: (bool, store_code::StoreCode),
     updates: crate::updates::Updater,
-    update_notices: std::sync::mpsc::Receiver<String>,
-    /// The update popup is on screen; it stays until a button is chosen.
-    update_popup_open: bool,
+    /// The line about updates, also while it closes.
+    update_line: Option<update_banner::Line>,
+    /// "What's new" is open there.
+    update_more: bool,
+    update_fixes: bool,
+    /// Later was just clicked, and what comes of it.
+    update_said: Option<(crate::updates::Again, f64)>,
+    news: whats_new::WhatsNew,
+    cable_window_open: bool,
     /// A restarted update waits for decoded video even after its banner is dismissed.
     update_video: update_banner::UpdateVideo,
     connection_check: Option<connection_check::Check>,
-    /// When an iPad last had a session, for the popup's quiet period. Starts
-    /// at launch: after a login start, a USB iPad connects within seconds.
-    ipad_last_seen: Option<Instant>,
-    popup_quiet: Duration,
+    fix: page_fix::FixIt,
     /// "Your iPad app is out of date" was dismissed for this run.
     ipad_notice_dismissed: bool,
+    /// "Let it connect" was clicked, and no iPad has tried again since.
+    older_let_in: Option<crate::ipads::Knock>,
     settings_packet_size: u32,
-    /// Last settings error worth showing (the autostart registry write or a
-    /// pairing reset).
-    settings_error: Option<String>,
+    /// Windows refused the last change to opening with Windows.
+    start_refused: bool,
+    /// Why the last new code or key couldn't be made.
+    pairing_error: Option<String>,
+    /// The device the question before Remove is about.
+    removing: Option<NewPairing>,
+    /// The notice about several new pairings shows each of them.
+    pairings_open: bool,
+    address_read: Option<f64>,
     settings_start_on_boot: bool,
+    /// The one question after the first picture hasn't been answered.
+    ask_start_on_boot: bool,
+    /// The short tour is still to come with a picture.
+    tour_due: bool,
+    tour: tour::Tour,
+    /// The first start, until the first picture.
+    welcome: Option<welcome::Welcome>,
     settings_keep_running_in_tray: bool,
+    settings_camera: bool,
     tray_icon_used: bool,
     #[cfg(windows)]
     tray: tray::Tray,
+    /// The question about the camera on the iPad was mentioned next to the
+    /// clock.
+    #[cfg(windows)]
+    camera_noted: bool,
     settings_hevc_enabled: bool,
     settings_vdd_match: bool,
     settings_vdd_orientation: crate::vdd_settings::Orientation,
@@ -388,34 +566,44 @@ pub struct AnalyzerApp {
     /// The display the graphics tablet maps to, empty for the main one.
     /// Mirror keeps its own choice above.
     settings_tablet_display: String,
-    /// This iPad's app can't be a graphics tablet, and the PC was one. Said
-    /// while it is connected, and when that began.
-    no_tablet: Option<(u64, Option<Instant>)>,
-    // Return to the monitor the user chose when leaving Second screen.
-    last_mirror: String,
+    /// The monitor Mirror shows, whichever mode is chosen.
+    mirror_display: String,
     /// Cached enumerated outputs for the capture-display picker; refreshed on demand.
     available_outputs: Vec<OutputInfo>,
     /// A change that only takes effect when the stream restarts.
     restart_pending: bool,
-    show_qr_modal: bool,
-    qr_cache: Option<(String, QrCode)>,
+    home: home::Home,
+    buttons: page_buttons::Buttons,
+    obs: page_obs::ObsPage,
+    /// The iPad that showed a picture last.
+    last_ipad: Option<crate::settings::KnownIpad>,
+    ipad_fit: Vec<crate::settings::IpadFit>,
+    asks: screen_asks::ScreenAsks,
+    device: page_device::DevicePage,
+    agents: agent_asks::AgentAsks,
+    agents_page: page_agents::AgentsPage,
     /// The home network address offered under a VPN's or virtual switch's.
     address_hint: crate::network::HintCache,
     copied: Option<(Copied, Instant)>,
     /// The Send feedback dialog, while open.
     feedback: Option<feedback_panel::Draft>,
+    /// What was written there when it closed without its Close button.
+    feedback_kept: Option<feedback_panel::Draft>,
     feedback_ask: crate::feedback::Ask,
     star_clicked: bool,
-    /// Settings > Troubleshooting is open.
-    troubleshooting_open: bool,
+    star: star_ask::StarQuestion,
+    /// Settings > Advanced is open.
+    advanced_open: bool,
+    /// What Share technical details sends is spelled out.
+    diagnostics_open: bool,
     /// The networks Listen on offers, by name with their address, listed
-    /// when Troubleshooting opens.
+    /// when Advanced opens.
     listen_choices: crate::network::ListenChoices,
-    /// Which Troubleshooting values an environment variable fixes.
+    /// Which values under Advanced an environment variable fixes.
     overrides: Overrides,
     settings_window_drawing: WindowDrawing,
     /// EternalMonitor's own Windows graphics preference value, read when
-    /// Troubleshooting opens.
+    /// Advanced opens.
     gpu_value: Option<String>,
     /// A graphics card choice waiting for "Restart EternalMonitor".
     gpu_choice: Option<Change>,
@@ -429,6 +617,7 @@ pub struct AnalyzerApp {
     /// update a restart refused, while what refused it hands over.
     restart_refused: Option<Reason>,
     update_refused: bool,
+    quit_ask: quit_ask::QuitAsk,
     history: History,
     quality: QualityMeter,
     /// The logo for a scale and the window renderer's device it was made
@@ -436,11 +625,12 @@ pub struct AnalyzerApp {
     logo: Option<(f32, u64, egui::TextureHandle)>,
     /// The saved language choice (see `i18n::resolve`).
     settings_language: Option<String>,
+    /// The saved `transport_v3` setting, kept as read: no control changes
+    /// it yet.
+    settings_transport_v3: bool,
     /// A language whose fonts were just installed; it shows from the next
     /// frame, when egui uses them.
     pending_language: Option<Lang>,
-    /// First-run setup, while open.
-    setup: Option<setup::Setup>,
     /// Windows started this launch at sign-in, until the window is like any
     /// other ([`sign_in::SignIn`]).
     sign_in: Option<sign_in::SignIn>,
@@ -454,7 +644,19 @@ pub struct AnalyzerApp {
 
 impl AnalyzerApp {
     pub fn new(cc: &eframe::CreationContext<'_>, control: GuiControl) -> Self {
+        Self::for_platform(cc, control, Platform::current())
+    }
+
+    pub fn for_platform(
+        cc: &eframe::CreationContext<'_>,
+        control: GuiControl,
+        platform: Platform,
+    ) -> Self {
         renderer::remember_window(cc);
+        first_look::dark(cc);
+        #[cfg(windows)]
+        window_bar::ours(cc);
+        widgets::set_reduced_motion(&cc.egui_ctx, reduced_motion(platform));
         // Load persisted settings first; values fall back to the live runtime state when the
         // file is missing or unreadable.
         let persisted = SettingsFile::load();
@@ -507,7 +709,14 @@ impl AnalyzerApp {
         // Apply the persisted capture display into SharedControl so the next stream restart
         // honors it (same model as encoder_override — the first pipeline run started before
         // the GUI loaded settings).
-        control.shared.restore_tablet_mode(persisted.tablet_mode);
+        // The Mac host has no tablet mode yet.
+        control
+            .shared
+            .restore_tablet_mode(persisted.tablet_mode && platform == Platform::Windows);
+        control
+            .shared
+            .mark_pen
+            .store(persisted.tablet_ring, Ordering::SeqCst);
         let settings_tablet_display = persisted.tablet_display.clone().unwrap_or_default();
         *control.shared.tablet_target.lock() =
             CaptureTarget::from_setting(persisted.tablet_display.as_deref());
@@ -534,10 +743,15 @@ impl AnalyzerApp {
             .shared
             .hevc_enabled
             .store(overrides.hevc.value, Ordering::SeqCst);
+        let sound_on_device = persisted.sound_on_device(platform == Platform::Mac);
         control
             .shared
             .audio_enabled
-            .store(persisted.stream_audio, Ordering::SeqCst);
+            .store(sound_on_device, Ordering::SeqCst);
+        control.shared.computer_plays_too.store(
+            persisted.computer_plays_too(platform == Platform::Mac),
+            Ordering::SeqCst,
+        );
 
         // The registry is the ground truth; an entry that is on is written
         // again for the current exe, with the sign-in argument.
@@ -547,74 +761,122 @@ impl AnalyzerApp {
 
         #[cfg(windows)]
         let tray = tray::Tray::new(cc, persisted.keep_running_in_tray);
-        let (send_update_notice, update_notices) = std::sync::mpsc::channel();
-        let updates = {
+        // The updater fetches and starts the Windows installer. The Mac host
+        // has no updates yet: it never checks or offers one.
+        let updates = if platform == Platform::Mac {
+            crate::updates::Updater::off()
+        } else {
             let ctx = cc.egui_ctx.clone();
             crate::updates::Updater::start(
                 persisted.check_for_updates,
-                persisted.beta_updates,
+                persisted.gets_betas(env!("CARGO_PKG_VERSION")),
                 control.shared.session.clone(),
                 control.shared.handoff.clone(),
-                std::sync::Arc::new(move |version: Option<&str>| {
-                    if let Some(version) = version {
-                        let _ = send_update_notice.send(version.to_owned());
-                    }
-                    ctx.request_repaint();
-                }),
+                std::sync::Arc::new(move || ctx.request_repaint()),
             )
         };
         *control.shared.encoder_input.lock() = overrides.encoder_input.value;
+        let ctx = cc.egui_ctx.clone();
+        control
+            .shared
+            .screen_controls
+            .attach(move || ctx.request_repaint());
+        let ctx = cc.egui_ctx.clone();
+        control
+            .shared
+            .device_settings
+            .attach(move || ctx.request_repaint());
+        let ctx = cc.egui_ctx.clone();
+        control.shared.deck.attach(move || ctx.request_repaint());
+        let ctx = cc.egui_ctx.clone();
+        control.shared.agents.attach(move || ctx.request_repaint());
         let saved_gpu_switch = control.shared.gpu_switch.lock().clone();
         let restart = crate::relaunch::Restart::new(control.shared.handoff.clone());
-        Self {
+        let build = store_code::Store::of(env!("CARGO_PKG_VERSION"));
+        let mut app = Self {
             settings_encoder_input: persisted.encoder_input,
             settings_check_updates: persisted.check_for_updates,
             settings_beta_updates: persisted.beta_updates,
-            update_notices,
-            update_video: update_banner::UpdateVideo::new(updates.just_installed()),
+            settings_try_beta: persisted.try_beta,
+            goes_with_iphones: platform == Platform::Mac || build.has_iphone(build),
+            build,
+            escape_is_taken: false,
+            beta_code: (false, store_code::StoreCode::new(store_code::Store::Beta)),
+            update_video: update_banner::UpdateVideo {
+                waiting: updates.just_installed(),
+            },
             updates,
-            update_popup_open: false,
+            update_line: None,
+            update_more: false,
+            update_fixes: false,
+            update_said: None,
+            news: whats_new::WhatsNew::new(persisted.whats_new_seen.clone()),
+            cable_window_open: false,
             connection_check: None,
-            ipad_last_seen: Some(popup_now()),
-            popup_quiet: popup_quiet(),
+            fix: page_fix::FixIt::new(&cc.egui_ctx, persisted.fix_resume),
             ipad_notice_dismissed: false,
+            older_let_in: None,
             settings_packet_size: u32::from(persisted.max_dgram.clamp(576, 1400)),
             control,
-            page: Page::Stream,
+            platform,
+            #[cfg(target_os = "macos")]
+            settings_mac_second_screen: persisted.mac_second_screen,
+            page: Page::Home,
             settings_bitrate_mbps: bitrate_mbps,
             settings_fps_target: fps_target,
-            settings_error: None,
+            settings_picture: persisted.picture,
+            start_refused: false,
+            pairing_error: None,
+            removing: None,
+            pairings_open: false,
+            address_read: None,
             settings_start_on_boot: start_on_boot,
+            ask_start_on_boot: persisted.ask_start_on_boot,
+            tour_due: persisted.tour_due,
+            tour: Default::default(),
+            welcome: welcome::Welcome::saved(persisted.welcome, platform),
             settings_keep_running_in_tray: persisted.keep_running_in_tray,
+            settings_camera: persisted.camera_for_calls,
             tray_icon_used: persisted.tray_icon_used,
             #[cfg(windows)]
             tray,
+            #[cfg(windows)]
+            camera_noted: false,
             settings_hevc_enabled: persisted.hevc_enabled,
             settings_vdd_match: persisted.vdd_match_resolution,
             settings_vdd_orientation: persisted.vdd_orientation,
             settings_dirty_at: None,
             settings_encoder_choice: encoder_choice,
-            last_mirror: if settings_capture_display == CAPTURE_VIRTUAL_SENTINEL {
-                String::new()
+            mirror_display: if settings_capture_display == CAPTURE_VIRTUAL_SENTINEL {
+                persisted.mirror_display.unwrap_or_default()
             } else {
                 settings_capture_display.clone()
             },
             settings_capture_display,
             settings_tablet_display,
-            no_tablet: None,
             available_outputs,
             restart_pending: false,
-            show_qr_modal: false,
-            qr_cache: None,
+            home: Default::default(),
+            buttons: Default::default(),
+            obs: Default::default(),
+            last_ipad: persisted.last_ipad,
+            ipad_fit: persisted.ipad_fit,
+            asks: Default::default(),
+            device: Default::default(),
+            agents: Default::default(),
+            agents_page: Default::default(),
             address_hint: Default::default(),
             copied: None,
             feedback: None,
+            feedback_kept: None,
             feedback_ask: crate::feedback::Ask::new(
                 persisted.feedback_sessions,
                 persisted.feedback_ask_done,
             ),
             star_clicked: persisted.star_clicked,
-            troubleshooting_open: false,
+            star: star_ask::StarQuestion::new(persisted.star_ask),
+            advanced_open: false,
+            diagnostics_open: false,
             listen_choices: Default::default(),
             overrides,
             settings_window_drawing: persisted.window_drawing,
@@ -624,17 +886,45 @@ impl AnalyzerApp {
             gpu_error: None,
             restart,
             restart_refused: None,
+            quit_ask: Default::default(),
+            sent_for_screen_recording: false,
+            #[cfg(target_os = "macos")]
+            quit: None,
             update_refused: false,
             history: History::new(),
             quality: QualityMeter::default(),
             logo: None,
             settings_language: persisted.language,
+            settings_transport_v3: persisted.transport_v3,
             pending_language: None,
-            setup: crate::settings::fresh_install().then(setup::Setup::default),
             sign_in: None,
             offscreen: None,
             startup_trim_at: cfg!(windows).then(|| Instant::now() + Duration::from_secs(3)),
-        }
+        };
+        app.share_picture();
+        app.resume_fix();
+        app
+    }
+
+    /// `quit` runs when the app exits, whatever ended it. macOS ends the
+    /// process itself after Cmd+Q, Quit in the Dock and a sign-out, and never
+    /// comes back to the caller of [`run_gui`].
+    #[cfg(target_os = "macos")]
+    pub fn quitting_with(mut self, quit: impl FnOnce() + Send + 'static) -> Self {
+        self.quit = Some(Box::new(quit));
+        self
+    }
+
+    /// The window after the user was sent to System Settings.
+    #[cfg(feature = "test-hooks")]
+    pub fn sent_for_screen_recording(&mut self) {
+        self.sent_for_screen_recording = true;
+    }
+
+    /// The window of this `version`, a finished one or a Beta.
+    #[cfg(feature = "test-hooks")]
+    pub fn as_version(&mut self, version: &str) {
+        self.build = store_code::Store::of(version);
     }
 
     /// Windows started this launch at sign-in ("Start with Windows"): the
@@ -671,10 +961,28 @@ impl AnalyzerApp {
                     Some((*ffmpeg).to_string())
                 }
             });
+        let new_ipads_normal_text = self.control.shared.vdd_resolutions.lock().normal_text;
+        // Kept by the Mac host itself, not edited here: carried over from
+        // the file, or from its last good values while it cannot be read.
+        let on_disk = crate::settings::settings_path()
+            .filter(|_| cfg!(target_os = "macos"))
+            .map(|path| SettingsFile::current_or_last_good(&path))
+            .unwrap_or_default();
         let pairing = self.control.shared.pairing.lock();
+        let mac = self.platform == Platform::Mac;
+        let sound_on_device = self.control.shared.audio_enabled.load(Ordering::SeqCst);
+        let plays_too = self
+            .control
+            .shared
+            .computer_plays_too
+            .load(Ordering::SeqCst);
         SettingsFile {
+            new_ipads_normal_text,
             bitrate_mbps: self.settings_bitrate_mbps,
             target_fps: self.settings_fps_target,
+            picture: self
+                .picture()
+                .filter(|&picture| picture != Picture::Automatic),
             max_dgram: self.settings_packet_size as u16,
             // v2 has no manual target; the field stays in the file only so
             // older settings.json still parse.
@@ -683,20 +991,48 @@ impl AnalyzerApp {
             encoder_input: self.settings_encoder_input,
             check_for_updates: self.settings_check_updates,
             beta_updates: self.settings_beta_updates,
+            try_beta: self.settings_try_beta,
             capture_display: if self.settings_capture_display.is_empty() {
                 None
             } else {
                 Some(self.settings_capture_display.clone())
             },
+            mirror_display: (!self.mirror_display.is_empty()).then(|| self.mirror_display.clone()),
             tablet_mode: self.control.shared.tablet_requested.load(Ordering::SeqCst),
             tablet_display: (!self.settings_tablet_display.is_empty())
                 .then(|| self.settings_tablet_display.clone()),
+            tablet_ring: self.control.shared.mark_pen.load(Ordering::SeqCst),
             hevc_enabled: self.settings_hevc_enabled,
-            stream_audio: self.control.shared.audio_enabled.load(Ordering::SeqCst),
+            stream_audio: if mac {
+                on_disk.stream_audio
+            } else {
+                sound_on_device
+            },
+            stream_mac_audio: if mac {
+                sound_on_device
+            } else {
+                on_disk.stream_mac_audio
+            },
+            pc_plays_too: if mac { on_disk.pc_plays_too } else { plays_too },
+            mac_plays_too: if mac {
+                plays_too
+            } else {
+                on_disk.mac_plays_too
+            },
             vdd_match_resolution: self.settings_vdd_match,
             vdd_orientation: self.settings_vdd_orientation,
             start_on_boot: self.settings_start_on_boot,
+            ask_start_on_boot: self.ask_start_on_boot,
+            tour_due: self.tour_due,
+            welcome: self
+                .welcome
+                .as_ref()
+                .map_or_else(Default::default, |welcome| welcome.to_save()),
+            whats_new_seen: self.news.seen.clone(),
+            last_ipad: self.last_ipad.clone(),
+            ipad_fit: self.ipad_fit.clone(),
             keep_running_in_tray: self.settings_keep_running_in_tray,
+            camera_for_calls: self.settings_camera,
             tray_icon_used: self.tray_icon_used,
             require_pairing: pairing.required,
             auth_token_hex: crate::pairing::token_hex(&pairing.token()),
@@ -704,9 +1040,15 @@ impl AnalyzerApp {
             feedback_sessions: self.feedback_ask.long_sessions,
             feedback_ask_done: self.feedback_ask.done,
             star_clicked: self.star_clicked,
+            star_ask: self.star.kept.clone(),
             window_drawing: self.settings_window_drawing,
             gpu_switch: self.control.shared.gpu_switch.lock().clone(),
+            fix_resume: self.fix.resume(),
             language: self.settings_language.clone(),
+            transport_v3: self.settings_transport_v3,
+            computer_name: self.control.shared.computer.chosen(),
+            mac_second_screen: on_disk.mac_second_screen,
+            mac_second_screen_grace_secs: on_disk.mac_second_screen_grace_secs,
         }
     }
 }
@@ -715,17 +1057,47 @@ impl AnalyzerApp {
 // Each applies the value live where the pipeline allows it, then persists.
 
 impl AnalyzerApp {
+    /// What Picture shows as chosen, or none for someone's own numbers.
+    fn picture(&self) -> Option<Picture> {
+        Picture::of(
+            self.settings_picture,
+            self.settings_fps_target,
+            self.settings_bitrate_mbps,
+        )
+    }
+
+    fn set_picture(&mut self, picture: Picture) {
+        info!(?picture, "Picture chosen");
+        self.set_fps(picture.fps());
+        self.set_bitrate_mbps(picture.limit_mbps());
+        self.settings_picture = Some(picture);
+        self.share_picture();
+        self.persist_settings();
+    }
+
+    /// Sharper and Smoother give way on a slow connection, numbers set by
+    /// hand or by an environment variable don't.
+    fn share_picture(&self) {
+        let picture = self
+            .picture()
+            .filter(|_| self.overrides.target_fps.env().is_none());
+        self.control.shared.picture.lock().choose(picture);
+    }
+
     fn set_bitrate_mbps(&mut self, mbps: f32) {
+        if self.settings_bitrate_mbps == mbps {
+            return;
+        }
         self.settings_bitrate_mbps = mbps;
+        self.settings_picture = None;
+        self.share_picture();
         let bitrate_bps = (mbps * 1_000_000.0).round() as u32;
         self.control
             .shared
             .bitrate_bps
             .store(bitrate_bps, Ordering::SeqCst);
         PIPELINE_STATS.lock().set_bitrate(bitrate_bps);
-        // Live value applies immediately; the file write is debounced
-        // (a slider drag emits dozens of change events per second).
-        self.settings_dirty_at = Some(Instant::now());
+        self.persist_settings();
     }
 
     fn set_fps(&mut self, fps: u32) {
@@ -733,6 +1105,8 @@ impl AnalyzerApp {
             return;
         }
         self.settings_fps_target = fps;
+        self.settings_picture = None;
+        self.share_picture();
         let fps = self.overrides.target_fps.live(fps);
         self.control.shared.target_fps.store(fps, Ordering::SeqCst);
         info!(target_fps = fps, "Capture target FPS updated from GUI");
@@ -788,7 +1162,7 @@ impl AnalyzerApp {
             return;
         }
         if display != CAPTURE_VIRTUAL_SENTINEL {
-            self.last_mirror.clone_from(&display);
+            self.mirror_display.clone_from(&display);
         }
         self.settings_capture_display = display;
         *self.control.shared.capture_target.lock() = if self.settings_capture_display.is_empty() {
@@ -803,6 +1177,19 @@ impl AnalyzerApp {
         self.restart_pending = true;
     }
 
+    /// The monitor Mirror shows: now, or once Mirror is chosen.
+    fn set_mirror_display(&mut self, display: String) {
+        if self.settings_capture_display != CAPTURE_VIRTUAL_SENTINEL {
+            self.set_capture_display(display);
+            let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
+            self.apply_display(running);
+        } else if self.mirror_display != display {
+            self.mirror_display = display;
+            info!(display = %self.mirror_display, "Display for Mirror selected");
+            self.persist_settings();
+        }
+    }
+
     /// The tablet's display. Its watcher follows the change at once.
     fn set_tablet_display(&mut self, display: String) {
         if self.settings_tablet_display == display {
@@ -815,14 +1202,10 @@ impl AnalyzerApp {
         self.persist_settings();
     }
 
-    /// The display the chosen mode uses: where the tablet maps, or what the
-    /// stream shows.
-    fn chosen_display(&self) -> &str {
-        if self.tablet_mode() {
-            &self.settings_tablet_display
-        } else {
-            &self.settings_capture_display
-        }
+    fn set_mark_pen(&mut self, on: bool) {
+        self.control.shared.mark_pen.store(on, Ordering::SeqCst);
+        info!(on, "Ring around the Pencil changed");
+        self.persist_settings();
     }
 
     fn tablet_mode(&self) -> bool {
@@ -830,6 +1213,14 @@ impl AnalyzerApp {
     }
 
     fn screen_mode(&self) -> ScreenMode {
+        #[cfg(target_os = "macos")]
+        if self.platform == Platform::Mac {
+            return if self.settings_mac_second_screen {
+                ScreenMode::Second
+            } else {
+                ScreenMode::Mirror
+            };
+        }
         if self.tablet_mode() {
             ScreenMode::Tablet
         } else if self.settings_capture_display == CAPTURE_VIRTUAL_SENTINEL {
@@ -839,34 +1230,16 @@ impl AnalyzerApp {
         }
     }
 
-    /// Whether the connected iPad ended the tablet mode by connecting.
-    fn ended_tablet(&mut self, client: &ClientSnapshot) -> bool {
-        let Some(info) = &client.info else {
-            return false;
-        };
-        self.no_tablet = self.no_tablet.and_then(|(ipad, since)| {
-            let since = since.unwrap_or(info.connected_at);
-            (ipad == info.device_id && since == info.connected_at).then_some((ipad, Some(since)))
-        });
-        self.no_tablet.is_some()
-    }
-
-    fn set_second_screen(&mut self, second: bool, running: bool) {
-        self.set_screen_mode(
-            if second {
-                ScreenMode::Second
-            } else {
-                ScreenMode::Mirror
-            },
-            running,
-        );
-    }
-
     fn set_screen_mode(&mut self, mode: ScreenMode, running: bool) {
+        #[cfg(target_os = "macos")]
+        if self.platform == Platform::Mac {
+            self.set_mac_second_screen(mode == ScreenMode::Second, running);
+            return;
+        }
         if mode == self.screen_mode() {
             return;
         }
-        self.no_tablet = None;
+        self.home.no_tablet = None;
         self.control
             .shared
             .tablet_requested
@@ -877,7 +1250,7 @@ impl AnalyzerApp {
             ScreenMode::Tablet => None,
             _ => mode_target(
                 &self.settings_capture_display,
-                &self.last_mirror,
+                &self.mirror_display,
                 mode == ScreenMode::Second,
             ),
         };
@@ -886,6 +1259,13 @@ impl AnalyzerApp {
         } else {
             self.persist_settings();
         }
+        self.apply_display(running);
+    }
+
+    /// The stream shows what was chosen, on the home page or in Settings, at
+    /// once, if it is on.
+    fn apply_display(&mut self, running: bool) {
+        self.asks.restarts();
         if running {
             // Stop may still be queued when the tray or window changes mode.
             // Recheck the display driver, but never turn streaming back on.
@@ -900,6 +1280,40 @@ impl AnalyzerApp {
             // Let the supervisor apply a change made in that window. It
             // ignores this command if the user actually stopped the stream.
             self.control.request_restart_if_on();
+        }
+    }
+
+    /// Second screen or Mirror on the Mac host. Every other save carries the
+    /// value on disk over; this is the one place the window changes it.
+    /// Off removes the display at once, running or not (a stopped stream
+    /// has no capture pass to do it), on its own thread so the window never
+    /// waits for macOS. Each change is numbered, so an off request still on
+    /// its way when the user switches on again is ignored. A running stream
+    /// restarts: capture picks the display for a new generation, and the
+    /// device reconnects by itself.
+    #[cfg(target_os = "macos")]
+    fn set_mac_second_screen(&mut self, on: bool, running: bool) {
+        if self.settings_mac_second_screen == on {
+            return;
+        }
+        self.settings_mac_second_screen = on;
+        let revision = crate::capture::second_screen_switched();
+        let mut file = self.settings_file();
+        file.mac_second_screen = on;
+        // Logged in `save`, as in `persist_settings`.
+        let _ = file.save();
+        info!(on, "Second screen switched from the window");
+        if !on {
+            if let Err(error) = std::thread::Builder::new()
+                .name("second-screen-off".into())
+                .spawn(move || crate::capture::second_screen_switched_off(revision))
+            {
+                warn!(%error, "Could not remove the second-screen display");
+            }
+        }
+        if running {
+            self.asks.restarts();
+            self.restart_stream();
         }
     }
 
@@ -927,28 +1341,29 @@ impl AnalyzerApp {
         self.persist_settings();
     }
 
-    /// Landscape or Portrait for the second screen. A second screen on now,
-    /// with modes written for its iPad, is turned off and on in the new
-    /// shape through a stream restart (`capture::reuse_vdd` finds its modes
-    /// lack the new size), while streaming is on; otherwise the next start
-    /// uses it. A stream the user stopped stays stopped.
+    /// Landscape or Portrait for the second screen. One that is on, with
+    /// modes written for its iPad, changes its size at once and the stream
+    /// goes on; otherwise the next start uses it.
     fn set_vdd_orientation(&mut self, orientation: crate::vdd_settings::Orientation) {
         self.settings_vdd_orientation = orientation;
         *self.control.shared.vdd_orientation.lock() = orientation;
-        let live = self.settings_vdd_match && self.control.shared.vdd_output.lock().is_some();
-        info!(
-            ?orientation,
-            restart = live,
-            "Second screen orientation changed"
-        );
+        let live = self.second_screen_turns();
+        info!(?orientation, live, "Second screen orientation changed");
         self.persist_settings();
         if live {
-            // Not `restart_stream`, which forgets the encoders that failed
-            // this launch (a turn says nothing about their drivers) and
-            // starts a stream that is off.
-            self.restart_pending = false;
-            self.control.request_restart_if_on();
+            self.asks.turns();
+            crate::capture::second_screen::settle_again(&self.control.shared);
         }
+    }
+
+    /// A second screen on now takes a new orientation at once. One
+    /// that started with Windows' own sizes keeps them until its next start
+    /// (`capture::reuse_vdd`).
+    fn second_screen_turns(&self) -> bool {
+        let shared = &self.control.shared;
+        self.settings_vdd_match
+            && shared.vdd_output.lock().is_some()
+            && shared.vdd_prepared.lock().is_some()
     }
 
     fn set_hevc(&mut self, enabled: bool) {
@@ -958,6 +1373,7 @@ impl AnalyzerApp {
             .shared
             .hevc_enabled
             .store(enabled, Ordering::SeqCst);
+        self.control.shared.session.lock().hevc_chosen(enabled);
         info!(
             enabled,
             "HEVC preference changed — applies at the next frame"
@@ -973,14 +1389,28 @@ impl AnalyzerApp {
         self.persist_settings();
     }
 
-    fn set_start_on_boot(&mut self, enabled: bool) {
+    fn set_computer_plays_too(&mut self, too: bool) {
+        self.control
+            .shared
+            .computer_plays_too
+            .store(too, Ordering::SeqCst);
+        self.persist_settings();
+    }
+
+    /// False when Windows refused.
+    fn set_start_on_boot(&mut self, enabled: bool) -> bool {
         match set_startup_registry(enabled) {
             Ok(()) => {
                 self.settings_start_on_boot = enabled;
-                self.settings_error = None;
+                self.start_refused = false;
                 self.persist_settings();
+                true
             }
-            Err(error) => self.settings_error = Some(error),
+            Err(error) => {
+                warn!(%error, "Could not change opening with Windows");
+                self.start_refused = true;
+                false
+            }
         }
     }
 
@@ -998,6 +1428,7 @@ impl AnalyzerApp {
             language = language.code(),
             "Window language changed"
         );
+        self.control.shared.computer.suggest(language);
         self.pending_language = Some(language);
         ctx.request_repaint();
     }
@@ -1018,12 +1449,6 @@ impl AnalyzerApp {
         self.persist_settings();
     }
 
-    fn set_beta_updates(&mut self, enabled: bool) {
-        self.settings_beta_updates = enabled;
-        self.updates.set_beta(enabled);
-        self.persist_settings();
-    }
-
     fn set_require_pairing(&mut self, required: bool) {
         {
             let mut pairing = self.control.shared.pairing.lock();
@@ -1033,26 +1458,117 @@ impl AnalyzerApp {
         self.persist_settings();
     }
 
-    fn new_pairing_code(&mut self) {
+    /// False when there is no new code.
+    fn new_pairing_code(&mut self) -> bool {
         let result = self.control.shared.pairing.lock().rotate_code();
-        if let Err(error) = result {
-            self.settings_error = Some(format!("Could not create a pairing code: {error}"));
-        }
+        self.code_made(result)
     }
 
-    fn resume_code_pairing(&mut self) {
+    /// False when there is no new code.
+    fn resume_code_pairing(&mut self) -> bool {
         let result = self.control.shared.pairing.lock().resume_code_pairing();
-        if let Err(error) = result {
-            self.settings_error = Some(format!("Could not create a pairing code: {error}"));
+        self.code_made(result)
+    }
+
+    fn code_made(&mut self, result: Result<(), getrandom::Error>) -> bool {
+        if let Err(error) = &result {
+            self.pairing_failed("Could not create a pairing code", error);
         }
+        result.is_ok()
     }
 
     fn forget_all_ipads(&mut self) {
-        let result = self.control.shared.pairing.lock().regenerate_token();
-        match result {
-            Ok(()) => self.persist_settings(),
-            Err(error) => self.settings_error = Some(format!("Could not reset pairing: {error}")),
+        match crate::transport::v3::remove(&self.control.shared, None) {
+            Ok(()) => {
+                self.last_ipad = None;
+                cable::forget();
+            }
+            Err(error) => self.pairing_failed("Could not reset pairing", &error),
         }
+        self.save_new_token();
+    }
+
+    fn paired_with(&self, device: &NewPairing) -> String {
+        let ipad = || tr("Paired with an iPad");
+        match device.name.as_str() {
+            "" => i18n::about_device(self.some_device(), ipad).into(),
+            name => home::about(name, |device| trf("Paired with {device}", device), ipad),
+        }
+    }
+
+    /// Whether somebody has our window open and no iPad shows a picture yet: a
+    /// device with only the buttons is none. A window that Windows opened at
+    /// the sign-in is nobody's yet.
+    fn cable_wish(&self, seen: bool, client: &ClientSnapshot) -> Wish {
+        let iphone = self.awaits_iphone(client);
+        match client.viewer() {
+            None if seen && self.sign_in.is_none() => Wish::Person { iphone },
+            Some(_) if !client.on_usb() => Wish::Wifi {
+                iphone: iphone == Some(true),
+            },
+            _ => Wish::Nobody,
+        }
+    }
+
+    /// What the question before Remove says: the others that pair again too.
+    fn remove_question(&self, device: &NewPairing) -> (String, String) {
+        let ipad = || tr("Remove this iPad?");
+        let title = match device.name.as_str() {
+            "" => i18n::about_device(self.some_device(), ipad).into(),
+            name => home::about(name, |device| trf("Remove {device}?", device), ipad),
+        };
+        let mut text = tr("It can only connect after pairing again.").to_owned();
+        let shared = &self.control.shared;
+        if crate::transport::v3::takes_older(shared) == Some(true) {
+            let pairing = shared.pairing.lock();
+            let mut others = pairing.ipads.not_moved(crate::ipads::now_s());
+            if device.slot.is_none() {
+                others = others.saturating_sub(1);
+            }
+            if pairing.required && others > 0 {
+                let number = others.to_string();
+                let others = trf(
+                    "Older iPad apps share one key. iPads that will ask for the code once more: {number}",
+                    &[("number", &number)],
+                );
+                text = join(&[&text, &others]);
+            }
+        }
+        (title, text)
+    }
+
+    fn remove_ipad(&mut self, device: &NewPairing) {
+        let shared = &self.control.shared;
+        shared.pairing.lock().seen(device);
+        let slot = device.slot.as_ref();
+        let removed = match slot {
+            Some(slot) => crate::transport::v3::remove(shared, Some(slot)),
+            None => crate::transport::v3::remove_older(shared),
+        };
+        if let Err(error) = removed {
+            self.pairing_failed("Could not remove an iPad", &error);
+        }
+        self.save_new_token();
+    }
+
+    fn start_pairing_over(&mut self) {
+        if let Err(error) = crate::transport::v3::start_over(&self.control.shared) {
+            self.pairing_failed("Could not start the pairings over", &error);
+        }
+        self.save_new_token();
+    }
+
+    /// The token iPads have from before v3 may be another one now.
+    fn save_new_token(&self) {
+        let unsaved = self.control.shared.pairing.lock().take_unsaved();
+        if unsaved {
+            self.persist_settings();
+        }
+    }
+
+    fn pairing_failed(&mut self, what: &str, error: &dyn std::fmt::Display) {
+        tracing::warn!(%error, "{what}");
+        self.pairing_error = Some(tr("That didn't work. Try again.").to_owned());
     }
 
     fn restart_stream(&mut self) {
@@ -1060,7 +1576,7 @@ impl AnalyzerApp {
         self.control.request_restart();
     }
 
-    /// The Stream page notice: move EternalMonitor onto the card the screen
+    /// The home page notice: move EternalMonitor onto the card the screen
     /// is wired to. The value is saved now; Windows applies it when the app
     /// starts, so EternalMonitor then restarts.
     fn switch_graphics_card(&mut self, preference: Preference, gpu: &str) {
@@ -1173,7 +1689,7 @@ impl AnalyzerApp {
         }
     }
 
-    /// Troubleshooting's Listen on choice, applied when the stream restarts.
+    /// Advanced's Listen on choice, applied when the stream restarts.
     fn set_listen_on(&mut self, choice: crate::network::ListenOn) {
         if *self.control.shared.listen_on.lock() == choice {
             return;
@@ -1207,7 +1723,7 @@ impl AnalyzerApp {
     }
 
     /// Reads the graphics cards and EternalMonitor's own preference when
-    /// Troubleshooting opens. Outside Windows the fixture's facts stay.
+    /// Advanced opens. Outside Windows the fixture's facts stay.
     fn refresh_gpu_facts(&mut self) {
         if let Some(facts) = crate::gpu_preference::facts() {
             *self.control.shared.gpu_facts.lock() = Some(facts);
@@ -1215,7 +1731,7 @@ impl AnalyzerApp {
         self.gpu_value = crate::gpu_preference::read_value().ok().flatten();
     }
 
-    /// Troubleshooting's graphics card choice, applied at the restart.
+    /// Advanced's graphics card choice, applied at the restart.
     fn choose_graphics_card(&mut self, preference: Preference) {
         let current = crate::gpu_preference::preference_in(self.gpu_value.as_deref()).unwrap_or(0);
         self.gpu_choice = (preference.value() != current).then_some(Change::Set(preference));
@@ -1234,7 +1750,7 @@ impl AnalyzerApp {
                 Change::Restore(value) =>
                     crate::gpu_preference::preference_in(value.as_deref()).unwrap_or(0),
             },
-            "Graphics card choice changed in Troubleshooting"
+            "Graphics card choice changed in Settings"
         );
         // The user's own choice, or Reset's undo, replaces any switch the
         // notice made.
@@ -1259,16 +1775,23 @@ impl AnalyzerApp {
         self.persist_settings();
     }
 
-    /// Every Troubleshooting option back to Automatic. A value an
-    /// environment variable sets stays in effect; only the saved choice
+    /// Every choice under Advanced that has Automatic back to it. A value
+    /// an environment variable sets stays in effect; only the saved choice
     /// goes. The graphics card waits for "Restart EternalMonitor", like any
     /// change to it.
-    fn reset_troubleshooting(&mut self) {
-        info!("Troubleshooting settings reset to Automatic");
+    fn reset_advanced(&mut self) {
+        info!("Advanced settings reset to Automatic");
+        self.set_picture(Picture::Automatic);
         self.set_encoder_choice(ENCODER_AUTO_LABEL);
         self.set_encoder_input(crate::encoder::input::EncoderInput::default());
-        if self.settings_hevc_enabled {
-            self.set_hevc(false);
+        self.control
+            .shared
+            .session
+            .lock()
+            .forget_large_hevc_refusals();
+        let hevc = self.platform == Platform::Mac;
+        if self.settings_hevc_enabled != hevc {
+            self.set_hevc(hevc);
         }
         if self.settings_packet_size != u32::from(crate::troubleshooting::FULL_PACKET) {
             self.set_packet_size(u32::from(crate::troubleshooting::FULL_PACKET));
@@ -1303,12 +1826,18 @@ impl eframe::App for AnalyzerApp {
     fn on_exit(&mut self) {
         #[cfg(windows)]
         {
-            update_toast::imp::shutdown();
+            tray_icon::shutdown();
             self.tray.set_enabled(false);
             self.record_tray_icon_use();
         }
+        self.fix_exits();
+        self.save_new_token();
         if self.settings_dirty_at.take().is_some() {
             self.persist_settings();
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(quit) = self.quit.take() {
+            quit();
         }
     }
 
@@ -1342,7 +1871,31 @@ impl eframe::App for AnalyzerApp {
             self.restart_pending = false;
         }
 
-        self.draw_sidebar(ui, &snap, &client);
+        if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
+            // Changed in Windows' settings meanwhile, perhaps.
+            widgets::set_reduced_motion(&ctx, reduced_motion(self.platform));
+        }
+
+        let time = ctx.input(|i| i.time);
+        if client.peer.is_none()
+            && self
+                .address_read
+                .is_none_or(|read| time - read >= READ_ADDRESS_EVERY)
+        {
+            self.address_read = Some(time);
+            connection_check::refresh_address(&self.control.shared);
+        }
+
+        self.draw_bar(ui, &snap);
+        if self.page == Page::Settings {
+            self.restart_bar(ui);
+        }
+        self.welcome_strip(ui, &client);
+        let room = ui.available_height();
+        self.update_line(ui);
+        self.whats_new_end(ui);
+        // The line about updates takes its part of the window.
+        let window = ctx.content_rect().size() - vec2(0.0, room - ui.available_height());
 
         egui::CentralPanel::default()
             .frame(Frame::new().fill(CANVAS))
@@ -1351,40 +1904,51 @@ impl eframe::App for AnalyzerApp {
                     .id_salt(self.page)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        Frame::new()
-                            .inner_margin(Margin {
-                                left: 32,
-                                right: 32,
-                                top: 28,
-                                bottom: 36,
-                            })
-                            .show(ui, |ui| {
-                                // Each page fades and settles in when opened.
-                                let shown =
-                                    widgets::appear(ui, egui::Id::new(("page", self.page)), 0.22);
-                                ui.add_space((1.0 - shown) * 10.0);
-                                ui.set_opacity(shown);
-                                ui.set_max_width(ui.available_width().min(980.0));
-                                ui.spacing_mut().item_spacing.y = 10.0;
-                                self.tick_updates(ui.ctx(), &client);
-                                self.update_banner(ui, &client);
-                                self.restart_banner(ui);
-                                match self.page {
-                                    Page::Stream => self.stream_page(ui, &snap, &client),
-                                    Page::Performance => self.performance_page(ui, &snap),
-                                    Page::Settings => self.settings_page(ui, &snap),
-                                }
-                            });
+                        // A wide window centres the page.
+                        let side = page_side(ui.available_width());
+                        let page = ui.available_rect_before_wrap().shrink2(vec2(side, 0.0));
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(page), |ui| {
+                            // Each page fades and settles in when opened.
+                            let shown =
+                                widgets::appear(ui, egui::Id::new(("page", self.page)), 0.22);
+                            ui.add_space(4.0 + (1.0 - shown) * 10.0);
+                            ui.set_opacity(shown);
+                            ui.spacing_mut().item_spacing.y = 10.0;
+                            self.tick_updates(ui.ctx(), &client);
+                            let top = ui.cursor().top();
+                            self.mismatch_notice(ui, &client);
+                            self.restart_banner(ui);
+                            let notices = ui.cursor().top() - top;
+                            self.star.notice = notices > 0.0;
+                            let window = window - vec2(0.0, notices);
+                            // Rated at every report, whichever page shows it.
+                            self.quality
+                                .update(client.session_id, client.report.as_ref());
+                            match self.page {
+                                Page::Home => self.home_page(ui, &snap, &client, window),
+                                Page::Performance => self.performance_page(ui, &snap, &client),
+                                Page::Settings => self.settings_page(ui, &snap, &client),
+                                Page::Agents => self.agents_page(ui, &client),
+                                Page::Fix => self.fix_page(ui, &snap, &client),
+                                Page::Device => self.device_page(ui, &client),
+                                Page::Buttons => self.buttons_page(ui),
+                                Page::Obs => self.obs_page(ui),
+                                Page::WhatsNew => self.whats_new_page(ui),
+                                Page::Changes => self.changes_page(ui),
+                            }
+                            ui.add_space(12.0);
+                            widgets::follow_focus(ui);
+                        });
                     });
             });
 
-        if self.show_qr_modal {
-            self.draw_qr_modal(&ctx, &snap);
-        }
         self.draw_connection_check(&ctx, &snap, &client);
-        self.draw_setup(&ctx, &snap);
-        self.update_popup(&ctx, &client);
+        self.cable_window(&ctx, &snap);
         self.draw_feedback_panel(&ctx, &client);
+        self.tour(&ctx, &client);
+        self.quit_question(&ctx);
+        self.star_question(&ctx, &snap, &client);
+        self.escape_goes_back(&ctx);
         self.finish_sign_in_pass(&ctx);
     }
 
@@ -1401,31 +1965,46 @@ impl eframe::App for AnalyzerApp {
         {
             self.tray.retry_icon();
             self.record_tray_icon_use();
-            self.tray.offer_hide_hint(self.tray_icon_used);
-        }
-        for version in self.update_notices.try_iter() {
-            update_toast::show(ctx, &version);
         }
         self.flush_settings_if_due();
+        self.save_new_token();
 
         // Holds no lock: a second screen record writer that could not start
         // is started here, once its wait is over.
         crate::capture::second_screen::retry_saving(&self.control.shared);
         let client = ClientSnapshot::take(&self.control);
+        i18n::set_device(self.owners_device(&client));
         self.observe_session(&client);
+        self.star_logic(ctx, &client);
+        self.fix_logic();
         #[cfg(windows)]
-        self.tray_controls(&client);
+        {
+            self.tray
+                .offer_hide_hint(self.tray_icon_used, client.info.is_some());
+            self.tray_controls(&client);
+            self.camera_note();
+        }
+        self.ipads_tour_ends(&client);
+        self.show_who_asks();
+        self.screen_asks(&client);
+        self.follow_device(&client);
+        let seen = ctx.input(|input| input.viewport().visible() != Some(false));
+        let buttons = matches!(self.page, Page::Buttons | Page::Obs);
+        self.control.shared.deck.shown_in_window(seen && buttons);
+        self.control.shared.deck.obs.set_up(self.page == Page::Obs);
+        cable::wish(self.cable_wish(seen, &client));
+        self.agent_asks(&client);
         if ctx.input(|i| update_tick_in_logic(i.viewport())) {
             self.tick_updates(ctx, &client);
         }
         let left = self.control.shared.tablet_left.lock().take();
         if let Some(left) = left {
-            self.no_tablet = left.ipad.map(|ipad| (ipad, None));
+            self.home.no_tablet = left.ipad.map(|ipad| (ipad, None));
             self.persist_settings();
         }
         // The new copy runs: this one leaves.
         if self.restart.poll() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            self.close_without_asking(ctx);
         }
         if self.restart.busy() {
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -1441,18 +2020,19 @@ impl eframe::App for AnalyzerApp {
             trim_working_set();
         }
         self.sign_in_logic(ctx);
+        self.ask_before_quitting(ctx);
     }
 }
 
 /// Every named Windows output is a mirror. Selecting the current mode
 /// cannot change the shared monitor or trigger another restart.
-fn mode_target<'a>(current: &str, last_mirror: &'a str, second: bool) -> Option<&'a str> {
+fn mode_target<'a>(current: &str, mirror_display: &'a str, second: bool) -> Option<&'a str> {
     if (current == CAPTURE_VIRTUAL_SENTINEL) == second {
         None
     } else if second {
         Some(CAPTURE_VIRTUAL_SENTINEL)
     } else {
-        Some(last_mirror)
+        Some(mirror_display)
     }
 }
 
@@ -1484,7 +2064,7 @@ impl AnalyzerApp {
         }
         if minimized == Some(true) && sign_in.in_grace() {
             // Nothing draws a minimised window: draw its warnings offscreen.
-            let needs_user = self.setup.is_some() || self.warning_offscreen(ctx);
+            let needs_user = self.warning_offscreen(ctx);
             let command = self
                 .sign_in
                 .as_mut()
@@ -1510,8 +2090,7 @@ impl AnalyzerApp {
                     .iter()
                     .any(|e| matches!(e, egui::Event::Key { pressed: true, .. }))
         });
-        let needs_user =
-            self.setup.is_some() || self.update_popup_open || widgets::warning_shown(ctx);
+        let needs_user = self.cable_window_open || widgets::warning_shown(ctx);
         let Some(sign_in) = self.sign_in.as_mut() else {
             return;
         };
@@ -1522,8 +2101,8 @@ impl AnalyzerApp {
         self.sign_in_command(ctx, command);
     }
 
-    /// Whether the banners the Stream page starts with would show a warning
-    /// or error now ([`widgets::warning_shown`]), drawn where no one sees them.
+    /// Whether the home page would show a warning or error now
+    /// ([`widgets::warning_shown`]), drawn where no one sees it.
     fn warning_offscreen(&mut self, ctx: &egui::Context) -> bool {
         let offscreen = self
             .offscreen
@@ -1538,23 +2117,22 @@ impl AnalyzerApp {
         let snap = StatsSnapshot::take();
         let client = ClientSnapshot::take(&self.control);
         let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1000.0, 640.0),
-            )),
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, WINDOW_SIZE)),
             ..Default::default()
         };
         let mut shown = false;
         let output = offscreen.run_ui(input, |ui| {
-            self.update_banner(ui, &client);
+            self.update_line(ui);
+            self.mismatch_notice(ui, &client);
             self.restart_banner(ui);
-            self.notices(ui, &snap, &client);
-            shown = widgets::warning_shown(ui.ctx());
+            self.notices(ui, &snap);
+            shown = widgets::warning_shown(ui.ctx()) || self.home_warns(&snap, &client);
         });
         // Nothing is painted: its fonts' texture is never made.
         output.drop_without_applying_deltas();
         shown
     }
+
     fn sign_in_command(&self, ctx: &egui::Context, command: Option<sign_in::Command>) {
         #[cfg(windows)]
         if self.tray.sign_in_command(command) {
@@ -1572,250 +2150,179 @@ impl AnalyzerApp {
     }
 }
 
-/// The time the update popup's quiet period reads. Debug builds let the GUI
-/// tests hold it and move it themselves, so whether the popup waited does
-/// not depend on how fast a machine draws frames. Release builds always
-/// read the real time.
-#[cfg(debug_assertions)]
-static POPUP_CLOCK: parking_lot::Mutex<Option<Instant>> = parking_lot::Mutex::new(None);
-
-/// Debug builds only: runs the popup's quiet period on `now` instead of the
-/// real time, until called with `None`.
-#[cfg(debug_assertions)]
-#[doc(hidden)]
-pub fn set_popup_clock(now: Option<Instant>) {
-    *POPUP_CLOCK.lock() = now;
-}
-
-fn popup_now() -> Instant {
-    #[cfg(debug_assertions)]
-    if let Some(now) = *POPUP_CLOCK.lock() {
-        return now;
-    }
-    Instant::now()
-}
-
-/// [`update_banner::POPUP_QUIET`]. Debug builds only:
-/// `ETERNAL_UPDATE_POPUP_QUIET_MS` shortens it for the GUI tests.
-fn popup_quiet() -> Duration {
-    if cfg!(debug_assertions) {
-        if let Some(ms) = std::env::var("ETERNAL_UPDATE_POPUP_QUIET_MS")
-            .ok()
-            .and_then(|ms| ms.parse().ok())
-        {
-            return Duration::from_millis(ms);
-        }
-    }
-    update_banner::POPUP_QUIET
-}
-
-// ── Sidebar ─────────────────────────────────────────────────────────────────
+// ── The bar at the top ──────────────────────────────────────────────────────
 
 impl AnalyzerApp {
-    fn draw_sidebar(&mut self, ui: &mut egui::Ui, snap: &StatsSnapshot, client: &ClientSnapshot) {
-        egui::Panel::left("sidebar")
-            .exact_size(224.0)
-            .resizable(false)
-            .show_separator_line(true)
-            .frame(Frame::new().fill(SIDEBAR).inner_margin(Margin {
-                left: 14,
-                right: 14,
-                top: 18,
-                bottom: 16,
-            }))
+    /// The app's name with Help and Settings, or the way back from a page.
+    fn draw_bar(&mut self, ui: &mut egui::Ui, snap: &StatsSnapshot) {
+        let (mut open, mut back) = (None, false);
+        egui::Panel::top("bar")
+            .exact_size(44.0)
+            .show_separator_line(false)
+            .frame(Frame::new().fill(CANVAS))
             .show(ui, |ui| {
-                self.draw_brand(ui);
-                ui.add_space(26.0);
-                ui.spacing_mut().item_spacing.y = 4.0;
-                let stream = self.nav_item(ui, Page::Stream, Icon::Display, tr("Stream"));
-                let performance =
-                    self.nav_item(ui, Page::Performance, Icon::Activity, tr("Performance"));
-                let settings = self.nav_item(ui, Page::Settings, Icon::Sliders, tr("Settings"));
-                // A lime bar marks the open page and slides to the one clicked.
-                let active = match self.page {
-                    Page::Stream => stream,
-                    Page::Performance => performance,
-                    Page::Settings => settings,
-                };
-                let y = ui.ctx().animate_value_with_time(
-                    egui::Id::new("nav-active-bar"),
-                    active.center().y,
-                    0.18,
+                let bar = over_the_page(ui);
+                let bar = egui::UiBuilder::new().max_rect(bar);
+                ui.scope_builder(
+                    bar.layout(egui::Layout::left_to_right(egui::Align::Center)),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        match self.page {
+                            // There is nowhere to go back to.
+                            Page::WhatsNew if self.whats_new_came_by_itself() => {
+                                self.draw_brand(ui)
+                            }
+                            Page::Home => {
+                                // The first pages have the logo themselves.
+                                let has_logo = |welcome: &welcome::Welcome| welcome.has_logo();
+                                if !self.welcome.as_ref().is_some_and(has_logo) {
+                                    self.draw_brand(ui);
+                                }
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if widgets::tool_button(ui, Icon::Gear, tr("Settings"))
+                                            .clicked()
+                                        {
+                                            open = Some(Page::Settings);
+                                        }
+                                        self.help_menu(ui, snap);
+                                        if self.welcome.is_none() {
+                                            self.whats_new_button(ui);
+                                            self.small_update_button(ui);
+                                        }
+                                    },
+                                );
+                            }
+                            _ => {
+                                // The arrow lines up with the page under it.
+                                ui.add_space(-12.0);
+                                back = widgets::tool_button(ui, Icon::Back, tr("Back")).clicked();
+                            }
+                        }
+                    },
                 );
-                ui.painter().rect_filled(
-                    Rect::from_center_size(pos2(active.left() + 2.5, y), vec2(3.0, 16.0)),
-                    1.5,
-                    ACCENT,
-                );
-
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                    let version = trf(
-                        "Version {version}",
-                        &[("version", env!("CARGO_PKG_VERSION"))],
-                    );
-                    let response = ui.label(faint(&version));
-                    widgets::automation_id(&response, &version);
-                    ui.add_space(6.0);
-                    sidebar_status(ui, snap, client, self.tablet_mode());
-                    ui.add_space(6.0);
-                    if feedback_panel::sidebar_action(ui, Icon::Mail, tr("Send feedback")).clicked()
-                    {
-                        self.open_feedback();
-                    }
-                    ui.add_space(2.0);
-                    self.star_card(ui);
-                });
             });
+        if let Some(page) = open {
+            self.page = page;
+        } else if back {
+            self.go_back();
+        }
+    }
+
+    fn go_back(&mut self) {
+        match self.page {
+            Page::Fix => return self.leave_fix(),
+            Page::WhatsNew => return self.leave_whats_new(),
+            Page::Changes => return self.leave_changes(),
+            Page::Performance | Page::Agents => self.page = Page::Settings,
+            Page::Obs => self.page = Page::Buttons,
+            _ => self.page = Page::Home,
+        }
+        self.device.close();
+    }
+
+    /// Escape is Back, unless something else took it: what was open on the
+    /// page when it was pressed closes first, and only that.
+    fn escape_goes_back(&mut self, ctx: &egui::Context) {
+        let taken = egui::Popup::is_any_open(ctx)
+            || ctx.memory(|memory| memory.top_modal_layer().is_some())
+            || ctx.text_edit_focused()
+            || ctx.dragged_id().is_some();
+        let was_taken = std::mem::replace(&mut self.escape_is_taken, taken);
+        let escape = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+        if escape && !was_taken && self.page != Page::Home {
+            self.go_back();
+            ctx.request_repaint();
+        }
+    }
+
+    fn help_menu(&mut self, ui: &mut egui::Ui, snap: &StatsSnapshot) {
+        let ctx = ui.ctx().clone();
+        let button = widgets::tool_button(ui, Icon::Help, tr("Help"));
+        self.tour.help = Some(button.rect);
+        let mut stands = false;
+        // No stop for Tab itself.
+        let menu = egui::Popup::menu(&button).gap(4.0).sense(Sense::CLICK);
+        let menu = menu.show(|ui| {
+            stands = !ui.is_sizing_pass();
+            ui.set_min_width(190.0);
+            let mut item = |label| {
+                let item = egui::Button::selectable(false, label).min_size(vec2(190.0, 30.0));
+                let item = widgets::menu_item(ui, item);
+                widgets::automation_id(&item, label);
+                item.clicked()
+            };
+            // Both are about Windows Firewall, the cable and the driver.
+            if self.platform == Platform::Windows {
+                if item(tr("Fix a problem")) {
+                    self.fix_a_problem(None);
+                }
+                if item(tr("Check connection")) {
+                    self.check_connection(snap);
+                }
+            }
+            if item(tr("Send feedback")) {
+                self.open_feedback();
+            }
+            if whats_new::exists(self.platform) && item(tr("What's new")) {
+                self.open_whats_new();
+            }
+            if item(tr("Star on GitHub")) {
+                self.open_star(&ctx);
+            }
+            if item(tr("Show the short tour")) {
+                self.tour.asked = true;
+            }
+            let alone = self.control.shared.presence() == Presence::Nobody;
+            if alone && self.welcome.is_none() && item(tr("Show the first start again")) {
+                self.show_welcome_again();
+            }
+        });
+        let menu = menu.filter(|_| stands);
+        self.tour.menu = menu.map(|menu| menu.response.rect);
     }
 
     fn draw_brand(&mut self, ui: &mut egui::Ui) {
-        const LOGO: f32 = 30.0;
-        let ppp = ui.ctx().pixels_per_point();
+        const LOGO: f32 = 20.0;
+        self.load_logo(ui.ctx());
+        ui.spacing_mut().item_spacing.x = 9.0;
+        let (rect, _) = ui.allocate_exact_size(vec2(LOGO, LOGO), Sense::hover());
+        self.paint_logo(ui.painter(), rect);
+        ui.label(
+            egui::RichText::new("EternalMonitor")
+                .family(medium())
+                .size(BODY)
+                .color(TEXT_MUTED),
+        );
+    }
+
+    /// The logo at the size About shows it, made again after a change of
+    /// scale or graphics device.
+    fn load_logo(&mut self, ctx: &egui::Context) {
+        const LARGEST: f32 = 44.0;
+        let ppp = ctx.pixels_per_point();
         let device = renderer::devices();
         if self
             .logo
             .as_ref()
             .is_none_or(|(scale, made_on, _)| (*scale, *made_on) != (ppp, device))
         {
-            let pixels = (LOGO * ppp).round().max(1.0) as usize;
-            self.logo = logo_texture(ui.ctx(), pixels).map(|texture| (ppp, device, texture));
+            let pixels = (LARGEST * ppp).round().max(1.0) as usize;
+            self.logo = logo_texture(ctx, pixels).map(|texture| (ppp, device, texture));
         }
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 10.0;
-            let (rect, _) = ui.allocate_exact_size(vec2(LOGO, LOGO), Sense::hover());
-            if let Some((_, _, texture)) = &self.logo {
-                ui.painter().image(
-                    texture.id(),
-                    rect,
-                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
-                    Color32::WHITE,
-                );
-            }
-            ui.label(
-                egui::RichText::new("EternalMonitor")
-                    .family(semibold())
-                    .size(15.5)
-                    .color(TEXT),
-            );
-        });
     }
 
-    /// One sidebar entry. Returns its rectangle for the active-page bar.
-    fn nav_item(&mut self, ui: &mut egui::Ui, page: Page, icon: Icon, label: &str) -> Rect {
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, label));
-        widgets::automation_id(&response, label);
-        if response.clicked() {
-            self.page = page;
-        }
-        let active = self.page == page;
-        // Hover and selection fade in and out instead of switching.
-        let hover = ui.ctx().animate_bool_with_time(
-            response.id.with("hover"),
-            response.hovered() && !active,
-            0.12,
-        );
-        let selected = ui
-            .ctx()
-            .animate_bool_with_time(response.id.with("active"), active, 0.18);
-        let painter = ui.painter();
-        painter.rect(
-            rect,
-            8.0,
-            SIDEBAR
-                .lerp_to_gamma(SURFACE, hover)
-                .lerp_to_gamma(SURFACE_RAISED, selected),
-            Stroke::new(1.0, BORDER.gamma_multiply(selected)),
-            StrokeKind::Inside,
-        );
-        if response.has_focus() {
-            painter.rect_stroke(
-                rect.expand(2.0),
-                10.0,
-                Stroke::new(1.5, mix(CANVAS, ACCENT, 70)),
-                StrokeKind::Outside,
+    fn paint_logo(&self, painter: &egui::Painter, rect: Rect) {
+        if let Some((_, _, texture)) = &self.logo {
+            painter.image(
+                texture.id(),
+                rect,
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                Color32::WHITE,
             );
         }
-        icons::paint(
-            painter,
-            Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(16.0, 16.0)),
-            icon,
-            TEXT_FAINT
-                .lerp_to_gamma(TEXT_MUTED, hover)
-                .lerp_to_gamma(ACCENT, selected),
-        );
-        painter.text(
-            pos2(rect.left() + 38.0, rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            label,
-            egui::FontId::new(13.5, medium()),
-            TEXT_MUTED.lerp_to_gamma(TEXT, hover.max(selected)),
-        );
-        response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        rect
     }
-}
-
-fn sidebar_status(ui: &mut egui::Ui, snap: &StatsSnapshot, client: &ClientSnapshot, tablet: bool) {
-    let state = StreamState::of(snap, client);
-    let (title, detail) = match state {
-        StreamState::Off | StreamState::ShuttingDown => (
-            tr("Stopped").to_string(),
-            tr("Streaming is off").to_string(),
-        ),
-        StreamState::Starting => ("Starting stream…".to_string(), String::new()),
-        StreamState::Recovering => (
-            "Restarting stream…".to_string(),
-            "Trying again automatically.".to_string(),
-        ),
-        StreamState::WaitingForPort => (
-            "Waiting".to_string(),
-            "Waiting for the stream port…".to_string(),
-        ),
-        StreamState::Ready => (
-            tr("Ready").to_string(),
-            tr("Waiting for an iPad").to_string(),
-        ),
-        StreamState::Streaming | StreamState::Paused => (
-            if state == StreamState::Paused {
-                tr("Paused")
-            } else if tablet {
-                tr("Graphics tablet")
-            } else {
-                tr("Streaming")
-            }
-            .to_string(),
-            format!(
-                "{} · {}",
-                client
-                    .info
-                    .as_ref()
-                    .map(|i| i.device_name.as_str())
-                    .unwrap_or("iPad"),
-                client.link_name()
-            ),
-        ),
-    };
-    Frame::new()
-        .fill(SURFACE)
-        .stroke(Stroke::new(1.0, BORDER))
-        .corner_radius(10.0)
-        .inner_margin(Margin::symmetric(12, 10))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                let (dot, _) = ui.allocate_exact_size(vec2(10.0, 30.0), Sense::hover());
-                widgets::status_dot(ui, dot.center(), state.color(), 4.0, state.dot());
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    let response = ui.label(strong(&title));
-                    widgets::automation_id(&response, &title);
-                    widgets::truncated(ui, &detail, faint);
-                });
-            });
-        });
 }
 
 /// The window logo, downsampled to exactly `pixels` so it stays crisp.
@@ -1860,144 +2367,6 @@ fn logo_texture(ctx: &egui::Context, pixels: usize) -> Option<egui::TextureHandl
     Some(ctx.load_texture("eternal-logo", image, egui::TextureOptions::LINEAR))
 }
 
-// ── QR dialog ───────────────────────────────────────────────────────────────
-
-impl AnalyzerApp {
-    fn open_qr(&mut self) {
-        // Re-resolve the LAN address on open — DHCP renews and interface
-        // changes would otherwise leave the QR encoding a stale IP from
-        // process start.
-        self.refresh_listen_addr();
-        self.show_qr_modal = true;
-    }
-
-    /// The address the QR code and the pairing step show.
-    fn qr_address(&self, snap: &StatsSnapshot) -> String {
-        if snap.listen_addr.is_empty() {
-            self.control.shared.target_addr.lock().to_string()
-        } else {
-            snap.listen_addr.clone()
-        }
-    }
-
-    /// The pairing QR code on a white tile `tile` points wide.
-    fn qr_tile(&mut self, ui: &mut egui::Ui, listen_addr: &str, tile: f32) {
-        let url = format!(
-            "eternaldisplay://{}?t={}",
-            listen_addr,
-            crate::pairing::token_hex(&self.control.shared.pairing.lock().token())
-        );
-
-        // Cache the encoded QR matrix until the URL changes.
-        if self
-            .qr_cache
-            .as_ref()
-            .map(|(cached_url, _)| cached_url != &url)
-            .unwrap_or(true)
-        {
-            match QrCode::new(url.as_bytes()) {
-                Ok(code) => self.qr_cache = Some((url.clone(), code)),
-                Err(error) => {
-                    warn!(error = %error, "Failed to encode QR code");
-                    self.qr_cache = None;
-                }
-            }
-        }
-        let (rect, _) = ui.allocate_exact_size(vec2(tile, tile), Sense::hover());
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 14.0, Color32::WHITE);
-        match self.qr_cache.as_ref().map(|(_, code)| code) {
-            Some(code) => {
-                let width = code.width();
-                let modules = code.to_colors();
-                let quiet = 16.0_f32 * tile / 244.0;
-                let module = ((tile - 2.0 * quiet) / width as f32).floor().max(1.0);
-                let offset = (tile - module * width as f32) / 2.0;
-                let origin = rect.min + vec2(offset, offset);
-                for y in 0..width {
-                    for x in 0..width {
-                        if matches!(modules[y * width + x], QrModuleColor::Dark) {
-                            let cell = Rect::from_min_size(
-                                origin + vec2(x as f32 * module, y as f32 * module),
-                                vec2(module, module),
-                            );
-                            painter.rect_filled(cell, 0.0, Color32::BLACK);
-                        }
-                    }
-                }
-            }
-            None => {
-                painter.text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "The QR code could not be created",
-                    egui::FontId::new(SMALL, egui::FontFamily::Proportional),
-                    DANGER,
-                );
-            }
-        }
-    }
-
-    fn draw_qr_modal(&mut self, ctx: &egui::Context, snap: &StatsSnapshot) {
-        let listen_addr = self.qr_address(snap);
-        let mut close = false;
-        let modal = egui::Modal::new(egui::Id::new("qr-dialog"))
-            .backdrop_color(Color32::from_black_alpha(175))
-            .frame(
-                Frame::new()
-                    .fill(SURFACE_RAISED)
-                    .stroke(Stroke::new(1.0, BORDER_STRONG))
-                    .corner_radius(18.0)
-                    .inner_margin(Margin::same(28))
-                    .shadow(egui::Shadow {
-                        offset: [0, 24],
-                        blur: 64,
-                        spread: 0,
-                        color: Color32::from_black_alpha(170),
-                    }),
-            )
-            .show(ctx, |ui| {
-                ui.set_width(320.0);
-                ui.spacing_mut().item_spacing.y = 6.0;
-                ui.vertical_centered(|ui| {
-                    widgets::overline_label(ui, tr("QR code"));
-                    let title = tr("Scan to connect");
-                    let response = ui.label(
-                        egui::RichText::new(title)
-                            .family(semibold())
-                            .size(20.0)
-                            .color(TEXT),
-                    );
-                    widgets::automation_id(&response, title);
-                    ui.add(
-                        egui::Label::new(muted(
-                            "On your iPad, open EternalMonitor, tap Scan QR code and point the camera at this code.",
-                        ))
-                        .wrap(),
-                    );
-                    ui.add_space(12.0);
-                    self.qr_tile(ui, &listen_addr, 244.0);
-                    ui.add_space(12.0);
-                    ui.label(mono(listen_addr.clone(), 14.0));
-                    ui.add(
-                        egui::Label::new(faint(
-                            "The code carries this PC's pairing key. Only show it to iPads you trust.",
-                        ))
-                        .wrap(),
-                    );
-                    ui.add_space(14.0);
-                    let width = ui.available_width();
-                    if widgets::button_ex(ui, Tone::Primary, None, tr("Done"), true, width).clicked() {
-                        close = true;
-                    }
-                });
-            });
-        if close || modal.should_close() {
-            self.show_qr_modal = false;
-        }
-    }
-}
-
 // ── Formatting ──────────────────────────────────────────────────────────────
 
 fn format_bytes(bytes: u64) -> String {
@@ -2025,7 +2394,7 @@ fn format_uptime(uptime_secs: f64) -> String {
 /// `h264_nvenc` → `H.264 · NVENC`, `libx264` → `H.264 · CPU`.
 fn friendly_codec(name: &str) -> String {
     if name.is_empty() {
-        return "Detecting encoder".into();
+        return tr("Detecting encoder").into();
     }
     let lower = name.to_ascii_lowercase();
     let codec = if lower.contains("hevc") || lower.contains("265") {
@@ -2052,7 +2421,12 @@ fn friendly_codec(name: &str) -> String {
 /// One word for how well the stream is getting through, from one interval
 /// of the iPad's reports: fragments received, repaired and lost, and the
 /// round-trip time.
-fn connection_quality(received: u32, repaired: u32, lost: u32, rtt_ms_x10: u16) -> &'static str {
+pub(crate) fn connection_quality(
+    received: u32,
+    repaired: u32,
+    lost: u32,
+    rtt_ms_x10: u16,
+) -> &'static str {
     let total = f64::from(received) + f64::from(repaired) + f64::from(lost);
     if total == 0.0 {
         return "Measuring";
@@ -2077,6 +2451,8 @@ fn connection_quality(received: u32, repaired: u32, lost: u32, rtt_ms_x10: u16) 
 struct QualityMeter {
     previous: Option<(u32, ReceiverReport)>,
     rating: Option<&'static str>,
+    /// How much of the last interval with a picture never arrived.
+    lost_percent: Option<f64>,
 }
 
 impl QualityMeter {
@@ -2114,32 +2490,98 @@ impl QualityMeter {
         if rating != "Measuring" || self.rating.is_none() {
             self.rating = Some(rating);
         }
+        let total = f64::from(received) + f64::from(repaired) + f64::from(lost);
+        if total > 0.0 {
+            self.lost_percent = Some(100.0 * f64::from(lost) / total);
+        }
         self.rating.unwrap_or("Measuring")
     }
 }
 
-/// Opens Windows Settings at Display, where the screens are arranged.
-fn open_display_settings() {
+/// Opens a page of Windows' own settings, by its address.
+pub(crate) fn open_windows_page(page: &str) {
     #[cfg(windows)]
+    if let Err(error) = std::process::Command::new("explorer.exe").arg(page).spawn() {
+        warn!(%error, page, "Could not open Windows settings");
+    }
+    #[cfg(not(windows))]
+    let _ = page;
+}
+
+/// Opens a page of macOS' System Settings, by its address.
+fn open_system_settings(pane: &str) {
+    #[cfg(target_os = "macos")]
     {
-        if let Err(error) = std::process::Command::new("explorer.exe")
-            .arg("ms-settings:display")
+        info!(pane, "Opening System Settings");
+        if let Err(error) = std::process::Command::new("/usr/bin/open")
+            .arg(format!("x-apple.systempreferences:{pane}"))
             .spawn()
         {
-            warn!(error = %error, "Could not open Windows display settings");
+            warn!(%error, "Could not open System Settings");
         }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = pane;
+}
+
+/// "Animation effects" is off in Windows' settings, or "Reduce motion" on in
+/// macOS'. A PC's window in a test on a Mac leaves that Mac's setting out.
+fn reduced_motion(platform: Platform) -> bool {
+    #[cfg(windows)]
+    {
+        let _ = platform;
+        use windows::Win32::Foundation::BOOL;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+        };
+        let mut animates = BOOL(1);
+        let read = unsafe {
+            SystemParametersInfoW(
+                SPI_GETCLIENTAREAANIMATION,
+                0,
+                Some((&mut animates as *mut BOOL).cast()),
+                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+        };
+        read.is_ok() && !animates.as_bool()
+    }
+    #[cfg(target_os = "macos")]
+    if platform == Platform::Mac && mac_reduces_motion() {
+        return true;
+    }
+    #[cfg(not(windows))]
+    std::env::var_os("ETERNAL_REDUCED_MOTION").is_some()
+}
+
+#[cfg(target_os = "macos")]
+fn mac_reduces_motion() -> bool {
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
+    let Some(class) = AnyClass::get(c"NSWorkspace") else {
+        return false;
+    };
+    // SAFETY: both have been there with these types since macOS 10.12, and
+    // the window asks on the main thread.
+    unsafe {
+        let workspace: Retained<AnyObject> = objc2::msg_send![class, sharedWorkspace];
+        objc2::msg_send![&*workspace, accessibilityDisplayShouldReduceMotion]
     }
 }
 
 fn value_or_unknown(value: &str) -> &str {
     if value.is_empty() {
-        "Unknown"
+        tr("Unknown")
     } else {
         value
     }
 }
 
 pub fn detect_local_ip(listen_port: u16) -> String {
+    #[cfg(debug_assertions)]
+    if let Some(ip) = crate::network::test_address() {
+        let ip = ip.map_or_else(|| "unknown".to_string(), |ip| ip.to_string());
+        return format!("{ip}:{listen_port}");
+    }
     // Primary: ask the OS which local interface would route toward a public address. This is the
     // happy path on any machine with a normal default route.
     if let Ok(addr) = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|s| {
@@ -2204,19 +2646,66 @@ pub(in crate::gui) fn trim_working_set() {}
 /// window's own thread may be stuck in the graphics driver.
 #[cfg(windows)]
 fn remove_icons() {
-    update_toast::imp::shutdown();
-    update_toast::imp::disable_tray();
+    tray_icon::shutdown();
+    tray_icon::disable_tray();
 }
+
+/// Set from a termination signal handler (async-signal-safe: a store). The
+/// window then closes as if its close button was clicked, so the host's
+/// usual teardown runs.
+#[cfg(unix)]
+pub static CLOSE_REQUESTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// How long a window may take to close before the app quits without it.
+#[cfg(unix)]
+const CLOSES_WITHIN: Duration = Duration::from_secs(5);
+
+/// Closes the window once [`CLOSE_REQUESTED`] is set, and runs `quit` when
+/// its thread doesn't get to it.
+#[cfg(unix)]
+fn close_when_requested(ctx: egui::Context, quit: Quit) {
+    std::thread::spawn(move || {
+        while !CLOSE_REQUESTED.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        info!("Termination signal received — closing the window");
+        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        ctx.request_repaint();
+        std::thread::sleep(CLOSES_WITHIN);
+        warn!("The window did not close; quitting without it");
+        quitting_from_outside();
+        quit();
+    });
+}
+
+/// Takes the windows off the screen, so none stands there while the app
+/// still quits. On the main thread.
+#[cfg(target_os = "macos")]
+fn hide_windows() {
+    use objc2::{class, msg_send, runtime::AnyObject};
+    // SAFETY: plain AppKit calls, made on the main thread as it quits.
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let windows: *mut AnyObject = msg_send![app, windows];
+        let none: *mut AnyObject = std::ptr::null_mut();
+        let _: () = msg_send![windows, makeObjectsPerformSelector: objc2::sel!(orderOut:), withObject: none];
+    }
+}
+
+/// The app's quit path. It ends the process.
+pub type Quit = std::sync::Arc<dyn Fn() + Send + Sync>;
 
 /// Launch the GUI window. Blocks the calling thread.
 /// Runs the window until it closes; `sign_in` when Windows started this
-/// launch at sign-in, with its show requests. `quit_while_stuck` is the app's quit
-/// path, for a Cancel in the graphics driver notice while the window's
-/// thread is stuck before its first frame; it ends the process.
+/// launch at sign-in, with its show requests. `quit` is for whatever ends the
+/// app without this returning: a Cancel in the graphics driver notice while
+/// the window's thread is stuck before its first frame, a termination signal
+/// the window doesn't follow, and on a Mac every quit.
 pub fn run_gui(
     control: GuiControl,
     sign_in: Option<ShowRequests>,
-    quit_while_stuck: Box<dyn FnOnce() + Send>,
+    quit: Quit,
 ) -> eframe::Result<()> {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon_256.png"))
         .expect("embedded icon PNG is valid");
@@ -2224,8 +2713,10 @@ pub fn run_gui(
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("EternalMonitor")
-            .with_inner_size([1000.0, 640.0])
-            .with_min_inner_size([820.0, 560.0])
+            .with_inner_size(WINDOW_SIZE)
+            // The pages are laid out for 560. Lower they scroll, for a screen
+            // with no room for that, such as a small one at 200 %.
+            .with_min_inner_size([760.0, 480.0])
             .with_icon(std::sync::Arc::new(icon)),
         ..Default::default()
     };
@@ -2266,23 +2757,30 @@ pub fn run_gui(
             move || {
                 remove_icons();
                 renderer::abandon();
-                quit_while_stuck();
+                quit();
             },
         );
         renderer::when_drawing(watch.finisher());
         watch
     };
     #[cfg(not(windows))]
-    {
-        renderer::configure(&mut options.wgpu_options, prepared, Vec::new());
-        drop(quit_while_stuck);
-    }
+    renderer::configure(&mut options.wgpu_options, prepared, Vec::new());
 
     let result = eframe::run_native(
         "EternalMonitor",
         options,
         Box::new(move |cc| {
-            let app = AnalyzerApp::new(cc, control);
+            #[cfg(unix)]
+            close_when_requested(cc.egui_ctx.clone(), quit.clone());
+            let app = AnalyzerApp::new(cc, control).telling_whats_new();
+            #[cfg(target_os = "macos")]
+            app.quits_through_the_window(&cc.egui_ctx);
+            #[cfg(target_os = "macos")]
+            let app = app.quitting_with(move || {
+                hide_windows();
+                renderer::window_closed();
+                quit();
+            });
             Ok(Box::new(match sign_in {
                 Some(show_requests) => app.started_at_sign_in(show_requests),
                 None => app,

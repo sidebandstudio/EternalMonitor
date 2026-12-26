@@ -41,6 +41,11 @@ under the SIL Open Font License 1.1.
 - Windows: `host/src/gui/theme.rs` (tokens and fonts) and
   `host/src/gui/widgets.rs` (buttons, toggle, segmented control, slider,
   setting rows, banners, charts).
+- Windows Setup: `installer/window.iss` (the one page) and
+  `installer/texts.iss` (its words in every language). `installer/assets/draw.py`
+  draws the logo in its light.
+- The Mac's disk image: `packaging/macos/disk-window.py` places the icons over
+  the background that `installer/assets/draw.py` draws.
 - iPad: `ios/EternalMonitor/App/DesignSystem.swift`.
 - Website: `docs/style.css` for every page, `docs/home.css` and `docs/home.js`
   for the home page only.
@@ -102,7 +107,7 @@ and every surface honours the system's reduce-motion setting.
   for a PC, `StatusDot(pulses:)` breathes while live, `Shake` rejects a wrong
   pairing code, and the HUD numbers roll with `contentTransition(.numericText())`.
 - Windows: `widgets::appear` in `host/src/gui/widgets.rs` fades and settles
-  pages and notices in; hover, the sidebar's active bar, the segmented pill and
+  pages and notices in; hover, the desk on the home page, the segmented pill and
   the slider knob interpolate with egui's `animate_bool` / `animate_value`. The
   window still repaints only while something animates, so the encoder keeps the
   GPU.
@@ -125,8 +130,9 @@ screen (the logo, a primary button or a live indicator).
 ## Screenshots
 
 - Windows: `EM_UI_REVIEW_DIR=/tmp/review cargo test -p eternal-host --test
-  gui_snapshots -- --ignored` renders every page at the real window size.
-  The regular test compares against `host/tests/snapshots`.
+  gui_home -- --ignored` renders every state of the home page at the real
+  window sizes, and its two movements frame by frame; `--test gui_snapshots`
+  renders the other pages and the problems. The regular tests compare against `host/tests/snapshots`.
 - iPad (Debug builds): launch with `EM_UI_PREVIEW=display`, `quality`,
   `connecting`, `error`, `pairing`, `settings` or `recent`, plus
   `-allowUSB NO`, to show that state without a PC.

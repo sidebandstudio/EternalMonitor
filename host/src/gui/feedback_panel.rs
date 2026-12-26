@@ -1,6 +1,8 @@
 //! Send feedback, the one-time ask, and the GitHub star card.
 //!
-//! Automation names: the sidebar's "Send feedback" button opens a dialog
+//! The email itself is always in English: the studio reads it.
+//!
+//! Automation names: "Send feedback" in Help opens a dialog
 //! labelled "Send feedback" with "Open in my email app" and "Copy message";
 //! the star card is a button named "Enjoying EternalMonitor?", or
 //! "Thank you!" once clicked.
@@ -8,22 +10,22 @@
 use std::sync::OnceLock;
 
 use eframe::egui::{
-    self, pos2, vec2, Color32, CursorIcon, FontFamily, FontId, Frame, Margin, Rect, Response,
-    Sense, Stroke, StrokeKind, Ui, WidgetInfo, WidgetType,
+    self, pos2, vec2, Color32, CursorIcon, FontFamily, FontId, Frame, Margin, Rect, Sense, Stroke,
+    StrokeKind, Ui, WidgetInfo, WidgetType,
 };
 use tracing::info;
 
 use super::icons::{self, Icon};
 use super::theme::*;
 use super::widgets::{self, Tone};
-use super::{AnalyzerApp, ClientSnapshot, Copied, ScreenMode};
+use super::{AnalyzerApp, ClientSnapshot, Copied, Platform, ScreenMode};
 use crate::feedback::{self, Kind, EMAIL};
+use crate::i18n::{self, tr};
 use crate::transport::link::LinkId;
-
-pub const REPO_URL: &str = "https://github.com/sidebandstudio/EternalMonitor";
 
 const ASK_TITLE: &str = "How's EternalMonitor working for you? :)";
 const ASK_BODY: &str = "We're a small studio building EternalMonitor so students, and anyone with an iPad sitting around, can put it to work. We read every message, and your feedback shapes what we fix next.";
+const MAC_ASK_BODY: &str = "We're a small studio building EternalMonitor so students, and anyone with an iPhone or iPad sitting around, can put it to work. We read every message, and your feedback shapes what we fix next.";
 
 /// The Send feedback dialog while it is open.
 #[derive(Default)]
@@ -67,8 +69,13 @@ fn windows() -> Option<String> {
 
 /// What "Include app and PC details" adds. The iPad is described by its
 /// screen; its name, the PC's name and every address stay out.
-pub(super) fn details(mode: ScreenMode, client: &ClientSnapshot) -> feedback::Details {
+pub(super) fn details(
+    platform: Platform,
+    mode: ScreenMode,
+    client: &ClientSnapshot,
+) -> feedback::Details {
     feedback::Details {
+        platform,
         app_version: env!("CARGO_PKG_VERSION").to_string(),
         windows: windows(),
         graphics: graphics().to_vec(),
@@ -78,6 +85,7 @@ pub(super) fn details(mode: ScreenMode, client: &ClientSnapshot) -> feedback::De
             ScreenMode::Tablet => "Graphics tablet",
         },
         ipad: client.info.as_ref().map(|info| feedback::Ipad {
+            iphone: info.is_iphone(),
             usb: client
                 .peer
                 .is_some_and(|p| matches!(p.link, LinkId::Usb { .. })),
@@ -92,20 +100,27 @@ impl AnalyzerApp {
         self.open_check_feedback(String::new());
     }
 
-    /// Visible and editable before the user chooses to share anything.
+    /// Visible and editable before the user chooses to share anything. What
+    /// was written before comes first.
     pub(super) fn open_check_feedback(&mut self, message: String) {
-        self.feedback = Some(Draft {
-            message,
-            ..Draft::default()
-        });
+        let mut draft = self.feedback_kept.take().unwrap_or_default();
+        if !draft.message.contains(&message) {
+            if !draft.message.is_empty() {
+                draft.message.push_str("\n\n");
+            }
+            draft.message.push_str(&message);
+        }
+        draft.note = None;
+        self.feedback = Some(draft);
     }
 
     /// Feedback was sent or the ask answered: the ask never shows again.
-    fn finish_feedback_ask(&mut self) {
+    pub(super) fn finish_feedback_ask(&mut self) {
         if !self.feedback_ask.done {
             self.feedback_ask.finish();
             self.persist_settings();
         }
+        self.feedback_has_its_day();
     }
 
     /// Counts long sessions toward the one-time ask. Called every frame.
@@ -122,15 +137,22 @@ impl AnalyzerApp {
         }
     }
 
-    /// The one-time ask, on the Stream page while no iPad is connected.
+    /// The one-time ask, on the home page while no iPad is connected.
     pub(super) fn feedback_ask_card(&mut self, ui: &mut Ui, client: &ClientSnapshot) {
         if !self.feedback_ask.due(client.info.is_some()) {
             return;
         }
+        self.feedback_has_its_day();
         let (mut send, mut later) = (false, false);
-        widgets::banner(ui, ACCENT, Icon::Mail, ASK_TITLE, ASK_BODY, 230.0, |ui| {
-            later = widgets::button(ui, Tone::Ghost, None, "Not now").clicked();
-            send = widgets::button(ui, Tone::Primary, None, "Send feedback").clicked();
+        let labels = [tr("Not now"), tr("Send feedback")];
+        let width: f32 = labels
+            .iter()
+            .map(|label| widgets::button_width(ui, None, label) + 8.0)
+            .sum();
+        let body = self.platform.says(tr(ASK_BODY), tr(MAC_ASK_BODY));
+        widgets::banner(ui, ACCENT, Icon::Mail, tr(ASK_TITLE), body, width, |ui| {
+            later = widgets::button(ui, Tone::Ghost, None, labels[0]).clicked();
+            send = widgets::button(ui, Tone::Primary, None, labels[1]).clicked();
         });
         ui.add_space(widgets::GAP - 10.0);
         if send || later {
@@ -145,7 +167,12 @@ impl AnalyzerApp {
         let Some(mut draft) = self.feedback.take() else {
             return;
         };
-        let details = details(self.screen_mode(), client);
+        let platform = self.platform;
+        let details_label = platform.says(
+            tr("Include app and PC details"),
+            tr("Include app and Mac details"),
+        );
+        let details = details(self.platform, self.screen_mode(), client);
         let address_copied = self.recently_copied(Copied::Email);
         let mut action = None;
         let modal = egui::Modal::new(egui::Id::new("feedback-dialog"))
@@ -164,25 +191,42 @@ impl AnalyzerApp {
                     }),
             )
             .show(ctx, |ui| {
+                widgets::dialog(ui, tr("Send feedback"));
                 ui.set_width(460.0);
                 ui.spacing_mut().item_spacing.y = 6.0;
-                ui.label(overline("Send feedback"));
-                ui.label(
-                    egui::RichText::new("Tell us how it's going")
+                widgets::wrapped(ui, tr("Send feedback"), |text| overline(&text));
+                widgets::wrapped(ui, tr("Tell us how it's going"), |text| {
+                    egui::RichText::new(text)
                         .family(semibold())
                         .size(20.0)
-                        .color(TEXT),
-                );
-                widgets::paragraph(
+                        .color(TEXT)
+                });
+                widgets::wrapped(
                     ui,
-                    muted("We're a small studio, and every message reaches the people who build EternalMonitor. Problems, ideas and kind words all help."),
+                    tr("We're a small studio, and every message reaches the people who build EternalMonitor. Problems, ideas and kind words all help."),
+                    muted,
                 );
                 ui.add_space(8.0);
 
                 // Everything between the greeting and the buttons scrolls, so
                 // a long message or a small window never pushes the buttons
                 // off screen.
-                let pinned = PINNED_HEIGHT + if draft.note.is_some() { 40.0 } else { 0.0 };
+                let mut pinned = PINNED_HEIGHT;
+                if draft.note.is_some() {
+                    pinned += 40.0;
+                }
+                let copies = [
+                    (Icon::Copy, tr("Copy message")),
+                    (Icon::Logs, tr("Copy with logs")),
+                ];
+                let row: f32 = copies
+                    .map(|(icon, label)| widgets::button_width(ui, Some(icon), label) + 8.0)
+                    .iter()
+                    .sum();
+                // Close goes under them.
+                if row + widgets::button_width(ui, None, tr("Close")) > ui.available_width() {
+                    pinned += 40.0;
+                }
                 let body_height = (ui.ctx().content_rect().height() - pinned).max(110.0);
                 egui::ScrollArea::vertical()
                     .id_salt("feedback-body")
@@ -196,23 +240,28 @@ impl AnalyzerApp {
                             "feedback-kind",
                             &mut draft.kind,
                             &[
-                                (Kind::Problem, Kind::Problem.label()),
-                                (Kind::Idea, Kind::Idea.label()),
-                                (Kind::Praise, Kind::Praise.label()),
+                                (Kind::Problem, tr(Kind::Problem.label())),
+                                (Kind::Idea, tr(Kind::Idea.label())),
+                                (Kind::Praise, tr(Kind::Praise.label())),
                             ],
                         );
                         ui.add_space(4.0);
                         if message_box(ui, &mut draft) || draft.kind != before {
                             draft.note = None;
                         }
-                        widgets::paragraph(ui, faint(kind_reply(draft.kind)));
+                        widgets::wrapped(ui, kind_reply(draft.kind), faint);
                         ui.add_space(6.0);
 
                         let mut include = !draft.exclude_details;
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 10.0;
-                            widgets::toggle(ui, &mut include, "Include app and PC details");
-                            ui.label(egui::RichText::new("Include app and PC details").color(TEXT));
+                            let label = tr(details_label);
+                            widgets::named_by(ui, label, |ui| {
+                                widgets::toggle(ui, &mut include, details_label)
+                            });
+                            widgets::wrapped(ui, label, |text| {
+                                egui::RichText::new(text).color(TEXT)
+                            });
                         });
                         if include == draft.exclude_details {
                             draft.exclude_details = !include;
@@ -221,10 +270,15 @@ impl AnalyzerApp {
                         if include {
                             widgets::paragraph(ui, faint(details.summary()));
                         }
-                        widgets::paragraph(
+                        widgets::wrapped(
                             ui,
-                            faint("To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses."),
+                            platform.says(
+                                tr("To include logs, click Copy with logs and paste into your email. Logs can include this PC's name, the Windows user name and user folder, device names and network addresses."),
+                                tr("To include logs, click Copy with logs and paste into your email. Logs can include this Mac's name, your user name and home folder, device names and network addresses."),
+                            ),
+                            faint,
                         );
+                        widgets::follow_focus(ui);
                     });
                 ui.add_space(10.0);
 
@@ -233,7 +287,7 @@ impl AnalyzerApp {
                     ui,
                     Tone::Primary,
                     Some(Icon::Mail),
-                    "Open in my email app",
+                    tr("Open in my email app"),
                     true,
                     width,
                 )
@@ -242,55 +296,60 @@ impl AnalyzerApp {
                     action = Some(Action::Email);
                 }
                 ui.add_space(2.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    if widgets::button(ui, Tone::Secondary, Some(Icon::Copy), "Copy message")
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                    if widgets::button(ui, Tone::Secondary, Some(Icon::Copy), tr("Copy message"))
                         .clicked()
                     {
                         action = Some(Action::CopyMessage);
                     }
-                    if widgets::button(ui, Tone::Secondary, Some(Icon::Logs), "Copy with logs")
+                    if widgets::button(ui, Tone::Secondary, Some(Icon::Logs), tr("Copy with logs"))
                         .clicked()
                     {
                         action = Some(Action::CopyWithLogs);
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if widgets::button(ui, Tone::Ghost, None, "Close").clicked() {
-                            action = Some(Action::Close);
-                        }
-                    });
+                    // At the end of the row, or of the next where a language
+                    // needs both.
+                    let close = tr("Close");
+                    let room = ui.available_size_before_wrap().x;
+                    let gap = room - widgets::button_width(ui, None, close);
+                    if gap > 0.0 {
+                        ui.add_space(gap);
+                    }
+                    if widgets::button(ui, Tone::Ghost, None, close).clicked() {
+                        action = Some(Action::Close);
+                    }
                 });
                 if let Some(note) = draft.note {
                     let text = match note {
-                        Note::Copied => "Copied. Paste it into an email to hello@sideband.studio",
-                        Note::CopiedLogs => "Copied with logs. Paste it into an email to hello@sideband.studio",
-                        Note::NoLogs => "Copied, but there were no logs to add. Paste it into an email to hello@sideband.studio",
-                        Note::Opened => "Your email app should open with the message ready. If nothing opens, click Copy message instead.",
-                        Note::Shortened => "Your message is long, so the email has a shortened version. The full text is on your clipboard to paste in.",
+                        Note::Copied => tr("Copied. Paste it into an email to hello@sideband.studio"),
+                        Note::CopiedLogs => tr("Copied with logs. Paste it into an email to hello@sideband.studio"),
+                        Note::NoLogs => tr("Copied, but there were no logs to add. Paste it into an email to hello@sideband.studio"),
+                        Note::Opened => tr("Your email app should open with the message ready. If nothing opens, click Copy message instead."),
+                        Note::Shortened => tr("Your message is long, so the email has a shortened version. The full text is on your clipboard to paste in."),
                     };
                     ui.add_space(2.0);
-                    widgets::paragraph(
-                        ui,
-                        egui::RichText::new(text)
-                            .size(SMALL)
-                            .color(if matches!(note, Note::Copied | Note::CopiedLogs) {
-                                ACCENT
-                            } else {
-                                TEXT_MUTED
-                            }),
-                    );
+                    let color = if matches!(note, Note::Copied | Note::CopiedLogs) {
+                        ACCENT
+                    } else {
+                        TEXT_MUTED
+                    };
+                    widgets::wrapped(ui, text, |text| {
+                        egui::RichText::new(text).size(SMALL).color(color)
+                    });
                 }
                 ui.add_space(8.0);
                 widgets::divider(ui);
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    ui.label(muted("No email app? Write to"));
+                    let write = tr("No email app? Write to");
+                    widgets::automation_id(&ui.label(muted(write)), write);
                     ui.label(mono(EMAIL, 12.5));
                     let (icon, tip) = if address_copied {
-                        (Icon::Check, "Copied")
+                        (Icon::Check, tr("Copied"))
                     } else {
-                        (Icon::Copy, "Copy email address")
+                        (Icon::Copy, tr("Copy email address"))
                     };
                     if widgets::icon_button(ui, icon, tip).clicked() {
                         action = Some(Action::CopyAddress);
@@ -301,9 +360,15 @@ impl AnalyzerApp {
         let include = (!draft.exclude_details).then_some(&details);
         match action {
             Some(Action::Email) => {
-                let (url, shortened) = feedback::mailto(draft.kind, &draft.message, include);
+                let (url, shortened) =
+                    feedback::mailto(self.platform, draft.kind, &draft.message, include);
                 if shortened {
-                    ctx.copy_text(feedback::full_text(draft.kind, &draft.message, include));
+                    ctx.copy_text(feedback::full_text(
+                        self.platform,
+                        draft.kind,
+                        &draft.message,
+                        include,
+                    ));
                 }
                 open_email(ctx, &url);
                 draft.note = Some(if shortened {
@@ -314,12 +379,18 @@ impl AnalyzerApp {
                 self.finish_feedback_ask();
             }
             Some(Action::CopyMessage) => {
-                ctx.copy_text(feedback::full_text(draft.kind, &draft.message, include));
+                ctx.copy_text(feedback::full_text(
+                    self.platform,
+                    draft.kind,
+                    &draft.message,
+                    include,
+                ));
                 draft.note = Some(Note::Copied);
                 self.finish_feedback_ask();
             }
             Some(Action::CopyWithLogs) => {
-                let message = feedback::full_text(draft.kind, &draft.message, include);
+                let message =
+                    feedback::full_text(self.platform, draft.kind, &draft.message, include);
                 draft.note = Some(match crate::logging::session_log_text() {
                     Some(logs) => {
                         ctx.copy_text(feedback::with_logs(&message, &logs));
@@ -338,7 +409,10 @@ impl AnalyzerApp {
             Some(Action::Close) => return,
             None => {}
         }
-        if !modal.should_close() {
+        if modal.should_close() {
+            // Escape, or a click beside it.
+            self.feedback_kept = Some(draft);
+        } else {
             self.feedback = Some(draft);
         }
     }
@@ -356,9 +430,9 @@ fn message_box(ui: &mut Ui, draft: &mut Draft) -> bool {
     let id = ui.make_persistent_id("feedback-message");
     let focused = ui.memory(|m| m.has_focus(id));
     let hint = match draft.kind {
-        Kind::Problem => "What happened, and what were you doing when it did?",
-        Kind::Idea => "What would make EternalMonitor better for you?",
-        Kind::Praise => "What do you like about EternalMonitor?",
+        Kind::Problem => tr("What happened, and what were you doing when it did?"),
+        Kind::Idea => tr("What would make EternalMonitor better for you?"),
+        Kind::Praise => tr("What do you like about EternalMonitor?"),
     };
     let mut changed = false;
     Frame::new()
@@ -376,17 +450,19 @@ fn message_box(ui: &mut Ui, draft: &mut Draft) -> bool {
                 .max_height(MESSAGE_ROW * 8.0)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    changed = ui
-                        .add(
-                            egui::TextEdit::multiline(&mut draft.message)
-                                .id(id)
-                                .frame(Frame::NONE)
-                                .hint_text(egui::RichText::new(hint).color(TEXT_FAINT))
-                                .font(FontId::new(BODY, FontFamily::Proportional))
-                                .desired_rows(5)
-                                .desired_width(f32::INFINITY),
-                        )
-                        .changed();
+                    let field = ui.add(
+                        egui::TextEdit::multiline(&mut draft.message)
+                            .id(id)
+                            .frame(Frame::NONE)
+                            .hint_text(egui::RichText::new(hint).color(TEXT_FAINT))
+                            .font(FontId::new(BODY, FontFamily::Proportional))
+                            .desired_rows(5)
+                            .desired_width(f32::INFINITY),
+                    );
+                    let name = i18n::automation(hint).map_or(hint.into(), |names| names.name);
+                    ui.ctx()
+                        .accesskit_node_builder(field.id, |node| node.set_label(name));
+                    changed = field.changed();
                 });
         });
     changed
@@ -395,14 +471,14 @@ fn message_box(ui: &mut Ui, draft: &mut Draft) -> bool {
 /// A line under the message box that answers the kind chosen.
 fn kind_reply(kind: Kind) -> &'static str {
     match kind {
-        Kind::Problem => "Sorry it's giving you trouble. Say what you were doing when it happened, and we'll look into it.",
-        Kind::Idea => "Ideas from people using EternalMonitor decide what we build next.",
-        Kind::Praise => "Thank you! Hearing what works keeps a small studio going.",
+        Kind::Problem => tr("Sorry it's giving you trouble. Say what you were doing when it happened, and we'll look into it."),
+        Kind::Idea => tr("Ideas from people using EternalMonitor decide what we build next."),
+        Kind::Praise => tr("Thank you! Hearing what works keeps a small studio going."),
     }
 }
 
 /// Opens a `mailto:` link in the user's email app.
-fn open_email(ctx: &egui::Context, url: &str) {
+pub(super) fn open_email(ctx: &egui::Context, url: &str) {
     // eframe hands every link to the default web browser on Windows, which
     // may not pass a mailto: link on. Explorer opens it with the app Windows
     // has for email, or asks which one to use.
@@ -417,53 +493,17 @@ fn open_email(ctx: &egui::Context, url: &str) {
     ctx.open_url(egui::OpenUrl::same_tab(url));
 }
 
-// ── Sidebar ─────────────────────────────────────────────────────────────────
-
-/// A sidebar row that runs an action instead of opening a page.
-pub(super) fn sidebar_action(ui: &mut Ui, icon: Icon, label: &str) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
-    super::widgets::automation_id(&response, label);
-    let hover =
-        ui.ctx()
-            .animate_bool_with_time(response.id.with("hover"), response.hovered(), 0.12);
-    let painter = ui.painter();
-    painter.rect_filled(rect, 8.0, SIDEBAR.lerp_to_gamma(SURFACE, hover));
-    if response.has_focus() {
-        painter.rect_stroke(
-            rect.expand(2.0),
-            10.0,
-            Stroke::new(1.5, mix(CANVAS, ACCENT, 70)),
-            StrokeKind::Outside,
-        );
-    }
-    icons::paint(
-        painter,
-        Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(16.0, 16.0)),
-        icon,
-        TEXT_FAINT.lerp_to_gamma(TEXT_MUTED, hover),
-    );
-    painter.text(
-        pos2(rect.left() + 38.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        FontId::new(13.5, medium()),
-        TEXT_MUTED.lerp_to_gamma(TEXT, hover),
-    );
-    response.on_hover_cursor(CursorIcon::PointingHand)
-}
-
 impl AnalyzerApp {
-    /// "Enjoying EternalMonitor?" above Send feedback. One click opens the
+    /// "Enjoying EternalMonitor?" under About. One click opens the
     /// repository and turns the card into a thank-you, for good.
     pub(super) fn star_card(&mut self, ui: &mut Ui) {
         let thanked = self.star_clicked;
         let (title, subtitle) = if thanked {
-            ("Thank you!", "It helps others find us")
+            (tr("Thank you!"), tr("It helps others find us"))
         } else {
             (
-                "Enjoying EternalMonitor?",
-                "A GitHub star helps others put a spare iPad to work",
+                tr("Enjoying EternalMonitor?"),
+                tr("It's free and open source. A GitHub star goes a long way :)"),
             )
         };
         let width = ui.available_width();
@@ -471,29 +511,22 @@ impl AnalyzerApp {
         let tile = 26.0;
         let text_left = pad + tile + 9.0;
         let text_width = width - text_left - pad;
-        let title_galley = ui.painter().layout(
-            title.to_string(),
-            FontId::new(12.0, medium()),
-            TEXT,
-            text_width,
-        );
-        let subtitle_galley = ui.painter().layout(
-            subtitle.to_string(),
-            FontId::new(CAPTION, FontFamily::Proportional),
-            TEXT_MUTED,
-            text_width,
-        );
+        let title_galley = widgets::wrapped_galley(ui, title, text_width, |text| {
+            egui::RichText::new(text)
+                .family(medium())
+                .size(12.0)
+                .color(TEXT)
+        });
+        let subtitle_galley = widgets::wrapped_galley(ui, subtitle, text_width, |text| {
+            egui::RichText::new(text).size(CAPTION).color(TEXT_MUTED)
+        });
         let text_height = title_galley.size().y + 2.0 + subtitle_galley.size().y;
         let height = text_height.max(tile) + pad * 2.0;
         let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, title));
+        widgets::automation_id(&response, title);
         if response.clicked() {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(REPO_URL));
-            if !self.star_clicked {
-                self.star_clicked = true;
-                info!("GitHub star card clicked");
-                self.persist_settings();
-            }
+            self.open_star(ui.ctx());
         }
         if !ui.is_rect_visible(rect) {
             return;

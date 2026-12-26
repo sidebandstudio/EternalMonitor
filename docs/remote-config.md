@@ -9,13 +9,21 @@ config never blocks or degrades a PC or iPad that works.** It may only
   default (a shorter wait would fail PCs and iPads that are slow but work),
 - start Second screen sessions in the mirror on narrowly named hardware
   where the second screen is known not to start, which the user can always
-  override with Try again,
+  override with Fix it or Try again,
 - choose how the PC's window draws (DX12 or Vulkan, on its own graphics
   card) on a named graphics vendor and driver range, from the next launch,
-  below the user's own choice and the PC's memory of renderers that crashed.
+  below the user's own choice and the PC's memory of renderers that crashed,
+- send the USB cable through Apple Devices again, should the PC's own way to
+  the iPad stop working. The cable then works as it did before 0.4, and the PC
+  offers to install Apple Devices. This is the one setting that a running app
+  follows as soon as it reads it: at its daily update check, and with automatic
+  checks on also when it is about to take an iPad and the last reading is more
+  than six hours old. The cable doesn't wait for that. From then on the app
+  takes no iPad its own way, and a picture that runs goes on until its cable
+  ends. Back to its own way it goes with its next launch.
 
-It has no kill switch, no minimum version, no forced update or downgrade,
-and nothing that turns a feature off for everyone. Every field is optional.
+It has no minimum version, no forced update or downgrade, and nothing else
+that is turned off for everyone. Every field is optional.
 An app that finds a field missing, malformed, out of range or from a newer
 config schema uses its built-in default for it and says so in one log line
 per launch: `remote_config=applied …` or `remote_config=defaults reason=…`
@@ -36,11 +44,13 @@ top-level `schema` stays 1; a newer one would stop old apps' update checks.
 | Field | Type | Range | Default (missing or bad) |
 | --- | --- | --- | --- |
 | `windows.note`, `ipad.note` | string | 1–200 characters, no control, format or line/paragraph separator characters (Unicode Cc, Cf, Zl, Zp) | no note |
+| `windows.news` | `{ "en": { "reason": "…", "things": [["new", "…"]] }, … }` | the 11 languages; each text as for `note`; `new`, `better` or `fixed`; at most 20 things | the offer says only that the version is ready |
 | `windows.rollout`, `ipad.rollout` | `{ "start": "YYYY-MM-DDTHH:MM:SSZ", "days": N }` | `days` 0–14 | everyone at once |
 | `windows.config.schema`, `ipad.config.schema` | integer | 1 | whole `config` ignored |
 | `windows.config.attach_timeout_s` | integer seconds | 30–60 | 30 |
 | `windows.config.second_screen_rules` | list of rules | at most 8 | no rules |
 | `windows.config.renderer_rules` | list of rules | at most 8 | no rules |
+| `windows.config.cable_uses_apple_devices` | boolean | `true` or `false` | `false`: no Apple Devices needed |
 | `ipad.config.first_frame_timeout_s` | integer seconds | 10–20 | 10 |
 
 ### Staged update prompt
@@ -59,10 +69,17 @@ Once an install's prompt has shown for a release, it keeps showing for that
 release, whatever the clock does later. A rollout saved with an earlier
 check is held to the same limits when it is read back.
 
-Only the automatic prompt waits: the PC's banner, popup and notification,
-and the iPad's banner and popup. Check now, Update now, the PC's
-version-mismatch banner, Settings on both apps and the download page always
-offer the newest version.
+Only the automatic prompt waits: the PC's line about the update and the
+iPad's banner. Check now, Update now, the PC's notice about a version
+mismatch, Settings on both apps and the download page always offer the newest
+version.
+
+### What the update brings
+
+`news` is what the PC says about the update before it is installed. Nobody
+writes it by hand: `scripts/latest_json.py publish` takes it from the
+release's file in `i18n/whats-new/`, which also is the app's What's new page.
+PCs from before it, and iPads, ignore it.
 
 ### Attach and first-picture timeouts
 
@@ -110,11 +127,11 @@ off slow connections and could stop the iPad's automatic reconnects.
 On a matching PC in Second screen mode, the first connection of an app run
 saves a `hardware_rule` failure without turning the driver on, so it is
 handled like a failure the PC remembers: the iPad gets the mirror, the
-Stream page shows the notice with Try again, and the host tries by itself
+home page shows the notice with Fix it, and the host tries by itself
 after the usual waits (1 h, then 6 h, …).
 
 A PC where the second screen has shown a picture, with or without a rule
-then, or where Try again was clicked, is exempt from every rule for good
+then, or where Fix it or Try again started it, is exempt from every rule for good
 (`second-screen-rule.json`, keyed by its graphics cards, so a driver or
 Windows update keeps it): a rule never moves a PC that works into the
 mirror. Mirror mode is never affected, and Second screen is never hidden.
@@ -158,7 +175,7 @@ that way wherever the rule could.
   Never `warp`: Windows' software renderer would draw a working PC slowly,
   and a slow window still starts, so the PC's crash memory would never set
   it aside. A `warp` rule is ignored, and `check-versions.sh` refuses it.
-  WARP stays the PC's own last fallback and a Troubleshooting choice.
+  WARP stays the PC's own last fallback and a choice under Advanced.
 - Driver versions use ASCII digits `0`–`9` only, as the PC reads them.
 - A rule with a key or value the app doesn't know is ignored, so a newer
   constraint can't widen it on an older app. More than 8 rules, or
@@ -176,7 +193,7 @@ first rule that names its vendor and driver applies.
 What decides the window's backend, highest first:
 
 1. the `WGPU_BACKEND` environment variable;
-2. Settings > Troubleshooting > Window drawing, when it isn't Automatic.
+2. Settings > Advanced > Window drawing, when it isn't Automatic.
    A chosen backend that already failed to start the window is set aside,
    as before, and the built-in choice draws, without any rule: the user
    chose not to leave the window to the PC;
@@ -204,7 +221,7 @@ window never appears, the next launch records that backend as failed on
 that card and driver, ignores the rule (`reason=set_aside`) and draws as
 before. A launch that can't save the history keeps the marker, so a later
 one counts the crash. The record stays until that backend draws on that driver, the user
-resets crash avoidance in Troubleshooting, or the driver changes. A new
+resets crash avoidance under Window drawing, or the driver changes. A new
 driver the rule still names gets one try of its own.
 
 **A crash after the window started isn't remembered.** The start marker
@@ -214,11 +231,12 @@ crashes later in a session keeps applying, and could crash the app on every
 launch. Write rules only for drivers that crash the window as it starts,
 and remove a rule from `latest.json` when field diagnostics show crashes
 later in sessions under it. Until the PC checks the manifest again, the user
-gets out by choosing another backend in Settings > Troubleshooting > Window
+gets out by choosing another backend in Settings > Advanced > Window
 drawing, which no rule overrides.
 
 The PC saves the manifest's values in `remote-config.json` after each check
-and applies them at the next launch for up to 14 days; with automatic
+and applies them at the next launch for up to 14 days, all but
+`cable_uses_apple_devices: true`, which a running app follows at once. With automatic
 checks off, or offline for longer, it returns to the defaults.
 
 ## Optional Beta suggestions

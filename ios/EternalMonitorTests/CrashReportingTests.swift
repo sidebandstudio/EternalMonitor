@@ -4,6 +4,7 @@ import XCTest
 /// MetricKit reports and the on-screen marker, as the support log gets them.
 final class CrashReportingTests: XCTestCase {
     private let at = Date(timeIntervalSince1970: 1_793_000_000) // 2026-10-26T07:33:20Z
+    private let system = DeviceNoun.isPhone ? "ios" : "ipados"
 
     /// A per-thread call stack tree as MetricKit writes it for a crash: the
     /// first thread isn't the crashed one, and each root frame's sub-frame
@@ -32,7 +33,7 @@ final class CrashReportingTests: XCTestCase {
 
     func testACrashIsOneLineWithTheCrashedThreadsTopFrames() {
         XCTAssertEqual(crash().line,
-            "MetricKit crash app=0.3.4 build=370 os=ipados:26.1 os_build=23B85 at=2026-10-26T07:33:20Z"
+            "MetricKit crash app=0.3.4 build=370 os=\(system):26.1 os_build=23B85 at=2026-10-26T07:33:20Z"
             + " exception_type=1(EXC_BAD_ACCESS) exception_code=2 signal=11(SIGSEGV) objc_exception=- thread=attributed"
             + " frames=libsystem_kernel.dylib+0x1a2b00@0x100007fc0,EternalMonitor+0x1a2b10@0x100007fc1,EternalMonitor+0x1a2b20@0x100007fc2,"
             + "EternalMonitor+0x1a2b30@0x100007fc3,EternalMonitor+0x1a2b40@0x100007fc4,EternalMonitor+0x1a2b50@0x100007fc5,"
@@ -48,7 +49,7 @@ final class CrashReportingTests: XCTestCase {
             + " termination=-"), objc.line)
         // Values MetricKit left out, and a tree it couldn't give.
         let bare = MetricKitDiagnostic(kind: .crash, appVersion: "", build: "", osVersion: "", at: at)
-        XCTAssertEqual(bare.line, "MetricKit crash app=- build=- os=ipados:0.0 os_build=- at=2026-10-26T07:33:20Z exception_type=-"
+        XCTAssertEqual(bare.line, "MetricKit crash app=- build=- os=\(system):0.0 os_build=- at=2026-10-26T07:33:20Z exception_type=-"
             + " exception_code=- signal=- objc_exception=- thread=- frames=- termination=-")
         XCTAssertEqual(MetricKitDiagnostic.topFrames(Data("not json".utf8)).frames, [])
     }
@@ -57,7 +58,7 @@ final class CrashReportingTests: XCTestCase {
         let top = MetricKitDiagnostic.topFrames(perThreadTree(frames: 3))
         let hang = MetricKitDiagnostic(kind: .hang, appVersion: "0.3.4", build: "370", osVersion: "iPhone OS 18.6 (22G86)", at: at,
                                        seconds: 2.5, frames: top.frames, attributed: top.attributed)
-        XCTAssertEqual(hang.line, "MetricKit hang app=0.3.4 build=370 os=ipados:18.6 os_build=22G86 at=2026-10-26T07:33:20Z"
+        XCTAssertEqual(hang.line, "MetricKit hang app=0.3.4 build=370 os=\(system):18.6 os_build=22G86 at=2026-10-26T07:33:20Z"
             + " duration_ms=2500 thread=attributed frames=libsystem_kernel.dylib+0x1a2b00@0x100007fc0,EternalMonitor+0x1a2b10@0x100007fc1,"
             + "EternalMonitor+0x1a2b20@0x100007fc2")
         // A CPU report aggregates samples from the outermost caller: the
@@ -72,7 +73,7 @@ final class CrashReportingTests: XCTestCase {
         let samples = MetricKitDiagnostic.topFrames(try! JSONSerialization.data(withJSONObject: tree))
         let cpu = MetricKitDiagnostic(kind: .cpuException, appVersion: "0.3.4", build: "370", osVersion: "iPadOS 26.1 (23B85)", at: at,
                                       seconds: 81, sampledSeconds: 180, frames: samples.frames, attributed: samples.attributed)
-        XCTAssertEqual(cpu.line, "MetricKit cpu_exception app=0.3.4 build=370 os=ipados:26.1 os_build=23B85 at=2026-10-26T07:33:20Z"
+        XCTAssertEqual(cpu.line, "MetricKit cpu_exception app=0.3.4 build=370 os=\(system):26.1 os_build=23B85 at=2026-10-26T07:33:20Z"
             + " cpu_ms=81000 sampled_ms=180000 thread=first frames=VideoToolbox+0x50@0x0,EternalMonitor+0x40@0x0,dyld+0x20@0x0")
     }
 
@@ -192,7 +193,7 @@ final class CrashReportingTests: XCTestCase {
                                    from: at.addingTimeInterval(-86_400), to: at,
                                    foreground: .init(normal: 12, abnormal: 1, memoryLimit: 2, watchdog: 3, badAccess: 4, illegalInstruction: 5),
                                    background: .init(normal: 30, abnormal: 0, memoryLimit: 6, watchdog: 0, badAccess: 0, illegalInstruction: 0))
-        XCTAssertEqual(exits.line, "MetricKit exits app=0.3.4 build=370 os=ipados:26.1 os_build=23B85 versions=one"
+        XCTAssertEqual(exits.line, "MetricKit exits app=0.3.4 build=370 os=\(system):26.1 os_build=23B85 versions=one"
             + " from=2026-10-25T07:33:20Z to=2026-10-26T07:33:20Z"
             + " fg_normal=12 fg_abnormal=1 fg_memory_limit=2 fg_watchdog=3 fg_bad_access=4 fg_illegal_instruction=5"
             + " bg_normal=30 bg_abnormal=0 bg_memory_limit=6 bg_watchdog=0 bg_bad_access=0 bg_illegal_instruction=0"
@@ -247,6 +248,21 @@ final class CrashReportingTests: XCTestCase {
             XCTAssertEqual(uploaded.map(\.category), sharing ? ["crash"] : [], "sharing=\(sharing)")
             XCTAssertEqual(uploaded.first?.message, sharing ? crash().line : nil)
         }
+    }
+
+    /// Everything a crash report brings along is named in the app's privacy
+    /// manifest, for the same purpose and as part of no tracking.
+    func testThePrivacyManifestNamesCrashData() throws {
+        let url = try XCTUnwrap(Bundle.main.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))
+        let manifest = try XCTUnwrap(PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any])
+        let types = try XCTUnwrap(manifest["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+        let named = { (name: String) -> NSDictionary? in
+            guard var type = types.first(where: { $0["NSPrivacyCollectedDataType"] as? String == name }) else { return nil }
+            type["NSPrivacyCollectedDataType"] = nil
+            return type as NSDictionary
+        }
+        let crash = try XCTUnwrap(named("NSPrivacyCollectedDataTypeCrashData"))
+        XCTAssertEqual(crash, named("NSPrivacyCollectedDataTypeOtherDiagnosticData"))
     }
 
     // MARK: - Foreground marker

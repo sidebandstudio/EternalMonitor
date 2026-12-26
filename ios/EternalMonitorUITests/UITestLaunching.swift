@@ -2,9 +2,68 @@ import XCTest
 
 /// Every UI test case: leaves no app running for the next test's launch.
 class UITestCase: XCTestCase {
+    /// What the app calls the device it runs on.
+    let device = UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad"
+    private var wasOnItsSide = false
+
+    /// After the test's own teardown blocks. A test that turns the device
+    /// needs none to turn it back.
     override func tearDown() {
+        if wasOnItsSide { turnUpright() }
         stopIfRunning(XCUIApplication())
         super.tearDown()
+    }
+
+    /// The next test begins upright. A closed Duo's home screen never turns,
+    /// so there only an app can tell.
+    private func turnUpright() {
+        rotate(.portrait)
+        guard EMHingeAvailable() else { return }
+        let app = XCUIApplication()
+        if app.state != .runningForeground {
+            app.launchArguments = ["-didSeeOnboarding", "YES", "-allowUSB", "NO"]
+            app.launchEnvironment["EM_UI_PREVIEW"] = "settings"
+            launchCleanly(app)
+        }
+        assertTurned(app, to: .portrait)
+    }
+
+    /// A rotation that did nothing would test the other orientation's
+    /// layout, so the app's window must have turned before any check.
+    /// Says whether the app was turned at once, and not only while it ran.
+    @discardableResult
+    func assertTurned(_ app: XCUIApplication, to orientation: UIDeviceOrientation,
+                      file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        let window = app.windows.firstMatch
+        let turned = NSPredicate { _, _ in
+            let size = window.frame.size
+            return size.width > 0 && (size.width > size.height) == orientation.isLandscape
+        }
+        var result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: turned, object: nil)], timeout: 5)
+        let atOnce = result == .completed
+        if !atOnce && EMHingeAvailable() {
+            // The Duo's simulator can miss a turn while an app starts, and
+            // takes no second one the same way: once there and back.
+            rotate(orientation.isLandscape ? .portrait : .landscapeLeft)
+            rotate(orientation)
+            result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: turned, object: nil)], timeout: 5)
+        }
+        XCTAssertEqual(result, .completed, "Rotating to \(orientation.isLandscape ? "landscape" : "portrait") did nothing: "
+                       + "the window is \(window.frame.size), the device \(XCUIDevice.shared.orientation.rawValue)",
+                       file: file, line: line)
+        return atOnce
+    }
+
+    /// XCUIDevice rotates every simulator but the iPhone Duo, which follows
+    /// only Device Hub's orientation picker.
+    func rotate(_ orientation: UIDeviceOrientation, file: StaticString = #filePath, line: UInt = #line) {
+        if orientation.isLandscape { wasOnItsSide = true }
+        XCUIDevice.shared.orientation = orientation
+        if EMHingeAvailable() {
+            var error: NSString?
+            XCTAssertTrue(EMSetDeviceOrientation(orientation == .portrait ? "portrait" : "landscape-left", &error),
+                          "Device Hub's orientation event failed: \(error as String? ?? "")", file: file, line: line)
+        }
     }
 }
 
@@ -33,10 +92,22 @@ extension XCTestCase {
     /// so it, any other launch failure and a second miss fail the test.
     /// The app follows the device's language unless the test chooses one:
     /// a test that failed after choosing one in the app leaves it saved.
-    func launchCleanly(_ app: XCUIApplication) {
+    /// Nor does it go back to the PC an earlier test left, unless `returning`.
+    /// Its cable takes a free port unless the test names one: simulators
+    /// share the Mac's ports, and another test's PC may call at the usual one.
+    /// It connects without a private connection unless the test asks for one:
+    /// most tests' PC has none.
+    func launchCleanly(_ app: XCUIApplication, returning: Bool = false) {
+        let stay = ["-returnToLastPC", "NO"]
+        if let index = app.launchArguments.firstIndex(of: stay[0]) { app.launchArguments.removeSubrange(index...index + 1) }
+        if !returning { app.launchArguments += stay }
         if !app.launchArguments.contains("-appLanguage") {
             app.launchArguments += ["-appLanguage", ""]
         }
+        if !app.launchArguments.contains("-privateConnection") {
+            app.launchArguments += ["-privateConnection", "NO"]
+        }
+        if app.launchEnvironment["EM_USB_PORT"] == nil { app.launchEnvironment["EM_USB_PORT"] = "0" }
         stopIfRunning(app)
         if expectingMissedExit({ app.launch() }) {
             print("runner failed to terminate app; relaunching")
@@ -51,10 +122,7 @@ extension XCTestCase {
         if expectingMissedExit({ app.terminate() }) {
             print("runner failed to terminate app; waiting for it to stop")
         }
-        let gone = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "state == %d", XCUIApplication.State.notRunning.rawValue),
-            object: app)
-        if XCTWaiter().wait(for: [gone], timeout: 30) != .completed {
+        if !looks(within: 30, { app.state == .notRunning }) {
             print("runner still sees the app running after 30 s")
         }
     }

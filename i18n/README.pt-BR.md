@@ -29,9 +29,8 @@ Grátis para sempre. Código aberto.
 | No seu computador | No seu iPad ou iPhone |
 | --- | --- |
 | **Windows 10 ou 11**<br>[Baixar para Windows](https://github.com/sidebandstudio/EternalMonitor/releases/latest/download/EternalMonitor-Setup.exe) | **iPad**<br>[Baixar na App Store](https://apps.apple.com/app/id6774838098) |
-| **Mac com chip da Apple**<br>[Baixar para Mac](https://eternalmonitor.dev/pt-br/download.html#mac) | **iPhone e iPhone Duo**<br>[Baixar no TestFlight](https://eternalmonitor.dev/pt-br/download.html#iphone) |
+| **Mac com chip da Apple**<br>[Baixar para Mac](https://eternalmonitor.dev/pt-br/download.html#mac) | **iPhone e iPhone Duo**<br>[Baixar na App Store](https://apps.apple.com/app/id6774838098) |
 
-Para usar um Mac ou um iPhone, instale o [0.4 Beta](https://eternalmonitor.dev/pt-br/download.html?channel=beta) nos dois aparelhos. Ele também traz a webcam e o Deck.
 O instalador do Windows é assinado, e a [página de cada versão](https://github.com/sidebandstudio/EternalMonitor/releases/latest) mostra o SHA-256 dele.
 
 ## O que ele faz

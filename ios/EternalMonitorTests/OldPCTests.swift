@@ -212,7 +212,7 @@ final class OldPCTests: XCTestCase {
         let scanner = NetworkScanner()
         scanner.resolveIPv4 = { _ in "192.0.2.40" }
         let beta = DiscoveredHost.resolved(name: "EternalMonitor (New)", port: 9876, addresses: [ipv6],
-                                           version: "0.3.4-beta.20261107.1")
+                                           txt: Self.recordedTXT("0.3.4-beta.20261107.1"))
         XCTAssertNil(beta.address)
         scanner.merge(beta)
         scanner.lookUpIPv4(hostName: "new.local.", service: beta)
@@ -231,7 +231,7 @@ final class OldPCTests: XCTestCase {
         XCTAssertNil(prompt.card, "no TXT version at a reused address")
 
         // The same path keeps an old version too.
-        let old = DiscoveredHost.resolved(name: "EternalMonitor (Old)", port: 9876, addresses: [ipv6], version: "0.3.2")
+        let old = DiscoveredHost.resolved(name: "EternalMonitor (Old)", port: 9876, addresses: [ipv6], txt: Self.recordedTXT("0.3.2"))
         scanner.resolveIPv4 = { _ in "192.0.2.41" }
         scanner.merge(old)
         scanner.lookUpIPv4(hostName: "old.local.", service: old)

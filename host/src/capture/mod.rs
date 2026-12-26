@@ -20,13 +20,34 @@ use crate::control::{CaptureTarget, VddStatus};
 use crate::supervisor::Publisher;
 #[cfg(windows)]
 use crate::vdd_device::DeviceState;
+use crate::vdd_settings::TextSize;
 
 #[cfg(windows)]
 pub mod dxgi;
+#[cfg(target_os = "macos")]
+mod mac_message;
+#[cfg(target_os = "macos")]
+pub(crate) mod mac_screen;
+#[cfg(target_os = "macos")]
+pub(crate) use mac_screen::{
+    device_on_second_screen, placing_second_screen, put_device, try_second_screen_again,
+};
+#[cfg(target_os = "macos")]
+pub use mac_screen::{
+    release_at_quit as release_second_screen_at_quit, second_screen_switched,
+    second_screen_switched_off, stream_stopped,
+};
+#[cfg(target_os = "macos")]
+#[cfg(feature = "test-hooks")]
+pub use mac_screen::{
+    SWITCHED_OFF as SECOND_SCREEN_SWITCHED_OFF, TRIED_AGAIN as SECOND_SCREEN_TRIED_AGAIN,
+};
 pub mod listing;
 pub mod pointer;
 pub mod recovery;
 pub mod rotation;
+#[cfg(target_os = "macos")]
+pub mod sck;
 pub mod second_screen;
 pub mod synthetic;
 pub(crate) mod timing;
@@ -48,7 +69,7 @@ pub(crate) const IDLE_KEEPALIVE: Duration = Duration::from_millis(750);
 pub(crate) const IDLE_REFRESH: Duration = Duration::from_secs(1);
 
 /// What the capture loop does with a frame it acquired.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum FrameUse {
     /// Read it back and hand it to the encoder.
@@ -64,13 +85,13 @@ pub(crate) enum FrameUse {
 /// DXGI reports a change only once, so a dropped frame left the cache stale
 /// until the desktop changed again. Every acquired frame is read back. The
 /// first one is published so the encoder opens before an iPad arrives.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 pub(crate) struct IdleGate {
     published_once: bool,
     last_refresh: Option<Instant>,
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 impl IdleGate {
     pub(crate) fn new() -> Self {
         Self {
@@ -81,6 +102,7 @@ impl IdleGate {
 
     /// How long to wait before the next acquire. Changes made meanwhile stay
     /// pending in DXGI, so the next acquire returns the latest desktop.
+    #[cfg(any(windows, test))]
     pub(crate) fn wait_before_acquire(&self, watching: bool, now: Instant) -> Duration {
         match self.last_refresh {
             Some(at) if !watching && self.published_once => {
@@ -247,6 +269,33 @@ pub(crate) fn frame_budget_for(target_fps: u32) -> Duration {
     Duration::from_micros(1_000_000 / fps)
 }
 
+/// Spaces the capture loop's rounds. Windows always sleeps a little longer
+/// than asked, about 0.3 ms. Counted from where each sleep ended, that made
+/// 58.9 pictures a second of 60 and 115.7 of 120, and the iPad showed the
+/// missing ones as small jerks. So each round is due one budget after the
+/// one before was due, however late that sleep ended.
+#[cfg(any(windows, test))]
+#[derive(Debug, Default)]
+pub(crate) struct Pace {
+    due: Option<Instant>,
+}
+
+#[cfg(any(windows, test))]
+impl Pace {
+    /// How long to wait, `now`, at the end of a round that began at `began`.
+    /// After a round that ran late by a whole budget, and after a break, the
+    /// spacing starts again: nothing is caught up in a burst.
+    pub(crate) fn wait(&mut self, began: Instant, now: Instant, budget: Duration) -> Duration {
+        let due = self
+            .due
+            .map(|due| due + budget)
+            .filter(|&due| due >= began)
+            .unwrap_or(began + budget);
+        self.due = Some(due);
+        due.saturating_duration_since(now)
+    }
+}
+
 /// Frame data sent downstream for encoding/transport. The pixels are shared
 /// (`Arc`) so keepalive resends and the capture loop's buffer reuse never copy
 /// a full frame again — the staging-texture readback is the only full-frame
@@ -266,6 +315,10 @@ pub struct RawFrame {
     /// duplication recovery. Also a mirror's start picture read through GDI
     /// (see `StartPicture`): no new picture is due after it either.
     pub cached: bool,
+    /// ScreenCaptureKit's own buffer, for the direct VideoToolbox encoder
+    /// to take without a copy. `data` is empty when this is set.
+    #[cfg(target_os = "macos")]
+    pub surface: Option<sck::Surface>,
 }
 
 /// Readable bytes after a frame's last row: FFmpeg's
@@ -534,7 +587,7 @@ fn wait_for_virtual_output(
 
 /// These timestamps measure stage liveness, not produced video. During the
 /// bounded driver attach wait, neither capture nor encode can produce a frame.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn startup_heartbeat(shared: &SharedControl, now_ms: u64) {
     use std::sync::atomic::Ordering;
     shared.hb_capture_loop_ms.store(now_ms, Ordering::Relaxed);
@@ -548,7 +601,7 @@ fn startup_heartbeat(shared: &SharedControl, now_ms: u64) {
 /// for 17458ms with a client connected", or "encoder silent while capture
 /// advances" right after the first keepalive) and restarted the pipeline
 /// under the new viewer. 0.3.1 had the same race on a static desktop.
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 pub(crate) fn idle_heartbeat(shared: &SharedControl, now_ms: u64) {
     startup_heartbeat(shared, now_ms);
 }
@@ -646,31 +699,13 @@ fn prepare_vdd_settings(
     let applied = match &record {
         None => Err(std::io::Error::other("no app data folder")),
         Some(record) if crate::settings::SettingsFile::load().vdd_match_resolution => {
-            let (device, modes) = connected_vdd_modes(shared).unwrap_or_else(|| {
-                (
-                    0,
-                    turned_modes(shared, crate::vdd_settings::default_modes()),
-                )
-            });
-            let written = crate::vdd_settings::write_with_pin_logged(
-                path, record, owned, &modes, gpu, driver_log,
-            );
+            let written = write_modes(shared, path, record, owned, gpu, driver_log);
             match &written {
                 Ok(_) => {
                     if driver_log {
                         logged = "on";
                     }
-                    let choice = shared.vdd_resolutions.lock().choices.chosen(device);
-                    *shared.vdd_prepared.lock() = Some(PreparedModes {
-                        device,
-                        modes: modes.clone(),
-                        choice,
-                    });
-                    info!(
-                        ?modes,
-                        requested = ?wanted_vdd(shared).0,
-                        "Wrote virtual display mode list for the connected client"
-                    );
+                    log_written_modes(shared);
                 }
                 Err(error) => warn!(
                     %error,
@@ -729,17 +764,55 @@ fn prepare_vdd_settings(
     }
 }
 
-/// Where the record of the driver's last start is kept.
-#[cfg(windows)]
-pub(crate) fn cursor_record_path() -> Option<std::path::PathBuf> {
-    crate::settings::app_data_dir().map(|dir| dir.join(crate::vdd_settings::CURSOR_RECORD))
+/// The modes just written, for the log. The lock is let go first:
+/// [`wanted_vdd`] takes it too, and a thread that holds it would wait for
+/// itself.
+#[cfg(any(windows, test))]
+fn log_written_modes(shared: &SharedControl) {
+    let prepared = shared.vdd_prepared.lock().clone();
+    let modes = prepared.map(|written| written.modes);
+    let requested = wanted_vdd(shared);
+    info!(
+        ?modes,
+        ?requested,
+        "Wrote virtual display mode list for the connected client"
+    );
+}
+
+/// Write the connected iPad's modes for the driver, every size both ways up,
+/// and keep them as [`SharedControl::vdd_prepared`].
+#[cfg(any(windows, test))]
+fn write_modes(
+    shared: &SharedControl,
+    path: &std::path::Path,
+    record: &std::path::Path,
+    owned: bool,
+    gpu: Option<&str>,
+    driver_log: bool,
+) -> std::io::Result<crate::vdd_settings::PinOutcome> {
+    let (device, modes) = connected_vdd_modes(shared).unwrap_or_else(|| {
+        (
+            0,
+            turned_modes(shared, crate::vdd_settings::default_modes()),
+        )
+    });
+    let settled = wanted_among(shared, device, &modes).map(|wanted| wanted.mode);
+    let modes = crate::vdd_settings::both_ways(modes);
+    let written =
+        crate::vdd_settings::write_with_pin_logged(path, record, owned, &modes, gpu, driver_log)?;
+    *shared.vdd_prepared.lock() = Some(PreparedModes {
+        device,
+        modes,
+        settled,
+    });
+    Ok(written)
 }
 
 /// What the running driver does with the pointer, from the record of its
 /// start (`vdd_settings::running_cursor`).
 #[cfg(windows)]
-pub(crate) fn running_driver_cursor() -> crate::vdd_settings::DriverCursor {
-    let record = cursor_record_path().and_then(|path| crate::vdd_settings::load_record(&path));
+pub(crate) fn running_driver_cursor(shared: &SharedControl) -> crate::vdd_settings::DriverCursor {
+    let record = shared.vdd_cursor.lock().record();
     let running = crate::vdd_device::run_state();
     let cursor = crate::vdd_settings::running_cursor(record.as_ref(), running);
     info!(
@@ -754,15 +827,17 @@ pub(crate) fn running_driver_cursor() -> crate::vdd_settings::DriverCursor {
     cursor
 }
 
-/// The mode list written for the second screen before its Enable, and the
-/// iPad it was written for (0 when none was connected or it sent no id).
+/// The mode list written for the second screen before its Enable, every size
+/// both ways up, and the iPad it was written for (0 when none was connected
+/// or it sent no id).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedModes {
     pub device: u64,
     pub modes: Vec<crate::vdd_settings::VddMode>,
-    /// The saved choice the display was last settled for (none: the
-    /// panel's own size).
-    pub choice: Option<(u32, u32)>,
+    /// The mode the display was last settled on, or starts at: the size
+    /// chosen for that iPad, the way up picked then, or the one it was left
+    /// at where Windows refused that.
+    pub settled: Option<crate::vdd_settings::VddMode>,
 }
 
 /// The connected iPad's id and the second screen modes offered for it,
@@ -771,6 +846,11 @@ pub fn connected_vdd_modes(
     shared: &SharedControl,
 ) -> Option<(u64, Vec<crate::vdd_settings::VddMode>)> {
     let info = shared.session.lock().client_info()?;
+    #[cfg(target_os = "macos")]
+    if shared.this_mac {
+        let modes = mac_screen::modes_for(mac_screen::screen_of(&info), None);
+        return Some((info.device_id, modes));
+    }
     let modes =
         crate::vdd_settings::modes_for_client(info.screen_px.0, info.screen_px.1, info.refresh_hz);
     Some((info.device_id, turned_modes(shared, modes)))
@@ -784,22 +864,105 @@ fn turned_modes(
     crate::vdd_settings::turned(modes, *shared.vdd_orientation.lock())
 }
 
+/// The scale the second screen should have in Windows, with its mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scale {
+    /// Whatever Windows has.
+    Leave,
+    /// A text size at the iPad's own pixels.
+    Text(TextSize),
+    /// Bigger text on the Duo's outer screen, as large as it was before the
+    /// text sizes were scales, where Windows offers that.
+    DuoBigger,
+    /// In percent, as chosen in Windows' display settings.
+    Percent(u32),
+}
+
+impl Scale {
+    /// For a text size: without it, the smaller size does.
+    pub fn is_text(self) -> bool {
+        matches!(self, Self::Text(_) | Self::DuoBigger)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Wanted {
+    pub mode: crate::vdd_settings::VddMode,
+    pub scale: Scale,
+}
+
 /// The mode the second screen should have now: the connected iPad's latest
-/// choice among the modes written for the driver, or the first of them.
-/// None when this host left the modes to the driver.
-/// Also the connected iPad's saved choice it comes from (none: the panel's
-/// own), which a settle records.
-pub(crate) fn wanted_vdd(
-    shared: &SharedControl,
-) -> (Option<crate::vdd_settings::VddMode>, Option<(u32, u32)>) {
+/// choice, or the size it starts at, among the modes written for the driver,
+/// or the first of them, the way up picked. None when this host left the
+/// modes to the driver.
+pub(crate) fn wanted_vdd(shared: &SharedControl) -> Option<crate::vdd_settings::VddMode> {
+    wanted_with_scale(shared).map(|wanted| wanted.mode)
+}
+
+/// [`wanted_vdd`] and Windows' scale there.
+pub(crate) fn wanted_with_scale(shared: &SharedControl) -> Option<Wanted> {
     // The connected iPad's modes; the written ones when none is connected.
-    let prepared = shared.vdd_prepared.lock().as_ref().map(|p| p.modes.clone());
-    let connected = connected_vdd_modes(shared);
-    let device = connected.as_ref().map(|(device, _)| *device);
-    let chosen = device.and_then(|device| shared.vdd_resolutions.lock().choices.chosen(device));
-    let modes = prepared.map(|written| connected.map_or(written, |(_, modes)| modes));
-    let wanted = modes.and_then(|modes| crate::vdd_settings::requested_mode(&modes, chosen));
-    (wanted, chosen)
+    let prepared = shared
+        .vdd_prepared
+        .lock()
+        .as_ref()
+        .map(|p| p.modes.clone())?;
+    match connected_vdd_modes(shared) {
+        Some((device, modes)) => wanted_among(shared, device, &modes),
+        None => wanted_among(shared, 0, &prepared),
+    }
+}
+
+/// What the iPad `device` gets among its `modes`. A text size is the iPad's
+/// own pixels with a scale in Windows, where this PC can do that
+/// (`crate::sharp_text`), otherwise a smaller size the iPad enlarges.
+pub(crate) fn wanted_among(
+    shared: &SharedControl,
+    device: u64,
+    modes: &[crate::vdd_settings::VddMode],
+) -> Option<Wanted> {
+    use crate::vdd_settings::{requested_mode, sizes, text_sizes, Pick};
+    let with = |chosen, scale| requested_mode(modes, chosen).map(|mode| Wanted { mode, scale });
+    if !shared.sharp_text.is_on() {
+        let chosen = shared.vdd_resolutions.lock().size_for(device, modes);
+        return with(chosen, Scale::Leave);
+    }
+    let own = sizes(modes).first().copied()?;
+    let pick = shared.vdd_resolutions.lock().pick(device, modes);
+    match pick {
+        None => with(None, Scale::Leave),
+        Some(Pick::Exact(size)) => with(Some(size), Scale::Leave),
+        Some(Pick::Scale(percent)) => with(None, Scale::Percent(percent)),
+        Some(Pick::Text(text)) if crate::sharp_text::fits(shared, own) => {
+            with(None, Scale::Text(text))
+        }
+        Some(Pick::DuoBigger) if crate::sharp_text::fits(shared, own) => {
+            with(None, Scale::DuoBigger)
+        }
+        Some(pick) => {
+            let text = match pick {
+                Pick::Text(text) => text,
+                _ => TextSize::Bigger,
+            };
+            let smaller = text_sizes(&sizes(modes)).map(|sizes| sizes[text as usize]);
+            with(smaller, Scale::Leave)
+        }
+    }
+}
+
+/// Whether the second screen stands upright: as it is while it is on, else
+/// as its next start brings it up.
+pub fn stands_upright(shared: &SharedControl) -> bool {
+    live_size(shared).map_or_else(
+        || *shared.vdd_orientation.lock() == crate::vdd_settings::Orientation::Portrait,
+        |(width, height)| height > width,
+    )
+}
+
+/// The second screen's size while it is on.
+fn live_size(shared: &SharedControl) -> Option<(u32, u32)> {
+    let on = second_screen_is_on(shared);
+    on.then(|| shared.vdd_live.lock().size).flatten()
 }
 
 /// The app's Resolution choice for the connected iPad.
@@ -815,6 +978,13 @@ pub struct ResolutionMenu {
     /// (set in Windows' display settings, or a choice the driver refused):
     /// listed last, shown, not offered.
     pub odd: Option<(u32, u32)>,
+    /// The text size it looks like now, the nearest of the three. None when
+    /// there aren't three.
+    pub text: Option<TextSize>,
+    /// The text size saved for the iPad, if one of the three.
+    pub saved_text: Option<TextSize>,
+    /// Windows' scale of the second screen in percent, where the app sets it.
+    pub scale: Option<u32>,
 }
 
 /// What a click on an entry of [`ResolutionMenu`] does.
@@ -836,6 +1006,19 @@ impl ResolutionMenu {
             Click::Choose(clicked)
         }
     }
+
+    /// [`crate::vdd_settings::text_sizes`] among the sizes offered.
+    pub fn text_sizes(&self) -> Option<[(u32, u32); 3]> {
+        let offered = self.sizes.len() - usize::from(self.odd.is_some());
+        crate::vdd_settings::text_sizes(&self.sizes[..offered])
+    }
+
+    /// How much larger everything on it is than at the iPad's own pixels.
+    pub fn zoom(&self) -> f32 {
+        let own = self.sizes.first().map_or(1, |size| size.0);
+        let scale = self.scale.unwrap_or(100) as f32 / 100.0;
+        own as f32 / self.current.0.max(1) as f32 * scale
+    }
 }
 
 /// [`ResolutionMenu`] while an iPad is connected. It shows the size the
@@ -845,20 +1028,57 @@ impl ResolutionMenu {
 pub fn vdd_resolution_menu(shared: &SharedControl) -> Option<ResolutionMenu> {
     let (device, modes) = connected_vdd_modes(shared)?;
     let mut sizes = crate::vdd_settings::sizes(&modes);
-    let chosen = shared.vdd_resolutions.lock().choices.chosen(device);
-    let requested = crate::vdd_settings::requested_mode(&modes, chosen)?;
-    let on = shared.vdd_output.lock().is_some();
-    let live = on.then(|| shared.vdd_live.lock().size).flatten();
-    let saved = (requested.width, requested.height);
+    let texts = crate::vdd_settings::text_sizes(&sizes);
+    let wanted = wanted_among(shared, device, &modes)?;
+    let saved = (wanted.mode.width, wanted.mode.height);
+    let live = live_size(shared);
     let current = live.unwrap_or(saved);
     let odd = (!sizes.contains(&current)).then_some(current);
+    let by_size = |size| {
+        let at = texts?.iter().position(|text| *text == size)?;
+        Some(TextSize::ALL[at])
+    };
+    // The one of the three that shows about as much.
+    let nearest = |size: (u32, u32)| {
+        let off = |text: (u32, u32)| {
+            let wide = |(width, height): (u32, u32)| f64::from(width.max(height));
+            (wide(size) / wide(text)).ln().abs()
+        };
+        let texts = texts?.into_iter().zip(TextSize::ALL);
+        let nearest = texts.min_by(|a, b| off(a.0).total_cmp(&off(b.0)));
+        nearest.map(|(_, text)| text)
+    };
+    let saved_text = match wanted.scale {
+        Scale::Leave => by_size(saved),
+        Scale::Text(text) => texts.map(|_| text),
+        Scale::DuoBigger => texts.map(|_| TextSize::Bigger),
+        Scale::Percent(_) => None,
+    };
+    let scaled = live.and_then(|size| shared.vdd_live.lock().scale.filter(|s| s.size == size));
+    let text = match scaled {
+        Some(scaled) if sizes.first() == Some(&current) => texts.map(|_| scaled.text()),
+        _ if live.is_none() => saved_text.or_else(|| nearest(saved)),
+        _ => nearest(current),
+    };
     sizes.extend(odd);
     Some(ResolutionMenu {
         sizes,
         current,
         saved,
         odd,
+        text,
+        saved_text,
+        scale: scaled.map(|scaled| scaled.now),
     })
+}
+
+fn second_screen_is_on(shared: &SharedControl) -> bool {
+    #[cfg(target_os = "macos")]
+    if let crate::virtual_display::SecondScreenStatus::Active(_) = *shared.mac_second_screen.lock()
+    {
+        return true;
+    }
+    shared.vdd_output.lock().is_some()
 }
 
 /// A click on `clicked` in the app's Resolution choice (see [`Click`]).
@@ -872,25 +1092,51 @@ pub fn click_vdd_resolution(shared: &SharedControl, clicked: (u32, u32)) {
     }
 }
 
+/// A text size picked for the connected iPad: in the window, on the iPad or
+/// by an agent.
+pub fn pick_text_size(shared: &SharedControl, text: TextSize) {
+    if !shared.sharp_text.is_on() {
+        let sizes = vdd_resolution_menu(shared).and_then(|menu| menu.text_sizes());
+        if let Some(sizes) = sizes {
+            click_vdd_resolution(shared, sizes[text as usize]);
+        }
+        return;
+    }
+    let Some((device, modes)) = connected_vdd_modes(shared) else {
+        return;
+    };
+    {
+        let mut memory = shared.vdd_resolutions.lock();
+        if memory.choose_text(device, &modes, text) {
+            memory.save();
+            info!(?text, "Second screen text size for this iPad");
+        }
+    }
+    if let Some(own) = modes.first() {
+        shared.sharp_text.picked((own.width, own.height));
+    }
+    second_screen::settle_again(shared);
+}
+
 /// What a start does with a second screen still on from before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reuse {
-    /// Capture it as it is: the iPad and saved choice it was last settled
-    /// for, or modes this host didn't write.
+    /// Capture it as it is: the iPad and size it was last settled for, or
+    /// modes this host didn't write.
     Keep,
-    /// Another iPad or choice the loaded modes serve: settle it again on the
-    /// saved choice, read once the settle is claimed, then capture it.
+    /// Another iPad, choice or way up the loaded modes serve: settle it again
+    /// on what is wanted, read once the settle is claimed, then capture it.
     Settle,
     /// The loaded modes lack a size this connection needs: the driver reads
     /// them when it starts, so turn it off and on.
     Restart,
 }
 
-/// The second screen was settled for the connected iPad and its saved
-/// `choice`, on the modes written for the driver: a reuse keeps it only for
-/// that iPad and choice.
+/// The second screen was settled on `mode` for the connected iPad, on the
+/// modes written for the driver: a reuse keeps it only for that iPad and
+/// size.
 #[cfg(any(windows, test, debug_assertions))]
-pub(crate) fn note_settled_for(shared: &SharedControl, choice: Option<(u32, u32)>) {
+pub(crate) fn note_settled_for(shared: &SharedControl, mode: Option<crate::vdd_settings::VddMode>) {
     let Some(device) = shared
         .session
         .lock()
@@ -901,16 +1147,15 @@ pub(crate) fn note_settled_for(shared: &SharedControl, choice: Option<(u32, u32)
     };
     if let Some(prepared) = shared.vdd_prepared.lock().as_mut() {
         prepared.device = device;
-        prepared.choice = choice;
+        prepared.settled = mode;
     }
 }
 
 /// What a start does with the second screen still on. The driver is turned
 /// off and on only when the modes it loaded lack a size this connection
-/// needs: the iPad's own, or its saved choice. A refresh rate or a shorter
-/// list alone keeps the display. Kept for the iPad and saved choice it was
-/// last settled for (for the same iPad with no choice: kept, as before
-/// resolutions could be chosen); otherwise settled again.
+/// needs: the iPad's own, or its saved choice. They have both ways up. A
+/// refresh rate or a shorter list alone keeps the display. Kept for the iPad
+/// and size it was last settled for; otherwise settled again.
 pub(crate) fn reuse_vdd(shared: &SharedControl) -> Reuse {
     let Some(prepared) = shared.vdd_prepared.lock().clone() else {
         return Reuse::Keep;
@@ -918,16 +1163,18 @@ pub(crate) fn reuse_vdd(shared: &SharedControl) -> Reuse {
     let Some((device, modes)) = connected_vdd_modes(shared) else {
         return Reuse::Keep;
     };
-    let (wanted, choice) = wanted_vdd(shared);
+    let wanted = wanted_vdd(shared);
     let loaded = crate::vdd_settings::sizes(&prepared.modes);
+    let size = |mode: &crate::vdd_settings::VddMode| (mode.width, mode.height);
     let needed = modes.first().into_iter().chain(&wanted);
-    if needed
-        .map(|mode| (mode.width, mode.height))
-        .any(|size| !loaded.contains(&size))
-    {
+    if needed.map(size).any(|size| !loaded.contains(&size)) {
         return Reuse::Restart;
     }
-    if device == prepared.device && choice == prepared.choice {
+    let same_scale = second_screen::scale::stands(shared);
+    if device == prepared.device
+        && wanted.as_ref().map(size) == prepared.settled.as_ref().map(size)
+        && same_scale
+    {
         Reuse::Keep
     } else {
         Reuse::Settle
@@ -943,13 +1190,23 @@ pub fn choose_vdd_resolution(shared: &SharedControl, size: (u32, u32)) {
     };
     {
         let mut memory = shared.vdd_resolutions.lock();
-        if memory.choices.choose(device, &modes, size) {
+        let changed = if shared.sharp_text.is_on() {
+            memory.choose_exact(device, &modes, size)
+        } else {
+            memory.choose(device, &modes, size)
+        };
+        if changed {
             memory.save();
             info!(
                 size = %format!("{}x{}", size.0, size.1),
                 "Second screen resolution for this iPad"
             );
         }
+    }
+    // On a Mac the display's owner sees the choice by itself.
+    #[cfg(target_os = "macos")]
+    if shared.this_mac {
+        return;
     }
     second_screen::settle_again(shared);
 }
@@ -959,6 +1216,14 @@ pub fn choose_vdd_resolution(shared: &SharedControl, size: (u32, u32)) {
 pub struct VddLive {
     /// The second screen's size as last seen.
     pub size: Option<(u32, u32)>,
+    /// Windows' scale of it as last seen.
+    pub(crate) scale: Option<second_screen::scale::Live>,
+    /// How the app set that scale.
+    pub(crate) held: second_screen::scale::Held,
+    /// The mode Windows doesn't run at its refresh rate. It isn't asked for
+    /// that rate again until the app starts anew.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    refused_rate: Option<crate::vdd_settings::VddMode>,
 }
 
 /// A frame of `size` goes to the encoder. False once the pipeline is over:
@@ -986,83 +1251,138 @@ fn note_vdd_size(publisher: Publisher, display: &str, size: (u32, u32)) {
 }
 
 /// Bring a freshly attached second screen to the mode asked for, when
-/// Windows restored another one for this set of displays, and log the mode
-/// it ends up in, once per attach. Only the virtual display changes.
+/// Windows restored another one for this set of displays, or the size with a
+/// slower refresh rate, and log the mode Windows runs it in, once per attach.
+/// Only the virtual display changes: where Windows moved one of the PC's own
+/// for it, that is put back, or the change undone: then the second value is
+/// true. The third is true when Windows refused the refresh rate now.
 #[cfg(windows)]
 fn settle_vdd_mode(
     shared: &SharedControl,
     chosen: OutputInfo,
     requested: Option<crate::vdd_settings::VddMode>,
     mut heartbeat: impl FnMut(),
-) -> OutputInfo {
-    let attached = format!("{}x{}", chosen.width, chosen.height);
-    let Some(mode) = crate::vdd_settings::mode_to_set(requested, (chosen.width, chosen.height))
-    else {
+) -> (OutputInfo, bool, bool) {
+    use crate::vdd_device::{offered_modes, running_hz};
+    use crate::vdd_settings::{slower, VddMode};
+    let size = |mode: VddMode| (mode.width, mode.height);
+    let runs = |output: &OutputInfo, hz: Option<u32>| match hz {
+        Some(hz) => format!("{}x{}@{hz}", output.width, output.height),
+        None => format!("{}x{}", output.width, output.height),
+    };
+    let at = (chosen.width, chosen.height);
+    let hz = running_hz(&chosen.device_name);
+    let attached = runs(&chosen, hz);
+    let refused = shared.vdd_live.lock().refused_rate;
+    let Some(mode) = crate::vdd_settings::mode_to_set(requested, at, hz, refused) else {
         info!(
             mode = %attached,
             requested = %requested.map_or("the driver's modes".to_string(), |m| m.to_string()),
             "Second screen mode"
         );
-        return chosen;
+        return (chosen, false, false);
     };
+    let only_rate = size(mode) == at;
+    let has_rate = |offer: &VddMode| size(*offer) == at && !slower(Some(offer.refresh_hz), mode);
+    if only_rate && !offered_modes(&chosen.device_name).iter().any(has_rate) {
+        info!(
+            mode = %attached,
+            requested = %mode,
+            "Second screen mode: Windows doesn't offer this refresh rate"
+        );
+        return (chosen, false, true);
+    }
     // A saved size the driver no longer offers gives way to the iPad's own.
     let modes = shared
         .vdd_prepared
         .lock()
         .as_ref()
         .map_or_else(Vec::new, |prepared| prepared.modes.clone());
-    let tries = crate::vdd_settings::modes_to_try(mode, &modes);
+    let tries = if only_rate {
+        vec![mode]
+    } else {
+        crate::vdd_settings::modes_to_try(mode, &modes)
+    };
+    use crate::arrangement::Displays as _;
+    let before = crate::arrangement::Windows.read();
+    let screens = before.as_ref().map_or(&[][..], |(screens, _)| screens);
+    let corner = |mode: VddMode| {
+        let size = (mode.width as i32, mode.height as i32);
+        crate::arrangement::corner_for(screens, size)
+    };
     let mut set = false;
     let mut fallback = None;
     for &attempt in &tries {
-        set = (attempt.width, attempt.height) == (chosen.width, chosen.height)
-            || crate::vdd_device::set_display_mode(&chosen.device_name, attempt);
+        set = (size(attempt) == at && !only_rate)
+            || crate::vdd_device::set_display_mode(&chosen.device_name, attempt, corner(attempt));
         if set {
             fallback = (attempt != mode).then_some(attempt);
             break;
         }
     }
-    if !set {
+    if !set && !only_rate {
         // The driver offers neither: take the sharpest that fits.
         let last = *tries.last().expect("the requested mode");
-        let offered = crate::vdd_device::offered_modes(&chosen.device_name);
-        if let Some((width, height)) = crate::vdd_settings::best_offered(last, &offered)
-            .filter(|&size| size != (chosen.width, chosen.height))
+        let offered = crate::vdd_settings::sizes(&offered_modes(&chosen.device_name));
+        if let Some((width, height)) =
+            crate::vdd_settings::best_offered(last, &offered).filter(|&size| size != at)
         {
-            let size = crate::vdd_settings::VddMode {
+            let size = VddMode {
                 width,
                 height,
                 ..last
             };
-            set = crate::vdd_device::set_display_mode(&chosen.device_name, size);
+            set = crate::vdd_device::set_display_mode(&chosen.device_name, size, corner(size));
             fallback = Some(size);
         }
     }
     let target = fallback.unwrap_or(mode);
-    let mut now = chosen.clone();
     // Windows applies the change asynchronously to DXGI's view of the output.
-    for _ in 0..30 {
-        heartbeat();
-        if let Some(output) = listing::outputs(shared)
-            .into_iter()
-            .find(|output| output.device_name == chosen.device_name)
-        {
-            now = output;
+    let mut wait_for = |size: (u32, u32)| {
+        let mut now = chosen.clone();
+        for _ in 0..30 {
+            heartbeat();
+            if let Some(output) = listing::outputs(shared)
+                .into_iter()
+                .find(|output| output.device_name == chosen.device_name)
+            {
+                now = output;
+            }
+            if !set || (now.width, now.height) == size {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
-        if !set || (now.width, now.height) == (target.width, target.height) {
-            break;
+        now
+    };
+    let mut now = wait_for((target.width, target.height));
+    let mut undone = false;
+    if let Some(before) = before.as_ref().filter(|_| set) {
+        match crate::arrangement::keep_own(&mut crate::arrangement::Windows, before) {
+            Ok(false) => {}
+            Ok(true) => info!("Put the PC's own screens back after the second screen's change"),
+            Err(error) => {
+                warn!(
+                    ?error,
+                    "The PC's own screens moved with the second screen's change — undoing it"
+                );
+                undone = true;
+                now = wait_for(at);
+            }
         }
-        std::thread::sleep(Duration::from_millis(100));
     }
     // When no mode could be set, the sizes Windows offers for the display
     // now, so a log shows why.
     let offered = if set {
         String::new()
     } else {
-        crate::vdd_settings::sizes_text(&crate::vdd_device::offered_modes(&chosen.device_name))
+        let offered = crate::vdd_settings::sizes(&offered_modes(&chosen.device_name));
+        crate::vdd_settings::sizes_text(&offered)
     };
+    let hz = running_hz(&now.device_name);
+    let slow = (only_rate || (now.width, now.height) == size(mode)) && slower(hz, mode);
     info!(
-        mode = %format!("{}x{}", now.width, now.height),
+        mode = %runs(&now, hz),
         requested = %mode,
         attached = %attached,
         fallback = %fallback.map_or("none".to_string(), |m| m.to_string()),
@@ -1070,7 +1390,7 @@ fn settle_vdd_mode(
         offered = %offered,
         "Second screen mode"
     );
-    now
+    (now, undone, slow)
 }
 
 /// Log how Windows sees the displays, before the Disable task removes the
@@ -1117,7 +1437,7 @@ const fn simulated_attach_timeout() -> bool {
     false
 }
 
-/// Say why the second screen did not appear: on the Stream page each time,
+/// Say why the second screen did not appear: on the home page each time,
 /// and in the log once per iPad session for each state, so diagnostics show
 /// it without repeating every retry.
 #[cfg(windows)]
@@ -1148,7 +1468,7 @@ fn vdd_attach_timeout() -> Duration {
 /// Windows won't duplicate `screen` from the card this process runs on (a
 /// hybrid PC running EternalMonitor on its other card). Works out which card
 /// the screen is wired to, from `facts` as just read (`None` when Windows
-/// couldn't say), for the Stream page notice: again on every refusal until
+/// couldn't say), for the home page notice: again on every refusal until
 /// Windows could say, and again after the cards or the screens' wiring
 /// change, but logged only when the answer is new. `mirror_card`: the
 /// screen is the one Mirror captures, from the card with this LUID.
@@ -1527,6 +1847,10 @@ pub fn run_capture_stage(
         },
         |delay| {
             wait_while_blocked(&shared, generation, delay, || {
+                #[cfg(target_os = "macos")]
+                if shared.this_mac {
+                    return mac_screen::away().is_none();
+                }
                 listing::any_attached(&shared)
             })
         },
@@ -1644,7 +1968,13 @@ fn wait_while_blocked_on(
         if at >= next_look {
             next_look = at + DISPLAY_LOOK;
             let block = *shared.capture_block.lock();
-            if block == Some(recovery::CaptureBlock::NoDisplay) && display_back() {
+            let ends = match block {
+                Some(recovery::CaptureBlock::NoDisplay) => true,
+                // Only macOS says when its screen is unlocked.
+                Some(recovery::CaptureBlock::SecureDesktop) => cfg!(target_os = "macos"),
+                _ => false,
+            };
+            if ends && display_back() {
                 return true;
             }
         }
@@ -1680,10 +2010,19 @@ pub fn frame_slot() -> (FrameSlot, FrameSlot) {
 }
 
 /// `ETERNAL_CAPTURE=synthetic`: the test pattern instead of the desktop, and
-/// no virtual display driver.
-#[cfg(windows)]
-pub(crate) fn synthetic_requested() -> bool {
+/// no virtual display. On a Mac it also keeps the input recorder.
+#[cfg(any(windows, target_os = "macos"))]
+pub fn synthetic_requested() -> bool {
     std::env::var("ETERNAL_CAPTURE").is_ok_and(|v| v.trim().eq_ignore_ascii_case("synthetic"))
+}
+
+/// Whether this program shares the Mac it runs on. With the test pattern it
+/// stands in for a PC, also on a Mac.
+pub fn shares_this_mac() -> bool {
+    #[cfg(target_os = "macos")]
+    return !synthetic_requested();
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 #[cfg(windows)]
@@ -1700,7 +2039,21 @@ fn run_platform_loop(
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn run_platform_loop(
+    slot: &FrameSlot,
+    shared: SharedControl,
+    generation: u64,
+    frame_number: &mut u64,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    if shared.this_mac {
+        mac_screen::run_capture_loop(slot, shared, generation, frame_number)
+    } else {
+        synthetic::run_capture_loop(slot, shared, generation, frame_number)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn run_platform_loop(
     slot: &FrameSlot,
     shared: SharedControl,
@@ -1722,7 +2075,7 @@ fn pick_new_virtual_output<'a>(before: &[String], now: &'a [OutputInfo]) -> Opti
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use parking_lot::Mutex;
@@ -1828,6 +2181,8 @@ mod tests {
             width: 2,
             height: 2,
             cached: false,
+            #[cfg(target_os = "macos")]
+            surface: None,
         };
         let short = Duration::from_millis(5);
         assert!(matches!(
@@ -1869,6 +2224,8 @@ mod tests {
             width: 2,
             height: 2,
             cached: false,
+            #[cfg(target_os = "macos")]
+            surface: None,
         };
         let mut kept = Some(frame(0));
         producer.publish(frame(1));
@@ -2133,7 +2490,7 @@ mod tests {
     }
 
     /// An iPad with the id `device_id` and the panel `(w, h)` connects.
-    pub(super) fn connect_ipad(shared: &SharedControl, device_id: u64, panel: (u16, u16)) {
+    pub(crate) fn connect_ipad(shared: &SharedControl, device_id: u64, panel: (u16, u16)) {
         connect_ipad_at(shared, device_id, panel, 60);
     }
 
@@ -2141,8 +2498,27 @@ mod tests {
     pub(super) fn connect_ipad_at(
         shared: &SharedControl,
         device_id: u64,
+        panel: (u16, u16),
+        refresh_hz: u8,
+    ) {
+        connect_with(shared, device_id, panel, refresh_hz, 0);
+        assert!(shared.client_connected());
+    }
+
+    /// The device `device_id` shows its buttons and no picture from now on.
+    pub(crate) fn connect_buttons(shared: &SharedControl, device_id: u64) {
+        use eternal_wire::v2::control::{FEATURE_DECK, FEATURE_ONLY_DECK};
+        let buttons = FEATURE_DECK | FEATURE_ONLY_DECK;
+        connect_with(shared, device_id, (1170, 2532), 60, buttons);
+        assert!(shared.session.lock().only_deck());
+    }
+
+    fn connect_with(
+        shared: &SharedControl,
+        device_id: u64,
         (w, h): (u16, u16),
         refresh_hz: u8,
+        feature_caps: u16,
     ) {
         use crate::transport::link::PeerId;
         use crate::transport::session::ConfigSource;
@@ -2167,10 +2543,10 @@ mod tests {
         let hello = ControlMessage::Hello2(Hello2 {
             proto_min: 2,
             proto_max: 2,
-            client_nonce: 1,
+            client_nonce: 1 + u32::from(feature_caps),
             listen_port: 50000,
             decoder_caps: CAP_DECODE_H264,
-            feature_caps: 0,
+            feature_caps,
             screen_px_w: w,
             screen_px_h: h,
             screen_pt_w: w / 2,
@@ -2187,18 +2563,52 @@ mod tests {
             .session
             .lock()
             .handle_control(peer, 0, hello, &Config, Instant::now());
-        assert!(shared.client_connected());
     }
 
     /// What `prepare_vdd_settings` writes for the connected iPad.
     pub(super) fn prepare_for_connected(shared: &SharedControl) {
         let (device, modes) = super::connected_vdd_modes(shared).expect("an iPad");
-        let choice = shared.vdd_resolutions.lock().choices.chosen(device);
+        let wanted = super::wanted_among(shared, device, &modes);
         *shared.vdd_prepared.lock() = Some(super::PreparedModes {
             device,
-            modes,
-            choice,
+            settled: wanted.map(|wanted| wanted.mode),
+            modes: crate::vdd_settings::both_ways(modes),
         });
+    }
+
+    /// The driver reads its file only when it is turned on: with every size
+    /// in it both ways up, a turn is a change of size.
+    #[test]
+    fn the_file_for_the_driver_has_every_size_both_ways_up() {
+        let dir = std::env::temp_dir().join(format!("vdd-both-ways-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (path, record) = (dir.join("vdd_settings.xml"), dir.join("pin.txt"));
+        let shared = SharedControl::new(0, 1);
+        for connected in [false, true] {
+            if connected {
+                connect_ipad(&shared, 7, (1488, 2266));
+            }
+            super::write_modes(&shared, &path, &record, true, None, false).unwrap();
+            super::log_written_modes(&shared);
+            assert!(shared.vdd_prepared.try_lock().is_some());
+            let file = std::fs::read_to_string(&path).unwrap();
+            let numbers = |tag: &str| {
+                let tag = format!("<{tag}>");
+                let values = file.split(&tag).skip(1);
+                let number = |text: &str| text.split('<').next().unwrap().parse::<u32>();
+                values.map(|text| number(text).unwrap()).collect::<Vec<_>>()
+            };
+            let sizes = numbers("width").into_iter().zip(numbers("height"));
+            let sizes: Vec<_> = sizes.collect();
+            let modes = super::connected_vdd_modes(&shared)
+                .map_or_else(crate::vdd_settings::default_modes, |(_, modes)| modes);
+            assert_eq!(sizes.len(), 2 * modes.len(), "{sizes:?}");
+            for mode in modes {
+                assert!(sizes.contains(&(mode.width, mode.height)), "{mode}");
+                assert!(sizes.contains(&(mode.height, mode.width)), "{mode}");
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn at(width: u32, height: u32) -> crate::vdd_settings::VddMode {
@@ -2300,11 +2710,7 @@ mod tests {
         let start = |saved: Option<(u32, u32)>, at_size| {
             let shared = streaming_second_screen();
             if let Some(saved) = saved {
-                assert!(shared
-                    .vdd_resolutions
-                    .lock()
-                    .choices
-                    .choose(7, &base, saved));
+                assert!(shared.vdd_resolutions.lock().choose(7, &base, saved));
             }
             shared.vdd_live.lock().size = Some(at_size);
             shared
@@ -2371,7 +2777,6 @@ mod tests {
         assert!(shared
             .vdd_resolutions
             .lock()
-            .choices
             .choose(7, &modes, (1700, 1116)));
         let menu = || {
             let menu = super::vdd_resolution_menu(&shared).unwrap();
@@ -2407,11 +2812,11 @@ mod tests {
     fn the_wanted_mode_is_the_latest_choice() {
         let shared = SharedControl::new(0, 1);
         connect_ipad(&shared, 7, (1488, 2266));
-        assert_eq!(super::wanted_vdd(&shared).0, None, "nothing written");
+        assert_eq!(super::wanted_vdd(&shared), None, "nothing written");
         prepare_for_connected(&shared);
-        assert_eq!(super::wanted_vdd(&shared).0, Some(at(2266, 1488)));
+        assert_eq!(super::wanted_vdd(&shared), Some(at(2266, 1488)));
         super::choose_vdd_resolution(&shared, (914, 600));
-        assert_eq!(super::wanted_vdd(&shared).0, Some(at(914, 600)));
+        assert_eq!(super::wanted_vdd(&shared), Some(at(914, 600)));
     }
 
     #[test]
@@ -2563,6 +2968,69 @@ mod tests {
 
     use super::*;
     use std::cell::Cell;
+
+    /// Rounds that each work for `work` and then sleep 310 us longer than
+    /// asked, as Windows does, and how many of them began in ten seconds.
+    fn rounds_in_ten_seconds(fps: u32, work: impl Fn(u32) -> Duration) -> u32 {
+        let (mut pace, budget) = (Pace::default(), frame_budget_for(fps));
+        let start = Instant::now();
+        let (mut now, mut rounds) = (start, 0);
+        while now < start + Duration::from_secs(10) {
+            let began = now;
+            now += work(rounds);
+            let wait = pace.wait(began, now, budget);
+            if !wait.is_zero() {
+                now += wait + Duration::from_micros(310);
+            }
+            rounds += 1;
+        }
+        rounds
+    }
+
+    #[test]
+    fn a_sleep_that_runs_long_costs_no_pictures() {
+        for fps in [30, 60, 90, 120] {
+            let rounds = rounds_in_ten_seconds(fps, |_| Duration::from_millis(3));
+            assert!(
+                (fps * 10..=fps * 10 + 2).contains(&rounds),
+                "{fps}: {rounds}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_late_round_is_followed_by_no_burst() {
+        let budget = frame_budget_for(120);
+        let start = Instant::now();
+        let ms = |ms| start + Duration::from_millis(ms);
+        let mut pace = Pace::default();
+        assert_eq!(
+            pace.wait(ms(0), ms(3), budget),
+            budget - Duration::from_millis(3)
+        );
+        // 40 ms of work: what was missed stays missed.
+        assert_eq!(pace.wait(ms(9), ms(49), budget), Duration::ZERO);
+        let whole = budget - Duration::from_millis(3);
+        assert_eq!(pace.wait(ms(49), ms(52), budget), whole);
+        // Nobody watched for a while.
+        assert_eq!(pace.wait(ms(5000), ms(5003), budget), whole);
+        // The rate went down to 60, and up again.
+        let slower = frame_budget_for(60);
+        let wait = pace.wait(ms(5009), ms(5012), slower);
+        assert!(wait > budget && wait <= slower, "{wait:?}");
+        assert!(pace.wait(ms(5012) + wait, ms(5015) + wait, budget) <= whole);
+    }
+
+    #[test]
+    fn a_pc_that_is_too_slow_works_without_a_wait() {
+        let rounds = rounds_in_ten_seconds(120, |_| Duration::from_millis(15));
+        assert_eq!(rounds, 667);
+        // One slow round in ten costs only itself.
+        let rounds = rounds_in_ten_seconds(120, |n| {
+            Duration::from_millis(if n % 10 == 0 { 12 } else { 3 })
+        });
+        assert!(rounds >= 1198, "{rounds}");
+    }
 
     /// The LUIDs of the hybrid laptop of the 0.3.4 beta report.
     pub(crate) const NVIDIA: crate::gpu_preference::AdapterId = (0, 0x14c81);
@@ -3039,8 +3507,19 @@ mod tests {
         // Looks at 250, 500 and 750 ms: back at the first look after 600.
         assert_eq!(elapsed.get(), Duration::from_millis(750));
         assert_eq!(looks.get(), 3);
+        // An unlocked Mac is noticed as soon.
+        #[cfg(target_os = "macos")]
+        {
+            *shared.capture_block.lock() = Some(recovery::CaptureBlock::SecureDesktop);
+            elapsed.set(Duration::ZERO);
+            let limit = Duration::from_secs(5);
+            assert!(wait_while_blocked_on(
+                &shared, generation, limit, back, now, sleep
+            ));
+            assert_eq!(elapsed.get(), Duration::from_millis(750));
+        }
         // Other blocked states clear by the user's hand; nothing is polled.
-        *shared.capture_block.lock() = Some(recovery::CaptureBlock::SecureDesktop);
+        *shared.capture_block.lock() = Some(recovery::CaptureBlock::TooManyCaptureApps);
         elapsed.set(Duration::ZERO);
         looks.set(0);
         assert!(wait_while_blocked_on(

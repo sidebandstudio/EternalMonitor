@@ -2,12 +2,11 @@ import SwiftUI
 
 // MARK: - Language
 //
-// The app's own language, chosen in setup or Settings, or the device's when
+// The app's own language, chosen in Settings, or the device's when
 // it is one of these. Strings come from that language's .lproj in
 // Localizable.xcstrings, so a change redraws every screen at once, without
-// a relaunch. Only the basics are translated (titles, buttons, setting names
-// and values, short status words, setup); errors, troubleshooting, support
-// and update text stay English and are not in the catalog.
+// a relaunch. The support log and what a report says about a problem stay
+// English, as do the parts of Settings that aren't in the catalog yet.
 
 enum AppLanguage: String, CaseIterable, Identifiable {
     case en, es, ar
@@ -71,6 +70,9 @@ final class LanguageStore: ObservableObject, @unchecked Sendable {
         }
     }
 
+    /// The English strings, for what support reads.
+    static let english: Bundle = Bundle.main.path(forResource: "en", ofType: "lproj").flatMap(Bundle.init(path:)) ?? .main
+
     /// The language on screen.
     private(set) var current: AppLanguage = .en
     /// Its .lproj, where `L` looks strings up.
@@ -94,10 +96,26 @@ final class LanguageStore: ObservableObject, @unchecked Sendable {
 }
 
 /// `key` in the app's language. Views that call this observe
-/// `LanguageStore.shared`, so they redraw when it changes.
+/// `LanguageStore.shared`, so they redraw when it changes. The catalog says
+/// "iPad"; an iPhone shows its own name there.
 func L(_ key: String.LocalizationValue) -> String {
     let store = LanguageStore.shared
-    return String(localized: key, bundle: store.bundle, locale: store.locale)
+    return DeviceNoun.worded(String(localized: key, bundle: store.bundle, locale: store.locale))
+}
+
+/// `key`, a sentence about a PC, for the `kind` of computer it is about: about
+/// a Mac from MacWords.xcstrings, and about a computer that doesn't say what it
+/// is from ComputerWords.xcstrings. A sentence that isn't there is the same for
+/// every computer.
+func L(_ key: String.LocalizationValue, on kind: Computer.Kind?) -> String {
+    let table = switch kind {
+    case .windows: "Localizable"
+    case .mac: "MacWords"
+    case nil: "ComputerWords"
+    }
+    let store = LanguageStore.shared, sentence = LocalizedStringResource(key).key, missing = "\u{0}"
+    guard store.bundle.localizedString(forKey: sentence, value: missing, table: table) != missing else { return L(key) }
+    return DeviceNoun.worded(String(localized: key, table: table, bundle: store.bundle, locale: store.locale))
 }
 
 /// The chosen language's locale and layout direction. Sheets and covers

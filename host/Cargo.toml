@@ -1,12 +1,13 @@
 [package]
 name = "eternal-host"
-version = "0.3.9"
+version = "0.4.0"
 edition = "2021"
 
 [dependencies]
 eternal-wire = { path = "../proto" }
+# The v3 credential store, used only with the transport_v3 setting on.
+eternal-credstore = { path = "../credstore" }
 eternal-updater = { path = "../updater" }
-ffmpeg-next = { version = "7", features = ["codec", "format", "software-scaling", "software-resampling"] }
 libc = "0.2"
 getrandom = { version = "0.3.4", features = ["std"] }
 subtle = "2.6"
@@ -23,16 +24,17 @@ qrcode = { version = "0.14", default-features = false }
 
 # Settings persistence (%APPDATA%/EternalMonitor/settings.json)
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
+# Codex's settings (already used by the build)
+toml_edit = "0.25"
 plist = "1"
 quick-xml = "0.41"
 semver = "1"
 ureq = { version = "3.4.2", default-features = false, features = ["rustls", "json"] }
 # SHA-256 of downloaded updates (already used by rustls)
 ring = "0.17"
-
-# mDNS service advertisement
-mdns-sd = "0.23.0"
+# What OBS wants its password in (already used by ureq)
+base64 = "0.23"
 
 # Shared state
 parking_lot = "0.12"
@@ -40,8 +42,12 @@ once_cell = "1"
 regex = "1"
 # Which characters an update note may hold (already used by egui)
 unicode-general-category = "1.1"
+# Which names look the same (already used by eframe)
+icu_normalizer = { version = "2.2", default-features = false, features = ["compiled_data"] }
 # Arabic labels: the Unicode bidirectional algorithm, which egui lacks
 unicode-bidi = "0.3"
+# The icons of the programs on the deck (already used by eframe)
+png = "0.18"
 # Picks the UI face out of a Windows font collection (already used by egui)
 skrifa = "0.44"
 
@@ -66,40 +72,176 @@ fault-injection = ["windows/Win32_Graphics_Direct3D12"]
 # Debug builds always do; shipped builds never do.
 usb-direct = []
 # Counts the transport's UDP datagrams per address, for the paused-clock
-# simulations in tests/. Only the tests turn it on.
-test-hooks = []
+# simulations in tests/, and obeys ETERNAL_KEYRING_IN_MEMORY. Only the tests
+# and the end-to-end scripts turn it on.
+test-hooks = ["eternal-credstore/test-hooks"]
+
+# FFmpeg. Windows (and Linux) link it as they always have, default features
+# included. The Mac host leaves out avdevice and avfilter, which it never
+# uses: they pull in Homebrew libraries the app would have to bundle (SDL,
+# whose initializer loads SDL3 by name, tesseract, libass, ...), several
+# built for a newer macOS than the host's. ffmpeg-next itself needs
+# "format" to build.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+# mDNS service advertisement. Never on a Mac: macOS answers for the Mac's name
+# and renames it when another program does too (bonjour.rs).
+mdns-sd = "0.23.0"
+ffmpeg-next = { version = "7", features = ["codec", "format", "software-scaling", "software-resampling"] }
+
+[target.'cfg(target_os = "macos")'.dependencies.ffmpeg-next]
+version = "7"
+default-features = false
+features = ["codec", "format", "software-scaling", "software-resampling"]
 
 [build-dependencies]
 winresource = "0.1"
 cc = "1"
 pkg-config = "0.3"
 
+# macOS reads keyboard layouts on the main thread, which the test harness keeps.
+[[test]]
+name = "mac_keyboard_layouts"
+harness = false
+
+# Direct VideoToolbox encoder (encoder/videotoolbox): CF types for its FFI.
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+# CGEvent input (input/mac/cg.rs) and the private CGVirtualDisplay
+# (virtual_display/mac.rs).
+objc2 = "0.6"
+block2 = "0.6"
+dispatch2 = "0.3"
+# ScreenCaptureKit capture (capture/sck).
+objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "block2",
+    "dispatch2",
+    "objc2-core-foundation",
+    "objc2-core-media",
+    "objc2-core-graphics",
+    "SCError",
+    "SCShareableContent",
+    "SCStream",
+] }
+objc2-core-media = { version = "0.3.2", default-features = false, features = ["std", "CMSampleBuffer", "CMTime"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSDictionary", "NSError", "NSFileManager", "NSGeometry", "NSLocale", "NSProcessInfo", "NSString", "NSURL"] }
+# The buttons of a device (deck/mac): programs with their icons, the media
+# keys and the volume.
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSEvent",
+    "NSGraphicsContext",
+    "NSImage",
+    "NSImageRep",
+    "NSWorkspace",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+] }
+objc2-core-audio = { version = "0.3.2", default-features = false, features = ["std", "AudioHardware"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CFArray",
+    "CFAttributedString",
+    "CFCGTypes",
+    "CFData",
+    "CFDictionary",
+    "CFNotificationCenter",
+    "CFNumber",
+    "CFString",
+    "objc2",
+] }
+# The sentence a device shows without Screen Recording (capture/mac_message.rs).
+objc2-core-text = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CTFont",
+    "CTFrame",
+    "CTFramesetter",
+    "CTParagraphStyle",
+    "CTStringAttributes",
+    "objc2",
+    "objc2-core-graphics",
+] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CGBitmapContext",
+    "CGColor",
+    "CGColorSpace",
+    "CGContext",
+    "CGDirectDisplay",
+    "CGDisplayConfiguration",
+    "CGDisplayStream",
+    "CGError",
+    "CGImage",
+    "CGPath",
+    "CGWindow",
+    "libc",
+    "CGEvent",
+    "CGEventSource",
+    "CGEventTypes",
+    "CGRemoteOperation",
+    "CGSession",
+] }
 [dev-dependencies]
 # Paused-clock simulations of the USB link.
 tokio = { version = "1", features = ["test-util"] }
 eternal-host = { path = ".", features = ["test-hooks"] }
+# Its in-memory keyring and crashing disk, for the v3 session tests.
+eternal-credstore = { path = "../credstore", features = ["test-hooks"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+# The camera DLL, loaded without registering it.
+eternal-camera = { path = "../camera" }
+
+# It starts itself as the helper, which an agent's settings name.
+[[test]]
+name = "agent_helper"
+harness = false
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 egui_kittest = { version = "0.36", features = ["eframe", "wgpu", "snapshot"] }
+# Reads the codes in the window's pictures, as a camera would.
+rqrr = { version = "0.10", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+# `implement` needs it by name.
+windows-core = "0.58"
+# With windows-latest below.
+windows-collections = "0.3"
+windows-future = "0.3"
 
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.58"
 features = [
+    "implement",
+    "Foundation",
+    "Foundation_Collections",
+    "Graphics_Imaging",
+    "Media_Control",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Devices_Display",
     "Win32_Security",
+    "Win32_Security_Authentication_Identity",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
     "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_Media_MediaFoundation",
     "Win32_System_Com",
     "Win32_System_Console",
     "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
     "Win32_System_Kernel",
     "Win32_System_LibraryLoader",
     "Win32_System_Com_StructuredStorage",
     "Win32_System_Ole",
     "Win32_System_Threading",
+    "Win32_System_Time",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
     "Win32_System_Performance",
+    "Win32_System_Pipes",
     "Win32_System_Power",
     "Win32_System_ProcessStatus",
     "Win32_Storage_FileSystem",
@@ -121,6 +263,7 @@ features = [
     "Win32_System_IO",
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_NetManagement",
     "Win32_NetworkManagement_WindowsFirewall",
     "Win32_Networking_WinSock",
     "Win32_UI_Input_KeyboardAndMouse",
@@ -131,3 +274,10 @@ features = [
     "Win32_UI_HiDpi",
     "Win32_UI_WindowsAndMessaging",
 ]
+
+# winget's interface, which installs Apple Devices for the cable
+# (transport/cable/store). In the versions the window's renderer already uses.
+[target.'cfg(windows)'.dependencies.windows-latest]
+package = "windows"
+version = "0.62"
+features = ["Foundation", "System", "Win32_System_Com"]

@@ -12,7 +12,16 @@
 //! The first host owns the mutex for its whole life, so Windows marks it
 //! abandoned when that process ends however it ends. A copy started by
 //! "Restart EternalMonitor" (`relaunch`) waits on it for the old host to exit
-//! instead of showing the old window; an ordinary launch never waits.
+//! instead of showing the old window. An ordinary launch shows it and exits
+//! at once. A host with no window to show is starting, quitting or has
+//! crashed, and still owns the mutex for a moment: the launch then waits up
+//! to [`EXIT_WAIT`] for the window, or for the mutex.
+//!
+//! Quitting can take much longer, as Windows removes the virtual display. A
+//! host that says so ([`note_closing`]) is waited for up to [`CLOSING_WAIT`],
+//! and the launch then starts. If the user started it, a small sign says why
+//! nothing opens yet. One launch shows it; any other the user starts
+//! meanwhile leaves the opening to that one.
 //!
 //! The mutex's default security admits the creator's logon, so a normal
 //! launch opens one a "Run as administrator" copy of the same user created.
@@ -24,6 +33,17 @@ use std::time::Duration;
 
 /// How often a restart copy that may not open the mutex tries again.
 const DENIED_RETRY: Duration = Duration::from_millis(250);
+
+/// How long an ordinary launch waits for a host without a window, and how
+/// often it looks for one meanwhile.
+const EXIT_WAIT: Duration = Duration::from_secs(3);
+const EXIT_STEP: Duration = Duration::from_millis(100);
+
+/// How long it waits for a host that is closing. The virtual display's
+/// Disable task may run 35 s, then its worker 5 s.
+const CLOSING_WAIT: Duration = Duration::from_secs(45);
+/// How long of that passes without a word.
+const SIGN_AFTER: Duration = Duration::from_secs(2);
 
 /// `Local\EternalMonitor-<hash>` for this executable and settings folder.
 pub fn mutex_name(exe: &Path, app_data: &Path) -> String {
@@ -49,19 +69,115 @@ pub struct Guard {
     pub problem: Option<String>,
 }
 
-/// `None` when another host from this installation is already running.
-pub fn acquire() -> Option<Guard> {
-    claim_install(None)
+/// `None` when another host from this installation is already running. With
+/// `show` its window has then been brought to the front.
+pub fn acquire(show: bool) -> Option<Guard> {
+    launch(
+        claim_install,
+        |answers| running_window(show, answers),
+        is_closing,
+        || closing_sign(show),
+    )
+}
+
+/// This host closes from here on: a launch waits for it to be gone. Windows
+/// takes the word back with the process.
+pub fn note_closing() {
+    #[cfg(windows)]
+    if let Some(name) = install_name("closing") {
+        use windows::Win32::System::Threading::CreateEventW;
+        let _ = unsafe { CreateEventW(None, true, false, &name) };
+    }
+}
+
+#[cfg(windows)]
+fn is_closing() -> bool {
+    use windows::Win32::Foundation::{CloseHandle, ERROR_ACCESS_DENIED};
+    use windows::Win32::System::Threading::{OpenEventW, SYNCHRONIZATION_SYNCHRONIZE};
+    let Some(name) = install_name("closing") else {
+        return false;
+    };
+    match unsafe { OpenEventW(SYNCHRONIZATION_SYNCHRONIZE, false, &name) } {
+        Ok(event) => {
+            let _ = unsafe { CloseHandle(event) };
+            true
+        }
+        // A host elevated as another user made it.
+        Err(error) => error.code() == ERROR_ACCESS_DENIED.to_hresult(),
+    }
+}
+
+#[cfg(not(windows))]
+fn is_closing() -> bool {
+    false
+}
+
+/// The sign that says the old host is still closing, for a launch the user
+/// started. `None` when another launch shows it.
+#[cfg(windows)]
+fn closing_sign(show: bool) -> Option<impl Sized> {
+    if !show || !crate::startup::dialogs_wanted() {
+        return Some(None);
+    }
+    let only = claim_named(
+        &install_name("closing-sign")?.to_string_lossy(),
+        Duration::ZERO,
+    )?;
+    Some(Some((crate::gui::ClosingSign::show(), only)))
+}
+
+#[cfg(not(windows))]
+fn closing_sign(_show: bool) -> Option<()> {
+    Some(())
+}
+
+/// An ordinary launch: `claim` waits so long for the mutex, and `window`
+/// says whether the running host has a window. A crashed one's window can
+/// stay while Windows reports the crash, but doesn't answer: only the last
+/// look takes one that doesn't. While the host is `closing`, the launch
+/// waits for the mutex alone and holds what `sign` gives; it ends when
+/// another launch has the sign.
+fn launch<G, S>(
+    mut claim: impl FnMut(Duration) -> Option<G>,
+    mut window: impl FnMut(bool) -> bool,
+    mut closing: impl FnMut() -> bool,
+    mut sign: impl FnMut() -> Option<S>,
+) -> Option<G> {
+    let (mut without_window, mut while_closing) = (EXIT_WAIT, CLOSING_WAIT);
+    let mut shown = None;
+    let mut step = Duration::ZERO;
+    loop {
+        if let Some(guard) = claim(step) {
+            return Some(guard);
+        }
+        let left = if closing() {
+            if while_closing.is_zero() {
+                return None;
+            }
+            if shown.is_none() && CLOSING_WAIT - while_closing >= SIGN_AFTER {
+                shown = Some(sign()?);
+            }
+            &mut while_closing
+        } else {
+            shown = None;
+            if window(!without_window.is_zero()) || without_window.is_zero() {
+                return None;
+            }
+            &mut without_window
+        };
+        step = EXIT_STEP.min(*left);
+        *left -= step;
+    }
 }
 
 /// For a copy started by "Restart EternalMonitor": waits up to `timeout`
 /// for the running host from this installation to exit, then holds the
 /// mutex. `None` when that host still runs at the deadline.
 pub fn take_over(timeout: Duration) -> Option<Guard> {
-    claim_install(Some(timeout))
+    claim_install(timeout)
 }
 
-fn claim_install(wait: Option<Duration>) -> Option<Guard> {
+fn claim_install(wait: Duration) -> Option<Guard> {
     let exe = std::env::current_exe().ok()?;
     let Some(app_data) = crate::settings::app_data_dir() else {
         return Some(Guard::none());
@@ -71,21 +187,24 @@ fn claim_install(wait: Option<Duration>) -> Option<Guard> {
     claim_named(&mutex_name(&canonical(&exe), &canonical(&app_data)), wait)
 }
 
-/// The event a later launch sets to ask this installation's running host to
-/// show its window: the mutex's name with `-show`.
-pub fn show_event_name(mutex_name: &str) -> String {
-    format!("{mutex_name}-show")
+/// What this installation keeps beside its mutex: `show`, the event a later
+/// launch sets to ask the running host for its window; `closing`, the event
+/// there while that host closes; `closing-sign`, held by the launch that
+/// says so.
+#[cfg(any(windows, test))]
+fn beside(mutex_name: &str, what: &str) -> String {
+    format!("{mutex_name}-{what}")
 }
 
 #[cfg(windows)]
-fn install_show_event() -> Option<windows::core::HSTRING> {
+fn install_name(what: &str) -> Option<windows::core::HSTRING> {
     let exe = std::env::current_exe().ok()?;
     let app_data = crate::settings::app_data_dir()?;
     let mutex = mutex_name(&canonical(&exe), &canonical(&app_data));
-    Some(show_event_name(&mutex).as_str().into())
+    Some(beside(&mutex, what).into())
 }
 
-/// Show requests from later launches ([`show_existing`]), for a host that
+/// Show requests from later launches ([`acquire`]), for a host that
 /// Windows started at sign-in: its window must not go to the taskbar once
 /// the user started EternalMonitor again. True once for each request.
 #[cfg(windows)]
@@ -101,7 +220,7 @@ pub fn show_requests() -> Box<dyn FnMut() -> bool> {
         }
     }
     // Auto-reset: each wait that sees it set clears it.
-    let event = install_show_event()
+    let event = install_name("show")
         .and_then(|name| unsafe { CreateEventW(None, false, false, &name) }.ok())
         .map(Event);
     Box::new(move || {
@@ -135,32 +254,27 @@ pub trait NamedMutex {
 pub enum Claim<H> {
     /// This launch is the host and owns the mutex.
     Owned(H),
-    /// Another host runs (still, after a restart copy's wait).
+    /// Another host runs, still at the end of the wait.
     Running,
     /// The check itself failed; the launch goes ahead and logs why.
     Unchecked(Option<H>, String),
 }
 
-/// Whether this launch may be the host. An ordinary launch (`wait` is
-/// `None`) loses to a running host at once; a restart copy waits up to
-/// `wait` for the host that started it to exit. Either way a manual launch
-/// meanwhile finds the mutex and shows the running window. A mutex this
-/// launch may not open is a running host too.
-pub fn claim<M: NamedMutex>(mutex: &mut M, wait: Option<Duration>) -> Claim<M::Handle> {
+/// Whether this launch may be the host, waiting up to `wait` for a running
+/// one to exit. A mutex this launch may not open is a running host too.
+pub fn claim<M: NamedMutex>(mutex: &mut M, wait: Duration) -> Claim<M::Handle> {
     let mut wait = wait;
     let (handle, existed) = loop {
         match mutex.create() {
             Ok(Some(created)) => break created,
-            // Without a handle a restart copy can't wait on the mutex, so it
-            // tries to open it again until its time is up.
-            Ok(None) => match wait {
-                Some(left) if !left.is_zero() => {
-                    let pause = DENIED_RETRY.min(left);
-                    std::thread::sleep(pause);
-                    wait = Some(left - pause);
-                }
-                _ => return Claim::Running,
-            },
+            Ok(None) if wait.is_zero() => return Claim::Running,
+            // Without a handle it can't wait on the mutex, so it tries to
+            // open it again until its time is up.
+            Ok(None) => {
+                let pause = DENIED_RETRY.min(wait);
+                std::thread::sleep(pause);
+                wait -= pause;
+            }
             // Never refuse to start because the check itself failed.
             Err(error) => return Claim::Unchecked(None, error),
         }
@@ -168,11 +282,7 @@ pub fn claim<M: NamedMutex>(mutex: &mut M, wait: Option<Duration>) -> Claim<M::H
     if !existed {
         return Claim::Owned(handle);
     }
-    let Some(timeout) = wait else {
-        mutex.close(handle);
-        return Claim::Running;
-    };
-    match mutex.wait(&handle, timeout) {
+    match mutex.wait(&handle, wait) {
         Ok(true) => Claim::Owned(handle),
         Ok(false) => {
             mutex.close(handle);
@@ -271,9 +381,9 @@ impl NamedMutex for Win32Mutex {
     }
 }
 
-/// `None` when another host holds `name` (still, after waiting `wait`).
+/// `None` when another host still holds `name` after `wait`.
 #[cfg(windows)]
-pub fn claim_named(name: &str, wait: Option<Duration>) -> Option<Guard> {
+pub fn claim_named(name: &str, wait: Duration) -> Option<Guard> {
     match claim(&mut Win32Mutex(name.into()), wait) {
         Claim::Owned(handle) => Some(Guard {
             _handle: handle,
@@ -288,7 +398,7 @@ pub fn claim_named(name: &str, wait: Option<Duration>) -> Option<Guard> {
 }
 
 #[cfg(not(windows))]
-pub fn claim_named(_name: &str, _wait: Option<Duration>) -> Option<Guard> {
+pub fn claim_named(_name: &str, _wait: Duration) -> Option<Guard> {
     Some(Guard::none())
 }
 
@@ -303,23 +413,32 @@ fn same_file(image: &str, exe: &str) -> bool {
         == exe
 }
 
-/// Restores and focuses the running host's window, including one hidden
-/// in the tray. Find it by its title and the running executable.
+/// Whether the running host has a window, including one hidden in the tray,
+/// found by its title and the running executable. With `answers`, only one
+/// that answers now. With `show`, it is restored and focused.
 #[cfg(windows)]
-pub fn show_existing() {
+fn running_window(show: bool, answers: bool) -> bool {
     use windows::core::PWSTR;
-    use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM};
+    use windows::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, WPARAM};
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
-        SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+        IsWindow, SendMessageTimeoutW, SetForegroundWindow, ShowWindow, SMTO_ABORTIFHUNG,
+        SMTO_BLOCK, SW_RESTORE, SW_SHOW, WM_NULL,
     };
 
+    struct Search {
+        exe: String,
+        show: bool,
+        answers: bool,
+        found: bool,
+    }
+
     unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> BOOL {
-        let exe = &*(data.0 as *const String);
+        let search = &mut *(data.0 as *mut Search);
         let mut title = [0u16; 64];
         let length = GetWindowTextW(hwnd, &mut title) as usize;
         if String::from_utf16_lossy(&title[..length]) != "EternalMonitor" {
@@ -342,10 +461,25 @@ pub fn show_existing() {
             &mut size,
         )
         .is_ok()
-            && same_file(&String::from_utf16_lossy(&path[..size as usize]), exe);
-        if !same {
+            && same_file(
+                &String::from_utf16_lossy(&path[..size as usize]),
+                &search.exe,
+            );
+        // Windows calls it an answer too when the window goes meanwhile.
+        let answers = || {
+            let flags = SMTO_BLOCK | SMTO_ABORTIFHUNG;
+            let wait = EXIT_STEP.as_millis() as u32;
+            SendMessageTimeoutW(hwnd, WM_NULL, WPARAM(0), LPARAM(0), flags, wait, None).0 != 0
+                && IsWindow(hwnd).as_bool()
+        };
+        if !same || (search.answers && !answers()) {
             let _ = CloseHandle(process);
             return true.into();
+        }
+        search.found = true;
+        if !search.show {
+            let _ = CloseHandle(process);
+            return false.into();
         }
         // The window's own thread restores it and asks to be activated, so
         // the running host needs the right to come to the front. Windows
@@ -376,7 +510,7 @@ pub fn show_existing() {
 
     // A host Windows started at sign-in listens for this, so it keeps its
     // window up instead of sending it to the taskbar.
-    if let Some(name) = install_show_event() {
+    if let Some(name) = install_name("show").filter(|_| show) {
         use windows::Win32::System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE};
         if let Ok(event) = unsafe { OpenEventW(EVENT_MODIFY_STATE, false, &name) } {
             unsafe {
@@ -386,18 +520,26 @@ pub fn show_existing() {
         }
     }
     let Ok(exe) = std::env::current_exe() else {
-        return;
+        return false;
     };
     // Compared by final path: a second launch through a junction or short
     // name must still find the first window.
-    let exe = canonical(&exe).display().to_string().to_lowercase();
+    let mut search = Search {
+        exe: canonical(&exe).display().to_string().to_lowercase(),
+        show,
+        answers,
+        found: false,
+    };
     unsafe {
-        let _ = EnumWindows(Some(visit), LPARAM(&exe as *const String as isize));
+        let _ = EnumWindows(Some(visit), LPARAM(&mut search as *mut Search as isize));
     }
+    search.found
 }
 
 #[cfg(not(windows))]
-pub fn show_existing() {}
+fn running_window(_show: bool, _answers: bool) -> bool {
+    false
+}
 
 #[cfg(test)]
 mod tests {
@@ -437,10 +579,10 @@ mod tests {
             data,
         );
         let other = mutex_name(Path::new(r"D:\other\EternalMonitor-host.exe"), data);
-        let event = show_event_name(&installed);
+        let event = beside(&installed, "show");
         assert_eq!(event, format!("{installed}-show"));
         assert_ne!(event, installed);
-        assert_ne!(event, show_event_name(&other));
+        assert_ne!(event, beside(&other, "show"));
     }
 
     /// Aliases of one install and settings folder reach one key.
@@ -535,14 +677,14 @@ mod tests {
     }
 
     /// A host elevated with another account's password made a mutex this
-    /// launch may not open: an ordinary launch shows that host's window
-    /// instead of starting a second one, and never waits.
+    /// launch may not open: an ordinary launch looks for that host's window
+    /// at once, instead of starting a second one.
     #[test]
     fn a_mutex_this_launch_may_not_open_means_a_host_is_running() {
         use std::time::Instant;
         let mut mutex = fake(vec![Ok(None)]);
         let started = Instant::now();
-        assert_eq!(claim(&mut mutex, None), Claim::Running);
+        assert_eq!(claim(&mut mutex, Duration::ZERO), Claim::Running);
         assert_eq!(mutex.calls, 1);
         assert!(started.elapsed() < DENIED_RETRY);
     }
@@ -555,7 +697,7 @@ mod tests {
         let mut mutex = fake(vec![Ok(None)]);
         let started = Instant::now();
         assert_eq!(
-            claim(&mut mutex, Some(Duration::from_millis(600))),
+            claim(&mut mutex, Duration::from_millis(600)),
             Claim::Running
         );
         assert!(started.elapsed() >= Duration::from_millis(600));
@@ -567,18 +709,12 @@ mod tests {
     #[test]
     fn a_restart_copy_takes_the_mutex_once_it_may_open_it() {
         let mut mutex = fake(vec![Ok(None), Ok(None), Ok(Some((7, false)))]);
-        assert_eq!(
-            claim(&mut mutex, Some(Duration::from_secs(20))),
-            Claim::Owned(7)
-        );
+        assert_eq!(claim(&mut mutex, Duration::from_secs(20)), Claim::Owned(7));
         assert_eq!(mutex.waited, None);
 
         let mut mutex = fake(vec![Ok(None), Ok(Some((8, true)))]);
         mutex.released = true;
-        assert_eq!(
-            claim(&mut mutex, Some(Duration::from_secs(20))),
-            Claim::Owned(8)
-        );
+        assert_eq!(claim(&mut mutex, Duration::from_secs(20)), Claim::Owned(8));
         assert_eq!(
             mutex.waited,
             Some(Duration::from_secs(20) - DENIED_RETRY),
@@ -586,25 +722,149 @@ mod tests {
         );
     }
 
+    /// What a launch does while another host owns the mutex until
+    /// `released`, and has a window from `window` on that answers from
+    /// `answers` on: whether it becomes the host, and how long it waited.
+    fn launched(
+        released: Option<Duration>,
+        window: Option<Duration>,
+        answers: Option<Duration>,
+    ) -> (bool, Duration) {
+        let now = std::cell::Cell::new(Duration::ZERO);
+        let since = |at: Option<Duration>| at.is_some_and(|at| now.get() >= at);
+        let guard = launch(
+            |wait| {
+                now.set(now.get() + wait);
+                since(released).then_some(())
+            },
+            |must_answer| since(window) && (!must_answer || since(answers)),
+            || false,
+            || -> Option<()> { panic!("a sign for a host that isn't closing") },
+        );
+        (guard.is_some(), now.get())
+    }
+
+    /// What a launch does while a host closes until `closed`; another launch
+    /// takes its place with `next`, which has a window 1 s later. Whether it
+    /// becomes the host, how long it waited, and when its sign came and went.
+    fn launched_while_closing(
+        closed: Duration,
+        next: bool,
+        free: bool,
+    ) -> (bool, Duration, Vec<Duration>) {
+        struct Sign<'a>(&'a dyn Fn());
+        impl Drop for Sign<'_> {
+            fn drop(&mut self) {
+                (self.0)();
+            }
+        }
+        let now = std::cell::Cell::new(Duration::ZERO);
+        let seen = std::cell::RefCell::new(Vec::new());
+        let note = || seen.borrow_mut().push(now.get());
+        let guard = launch(
+            |wait| {
+                now.set(now.get() + wait);
+                (now.get() >= closed && !next).then_some(())
+            },
+            |_| now.get() >= closed + Duration::from_secs(1),
+            || now.get() < closed,
+            || {
+                free.then(|| {
+                    note();
+                    Sign(&note)
+                })
+            },
+        );
+        let waited = now.get();
+        (guard.is_some(), waited, seen.take())
+    }
+
+    /// The second start of a running EternalMonitor shows its window at once.
+    #[test]
+    fn a_launch_shows_the_running_window_at_once() {
+        let at_once = Some(Duration::ZERO);
+        assert_eq!(launched(None, at_once, at_once), (false, Duration::ZERO));
+        assert_eq!(launched(at_once, None, None), (true, Duration::ZERO));
+    }
+
+    /// A host that crashed or quit owns the mutex a moment longer, with no
+    /// window, or with one that no longer answers: the launch waits and
+    /// starts.
+    #[test]
+    fn a_launch_just_after_a_crash_starts_the_app() {
+        let gone = Duration::from_secs(1);
+        assert_eq!(launched(Some(gone), None, None), (true, gone));
+        assert_eq!(
+            launched(Some(gone), Some(Duration::ZERO), None),
+            (true, gone)
+        );
+    }
+
+    /// A host still starting has no window yet: it is shown once it has one.
+    /// One that never has, or never answers, ends the wait after 3 s.
+    #[test]
+    fn a_launch_does_not_wait_for_ever() {
+        let soon = Some(Duration::from_millis(700));
+        assert_eq!(
+            launched(None, soon, soon),
+            (false, Duration::from_millis(700))
+        );
+        assert_eq!(launched(None, None, None), (false, EXIT_WAIT));
+        assert_eq!(launched(None, soon, None), (false, EXIT_WAIT));
+    }
+
+    /// A host that is closing holds the mutex for as long as Windows takes
+    /// with the virtual display. The launch starts once it is gone.
+    #[test]
+    fn a_launch_waits_for_a_host_that_is_closing() {
+        for (closed, sign) in [(1.5, false), (14.0, true), (40.0, true)] {
+            let closed = Duration::from_secs_f64(closed);
+            let shown = if sign {
+                vec![SIGN_AFTER, closed]
+            } else {
+                vec![]
+            };
+            let seen = launched_while_closing(closed, false, true);
+            assert_eq!(seen, (true, closed, shown));
+        }
+        let never = launched_while_closing(Duration::MAX, false, true);
+        assert_eq!(never, (false, CLOSING_WAIT, vec![SIGN_AFTER, CLOSING_WAIT]));
+    }
+
+    /// Clicked again and again: one launch has the sign, and the others end.
+    #[test]
+    fn a_launch_leaves_the_opening_to_the_one_with_the_sign() {
+        let closed = Duration::from_secs(14);
+        let seen = launched_while_closing(closed, false, false);
+        assert_eq!(seen, (false, SIGN_AFTER, vec![]));
+    }
+
+    /// One that Windows started at sign-in can be first. Its window is shown
+    /// then, however long the old host took.
+    #[test]
+    fn a_launch_shows_the_window_of_the_one_that_was_faster() {
+        let closed = Duration::from_secs(14);
+        let seen = launched_while_closing(closed, true, true);
+        let shown = closed + Duration::from_secs(1);
+        assert_eq!(seen, (false, shown, vec![SIGN_AFTER, closed]));
+    }
+
     /// #117's outcomes for a mutex this launch may open.
     #[test]
     fn an_openable_mutex_keeps_its_outcomes() {
         assert_eq!(
-            claim(&mut fake(vec![Ok(Some((1, false)))]), None),
+            claim(&mut fake(vec![Ok(Some((1, false)))]), Duration::ZERO),
             Claim::Owned(1)
         );
         let mut running = fake(vec![Ok(Some((2, true)))]);
-        assert_eq!(claim(&mut running, None), Claim::Running);
+        assert_eq!(claim(&mut running, Duration::ZERO), Claim::Running);
         assert_eq!(running.closed, vec![2]);
-        assert_eq!(running.waited, None, "an ordinary launch never waits");
+        assert_eq!(running.waited, Some(Duration::ZERO), "only a look");
         let mut still = fake(vec![Ok(Some((3, true)))]);
-        assert_eq!(
-            claim(&mut still, Some(Duration::from_millis(50))),
-            Claim::Running
-        );
+        assert_eq!(claim(&mut still, Duration::from_millis(50)), Claim::Running);
         assert_eq!(still.closed, vec![3]);
         assert_eq!(
-            claim(&mut fake(vec![Err("no".into())]), None),
+            claim(&mut fake(vec![Err("no".into())]), Duration::ZERO),
             Claim::Unchecked(None, "no".into()),
             "a failed check never refuses the launch"
         );
@@ -641,10 +901,13 @@ mod tests {
             SetSecurityDescriptorDacl(pointer, true, Some(&acl as *const ACL), false).unwrap();
             CreateMutexW(Some(&attributes), false, &HSTRING::from(name.as_str())).unwrap()
         };
-        assert!(claim_named(&name, None).is_none(), "an ordinary launch");
+        assert!(
+            claim_named(&name, Duration::ZERO).is_none(),
+            "an ordinary launch"
+        );
         let started = Instant::now();
         assert!(
-            claim_named(&name, Some(Duration::from_millis(400))).is_none(),
+            claim_named(&name, Duration::from_millis(400)).is_none(),
             "a restart copy at its deadline"
         );
         assert!(started.elapsed() >= Duration::from_millis(400));
@@ -657,7 +920,7 @@ mod tests {
                 let _ = CloseHandle(HANDLE(raw as *mut _));
             }
         });
-        let copy = claim_named(&name, Some(Duration::from_secs(20))).expect("the copy runs");
+        let copy = claim_named(&name, Duration::from_secs(20)).expect("the copy runs");
         assert!(copy.problem.is_none(), "{:?}", copy.problem);
         exit.join().unwrap();
     }
@@ -666,13 +929,18 @@ mod tests {
     #[test]
     fn a_second_host_from_the_same_install_is_refused() {
         let name = format!(r"Local\EternalMonitor-test-{}", std::process::id());
-        let first = claim_named(&name, None).expect("first");
-        assert!(claim_named(&name, None).is_none(), "second");
+        let first = claim_named(&name, Duration::ZERO).expect("first");
+        // Windows lets the thread that owns a mutex take it again.
+        let second = std::thread::scope(|scope| {
+            let second = scope.spawn(|| claim_named(&name, Duration::ZERO).is_none());
+            second.join().unwrap()
+        });
+        assert!(second, "second");
         drop(first);
         // Windows frees the name with its last handle; a later start succeeds.
         let mut guard = None;
         for _ in 0..20 {
-            guard = claim_named(&name, None);
+            guard = claim_named(&name, Duration::ZERO);
             if guard.is_some() {
                 break;
             }
@@ -694,16 +962,19 @@ mod tests {
         let (quit, quitting) = mpsc::channel::<()>();
         let old_name = name.clone();
         let old = std::thread::spawn(move || {
-            let _guard = claim_named(&old_name, None).expect("old");
+            let _guard = claim_named(&old_name, Duration::ZERO).expect("old");
             owned.send(()).unwrap();
             quitting.recv().unwrap();
         });
         is_owned.recv().unwrap();
         let started = Instant::now();
-        assert!(claim_named(&name, None).is_none(), "manual launch");
+        assert!(
+            claim_named(&name, Duration::ZERO).is_none(),
+            "manual launch"
+        );
         assert!(started.elapsed() < Duration::from_millis(500));
         assert!(
-            claim_named(&name, Some(Duration::from_millis(200))).is_none(),
+            claim_named(&name, Duration::from_millis(200)).is_none(),
             "the old host still runs"
         );
         let release = std::thread::spawn(move || {
@@ -711,7 +982,7 @@ mod tests {
             quit.send(()).unwrap();
         });
         let started = Instant::now();
-        let copy = claim_named(&name, Some(Duration::from_secs(20))).expect("copy");
+        let copy = claim_named(&name, Duration::from_secs(20)).expect("copy");
         assert!(copy.problem.is_none(), "{:?}", copy.problem);
         assert!(started.elapsed() >= Duration::from_millis(250));
         old.join().unwrap();
@@ -719,7 +990,7 @@ mod tests {
         // Now the copy runs: a manual launch from another thread sees it.
         let probe = name.clone();
         assert!(
-            std::thread::spawn(move || claim_named(&probe, None).is_none())
+            std::thread::spawn(move || claim_named(&probe, Duration::ZERO).is_none())
                 .join()
                 .unwrap()
         );

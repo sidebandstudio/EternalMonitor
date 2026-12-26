@@ -44,6 +44,9 @@ struct TabletLayout: Equatable {
 enum TabletTool: String, CaseIterable {
     case pencil, finger
 
+    /// What a new graphics tablet starts with.
+    static let first = DeviceNoun.takesPencil ? pencil : finger
+
     /// Native Pencil carries pressure, tilt and hover. A finger, or a PC
     /// without pen support, gets absolute mouse input without a drag delay.
     /// `moveOnly`: a contact moves the pointer and never presses, for a Pencil
@@ -66,6 +69,8 @@ struct TabletInput: UIViewRepresentable {
     let moveOnly: Bool
     let active: Bool
     let rect: CGRect
+    let strokes: TabletStrokes
+    let onTouching: (Bool) -> Void
 
     func makeUIView(context: Context) -> TabletPad {
         let view = TabletPad()
@@ -77,13 +82,17 @@ struct TabletInput: UIViewRepresentable {
             #endif
             connection?.sendInputs(events)
         }
+        view.onTouching = onTouching
+        #if DEBUG
+        if UIPreview.writes { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak view] in view?.writeSomething() } }
+        #endif
         return view
     }
 
     func updateUIView(_ view: TabletPad, context: Context) {
         view.configure(tool: tool, nativePen: connection.sessionHasPen, moveOnly: moveOnly,
                        mapping: UInt16(truncatingIfNeeded: connection.hostStreamConfig?.streamEpoch ?? 0),
-                       rect: rect, active: active)
+                       rect: rect, active: active, strokes: strokes)
     }
 
     static func dismantleUIView(_ view: TabletPad, coordinator: ()) { view.cancel() }
@@ -102,6 +111,7 @@ final class TabletPad: UIView {
     private static var contacts: UInt8 = 0
 
     var send: (([WireInputEvent]) -> Void)?
+    var onTouching: ((Bool) -> Void)?
     private var tool = TabletTool.pencil
     private var nativePen = false
     private var moveOnly = false
@@ -109,12 +119,17 @@ final class TabletPad: UIView {
     private var restTimer: Timer?
     private var lastSent = -Double.infinity
     private var rect = CGRect.zero
-    private var contact: UITouch?
+    private var contact: UITouch? { didSet { if (contact == nil) != (oldValue == nil) { onTouching?(contact != nil) } } }
     private var relay = PencilRelayMachine()
+    var pressure = PencilPressure.shared
+    let ink = TabletInk()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isMultipleTouchEnabled = true
+        ink.frame = bounds
+        ink.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        addSubview(ink)
         let hover = UIHoverGestureRecognizer(target: self, action: #selector(hovered(_:)))
         hover.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
         addGestureRecognizer(hover)
@@ -132,16 +147,21 @@ final class TabletPad: UIView {
         let timer = Timer(timeInterval: Self.restInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.rest() }
         }
-        // Also while a slider in Active area is dragged.
+        // Also while a slider in the panel is dragged.
         RunLoop.main.add(timer, forMode: .common)
         restTimer = timer
     }
 
-    func configure(tool: TabletTool, nativePen: Bool, moveOnly: Bool, mapping: UInt16, rect: CGRect, active: Bool) {
+    func configure(tool: TabletTool, nativePen: Bool, moveOnly: Bool, mapping: UInt16, rect: CGRect, active: Bool,
+                   strokes: TabletStrokes = .fading) {
         // Release under the old settings: a contact that pressed must lift.
         // One that began on another mapping has to lift and touch again.
         if tool != self.tool || nativePen != self.nativePen || moveOnly != self.moveOnly
             || mapping != self.mapping || rect != self.rect || !active { cancel() }
+        // Another monitor or another area: what was drawn isn't there.
+        if mapping != self.mapping || rect != self.rect { ink.clear() }
+        ink.showsPressure = tool == .pencil && nativePen
+        ink.strokes = moveOnly ? .off : strokes
         self.tool = tool
         self.nativePen = nativePen
         self.moveOnly = moveOnly
@@ -159,6 +179,8 @@ final class TabletPad: UIView {
             if event.buttons != 0 { packet?.modifiers = Self.contacts }
             return packet
         })
+        // The PC first.
+        ink.show(events)
     }
 
     /// Nothing touches the pad. It moves nothing on the PC. Not right after
@@ -178,7 +200,8 @@ final class TabletPad: UIView {
         guard let point = TabletLayout.point(touch.preciseLocation(in: self), in: bounds, clamp: clamp) else { return nil }
         return PencilReading(point: point, force: touch.force, maximumForce: touch.maximumPossibleForce,
                              altitude: touch.altitudeAngle, azimuth: touch.azimuthAngle(in: self),
-                             timeUs: UInt64(max(0, touch.timestamp) * 1_000_000))
+                             timeUs: UInt64(max(0, touch.timestamp) * 1_000_000),
+                             expectsForce: touch.estimatedPropertiesExpectingUpdates.contains(.force))
     }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -192,6 +215,7 @@ final class TabletPad: UIView {
     func press(_ sample: PencilReading) {
         cancel()
         Self.contacts &+= 1
+        relay.pressure = tool == .pencil ? pressure : nil
         emit(relay.began(sample))
     }
 
@@ -199,9 +223,10 @@ final class TabletPad: UIView {
         guard let contact, touches.contains(contact) else { return }
         // Measured samples only. The host cannot retract predicted ink.
         let samples = event?.coalescedTouches(for: contact) ?? [contact]
-        let packets = samples.compactMap { reading($0, clamp: true) }.flatMap { relay.moved($0) }
-        emit(packets)
+        move(samples.compactMap { reading($0, clamp: true) })
     }
+
+    func move(_ samples: [PencilReading]) { emit(samples.flatMap { relay.moved($0) }) }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let contact, touches.contains(contact) else { return }
@@ -226,3 +251,26 @@ final class TabletPad: UIView {
         }
     }
 }
+
+#if DEBUG
+extension TabletPad {
+    /// A line of writing with changing pressure, for pictures: no simulator
+    /// has a Pencil.
+    fileprivate func writeSomething() {
+        onTouching?(true)
+        for line in 0..<2 {
+            func sample(_ i: Int) -> PencilReading {
+                let t = Double(i) / 480
+                let x = 0.14 + 0.03 * Double(line) + 0.55 * t + 0.028 * sin(t * 62)
+                let y = 0.26 + 0.2 * Double(line) + (0.045 + 0.03 * sin(t * 17 + Double(line))) * cos(t * 62)
+                return PencilReading(point: .init(x: UInt16(x * 65535), y: UInt16(y * 65535)), force: 0.45 - 0.4 * sin(t * 62),
+                                     maximumForce: 1, altitude: 1, azimuth: 0, timeUs: UInt64(line * 1000 + i) * 4167)
+            }
+            press(sample(1))
+            move((2..<480).map(sample))
+            cancel()
+        }
+        onTouching?(false)
+    }
+}
+#endif
