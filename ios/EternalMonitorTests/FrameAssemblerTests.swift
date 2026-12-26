@@ -102,6 +102,38 @@ final class FrameAssemblerTests: XCTestCase {
         XCTAssertEqual(extra.originalAfterRepair, 2)
     }
 
+    func testAnArrivingPieceIsExcludedFromTheFirstRequestAndRetry() {
+        for fps in [60, 120] {
+            enableRepair()
+            assembler.framePeriodUs = 1_000_000 / UInt64(fps)
+            assembler.rttUs = { 5_000 }
+            add(seq: 1, index: 0, count: 4, byte: 0)
+            now = assembler.framePeriodUs
+            add(seq: 1, index: 1, count: 4, byte: 1)
+            XCTAssertEqual(nacks.map(\.missing), [[2, 3]])
+            now += 10_000
+            add(seq: 1, index: 2, count: 4, byte: 2, retransmit: true)
+            XCTAssertEqual(nacks.map(\.missing), [[2, 3], [3]])
+            now += 5_000
+            add(seq: 1, index: 3, count: 4, byte: 3, retransmit: true)
+            XCTAssertEqual(completed.last, Data([0, 1, 2, 3]))
+            XCTAssertEqual(assembler.counters.withLock { $0.framesDropped }, 0)
+        }
+    }
+
+    func testAFrameCompletedAtItsRetryNeedsNoOtherRequest() {
+        for key in [false, true] {
+            enableRepair()
+            assembler.rttUs = { 10_000 }
+            add(seq: 1, index: 0, count: 3, byte: 0, keyframe: key)
+            add(seq: 1, index: 2, count: 3, byte: 2, keyframe: key)
+            now = 15_000
+            add(seq: 1, index: 1, count: 3, byte: 1, retransmit: true, keyframe: key)
+            XCTAssertEqual(nacks.map(\.missing), [[1]])
+            XCTAssertEqual(completed.last, Data([0, 1, 2]))
+        }
+    }
+
     func testFirstGapRequestsOnlyProvenMissingIndices() {
         enableRepair()
         add(seq: 1, index: 2, count: 100, byte: 3)
