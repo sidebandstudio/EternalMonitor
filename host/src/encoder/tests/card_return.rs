@@ -205,3 +205,46 @@ fn a_resize_stop_or_codec_change_cannot_adopt_the_old_open() {
         wait_for_clear_lane(lanes);
     }
 }
+
+#[test]
+fn a_forced_hevc_encoder_that_refuses_a_resize_gives_way_to_h264() {
+    ffmpeg_next::init().unwrap();
+    let Some(codec) = ["libx265", "hevc_nvenc", "hevc_amf", "hevc_videotoolbox"]
+        .into_iter()
+        .find(|name| ffmpeg_next::encoder::find_by_name(name).is_some())
+    else {
+        eprintln!("no HEVC encoder in this FFmpeg build");
+        return;
+    };
+    let resized = std::sync::atomic::AtomicBool::new(false);
+    let mut expected = vec![codec, codec];
+    if codec == "hevc_nvenc" {
+        expected.push(codec); // Retry once after releasing the old session.
+    }
+    expected.push("libx264");
+    let mut tried = Vec::new();
+    stream_size_until(
+        || {
+            if resized.load(Ordering::SeqCst) {
+                (96, 64)
+            } else {
+                (64, 64)
+            }
+        },
+        GpuInfo::software_fallback(),
+        |shared| *shared.encoder_override.lock() = Some(codec.into()),
+        |name| {
+            tried.push(name.to_string());
+            // Bound the loop even if no more captures are consumed.
+            assert!(tried.len() <= expected.len());
+            (name == codec && tried.len() > 1).then(|| Err("size refused".into()))
+        },
+        |encoder| {
+            if encoder == codec {
+                resized.store(true, Ordering::SeqCst);
+            }
+            encoder == "libx264"
+        },
+    );
+    assert_eq!(tried, expected);
+}

@@ -613,6 +613,11 @@ fn run_encode_loop(
                     );
                     // After a stall HEVC is tried again later.
                     let stalled = is_open_stall(e.as_ref());
+                    // An explicit HEVC encoder has no H.264 choice under
+                    // it. Retrying it here would keep this frame forever.
+                    if is_hevc_encoder(&encoder_name) {
+                        encoder_name = "libx264".into();
+                    }
                     let using = if too_large { "libx264" } else { &encoder_name };
                     if !stall_recovery.failed(stalled, &preferred, using, Instant::now()) {
                         hevc_open_failed = true;
