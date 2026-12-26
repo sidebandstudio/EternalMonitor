@@ -60,7 +60,7 @@ struct GetAppScreen: View {
                     .buttonStyle(ConnectButtonStyle(kind: .primary))
                     .accessibilityIdentifier("getApp.find")
                 ShareLink(item: URL(string: "https://\(Self.site)")!) {
-                    Label(L("Send the address"), systemImage: "square.and.arrow.up")
+                    Label(L("Share the download link"), systemImage: "square.and.arrow.up")
                 }
                 .buttonStyle(ConnectButtonStyle(kind: .secondary))
                 .accessibilityIdentifier("getApp.share")
@@ -744,7 +744,7 @@ struct TroubleScreen: View {
             ConnectButtons {
                 if trouble.download {
                     ShareLink(item: URL(string: "https://\(GetAppScreen.site)")!) {
-                        Label(L("Send the address"), systemImage: "square.and.arrow.up")
+                        Label(L("Share the download link"), systemImage: "square.and.arrow.up")
                     }
                     .buttonStyle(ConnectButtonStyle(kind: .primary))
                     .accessibilityIdentifier("connect.download")

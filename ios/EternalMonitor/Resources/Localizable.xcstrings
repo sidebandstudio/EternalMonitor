@@ -1292,7 +1292,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Schließe „%@“\u200B auf deinem PC, damit es weitergeht."
+            "value" : "Schließe „%@“​ auf deinem PC, damit es weitergeht."
           }
         },
         "en" : {
@@ -46720,73 +46720,73 @@
         }
       }
     },
-    "Send the address" : {
+    "Share the download link" : {
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "إرسال العنوان"
+            "value" : "مشاركة رابط التنزيل"
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Adresse senden"
+            "value" : "Downloadlink teilen"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Send the address"
+            "value" : "Share the download link"
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enviar la dirección"
+            "value" : "Compartir el enlace de descarga"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Envoyer l’adresse"
+            "value" : "Partager le lien de téléchargement"
           }
         },
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "पता भेजें"
+            "value" : "डाउनलोड लिंक शेयर करें"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "アドレスを送る"
+            "value" : "ダウンロードリンクを共有"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "주소 보내기"
+            "value" : "다운로드 링크 공유"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Enviar o endereço"
+            "value" : "Compartilhar link de download"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Отправить адрес"
+            "value" : "Поделиться ссылкой для скачивания"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "发送网址"
+            "value" : "分享下载链接"
           }
         }
       }
@@ -49485,6 +49485,77 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "如果电脑没有唤醒，请按一下电脑键盘上的任意键。"
+          }
+        }
+      }
+    },
+    "On Windows, open EternalMonitor. If you see a firewall warning, choose Fix it." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "على Windows، افتح EternalMonitor. إذا ظهر تحذير بشأن جدار الحماية، فاختر «إصلاح»."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Öffne EternalMonitor unter Windows. Wenn eine Firewall-Warnung erscheint, wähle „Reparieren“."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On Windows, open EternalMonitor. If you see a firewall warning, choose Fix it."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En Windows, abre EternalMonitor. Si ves un aviso del firewall, elige Corregir."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sous Windows, ouvrez EternalMonitor. Si une alerte du pare-feu apparaît, choisissez Réparer."
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows पर EternalMonitor खोलें। अगर फ़ायरवॉल की चेतावनी दिखे, तो “ठीक करें” चुनें।"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WindowsでEternalMonitorを開きます。ファイアウォールの警告が表示されたら「修復」を選びます。"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows에서 EternalMonitor를 여세요. 방화벽 경고가 보이면 ‘수정’을 선택하세요."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Windows, abra o EternalMonitor. Se aparecer um aviso do firewall, escolha Corrigir."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В Windows откройте EternalMonitor. Если появится предупреждение брандмауэра, выберите «Исправить»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 Windows 上打开 EternalMonitor。如果看到防火墙警告，请选择“修复”。"
           }
         }
       }

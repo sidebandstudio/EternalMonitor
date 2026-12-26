@@ -97,11 +97,12 @@ struct Trouble: Equatable {
             self.init("wifi.slash", "This iPad isn't on Wi-Fi", "Join the Wi-Fi your PC is on. Then come back here.",
                       waiting: waiting, action: .openSettings)
         case .noReply(usb: false) where help == .visible, .noReplyAtNewAddress:
-            self.init(Self.noAnswer, "Your computer is listed but didn't answer",
-                      // Only Windows warns, and only there is Fix it.
-                      pc?.kind != .mac ? "Look at EternalMonitor on your PC. If it warns about the firewall, choose Fix it."
-                          : retry == nil ? "EternalMonitor should be open there" : "Open EternalMonitor on your PC, then try again.",
-                      waiting: waiting, action: retry,
+            let step: String.LocalizationValue = switch pc?.kind {
+            case .windows: "Look at EternalMonitor on your PC. If it warns about the firewall, choose Fix it."
+            case .mac: retry == nil ? "EternalMonitor should be open there" : "Open EternalMonitor on your PC, then try again."
+            case nil: "On Windows, open EternalMonitor. If you see a firewall warning, choose Fix it."
+            }
+            self.init(Self.noAnswer, "Your computer is listed but didn't answer", step, waiting: waiting, action: retry,
                       pc: pc, named: { "\($0) is listed but didn't answer" })
             if pc?.kind != .mac {
                 stepSymbol = "shield"
