@@ -1147,6 +1147,15 @@ impl Session {
         self.active.as_ref().filter(|s| s.v3).map(|s| s.session_id)
     }
 
+    #[cfg(any(windows, test))]
+    pub(crate) fn requested_wake(&self) -> bool {
+        self.active.as_ref().is_some_and(|session| {
+            session.v3
+                && session.session_id & eternal_wire::v3::SESSION_ID_FLAG != 0
+                && session.info.feature_caps & eternal_wire::v2::control::FEATURE_WAKE != 0
+        })
+    }
+
     pub fn is_active(&self) -> bool {
         self.active.is_some()
     }
@@ -3367,6 +3376,24 @@ mod tests {
             auth_token: [0; 16],
             pairing_code: 0,
         })
+    }
+
+    #[test]
+    fn older_sessions_never_receive_wake_information() {
+        let mut session = Session::new(3);
+        let ControlMessage::Hello2(mut hello) = hello(1, 50000) else {
+            unreachable!()
+        };
+        hello.feature_caps |= eternal_wire::v2::control::FEATURE_WAKE;
+        session.handle_control(
+            addr([10, 0, 0, 2], 50000),
+            0,
+            ControlMessage::Hello2(hello),
+            &TestConfig,
+            Instant::now(),
+        );
+        assert!(session.is_active());
+        assert!(crate::power::wake::packet(&mut session, &[]).is_none());
     }
 
     fn addr(ip: [u8; 4], port: u16) -> PeerId {

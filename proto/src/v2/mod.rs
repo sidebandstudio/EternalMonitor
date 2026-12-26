@@ -89,6 +89,8 @@ pub enum PacketType {
     /// Client → host: every finger on the picture. Sent only to hosts with
     /// [`control::MORE_TOUCH`].
     Fingers = 0x27,
+    /// Host → device, inside a paired v3 session with [`control::FEATURE_WAKE`].
+    Wake = 0x28,
     /// Client → host: prove you are the PC this iPad paired with (0.3.5+).
     Identify = 0x1A,
     /// Host → client: the answer to [`PacketType::Identify`].
@@ -125,6 +127,7 @@ impl PacketType {
             0x24 => Self::Talk,
             0x25 => Self::Computer,
             0x27 => Self::Fingers,
+            0x28 => Self::Wake,
             0x1A => Self::Identify,
             0x1B => Self::Identity,
             0x7F => Self::Error,

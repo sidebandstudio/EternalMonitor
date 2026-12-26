@@ -61,6 +61,8 @@ static REFRESH: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn network_changed() {
+    #[cfg(windows)]
+    crate::power::wake::invalidate();
     if !REFRESH.swap(true, std::sync::atomic::Ordering::AcqRel) {
         crate::firewall::recheck_now();
     }

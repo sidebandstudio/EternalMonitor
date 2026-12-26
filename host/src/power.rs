@@ -13,6 +13,9 @@
 //! it lists the app as holding up shutdown. Each step here is bounded well
 //! inside that, and nothing ever asks Windows to wait.
 
+#[cfg(any(windows, test))]
+pub(crate) mod wake;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
