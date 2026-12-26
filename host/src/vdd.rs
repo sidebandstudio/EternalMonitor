@@ -102,7 +102,13 @@ impl TaskOutcome {
     }
 
     fn from_stderr(stderr: &str) -> Self {
-        if stderr.contains("timed out") {
+        // The wrapper waits for both earlier tasks before calling Run.
+        // A queued instance there is never the one we asked for.
+        if stderr.contains("Previous VDD task timed out:")
+            || stderr.contains("VDD task cannot be started:")
+        {
+            Self::Rejected
+        } else if stderr.contains("VDD task timed out:") {
             if stderr.trim_end().ends_with(" (queued)") {
                 Self::Queued
             } else {
@@ -191,7 +197,7 @@ impl TaskGate {
         if enabled
             && !matches!(
                 outcome,
-                TaskOutcome::Missing | TaskOutcome::MissingBeforeRun
+                TaskOutcome::Rejected | TaskOutcome::Missing | TaskOutcome::MissingBeforeRun
             )
         {
             self.enable_ran = true;
@@ -1750,20 +1756,31 @@ mod tests {
 
     #[test]
     fn task_errors_are_classified_from_the_script_output() {
-        for stderr in [
-            "VDD task timed out: EternalMonitor VDD Enable (queued)\r\n",
-            "Previous VDD task timed out: EternalMonitor VDD Disable (queued)",
-        ] {
-            assert_eq!(TaskOutcome::from_stderr(stderr), TaskOutcome::Queued);
-        }
+        assert_eq!(
+            TaskOutcome::from_stderr("VDD task timed out: EternalMonitor VDD Enable (queued)\r\n"),
+            TaskOutcome::Queued
+        );
         assert_eq!(
             TaskOutcome::from_stderr("VDD task timed out: EternalMonitor VDD Enable (in progress)"),
             TaskOutcome::TimedOut
         );
-        assert_eq!(
-            TaskOutcome::from_stderr("Previous VDD task timed out: EternalMonitor VDD Disable"),
-            TaskOutcome::TimedOut
-        );
+        for stderr in [
+            "Previous VDD task timed out: EternalMonitor VDD Disable (queued)",
+            "Previous VDD task timed out: EternalMonitor VDD Enable (in progress)",
+            "Previous VDD task timed out: EternalMonitor VDD Disable",
+            "VDD task cannot be started: EternalMonitor VDD Enable",
+        ] {
+            let refused = TaskOutcome::from_failure(TASK_ENABLE, Some(1), stderr);
+            assert_eq!(refused, TaskOutcome::Rejected);
+            assert!(!enable_may_finish(refused.report()));
+            let mut gate = TaskGate::new();
+            let now = Instant::now();
+            gate.after(true, refused, now);
+            assert!(!gate.enable_ran);
+            gate.after(true, TaskOutcome::TimedOut, now);
+            gate.after(true, refused, now);
+            assert!(gate.enable_ran, "the earlier Enable still needs cleanup");
+        }
         assert_eq!(
             TaskOutcome::from_stderr(
                 "Das System kann die angegebene Datei nicht finden. (Ausnahme von HRESULT: 0x80070002)"

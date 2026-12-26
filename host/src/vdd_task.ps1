@@ -33,6 +33,8 @@ try {
     $stateNames = @{ 2 = 'queued'; 4 = 'in progress' }
     $deadline = $clock.ElapsedMilliseconds + 10000
     $folder = $service.GetFolder('\')
+    # The host recognizes 'Previous VDD task timed out' as a request
+    # we never submitted. Only a timeout after Run can add a new display.
     # The requested task is last. Run the same registration we found idle.
     foreach ($name in $waitFor) {
         while ($true) {
