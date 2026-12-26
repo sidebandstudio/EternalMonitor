@@ -542,10 +542,12 @@ pub fn set_display_mode(
         tries.truncate(2);
     }
     tries.into_iter().any(|fields| {
-        if !crate::vdd_snapshot::virtual_source(
-            crate::vdd_snapshot::active_paths().as_deref(),
-            device,
-        ) {
+        if crate::capture::second_screen::desktop_away()
+            || !crate::vdd_snapshot::virtual_source(
+                crate::vdd_snapshot::active_paths().as_deref(),
+                device,
+            )
+        {
             return false;
         }
         let devmode = DEVMODEW {

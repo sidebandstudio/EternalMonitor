@@ -1721,13 +1721,13 @@ pub fn note_passing_retry_error(shared: &SharedControl, generation: u64) {
 /// the displays off. How long the PC sat idle doesn't count: an iPad that
 /// connects sends Windows no input.
 #[cfg(all(windows, not(test)))]
-fn desktop_away() -> bool {
+pub(crate) fn desktop_away() -> bool {
     away(input_desktop().as_deref(), display_power::off())
 }
 
 /// Unit tests and other platforms: the desktop is always there.
 #[cfg(any(not(windows), test))]
-fn desktop_away() -> bool {
+pub(crate) fn desktop_away() -> bool {
     false
 }
 
@@ -1937,7 +1937,7 @@ pub(super) fn reusable_output(shared: &SharedControl) -> Option<String> {
         if fake::installed(shared).is_some() {
             return Some(name);
         }
-        if !crate::vdd_snapshot::virtual_source(
+        if !crate::vdd_snapshot::matches_or_unknown(
             crate::vdd_snapshot::active_paths().as_deref(),
             &name,
         ) {
@@ -2470,7 +2470,7 @@ fn current_output(driver: &impl Driver, outputs: &[OutputInfo], name: &str) -> O
 #[cfg(any(windows, test, debug_assertions))]
 fn still_virtual(driver: &impl Driver, output: &OutputInfo) -> bool {
     !output.is_primary
-        && crate::vdd_snapshot::virtual_source(
+        && crate::vdd_snapshot::matches_or_unknown(
             driver.active_paths().as_deref(),
             &output.device_name,
         )

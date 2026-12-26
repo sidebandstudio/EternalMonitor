@@ -30,11 +30,17 @@ pub(crate) struct ActivePath {
 #[cfg(windows)]
 pub(crate) use windows_impl::active_paths;
 
+/// Without path data the existing name-based lookup can still select an
+/// output. A name alone cannot authorize writes to Windows display settings.
+#[cfg(any(windows, test, debug_assertions))]
+pub(crate) fn matches_or_unknown(paths: Option<&[ActivePath]>, name: &str) -> bool {
+    paths.is_none() || virtual_source(paths, name)
+}
+
 /// A GDI name can be reused for a physical screen during a mode change.
-/// Without path data the existing name-based lookup is all Windows offers.
 #[cfg(any(windows, test, debug_assertions))]
 pub(crate) fn virtual_source(paths: Option<&[ActivePath]>, name: &str) -> bool {
-    let Some(paths) = paths else { return true };
+    let Some(paths) = paths else { return false };
     let mut virtuals = paths.iter().filter(|p| p.virtual_display);
     let Some(target) = virtuals.next() else {
         return false;
@@ -555,6 +561,27 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn a_lost_path_query_cannot_authorize_a_mode_write_after_a_hotplug() {
+        let dock = ActivePath {
+            source: "new".into(),
+            virtual_display: false,
+            position: (1920, 0),
+        };
+        let paths = [
+            ActivePath {
+                source: "panel".into(),
+                virtual_display: false,
+                position: (0, 0),
+            },
+            dock,
+        ];
+        // A rejected rate is retried without its frequency and then
+        // without its position. The second read can also fail.
+        let mut attempts = [Some(paths.as_slice()), None].into_iter();
+        assert!(!attempts.any(|read| virtual_source(read, "new")));
     }
 
     #[test]
