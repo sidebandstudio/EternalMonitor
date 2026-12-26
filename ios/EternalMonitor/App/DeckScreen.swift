@@ -71,8 +71,9 @@ struct DeckScreen: View {
                         keys(editor, room.size, room.safeAreaInsets)
                     }
                 }
-                .padding(.bottom, barRoom)
             }
+            // Undo and what went wrong stand at the lower edge too.
+            .padding(.bottom, barRoom)
         }
         .onChange(of: camera.barRoom, initial: true) { makeRoom() }
         .onChange(of: mover.held == nil) { makeRoom() }

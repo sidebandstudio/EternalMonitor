@@ -45,6 +45,7 @@ struct DeckEditing<Content: View>: View {
         ZStack {
             if let failure = model.changeFailure {
                 pill { Text(failure).foregroundStyle(Theme.warning) }
+                    .accessibilityIdentifier("deck.why")
                     .onAppear { AccessibilityNotification.Announcement(failure).post() }
             } else if model.showsUndo {
                 Button { change(.undo) } label: {

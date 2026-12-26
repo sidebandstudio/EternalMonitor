@@ -156,6 +156,42 @@ final class DeckScreenTests: UITestCase {
         XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in condition() }, object: nil)], timeout: 10) == .completed
     }
 
+    /// Undo, and why something failed, stand above the camera's bar.
+    func testTheCamerasBarCoversNeitherUndoNorAMessage() {
+        let largest = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
+        for (name, side, arguments) in [("upright", UIDeviceOrientation.portrait, []), ("sideways", .landscapeLeft, []), ("largest-text", .portrait, largest)] {
+            for answers in [true, false] {
+                rotate(side)
+                let app = launch("deck", answers ? nil : "silent", films: true, arguments)
+                let bar = app.descendants(matching: .any)["camera.bar"].firstMatch, key = app.buttons["deck.edit.2"]
+                XCTAssertTrue(app.buttons["deck.2"].waitForExistence(timeout: 15), name)
+                assertTurned(app, to: side)
+                XCTAssertTrue(bar.waitForExistence(timeout: 5), name)
+                app.buttons["deck.change"].tap()
+                XCTAssertTrue(key.waitForExistence(timeout: 5), name)
+                key.tap()
+                let move = app.buttons["Move back"]
+                XCTAssertTrue(move.waitForExistence(timeout: 5), name)
+                move.tap()
+                if answers {
+                    let undo = app.buttons["deck.undo"]
+                    XCTAssertTrue(undo.waitForExistence(timeout: 5), name)
+                    XCTAssertTrue(waitUntil { undo.isHittable && !undo.frame.intersects(bar.frame) }, "\(name): \(undo.frame) \(bar.frame)")
+                    capture("undo-over-the-camera-\(name)")
+                    undo.tap()
+                    XCTAssertTrue(undo.waitForNonExistence(timeout: 5), "\(name): it was pressed")
+                } else {
+                    // The PC says nothing, so the button comes back, with the reason.
+                    let why = app.staticTexts["deck.why"]
+                    XCTAssertTrue(why.waitForExistence(timeout: 8), name)
+                    XCTAssertFalse(why.frame.intersects(bar.frame), "\(name): \(why.frame) \(bar.frame)")
+                    capture("no-answer-over-the-camera-\(name)")
+                }
+            }
+        }
+        rotate(.portrait)
+    }
+
     /// The keyboard is on the microphone when somebody turns the page. Space
     /// then presses nothing that isn't there.
     func testSpacePressesNothingOfThePageBefore() throws {
