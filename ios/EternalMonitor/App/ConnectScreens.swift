@@ -404,11 +404,12 @@ struct AddressEntry: Equatable {
         new.count - old.count > 1 && (old.isEmpty || !new.hasPrefix(old))
     }
 
-    /// The last address that worked, to change rather than type again.
-    mutating func fill(from settings: AppSettings) {
-        guard host.isEmpty, !settings.lastHost.isEmpty else { return }
-        host = settings.lastHost
-        if settings.lastPort != 0 { port = String(settings.lastPort) }
+    /// The last address that worked, to change rather than type again. A
+    /// connection saves it, and `AppSettings` may have read it before that.
+    static var last: AddressEntry {
+        guard let host = UserDefaults.standard.string(forKey: "lastHost"), !host.isEmpty else { return .init() }
+        let port = UInt16(clamping: UserDefaults.standard.integer(forKey: "lastPort"))
+        return port == 0 ? .init(host: host) : .init(host: host, port: String(port))
     }
 }
 
