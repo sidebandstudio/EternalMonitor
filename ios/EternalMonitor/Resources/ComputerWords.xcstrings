@@ -3759,7 +3759,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "电脑 应用已过期"
+            "value" : "电脑上的 EternalMonitor 版本较旧"
           }
         }
       }

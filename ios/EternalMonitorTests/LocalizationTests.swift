@@ -48,6 +48,20 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(L("Try again", on: .mac), L("Try again"), "this one is the same for every computer")
     }
 
+    /// A Mac sleeps too, and forgetting is about every computer. English names
+    /// no kind in these, so no language does.
+    func testASentenceAboutAnyComputerNamesNoPC() throws {
+        for language in AppLanguage.allCases {
+            let strings = try table(language.rawValue)
+            for key in ["Press a key on it, then try again.", "Press a key on it. We'll connect as soon as it wakes.",
+                        "Asleep. The buttons come back when it wakes up.", "Over Wi-Fi, each one asks for its code again",
+                        "Remote keyboard"] {
+                let text = try XCTUnwrap(strings[key], "\(language.rawValue): \(key)")
+                XCTAssertNil(text.range(of: #"\bPC|ПК"#, options: .regularExpression), "\(language.rawValue): \(text)")
+            }
+        }
+    }
+
     /// Every language has exactly English's strings, none empty, each with
     /// the same placeholders.
     func testEveryLanguageHasEveryString() throws {
@@ -248,6 +262,13 @@ final class KeyboardBarLanguageTests: XCTestCase {
         waitUntil({ done.configuration?.title == "تم" }, "Done did not relabel to Arabic")
         XCTAssertEqual(control.accessibilityValue, "قيد التشغيل")
         XCTAssertEqual(alt.accessibilityValue, "متوقف")
+
+        // Home and End are read out by the names their keyboards print.
+        LanguageStore.shared.choice = .de
+        let home = try XCTUnwrap(button("keyboard.key.74", in: bar)), end = try XCTUnwrap(button("keyboard.key.77", in: bar))
+        waitUntil({ home.accessibilityLabel == "Pos1" }, "Home is not read out in German")
+        XCTAssertEqual(end.accessibilityLabel, "Ende")
+        XCTAssertEqual(home.configuration?.title, "Home")
 
         LanguageStore.shared.choice = .en
         waitUntil({ done.configuration?.title == "Done" }, "Done did not relabel to English")

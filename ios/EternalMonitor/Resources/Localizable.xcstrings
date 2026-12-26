@@ -701,7 +701,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Спит. Кнопки вернутся, когда ПК проснётся."
+            "value" : "Спит. Кнопки вернутся, когда компьютер проснётся."
           }
         },
         "zh-Hans" : {
@@ -9246,7 +9246,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC 应用已过期"
+            "value" : "电脑上的 EternalMonitor 版本较旧"
           }
         }
       }
@@ -15599,13 +15599,13 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pulsa una tecla en el PC y vuelve a intentarlo."
+            "value" : "Presiona una tecla en el teclado de la computadora y vuelve a intentarlo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Appuyez sur une touche du PC, puis réessayez."
+            "value" : "Appuyez sur une touche du clavier de l’ordinateur, puis réessayez."
           }
         },
         "hi" : {
@@ -15617,13 +15617,13 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC のキーをどれか押してから、もう一度お試しください。"
+            "value" : "コンピューターのキーボードでいずれかのキーを押してから、もう一度お試しください。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC에서 아무 키나 누른 다음 다시 시도하세요."
+            "value" : "컴퓨터 키보드에서 아무 키나 누른 다음 다시 시도하세요."
           }
         },
         "pt-BR" : {
@@ -15670,13 +15670,13 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pulsa una tecla en el PC. Nos conectaremos en cuanto se active."
+            "value" : "Presiona una tecla en el teclado de la computadora. Nos conectaremos en cuanto se active."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Appuyez sur une touche du PC. La connexion se fera dès son réveil."
+            "value" : "Appuyez sur une touche du clavier de l’ordinateur. La connexion se fera dès son réveil."
           }
         },
         "hi" : {
@@ -15688,13 +15688,13 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC のキーをどれか押してください。スリープが解除されるとすぐに接続します。"
+            "value" : "コンピューターのキーボードでいずれかのキーを押してください。スリープが解除されるとすぐに接続します。"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "PC에서 아무 키나 누르세요. 절전 모드가 해제되면 바로 연결합니다."
+            "value" : "컴퓨터 키보드에서 아무 키나 누르세요. 절전 모드가 해제되면 바로 연결합니다."
           }
         },
         "pt-BR" : {
@@ -33784,7 +33784,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld barres de signal sur 4"
+            "value" : "Signal de %lld sur 4"
           }
         },
         "hi" : {
@@ -35186,7 +35186,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tastatur für den PC"
+            "value" : "Tastatur für den Computer"
           }
         },
         "en" : {
@@ -35565,19 +35565,19 @@
         "hi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wi-Fi पर हर PC अपना कोड फिर से माँगेगा"
+            "value" : "Wi-Fi से दोबारा कनेक्ट करने के लिए हर कंप्यूटर का कोड फिर से डालना होगा"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wi-Fi では、それぞれの PC でもう一度コードが必要になります"
+            "value" : "Wi-Fi で再接続するときは、コンピューターごとにコードをもう一度入力してください"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Wi-Fi로 연결할 때는 PC마다 코드를 다시 입력해야 합니다"
+            "value" : "Wi-Fi로 연결할 때는 컴퓨터마다 코드를 다시 입력해야 합니다"
           }
         },
         "pt-BR" : {
@@ -37872,6 +37872,77 @@
         }
       }
     },
+    "Home" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مفتاح Home"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pos1"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Home"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inicio"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Début"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Home कुंजी"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Homeキー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Home 키"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Home"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Клавиша Home"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Home 键"
+          }
+        }
+      }
+    },
     "Home key" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -37939,6 +38010,77 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Home 键"
+          }
+        }
+      }
+    },
+    "End" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "مفتاح End"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ende"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "End"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fin"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fin"
+          }
+        },
+        "hi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "End कुंजी"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Endキー"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "End 키"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "End"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Клавиша End"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "End 键"
           }
         }
       }
