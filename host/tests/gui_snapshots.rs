@@ -611,6 +611,7 @@ fn stream_settings_pairing_and_recovery_are_visible_and_operable() {
     results.extend_harness(&mut harness);
     feedback_and_star(&shared, &dir, &mut results);
     long_feedback_keeps_its_buttons_on_screen(&shared, &mut results);
+    a_click_beside_the_feedback_keeps_what_was_typed(&shared);
 
     // This iPad app works but can't tell its user about updates. A 0.3.2 or
     // later app, as above, gets no such notice.
@@ -1077,13 +1078,13 @@ fn pairing_off_is_warned(
     dir: &std::path::Path,
     results: &mut SnapshotResults,
 ) {
-    let warning = "Any iPad on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.";
+    let warning = "Any device on your network can now connect and use this PC's mouse and keyboard. Turn this on unless every device on your network is yours.";
     let mut window = harness(shared, egui::vec2(820.0, 900.0), 1.0);
     press(&mut window, "Settings");
     let switch = || {
         kittest::by()
             .role(Role::CheckBox)
-            .label("Ask new iPads for a code")
+            .label("Ask new devices for a code")
     };
     window.get(switch()).scroll_to_me();
     window.run_steps(4);
@@ -1106,7 +1107,7 @@ fn pairing_off_is_warned(
 /// one, also while other new iPads need none.
 fn a_private_connection_always_has_its_code(shared: &SharedControl) {
     shared.pairing.lock().required = false;
-    let off = "Not needed. Ask new iPads for a code is off.";
+    let off = "Not needed. Ask new devices for a code is off.";
     let mut window = harness(shared, OPENS, 1.0);
     advanced(&mut window);
     window.get_by_label(off);
@@ -1665,6 +1666,54 @@ fn long_feedback_keeps_its_buttons_on_screen(
         snapshot(&mut window, shared, name);
         results.extend_harness(&mut window);
     }
+}
+
+fn a_click_beside_the_feedback_keeps_what_was_typed(shared: &SharedControl) {
+    let mut window = harness(shared, OPENS, 1.0);
+    let typed = |window: &Harness<'_, AnalyzerApp>| {
+        let field = window.query_by_role(Role::MultilineTextInput)?;
+        Some(field.value().unwrap_or_default())
+    };
+    let beside = |window: &mut Harness<'_, AnalyzerApp>| {
+        for pressed in [true, false] {
+            let pos = egui::pos2(12.0, OPENS.y - 12.0);
+            window.event(egui::Event::PointerMoved(pos));
+            window.event(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+            window.run_steps(2);
+        }
+    };
+    let escape = |window: &mut Harness<'_, AnalyzerApp>| {
+        window.key_press(egui::Key::Escape);
+        window.run_steps(4);
+    };
+    const WRITTEN: &str = "The picture stutters.";
+    help(&mut window, "Send feedback");
+    window.get_by_role(Role::MultilineTextInput).click();
+    window.run_steps(2);
+    window
+        .get_by_role(Role::MultilineTextInput)
+        .type_text(WRITTEN);
+    window.run_steps(4);
+    for closes in [&beside as &dyn Fn(&mut Harness<'_, AnalyzerApp>), &escape] {
+        closes(&mut window);
+        assert_eq!(typed(&window), None, "it is closed");
+        help(&mut window, "Send feedback");
+        assert_eq!(typed(&window).as_deref(), Some(WRITTEN));
+    }
+    // Handed over, and closed with its button: the next one starts empty.
+    window.get_by_label("Copy message").click();
+    window.run_steps(4);
+    window.get_by_label("Close").click();
+    window.run_steps(4);
+    help(&mut window, "Send feedback");
+    assert_eq!(typed(&window).as_deref(), Some(""));
+    window.get_by_label("Close").click();
+    window.run_steps(4);
 }
 
 /// Send feedback, the one-time ask after three long sessions, and the GitHub

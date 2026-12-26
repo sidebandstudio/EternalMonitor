@@ -139,8 +139,13 @@ impl AnalyzerApp {
 
     /// Makes a change, and shows `page` after it if there is one to show.
     pub(super) fn change_buttons(&mut self, ui: &Ui, change: Change, page: Option<usize>) {
+        let typed = matches!(&change, Change::Add { what, .. }
+            if deck::web_page(&self.buttons.address).as_ref() == Ok(what));
         match self.control.shared.deck.change(change) {
             Ok(()) => {
+                if typed {
+                    self.buttons.address.clear();
+                }
                 self.buttons.refused = None;
                 self.buttons.page = page.unwrap_or(self.buttons.page);
             }
@@ -481,10 +486,7 @@ impl AnalyzerApp {
             let entered = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
             if widgets::button(ui, Tone::Secondary, None, tr("Add")).clicked() || entered {
                 match deck::web_page(&self.buttons.address) {
-                    Ok(what) => {
-                        self.buttons.address.clear();
-                        add(what);
-                    }
+                    Ok(what) => add(what),
                     Err(why) => {
                         let now = ui.input(|input| input.time);
                         self.buttons.refused = Some((why, now));

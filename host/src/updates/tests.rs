@@ -837,6 +837,41 @@ fn update_and_close_closes_in_any_case() {
     assert!(!s.close && !s.then_close);
 }
 
+/// Another release took its place: the app closes without either, once.
+#[test]
+fn update_and_close_is_over_when_the_release_was_replaced() {
+    let replaced = |downloaded: bool| {
+        let mut s = state(Saved::default());
+        s.finish_check(1000, false, Ok(release("0.3.2")));
+        let Some(Command::Download(chosen)) = s.update_and_close() else {
+            panic!("no download");
+        };
+        if downloaded {
+            s.download_finished(Ok(PathBuf::from("setup.exe")));
+        }
+        s.finish_check(1001, false, Ok(release("0.3.3")));
+        if downloaded {
+            assert_eq!(taken(&mut s, false), None);
+        } else {
+            assert!(!s.download_starts(&chosen));
+        }
+        s
+    };
+    for downloaded in [false, true] {
+        let mut s = replaced(downloaded);
+        assert!(std::mem::take(&mut s.close), "it closes");
+        assert_eq!((&s.phase, &s.saved.pending), (&Phase::Idle, &None));
+        // Should it still be there, an ordinary update opens it again.
+        assert!(s.update_now().is_some());
+        s.download_finished(Ok(PathBuf::from("setup.exe")));
+        let Some(Command::Install(_, _, words)) = s.take_ready(false) else {
+            panic!("no install");
+        };
+        assert!(!words.stays_closed);
+        assert!(!s.close);
+    }
+}
+
 /// The manifest's `windows.rollout` with the example's start,
 /// 2026-11-02T00:00:00Z, over a week.
 const ROLLOUT_START: u64 = 1_793_577_600;
@@ -1141,6 +1176,71 @@ fn a_release_found_mid_update_stops_it_and_is_offered() {
     assert!(s.tick(false, start + Duration::from_secs(4)).is_none());
     assert_eq!(s.phase, Phase::Idle);
     assert_eq!(s.notice(1001), None);
+}
+
+/// "When I'm done" and "Do it now" start what was chosen, or nothing.
+#[test]
+fn a_queued_update_never_becomes_another_one() {
+    let chosen = release("0.3.2");
+    let news = Release {
+        news: BTreeMap::from([("en".into(), Default::default())]),
+        ..chosen.clone()
+    };
+    let another_file = Release {
+        installer: production_installer("0.3.3"),
+        ..chosen.clone()
+    };
+    let another_hash = Release {
+        sha256: "1".repeat(64),
+        ..chosen.clone()
+    };
+    let download = |command| match command? {
+        Command::Download(release) => Some(release),
+        _ => panic!("no download"),
+    };
+    let starts = |s: &mut State, at_once: bool| {
+        if at_once {
+            return s.force_now();
+        }
+        let start = Instant::now();
+        assert!(s.tick(false, start).is_none());
+        s.tick(false, start + Duration::from_secs(4))
+    };
+    for at_once in [false, true] {
+        for (found, same) in [
+            (chosen.clone(), true),
+            (news.clone(), true),
+            (release("0.3.3"), false),
+            (another_file.clone(), false),
+            (another_hash.clone(), false),
+        ] {
+            let mut s = state(Saved::default());
+            s.finish_check(1000, false, Ok(chosen.clone()));
+            s.when_done();
+            s.finish_check(1001, false, Ok(found.clone()));
+            let downloads = download(starts(&mut s, at_once));
+            if same {
+                assert_eq!(downloads, Some(chosen.clone()));
+                assert_eq!(s.notice(1001), Some(Notice::Downloading(None)));
+            } else {
+                assert_eq!(downloads, None, "{found:?}");
+                assert_eq!((&s.phase, &s.chosen), (&Phase::Idle, &None));
+                let offers = Some(Notice::Available(found.version.clone()));
+                assert_eq!(s.notice(1001), offers, "it is asked about");
+            }
+        }
+
+        // A finished version was chosen, and a Beta comes, asked for since.
+        let mut s = State::new("0.3.4", true, Saved::default());
+        s.finish_check(1000, false, Ok(release("0.3.5")));
+        s.when_done();
+        s.beta_updates = true;
+        let next = "0.3.6-beta.20261201.40";
+        s.finish_beta(Ok(beta(next)));
+        s.finish_check(1001, true, Ok(release("0.3.5")));
+        assert_eq!(download(starts(&mut s, at_once)), None);
+        assert_eq!(s.notice(1001), Some(Notice::Available(next.into())));
+    }
 }
 
 /// After a failed update the window offers Try again while the launch check
@@ -2562,6 +2662,41 @@ fn a_refused_beta_is_not_offered_and_offline_keeps_the_last_one() {
     );
     s.finish_beta(parse_beta(&swapped, &endpoints).map(|listing| listing.release));
     assert_eq!(s.saved.beta, None);
+}
+
+/// "You have the latest version" is said only when everything asked for
+/// answered.
+#[test]
+fn a_beta_that_could_not_be_looked_for_is_no_latest_version() {
+    let offline = || Err(UpdateError::Network("offline".into()));
+    let mut wants = State::new("0.3.4", true, Saved::default());
+    wants.beta_updates = true;
+    for mut s in [wants, beta_state(Saved::default())] {
+        s.finish_beta(offline());
+        s.finish_check(1000, true, Ok(release("0.3.4")));
+        assert_eq!(s.check, CheckStatus::Failed);
+        assert_eq!(s.notice(1000), None);
+        // Asked again with GitHub back.
+        s.finish_beta(Ok(beta(OLD_BETA)));
+        s.finish_check(2000, true, Ok(release("0.3.4")));
+        if s.current == OLD_BETA {
+            assert_eq!(s.check, CheckStatus::UpToDate);
+        } else {
+            assert_eq!(s.check, CheckStatus::Available);
+        }
+        // What was found before is offered as ever.
+        s.finish_beta(Ok(beta(BETA)));
+        s.finish_check(3000, true, Ok(release("0.3.4")));
+        s.finish_beta(offline());
+        s.finish_check(4000, true, Ok(release("0.3.4")));
+        assert_eq!(s.check, CheckStatus::Available);
+        assert_eq!(s.notice(4000), Some(Notice::Available(BETA.into())));
+        // Betas were turned off while the check ran.
+        s.finish_beta(offline());
+        s.beta_updates = false;
+        s.finish_check(5000, true, Ok(release("0.3.4")));
+        assert_eq!(s.check, CheckStatus::UpToDate);
+    }
 }
 
 /// A finished version whose user turned on "Get Beta updates": the same

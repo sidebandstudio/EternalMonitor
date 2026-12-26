@@ -448,7 +448,7 @@ pub(super) unsafe fn button(panel: &Panel, button: Button, item: &DRAWITEMSTRUCT
         let whole = [0.0, 0.0, p.width, p.height];
         let line = if focus { 2.0 } else { 1.0 };
         if let Some(mode) = button.mode() {
-            let chosen = mode == view.mode;
+            let chosen = view.is_chosen(button);
             let (bg, edge, ink) = if chosen {
                 (mix(SURFACE, ACCENT, 6), ACCENT, ACCENT)
             } else if hot {

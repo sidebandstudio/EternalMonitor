@@ -225,7 +225,12 @@ impl Deck {
     /// can't be turned on.
     #[doc(hidden)]
     pub fn sample_with_the_microphone_off(stuck: bool) -> Self {
-        let off = Arc::new(AtomicBool::new(true));
+        Self::sample_with_a_microphone(Arc::new(AtomicBool::new(true)), stuck)
+    }
+
+    /// The same, for as long as it is `off`.
+    #[doc(hidden)]
+    pub fn sample_with_a_microphone(off: Arc<AtomicBool>, stuck: bool) -> Self {
         let microphone = move || Some(sample::microphone(Arc::clone(&off), stuck));
         Self::sample().turning_off(microphone)
     }

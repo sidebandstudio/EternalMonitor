@@ -100,12 +100,18 @@ impl AnalyzerApp {
         self.open_check_feedback(String::new());
     }
 
-    /// Visible and editable before the user chooses to share anything.
+    /// Visible and editable before the user chooses to share anything. What
+    /// was written before comes first.
     pub(super) fn open_check_feedback(&mut self, message: String) {
-        self.feedback = Some(Draft {
-            message,
-            ..Draft::default()
-        });
+        let mut draft = self.feedback_kept.take().unwrap_or_default();
+        if !draft.message.contains(&message) {
+            if !draft.message.is_empty() {
+                draft.message.push_str("\n\n");
+            }
+            draft.message.push_str(&message);
+        }
+        draft.note = None;
+        self.feedback = Some(draft);
     }
 
     /// Feedback was sent or the ask answered: the ask never shows again.
@@ -403,7 +409,10 @@ impl AnalyzerApp {
             Some(Action::Close) => return,
             None => {}
         }
-        if !modal.should_close() {
+        if modal.should_close() {
+            // Escape, or a click beside it.
+            self.feedback_kept = Some(draft);
+        } else {
             self.feedback = Some(draft);
         }
     }

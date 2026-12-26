@@ -7,6 +7,8 @@
 //! The home page is drawn at the window's smallest size, where it must fit
 //! in every language.
 
+use std::sync::atomic::Ordering;
+
 use eframe::egui;
 use eframe::egui::accesskit::Role;
 use egui_kittest::kittest::{AccessKitNode, By, NodeT, Queryable};
@@ -153,10 +155,6 @@ fn settings_in_each_language(shared: &SharedControl, results: &mut SnapshotResul
         let code = lang.code();
         save_language(Some(code));
         let mut settings = harness(shared, egui::vec2(SMALLEST.x, 3000.0));
-        settings.state_mut().go_with_iphones();
-        open_settings(&mut settings, true);
-        nothing_is_covered(&settings, SMALLEST.x, &format!("{code}, a Beta's Settings"));
-        let mut settings = harness(shared, egui::vec2(SMALLEST.x, 3000.0));
         open_settings(&mut settings, true);
         nothing_is_covered(&settings, SMALLEST.x, &format!("{code}, Settings"));
         // Every id below stays English whatever the window shows. The
@@ -284,10 +282,12 @@ fn home_fits_in_every_language(shared: &SharedControl, results: &mut SnapshotRes
         save_language(Some(code));
         let mut h = harness(shared, SMALLEST);
         state("waiting", &mut h, "Scan the code");
-        h.state_mut().go_with_iphones();
+        shared.tablet_requested.store(true, Ordering::SeqCst);
         h.run_steps(6);
-        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, waiting for either"));
-
+        assert!(h.query(id("Use Mirror")).is_some(), "{code}");
+        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, waiting as a tablet"));
+        shared.tablet_requested.store(false, Ordering::SeqCst);
+        h.run_steps(6);
         ask_without_the_code(shared, n);
         state("pairing", &mut h, "That's not my iPad");
 
@@ -361,16 +361,26 @@ fn an_older_app_fits_in_every_language(shared: &SharedControl, results: &mut Sna
         save_language(Some(code));
         let mut h = harness(shared, SMALLEST);
         h.run_steps(20);
-        for text in [
-            "An iPad with an older app wants to connect",
-            "You can let older apps in for 30 days, but that isn't private. The Beta app is.",
+        for (version, says) in [
+            (
+                "0.4.0-beta.20261224.1",
+                "You can let older apps in for 30 days, but that isn't private. The Beta app is.",
+            ),
+            (
+                "0.4.0",
+                "You can let older apps in for 30 days, but that isn't private. The new app is.",
+            ),
         ] {
-            let height = h.get(id(text)).rect().height();
-            if height > 42.0 {
-                long.push((code, text, height));
+            h.state_mut().as_version(version);
+            h.run_steps(4);
+            for text in ["An iPad with an older app wants to connect", says] {
+                let height = h.get(id(text)).rect().height();
+                if height > 42.0 {
+                    long.push((code, text, height));
+                }
             }
+            nothing_is_covered(&h, SMALLEST.x, &format!("{code}, older app, {version}"));
         }
-        nothing_is_covered(&h, SMALLEST.x, &format!("{code}, older app"));
         if code == "de" {
             snapshot(&mut h, shared, "lang-de-home-older-app");
             results.extend_harness(&mut h);
@@ -654,29 +664,30 @@ fn every_translation_keeps_an_english_id(shared: &SharedControl) {
         save_language(Some(code));
         let mut h = harness(shared, egui::vec2(820.0, 3000.0));
         let lang = Lang::from_code(code).unwrap();
-        // Key → (as drawn, as written), where the translation differs.
-        let translations: Vec<(&str, &str, String)> = keys
-            .iter()
-            .filter_map(|key| {
-                let shown = tr(key);
-                let written = eternal_host::i18n::logical(shown).unwrap_or(shown);
-                (shown != *key).then(|| (*key, shown, written.to_string()))
-            })
-            .collect();
-        // Which translation `text` is, and whether it is in reading order.
-        let translation = |text: &str| -> Option<bool> {
-            translations.iter().find_map(|(_, shown, written)| {
-                let matches = |form: &str| text == form || text == form.to_uppercase();
-                if matches(written) {
-                    Some(true)
-                } else if matches(shown) {
-                    Some(false)
-                } else {
-                    None
-                }
-            })
-        };
         let check = |h: &Harness<'_, AnalyzerApp>, place: &str| {
+            // Key → (as drawn, as written), where the translation differs. Some
+            // are about the device there is.
+            let translations: Vec<(&str, &str, String)> = keys
+                .iter()
+                .filter_map(|key| {
+                    let shown = tr(key);
+                    let written = eternal_host::i18n::logical(shown).unwrap_or(shown);
+                    (shown != *key).then(|| (*key, shown, written.to_string()))
+                })
+                .collect();
+            // Which translation `text` is, and whether it is in reading order.
+            let translation = |text: &str| -> Option<bool> {
+                translations.iter().find_map(|(_, shown, written)| {
+                    let matches = |form: &str| text == form || text == form.to_uppercase();
+                    if matches(written) {
+                        Some(true)
+                    } else if matches(shown) {
+                        Some(false)
+                    } else {
+                        None
+                    }
+                })
+            };
             for node in h.root().children_recursive() {
                 let node = node.accesskit_node();
                 // What someone types is checked in `typed_text_stays_as_typed`.
@@ -793,7 +804,11 @@ const SWITCHES: [(&str, &str, bool); 6] = [
         "Include app and PC details",
         true,
     ),
-    ("Ask new iPads for a code", "Ask new iPads for a code", true),
+    (
+        "Ask new iPads for a code",
+        "Ask new devices for a code",
+        true,
+    ),
     (
         "Check for updates automatically",
         "Check for updates automatically",

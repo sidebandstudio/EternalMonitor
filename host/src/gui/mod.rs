@@ -379,7 +379,7 @@ impl StreamState {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ScreenMode {
+pub enum ScreenMode {
     Mirror,
     Second,
     Tablet,
@@ -501,6 +501,8 @@ pub struct AnalyzerApp {
     settings_check_updates: bool,
     /// iPhones connect as well as iPads.
     goes_with_iphones: bool,
+    /// The app that goes with this build: the finished one or the Beta.
+    build: store_code::Store,
     /// As the last pass ended, Escape was for something open on the page.
     escape_is_taken: bool,
     settings_beta_updates: bool,
@@ -585,6 +587,8 @@ pub struct AnalyzerApp {
     copied: Option<(Copied, Instant)>,
     /// The Send feedback dialog, while open.
     feedback: Option<feedback_panel::Draft>,
+    /// What was written there when it closed without its Close button.
+    feedback_kept: Option<feedback_panel::Draft>,
     feedback_ask: crate::feedback::Ask,
     star_clicked: bool,
     star: star_ask::StarQuestion,
@@ -788,13 +792,14 @@ impl AnalyzerApp {
         control.shared.agents.attach(move || ctx.request_repaint());
         let saved_gpu_switch = control.shared.gpu_switch.lock().clone();
         let restart = crate::relaunch::Restart::new(control.shared.handoff.clone());
+        let build = store_code::Store::of(env!("CARGO_PKG_VERSION"));
         let mut app = Self {
             settings_encoder_input: persisted.encoder_input,
             settings_check_updates: persisted.check_for_updates,
             settings_beta_updates: persisted.beta_updates,
             settings_try_beta: persisted.try_beta,
-            goes_with_iphones: platform == Platform::Mac
-                || store_code::Store::of(env!("CARGO_PKG_VERSION")).has_iphone(),
+            goes_with_iphones: platform == Platform::Mac || build.has_iphone(build),
+            build,
             escape_is_taken: false,
             beta_code: (false, store_code::StoreCode::new(store_code::Store::Beta)),
             update_video: update_banner::UpdateVideo {
@@ -863,6 +868,7 @@ impl AnalyzerApp {
             address_hint: Default::default(),
             copied: None,
             feedback: None,
+            feedback_kept: None,
             feedback_ask: crate::feedback::Ask::new(
                 persisted.feedback_sessions,
                 persisted.feedback_ask_done,
@@ -915,10 +921,10 @@ impl AnalyzerApp {
         self.sent_for_screen_recording = true;
     }
 
-    /// The window of a Beta, which iPhones connect to as well.
+    /// The window of this `version`, a finished one or a Beta.
     #[cfg(feature = "test-hooks")]
-    pub fn go_with_iphones(&mut self) {
-        self.goes_with_iphones = true;
+    pub fn as_version(&mut self, version: &str) {
+        self.build = store_code::Store::of(version);
     }
 
     /// Windows started this launch at sign-in ("Start with Windows"): the

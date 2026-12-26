@@ -1338,6 +1338,8 @@ pub struct State {
     /// Betas are offered too: on a Beta build unless the user turned it off,
     /// on a finished version only when they turned it on (Settings).
     beta_updates: bool,
+    /// The last look for a Beta got no answer.
+    beta_unknown: bool,
     manual_check: bool,
     saved: Saved,
     /// The release being downloaded, waited for or installed. The helper
@@ -1499,6 +1501,7 @@ impl State {
             current: current.into(),
             auto,
             beta_updates: is_beta(current),
+            beta_unknown: false,
             manual_check: false,
             saved,
             chosen: None,
@@ -1572,6 +1575,7 @@ impl State {
     /// checks, or is older than one verified before, is not offered, and
     /// neither is the one saved before it.
     fn finish_beta(&mut self, result: Result<Release, UpdateError>) {
+        self.beta_unknown = matches!(result, Err(UpdateError::Network(_)));
         match result {
             Ok(release) => match &self.saved.beta_highest {
                 Some(highest) if newer(highest, &release.version) => {
@@ -1651,6 +1655,9 @@ impl State {
                 self.check = if let Some(release) = self.available() {
                     tracing::info!(version = %release.version, manual, "Update available");
                     CheckStatus::Available
+                } else if self.beta_updates && self.beta_unknown {
+                    tracing::info!(manual, "Update check couldn't ask for a Beta");
+                    CheckStatus::Failed
                 } else {
                     tracing::info!(manual, "Update check found no newer version");
                     CheckStatus::UpToDate
@@ -1808,6 +1815,19 @@ impl State {
         self.chosen.clone().map(Command::Download)
     }
 
+    /// Downloads the release that was queued, if it is still offered.
+    fn download_chosen(&mut self) -> Option<Command> {
+        let release = self.chosen.clone()?;
+        if !self.still_offered(&release) {
+            return None;
+        }
+        self.phase = Phase::Downloading {
+            received: 0,
+            total: 0,
+        };
+        Some(Command::Download(release))
+    }
+
     /// Whether `release` is still the one offered. A check may have replaced
     /// it since the user chose it: then the update stops, and the window
     /// offers the new answer, if it names a newer version.
@@ -1824,6 +1844,8 @@ impl State {
             );
             self.chosen = None;
             self.phase = Phase::Idle;
+            // Update and close closes also when the update came to nothing.
+            self.close = std::mem::take(&mut self.then_close);
         }
         offered
     }
@@ -1843,7 +1865,7 @@ impl State {
                 self.phase = Phase::Ready(path);
                 None
             }
-            Phase::Queued(None) => self.download_offered(),
+            Phase::Queued(None) => self.download_chosen(),
             other => {
                 self.phase = other;
                 None
@@ -1877,7 +1899,7 @@ impl State {
                 self.phase = Phase::Ready(path);
                 None
             }
-            _ => self.download_offered(),
+            _ => self.download_chosen(),
         }
     }
 

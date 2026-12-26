@@ -23,8 +23,7 @@ use crate::fix::Problem;
 use crate::handoff::Handoff;
 use crate::i18n::{self, join, tr, trf};
 use crate::updates::{
-    Again, CheckStatus, Failure, LeftOut, Notice, OlderSide, IPAD_OUT_OF_DATE, WEBSITE_BETA,
-    WEBSITE_DOWNLOAD,
+    Again, CheckStatus, Failure, LeftOut, Notice, OlderSide, IPAD_OUT_OF_DATE, WEBSITE_DOWNLOAD,
 };
 use crate::whats_new::Kind;
 
@@ -534,6 +533,9 @@ impl AnalyzerApp {
                 let checking = self.updates.rechecking();
                 let agents = self.control.shared.agents.any_connected();
                 let (title, body, again) = did_not_finish(*failure, agents);
+                // Trying again would end the picture without a word.
+                let waits = self.updates.would_interrupt();
+                let again = if waits { tr("When I'm done") } else { again };
                 let later = tr("Later");
                 let look = Look {
                     icon: Icon::Warning,
@@ -556,7 +558,10 @@ impl AnalyzerApp {
                     press(ui, Tone::Ghost, later, Action::Later);
                 });
                 if wants {
-                    action = Some(Action::UpdateNow);
+                    action = Some(match waits {
+                        true => Action::WhenDone,
+                        false => Action::UpdateNow,
+                    });
                 }
             }
             Notice::Incomplete(left_out) => {
@@ -708,7 +713,11 @@ impl AnalyzerApp {
             Action::UpdateNow => self.updates.update_now(),
             Action::WhenDone => self.updates.when_done(),
             Action::Force => self.updates.force_now(),
-            Action::Cancel => self.updates.cancel(),
+            Action::Cancel => {
+                self.updates.cancel();
+                // The window stays: closing it asks again.
+                self.quit_ask = Default::default();
+            }
             Action::Website => {
                 ctx.open_url(egui::OpenUrl::new_tab(WEBSITE_DOWNLOAD));
                 self.updates.later();
@@ -726,6 +735,7 @@ impl AnalyzerApp {
     }
 
     fn mismatch_banner(&mut self, ui: &mut Ui, side: OlderSide) {
+        let mac_page = self.build.website();
         let (title, body) = match self.platform {
             Platform::Windows => crate::updates::mismatch_text(side),
             Platform::Mac => mac_mismatch_text(side),
@@ -738,7 +748,7 @@ impl AnalyzerApp {
                 let width = widgets::buttons_width(ui, &[ok, download]);
                 widgets::banner(ui, WARNING, Icon::Warning, title, body, width, |ui| {
                     if widgets::button(ui, Tone::Primary, None, download).clicked() {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(WEBSITE_BETA));
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(mac_page));
                     }
                     ui.add_space(8.0);
                     if widgets::button(ui, Tone::Secondary, None, ok).clicked() {
@@ -788,7 +798,7 @@ impl AnalyzerApp {
     /// its row says where new versions are.
     pub(super) fn update_rows(&mut self, ui: &mut Ui) {
         if self.platform == Platform::Mac {
-            let download = tr("Download");
+            let (download, page) = (tr("Download"), self.build.website());
             widgets::setting_row(
                 ui,
                 &trf(
@@ -799,7 +809,7 @@ impl AnalyzerApp {
                 widgets::button_width(ui, None, download),
                 |ui| {
                     if widgets::button(ui, Tone::Secondary, None, download).clicked() {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(WEBSITE_BETA));
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(page));
                     }
                 },
             );

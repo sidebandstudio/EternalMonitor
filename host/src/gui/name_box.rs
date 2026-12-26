@@ -11,6 +11,7 @@ use super::theme::*;
 use super::widgets;
 use super::{AnalyzerApp, Platform};
 use crate::computer_name;
+use crate::deck;
 use crate::discovery::NearbyNames;
 use crate::i18n::tr;
 
@@ -23,6 +24,8 @@ pub(super) struct Naming {
     /// The pencil, which gets the keyboard back.
     pencil: Id,
     nearby: NearbyNames,
+    /// The name as it couldn't be saved.
+    unsaved: Option<String>,
 }
 
 impl AnalyzerApp {
@@ -33,6 +36,7 @@ impl AnalyzerApp {
             typing: widgets::Typing::new(computer.shown()),
             pencil,
             nearby: NearbyNames::look(computer),
+            unsaved: None,
         });
     }
 
@@ -79,7 +83,13 @@ impl AnalyzerApp {
         if let Some(save) = answer {
             if save {
                 self.control.shared.computer.choose(&naming.typing.name);
-                self.persist_settings();
+                if self.settings_file().save().is_err() {
+                    naming.unsaved = Some(naming.typing.name.clone());
+                    // Ready to type or save again.
+                    naming.typing = widgets::Typing::new(naming.typing.name);
+                    self.home.naming = Some(naming);
+                    return;
+                }
                 self.home.renamed = Some(ui.input(|input| input.time));
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_secs_f64(SAVED));
@@ -101,7 +111,10 @@ fn contents(ui: &mut Ui, platform: Platform, title: &str, naming: &mut Naming) -
     let answer = widgets::name_field(ui, &mut naming.typing, widgets::Named::By(title.id));
     ui.add_space(8.0);
     let name = computer_name::clean(&naming.typing.name);
-    let (note, color) = if name.is_empty() {
+    let unsaved = deck::not_saved().shown();
+    let (note, color) = if naming.unsaved.as_ref() == Some(&naming.typing.name) {
+        (unsaved.as_str(), WARNING)
+    } else if name.is_empty() {
         (tr("Leave it empty to use the suggested name."), TEXT_MUTED)
     } else if naming.nearby.has(&name) {
         (

@@ -799,13 +799,14 @@ fn a_name_is_never_cut_without_a_word(pc: &Pc) {
 }
 
 fn the_way_to_the_page_is_always_there(pc: &Pc) {
-    let way = |app: &mut Harness<'_, AnalyzerApp>, when: &str| {
-        let button = app.query_by_role_and_label(Role::Button, "iPad settings");
+    let goes = |app: &mut Harness<'_, AnalyzerApp>, label: &str, when: &str| {
+        let button = app.query_by_role_and_label(Role::Button, label);
         assert!(button.is_some(), "{when}");
-        press(app, "iPad settings");
+        press(app, label);
         assert!(shows(app, "Sharper"), "{when}");
         press(app, "Back");
     };
+    let way = |app: &mut Harness<'_, AnalyzerApp>, when| goes(app, "iPad settings", when);
     pc.afresh();
     let shared = shared();
     let mut app = window(&shared, OPENS, 1.0);
@@ -828,8 +829,12 @@ fn the_way_to_the_page_is_always_there(pc: &Pc) {
     way(&mut app, "under the card about the stream");
     PIPELINE_STATS.lock().pipeline_running = true;
     app.run_steps(4);
-    press(&mut app, "Connect another iPad");
-    way(&mut app, "while another iPad is awaited");
+    press(&mut app, "Connect another device");
+    goes(
+        &mut app,
+        "iPhone or iPad settings",
+        "while another is awaited",
+    );
 }
 
 /// From before an update of this app: only its name is known.

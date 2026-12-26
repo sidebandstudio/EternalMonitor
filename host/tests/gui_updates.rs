@@ -5,7 +5,9 @@
 //! `snapshots/update-*.png` and `snapshots/whats-new-*.png`.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
+use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use eframe::egui::{
@@ -19,6 +21,7 @@ use eternal_host::arrangement::Screen;
 use eternal_host::control::{
     CaptureTarget, GuiControl, SharedControl, SupervisorCommand, CAPTURE_VIRTUAL_SENTINEL,
 };
+use eternal_host::deck::Deck;
 use eternal_host::gui::{AnalyzerApp, Platform};
 use eternal_host::pairing::Pairing;
 use eternal_host::settings::{KnownIpad, SettingsFile, Welcome};
@@ -276,6 +279,7 @@ fn an_update_from_the_offer_to_what_is_new() {
     a_long_list_scrolls_in_its_place(&pc, &mut results);
     a_connected_ipad_is_asked_about(&pc, &mut results);
     one_bar_from_the_click_on(&pc, &mut results);
+    a_cancelled_update_leaves_the_questions_at_the_end(&pc);
     what_went_wrong_has_one_button(&pc, &mut results);
     a_small_update_is_one_line(&pc, &mut results);
     a_big_one_shows_whats_new_once(&pc, &mut results);
@@ -405,6 +409,38 @@ fn one_bar_from_the_click_on(pc: &Pc, results: &mut SnapshotResults) {
     results.extend_harness(&mut home);
 }
 
+/// "Update and close" was cancelled, so the window stays. Closed later, it
+/// asks about a microphone that is off by then, and not about the same update.
+fn a_cancelled_update_leaves_the_questions_at_the_end(pc: &Pc) {
+    let off = Arc::new(AtomicBool::new(false));
+    let mut shared = pc.opens(Some(CURRENT), "en", offered());
+    shared.deck = Arc::new(Deck::sample_with_a_microphone(off.clone(), false));
+    let mut home = window(&shared, OPENS, 1.0);
+    // Whether the window stays open when somebody quits.
+    let stays = |home: &mut Harness<'_, AnalyzerApp>| {
+        let viewports = &mut home.input_mut().viewports;
+        let root = viewports.entry(egui::ViewportId::ROOT).or_default();
+        root.events.push(egui::ViewportEvent::Close);
+        home.run_steps(1);
+        let told = &home.output().viewport_output[&egui::ViewportId::ROOT].commands;
+        let stays = told.contains(&egui::ViewportCommand::CancelClose);
+        home.run_steps(4);
+        stays
+    };
+    assert!(stays(&mut home));
+    assert!(shows(&home, "Update before it closes?"));
+    press(&mut home, "Update and close");
+    assert!(shows(&home, "Getting the new version"));
+    press(&mut home, "Cancel");
+    assert!(shows(&home, "Update now"));
+    assert!(!stays(&mut home), "it was asked about once");
+    off.store(true, Ordering::SeqCst);
+    assert!(stays(&mut home));
+    assert!(shows(&home, "Your microphone is still off."));
+    press(&mut home, "Leave it off");
+    assert!(!stays(&mut home), "answered");
+}
+
 fn what_went_wrong_has_one_button(pc: &Pc, results: &mut SnapshotResults) {
     let went_wrong = [
         (
@@ -445,6 +481,22 @@ fn what_went_wrong_has_one_button(pc: &Pc, results: &mut SnapshotResults) {
             snapshot(&mut home, &format!("update-{picture}"));
         }
         results.extend_harness(&mut home);
+
+        // Not while the iPad shows a picture: that would end.
+        live(&shared);
+        home.run_steps(4);
+        assert!(shows(&home, says) && !shows(&home, button), "{result}");
+        if picture == "refused" {
+            if let Some(folder) = std::env::var_os("EM_PICTURES") {
+                let to = PathBuf::from(folder).join("update-refused-connected.png");
+                home.render().unwrap().save(to).unwrap();
+            }
+        }
+        press(&mut home, "When I'm done");
+        assert!(shows(&home, "It updates when you disconnect"), "{result}");
+        press(&mut home, "Cancel");
+        assert!(shows(&home, "Update now") && shared.client_connected());
+        shared.disconnect_ipad();
     }
 }
 

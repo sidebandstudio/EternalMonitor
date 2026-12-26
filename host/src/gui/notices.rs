@@ -9,6 +9,7 @@ use eframe::egui::{self, RichText, Ui};
 use super::connection_check::{action_label, Action};
 use super::home::Stage;
 use super::icons::Icon;
+use super::store_code::Store;
 use super::theme::*;
 use super::widgets::{self, Tone, GAP};
 use super::{AnalyzerApp, Platform, StatsSnapshot, ENCODER_AUTO_LABEL};
@@ -255,16 +256,26 @@ impl AnalyzerApp {
             false => tr("A device with an older app wants to connect"),
         };
         // What letting it in means is said before the click.
-        let body = match self.platform {
-            Platform::Windows => tr(
+        let body = match (self.platform, self.build) {
+            (Platform::Windows, Store::AppStore) => tr(
+                "You can let older apps in for 30 days, but that isn't private. The new app is.",
+            ),
+            (Platform::Windows, Store::Beta) => tr(
                 "You can let older apps in for 30 days, but that isn't private. The Beta app is.",
             ),
-            Platform::Mac => tr(
+            (Platform::Mac, Store::AppStore) => tr(
+                "This Mac only takes the private connection. Update EternalMonitor on that device.",
+            ),
+            (Platform::Mac, Store::Beta) => tr(
                 "This Mac only takes the private connection. The Beta app on that device has it.",
             ),
         };
-        let (let_in, beta, not_now) = (tr("Let it connect"), tr("Get the Beta app"), tr("Not now"));
-        let labels = [not_now, beta, let_in];
+        let (get, page) = match self.build {
+            Store::AppStore => (tr("Get the app"), self.build.link()),
+            Store::Beta => (tr("Get the Beta app"), self.build.website()),
+        };
+        let (let_in, not_now) = (tr("Let it connect"), tr("Not now"));
+        let labels = [not_now, get, let_in];
         let labels = &labels[..if can_let_in { 3 } else { 2 }];
         let width = widgets::buttons_width(ui, labels);
         let mut clicked = None;
@@ -287,10 +298,7 @@ impl AnalyzerApp {
                 crate::transport::v3::take_older(&self.control.shared, true);
                 self.older_let_in = Some(knock);
             }
-            Some(label) if label == beta => {
-                let page = egui::OpenUrl::new_tab(crate::updates::WEBSITE_BETA);
-                ui.ctx().open_url(page);
-            }
+            Some(label) if label == get => ui.ctx().open_url(egui::OpenUrl::new_tab(page)),
             Some(_) => self.control.shared.pairing.lock().ipads.not_now(now_s),
             None => {}
         }
@@ -328,9 +336,37 @@ impl AnalyzerApp {
         }
     }
 
+    /// Another program holds settings.json, or the user may not read it: the
+    /// app runs with its defaults, and nothing changed in it is kept.
+    fn settings_left_alone_notice(&mut self, ui: &mut Ui) {
+        if !crate::settings::left_alone() {
+            return;
+        }
+        let restart = tr("Restart EternalMonitor");
+        let width = widgets::button_width(ui, Some(Icon::Refresh), restart);
+        let mut clicked = false;
+        widgets::banner(
+            ui,
+            WARNING,
+            Icon::Warning,
+            tr("Settings"),
+            tr("EternalMonitor can't read its settings file, so it didn't change it."),
+            width,
+            |ui| {
+                let icon = Some(Icon::Refresh);
+                clicked = widgets::button(ui, Tone::Secondary, icon, restart).clicked();
+            },
+        );
+        ui.add_space(GAP - 10.0);
+        if clicked {
+            self.restart_now(crate::relaunch::Reason::Plain);
+        }
+    }
+
     /// Restart and fault notices, most urgent first. What keeps an iPad from
     /// connecting has its place on the home page itself (see `home.rs`).
     pub(super) fn notices(&mut self, ui: &mut Ui, snap: &StatsSnapshot) {
+        self.settings_left_alone_notice(ui);
         let progress = crate::firewall_fix::progress();
         // Its own banner, whatever the firewall reads now: a fix that went
         // part of the way can leave no notice to show the failure in.
