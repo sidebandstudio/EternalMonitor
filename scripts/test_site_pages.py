@@ -339,7 +339,11 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(site_pages.check(self.docs), [
             "docs/ja/index.html is out of date (run python3 scripts/site_pages.py build)",
             "docs/ja/download.html is out of date (run python3 scripts/site_pages.py build)"])
-        self.assertEqual(site_pages.build(self.docs), [self.docs / "ja/index.html", self.docs / "ja/download.html"])
+        # The pages' new date is only a change if they had another one before.
+        sitemap = self.docs / "sitemap.xml"
+        sitemap.write_text(re.sub(r"<lastmod>[^<]*", "<lastmod>2026-01-02", sitemap.read_text()))
+        self.assertEqual(site_pages.build(self.docs),
+                         [self.docs / "ja/index.html", self.docs / "ja/download.html", sitemap])
         self.assertIn('data-i18n="nav.help">X', (self.docs / "ja/index.html").read_text())
 
     def test_a_changed_english_page(self):
