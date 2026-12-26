@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 use std::io;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use eternal_wire::v2::{classify, Classified};
@@ -50,7 +50,36 @@ pub struct AccessUnit {
 
 /// Every open browser link, and who serves them now.
 #[derive(Default)]
-pub struct BrowserLinks(Mutex<Links>);
+pub struct BrowserLinks {
+    inner: Mutex<Links>,
+    /// Only the hosted viewer supplies pairing controls. The local test
+    /// server never offers itself to the window as a way to pair.
+    pub controls: OnceLock<Box<dyn Fn(BrowserAction) -> BrowserState + Send + Sync>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BrowserAction {
+    Read,
+    Enable(bool),
+    Begin,
+    Cancel,
+    Disconnect,
+}
+
+/// A snapshot for the window. An open invitation is short lived and
+/// should never be logged or saved with settings.
+pub enum BrowserState {
+    Unavailable,
+    PairingOff,
+    Ready,
+    Connected(String),
+    Invite {
+        address: String,
+        code: String,
+        qr: String,
+        remaining: Duration,
+    },
+}
 
 #[derive(Default)]
 struct Links {
@@ -82,7 +111,7 @@ impl BrowserLinks {
         let (control_tx, control) = mpsc::channel(CONTROL_QUEUE);
         let (audio_tx, audio) = mpsc::channel(AUDIO_QUEUE);
         let (video_tx, video) = mpsc::channel(VIDEO_QUEUE);
-        let mut links = self.0.lock();
+        let mut links = self.inner.lock();
         links.last_id = links.last_id.wrapping_add(1);
         let id = links.last_id;
         links.open.insert(
@@ -105,7 +134,7 @@ impl BrowserLinks {
     pub fn serve(self: &Arc<Self>) -> BrowserPort {
         let (inbound_tx, inbound) = mpsc::channel(INBOUND_QUEUE);
         let (closed_tx, closed) = mpsc::unbounded_channel();
-        let mut links = self.0.lock();
+        let mut links = self.inner.lock();
         for link in links.closed.drain(..) {
             let _ = closed_tx.send(link);
         }
@@ -168,7 +197,7 @@ impl BrowserLink {
     pub async fn send(&self, datagram: Vec<u8>) {
         let inbound = self
             .links
-            .0
+            .inner
             .lock()
             .owner
             .as_ref()
@@ -184,7 +213,7 @@ impl BrowserLink {
 impl Drop for BrowserLink {
     fn drop(&mut self) {
         let link = LinkId::Browser { id: self.id };
-        let mut links = self.links.0.lock();
+        let mut links = self.links.inner.lock();
         links.open.remove(&self.id);
         let told = links
             .owner
@@ -218,7 +247,7 @@ impl BrowserPort {
     }
 
     pub fn send(&self, id: u32, datagram: &[u8]) -> io::Result<()> {
-        let links = self.links.0.lock();
+        let links = self.links.inner.lock();
         let link = links.open.get(&id).ok_or_else(closed)?;
         let queue = match classify(datagram) {
             Classified::Audio { .. } => &link.audio,
@@ -238,7 +267,7 @@ impl BrowserPort {
     /// which still decode; the browser's side sees the gap in the numbers and
     /// asks for a keyframe.
     pub fn send_picture(&self, id: u32, picture: AccessUnit) -> io::Result<()> {
-        let links = self.links.0.lock();
+        let links = self.links.inner.lock();
         let link = links.open.get(&id).ok_or_else(closed)?;
         match link.video.try_send(picture) {
             Ok(()) | Err(mpsc::error::TrySendError::Full(_)) => Ok(()),
@@ -249,7 +278,7 @@ impl BrowserPort {
 
 impl Drop for BrowserPort {
     fn drop(&mut self) {
-        let mut links = self.links.0.lock();
+        let mut links = self.links.inner.lock();
         // A link that closed too late to be heard waits for the next owner.
         self.closed.close();
         while let Ok(link) = self.closed.try_recv() {

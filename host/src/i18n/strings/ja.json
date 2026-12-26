@@ -1372,5 +1372,16 @@
   "Remove all browsers": "すべてのブラウザを削除",
   "Each browser will need a new code.": "各ブラウザに新しいコードが必要になります。",
   "A connected browser will disconnect.": "接続中の場合は切断されます。",
-  "Could not remove the browser. Try again.": "ブラウザを削除できませんでした。もう一度お試しください。"
+  "Could not remove the browser. Try again.": "ブラウザを削除できませんでした。もう一度お試しください。",
+  "Use a browser as a screen": "ブラウザを画面として使用",
+  "Connect one device at a time.": "一度に接続できるデバイスは1台です。",
+  "Disconnect the other device first.": "先にほかのデバイスの接続を解除してください。",
+  "Browser connections are unavailable.": "ブラウザからの接続は利用できません。",
+  "Turn on pairing to connect a browser.": "ブラウザを接続するにはペアリングをオンにしてください。",
+  "Add a browser": "ブラウザを追加",
+  "Scan the QR code or open this address and enter the six digits.": "QRコードをスキャンするか、このアドレスを開いて6桁の数字を入力してください。",
+  "Expires in {time}": "有効期限まで {time}",
+  "This code has expired.": "このコードの有効期限が切れました。",
+  "Get a new code": "新しいコードを取得",
+  "Browser": "ブラウザ"
 }

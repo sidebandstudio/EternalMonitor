@@ -51,17 +51,33 @@ const JS: &str = "text/javascript; charset=utf-8";
 const PNG: &str = "image/png";
 
 /// The page, compiled in: path, type and content.
-const FILES: [(&str, &str, &[u8]); 7] = [
+const FILES: [(&str, &str, &[u8]); 11] = [
     ("/", HTML, include_bytes!("page/index.html")),
     ("/viewer.css", CSS, include_bytes!("page/viewer.css")),
     ("/viewer.js", JS, include_bytes!("page/viewer.js")),
     ("/connection.js", JS, include_bytes!("page/connection.js")),
     ("/door.js", JS, include_bytes!("web/test-door.js")),
     ("/input.js", JS, include_bytes!("page/input.js")),
+    ("/words.js", JS, include_bytes!("page/words.js")),
+    (
+        "/viewer.webmanifest",
+        "application/manifest+json",
+        include_bytes!("page/viewer.webmanifest"),
+    ),
+    (
+        "/regular.woff2",
+        "font/woff2",
+        include_bytes!("../../../docs/assets/fonts/Geist-Regular.woff2"),
+    ),
+    (
+        "/semibold.woff2",
+        "font/woff2",
+        include_bytes!("../../../docs/assets/fonts/Geist-SemiBold.woff2"),
+    ),
     (
         "/icon.png",
         PNG,
-        include_bytes!("../../../docs/assets/favicon.png"),
+        include_bytes!("../../../docs/assets/icon.png"),
     ),
 ];
 const OFFER: &str = "/offer";

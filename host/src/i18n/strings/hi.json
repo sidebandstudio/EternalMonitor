@@ -1372,5 +1372,16 @@
   "Remove all browsers": "सभी ब्राउज़र हटाएँ",
   "Each browser will need a new code.": "हर ब्राउज़र के लिए नया कोड चाहिए होगा।",
   "A connected browser will disconnect.": "जुड़ा हुआ ब्राउज़र डिस्कनेक्ट हो जाएगा।",
-  "Could not remove the browser. Try again.": "ब्राउज़र नहीं हटाया जा सका। फिर से कोशिश करें।"
+  "Could not remove the browser. Try again.": "ब्राउज़र नहीं हटाया जा सका। फिर से कोशिश करें।",
+  "Use a browser as a screen": "ब्राउज़र को स्क्रीन की तरह इस्तेमाल करें",
+  "Connect one device at a time.": "एक बार में एक डिवाइस कनेक्ट करें।",
+  "Disconnect the other device first.": "पहले दूसरे डिवाइस को डिस्कनेक्ट करें।",
+  "Browser connections are unavailable.": "ब्राउज़र से कनेक्शन उपलब्ध नहीं है।",
+  "Turn on pairing to connect a browser.": "ब्राउज़र कनेक्ट करने के लिए पेयरिंग चालू करें।",
+  "Add a browser": "ब्राउज़र जोड़ें",
+  "Scan the QR code or open this address and enter the six digits.": "QR कोड स्कैन करें या यह पता खोलें और छह अंक दर्ज करें।",
+  "Expires in {time}": "{time} में समय खत्म होगा",
+  "This code has expired.": "इस कोड की समय सीमा खत्म हो गई है।",
+  "Get a new code": "नया कोड लें",
+  "Browser": "ब्राउज़र"
 }

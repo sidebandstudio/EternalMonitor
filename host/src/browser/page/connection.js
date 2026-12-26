@@ -1,7 +1,10 @@
 // One WebRTC connection to the PC, from the offer to the goodbye. It knows
 // nothing of the page: what happens arrives through the callbacks it is given.
 
-const OFFER_LIMIT = 10000;
+import {exchange, invitation} from './door.js';
+export {invitation};
+
+const OFFER_LIMIT = 30000;
 const LOGIN_LIMIT = 20000;
 // A connection that drops for a moment can come back by itself.
 const INTERRUPTED_LIMIT = 6000;
@@ -16,6 +19,7 @@ export class Connection {
   // comes after it.
   constructor(events) {
     this.events = events;
+    this.screen = new Screen();
     this.over = false;
     this.ready = false;
     // The page has played the PC's sound, which may then fall silent there.
@@ -31,7 +35,6 @@ export class Connection {
     try {
       const peer = this.peer = new RTCPeerConnection({iceServers: []});
       this.session = this.channel('session');
-      this.session.onopen = this.guard(() => this.session.send(JSON.stringify(login)));
       this.session.onmessage = this.guard(event => this.heard(JSON.parse(event.data)));
       if (login.input) {
         this.input = this.channel('input');
@@ -50,22 +53,15 @@ export class Connection {
       // The offer goes without this browser's addresses, which can take
       // seconds to list: the PC learns the one it needs from the first packet.
       const late = this.after(OFFER_LIMIT, () => this.end('timeout'));
-      const response = await fetch('/offer', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({sdp: peer.localDescription.sdp, pass}),
-        signal: this.offer.signal,
-      });
-      if (!response.ok) return this.end(response.status === 503 ? 'crowded' : 'bad_request');
-      const answer = await response.json();
+      const {answer, login: greeting} = await exchange(peer.localDescription.sdp, {...login, pass}, this.offer.signal);
+      this.session.onopen = this.guard(() => this.session.send(JSON.stringify(greeting)));
       clearTimeout(late);
       if (this.over) return;
       this.loginTimer = this.after(LOGIN_LIMIT, () => this.end('timeout'));
       await peer.setRemoteDescription(answer);
     } catch (error) {
       if (this.over) return;
-      console.error(error);
-      this.end('offline');
+      this.end(typeof error?.code === 'string' ? error.code : 'offline');
     }
   }
 
@@ -98,10 +94,15 @@ export class Connection {
   heard(message) {
     if (this.over) return;
     if (message.error || message.ended) return this.end(message.error || message.ended);
+    if (this.ready && message.screen) {
+      this.screen.update(message.screen);
+      this.events.screen(message.screen);
+    }
+    if (this.ready && message.notice !== undefined) this.events.notice(message);
     if (!message.ready || this.ready) return;
     this.ready = true;
     clearTimeout(this.loginTimer);
-    this.events.ready({saved: message.saved});
+    this.events.ready(message);
     this.showTracks();
     this.showInput();
     this.sayWord();
@@ -122,7 +123,7 @@ export class Connection {
     let video;
     try { video = counts(await this.stats()); } catch { /* Without statistics it still counts as a word. */ }
     if (this.over) return;
-    if (this.session.readyState === 'open') this.session.send(JSON.stringify({time: clock(), video, sound: this.playsSound}));
+    if (this.session.readyState === 'open') this.session.send(JSON.stringify({time: clock(), video, sound: this.playsSound, screen: this.screen.pending}));
     this.after(WORD_EVERY, () => this.sayWord());
   }
 
@@ -136,7 +137,7 @@ export class Connection {
 
   // What goes wrong in a callback ends the connection, not just the callback.
   guard(act) {
-    return event => { try { act(event); } catch (error) { console.error(error); this.end('page_error'); } };
+    return event => { try { act(event); } catch { this.end('page_error'); } };
   }
 
   after(delay, act) {
@@ -150,7 +151,7 @@ export class Connection {
     this.over = true;
     this.timers.forEach(clearTimeout);
     this.offer.abort();
-    try { this.events.leaving(); } catch (error) { console.error(error); }
+    try { this.events.leaving(); } catch { /* Still close the peer. */ }
     this.peer?.close();
     this.events.ended(reason);
   }
@@ -182,4 +183,47 @@ function showAtOnce(receiver) {
     if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0;
     else if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0;
   } catch { /* The browser keeps its own buffer. */ }
+}
+
+// The panel in physical pixels. Keep its shape for the optional 1080p limit.
+export function screenSize(panel, ratio, fast) {
+  const longest = Math.max(panel.width, panel.height);
+  const shortest = Math.min(panel.width, panel.height);
+  const scale = fast ? Math.min(ratio, 1920 / longest, 1080 / shortest) : Math.min(ratio, 8192 / longest);
+  const pixels = side => Math.max(320, 2 * Math.round(side * scale / 2));
+  return {width: pixels(panel.width), height: pixels(panel.height)};
+}
+
+// ScreenState and Wish use the same numbers as the native controls. Only
+// follow a turn on entering Second screen or when the device itself turns.
+// A later change on the PC stays until the next turn.
+export class Screen {
+  number = 0;
+
+  choose(mode) {
+    if (this.pending || !(this.state?.can & 2) || !(this.state.modes & (1 << mode))) return;
+    this.pending = {number: ++this.number, mode};
+  }
+
+  orient(upright) {
+    const turn = upright ? 2 : 1;
+    if (this.turn === turn) return;
+    this.turn = turn;
+    this.changed = true;
+    this.follow();
+  }
+
+  update(state) {
+    if (this.pending && state.handled >= this.pending.number) this.pending = undefined;
+    if (this.state?.mode !== state.mode || !(this.state?.can & 8)) this.changed = true;
+    this.state = state;
+    this.follow();
+  }
+
+  follow() {
+    const state = this.state;
+    if (!this.changed || this.pending || !this.turn || state?.mode !== 1 || !(state.can & 8) || state.busy & 10) return;
+    this.changed = false;
+    if (this.turn !== state.turn) this.pending = {number: ++this.number, turn: this.turn};
+  }
 }

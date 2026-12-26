@@ -1372,5 +1372,16 @@
   "Remove all browsers": "모든 브라우저 삭제",
   "Each browser will need a new code.": "브라우저마다 새 코드가 필요합니다.",
   "A connected browser will disconnect.": "연결된 브라우저의 연결이 끊어집니다.",
-  "Could not remove the browser. Try again.": "브라우저를 삭제할 수 없습니다. 다시 시도하세요."
+  "Could not remove the browser. Try again.": "브라우저를 삭제할 수 없습니다. 다시 시도하세요.",
+  "Use a browser as a screen": "브라우저를 화면으로 사용",
+  "Connect one device at a time.": "한 번에 기기 한 대만 연결할 수 있습니다.",
+  "Disconnect the other device first.": "먼저 다른 기기의 연결을 해제하세요.",
+  "Browser connections are unavailable.": "브라우저 연결을 사용할 수 없습니다.",
+  "Turn on pairing to connect a browser.": "브라우저를 연결하려면 페어링을 켜세요.",
+  "Add a browser": "브라우저 추가",
+  "Scan the QR code or open this address and enter the six digits.": "QR 코드를 스캔하거나 이 주소를 열고 여섯 자리 숫자를 입력하세요.",
+  "Expires in {time}": "{time} 후 만료",
+  "This code has expired.": "코드가 만료되었습니다.",
+  "Get a new code": "새 코드 받기",
+  "Browser": "브라우저"
 }

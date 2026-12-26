@@ -149,7 +149,7 @@ impl AnalyzerApp {
             // Of several the last is the one that was just clicked.
             self.device.failure = (self.page == super::Page::Device).then_some(failure);
         }
-        if let Some(info) = &client.info {
+        if let Some(info) = client.info.as_ref().filter(|_| !client.on_browser()) {
             self.remember_ipad(info);
         }
         let said = client

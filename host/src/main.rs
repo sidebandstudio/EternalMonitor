@@ -439,8 +439,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mdns = eternal_host::local_network::announce(gui_control.shared.clone(), listen_port);
 
     #[cfg(feature = "browser-viewer")]
-    let browser_viewer =
-        eternal_host::browser::BrowserViewer::start_for_app(gui_control.shared.clone());
+    let browser_viewer = {
+        use eternal_host::transport::browser::{BrowserAction as Action, BrowserState as State};
+        let shared = &gui_control.shared;
+        let door = shared.pairing.lock().browser_door();
+        door.set_enabled(persisted.browser_viewer);
+        let _ = shared.browsers.controls.set(Box::new(move |action| {
+            match action {
+                Action::Read => {}
+                Action::Enable(on) => door.set_enabled(on),
+                Action::Begin => {
+                    if door.begin().is_err() {
+                        return State::Unavailable;
+                    }
+                }
+                Action::Cancel => door.cancel(),
+                Action::Disconnect => door.disconnect(),
+            }
+            if let Some(name) = door.connected() {
+                return State::Connected(name);
+            }
+            match door.status() {
+                "ready" => match door.invitation() {
+                    Some(invite) => State::Invite {
+                        address: invite.address,
+                        code: invite.code,
+                        qr: invite.qr,
+                        remaining: invite.remaining,
+                    },
+                    None => State::Ready,
+                },
+                "pairing_off" => State::PairingOff,
+                _ => State::Unavailable,
+            }
+        }));
+        eternal_host::browser::BrowserViewer::start_for_app(shared.clone())
+    };
 
     // The quit path, once: after the window closes (or the headless loop
     // ends), or from the first-paint watcher when the user quits while the

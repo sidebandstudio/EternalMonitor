@@ -7,6 +7,10 @@ use std::time::{Duration, Instant};
 
 use eternal_wire::v2::control::{
     encode_control, parse_control, ByeReason, ControlMessage, HelloAck, HelloStatus, Ping,
+    ScreenAsk, ScreenState, Wish, FEATURE_DEVICE_SETTINGS, FEATURE_LIVE_HOST_CAPS,
+    FEATURE_SCREEN_CONTROLS, FEATURE_TABLET, HOSTCAP_SCREEN_CONTROLS, HOSTCAP_TABLET,
+    MODE_SECOND_SCREEN, MODE_TABLET, MORE_TOUCH, SCREEN_MODE, SCREEN_TURN, TURN_SIDEWAYS,
+    TURN_UPRIGHT,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -82,6 +86,46 @@ struct Word {
     /// that is meant to silence it, not to have the PC start.
     #[serde(default)]
     sound: bool,
+    screen: Option<Change>,
+}
+
+/// The page repeats one wish until the window has read it.
+#[derive(Deserialize)]
+struct Change {
+    number: u32,
+    mode: Option<u8>,
+    turn: Option<u8>,
+}
+
+impl Change {
+    fn wish(&self, state: ScreenState) -> Option<Wish> {
+        let (kind, value) = match (self.mode, self.turn) {
+            (Some(mode @ MODE_SECOND_SCREEN..=MODE_TABLET), None)
+                if state.modes & (1 << mode) != 0 =>
+            {
+                (SCREEN_MODE, mode)
+            }
+            (None, Some(turn @ (TURN_SIDEWAYS | TURN_UPRIGHT)))
+                if state.mode == MODE_SECOND_SCREEN =>
+            {
+                (SCREEN_TURN, turn)
+            }
+            _ => return None,
+        };
+        (state.can & (1 << kind) != 0).then_some(Wish {
+            number: self.number,
+            kind,
+            value,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct Greeting {
+    #[serde(default)]
+    controls: bool,
+    #[serde(flatten)]
+    login: Login,
 }
 
 /// How a view ended.
@@ -151,13 +195,25 @@ async fn enter(
     shared: &SharedControl,
     login: &[u8],
 ) -> Result<Option<Viewer>, Refusal> {
-    let mut login: Login = serde_json::from_slice(login).map_err(|_| Refusal::BadRequest)?;
+    let Greeting {
+        controls,
+        mut login,
+    } = serde_json::from_slice(login).map_err(|_| Refusal::BadRequest)?;
     if !peer.takes_video() {
         return Err(Refusal::Unsupported);
     }
     login.audio &= peer.takes_audio();
     let token = shared.pairing.lock().ack_token();
-    let attempt = login.attempt(&token, shared.effective_fps())?;
+    let mut attempt = login.attempt(&token, shared.effective_fps())?;
+    if controls {
+        attempt.hello.feature_caps |= FEATURE_SCREEN_CONTROLS;
+        if login.input {
+            attempt.hello.feature_caps |= FEATURE_DEVICE_SETTINGS | FEATURE_LIVE_HOST_CAPS;
+            if shared.screen_controls.available() {
+                attempt.hello.feature_caps |= FEATURE_TABLET;
+            }
+        }
+    }
     let mut link = shared.browsers.open();
     let Some(ack) = timeout(HELLO_LIMIT, greet(peer, &mut link, &attempt))
         .await
@@ -180,8 +236,18 @@ async fn enter(
         attempt.hello.auth_token
     };
     let saved = login.remember.then(|| attempt.keepsake(&granted));
-    peer.tell(&json!({ "ready": true, "saved": saved }));
+    let mut ready = json!({ "ready": true, "saved": saved });
+    let touch = controls && login.input && ack.more & MORE_TOUCH != 0;
+    if controls {
+        ready["touch"] = json!(touch);
+        ready["tablet"] = json!(ack.host_caps & HOSTCAP_TABLET != 0);
+        ready["width"] = json!(ack.stream_config.width);
+        ready["height"] = json!(ack.stream_config.height);
+    }
+    peer.tell(&ready);
     let mut viewer = Viewer::new(ack.session_id, link, shared.clone());
+    viewer.touch = touch;
+    viewer.controls = controls && ack.host_caps & HOSTCAP_SCREEN_CONTROLS != 0;
     // The browser is there: it just logged in.
     viewer.send(ControlMessage::Ping(Ping { t1_us: 0 })).await;
     Ok(Some(viewer))
@@ -247,6 +313,9 @@ struct Viewer {
     /// The session was over at the last check. Its goodbye says more than
     /// that, and has until the next one to arrive.
     seen_over: bool,
+    controls: bool,
+    touch: bool,
+    screen: Option<ScreenState>,
 }
 
 enum Next {
@@ -266,6 +335,9 @@ impl Viewer {
             reports: Reports::default(),
             host_heard: now(),
             seen_over: false,
+            controls: false,
+            touch: false,
+            screen: None,
         }
     }
 
@@ -284,7 +356,7 @@ impl Viewer {
             let next = tokio::select! {
                 biased;
                 Some(datagram) = self.link.control.recv() => {
-                    if let Some(end) = self.hear_host(&datagram) {
+                    if let Some(end) = self.hear_host(peer, &datagram) {
                         return end;
                     }
                     continue;
@@ -338,18 +410,39 @@ impl Viewer {
     }
 
     /// One control datagram from the session. Some once it is over.
-    fn hear_host(&mut self, datagram: &[u8]) -> Option<End> {
+    fn hear_host(&mut self, peer: &mut Peer, datagram: &[u8]) -> Option<End> {
         let (header, message) = parse_control(datagram).ok()?;
         if header.session_id != self.session_id {
             return None;
         }
         self.host_heard = now();
-        let ControlMessage::Bye(reason) = message else {
-            return None;
+        let reason = match message {
+            ControlMessage::Bye(reason) => reason,
+            ControlMessage::ScreenState(state) if self.controls => {
+                self.screen = Some(state);
+                peer.tell(&json!({"screen": {
+                    "mode": state.mode, "modes": state.modes, "turn": state.turn,
+                    "can": state.can, "busy": state.busy, "handled": state.handled
+                }}));
+                return None;
+            }
+            ControlMessage::Heartbeat(beat) if self.controls || self.touch => {
+                if beat.host_caps.is_some() && beat.more & MORE_TOUCH == 0 {
+                    self.touch = false;
+                }
+                peer.tell(
+                    &json!({"notice": beat.notice, "touch": self.touch, "width": beat.stream_config.width,
+                                  "height": beat.stream_config.height}),
+                );
+                return None;
+            }
+            _ => return None,
         };
         Some(End::Told(match reason {
             // As an iPad hears it: Stop on the PC, or the app quit.
             ByeReason::UserDisconnect | ByeReason::HostShuttingDown => "stopped",
+            ByeReason::HostDisconnected => "disconnected",
+            ByeReason::Superseded => "replaced",
             ByeReason::HostSleeping => "sleeping",
             ByeReason::HostPoweringOff => "powering_off",
             // It went silent, or a restart took too long: connecting again
@@ -364,6 +457,10 @@ impl Viewer {
         let Ok(word) = serde_json::from_slice::<Word>(message) else {
             return;
         };
+        if let Some(wish) = word.screen.and_then(|change| change.wish(self.screen?)) {
+            self.send(ControlMessage::ScreenAsk(ScreenAsk { wishes: vec![wish] }))
+                .await;
+        }
         if word.sound {
             *self.shared.device_plays.lock() = Some((self.session_id, true));
         }
@@ -379,7 +476,12 @@ impl Viewer {
 
     async fn relay(&mut self, message: &[u8]) {
         // The number only has to differ from the last events'.
-        if let Some(event) = input::parse(message, self.sequence.wrapping_add(1)) {
+        let next = self.sequence.wrapping_add(1);
+        if self.touch && message.starts_with(b"[[") {
+            if let Some(frame) = input::fingers(message, next) {
+                self.send(ControlMessage::Fingers(frame)).await;
+            }
+        } else if let Some(event) = input::parse(message, next) {
             self.send(ControlMessage::InputEvent(event)).await;
         }
     }
@@ -412,6 +514,92 @@ mod tests {
     use crate::transport::browser::BrowserLinks;
     use crate::transport::session::StreamStop;
     use std::sync::Arc;
+
+    #[test]
+    fn a_page_can_only_ask_for_modes_and_turns_the_window_offers() {
+        let mut state = ScreenState {
+            mode: MODE_SECOND_SCREEN,
+            modes: 1 << MODE_SECOND_SCREEN,
+            can: 1 << SCREEN_MODE,
+            ..Default::default()
+        };
+        let ask = |change, state| {
+            serde_json::from_value::<Change>(change)
+                .unwrap()
+                .wish(state)
+        };
+        assert_eq!(
+            ask(json!({"number": 7, "mode": 1}), state),
+            Some(Wish {
+                number: 7,
+                kind: SCREEN_MODE,
+                value: MODE_SECOND_SCREEN
+            })
+        );
+        assert_eq!(ask(json!({"number": 8, "mode": 3}), state), None);
+        assert_eq!(ask(json!({"number": 8, "turn": 2}), state), None);
+        state.can |= 1 << SCREEN_TURN;
+        assert_eq!(
+            ask(json!({"number": 8, "turn": 2}), state),
+            Some(Wish {
+                number: 8,
+                kind: SCREEN_TURN,
+                value: TURN_UPRIGHT
+            })
+        );
+        state.mode = eternal_wire::v2::control::MODE_MIRROR;
+        assert_eq!(ask(json!({"number": 8, "turn": 2}), state), None);
+    }
+
+    #[tokio::test]
+    async fn a_view_relays_a_turn_and_only_negotiated_touch_contacts() {
+        use crate::transport::usb::LinkEvent;
+        let (shared, session_id) = crate::transport::test_session(0);
+        let links = Arc::new(BrowserLinks::default());
+        let mut port = links.serve();
+        let mut viewer = Viewer::new(session_id, links.open(), shared);
+        viewer.screen = Some(ScreenState {
+            mode: MODE_SECOND_SCREEN,
+            can: 1 << SCREEN_TURN,
+            ..Default::default()
+        });
+        let contact = b"[[[7,0,32768,32768,700]],125]";
+        viewer.relay(contact).await;
+        viewer
+            .hear_page(br#"{"time":111,"screen":{"number":6,"turn":2}}"#)
+            .await;
+        viewer.touch = true;
+        viewer.relay(contact).await;
+        let mut messages = vec![];
+        for _ in 0..3 {
+            let LinkEvent::Datagram(_, bytes) = timeout(Duration::from_secs(1), port.receive())
+                .await
+                .unwrap()
+            else {
+                panic!("expected a control message");
+            };
+            let (header, message) = parse_control(&bytes).unwrap();
+            assert_eq!(header.session_id, session_id);
+            messages.push(message);
+        }
+        let ControlMessage::ScreenAsk(ask) = &messages[0] else {
+            panic!("expected a turn");
+        };
+        assert_eq!(
+            ask.wishes,
+            [Wish {
+                number: 6,
+                kind: SCREEN_TURN,
+                value: TURN_UPRIGHT
+            }]
+        );
+        assert!(matches!(messages[1], ControlMessage::Ping(_)));
+        let ControlMessage::Fingers(frame) = &messages[2] else {
+            panic!("expected touch");
+        };
+        assert_eq!(frame.fingers[0].contact, 7);
+        assert_eq!(frame.fingers[0].x_norm, 32768);
+    }
 
     /// A view of a session that is on, whose browser gets more pictures and
     /// audio than it can take, from a thread that never pauses.

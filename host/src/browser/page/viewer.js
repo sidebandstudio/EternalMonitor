@@ -1,47 +1,24 @@
-// The page: its form, the picture, the toolbar and the words for what happens.
-// It finds everything by id and shows or hides it with `hidden`, so the layout
-// is the stylesheet's alone.
-
-import {Connection} from './connection.js';
+// Pair, show a screen, then explain how the view ended. Only a saved
+// pairing can be tried again without another action from the user.
+import {Connection, invitation, screenSize} from './connection.js';
 import {Controls} from './input.js';
-
-const SAVED_KEY = 'eternal-monitor.browser.v2';
-const STATS_EVERY = 1000;
-// The longest side asked for as a second screen with "less lag" on.
-const FAST_SIDE = 1440;
-
-const WORDS = {
-  bad_request: 'The PC could not use this connection. Reload the page and try again.',
-  wrong_code: 'That code is not right. Enter the one your PC shows now.',
-  saved_expired: 'This saved pairing no longer works. Enter the code your PC shows.',
-  pairing_off: 'Turn on pairing in EternalMonitor on the PC. A browser needs it.',
-  rate_limited: 'Too many wrong codes. Wait a little, then try again.',
-  busy: 'Another device is viewing this PC. Disconnect it first.',
-  stopped: 'Streaming is stopped on the PC. Start it there, then connect again.',
-  restarting: 'The PC is restarting its stream. Try again in a moment.',
-  failed: 'The PC could not start its stream. Check EternalMonitor there.',
-  no_answer: 'EternalMonitor on the PC did not answer.',
-  pairing_changed: 'Pairing changed on the PC. Connect again.',
-  replaced: 'This PC is now open in another window or device.',
-  network_changed: 'EternalMonitor on the PC now uses another network.',
-  reconnect: 'The PC ended the connection. Connect again.',
-  sleeping: 'The PC went to sleep.',
-  powering_off: 'The PC is shutting down.',
-  timeout: 'The PC did not answer in time. Try again.',
-  unsupported: "This browser can't play the PC's H.264 video. Try another one.",
-  crowded: 'Other browsers are connecting too. Try again in a moment.',
-  offline: 'Could not reach the PC.',
-  lost: 'The connection was lost. Connect again.',
-  page_error: 'Something went wrong on this page. Connect again.',
-  left: 'Disconnected.',
-};
+import {words as w} from './words.js';
 
 const $ = id => document.getElementById(id);
 const video = $('display'), player = $('player'), toolbar = $('toolbar');
-let connection, controls, statsTimer, shown, shownCallback;
-// {credential, pass} from a login that was to be remembered.
-let saved;
-try { saved = JSON.parse(localStorage.getItem(SAVED_KEY)) || undefined; } catch { /* None, or none allowed. */ }
+const code = $('code'), slots = [...$('slots').querySelectorAll('b')];
+const SAVED_KEY = 'eternal-monitor.browser.v3';
+const STATS_EVERY = 1000;
+const TEMPORARY = new Set(['lost', 'offline', 'sleeping', 'powering_off', 'no_answer',
+  'timeout', 'reconnect', 'restarting', 'unavailable', 'network_changed']);
+let connection, controls, statsTimer, shown, shownCallback, hideTimer, wake;
+let saved, retryTimer, attempts = 0, returning = false;
+const scan = invitation();
+if (!scan.room && !scan.code) {
+  try { saved = JSON.parse(localStorage.getItem(SAVED_KEY)) || undefined; } catch { /* Private browsing. */ }
+}
+for (const element of document.querySelectorAll('[data-word]')) element.textContent = w[element.dataset.word];
+for (const element of document.querySelectorAll('[data-label]')) element.setAttribute('aria-label', w[element.dataset.label]);
 
 function save(pairing) {
   saved = pairing;
@@ -49,144 +26,308 @@ function save(pairing) {
     if (pairing) localStorage.setItem(SAVED_KEY, JSON.stringify(pairing));
     else localStorage.removeItem(SAVED_KEY);
   } catch { /* Paired for this visit only. */ }
-  showPairing();
 }
 
-function showPairing() {
-  $('pairing').hidden = !!saved;
+function setup(reason) {
+  $('viewer').hidden = true;
+  $('setup').hidden = false;
+  $('heading').textContent = reason && reason !== 'wrong_code' && reason !== 'code_expired' ? w.ended : saved ? w.saved : w.pair;
+  $('status').textContent = reason ? w[reason] || w.lost : saved ? w.savedHint : w.instruction;
+  $('pairing').hidden = code.disabled = !!saved;
   $('forget').hidden = !saved;
-  $('start').textContent = saved ? 'Reconnect' : 'Connect';
+  $('start').textContent = saved ? w.again : w.connect;
+  $('cancel').hidden = true;
+  $('start').disabled = $('forget').disabled = false;
+  for (const option of document.querySelectorAll('.option input')) option.disabled = false;
 }
 
+function digits() {
+  slots.forEach((slot, index) => {
+    slot.textContent = code.value[index] || '';
+    slot.classList.toggle('active', index === Math.min(5, code.selectionStart ?? code.value.length));
+  });
+}
+function enter(value) {
+  if (connection || saved) return;
+  // A pasted code may have spaces, a dash, or Arabic or Persian digits.
+  const clean = value.replace(/[٠-٩۰-۹]/g, d => d.charCodeAt(0) & 15).replace(/[^0-9]/g, '').slice(0, 6);
+  if (clean !== code.value) code.value = clean;
+  digits();
+  if (clean.length === 6) $('connect').requestSubmit();
+}
+code.oninput = () => enter(code.value);
+code.onpaste = event => {
+  if (!event.clipboardData) return;
+  event.preventDefault();
+  enter(event.clipboardData.getData('text'));
+};
+code.onfocus = code.onkeyup = code.onclick = code.onselect = digits;
+
+function cancelRetry() {
+  clearTimeout(retryTimer);
+  returning = false;
+  attempts = 0;
+}
+$('forget').onclick = () => { cancelRetry(); save(); setup(); code.focus(); };
+$('cancel').onclick = () => {
+  cancelRetry();
+  if (connection) connection.close();
+  else setup('left');
+};
+$('connect').onsubmit = event => {
+  event.preventDefault();
+  if (!connection) { cancelRetry(); connect(); }
+};
+
+function connect() {
+  clearTimeout(retryTimer);
+  $('start').disabled = $('forget').disabled = code.disabled = true;
+  $('cancel').hidden = false;
+  for (const option of document.querySelectorAll('.option input')) option.disabled = true;
+  $('status').textContent = w.connecting;
+  const login = {
+    controls: true, code: saved ? '' : code.value, room: scan.room,
+    saved: saved?.credential || '', remember: !!saved || $('remember').checked,
+    input: $('control').checked, audio: $('sound').checked,
+    ...screenSize(screen, devicePixelRatio, $('fast').checked),
+  };
+  code.value = '';
+  digits();
+  const started = connection = new Connection({
+    ready: message => {
+      if (message.saved) save(message.saved);
+      cancelRetry();
+      returning = !!saved;
+      $('status').textContent = w.waiting;
+      offerTouch(message.touch);
+      if (message.tablet) {
+        tablet(message);
+        showViewer();
+      }
+    },
+    screen: showScreen,
+    notice: message => {
+      if (message.touch !== undefined) offerTouch(message.touch);
+      if (video.tablet) tablet(message);
+      notice([null, w.locked, w.noDisplay, w.graphics, w.graphics, w.restarting, w.windows, w.recording][message.notice]);
+    },
+    picture: track => {
+      if (video.tablet) return;
+      video.srcObject = new MediaStream([track]);
+      notice();
+      showViewer();
+      play();
+      countShown();
+      measure(started);
+    },
+    sound: track => {
+      player.srcObject = new MediaStream([track]);
+      player.muted = true;
+      $('mute').textContent = w.sound;
+      $('mute').hidden = false;
+    },
+    input: () => {
+      controls = new Controls(started, video, $('typing'));
+      controls.useTouchscreen($('touch').getAttribute('aria-pressed') === 'true');
+      video.classList.add('controlling');
+      if (!$('viewer').hidden) video.focus({preventScroll: true});
+      $('keyboard').hidden = $('typing').hidden = false;
+    },
+    interrupted: now => {
+      if (now) controls?.release();
+      notice(now && w.interrupted);
+    },
+    leaving: () => controls?.stop(),
+    ended: over,
+  });
+  orient();
+  started.open(login, saved?.pass || '');
+}
+
+function over(reason) {
+  connection = controls = undefined;
+  if (reason === 'saved_expired' || reason === 'pairing_changed') save();
+  setup(reason);
+  clearTimeout(statsTimer);
+  clearTimeout(hideTimer);
+  if (shownCallback !== undefined) video.cancelVideoFrameCallback(shownCallback);
+  shownCallback = shown = video.tablet = undefined;
+  $('mode').hidden = $('pad').hidden = $('play').hidden = true;
+  video.classList.remove('controlling');
+  video.srcObject = player.srcObject = null;
+  offerTouch(false);
+  $('typing').blur();
+  $('keyboard').hidden = $('typing').hidden = $('mute').hidden = true;
+  $('stats').open = false;
+  notice();
+  releaseWake();
+  leaveFullscreen();
+  if (returning && saved && TEMPORARY.has(reason)) {
+    $('status').textContent += ' ' + w.retry;
+    $('cancel').hidden = false;
+    retryTimer = setTimeout(retry, Math.min(30000, 1500 * 2 ** attempts++));
+  } else {
+    cancelRetry();
+    if (saved) $('start').focus();
+    else code.focus();
+  }
+}
+
+function retry() {
+  if (returning && saved && !connection && !document.hidden && navigator.onLine !== false) connect();
+}
+window.addEventListener('online', retry);
+window.addEventListener('pagehide', () => { cancelRetry(); connection?.close(); });
+for (const type of ['error', 'unhandledrejection']) window.addEventListener(type, () => connection?.end('page_error'));
+
+function showViewer() {
+  $('viewer').hidden = false;
+  $('setup').hidden = true;
+  showFullscreen();
+  video.focus({preventScroll: true});
+  stayAwake();
+}
+
+function tablet(message) {
+  video.tablet = {width: message.width, height: message.height};
+  $('pad').hidden = false;
+}
+
+// A track can arrive well before its first picture. Keep the explanation
+// and the way out visible until the browser can actually show a frame.
+const waiting = () => video.srcObject && video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA;
+video.onloadeddata = () => {
+  if ($('notice').textContent === w.waiting) notice();
+  autoHide();
+};
 function notice(text) {
+  if (!text && waiting()) text = w.waiting;
   $('notice').textContent = text || '';
   $('notice').hidden = !text;
 }
 
-$('forget').onclick = () => { save(); $('code').focus(); };
+async function play() {
+  const current = connection;
+  try { await video.play(); $('play').hidden = true; }
+  catch { if (connection === current) $('play').hidden = false; }
+}
+$('play').onclick = play;
 
-$('connect').onsubmit = event => {
-  event.preventDefault();
-  if (connection) return;
-  $('start').disabled = $('forget').disabled = true;
-  $('status').textContent = 'Connecting to the PC…';
-  const audio = $('sound').checked;
-  // Allowed only while the click counts, which is over once the PC answers.
-  if (audio) player.play().catch(() => {});
-  const started = connection = new Connection({
-    ready: ({saved: pairing}) => {
-      $('code').value = '';
-      if (pairing) save(pairing);
-      $('status').textContent = 'Connected. Waiting for the picture…';
-    },
-    picture: track => showPicture(started, track),
-    sound: showSound,
-    input: () => {
-      controls = new Controls(started, video, $('typing'));
-      video.classList.add('controlling');
-      $('keyboard').hidden = $('typing').hidden = false;
-    },
-    interrupted: now => notice(now && 'Connection interrupted. Waiting for the PC…'),
-    leaving: () => controls?.stop(),
-    ended: over,
-  });
-  started.open({
-    code: saved ? '' : $('code').value,
-    saved: saved?.credential || '',
-    remember: !!saved || $('remember').checked,
-    input: $('control').checked,
-    audio,
-    ...screenSize(),
-  }, saved?.pass || '');
+$('mute').onclick = async () => {
+  const current = connection;
+  player.muted = !player.muted;
+  if (!player.muted) {
+    try { await player.play(); } catch { player.muted = true; }
+    if (connection !== current) return;
+    if (!player.muted) current.playsSound = true;
+  }
+  $('mute').textContent = player.muted ? w.sound : w.mute;
 };
-
-function over(reason) {
-  // First what makes the form work again, whatever else goes wrong.
-  connection = controls = undefined;
-  $('start').disabled = $('forget').disabled = false;
-  $('viewer').hidden = true;
-  $('setup').hidden = false;
-  $('status').textContent = WORDS[reason] || WORDS.lost;
-  if (reason === 'saved_expired') save();
-  clearTimeout(statsTimer);
-  if (shownCallback) video.cancelVideoFrameCallback(shownCallback);
-  shownCallback = shown = undefined;
-  video.classList.remove('controlling');
-  video.srcObject = player.srcObject = null;
-  $('typing').blur();
-  $('keyboard').hidden = $('typing').hidden = $('mute').hidden = true;
-  notice();
-  leaveFullscreen();
+function offerTouch(available) {
+  $('touch').hidden = !available;
+  if (!available && $('touch').getAttribute('aria-pressed') === 'true') {
+    controls?.useTouchscreen(false);
+    $('touch').setAttribute('aria-pressed', 'false');
+  }
 }
-
-// An error nobody expected leaves the form, not a page that does nothing.
-for (const type of ['error', 'unhandledrejection']) window.addEventListener(type, () => connection?.end('page_error'));
-
-function showPicture(started, track) {
-  video.srcObject = new MediaStream([track]);
-  $('viewer').hidden = false;
-  $('setup').hidden = true;
-  showFullscreen();
-  // Some browsers wait for a touch before they play anything.
-  video.play().catch(() => { video.controls = !controls; });
-  countShown();
-  measure(started);
-}
-
-function showSound(track) {
-  player.srcObject = new MediaStream([track]);
-  $('mute').hidden = false;
-  listen();
-}
-
-async function listen() {
-  player.muted = false;
-  try { await player.play(); } catch { player.muted = true; }
-  if (!player.muted && connection) connection.playsSound = true;
-  $('mute').textContent = player.muted ? 'Play audio' : 'Mute';
-}
-
-$('mute').onclick = () => {
-  if (player.muted) return listen();
-  player.muted = true;
-  $('mute').textContent = 'Play audio';
+$('touch').onclick = () => {
+  const on = $('touch').getAttribute('aria-pressed') !== 'true';
+  controls?.useTouchscreen(on);
+  $('touch').setAttribute('aria-pressed', String(on));
+  video.focus({preventScroll: true});
 };
 $('keyboard').onclick = () => controls?.showKeyboard();
 $('disconnect').onclick = () => connection?.close();
-window.addEventListener('pagehide', () => connection?.close());
 
-const compact = hide => {
+async function stayAwake() {
+  if (wake || !navigator.wakeLock || document.hidden || $('viewer').hidden) return;
+  const current = connection;
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    if (connection !== current || document.hidden || wake) await lock.release();
+    else {
+      wake = lock;
+      lock.addEventListener('release', () => { if (wake === lock) wake = undefined; });
+    }
+  } catch { /* Low battery or a browser setting can prevent it. */ }
+}
+function releaseWake() {
+  wake?.release().catch(() => {});
+  wake = undefined;
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) releaseWake();
+  else { stayAwake(); retry(); }
+});
+
+function autoHide() {
+  clearTimeout(hideTimer);
+  if ($('tools').hidden || $('viewer').hidden || waiting()) return;
+  hideTimer = setTimeout(() => {
+    const hovering = matchMedia('(hover: hover)').matches && toolbar.matches(':hover');
+    if (!$('stats').open && !hovering && !toolbar.querySelector(':focus-visible')) compact(true);
+  }, 3600);
+}
+function compact(hide) {
   toolbar.classList.toggle('compact', hide);
+  $('tools').hidden = hide;
   $('toggle').textContent = hide ? '•••' : '−';
   $('toggle').setAttribute('aria-expanded', String(!hide));
-  $('toggle').setAttribute('aria-label', hide ? 'Show controls' : 'Hide controls');
-  $('stats').hidden = hide;
-};
-$('toggle').onclick = () => compact(!toolbar.classList.contains('compact'));
+  $('toggle').setAttribute('aria-label', hide ? w.show : w.hide);
+  autoHide();
+}
+$('toggle').onclick = () => compact(!$('tools').hidden);
+for (const type of ['pointerleave', 'focusout', 'click']) toolbar.addEventListener(type, autoHide);
+video.addEventListener('pointerdown', autoHide);
 
 const fullscreen = () => document.fullscreenElement || document.webkitFullscreenElement;
 function showFullscreen() {
-  $('fullscreen').textContent = fullscreen() ? 'Exit fullscreen' : 'Fullscreen';
+  $('fullscreen').textContent = fullscreen() ? w.exit : w.full;
   compact(!!fullscreen());
+  if (fullscreen() && controls) {
+    video.focus({preventScroll: true});
+    controls.lockKeyboard();
+  } else controls?.unlockKeyboard();
 }
-function leaveFullscreen() {
-  if (fullscreen()) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+async function leaveFullscreen() {
+  if (fullscreen()) {
+    try { await (document.exitFullscreen || document.webkitExitFullscreen).call(document); }
+    catch { /* Already closing. */ }
+  }
 }
 $('fullscreen').onclick = async () => {
   if (fullscreen()) return leaveFullscreen();
   const root = document.documentElement;
   try { await (root.requestFullscreen || root.webkitRequestFullscreen).call(root); }
-  catch { notice('This browser has no fullscreen here.'); setTimeout(notice, 4000); }
+  catch { notice(w.noFull); }
 };
 for (const type of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(type, showFullscreen);
 
-// The screen the PC would add for this device, in even pixels.
-function screenSize() {
-  const longest = Math.max(screen.width, screen.height);
-  const scale = Math.min(devicePixelRatio, ($('fast').checked ? FAST_SIDE : 8192) / longest);
-  const pixels = side => Math.max(320, 2 * Math.round(side * scale / 2));
-  return {width: pixels(screen.width), height: pixels(screen.height)};
+function orient() {
+  const upright = screen.orientation?.type?.startsWith('portrait')
+    ?? (window.orientation === undefined ? screen.height > screen.width : Math.abs(window.orientation) !== 90);
+  connection?.screen.orient(upright);
 }
+screen.orientation?.addEventListener?.('change', orient);
+window.addEventListener('orientationchange', orient);
+window.addEventListener('resize', orient);
+
+function showScreen(state) {
+  const mode = $('mode');
+  // Switching to or from the graphics tablet restarts the session.
+  // Only a remembered browser can return without a fresh invitation.
+  mode.hidden = !(state.can & 2) || (state.mode === 3 && !saved);
+  for (const option of mode.options) {
+    const offered = state.modes & (1 << option.value);
+    option.disabled = option.hidden = !offered || (option.value === '3' && !saved);
+  }
+  mode.value = String(state.mode);
+  mode.disabled = !!(state.busy & 2 || connection.screen.pending);
+}
+$('mode').onchange = () => {
+  connection.screen.choose(Number($('mode').value));
+  showScreen(connection.screen.state);
+};
 
 // Counts pictures as they reach the screen, where the browser says so.
 function countShown() {
@@ -218,4 +359,11 @@ function showStats(now, before) {
   show('buffer', 1000 * since('jitterBufferDelay') / since('jitterBufferEmittedCount'), ' ms', 1);
 }
 
-showPairing();
+setup();
+if (scan.code) {
+  // Let the person choose control, sound and remembering before connecting.
+  code.value = scan.code;
+  scan.code = '';
+  $('start').focus();
+}
+digits();

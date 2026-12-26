@@ -1372,5 +1372,16 @@
   "Remove all browsers": "Supprimer tous les navigateurs",
   "Each browser will need a new code.": "Chaque navigateur aura besoin d’un nouveau code.",
   "A connected browser will disconnect.": "Le navigateur sera déconnecté s’il est connecté.",
-  "Could not remove the browser. Try again.": "Impossible de supprimer le navigateur. Réessayez."
+  "Could not remove the browser. Try again.": "Impossible de supprimer le navigateur. Réessayez.",
+  "Use a browser as a screen": "Utiliser un navigateur comme écran",
+  "Connect one device at a time.": "Connectez un seul appareil à la fois.",
+  "Disconnect the other device first.": "Déconnectez d’abord l’autre appareil.",
+  "Browser connections are unavailable.": "La connexion par navigateur est indisponible.",
+  "Turn on pairing to connect a browser.": "Activez le jumelage pour connecter un navigateur.",
+  "Add a browser": "Ajouter un navigateur",
+  "Scan the QR code or open this address and enter the six digits.": "Scannez le code QR ou ouvrez cette adresse et saisissez les six chiffres.",
+  "Expires in {time}": "Expire dans {time}",
+  "This code has expired.": "Ce code a expiré.",
+  "Get a new code": "Obtenir un nouveau code",
+  "Browser": "Navigateur"
 }
