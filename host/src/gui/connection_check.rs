@@ -49,7 +49,7 @@ impl Readings {
             if *choice == ListenOn::All && *displayed == before {
                 *displayed = after;
                 #[cfg(all(windows, not(test)))]
-                firewall::recheck_now();
+                crate::discovery::address_changed();
             }
         }
     }
@@ -946,7 +946,10 @@ impl AnalyzerApp {
                 snap.mdns_active && firewall::discovery_allowed(),
                 check.readings.address_present,
                 wifi,
-                reading,
+                reading
+                    || (check.readings.address_present == Some(true)
+                        && firewall::discovery_allowed()
+                        && crate::discovery::checking()),
             ),
             firewall_row(report.as_ref(), waiting, link),
             cable(client.on_usb(), wifi, Cables::of(snap)),
