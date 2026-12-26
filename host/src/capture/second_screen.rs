@@ -19,8 +19,8 @@
 //! otherwise the stream goes back to the mirror. A start that failed is
 //! remembered, across app runs too ([`memory`]): later connections stay on
 //! the mirror until the wait ends (even during a session), the user clicks
-//! Try again, restarts the stream, or changes the mode. Not while the mirror itself is
-//! blocked ([`mirror_blocked_now`]): then the mirror shows nothing, so a
+//! Try again, restarts the stream, or changes the mode. While the mirror
+//! itself is blocked ([`mirror_blocked_now`]) it shows nothing, so a
 //! failure is not saved and the next connection tries the second screen
 //! again, no sooner than [`BLOCKED_EXTEND_RETRY`] after Windows kept the
 //! desktop off it.
@@ -46,6 +46,7 @@ use crate::control::{CaptureTarget, Presence, SharedControl, VddStatus};
 #[cfg(any(windows, test, debug_assertions))]
 use crate::display_scale::Scales;
 use crate::gpu_preference::AdapterId;
+#[cfg(any(windows, test, debug_assertions))]
 use crate::refresh_rates::Monitor;
 #[cfg(any(windows, test, debug_assertions))]
 use crate::supervisor::Publisher;
@@ -286,6 +287,17 @@ const DESKTOP_CHECK: Duration = Duration::from_secs(1);
 /// taken as the cause. Windows can say so many seconds after the loss.
 const LATE_AWAY_WINDOW: Duration = Duration::from_secs(30);
 
+#[derive(Debug)]
+struct LateEnable {
+    next: Instant,
+    #[cfg(any(windows, test, debug_assertions))]
+    monitors: Option<Vec<Monitor>>,
+    // The original PC screen, only if the initial wait did not already
+    // try to correct Windows' layout. Take once across both waits.
+    #[cfg(any(windows, test, debug_assertions))]
+    extend: Option<Monitor>,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct State {
     /// The display attached; the stream has not moved onto it yet.
@@ -336,7 +348,7 @@ pub(crate) struct State {
     pending_enable: bool,
     /// Only a newly requested display can arrive late. Do not take
     /// ownership of a display already present before Enable.
-    check_late: Option<(Instant, Option<Vec<Monitor>>)>,
+    check_late: Option<LateEnable>,
     /// This app run's Enable took the built-in panel away.
     panel_lost_this_run: bool,
     /// Windows refused the mirror's screen from the card EternalMonitor
@@ -894,16 +906,16 @@ pub(crate) fn next_step(shared: &SharedControl, now: Instant) -> Step {
         let mut status = shared.vdd_status.lock();
         let mut state = shared.second_screen.lock();
         let step = state.step(selected, &mut status, connected, now, blocked, secure);
-        // The worker looks for the display during the cooldown, even
-        // though the viewer has already been told about the fallback.
+        // The worker looks for the display during the cooldown while
+        // the viewer keeps getting the mirror.
         let mut command = None;
         if state.pending_enable && (*status == VddStatus::TaskFailed || state.check_late.is_some())
         {
             if connected {
                 state.viewer_left_at = None;
                 if !secure && !state.working {
-                    if let Some((at, _)) = state.check_late.as_mut().filter(|(at, _)| now >= *at) {
-                        *at = now + DESKTOP_CHECK;
+                    if let Some(late) = state.check_late.as_mut().filter(|late| now >= late.next) {
+                        late.next = now + DESKTOP_CHECK;
                         command = Some(Command::CheckLate);
                     }
                 }
@@ -2278,8 +2290,8 @@ pub(crate) trait Driver {
     }
     /// Windows added the requested display after the task stopped answering.
     fn enabled_late(&self) {}
-    /// The only PC screen may have been copied onto the new display.
-    fn extend_clone(&self, _monitor: &Monitor) {}
+    /// The new display may have copied or displaced the only PC screen.
+    fn extend_beside(&self, _monitor: &Monitor) {}
     /// Bring a display that just attached to `wanted`, the mode asked for
     /// now, and return it as it ends up. None leaves the mode to Windows.
     /// And whether the change was undone, because the PC's own screens moved
@@ -2451,9 +2463,21 @@ fn identified_output(
 }
 
 #[cfg(any(windows, test, debug_assertions))]
-fn late_output(shared: &SharedControl, driver: &impl Driver) -> Option<OutputInfo> {
+fn late_output(
+    shared: &SharedControl,
+    driver: &impl Driver,
+    misplaced: impl FnOnce(),
+) -> Option<OutputInfo> {
     let paths = driver.active_paths()?;
     if paths.len() < 2 || !paths.iter().any(|path| path.virtual_display) {
+        return None;
+    }
+    if paths.len() == 2
+        && paths
+            .iter()
+            .any(|p| p.virtual_display && p.position == (0, 0))
+    {
+        misplaced();
         return None;
     }
     identified_output(&listed(shared, driver), &paths)
@@ -2475,6 +2499,7 @@ fn wait_for_late_enable(
     driver: &impl Driver,
     selected: impl Fn() -> bool,
     timeout: Duration,
+    original: &mut Option<&Monitor>,
 ) -> AttachResult {
     let start = driver.now();
     let mut left = None;
@@ -2492,7 +2517,16 @@ fn wait_for_late_enable(
         {
             return AttachResult::Cancelled;
         }
-        if let Some(output) = late_output(shared, driver) {
+        if let Some(output) = late_output(shared, driver, || {
+            if driver.now().duration_since(start) >= DEVICE_READ_EVERY
+                && selected()
+                && shared.client_connected()
+            {
+                if let Some(monitor) = original.take() {
+                    driver.extend_beside(monitor);
+                }
+            }
+        }) {
             if !selected() || !claim_start(shared, |_| {}) {
                 return AttachResult::Cancelled;
             }
@@ -2516,7 +2550,21 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
     if !selected() || !shared.client_connected() || driver.turned_on() != TurnedOn::Beside {
         return;
     }
-    let Some(output) = late_output(shared, driver) else {
+    let Some(output) = late_output(shared, driver, || {
+        let original = {
+            let mut state = shared.second_screen.lock();
+            if state.desktop_away() {
+                return;
+            }
+            state
+                .check_late
+                .as_mut()
+                .and_then(|late| late.extend.take())
+        };
+        if let Some(monitor) = original {
+            driver.extend_beside(&monitor);
+        }
+    }) else {
         return;
     };
     if !selected() || !shared.client_connected() {
@@ -2528,12 +2576,12 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
         if *status != VddStatus::Attaching || state.desktop_away() {
             return;
         }
-        let Some((_, monitors)) = state.check_late.take() else {
+        let Some(late) = state.check_late.take() else {
             return;
         };
         state.failure = None;
         state.attaching = true;
-        monitors
+        late.monitors
     };
     let _exit = AttachExit(shared);
     info!("Second screen appeared after fallback");
@@ -2744,8 +2792,12 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         && !was_on
         && !pending
         && driver.turned_on() == TurnedOn::Beside;
+    let mut original = match monitors.as_deref() {
+        Some([monitor]) if !monitor.ipad => Some(monitor),
+        _ => None,
+    };
     let late = if watch {
-        match wait_for_late_enable(shared, driver, selected, timeout) {
+        match wait_for_late_enable(shared, driver, selected, timeout, &mut original) {
             AttachResult::TimedOut => None,
             result => Some(result),
         }
@@ -2782,7 +2834,11 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
                 // The mirror stays live. Keep the PC and viewer on the
                 // waiting notice while Windows can still add the screen.
                 *status = VddStatus::Attaching;
-                state.check_late = Some((now + DESKTOP_CHECK, monitors));
+                state.check_late = Some(LateEnable {
+                    next: now + DESKTOP_CHECK,
+                    extend: original.cloned(),
+                    monitors,
+                });
             }
         }
         state.failure = Some("enable_failed");
@@ -2826,10 +2882,6 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         result
     } else {
         let mut watch = NoMonitorWatch::default();
-        let mut check_copy = match monitors.as_deref() {
-            Some([monitor]) if !monitor.ipad => Some(monitor),
-            _ => None,
-        };
         wait_for_virtual_output(
             &before,
             timeout,
@@ -2839,16 +2891,16 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
             || {
                 watch.gave_up(driver.now(), || {
                     let state = driver.device();
-                    // Let Windows finish its initial layout. A ready monitor
-                    // with no new output may be a copy of the only screen.
+                    // Let Windows finish its initial layout. The new display
+                    // may be primary or a copy of the only screen.
                     if state == Some(DeviceState::Ready)
                         && driver.now().duration_since(waiting_since) >= DEVICE_READ_EVERY
                     {
-                        if let Some(monitor) = check_copy
+                        if let Some(monitor) = original
                             .take()
                             .filter(|_| selected() && shared.client_connected())
                         {
-                            driver.extend_clone(monitor);
+                            driver.extend_beside(monitor);
                         }
                     }
                     state
@@ -3759,7 +3811,7 @@ impl Driver for WindowsDriver<'_> {
         self.note_start();
     }
 
-    fn extend_clone(&self, monitor: &Monitor) {
+    fn extend_beside(&self, monitor: &Monitor) {
         crate::vdd::extend::try_extend(monitor, || {
             !desktop_away()
                 && self.shared.second_screen_chosen()
@@ -8570,14 +8622,28 @@ mod tests {
             start: Instant,
             attempts: Cell<usize>,
             can_extend: bool,
+            arrives: Option<Duration>,
             on: Cell<bool>,
         }
         impl Driver for Copied {
             fn outputs(&self) -> Vec<OutputInfo> {
                 if self.on.get() && self.can_extend && self.attempts.get() == 1 {
                     extended(self.now.get())
+                } else if self.on.get() && self.arrives.is_some_and(|at| self.now.get() >= at) {
+                    vec![output("panel", false), output("virtual", true)]
                 } else {
                     vec![output("panel", true)]
+                }
+            }
+            fn active_paths(&self) -> Option<Vec<crate::vdd_snapshot::ActivePath>> {
+                self.arrives.map(|_| paths(&self.outputs()))
+            }
+            fn enable(&self) -> Result<(), EnableReport> {
+                self.set_enabled(true);
+                if self.arrives.is_some() {
+                    Err(Err("display task timed out"))
+                } else {
+                    Ok(())
                 }
             }
             fn prepare(&self, _: &[OutputInfo]) {}
@@ -8599,7 +8665,7 @@ mod tests {
             fn device(&self) -> Option<DeviceState> {
                 Some(DeviceState::Ready)
             }
-            fn extend_clone(&self, monitor: &Monitor) {
+            fn extend_beside(&self, monitor: &Monitor) {
                 assert_eq!(monitor.id, "panel");
                 self.attempts.set(self.attempts.get() + 1);
             }
@@ -8616,6 +8682,7 @@ mod tests {
                 start: Instant::now(),
                 attempts: Cell::default(),
                 can_extend,
+                arrives: None,
                 on: Cell::default(),
             };
             let shared = second_screen_selected();
@@ -8632,6 +8699,34 @@ mod tests {
                 assert!(!driver.on.get());
                 assert!(driver.now.get() >= ATTACH_TIMEOUT);
             }
+        }
+        // Windows can give the new display the origin either during the
+        // initial wait or while we are watching through the cooldown.
+        for arrives in [secs(2.0), secs(38.0)] {
+            let driver = Copied {
+                now: Cell::default(),
+                start: Instant::now(),
+                attempts: Cell::default(),
+                can_extend: true,
+                arrives: Some(arrives),
+                on: Cell::default(),
+            };
+            let shared = second_screen_selected();
+            connect_viewer(&shared);
+            assert_eq!(next_step(&shared, driver.now()), Step::Attach);
+            attach(&shared, &driver, ATTACH_TIMEOUT);
+            if arrives > ATTACH_TIMEOUT {
+                assert_eq!(driver.attempts.get(), 0);
+                driver.now.set(arrives);
+                for _ in 0..2 {
+                    assert_eq!(next_step(&shared, driver.now()), Step::Nothing);
+                    run(&shared, &driver, ATTACH_TIMEOUT, false);
+                    driver.sleep(DESKTOP_CHECK);
+                }
+            }
+            assert_eq!(driver.attempts.get(), 1, "{arrives:?}");
+            assert_eq!(next_step(&shared, driver.now()), Step::Switch);
+            assert_eq!(reusable_output(&shared).as_deref(), Some("virtual"));
         }
     }
 

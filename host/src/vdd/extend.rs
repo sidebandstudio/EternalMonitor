@@ -1,6 +1,6 @@
-//! Windows sometimes gives the new virtual monitor a copy of the only
-//! desktop. Give just that target its own source. Keep the PC's path and
-//! both target modes, and leave the saved layout alone.
+//! When the PC had just one screen, Windows can copy it or move the
+//! desktop origin to the new virtual display. Keep the PC's screen at
+//! the origin, both target modes intact and the saved layout alone.
 
 use crate::refresh_rates::Monitor;
 use crate::vdd_snapshot::{display_config, is_vdd_monitor, monitor_path};
@@ -13,6 +13,17 @@ use windows::Win32::Devices::Display::{
 const ACTIVE: u32 = 1;
 
 pub(crate) fn try_extend(before: &Monitor, selected: impl Fn() -> bool) {
+    let Some(current) = crate::refresh_rates::read_now() else {
+        return;
+    };
+    if current.len() != 2
+        || !current.iter().any(|m| m.ipad && m.place == (0, 0))
+        || !current
+            .iter()
+            .any(|m| !m.ipad && m.id == before.id && m.size == before.size && m.hz == before.hz)
+    {
+        return;
+    }
     let Some((paths, mut modes)) = display_config(QDC_ALL_PATHS) else {
         return;
     };
@@ -39,11 +50,7 @@ pub(crate) fn try_extend(before: &Monitor, selected: impl Fn() -> bool) {
     let Some(now) = crate::refresh_rates::read_now() else {
         return;
     };
-    if now.len() != 2
-        || !now.iter().any(|m| m == before)
-        || !now.iter().any(|m| m.ipad && m.device == before.device)
-        || !selected()
-    {
+    if now != current || !selected() {
         return;
     }
     let code = set(SDC_APPLY);
@@ -75,33 +82,54 @@ fn split(
     };
     let source = |p: &DISPLAYCONFIG_PATH_INFO| (p.sourceInfo.adapterId, p.sourceInfo.id);
     let target = |p: &DISPLAYCONFIG_PATH_INFO| (p.targetInfo.adapterId, p.targetInfo.id);
-    if source(&a) != source(&b) || target(&a) == target(&b) {
+    if target(&a) == target(&b) {
+        return None;
+    }
+
+    // QDC_ALL_PATHS without virtual mode awareness uses the full index.
+    let index = |path: &DISPLAYCONFIG_PATH_INFO| {
+        let i = unsafe { path.sourceInfo.Anonymous.modeInfoIdx } as usize;
+        let mode = modes.get(i)?;
+        (mode.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE
+            && (mode.adapterId, mode.id) == source(path))
+        .then_some(i)
+    };
+    let pc = index(&pair[1 - virtual_index])?;
+    let vdd = &mut pair[virtual_index];
+    let virtual_mode = index(vdd)?;
+    let mut real = unsafe { modes[pc].Anonymous.sourceMode };
+    let mut mode = modes[virtual_mode];
+    let desktop = unsafe { &mut mode.Anonymous.sourceMode };
+    if (desktop.position.x, desktop.position.y) != (0, 0)
+        || (real.width, real.height) != before.size
+    {
+        return None;
+    }
+    if source(&a) != source(&b) {
+        // The physical screen used to be primary. Translate both screens
+        // together, preserving which side the virtual display is on.
+        if (real.position.x, real.position.y) == (0, 0) {
+            return None;
+        }
+        desktop.position.x = real.position.x.checked_neg()?;
+        desktop.position.y = real.position.y.checked_neg()?;
+        modes[virtual_mode] = mode;
+        real.position = Default::default();
+        modes[pc].Anonymous.sourceMode = real;
+        return Some(pair);
+    }
+    if pc != virtual_mode {
         return None;
     }
 
     // QueryDisplayConfig lists possible sources for the same target.
     // Never invent an ID or enable a path to another monitor.
-    let vdd = &mut pair[virtual_index];
     let spare = paths.iter().find(|p| {
         p.flags & ACTIVE == 0
             && target(p) == target(vdd)
             && source(p) != source(vdd)
             && p.sourceInfo.adapterId == vdd.sourceInfo.adapterId
     })?;
-    // QDC_ALL_PATHS without virtual mode awareness uses the full index.
-    let index = unsafe { vdd.sourceInfo.Anonymous.modeInfoIdx };
-    let mut mode = *modes.get(index as usize)?;
-    if mode.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE
-        || (mode.adapterId, mode.id) != source(vdd)
-    {
-        return None;
-    }
-    let desktop = unsafe { &mut mode.Anonymous.sourceMode };
-    if (desktop.position.x, desktop.position.y) != before.place
-        || (desktop.width, desktop.height) != before.size
-    {
-        return None;
-    }
     desktop.position.x = desktop.width.try_into().ok()?;
     mode.id = spare.sourceInfo.id;
     vdd.sourceInfo.id = mode.id;
@@ -129,6 +157,55 @@ mod tests {
             1 => "panel".into(),
             2 => "DISPLAY#MTT1337".into(),
             _ => "dock".into(),
+        }
+    }
+
+    #[test]
+    fn a_new_virtual_primary_keeps_its_side_and_gives_the_pc_back_the_origin() {
+        let screen = Monitor {
+            id: "panel".into(),
+            device: "main".into(),
+            ipad: false,
+            place: (0, 0),
+            size: (1920, 1080),
+            hz: 60,
+            saved: None,
+        };
+        for (x, y) in [(1600, 0), (-1920, 0), (0, 900), (0, -1080)] {
+            let mut pc = DISPLAYCONFIG_MODE_INFO {
+                infoType: DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE,
+                ..Default::default()
+            };
+            pc.Anonymous.sourceMode = DISPLAYCONFIG_SOURCE_MODE {
+                width: 1920,
+                height: 1080,
+                position: windows::Win32::Foundation::POINTL { x, y },
+                ..Default::default()
+            };
+            let mut tablet = DISPLAYCONFIG_MODE_INFO { id: 1, ..pc };
+            tablet.Anonymous.sourceMode = DISPLAYCONFIG_SOURCE_MODE {
+                width: 1600,
+                height: 900,
+                ..Default::default()
+            };
+            let mut second = path(2, 1, true);
+            second.sourceInfo.Anonymous.modeInfoIdx = 1;
+            let panel = path(1, 0, true);
+            for pair in [[second, panel], [panel, second]] {
+                let mut modes = vec![pc, tablet];
+                split(&screen, &pair, &mut modes, name).unwrap();
+                assert_eq!(modes.len(), 2);
+                let real = unsafe { modes[0].Anonymous.sourceMode };
+                let virtual_screen = unsafe { modes[1].Anonymous.sourceMode };
+                assert_eq!((real.position.x, real.position.y), (0, 0));
+                assert_eq!(
+                    (virtual_screen.position.x, virtual_screen.position.y),
+                    (-x, -y)
+                );
+                assert_eq!((real.width, real.height), (1920, 1080));
+                assert_eq!((virtual_screen.width, virtual_screen.height), (1600, 900));
+                assert!(split(&screen, &pair, &mut modes, name).is_none());
+            }
         }
     }
 
