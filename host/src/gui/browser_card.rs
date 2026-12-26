@@ -20,7 +20,7 @@ impl AnalyzerApp {
     pub(super) fn close_browser_invitation(&mut self) {
         if self.browser_card.open {
             if let Some(control) = self.control.shared.browsers.controls.get() {
-                control(Action::Cancel);
+                control(Action::Close);
             }
             self.browser_card = Card::default();
         }
@@ -34,7 +34,10 @@ impl AnalyzerApp {
             .filter(|_| enabled)
             .map_or(State::Unavailable, |read| read(Action::Read));
         let occupied = self.control.shared.session.lock().is_active();
-        if let Some(action) = self.browser_card.draw(ui, enabled, occupied, state) {
+        if let Some(action) = self
+            .browser_card
+            .draw(ui, self.platform, enabled, occupied, state)
+        {
             if let Some(control) = control {
                 control(action);
             }
@@ -47,7 +50,14 @@ impl AnalyzerApp {
 }
 
 impl Card {
-    fn draw(&mut self, ui: &mut Ui, enabled: bool, occupied: bool, state: State) -> Option<Action> {
+    fn draw(
+        &mut self,
+        ui: &mut Ui,
+        platform: super::Platform,
+        enabled: bool,
+        occupied: bool,
+        state: State,
+    ) -> Option<Action> {
         let mut on = enabled;
         let title = tr("Use a browser as a screen");
         widgets::setting_row(ui, title, tr("Connect one device at a time."), 64.0, |ui| {
@@ -161,7 +171,7 @@ impl Card {
                     }
                     ui.add_space(12.0);
                     let mut on = control;
-                    let title = super::Platform::current().says(
+                    let title = platform.says(
                         tr("Let this browser control this PC"),
                         tr("Let this browser control this Mac"),
                     );
@@ -222,7 +232,9 @@ mod tests {
                     } else {
                         State::Ready
                     };
-                    if let Some(action) = card.draw(ui, true, *occupied, state) {
+                    if let Some(action) =
+                        card.draw(ui, super::super::Platform::Windows, true, *occupied, state)
+                    {
                         actions.push(action);
                     }
                 },

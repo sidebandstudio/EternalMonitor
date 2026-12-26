@@ -49,11 +49,19 @@ struct State {
     retry: [Option<Instant>; 2],
     token: [u8; 16],
     card: Option<Card>,
+    connecting: Option<watch::Sender<End>>,
     view: Option<View>,
     generation: u64,
 }
 
 impl State {
+    fn withdraw(&mut self) {
+        self.card = None;
+        if let Some(connecting) = self.connecting.take() {
+            connecting.send_replace(Some("disconnected"));
+        }
+    }
+
     fn disconnect(&mut self, reason: &'static str) {
         self.generation = self.generation.wrapping_add(1);
         if let Some(view) = self.view.take() {
@@ -95,7 +103,7 @@ impl Door {
                 "pairing_changed"
             };
             state.disconnect(reason);
-            state.card = None;
+            state.withdraw();
             state.token = token;
             if book_token != state.book_token {
                 state.book.clear();
@@ -128,7 +136,7 @@ impl Door {
     pub fn remove(&self, id: Option<[u8; 16]>) -> bool {
         let mut state = self.0.lock();
         let token = state.book_token;
-        state.card = None;
+        state.withdraw();
         if state
             .view
             .as_ref()
@@ -149,7 +157,7 @@ impl Door {
         let mut state = self.0.lock();
         state.enabled = enabled;
         if !enabled {
-            state.card = None;
+            state.withdraw();
             state.disconnect("disconnected");
         }
     }
@@ -178,6 +186,7 @@ impl Door {
         }
         let room = token_hex(&new_token().map_err(|_| "unavailable")?)[..8].to_owned();
         let code = format!("{:06}", random_code(0).map_err(|_| "unavailable")?);
+        state.withdraw();
         state.card = Some(Card {
             room,
             code,
@@ -212,8 +221,14 @@ impl Door {
         }
     }
 
+    /// The window closes the card automatically when the screen is in use.
     pub fn cancel(&self) {
         self.0.lock().card = None;
+    }
+
+    /// The person at the PC chose Cancel while the card was open.
+    pub fn withdraw(&self) {
+        self.0.lock().withdraw();
     }
 
     pub fn disconnect(&self) {
@@ -315,16 +330,17 @@ impl Proof {
         if state.generation != self.generation {
             return None;
         }
+        let (end, closed) = watch::channel(None);
         let control = if self.returning {
             state.book.find(&self.id, now_s())?.info.control
         } else {
             let card = state.card(now()).filter(|card| card.room == self.room)?;
             let control = card.control;
             state.card = None;
+            state.connecting = Some(end.clone());
             control
         };
         drop(state);
-        let (end, closed) = watch::channel(None);
         Some((
             Access {
                 proof: self,
@@ -353,7 +369,8 @@ pub(super) struct Access {
 impl Access {
     pub fn identity(&self, login: &Login, token: &[u8; 16]) -> Result<[u8; 16], Refusal> {
         let proof = &self.proof;
-        if proof.token != *token || proof.door.0.lock().generation != proof.generation {
+        let generation = proof.door.0.lock().generation;
+        if proof.token != *token || generation != proof.generation || self.end.borrow().is_some() {
             return Err(Refusal::SavedExpired);
         }
         *self.details.lock() = Some((login.name(), login.remember));
@@ -378,7 +395,7 @@ impl Access {
         let (name, remember) = self.details.lock().take().ok_or("bad_request")?;
         let proof = &self.proof;
         let mut state = proof.door.0.lock();
-        if state.generation != proof.generation {
+        if state.generation != proof.generation || self.end.borrow().is_some() {
             return Err("pairing_changed");
         }
         let at = now_s();
@@ -405,6 +422,9 @@ impl Access {
         } else {
             serde_json::Value::Null
         };
+        if !proof.returning {
+            state.connecting = None;
+        }
         if let Some(previous) = state.view.replace(View {
             id: proof.id,
             name,
@@ -478,6 +498,32 @@ mod tests {
         assert!(door.invitation().is_none());
         door.begin().unwrap();
         assert!(door.proof(&door.rooms(false)[0]).is_ok());
+    }
+
+    #[test]
+    fn cancelling_or_replacing_a_code_ends_the_pending_view_only() {
+        let door = enabled();
+        let start = || {
+            door.begin().unwrap();
+            let (access, end) = door.proof(&door.rooms(false)[0]).unwrap().accept().unwrap();
+            access.identity(&Login::default(), &[1; 16]).unwrap();
+            (access, end)
+        };
+        let (first, watching) = start();
+        door.cancel();
+        first.finish().unwrap();
+        for replace in [false, true] {
+            let (pending, end) = start();
+            if replace {
+                door.begin().unwrap();
+            } else {
+                door.withdraw();
+            }
+            assert_eq!(*end.borrow(), Some("disconnected"));
+            assert!(pending.finish().is_err());
+            assert!(watching.borrow().is_none());
+            assert_eq!(door.invitation().is_some(), replace);
+        }
     }
 
     #[test]

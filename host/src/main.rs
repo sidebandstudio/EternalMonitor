@@ -454,7 +454,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 Action::Control(on) => door.allow_control(on),
-                Action::Cancel => door.cancel(),
+                Action::Close => door.cancel(),
+                Action::Cancel => door.withdraw(),
                 Action::Disconnect => door.disconnect(),
             }
             if let Some(name) = door.connected() {

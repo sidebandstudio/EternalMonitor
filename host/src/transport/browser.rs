@@ -64,6 +64,7 @@ pub enum BrowserAction {
     Begin,
     /// Whether the open invitation allows control.
     Control(bool),
+    Close,
     Cancel,
     Disconnect,
 }
