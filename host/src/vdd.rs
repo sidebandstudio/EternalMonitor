@@ -10,6 +10,8 @@
 
 #[cfg(any(windows, test))]
 mod scheduler;
+#[cfg(windows)]
+pub(crate) use scheduler::session_started;
 use std::time::{Duration, Instant};
 #[cfg(windows)]
 use tracing::{info, warn};
@@ -398,6 +400,7 @@ fn run_task(task: &'static str, progress: &mut dyn FnMut()) -> TaskOutcome {
         Err(Stall::Refused { .. }) => TaskOutcome::Rejected,
         Err(Stall::TimedOut { .. }) => submission.expire(),
     };
+    submission.report(task, outcome);
     let took_ms = started.elapsed().as_millis() as u64;
     if outcome == TaskOutcome::Done {
         info!(task, took_ms, "Completed VDD scheduled task");

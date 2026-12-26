@@ -318,6 +318,8 @@ static SESSION_FALLBACK: parking_lot::Mutex<SessionFallback> =
 
 /// `session_id` started: fallbacks logged from now on are its own.
 pub fn note_session_start(session_id: u32, shared: &SharedControl) {
+    #[cfg(windows)]
+    crate::vdd::session_started();
     // The slot is the process's, so a test that starts a session would
     // replace another test's.
     #[cfg(test)]

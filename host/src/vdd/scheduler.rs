@@ -15,11 +15,67 @@ const POLL: Duration = Duration::from_millis(10);
 /// Only one side can win. If the caller gave up in Connect, GetTask or
 /// Settings, a late return must never submit a new display change.
 #[derive(Default)]
-pub(super) struct Submission(AtomicBool);
+pub(super) struct Submission {
+    taken: AtomicBool,
+    #[cfg(windows)]
+    timed: std::sync::OnceLock<std::time::Instant>,
+}
+
+/// Measure the first Run in each direction. A release at quit can follow
+/// the session summary, so the next session resets the two slots.
+#[derive(Default)]
+struct Samples {
+    enable: bool,
+    disable: bool,
+}
+
+impl Samples {
+    fn start(&mut self) {
+        self.enable = true;
+        self.disable = true;
+    }
+
+    fn take(&mut self, task: &str) -> bool {
+        std::mem::take(if task == TASK_ENABLE {
+            &mut self.enable
+        } else {
+            &mut self.disable
+        })
+    }
+}
+
+#[cfg(windows)]
+static SAMPLES: parking_lot::Mutex<Samples> = parking_lot::Mutex::new(Samples {
+    enable: false,
+    disable: false,
+});
+
+#[cfg(windows)]
+pub(crate) fn session_started() {
+    SAMPLES.lock().start();
+}
 
 impl Submission {
     fn begin(&self) -> bool {
-        !self.0.swap(true, Ordering::SeqCst)
+        !self.taken.swap(true, Ordering::SeqCst)
+    }
+
+    #[cfg(windows)]
+    pub(super) fn report(&self, task: &str, outcome: TaskOutcome) {
+        let Some(at) = self.timed.get() else { return };
+        let direction = if task == TASK_ENABLE {
+            "enable"
+        } else {
+            "disable"
+        };
+        let result = match outcome {
+            TaskOutcome::Done => "done",
+            TaskOutcome::Queued => "queued",
+            TaskOutcome::TimedOut => "timeout",
+            _ => "failed",
+        };
+        let ms = at.elapsed().as_millis();
+        tracing::info!("display_switch {direction}_ms={ms} result={result}");
     }
 
     pub(super) fn expire(&self) -> TaskOutcome {
@@ -316,6 +372,9 @@ mod windows_task {
                     return Ok(TaskOutcome::Rejected);
                 }
                 let ready = started.elapsed();
+                if SAMPLES.lock().take(task) {
+                    let _ = submission.timed.set(Instant::now());
+                }
                 submitted = true;
                 let running = registered.Run(&empty)?;
                 let sent = started.elapsed();
@@ -473,6 +532,19 @@ mod tests {
                 assert_eq!(ready, Err(TaskOutcome::Rejected));
             }
             assert_eq!(clock.get(), end.min(RECONNECT));
+        }
+    }
+
+    #[test]
+    fn one_sample_per_direction_even_if_the_session_ends_before_release() {
+        let mut samples = Samples::default();
+        assert!(!samples.take(TASK_DISABLE), "startup is outside a session");
+        for _ in 0..2 {
+            samples.start();
+            assert!(samples.take(TASK_ENABLE));
+            assert!(!samples.take(TASK_ENABLE));
+            assert!(samples.take(TASK_DISABLE));
+            assert!(!samples.take(TASK_DISABLE));
         }
     }
 
