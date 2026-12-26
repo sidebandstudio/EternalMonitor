@@ -3146,10 +3146,15 @@ fn a_beta_is_offered_only_with_a_valid_signed_manifest() {
         assert!(
             matches!(
                 fetched,
-                Err(UpdateError::UnsafeDownload(_) | UpdateError::BadManifest(_))
+                Err(UpdateError::UnsafeDownload(_)
+                    | UpdateError::BadManifest(_)
+                    | UpdateError::NotOffered)
             ),
             "{name}: {fetched:?}"
         );
+        // A build waiting for its signature is an everyday thing on GitHub.
+        let waits = name == "unsigned new build";
+        assert_eq!(fetched == Err(UpdateError::NotOffered), waits, "{name}");
         // No offer, and the Beta saved before is not offered either.
         let mut s = beta_state(Saved {
             beta: Some(beta(BETA)),
@@ -3158,6 +3163,7 @@ fn a_beta_is_offered_only_with_a_valid_signed_manifest() {
         s.finish_beta(fetched);
         s.finish_check(1000, false, Ok(release("0.3.4")));
         assert_eq!(s.notice(1000), None, "{name}");
+        assert_eq!(s.check == CheckStatus::UpToDate, waits, "{name}");
     }
 
     // Signed with another key: the production key does not trust the test key.

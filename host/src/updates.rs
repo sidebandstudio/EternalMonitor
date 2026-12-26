@@ -491,6 +491,9 @@ pub fn check_beta_manifest(
     let manifest = BetaManifest::parse(manifest)
         .ok_or_else(|| UpdateError::BadManifest("malformed Beta manifest".into()))?;
     let release = &listing.release;
+    if newer(&release.version, &manifest.version) {
+        return Err(UpdateError::NotOffered);
+    }
     if (&manifest.version, &manifest.sha256, manifest.size)
         != (&release.version, &release.sha256, listing.size)
     {
@@ -530,6 +533,9 @@ pub enum UpdateError {
     BadManifest(String),
     /// A hash, size or host check failed. Nothing is installed.
     UnsafeDownload(String),
+    /// The signed manifest is a good one for the Beta before: the build on
+    /// GitHub is published first and signed later, or never.
+    NotOffered,
     Launch(String),
     /// The user said Cancel.
     Cancelled,
@@ -542,6 +548,7 @@ impl std::fmt::Display for UpdateError {
             Self::Network(why) => write!(f, "network: {why}"),
             Self::BadManifest(why) => write!(f, "manifest: {why}"),
             Self::UnsafeDownload(why) => write!(f, "unsafe download: {why}"),
+            Self::NotOffered => write!(f, "this Beta isn't offered yet"),
             Self::Launch(why) => write!(f, "launch: {why}"),
             Self::Cancelled => write!(f, "cancelled"),
         }
@@ -1284,7 +1291,7 @@ impl From<&UpdateError> for Failure {
             | UpdateError::Network(_)
             | UpdateError::BadManifest(_)
             | UpdateError::Cancelled => Self::Download,
-            UpdateError::UnsafeDownload(_) => Self::Damaged,
+            UpdateError::UnsafeDownload(_) | UpdateError::NotOffered => Self::Damaged,
             UpdateError::Launch(_) => Self::Start,
         }
     }
@@ -1593,6 +1600,11 @@ impl State {
                     self.saved.beta = Some(release);
                 }
             },
+            // Nothing is wrong on this PC and there is nothing to try.
+            Err(UpdateError::NotOffered) => {
+                tracing::info!("The newest Beta isn't offered yet");
+                self.saved.beta = None;
+            }
             Err(error) => {
                 self.beta_problem = Some(CheckProblem::of(&error));
                 if !matches!(error, UpdateError::Request(_) | UpdateError::Network(_)) {

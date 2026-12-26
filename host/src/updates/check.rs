@@ -82,7 +82,7 @@ impl CheckProblem {
         match error {
             UpdateError::Request(problem) => *problem,
             UpdateError::BadManifest(_) => Self::UnexpectedReply,
-            UpdateError::UnsafeDownload(_) => Self::Verification,
+            UpdateError::UnsafeDownload(_) | UpdateError::NotOffered => Self::Verification,
             _ => Self::Network,
         }
     }
