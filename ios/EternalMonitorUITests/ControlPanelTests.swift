@@ -489,8 +489,11 @@ final class ControlPanelTests: UITestCase {
             XCTAssertEqual(XCTWaiter().wait(for: [seen], timeout: 5), .completed, "\(what): \(disconnect.frame) in \(panel.frame)")
         }
         XCTAssertFalse(isSeen())
-        app.typeKey(.tab, modifierFlags: .shift)
-        wait("Shift and Tab bring it", isSeen)
+        // Not Shift and Tab: the simulator can lose Shift from the first key
+        // after a launch, in an empty app too. The arrows stop at the last row.
+        for _ in 0..<16 { app.typeKey(.downArrow, modifierFlags: []) }
+        app.typeKey(.rightArrow, modifierFlags: [])
+        wait("The arrows bring it", isSeen)
         capture("keyboard-on-disconnect", app: app)
         // Scrolled away with a finger.
         for _ in 0..<4 { panel.swipeDown() }
