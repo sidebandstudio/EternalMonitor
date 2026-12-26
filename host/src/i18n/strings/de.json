@@ -1365,5 +1365,12 @@
   "{number} devices were paired": "{number} Geräte wurden gekoppelt",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Nicht alle deine? Zeig sie an und entferne das fremde.",
   "Play on the PC too": "Auch am PC abspielen",
-  "Play on the Mac too": "Auch am Mac abspielen"
+  "Play on the Mac too": "Auch am Mac abspielen",
+  "Saved browsers": "Gespeicherte Browser",
+  "{browser} on {platform}": "{browser} auf {platform}",
+  "Added {added} · Last used {used} · Expires {end}": "Hinzugefügt am {added} · Zuletzt verwendet am {used} · Gültig bis {end}",
+  "Remove all browsers": "Alle Browser entfernen",
+  "Each browser will need a new code.": "Jeder Browser benötigt einen neuen Code.",
+  "A connected browser will disconnect.": "Eine bestehende Verbindung wird getrennt.",
+  "Could not remove the browser. Try again.": "Der Browser konnte nicht entfernt werden. Versuche es erneut."
 }

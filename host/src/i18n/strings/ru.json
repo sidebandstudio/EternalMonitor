@@ -1365,5 +1365,12 @@
   "{number} devices were paired": "Сопряжено устройств: {number}",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Не все ваши? Посмотрите и уберите чужое.",
   "Play on the PC too": "Воспроизводить и на ПК",
-  "Play on the Mac too": "Воспроизводить и на Mac"
+  "Play on the Mac too": "Воспроизводить и на Mac",
+  "Saved browsers": "Сохранённые браузеры",
+  "{browser} on {platform}": "{browser} на {platform}",
+  "Added {added} · Last used {used} · Expires {end}": "Добавлен {added} · Последний вход {used} · Действует до {end}",
+  "Remove all browsers": "Удалить все браузеры",
+  "Each browser will need a new code.": "Для каждого браузера потребуется новый код.",
+  "A connected browser will disconnect.": "Подключённый браузер отключится.",
+  "Could not remove the browser. Try again.": "Не удалось удалить браузер. Повторите попытку."
 }

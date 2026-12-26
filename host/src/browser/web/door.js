@@ -57,7 +57,19 @@ export async function exchange(sdp, {room, code, saved, pass, ...login}, signal)
   const proof = new Pairing(target, saved || code);
   try {
     const step = data => send(target, data, !!saved, signal);
-    const nonce = await step(proof.start());
+    // A scan can arrive before the PC's first long poll for the new card.
+    // Retry only the opening request. It does not use a pairing attempt.
+    const start = proof.start();
+    const until = performance.now() + 4000;
+    let nonce;
+    for (;;) {
+      try { nonce = await step(start); break; }
+      catch (error) {
+        if (signal?.aborted || performance.now() >= until ||
+            !['code_expired', 'offline'].includes(error.code)) throw error;
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+    }
     const point = await step(proof.share(nonce));
     const answer = proof.answer(await step(proof.offer(point, sdp)));
     if (!answer) fail(saved ? 'saved_expired' : 'wrong_code');

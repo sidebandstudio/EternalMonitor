@@ -1365,5 +1365,12 @@
   "{number} devices were paired": "{number} डिवाइस पेयर हो गए",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}। सभी आपके नहीं हैं? उन्हें देखें और जो आपका नहीं है उसे निकालें।",
   "Play on the PC too": "PC पर भी चलाएँ",
-  "Play on the Mac too": "Mac पर भी चलाएँ"
+  "Play on the Mac too": "Mac पर भी चलाएँ",
+  "Saved browsers": "सेव किए गए ब्राउज़र",
+  "{browser} on {platform}": "{platform} पर {browser}",
+  "Added {added} · Last used {used} · Expires {end}": "जोड़ा गया {added} · पिछला इस्तेमाल {used} · खत्म होने की तारीख {end}",
+  "Remove all browsers": "सभी ब्राउज़र हटाएँ",
+  "Each browser will need a new code.": "हर ब्राउज़र के लिए नया कोड चाहिए होगा।",
+  "A connected browser will disconnect.": "जुड़ा हुआ ब्राउज़र डिस्कनेक्ट हो जाएगा।",
+  "Could not remove the browser. Try again.": "ब्राउज़र नहीं हटाया जा सका। फिर से कोशिश करें।"
 }

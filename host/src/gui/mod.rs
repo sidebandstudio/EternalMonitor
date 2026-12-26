@@ -72,6 +72,8 @@ mod page_settings;
 mod port_notice;
 mod quit_ask;
 pub(crate) mod renderer;
+#[cfg(feature = "browser-viewer")]
+mod saved_browsers;
 mod screen_asks;
 mod settings_advanced;
 mod sign_in;

@@ -74,7 +74,6 @@ impl Refusal {
             HelloStatus::Busy => Self::Busy,
             HelloStatus::Stopped => Self::Stopped,
             HelloStatus::Restarting => Self::Restarting,
-            // The page comes with this host, and is never a graphics tablet.
             HelloStatus::VersionUnsupported
             | HelloStatus::TabletNeedsInput
             | HelloStatus::Failed
@@ -127,6 +126,8 @@ impl Login {
         {
             id = result?;
             (*token, 0)
+        } else if !cfg!(any(test, feature = "test-hooks")) {
+            return Err(Refusal::BadRequest);
         } else if !self.saved.is_empty() {
             id = signed_id(CREDENTIAL_CONTEXT, token, &self.saved).ok_or(Refusal::SavedExpired)?;
             (*token, 0)
@@ -143,8 +144,6 @@ impl Login {
                 listen_port: 0,
                 // What every browser plays: the encoder leaves HEVC for it.
                 decoder_caps: CAP_DECODE_H264,
-                // The page comes from this copy of the app, so it knows all
-                // that this host says.
                 feature_caps: FEATURE_STANDBY_STATUS
                     | FEATURE_CHECKS_UPDATES
                     | FEATURE_POWER_BYE

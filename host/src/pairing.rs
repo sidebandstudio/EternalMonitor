@@ -162,7 +162,7 @@ pub struct Grant {
 impl Pairing {
     #[cfg(feature = "browser-viewer")]
     pub fn browser_door(&self) -> crate::browser::Door {
-        self.browser_door.pairing(self.ack_token());
+        self.browser_door.pairing(self.token, self.required);
         self.browser_door.clone()
     }
 
@@ -197,7 +197,7 @@ impl Pairing {
         self.required = required;
         self.token = token;
         #[cfg(feature = "browser-viewer")]
-        self.browser_door.pairing(self.ack_token());
+        self.browser_door.pairing(self.token, self.required);
     }
 
     /// What a paired device holds, whether or not pairing is on.
@@ -427,7 +427,7 @@ impl Pairing {
     pub fn renew_token(&mut self) -> Result<(), getrandom::Error> {
         self.token = new_token()?;
         #[cfg(feature = "browser-viewer")]
-        self.browser_door.pairing(self.ack_token());
+        self.browser_door.pairing(self.token, self.required);
         self.ipads.new_token();
         self.unsaved = true;
         self.news.retain(|new| new.slot.is_some());
@@ -1092,7 +1092,7 @@ mod tests {
     }
 
     #[test]
-    fn wrong_codes_from_browsers_count_together() {
+    fn the_browser_test_page_can_try_again_after_a_pause() {
         let token = [7; 16];
         let mut pairing = Pairing::new(true, token).unwrap();
         let now = Instant::now();
@@ -1120,7 +1120,7 @@ mod tests {
     }
 
     #[test]
-    fn wrong_codes_from_browsers_never_pause_or_change_the_ipads_code() {
+    fn a_browser_and_an_ipad_can_pair_independently() {
         let mut pairing = Pairing::new(true, [7; 16]).unwrap();
         let start = Instant::now();
         let code = pairing.code();

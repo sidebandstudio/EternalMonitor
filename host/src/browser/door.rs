@@ -7,6 +7,8 @@ use tokio::sync::watch;
 
 use super::login::{Login, Refusal};
 use super::peer::now;
+use super::saved::{Book, Record, SavedBrowser};
+use crate::ipads::now_s;
 use crate::pairing::{new_token, random_code, token_hex};
 
 const LIFETIME: Duration = Duration::from_secs(180);
@@ -27,15 +29,21 @@ struct Card {
     tries: u8,
 }
 
+pub(super) type End = Option<&'static str>;
+
 struct View {
+    id: [u8; 16],
     name: String,
-    end: watch::Sender<bool>,
+    end: watch::Sender<End>,
 }
 
 #[derive(Default)]
 struct State {
+    book: Book,
+    book_token: [u8; 16],
     enabled: bool,
     origin: Option<String>,
+    retry: [Option<Instant>; 2],
     token: [u8; 16],
     card: Option<Card>,
     view: Option<View>,
@@ -43,10 +51,10 @@ struct State {
 }
 
 impl State {
-    fn disconnect(&mut self) {
+    fn disconnect(&mut self, reason: &'static str) {
         self.generation = self.generation.wrapping_add(1);
         if let Some(view) = self.view.take() {
-            view.end.send_replace(true);
+            view.end.send_replace(Some(reason));
         }
     }
 
@@ -74,13 +82,63 @@ impl State {
 pub struct Door(Arc<Mutex<State>>);
 
 impl Door {
-    pub(crate) fn pairing(&self, token: [u8; 16]) {
+    pub(crate) fn pairing(&self, book_token: [u8; 16], required: bool) {
         let mut state = self.0.lock();
-        if state.token != token {
-            state.disconnect();
+        let token = if required { book_token } else { [0; 16] };
+        if state.token != token || state.book_token != book_token {
+            let reason = if book_token == state.book_token {
+                "disconnected"
+            } else {
+                "pairing_changed"
+            };
+            state.disconnect(reason);
             state.card = None;
             state.token = token;
+            if book_token != state.book_token {
+                state.book.clear();
+                state.book_token = book_token;
+            }
         }
+    }
+
+    pub(super) fn open_book(&self) {
+        let token = self.0.lock().book_token;
+        if token == [0; 16] {
+            return;
+        }
+        let book = Book::load(crate::settings::app_data_dir(), &token);
+        let mut state = self.0.lock();
+        if token == state.book_token {
+            state.book = book;
+        }
+    }
+
+    pub fn saved(&self) -> Vec<SavedBrowser> {
+        self.0
+            .lock()
+            .book
+            .valid(now_s())
+            .map(|r| r.info.clone())
+            .collect()
+    }
+
+    pub fn remove(&self, id: Option<[u8; 16]>) -> bool {
+        let mut state = self.0.lock();
+        let token = state.book_token;
+        if state.book.remove(id, &token).is_none() {
+            return false;
+        }
+        state.card = None;
+        if state
+            .view
+            .as_ref()
+            .is_some_and(|v| id.is_none_or(|id| id == v.id))
+        {
+            state.disconnect("pairing_changed");
+        } else {
+            state.generation = state.generation.wrapping_add(1);
+        }
+        true
     }
 
     pub(super) fn configure(&self, origin: String) {
@@ -92,12 +150,24 @@ impl Door {
         state.enabled = enabled;
         if !enabled {
             state.card = None;
-            state.disconnect();
+            state.disconnect("disconnected");
         }
     }
 
+    pub(super) fn reachable(&self, returning: bool, available: bool) {
+        self.0.lock().retry[usize::from(returning)] =
+            (!available).then(|| now() + Duration::from_secs(6));
+    }
+
     pub fn status(&self) -> &'static str {
-        self.0.lock().status()
+        let state = self.0.lock();
+        let status = state.status();
+        let listener = usize::from(state.card.is_none());
+        if status == "ready" && state.retry[listener].is_some_and(|until| now() < until) {
+            "unavailable"
+        } else {
+            status
+        }
     }
 
     pub fn begin(&self) -> Result<Invitation, &'static str> {
@@ -138,7 +208,7 @@ impl Door {
     }
 
     pub fn disconnect(&self) {
-        self.0.lock().disconnect();
+        self.0.lock().disconnect("disconnected");
     }
 
     pub fn connected(&self) -> Option<String> {
@@ -152,8 +222,15 @@ impl Door {
 
     pub(super) fn rooms(&self, returning: bool) -> Vec<String> {
         let mut state = self.0.lock();
-        if state.status() != "ready" || returning {
+        if state.status() != "ready" {
             return vec![];
+        }
+        if returning {
+            return state
+                .book
+                .valid(now_s())
+                .map(|r| token_hex(&r.info.id))
+                .collect();
         }
         state
             .card(now())
@@ -166,6 +243,21 @@ impl Door {
         let mut state = self.0.lock();
         let generation = state.generation;
         let token = state.token;
+        if state.status() != "ready" {
+            return Err(3);
+        }
+        if let Some(id) = crate::pairing::parse_token(room) {
+            let record = state.book.find(&id, now_s()).ok_or(1u8)?;
+            return Ok(Proof {
+                door: self.clone(),
+                room: room.into(),
+                secret: record.key.clone(),
+                token,
+                generation,
+                id,
+                returning: true,
+            });
+        }
         let card = state.card(at).filter(|card| card.room == room).ok_or(3)?;
         if at < card.next {
             return Err(2);
@@ -180,6 +272,7 @@ impl Door {
             door: self.clone(),
             room: room.into(),
             secret: card.code.clone(),
+            returning: false,
             token,
             generation,
             id: new_token().map_err(|_| 5u8)?,
@@ -191,6 +284,7 @@ pub(super) struct Proof {
     door: Door,
     room: String,
     pub secret: String,
+    returning: bool,
     token: [u8; 16],
     generation: u64,
     id: [u8; 16],
@@ -207,14 +301,21 @@ impl Proof {
         }
     }
 
-    pub fn accept(self) -> Option<(Access, watch::Receiver<bool>)> {
+    pub fn accept(self) -> Option<(Access, watch::Receiver<End>)> {
         let mut state = self.door.0.lock();
-        if state.generation != self.generation || state.card(now())?.room != self.room {
+        if state.generation != self.generation {
             return None;
         }
-        state.card = None;
+        if self.returning {
+            state.book.find(&self.id, now_s())?;
+        } else {
+            if state.card(now())?.room != self.room {
+                return None;
+            }
+            state.card = None;
+        }
         drop(state);
-        let (end, closed) = watch::channel(false);
+        let (end, closed) = watch::channel(None);
         Some((
             Access {
                 proof: self,
@@ -234,7 +335,7 @@ tokio::task_local! {
 
 pub(super) struct Access {
     proof: Proof,
-    end: watch::Sender<bool>,
+    end: watch::Sender<End>,
     details: Mutex<Option<(String, bool)>>,
 }
 
@@ -248,29 +349,53 @@ impl Access {
         Ok(proof.id)
     }
 
-    pub fn ready(&self) -> serde_json::Value {
-        let result = self.finish();
-        match result {
-            Ok(saved) => serde_json::json!({"ready":true, "saved":saved}),
+    pub fn ready(&self) -> Option<serde_json::Value> {
+        match self.finish() {
+            Ok(saved) => Some(saved),
             Err(reason) => {
-                self.end.send_replace(true);
-                serde_json::json!({"error":reason})
+                self.end.send_replace(Some(reason));
+                None
             }
         }
     }
 
     fn finish(&self) -> Result<serde_json::Value, &'static str> {
-        let (name, _remember) = self.details.lock().take().ok_or("bad_request")?;
+        let (name, remember) = self.details.lock().take().ok_or("bad_request")?;
         let proof = &self.proof;
         let mut state = proof.door.0.lock();
         if state.generation != proof.generation {
             return Err("pairing_changed");
         }
-        state.view = Some(View {
+        let at = now_s();
+        let saved = if proof.returning || remember {
+            let record = if proof.returning {
+                let mut record = state
+                    .book
+                    .find(&proof.id, at)
+                    .ok_or("saved_expired")?
+                    .clone();
+                record.info.last_used = at;
+                record
+            } else {
+                Record::new(proof.id, name.clone(), at).ok_or("saving_failed")?
+            };
+            let saved = serde_json::json!({"pass":token_hex(&proof.id), "credential":record.key});
+            state
+                .book
+                .put(record, &proof.token)
+                .ok_or("saving_failed")?;
+            saved
+        } else {
+            serde_json::Value::Null
+        };
+        if let Some(previous) = state.view.replace(View {
+            id: proof.id,
             name,
             end: self.end.clone(),
-        });
-        Ok(serde_json::Value::Null)
+        }) {
+            previous.end.send_replace(Some("replaced"));
+        }
+        Ok(saved)
     }
 }
 
@@ -284,8 +409,20 @@ mod tests {
         door.configure("https://example.invalid".into());
         door.set_enabled(true);
         assert_eq!(door.status(), "pairing_off");
-        door.pairing([1; 16]);
+        door.pairing([1; 16], true);
         door
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_open_card_recovers_with_the_service() {
+        let door = enabled();
+        let invite = door.begin().unwrap();
+        door.reachable(false, false);
+        assert_eq!(door.status(), "unavailable");
+        assert_eq!(door.rooms(false).len(), 1);
+        door.reachable(false, true);
+        assert_eq!(door.status(), "ready");
+        assert!(door.invitation().unwrap().address == invite.address);
     }
 
     #[tokio::test(start_paused = true)]
@@ -324,5 +461,79 @@ mod tests {
         assert!(door.invitation().is_none());
         door.begin().unwrap();
         assert!(door.proof(&door.rooms(false)[0]).is_ok());
+    }
+
+    #[test]
+    fn the_page_hears_when_the_pc_could_not_remember_it() {
+        let door = enabled();
+        door.0.lock().book = Book::load(None, &[1; 16]);
+        door.begin().unwrap();
+        let room = &door.rooms(false)[0];
+        let (access, end) = door.proof(room).unwrap().accept().unwrap();
+        let login = Login {
+            remember: true,
+            ..Default::default()
+        };
+        access.identity(&login, &[1; 16]).unwrap();
+        assert!(access.ready().is_none());
+        assert_eq!(*end.borrow(), Some("saving_failed"));
+        assert!(door.saved().is_empty());
+        assert!(door.connected().is_none());
+    }
+
+    #[test]
+    fn pausing_pairing_keeps_the_saved_list_but_resetting_clears_it() {
+        let door = enabled();
+        let record = Record::new([3; 16], "Chrome".into(), now_s()).unwrap();
+        door.0.lock().book.put(record, &[1; 16]).unwrap();
+        door.pairing([1; 16], false);
+        assert_eq!(door.saved().len(), 1);
+        assert!(door.rooms(true).is_empty());
+        door.pairing([1; 16], true);
+        assert_eq!(door.rooms(true).len(), 1);
+        door.pairing([2; 16], false);
+        assert!(door.saved().is_empty());
+    }
+
+    #[tokio::test]
+    async fn removing_one_browser_ends_its_view_and_leaves_the_other() {
+        let door = enabled();
+        let pair = || {
+            door.begin().unwrap();
+            let room = &door.rooms(false)[0];
+            let (access, end) = door.proof(room).unwrap().accept().unwrap();
+            let login = Login {
+                remember: true,
+                browser: "Chrome".into(),
+                os: "Android".into(),
+                ..Default::default()
+            };
+            let id = access.identity(&login, &[1; 16]).unwrap();
+            let saved = access.finish().unwrap();
+            assert_eq!(door.connected().as_deref(), Some("Chrome on Android"));
+            (id, saved, end)
+        };
+        let (first, first_key, mut left) = pair();
+        door.disconnect();
+        left.changed().await.unwrap();
+        assert_eq!(*left.borrow(), Some("disconnected"));
+        assert_eq!(door.saved().len(), 1);
+        let (second, second_key, mut end) = pair();
+        assert_ne!(first_key["credential"], second_key["credential"]);
+        assert_eq!(door.saved().len(), 2);
+        let pending = door.proof(second_key["pass"].as_str().unwrap()).unwrap();
+        assert!(door.remove(Some(first)));
+        assert!(end.borrow().is_none());
+        assert!(pending.accept().is_none());
+        assert!(door.proof(first_key["pass"].as_str().unwrap()).is_err());
+        assert_eq!(door.rooms(true), [token_hex(&second)]);
+        let returning = door.proof(&token_hex(&second)).unwrap();
+        assert_eq!(returning.secret, second_key["credential"]);
+        assert!(door.remove(None));
+        end.changed().await.unwrap();
+        assert_eq!(*end.borrow(), Some("pairing_changed"));
+        assert!(returning.accept().is_none());
+        assert!(door.connected().is_none());
+        assert!(door.saved().is_empty());
     }
 }

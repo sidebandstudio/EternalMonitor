@@ -52,8 +52,8 @@ pub(super) async fn run(origin: String, context: Context, serving: Arc<watch::Se
             *current = Some(ip);
             true
         });
-        let token = context.shared.pairing.lock().ack_token();
-        door.pairing(token);
+        let pairing = context.shared.pairing.lock();
+        door.pairing(pairing.token(), pairing.required);
     }
     door.set_enabled(false);
 }
@@ -103,7 +103,9 @@ impl Setup {
                     proof.failed();
                     return Err(1);
                 };
-                let ip = local(context).ok_or(5u8)?;
+                let ip = local(&context.serving, crate::network::home_addresses)
+                    .await
+                    .ok_or(5u8)?;
                 let place = places.admit(IpAddr::V4(ip)).await.ok_or(4u8)?;
                 let (access, end) = proof.accept().ok_or(3u8)?;
                 let (mut peer, answer) = Peer::answer(
@@ -126,12 +128,25 @@ impl Setup {
     }
 }
 
-fn local(context: &Context) -> Option<Ipv4Addr> {
-    let ip = (*context.serving.borrow())?;
-    if ip.is_unspecified() {
-        crate::network::home_addresses().first().copied()
-    } else {
-        Some(ip)
+/// The first read starts a fresh listing when the cache is cold. Give the
+/// network thread a moment and check for a new selection while it works.
+async fn local(
+    serving: &watch::Receiver<Serving>,
+    home: impl Fn() -> Vec<Ipv4Addr>,
+) -> Option<Ipv4Addr> {
+    let until = now() + Duration::from_secs(2);
+    loop {
+        let ip = (*serving.borrow())?;
+        if !ip.is_unspecified() {
+            return Some(ip);
+        }
+        if let Some(ip) = home().first() {
+            return Some(*ip);
+        }
+        if now() >= until {
+            return None;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
@@ -155,7 +170,7 @@ async fn listen(origin: String, mut context: Context, door: Door, returning: boo
     let Ok(owner) = new_token() else { return };
     let owner = token_hex(&owner);
     let agent: ureq::Agent = ureq::Agent::config_builder()
-        .https_only(true)
+        .https_only(!cfg!(feature = "test-hooks") || !origin.starts_with("http://127.0.0.1:"))
         .max_redirects(0)
         .timeout_global(Some(Duration::from_secs(6)))
         .build()
@@ -177,11 +192,16 @@ async fn listen(origin: String, mut context: Context, door: Door, returning: boo
             _ = stop => return,
             response = post(&agent, format!("{origin}/v1/listen"), request) => response,
         };
+        // An idle listener unregisters once, then stays quiet. Rooms also
+        // expire on their own if the service cannot be reached.
+        listening = !rooms.is_empty();
+        if listening {
+            door.reachable(returning, response.is_some());
+        }
         let Some(msg) = response else {
             tokio::time::sleep(Duration::from_secs(2)).await;
             continue;
         };
-        listening = !rooms.is_empty();
         let (Some(room), Some(id), Some(data)) = (
             msg["room"].as_str(),
             msg["id"].as_str(),
@@ -210,6 +230,20 @@ mod tests {
     use crate::control::SharedControl;
     use eternal_wire::v3::browser::Client;
     use tokio::sync::mpsc;
+
+    #[tokio::test(start_paused = true)]
+    async fn the_first_connection_waits_for_the_network_listing() {
+        let (choice, current) = watch::channel(Some(Ipv4Addr::UNSPECIFIED));
+        let address = Ipv4Addr::new(192, 0, 2, 1);
+        let ready = now() + Duration::from_millis(70);
+        let listing = || if now() < ready { vec![] } else { vec![address] };
+        assert_eq!(local(&current, listing).await, Some(address));
+        assert!(local(&current, Vec::new).await.is_none());
+        choice.send_replace(Some(Ipv4Addr::LOCALHOST));
+        assert_eq!(local(&current, Vec::new).await, Some(Ipv4Addr::LOCALHOST));
+        choice.send_replace(None);
+        assert!(local(&current, listing).await.is_none());
+    }
 
     #[tokio::test]
     async fn the_page_and_pc_agree_on_the_description_before_the_session() {

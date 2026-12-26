@@ -281,15 +281,31 @@ impl Browser {
     }
 
     fn connect_with(page: SocketAddr, pass: &Value, config: RtcConfig) -> Self {
-        let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+        Self::from_address(page, pass, config, Ipv4Addr::LOCALHOST)
+    }
+
+    fn from_address(page: SocketAddr, pass: &Value, config: RtcConfig, ip: Ipv4Addr) -> Self {
+        Self::negotiate(ip, config, |offer| {
+            let body = json!({"sdp":offer.to_sdp_string(),"pass":pass}).to_string();
+            let request = format!("POST /offer HTTP/1.1\r\nHost: {page}\r\nOrigin: http://{page}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",body.len());
+            let (status, _, answer) = http_from(ip, page, &request);
+            assert_eq!(status, 200, "{answer}");
+            serde_json::from_str(&answer).unwrap()
+        })
+    }
+
+    fn negotiate(
+        ip: Ipv4Addr,
+        config: RtcConfig,
+        answer: impl FnOnce(SdpOffer) -> SdpAnswer,
+    ) -> Self {
+        let socket = UdpSocket::bind((ip, 0)).unwrap();
         let _ = socket2::SockRef::from(&socket).set_recv_buffer_size(4 * 1024 * 1024);
         // Not a read timeout: on Windows a read that times out can lose the
         // packet that arrives at that moment.
         socket.set_nonblocking(true).unwrap();
         let (mut rtc, offer, pending, [session, input]) = offer(&socket, config);
-        let (status, _, answer) = post_offer(page, &offer.to_sdp_string(), pass);
-        assert_eq!(status, 200, "{answer}");
-        let answer: SdpAnswer = serde_json::from_str(&answer).unwrap();
+        let answer = answer(offer);
         rtc.sdp_api().accept_answer(pending, answer).unwrap();
         let codec = ffmpeg_next::decoder::find(ffmpeg_next::codec::Id::H264).unwrap();
         let decoder = ffmpeg_next::codec::Context::new_with_codec(codec)
@@ -577,7 +593,14 @@ impl Browser {
 
 /// One request, and its whole answer: status, headers and body.
 fn http(page: SocketAddr, request: &str) -> (u16, String, String) {
-    let mut stream = TcpStream::connect(page).unwrap();
+    http_from(Ipv4Addr::LOCALHOST, page, request)
+}
+
+fn http_from(ip: Ipv4Addr, page: SocketAddr, request: &str) -> (u16, String, String) {
+    let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+    socket.bind(&SocketAddr::from((ip, 0)).into()).unwrap();
+    socket.connect(&page.into()).unwrap();
+    let mut stream: TcpStream = socket.into();
     stream.set_read_timeout(Some(SOON)).unwrap();
     // The server may answer, and hang up, before it has read it all.
     let _ = stream.write_all(request.as_bytes());
@@ -1730,4 +1753,125 @@ fn a_browser_gets_the_second_screen() {
     second_screen::shut_down(&shared);
     second_screen::finish_saving(&shared);
     let _ = std::fs::remove_dir_all(&memory);
+}
+
+struct Relay(std::process::Child);
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn hosted() -> (Relay, u16, Host, eternal_host::browser::Door) {
+    use std::process::{Command, Stdio};
+    let mut relay = Relay(Command::new("node").current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args(["--input-type=module","-e",
+            "import {relay} from './src/browser/relay/server.mjs'; const s=relay().listen(0,'127.0.0.1',()=>console.log(s.address().port))"])
+        .stdout(Stdio::piped()).spawn().unwrap());
+    let port: u16 = std::io::BufReader::new(relay.0.stdout.take().unwrap())
+        .lines()
+        .next()
+        .unwrap()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let mut host = Host::start_with(|shared| {
+        *shared.listen_on.lock() = eternal_host::network::ListenOn::Adapter("test".into());
+    });
+    host.viewer.take().unwrap().stop(SOON);
+    host.viewer = Some(BrowserViewer::test_relay(port, host.shared.clone()).unwrap());
+    let door = host.shared.pairing.lock().browser_door();
+    door.set_enabled(true);
+    let deadline = Instant::now() + SOON;
+    while door.status() != "ready" {
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    (relay, port, host, door)
+}
+
+/// Run with Node on PATH. The relay is local and lives only for this test.
+#[test]
+#[ignore = "requires Node for the local relay"]
+fn a_hosted_browser_remembers_this_pc_and_can_be_removed() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use eternal_wire::v3::browser::Client;
+    let (_relay, port, host, door) = hosted();
+    let invite = door.begin().unwrap();
+    let connect = |room: &str, secret: &str| {
+        let mut client = Client::new(room, secret.as_bytes());
+        let send = |data: &[u8]| {
+            let until = Instant::now() + SOON;
+            loop {
+                let result = ureq::post(format!("http://127.0.0.1:{port}/v1/exchange"))
+                    .send_json(json!({"room":room,"data":STANDARD.encode(data)}));
+                match result {
+                    Ok(mut reply) => {
+                        let value: Value = reply.body_mut().read_json().unwrap();
+                        break STANDARD.decode(value["data"].as_str().unwrap()).unwrap();
+                    }
+                    Err(ureq::Error::StatusCode(404)) if Instant::now() < until => {
+                        std::thread::sleep(Duration::from_millis(25))
+                    }
+                    _ => panic!("the relay did not answer"),
+                }
+            }
+        };
+        let challenge = send(&client.nonce());
+        let point = send(&client.share(&challenge).unwrap());
+        let mut browser = Browser::negotiate(Ipv4Addr::LOCALHOST, plays_all(), |offer| {
+            let offer = client
+                .offer(&point, offer.to_sdp_string().as_bytes())
+                .unwrap();
+            let answer = client.answer(&send(&offer)).unwrap();
+            serde_json::from_slice(&answer).unwrap()
+        });
+        browser.login = Some(
+            json!({"width":1280,"height":800,"browser":"Chrome","os":"Android","remember":true}),
+        );
+        browser
+    };
+    let mut first = connect(invite.address.split_once('#').unwrap().1, &invite.code);
+    let saved = first.ready()["saved"].clone();
+    first.pictures(10);
+    assert!(door.invitation().is_none());
+    assert_eq!(door.connected().as_deref(), Some("Chrome on Android"));
+    first.leave();
+    host.wait_for_log("transport=browser");
+    let mut again = connect(
+        saved["pass"].as_str().unwrap(),
+        saved["credential"].as_str().unwrap(),
+    );
+    assert_eq!(again.ready()["saved"], saved);
+    again.pictures(10);
+    let saved = door.saved();
+    assert_eq!(saved.len(), 1);
+    assert!(door.remove(Some(saved[0].id)));
+    assert_eq!(again.ended(), "pairing_changed");
+    assert!(door.saved().is_empty());
+}
+
+/// Package the viewer, then point ETERNAL_BROWSER_TEST_SITE at its directory.
+#[test]
+#[ignore = "requires the WebAssembly package, Node and Playwright"]
+fn the_hosted_page_accepts_the_pcs_answer() {
+    use std::process::{Command, Stdio};
+
+    let (_relay, port, _host, door) = hosted();
+    for engine in ["chromium", "firefox"] {
+        let invite = door.begin().unwrap();
+        let fragment = invite.qr.split_once('#').unwrap().1;
+        let mut page = Command::new("node")
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .arg("src/browser/web/check.cjs")
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let config = json!({"engine":engine, "port":port, "fragment":fragment});
+        serde_json::to_writer(page.stdin.take().unwrap(), &config).unwrap();
+        assert!(page.wait().unwrap().success());
+        assert!(door.invitation().is_none());
+    }
 }

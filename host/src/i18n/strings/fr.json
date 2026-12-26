@@ -1365,5 +1365,12 @@
   "{number} devices were paired": "{number} appareils ont été jumelés",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. Ils ne sont pas tous à vous ? Affichez-les et retirez celui qui ne l’est pas.",
   "Play on the PC too": "Écouter aussi sur le PC",
-  "Play on the Mac too": "Écouter aussi sur le Mac"
+  "Play on the Mac too": "Écouter aussi sur le Mac",
+  "Saved browsers": "Navigateurs enregistrés",
+  "{browser} on {platform}": "{browser} sur {platform}",
+  "Added {added} · Last used {used} · Expires {end}": "Ajout le {added} · Dernière utilisation le {used} · Expiration le {end}",
+  "Remove all browsers": "Supprimer tous les navigateurs",
+  "Each browser will need a new code.": "Chaque navigateur aura besoin d’un nouveau code.",
+  "A connected browser will disconnect.": "Le navigateur sera déconnecté s’il est connecté.",
+  "Could not remove the browser. Try again.": "Impossible de supprimer le navigateur. Réessayez."
 }

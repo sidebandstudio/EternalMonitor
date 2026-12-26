@@ -3,7 +3,9 @@
 
 mod door;
 mod relay;
+mod saved;
 pub use door::{Door, Invitation};
+pub use saved::SavedBrowser;
 mod audio;
 mod input;
 mod limits;
@@ -77,6 +79,12 @@ impl BrowserViewer {
         Self::launch(port, shared, None)
     }
 
+    /// A local relay for the integration test, with a fresh in-memory book.
+    #[cfg(feature = "test-hooks")]
+    pub fn test_relay(port: u16, shared: SharedControl) -> io::Result<Self> {
+        Self::launch(0, shared, Some(format!("http://127.0.0.1:{port}")))
+    }
+
     fn launch(port: u16, shared: SharedControl, origin: Option<String>) -> io::Result<Self> {
         let setup = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -146,6 +154,8 @@ impl BrowserViewer {
                 }
             };
         }
+        let door = shared.pairing.lock().browser_door();
+        door.open_book();
         Self::launch(0, shared, Some(relay::origin()?)).ok()
     }
 

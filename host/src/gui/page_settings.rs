@@ -26,6 +26,11 @@ impl AnalyzerApp {
         widgets::group(ui, tr("Everyday"), |ui| self.everyday_rows(ui));
         let devices = tr("Your iPads");
         widgets::group(ui, devices, |ui| self.ipad_rows(ui));
+        #[cfg(feature = "browser-viewer")]
+        {
+            let door = self.control.shared.pairing.lock().browser_door();
+            super::saved_browsers::show(ui, door);
+        }
         widgets::group(ui, tr("Try the Beta"), |ui| self.beta_rows(ui));
         widgets::group(ui, tr("Help"), |ui| self.help_rows(ui));
         ui.add_space(GAP);

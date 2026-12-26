@@ -1365,5 +1365,12 @@
   "{number} devices were paired": "{number}台のデバイスとペアリングしました",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}。自分のものでないデバイスがあれば、表示して外してください。",
   "Play on the PC too": "PCでも鳴らす",
-  "Play on the Mac too": "Macでも鳴らす"
+  "Play on the Mac too": "Macでも鳴らす",
+  "Saved browsers": "保存済みのブラウザ",
+  "{browser} on {platform}": "{platform} の {browser}",
+  "Added {added} · Last used {used} · Expires {end}": "追加日 {added} · 前回の使用日 {used} · 有効期限 {end}",
+  "Remove all browsers": "すべてのブラウザを削除",
+  "Each browser will need a new code.": "各ブラウザに新しいコードが必要になります。",
+  "A connected browser will disconnect.": "接続中の場合は切断されます。",
+  "Could not remove the browser. Try again.": "ブラウザを削除できませんでした。もう一度お試しください。"
 }

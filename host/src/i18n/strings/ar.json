@@ -1365,5 +1365,12 @@
   "{number} devices were paired": "عدد الأجهزة التي تم الاقتران معها: {number}",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}. ليست كلها لك؟ أظهِرها وأزِل ما ليس لك.",
   "Play on the PC too": "تشغيل الصوت على الكمبيوتر أيضًا",
-  "Play on the Mac too": "تشغيل الصوت على الـ Mac أيضًا"
+  "Play on the Mac too": "تشغيل الصوت على الـ Mac أيضًا",
+  "Saved browsers": "المتصفحات المحفوظة",
+  "{browser} on {platform}": "{browser} على {platform}",
+  "Added {added} · Last used {used} · Expires {end}": "تاريخ الإضافة {added} · آخر استخدام {used} · تنتهي الصلاحية {end}",
+  "Remove all browsers": "إزالة كل المتصفحات",
+  "Each browser will need a new code.": "سيحتاج كل متصفح إلى رمز جديد.",
+  "A connected browser will disconnect.": "سينقطع اتصال المتصفح المتصل.",
+  "Could not remove the browser. Try again.": "تعذرت إزالة المتصفح. حاول مجددًا."
 }

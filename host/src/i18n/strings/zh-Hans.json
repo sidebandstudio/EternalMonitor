@@ -1365,5 +1365,12 @@
   "{number} devices were paired": "已与 {number} 台设备配对",
   "{devices}. Not all yours? Show them and remove the one that isn't.": "{devices}。有不是你的？显示它们，然后移除。",
   "Play on the PC too": "电脑也播放",
-  "Play on the Mac too": "Mac 也播放"
+  "Play on the Mac too": "Mac 也播放",
+  "Saved browsers": "已保存的浏览器",
+  "{browser} on {platform}": "{platform} 上的 {browser}",
+  "Added {added} · Last used {used} · Expires {end}": "添加日期 {added} · 上次使用 {used} · 到期日期 {end}",
+  "Remove all browsers": "移除所有浏览器",
+  "Each browser will need a new code.": "每个浏览器都需要新的配对码。",
+  "A connected browser will disconnect.": "已连接的浏览器将断开连接。",
+  "Could not remove the browser. Try again.": "无法移除浏览器。请重试。"
 }
