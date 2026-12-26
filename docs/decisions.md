@@ -59,6 +59,30 @@ change (ABR rung, slider, codec switch) reopens the encoder session (50 to
 `apply_bitrate` call, which silently did nothing on NVENC and AMF, is gone.
 The GUI value is now the ABR ceiling and is labeled accordingly.
 
+### Colours are BT.709, and the video says so
+
+Through 0.4's second Beta the PC converted its pictures with BT.601, swscale's own
+start value, and every app showed them with BT.709. A pure red came out as 255, 24, 0,
+a pure green as 0, 216, 0. Greys were right.
+
+- **Our own conversion is BT.709** (`input::Scaler`, `vimage::Converter`), and
+  `session_context` labels the video with it. Apps that are already out show that
+  right without an update.
+- **On NVIDIA, Automatic hands the card BGRA**, and FFmpeg's NVENC asks it for BT.601
+  and writes that into the video, whatever we set. The card can convert with BT.709
+  too, but only through a field FFmpeg keeps to itself, and FFmpeg's own notes say that
+  other cards or drivers ignore it. So it stays, and the app shows what the video says.
+  An older app shows these pictures as before. Converting them ourselves would be right
+  there too, but costs the time this path saves.
+- **A label alone can't be trusted.** Some AMD drivers write BT.709 by themselves, also
+  for the BT.601 pictures of an older PC. So a PC whose labels are true says
+  `MORE_COLOURS`. Without it the app takes BT.601, except from a Mac, which was always
+  BT.709. With it, a video without a label is BT.709: a driver may leave it out.
+
+`proto/testdata/colours` holds one picture of 32 colours from each kind of PC. The PC's
+tests compare its conversion with them (`encoder/colours.rs`), the app's what it draws
+(`ColourTests.swift`), so neither side can change its table alone.
+
 ## Transport & protocol
 
 ### Protocol v2: raw Annex B over custom UDP framing, one socket for media and control
