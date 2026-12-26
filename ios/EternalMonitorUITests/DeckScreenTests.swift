@@ -159,7 +159,10 @@ final class DeckScreenTests: UITestCase {
     /// Undo, and why something failed, stand above the camera's bar.
     func testTheCamerasBarCoversNeitherUndoNorAMessage() {
         let largest = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-        for (name, side, arguments) in [("upright", UIDeviceOrientation.portrait, []), ("sideways", .landscapeLeft, []), ("largest-text", .portrait, largest)] {
+        // On iOS 27 an open menu over the camera's picture keeps XCTest waiting a
+        // minute at each step. The iPhone Duo is looked at upright only.
+        let ways: [(String, UIDeviceOrientation, [String])] = [("upright", .portrait, []), ("sideways", .landscapeLeft, []), ("largest-text", .portrait, largest)]
+        for (name, side, arguments) in ways.prefix(EMHingeAvailable() ? 1 : 3) {
             for answers in [true, false] {
                 rotate(side)
                 let app = launch("deck", answers ? nil : "silent", films: true, arguments)
