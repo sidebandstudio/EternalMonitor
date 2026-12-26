@@ -862,7 +862,7 @@ fn a_paired_browser_controls_the_pc_and_hears_it() {
     let whole = steps.iter().filter(|step| **step == frame).count();
     assert!(whole * 10 >= steps.len() * 9, "{steps:?}");
 
-    // The page lets go of a held button as its last words, then closes.
+    // The host forwards a final button release before the browser closes.
     viewer.send_input(json!([2, 0, 1, 100, 100, 0, 0, 0, 0, 0, 0, 5000]));
     viewer.send_input(json!([2, 3, 1, 100, 100, 0, 0, 0, 0, 0, 0, 5010]));
     viewer.leave();
@@ -904,8 +904,7 @@ fn a_browser_needs_pairing_turned_on() {
     assert_eq!(ack.status, HelloStatus::Ok);
 }
 
-/// However many others are on their way in, those that have not logged in
-/// are few at a time, and a browser that was paired before gets in past them.
+/// A returning browser can watch while others connect.
 #[test]
 fn only_a_paired_browser_has_the_viewer() {
     let host = Host::start();
@@ -934,7 +933,14 @@ fn only_a_paired_browser_has_the_viewer() {
     let mut viewer = host.returning(&kept);
     viewer.ready();
     viewer.pictures(10);
-    assert_eq!(open(&waiting), 2, "it took nobody's place");
+    for browser in &mut waiting {
+        browser.login = Some(json!({"code":host.code(), "width":1280, "height":800}));
+        assert_eq!(browser.refused(), "busy");
+    }
+    let mut waiting: Vec<_> = (0..2).map(|_| Browser::connect(host.page)).collect();
+    for browser in &mut waiting {
+        browser.until("connected", |browser| browser.connected);
+    }
     // More keep coming while it watches. Each takes the oldest one's place,
     // and that one is closed.
     let mut came = Vec::new();
@@ -981,39 +987,53 @@ fn a_view_keeps_its_rate_while_others_try_to_connect() {
     let mut viewer = host.paired(json!({}));
     viewer.ready();
     viewer.pictures(60);
-    let mut measure = || {
+    let measure = |viewer: &mut Browser| {
         let from = viewer.pictures.len();
+        let start = Instant::now();
         viewer.run_for(Duration::from_secs(5));
-        (viewer.pictures.len() - from) as f64 / 5.0
+        (viewer.pictures.len() - from) as f64 / start.elapsed().as_secs_f64()
     };
-    let alone = measure();
+    let alone = measure(&mut viewer);
     let page = host.page;
+    let code = host.code();
     let busy = Arc::new(std::sync::atomic::AtomicBool::new(true));
-    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
-    let sdp = offer(&socket, plays_all()).1.to_sdp_string();
-    let others: Vec<_> = (0..8)
-        .map(|_| {
-            let (busy, sdp) = (Arc::clone(&busy), sdp.clone());
+    let (ready, started) = mpsc::channel();
+    let others: Vec<_> = (2..=5)
+        .map(|last| {
+            let (busy, code, ready) = (Arc::clone(&busy), code.clone(), ready.clone());
             std::thread::spawn(move || {
-                let mut statuses = [0; 2];
-                while busy.load(Ordering::Relaxed) {
-                    let answered = post_offer(page, &sdp, &json!("")).0 == 200;
-                    statuses[usize::from(answered)] += 1;
+                let mut completed = 0;
+                let deadline = Instant::now() + TIMED_OUT;
+                while busy.load(Ordering::Relaxed) && Instant::now() < deadline {
+                    let mut other = Browser::from_address(
+                        page,
+                        &json!(""),
+                        plays_all(),
+                        Ipv4Addr::new(127, 0, 0, last),
+                    );
+                    other.login = Some(json!({"code":code,"width":1280,"height":800}));
+                    assert_eq!(other.refused(), "busy");
+                    other.leave();
+                    completed += 1;
+                    if completed == 1 {
+                        ready.send(()).unwrap();
+                    }
                 }
-                statuses
+                completed
             })
         })
         .collect();
-    std::thread::sleep(Duration::from_millis(300));
-    let crowded = measure();
-    busy.store(false, Ordering::Relaxed);
-    let [refused, answered] = others.into_iter().fold([0, 0], |sum, other| {
-        let [refused, answered] = other.join().unwrap();
-        [sum[0] + refused, sum[1] + answered]
+    drop(ready);
+    let mut count = 0;
+    viewer.until("other connections", |_| {
+        count += started.try_iter().count();
+        count == others.len()
     });
+    let crowded = measure(&mut viewer);
+    busy.store(false, Ordering::Relaxed);
+    let completed: usize = others.into_iter().map(|other| other.join().unwrap()).sum();
     eprintln!(
-        "CROWDED {alone:.1} fps alone, {crowded:.1} fps with {answered} offers answered \
-         and {refused} refused in 5 s"
+        "VIEW {alone:.1} fps alone, {crowded:.1} fps with {completed} other completed logins"
     );
     assert!(crowded >= alone * 0.9);
 }
@@ -1537,6 +1557,9 @@ fn a_log_never_quotes_a_browser() {
         "all levels"
     );
     for said in [
+        "ChannelData".into(),
+        format!(r#""code":"{}"#, &code[..3]),
+        format!(r#"\"code\":\"{}"#, &code[..3]),
         format!("{code}\\\""),
         format!("{code}\""),
         kept[..16].into(),
@@ -1583,6 +1606,11 @@ fn a_view_ends_when_the_pc_leaves_its_network() {
         waiting.until("closed", |browser| browser.closed);
         host.wait_for_log("The browser viewer is off");
         assert!(TcpStream::connect(host.page).is_err());
+        *host.shared.listen_on.lock() = ListenOn::default();
+        host.wait_for_log("The browser viewer follows the chosen network");
+        let mut again = host.paired(json!({}));
+        again.ready();
+        again.pictures(3);
     }));
     set_test_adapters(None);
     if let Err(failure) = ended {
@@ -1815,6 +1843,7 @@ fn a_hosted_browser_remembers_this_pc_and_can_be_removed() {
                     Err(ureq::Error::StatusCode(404)) if Instant::now() < until => {
                         std::thread::sleep(Duration::from_millis(25))
                     }
+                    Err(ureq::Error::StatusCode(status)) => panic!("relay status {status}"),
                     _ => panic!("the relay did not answer"),
                 }
             }
@@ -1849,6 +1878,20 @@ fn a_hosted_browser_remembers_this_pc_and_can_be_removed() {
     let saved = door.saved();
     assert_eq!(saved.len(), 1);
     assert!(door.remove(Some(saved[0].id)));
+    // Lose the first half second of the goodbye. The reason should still
+    // arrive when the session channel repeats it.
+    let until = Instant::now() + Duration::from_millis(550);
+    let mut discarded = 0;
+    while Instant::now() < until {
+        match again.socket.recv_from(&mut [0; 2048]) {
+            Ok(_) => discarded += 1,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) => panic!("reading the goodbye: {error}"),
+        }
+    }
+    assert!(discarded > 0);
     assert_eq!(again.ended(), "pairing_changed");
     assert!(door.saved().is_empty());
 }

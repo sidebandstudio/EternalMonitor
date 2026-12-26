@@ -32,7 +32,10 @@ const REPAIR_PACKETS: usize = 2048;
 /// picture, which the transport limits to 4 MiB.
 const MAX_BACKLOG: usize = 512;
 /// How long the page gets to hear why it ended, and close its end.
-const LINGER: Duration = Duration::from_secs(2);
+const LINGER: Duration = Duration::from_millis(500);
+/// Let the session channel repeat a pairing change. On quit the app needs
+/// the shorter wait above to close the connection before its deadline.
+const PAIRING_LINGER: Duration = Duration::from_secs(2);
 /// How long the connection's own goodbye may take to leave.
 const FAREWELL: Duration = Duration::from_millis(100);
 /// No packet is longer; a longer one loses its end and is then ignored.
@@ -319,7 +322,11 @@ impl Peer {
         let linger = match last_words {
             Some(words) => {
                 self.tell(&words);
-                LINGER
+                if words["ended"] == "pairing_changed" {
+                    PAIRING_LINGER
+                } else {
+                    LINGER
+                }
             }
             None => Duration::ZERO,
         };

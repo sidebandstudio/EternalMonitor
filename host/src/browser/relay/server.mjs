@@ -77,7 +77,8 @@ export function relay({limit = 512, life = 12000, poll = 3000, reply = 8000} = {
     host.rooms.forEach(deliver);
   }
   async function handle(req, res) {
-    if (req.method !== 'POST' || req.headers['content-type'] !== 'application/json')
+    const type = req.headers['content-type'] || '';
+    if (req.method !== 'POST' || !/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(type))
       return send(res, 400);
     let body = '';
     for await (const chunk of req) {

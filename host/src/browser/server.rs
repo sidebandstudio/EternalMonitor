@@ -35,9 +35,6 @@ const MAX_HEADERS: usize = 16 * 1024;
 /// Connections to the server, in all and from one address. A browser opens a
 /// handful to load the page, each closed once answered.
 const CONNECTIONS: (usize, usize) = (32, 8);
-/// Browsers with a WebRTC connection that are not paired yet: new ones, and
-/// those that were paired before, which have places of their own. A reload
-/// can overlap the page it replaces.
 const NEWCOMERS: (usize, usize) = (8, 2);
 const RETURNING: (usize, usize) = (4, 2);
 /// How often the server looks at the Listen on setting, and how often it
@@ -125,25 +122,45 @@ impl Server {
                 _ = serving.wait_for(Option::is_none) => return,
                 address = server.accept(&listener) => address,
             };
-            let IpAddr::V4(ip) = address.ip() else { return };
-            let stopped = !server.serving.send_if_modified(|serving| {
-                let served = serving.is_some();
-                if served {
-                    *serving = Some(ip);
-                }
-                served
-            });
-            if stopped {
+            let Some(next) = server.rebind(listener, address).await else {
                 return;
-            }
-            listener = match moved(listener, address).await {
-                Ok(listener) => listener,
-                Err(error) => {
-                    warn!(%address, %error, "The browser viewer is off: it could not follow the chosen network");
-                    return;
-                }
             };
-            info!(%address, "The browser viewer follows the chosen network");
+            listener = next;
+            info!("The browser viewer follows the chosen network");
+        }
+    }
+
+    /// Stop serving the old address immediately. The next network may still
+    /// be coming up, or the user may choose another while we wait.
+    async fn rebind(&self, listener: TcpListener, address: SocketAddr) -> Option<TcpListener> {
+        let IpAddr::V4(mut ip) = address.ip() else {
+            return None;
+        };
+        drop(listener);
+        let mut stop = self.context.serving.clone();
+        let mut reported = false;
+        loop {
+            if !self.serving.send_if_modified(|served| {
+                if served.is_none() {
+                    return false;
+                }
+                *served = Some(ip);
+                true
+            }) {
+                return None;
+            }
+            if let Ok(next) = TcpListener::bind((ip, address.port())).await {
+                return Some(next);
+            }
+            if !reported {
+                warn!("The browser viewer is off while its network is unavailable");
+                reported = true;
+            }
+            tokio::select! {
+                _ = stop.wait_for(Option::is_none) => return None,
+                _ = tokio::time::sleep(CHOICE_CHECK) => {}
+            }
+            ip = listen_ip_now(&self.context.shared.listen_on.lock());
         }
     }
 
@@ -234,6 +251,14 @@ impl Server {
         }
     }
 
+    fn places(&self, token: &[u8; 16], pass: &str) -> &Arc<Places> {
+        if paired_before(token, pass) {
+            &self.returning
+        } else {
+            &self.newcomers
+        }
+    }
+
     /// Answers a browser's WebRTC offer and starts its connection. It has a
     /// place among the waiting ones until it logs in.
     async fn offer(&self, request: Request<Incoming>, ends: Ends) -> Response<Full<Bytes>> {
@@ -268,11 +293,7 @@ impl Server {
             return plain(StatusCode::BAD_REQUEST, "Connect over IPv4.");
         };
         let token = self.context.shared.pairing.lock().ack_token();
-        let places = if paired_before(&token, &pass) {
-            &self.returning
-        } else {
-            &self.newcomers
-        };
+        let places = self.places(&token, &pass);
         let Some(place) = places.admit(ends.from).await else {
             return plain(StatusCode::SERVICE_UNAVAILABLE, "Try again in a moment.");
         };
@@ -292,13 +313,6 @@ impl Server {
         tokio::spawn(session::run(peer, place, self.context.clone()));
         respond(StatusCode::OK, "application/json", answer.into())
     }
-}
-
-/// A listener on `address` in place of `listener`, which has to let go of
-/// the port first.
-async fn moved(listener: TcpListener, address: SocketAddr) -> std::io::Result<TcpListener> {
-    drop(listener);
-    TcpListener::bind(address).await
 }
 
 fn respond(status: StatusCode, kind: &'static str, body: Bytes) -> Response<Full<Bytes>> {
@@ -395,6 +409,43 @@ fn is_json(headers: &HeaderMap) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_saved_browser_can_return_while_everyone_else_is_connecting() {
+        let shared = crate::control::SharedControl::new(0, 1_000_000);
+        let token = shared.pairing.lock().ack_token();
+        let (serving, following) = watch::channel(Some(Ipv4Addr::LOCALHOST));
+        let context = Context {
+            shared,
+            serving: following,
+            views: tokio::runtime::Handle::current(),
+            _running: tokio::sync::mpsc::channel(1).0,
+        };
+        let server = Server::new(context, Arc::new(serving));
+        let login = super::super::login::Login {
+            code: "123456".into(),
+            width: 1024,
+            height: 768,
+            ..Default::default()
+        };
+        let saved = login.attempt(&token, 60).unwrap().keepsake(&token);
+        let mut waiting = Vec::new();
+        for n in 0..NEWCOMERS.0 {
+            let from = IpAddr::from([192, 0, 2, 1 + n as u8]);
+            let place = server.places(&token, "").admit(from).await.unwrap();
+            assert!(place.hold(true));
+            waiting.push(place);
+        }
+        let from = IpAddr::from([192, 0, 2, 30]);
+        assert!(server.places(&token, "").admit(from).await.is_none());
+        let returned = server
+            .places(&token, saved["pass"].as_str().unwrap())
+            .admit(from)
+            .await
+            .unwrap();
+        assert!(returned.hold(true));
+        assert!(waiting.iter().all(|place| place.hold(true)));
+    }
 
     #[test]
     fn the_page_opens_at_the_pcs_own_address_and_name() {
@@ -526,8 +577,22 @@ mod tests {
             address
         };
         assert_eq!(address, SocketAddr::from(([127, 0, 0, 1], port)));
-        let here = moved(everywhere, address).await.unwrap();
+        let here = server.rebind(everywhere, address).await.unwrap();
         assert_eq!(here.local_addr().unwrap(), address);
+
+        let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let target = taken.local_addr().unwrap();
+        let retry = server.rebind(here, target);
+        tokio::pin!(retry);
+        assert!(tokio::time::timeout(CHOICE_CHECK, &mut retry)
+            .await
+            .is_err());
+        drop(taken);
+        let next = tokio::time::timeout(CHOICE_CHECK * 3, retry)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(next.local_addr().unwrap(), target);
     }
 
     /// The policy allows no inline code or styles, so the page has none.

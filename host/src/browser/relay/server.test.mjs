@@ -7,9 +7,9 @@ async function fixture(t, opts) {
   const server = relay(opts).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => { server.close(); server.closeAllConnections(); });
-  const post = async (path, body) => {
+  const post = async (path, body, type = 'application/json') => {
     const r = await fetch('http://127.0.0.1:' + server.address().port + '/v1/' + path, {
-      method: 'POST', headers: {'content-type':'application/json'}, body: JSON.stringify(body)
+      method: 'POST', headers: {'content-type':type}, body: JSON.stringify(body)
     });
     return {status: r.status, body: await r.json()};
   };
@@ -49,4 +49,11 @@ test('rooms and messages have limits', async t => {
   assert.equal((await post('exchange', {room, data:'AQID'})).status, 504);
   await new Promise(done => setTimeout(done, 100));
   assert.equal((await post('exchange', {room, data:'AQID'})).status, 404);
+});
+
+test('the PC can label its JSON as UTF-8', async t => {
+  const post = await fixture(t, {poll:10});
+  const type = 'application/json; charset=utf-8';
+  assert.equal((await post('listen', listen, type)).status, 200);
+  assert.equal((await post('listen', {owner, rooms:[]}, type)).status, 200);
 });
