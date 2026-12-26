@@ -105,6 +105,7 @@ impl SetupDetail {
         const FILES: &[&str] = &[
             "EternalMonitor-host.exe",
             "EternalMonitor-updater.exe",
+            "EternalMonitor-vdd.exe",
             "ffmpeg.exe",
             "avcodec-61.dll",
             "avdevice-61.dll",

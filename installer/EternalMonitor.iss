@@ -610,7 +610,8 @@ begin
     if ProcessPath(Handle, 0, Path, Size) then begin
       SetLength(Path, Size);
       if (CompareText(Path, ExpandConstant('{app}\EternalMonitor-host.exe')) = 0) or
-          (CompareText(Path, ExpandConstant('{app}\EternalMonitor-updater.exe')) = 0) then
+          (CompareText(Path, ExpandConstant('{app}\EternalMonitor-updater.exe')) = 0) or
+          (CompareText(Path, ExpandConstant('{app}\EternalMonitor-vdd.exe')) = 0) then
         Result := 'app';
     end;
     ReleaseFile(Handle);
