@@ -1,0 +1,256 @@
+//! The PC's outgoing requests to the page's origin. Pairing and reconnects
+//! have independent listeners. Only the WebRTC peer lives on after setup.
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use base64::{engine::general_purpose::STANDARD, Engine};
+use eternal_wire::v3::browser::{Host, Waiting};
+use serde_json::{json, Value};
+use tokio::sync::watch;
+
+use super::door::{Door, Proof, ACCESS};
+use super::limits::Places;
+use super::peer::{now, OfferError, Peer};
+use super::session::{self, Context, Serving};
+use crate::pairing::{new_token, token_hex};
+
+pub(super) fn origin() -> Option<String> {
+    let url = std::env::var("ETERNAL_BROWSER_ORIGIN").ok()?;
+    let uri = url.parse::<hyper::Uri>().ok()?;
+    let authority = uri.authority()?;
+    (uri.scheme_str() == Some("https")
+        && uri.path() == "/"
+        && uri.query().is_none()
+        && !authority.as_str().contains('@'))
+    .then(|| format!("https://{authority}"))
+}
+
+pub(super) async fn run(origin: String, context: Context, serving: Arc<watch::Sender<Serving>>) {
+    let door = context.shared.pairing.lock().browser_door();
+    door.configure(origin.clone());
+    for returning in [false, true] {
+        tokio::spawn(listen(
+            origin.clone(),
+            context.clone(),
+            door.clone(),
+            returning,
+        ));
+    }
+    let mut stop = context.serving;
+    loop {
+        tokio::select! {
+            _ = stop.wait_for(Option::is_none) => break,
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+        }
+        let ip = crate::network::listen_ip_now(&context.shared.listen_on.lock());
+        serving.send_if_modified(|current| {
+            if current.is_none() || *current == Some(ip) {
+                return false;
+            }
+            *current = Some(ip);
+            true
+        });
+        let token = context.shared.pairing.lock().ack_token();
+        door.pairing(token);
+    }
+    door.set_enabled(false);
+}
+
+enum Step {
+    Challenge(Host),
+    Reply(Box<Waiting>, Proof),
+}
+
+#[derive(Default)]
+struct Setup {
+    steps: HashMap<String, (Instant, Step)>,
+}
+
+impl Setup {
+    async fn respond(
+        &mut self,
+        room: &str,
+        bytes: &[u8],
+        door: &Door,
+        places: &Arc<Places>,
+        context: &Context,
+    ) -> Result<Vec<u8>, u8> {
+        let until = now() + Duration::from_secs(15);
+        self.steps.retain(|_, (deadline, _)| *deadline > now());
+        if bytes.len() == 16 {
+            let host = Host::new(bytes).ok_or(0u8)?;
+            let challenge = host.nonce().to_vec();
+            self.steps
+                .insert(room.into(), (until, Step::Challenge(host)));
+            return Ok(challenge);
+        }
+        match self.steps.remove(room).ok_or(3u8)?.1 {
+            Step::Challenge(host) => {
+                let proof = door.proof(room)?;
+                let Some((point, waiting)) = host.share(room, proof.secret.as_bytes(), bytes)
+                else {
+                    proof.failed();
+                    return Err(1);
+                };
+                self.steps
+                    .insert(room.into(), (until, Step::Reply(Box::new(waiting), proof)));
+                Ok(point.to_vec())
+            }
+            Step::Reply(waiting, proof) => {
+                let Some((sdp, reply)) = waiting.open(bytes) else {
+                    proof.failed();
+                    return Err(1);
+                };
+                let ip = local(context).ok_or(5u8)?;
+                let place = places.admit(IpAddr::V4(ip)).await.ok_or(4u8)?;
+                let (access, end) = proof.accept().ok_or(3u8)?;
+                let (mut peer, answer) = Peer::answer(
+                    std::str::from_utf8(&sdp).map_err(|_| 0u8)?,
+                    ip,
+                )
+                .map_err(|err| match err {
+                    OfferError::Malformed => 0u8,
+                    OfferError::Io(error) => {
+                        tracing::warn!(kind = ?error.kind(), "Browser connection unavailable");
+                        5
+                    }
+                })?;
+                let sealed = reply.seal(&answer).ok_or(5u8)?;
+                peer.follow(end);
+                tokio::spawn(ACCESS.scope(access, session::run(peer, place, context.clone())));
+                Ok(sealed)
+            }
+        }
+    }
+}
+
+fn local(context: &Context) -> Option<Ipv4Addr> {
+    let ip = (*context.serving.borrow())?;
+    if ip.is_unspecified() {
+        crate::network::home_addresses().first().copied()
+    } else {
+        Some(ip)
+    }
+}
+
+async fn post(agent: &ureq::Agent, url: String, body: Value) -> Option<Value> {
+    let agent = agent.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut response = agent.post(&url).send_json(body).ok()?;
+        response
+            .body_mut()
+            .with_config()
+            .limit(45000)
+            .read_json()
+            .ok()
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+async fn listen(origin: String, mut context: Context, door: Door, returning: bool) {
+    let Ok(owner) = new_token() else { return };
+    let owner = token_hex(&owner);
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .https_only(true)
+        .max_redirects(0)
+        .timeout_global(Some(Duration::from_secs(6)))
+        .build()
+        .into();
+    let mut setup = Setup::default();
+    let places = Places::new(4, 4);
+    let mut listening = false;
+    loop {
+        let rooms = door.rooms(returning);
+        let stop = context.serving.wait_for(Option::is_none);
+        if rooms.is_empty() && !listening {
+            tokio::select! {
+                _ = stop => return,
+                _ = tokio::time::sleep(Duration::from_millis(250)) => continue,
+            }
+        }
+        let request = json!({"rooms":rooms,"owner":owner});
+        let response = tokio::select! {
+            _ = stop => return,
+            response = post(&agent, format!("{origin}/v1/listen"), request) => response,
+        };
+        let Some(msg) = response else {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            continue;
+        };
+        listening = !rooms.is_empty();
+        let (Some(room), Some(id), Some(data)) = (
+            msg["room"].as_str(),
+            msg["id"].as_str(),
+            msg["data"].as_str(),
+        ) else {
+            continue;
+        };
+        if !rooms.iter().any(|r| r == room) || crate::pairing::parse_token(id).is_none() {
+            continue;
+        }
+        let Ok(bytes) = STANDARD.decode(data) else {
+            continue;
+        };
+        let result = setup
+            .respond(room, &bytes, &door, &places, &context)
+            .await
+            .unwrap_or_else(|code| vec![code]);
+        let reply = json!({"id":id,"owner":owner,"data":STANDARD.encode(result)});
+        post(&agent, format!("{origin}/v1/reply"), reply).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::control::SharedControl;
+    use eternal_wire::v3::browser::Client;
+    use tokio::sync::mpsc;
+
+    #[tokio::test]
+    async fn the_page_and_pc_agree_on_the_description_before_the_session() {
+        let shared = SharedControl::new(0, 1_000_000);
+        let door = shared.pairing.lock().browser_door();
+        door.configure("https://example.invalid".into());
+        door.set_enabled(true);
+        let invite = door.begin().unwrap();
+        let room = &door.rooms(false)[0];
+        let mut page = Client::new(room, invite.code.as_bytes());
+        let (_stop, serving) = watch::channel(Some(Ipv4Addr::LOCALHOST));
+        let context = Context {
+            shared,
+            serving,
+            views: tokio::runtime::Handle::current(),
+            _running: mpsc::channel(1).0,
+        };
+        let mut setup = Setup::default();
+        let places = Places::new(1, 1);
+        let challenge = setup
+            .respond(room, &page.nonce(), &door, &places, &context)
+            .await
+            .unwrap();
+        let point = page.share(&challenge).unwrap();
+        let key = setup
+            .respond(room, &point, &door, &places, &context)
+            .await
+            .unwrap();
+        let mut rtc = str0m::Rtc::builder().build(now());
+        let mut change = rtc.sdp_api();
+        change.add_channel("session".into());
+        let (offer, pending) = change.apply().unwrap();
+        let sealed = page.offer(&key, offer.to_sdp_string().as_bytes()).unwrap();
+        let reply = setup
+            .respond(room, &sealed, &door, &places, &context)
+            .await
+            .unwrap();
+        let answer = page.answer(&reply).unwrap();
+        rtc.sdp_api()
+            .accept_answer(pending, serde_json::from_slice(&answer).unwrap())
+            .unwrap();
+        assert!(door.invitation().is_none());
+    }
+}

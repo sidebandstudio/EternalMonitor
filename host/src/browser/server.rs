@@ -54,11 +54,12 @@ const JS: &str = "text/javascript; charset=utf-8";
 const PNG: &str = "image/png";
 
 /// The page, compiled in: path, type and content.
-const FILES: [(&str, &str, &[u8]); 6] = [
+const FILES: [(&str, &str, &[u8]); 7] = [
     ("/", HTML, include_bytes!("page/index.html")),
     ("/viewer.css", CSS, include_bytes!("page/viewer.css")),
     ("/viewer.js", JS, include_bytes!("page/viewer.js")),
     ("/connection.js", JS, include_bytes!("page/connection.js")),
+    ("/door.js", JS, include_bytes!("web/test-door.js")),
     ("/input.js", JS, include_bytes!("page/input.js")),
     (
         "/icon.png",

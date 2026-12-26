@@ -1,0 +1,21 @@
+[workspace]
+
+[package]
+name = "eternal-browser-page"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+eternal-wire = { path = "../../../../proto", features = ["browser-viewer"] }
+wasm-bindgen = "=0.2.128"
+getrandom = { version = "0.3", features = ["wasm_js"] }
+ring = { version = "0.17", features = ["wasm32_unknown_unknown_js"] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = "debuginfo"

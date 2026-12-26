@@ -43,6 +43,7 @@ const BASELINE: u32 = 0x42_e0;
 
 pub(super) struct Peer {
     rtc: Rtc,
+    end: Option<tokio::sync::watch::Receiver<bool>>,
     socket: UdpSocket,
     local: SocketAddr,
     /// When the protocol next needs a look at the clock.
@@ -114,6 +115,7 @@ impl Peer {
 
         let mut peer = Self {
             rtc,
+            end: None,
             socket,
             local,
             deadline: now,
@@ -130,6 +132,10 @@ impl Peer {
         };
         peer.drain()?;
         Ok((peer, answer))
+    }
+
+    pub fn follow(&mut self, end: tokio::sync::watch::Receiver<bool>) {
+        self.end = Some(end);
     }
 
     /// Spreads each large picture's packets, as the native stream does.
@@ -167,6 +173,9 @@ impl Peer {
     /// Runs the connection until something happens on it. Cancel safe.
     pub async fn next(&mut self) -> PeerEvent {
         loop {
+            if self.end.as_ref().is_some_and(|end| *end.borrow()) {
+                return PeerEvent::Closed;
+            }
             self.flush().await;
             if let Some(event) = self.events.pop_front() {
                 return event;
@@ -176,6 +185,12 @@ impl Peer {
             }
             let received = tokio::select! {
                 biased;
+                _ = async {
+                    match self.end.as_mut() {
+                        Some(end) => { let _ = end.changed().await; }
+                        None => std::future::pending::<()>().await,
+                    }
+                } => return PeerEvent::Closed,
                 received = self.socket.recv_from(&mut self.buffer[..]) => Some(received),
                 _ = tokio::time::sleep_until(self.deadline.into()) => None,
             };
@@ -217,7 +232,13 @@ impl Peer {
         let Some(mut channel) = self.session.and_then(|id| self.rtc.channel(id)) else {
             return;
         };
-        let sent = channel.write(false, message.to_string().as_bytes());
+        let ready = (message.get("ready") == Some(&serde_json::Value::Bool(true)))
+            .then(|| super::door::ACCESS.try_with(|access| access.ready()).ok())
+            .flatten();
+        let sent = channel.write(
+            false,
+            ready.as_ref().unwrap_or(message).to_string().as_bytes(),
+        );
         if let Err(error) = sent.and_then(|_| self.drain()) {
             debug!(%error, "Could not answer a browser");
         }
@@ -266,6 +287,11 @@ impl Peer {
     pub async fn close(mut self, last_words: Option<serde_json::Value>) {
         // What still waits is for a view that is over.
         self.outbox.clear();
+        let last_words = if self.end.take().is_some_and(|end| *end.borrow()) {
+            Some(serde_json::json!({"ended":"pairing_changed"}))
+        } else {
+            last_words
+        };
         let linger = match last_words {
             Some(words) => {
                 self.tell(&words);
