@@ -46,6 +46,14 @@ struct ConnectionDebugState {
     var decodedFrames = 0
     var lastDecodedTimestampUs: UInt64 = 0
 
+    mutating func add(_ snapshot: StreamCounters.Snapshot) {
+        datagramsReceived += snapshot.datagrams
+        datagramBytesReceived += snapshot.datagramBytes
+        assembledFrames += snapshot.assembled
+        assembledFrameBytes += snapshot.assembledBytes
+        decodePackets += snapshot.parsed
+    }
+
     /// For the support log. `handshakeDone` says the PC accepted the session.
     func timeoutSummary(handshakeDone: Bool) -> String {
         if listenerReadyPort == nil {
@@ -410,6 +418,8 @@ final class ConnectionManager: ObservableObject {
     private var graphicsCardFreeAt: TimeInterval?
     /// The PC's last heartbeat said that it is restarting its stream.
     private var saysItRestarts = false
+    // The normal heartbeat can beat the first keyframe after a restart.
+    private var restartDuringHold = false
     private var deferredStall = false
     private var askedAfterStall = false
     private var degradedSinceUs: UInt64?
@@ -1092,7 +1102,7 @@ final class ConnectionManager: ObservableObject {
     }
     /// Touches control the computer. A Mac says when they can't.
     var sessionHasControl: Bool {
-        !holdsPicture && sessionWantsInput && (!sessionHostIsMac || sessionHasKeyboard)
+        !picturePaused && sessionWantsInput && (!sessionHostIsMac || sessionHasKeyboard)
     }
     /// The computer's sound can come along. A Mac says when it can't.
     var sessionHasAudio: Bool {
@@ -1103,7 +1113,7 @@ final class ConnectionManager: ObservableObject {
     }
 
     func sendInputs(_ events: [WireInputEvent]) {
-        guard sessionWantsInput, !holdsPicture else { return }
+        guard sessionWantsInput, !picturePaused else { return }
         #if DEBUG
         if !events.isEmpty { UITestProbe.shared.sentInput() }
         #endif
@@ -1118,7 +1128,7 @@ final class ConnectionManager: ObservableObject {
 
     /// Over Wi-Fi a finger that comes down or lifts is said twice.
     func sendFingers(_ fingers: Fingers, again: Bool) {
-        guard sessionWantsInput, !holdsPicture else { return }
+        guard sessionWantsInput, !picturePaused else { return }
         #if DEBUG
         UITestProbe.shared.sentInput()
         #endif
@@ -1322,6 +1332,7 @@ final class ConnectionManager: ObservableObject {
     /// The user wants the PC to change something. It shows as on its way
     /// until the PC says that it is so.
     func choose(_ kind: ScreenControls.Kind, _ value: UInt8) {
+        guard !picturePaused else { return }
         // The tour ends because of a failure, and says so to the PC. The person
         // still has to read what went wrong.
         if kind != .tour, kind != .sound { clearScreenFailure() }
@@ -1369,6 +1380,7 @@ final class ConnectionManager: ObservableObject {
 
     /// Sends what the PC hasn't read yet, four times a second.
     private func askForScreen() {
+        guard !picturePaused else { return }
         settleScreen()
         var now = screen
         let ask = now.ask()
@@ -1429,6 +1441,7 @@ final class ConnectionManager: ObservableObject {
 
     /// The PC falls silent only for a device that plays its sound.
     private func tellWhereSoundPlays() {
+        guard !picturePaused else { return }
         let plays = sessionWantsAudio && !audioStats.blocked && (audioPreference ?? UserDefaults.standard.flag(forKey: "playPCaudio"))
         guard screen.hasHeard, screen.can(.sound), soundTold != plays else { return }
         soundTold = plays
@@ -1815,6 +1828,7 @@ final class ConnectionManager: ObservableObject {
         if waitsForGraphicsCard { problem = nil }
         releasePicture()
         state = .connected
+        resumePictureControls()
         screen.pictureCame()
         streamingSince = Date()
         // A reconnect attempt that streams ends its cycle.
@@ -1976,6 +1990,7 @@ final class ConnectionManager: ObservableObject {
         pcGraphicsCard = nil
         graphicsCardFreeAt = nil
         saysItRestarts = false
+        restartDuringHold = false
         deferredStall = false
         askedAfterStall = false
         pcSentVideo = false
@@ -2021,6 +2036,8 @@ final class ConnectionManager: ObservableObject {
         let metrics = ReceiverMetrics()
         let assembler = FrameAssembler()
         let audio = wantsAudio ? AudioPlayer() : nil
+        waitingForReplacement = holdsPicture
+        if waitingForReplacement { audio?.setEnabled(false) }
         audio?.onError = { [weak self] message in
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
@@ -2055,6 +2072,7 @@ final class ConnectionManager: ObservableObject {
             }
             // Capture only the scalars we need — avoids sending CVPixelBuffer across boundary
             let ts = timestampUs
+            let decodedAt = ProcessInfo.processInfo.systemUptime
             metrics.recordDecoded(at: ControlChannel.clientNowUs(), captureUs: ts)
             let frameWidth = CVPixelBufferGetWidth(pixelBuffer)
             let frameHeight = CVPixelBufferGetHeight(pixelBuffer)
@@ -2062,11 +2080,12 @@ final class ConnectionManager: ObservableObject {
                 guard self.currentAttempt.withLock({ $0 == connectionID }) else { return }
                 self.debugState.decodedFrames += 1
                 self.debugState.lastDecodedTimestampUs = ts
-                self.lastFrameAt = ProcessInfo.processInfo.systemUptime
+                self.lastFrameAt = decodedAt
                 if self.pcRestarting { self.record(.info, "ctrl", "Picture back after the PC's stream restart") }
                 self.clearRestartNotice()
+                if self.restartDuringHold { self.restartDuringHold = false }
                 if self.debugState.decodedFrames == 1 {
-                    self.firstFrameAt = ProcessInfo.processInfo.systemUptime
+                    self.firstFrameAt = decodedAt
                     self.record(.info, "decode", "First frame decoded successfully" + self.attemptTimings)
                     self.endNoVideoStep("video")
                     self.noVideoFallback = nil
@@ -2085,7 +2104,10 @@ final class ConnectionManager: ObservableObject {
                         decodeDepth: self.videoDecoder?.decodeDepth ?? 0
                     )
                 }
-                if self.signalLost { self.signalLost = false }
+                if self.signalLost {
+                    self.signalLost = false
+                    self.resumePictureControls()
+                }
                 self.degradedSinceUs = nil
                 if Int(self.videoSize.width) != frameWidth || Int(self.videoSize.height) != frameHeight {
                     self.videoSize = CGSize(width: frameWidth, height: frameHeight)
@@ -2116,7 +2138,8 @@ final class ConnectionManager: ObservableObject {
                 // callback. A network gap has its own liveness deadline.
                 guard let held = self.videoDecoder?.keyframeWaitUs, held >= VideoDecoder.reconnectAfterUs else { return }
                 let last = self.controlChannel?.lastHeartbeatAtUs.withLock { $0 } ?? 0
-                if self.saysItRestarts || self.signalLost || (last > 0 && ControlChannel.clientNowUs() &- last > self.livenessTimeoutUs) {
+                let silent = last > 0 && ControlChannel.clientNowUs() &- last > self.livenessTimeoutUs
+                if self.saysItRestarts || self.restartDuringHold || self.signalLost || silent {
                     self.deferredStall = true
                     self.askedAfterStall = false
                     return
@@ -2212,11 +2235,26 @@ final class ConnectionManager: ObservableObject {
                 self.record(.info, "ctrl", message)
             }
         }
+        let originalPC = attemptPC
         channel.onSessionEstablished = { [weak self, weak channel, weak receiver, weak assembler, weak decoder, weak connection] info in
+            // The person's code chooses the PC, as in `submitPairing`. This
+            // queue lets the video in and has to know it by itself.
+            let expectedPC = channel?.retriedWithCode == true ? nil : originalPC
             let tablet = info.hostCaps & HelloAck.hostCapTablet != 0
             let hasDeck = info.hostCaps & HelloAck.hostCapDeck != 0
             let noPicture = tablet || onlyDeck && hasDeck
-            if noPicture {
+            let acceptedAt = ProcessInfo.processInfo.systemUptime
+            let pairing = connection.flatMap { $0.hasSession ? $0.hostId : nil }.map(PairingStore.reference)
+            var info = info
+            // Its keys show which PC it is, as a token given back does.
+            let isSamePC = !isUSB && PairingStore.valid(pairingToken) && (pairing == pairingToken || connection?.isOffered == true)
+            // Or it is one this iPad has a key for, met where an older pairing is saved.
+            let isKnownPC = !isUSB && PairingStore.valid(pairingToken) && connection?.hadKey == true
+            if let pairing {
+                let expectedPrivatePC = expectedPC.flatMap { PairingStore.privateHost($0.pairing) } != nil
+                info.authToken = !expectedPrivatePC && (isSamePC || isKnownPC) ? pairingToken : pairing
+            }
+            if noPicture || expectedPC?.accepts(info) == false {
                 // Only the media demultiplexer checks this id. Leave it closed
                 // for video AND audio, even if a stale packet gets through.
                 receiver?.setAcceptedSessionId(0)
@@ -2227,14 +2265,6 @@ final class ConnectionManager: ObservableObject {
                 assembler?.framePeriodUs = 1_000_000 / UInt64(max(1, info.streamConfig.fps))
                 receiver?.setAcceptedSessionId(info.sessionId)
             }
-            let acceptedAt = ProcessInfo.processInfo.systemUptime
-            let pairing = connection.flatMap { $0.hasSession ? $0.hostId : nil }.map(PairingStore.reference)
-            var info = info
-            // Its keys show which PC it is, as a token given back does.
-            let isSamePC = !isUSB && PairingStore.valid(pairingToken) && (pairing == pairingToken || connection?.isOffered == true)
-            // Or it is one this iPad has a key for, met where an older pairing is saved.
-            let isKnownPC = !isUSB && PairingStore.valid(pairingToken) && connection?.hadKey == true
-            if let pairing { info.authToken = isSamePC || isKnownPC ? pairingToken : pairing }
             let cameraWay = Self.cameraWay(in: connection)
             if let hostId = pairing.flatMap(PairingStore.privateHost) {
                 KnownPCs.connectedPrivately(hostId, names: [info.hostName])
@@ -2247,12 +2277,15 @@ final class ConnectionManager: ObservableObject {
             }
             Task { @MainActor [info] in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
-                if let held = self.heldPairing, held != info.authToken { self.releasePicture() }
+                // Older PCs need not repeat the token they just accepted.
+                let identity = PairingStore.valid(info.authToken) ? info.authToken : expectedPC?.pairing
+                if let held = self.heldPairing, held != identity { self.releasePicture() }
                 // An automatic try streams only from the PC it expects,
                 // whatever answered at that address.
                 if let expected = self.attemptPC, !expected.accepts(info) {
                     self.record(.warning, "connection", "pc_return result=other_pc")
                     self.disconnect(.otherPC)
+                    self.endReconnectCycle()
                     self.problem = .noReply(usb: false)
                     self.noteSilentPC()
                     return
@@ -2273,6 +2306,10 @@ final class ConnectionManager: ObservableObject {
                 self.noVideoFallback = !noPicture && !isUSB && info.hostCaps & HelloAck.hostCapMediaSize != 0
                     ? NoVideoFallback(wait: self.timing.noVideoStepSeconds) : nil
                 let sessionToken = PairingStore.valid(info.authToken) ? info.authToken : pairingToken
+                // Wi-Fi PCs can accept a saved pairing without sending it
+                // back. A cable, by itself, says nothing about the PC on it.
+                let pictureToken = isUSB ? info.authToken : sessionToken
+                self.picturePairing = PairingStore.valid(pictureToken) ? pictureToken : nil
                 if self.noVideoFallback != nil, PairingStore.valid(sessionToken) {
                     self.startWithRememberedSize(connectionID, address: .init(host: normalizedHost, port: port),
                                                  pairing: sessionToken)
@@ -2283,7 +2320,8 @@ final class ConnectionManager: ObservableObject {
                 self.livenessTimeoutUs = UInt64(info.livenessTimeoutMs) * 1000
                 self.movedLookup?.cancel()
                 self.hostInfo = info
-                if let cameraWay {
+                self.sessionCamera = cameraWay
+                if !self.picturePaused, let cameraWay {
                     self.camera.connected(to: self.sessionComputer?.fullInText ?? info.hostName, send: cameraWay)
                 }
                 self.notPrivate = pairing != nil || !PrivateConnection.isOn ? nil : NotPrivate(info)
@@ -2382,6 +2420,7 @@ final class ConnectionManager: ObservableObject {
                    !expected.mayAskForCode || !(pc.isEmpty || expected.name == nil || pc == expected.name) {
                     self.record(.warning, "connection", "pc_return result=other_pc")
                     self.disconnect(.otherPC)
+                    self.endReconnectCycle()
                     self.problem = .noReply(usb: false)
                     self.noteSilentPC()
                     return
@@ -2392,6 +2431,7 @@ final class ConnectionManager: ObservableObject {
                     self.record(.warning, "connection", "The PC at the new address isn't the saved one: it asked for pairing")
                     if self.leaveRememberedAddress(.otherPC, result: "other_pc") { return }
                     self.disconnect(.otherPC)
+                    self.endReconnectCycle()
                     self.problem = .noReply(usb: false)
                     self.noteSilentPC()
                     return
@@ -2414,6 +2454,8 @@ final class ConnectionManager: ObservableObject {
                     // The saved pairing stays until a code replaces it: it
                     // may belong to another PC that had this address.
                     self.movedLookup?.cancel()
+                    // The old picture would cover the screen for the code.
+                    self.releasePicture()
                     self.awaitingPairing = true
                     let prompt = self.pairingPrompt ?? PairingModel()
                     prompt.kind = self.attemptComputer?.kind
@@ -2503,6 +2545,9 @@ final class ConnectionManager: ObservableObject {
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
                 self.record(.info, "ctrl", "Host BYE (\(reason))")
                 if let stop { return self.askPerson(stop, isUSB: isUSB) }
+                // An error can be the PC reporting a lost link first.
+                // Every deliberate goodbye ends the wait immediately.
+                if reason != .error { self.releasePicture() }
                 let failure = ConnectionProblem.pcGoodbye(reason)
                 switch reason {
                 case .hostShuttingDown:
@@ -2580,6 +2625,7 @@ final class ConnectionManager: ObservableObject {
                 }
                 self.saysItRestarts = heartbeat.notice == Heartbeat.noticeRestarting
                 if self.saysItRestarts {
+                    if self.videoDecoder?.keyframeWaitUs != nil { self.restartDuringHold = true }
                     self.noteRestartNotice()
                 } else {
                     self.clearRestartNotice()
@@ -2631,7 +2677,7 @@ final class ConnectionManager: ObservableObject {
         channel.onDeck = { [weak self] message in
             Task { @MainActor in
                 guard let self, self.currentAttempt.withLock({ $0 == connectionID }) else { return }
-                self.deck.hear(message)
+                if !self.picturePaused { self.deck.hear(message) }
             }
         }
         connection?.onRenewed = { [weak self, weak channel] in
@@ -2857,6 +2903,7 @@ final class ConnectionManager: ObservableObject {
     }
 
     private func startDeck(with computer: String, over channel: ControlChannel?) {
+        guard !picturePaused else { return }
         deck.onShow = { [weak self] full in
             guard let self, full != self.sessionOnlyDeck || self.isSwitchingDeck else { return }
             self.beOnlyDeck(full)
@@ -2978,11 +3025,7 @@ final class ConnectionManager: ObservableObject {
                         self.debugState.datagramsReceived == 0 && snapshot.datagrams > 0
                     let firstAssembled =
                         self.debugState.assembledFrames == 0 && snapshot.assembled > 0
-                    self.debugState.datagramsReceived += snapshot.datagrams
-                    self.debugState.datagramBytesReceived += snapshot.datagramBytes
-                    self.debugState.assembledFrames += snapshot.assembled
-                    self.debugState.assembledFrameBytes += snapshot.assembledBytes
-                    self.debugState.decodePackets += snapshot.parsed
+                    self.debugState.add(snapshot)
 
                     if firstDatagrams {
                         let linkName = self.mediaLink?.isUSB == true ? "USB" : "UDP"
@@ -3082,7 +3125,18 @@ final class ConnectionManager: ObservableObject {
                 // Its goodbye got lost.
                 followModeChange()
             } else if !signalLost {
+                // After a gap the video can be back before the heartbeat.
+                // Even a still desktop repeats its picture within 750 ms.
+                if firstFrameAt != nil, let lastFrameAt,
+                   ProcessInfo.processInfo.systemUptime - lastFrameAt < 1 { return }
                 signalLost = true
+                if state == .connected, firstFrameAt != nil {
+                    waitingForReplacement = true
+                    camera.disconnected()
+                    deck.stop()
+                    audioPlayer?.setEnabled(false)
+                    StaysAwake.forPicture = false
+                }
                 #if DEBUG
                 UITestProbe.shared.signalLost()
                 #endif
@@ -3094,6 +3148,18 @@ final class ConnectionManager: ObservableObject {
                 // start the reconnect cycle.
                 beginReconnect(.pcStoppedResponding)
             }
+        } else if signalLost, waitingForReplacement {
+            // The PC answers and can't send a picture yet. The wait for one
+            // begins once it can.
+            if waitingForCapture {
+                degradedSinceUs = now
+                return
+            }
+            // A heartbeat isn't a picture. Even a quiet desktop must send a
+            // fresh frame before input, buttons and sound can follow it.
+            if let since = degradedSinceUs, now &- since >= 10_000_000 {
+                return beginReconnect(.pcStoppedResponding, end: .pictureStalled)
+            }
         } else if signalLost {
             signalLost = false
             degradedSinceUs = nil
@@ -3102,14 +3168,15 @@ final class ConnectionManager: ObservableObject {
 
         // Give a restart or a short gap the rest of a ten-second hold.
         // The missing-heartbeat deadline above always takes precedence.
-        if deferredStall, state == .connected, sinceUs <= livenessTimeoutUs {
+        if deferredStall, state == .connected {
             guard let held = videoDecoder?.keyframeWaitUs, held >= VideoDecoder.reconnectAfterUs else {
                 deferredStall = false
                 return
             }
             if held >= 10_000_000 {
+                record(.warning, "decode", "Picture held 10 s without a keyframe — reconnecting")
                 beginReconnect(.pcStoppedResponding, end: .pictureStalled)
-            } else if !saysItRestarts && !askedAfterStall {
+            } else if sinceUs <= livenessTimeoutUs && !saysItRestarts && !askedAfterStall {
                 askedAfterStall = true
                 channel.sendKeyframeRequest(streamEpoch: 0, lastCompleteSeq: 0, reason: .resume)
             }
@@ -3157,7 +3224,13 @@ final class ConnectionManager: ObservableObject {
         #endif
         let target = mediaLink?.isUSB == true ? wifiForCablePC : lastTarget
         let auto = autoReconnectEnabled
-        if target != nil && failure == nil { holdPicture() }
+        // Even without Wi-Fi, the same cable can come straight back.
+        // A second failure before its first frame ends the wait.
+        if holdsPicture {
+            releasePicture()
+        } else if reason == .cableUnplugged || (target != nil && (failure == nil || failure == .pcEndedSessionOnError)) {
+            holdPicture()
+        }
         // Support logs keep the original wording so reports stay comparable.
         let logged: String
         switch reason {
@@ -3212,21 +3285,45 @@ final class ConnectionManager: ObservableObject {
     /// Keep the existing Metal view and its last texture. Never copy a
     /// frame, and never let the old picture take input for the new session.
     @Published private(set) var holdsPicture = false
-    @Published private(set) var showsPictureWait = false
+    private var heldCablePicture = false
+    private var sessionCamera: CameraFeed.Send?
+    private var waitingForReplacement = false
+    var picturePaused: Bool { holdsPicture || waitingForReplacement }
+    /// Back after a gap, but locked or without a screen to show.
+    var waitingForCapture: Bool {
+        signalLost && waitingForReplacement && (pcLocked || pcNoDisplay || pcGraphicsCard != nil)
+    }
+    var showsPictureWait: Bool {
+        holdsPicture || (signalLost && waitingForReplacement && picturePairing != nil && autoReconnectEnabled && !pcLocked)
+    }
+
+    /// A new session can carry sound and buttons before it has a picture.
+    /// Keep them off until the replacement frame, even if the wait UI expires.
+    private func resumePictureControls() {
+        guard waitingForReplacement, let info = hostInfo else { return }
+        waitingForReplacement = false
+        StaysAwake.forPicture = UserDefaults.standard.flag(forKey: "keepScreenAwake")
+        if let sessionCamera {
+            camera.connected(to: sessionComputer?.fullInText ?? info.hostName, send: sessionCamera)
+        }
+        if sessionHasDeck { startDeck(with: info.hostName, over: controlChannel) }
+        if audioPreference ?? UserDefaults.standard.flag(forKey: "playPCaudio") { audioPlayer?.setEnabled(true) }
+        tellWhereSoundPlays()
+    }
+
+    private var picturePairing: Data?
     private var heldPairing: Data?
     private var pictureWait: Task<Void, Never>?
 
     private func holdPicture() {
         guard state == .connected, autoReconnectEnabled, isForeground, !pcLocked,
               !sessionTabletMode, !sessionOnlyDeck, screen.changingTo == nil,
-              let token = hostInfo?.authToken, PairingStore.valid(token) else { return }
+              let token = picturePairing else { return }
         heldPairing = token
+        heldCablePicture = mediaLink?.isUSB == true
         holdsPicture = true
         pictureWait = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
-            guard !Task.isCancelled else { return }
-            self?.showsPictureWait = true
-            try? await Task.sleep(for: .seconds(3.5))
+            try? await Task.sleep(for: .seconds(5))
             guard !Task.isCancelled else { return }
             self?.releasePicture()
         }
@@ -3238,7 +3335,7 @@ final class ConnectionManager: ObservableObject {
         pictureWait = nil
         heldPairing = nil
         holdsPicture = false
-        showsPictureWait = false
+        heldCablePicture = false
     }
 
     /// Finds out what this iPad can know by itself about the PC that went
@@ -3311,6 +3408,9 @@ final class ConnectionManager: ObservableObject {
         let cycleID = UUID()
         reconnectCycleID = cycleID
         reconnectFailure = failure
+        // Keep the identity beyond the short visual hold, through all retries.
+        // An address chosen by its name alone has none to insist on.
+        let returningPairing = heldPairing.flatMap { savedPairing(host: target.host, port: target.port) == $0 ? $0 : nil }
         reconnectTask = Task { @MainActor [weak self] in
             var attemptedHandshake = false
             for attempt in 1...6 {
@@ -3319,6 +3419,9 @@ final class ConnectionManager: ObservableObject {
                 self.problem = .reconnecting(attempt: attempt, of: 6)
                 self.checkWhyLost(target)
                 let backoff = self.timing.reconnectBackoffSeconds(attempt)
+                if let returningPairing, self.savedPairing(host: target.host, port: target.port) != returningPairing {
+                    return self.stopFor(.notRecognized)
+                }
                 if let token = self.provenPairing(target) {
                     // Dial immediately when the PC returns. If the last
                     // handshake failed, give it time before asking again.
@@ -3343,12 +3446,22 @@ final class ConnectionManager: ObservableObject {
                     case .other?: return self.stopFor(.notRecognized)
                     case .unreadable?: return self.stopFor(.pairingsUnreadable)
                     case .older?:
+                        // The saved pairing wasn't confirmed. Any pairing
+                        // that follows starts without the old PC's picture.
+                        self.releasePicture()
                         self.expect(target, token: token, move: nil, mayAskForCode: true)
                         self.startAttempt(.udp(host: target.host, port: target.port))
                     }
                 } else {
                     try? await Task.sleep(for: .seconds(backoff))
                     guard self.reconnectCycleID == cycleID else { return }
+                    if let returningPairing {
+                        guard self.savedPairing(host: target.host, port: target.port) == returningPairing else {
+                            return self.stopFor(.notRecognized)
+                        }
+                        self.pendingPC = ExpectedPC(pairing: returningPairing, name: nil,
+                                                    mayAskForCode: PairingStore.privateHost(returningPairing) == nil)
+                    }
                     self.startAttempt(.udp(host: target.host, port: target.port))
                 }
                 attemptedHandshake = true
@@ -4021,7 +4134,12 @@ final class ConnectionManager: ObservableObject {
     private func problemChanged() {
         stopCardSearch()
         if let problem, holdsPicture {
-            if case .reconnecting = problem {} else { releasePicture() }
+            switch problem {
+            case .reconnecting: break
+            // With no Wi-Fi address, keep the cable advice ready underneath.
+            case .lost(.cableUnplugged), .usbFailed: break
+            default: releasePicture()
+            }
         }
         stopWake()
         if problem != .pcAsleep { sleepingCablePC = nil }
@@ -4041,7 +4159,9 @@ final class ConnectionManager: ObservableObject {
     /// user started goes on.
     func automaticReconnectChanged() {
         guard !autoReconnectEnabled else { return refreshPCRecovery() }
+        let returningOnCable = holdsPicture && mediaLink?.isUSB == true
         releasePicture()
+        if returningOnCable { return cancel() }
         let cycling = reconnectCycleID != nil
         // The cycle takes in an attempt's problem only once its wait is over.
         let failure = ConnectionProblem.kept(reconnectFailure, after: problem)
@@ -4193,9 +4313,10 @@ final class ConnectionManager: ObservableObject {
     func preview(_ state: ConnectionState = .disconnected, pc: String? = "STUDIO-PC", seen: Bool = false, answered: Bool = false,
                  slow: Bool = false, returning: Bool = false, lost: LostPC? = nil, problem: ConnectionProblem? = nil,
                  wake: WakeState? = nil, deckOnly: Bool = false, watching: Bool = false, cable: Bool = false, cableIsIn: Bool = false, cableWait: CableWait? = nil,
-                 noPictures: Int = 0, signalLost: Bool = false, isPrivate: Bool = false) {
+                 noPictures: Int = 0, signalLost: Bool = false, holding: Bool = false, isPrivate: Bool = false) {
         attemptPrivatePCs = isPrivate ? [Id16(Array(repeating: 1, count: 16))!] : []
         self.signalLost = signalLost
+        holdsPicture = holding
         attemptPCName = pc
         attemptPCKnown = pc != nil
         attemptPCProves = watching || lost != nil
@@ -4233,7 +4354,8 @@ final class ConnectionManager: ObservableObject {
         if let accepted = sessionAcceptedAt { text += " ms_since_accept=\(Int((now - accepted) * 1000))" }
         let first = streamCounters.first
         for (step, at) in [("datagram", first.datagram), ("assembly", first.assembly), ("decode", firstFrameAt)] {
-            if let at { text += " first_\(step)_ms=\(Int((at - attemptStartedAt) * 1000))" }
+            let elapsed = at.map { String(Int(($0 - attemptStartedAt) * 1000)) } ?? "-"
+            text += " first_\(step)_ms=\(elapsed)"
         }
         return text
     }
@@ -4258,6 +4380,8 @@ final class ConnectionManager: ObservableObject {
                     self.armConnectTimeout(seconds: self.timing.connectTimeoutSeconds)
                     return
                 }
+                // The last fragments can have arrived since the 4 Hz flush.
+                self.debugState.add(self.streamCounters.drain())
                 let debug = self.debugState
                 let handshakeDone = self.hostInfo != nil
                 let isUSB = self.transportMode == "USB"
@@ -4365,10 +4489,11 @@ final class ConnectionManager: ObservableObject {
     }
 
     func cancel() {
+        let stoppedCable = heldCablePicture || mediaLink?.isUSB == true
         releasePicture()
         stopWake()
         wifiBeforeCable = nil
-        if mediaLink?.isUSB == true { pauseCable() }
+        if stoppedCable { pauseCable() }
         cableWait = nil
         timeoutTask?.cancel()
         screen.end()
@@ -4434,7 +4559,7 @@ final class ConnectionManager: ObservableObject {
         audioPreference = enabled
         guard !sessionDrawingMode || state == .disconnected else { return }
         if !enabled || sessionWantsAudio {
-            audioPlayer?.setEnabled(enabled)
+            audioPlayer?.setEnabled(enabled && !picturePaused)
             audioStats.playing = false
             tellWhereSoundPlays()
         } else if state != .disconnected {
@@ -4618,7 +4743,7 @@ final class ConnectionManager: ObservableObject {
     /// mode, and comes back.
     func disconnect(_ end: AttemptEnd = .userDisconnect, forTheMode: Bool = false) {
         stopCardSearch()
-        if end == .userDisconnect || end == .pcGoodbye || end == .connectTimeout { releasePicture() }
+        if end == .userDisconnect || end == .connectTimeout || forTheMode { releasePicture() }
         // Still checking the remembered address: nothing went out yet.
         if redirectCheck != nil {
             redirectCheck = nil
@@ -4707,7 +4832,10 @@ final class ConnectionManager: ObservableObject {
         degradedSinceUs = nil
         prevCounters = FrameAssembler.Counters()
         hostInfo = nil
+        picturePairing = nil
         camera.disconnected()
+        sessionCamera = nil
+        waitingForReplacement = false
         notPrivate = nil
         hostStreamConfig = nil
         StaysAwake.forPicture = false
@@ -4758,8 +4886,9 @@ final class ConnectionManager: ObservableObject {
 
     private func recordStreamSummary(reason: String) {
         let counters = frameAssembler?.counters.withLock { $0 } ?? .init()
+        let extra = frameAssembler?.extraRepairs.withLock { $0 } ?? .init()
         let clock = controlChannel?.clockSnapshot.withLock { $0 }
-        SupportDiagnostics.shared.record("info", "stream", "reason=\(reason) state=\(state) transport=\(transportMode) session_id=\(hostInfo?.sessionId ?? 0) decoded=\(debugState.decodedFrames) assembled=\(debugState.assembledFrames) datagrams=\(debugState.datagramsReceived) bytes=\(debugState.datagramBytesReceived) fps=\(fps) size=\(videoSize) depth=\(videoDecoder?.decodeDepth ?? 0) dropped=\(counters.framesDropped) mismatched_count_frags=\(frameAssembler?.mismatchedCountFragments.withLock { $0 } ?? 0) repaired=\(counters.fragsRepaired) nacks=\(counters.nacksSent) jitter_us=\(counters.jitterUs) rtt_us=\(clock?.rttUs ?? 0) e2e_ms=\(lagMs) audio=\(audioStats) thermal=\(ProcessInfo.processInfo.thermalState.rawValue) low_power=\(ProcessInfo.processInfo.isLowPowerModeEnabled)")
+        SupportDiagnostics.shared.record("info", "stream", "reason=\(reason) state=\(state) transport=\(transportMode) session_id=\(hostInfo?.sessionId ?? 0) decoded=\(debugState.decodedFrames) assembled=\(debugState.assembledFrames) datagrams=\(debugState.datagramsReceived) bytes=\(debugState.datagramBytesReceived) fps=\(fps) size=\(videoSize) depth=\(videoDecoder?.decodeDepth ?? 0) dropped=\(counters.framesDropped) mismatched_count_frags=\(frameAssembler?.mismatchedCountFragments.withLock { $0 } ?? 0) repaired=\(counters.fragsRepaired) repair_already_present=\(extra.alreadyPresent) repair_after_delivery=\(extra.afterDelivery) original_after_repair=\(extra.originalAfterRepair) nacks=\(counters.nacksSent) jitter_us=\(counters.jitterUs) rtt_us=\(clock?.rttUs ?? 0) e2e_ms=\(lagMs) audio=\(audioStats) thermal=\(ProcessInfo.processInfo.thermalState.rawValue) low_power=\(ProcessInfo.processInfo.isLowPowerModeEnabled)")
     }
 
     private func record(_ level: DiagnosticLevel, _ category: String, _ message: String) {

@@ -271,9 +271,9 @@ struct Trouble: Equatable {
                 self = Trouble("moon.zzz", "Trying to wake your computer", "This can take up to a minute.",
                                waiting: pc.map { "Waiting for \($0.inText)" } ?? "Waiting for your PC", action: nil)
             case .timedOut:
-                self = Trouble("moon.zzz", "No answer after a minute", "Press a key on it, then try again.")
+                self = Trouble("moon.zzz", "No answer after a minute", "Wake your computer, then try again.")
             case .failed:
-                self = Trouble("wifi.slash", "Couldn't send the wake request", "Press a key on it, then try again.")
+                self = Trouble("wifi.slash", "Couldn't send the wake request", "Wake your computer, then try again.")
             }
             if isPrivate, wake == .timedOut || wake == .failed {
                 otherwise = .forgetPC

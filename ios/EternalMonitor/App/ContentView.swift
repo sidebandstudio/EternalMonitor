@@ -12,7 +12,8 @@ struct ContentView: View {
 
     /// Also between two sessions, while the PC changes its mode.
     private var showsControls: Bool {
-        !connectionManager.showsOnlyDeck && !connectionManager.missesDeck
+        (!connectionManager.picturePaused || connectionManager.waitingForCapture)
+            && !connectionManager.showsOnlyDeck && !connectionManager.missesDeck
             && (connectionManager.state == .connected || connectionManager.modeOnItsWay != nil)
     }
 
@@ -27,7 +28,7 @@ struct ContentView: View {
 
     /// A phone is asked once what it is to be.
     private var asksForRole: Bool {
-        onlyDeck == nil && !connectionManager.sessionWantsOnlyDeck && isPhone
+        !connectionManager.picturePaused && onlyDeck == nil && !connectionManager.sessionWantsOnlyDeck && isPhone
             && connectionManager.state == .connected && connectionManager.sessionHasDeck
     }
 

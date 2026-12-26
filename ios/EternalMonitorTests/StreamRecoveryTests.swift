@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import EternalMonitor
 
@@ -38,6 +39,166 @@ final class StreamRecoveryTests: XCTestCase {
         XCTAssertLessThan(firstPicture, 5, "the first picture took \(firstPicture) s")
         addTeardownBlock { await MainActor.run { manager.cancel() } }
         return manager
+    }
+
+    func testAHeartbeatAloneDoesNotMakeTheFrozenPictureInteractive() async throws {
+        let host = FakeUDPHost()
+        let manager = try await streaming(host, hostCaps: HelloAck.hostCapDeck)
+        XCTAssertTrue(manager.deck.isConnected)
+        try await until("lost heartbeats", seconds: 6) { manager.signalLost }
+        XCTAssertFalse(manager.sessionHasControl)
+        XCTAssertFalse(manager.deck.isConnected)
+        host.sendHeartbeat(notice: Heartbeat.noticeRestarting)
+        try await until("the PC answered", seconds: 2) { manager.pcRestarting }
+        XCTAssertFalse(manager.sessionHasControl)
+        XCTAssertFalse(manager.deck.isConnected)
+        host.sendHeartbeat()
+        host.sendFrame(try twoGOPs()[4], seq: 2, isKeyframe: true)
+        try await until("the picture returned", seconds: 2) {
+            manager.debugState.decodedFrames >= 2 && !manager.signalLost && manager.deck.isConnected
+        }
+        XCTAssertEqual(manager.state, .connected)
+    }
+
+    /// The video can be back before the heartbeat. The controls stay on.
+    func testPicturesWithoutHeartbeatsKeepTheControls() async throws {
+        let host = FakeUDPHost()
+        let manager = try await streaming(host, hostCaps: HelloAck.hostCapDeck)
+        defer { manager.cancel() }
+        var stops = 0
+        let watch = manager.deck.$isConnected.dropFirst().sink { if !$0 { stops += 1 } }
+        defer { watch.cancel() }
+        host.sendHeartbeat()
+        let frame = try twoGOPs()[4]
+        for seq in 2...46 {
+            try await Task.sleep(for: .milliseconds(100))
+            host.sendFrame(frame, seq: UInt32(seq), isKeyframe: true)
+        }
+        try await until("the last picture", seconds: 2) { manager.debugState.decodedFrames == 46 }
+        XCTAssertEqual(stops, 0)
+        XCTAssertFalse(manager.signalLost)
+    }
+
+    /// A gap, and then the PC says that it is locked. It is still there, and
+    /// its picture comes back once somebody unlocks it.
+    func testALockedPCAfterAGapIsWaitedFor() async throws {
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: "autoReconnect")
+        defaults.set(false, forKey: "autoReconnect")
+        defer { defaults.set(saved, forKey: "autoReconnect") }
+        let host = FakeUDPHost()
+        let manager = try await streaming(host)
+        defer { manager.cancel() }
+        try await until("lost signal", seconds: 6) { manager.signalLost }
+        let start = Date()
+        while manager.state == .connected, Date().timeIntervalSince(start) < 11 {
+            host.sendHeartbeat(notice: Heartbeat.noticePCLocked)
+            try await Task.sleep(for: .milliseconds(350))
+        }
+        XCTAssertEqual(manager.state, .connected)
+        XCTAssertTrue(manager.waitingForCapture)
+        XCTAssertFalse(manager.sessionHasControl)
+        host.sendHeartbeat()
+        host.sendFrame(try twoGOPs()[4], seq: 2, isKeyframe: true)
+        try await until("unlocked picture", seconds: 3) {
+            manager.debugState.decodedFrames == 2 && !manager.signalLost && !manager.pcLocked
+        }
+        XCTAssertFalse(manager.picturePaused)
+    }
+
+    func testTwoShortBreaksGiveEverythingBackBothTimes() async throws {
+        let defaults = UserDefaults.standard
+        let old = ["keepScreenAwake", "controlPC", "playPCaudio"].map { ($0, defaults.object(forKey: $0)) }
+        defer { for (key, value) in old { defaults.set(value, forKey: key) } }
+        defaults.set(true, forKey: "keepScreenAwake")
+        defaults.set(true, forKey: "controlPC")
+        defaults.set(false, forKey: "playPCaudio")
+        let host = FakeUDPHost()
+        let manager = try await streaming(host, hostCaps: HelloAck.hostCapDeck)
+        defer { manager.cancel() }
+        XCTAssertTrue(manager.sessionHasControl)
+        let frame = try twoGOPs()[4]
+        for number in 2...3 {
+            try await until("lost signal", seconds: 6) { manager.signalLost }
+            XCTAssertFalse(manager.sessionHasControl)
+            host.sendHeartbeat()
+            host.sendFrame(frame, seq: UInt32(number), isKeyframe: true)
+            try await until("back") {
+                manager.debugState.decodedFrames == number && !manager.signalLost && manager.deck.isConnected
+            }
+            XCTAssertTrue(manager.sessionHasControl)
+            XCTAssertTrue(StaysAwake.forPicture)
+        }
+    }
+
+    func testRestartNoticeCanEndJustBeforeTheFiveSecondTimer() async throws {
+        let host = FakeUDPHost()
+        let manager = try await streaming(host)
+        let units = try twoGOPs()
+        host.sendFrame(units[1], seq: 2, isKeyframe: false)
+        host.sendFrame(units[3], seq: 4, isKeyframe: false)
+        try await until("the decoder is waiting") {
+            manager.debugState.decodedFrames == 2 && manager.videoDecoder?.keyframeWaitUs != nil
+        }
+        host.sendHeartbeat(notice: Heartbeat.noticeRestarting)
+        try await until("restart") { manager.pcRestarting }
+        host.sendHeartbeat(notice: Heartbeat.noticeRestarting)
+        try await until("approaching the decoder deadline") { (manager.videoDecoder?.keyframeWaitUs ?? 0) > 4_000_000 }
+        host.sendHeartbeat()
+        try await until("PC finished restarting") { !manager.pcRestarting }
+        _ = await Task.detached { host.keyframeRequests(within: 0.4) }.value
+        try await until("past the five-second timer") {
+            (manager.videoDecoder?.keyframeWaitUs ?? 0) > 5_500_000 || manager.state != .connected
+        }
+        guard manager.state == .connected else { return XCTFail("the restarted PC was still answering") }
+        let requests = await Task.detached { host.keyframeRequests(within: 1, count: 1) }.value
+        XCTAssertEqual(requests, [.resume])
+        host.sendFrame(units[4], seq: 5, isKeyframe: true)
+        try await until("the next keyframe") { manager.videoDecoder?.keyframeWaitUs == nil }
+        XCTAssertEqual(manager.state, .connected)
+    }
+
+    func testRestartWaitEndsEvenIfThePCNeverFinishesOrGoesSilent() async throws {
+        for silent in [true, false] {
+            let host = FakeUDPHost()
+            let manager = try await streaming(host)
+            defer { manager.cancel() }
+            let units = try twoGOPs()
+            host.sendFrame(units[1], seq: 2, isKeyframe: false)
+            host.sendFrame(units[3], seq: 4, isKeyframe: false)
+            try await until("the last good frame and then a gap") {
+                manager.debugState.decodedFrames == 2 && manager.videoDecoder?.keyframeWaitUs != nil
+            }
+            let start = Date()
+            host.sendHeartbeat(notice: Heartbeat.noticeRestarting)
+            let pulses = Task.detached {
+                while !silent && !Task.isCancelled {
+                    host.sendHeartbeat(notice: Heartbeat.noticeRestarting)
+                    try? await Task.sleep(for: .milliseconds(500))
+                }
+            }
+            defer { pulses.cancel() }
+            try await until("restart", seconds: 4) { manager.pcRestarting }
+            try await until("the session ended", seconds: 11) { manager.state != .connected }
+            let elapsed = Date().timeIntervalSince(start)
+            XCTAssertTrue((silent ? 7.8...9.5 : 9.8...11.5).contains(elapsed), "silent=\(silent), waited \(elapsed)")
+            XCTAssertEqual(manager.diagnostics.contains { $0.message.contains("heartbeats stopped") }, silent)
+        }
+    }
+
+    func testLateRepairAppearsInTheLocalStreamLog() async throws {
+        let host = FakeUDPHost()
+        let manager = try await streaming(host, hostCaps: HelloAck.hostCapNack)
+        let frame = try twoGOPs()[0]
+        let count = FakeUDPHost.datagrams(of: frame, seq: 1, isKeyframe: true).count
+        host.sendLateRepair(of: frame, seq: 1)
+        try await until("the duplicate arrived") { manager.debugState.datagramsReceived > count }
+        manager.cancel()
+        let report = await SupportDiagnostics.shared.report()
+        let stream = try XCTUnwrap(report.split(separator: "\n").last { $0.contains("[stream] reason=disconnect=") })
+        XCTAssertTrue(stream.contains("repair_after_delivery=1"))
+        XCTAssertTrue(stream.contains("repair_already_present=0"))
+        XCTAssertTrue(stream.contains("original_after_repair=0"))
     }
 
     func testFrozenPictureAsksThePCToRestartTheStream() async throws {

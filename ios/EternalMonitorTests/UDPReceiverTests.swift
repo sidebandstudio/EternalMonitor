@@ -4,6 +4,26 @@ import XCTest
 @testable import EternalMonitor
 
 final class UDPReceiverTests: XCTestCase {
+    func testFirstVideoDatagramBelongsToTheAcceptedSession() throws {
+        let datagrams = MediaDatagrams()
+        let counters = StreamCounters()
+        datagrams.onDatagramReceived = { counters.recordDatagram(bytes: $0) }
+        let packet = try XCTUnwrap(FakeUDPHost.datagrams(of: Data([1]), seq: 1, isKeyframe: true).first)
+        datagrams.handle(packet)
+        datagrams.setAcceptedSessionId(42)
+        datagrams.handle(packet)
+        datagrams.setAcceptedSessionId(41)
+        datagrams.handle(Data(packet.dropLast()))
+        XCTAssertNil(counters.first.datagram)
+        XCTAssertEqual(counters.drain().datagrams, 0)
+        datagrams.handle(packet)
+        XCTAssertEqual(counters.drain().datagrams, 1)
+        let first = try XCTUnwrap(counters.first.datagram)
+        datagrams.handle(packet)
+        XCTAssertEqual(counters.first.datagram, first)
+        XCTAssertNil(counters.first.assembly)
+    }
+
     func testNetworkFrameworkSendsGoodbyeBeforeImmediateStop() throws {
         let server = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
         XCTAssertGreaterThanOrEqual(server, 0)

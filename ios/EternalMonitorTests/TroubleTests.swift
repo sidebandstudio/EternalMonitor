@@ -298,6 +298,14 @@ final class TroubleTests: XCTestCase {
         XCTAssertEqual(Trouble(.pcAsleep).title.english, english)
     }
 
+    func testFailedWakeNamesTheComputerEvenWithoutASavedName() {
+        for status in [ConnectionManager.WakeState.timedOut, .failed] {
+            let card = Trouble(.pcAsleep, wake: status)
+            XCTAssertTrue(card.detail.english.contains("computer"))
+            XCTAssertEqual(card.action, .retry)
+        }
+    }
+
     func testWakeKeepsPrivatePairingRecoveryAvailable() {
         let pc = Computer(name: "Studio", kind: .windows)
         for help in [ConnectionHelp.visible, .unlisted] {

@@ -92,6 +92,33 @@ final class FrameAssembler {
     /// first is logged; the stream summary gives the count. `reset()` keeps it.
     let mismatchedCountFragments = OSAllocatedUnfairLock<Int>(initialState: 0)
 
+    /// Local support log only, cumulative across this session's epochs.
+    struct ExtraRepairs {
+        var alreadyPresent: UInt64 = 0
+        var afterDelivery: UInt64 = 0
+        var originalAfterRepair: UInt64 = 0
+    }
+    let extraRepairs = OSAllocatedUnfairLock(initialState: ExtraRepairs())
+
+    /// Only deliveries count. A sequence below the high water mark may
+    /// have been abandoned. Keep indices, never the image bytes.
+    private struct Delivery {
+        let seq: UInt32
+        let count: UInt16
+        let repairs: Set<UInt16>
+    }
+    private var delivered = [Delivery?](repeating: nil, count: Int(streamRestartGap) + 1)
+
+    private func latePiece(_ seq: UInt32, index: UInt16, count: UInt16, repair: Bool) {
+        guard let frame = delivered[Int(seq) % delivered.count], frame.seq == seq,
+              frame.count == count, index < count else { return }
+        if repair {
+            extraRepairs.withLock { $0.afterDelivery += 1 }
+        } else if frame.repairs.contains(index) {
+            extraRepairs.withLock { $0.originalAfterRepair += 1 }
+        }
+    }
+
     private var pending: [UInt32: PendingFrame] = [:]
     private var pendingBytes = 0
     private var latestCompletedSeq: UInt32 = 0
@@ -146,7 +173,7 @@ final class FrameAssembler {
         var lastFragmentAt: UInt64 = 0
         var contiguous: UInt16 = 0
         var highestIndex: UInt16 = 0
-        var repaired: UInt64 = 0
+        var repairs = Set<UInt16>()
         var gapAt: UInt64?
         var deadline: UInt64?
         var retryAt: UInt64?
@@ -225,7 +252,7 @@ final class FrameAssembler {
         let latestRetired = max(latestCompletedSeq, retiredSeq)
         if latestRetired > 0 {
             if seq == latestRetired {
-                // Duplicate fragment for the frame we just completed — ignore.
+                latePiece(seq, index: index, count: count, repair: isRetransmit)
                 return
             }
             if seq < latestRetired {
@@ -237,7 +264,7 @@ final class FrameAssembler {
                     reset()
                     currentEpoch = epoch
                 } else {
-                    // Genuinely stale/late fragment from the current stream.
+                    latePiece(seq, index: index, count: count, repair: isRetransmit)
                     return
                 }
             }
@@ -256,8 +283,14 @@ final class FrameAssembler {
             return
         }
 
-        tick(at: now)
-        if repairEnabled && retiredSeq > 0 && seq <= retiredSeq { return }
+        // If a request is due for this frame, count its holes after
+        // storing this piece. Expired frames still follow the hold and
+        // retirement schedule shared with the PC.
+        let due = tick(at: now, incoming: (seq, index, count, payload.count))
+        if repairEnabled && retiredSeq > 0 && seq <= retiredSeq {
+            latePiece(seq, index: index, count: count, repair: isRetransmit)
+            return
+        }
         if let existing = pending[seq], existing.fragmentCount != count {
             let ignored = mismatchedCountFragments.withLock { $0 += 1; return $0 }
             if ignored == 1 {
@@ -266,7 +299,14 @@ final class FrameAssembler {
             }
             return
         }
-        if pending[seq]?.fragments[index] != nil { return }
+        if let frame = pending[seq], frame.fragments[index] != nil {
+            if isRetransmit {
+                extraRepairs.withLock { $0.alreadyPresent += 1 }
+            } else if frame.repairs.contains(index) {
+                extraRepairs.withLock { $0.originalAfterRepair += 1 }
+            }
+            return
+        }
         guard payload.count <= Self.maxPendingBytes else { return }
         while (pending[seq] == nil && pending.count >= Self.maxPendingFrames)
             || pendingBytes + payload.count > Self.maxPendingBytes {
@@ -303,7 +343,7 @@ final class FrameAssembler {
         }
         pendingBytes += payload.count
         if isRetransmit {
-            frame.repaired += 1
+            frame.repairs.insert(index)
         } else {
             // RFC 3550 A.8, using microseconds in both clock domains. A fixed
             // clock offset cancels when successive transit times are diffed.
@@ -321,6 +361,7 @@ final class FrameAssembler {
         }
 
         if repairEnabled {
+            if !frame.isComplete, let due { send(due, for: seq, count: count, now: now) }
             if !frame.isComplete && frame.contiguous < frame.highestIndex {
                 beginGap(seq, through: frame.highestIndex, now: now)
             }
@@ -360,6 +401,7 @@ final class FrameAssembler {
 
     func reset() {
         pending.removeAll()
+        delivered = [Delivery?](repeating: nil, count: delivered.count)
         pendingBytes = 0
         latestCompletedSeq = 0
         retiredSeq = 0
@@ -374,10 +416,26 @@ final class FrameAssembler {
 
     /// Called by the receiver's timer even when the last fragment was lost.
     func tick(at instant: UInt64? = nil) {
-        let now = instant ?? nowUs()
+        _ = tick(at: instant ?? nowUs(), incoming: nil)
+    }
+
+    private enum DueRepair { case first, retry }
+
+    private func send(_ due: DueRepair, for seq: UInt32, count: UInt16, now: UInt64) {
+        switch due {
+        case .first: beginGap(seq, through: count - 1, now: now)
+        case .retry: retry(seq, now: now)
+        }
+    }
+
+    private func tick(
+        at now: UInt64, incoming: (seq: UInt32, index: UInt16, count: UInt16, bytes: Int)?
+    ) -> DueRepair? {
+        var afterInsertion: DueRepair?
         for seq in pending.keys.sorted() {
             guard let frame = pending[seq], !frame.isComplete else { continue }
             if repairEnabled {
+                var due: DueRepair?
                 if let deadline = frame.deadline, now >= deadline + stall(of: frame, at: now) {
                     // Retire in sequence order. Expiring a later partial
                     // first must not make an older repair look stale.
@@ -409,13 +467,19 @@ final class FrameAssembler {
                         }
                     }
                 } else if frame.gapAt == nil, now >= frame.createdAt + framePeriodUs {
-                    beginGap(seq, through: frame.fragmentCount - 1, now: now)
+                    due = .first
                 } else if !frame.isKeyframe, let retryAt = frame.retryAt, now >= retryAt, !frame.retried {
-                    retry(seq, now: now)
+                    due = .retry
                 }
-                // A keyframe's requests follow their own schedule, apart from
-                // its hold: one request per retry, never two in one interval.
-                if keyframeRetryDue(seq, at: now) { retry(seq, now: now) }
+                // A keyframe's retry schedule is independent of its hold.
+                if keyframeRetryDue(seq, at: now) { due = .retry }
+                guard let due else { continue }
+                if let incoming, incoming.seq == seq, incoming.count == frame.fragmentCount,
+                   frame.fragments[incoming.index] == nil, incoming.bytes <= Self.maxPendingBytes - pendingBytes {
+                    afterInsertion = due
+                } else {
+                    send(due, for: seq, count: frame.fragmentCount, now: now)
+                }
             } else if now >= frame.lastFragmentAt + Self.staleFrameUs {
                 // Timed from the latest fragment: over a slow USB tunnel a
                 // big keyframe is still arriving long after its first one.
@@ -425,6 +489,7 @@ final class FrameAssembler {
         if repairEnabled { drainReady(at: now) }
         updateDepth()
         reportNoFrameYet(at: now)
+        return afterInsertion
     }
 
     /// See `onNoFrameYet`. Repeats only while fragments still arrive: a PC
@@ -620,13 +685,16 @@ final class FrameAssembler {
             guard let bytes = frame.fragments[index] else { return }
             assembled.append(bytes)
         }
+        if repairEnabled {
+            delivered[Int(seq) % delivered.count] = Delivery(seq: seq, count: frame.fragmentCount, repairs: frame.repairs)
+        }
         latestCompletedSeq = seq
         retiredSeq = max(retiredSeq, seq)
         deliveredAny = true
         droppedBeforeFirstFrame = []
         counters.withLock {
             $0.framesComplete += 1
-            $0.fragsRepaired += frame.repaired
+            $0.fragsRepaired += UInt64(frame.repairs.count)
         }
         onFrameAssembled?(assembled, seq, frame.captureTimestampUs, frame.isKeyframe)
     }

@@ -111,7 +111,6 @@ final class MediaDatagrams {
     func deliver(_ data: Data) {
         switch Wire.classify(data) {
         case .media:
-            onDatagramReceived?(data.count)
             guard let (header, payloadRange) = MediaHeader.decode(data) else {
                 onDatagramIgnored?("Dropped malformed media datagram (\(data.count) bytes)")
                 return
@@ -125,6 +124,8 @@ final class MediaDatagrams {
                 if !reported { onDatagramIgnored?("Dropped media for foreign session \(header.sessionId)") }
                 return
             }
+            // Only this session's video starts the first-picture clock.
+            onDatagramReceived?(data.count)
             assembler?.addFragment(
                 seq: header.frameSeq,
                 index: header.fragIndex,
