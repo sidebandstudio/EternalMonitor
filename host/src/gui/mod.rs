@@ -379,7 +379,7 @@ impl StreamState {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ScreenMode {
+pub enum ScreenMode {
     Mirror,
     Second,
     Tablet,

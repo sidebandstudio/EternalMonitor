@@ -1438,6 +1438,21 @@ impl AnalyzerApp {
         }
     }
 
+    /// The same card in the tray was clicked.
+    #[cfg(any(windows, feature = "test-hooks"))]
+    pub fn choose_in_tray(&mut self, mode: ScreenMode) {
+        let running = crate::stats::PIPELINE_STATS.lock().pipeline_running;
+        self.choose_way(Way::Mode(mode), running);
+    }
+
+    /// The card that is lit in the tray: none while the device shows only its
+    /// buttons.
+    #[cfg(any(windows, feature = "test-hooks"))]
+    pub fn chosen_in_tray(&self) -> Option<ScreenMode> {
+        let buttons = self.control.shared.deck.fills_the_device() == Some(true);
+        (!buttons).then(|| self.screen_mode())
+    }
+
     /// What the device can do, on as many rows as that needs in this language,
     /// and Disconnect across from it, always at the same place.
     fn beside_disconnect(&mut self, ui: &mut Ui, controls: impl FnOnce(&mut Self, &mut Ui)) {

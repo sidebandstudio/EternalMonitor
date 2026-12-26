@@ -21,7 +21,7 @@ use eternal_host::control::{
     CaptureTarget, GuiControl, SharedControl, SupervisorCommand, TabletLeft, VddStatus,
     CAPTURE_VIRTUAL_SENTINEL,
 };
-use eternal_host::gui::{AnalyzerApp, Platform};
+use eternal_host::gui::{AnalyzerApp, Platform, ScreenMode};
 use eternal_host::pairing::{NewPairing, Pairing};
 use eternal_host::settings::{KnownIpad, SettingsFile, Welcome};
 use eternal_host::stats::{PipelineStats, PIPELINE_STATS};
@@ -2136,6 +2136,32 @@ fn a_device_becomes_a_deck_and_a_screen_again(pc: &Pc, results: &mut SnapshotRes
     home.run_steps(4);
     assert_eq!(shared.deck.fills_the_device(), Some(false));
     assert!(chosen(&home, "Graphics tablet") && pc.saved().tablet_mode);
+    assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+
+    // The same from the tray: the mode it had, and another one.
+    let tray = |home: &Harness<'_, AnalyzerApp>| home.state().chosen_in_tray();
+    assert_eq!(tray(&home), Some(ScreenMode::Tablet));
+    shared.deck.sample_on_a_device(Some(true));
+    home.run_steps(4);
+    assert_eq!(tray(&home), None, "it shows its buttons");
+    home.state_mut().choose_in_tray(ScreenMode::Tablet);
+    home.run_steps(4);
+    assert_eq!(shared.deck.fills_the_device(), Some(false));
+    assert_eq!(tray(&home), Some(ScreenMode::Tablet));
+    assert!(commands.try_recv().is_err());
+    for mode in [ScreenMode::Second, ScreenMode::Mirror] {
+        shared.deck.sample_on_a_device(Some(true));
+        home.state_mut().choose_in_tray(mode);
+        home.run_steps(4);
+        assert_eq!(shared.deck.fills_the_device(), Some(false));
+        assert_eq!(tray(&home), Some(mode));
+        assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
+    }
+    // An older app has no buttons to leave.
+    shared.deck.sample_on_a_device(None);
+    home.state_mut().choose_in_tray(ScreenMode::Second);
+    home.run_steps(4);
+    assert_eq!(tray(&home), Some(ScreenMode::Second));
     assert_eq!(commands.try_recv(), Ok(SupervisorCommand::RestartIfOn));
     results.extend_harness(&mut home);
     pc.afresh();
