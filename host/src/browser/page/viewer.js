@@ -46,14 +46,15 @@ function setup(reason) {
   $('viewer').hidden = true;
   $('setup').hidden = false;
   $('heading').textContent = reason && reason !== 'wrong_code' && reason !== 'code_expired' ? w.ended : saved ? w.saved : w.pair;
-  $('status').textContent = reason ? w[reason] || w.lost : saved ? w.savedHint : w.instruction;
+  const explanation = reason === 'timeout' ? w.timeout + ' ' + w.no_answer : w[reason];
+  $('status').textContent = reason ? explanation || w.lost : saved ? w.savedHint : w.instruction;
   $('pairing').hidden = $('rememberRow').hidden = code.disabled = !!saved;
   code.setAttribute('aria-invalid', String(reason === 'wrong_code'));
   const needInvite = !saved && !scan.room && !scan.manual;
   $('start').hidden = $('options').hidden = $('rememberRow').parentElement.hidden = needInvite;
   if (needInvite) {
     $('pairing').hidden = code.disabled = true;
-    const message = reason && !['code_expired', 'left', 'saved_expired'].includes(reason) && w[reason];
+    const message = reason && !['code_expired', 'left', 'saved_expired'].includes(reason) && explanation;
     $('heading').textContent = reason ? w.code_expired : w.pair;
     $('status').textContent = message || (scan.typed ? w.address : w.invite);
   }
@@ -263,9 +264,8 @@ function connect() {
     },
     sound: track => {
       player.srcObject = new MediaStream([track]);
-      player.muted = true;
-      $('mute').textContent = w.sound;
       $('mute').hidden = false;
+      setSound(true);
     },
     input: () => {
       controls = new Controls(started, video, $('typing'));
@@ -386,16 +386,24 @@ $('again').onclick = () => {
   retry();
 };
 
-$('mute').onclick = async () => {
+async function setSound(on) {
   const current = connection;
-  player.muted = !player.muted;
-  if (!player.muted) {
-    try { await player.play(); } catch { player.muted = true; }
-    if (connection !== current) return;
-    if (!player.muted) current.playsSound = true;
+  player.muted = !on;
+  $('mute').textContent = on ? w.mute : w.sound;
+  if (!on) return;
+  try {
+    await player.play();
+    if (connection === current && !player.muted) current.playsSound = true;
+  } catch {
+    if (connection !== current || player.muted) return;
+    // Some browsers require a tap after the track arrives.
+    player.muted = true;
+    $('mute').textContent = w.sound;
+    compact(false);
+    extras(true);
   }
-  $('mute').textContent = player.muted ? w.sound : w.mute;
-};
+}
+$('mute').onclick = () => setSound(player.muted);
 function offerTouch(available) {
   if (available && $('touch').hidden && navigator.maxTouchPoints > 0) {
     $('touch').setAttribute('aria-pressed', 'true');

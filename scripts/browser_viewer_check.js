@@ -192,8 +192,8 @@ async function run() {
     }).catch(() => false);
     check(input, 'clicks, scrolls and types on the PC', input ? undefined : recorded().slice(-600));
     if (await page.isHidden('#more')) await page.click('#toggle');
-    await page.click('#more');
-    await page.click('#mute');
+    if (await page.isHidden('#mute')) await page.click('#more');
+    if (await page.evaluate(() => document.querySelector('audio').muted)) await page.click('#mute');
     await page.waitForFunction(() => document.querySelector('audio').currentTime > 0);
     const audio = await page.evaluate(async () => {
       const player = document.querySelector('audio');
@@ -244,7 +244,7 @@ async function run() {
       const let_go = await until('let go', () => releases() > before, 2500).catch(() => false);
       await page.mouse.up().catch(() => {});
       check(let_go, `a held button is let go ${how}`, { ms: Date.now() - from });
-      if (how.includes('error')) check((await status(page)).includes('went wrong') && !(await open(page)), 'and the form is back');
+      if (how.includes('error')) check((await status(page)).includes('Reload this page') && !(await open(page)), 'and the form is back');
     }
     await page.goto(host.url);
 

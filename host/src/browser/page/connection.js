@@ -31,7 +31,7 @@ export class Connection {
   // `login`: {code, saved, remember, input, audio, width, height}. `pass` is
   // from an earlier login, or empty.
   async open(login, pass) {
-    if (!window.RTCPeerConnection) return this.end('unsupported');
+    if (!window.RTCPeerConnection) return this.end('web_rtc');
     try {
       const peer = this.peer = new RTCPeerConnection({iceServers: []});
       this.session = this.channel('session');

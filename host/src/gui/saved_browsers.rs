@@ -22,8 +22,54 @@ pub(super) fn show(ui: &mut Ui, door: Door) {
     }
 }
 
+// Compare local calendar days. A change of clocks can make a day 23 or 25 hours.
+fn yesterday(today: u32) -> u32 {
+    if today % 100 != 1 {
+        return today.saturating_sub(1);
+    }
+    let year = today / 10000;
+    let month = today / 100 % 100;
+    if month == 1 {
+        return year.saturating_sub(1) * 10000 + 1231;
+    }
+    let last = match month {
+        3 if year.is_multiple_of(400) || year.is_multiple_of(4) && !year.is_multiple_of(100) => 29,
+        3 => 28,
+        5 | 7 | 10 | 12 => 30,
+        _ => 31,
+    };
+    today - 101 + last
+}
+
+fn calendar_label(day: u32, today: u32) -> String {
+    if day == today {
+        return tr("Today").into();
+    }
+    if day == yesterday(today) {
+        return tr("Yesterday").into();
+    }
+    let number = (day % 100).to_string();
+    let args = &[("day", number.as_str())];
+    match day / 100 % 100 {
+        1 => trf("Jan {day}", args),
+        2 => trf("Feb {day}", args),
+        3 => trf("Mar {day}", args),
+        4 => trf("Apr {day}", args),
+        5 => trf("May {day}", args),
+        6 => trf("Jun {day}", args),
+        7 => trf("Jul {day}", args),
+        8 => trf("Aug {day}", args),
+        9 => trf("Sep {day}", args),
+        10 => trf("Oct {day}", args),
+        11 => trf("Nov {day}", args),
+        12 => trf("Dec {day}", args),
+        _ => "–".into(),
+    }
+}
+
 fn rows(ui: &mut Ui, browsers: &[SavedBrowser]) -> Option<Option<[u8; 16]>> {
     let mut action = None;
+    let today = crate::local_time::today();
     widgets::group(ui, tr("Saved browsers"), |ui| {
         for browser in browsers {
             let name = match browser.name.split_once(" on ") {
@@ -34,8 +80,8 @@ fn rows(ui: &mut Ui, browsers: &[SavedBrowser]) -> Option<Option<[u8; 16]>> {
                 None => browser.name.clone(),
             };
             let date = |at| {
-                crate::local_time::day_and_time(at)
-                    .map(|(_, _, date)| date)
+                crate::local_time::calendar_day(at)
+                    .map(|day| calendar_label(day, today))
                     .unwrap_or_else(|| "–".into())
             };
             let details = trf(
@@ -102,6 +148,18 @@ mod tests {
     use crate::i18n::{self, Lang};
     use eframe::egui::{self, accesskit::Role};
     use egui_kittest::{kittest::Queryable, Harness};
+
+    #[test]
+    fn saved_dates_follow_the_local_calendar() {
+        assert_eq!(yesterday(20270101), 20261231);
+        assert_eq!(yesterday(20280301), 20280229);
+        assert_eq!(yesterday(20260301), 20260228);
+        assert_eq!(yesterday(20261201), 20261130);
+        i18n::activate(Lang::En);
+        assert_eq!(calendar_label(20261226, 20261226), "Today");
+        assert_eq!(calendar_label(20261225, 20261226), "Yesterday");
+        assert_eq!(calendar_label(20261224, 20261226), "Dec 24");
+    }
 
     #[test]
     fn a_browser_is_removed_only_after_confirmation() {

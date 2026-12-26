@@ -69,12 +69,19 @@ impl Card {
         }
         let mut action = None;
         match state {
-            State::Unavailable => {
-                widgets::row_note(ui, tr("Browser connections are unavailable."), WARNING)
-            }
-            State::PairingOff => {
-                widgets::row_note(ui, tr("Turn on pairing to connect a browser."), WARNING)
-            }
+            State::Unavailable => widgets::row_note(
+                ui,
+                tr("This version has no address for the browser page."),
+                WARNING,
+            ),
+            State::PairingOff => widgets::row_note(
+                ui,
+                &trf(
+                    "{setting} is off. Turn it on to add a browser.",
+                    &[("setting", tr("Ask new iPads for a code"))],
+                ),
+                WARNING,
+            ),
             State::Connected(name) => {
                 let end = tr("Disconnect");
                 widgets::setting_row(
@@ -105,7 +112,7 @@ impl Card {
                 {
                     widgets::row_note(
                         ui,
-                        tr("Scan the QR code or open this address and enter the six digits."),
+                        tr("Keep this card open and use the same network as your PC. Scan the QR code or enter the full address and the six digits."),
                         TEXT_MUTED,
                     );
                     if self.qr.as_ref().is_none_or(|(url, _)| *url != qr) {

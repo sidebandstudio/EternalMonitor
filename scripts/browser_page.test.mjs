@@ -314,3 +314,12 @@ test('a steady picture earns the original rate with a longer wait on the next tr
     assert.equal(watch(true).restoreRate, true);
   }
 });
+
+test('a missing WebRTC connection is distinct from a missing video codec', async () => {
+  const {Connection} = await page('connection');
+  globalThis.window = {};
+  const reasons = [];
+  const connection = new Connection({leaving() {}, ended: reason => reasons.push(reason)});
+  await connection.open({}, '');
+  assert.deepEqual(reasons, ['web_rtc']);
+});
