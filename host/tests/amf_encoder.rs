@@ -997,12 +997,10 @@ fn assert_still_keyframe(serial: &Serial, encoder: &str) {
         "{encoder}: the still picture came out {still} times, given again {}",
         run.resubmits
     );
-    if eternal_host::encoder::holds_last_frame(encoder) {
-        assert!(
-            run.resubmits >= 1,
-            "{encoder} brought out the keyframe without being given the picture again"
-        );
-    } else {
+    // AMF brings the still picture out by itself where the host can wait for
+    // its output, and otherwise when it is given again. The keyframe above
+    // is there either way.
+    if !eternal_host::encoder::holds_last_frame(encoder) {
         assert_eq!(
             run.resubmits, 0,
             "{encoder} returns each frame, so nothing is given again"

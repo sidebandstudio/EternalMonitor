@@ -149,6 +149,38 @@ fn refusals_and_failed_first_pictures_share_three_tries() {
 }
 
 #[test]
+fn a_returning_amd_card_tries_both_modes_before_a_try_counts() {
+    ffmpeg_next::init().unwrap();
+    let mut card = CardRecovery::default();
+    let mut at = Instant::now();
+    card.failed(at);
+    at += Duration::from_secs(10);
+    let name = "h264_amf";
+    assert!(card.due(at, name, true, &mut None, true));
+    card.starting(name);
+    let mut fast = failed_session();
+    fast.amf_wait = Some(amf::OutputWait::for_test());
+    let frame = capture();
+    assert!(card
+        .picture(Some((Ok(fast), reopen())), &frame, at)
+        .is_none());
+    // The usual settings are due at once, and count as the first try.
+    assert!(card.due(at, name, true, &mut None, true));
+    card.starting(name);
+    assert!(card
+        .picture(Some((Ok(failed_session()), reopen())), &frame, at)
+        .is_none());
+    at += Duration::from_secs(30);
+    assert!(!card.due(at - Duration::from_millis(1), name, true, &mut None, true));
+    assert!(card.due(at, name, true, &mut None, true));
+    card.starting(name);
+    assert!(card
+        .picture(Some((Ok(session()), reopen())), &frame, at)
+        .is_some());
+    assert!(!card.waiting());
+}
+
+#[test]
 fn a_card_that_fails_again_soon_stays_off() {
     ffmpeg_next::init().unwrap();
     for (seconds, retry) in [(1, false), (60, true)] {
@@ -250,11 +282,38 @@ fn a_forced_hevc_encoder_that_refuses_a_resize_gives_way_to_h264() {
 }
 
 #[test]
+fn an_amf_error_after_the_opening_picture_uses_normal_card_recovery() {
+    ffmpeg_next::init().unwrap();
+    let mut tried = Vec::new();
+    stream_until(
+        GpuInfo {
+            encoder_name: "mpeg4".into(),
+            ..GpuInfo::software_fallback()
+        },
+        false,
+        |name| {
+            tried.push(name.to_owned());
+            if name == "libx264" {
+                return None;
+            }
+            let mut state = failed_session();
+            state.frames_submitted = 1;
+            if tried.len() == 1 {
+                state.amf_wait = Some(amf::OutputWait::for_test());
+            }
+            Some(Ok(state))
+        },
+        |encoder| encoder == "libx264",
+    );
+    assert_eq!(tried, ["mpeg4", "libx264"]);
+}
+
+#[test]
 fn a_refused_picture_is_sent_again_or_requested_from_capture() {
     let _alone = crate::supervisor::ENCODE_LOOP_TEST.lock();
     let _audio = crate::audio::STATS_TEST_LOCK.lock();
     ffmpeg_next::init().unwrap();
-    for card in ["h264_amf", "h264_qsv"] {
+    for (card, wait) in [("h264_amf", false), ("h264_amf", true), ("h264_qsv", false)] {
         let shared = SharedControl::new(0, 8_000_000);
         shared.running.store(true, Ordering::SeqCst);
         let generation = crate::supervisor::CURRENT_GENERATION.load(Ordering::SeqCst);
@@ -280,6 +339,9 @@ fn a_refused_picture_is_sent_again_or_requested_from_capture() {
                 if name == "mpeg4" {
                     let mut failed = failed_session();
                     failed.opened_encoder = card.into();
+                    if wait && tried.len() == 1 {
+                        failed.amf_wait = Some(amf::OutputWait::for_test());
+                    }
                     return Ok(failed);
                 }
                 EncoderState::new(
@@ -298,7 +360,12 @@ fn a_refused_picture_is_sent_again_or_requested_from_capture() {
         *PIPELINE_STATS.lock() = previous;
         result.unwrap();
         if card == "h264_amf" {
-            assert_eq!(tried, ["mpeg4", "libx264"]);
+            if wait {
+                // Both AMF modes refused the same opening picture.
+                assert_eq!(tried, ["mpeg4", "mpeg4", "libx264"]);
+            } else {
+                assert_eq!(tried, ["mpeg4", "libx264"]);
+            }
             let frame = rx.blocking_recv().unwrap();
             assert!(frame.is_keyframe);
             assert_eq!(frame.sequence, 1);

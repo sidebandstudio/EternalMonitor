@@ -988,6 +988,7 @@ fn run_encode_loop(
         let on_direct3d =
             encoder.opened_encoder.ends_with("_nvenc") && nvenc::on_direct3d(&encoder.encoder);
         let calling = || on_direct3d.then(|| nvenc::DIRECT3D.enter());
+        let first_submission = encoder.frames_submitted == 0;
         let sent = if ready_packet {
             Ok(())
         } else if on_direct3d && direct3d_fault == Some(encoder.frames_submitted) {
@@ -1016,8 +1017,10 @@ fn run_encode_loop(
             };
             match received {
                 Ok(()) => {
-                    let encode_us = encode_start.elapsed().as_micros();
-                    encoded.get_or_insert_with(|| encode_start.elapsed());
+                    let ready = Instant::now();
+                    let elapsed = ready.duration_since(encode_start);
+                    let encode_us = elapsed.as_micros();
+                    encoded.get_or_insert(elapsed);
                     let packet_bytes = encoder.packet.data().unwrap_or_default();
                     let packet_is_key = encoder.packet.is_key();
                     let (nal_data, is_keyframe) = if opened_is_hevc {
@@ -1092,8 +1095,15 @@ fn run_encode_loop(
                         shared.force_next_idr.store(true, Ordering::SeqCst);
                     }
 
+                    let (timestamp, sequence) =
+                        encoder.packet_origin((raw_frame.timestamp, raw_frame.frame_number));
                     let live = publisher.publish(|stats| {
-                        stats.record_encode(encode_us, nal_data.len(), current_bitrate);
+                        stats.record_encode(
+                            encode_us,
+                            ready.duration_since(timestamp),
+                            nal_data.len(),
+                            current_bitrate,
+                        );
                         shared.sharp_text.encoded();
                         crate::capture::heartbeat(&shared.hb_encode_frame_ms);
                     });
@@ -1110,8 +1120,6 @@ fn run_encode_loop(
                         "Frame encoded"
                     );
 
-                    let (timestamp, sequence) =
-                        encoder.packet_origin((raw_frame.timestamp, raw_frame.frame_number));
                     if returned && sequence < raw_frame.frame_number {
                         // The card keeps a picture back and returned with an
                         // older one. On a still desktop nothing else would
@@ -1148,8 +1156,25 @@ fn run_encode_loop(
                 session_error = Some("NVENC did not reconfigure the session's bitrate".to_string());
             }
         }
+        // AMF can silently ignore a usage it doesn't implement. Check the
+        // first output while we still have its original picture to retry.
+        // Once a picture has come out, a later fault belongs to ordinary
+        // card recovery. Let the returning card use this mode again.
+        let opening_wait = encoder
+            .amf_wait
+            .as_ref()
+            .filter(|_| first_submission && encoded.is_none());
+        if opening_wait.is_some() {
+            session_error.get_or_insert_with(|| "AMF held the opening picture".to_string());
+        }
         if let Some(error) = session_error {
-            if on_direct3d {
+            if let Some(wait) = opening_wait {
+                // Some drivers accept a usage at open but fail on input.
+                // Give the same card its usual settings and the first
+                // picture again before treating this as a card failure.
+                wait.disable();
+                warn!(%error, "Retrying AMF without waiting for output");
+            } else if on_direct3d {
                 nvenc::DIRECT3D.session_failed(&encoder.opened_encoder, &error);
             } else if let Some(change) = encoder.bitrate_change {
                 change.live.refused().store(true, Ordering::Relaxed);
@@ -1176,7 +1201,7 @@ fn run_encode_loop(
             // On an idle desktop this may have been the only changed
             // picture. Reuse it if the card refused it and we still have
             // the buffer. Otherwise ask capture to redraw from its cache.
-            if rejected {
+            if rejected || opening_wait.is_some() {
                 kept_frame = picture;
             }
             if kept_frame.is_none() {
@@ -1192,6 +1217,18 @@ fn run_encode_loop(
         }
         if !given_again {
             let busy = converted + encoded.unwrap_or_else(|| encode_start.elapsed());
+            if let Some(wait) = &mut encoder.amf_wait {
+                let budget = crate::capture::frame_budget_for(encoder.opened_fps);
+                if encoded.is_none()
+                    || (encoder.frames_submitted > 1 && wait.too_slow(busy, budget))
+                {
+                    wait.disable();
+                    encoder.amf_wait = None;
+                    // Use the normal rate-limited IDR reopen. The old
+                    // session keeps streaming if the new one fails.
+                    pending_keyframe = true;
+                }
+            }
             shared.sharp_text.worked(busy);
             let (number, now) = (raw_frame.frame_number, Instant::now());
             if session_id.is_some()
@@ -1237,6 +1274,7 @@ struct EncoderState {
     packet: ffmpeg_next::Packet,
     h264: H264BitstreamState,
     amf_diagnostics: Option<AmfBitstreamDiagnostics>,
+    amf_wait: Option<amf::OutputWait>,
     hevc_capture: Option<HevcBitstreamCapture>,
     /// The FFmpeg encoder this session was opened with; a negotiated codec
     /// change (H.264 ↔ HEVC) requests a reopen.
@@ -1648,6 +1686,7 @@ impl EncoderState {
             );
         }
 
+        let amf_wait = amf::CARDS.output_wait(encoder_name, &encoder);
         Ok(Self {
             #[cfg(target_os = "macos")]
             native_converter,
@@ -1657,6 +1696,7 @@ impl EncoderState {
             packet: ffmpeg_next::Packet::empty(),
             h264,
             amf_diagnostics: AmfBitstreamDiagnostics::new(encoder_name),
+            amf_wait,
             hevc_capture: HevcBitstreamCapture::for_encoder(encoder_name),
             opened_encoder: encoder_name.to_string(),
             opened_bitrate: bitrate_bps,
@@ -3143,9 +3183,9 @@ pub fn ignores_forced_keyframes(encoder_name: &str) -> bool {
     matches!(encoder_name, "h264_amf" | "hevc_amf")
 }
 
-/// True for encoders that keep each frame until they are given the next.
-/// FFmpeg 7.1's AMF wrapper asks AMF for output only when it submits a frame
-/// (8.0 can wait for it, with `query_timeout`). On a still desktop a new
+/// True for encoders that can keep a frame until they are given the next.
+/// FFmpeg 7.1's AMF wrapper asks AMF for output only when it submits a frame.
+/// Some cards and rates still need that nonblocking mode. On a still desktop a new
 /// viewer's opening keyframe sat inside AMF until capture's next picture,
 /// the 750 ms keepalive: AMD PCs were slow on 39-56% of reconnects.
 pub fn holds_last_frame(encoder_name: &str) -> bool {
