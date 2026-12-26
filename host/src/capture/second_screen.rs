@@ -2409,7 +2409,7 @@ fn extend_if_stuck(
     session: u32,
     pc: &Monitor,
     mut still_waiting: impl FnMut() -> bool,
-) -> Option<AttachResult> {
+) -> Option<OutputInfo> {
     let selected = || {
         let viewer = shared.session.lock().session_id();
         let secure = *shared.capture_block.lock()
@@ -2456,25 +2456,11 @@ fn extend_if_stuck(
     if !selected() || !apply(&selected) {
         return None;
     }
-    // DXGI can lag the layout change. Take only the identified monitor,
-    // without another Enable or another full attach wait.
-    let until = driver.now() + Duration::from_secs(1);
-    while selected() {
-        if let Some(output) = driver
-            .active_paths()
-            .and_then(|paths| identified_output(&driver.outputs(), &paths))
-        {
-            if selected() {
-                return Some(AttachResult::Attached(output));
-            }
-            break;
-        }
-        if driver.now() >= until {
-            break;
-        }
-        driver.sleep(super::VDD_POLL_INTERVAL);
-    }
-    Some(AttachResult::TimedOut)
+    // A new desktop can reuse the PC's old name. Take it immediately
+    // only if the paths identify it. If DXGI lags, the ordinary poll
+    // still has the rest of the original wait.
+    let output = identified_output(&driver.outputs(), &driver.active_paths()?)?;
+    selected().then_some(output)
 }
 
 /// Turn the display on, wait for it to attach, and record the result. A
@@ -2718,16 +2704,21 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         if let Some((id, pc)) = candidate
             .filter(|_| matches!(result, AttachResult::TimedOut) && driver.now() < deadline)
         {
-            // Keep the 120 ms poll between layout checks. If Windows
-            // supplies an output first, that ordinary result wins.
+            // A slow layout read can use up the whole interval. Poll
+            // immediately then, so Windows can finish the start itself.
+            let mut last_poll = driver.now();
             let still_waiting = || {
-                driver.sleep(super::VDD_POLL_INTERVAL);
-                result = poll(driver.now() + 2 * super::VDD_POLL_INTERVAL);
+                let next = last_poll + super::VDD_POLL_INTERVAL;
+                if let Some(wait) = next.checked_duration_since(driver.now()) {
+                    driver.sleep(wait);
+                }
+                result = poll(next + 2 * super::VDD_POLL_INTERVAL);
+                last_poll = driver.now();
                 matches!(result, AttachResult::TimedOut) && driver.now() < deadline
             };
             if let Some(extended) = extend_if_stuck(shared, driver, id, pc, still_waiting) {
                 preserve_layout = true;
-                result = extended;
+                result = AttachResult::Attached(extended);
             } else if matches!(result, AttachResult::TimedOut) && driver.now() < deadline {
                 // The layout may have changed during the check, or Windows
                 // declined Extend. Keep waiting on the original deadline.
