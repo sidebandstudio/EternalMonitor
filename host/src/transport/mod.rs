@@ -1748,7 +1748,7 @@ async fn act(
             .on_the_way
             .reported(report.stream_epoch, report.highest_seq, rtt, came);
         let waiting = state.abr.pictures_wait(waiting, came);
-        state.retransmit_ring.reported(&report, rtt, waiting, came);
+        state.retransmit_ring.on_its_way(rtt, waiting);
         // A slow log sink must not hold the capture/encode stats lock.
         let retransmits = PIPELINE_STATS.lock().transport_retransmits;
         info!(
