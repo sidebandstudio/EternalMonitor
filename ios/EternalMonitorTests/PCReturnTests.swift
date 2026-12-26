@@ -291,15 +291,16 @@ final class PCReturnTests: XCTestCase {
 
     /// A paired PC at loopback, saved under its name unless `named` is
     /// false, that doesn't answer. Loopback counts as a home address here.
-    private func paired(named: Bool = true) throws -> Setup {
+    /// `saved`: where it was, if not at the address it is listed with.
+    private func paired(named: Bool = true, at saved: String = "127.0.0.1") throws -> Setup {
         let host = FakeUDPHost()
         let name = named ? "Test PC" : ""
         RecentConnectionStore.shared.connections = [
-            RecentConnection(host: "127.0.0.1", port: host.port, lastUsed: .now, isUSB: false,
+            RecentConnection(host: saved, port: host.port, lastUsed: .now, isUSB: false,
                              name: named ? name : nil, found: false),
         ]
         let pairings = PairingStore(storage: MemoryPairingStorage())
-        try pairings.save(token: Self.token, hostName: name, address: PairingStore.address(host: "127.0.0.1", port: host.port))
+        try pairings.save(token: Self.token, hostName: name, address: PairingStore.address(host: saved, port: host.port))
         let manager = ConnectionManager(timing: .init(connectTimeoutSeconds: 4, reconnectGraceSeconds: 0.1,
                                                       reconnectBackoffSeconds: { _ in 0.05 }, pcReturnDebounceSeconds: 0.1,
                                                       pcReturnProbeSeconds: 0.5),
@@ -416,6 +417,66 @@ final class PCReturnTests: XCTestCase {
         XCTAssertEqual(atOld, 0, "nothing went to the old port")
         XCTAssertEqual(RecentConnectionStore.shared.connections.first?.port, moved.port)
         XCTAssertEqual(try setup.pairings.token(address: PairingStore.address(host: "127.0.0.1", port: moved.port)), Self.token)
+    }
+
+    /// This iPad just joined the Wi-Fi: the way to the PC's new address isn't
+    /// there for a round or two. The unchanged listing is asked once it is.
+    func testAPCAtANewAddressIsAskedOnceThereIsAWayToIt() async throws {
+        let setup = try paired(at: "127.0.0.2")
+        defer { setup.manager.cancel() }
+        let route = MovedPC.Route(interface: "en0", direct: true, address: "127.0.0.1", netmask: "255.0.0.0")
+        var lookups = 0
+        setup.manager.localRoute = { _, _ in
+            lookups += 1
+            return lookups > 2 ? route : nil
+        }
+        setup.browser.current = [setup.listing]
+        setup.manager.connect(host: "127.0.0.2", port: setup.host.port)
+        try await until("didn't answer", seconds: 15) { setup.manager.problem == .noReply(usb: false) }
+        try await until("looked for a way", seconds: 5) { lookups > 0 }
+        XCTAssertEqual(setup.tries, 0)
+        try await stream(setup, from: setup.host)
+        XCTAssertGreaterThanOrEqual(lookups, 3)
+        XCTAssertEqual(setup.tries, 1)
+    }
+
+    /// Without a way, or with one that isn't this iPad's own network, nothing
+    /// goes to the new address. The second is settled at the first look.
+    func testAPCAtANewAddressIsAskedOnlyOnThisNetwork() async throws {
+        let elsewhere = MovedPC.Route(interface: "en0", direct: true, address: "10.0.0.5", netmask: "255.255.255.0")
+        for route in [nil, elsewhere] {
+            let setup = try paired(at: "127.0.0.2")
+            defer { setup.manager.cancel() }
+            var lookups = 0
+            setup.manager.localRoute = { _, _ in lookups += 1; return route }
+            setup.browser.current = [setup.listing]
+            setup.manager.connect(host: "127.0.0.2", port: setup.host.port)
+            try await until("didn't answer", seconds: 15) { setup.manager.problem == .noReply(usb: false) }
+            let received = await Task.detached { [host = setup.host] in host.received(within: 3) }.value
+            XCTAssertEqual(received, [])
+            XCTAssertEqual(setup.tries, 0)
+            if route == nil { XCTAssertGreaterThan(lookups, 2) } else { XCTAssertEqual(lookups, 1) }
+        }
+    }
+
+    /// The PC is gone from the list by the time there is a way to it.
+    func testAPCThatLeftTheListDuringTheLookIsNotAsked() async throws {
+        let setup = try paired(at: "127.0.0.2")
+        defer { setup.manager.cancel() }
+        let route = MovedPC.Route(interface: "en0", direct: true, address: "127.0.0.1", netmask: "255.0.0.0")
+        var looking: CheckedContinuation<Void, Never>?
+        setup.manager.localRoute = { _, _ in
+            await withCheckedContinuation { looking = $0 }
+            return route
+        }
+        setup.browser.current = [setup.listing]
+        setup.manager.connect(host: "127.0.0.2", port: setup.host.port)
+        try await until("looking for a way", seconds: 15) { looking != nil }
+        setup.browser.list([])
+        looking?.resume()
+        let received = await Task.detached { [host = setup.host] in host.received(within: 1.5) }.value
+        XCTAssertEqual(received, [])
+        XCTAssertEqual(setup.tries, 0)
     }
 
     /// Another PC sits at the saved address and never answers; Bonjour has

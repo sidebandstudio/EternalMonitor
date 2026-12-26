@@ -3635,12 +3635,14 @@ final class ConnectionManager: ObservableObject {
         guard let watch = pcReturn, let host = pc.address,
               let token = savedPairing(host: watch.host, port: watch.port) else { return false }
         if host != watch.host {
-            let route = homeAddress(host) ? await localRoute(host, pc.port) : nil
+            let isHome = homeAddress(host)
+            let route = isHome ? await localRoute(host, pc.port) : nil
+            // No way there yet, as while Wi-Fi joins: looked for again in the
+            // next round. The PC may have left the list during the look.
+            guard !Task.isCancelled, pcReturnMayTry, pcReturn?.awaits(pc) == true, !isHome || route != nil else { return false }
             guard let route, MovedPC.isLocal(host, over: route) else {
-                if !Task.isCancelled, pcReturn != nil {
-                    pcReturn?.didTry(pc)
-                    record(.info, "connection", "pc_return result=not_local")
-                }
+                pcReturn?.didTry(pc)
+                record(.info, "connection", "pc_return result=not_local")
                 return false
             }
         }
