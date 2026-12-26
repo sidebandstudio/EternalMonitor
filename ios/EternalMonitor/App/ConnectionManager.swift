@@ -3296,6 +3296,7 @@ final class ConnectionManager: ObservableObject {
         reconnectCycleID = cycleID
         reconnectFailure = failure
         reconnectTask = Task { @MainActor [weak self] in
+            var attemptedHandshake = false
             for attempt in 1...6 {
                 guard let self, self.reconnectCycleID == cycleID else { return }
                 self.reconnectAttempt = attempt
@@ -3303,15 +3304,21 @@ final class ConnectionManager: ObservableObject {
                 self.checkWhyLost(target)
                 let backoff = self.timing.reconnectBackoffSeconds(attempt)
                 if let token = self.provenPairing(target) {
-                    // Backoff extends the search. Once the PC proves it is
-                    // back there is no reason to delay the handshake.
-                    let window = backoff + self.timing.connectTimeoutSeconds + self.timing.reconnectGraceSeconds
+                    // Dial immediately when the PC returns. If the last
+                    // handshake failed, give it time before asking again.
+                    let pause = attemptedHandshake ? backoff : 0
+                    if pause > 0 {
+                        try? await Task.sleep(for: .seconds(pause))
+                        guard self.reconnectCycleID == cycleID else { return }
+                    }
+                    let window = backoff - pause + self.timing.connectTimeoutSeconds + self.timing.reconnectGraceSeconds
                     let answer = await self.askPC(target, token: token, for: window) { [weak self] in
                         self?.reconnectCycleID == cycleID
                     }
                     guard self.reconnectCycleID == cycleID else { return }
                     switch answer {
                     case nil:
+                        attemptedHandshake = false
                         self.reconnectFailure = ConnectionProblem.kept(self.reconnectFailure, after: .noReply(usb: false))
                         continue
                     case .same(let host, let port, let move)?:
@@ -3328,6 +3335,7 @@ final class ConnectionManager: ObservableObject {
                     guard self.reconnectCycleID == cycleID else { return }
                     self.startAttempt(.udp(host: target.host, port: target.port))
                 }
+                attemptedHandshake = true
                 // Give the attempt its connect-timeout window, and wait out a
                 // window that arriving data extended. Streaming ends the cycle.
                 try? await Task.sleep(for: .seconds(self.timing.connectTimeoutSeconds + self.timing.reconnectGraceSeconds))
