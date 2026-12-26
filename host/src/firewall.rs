@@ -1169,6 +1169,7 @@ fn networks(
     cards: &[crate::network::Adapter],
     ids: &[Option<u128>],
     links: &[Network],
+    default_route: Option<std::net::IpAddr>,
 ) -> Networks {
     use crate::network::{home_addresses_of, rank, Kind, Reach};
     let identify = |ip| {
@@ -1182,14 +1183,13 @@ fn networks(
     };
     let mut addresses = home_addresses_of(cards);
     addresses.retain(Ipv4Addr::is_private);
-    // The iPad accepts only private LAN alternatives. A VPN can be
-    // the primary address, just as when it owns the default route.
-    for card in cards
-        .iter()
-        .filter(|card| card.up && card.kind == Kind::Vpn)
-    {
+    // The iPad accepts only private LAN alternatives. A VPN can be the
+    // primary address, and so can whatever has the default route: a virtual
+    // card is the PC's real one behind an external switch.
+    for card in cards.iter().filter(|card| card.up) {
         for &ip in &card.ipv4 {
-            if !ip.is_loopback()
+            if (card.kind == Kind::Vpn || default_route == Some(ip.into()))
+                && !ip.is_loopback()
                 && !ip.is_unspecified()
                 && !ip.is_link_local()
                 && !addresses.contains(&ip)
@@ -1303,6 +1303,7 @@ pub(crate) mod windows_policy {
             &cards,
             &ids,
             &connections().unwrap_or_default(),
+            crate::network::default_route(),
         )
     }
 
@@ -1869,6 +1870,53 @@ mod tests {
         assert!(reading(home, EXE, PORT, &[]).missing_permission());
     }
 
+    /// The network card can sit behind an external Hyper-V switch. The switch
+    /// then has the PC's address and the default route.
+    #[test]
+    fn a_home_address_on_a_virtual_switch_still_shows_its_code() {
+        use crate::network::{automatic, classify, home_addresses_of, Adapter, Kind};
+        let switch = classify(
+            6,
+            "Hyper-V Virtual Ethernet Adapter",
+            "vEthernet (External)",
+        );
+        let card = |kind, name: &str, ip: [u8; 4]| Adapter {
+            kind,
+            name: name.into(),
+            up: true,
+            gateway: true,
+            ipv4: vec![ip.into()],
+        };
+        let cards = [
+            card(switch, "vEthernet (External)", [192, 168, 12, 42]),
+            card(Kind::Ethernet, "Ethernet 2", [192, 168, 13, 43]),
+        ];
+        let via = cards[0].ipv4[0];
+        let shown = automatic(&cards, Some(via.into())).unwrap();
+        let profiles = [on(PRIVATE), on(PUBLIC)];
+        let links = [(1, PRIVATE), (2, PUBLIC)].map(|(id, profile)| Network {
+            adapter: id,
+            network: id,
+            profile,
+        });
+        let ids = [Some(1), Some(2)];
+        let rules = [Rule::unscoped(EXE, true, PRIVATE), prompt_block(PUBLIC)];
+        for (route, first) in [(Some(via.into()), via), (None, shown)] {
+            let map = networks(&profiles, Some(shown), &cards, &ids, &links, route);
+            let mut reading = report(&profiles, &rules);
+            let network = map.shown.unwrap();
+            let exe = Path::new(EXE);
+            reading.proof = Some(StreamProof::new(
+                shown, network, exe, PORT, &profiles, &rules,
+            ));
+            reading.map_routes(&map);
+            assert_eq!(reading.blocks_pairing(), route.is_none());
+            let mut others = home_addresses_of(&cards);
+            let address = reading.pairing_address(SocketAddrV4::new(shown, PORT), &mut others);
+            assert_eq!(*address.ip(), first);
+        }
+    }
+
     #[test]
     fn pairing_uses_a_working_route_before_a_definite_block_only() {
         use crate::network::{automatic, Adapter, Kind};
@@ -1904,6 +1952,7 @@ mod tests {
                 &cards[..count],
                 &[Some(0), Some(1), Some(2)],
                 &links,
+                Some(vpn.into()),
             );
             assert!(map.lan);
             let rules = [Rule::unscoped(EXE, true, PRIVATE), prompt_block(PUBLIC)];
