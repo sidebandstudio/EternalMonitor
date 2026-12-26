@@ -54,6 +54,20 @@ impl ReAdvertLog {
     }
 }
 
+/// Registration is asynchronous. A successful enqueue alone doesn't
+/// mean an announcement was made, much less that a device heard it.
+static FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn failed() -> bool {
+    FAILED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn announced(ok: bool) {
+    PIPELINE_STATS.lock().mdns_active = ok;
+    FAILED.store(!ok, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Registers the EternalMonitor service on the local network via mDNS/DNS-SD
 /// so the iOS app's NetworkScanner (NWBrowser) can discover it.
 ///
@@ -80,6 +94,7 @@ pub fn advertise_service(
     let mdns = match ServiceDaemon::new() {
         Ok(d) => d,
         Err(e) => {
+            announced(false);
             error!(error = %e, "Failed to create mDNS daemon");
             return None;
         }
@@ -90,15 +105,18 @@ pub fn advertise_service(
 
     let mut names_seen = 0;
     computer.wait_for_change(&mut names_seen, Duration::ZERO);
-    let service_info = build_service_info(
+    let Some(service_info) = build_service_info(
         port,
         &host_fqdn,
         &instance_name,
         &computer.shown(),
         computer.proto(),
-    )?;
+    ) else {
+        announced(false);
+        return None;
+    };
 
-    let full_name = service_info.get_fullname().to_string();
+    let events = mdns.monitor().ok();
     let initial_addrs: Vec<_> = service_info.get_addresses().iter().copied().collect();
     info!(
         service_type = SERVICE_TYPE,
@@ -109,18 +127,42 @@ pub fn advertise_service(
         "mDNS service registering — advertising on all non-loopback addresses"
     );
     if let Err(e) = mdns.register(service_info) {
+        announced(false);
         error!(error = %e, "Failed to register mDNS service");
         return None;
     }
-    info!("mDNS service registered — iPad can now discover this host");
-    PIPELINE_STATS.lock().mdns_active = true;
+    if let Some(events) = events {
+        let _ = thread::Builder::new()
+            .name("mdns-status".into())
+            .spawn(move || {
+                use mdns_sd::{DaemonEvent, RecvTimeoutError};
+                let mut deadline = Instant::now() + Duration::from_secs(8);
+                loop {
+                    match events.recv_deadline(deadline) {
+                        Ok(DaemonEvent::Announce(..)) => {
+                            announced(true);
+                            deadline =
+                                Instant::now() + RE_ADVERT_INTERVAL + Duration::from_secs(15);
+                        }
+                        Ok(DaemonEvent::Error(_)) | Err(RecvTimeoutError::Timeout) => {
+                            announced(false);
+                            deadline = Instant::now() + RE_ADVERT_INTERVAL;
+                        }
+                        Err(RecvTimeoutError::Disconnected) => {
+                            announced(false);
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+            });
+    }
     watch_browsers(on_browse);
     *computer.mdns.lock() = Some(mdns.clone());
 
     let mdns_clone = mdns.clone();
     let host_fqdn_for_thread = host_fqdn.clone();
     let instance_for_thread = instance_name.clone();
-    let _ = full_name; // fullname only mattered for the old unregister cycle
     let mut log = ReAdvertLog::default();
     thread::spawn(move || loop {
         if computer.wait_for_change(&mut names_seen, RE_ADVERT_INTERVAL) {
@@ -145,7 +187,10 @@ pub fn advertise_service(
                     info!(addrs = ?addrs, unchanged, "mDNS re-advertisement");
                 }
             }
-            Err(error) => warn!(error = %error, "mDNS re-advertisement register failed"),
+            Err(error) => {
+                announced(false);
+                warn!(error = %error, "mDNS re-advertisement register failed");
+            }
         }
     });
 

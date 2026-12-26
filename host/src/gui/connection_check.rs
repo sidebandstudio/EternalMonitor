@@ -241,7 +241,7 @@ impl State {
 /// The label [`AnalyzerApp::action_button`] gives `action`, in English.
 pub(super) fn action_label(action: Action) -> Option<&'static str> {
     Some(match action {
-        Action::None => return None,
+        Action::None | Action::Scan => return None,
         Action::Firewall(_) => "Fix it",
         Action::Security => "Open Windows Security",
         Action::Cable { fix: true } => "Fix it",
@@ -260,6 +260,7 @@ pub(super) fn action_label(action: Action) -> Option<&'static str> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
     None,
+    Scan,
     Firewall(u16),
     /// Windows Security, where the user turns off a block only they can.
     Security,
@@ -386,7 +387,21 @@ fn firewall_row(report: Option<&firewall::Report>, waiting: bool, link: Link) ->
         )
         .action(Action::Security)
         .issue("firewall"),
-        Some(r) if matches!(r.verdict(), "allowed" | "off") && !r.profiles.is_empty() => row(
+        Some(r) if r.missing_permission() => row(Attention, tr("It may be blocking your iPad"))
+            .action(Action::Firewall(r.port))
+            .issue("firewall"),
+        Some(r) if matches!(r.verdict(), "blocked" | "partly_blocked") => row(
+            Attention,
+            tr("Look under Firewall & network protection whether EternalMonitor is allowed."),
+        )
+        .action(Action::Security)
+        .issue("firewall"),
+        Some(r) if r.verdict() == "off" && !r.profiles.is_empty() => row(
+            Unknown,
+            tr("It isn't blocking EternalMonitor. Other security apps aren't checked."),
+        )
+        .action(Action::Security),
+        Some(r) if r.verdict() == "allowed" && !r.profiles.is_empty() => row(
             Good,
             tr("It isn't blocking EternalMonitor. Other security apps aren't checked."),
         ),
@@ -617,6 +632,10 @@ fn in_the_way(
                 },
             ),
         ),
+        Action::Firewall(_) | Action::Security if report?.certain_block().is_none() => InTheWay {
+            still_connects: true,
+            ..way(tr("Windows Firewall"), (tr("Windows Firewall"), row.detail))
+        },
         Action::Firewall(_) | Action::Security => way(
             tr("Can't reach your iPad"),
             firewall_notice(report, cables.reachable)?,
@@ -624,11 +643,13 @@ fn in_the_way(
         Action::Cable { .. } => {
             let (title, body, _) = cable_window::card(cables.say, cables.iphone)?;
             InTheWay {
-                still_connects: !wrong(&network) && !wrong(&firewall),
+                still_connects: !wrong(&network)
+                    && report.and_then(firewall::Report::certain_block).is_none(),
                 ..way(tr("The cable isn't ready"), (title, body))
             }
         }
         Action::None
+        | Action::Scan
         | Action::Installer
         | Action::Reopen
         | Action::Permission(_)
@@ -783,6 +804,22 @@ impl AnalyzerApp {
                 snap.usb_ipads > 0,
             ),
         };
+        // Discovery and the stream use different ports. Keep the code
+        // visible even when the computer cannot announce itself.
+        let way = way.or_else(|| {
+            (self.platform == Platform::Windows
+                && stream == StreamState::Ready
+                && snap.online()
+                && (!firewall::discovery_allowed() || crate::discovery::failed()))
+            .then(|| InTheWay {
+                status: tr("Check connection"),
+                title: tr("Check connection").into(),
+                body: tr("Your iPad may not find this PC by itself. Scan the QR code instead.")
+                    .into(),
+                action: Action::Scan,
+                still_connects: true,
+            })
+        });
         // One click brings a disconnected iPad back over its cable.
         way.filter(|way| {
             matches!(way.action, Action::Start | Action::Retry) || !self.disconnected(snap)
@@ -803,7 +840,7 @@ impl AnalyzerApp {
         let button =
             |ui: &mut egui::Ui, label| widgets::button(ui, Tone::Primary, None, label).clicked();
         match action {
-            Action::None => {}
+            Action::None | Action::Scan => {}
             Action::Firewall(port) => {
                 firewall_fix_action(ui, crate::firewall_fix::progress(), port)
             }
@@ -903,7 +940,7 @@ impl AnalyzerApp {
         let rows = [
             network(
                 StreamState::of(snap, client),
-                snap.mdns_active,
+                snap.mdns_active && firewall::discovery_allowed(),
                 check.readings.address_present,
                 wifi,
                 reading,
@@ -1206,6 +1243,91 @@ mod tests {
         check.poll();
         assert!(matches!(check.beta, Some((_, Beta::Failed))));
         assert!(tx.send(Ok(Some("1.0.0-beta.1".into()))).is_err());
+    }
+
+    #[test]
+    fn missing_permission_has_a_repair_and_leaves_the_code_available() {
+        use firewall::{judge, Profile, Rule, PRIVATE, PUBLIC};
+        let public = Profile {
+            bit: PUBLIC,
+            on: true,
+            block_all_inbound: false,
+        };
+        let exe = std::path::Path::new(r"C:\Current\Host.exe");
+        for rules in [
+            vec![],
+            vec![Rule::unscoped(r"C:\Previous\Host.exe", true, PUBLIC)],
+            vec![Rule::unscoped(r"C:\Current\Host.exe", true, PRIVATE)],
+        ] {
+            let report = judge(&[public], &rules, exe, 2345, true, |_| None);
+            let row = firewall_row(Some(&report), false, Link::None);
+            assert_eq!(row.action, Action::Firewall(2345));
+            let home = in_the_way(
+                StreamState::Ready,
+                true,
+                None,
+                Some(&report),
+                cables(true, 0, 0),
+            )
+            .unwrap();
+            assert_eq!(home.action, row.action);
+            assert!(home.still_connects);
+            for link in [Link::Usb, Link::Wifi] {
+                assert_eq!(
+                    firewall_row(Some(&report), false, link).action,
+                    Action::None
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn security_settings_are_offered_when_only_windows_can_help() {
+        use firewall::{judge, Profile, Rule, PRIVATE, PUBLIC};
+        let public = Profile {
+            bit: PUBLIC,
+            on: true,
+            block_all_inbound: false,
+        };
+        let private = Profile {
+            bit: PRIVATE,
+            ..public
+        };
+        let exe = std::path::Path::new(r"C:\Current\Host.exe");
+        let rule = Rule::unscoped(&exe.to_string_lossy(), false, PUBLIC);
+        let mixed = judge(&[public, private], &[rule], exe, 2345, true, |_| None);
+        let row = firewall_row(Some(&mixed), false, Link::None);
+        assert_eq!(row.action, Action::Security);
+        let home = in_the_way(
+            StreamState::Ready,
+            true,
+            None,
+            Some(&mixed),
+            cables(true, 0, 0),
+        )
+        .unwrap();
+        assert!(home.still_connects);
+        let off = judge(
+            &[Profile {
+                on: false,
+                ..public
+            }],
+            &[],
+            exe,
+            2345,
+            true,
+            |_| None,
+        );
+        let row = firewall_row(Some(&off), false, Link::None);
+        assert_eq!((row.state, row.action), (State::Unknown, Action::Security));
+        assert!(in_the_way(
+            StreamState::Ready,
+            true,
+            None,
+            Some(&off),
+            cables(true, 0, 0)
+        )
+        .is_none());
     }
 
     #[test]

@@ -8,11 +8,12 @@
 //! thread reads the firewall policy at startup and every [`RECHECK`] and logs
 //! the result when it changes.
 //!
-//! The home page warns only when the block is certain for the network an
+//! The home page calls a block certain only for the network an
 //! iPad would use, and only for what Setup or one switch removes: this
 //! exe's own unscoped Block rule, or "Blocks all incoming connections", on
 //! every profile in use, with a home network address and no iPad connected.
-//! Everything else is only logged: a Block rule for every program or one
+//! A missing permission is offered as a possible repair. Other cases
+//! include a Block rule for every program or one
 //! scoped to some addresses, interfaces, a service, a package, users or
 //! machines, a block on one of two networks, and any block an Allow rule
 //! asking for IPsec might let traffic past.
@@ -375,6 +376,12 @@ impl Report {
         }
     }
 
+    /// A missing permission isn't proof of a block. Keep pairing available
+    /// and let the user decide whether to add the rule.
+    pub(crate) fn missing_permission(&self) -> bool {
+        self.lan && self.verdict() == "no_rule" && self.bypass_rules == 0
+    }
+
     /// A block certain for the network an iPad would use, and one Setup or
     /// a single switch removes: every profile in use is blocked by this
     /// exe's own rule or blocks all incoming connections, the PC has a home
@@ -667,6 +674,20 @@ pub fn judge(
     }
 }
 
+/// A rule specific to discovery can keep the PC out of the list while
+/// the stream still works. A missing rule alone doesn't establish this.
+#[cfg(any(windows, test))]
+fn discovery_blocked(profiles: &[Profile], rules: &[Rule], exe: &Path) -> bool {
+    let report = judge(profiles, rules, exe, 5353, true, machine_env);
+    report.verdict() == "blocked"
+}
+
+static DISCOVERY_BLOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn discovery_allowed() -> bool {
+    !DISCOVERY_BLOCKED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 static LATEST: Mutex<Option<Report>> = Mutex::new(None);
 
 /// Set to read the policy again now rather than at the next [`RECHECK`].
@@ -755,6 +776,7 @@ fn observe(read: Result<Report, String>, failed: &mut bool) {
         }
         Err(error) => {
             *latest = None;
+            DISCOVERY_BLOCKED.store(false, std::sync::atomic::Ordering::Relaxed);
             if !std::mem::replace(failed, true) {
                 warn!(%error, "Could not read the Windows Firewall policy");
             }
@@ -835,7 +857,23 @@ pub(crate) mod windows_policy {
             unsafe { CoCreateInstance(&NetFwPolicy2, None, CLSCTX_INPROC_SERVER)? };
         let profiles = current_profiles(&policy)?;
         let rules = inbound_rules(&policy)?;
-        Ok(judge(&profiles, &rules, exe, port, lan, super::machine_env))
+        super::DISCOVERY_BLOCKED.store(
+            super::discovery_blocked(&profiles, &rules, exe),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        let mut report = judge(&profiles, &rules, exe, port, lan, super::machine_env);
+        // An administrator may have changed the default for a profile.
+        for (bit, verdict) in &mut report.profiles {
+            if *verdict == super::Verdict::NoRule {
+                let profile = NET_FW_PROFILE_TYPE2(*bit as i32);
+                match unsafe { policy.get_DefaultInboundAction(profile) } {
+                    Ok(NET_FW_ACTION_ALLOW) => *verdict = super::Verdict::Allowed,
+                    Err(_) => *verdict = super::Verdict::Uncertain,
+                    _ => {}
+                }
+            }
+        }
+        Ok(report)
     }
 
     /// One machine value as stored, for [`super::resolve`].
@@ -1102,6 +1140,23 @@ mod tests {
             .iter()
             .map(|(_, v)| *v)
             .collect()
+    }
+
+    #[test]
+    fn discovery_can_be_blocked_while_streaming_is_allowed() {
+        let exe = Path::new(r"C:\Current\Host.exe");
+        let profiles = [on(PUBLIC)];
+        let allow = Rule::unscoped(&exe.to_string_lossy(), true, PUBLIC);
+        let mut block = Rule::unscoped(&exe.to_string_lossy(), false, PUBLIC);
+        block.local_ports = Some("5353".into());
+        let rules = [allow, block];
+        assert!(discovery_blocked(&profiles, &rules, exe));
+        assert_eq!(
+            judge(&profiles, &rules, exe, 2345, true, env).verdict(),
+            "allowed"
+        );
+        assert!(!discovery_blocked(&[on(PRIVATE)], &rules, exe));
+        assert!(!discovery_blocked(&profiles, &[], exe));
     }
 
     #[test]

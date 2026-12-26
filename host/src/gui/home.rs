@@ -557,10 +557,15 @@ impl AnalyzerApp {
     /// network that may still be coming up, or an iPad that is locked.
     pub(super) fn home_warns(&self, snap: &StatsSnapshot, client: &ClientSnapshot) -> bool {
         self.in_the_way(snap, client).is_some_and(|way| {
-            !matches!(
-                way.action,
-                Action::Start | Action::Network | Action::Cable { fix: false }
-            )
+            // A possible firewall issue or a missing announcement must
+            // not open the window at sign-in while Windows starts up.
+            match way.action {
+                Action::Start | Action::Network | Action::Cable { fix: false } | Action::Scan => {
+                    false
+                }
+                Action::Firewall(_) | Action::Security => !way.still_connects,
+                _ => true,
+            }
         }) || client.viewer().is_some()
             && match self.screen_mode() {
                 ScreenMode::Second => self.second_screen_problem().is_some(),
@@ -729,7 +734,8 @@ impl AnalyzerApp {
         let disconnected = *stage == Stage::Waiting && self.disconnected(snap);
         let small = scale == desk::SMALL_DESK;
         // Too small a code to scan.
-        let outline = expected.is_some() || disconnected || small;
+        let needs_code = way.is_some_and(|w| w.action == Action::Scan);
+        let outline = (expected.is_some() && !needs_code) || disconnected || small;
         let blocked = way.filter(|way| !way.still_connects);
         if *stage == Stage::Waiting && blocked.is_none() && !outline {
             self.encode_qr(snap);
