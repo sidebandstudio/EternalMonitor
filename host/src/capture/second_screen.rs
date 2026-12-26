@@ -18,7 +18,7 @@
 //! [`PROVE_TIMEOUT`] of that switch, across any restarts meanwhile;
 //! otherwise the stream goes back to the mirror. A start that failed is
 //! remembered, across app runs too ([`memory`]): later connections stay on
-//! the mirror until the wait ends (even during a session), the user clicks
+//! the mirror until a connection after the wait, the user clicks
 //! Try again, restarts the stream, or changes the mode. While the mirror
 //! itself is blocked ([`mirror_blocked_now`]) it shows nothing, so a
 //! failure is not saved and the next connection tries the second screen
@@ -292,10 +292,7 @@ struct LateEnable {
     next: Instant,
     #[cfg(any(windows, test, debug_assertions))]
     monitors: Option<Vec<Monitor>>,
-    // The original PC screen, only if the initial wait did not already
-    // try to correct Windows' layout. Take once across both waits.
-    #[cfg(any(windows, test, debug_assertions))]
-    extend: Option<Monitor>,
+    until: Instant,
 }
 
 #[derive(Debug, Default)]
@@ -337,12 +334,6 @@ pub(crate) struct State {
     failure: Option<&'static str>,
     /// The failure saved for later app runs.
     memory: Memory,
-    /// An ordinary saved failure, or a task still in its cooldown, can
-    /// recover while the same viewer is watching the mirror.
-    retry_at: Option<Instant>,
-    /// One automatic retry per stalled start. Another timeout leaves
-    /// recovery to the user.
-    retried_task: bool,
     /// A task may still add a monitor after we fell back to the mirror.
     /// Release it when the viewer leaves, even with no output name.
     pending_enable: bool,
@@ -436,25 +427,21 @@ impl State {
         }
         self.watch_late_away(*status, now, secure);
         self.retry_if_back(status, connected, now, secure);
-        if connected
-            && !self.attaching
-            && !self.working
-            && self.retry_at.is_some_and(|at| now >= at)
-            && (matches!(*status, VddStatus::Failed | VddStatus::TaskFailed)
-                || (*status == VddStatus::Attaching && self.check_late.is_some()))
-        {
-            if secure || self.desktop_away() {
-                self.retry_at = Some(now + DESKTOP_CHECK);
-                return Step::Nothing;
+        // The same mirror stays up when a wait expires. A new session
+        // calls note_connected. A viewer returning after the grace period
+        // can also try again without needing a new transport session.
+        if *status == VddStatus::Failed && self.memory.saved() {
+            if !connected {
+                self.viewer_left_at.get_or_insert(now);
+            } else if self
+                .viewer_left_at
+                .take()
+                .is_some_and(|left| now.duration_since(left) >= RELEASE_GRACE)
+                && self.connection_hold(now).is_none()
+            {
+                self.failure = None;
+                *status = VddStatus::WaitingForClient;
             }
-            tracing::info!(reason = self.failure, "Trying the second screen again");
-            self.retried_task = *status != VddStatus::Failed;
-            self.check_late = None;
-            self.retry_at = None;
-            self.failure = None;
-            *status = VddStatus::Attaching;
-            self.attaching = true;
-            return Step::Attach;
         }
         match *status {
             // Before any saved failure: trying again can't help.
@@ -466,7 +453,7 @@ impl State {
                 Step::Nothing
             }
             VddStatus::WaitingForClient if connected => {
-                let held = self.memory.hold(now);
+                let held = self.connection_hold(now);
                 // A blocked mirror is no reason to take the panel again.
                 let hold = if held.is_some_and(|hold| hold.until_chosen) {
                     held
@@ -486,7 +473,6 @@ impl State {
                 if let Some(hold) = hold {
                     *status = VddStatus::Failed;
                     self.failure = Some(hold.reason);
-                    self.retry_saved(hold, now);
                     log_hold(hold);
                     return Step::Nothing;
                 }
@@ -494,7 +480,6 @@ impl State {
                 if matches!(self.windows, Windows::Failed(_)) {
                     self.windows = Windows::Tried;
                 }
-                self.retry_at = None;
                 *status = VddStatus::Attaching;
                 self.attaching = true;
                 Step::Attach
@@ -696,22 +681,9 @@ impl State {
         was_away && !away
     }
 
-    /// Give a viewer who stays through the first failure another chance.
-    /// Keep the record until an image arrives. A second failure therefore
-    /// gets the full, longer wait even if the app is restarted.
-    fn retry_saved(&mut self, hold: Hold, now: Instant) {
-        self.retry_at = None;
-        if self.windows == Windows::Supported
-            && matches!(hold.reason, "attach_timeout" | "no_frames")
-            && !hold.until_chosen
-        {
-            let wait = if hold.failures == 1 {
-                hold.retry_in.min(Duration::from_secs(120))
-            } else {
-                hold.retry_in
-            };
-            self.retry_at = Some(now + wait);
-        }
+    fn connection_hold(&self, now: Instant) -> Option<Hold> {
+        self.memory
+            .for_connection(now, self.windows == Windows::Supported)
     }
 
     /// Save the failure for later connections and app runs, unless
@@ -722,7 +694,6 @@ impl State {
     /// connection tries the second screen again.
     fn remember(&mut self, reason: &'static str, now: Instant, interrupted: bool, blocked: bool) {
         self.clear_blocked_retry();
-        self.retry_at = None;
         self.retry_when_back = None;
         if blocked {
             tracing::info!(
@@ -748,7 +719,6 @@ impl State {
             return;
         }
         if let Some(hold) = self.memory.note_failure(reason, now) {
-            self.retry_saved(hold, now);
             tracing::info!(
                 reason,
                 failures = hold.failures,
@@ -909,6 +879,15 @@ pub(crate) fn next_step(shared: &SharedControl, now: Instant) -> Step {
         // The worker looks for the display during the cooldown while
         // the viewer keeps getting the mirror.
         let mut command = None;
+        if state
+            .check_late
+            .as_ref()
+            .is_some_and(|late| now >= late.until)
+            && !state.working
+        {
+            state.check_late = None;
+            *status = VddStatus::TaskFailed;
+        }
         if state.pending_enable && (*status == VddStatus::TaskFailed || state.check_late.is_some())
         {
             if connected {
@@ -1228,13 +1207,12 @@ pub(crate) fn note_connected(shared: &SharedControl, now: Instant) {
     // on the mirror, as one Windows' desktop excused does.
     state.clear_blocked_retry();
     if *status == VddStatus::Failed && state.memory.saved() {
-        match state.memory.hold(now) {
+        match state.connection_hold(now) {
             Some(_) if state.failure == Some(WINDOWS_10_FAILED) => {
                 state.windows_held_at = Some(now);
                 log_windows_hold(state.windows);
             }
             Some(hold) => {
-                state.retry_saved(hold, now);
                 log_hold(hold);
             }
             None => {
@@ -1431,9 +1409,7 @@ pub(crate) fn retry(shared: &SharedControl) {
     }
     let stale = *status == VddStatus::Attaching && !state.attaching;
     if stale || matches!(*status, VddStatus::Failed | VddStatus::TaskFailed) {
-        state.retry_at = None;
         state.check_late = None;
-        state.retried_task = false;
         *status = VddStatus::WaitingForClient;
         state.failure = None;
         state.clear_blocked_retry();
@@ -1450,8 +1426,6 @@ pub fn note_attached(shared: &SharedControl, device_name: String) {
     *status = VddStatus::Active;
     let mut state = shared.second_screen.lock();
     state.switch_pending = true;
-    state.retry_at = None;
-    state.retried_task = false;
     state.pending_enable = false;
     state.check_late = None;
     state.proving = None;
@@ -2550,21 +2524,8 @@ fn check_late(shared: &SharedControl, driver: &impl Driver) {
     if !selected() || !shared.client_connected() || driver.turned_on() != TurnedOn::Beside {
         return;
     }
-    let Some(output) = late_output(shared, driver, || {
-        let original = {
-            let mut state = shared.second_screen.lock();
-            if state.desktop_away() {
-                return;
-            }
-            state
-                .check_late
-                .as_mut()
-                .and_then(|late| late.extend.take())
-        };
-        if let Some(monitor) = original {
-            driver.extend_beside(&monitor);
-        }
-    }) else {
+    // Passive after fallback. A layout chosen since Enable belongs to the user.
+    let Some(output) = late_output(shared, driver, || {}) else {
         return;
     };
     if !selected() || !shared.client_connected() {
@@ -2824,22 +2785,13 @@ pub(crate) fn attach(shared: &SharedControl, driver: &impl Driver, timeout: Dura
         *status = VddStatus::TaskFailed;
         let mut state = shared.second_screen.lock();
         state.pending_enable = beside && crate::vdd::enable_may_finish(report);
-        if beside
-            && state.windows == Windows::Supported
-            && !state.retried_task
-            && (state.pending_enable || report == Err("display task not responding"))
-        {
-            state.retry_at = state.last_toggle.map(|at| at + crate::vdd::STUCK_COOLDOWN);
-            if watch {
-                // The mirror stays live. Keep the PC and viewer on the
-                // waiting notice while Windows can still add the screen.
-                *status = VddStatus::Attaching;
-                state.check_late = Some(LateEnable {
-                    next: now + DESKTOP_CHECK,
-                    extend: original.cloned(),
-                    monitors,
-                });
-            }
+        if watch && state.windows == Windows::Supported {
+            *status = VddStatus::Attaching;
+            state.check_late = Some(LateEnable {
+                next: now + DESKTOP_CHECK,
+                until: now + Duration::from_secs(120),
+                monitors,
+            });
         }
         state.failure = Some("enable_failed");
         if windows_10 {
@@ -8484,7 +8436,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pending_display_keeps_the_waiting_notice_until_the_last_try() {
+    fn a_pending_display_keeps_the_waiting_notice_until_the_viewer_leaves() {
         let shared = second_screen_selected();
         set_task_health(&shared, crate::vdd::VddTaskHealth::NotResponding);
         let driver = FakeDriver {
@@ -8552,7 +8504,7 @@ mod tests {
     }
 
     #[test]
-    fn an_expired_failure_tries_again_with_the_viewer_still_there() {
+    fn an_expired_failure_waits_for_a_new_session_or_a_viewer_returning_after_grace() {
         for reason in ["attach_timeout", "no_frames", "panel_lost"] {
             let shared = second_screen_selected();
             let start = Instant::now();
@@ -8579,8 +8531,23 @@ mod tests {
             } else {
                 let due = start + secs(120.0);
                 assert_eq!(next_step(&shared, due - secs(1.0)), Step::Nothing);
-                assert_eq!(next_step(&shared, due), Step::Attach);
                 assert_eq!(next_step(&shared, due), Step::Nothing);
+                assert_eq!(next_step(&shared, due + secs(3600.0)), Step::Nothing);
+                disconnect(&shared);
+                let left = due + secs(3601.0);
+                assert_eq!(next_step(&shared, left), Step::Nothing);
+                connect_viewer(&shared);
+                assert_eq!(next_step(&shared, left + secs(1.0)), Step::Nothing);
+                if reason == "no_frames" {
+                    disconnect(&shared);
+                    assert_eq!(next_step(&shared, left + secs(2.0)), Step::Nothing);
+                    connect_viewer(&shared);
+                } else {
+                    note_connected(&shared, left + secs(2.0));
+                }
+                let returned = left + secs(2.0) + RELEASE_GRACE;
+                assert_eq!(next_step(&shared, returned), Step::Attach);
+                assert_eq!(next_step(&shared, returned), Step::Nothing);
                 assert_eq!(remembered_failure(&shared), None);
                 assert!(shared.second_screen.lock().memory.saved());
             }
@@ -8591,7 +8558,7 @@ mod tests {
     }
 
     #[test]
-    fn a_timed_out_task_gets_one_more_try_after_the_cooldown() {
+    fn a_timed_out_task_expires_without_interrupting_the_mirror() {
         let shared = second_screen_selected();
         set_task_health(&shared, crate::vdd::VddTaskHealth::NotResponding);
         let driver = FakeDriver {
@@ -8603,10 +8570,18 @@ mod tests {
         driver.sleep(crate::vdd::STUCK_COOLDOWN - ATTACH_TIMEOUT - secs(1.0));
         assert_eq!(tick(&shared, &driver), Step::Nothing);
         driver.sleep(secs(1.0));
-        assert_eq!(tick(&shared, &driver), Step::Attach);
-        assert_eq!(remembered_failure(&shared), Some("enable_failed"));
-        driver.sleep(crate::vdd::STUCK_COOLDOWN);
         assert_eq!(tick(&shared, &driver), Step::Nothing);
+        driver.sleep(secs(120.0));
+        assert_eq!(tick(&shared, &driver), Step::Nothing);
+        assert_eq!(remembered_failure(&shared), Some("enable_failed"));
+        assert_eq!(
+            driver
+                .calls()
+                .iter()
+                .filter(|c| **c == Call::Enable)
+                .count(),
+            1
+        );
         disconnect(&shared);
         assert_eq!(tick(&shared, &driver), Step::Nothing);
         driver.sleep(RELEASE_GRACE);
@@ -8700,8 +8675,8 @@ mod tests {
                 assert!(driver.now.get() >= ATTACH_TIMEOUT);
             }
         }
-        // Windows can give the new display the origin either during the
-        // initial wait or while we are watching through the cooldown.
+        // Correct a new layout only during the original attach. During
+        // the passive watch it could be a choice made since the fallback.
         for arrives in [secs(2.0), secs(38.0)] {
             let driver = Copied {
                 now: Cell::default(),
@@ -8723,6 +8698,9 @@ mod tests {
                     run(&shared, &driver, ATTACH_TIMEOUT, false);
                     driver.sleep(DESKTOP_CHECK);
                 }
+                assert_eq!(driver.attempts.get(), 0);
+                assert_eq!(reusable_output(&shared), None);
+                continue;
             }
             assert_eq!(driver.attempts.get(), 1, "{arrives:?}");
             assert_eq!(next_step(&shared, driver.now()), Step::Switch);

@@ -428,6 +428,21 @@ impl Memory {
         )
     }
 
+    /// Only a new connection gets the shorter first wait. Preserve the
+    /// old policy on Windows 10, for hardware rules and for repeated failures.
+    pub(super) fn for_connection(&self, now: Instant, supported: bool) -> Option<Hold> {
+        let mut hold = self.hold(now)?;
+        if supported && hold.failures == 1 && matches!(hold.reason, "attach_timeout" | "no_frames")
+        {
+            let shorter = BACKOFF[0] - Duration::from_secs(120);
+            if hold.retry_in <= shorter {
+                return None;
+            }
+            hold.retry_in -= shorter;
+        }
+        Some(hold)
+    }
+
     /// The saved failure, while its wait lasts. A clock set back before the
     /// failure, or a time past the end of the clock, tries again rather than
     /// waiting longer.
@@ -1276,8 +1291,8 @@ mod tests {
         );
         assert!(retries_later(&shared));
 
-        // The next app run, ten minutes later.
-        let (memory, start) = app_run(&path, Duration::from_secs(600));
+        // The next app run, one minute later.
+        let (memory, start) = app_run(&path, Duration::from_secs(60));
         let shared = second_screen_with(memory);
         connect_viewer(&shared);
         note_connected(&shared, start);
@@ -1285,23 +1300,19 @@ mod tests {
         assert_eq!(*shared.vdd_status.lock(), VddStatus::Failed);
         assert_eq!(remembered_failure(&shared), Some("attach_timeout"));
         assert!(retries_later(&shared), "the notice says it tries again");
-        let hold = shared.second_screen.lock().memory.hold(start).unwrap();
+        let hold = shared.second_screen.lock().connection_hold(start).unwrap();
         assert_eq!(hold.failures, 1);
-        // Saved when the 30 s wait ended, an hour before the next try.
-        assert_eq!(
-            hold.retry_in,
-            hours(1) + ATTACH_TIMEOUT - Duration::from_secs(600)
-        );
+        assert_eq!(hold.retry_in, Duration::from_secs(60) + ATTACH_TIMEOUT);
 
         // Reconnects during the wait stay on the mirror.
-        for minute in 1..50 {
-            let now = start + Duration::from_secs(60 * minute);
+        for second in 1..hold.retry_in.as_secs() {
+            let now = start + Duration::from_secs(second);
             reconnect(&shared, now);
             assert_eq!(next_step(&shared, now), Step::Nothing);
         }
         // After it, the next connection tries again, and failing again
         // doubles down on the wait.
-        let later = start + hours(1);
+        let later = start + hold.retry_in;
         reconnect(&shared, later);
         assert_eq!(next_step(&shared, later), Step::Attach);
         let driver = NeverAttaches::new(later);
@@ -1575,7 +1586,7 @@ mod tests {
         let path = temp_file("saved-then-blocked");
         let (mut memory, start) = app_run(&path, Duration::ZERO);
         memory.note_failure("attach_timeout", start).unwrap();
-        let (memory, start) = app_run(&path, Duration::from_secs(600));
+        let (memory, start) = app_run(&path, Duration::from_secs(60));
         let shared = second_screen_with(memory);
         connect_viewer(&shared);
         note_connected(&shared, start);
@@ -1657,7 +1668,7 @@ mod tests {
             let path = temp_file("refused-same-card-saved");
             let (mut memory, start) = app_run(&path, Duration::ZERO);
             memory.note_failure("attach_timeout", start).unwrap();
-            let (memory, start) = app_run(&path, Duration::from_secs(600));
+            let (memory, start) = app_run(&path, Duration::from_secs(60));
             let shared = second_screen_with(memory);
             refuse(&shared);
             connect_viewer(&shared);
@@ -1754,7 +1765,7 @@ mod tests {
         let path = temp_file("stuck-facts");
         let (mut memory, start) = app_run(&path, Duration::ZERO);
         memory.note_failure("attach_timeout", start).unwrap();
-        let (memory, start) = app_run(&path, Duration::from_secs(600));
+        let (memory, start) = app_run(&path, Duration::from_secs(60));
         let shared = second_screen_with(memory);
         *shared.vdd_status.lock() = VddStatus::Failed;
         let (reader, reads, release) =
@@ -1933,9 +1944,13 @@ mod tests {
         };
         attach(&shared, &copied, ATTACH_TIMEOUT);
         assert_eq!(saved(&path)["failure"]["reason"], "attach_timeout");
-        let later = copied.now() + BLOCKED_EXTEND_RETRY * 2;
+        let later = copied.now() + Duration::from_secs(119);
         reconnect(&shared, later);
-        assert_eq!(next_step(&shared, later), Step::Nothing, "held an hour");
+        assert_eq!(
+            next_step(&shared, later),
+            Step::Nothing,
+            "held for the first two minutes"
+        );
         remove_folder(&path);
     }
 
