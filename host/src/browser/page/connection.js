@@ -57,6 +57,7 @@ export class Connection {
       this.session.onopen = this.guard(() => this.session.send(JSON.stringify(greeting)));
       clearTimeout(late);
       if (this.over) return;
+      this.events.answered?.();
       this.loginTimer = this.after(LOGIN_LIMIT, () => this.end('timeout'));
       await peer.setRemoteDescription(answer);
     } catch (error) {

@@ -7,7 +7,7 @@ const short = text => /^[0-9a-f]{8}$/.test(text);
 export function invitation() {
   const [room, code = ''] = location.hash.slice(1).toLowerCase().split('.');
   if (location.hash) history.replaceState(null, '', location.pathname);
-  return {room: short(room) ? room : '', code: short(room) && digits(code) ? code : ''};
+  return {typed: !!room && !short(room), room: short(room) ? room : '', code: short(room) && digits(code) ? code : ''};
 }
 
 let loaded;

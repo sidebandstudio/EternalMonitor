@@ -1,5 +1,5 @@
 // Served only by the local browser test harness.
-export function invitation() { return {code:'', room:''}; }
+export function invitation() { return {code:'', room:'', manual:true}; }
 export async function exchange(sdp, {pass, ...login}, signal) {
   const response = await fetch('/offer', {
     method:'POST', headers:{'Content-Type':'application/json'},

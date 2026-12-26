@@ -19,7 +19,7 @@ let scan = invitation();
 function remembered() {
   try { return JSON.parse(localStorage.getItem(SAVED_KEY)) || undefined; } catch { /* Private browsing. */ }
 }
-if (!scan.room && !scan.code) saved = remembered();
+if (!scan.room && !scan.code && !scan.typed) saved = remembered();
 for (const element of document.querySelectorAll('[data-word]')) element.textContent = w[element.dataset.word];
 function label(element, text) {
   element.setAttribute('aria-label', text);
@@ -49,6 +49,14 @@ function setup(reason) {
   $('status').textContent = reason ? w[reason] || w.lost : saved ? w.savedHint : w.instruction;
   $('pairing').hidden = $('rememberRow').hidden = code.disabled = !!saved;
   code.setAttribute('aria-invalid', String(reason === 'wrong_code'));
+  const needInvite = !saved && !scan.room && !scan.manual;
+  $('start').hidden = $('options').hidden = $('rememberRow').parentElement.hidden = needInvite;
+  if (needInvite) {
+    $('pairing').hidden = code.disabled = true;
+    const message = reason && !['code_expired', 'left', 'saved_expired'].includes(reason) && w[reason];
+    $('heading').textContent = reason ? w.code_expired : w.pair;
+    $('status').textContent = message || (scan.typed ? w.address : w.invite);
+  }
   $('forget').hidden = !saved;
   offerConnection();
   $('cancel').hidden = true;
@@ -63,7 +71,7 @@ function digits() {
   });
 }
 function enter(value) {
-  if (connection || saved) return;
+  if (connection || saved || code.disabled) return;
   code.removeAttribute('aria-invalid');
   // A pasted code may have spaces, a dash, or Arabic or Persian digits.
   const clean = value.replace(/[٠-٩۰-۹]/g, d => d.charCodeAt(0) & 15).replace(/[^0-9]/g, '').slice(0, 6);
@@ -157,7 +165,7 @@ function syncSaved() {
 window.addEventListener('storage', event => {
   if (event.key === null || event.key === SAVED_KEY) syncSaved();
 });
-$('forget').onclick = () => { cancelRetry(); relinquish(); save(); setup(); code.focus(); };
+$('forget').onclick = () => { cancelRetry(); relinquish(); save(); setup(); $('heading').focus(); };
 $('cancel').onclick = () => {
   cancelRetry();
   if (connection) connection.close();
@@ -165,7 +173,7 @@ $('cancel').onclick = () => {
 };
 $('connect').onsubmit = event => {
   event.preventDefault();
-  if (connection || claiming) return;
+  if (connection || claiming || $('start').hidden) return;
   cancelRetry();
   retriedPicture = false;
   if (saved && !release) claim(connect);
@@ -189,9 +197,10 @@ function connect() {
   code.value = '';
   digits();
   const started = connection = new Connection({
+    // The PC accepts each invitation once, even if the stream cannot start.
+    answered: () => { scan.room = ''; },
     ready: message => {
       if (message.saved) {
-        scan.room = '';
         save({...message.saved, computer: message.computer});
         if (!release) claim();
       }
@@ -276,6 +285,7 @@ function connect() {
 function over(reason) {
   connection = controls = undefined;
   if (reason === 'saved_expired' || reason === 'pairing_changed') save();
+  if (reason === 'code_expired') scan.room = '';
   setup(reason);
   stalled = false;
   clearTimeout(hideTimer);
@@ -298,10 +308,11 @@ function over(reason) {
   } else {
     cancelRetry();
     relinquish();
-    resetChoices();
+    if (!scan.room) resetChoices();
     // On a normal disconnect our own lock may still be winding down.
     if (reason === 'replaced') checkTabs();
     if (saved) $('start').focus();
+    else if (code.disabled) $('heading').focus();
     else code.focus();
   }
 }
@@ -543,7 +554,7 @@ function begin() {
 // Opening another invitation in this tab may only change the fragment.
 window.addEventListener('hashchange', () => {
   const next = invitation();
-  if (!next.room) return;
+  if (!next.room && !next.typed) return;
   cancelRetry();
   relinquish();
   connection?.close();
