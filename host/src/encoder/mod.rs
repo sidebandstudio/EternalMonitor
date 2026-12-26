@@ -444,6 +444,25 @@ fn run_encode_loop(
         } else {
             preferred
         };
+        // The old buffers cannot take a picture at this size. Release
+        // them before asking the card for a new session, and use the same
+        // first-picture deadline and fallback as at startup.
+        if encoder_state
+            .as_ref()
+            .is_some_and(|state| !state.accepts_frame(size.0, size.1))
+        {
+            info!(
+                width = size.0,
+                height = size.1,
+                "Opening the encoder at the new capture size"
+            );
+            encoder_state = None;
+            background = None;
+            stall_recovery.trying = false;
+            failed_reopen = None;
+            owed_keyframe = None;
+            pending_keyframe = true;
+        }
         // An HEVC open going on in the background is of no use once this
         // frame wants H.264: the stream goes on, and reopens from there.
         if drop_obsolete_background(&mut background, &preferred) {
@@ -506,20 +525,6 @@ fn run_encode_loop(
             )
         });
 
-        // Capture rebuilds at the new size after a display mode change (Radeon
-        // Super Resolution, VSR, GPU scaling, a resized virtual display). The
-        // open session's frame buffers no longer fit.
-        let size_changed = encoder_state
-            .as_ref()
-            .is_some_and(|state| !state.accepts_frame(raw_frame.width, raw_frame.height));
-        if size_changed {
-            if let Some(behind) = background.take() {
-                info!(
-                    encoder = behind.open.encoder(),
-                    "The capture size changed while an encoder opened in the background; that session will not be used"
-                );
-            }
-        }
         // Latch requests before deciding whether to reopen. Requests received
         // during the rate limit must survive until AMF can emit an IDR.
         pending_keyframe |= shared.force_next_idr.swap(false, Ordering::SeqCst);
@@ -688,27 +693,23 @@ fn run_encode_loop(
                 }
                 Some((result, behind.reopen))
             } else if background.is_none()
-                && (size_changed
-                    || encoder_state.as_ref().is_some_and(|state| {
-                        reopen_needed(
-                            (
-                                &state.opened_encoder,
-                                state.opened_bitrate,
-                                state.opened_fps,
-                            ),
-                            (&desired_encoder, wanted_bitrate, target_fps),
-                            keyframe_reopen,
-                            failed_reopen.as_ref(),
-                            lane_clear,
-                        )
-                    }))
+                && encoder_state.as_ref().is_some_and(|state| {
+                    reopen_needed(
+                        (
+                            &state.opened_encoder,
+                            state.opened_bitrate,
+                            state.opened_fps,
+                        ),
+                        (&desired_encoder, wanted_bitrate, target_fps),
+                        keyframe_reopen,
+                        failed_reopen.as_ref(),
+                        lane_clear,
+                    )
+                })
             {
-                // Bitrate changed (ABR rung or the user's slider), the
-                // negotiated codec changed (HEVC toggle / client capability), the
-                // capture size changed (display mode change), or AMF owes a
-                // keyframe: hardware encoders ignore parameter pokes on an open
-                // context, so each means a session reopen (~50-200ms hiccup, no
-                // transport teardown, same stream epoch) followed by a forced IDR.
+                // A change of bitrate, frame rate or codec, or a keyframe
+                // AMF owes, can need a new session. It starts with an IDR
+                // on the same stream epoch.
                 // So does a try of the preferred encoder after a stalled open.
                 // Every reopen takes the newest bitrate target, paced or not.
                 if keyframe_reopen {
@@ -720,7 +721,6 @@ fn run_encode_loop(
                         let reason = reopen_reason(
                             (&s.opened_encoder, s.opened_fps),
                             (&desired_encoder, target_fps),
-                            size_changed,
                             keyframe_reopen,
                             stall_recovery
                                 .owed
@@ -731,10 +731,7 @@ fn run_encode_loop(
                     })
                     .unwrap_or_default();
                 stall_recovery.starting(&desired_encoder);
-                // The old session cannot take a frame of the new size.
-                let how = if size_changed {
-                    Opening::First
-                } else if opens_behind(&current_encoder, &desired_encoder) {
+                let how = if opens_behind(&current_encoder, &desired_encoder) {
                     Opening::Behind
                 } else {
                     Opening::Reopen
@@ -744,7 +741,6 @@ fn run_encode_loop(
                     from: previous,
                     current: current_encoder,
                     reason,
-                    size_changed,
                     keyframe: keyframe_reopen,
                     bitrate: desired_bitrate,
                     fps: target_fps,
@@ -792,7 +788,6 @@ fn run_encode_loop(
                         encoder = %reopen.encoder,
                         width = state.frame.width(),
                         height = state.frame.height(),
-                        size_changed = reopen.size_changed,
                         keyframe = reopen.keyframe,
                         reason = reopen.reason,
                         in_background = reopen.in_background,
@@ -807,35 +802,6 @@ fn run_encode_loop(
                     if !note_opened(&reopen.encoder, opened_fps, too_large) {
                         return Ok(());
                     }
-                }
-                // The card refuses the new size as HEVC: the processor goes on
-                // with this frame, without a pipeline restart.
-                Some((Err(e), reopen))
-                    if reopen.size_changed && too_large && is_hevc_encoder(&reopen.encoder) =>
-                {
-                    warn!(
-                        encoder = %reopen.encoder,
-                        error = %e,
-                        "HEVC encoder failed to open at the new size — staying on H.264"
-                    );
-                    let stalled = is_open_stall(e.as_ref());
-                    if !stall_recovery.failed(stalled, &preferred, "libx264", Instant::now()) {
-                        hevc_open_failed = true;
-                    }
-                    encoder_state = None;
-                    owed_keyframe = None;
-                    kept_frame = Some(raw_frame);
-                    continue;
-                }
-                // The old session cannot take a frame of the new size. A
-                // pipeline restart opens a fresh encoder, with the software
-                // fallback if the hardware one rejects this size.
-                Some((Err(e), reopen)) if reopen.size_changed => {
-                    return Err(format!(
-                        "{} could not reopen at {}x{}: {e}",
-                        reopen.encoder, raw_frame.width, raw_frame.height
-                    )
-                    .into());
                 }
                 // The pipeline's first open, which went on in the background.
                 Some((Err(e), reopen)) if reopen.first => {
@@ -2641,7 +2607,6 @@ struct Reopening {
     /// The session that streams until it opens.
     current: String,
     reason: &'static str,
-    size_changed: bool,
     keyframe: bool,
     bitrate: u32,
     fps: u32,
@@ -2667,7 +2632,6 @@ impl Behind {
             from: bitrate,
             current: "libx264".to_string(),
             reason: "recovery",
-            size_changed: false,
             keyframe: false,
             bitrate: open.args.bitrate_bps,
             fps: open.args.target_fps,
@@ -2929,13 +2893,10 @@ impl BitratePacer {
 fn reopen_reason(
     opened: (&str, u32),
     wanted: (&str, u32),
-    size_changed: bool,
     keyframe: bool,
     owed_try: bool,
 ) -> &'static str {
-    if size_changed {
-        "size"
-    } else if opened.0 != wanted.0 {
+    if opened.0 != wanted.0 {
         if owed_try || is_hevc_encoder(opened.0) == is_hevc_encoder(wanted.0) {
             "recovery"
         } else {
@@ -6889,26 +6850,22 @@ mod tests {
     fn the_reopen_line_says_why() {
         let nvenc = ("h264_nvenc", 60);
         let x264 = ("libx264", 60);
-        assert_eq!(reopen_reason(nvenc, nvenc, false, false, false), "bitrate");
+        assert_eq!(reopen_reason(nvenc, nvenc, false, false), "bitrate");
         assert_eq!(
-            reopen_reason(nvenc, ("h264_nvenc", 30), false, false, false),
+            reopen_reason(nvenc, ("h264_nvenc", 30), false, false),
             "fps"
         );
         assert_eq!(
-            reopen_reason(nvenc, ("hevc_nvenc", 60), false, false, false),
+            reopen_reason(nvenc, ("hevc_nvenc", 60), false, false),
             "codec"
         );
-        assert_eq!(reopen_reason(x264, nvenc, false, false, true), "recovery");
+        assert_eq!(reopen_reason(x264, nvenc, false, true), "recovery");
         assert_eq!(
-            reopen_reason(x264, ("hevc_nvenc", 60), false, false, true),
+            reopen_reason(x264, ("hevc_nvenc", 60), false, true),
             "recovery"
         );
         let amf = ("h264_amf", 60);
-        assert_eq!(reopen_reason(amf, amf, false, true, false), "keyframe");
-        assert_eq!(
-            reopen_reason(nvenc, ("hevc_nvenc", 30), true, true, false),
-            "size"
-        );
+        assert_eq!(reopen_reason(amf, amf, true, false), "keyframe");
     }
 
     #[test]
@@ -8976,6 +8933,70 @@ mod tests {
         });
         *stats.lock() = previous;
         named
+    }
+
+    /// A driver can refuse the new size while the old stream is still open.
+    /// The new picture must go out without restarting capture or transport.
+    #[test]
+    fn a_refused_resize_keeps_the_stream_on_the_processor() {
+        ffmpeg_next::init().unwrap();
+        let resized = std::sync::atomic::AtomicBool::new(false);
+        let mut opened = false;
+        let mut refused = false;
+        let gpu = GpuInfo {
+            encoder_name: "mpeg4".to_string(),
+            ..GpuInfo::software_fallback()
+        };
+        let mut pictures = Vec::new();
+        let named = stream_to(
+            |mut nals, _| {
+                while let Some(nal) = nals.blocking_recv() {
+                    if nal.is_keyframe {
+                        let codec =
+                            ffmpeg_next::decoder::find(ffmpeg_next::codec::Id::H264).unwrap();
+                        let mut decoder = ffmpeg_next::codec::Context::new_with_codec(codec)
+                            .decoder()
+                            .video()
+                            .unwrap();
+                        decoder
+                            .send_packet(&ffmpeg_next::Packet::copy(&nal.data))
+                            .unwrap();
+                        let mut picture = ffmpeg_next::frame::Video::empty();
+                        decoder.receive_frame(&mut picture).unwrap();
+                        pictures.push((picture.width(), picture.height()));
+                    }
+                }
+            },
+            || {
+                if resized.load(Ordering::SeqCst) {
+                    (96, 64)
+                } else {
+                    (64, 64)
+                }
+            },
+            gpu,
+            |_| {},
+            |name| {
+                if name == "mpeg4" && std::mem::replace(&mut opened, true) {
+                    refused = true;
+                    return Some(Err("size refused".into()));
+                }
+                None
+            },
+            |encoder| {
+                if encoder == "mpeg4" {
+                    resized.store(true, Ordering::SeqCst);
+                }
+                encoder == "libx264"
+            },
+        );
+        assert!(refused);
+        assert_eq!(pictures.first(), Some(&(64, 64)));
+        assert_eq!(pictures.last(), Some(&(96, 64)));
+        assert_eq!(
+            named,
+            [("mpeg4".to_string(), false), ("libx264".to_string(), true)]
+        );
     }
 
     /// H.265 takes long to open, so the processor streams meanwhile, and
