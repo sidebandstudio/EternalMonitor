@@ -3193,12 +3193,12 @@ final class ConnectionManager: ObservableObject {
                 self.checkWhyLost(target)
                 let backoff = self.timing.reconnectBackoffSeconds(attempt)
                 if let token = self.provenPairing(target) {
-                    let wait = Task { try? await Task.sleep(for: .seconds(backoff)) }
+                    // Backoff extends the search. Once the PC proves it is
+                    // back there is no reason to delay the handshake.
                     let window = backoff + self.timing.connectTimeoutSeconds + self.timing.reconnectGraceSeconds
                     let answer = await self.askPC(target, token: token, for: window) { [weak self] in
                         self?.reconnectCycleID == cycleID
                     }
-                    await wait.value
                     guard self.reconnectCycleID == cycleID else { return }
                     switch answer {
                     case nil:
@@ -3620,8 +3620,8 @@ final class ConnectionManager: ObservableObject {
             var wait = max(delay, quiet)
             while true {
                 try? await Task.sleep(for: .seconds(wait))
-                guard !Task.isCancelled, let self, self.pcReturnMayTry,
-                      let round = self.pcReturn?.candidates, !round.isEmpty else { return }
+                guard !Task.isCancelled, let self, self.pcReturnMayTry, let watch = self.pcReturn else { return }
+                let round = watch.candidates
                 for pc in round where self.pcReturn?.awaits(pc) == true {
                     let proved = await self.provePCReturn(pc)
                     guard !Task.isCancelled, self.pcReturnMayTry else { return }
@@ -3630,6 +3630,20 @@ final class ConnectionManager: ObservableObject {
                         self.pcReturn?.didTry(pc)
                         return self.tryPCAgain(at: pc)
                     }
+                }
+                // Some networks never relay Bonjour. After the quiet
+                // period, a waking PC can still prove its pairing directly.
+                if self.problem == .pcAsleep || self.problem == .pcPoweringOff,
+                   !watch.isListed(host: watch.host, port: watch.port),
+                   let token = self.provenPairing((watch.host, watch.port)) {
+                    let same = await self.proves(host: watch.host, port: watch.port, token: token)
+                    guard !Task.isCancelled, self.pcReturnMayTry else { return }
+                    if same, self.savedPairing(host: watch.host, port: watch.port) == token {
+                        self.pcReturnTry = nil
+                        return self.tryPCAgain(at: DiscoveredHost(name: watch.service ?? "", address: watch.host, port: watch.port))
+                    }
+                } else if round.isEmpty {
+                    return
                 }
                 wait = self.timing.pcReturnProbeSeconds
             }

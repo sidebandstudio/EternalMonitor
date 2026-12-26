@@ -139,6 +139,17 @@ final class ComingBackTests: XCTestCase {
         XCTAssertFalse(received.contains(.hello2), "the pause isn't over")
     }
 
+    func testAProvenPCDoesNotWaitOutTheBackoff() async throws {
+        let host = FakeUDPHost()
+        let manager = try manager(for: host, backoff: 30)
+        defer { manager.cancel() }
+        try await stream(manager, host)
+        host.sendBye(.error)
+        let asked = await Task.detached { host.answerIdentify(token: Self.token) }.value
+        XCTAssertTrue(asked)
+        try await until("connecting as soon as the PC answers", seconds: 4) { manager.state == .connecting }
+    }
+
     /// The PC comes back in the middle of an attempt's time.
     func testAPCThatComesBackLateIsConnected() async throws {
         let host = FakeUDPHost()
@@ -433,6 +444,19 @@ final class ComingBackTests: XCTestCase {
         let asked = await Task.detached { host.answerIdentify(token: Self.token) }.value
         XCTAssertTrue(asked)
         try await streamsAgain(manager, host)
+    }
+
+    func testAWakingPCDoesNotHaveToBeListedAgain() async throws {
+        let host = FakeUDPHost()
+        let manager = try manager(for: host)
+        defer { manager.cancel() }
+        try await stream(manager, host)
+        host.sendBye(.hostSleeping)
+        try await until("waiting") { manager.watchingForPC }
+        let asked = await Task.detached { host.received(within: 3) }.value
+        XCTAssertTrue(asked.contains(.identify))
+        XCTAssertFalse(asked.contains(.hello2))
+        XCTAssertEqual(manager.problem, .pcAsleep)
     }
 
     /// Its listing lingers while it goes to sleep, so it isn't asked right
