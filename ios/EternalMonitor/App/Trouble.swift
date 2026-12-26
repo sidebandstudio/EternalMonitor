@@ -120,7 +120,7 @@ struct Trouble: Equatable {
                       pc: pc, named: { "\($0) answered, but no picture came" })
         case .noPicture:
             self.init("rectangle.slash", "Your PC answered, but no picture came",
-                      "On your PC, open EternalMonitor and choose Mirror. Then try again.",
+                      "Open EternalMonitor on your PC, then try again.",
                       pc: pc, named: { "\($0) answered, but no picture came" })
         case .pcGraphicsCard(.screen):
             self.init("rectangle.slash", "Your PC can't share its screen yet",

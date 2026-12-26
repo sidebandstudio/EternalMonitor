@@ -222,6 +222,14 @@ final class TroubleTests: XCTestCase {
     func testNoPictureAgainGivesOtherAdvice() {
         XCTAssertEqual(Trouble(.noPicture).title, Trouble(.noPicture, again: true).title)
         XCTAssertNotEqual(Trouble(.noPicture).detail, Trouble(.noPicture, again: true).detail)
+        // Nothing on the computer changes its mode while no device is connected.
+        for (pc, word) in [(Computer(name: "Studio", kind: .windows), "PC"), (Computer(name: "Studio", kind: .mac), "Mac"),
+                           (Computer(name: "Studio"), "computer")] {
+            let first = Trouble(.noPicture, pc: pc), second = Trouble(.noPicture, pc: pc, again: true)
+            XCTAssertEqual(first.detail.text, "Open EternalMonitor on your \(word), then try again.")
+            XCTAssertEqual(second.detail.text, "Close EternalMonitor on your \(word) and open it again. Then try again.")
+            XCTAssertEqual([first.action, second.action], [.retry, .retry])
+        }
     }
 
     /// The PC leaves the cable alone after Disconnect, so Try again on this
